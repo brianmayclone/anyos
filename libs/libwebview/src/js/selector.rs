@@ -115,10 +115,10 @@ impl Query {
 
 /// Keep compiled groups local to this query. Nested selectors in :not(),
 /// :is() and :where() are parsed once, even on large lists.
-struct Selector<'a>(Vec<Vec<SelectorPart<'a>>>);
+pub(super) struct Selector<'a>(Vec<Vec<SelectorPart<'a>>>);
 
 impl<'a> Selector<'a> {
-    fn new(selector: &'a str) -> Self {
+    pub(super) fn new(selector: &'a str) -> Self {
         Self::compile(selector, 0)
     }
 
@@ -133,6 +133,36 @@ impl<'a> Selector<'a> {
             selector = selector.get(n + 1..).unwrap_or("");
         }
         Self(groups)
+    }
+
+    /// Reuse the compiled groups when traversing a mixture of committed
+    /// nodes and detached components still held by the JS bridge.
+    pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64) -> bool {
+        if let Some(real) = bridge.resolve_node_id(id) {
+            return self.matches(bridge.dom(), real, &mut Query { scope: real, ..Query::default() });
+        }
+        bridge.get_virtual(id).is_some_and(|node| self.matches_virtual(node))
+    }
+
+    fn matches_virtual(&self, node: &super::VirtualNode) -> bool {
+        if node.tag.starts_with('#') {
+            return false;
+        }
+        let attr = |name: &str| node.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        self.0.iter().any(|parts| {
+            let [part] = parts.as_slice() else { return false };
+            !part.compound.is_empty() && part.compound.iter().all(|test| match test {
+                CompoundPart::Universal => true,
+                CompoundPart::Tag(name) => node.tag.eq_ignore_ascii_case(name),
+                CompoundPart::Id(id) => attr("id") == Some(*id),
+                CompoundPart::Class(class) => attr("class").is_some_and(|s| {
+                    s.split_ascii_whitespace().any(|c| c == *class)
+                }),
+                CompoundPart::Attr(name, value) => attr(name).is_some_and(|s| value.is_none_or(|v| s == v)),
+                CompoundPart::List(inner, negated) => inner.matches_virtual(node) != *negated,
+                CompoundPart::Position(..) | CompoundPart::Scope => false,
+            })
+        })
     }
 
     fn matches(&self, dom: &Dom, node: usize, query: &mut Query) -> bool {

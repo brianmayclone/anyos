@@ -4958,6 +4958,25 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn component_selectors_match_compound_ids_classes_and_attributes_before_commit() {
+        let dom = html::parse("<main></main>");
+        let mut runtime = JsRuntime::new();
+        let script = r##"
+            const t = document.createElement('template');
+            t.innerHTML = '<section><button id="button" class="style-scope test-control" title="open"></button></section>';
+            const d = t.content.cloneNode(true);
+            const b = d.querySelector("#button");
+            const q = "button#button.style-scope.test-control[title=open]";
+            var outcome = b.matches(q) && d.querySelector(q) === b
+                && d.firstChild.querySelectorAll(".other," + q).length === 1
+                && !b.matches("#button.missing") && !b.matches("a#button")
+                && !b.matches(".test-control[title=close]") && b.matches(".test-control:not([hidden])");
+        "##;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        assert!(runtime.engine.vm().get_global("outcome").to_boolean());
+    }
+
+    #[test]
     fn detached_inner_html_is_traversable_and_commits_the_same_children() {
         let mut dom = html::parse("<!doctype html><body><main></main></body>");
         let mut runtime = JsRuntime::new();

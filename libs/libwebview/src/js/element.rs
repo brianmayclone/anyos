@@ -3233,6 +3233,10 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
 
     // Before the next DOM commit virtual child links may change several
     // times, so traverse iteratively and guard against cycles.
+    let compiled = match query {
+        ElementQuery::Selector(sel) => Some(selector::Selector::new(sel)),
+        _ => None,
+    };
     let mut pending = read_all_child_ids(vm, root);
     pending.reverse();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -3245,7 +3249,8 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
             ElementQuery::Tag(name) => name == "*" || read_tag_name(vm, id).eq_ignore_ascii_case(name),
             ElementQuery::Classes(required) => matches!(read_attribute(vm, id, "class"),
                 JsValue::String(classes) if matches_classes(&classes, required)),
-            ElementQuery::Selector(sel) => element_matches_simple_selector(vm, id, sel),
+            ElementQuery::Selector(_) => get_bridge(vm)
+                .is_some_and(|bridge| compiled.as_ref().unwrap().matches_live(bridge, id)),
         };
         if matches {
             ids.push(id);
@@ -3257,59 +3262,7 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
 }
 
 fn element_matches_simple_selector(vm: &mut Vm, node_id: i64, sel: &str) -> bool {
-    if let Some(bridge) = get_bridge(vm) {
-        if let Some(real) = bridge.resolve_node_id(node_id) {
-            return selector::matches_selector(bridge.dom(), real, sel);
-        }
-    }
-    if read_node_type(vm, node_id) as u32 != 1 {
-        return false;
-    }
-    let sel = sel.trim();
-    if sel.is_empty() {
-        return false;
-    }
-    if sel == "*" {
-        return true;
-    }
-    if let Some(id) = sel.strip_prefix('#') {
-        return attr_eq(vm, node_id, "id", id);
-    }
-    if let Some(class_name) = sel.strip_prefix('.') {
-        if let JsValue::String(classes) = read_attribute(vm, node_id, "class") {
-            return classes.split_whitespace().any(|c| c == class_name);
-        }
-        return false;
-    }
-    if sel.starts_with('[') && sel.ends_with(']') {
-        let inner = &sel[1..sel.len() - 1];
-        if let Some(eq) = inner.find('=') {
-            let name = inner[..eq].trim();
-            let value = unquote_selector_value(inner[eq + 1..].trim());
-            return attr_eq(vm, node_id, name, value);
-        }
-        return !matches!(read_attribute(vm, node_id, inner.trim()), JsValue::Null);
-    }
-    read_tag_name(vm, node_id).eq_ignore_ascii_case(sel)
-}
-
-fn attr_eq(vm: &mut Vm, node_id: i64, name: &str, expected: &str) -> bool {
-    match read_attribute(vm, node_id, name) {
-        JsValue::String(value) => value == expected,
-        _ => false,
-    }
-}
-
-fn unquote_selector_value(value: &str) -> &str {
-    let bytes = value.as_bytes();
-    if bytes.len() >= 2
-        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
-    {
-        &value[1..value.len() - 1]
-    } else {
-        value
-    }
+    get_bridge(vm).is_some_and(|bridge| selector::Selector::new(sel).matches_live(bridge, node_id))
 }
 
 fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
