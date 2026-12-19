@@ -1552,10 +1552,9 @@ pub fn sys_exec(path_ptr: u64, args_ptr: u64) -> u32 {
     };
 
     crate::serial_verbose_println!(
-        "sys_exec: T{} path='{}' args='{}'",
+        "sys_exec: T{} path='{}'",
         crate::task::scheduler::current_tid(),
-        path,
-        args
+        path
     );
 
     // Read the binary from the filesystem
