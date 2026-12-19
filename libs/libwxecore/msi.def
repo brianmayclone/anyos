@@ -1,10 +1,17 @@
 LIBRARY msi.dll
 EXPORTS
+    MsiCloseHandle @8
+    MsiDatabaseOpenViewW @32
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
     MsiEnumProductsW @45
     MsiGetProductCodeW @66
+    MsiOpenDatabaseW @92
+    MsiRecordGetStringW @118
     MsiSetExternalUIW @137
+    MsiViewExecute @159
+    MsiViewFetch @160
+    MsiDatabaseIsTablePersistentW @165
     MsiGetComponentPathW @173
     MsiGetPatchInfoW @179
     MsiProvideQualifiedComponentExW @203

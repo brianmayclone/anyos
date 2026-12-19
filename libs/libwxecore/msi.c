@@ -428,3 +428,7 @@ unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qual
     release(&index);
     return status;
 }
+
+#ifdef _M_X64
+#include "msi_database.h"
+#endif

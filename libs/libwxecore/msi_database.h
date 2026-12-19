@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: MIT
+// Read-only PE MSI queries. MSI streams use the CFB sector and mini-sector
+// chains, encoded table names and column-major records. No SQL writes.
+IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, Unit *, int);
+typedef unsigned char Byte;
+struct Stream {
+    Byte *p;
+    unsigned n;
+};
+struct Database {
+    struct Stream dir, mini, minifat, pool, data, tables, columns;
+    Byte *bytes;
+    unsigned *offsets;
+    unsigned size, sector, codepage, refs;
+};
+static unsigned u16(const Byte *p) { return p[0] | p[1] << 8; }
+static unsigned u32(const Byte *p) { return u16(p) | u16(p + 2) << 16; }
+static void *allocate(unsigned size) { return HeapAlloc(GetProcessHeap(), 8, size); }
+static void discard(void *p) {
+    if (p)
+        HeapFree(GetProcessHeap(), 0, p);
+}
+
+static void release_db(struct Database *db) {
+    if (--db->refs)
+        return;
+    discard(db->dir.p);
+    discard(db->mini.p);
+    discard(db->minifat.p);
+    discard(db->pool.p);
+    discard(db->data.p);
+    discard(db->tables.p);
+    discard(db->columns.p);
+    discard(db->offsets);
+    discard(db->bytes);
+    discard(db);
+}
+
+static const Byte *sector_at(struct Database *db, unsigned id) {
+    if (id >= db->size / db->sector - 1)
+        return NULL;
+    return db->bytes + (id + 1) * db->sector;
+}
+
+// For the directory of a version 3 file the length is unknown until ENDOFCHAIN.
+// Cap this chain at 1 MiB. All other streams must match their declared size.
+static int chain(struct Database *db, struct Stream *out, unsigned id, unsigned size, int mini,
+                 int directory) {
+    const unsigned step = mini ? 64 : db->sector;
+    if (size > db->size && !directory)
+        return 0;
+    out->p = allocate(size ? size : 1);
+    if (!out->p)
+        return 0;
+    while (id != 0xfffffffeu) {
+        if (out->n >= size)
+            return 0;
+        const Byte *p;
+        if (mini) {
+            if (id >= db->mini.n / 64 || id >= db->minifat.n / 4)
+                return 0;
+            p = db->mini.p + id * 64;
+            id = u32(db->minifat.p + id * 4);
+        } else {
+            p = sector_at(db, id);
+            unsigned block = id / (step / 4);
+            if (!p || block >= u32(db->bytes + 44))
+                return 0;
+            const Byte *fat = sector_at(db, u32(db->bytes + 76 + 4 * block));
+            if (!fat)
+                return 0;
+            id = u32(fat + (id % (step / 4)) * 4);
+        }
+        unsigned n = size - out->n;
+        if (n > step)
+            n = step;
+        for (unsigned i = 0; i < n; ++i)
+            out->p[out->n++] = p[i];
+    }
+    return out->n == size || directory;
+}
+
+static int table_name(const Byte *entry, const Unit *name) {
+    static const char digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";
+    unsigned len = u16(entry + 64);
+    if (len < 6 || len > 64 || len % 2 || u16(entry + len - 2) || u16(entry) != 0x4840)
+        return 0;
+    for (unsigned i = 2; i < len - 2; i += 2) {
+        unsigned c = u16(entry + i);
+        if (c >= 0x3800 && c < 0x4840) {
+            if (*name++ != digits[c & 63])
+                return 0;
+            if (c < 0x4800 && *name++ != digits[(c - 0x3800) >> 6])
+                return 0;
+        } else if (!c || *name++ != c)
+            return 0;
+    }
+    return !*name;
+}
+
+static int stream(struct Database *db, const Unit *name, struct Stream *out) {
+    for (unsigned off = 128; off < db->dir.n; off += 128) {
+        const Byte *e = db->dir.p + off;
+        if (e[66] != 2 || !table_name(e, name))
+            continue;
+        unsigned n = u32(e + 120);
+        return !u32(e + 124) && (!n || chain(db, out, u32(e + 116), n, n < 4096, 0));
+    }
+    return 0;
+}
+
+static int decode_db(struct Database *db) {
+    const Byte *p = db->bytes;
+    if (db->size < 512 || u32(p) != 0xe011cfd0 || u32(p + 4) != 0xe11ab1a1 ||
+        u16(p + 28) != 0xfffe || u16(p + 32) != 6 || u32(p + 56) != 4096 || u32(p + 72) ||
+        u32(p + 44) > 109)
+        return 0;
+    if (u16(p + 26) == 3 && u16(p + 30) == 9)
+        db->sector = 512;
+    else if (u16(p + 26) == 4 && u16(p + 30) == 12)
+        db->sector = 4096;
+    else
+        return 0;
+    if (db->size % db->sector || u32(p + 64) > db->size / db->sector ||
+        !chain(db, &db->dir, u32(p + 48), LIMIT, 0, 1) || !db->dir.n ||
+        (db->sector == 4096 && u32(p + 40) != db->dir.n / db->sector))
+        return 0;
+    const Byte *root = db->dir.p;
+    if (root[66] != 5 || u32(root + 80) != 0xc1084 || u32(root + 84) || u32(root + 88) != 0xc0 ||
+        u32(root + 92) != 0x46000000 || u32(root + 124) ||
+        !chain(db, &db->mini, u32(root + 116), u32(root + 120), 0, 0) ||
+        !chain(db, &db->minifat, u32(p + 60), u32(p + 64) * db->sector, 0, 0) ||
+        !stream(db, L"_StringPool", &db->pool) || !stream(db, L"_StringData", &db->data) ||
+        !stream(db, L"_Tables", &db->tables) || !stream(db, L"_Columns", &db->columns) ||
+        db->tables.n % 2 || db->columns.n % 8 || db->pool.n < 4 || db->pool.n % 4 ||
+        db->pool.n > 65536 * 4 || u16(db->pool.p + 2))
+        return 0;
+    db->offsets = allocate(db->pool.n + 4);
+    if (!db->offsets)
+        return 0;
+    db->codepage = u16(db->pool.p);
+    unsigned total = 0;
+    for (unsigned i = 1; i < db->pool.n / 4; ++i) {
+        unsigned n = u16(db->pool.p + 4 * i);
+        if (n > db->data.n - total)
+            return 0;
+        db->offsets[i + 1] = total += n;
+    }
+    return total == db->data.n;
+}
+
+static int matches(struct Database *db, unsigned id, const Unit *name) {
+    if (!id || id >= db->pool.n / 4)
+        return 0;
+    for (unsigned i = db->offsets[id]; i < db->offsets[id + 1]; ++i)
+        if (!*name || *name++ != db->data.p[i])
+            return 0;
+    return !*name;
+}
+static unsigned table_id(struct Database *db, const Unit *name) {
+    for (unsigned off = 0; off < db->tables.n; off += 2) {
+        unsigned id = u16(db->tables.p + off);
+        if (matches(db, id, name))
+            return id;
+    }
+    return 0;
+}
+
+enum {
+    BAD_HANDLE = 6,
+    BAD_QUERY = 1615,
+    OPEN_FAILED = 1620,
+    MAX_FIELDS = 32,
+    DATABASE = 1,
+    VIEW,
+    RECORD,
+    SLOTS = 512
+};
+struct Column {
+    unsigned name, offset, width, text;
+};
+struct View {
+    unsigned refs, rows, fields, position, executed;
+    struct Stream data;
+    struct Column columns[MAX_FIELDS];
+    unsigned projection[MAX_FIELDS];
+};
+struct Slot {
+    unsigned generation, kind, row;
+    struct Database *db;
+    struct View *view;
+};
+static struct Slot slots[SLOTS];
+static Byte db_lock;
+static void lock_slots(void) {
+    while (__atomic_test_and_set(&db_lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+}
+static unsigned finish(unsigned status) {
+    __atomic_clear(&db_lock, __ATOMIC_RELEASE);
+    return status;
+}
+static struct Slot *lookup(unsigned h, unsigned kind) {
+    struct Slot *s = &slots[h % SLOTS];
+    return s->kind == kind && s->generation == h / SLOTS ? s : NULL;
+}
+static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, unsigned row) {
+    for (unsigned i = 0; i < SLOTS; i++) {
+        struct Slot *s = &slots[i];
+        if (s->kind)
+            continue;
+        if (++s->generation > UINT32_MAX / SLOTS)
+            s->generation = 1;
+        s->kind = kind;
+        s->db = db;
+        s->view = v;
+        s->row = row;
+        ++db->refs;
+        if (v)
+            ++v->refs;
+        return s->generation * SLOTS + i;
+    }
+    return 0;
+}
+static void free_view(struct View *v) {
+    discard(v->data.p);
+    discard(v);
+}
+
+unsigned API MsiCloseHandle(unsigned h) {
+    if (!h)
+        return 0;
+    lock_slots();
+    struct Slot *s = &slots[h % SLOTS];
+    if (!s->kind || h / SLOTS != s->generation)
+        return finish(BAD_HANDLE);
+    if (s->view && !--s->view->refs)
+        free_view(s->view);
+    release_db(s->db);
+    s->kind = 0;
+    return finish(0);
+}
+
+unsigned API MsiOpenDatabaseW(const Unit *file, const Unit *mode, unsigned *out) {
+    if (!out || !file || !*file)
+        return INVALID;
+    *out = 0;
+    if (mode)
+        return NOT_SUPPORTED;
+    uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (f == UINTPTR_MAX)
+        return 1619;
+    struct Database *db = allocate(sizeof(*db));
+    if (!db) {
+        CloseHandle(f);
+        return NO_MEMORY;
+    }
+    db->refs = 1;
+    uint64_t size;
+    unsigned got = 0;
+    unsigned result = OPEN_FAILED;
+    if (GetFileSizeEx(f, &size) && size >= 512 && size <= 32 * LIMIT) {
+        db->size = (unsigned)size;
+        db->bytes = allocate(db->size);
+        if (!db->bytes)
+            result = NO_MEMORY;
+        while (db->bytes && got < db->size) {
+            unsigned n = 0;
+            if (!ReadFile(f, db->bytes + got, db->size - got, &n, NULL) || !n || n > db->size - got)
+                break;
+            got += n;
+        }
+        if (got == db->size && decode_db(db)) {
+            lock_slots();
+            *out = add_slot(DATABASE, db, NULL, 0);
+            result = *out ? 0 : NO_MEMORY;
+            release_db(db);
+            finish(0);
+            db = NULL;
+        }
+    }
+    CloseHandle(f);
+    if (db)
+        release_db(db);
+    return result;
+}
+
+int API MsiDatabaseIsTablePersistentW(unsigned h, const Unit *name) {
+    lock_slots();
+    struct Slot *s = lookup(h, DATABASE);
+    if (!s || !name)
+        return finish(3);
+    return finish(table_id(s->db, name) ? 1 : 2);
+}
+
+static void spaces(const Unit **q) {
+    while (**q == ' ' || **q == '\t' || **q == '\r' || **q == '\n')
+        ++*q;
+}
+static int keyword(const Unit **q, const char *word) {
+    spaces(q);
+    while (*word) {
+        if (upper(**q) != *word++)
+            return 0;
+        ++*q;
+    }
+    return **q == ' ' || **q == '\t' || **q == '\r' || **q == '\n';
+}
+static int identifier(const Unit **q, Unit *out) {
+    spaces(q);
+    int quoted = **q == '`';
+    if (quoted)
+        ++*q;
+    unsigned n = 0;
+    for (;;) {
+        Unit c = **q;
+        if (quoted ? !c || c == '`'
+                   : !(c == '_' || (c >= '0' && c <= '9') || (upper(c) >= 'A' && upper(c) <= 'Z')))
+            break;
+        if (n == 63)
+            return 0;
+        out[n++] = c;
+        ++*q;
+    }
+    out[n] = 0;
+    if (quoted && *(*q)++ != '`')
+        return 0;
+    spaces(q);
+    return n != 0;
+}
+
+// _Columns supplies the schema, including the biased integer fields.
+static int prepare(struct Database *db, struct View *v, const Unit *q) {
+    if (!keyword(&q, "SELECT"))
+        return 0;
+    spaces(&q);
+    const Unit *fields = q;
+    unsigned count = 0;
+    Unit name[64], table[64];
+    if (*q == '*')
+        ++q;
+    else
+        for (;;) {
+            if (++count > MAX_FIELDS || !identifier(&q, name))
+                return 0;
+            if (*q == '.') {
+                ++q;
+                if (!identifier(&q, name))
+                    return 0;
+            }
+            if (*q != ',')
+                break;
+            ++q;
+        }
+    if (!keyword(&q, "FROM") || !identifier(&q, table) || *q)
+        return 0;
+    unsigned id = table_id(db, table);
+    if (!id)
+        return 0;
+    unsigned n = db->columns.n / 8, total = 0, width = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        const Byte *row = db->columns.p + i * 2;
+        if (u16(row) != id)
+            continue;
+        unsigned col = u16(row + n * 2) ^ 0x8000;
+        if (!col || col > MAX_FIELDS || v->columns[col - 1].width)
+            return 0;
+        struct Column *c = &v->columns[col - 1];
+        c->name = u16(row + n * 4);
+        unsigned type = u16(row + n * 6) ^ 0x8000;
+        c->text = type & 0x800;
+        c->width = c->text ? 2 : type & 255;
+        if (c->width != 2 && c->width != 4)
+            return 0;
+        width += c->width;
+        ++total;
+    }
+    if (!total || !stream(db, table, &v->data) || v->data.n % width)
+        return 0;
+    v->rows = v->data.n / width;
+    v->fields = count ? count : total;
+    unsigned off = 0;
+    for (unsigned i = 0; i < total; ++i) {
+        if (!v->columns[i].width)
+            return 0;
+        v->columns[i].offset = off;
+        off += v->columns[i].width * v->rows;
+        v->projection[i] = i;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if (i)
+            ++fields;
+        if (!identifier(&fields, name))
+            return 0;
+        if (*fields == '.') {
+            ++fields;
+            if (compare(name, table) || !identifier(&fields, name))
+                return 0;
+        }
+        unsigned j = 0;
+        while (j < total && !matches(db, v->columns[j].name, name))
+            ++j;
+        if (j == total)
+            return 0;
+        v->projection[i] = j;
+    }
+    return 1;
+}
+
+unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) {
+    if (!out || !query)
+        return INVALID;
+    *out = 0;
+    lock_slots();
+    struct Slot *s = lookup(h, DATABASE);
+    if (!s)
+        return finish(BAD_HANDLE);
+    struct View *v = allocate(sizeof(*v));
+    if (!v)
+        return finish(NO_MEMORY);
+    if (!prepare(s->db, v, query)) {
+        free_view(v);
+        return finish(BAD_QUERY);
+    }
+    *out = add_slot(VIEW, s->db, v, 0);
+    if (!*out)
+        free_view(v);
+    return finish(*out ? 0 : NO_MEMORY);
+}
+unsigned API MsiViewExecute(unsigned h, unsigned params) {
+    lock_slots();
+    struct Slot *s = lookup(h, VIEW);
+    if (!s)
+        return finish(BAD_HANDLE);
+    if (params)
+        return finish(NOT_SUPPORTED);
+    s->view->executed = 1;
+    s->view->position = 0;
+    return finish(0);
+}
+unsigned API MsiViewFetch(unsigned h, unsigned *out) {
+    if (!out)
+        return INVALID;
+    *out = 0;
+    lock_slots();
+    struct Slot *s = lookup(h, VIEW);
+    if (!s)
+        return finish(BAD_HANDLE);
+    struct View *v = s->view;
+    if (!v->executed)
+        return finish(1627);
+    if (v->position == v->rows)
+        return finish(NO_MORE);
+    *out = add_slot(RECORD, s->db, v, v->position);
+    if (*out)
+        ++v->position;
+    return finish(*out ? 0 : NO_MEMORY);
+}
+
+unsigned API MsiRecordGetStringW(unsigned h, unsigned field, Unit *out, unsigned *size) {
+    if (!size)
+        return INVALID;
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    if (!s)
+        return finish(BAD_HANDLE);
+    struct View *v = s->view;
+    struct Database *db = s->db;
+    Unit integer[12];
+    Unit *value = integer + 11;
+    *value = 0;
+    Unit *buffer = NULL;
+    if (field && field <= v->fields) {
+        const struct Column *c = &v->columns[v->projection[field - 1]];
+        const Byte *p = v->data.p + c->offset + s->row * c->width;
+        unsigned x = c->width == 2 ? u16(p) : u32(p);
+        if (c->text) {
+            if (x >= db->pool.n / 4)
+                return finish(OPEN_FAILED);
+            unsigned len = db->offsets[x + 1] - db->offsets[x];
+            if (len) {
+                buffer = allocate((len + 1) * 2);
+                if (!buffer)
+                    return finish(NO_MEMORY);
+                int n = MultiByteToWideChar(
+                    db->codepage, 0, (const char *)db->data.p + db->offsets[x], len, buffer, len);
+                if (n <= 0) {
+                    discard(buffer);
+                    return finish(1627);
+                }
+                buffer[n] = 0;
+                value = buffer;
+            }
+        } else if (x) {
+            unsigned bias = c->width == 2 ? 0x8000 : 0x80000000;
+            unsigned mag = x < bias ? bias - x : x - bias;
+            do {
+                *--value = '0' + mag % 10;
+            } while ((mag /= 10));
+            if (x < bias)
+                *--value = '-';
+        }
+    }
+    int ok = copy(value, out, size);
+    discard(buffer);
+    return finish(ok ? 0 : MORE_DATA);
+}

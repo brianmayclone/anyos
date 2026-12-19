@@ -288,6 +288,7 @@ fn build_graphics() {
             dll.arg("kernel32.lib");
         }
         if matches!(source, "ws2_32" | "msi" | "oleaut32") {
+            if source == "msi" { println!("cargo:rerun-if-changed=msi_database.h"); }
             println!("cargo:rerun-if-changed={source}.def");
             let def = std::fs::canonicalize(format!("{source}.def")).unwrap();
             dll.arg(format!("/def:{}", def.display()));
