@@ -7,9 +7,9 @@ separately from individual Windows API fixes.
 | Application | Verified behavior | Remaining work |
 | --- | --- | --- |
 | [7-Zip Extra 26.06](https://www.7-zip.org/download.html) | The console program lists codecs and completes an LZMA2 archive round trip with [default threading](https://github.com/brianmayclone/anyos/issues/747) and `-mmt1`. A separate program verifies the Unicode filename and every byte. | The graphical file manager requires a separate test. |
-| [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | Startup passes the shell path helpers. | A missing [GDI+ compositing quality API](https://github.com/brianmayclone/anyos/issues/742) stops the viewer before a page appears. |
-| [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The complete portable folder on drive C creates `langs.xml` and reaches window initialization. | [Tab control creation](https://github.com/brianmayclone/anyos/issues/746) fails during `WM_CREATE`. |
-| [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | Startup passes local memory reallocation. | A [C++ exception](https://github.com/brianmayclone/anyos/issues/47) ends the process before the comparison window opens. |
+| [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | A two-page PDF loads and produces a PNG thumbnail in the guest cache. | The [document window](https://github.com/brianmayclone/anyos/issues/767) still shows a blank canvas. Page display and navigation remain unverified. |
+| [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The portable folder on drive C creates `langs.xml`, initializes tabs and loads toolbar icons. | [Modeless dialog creation](https://github.com/brianmayclone/anyos/issues/48) fails during startup. Editing and saving remain unverified. |
+| [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | The desktop device context is available before window creation. Startup now reaches OLE Automation. | [Type library loading](https://github.com/brianmayclone/anyos/issues/761) blocks the [file comparison workflow](https://github.com/brianmayclone/anyos/issues/47). |
 
 ## Repeat the 7-Zip test
 
