@@ -673,44 +673,28 @@ pub fn make_window(
     xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("Range"), super::selection::range_constructor(vm));
     obj.set(String::from("EventTarget"), event_target_ctor);
-    let event = make_native_constructor(vm, "Event", win_event, None);
-    if let JsValue::Object(proto) = vm.get_property_with_proto(&event, "prototype") {
-        obj.set("AnimationEvent".into(), make_native_constructor(
-            vm, "AnimationEvent", win_animation_event, Some(proto.clone()),
-        ));
-        obj.set("TransitionEvent".into(), make_native_constructor(
-            vm, "TransitionEvent", win_transition_event, Some(proto),
-        ));
-    }
-    obj.set(String::from("Event"), event);
-    obj.set(
-        String::from("CustomEvent"),
-        native_ctor_fn("CustomEvent", win_custom_event),
-    );
-    obj.set(
-        String::from("MouseEvent"),
-        native_ctor_fn("MouseEvent", win_mouse_event),
-    );
-    obj.set(
-        String::from("KeyboardEvent"),
-        native_ctor_fn("KeyboardEvent", win_keyboard_event),
-    );
-    obj.set(
-        String::from("InputEvent"),
-        native_ctor_fn("InputEvent", win_input_event),
-    );
-    obj.set(
-        String::from("FocusEvent"),
-        native_ctor_fn("FocusEvent", win_focus_event),
-    );
-    obj.set(
-        String::from("WheelEvent"),
-        native_ctor_fn("WheelEvent", win_wheel_event),
-    );
-    obj.set(
-        String::from("PointerEvent"),
-        native_ctor_fn("PointerEvent", win_pointer_event),
-    );
+    // Dispatch helpers attach their metadata to event prototypes. Returning
+    // plain objects here would put those fields on Object.prototype instead.
+    let mut event_type = |name: &str, native, parent| {
+        let ctor = make_native_constructor(vm, name, native, parent);
+        let proto = match &ctor {
+            JsValue::Function(f) => f.borrow().prototype.clone(),
+            _ => None,
+        };
+        obj.set(name.into(), ctor);
+        proto
+    };
+    let event = event_type("Event", win_event, None);
+    event_type("AnimationEvent", win_animation_event, event.clone());
+    event_type("TransitionEvent", win_transition_event, event.clone());
+    event_type("CustomEvent", win_custom_event, event.clone());
+    let ui = event_type("UIEvent", win_ui_event, event);
+    event_type("KeyboardEvent", win_keyboard_event, ui.clone());
+    event_type("InputEvent", win_input_event, ui.clone());
+    event_type("FocusEvent", win_focus_event, ui.clone());
+    let mouse = event_type("MouseEvent", win_mouse_event, ui);
+    event_type("WheelEvent", win_wheel_event, mouse.clone());
+    event_type("PointerEvent", win_pointer_event, mouse);
 
     let port_ctor = make_native_constructor(
         vm,
@@ -2237,10 +2221,37 @@ fn navigator_service_worker_get_registrations(vm: &mut Vm, _args: &[JsValue]) ->
     promise_resolve_value(vm, make_array(Vec::new()))
 }
 
-fn win_custom_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_ui_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let event = win_event(vm, args);
+    let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    event.set_property("detail".into(), opt_num(options.get_property("detail"), 0.));
+    event.set_property("view".into(), options.get_property("view"));
+    event
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn event_metadata_is_scoped_to_the_constructor_prototype() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const signal = new CustomEvent('ready', {detail: 7});
+        Object.getPrototypeOf(signal).componentMetadata = {};
+        console.log(signal instanceof CustomEvent, signal instanceof Event,
+            Object.getPrototypeOf(signal)===CustomEvent.prototype, signal.detail,
+            !('componentMetadata' in {}), !('componentMetadata' in new Event('ready')));
+        const p = new PointerEvent('pointerdown');
+        console.log(p instanceof PointerEvent, p instanceof MouseEvent,
+            p instanceof UIEvent, p instanceof Event, new WheelEvent('wheel') instanceof MouseEvent,
+            new KeyboardEvent('keydown') instanceof UIEvent, new InputEvent('input') instanceof UIEvent,
+            new FocusEvent('focus') instanceof UIEvent);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true 7 true true true true true true true true true true");
+}
+
+fn win_custom_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     evt.set_property(String::from("detail"), opts.get_property("detail"));
     evt
 }
@@ -2296,10 +2307,9 @@ fn css_event_constructors_inherit_event_and_accept_init() {
     assert_eq!(page.js_console().join(" "), "true true true fade 1.5 ::before true true true opacity 0 true");
 }
 
-fn win_mouse_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_mouse_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // MouseEventInit dictionary properties (W3C UIEvents §5.3).
     evt.set_property(
         String::from("clientX"),
@@ -2371,10 +2381,9 @@ fn win_mouse_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt
 }
 
-fn win_keyboard_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_keyboard_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // KeyboardEventInit dictionary (W3C UIEvents §8.2).
     evt.set_property(String::from("key"), opt_str(opts.get_property("key"), ""));
     evt.set_property(String::from("code"), opt_str(opts.get_property("code"), ""));
@@ -2435,10 +2444,9 @@ fn win_keyboard_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt
 }
 
-fn win_input_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_input_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // InputEventInit (W3C Input Events Level 2 §4.1).
     let data_val = opts.get_property("data");
     evt.set_property(
@@ -2461,20 +2469,18 @@ fn win_input_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt
 }
 
-fn win_focus_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_focus_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // FocusEventInit (W3C UIEvents §6.2).
     evt.set_property(String::from("relatedTarget"), JsValue::Null);
     let _ = opts; // relatedTarget requires a live element object; not yet supported
     evt
 }
 
-fn win_wheel_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_wheel_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // WheelEventInit (W3C UIEvents §7.3) — extends MouseEventInit.
     evt.set_property(
         String::from("deltaX"),
@@ -2530,10 +2536,9 @@ fn win_wheel_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt
 }
 
-fn win_pointer_event(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+fn win_pointer_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-    let evt = make_base_event(&typ, &opts);
+    let evt = win_event(vm, args);
     // PointerEventInit (W3C Pointer Events §4.2) — extends MouseEventInit.
     evt.set_property(
         String::from("clientX"),

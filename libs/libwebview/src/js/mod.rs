@@ -2417,6 +2417,7 @@ impl JsRuntime {
             "URLSearchParams",
             "EventTarget",
             "CustomEvent",
+            "UIEvent",
             "Event",
             "AnimationEvent",
             "TransitionEvent",
