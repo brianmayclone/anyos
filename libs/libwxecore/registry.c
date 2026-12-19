@@ -17,6 +17,9 @@ OS int WxeCurrentPrincipal(unsigned *);
 #endif
 int __stdcall GetVersionExW(unsigned *);
 extern Unit wxe_uppercase(Unit);
+OS Handle GetProcessHeap(void);
+OS void *HeapAlloc(Handle, unsigned, size_t);
+OS int HeapFree(Handle, unsigned, void *);
 OS unsigned GetLastError(void);
 OS unsigned GetFileAttributesW(const Unit *);
 OS int GetFileAttributesExW(const Unit *, unsigned, void *);
@@ -51,7 +54,8 @@ enum {
     VIEW_32 = 0x200,
     BASE = 0x53000000,
     MAX_PATH_UNITS = 480,
-    SLOTS = 64,
+    PAGE_KEYS = 64,
+    SLOTS = 16 * PAGE_KEYS,
     LIMIT = 1024 * 1024
 };
 #define MACHINE 0x80000002u
@@ -62,11 +66,40 @@ typedef struct {
     unsigned root, access, view;
     int system, temporary, package;
 } Key;
-static struct {
-    unsigned id;
+typedef struct {
+    unsigned id, generation;
     Key key;
-} keys[SLOTS];
+} KeySlot;
+
+// Keep the first page in the process image. Larger clients allocate more
+// pages on demand. Published pages stay put until process exit so a racing
+// lookup/close only needs to synchronize access to its own slot.
+static KeySlot initial[PAGE_KEYS];
+static KeySlot *pages[SLOTS / PAGE_KEYS] = {initial};
 static unsigned sequence;
+
+static KeySlot *page_at(unsigned page, int create) {
+    KeySlot *slots = __atomic_load_n(&pages[page], __ATOMIC_ACQUIRE);
+    if (!slots && create) {
+        Handle heap = GetProcessHeap();
+        KeySlot *fresh = HeapAlloc(heap, 8, sizeof(initial)); // HEAP_ZERO_MEMORY
+        if (!fresh)
+            return NULL;
+        if (__atomic_compare_exchange_n(&pages[page], &slots, fresh, 0, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_ACQUIRE))
+            return fresh;
+        HeapFree(heap, 0, fresh);
+    }
+    return slots;
+}
+
+static KeySlot *handle_slot(Handle h) {
+    if (h < BASE || h >= BASE + 0x1000000)
+        return NULL;
+    KeySlot *page = page_at((h % SLOTS) / PAGE_KEYS, 0);
+    return page ? page + h % PAGE_KEYS : NULL;
+}
+
 static int principal(unsigned *out) {
     unsigned value = 0;
 #ifdef _M_IX86
@@ -100,40 +133,54 @@ static int lookup(Handle h, Key *out) {
         out->system = out->temporary = out->package = 0;
         return 0;
     }
-    if (h < BASE || h >= BASE + 0x1000000)
+    KeySlot *slot = handle_slot(h);
+    if (!slot)
         return INVALID_HANDLE;
-    unsigned slot = (unsigned)h % SLOTS, expected = (unsigned)h;
+    unsigned expected = (unsigned)h;
     while (
-        !__atomic_compare_exchange_n(&keys[slot].id, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        !__atomic_compare_exchange_n(&slot->id, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
         if (expected != 1)
             return INVALID_HANDLE;
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
-    copy(out, &keys[slot].key, sizeof *out);
-    __atomic_store_n(&keys[slot].id, (unsigned)h, __ATOMIC_RELEASE);
+    copy(out, &slot->key, sizeof *out);
+    __atomic_store_n(&slot->id, (unsigned)h, __ATOMIC_RELEASE);
     return 0;
 }
 static int publish(const Key *key, Handle *out) {
-    for (unsigned n = 0; n < SLOTS; n++) {
-        unsigned id = BASE + (__atomic_fetch_add(&sequence, 1, __ATOMIC_RELAXED) & 0xffffff);
-        unsigned slot = id % SLOTS, expected = 0;
-        if (!__atomic_compare_exchange_n(&keys[slot].id, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-            continue;
-        copy(&keys[slot].key, key, sizeof *key);
-        __atomic_store_n(&keys[slot].id, id, __ATOMIC_RELEASE);
-        *out = id;
-        return 0;
+    // One immutable starting offset per scan. Two concurrent publishers
+    // must not take alternate numbers from a shared counter and miss holes.
+    unsigned start = __atomic_fetch_add(&sequence, 1, __ATOMIC_RELAXED);
+    for (unsigned p = 0; p < SLOTS / PAGE_KEYS; p++) {
+        KeySlot *page = page_at(p, 1);
+        if (!page)
+            return 8; // ERROR_NOT_ENOUGH_MEMORY
+        for (unsigned n = 0; n < PAGE_KEYS; n++) {
+            unsigned index = (start + n) % PAGE_KEYS;
+            KeySlot *slot = page + index;
+            unsigned expected = 0;
+            if (!__atomic_compare_exchange_n(&slot->id, &expected, 1, 0, __ATOMIC_ACQUIRE,
+                                             __ATOMIC_RELAXED))
+                continue;
+            unsigned id = BASE + slot->generation + p * PAGE_KEYS + index;
+            slot->generation = (slot->generation + SLOTS) & 0xffffff;
+            copy(&slot->key, key, sizeof *key);
+            __atomic_store_n(&slot->id, id, __ATOMIC_RELEASE);
+            *out = id;
+            return 0;
+        }
     }
     return 4;
 }
 long API(RegCloseKey, 4) RegCloseKey(Handle h) {
     if (root_id(h))
         return 0;
-    if (h < BASE || h >= BASE + 0x1000000)
+    KeySlot *slot = handle_slot(h);
+    if (!slot)
         return INVALID_HANDLE;
     unsigned expected = (unsigned)h;
-    while (!__atomic_compare_exchange_n(&keys[h % SLOTS].id, &expected, 0, 0, __ATOMIC_RELEASE,
+    while (!__atomic_compare_exchange_n(&slot->id, &expected, 0, 0, __ATOMIC_RELEASE,
                                         __ATOMIC_RELAXED)) {
         if (expected != 1)
             return INVALID_HANDLE;

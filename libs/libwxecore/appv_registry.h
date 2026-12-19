@@ -3,9 +3,6 @@
 // No filesystem registry writes, activation data or machine policy imports.
 #include "appv_language.h"
 OS unsigned GetModuleFileNameW(Handle, Unit *, unsigned);
-OS Handle GetProcessHeap(void);
-OS void *HeapAlloc(Handle, unsigned, size_t);
-OS int HeapFree(Handle, unsigned, void *);
 
 typedef struct {
     Unit path[MAX_PATH_UNITS], name[64];
