@@ -14,6 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2] / "build/common-base"
 DISK = "anyos-uefi.img"
+SIZE_MIB = 16384  # Sparse space for large offline installers and their output.
 KERNEL = "kernel/x86_64-anyos/release/anyos_kernel.elf"
 
 
@@ -30,6 +31,7 @@ def refresh(root, args):
         if current.exists():
             meta = json.loads((current / "manifest.json").read_text())
             if (meta["commit"] == commit and meta["flavor"] == flavor and
+                    meta["size"] == SIZE_MIB << 20 and
                     (current / DISK).is_file() and not args.force):
                 with (current / DISK).open("rb") as stream:
                     if (not os.fstat(stream.fileno()).st_mode & 0o222 and
@@ -43,7 +45,7 @@ def refresh(root, args):
             subprocess.run(["git", "worktree", "add", "--detach", source, commit], cwd=repo, check=True)
             try:
                 subprocess.run(["cmake", "-S", source, "-B", build, "-G", "Ninja",
-                                "-DANYOS_BOOT_MODE=uefi", "-DANYOS_IMAGE_SIZE_MIB=4096",
+                                "-DANYOS_BOOT_MODE=uefi", f"-DANYOS_IMAGE_SIZE_MIB={SIZE_MIB}",
                                 *["-D" + option for option in args.define]], check=True)
                 subprocess.run(["ninja", "-C", build, "-j", str(args.jobs), "uefi-image"], check=True)
                 staged = None
@@ -80,7 +82,7 @@ def publish(root, source, build, staged, current=True):
                 raise ValueError("missing staged LXE apt")
             subprocess.run([tmp / "buildsystem/mkimage", "--uefi", "--reset", "--bootloader",
                             tmp / "bootx64.efi", "--kernel", tmp / KERNEL, "--output", disk,
-                            "--image-size", "4096", "--sysroot", tmp / "sysroot"], check=True)
+                            "--image-size", str(SIZE_MIB), "--sysroot", tmp / "sysroot"], check=True)
         else:
             (build / DISK).rename(disk)
         with disk.open("rb") as stream:

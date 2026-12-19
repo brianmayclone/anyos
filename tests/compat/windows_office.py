@@ -125,7 +125,9 @@ def stage_retail(source, profile, *, cabinets_only=False):
 def stage(args, work):
     build = args.build.resolve()
     root = work / "root"
-    shutil.copytree(build / "sysroot", root, symlinks=True)
+    shared = (build / "manifest.json").is_file() and (build / "anyos-uefi.img").is_file()
+    if not shared:
+        shutil.copytree(build / "sysroot", root, symlinks=True)
     # Launch from the WXE profile so the PE sees a round-trippable DOS
     # module name. A native /System/bin path has no backslash component.
     drive = root / "System/var/wxe/drive_c"
@@ -225,6 +227,13 @@ def stage(args, work):
             run("cabextract", "-d", office / "c2r", cab)
             commands.extend(["c2r/officec2rclient.exe", "c2r/officeclicktorun.exe",
                              "c2r/integratedoffice.exe"])
+        if shared:
+            from common_base import DISK, overlay
+            check(not payload or (build / DISK).stat().st_size >= 12288 << 20,
+                  "full Office media requires a shared base of at least 12 GiB")
+            disk = work / "office.qcow2"
+            overlay(build, disk, [(drive, "/System/var/wxe/drive_c")])
+            return disk, commands
         disk = work / "office.img"
         run(build / "buildsystem/mkimage", "--uefi", "--bootloader", build / "bootx64.efi",
             "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",

@@ -8,7 +8,7 @@ one known revision, even when several application builds are under test.
 ## Start a test
 
 Read `build/common-base/current/manifest.json` before starting. Include its
-commit and the names of injected files in the result. The normal baseline
+commit and the names of injected files in the result. Both sparse disks have 16 GiB of logical capacity for large installers. The normal baseline
 includes the Debian package set for LXE. Use `clean` for tests of the first
 installation. If the manifest is missing or behind the agreed revision, ask
 the coordinator to refresh the baseline once for everyone.
