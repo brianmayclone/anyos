@@ -16,6 +16,8 @@ use anyui::{
 use libanyui_client as anyui;
 use libshellcommon;
 
+mod activity;
+
 anyos_std::entry!(main);
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -576,6 +578,13 @@ struct TerminalBuffer {
     scroll_bottom: usize, // 0 means "use visible_rows - 1"
     // OSC sequence accumulator
     osc_buf: Vec<u8>,
+    activity: activity::Activity,
+    child_output: bool,
+    auto_wrap: bool,
+    utf8_tail: Vec<u8>,
+    record: Vec<u8>,
+    passthrough: bool,
+    cwd_title: Option<String>,
     // Bracketed paste mode
     bracketed_paste: bool,
     // Mouse tracking mode: 0=off, 1000=basic, 1002=button, 1003=any, 1006=SGR
@@ -618,6 +627,13 @@ impl TerminalBuffer {
             scroll_top: 0,
             scroll_bottom: 0,
             osc_buf: Vec::new(),
+            activity: activity::Activity::new(),
+            child_output: false,
+            auto_wrap: true,
+            utf8_tail: Vec::new(),
+            record: Vec::new(),
+            passthrough: false,
+            cwd_title: None,
             bracketed_paste: false,
             mouse_mode: 0,
             mouse_sgr: false,
@@ -849,6 +865,7 @@ impl TerminalBuffer {
                     }
                     'c' => {
                         // RIS — full reset
+                        self.auto_wrap = true;
                         self.current_fg = COLOR_FG;
                         self.current_bg = 0;
                         self.current_attr = 0;
@@ -888,13 +905,17 @@ impl TerminalBuffer {
                     self.ansi_state = 0;
                     self.dispatch_osc();
                 } else if ch == '\x1B' {
-                    // Possible ST (\x1B\\) — simplified: just end OSC
-                    self.ansi_state = 0;
+                    self.ansi_state = 6;
+                } else if self.osc_buf.len() < 256 {
+                    self.osc_buf
+                        .extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+                }
+                return;
+            }
+            6 => {
+                self.ansi_state = 0;
+                if ch == '\\' {
                     self.dispatch_osc();
-                } else {
-                    if self.osc_buf.len() < 256 {
-                        self.osc_buf.push(ch as u8);
-                    }
                 }
                 return;
             }
@@ -920,6 +941,9 @@ impl TerminalBuffer {
             _ => {}
         }
 
+        if self.child_output && self.alt_lines.is_none() {
+            self.activity.visible(ch);
+        }
         // Normal character processing
         match ch {
             '\x1B' => {
@@ -999,6 +1023,13 @@ impl TerminalBuffer {
                     return;
                 }
 
+                if !self.auto_wrap {
+                    self.cursor_col = self.cursor_col.min(self.cols.saturating_sub(1));
+                    if self.cursor_col + cw as usize > self.cols {
+                        return;
+                    }
+                }
+
                 // Wide character: check if we have room for 2 cells
                 if cw == 2 && self.cursor_col + 1 >= self.cols {
                     // Not enough room on this line — wrap to next line
@@ -1054,7 +1085,9 @@ impl TerminalBuffer {
                     self.cursor_col += 1;
                 }
 
-                if self.cursor_col >= self.cols {
+                if !self.auto_wrap {
+                    self.cursor_col = self.cursor_col.min(self.cols.saturating_sub(1));
+                } else if self.cursor_col >= self.cols {
                     self.set_soft_wrap(self.cursor_row, true);
                     self.cursor_col = 0;
                     self.cursor_row += 1;
@@ -1588,7 +1621,8 @@ impl TerminalBuffer {
                     self.bracketed_paste = set;
                 }
                 7 => {
-                    // Auto-wrap — always on, ignore
+                    // DECAWM, including single-line progress bars after resizing.
+                    self.auto_wrap = set;
                 }
                 1 => {
                     // DECCKM — cursor key mode, ignore for now
@@ -1619,26 +1653,15 @@ impl TerminalBuffer {
         if sep == 0 {
             return;
         }
-        // Parse command number
-        let mut cmd_num = 0u32;
-        for i in 0..sep {
-            if buf[i] >= b'0' && buf[i] <= b'9' {
-                cmd_num = cmd_num * 10 + (buf[i] - b'0') as u32;
-            }
-        }
+        let Some(cmd_num) = core::str::from_utf8(&buf[..sep])
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+        else {
+            return;
+        };
         let data = &buf[sep + 1..];
         match cmd_num {
-            0 | 1 | 2 => {
-                // Set window title
-                if let Ok(title) = core::str::from_utf8(data) {
-                    let a = app();
-                    if a.active_tab < a.tabs.len() {
-                        a.tabs[a.active_tab].title = String::from(title);
-                    }
-                    // Also set the window title
-                    anyui::Control::from_id(a.win_id).set_text(title);
-                }
-            }
+            0 | 1 | 2 | 9 if self.child_output => self.activity.osc(cmd_num, data),
             8 => {
                 // OSC 8 — Hyperlinks: \x1B]8;params;url\x07
                 // data format: "params;url"
@@ -1674,6 +1697,81 @@ impl TerminalBuffer {
             return None;
         }
         self.hyperlinks.get(link_id as usize).map(|s| s.as_str())
+    }
+
+    /// Handle partial UTF-8 and machine records across arbitrary pipe reads.
+    /// A nonmatching prefix is flushed immediately, including prompts without LF.
+    fn child_bytes(&mut self, bytes: &[u8], filter: bool) {
+        let mut output = Vec::new();
+        if filter {
+            for &byte in bytes {
+                if self.passthrough {
+                    output.push(byte);
+                } else {
+                    self.record.push(byte);
+                    if byte == b'\n' {
+                        if !self.activity.record(&self.record) {
+                            output.append(&mut self.record);
+                        }
+                        self.record.clear();
+                    } else if self.record.len() > 96
+                        || (!b"LXE-PROGRESS ".starts_with(&self.record)
+                            && !self.record.starts_with(b"LXE-PROGRESS "))
+                    {
+                        output.append(&mut self.record);
+                        self.passthrough = true;
+                    }
+                }
+                if byte == b'\n' {
+                    self.passthrough = false;
+                }
+            }
+        }
+        let bytes = if filter { output.as_slice() } else { bytes };
+        let mut tail = core::mem::take(&mut self.utf8_tail);
+        let mut data = if tail.is_empty() {
+            bytes
+        } else {
+            tail.extend_from_slice(bytes);
+            &tail
+        };
+        self.current_fg = COLOR_FG;
+        self.child_output = true;
+        while !data.is_empty() {
+            match core::str::from_utf8(data) {
+                Ok(s) => {
+                    self.write_str(s);
+                    break;
+                }
+                Err(e) => {
+                    let (valid, rest) = data.split_at(e.valid_up_to());
+                    if let Ok(s) = core::str::from_utf8(valid) {
+                        self.write_str(s);
+                    }
+                    if let Some(n) = e.error_len() {
+                        self.write_char('�');
+                        data = &rest[n..];
+                    } else {
+                        self.utf8_tail.extend_from_slice(rest);
+                        break;
+                    }
+                }
+            }
+        }
+        self.child_output = false;
+    }
+
+    fn finish_child(&mut self, failed: bool, now: u32) {
+        let record = core::mem::take(&mut self.record);
+        self.child_bytes(&record, false);
+        if !self.utf8_tail.is_empty() {
+            self.write_char('�');
+            self.utf8_tail.clear();
+        }
+        self.passthrough = false;
+        self.ansi_state = 0;
+        self.auto_wrap = true;
+        self.activity.finish(failed, now);
     }
 
     fn write_str(&mut self, s: &str) {
@@ -1730,6 +1828,7 @@ impl TerminalBuffer {
 // ─── Foreground process tracker ──────────────────────────────────────────────
 
 struct ForegroundProcess {
+    filter_progress: bool,
     tid: u32,
     pipe_id: u32,
     /// Stdin pipe for forwarding keyboard input to the child process.
@@ -2143,6 +2242,7 @@ fn save_recovery(a: &TerminalApp) {
 
     for tab in &a.tabs {
         let mut tab_obj = Value::new_object();
+        tab_obj.set("manual_title", Value::from(tab.manual_title));
         tab_obj.set("title", Value::from(tab.title.as_str()));
         tab_obj.set("layout", pane_to_json_with_scrollback(&tab.root));
         tabs_arr.push(tab_obj);
@@ -2216,7 +2316,8 @@ fn load_recovery() -> Option<Vec<SavedTab>> {
     let mut tabs = Vec::new();
     for item in tabs_arr {
         tabs.push(SavedTab {
-            title: String::from(item["title"].as_str().unwrap_or("Tab")),
+            title: activity::caption(item["title"].as_str().unwrap_or("Tab")),
+            manual_title: saved_manual_title(item),
             layout: item["layout"].clone(),
         });
     }
@@ -2583,6 +2684,25 @@ struct Tab {
     root: PaneNode,
     active_pane_id: PaneId,
     title: String,
+    manual_title: bool,
+    displayed: String,
+}
+
+impl Tab {
+    fn caption(&self) -> &str {
+        if !self.manual_title {
+            if let Some(s) = self.root.find_session(self.active_pane_id) {
+                let job = &s.buf.activity;
+                if !job.title.is_empty() {
+                    return &job.title;
+                }
+                if !job.program.is_empty() {
+                    return &job.program;
+                }
+            }
+        }
+        &self.title
+    }
 }
 
 // ─── Layout serialization ────────────────────────────────────────────────────
@@ -2625,13 +2745,28 @@ impl PaneNode {
 #[derive(Clone)]
 struct SavedTab {
     title: String,
+    manual_title: bool,
     layout: anyos_std::json::Value,
+}
+
+fn saved_manual_title(value: &anyos_std::json::Value) -> bool {
+    value["manual_title"].as_bool().unwrap_or_else(|| {
+        // Older profiles only stored the caption.
+        let title = value["title"].as_str().unwrap_or("Tab");
+        title != "Tab"
+            && !title.contains(" - /")
+            && title
+                .strip_prefix("Tab ")
+                .and_then(|n| n.parse::<u32>().ok())
+                .is_none()
+    })
 }
 
 impl SavedTab {
     fn to_json(&self) -> anyos_std::json::Value {
         use anyos_std::json::Value;
         let mut obj = Value::new_object();
+        obj.set("manual_title", Value::from(self.manual_title));
         obj.set("title", Value::from(self.title.as_str()));
         obj.set("layout", self.layout.clone());
         obj
@@ -2639,7 +2774,8 @@ impl SavedTab {
 
     fn from_json(val: &anyos_std::json::Value) -> Self {
         Self {
-            title: String::from(val["title"].as_str().unwrap_or("Tab")),
+            title: activity::caption(val["title"].as_str().unwrap_or("Tab")),
+            manual_title: saved_manual_title(val),
             layout: val["layout"].clone(),
         }
     }
@@ -3157,6 +3293,7 @@ impl ReverseSearchState {
 
 struct TerminalApp {
     win_id: u32,
+    window_title: String,
     canvas_w: u32,
     canvas_h: u32,
     tabs: Vec<Tab>,
@@ -3260,6 +3397,7 @@ impl TerminalApp {
         for tab in &self.tabs {
             saved.push(SavedTab {
                 title: tab.title.clone(),
+                manual_title: tab.manual_title,
                 layout: tab.root.layout_to_json(),
             });
         }
@@ -3298,6 +3436,8 @@ impl TerminalApp {
                 root,
                 active_pane_id: active_pane,
                 title: st.title.clone(),
+                manual_title: st.manual_title,
+                displayed: String::new(),
             });
         }
         self.tabs = new_tabs;
@@ -3321,6 +3461,8 @@ impl TerminalApp {
             },
             active_pane_id: pane_id,
             title: format!("Tab {}", self.tabs.len() + 1),
+            manual_title: false,
+            displayed: String::new(),
         };
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
@@ -3541,21 +3683,6 @@ impl TerminalApp {
         let bg = self.active_profile.color_bg;
         self.active_profile.color_bg = (alpha << 24) | (bg & 0x00FFFFFF);
     }
-
-    /// Update tab title to show cwd.
-    fn update_tab_title_from_cwd(&mut self) {
-        let pane_id = self.tabs[self.active_tab].active_pane_id;
-        if let Some(sess) = self.tabs[self.active_tab].root.find_session(pane_id) {
-            let cwd = &sess.shell.cwd;
-            // Show last path component or "/" for root
-            let short = if cwd == "/" {
-                "/"
-            } else {
-                cwd.rsplit('/').next().unwrap_or(cwd.as_str())
-            };
-            self.tabs[self.active_tab].title = format!("{} - {}", short, cwd);
-        }
-    }
 }
 
 // ─── Environment / PATH helpers ──────────────────────────────────────────────
@@ -3605,7 +3732,7 @@ fn run_startup_command(command: &str) {
     sess.buf.write_str("\n");
     let (_cont, foreground, _su) = sess.shell.execute_single_command(command, &mut sess.buf);
     if let Some(fp) = foreground {
-        let _ = sess.shell.wait_foreground_blocking(fp, &mut sess.buf);
+        sess.fg_proc = Some(fp);
     }
 }
 
@@ -4016,6 +4143,7 @@ impl Shell {
                     return (
                         true,
                         Some(ForegroundProcess {
+                            filter_progress: false,
                             tid,
                             pipe_id,
                             stdin_pipe,
@@ -4189,6 +4317,15 @@ impl Shell {
                     let pipe_id = anyos_std::shell::create_job_pipe();
                     let stdin_pipe = anyos_std::shell::create_job_pipe();
 
+                    // A split pane can be narrower than the window that created it.
+                    anyos_std::env::set("COLUMNS", &buf.cols.to_string());
+                    anyos_std::env::set("LINES", &buf.visible_rows.to_string());
+                    let progress_args = if redirect.is_none() && buf.capture.is_none() {
+                        activity::lxe_args(&path, full_args)
+                    } else {
+                        None
+                    };
+                    let full_args = progress_args.as_deref().unwrap_or(full_args);
                     let tid = process::spawn_piped_full(&path, full_args, pipe_id, stdin_pipe);
                     if tid == u32::MAX {
                         ipc::pipe_close(pipe_id);
@@ -4207,6 +4344,7 @@ impl Shell {
                             return (
                                 true,
                                 Some(ForegroundProcess {
+                                    filter_progress: progress_args.is_some(),
                                     tid,
                                     pipe_id,
                                     stdin_pipe,
@@ -4220,6 +4358,7 @@ impl Shell {
                         return (
                             true,
                             Some(ForegroundProcess {
+                                filter_progress: progress_args.is_some(),
                                 tid,
                                 pipe_id,
                                 stdin_pipe,
@@ -4470,6 +4609,7 @@ impl Shell {
     ) -> Option<ForegroundProcess> {
         match anyos_std::shell::run_pipeline_err(line, &self.cwd, &mut self.pipe_counter) {
             Ok(r) => Some(ForegroundProcess {
+                filter_progress: false,
                 tid: r.last_tid,
                 pipe_id: r.display_pipe,
                 stdin_pipe: 0,
@@ -4795,8 +4935,7 @@ impl Shell {
             self.cwd = String::from("/");
             anyos_std::env::set("PWD", "/");
             fs::chdir("/");
-            app().update_tab_title_from_cwd();
-            update_tab_labels();
+            buf.cwd_title = Some(String::from("/ - /"));
             return;
         }
 
@@ -4844,8 +4983,8 @@ impl Shell {
         self.cwd = new_path;
         anyos_std::env::set("PWD", &self.cwd);
         fs::chdir(&self.cwd);
-        app().update_tab_title_from_cwd();
-        update_tab_labels();
+        let short = self.cwd.rsplit('/').next().unwrap_or(&self.cwd);
+        buf.cwd_title = Some(activity::caption(&format!("{} - {}", short, self.cwd)));
     }
 
     /// Execute `su`. If password is given as argument, authenticate immediately.
@@ -6148,136 +6287,168 @@ fn get_pane_rect(app: &TerminalApp, pane_id: PaneId) -> Rect {
     area
 }
 
-/// Poll all sessions in the active tab for foreground process output.
+/// Poll background tabs too. An unread pipe can block an otherwise healthy transfer.
 fn poll_fg_processes(app: &mut TerminalApp) {
-    let tab = &mut app.tabs[app.active_tab];
+    let now = anyos_std::sys::uptime_ms();
     let mut ids = Vec::new();
-    tab.root.collect_pane_ids(&mut ids);
-
-    for pane_id in ids {
-        let sess = match tab.root.find_session_mut(pane_id) {
-            Some(s) => s,
-            None => continue,
-        };
-
-        if let Some(ref mut fp) = sess.fg_proc {
-            let mut read_buf = [0u8; 512];
-            if fp.pipe_id != 0 {
-                loop {
-                    let n = ipc::pipe_read(fp.pipe_id, &mut read_buf);
-                    if n == 0 || n == u32::MAX {
-                        break;
-                    }
-                    if let Ok(s) = core::str::from_utf8(&read_buf[..n as usize]) {
-                        if let Some(ref mut redir) = fp.redirect {
-                            write_redirect(redir, s);
-                        } else {
-                            sess.buf.current_fg = COLOR_FG;
-                            sess.buf.write_str(s);
-                        }
-                    }
-                    sess.dirty = true;
-                }
-            }
-
-            let status = process::try_waitpid(fp.tid);
-            if status == process::STOPPED {
-                // Process was stopped externally (SIGTSTP from another source)
-                // Move to stopped jobs list
-                let tid = fp.tid;
-                let pipe_id = fp.pipe_id;
-                let stdin_pipe = fp.stdin_pipe;
-                let extra_pipes = fp.extra_pipes.clone();
-                let cmd = fp.command.clone();
-                sess.fg_proc = None;
-                sess.buf.write_str("\n");
-                let job_id = sess.shell.next_job_id;
-                sess.shell.next_job_id += 1;
-                sess.shell.bg_jobs.push(BackgroundJob {
-                    job_id,
-                    tid,
-                    command: cmd,
-                    finished: false,
-                    exit_code: 0,
-                    stopped: true,
-                    pipe_id,
-                    stdin_pipe,
-                    extra_pipes,
-                });
-                sess.buf.current_fg = COLOR_DIM;
-                let msg = format!("[{}]  Stopped\n", job_id);
-                sess.buf.write_str(&msg);
-                // Abort any pending chain when a process is stopped
-                sess.shell.pending_chain.clear();
-                sess.show_prompt();
-                sess.dirty = true;
+    let mut changed = false;
+    for tab in &mut app.tabs {
+        ids.clear();
+        tab.root.collect_pane_ids(&mut ids);
+        for &pane_id in &ids {
+            let Some(sess) = tab.root.find_session_mut(pane_id) else {
                 continue;
+            };
+            if sess.fg_proc.is_none() && sess.buf.activity.tid != 0 {
+                // Ctrl+C and Ctrl+Z remove the foreground process in the key handler.
+                sess.buf.finish_child(false, now);
             }
-            if status != process::STILL_RUNNING {
-                if fp.pipe_id != 0 {
-                    loop {
-                        let n = ipc::pipe_read(fp.pipe_id, &mut read_buf);
-                        if n == 0 || n == u32::MAX {
-                            break;
-                        }
-                        if let Ok(s) = core::str::from_utf8(&read_buf[..n as usize]) {
-                            if let Some(ref mut redir) = fp.redirect {
-                                write_redirect(redir, s);
-                            } else {
-                                sess.buf.current_fg = COLOR_FG;
-                                sess.buf.write_str(s);
-                            }
-                        }
+            poll_session(sess, app.focused, now);
+            if let Some(fp) = &sess.fg_proc {
+                sess.buf.activity.start(fp.tid, &fp.command);
+            }
+            sess.buf.activity.publish(pane_id, now);
+            if pane_id == tab.active_pane_id {
+                if let Some(title) = sess.buf.cwd_title.take() {
+                    if !tab.manual_title {
+                        tab.title = title;
                     }
                 }
-                let pipe_id = fp.pipe_id;
-                let stdin_pipe_id = fp.stdin_pipe;
-                let extra_pipes: Vec<u32> = fp.extra_pipes.clone();
-                let exit_code = status;
-                sess.fg_proc = None;
-                if pipe_id != 0 {
-                    ipc::pipe_close(pipe_id);
-                }
-                if stdin_pipe_id != 0 {
-                    ipc::pipe_close(stdin_pipe_id);
-                }
-                for &p in &extra_pipes {
-                    ipc::pipe_close(p);
-                }
+            }
+        }
+        if tab.displayed != tab.caption() {
+            tab.displayed = String::from(tab.caption());
+            changed = true;
+        }
+    }
+    let title = app
+        .tabs
+        .get(app.active_tab)
+        .and_then(|t| t.root.find_session(t.active_pane_id))
+        .map(|s| s.buf.activity.title.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Terminal");
+    if app.window_title != title {
+        app.window_title = String::from(title);
+        anyui::Control::from_id(app.win_id).set_text(title);
+    }
+    if changed {
+        set_tab_labels(app);
+    }
+}
 
-                if exit_code != 0 && exit_code != u32::MAX {
-                    sess.buf.current_fg = COLOR_DIM;
-                    let msg = format!("Process exited with code {}\n", exit_code);
-                    sess.buf.write_str(&msg);
-                }
+fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize) -> bool {
+    if fp.pipe_id == 0 {
+        return false;
+    }
+    let mut bytes = [0u8; 2048];
+    let mut changed = false;
+    for _ in 0..limit {
+        let n = ipc::pipe_read(fp.pipe_id, &mut bytes);
+        if n == 0 || n == u32::MAX {
+            break;
+        }
+        let data = &bytes[..n as usize];
+        if let Some(ref mut redir) = fp.redirect {
+            if let Ok(s) = core::str::from_utf8(data) {
+                write_redirect(redir, s);
+            }
+        } else {
+            buf.child_bytes(data, fp.filter_progress);
+            changed = true;
+        }
+    }
+    changed
+}
 
-                // Resume pending command chain (&&, ||, ;) if there are
-                // remaining commands.  The exit code of the just-finished
-                // process determines whether && / || branches are taken.
-                if !sess.shell.pending_chain.is_empty() {
-                    sess.shell.chain_last_success = exit_code == 0;
-                    let (cont, new_fg, _su) = sess.shell.resume_pending_chain(&mut sess.buf);
-                    if let Some(fp) = new_fg {
-                        sess.fg_proc = Some(fp);
-                    } else {
-                        // Chain finished — show prompt
-                        if !cont {
-                            // "exit" in chain — handled by caller
-                        }
-                        sess.show_prompt();
-                    }
-                    sess.dirty = true;
-                    continue;
-                }
+fn poll_session(sess: &mut Session, focused: bool, now: u32) {
+    let Some(fp) = &mut sess.fg_proc else { return };
+    sess.buf.activity.start(fp.tid, &fp.command);
+    // Bound a noisy producer's work per timer tick.
+    sess.dirty |= read_child(fp, &mut sess.buf, 16);
+    let status = process::try_waitpid(fp.tid);
+    if status == process::STOPPED {
+        // Process was stopped externally (SIGTSTP from another source)
+        // Move to stopped jobs list
+        let tid = fp.tid;
+        let pipe_id = fp.pipe_id;
+        let stdin_pipe = fp.stdin_pipe;
+        let extra_pipes = fp.extra_pipes.clone();
+        let cmd = fp.command.clone();
+        sess.fg_proc = None;
+        sess.buf.finish_child(false, now);
+        sess.buf.write_str("\n");
+        let job_id = sess.shell.next_job_id;
+        sess.shell.next_job_id += 1;
+        sess.shell.bg_jobs.push(BackgroundJob {
+            job_id,
+            tid,
+            command: cmd,
+            finished: false,
+            exit_code: 0,
+            stopped: true,
+            pipe_id,
+            stdin_pipe,
+            extra_pipes,
+        });
+        sess.buf.current_fg = COLOR_DIM;
+        let msg = format!("[{}]  Stopped\n", job_id);
+        sess.buf.write_str(&msg);
+        // Abort any pending chain when a process is stopped
+        sess.shell.pending_chain.clear();
+        sess.show_prompt();
+        sess.dirty = true;
+        return;
+    }
+    if status != process::STILL_RUNNING {
+        read_child(fp, &mut sess.buf, usize::MAX);
+        sess.buf.finish_child(status != 0, now);
+        let pipe_id = fp.pipe_id;
+        let stdin_pipe_id = fp.stdin_pipe;
+        let extra_pipes: Vec<u32> = fp.extra_pipes.clone();
+        let exit_code = status;
+        sess.fg_proc = None;
+        if pipe_id != 0 {
+            ipc::pipe_close(pipe_id);
+        }
+        if stdin_pipe_id != 0 {
+            ipc::pipe_close(stdin_pipe_id);
+        }
+        for &p in &extra_pipes {
+            ipc::pipe_close(p);
+        }
 
+        if exit_code != 0 && exit_code != u32::MAX {
+            sess.buf.current_fg = COLOR_DIM;
+            let msg = format!("Process exited with code {}\n", exit_code);
+            sess.buf.write_str(&msg);
+        }
+
+        // Resume pending command chain (&&, ||, ;) if there are
+        // remaining commands.  The exit code of the just-finished
+        // process determines whether && / || branches are taken.
+        if !sess.shell.pending_chain.is_empty() {
+            sess.shell.chain_last_success = exit_code == 0;
+            let (cont, new_fg, _su) = sess.shell.resume_pending_chain(&mut sess.buf);
+            if let Some(fp) = new_fg {
+                sess.fg_proc = Some(fp);
+            } else {
+                // Chain finished — show prompt
+                if !cont {
+                    // "exit" in chain — handled by caller
+                }
                 sess.show_prompt();
-                sess.dirty = true;
-
-                // Notify when command finishes (only when window is in background)
-                if !app.focused {
-                    anyui::show_notification("Terminal", "Befehl abgeschlossen", None, 3000);
-                }
             }
+            sess.dirty = true;
+            return;
+        }
+
+        sess.show_prompt();
+        sess.dirty = true;
+
+        // Notify when command finishes (only when window is in background)
+        if !focused {
+            anyui::show_notification("Terminal", "Befehl abgeschlossen", None, 3000);
         }
     }
 }
@@ -6416,6 +6587,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                             ipc::pipe_write(stdin_pipe, b"\n");
                             ipc::pipe_close(stdin_pipe);
                             sess.fg_proc = Some(ForegroundProcess {
+                                filter_progress: false,
                                 tid,
                                 pipe_id,
                                 stdin_pipe: 0,
@@ -6856,13 +7028,16 @@ fn do_reverse_search_in_active_session() {
 }
 
 fn update_tab_labels() {
-    let a = app();
+    set_tab_labels(app());
+}
+
+fn set_tab_labels(a: &TerminalApp) {
     let mut labels = String::new();
     for (i, tab) in a.tabs.iter().enumerate() {
         if i > 0 {
             labels.push('|');
         }
-        labels.push_str(&tab.title);
+        labels.push_str(tab.caption());
     }
     let tab_bar = get_tab_bar();
     tab_bar.set_text(&labels);
@@ -6926,7 +7101,8 @@ fn show_rename_tab_dialog(win_id: u32) {
                 let name = name.trim();
                 if !name.is_empty() {
                     let a = app();
-                    a.tabs[a.active_tab].title = String::from(name);
+                    a.tabs[a.active_tab].title = activity::caption(name);
+                    a.tabs[a.active_tab].manual_title = true;
                     update_tab_labels();
                 }
             }
@@ -7915,7 +8091,8 @@ fn main() {
 
     // Compute initial grid size from canvas (using profile font size)
     let (init_cw, init_ch) = cell_dims_for_font(active_profile.font_size);
-    let cols = (init_w.saturating_sub(TEXT_PAD as u32 * 2) / init_cw as u32) as usize;
+    let cols = (init_w.saturating_sub(TEXT_PAD as u32 * 2 + SCROLLBAR_WIDTH) / init_cw as u32)
+        .max(1) as usize;
     let rows = (canvas_h.saturating_sub(TEXT_PAD as u32 * 2) / init_ch as u32) as usize;
 
     anyos_std::env::set("COLUMNS", &format!("{}", cols));
@@ -7924,6 +8101,7 @@ fn main() {
     // Initialize app state (needed before show_prompt which calls app())
     let mut term_app = TerminalApp {
         win_id: win.id(),
+        window_title: String::from("Terminal"),
         canvas_w: init_w,
         canvas_h: canvas_h,
         tabs: Vec::new(),
@@ -7982,6 +8160,8 @@ fn main() {
                 root,
                 active_pane_id: active_pane,
                 title: st.title.clone(),
+                manual_title: st.manual_title,
+                displayed: String::new(),
             });
         }
     } else {
@@ -8002,6 +8182,8 @@ fn main() {
             },
             active_pane_id: 1,
             title: String::from("Tab 1"),
+            manual_title: false,
+            displayed: String::new(),
         };
         term_app.tabs.push(first_tab);
     }
