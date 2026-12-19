@@ -416,6 +416,14 @@ fn expr_component_hint(ctx: &LowerCtx, expr: &Expr) -> u32 {
             _ => 4,
         },
         Expr::FloatLit(_) | Expr::IntLit(_) | Expr::BoolLit(_) => 1,
+        Expr::Binary(lhs, BinOp::Mul, rhs) => {
+            let left = expr_component_hint(ctx, lhs);
+            let right = expr_component_hint(ctx, rhs);
+            match (left, right) {
+                (16, 4) | (9, 3) => right,
+                _ => left,
+            }
+        }
         Expr::Binary(lhs, _, _) => expr_component_hint(ctx, lhs),
         _ => 4,
     }
@@ -443,6 +451,20 @@ fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
 
             let a = lower_expr(ctx, lhs)?;
             let b = lower_expr(ctx, rhs)?;
+            // A matrix occupies consecutive column registers. Multiplying
+            // matrices transforms each column of the right-hand operand.
+            if matches!(op, BinOp::Mul) && left_comp == right_comp && matches!(left_comp, 9 | 16) {
+                let columns = if left_comp == 16 { 4 } else { 3 };
+                let result = ctx.alloc_regs(columns);
+                for i in 0..columns {
+                    ctx.insts.push(if columns == 4 {
+                        Inst::MatMul4(result + i, a, b + i)
+                    } else {
+                        Inst::MatMul3(result + i, a, b + i)
+                    });
+                }
+                return Ok(result);
+            }
             let r = ctx.temp();
             let inst = match op {
                 BinOp::Add => Inst::Add(r, a, b),

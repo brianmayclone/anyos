@@ -782,3 +782,45 @@ fn terrain_fast_path_matches_the_interpreter_with_shadows_fog_and_normal_maps() 
         }
     }
 }
+
+#[test]
+fn matrix_products_transform_all_columns_before_applying_the_vertex() {
+    let p = compile(
+        "uniform mat4 scale; uniform mat4 shift; attribute vec4 pos;
+        void main(){gl_Position=scale*shift*pos;}",
+        GL_VERTEX_SHADER,
+    )
+    .unwrap();
+    let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+    let matrices = [
+        [2., 0., 0., 0.],
+        [0., 3., 0., 0.],
+        [0., 0., 4., 0.],
+        [0., 0., 0., 1.],
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [5., 6., 7., 1.],
+    ];
+    exec.execute(&p, &[[1., 2., 3., 1.]], &matrices, None, |_, _, _| [0.; 4]);
+    assert_eq!(exec.position, [12., 24., 40., 1.]);
+}
+
+#[test]
+fn mat3_products_preserve_the_column_layout_in_a_local_matrix() {
+    let p = compile(
+        "uniform mat3 scale; uniform mat3 shift;
+        void main(){mat3 m=scale*shift;vec3 v=m*vec3(1.,2.,1.);gl_FragColor=vec4(v,1.);}",
+        GL_FRAGMENT_SHADER,
+    )
+    .unwrap();
+    let matrices = [
+        [2., 0., 0., 0.],
+        [0., 3., 0., 0.],
+        [0., 0., 1., 0.],
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [5., 6., 1., 0.],
+    ];
+    assert_eq!(pixel(&p, &matrices), [12., 24., 1., 1.]);
+}
