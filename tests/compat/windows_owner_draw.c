@@ -22,6 +22,7 @@ API(int) MoveWindow(H, int, int, int, int, int);
 API(int) UpdateWindow(H);
 API(H) GetDC(H);
 API(int) ReleaseDC(H, H);
+API(int) GetTextMetricsA(H, int *);
 API(int) GetTextMetricsW(H, int *);
 API(int) GetTextExtentPoint32W(H, Text, int, int *);
 API(int) InvalidateRect(H, const int *, int);
@@ -85,6 +86,17 @@ void mainCRTStartup(void) {
     if (!dc || !GetTextMetricsW(dc, metrics) || metrics[0] <= 0 ||
         !GetTextExtentPoint32W(dc, L"Sample", 6, extent) || extent[0] <= 0 || extent[1] <= 0)
         ExitProcess(6);
+    int ansi[15];
+    ansi[14] = 123456;
+    if (GetTextMetricsA(dc, NULL) || !GetTextMetricsA(dc, ansi) || ansi[14] != 123456)
+        ExitProcess(61);
+    for (unsigned i = 0; i < 11; ++i)
+        if (ansi[i] != metrics[i]) ExitProcess(62);
+    const uint8_t *a = (const uint8_t *)ansi, *w = (const uint8_t *)metrics;
+    for (unsigned i = 0; i < 4; ++i)
+        if (a[44 + i] != w[44 + i * 2]) ExitProcess(63);
+    for (unsigned i = 0; i < 5; ++i)
+        if (a[48 + i] != w[52 + i]) ExitProcess(64);
     if (!ReleaseDC(root, dc) || !MoveWindow(root, 120, 110, 340, 170, 1))
         ExitProcess(7);
     dc = GetDC(root);

@@ -661,6 +661,7 @@ int WIN(GetTextMetricsW, 8) GetTextMetricsW(u32 dc, TextMetrics *out) {
     }
     return metrics(dc, out);
 }
+#include "../textmetrics.h"
 int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
     if (!s || !out || n < 0 || n > 65535) {
         SetLastError(87);

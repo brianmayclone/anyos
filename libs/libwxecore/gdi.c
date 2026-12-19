@@ -1201,6 +1201,7 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
                      .struck = o->strikeout, .family = 0x30, .charset = o->charset};
   return 1;
 }
+#include "textmetrics.h"
 IMPORT void SetLastError(unsigned);
 
 // HRGNs share the generation and deletion rules of GDI objects. They

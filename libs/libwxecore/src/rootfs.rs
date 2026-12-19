@@ -1889,6 +1889,7 @@ gdi32.dll!CreateDCW=forward:wxegdi.dll!CreateDCW
 gdi32.dll!WxeDrawTextMask=anyui:window:text-mask
 gdi32.dll!CreateFontW=forward:wxegdi.dll!CreateFontW
 gdi32.dll!GetTextMetricsW=forward:wxegdi.dll!GetTextMetricsW
+gdi32.dll!GetTextMetricsA=forward:wxegdi.dll!GetTextMetricsA
 gdi32.dll!WxeGetDisplayCaps=anyui:profile:display-caps
 user32.dll!WxeRegisterClassA=wxe-ui:class:register-a
 user32.dll!WxeRegisterClassW=wxe-ui:class:register-w
