@@ -1,6 +1,6 @@
-//! Fetch/XHR text bridge. The host supplies transport, never origin policy.
+//! Fetch/XHR bridge. The host supplies transport, never origin policy.
 //! This subset sends no credentials and supports simple CORS requests.
-//! Preflight, credentialed CORS and scripted redirects fail closed.
+//! Preflight and scripted redirects fail closed.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -290,15 +290,22 @@ fn request_headers(
     Some(headers)
 }
 
-fn cors_allows(headers: &[(String, String)], expected: &str) -> bool {
-    let mut values = headers
-        .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case("access-control-allow-origin"));
-    let Some((_, allowed)) = values.next() else {
+// Fetch §3.3.5. Even when the isolated transport has no credentials, the
+// request mode determines whether the server may share its response.
+fn cors_allows(headers: &[(String, String)], expected: &str, include: bool) -> bool {
+    let single = |key: &str| {
+        let mut values = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(key));
+        let (_, value) = values.next()?;
+        values.next().is_none().then_some(value.trim_matches([' ', '\t']))
+    };
+    let Some(origin) = single("access-control-allow-origin") else {
         return false;
     };
-    let allowed = allowed.trim();
-    values.next().is_none() && (allowed == "*" || allowed == expected)
+    if include {
+        origin == expected && single("access-control-allow-credentials") == Some("true")
+    } else {
+        origin == "*" || origin == expected
+    }
 }
 
 pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Reply> {
@@ -344,7 +351,8 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
     let no_cors = options.mode == "no-cors";
     if port == 0
         || (source.starts_with("https://") && scheme == "http")
-        || (cross_origin && (options.mode == "same-origin" || options.include_credentials))
+        || (cross_origin && options.mode == "same-origin")
+        || (cross_origin && no_cors && options.include_credentials)
     {
         return None;
     }
@@ -397,7 +405,7 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
                 response: ScriptResponse::default(),
             });
         }
-        if !cors_allows(&response.headers, &source) {
+        if !cors_allows(&response.headers, &source, options.include_credentials) {
             return None;
         }
     }
@@ -579,6 +587,54 @@ mod tests {
     }
 
     #[test]
+    fn cors_include_mode_requires_exact_opt_in_for_fetch_and_xhr() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/index.html";
+        runtime.set_script_transport(base, |req| {
+            assert!(req.cross_origin);
+            assert_eq!(req.origin.as_deref(), Some("https://example.test"));
+            assert!(req.headers.is_empty());
+            if req.method == "POST" {
+                assert_eq!(req.body, [255, 0, 7]);
+            }
+            let mut headers = vec![
+                ("Access-Control-Allow-Origin".into(), "https://example.test".into()),
+                ("Access-Control-Allow-Credentials".into(), "true".into()),
+                ("Set-Cookie".into(), "hidden".into()),
+            ];
+            match req.url.as_str() {
+                "https://assets.test/allowed" => {}
+                "https://assets.test/duplicate" => headers.push(headers[1].clone()),
+                "https://assets.test/wildcard" => headers[0].1 = "*".into(),
+                "https://assets.test/wrong" => headers[1].1 = "True".into(),
+                _ => panic!("unexpected transport URL"),
+            }
+            Some(ScriptResponse { status: 200, body: vec![0,255], headers, ..ScriptResponse::default() })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const root = "https://assets.test/";
+            window.rejected = 0;
+            fetch(root + "allowed", {method:"POST", credentials:"include",
+                body:new Uint8Array([255,0,7])}).then(r => {
+                window.visible = r.status + "/" + r.headers.has("Set-Cookie");
+            });
+            for (const name of ["duplicate", "wildcard", "wrong"])
+                fetch(root+name, {credentials:"include"}).catch(() => window.rejected++);
+            const xhr = new XMLHttpRequest();
+            xhr.open("GET", root + "allowed");
+            xhr.withCredentials = true;
+            xhr.responseType = "arraybuffer";
+            xhr.send();
+            window.received = new Uint8Array(xhr.response)[1];
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("visible").to_js_string(), "200/false");
+        assert_eq!(win.get_property("received").to_number(), 255.);
+        assert_eq!(win.get_property("rejected").to_number(), 3.);
+    }
+
+    #[test]
     fn cors_uses_document_origin_filters_headers_and_keeps_opaque_responses_empty() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
@@ -595,7 +651,7 @@ mod tests {
                 "https://example.test".into(),
             );
             match req.url.as_str() {
-                "https://assets.test/allowed" => headers.push(allow),
+                "https://assets.test/allowed" | "https://assets.test/credentials" => headers.push(allow),
                 "https://assets.test/opaque" | "https://assets.test/denied" => {}
                 "https://assets.test/duplicate" => headers.extend([allow.clone(), allow]),
                 _ => panic!("unexpected transport URL {}", req.url),
