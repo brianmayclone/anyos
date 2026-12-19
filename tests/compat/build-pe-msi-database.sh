@@ -14,6 +14,8 @@ printf '%s\n' 'MsiCreateRecord @17 NONAME' 'MsiRecordGetFieldCount @115 NONAME' 
     'MsiRecordSetStringW @125 NONAME' 'MsiRecordClearData @167 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiDatabaseGetPrimaryKeysW @26 NONAME' 'MsiGetPropertyA @73 NONAME' \
     'MsiOpenPackageW @94 NONAME' 'MsiSetPropertyW @145 NONAME' >>"$work/msi.def"
+printf '%s\n' 'MsiFormatRecordW @171 NONAME' 'MsiProcessMessage @103 NONAME' \
+    'MsiSetExternalUIW @137 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiInstallProductW @88 NONAME' 'MsiConfigureProductExW @190 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
     'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \

@@ -20,6 +20,10 @@ IMPORT unsigned MsiDatabaseGetPrimaryKeysW(unsigned, const Unit *, unsigned *);
 IMPORT unsigned MsiGetPropertyA(unsigned, const char *, char *, unsigned *);
 IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);
 IMPORT unsigned MsiSetPropertyW(unsigned, const Unit *, const Unit *);
+typedef int (*MessageHandler)(void *, unsigned, const Unit *);
+IMPORT MessageHandler MsiSetExternalUIW(MessageHandler, unsigned, void *);
+IMPORT int MsiProcessMessage(unsigned, unsigned, unsigned);
+IMPORT unsigned MsiFormatRecordW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiRecordGetStringW(unsigned, unsigned, Unit *, unsigned *);
 IMPORT unsigned MsiDatabaseIsTablePersistentW(unsigned, const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -113,6 +117,34 @@ static void key_names(unsigned db) {
     if (MsiCloseHandle(record))
         ExitProcess(54);
 }
+static unsigned notifications;
+static int show(void *ctx, unsigned type, const Unit *message) {
+    if (ctx != &notifications || type != 0x04000000 || !same(message, L"status 7, -13"))
+        ExitProcess(60);
+    if (MsiSetExternalUIW(0, 0, 0) != show)
+        ExitProcess(61);
+    ++notifications;
+    return 2;
+}
+static void messages(unsigned package) {
+    unsigned record = MsiCreateRecord(2);
+    if (!record || MsiRecordSetStringW(record, 0, L"status [1], [2]{ [Missing]}") ||
+        MsiRecordSetStringW(record, 1, L"[Flag]") || MsiRecordSetInteger(record, 2, -13))
+        ExitProcess(62);
+    Unit text[64];
+    unsigned n = 0;
+    if (MsiFormatRecordW(package, record, text, &n) != 234 || n != 13)
+        ExitProcess(63);
+    ++n;
+    if (MsiFormatRecordW(package, record, text, &n) || !same(text, L"status 7, -13"))
+        ExitProcess(64);
+    if (MsiSetExternalUIW(show, 1u << 4, &notifications) ||
+        MsiProcessMessage(package, 0x03000000, record) || notifications ||
+        MsiProcessMessage(package, 0x04000000, record) != 2 || notifications != 1 ||
+        MsiProcessMessage(package, 0x04000000, record) || MsiCloseHandle(record) ||
+        MsiFormatRecordW(package, record, text, &n) != 6)
+        ExitProcess(65);
+}
 static void ansi(void) {
     unsigned package, n = 0;
     char text[39];
@@ -122,9 +154,11 @@ static void ansi(void) {
     ++n;
     if (MsiGetPropertyA(package, "ProductCode", text, &n) || n != 38 || text[0] != '{' ||
         text[37] != '}' || text[38] || MsiSetPropertyW(package, L"Flag", L"7") ||
-        MsiGetPropertyA(package, "Flag", text, &n) || n != 1 || text[0] != '7' || text[1] ||
-        MsiCloseHandle(package))
+        MsiGetPropertyA(package, "Flag", text, &n) || n != 1 || text[0] != '7' || text[1])
         ExitProcess(56);
+    messages(package);
+    if (MsiCloseHandle(package))
+        ExitProcess(57);
 }
 void mainCRTStartup(void) {
     ansi();

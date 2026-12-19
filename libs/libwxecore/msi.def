@@ -16,6 +16,7 @@ EXPORTS
     MsiLocateComponentW @90
     MsiOpenDatabaseW @92
     MsiOpenPackageW @94
+    MsiProcessMessage @103
     MsiQueryFeatureStateW @111
     MsiQueryProductStateW @113
     MsiRecordGetFieldCount @115
@@ -32,6 +33,7 @@ EXPORTS
     MsiViewFetch @160
     MsiDatabaseIsTablePersistentW @165
     MsiRecordClearData @167
+    MsiFormatRecordW @171
     MsiGetComponentPathW @173
     MsiApplyPatchW @175
     MsiGetPatchInfoW @179
