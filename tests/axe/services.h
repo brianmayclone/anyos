@@ -127,20 +127,26 @@ static jobject app_context(JNIEnv *e, jobject thread, jobject loader,
   jobject info = (*e)->NewObject(e, c, ctor);
   if (!info || (*e)->ExceptionCheck(e))
     return NULL;
-  const char *package = "com.beemdevelopment.aegis";
+  if (twofas) {
+    const char *device = "/data/user/0/com.twofasapp/device";
+    if (syscall(__NR_mkdirat, AT_FDCWD, device, 0700) != 0 ||
+        !set_string_field(e, c, info, "deviceProtectedDataDir", device))
+      return NULL;
+  }
+  const char *package = twofas ? "com.twofasapp" : "com.beemdevelopment.aegis";
   if (!set_string_field(e, c, info, "dataDir",
-                        "/data/user/0/com.beemdevelopment.aegis") ||
+                        twofas ? "/data/user/0/com.twofasapp" : "/data/user/0/com.beemdevelopment.aegis") ||
       !set_string_field(e, c, info, "credentialProtectedDataDir",
-                        "/data/user/0/com.beemdevelopment.aegis") ||
+                        twofas ? "/data/user/0/com.twofasapp" : "/data/user/0/com.beemdevelopment.aegis") ||
       !set_string_field(e, c, info, "packageName", package) ||
       !set_string_field(e, c, info, "processName", package) ||
       !set_string_field(e, c, info, "className",
-                        "com.beemdevelopment.aegis.AegisApplication") ||
+                        twofas ? "com.twofasapp.App" : "com.beemdevelopment.aegis.AegisApplication") ||
       !set_string_field(e, c, info, "sourceDir", paths[0]) ||
       !set_string_field(e, c, info, "publicSourceDir", paths[0]) ||
       !set_int_field(e, c, info, "uid", getuid()) ||
-      !set_int_field(e, c, info, "minSdkVersion", 23) ||
-      !set_int_field(e, c, info, "targetSdkVersion", 36))
+      !set_int_field(e, c, info, "minSdkVersion", twofas ? 28 : 23) ||
+      !set_int_field(e, c, info, "targetSdkVersion", twofas ? 37 : 36))
     return NULL;
   jclass cc = (*e)->FindClass(e, "android/content/res/CompatibilityInfo");
   if (!cc)
@@ -256,13 +262,13 @@ static int check_application(JNIEnv *env, jobject thread, jobject loader,
   if (!fetch)
     return 0;
   jstring axe_title =
-      (*env)->CallObjectMethod(env, objects[0], fetch, (jint)0x7f130030);
+      (*env)->CallObjectMethod(env, objects[0], fetch, (jint)(twofas ? 0x7f120023 : 0x7f130030));
   if (!axe_title || (*env)->ExceptionCheck(env))
     return 0;
   const char *txt = (*env)->GetStringUTFChars(env, axe_title, NULL);
   if (!txt)
     return 0;
-  int mismatch = __builtin_strcmp(txt, "Aegis");
+  int mismatch = __builtin_strcmp(txt, twofas ? "2FAS Auth" : "Aegis");
   (*env)->ReleaseStringUTFChars(env, axe_title, txt);
   if (mismatch)
     return 0;
@@ -310,6 +316,15 @@ static int check_startup(JNIEnv *env, jobject thread, jobject application) {
   (*env)->SetObjectField(env, thread, initial_app, application);
   if ((*env)->ExceptionCheck(env))
     return 0;
+  if (twofas) {
+    jmethodID init = (*env)->GetStaticMethodID(env, registry_class, "initializeProvider",
+                                               "(Ljava/lang/Object;Ljava/lang/Object;)V");
+    if (!init) return 0;
+    (*env)->CallStaticVoidMethod(env, registry_class, init, thread, application);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    const char ready[] = "AXE_PROVIDER_ATTACHED\n";
+    write(1, ready, sizeof ready - 1);
+  }
   jmethodID oncreate = (*env)->GetMethodID(env, ct, "onCreate", "()V");
   if (!oncreate)
     return 0;
@@ -318,6 +333,7 @@ static int check_startup(JNIEnv *env, jobject thread, jobject application) {
     return 0;
   const char born[] = "AXE_APP_ONCREATE_OK\n";
   write(1, born, sizeof born - 1);
+  if (twofas) return 1;
   jmethodID registered = (*env)->GetStaticMethodID(env, registry_class,
                                                    "startupRegistered", "()Z");
   if (!registered)

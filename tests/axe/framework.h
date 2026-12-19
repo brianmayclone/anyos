@@ -227,6 +227,8 @@ static jboolean get_bool(JNIEnv *e, jclass c, jstring k, jboolean def) {
   return read_bool(find_prop(e, c, k), def);
 }
 static int register_props(JNIEnv *env) {
+  extern int register_os_properties(JNIEnv *) __asm__("_ZN7android36register_android_os_SystemPropertiesEP7_JNIEnv");
+  if (twofas && register_os_properties(env)<0) return 0;
   JNINativeMethod methods[] = {
       {"native_find", "(Ljava/lang/String;)J", find_prop},
       {"native_get", "(J)Ljava/lang/String;", read_prop},
@@ -243,11 +245,70 @@ static int register_props(JNIEnv *env) {
          (*env)->RegisterNatives(env, c, methods,
                                  sizeof methods / sizeof methods[0]) == JNI_OK;
 }
+// AXE does not expose host sensors. Android still constructs its manager
+// when an app asks about a missing accelerometer. Keep an empty inventory
+// locally, without connecting to a global native sensorservice.
+static jclass sensor_type;
+static void sensors_init(JNIEnv *env, jclass type) {
+  jclass c = (*env)->FindClass(env, "android/hardware/Sensor");
+  if (c) sensor_type = (*env)->NewGlobalRef(env, c);
+}
+static jlong sensors_open(JNIEnv *env, jclass type, jstring package) {
+  if (!sensor_type || !package) {
+    exception(env, "java/lang/IllegalStateException", "No sensor context");
+    return 0;
+  }
+  return 1; // One process-local inventory.
+}
+static jboolean sensor_at(JNIEnv *env, jclass type, jlong token, jobject dst,
+                          jint index) {
+  if (token != 1 || index < 0 || !dst ||
+      !(*env)->IsInstanceOf(env, dst, sensor_type))
+    exception(env, "java/lang/IllegalArgumentException", "Invalid sensor query");
+  return JNI_FALSE;
+}
+static int register_sensors(JNIEnv *env) {
+  JNINativeMethod methods[] = {
+    {"nativeClassInit", "()V", (void *)sensors_init},
+    {"nativeCreate", "(Ljava/lang/String;)J", (void *)sensors_open},
+    {"nativeGetSensorAtIndex", "(JLandroid/hardware/Sensor;I)Z", (void *)sensor_at},
+  };
+  jclass c = (*env)->FindClass(env, "android/hardware/SystemSensorManager");
+  return c && (*env)->RegisterNatives(env, c, methods,
+                                    sizeof methods / sizeof methods[0]) == JNI_OK;
+}
+// ViewRootImpl eagerly asks for a compositor session even for bitmap-only
+// rendering. There is no SurfaceFlinger here. Leave the client pointer null.
+// The software renderer never creates SurfaceControl children or GPU layers.
+static jlong no_compositor(JNIEnv *e, jclass type) { return 0; }
+static int software_window(JNIEnv *e) {
+  jclass c = (*e)->FindClass(e, "android/view/SurfaceSession");
+  JNINativeMethod methods[] = {{"nativeCreate", "()J", no_compositor}};
+  return c && (*e)->RegisterNatives(e, c, methods, 1) == JNI_OK;
+}
 static int check_constructors(JNIEnv *env, jobject loader, jmethodID load,
                               jobject objects[2], const char *const entry[2]) {
   if (!register_queue(env) || !register_log(env) || !register_props(env))
     goto failure;
   extern void init_android_graphics(void);
+  if (twofas) {
+    extern int surface(JNIEnv *) __asm__("_ZN7android29register_android_view_SurfaceEP7_JNIEnv");
+    extern int control(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceControlEP7_JNIEnv");
+    extern int session(JNIEnv *) __asm__("_ZN7android36register_android_view_SurfaceSessionEP7_JNIEnv");
+    extern int channel(JNIEnv *) __asm__("_ZN7android34register_android_view_InputChannelEP7_JNIEnv");
+    extern int keys(JNIEnv *) __asm__("_ZN7android37register_android_view_KeyCharacterMapEP7_JNIEnv");
+    extern int buffer(JNIEnv *) __asm__("_Z40register_android_hardware_HardwareBufferP7_JNIEnv");
+    extern int parcel(JNIEnv *) __asm__("_ZN7android26register_android_os_ParcelEP7_JNIEnv");
+    extern int watch(JNIEnv *) __asm__("_ZN7android32register_android_os_FileObserverEP7_JNIEnv");
+    extern int cursor(JNIEnv *) __asm__("_ZN7android38register_android_database_CursorWindowEP7_JNIEnv");
+    extern int sql_global(JNIEnv *) __asm__("_ZN7android38register_android_database_SQLiteGlobalEP7_JNIEnv");
+    extern int sql_debug(JNIEnv *) __asm__("_ZN7android37register_android_database_SQLiteDebugEP7_JNIEnv");
+    extern int sql(JNIEnv *) __asm__("_ZN7android42register_android_database_SQLiteConnectionEP7_JNIEnv");
+    if (parcel(env)<0 || surface(env)<0 || control(env)<0 || session(env)<0 ||
+        !software_window(env) || channel(env)<0 || keys(env)<0 || buffer(env)<0 || !register_sensors(env) || watch(env)<0 || cursor(env)<0 || sql_global(env)<0 ||
+        sql_debug(env)<0 || sql(env)<0 || (*env)->ExceptionCheck(env))
+      return 0;
+  }
   extern int register_android_graphics_classes(JNIEnv *);
   extern int register_ref(JNIEnv *) __asm__(
       "_ZN7android52register_com_android_internal_util_VirtualRefBasePtrEP7_"

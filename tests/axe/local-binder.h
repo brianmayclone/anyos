@@ -52,6 +52,12 @@ static void flush(JNIEnv *e, jclass c) { ax_flush(ax_ipc_self()); }
 static jlong clear(void) { return ax_clear(ax_ipc_self()); }
 static void restore(jlong token) { ax_restore(ax_ipc_self(), token); }
 
+extern void ax_set_policy(void *, jint) __asm__(
+    "_ZN7android14IPCThreadState19setStrictModePolicyEi");
+extern jint ax_get_policy(void *) __asm__(
+    "_ZNK7android14IPCThreadState19getStrictModePolicyEv");
+static void set_policy(jint mask) { ax_set_policy(ax_ipc_self(), mask); }
+static jint get_policy(void) { return ax_get_policy(ax_ipc_self()); }
 static int register_local(JNIEnv *env) {
   local_class = AIBinder_Class_define("org.anyos.axe.LocalBinder", local_create,
                                       local_destroy, local_transact);
@@ -68,6 +74,8 @@ static int register_local(JNIEnv *env) {
   const char done[] = "AXE_BINDER_NDK_OK local lifecycle and ping\n";
   write(1, done, sizeof done - 1);
   JNINativeMethod methods[] = {
+      {"setThreadStrictModePolicy", "(I)V", set_policy},
+      {"getThreadStrictModePolicy", "()I", get_policy},
       {"flushPendingCommands", "()V", flush},
       {"clearCallingIdentity", "()J", clear},
       {"restoreCallingIdentity", "(J)V", restore},

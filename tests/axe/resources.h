@@ -222,7 +222,7 @@ static int register_trace(JNIEnv *e) {
   return c && (*e)->RegisterNatives(e, c, &def, 1) == JNI_OK;
 }
 
-enum { SYSTEM_MANAGER = 10, MAX_MANAGERS = 4 };
+enum { SYSTEM_MANAGER = 10, MAX_MANAGERS = 16 };
 static AxManager managers[MAX_MANAGERS];
 static atomic_int manager_state[MAX_MANAGERS], next_manager;
 static int valid_manager(jlong id, int state) {
@@ -502,6 +502,36 @@ static jint attr(JNIEnv *e, jclass c, jlong id, jlong token, jint key,
     return -1;
   return cookie;
 }
+static jint resource_identifier(JNIEnv *e, jclass c, jlong id, jstring name,
+                                jstring type, jstring package) {
+  if (!name || !valid_manager(id, 2)) return 0;
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  if (!table) return 0;
+  jstring parts[] = {name, type, package};
+  const jchar *text[3] = {NULL};
+  jsize sizes[3] = {0};
+  uint32_t result = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!parts[i]) continue;
+    sizes[i] = (*e)->GetStringLength(e, parts[i]);
+    if (sizes[i] > 4096) goto done;
+    text[i] = (*e)->GetStringChars(e, parts[i], NULL);
+    if (!text[i]) goto done;
+  }
+  result = ax_identifier(table, text[0], sizes[0], text[1], sizes[1], text[2], sizes[2], NULL);
+done:
+  for (int i = 0; i < 3; i++)
+    if (text[i]) (*e)->ReleaseStringChars(e, parts[i], text[i]);
+  return result;
+}
+static jstring resource_package(JNIEnv *e, jclass c, jlong id, jint resid) {
+  if (!valid_manager(id, 2)) return NULL;
+  const void *table = ax_resources(&managers[id - SYSTEM_MANAGER], false);
+  AxResourceName r = {0};
+  if (!table || !ax_name(table, resid, false, &r) || !r.package || r.package_len > 65535)
+    return NULL;
+  return (*e)->NewString(e, r.package, r.package_len);
+}
 static jstring resource_type(JNIEnv *e, jclass c, jlong id, jint resid) {
   if (!valid_manager(id, 2)) {
     exception(e, "java/lang/IllegalStateException", "Unknown asset manager");
@@ -585,6 +615,135 @@ static AxParser *xml_parser(JNIEnv *e, jlong id) {
   if (!xml_tree(e, atomic_load(&parser_owner[n])))
     return NULL;
   return parsers + n;
+}
+// Route Android's AssetManager.open and AssetInputStream to the same pinned
+// package as the XML loader.
+static jmethodID stream_method(JNIEnv *e, const char *name, const char *type) {
+  return (*e)->GetStaticMethodID(e, registry_class, name, type);
+}
+static jobject asset_fd(JNIEnv *e, jclass c, jlong id, jstring name, jlongArray range) {
+  if (!registry_class || !valid_manager(id, 2) || id == SYSTEM_MANAGER || !name)
+    return NULL;
+  jmethodID m = stream_method(e, "assetFd", "(Ljava/lang/String;[J)Ljava/lang/Object;");
+  return m ? (*e)->CallStaticObjectMethod(e, registry_class, m, name, range) : NULL;
+}
+// Android 14 HWUI consumes an android::Asset* from AssetInputStream for
+// drawable decoding. Use the same libandroidfw manager and authenticated ZIP
+// as ResTable. Keep a bounded set of live pointers for JNI stream operations.
+typedef struct AxAsset AxAsset;
+struct AxAsset {
+  const struct {
+    void (*destroy)(AxAsset *);
+    void (*release)(AxAsset *);
+    long (*read)(AxAsset *, void *, size_t);
+    long (*seek)(AxAsset *, long, int);
+    void *close, *buffer, *incfs_buffer;
+    long (*length)(AxAsset *);
+    long (*remaining)(AxAsset *);
+  } *ops;
+};
+extern AxAsset *ax_nonasset(AxManager *, int, const char *, int)
+    __asm__("_ZN7android12AssetManager12openNonAssetEiPKcNS_5Asset10AccessModeE");
+extern AxAsset *ax_open(AxManager *, const char *, int)
+    __asm__("_ZN7android12AssetManager4openEPKcNS_5Asset10AccessModeE");
+#define AX_STREAM_LIMIT 32
+static _Atomic(jlong) live_assets[AX_STREAM_LIMIT];
+static _Atomic(jlong) *stream_acquire(JNIEnv *e, jlong h) {
+  for (int i = 0; h > 0 && i < AX_STREAM_LIMIT; ++i) {
+    jlong expected = h;
+    if (atomic_compare_exchange_strong(live_assets+i, &expected, -1))
+      return live_assets+i;
+  }
+  exception(e, "java/io/IOException", "Closed or busy asset");
+  return NULL;
+}
+static jlong stream_nonasset(JNIEnv *e, jclass c, jlong id, jint cookie, jstring name, jint mode) {
+  if (!valid_manager(id, 2) || !name || mode < 0 || mode > 3 ||
+      cookie < 0 || cookie > 2 || (id == SYSTEM_MANAGER && cookie != 1))
+    goto missing;
+  const char *path = (*e)->GetStringUTFChars(e, name, NULL);
+  if (!path) return 0;
+  bool valid = path[0] && path[0] != '/' && (*e)->GetStringUTFLength(e, name) <= 512;
+  for (int i = 0; valid && path[i]; ++i)
+    if (path[i] == '\\' || (path[i] == '.' && path[i+1] == '.')) valid = false;
+  AxAsset *asset = NULL;
+  if (valid) {
+    AxManager *manager = managers + (id - SYSTEM_MANAGER);
+    asset = cookie ? ax_nonasset(manager, cookie, path, mode) : ax_open(manager, path, mode);
+  }
+  (*e)->ReleaseStringUTFChars(e, name, path);
+  if (!asset) goto missing;
+  if (asset->ops->length(asset) <= (8 << 20)) {
+    for (int i = 0; i < AX_STREAM_LIMIT; ++i) {
+      jlong expected = 0;
+      if (atomic_compare_exchange_strong(live_assets+i, &expected, (jlong)asset))
+        return (jlong)asset;
+    }
+  }
+  asset->ops->release(asset);
+  exception(e, "java/io/IOException", "Asset stream limit");
+  return 0;
+missing:
+  exception(e, "java/io/FileNotFoundException", "Missing package asset");
+  return 0;
+}
+static jlong stream_open(JNIEnv *e, jclass c, jlong id, jstring name, jint mode) {
+  return stream_nonasset(e,c,id,0,name,mode);
+}
+static void stream_close(JNIEnv *e, jclass c, jlong h) {
+  _Atomic(jlong) *slot = stream_acquire(e,h);
+  if (!slot) return;
+  AxAsset *asset = (AxAsset *)h;
+  asset->ops->release(asset);
+  atomic_store(slot,0);
+}
+static jlong stream_size(JNIEnv *e, jlong h, jboolean remaining) {
+  _Atomic(jlong) *slot = stream_acquire(e,h);
+  if (!slot) return 0;
+  AxAsset *a = (AxAsset *)h;
+  jlong n = remaining ? a->ops->remaining(a) : a->ops->length(a);
+  atomic_store(slot,h);
+  return n;
+}
+static jlong stream_length(JNIEnv *e, jclass c, jlong h) {
+  return stream_size(e,h,JNI_FALSE);
+}
+static jlong stream_remaining(JNIEnv *e, jclass c, jlong h) {
+  return stream_size(e,h,JNI_TRUE);
+}
+static jlong stream_seek(JNIEnv *e, jclass c, jlong h, jlong offset, jint mode) {
+  _Atomic(jlong) *slot = stream_acquire(e,h);
+  if (!slot) return -1;
+  AxAsset *a = (AxAsset *)h;
+  jlong pos = a->ops->seek(a, offset, mode < 0 ? 0 : mode == 0 ? 1 : 2);
+  atomic_store(slot,h);
+  return pos;
+}
+static jint stream_byte(JNIEnv *e, jclass c, jlong h) {
+  _Atomic(jlong) *slot = stream_acquire(e,h);
+  if (!slot) return -1;
+  AxAsset *a = (AxAsset *)h;
+  unsigned char b;
+  int result = a->ops->read(a,&b,1) == 1 ? b : -1;
+  atomic_store(slot,h);
+  return result;
+}
+static jint stream_read(JNIEnv *e, jclass c, jlong h, jbyteArray buf, jint off, jint len) {
+  if (!buf || off < 0 || len < 0 || off > (*e)->GetArrayLength(e,buf) - len) {
+    exception(e, "java/lang/IndexOutOfBoundsException", "Invalid asset buffer");
+    return -1;
+  }
+  if (!len) return 0;
+  _Atomic(jlong) *slot = stream_acquire(e,h);
+  if (!slot) return -1;
+  AxAsset *a = (AxAsset *)h;
+  jbyte scratch[4096];
+  long n = a->ops->read(a,scratch,len > 4096 ? 4096 : len);
+  atomic_store(slot,h);
+  if (n < 0) exception(e, "java/io/IOException", "Asset read failed");
+  if (n <= 0) return -1;
+  (*e)->SetByteArrayRegion(e,buf,off,n,scratch);
+  return n;
 }
 static jlong xml_open(JNIEnv *e, jclass c, jlong id, jint cookie,
                       jstring path) {
@@ -1259,7 +1418,18 @@ static int check_theme(JNIEnv *e) {
   JNINativeMethod methods[] = {
       {"nativeResolveAttrs", "(JJII[I[I[I[I)Z", resolve_attrs},
       {"nativeRetrieveAttributes", "(JJ[I[I[I)Z", xml_retrieve},
+      {"nativeGetResourcePackageName", "(JI)Ljava/lang/String;", resource_package},
+      {"nativeGetResourceIdentifier", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", resource_identifier},
       {"nativeGetResourceName", "(JI)Ljava/lang/String;", resource_name},
+      {"nativeOpenAssetFd", "(JLjava/lang/String;[J)Landroid/os/ParcelFileDescriptor;", asset_fd},
+      {"nativeOpenNonAsset", "(JILjava/lang/String;I)J", stream_nonasset},
+      {"nativeOpenAsset", "(JLjava/lang/String;I)J", stream_open},
+      {"nativeAssetDestroy", "(J)V", stream_close},
+      {"nativeAssetGetLength", "(J)J", stream_length},
+      {"nativeAssetGetRemainingLength", "(J)J", stream_remaining},
+      {"nativeAssetSeek", "(JJI)J", stream_seek},
+      {"nativeAssetReadChar", "(J)I", stream_byte},
+      {"nativeAssetRead", "(J[BII)I", stream_read},
       {"nativeOpenXmlAsset", "(JILjava/lang/String;)J", xml_open},
       {"nativeGetResourceTypeName", "(JI)Ljava/lang/String;", resource_type},
       {"nativeApplyStyle", "(JJIIJ[IJJ)V", typed_array},
@@ -1334,7 +1504,12 @@ static int check_assets(JNIEnv *e) {
   static const uint16_t label[] = u"com.beemdevelopment.aegis:string/app_name";
   static const uint16_t layout[] =
       u"com.beemdevelopment.aegis:layout/activity_main";
-  if (!t ||
+  static const uint16_t twofas_label[] = u"com.twofasapp:string/android__app_name";
+  if (twofas) {
+    if (!t || !lookup_id(t, twofas_label, sizeof twofas_label / 2 - 1,
+                         0x7f120023, e, apk, fetch, "2FAS Auth") || !check_theme(e))
+      return 0;
+  } else if (!t ||
       !lookup_id(t, label, sizeof label / 2 - 1, 0x7f130030, e, apk, fetch,
                  "Aegis") ||
       !lookup_id(t, layout, sizeof layout / 2 - 1, 0x7f0c0023, e, apk, fetch,
@@ -1345,7 +1520,7 @@ static int check_assets(JNIEnv *e) {
   if ((*e)->ExceptionCheck(e) || atomic_load(&apks[0].state) != 3)
     return 0;
   const char done[] = "AXE_RESOURCES_OK app_name activity_main theme\n";
-  write(1, done, sizeof done - 1);
+  if (!twofas) write(1, done, sizeof done - 1);
   return 1;
 }
 // Exercise Android's system resource bootstrap, including the framework

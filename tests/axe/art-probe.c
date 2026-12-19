@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #ifdef AXE_AEGIS
+static bool twofas;
 #include "framework.h"
 #include "local-binder.h"
 #include "profile.h"
@@ -13,16 +14,20 @@
 
 #include "activity.h"
 
-// This profile uses the F-Droid build. A package name alone is not
+// Each launch profile is pinned to one release. A package name alone is not
 // sufficient to identify the APK, even when bypassing the Store CLI.
 extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
 extern void *malloc(size_t);
 extern void free(void *);
 static bool verified_store_apk(const char *path) {
-  const size_t size = 6869856;
-  static const unsigned char expected[] =
+  const size_t size = twofas ? 61500372 : 6869856;
+  static const unsigned char aegis[] =
       "\x0e\xec\xec\x45\xde\x0d\xa3\xff\x13\x58\x00\x4b\x51\xe2\x96\x0d"
       "\x91\x78\x55\x16\x43\xa6\xed\x44\xf6\x49\x6e\xa9\xec\x99\x9c\x19";
+  static const unsigned char upstream[] =
+      "\xa2\xfc\xf2\x6b\x49\x95\xe3\xad\xd7\x8b\x55\x08\xd3\xd4\x34\xeb"
+      "\xff\xff\x1e\x83\x9a\xd0\xed\xee\x27\xa4\xd2\x69\xf0\xca\x17\x39";
+  const unsigned char *expected = twofas ? upstream : aegis;
   int fd = syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
   if (fd < 0)
     return false;
@@ -62,6 +67,8 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   } profiles[] = {
     {"com.beemdevelopment.aegis", "/system/app/Aegis/Aegis.apk",
      {"com.beemdevelopment.aegis.AegisApplication", "com.beemdevelopment.aegis.ui.MainActivity"}},
+    {"org.anyos.axe.upstream.twofas", "/system/app/AXEStore2/AXEStore2.apk",
+     {"com.twofasapp.App", "com.twofasapp.ui.main.StartActivity"}},
 #include "profiles.h"
   };
   size_t profile = 0;
@@ -70,15 +77,15 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   // Never construct a class path or native library path from a request.
   extern char *getenv(const char *);
 #ifdef AXE_RELEASE
-  // Production images contain only the Store runtime. Fixture profiles,
-  // upstream test APKs and synthetic records are private test artifacts.
   if (!getenv("AXE_FRAME_FD") || !getenv("AXE_PACKAGE") ||
-      __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.fdroid.aegis"))
+      (__builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.fdroid.aegis") &&
+       __builtin_strcmp(getenv("AXE_PACKAGE"), "org.anyos.axe.upstream.twofas")))
     _exit(64);
 #endif
   if (getenv("AXE_FRAME_FD")) {
     const char *package = getenv("AXE_PACKAGE");
     if (!package) _exit(64);
+    twofas = !__builtin_strcmp(package, "org.anyos.axe.upstream.twofas");
     if (!__builtin_strcmp(package, "org.anyos.axe.fdroid.aegis")) {
       diagnostic = false;
       paths[0] = "/system/app/AXEStore/AXEStore.apk";
@@ -90,6 +97,12 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
         ++profile;
       if (profile == count)
         _exit(64);
+      if (twofas) {
+        diagnostic = false;
+        paths[0] = profiles[profile].apk;
+        if (!verified_store_apk(paths[0])) _exit(65);
+        write(1, "AXE_PACKAGE_VERIFIED\n", 21);
+      }
     }
   }
 #endif
@@ -183,13 +196,16 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   jmethodID ctor =
       (*env)->GetMethodID(env, path_loader, "<init>",
-                          "(Ljava/lang/String;Ljava/lang/ClassLoader;)V");
+                          "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V");
   if (!ctor)
     goto failure;
   jstring apk = (*env)->NewStringUTF(env, profile ? profiles[profile].apk : paths[0]);
   if (!apk)
     goto failure;
-  jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, NULL);
+  jstring search = twofas ? (*env)->NewStringUTF(env,
+      "/system/app/AXEStore2/AXEStore2.apk!/lib/x86_64") : NULL;
+  if (twofas && !search) goto failure;
+  jobject loader = (*env)->NewObject(env, path_loader, ctor, apk, search, NULL);
   if (!loader || (*env)->ExceptionCheck(env))
     goto failure;
   jmethodID load = (*env)->GetMethodID(env, path_loader, "loadClass",
@@ -198,7 +214,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     goto failure;
   // Constructor-only compatibility probes stop before application attach.
   // Never reuse the Aegis resources, profile or vault for another app.
-  if (profile) {
+  if (profile && !twofas) {
     jobject instances[2];
     if (!check_constructors(env, loader, load, instances, profiles[profile].classes))
       goto failure;
@@ -249,8 +265,8 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
     const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
     write(1, aegis_ok, sizeof aegis_ok - 1);
   }
-  jobject objects[2], file, key;
-  if (!check_vault(env, loader, load, account, &file, &key) ||
+  jobject objects[2], file = NULL, key = NULL;
+  if ((!twofas && !check_vault(env, loader, load, account, &file, &key)) ||
       !check_constructors(env, loader, load, objects, profiles[profile].classes))
     goto failure;
   jobject thread = check_activity_thread(env);
@@ -258,7 +274,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
       !check_system_resources(env) || !check_context(env, thread) ||
       !check_application(env, thread, loader, objects) ||
       !check_startup(env, thread, objects[0]) ||
-      !attach_activity(env, thread, objects[0], objects[1], file, key))
+      !attach_activity(env, thread, objects[0], objects[1], file, key, NULL))
     goto failure;
 #endif
   _exit(0);

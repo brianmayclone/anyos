@@ -21,7 +21,7 @@ if(ANYOS_AXE_RUNTIME)
             "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
             "${Python3_EXECUTABLE}" "${AXE_BUILD_SCRIPT}" "${AXE_DEST}"
     DEPENDS "${AXE_BUILD_SCRIPT}" "${AXE_SOURCE}/art.py" "${AXE_SOURCE}/art-probe.c"
-            "${AXE_SOURCE}/LocalRegistry.java" "${AXE_SOURCE}/hwui.sha256"
+            "${AXE_SOURCE}/LocalRegistry.java" "${AXE_SOURCE}/SessionKeys.java" "${AXE_SOURCE}/hwui.sha256"
             "${AXE_SOURCE}/NOTICE.md" "${AXE_SOURCE}/runtime.files" ${AXE_HEADERS}
     COMMENT "Staging the verified Android 14 userspace and license notices for AXE"
     VERBATIM

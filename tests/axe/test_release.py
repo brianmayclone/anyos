@@ -20,7 +20,7 @@ def check(root):
         if name.endswith(".apk"):
             assert name == "system/framework/framework-res.apk"
     for name in ("runtime.apex", "system/bin/aegis-probe", "system/app/Aegis/Aegis.apk",
-                 "system/app/TwoFas/TwoFas.apk", "store/AXEStore.apk"):
+                 "system/app/TwoFas/TwoFas.apk", "store/AXEStore.apk", "store/AXEStore2.apk"):
         assert not (root / name).exists(), name
     print(f"PASS {len(entries)} pinned AXE runtime outputs and notices")
 

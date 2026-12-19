@@ -10,7 +10,10 @@ import java.util.List;
 
 /** Binder services private to the synthetic test process. */
 public final class LocalRegistry implements InvocationHandler, Runnable {
+    private final Map<Object,Object> networkCallbacks = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicInteger networkId = new java.util.concurrent.atomic.AtomicInteger();
     private final Map<String, Object> services = new LinkedHashMap<>();
+    private final Map<String, Integer> componentStates = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Object, Object> receivers = new LinkedHashMap<>();
     private static LocalRegistry activity;
     private static LocalRegistry shortcuts;
@@ -33,6 +36,14 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object endpoint = base.getConstructor().newInstance();
         LocalRegistry registry = new LocalRegistry(endpoint, name);
         if (name.equals("android.os.IServiceManager")) {
+            if (TWO_FAS) registry.services.put("content", endpoint("android.content.IContentService"));
+            if (TWO_FAS) registry.services.put("input_method", endpoint("com.android.internal.view.IInputMethodManager"));
+            if (TWO_FAS) registry.services.put("connectivity", endpoint("android.net.IConnectivityManager"));
+            if (TWO_FAS) registry.services.put("jobscheduler", endpoint("android.app.job.IJobScheduler"));
+            registry.services.put("uimode", endpoint("android.app.IUiModeManager"));
+            registry.services.put("thermalservice", endpoint("android.os.IThermalService"));
+            registry.services.put("power", endpoint("android.os.IPowerManager"));
+            registry.services.put("appops", endpoint("com.android.internal.app.IAppOpsService"));
             registry.services.put("notification", endpoint("android.app.INotificationManager"));
             registry.services.put("window", endpoint("android.view.IWindowManager"));
             registry.services.put("display", endpoint("android.hardware.display.IDisplayManager"));
@@ -52,21 +63,85 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
 
     // This profile advertises no optional Android package features.
     private static final Map<String, Integer> features = java.util.Collections.emptyMap();
+    private static final boolean TWO_FAS = "org.anyos.axe.upstream.twofas".equals(System.getenv("AXE_PACKAGE"));
+    private static final String APP_ID = TWO_FAS ? "com.twofasapp" : "com.beemdevelopment.aegis";
+    private static final String LAUNCHER = TWO_FAS ? "com.twofasapp.ui.main.StartActivity" : "com.beemdevelopment.aegis.ui.MainActivity";
     private static volatile Object appInfo;
     public static void registerApplication(Object app) {
         appInfo = app;
     }
 
+    // Android installs direct-boot content providers before Application.onCreate.
+    // Use the packaged provider with its manifest authority, not a Play service.
+    private static Object startupProvider, androidxProvider;
+    private static final Map<String,Object> providers = new LinkedHashMap<>();
+    public static void initializeProvider(Object thread, Object app) throws Exception {
+        if (!TWO_FAS || startupProvider != null) throw new IllegalStateException();
+        SessionKeys.install();
+        SessionKeys.verify();
+        registerApplication(Class.forName("android.content.Context")
+                .getMethod("getApplicationInfo").invoke(app));
+        Class<?> data = Class.forName("android.app.ActivityThread$AppBindData");
+        java.lang.reflect.Constructor<?> ctor = data.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Object binding = ctor.newInstance();
+        java.lang.reflect.Field field = data.getDeclaredField("appInfo");
+        field.setAccessible(true);
+        field.set(binding, appInfo);
+        field = data.getDeclaredField("processName");
+        field.setAccessible(true);
+        field.set(binding, APP_ID);
+        field = thread.getClass().getDeclaredField("mBoundApplication");
+        field.setAccessible(true);
+        field.set(thread, binding);
+        startupProvider = installProvider(app, "com.google.firebase.provider.FirebaseInitProvider",
+                ".firebaseinitprovider", 100, true);
+        androidxProvider = installProvider(app, "androidx.startup.InitializationProvider",
+                ".androidx-startup", 0, false);
+    }
+    private static Object installProvider(Object app, String name, String suffix, int order,
+                                        boolean direct) throws Exception {
+        Class<?> pi = Class.forName("android.content.pm.ProviderInfo");
+        Object info = pi.getConstructor().newInstance();
+        pi.getField("name").set(info, name);
+        pi.getField("authority").set(info, APP_ID + suffix);
+        pi.getField("packageName").set(info, APP_ID);
+        pi.getField("applicationInfo").set(info, appInfo);
+        pi.getField("exported").setBoolean(info, false);
+        pi.getField("directBootAware").setBoolean(info, direct);
+        pi.getField("initOrder").setInt(info, order);
+        if (suffix.equals(".androidx-startup")) {
+            Class<?> bundle = Class.forName("android.os.Bundle");
+            Object metadata = bundle.getConstructor().newInstance();
+            Method put = bundle.getMethod("putString", String.class, String.class);
+            String[] initializers = {
+                "androidx.work.WorkManagerInitializer",
+                "androidx.emoji2.text.EmojiCompatInitializer",
+                "androidx.lifecycle.ProcessLifecycleInitializer",
+                "androidx.profileinstaller.ProfileInstallerInitializer",
+                "okhttp3.internal.platform.PlatformInitializer"
+            };
+            for (String init : initializers) put.invoke(metadata, init, "androidx.startup");
+            pi.getField("metaData").set(info, metadata);
+        }
+        providers.put(name, info);
+        Class<?> provider = Class.forName(name, true, app.getClass().getClassLoader());
+        Object instance = provider.getConstructor().newInstance();
+        provider.getMethod("attachInfo", Class.forName("android.content.Context"), pi)
+                .invoke(instance, app, info);
+        return instance;
+    }
     private Object serviceInfo(Object component) throws Exception {
         Class<?> c = component.getClass();
         String pkg = (String)c.getMethod("getPackageName").invoke(component);
         String name = (String)c.getMethod("getClassName").invoke(component);
-        if (!"com.beemdevelopment.aegis".equals(pkg)) return null;
+        if (!APP_ID.equals(pkg)) return null;
         boolean tile = name.equals(pkg+".services.LaunchAppTileService") ||
                 name.equals(pkg+".services.LaunchScannerTileService");
         boolean camera = name.equals("androidx.camera.core.impl.MetadataHolderService");
         boolean room = name.equals("androidx.room.MultiInstanceInvalidationService");
-        if (!tile && !camera && !room) return null;
+        boolean firebase = TWO_FAS && name.equals("com.google.firebase.components.ComponentDiscoveryService");
+        if (!tile && !camera && !room && !firebase) return null;
         Class<?> type = Class.forName("android.content.pm.ServiceInfo");
         Object info = type.getConstructor().newInstance();
         type.getField("name").set(info, name);
@@ -75,11 +150,40 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         type.getField("enabled").setBoolean(info, !camera);
         type.getField("exported").setBoolean(info, tile);
         type.getField("directBootAware").setBoolean(info, room);
+        if (firebase) {
+            type.getField("directBootAware").setBoolean(info, true);
+            Class<?> bundle = Class.forName("android.os.Bundle");
+            Object metadata = bundle.getConstructor().newInstance();
+            Method put = bundle.getMethod("putString", String.class, String.class);
+            String[] registrars = {
+                "com.google.firebase.messaging.FirebaseMessagingKtxRegistrar",
+                "com.google.firebase.messaging.FirebaseMessagingRegistrar",
+                "com.google.firebase.crashlytics.FirebaseCrashlyticsKtxRegistrar",
+                "com.google.firebase.crashlytics.CrashlyticsRegistrar",
+                "com.google.firebase.sessions.FirebaseSessionsRegistrar",
+                "com.google.firebase.installations.FirebaseInstallationsKtxRegistrar",
+                "com.google.firebase.installations.FirebaseInstallationsRegistrar",
+                "com.google.firebase.FirebaseCommonKtxRegistrar",
+                "com.google.firebase.datatransport.TransportRegistrar",
+            };
+            for (String registrar : registrars) {
+                put.invoke(metadata, "com.google.firebase.components:" + registrar,
+                        "com.google.firebase.components.ComponentRegistrar");
+            }
+            type.getField("metaData").set(info, metadata);
+        }
         if (tile) type.getField("permission").set(info, "android.permission.BIND_QUICK_SETTINGS_TILE");
         return info;
     }
 
+    private final Map<Object,List<String>> settingsObservers = new java.util.IdentityHashMap<>();
+    private Object inputClient;
+    private Object inputConnection;
     private Object controller;
+    private int orientation = -1;
+    private int nightMode;
+    private final java.util.List<Object> contrastCallbacks = new java.util.ArrayList<>();
+    private static volatile boolean interactive = true;
     // One fixed logical display for the software renderer.
     private static final int WIDTH = 360;
     private static final int HEIGHT = 640;
@@ -128,6 +232,15 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     private static boolean drained;
     @Override public void run() { drained = true; }
     private static int frameIndex;
+    private static Object timer;
+    private static boolean nextFrame;
+    private static void collectFrame() throws Exception {
+        Class<?> api = Class.forName("android.os.Handler");
+        if ((Boolean) api.getMethod("hasMessages", int.class).invoke(timer, 0)) {
+            api.getMethod("removeMessages", int.class).invoke(timer, 0);
+            nextFrame = true;
+        }
+    }
     // Android 14's software timer submits an empty VsyncEventData, which
     // FrameData rejects. Drive the pending callbacks from the host refresh
     // instead, with one timeline and a monotonic presentation deadline.
@@ -136,10 +249,10 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object owner = choreographer.getMethod("getInstance").invoke(null);
         java.lang.reflect.Field field = choreographer.getDeclaredField("mHandler");
         field.setAccessible(true);
-        Object handler = field.get(owner);
-        Class<?> api = Class.forName("android.os.Handler");
-        if (!(Boolean) api.getMethod("hasMessages", int.class).invoke(handler, 0)) return;
-        api.getMethod("removeMessages", int.class).invoke(handler, 0);
+        timer = field.get(owner);
+        collectFrame();
+        if (!nextFrame) return;
+        nextFrame = false;
         Class<?> data = Class.forName("android.view.DisplayEventReceiver$VsyncEventData");
         java.lang.reflect.Constructor<?> create = data.getDeclaredConstructor();
         create.setAccessible(true);
@@ -177,6 +290,9 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             throw new IllegalStateException("Android main Looper stopped");
         }
         for (int i = 0; i < 128 && !drained; i++) {
+            // Dispatch at most one frame per host refresh. Composition can
+            // schedule another software timer while handling the current one.
+            collectFrame();
             if (!(Boolean) loopOnce.invoke(null, mainLooper, identity, -1)) {
                 throw new IllegalStateException("Android message queue stopped");
             }
@@ -186,6 +302,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     public static boolean dispatch(Object activity, int kind, int x, int y) throws Exception {
         Class<?> type = Class.forName("android.app.Activity");
         if (kind == 2 || kind == 3) {
+            interactive = kind == 2;
             type.getMethod("onWindowFocusChanged", boolean.class).invoke(activity, kind == 2);
             return true;
         }
@@ -224,6 +341,12 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     // Detached views have no AttachInfo drawing time. Suppress layout
     // animations on this CPU-only profile so that they cannot remain at t=0.
     private static void reduceMotion(Object node) throws Exception {
+        if (TWO_FAS) {
+            // Software display has neither an audio route nor a vibrator.
+            Class<?> view = Class.forName("android.view.View");
+            view.getMethod("setSoundEffectsEnabled", boolean.class).invoke(node, false);
+            view.getMethod("setHapticFeedbackEnabled", boolean.class).invoke(node, false);
+        }
         Class<?> group = Class.forName("android.view.ViewGroup");
         if (!group.isInstance(node)) return;
         // RecyclerView defers item transitions until its first attached
@@ -240,6 +363,39 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Method child = group.getMethod("getChildAt", int.class);
         for (int i = 0; i < count; i++) reduceMotion(child.invoke(node, i));
     }
+    private static Object viewRoot;
+    private static void set(Object owner, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(owner, value);
+    }
+    private static void attachView(Object activity, Object decor) throws Exception {
+        Class<?> context = Class.forName("android.content.Context");
+        Class<?> display = Class.forName("android.view.Display");
+        Class<?> session = Class.forName("android.view.IWindowSession");
+        Class<?> layout = Class.forName("android.view.WindowLayout");
+        Class<?> root = Class.forName("android.view.ViewRootImpl");
+        Object binder = endpoint(session.getName());
+        Object windowSession = binder.getClass().getMethod("queryLocalInterface", String.class)
+            .invoke(binder, session.getName());
+        Object screen = context.getMethod("getDisplay").invoke(activity);
+        viewRoot = root.getConstructor(context, display, session, layout)
+            .newInstance(activity, screen, windowSession, layout.getConstructor().newInstance());
+        set(viewRoot, "mView", decor);
+        set(viewRoot, "mWidth", WIDTH);
+        set(viewRoot, "mHeight", HEIGHT);
+        java.lang.reflect.Field field = root.getDeclaredField("mAttachInfo");
+        field.setAccessible(true);
+        Object info = field.get(viewRoot);
+        set(info, "mRootView", decor);
+        set(info, "mWindowVisibility", 0);
+        set(info, "mHasWindowFocus", interactive);
+        Class<?> view = Class.forName("android.view.View");
+        Method attach = view.getDeclaredMethod("dispatchAttachedToWindow", info.getClass(), int.class);
+        attach.setAccessible(true);
+        attach.invoke(decor, info, 0);
+        if (!(Boolean)view.getMethod("isAttachedToWindow").invoke(decor)) throw new IllegalStateException();
+    }
     public static boolean checkDecor(Object activity) throws Exception {
         Class<?> activityClass = Class.forName("android.app.Activity");
         Object window = activityClass.getMethod("getWindow").invoke(activity);
@@ -251,6 +407,8 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         int contentId = Class.forName("android.R$id").getField("content").getInt(null);
         Object content = view.getMethod("findViewById", int.class).invoke(decor, contentId);
         if (!Class.forName("android.view.ViewGroup").isInstance(content)) return false;
+        if (TWO_FAS && SECONDARY.equals(activity.getClass().getName()) && viewRoot == null)
+            attachView(activity, decor);
         Class<?> spec = Class.forName("android.view.View$MeasureSpec");
         Method exact = spec.getMethod("makeMeasureSpec", int.class, int.class);
         int mode = spec.getField("EXACTLY").getInt(null);
@@ -366,22 +524,47 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             api.getMethod("close").invoke(parser);
         }
     }
-    // Android resources are binary XML entries in the two pinned read-only APKs.
     public static byte[] readXml(int cookie, String path) throws java.io.IOException {
         if ((cookie != 1 && cookie != 2) || !path.startsWith("res/") || !path.endsWith(".xml")
                 || path.contains("..")) throw new java.io.IOException("Not an XML asset");
-        String apk = cookie == 1 ? "/system/framework/framework-res.apk"
+        return readZip(cookie, path, 262144);
+    }
+    private static String packagePath(int cookie) {
+        return cookie == 1 ? "/system/framework/framework-res.apk"
+                : TWO_FAS ? "/system/app/AXEStore2/AXEStore2.apk"
                 : "org.anyos.axe.fdroid.aegis".equals(System.getenv("AXE_PACKAGE"))
                 ? "/system/app/AXEStore/AXEStore.apk" : "/system/app/Aegis/Aegis.apk";
+    }
+    public static Object assetFd(String name, long[] range) throws Exception {
+        if (range == null || range.length < 2 || name.isEmpty() || name.length() > 512
+                || name.startsWith("/") || name.contains("..") || name.contains("\\") || name.indexOf(0) >= 0)
+            throw new java.io.FileNotFoundException("Invalid asset");
+        File apk = new File(packagePath(2));
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
+            java.util.zip.ZipEntry entry = zip.getEntry("assets/" + name);
+            if (entry == null || entry.isDirectory() || entry.getMethod() != java.util.zip.ZipEntry.STORED)
+                throw new java.io.FileNotFoundException("Missing or compressed asset");
+            long offset = (Long)entry.getClass().getMethod("getDataOffset").invoke(entry);
+            if (offset < 0 || entry.getSize() < 0 || entry.getSize() > apk.length() - offset)
+                throw new java.io.FileNotFoundException("Invalid package offset");
+            range[0] = offset;
+            range[1] = entry.getSize();
+            Class<?> type = Class.forName("android.os.ParcelFileDescriptor");
+            return type.getMethod("open", File.class, int.class).invoke(null, apk, type.getField("MODE_READ_ONLY").getInt(null));
+        }
+    }
+    private static byte[] readZip(int cookie, String path, int limit) throws java.io.IOException {
+        String apk = packagePath(cookie);
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk)) {
             java.util.zip.ZipEntry entry = zip.getEntry(path);
-            if (entry == null || entry.getSize() < 8 || entry.getSize() > 262144) {
-                throw new java.io.IOException("Invalid XML asset");
+            if (entry == null) throw new java.io.FileNotFoundException(path);
+            if (entry.isDirectory() || entry.getSize() < 0 || entry.getSize() > limit) {
+                throw new java.io.IOException("Invalid package asset");
             }
             byte[] data = new byte[(int) entry.getSize()];
             try (java.io.DataInputStream in = new java.io.DataInputStream(zip.getInputStream(entry))) {
                 in.readFully(data);
-                if (in.read() != -1) throw new java.io.IOException("Extra XML data");
+                if (in.read() != -1) throw new java.io.IOException("Extra package data");
             }
             return data;
         }
@@ -390,6 +573,27 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         Object detail = taskDescription;
         if (detail == null) throw new IllegalStateException();
         return (Integer) detail.getClass().getMethod("getPrimaryColor").invoke(detail);
+    }
+    private static final String SECONDARY = "com.twofasapp.ui.main.MainActivity";
+    private static Object nextIntent;
+    private static boolean finishing;
+    public static Object[] nextActivity(Object old, Object instrumentation) throws Exception {
+        if (!TWO_FAS || nextIntent == null || !finishing || !LAUNCHER.equals(old.getClass().getName()))
+            throw new IllegalStateException("Expected a finished launcher and an explicit intent");
+        Class<?> api = Class.forName("android.app.Instrumentation");
+        Class<?> activity = Class.forName("android.app.Activity");
+        api.getMethod("callActivityOnPause", activity).invoke(instrumentation, old);
+        api.getMethod("callActivityOnStop", activity).invoke(instrumentation, old);
+        api.getMethod("callActivityOnDestroy", activity).invoke(instrumentation, old);
+        Object target = api.getMethod("newActivity", ClassLoader.class, String.class, Class.forName("android.content.Intent"))
+                .invoke(instrumentation, old.getClass().getClassLoader(), SECONDARY, nextIntent);
+        Object intent = nextIntent;
+        nextIntent = null;
+        taskToken = null;
+        mainActivity = null;
+        taskDescription = null;
+        finishing = false;
+        return new Object[]{target, intent};
     }
     public static void registerTask(Object token, Object info) {
         if (token == null || taskToken != null) throw new IllegalStateException();
@@ -437,7 +641,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
     private static byte[] pendingToast;
     private static long nextToast;
     private static synchronized void enqueueToast(Object[] args) {
-        if (!"com.beemdevelopment.aegis".equals(args[0]) || args[1] == null ||
+        if (!APP_ID.equals(args[0]) || args[1] == null ||
                 !(args[2] instanceof CharSequence) || (Integer) args[5] != 0) {
             throw new SecurityException("Invalid Android toast");
         }
@@ -468,6 +672,35 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             throws Exception {
         String op = method.getName();
         if (op.equals("asBinder")) return binder;
+        if (descriptor.equals("android.os.IPowerManager") && op.equals("isInteractive")) return interactive;
+        if (descriptor.equals("android.app.IUiModeManager")) {
+            if (op.equals("addCallback")) {
+                if (args[0] == null || contrastCallbacks.size() > 32) throw new IllegalStateException();
+                contrastCallbacks.add(args[0]);
+                return null;
+            }
+            if (op.equals("getContrast")) return 0f;
+            if (op.equals("getNightMode")) return nightMode;
+            if (op.equals("setApplicationNightMode")) {
+                int mode = (Integer) args[0];
+                if (mode < 0 || mode > 3) throw new IllegalArgumentException();
+                Class<?> res = Class.forName("android.content.res.Resources");
+                Class<?> conf = Class.forName("android.content.res.Configuration");
+                Object app = Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
+                Object source = Class.forName("android.content.Context").getMethod("getResources").invoke(app);
+                Object original = res.getMethod("getConfiguration").invoke(source);
+                Object config = conf.getConstructor(conf).newInstance(original);
+                java.lang.reflect.Field ui = conf.getField("uiMode");
+                int night = mode == 2 ? 0x20 : 0x10;
+                if ((ui.getInt(config) & 0x30) != night) {
+                    ui.setInt(config, (ui.getInt(config) & ~0x30) | night);
+                    res.getMethod("updateConfiguration", conf, Class.forName("android.util.DisplayMetrics"))
+                            .invoke(source, config, null);
+                }
+                nightMode = mode;
+                return null;
+            }
+        }
         if (descriptor.equals("android.app.INotificationManager") && op.equals("enqueueTextToast")) {
             enqueueToast(args);
             return null;
@@ -479,16 +712,54 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         }
         if (descriptor.equals("android.os.IUserManager") &&
                 (op.equals("isUserUnlockingOrUnlocked") || op.equals("isUserUnlocked"))) {
+            if (TWO_FAS) {
+                File data = new File("/data/user/0/" + APP_ID);
+                return (Integer) args[0] == 0 && data.isDirectory() && data.canRead();
+            }
             // The test process owns one volatile profile. It is only available
             // after the vault roundtrip in that same private RAM volume.
             File entry = new File("/data/user/0/com.beemdevelopment.aegis/files/axe-session");
             return (Integer) args[0] == 0 && entry.isFile() && entry.canRead();
         }
         if (descriptor.equals("android.app.IActivityManager")) {
+            if (TWO_FAS && op.equals("getIntentSenderWithFeature") && APP_ID.equals(args[1])
+                    && ((Integer) args[8] & 0x20000000) != 0) {
+                return null; // FLAG_NO_CREATE and no pending local intents.
+            }
+            if (TWO_FAS && op.equals("getHistoricalProcessExitReasons")
+                    && (args[0] == null || APP_ID.equals(args[0]))) {
+                return Class.forName("android.content.pm.ParceledListSlice")
+                    .getMethod("emptyList").invoke(null);
+            }
+            if (TWO_FAS && op.equals("getMemoryInfo")) {
+                Runtime runtime = Runtime.getRuntime();
+                long total = runtime.maxMemory(), available = total - runtime.totalMemory() + runtime.freeMemory();
+                Class<?> info = args[0].getClass();
+                info.getField("totalMem").setLong(args[0], total);
+                info.getField("availMem").setLong(args[0], available);
+                info.getField("threshold").setLong(args[0], total / 8);
+                info.getField("lowMemory").setBoolean(args[0], available < total / 8);
+                return null;
+            }
+            if (op.equals("getMyMemoryState") || op.equals("getRunningAppProcesses")) {
+                Class<?> type = Class.forName("android.app.ActivityManager$RunningAppProcessInfo");
+                Class<?> process = Class.forName("android.os.Process");
+                boolean list = op.equals("getRunningAppProcesses");
+                Object info = list ? type.getConstructor().newInstance() : args[0];
+                type.getField("processName").set(info, APP_ID);
+                type.getField("pkgList").set(info, new String[]{APP_ID});
+                type.getField("pid").set(info, process.getMethod("myPid").invoke(null));
+                type.getField("uid").set(info, process.getMethod("myUid").invoke(null));
+                type.getField("importance").set(info, type.getField("IMPORTANCE_FOREGROUND").get(null));
+                return list ? java.util.Collections.singletonList(info) : null;
+            }
             if (op.equals("registerReceiverWithFeature")) {
-                if (!"com.beemdevelopment.aegis".equals(args[1]) || args[4] == null ||
+                if (APP_ID.equals(args[1]) && args[4] == null && args[5] != null) {
+                    return null; // Queries for sticky broadcasts do not register receivers.
+                }
+                if (!APP_ID.equals(args[1]) || args[4] == null ||
                         args[5] == null || ((Integer) args[8] & 4) == 0) {
-                    throw new UnsupportedOperationException("Expected private Aegis receiver");
+                    throw new UnsupportedOperationException("Expected private application receiver");
                 }
                 if (receivers.size() >= 16) throw new IllegalStateException("Receiver limit");
                 receivers.put(args[4], args[5]);
@@ -503,7 +774,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
         }
         if (descriptor.equals("android.content.pm.IShortcutService") &&
                 op.equals("setDynamicShortcuts")) {
-            if (!"com.beemdevelopment.aegis".equals(args[0]) || (Integer) args[2] != 0) {
+            if (!APP_ID.equals(args[0]) || (Integer) args[2] != 0) {
                 throw new SecurityException("Unknown caller");
             }
             List<?> entries = (List<?>) args[1].getClass().getMethod("getList").invoke(args[1]);
@@ -546,6 +817,25 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 return null;
             }
         }
+        if (TWO_FAS && descriptor.equals("android.app.IActivityTaskManager") && op.equals("startActivity")) {
+            Class<?> type = Class.forName("android.content.Intent");
+            Class<?> name = Class.forName("android.content.ComponentName");
+            Object component = type.getMethod("getComponent").invoke(args[3]);
+            if (component == null || !APP_ID.equals(args[1]) || args[5] != taskToken ||
+                    !APP_ID.equals(name.getMethod("getPackageName").invoke(component)) ||
+                    !SECONDARY.equals(name.getMethod("getClassName").invoke(component)) ||
+                    !LAUNCHER.equals(mainActivity.getClass().getField("name").get(mainActivity)) ||
+                    nextIntent != null || (Integer)args[7] != -1) {
+                throw new SecurityException("Unsupported activity destination");
+            }
+            nextIntent = type.getConstructor(type).newInstance(args[3]);
+            return 0; // START_SUCCESS, dispatched after the current lifecycle callback.
+        }
+        if (TWO_FAS && descriptor.equals("android.app.IActivityClientController") && op.equals("finishActivity")
+                && args[0] == taskToken && nextIntent != null) {
+            finishing = true;
+            return true;
+        }
         if (descriptor.equals("android.app.IActivityTaskManager") && op.equals("getActivityClientController")) {
             if (controller == null) {
                 String type = "android.app.IActivityClientController";
@@ -554,26 +844,143 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
             }
             return controller;
         }
+        if (TWO_FAS && descriptor.equals("android.app.IActivityClientController") && args.length > 0 && args[0] == taskToken) {
+            if (op.equals("getRequestedOrientation")) return orientation;
+            if (op.equals("setRequestedOrientation")) {
+                int requested = (Integer)args[1];
+                if (requested < -1 || requested > 14) throw new IllegalArgumentException("Invalid orientation");
+                orientation = requested;
+                return null;
+            }
+        }
+        if (descriptor.equals("android.app.IActivityClientController") && op.equals("getActivityOptions")
+                && args[0] == taskToken) return null;
         if (descriptor.equals("android.app.IActivityClientController") && op.equals("setTaskDescription")) {
             if (taskToken == null || args[0] != taskToken || args[1] == null) throw new SecurityException();
             taskDescription = args[1];
             return null;
         }
+        if (descriptor.equals("android.content.IContentService")) {
+            // The profile's settings provider is read-only. Track subscriptions
+            // and release them at lifecycle end, without publishing any changes.
+            synchronized (settingsObservers) {
+                if (op.equals("registerContentObserver") && args[2] != null &&
+                        (Integer)args[3] == 0 && args[0].toString().startsWith("content://settings/")) {
+                    List<String> list = settingsObservers.get(args[2]);
+                    if (list == null) {
+                        if (settingsObservers.size() >= 32) throw new IllegalStateException("Observer limit");
+                        list = new java.util.ArrayList<>();
+                        settingsObservers.put(args[2], list);
+                    }
+                    if (list.size() >= 16) throw new IllegalStateException("Subscription limit");
+                    list.add(args[0].toString());
+                    return null;
+                }
+                if (op.equals("unregisterContentObserver")) {
+                    settingsObservers.remove(args[0]);
+                    return null;
+                }
+            }
+        }
+        if (descriptor.equals("com.android.internal.view.IInputMethodManager")) {
+            if (op.equals("addClient") && args[0] != null && (Integer)args[2] == 0) {
+                if (inputClient != null) throw new IllegalStateException("Duplicate input client");
+                inputClient = args[0];
+                inputConnection = args[1];
+                return null;
+            }
+            if (op.equals("getInputMethodList") || op.equals("getEnabledInputMethodList"))
+                return java.util.Collections.emptyList();
+            if (op.equals("getCurrentInputMethodInfoAsUser")) return null;
+            if (op.equals("isStylusHandwritingAvailableAsUser") || op.equals("showSoftInput")
+                    || op.equals("hideSoftInput")) return false;
+            if (op.equals("startInputOrWindowGainedFocus") && args[1] == inputClient)
+                return Class.forName("com.android.internal.inputmethod.InputBindResult")
+                        .getField("NO_IME").get(null);
+        }
+        if (descriptor.equals("android.net.IConnectivityManager")) {
+            if (op.equals("requestNetwork") && APP_ID.equals(args[8])) {
+                Class<?> type = Class.forName("android.net.NetworkRequest$Type");
+                Object kind = type.getField("TRACK_DEFAULT").get(null);
+                Class<?> caps = Class.forName("android.net.NetworkCapabilities");
+                if ((Integer)args[2] == ((Enum<?>)kind).ordinal() && args[1] == null &&
+                        (Integer)args[4] == 0 && networkCallbacks.size() < 32) {
+                    Object request = Class.forName("android.net.NetworkRequest")
+                        .getConstructor(caps, int.class, int.class, type)
+                        .newInstance(caps.getConstructor().newInstance(), args[6], networkId.incrementAndGet(), kind);
+                    networkCallbacks.put(request, args[3]);
+                    return request;
+                }
+            }
+            if (op.equals("releaseNetworkRequest") && networkCallbacks.remove(args[0]) != null) return null;
+            // The sandbox has no network namespace or default route.
+            if (op.equals("getActiveNetwork") || op.equals("getActiveNetworkInfo")
+                    || op.equals("getNetworkCapabilities") || op.equals("getLinkProperties")) return null;
+            if (op.equals("getAllNetworks")) {
+                return java.lang.reflect.Array.newInstance(Class.forName("android.net.Network"), 0);
+            }
+        }
+        if (descriptor.equals("android.app.job.IJobScheduler")) {
+            // Foreground-only runtime. No deferred work survives the activity.
+            if (op.equals("schedule") || op.equals("enqueue")) return 0; // RESULT_FAILURE
+            if (op.equals("getAllPendingJobs")) return java.util.Collections.emptyMap();
+            if (op.equals("getAllPendingJobsInNamespace")) {
+                return Class.forName("android.content.pm.ParceledListSlice")
+                    .getMethod("emptyList").invoke(null);
+            }
+            if (op.equals("getPendingJob") || op.equals("cancel") || op.equals("cancelAll")
+                    || op.equals("cancelAllInNamespace")) return null;
+            if (op.equals("canRunUserInitiatedJobs")) return false;
+        }
         if (descriptor.equals("android.content.pm.IPackageManager")) {
+            if (TWO_FAS && (op.equals("getComponentEnabledSetting") || op.equals("setComponentEnabledSetting"))) {
+                Object component = args[0];
+                Class<?> c = component.getClass();
+                String cls = (String)c.getMethod("getClassName").invoke(component);
+                if (!APP_ID.equals(c.getMethod("getPackageName").invoke(component)) ||
+                        !(cls.equals("androidx.work.impl.background.systemjob.SystemJobService") ||
+                        cls.equals("androidx.work.impl.background.systemalarm.RescheduleReceiver"))) {
+                    throw new IllegalArgumentException("Unknown component");
+                }
+                if (op.equals("getComponentEnabledSetting")) return componentStates.getOrDefault(cls, 0);
+                int state = (Integer)args[1];
+                if (state < 0 || state > 2) throw new IllegalArgumentException("Bad component state");
+                componentStates.put(cls, state);
+                return null;
+            }
             if (op.equals("hasSystemFeature")) {
                 Integer version = features.get(args[0]);
                 return version != null && version >= (Integer) args[1];
+            }
+            if (TWO_FAS && op.equals("getProviderInfo")) {
+                Object component = args[0];
+                Class<?> c = component.getClass();
+                if (!APP_ID.equals(c.getMethod("getPackageName").invoke(component))) return null;
+                return providers.get(c.getMethod("getClassName").invoke(component));
             }
             if (op.equals("getServiceInfo")) return serviceInfo(args[0]);
             if (op.equals("getActivityInfo")) {
                 Object component = args[0];
                 Class<?> c = component.getClass();
-                if (!"com.beemdevelopment.aegis".equals(c.getMethod("getPackageName").invoke(component)) ||
-                        !"com.beemdevelopment.aegis.ui.MainActivity".equals(c.getMethod("getClassName").invoke(component))) return null;
+                if (!APP_ID.equals(c.getMethod("getPackageName").invoke(component)) ||
+                        !mainActivity.getClass().getField("name").get(mainActivity).equals(c.getMethod("getClassName").invoke(component))) return null;
                 return mainActivity;
             }
+            if (TWO_FAS && op.equals("getInstallerPackageName") && APP_ID.equals(args[0])) {
+                return null; // No Android installer-of-record for a directly staged release.
+            }
+            if (TWO_FAS && op.equals("getPackageInfo")) {
+                if (!APP_ID.equals(args[0])) return null;
+                Class<?> pi = Class.forName("android.content.pm.PackageInfo");
+                Object info = pi.getConstructor().newInstance();
+                pi.getField("packageName").set(info, APP_ID);
+                pi.getField("applicationInfo").set(info, appInfo);
+                pi.getField("versionName").set(info, "6.1.0");
+                pi.getMethod("setLongVersionCode", long.class).invoke(info, 5000041L);
+                return info;
+            }
             if (op.equals("getApplicationInfo")) {
-                return "com.beemdevelopment.aegis".equals(args[0]) ? appInfo : null;
+                return APP_ID.equals(args[0]) ? appInfo : null;
             }
         }
         if (descriptor.equals("android.app.IActivityManager") && op.equals("getContentProvider")) {
@@ -622,7 +1029,7 @@ public final class LocalRegistry implements InvocationHandler, Runnable {
                 throw new IllegalArgumentException("Invalid local service");
             }
             if ((Boolean) args[2]) throw new UnsupportedOperationException("Isolated services");
-            if (services.size() >= 16 || services.containsKey(name)) {
+            if (services.size() >= 32 || services.containsKey(name)) {
                 throw new IllegalStateException("Local service unavailable");
             }
             services.put(name, args[1]);

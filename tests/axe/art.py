@@ -58,9 +58,9 @@ def build_registry(work):
     classes = work / "registry"
     classes.mkdir()
     subprocess.run(["javac", "-source", "8", "-target", "8", "-g:none",
-                    "-Xlint:-options", "-d", str(classes), str(source)], check=True)
+                    "-Xlint:-options", "-d", str(classes), str(source), str(source.with_name("SessionKeys.java"))], check=True)
     subprocess.run(["d8", "--min-api", "34", "--output", str(classes),
-                    str(classes / "org/anyos/axe/LocalRegistry.class")], check=True)
+                    *map(str, sorted(classes.rglob("*.class")))], check=True)
     dex = (classes / "classes.dex").read_bytes()
     with (work / "registry.dex.h").open("w") as f:
         f.write("static unsigned char registry_classes_dex[] = {\n")
@@ -277,6 +277,9 @@ def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=
                 source = work / "module.apex"
             notice(source, apex)
             unpack(source, "apex_payload.img", payload)
+            if apex == "tethering.capex":
+                jni = "libframework-connectivity-tiramisu-jni.so"
+                dump(payload, "/lib64/" + jni, lib / jni)
             for jar in libs.split():
                 dump(payload, "/javalib/" + jar, out / "system/framework" / jar)
                 boot.append(jar)
@@ -318,14 +321,14 @@ def stage(image, work, out, aegis=None, apps=None, *, release=False, jni_header=
             (out / "system/bin/aegis-probe").rename(out / "system/bin/axe-runtime")
         else:
             shutil.copyfile(out / "system/bin/aegis-probe", out / "system/bin/axe-runtime")
-        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\n")
+        (out / "system/bin/axe-profiles").write_text("org.anyos.axe.fdroid.aegis\norg.anyos.axe.upstream.twofas\n")
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(
         "dir.system = /system/bin\n[system]\nnamespace.default.isolated = false\n"
         "namespace.default.visible = true\nnamespace.default.search.paths = /system/${LIB}\n")
     (out / "system/etc").mkdir(exist_ok=True)
     (out / "system/etc/public.libraries.txt").write_text(
-        "libc.so\nlibm.so\nlibdl.so\nliblog.so\n")
+        "libc.so\nlibm.so\nlibdl.so\nliblog.so\nlibframework-connectivity-tiramisu-jni.so\n")
 
 
 def main():

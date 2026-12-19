@@ -192,6 +192,7 @@ system/lib64/libdmabufheap.so
 system/lib64/libdng_sdk.so
 system/lib64/libexpat.so
 system/lib64/libfmq.so
+system/lib64/libframework-connectivity-tiramisu-jni.so
 system/lib64/libft2.so
 system/lib64/libgralloctypes.so
 system/lib64/libgraphicsenv.so
