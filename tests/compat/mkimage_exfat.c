@@ -42,7 +42,38 @@ static void check_volume(uint32_t mib, int multi) {
     free(disk);
 }
 
-int main(void) {
+static void check_templates(ExFat *fs, int synced) {
+    ExFatNode *root = exfat_read_dir_tree(fs, fs->root_cluster);
+    assert(!exfat_find_child(root, ".bash_logout"));
+    const char *parts[] = {"System", "var", "lxe", "rootfs", "etc", "skel"};
+    ExFatNode *dir = root;
+    for (unsigned i = 0; i < sizeof(parts) / sizeof(*parts); i++)
+        dir = exfat_find_child(dir, parts[i]);
+    assert(dir && exfat_find_child(dir, ".bash_logout"));
+    assert(!exfat_find_child(dir, ".unrelated"));
+    assert(!!exfat_find_child(dir, ".profile") == synced);
+    assert(!!exfat_find_child(dir, ".bashrc") == synced);
+    exfat_free_tree(root);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    const uint32_t sectors = 32 * 2048;
+    uint8_t *disk = calloc(sectors + 8, 512);
+    assert(disk);
+    ExFat fs;
+    exfat_init(&fs, disk, 8, sectors, 8);
+    exfat_write_boot(&fs);
+    exfat_init_fs(&fs);
+    exfat_populate_sysroot(&fs, argv[1]);
+    exfat_flush(&fs);
+    check_templates(&fs, 0);
+    exfat_sync_sysroot(&fs, argv[2]);
+    exfat_flush(&fs);
+    check_templates(&fs, 1);
+    exfat_free(&fs);
+    free(disk);
+
     check_volume(32, 0);
     check_volume(300, 1);
     return 0;

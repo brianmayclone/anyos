@@ -975,6 +975,16 @@ static uint16_t image_mode(const char *path, const HostStat *st)
     return is_exec_all(path) ? 0xF55 : 0xFFF;
 }
 
+/* These Debian shell templates are part of the installed package manifests.
+ * Keep the usual hidden-file exclusion for unrelated files and user homes. */
+static int skip_sysroot_entry(const char *directory, const char *name)
+{
+    if (name[0] != '.') return 0;
+    if (strcmp(directory, "System/var/lxe/rootfs/etc/skel") != 0) return 1;
+    return strcmp(name, ".bash_logout") != 0 && strcmp(name, ".bashrc") != 0 &&
+           strcmp(name, ".profile") != 0;
+}
+
 /*
  * Internal recursive worker.
  * Mirrors ExFatFormatter._populate_dir().
@@ -996,12 +1006,11 @@ static void exfat_populate_dir(ExFat *fs, const char *host_path,
         return;
     }
 
-    /* Collect non-hidden entry names */
+    /* Collect installable entry names */
     while ((ent = readdir(d)) != NULL) {
         const char *n = ent->d_name;
 
-        /* Skip "." and ".." (and all dot-files per Python: entry_name.startswith('.')) */
-        if (n[0] == '.')
+        if (skip_sysroot_entry(virt_path, n))
             continue;
 
         /* Grow array */
@@ -1132,7 +1141,7 @@ static void exfat_populate_dir_filtered(ExFat *fs, const char *host_path,
 
     while ((ent = readdir(d)) != NULL) {
         const char *n = ent->d_name;
-        if (n[0] == '.')
+        if (skip_sysroot_entry(virt_path, n))
             continue;
         if (name_count >= name_cap) {
             int    new_cap = (name_cap == 0) ? 64 : name_cap * 2;
@@ -1669,7 +1678,7 @@ static void exfat_sync_dir(ExFat *fs, const char *host_path,
     struct dirent *ent;
 
     while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.') continue;
+        if (skip_sysroot_entry(virt_path, ent->d_name)) continue;
         if (name_count >= name_cap) {
             int new_cap = (name_cap == 0) ? 64 : name_cap * 2;
             names = (char **)realloc(names, (size_t)new_cap * sizeof(char *));
