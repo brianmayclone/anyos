@@ -10,6 +10,9 @@ EVENT_API OpenEventW(unsigned, int, const uint16_t *);
 #undef EVENT_API
 
 #ifdef _WIN64
+__declspec(dllimport) int GetAclInformation(void *, unsigned *, unsigned, unsigned);
+__declspec(dllimport) int AddAce(void *, unsigned, unsigned, const void *, unsigned);
+__declspec(dllimport) unsigned SetEntriesInAclW(unsigned, const void *, void *, unsigned **);
 __declspec(dllimport) int GetSecurityDescriptorOwner(void *, void **, int *);
 __declspec(dllimport) int GetSecurityDescriptorGroup(void *, void **, int *);
 __declspec(dllimport) int GetSecurityDescriptorSacl(void *, int *, void **, int *);
@@ -82,6 +85,33 @@ static int test_named_events(void) {
     if (!GetSecurityDescriptorOwner(&absolute, &field, &inferred) || field != sid || inferred ||
         !GetSecurityDescriptorGroup(&absolute, &field, &inferred) || field != sid || inferred)
         return 2346;
+    struct Entry {
+        unsigned mask, mode, flags;
+        void *multiple;
+        unsigned operation, form, type;
+        void *sid;
+    } entries[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        entries[i].mask = i + 1;
+        entries[i].mode = i ? 3 : 1;
+        entries[i].flags = i ? 0 : 3;
+        entries[i].multiple = NULL;
+        entries[i].operation = entries[i].form = 0;
+        entries[i].type = 5;
+        entries[i].sid = sid;
+    }
+    unsigned *list = NULL, info[3], acl[12];
+    acl[0] = 0x300002;
+    acl[1] = 0;
+    if (SetEntriesInAclW(2, entries, NULL, &list) || !list ||
+        !GetAclInformation(list, info, sizeof info, 2) ||
+        info[0] != 2 || info[1] != 48 || info[2] ||
+        list[2] != 0x140001 || list[3] != 2 || list[7] != 0x140300 || list[8] != 1)
+        return 2348;
+    if (AddAce(acl, 2, 0, list + 2, 39) || GetLastError() != 87 || acl[1] ||
+        !AddAce(acl, 2, 0, list + 2, 40) || acl[1] != 2 || acl[8] != 1 ||
+        LocalFree(list))
+        return 2349;
     absolute.owner = absolute.group = NULL;
     unsigned malformed[] = {0x80040001, 0, 0, 0, 8};
     if (GetSecurityDescriptorDacl(malformed, &present, &field, &inferred) || GetLastError() != 1338)

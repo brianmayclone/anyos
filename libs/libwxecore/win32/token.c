@@ -545,7 +545,6 @@ int WIN(InitializeAcl, 12) InitializeAcl(WxeAcl *acl, u32 bytes, u32 revision) {
     *acl = (WxeAcl){(u8)revision, 0, (u16)(bytes & ~3u), 0, 0};
     return 1;
 }
-#ifdef _M_IX86
 int WIN(GetAclInformation, 16)
 GetAclInformation(WxeAcl *acl, u32 *out, u32 bytes, u32 kind) {
     u8 *end = acl ? acl_position(acl, acl->count) : NULL;
@@ -592,7 +591,6 @@ AddAce(WxeAcl *acl, u32 revision, u32 index, const u8 *list, u32 bytes) {
     if (revision > acl->revision) acl->revision = (u8)revision;
     return 1;
 }
-#endif
 int WIN(AddAccessAllowedAce, 16)
 AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
     if (!IsValidSid(sid)) return error(1337);
@@ -609,14 +607,13 @@ AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
     ++acl->count;
     return 1;
 }
-#ifdef _M_IX86
 typedef struct {
     u32 permissions, mode, inheritance;
     void *multiple;
     u32 operation, form, type;
     const u8 *sid;
 } ExplicitAccess;
-_Static_assert(sizeof(ExplicitAccess) == 32, "PE32 EXPLICIT_ACCESS_W");
+_Static_assert(sizeof(ExplicitAccess) == (sizeof(void *) == 4 ? 32 : 48), "EXPLICIT_ACCESS_W");
 
 // Construct a new discretionary ACL in caller memory. No principal lookup
 // or mutation of native file permissions takes place here.
@@ -636,10 +633,10 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
         bytes += 8 + GetLengthSid(e->sid);
         if (bytes > 65535) return 1344;
     }
-    WxeAcl *acl = malloc(bytes);
+    WxeAcl *acl = sid_alloc(bytes);
     if (!acl) return 8;
     if (!InitializeAcl(acl, bytes, 2)) {
-        free(acl);
+        sid_free(acl);
         return 87;
     }
     // Deny entries precede grants. Preserve input order within each group.
@@ -649,7 +646,7 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
             if ((e->mode == 3) != deny) continue;
             u8 *ace = acl_position(acl, acl->count);
             if (!ace || !AddAccessAllowedAce(acl, 2, e->permissions, e->sid)) {
-                free(acl);
+                sid_free(acl);
                 return 1336;
             }
             ace[0] = (u8)deny;
@@ -659,7 +656,6 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
     *result = acl;
     return 0;
 }
-#endif
 
 int WIN(GetAce, 12) GetAce(WxeAcl *acl, u32 index, void **out) {
     if (!out || !acl || index >= acl->count) return error(87);
