@@ -45,6 +45,21 @@ static int exercise(void) {
         char read_line[] = "NATIVE_VFS read 00000000\n";
         report(read_line, sizeof read_line - 1, call(SYS_UPTIME_MS, 0, 0, 0) - start);
     }
+    // Unaligned reads within one sector and across sector boundaries.
+    const unsigned offsets[] = {17, 489, 7};
+    const unsigned sizes[] = {64, 64, 2048};
+    for (unsigned j = 0; j < 3; ++j) {
+        uint32_t start = call(SYS_UPTIME_MS, 0, 0, 0);
+        for (unsigned i = 0; i < 500000; ++i) {
+            if (call(SYS_LSEEK, fd, offsets[j], 0) != offsets[j] ||
+                call(SYS_READ, fd, (uintptr_t)buf, sizes[j]) != sizes[j] ||
+                buf[0] != 0x5a || buf[sizes[j] - 1] != 0x5a)
+                return 14;
+        }
+        char line[] = "NATIVE_VFS part0 00000000\n";
+        line[15] += j;
+        report(line, sizeof line - 1, call(SYS_UPTIME_MS, 0, 0, 0) - start);
+    }
     call(SYS_CLOSE, fd, 0, 0);
 
     // A large descriptor table must not penalize unrelated metadata queries.

@@ -28,6 +28,27 @@ static void verify(void) {
   // mapping of the same file must all see the same version.
   int fd = open(path, O_RDONLY);
   CHECK(fd >= 0);
+  // Exercise cold and warm sub-sector reads, dirty boundaries, and a
+  // short final read. Guard bytes must survive both pread and read.
+  static const struct { size_t off, len; } spans[] = {
+    {17, 64}, {489, 64}, {7, 2048}, {511, 4096}, {LINE - 4, 9},
+    {CHUNK + 507, 513}, {SIZE - 19, 64}, {SIZE, 1}
+  };
+  for (size_t j = 0; j < sizeof spans / sizeof spans[0]; ++j) {
+    size_t off = spans[j].off, len = spans[j].len;
+    size_t want = len < SIZE - off ? len : SIZE - off;
+    memset(data, 0xab, len + 2);
+    CHECK(pread(fd, data + 1, len, off) == (ssize_t)want);
+    CHECK(!memcmp(data + 1, expected + off, want));
+    CHECK(data[0] == 0xab && data[want + 1] == 0xab);
+    CHECK(lseek(fd, off, SEEK_SET) == (off_t)off);
+    memset(data, 0xcd, len + 2);
+    CHECK(read(fd, data + 1, len) == (ssize_t)want);
+    CHECK(!memcmp(data + 1, expected + off, want));
+    CHECK(data[0] == 0xcd && data[want + 1] == 0xcd);
+    CHECK(lseek(fd, 0, SEEK_CUR) == (off_t)(off + want));
+  }
+  CHECK(lseek(fd, 0, SEEK_SET) == 0);
   for (int i = 0; i < SIZE; i += CHUNK) {
     size_t off = (i * 3) % SIZE;
     CHECK(pread(fd, data, CHUNK, off) == CHUNK);

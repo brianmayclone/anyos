@@ -18,6 +18,24 @@ const FILE_READ_COPY_CHUNK: usize = 128 * 1024;
 const PIPE_READ_COPY_CHUNK: usize = 16 * 1024;
 const EAGAIN_SENTINEL: u32 = u32::MAX - 10;
 
+/// A short read should not allocate a fresh heap buffer. The CPU selects
+/// a preferred slot only. The guard keeps ownership across sleeps and
+/// migration. Never wait for another reader, including a nested read.
+pub(crate) fn with_read_buffer<T>(len: usize, read: impl FnOnce(&mut [u8]) -> T) -> T {
+    use crate::sync::mutex::Mutex;
+    const PAGE: usize = 4096;
+    static BUFFERS: [Mutex<[u8; PAGE]>; 16] = [const { Mutex::new([0; PAGE]) }; 16];
+    if len <= PAGE {
+        let slot = crate::arch::hal::cpu_id() % BUFFERS.len();
+        if let Some(mut page) = BUFFERS[slot].try_lock() {
+            let buf = &mut page[..len];
+            buf.fill(0);
+            return read(buf);
+        }
+    }
+    read(&mut alloc::vec![0u8; len])
+}
+
 /// sys_write - Write to a file descriptor
 /// fd=1 -> stdout (pipe if configured, else serial), fd=2 -> stderr (same), fd>=3 -> VFS file
 pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
@@ -211,34 +229,36 @@ pub(crate) fn read_from_entry(
     match entry {
         Some(entry) => {
             match entry.kind {
-                FdKind::File { global_id } => {
-                    let mut total = 0usize;
-                    let mut chunk = alloc::vec![0u8; (len as usize).min(FILE_READ_COPY_CHUNK)];
-                    while total < len as usize {
-                        let chunk_len = ((len as usize) - total).min(FILE_READ_COPY_CHUNK);
-                        match crate::fs::vfs::read(global_id, &mut chunk[..chunk_len]) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                if !copy_to_user_bytes(
-                                    buf_ptr.wrapping_add(total as u64),
-                                    &chunk[..n],
-                                    FILE_READ_COPY_CHUNK,
-                                ) {
-                                    return if total > 0 { total as u32 } else { u32::MAX };
+                FdKind::File { global_id } => with_read_buffer(
+                    (len as usize).min(FILE_READ_COPY_CHUNK),
+                    |chunk| {
+                        let mut total = 0usize;
+                        while total < len as usize {
+                            let chunk_len = ((len as usize) - total).min(FILE_READ_COPY_CHUNK);
+                            match crate::fs::vfs::read(global_id, &mut chunk[..chunk_len]) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    if !copy_to_user_bytes(
+                                        buf_ptr.wrapping_add(total as u64),
+                                        &chunk[..n],
+                                        FILE_READ_COPY_CHUNK,
+                                    ) {
+                                        return if total > 0 { total as u32 } else { u32::MAX };
+                                    }
+                                    crate::task::scheduler::record_io_read(n as u64);
+                                    total += n;
+                                    if n < chunk_len {
+                                        break;
+                                    }
                                 }
-                                crate::task::scheduler::record_io_read(n as u64);
-                                total += n;
-                                if n < chunk_len {
-                                    break;
+                                Err(e) => {
+                                    return if total > 0 { total as u32 } else { fs_err(e) };
                                 }
-                            }
-                            Err(e) => {
-                                return if total > 0 { total as u32 } else { fs_err(e) };
                             }
                         }
-                    }
-                    total as u32
-                }
+                        total as u32
+                    },
+                ),
                 FdKind::PipeRead { pipe_id } | FdKind::PipeReadWrite { pipe_id } => {
                     if entry.flags.nonblock {
                         // O_NONBLOCK: return EAGAIN (-11 as u32) if pipe is empty and open

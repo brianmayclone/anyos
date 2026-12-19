@@ -3751,6 +3751,30 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
     }))
 }
 
+/// Positional reads and mmap must observe buffered writes through other
+/// handles, even if the reader itself is clean. Keep the lock for the
+/// snapshot when no writer needs flushing. A flush can take the slot writer
+/// mutex, so release the global lock first and revalidate the path on return.
+fn positional_read_lock(slot_id: FileDescriptor) -> Result<VfsLockGuard, FsError> {
+    let vfs = vfs_lock();
+    let state = vfs.as_ref().ok_or(FsError::IoError)?;
+    let file = state.open_files.get(slot_id as usize)
+        .and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+    if state.pending_for(&file.path).next().is_none() {
+        return Ok(vfs);
+    }
+    let path = file.path.clone();
+    drop(vfs);
+    sync_open_exfat_path(&path, false)?;
+    let vfs = vfs_lock();
+    let file = vfs.as_ref().and_then(|state| state.open_files.get(slot_id as usize))
+        .and_then(Option::as_ref).ok_or(FsError::BadFd)?;
+    if file.path != path {
+        return Err(FsError::BadFd);
+    }
+    Ok(vfs)
+}
+
 fn prepare_detached_read_at(
     slot_id: FileDescriptor,
     offset: u64,
@@ -3761,7 +3785,7 @@ fn prepare_detached_read_at(
     }
 
     let (path, size, inode, backend, seek_hint) = {
-        let vfs = vfs_lock();
+        let vfs = positional_read_lock(slot_id)?;
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
         let file = state
             .open_files
@@ -3814,7 +3838,7 @@ fn prepare_detached_read_at(
     };
 
     let exfat_read_hint = exfat_plan.as_ref().and_then(|plan| {
-        (plan.hint_cluster >= 2).then_some(ExFatReadHint {
+        (plan.hint_cluster >= 2 && seek_hint != Some((plan.hint_offset, plan.hint_cluster))).then_some(ExFatReadHint {
             offset: plan.hint_offset,
             cluster: plan.hint_cluster,
         })
@@ -4730,25 +4754,6 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
     if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
-    // read_at is the Linux-only positional/mmap read path (pread64, mmap fill).
-    // A fresh reader (often a different process from the writer, e.g.
-    // apt-extracttemplates after the http method wrote the .deb) must observe
-    // all committed writes. Flush EVERY open writer's append buffer / dirty
-    // exFAT entry for this path — the same coherence guarantee stat() and
-    // read_file_to_vec already provide. The previous own-slot-only flush did
-    // nothing for a reader fd (its append buffer is empty), so pread/mmap could
-    // read stale bytes that the native read() path never hit.
-    let path = {
-        let vfs = vfs_lock();
-        vfs.as_ref()
-            .and_then(|s| s.open_files.get(slot_id as usize))
-            .and_then(|e| e.as_ref())
-            .map(|f| f.path.clone())
-    };
-    match path {
-        Some(path) => sync_open_exfat_path(&path, false)?,
-        None => flush_exfat_append_buffer(slot_id)?,
-    }
     match prepare_detached_read_at(slot_id, offset, buf.len())? {
         DetachedReadPrep::Eof => Ok(0),
         DetachedReadPrep::Ready(plan) => {

@@ -646,6 +646,18 @@ impl ExFatReadPlan {
                 continue;
             }
 
+            #[cfg(target_arch = "x86_64")]
+            if copy_len <= 4096 && crate::drivers::storage::try_cached_bytes(
+                self.disk_id as u8,
+                abs_lba + first_sector,
+                tmp_start,
+                &mut buf[dst_start..dst_start + copy_len],
+            ) {
+                copied += copy_len;
+                run_file_start = run_file_end;
+                continue;
+            }
+
             let mut tmp = vec![0u8; bytes];
             if !disk_read_sectors(self.disk_id, abs_lba + first_sector, sectors, &mut tmp) {
                 return Err(FsError::IoError);

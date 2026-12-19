@@ -727,6 +727,22 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
     read_sectors_on_disk(0, lba, count, buf)
 }
 
+/// Try an unaligned read without allocating a sector-sized bounce buffer.
+/// Keep the same device bounds and removable-media checks as full reads.
+pub(crate) fn try_cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) -> bool {
+    if out.is_empty() || out.len() > 4096 || skip >= 512 {
+        return false;
+    }
+    let count = (skip + out.len()).div_ceil(512) as u32;
+    if !check_backend_io_bounds(disk, lba, count, "read")
+        || !crate::fs::blockcache::cached_bytes(disk, lba, skip, out)
+    {
+        return false;
+    }
+    IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
 /// Read `count` sectors from a specific physical disk into `buf`.
 ///
 /// Disk 0 uses the active global backend. Other disks use registered per-device

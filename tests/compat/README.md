@@ -430,3 +430,24 @@ cc -static -O2 tests/compat/linux_stat_read.c -o build/anycompare/statread
 cc -static -O2 tests/compat/readcache.c -o build/anycompare/readcache
 build/anycompare/statread && build/anycompare/readcache
 ```
+
+### Kleine Lesezugriffe im Blockcache
+
+`vfshot` prüft zusätzlich 64 Byte ab Offset 17 (`part0`), 64 Byte über eine
+Sektorgrenze ab Offset 489 (`part1`) und 2 KiB ab Offset 7 (`part2`). Jeder
+Vorgang besteht aus Positionieren und Lesen. Für die positionsunabhängige
+Linux-Variante dieselbe statische Binärdatei auf dem Host und unter LXE testen.
+
+```sh
+cc -O2 -static tests/compat/linux_small_reads.c -o build/anycompare/small
+build/anycompare/small > build/anycompare/small-host.log
+```
+
+`small` in das private Overlay nach `/System/var/lxe/rootfs/opt/` kopieren.
+Mit `lxe run /opt/small` ausführen. Jede Zeile `SMALL_PREAD` enthält Länge,
+Offset und Millisekunden für 500.000 Aufrufe. Die vier Kombinationen laufen
+je dreimal. Bei `SMALL_OK` und Exitcode 0 sind auch die Datenprüfung,
+die unveränderte Dateiposition und die Sichtbarkeit gepufferter Schreibzugriffe
+über einen zweiten Deskriptor bestätigt. Für die Prüfung von Überläufen am
+Dateiende und nach Überschreiben einzelner Sektoren zusätzlich `readcache`
+ausführen.

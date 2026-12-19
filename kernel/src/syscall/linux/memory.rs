@@ -969,8 +969,9 @@ pub(super) fn linux_read_fd_at(
     len: usize,
     offset: u64,
 ) -> Result<usize, i32> {
-    let mut chunk = alloc::vec![0u8; len.min(FILE_MAP_COPY_CHUNK)];
-    read_fd_at_buffered(fd, buf_ptr, len, offset, &mut chunk)
+    handlers::with_read_buffer(len.min(FILE_MAP_COPY_CHUNK), |chunk| {
+        read_fd_at_buffered(fd, buf_ptr, len, offset, chunk)
+    })
 }
 
 fn read_fd_at_buffered(

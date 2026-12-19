@@ -250,22 +250,45 @@ impl BlockCache {
         true
     }
 
-    /// Look up multiple consecutive sectors. Returns number of sectors found
-    /// starting from lba (stops at first miss).
+    /// Look up a prefix of consecutive sectors, stopping at the first miss.
     pub fn lookup_range(&mut self, disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> u32 {
-        let mut found = 0u32;
-        for i in 0..count {
-            let offset = i as usize * 512;
-            if offset + 512 > buf.len() {
-                break;
-            }
-            if self.lookup(disk_id, lba + i, &mut buf[offset..offset + 512]) {
-                found += 1;
+        let n = (buf.len() / 512).min(count as usize);
+        (self.copy_cached_prefix(disk_id, lba, 0, &mut buf[..n * 512]) / 512) as u32
+    }
+
+    /// Copy only requested bytes, including partial first and last sectors.
+    /// Sequential inserts usually occupy adjacent slots. The hint is local to
+    /// this locked lookup, and every hit still validates the full key and seal.
+    #[inline]
+    fn copy_cached_prefix(&mut self, disk: u8, lba: u32, mut skip: usize, out: &mut [u8]) -> usize {
+        let mut copied = 0;
+        let mut next = self.slots.len();
+        let mut hits = 0u32;
+        while copied < out.len() {
+            let Some(sector) = lba.checked_add(hits) else { break };
+            let key = Self::make_key(disk, sector);
+            let slot = if next < self.slots.len() && self.slots[next].key == key
+                && self.slot_key_valid(next)
+            {
+                next
+            } else if let Some(idx) = self.find_hash_index(key) {
+                self.hash_table[idx] as usize
             } else {
-                break; // Stop at first miss for sequential access patterns
-            }
+                self.misses += 1;
+                break;
+            };
+            let entry = &mut self.slots[slot];
+            let n = (out.len() - copied).min(512 - skip);
+            out[copied..copied + n].copy_from_slice(&entry.data[skip..skip + n]);
+            hits += 1;
+            entry.tick = self.tick.wrapping_add(hits);
+            copied += n;
+            skip = 0;
+            next = slot + 1;
         }
-        found
+        self.tick = self.tick.wrapping_add(hits);
+        self.hits += hits as u64;
+        copied
     }
 
     /// Overlay all cached sectors in a range onto `buf`, without stopping at
@@ -713,6 +736,15 @@ pub fn cached_read(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> u32 {
         return 0;
     }
     BLOCK_CACHE.lock().lookup_range(disk_id, lba, count, buf)
+}
+
+/// A miss can leave a prefix in the destination. The storage layer falls
+/// back to a normal coherent sector read for the entire requested range.
+pub(crate) fn cached_bytes(disk: u8, lba: u32, skip: usize, out: &mut [u8]) -> bool {
+    if skip >= 512 || !is_ready() {
+        return false;
+    }
+    BLOCK_CACHE.lock().copy_cached_prefix(disk, lba, skip, out) == out.len()
 }
 
 /// Overlay cached sectors anywhere in the range onto `buf`.
