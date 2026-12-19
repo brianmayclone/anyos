@@ -32,6 +32,8 @@ fn main() {
     println!("cargo:rerun-if-changed=folder_paths.h");
     println!("cargo:rerun-if-changed=known_folder_data.h");
     println!("cargo:rerun-if-changed=known_folder_com.h");
+    println!("cargo:rerun-if-changed=moniker.h");
+    println!("cargo:rerun-if-changed=shell_items.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
@@ -217,6 +219,7 @@ fn build_graphics() {
         "slist",
         "gdi",
         "d2d",
+        "wic",
         "dxgi",
         "profile",
         "crt_exit",

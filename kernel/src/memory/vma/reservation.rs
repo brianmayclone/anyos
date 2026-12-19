@@ -8,21 +8,41 @@ pub(super) struct Region {
     pub(super) end: u64,
     pub(super) committed: Ranges,
     pub(super) releasing: bool,
-    initial: u32,
+    pub(super) initial: u32,
 }
 
-pub(crate) fn reserve(pd: PhysAddr, size: u64, initial: u32, commit: bool) -> Option<u64> {
+pub(crate) fn reserve(
+    pd: PhysAddr,
+    preferred: Option<u64>,
+    size: u64,
+    initial: u32,
+    commit: bool,
+) -> Option<u64> {
     if size == 0 || size & 4095 != 0 {
         return None;
     }
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
-    let padded = size.checked_add(0xf000)?;
-    let start = proc
-        .vmas
-        .gap(proc.mmap64_hint, padded, MMAP64_LIMIT)
-        .or_else(|| proc.vmas.gap(MMAP64_BASE, padded, MMAP64_LIMIT))?;
-    let base = (start + 0xffff) & !0xffff;
+    let base = if let Some(base) = preferred {
+        let end = base.checked_add(size)?;
+        if base < MMAP64_BASE || base & 0xffff != 0 || end > MMAP64_LIMIT {
+            return None;
+        }
+        // Never replace an existing mapping. The VMA insertion below
+        // also rejects a reservation with no physical pages yet.
+        #[cfg(target_arch = "x86_64")]
+        if crate::memory::virtual_mem::first_occupied_user_page(base, end) != end {
+            return None;
+        }
+        base
+    } else {
+        let padded = size.checked_add(0xf000)?;
+        let start = proc
+            .vmas
+            .gap(proc.mmap64_hint, padded, MMAP64_LIMIT)
+            .or_else(|| proc.vmas.gap(MMAP64_BASE, padded, MMAP64_LIMIT))?;
+        (start + 0xffff) & !0xffff
+    };
     let end = base + size;
     let mut committed = Ranges::default();
     if commit && !committed.insert(base, end) {
@@ -43,7 +63,9 @@ pub(crate) fn reserve(pd: PhysAddr, size: u64, initial: u32, commit: bool) -> Op
             initial,
         },
     );
-    proc.mmap64_hint = end;
+    if preferred.is_none() {
+        proc.mmap64_hint = end;
+    }
     Some(base)
 }
 

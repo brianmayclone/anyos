@@ -13,6 +13,7 @@ typedef struct { unsigned width, height; } D2Size;
 
 #include "windows_d2d_effects.h"
 #include "windows_dwrite.h"
+#include "windows_wic.h"
 #include "windows_d3d11.h"
 #include "windows_d3d10.h"
 #include "windows_swap.h"
@@ -204,6 +205,7 @@ static int test_dwm(uintptr_t hwnd) {
 
 int test_d2d(int visible) {
     if (!test_dwrite()) return 232;
+    if (!test_wic()) return 2350;
     if (!test_dxgi())
         return 100;
     static const unsigned factory[] = {0x06152247,0x465a6f50,0x8b114592,0x07603bfd};

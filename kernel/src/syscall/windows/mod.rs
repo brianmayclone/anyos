@@ -1077,16 +1077,27 @@ fn nt_allocate_virtual_memory(
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
-        (kind & 0x1000 != 0 && protect != 4) {
+        (kind & 0x1000 != 0 && protect != 4 && !(kind == 0x3000 && protect == 0x40)) ||
+        (kind == 0x2000 && protect == 0x40) {
         return STATUS_INVALID_PARAMETER;
     }
-    let start = base & !(PAGE_SIZE - 1);
+    let start = if kind & 0x2000 != 0 { base & !0xffff } else { base & !(PAGE_SIZE - 1) };
     let Some(limit) = base.checked_add(size).and_then(|v| v.checked_add(PAGE_SIZE - 1)) else {
         return STATUS_INVALID_PARAMETER;
     };
     let aligned = (limit & !(PAGE_SIZE - 1)) - start;
-    let addr = if base == 0 {
-        let Some(addr) = reservation::reserve(pd, aligned, protect, kind & 0x1000 != 0) else {
+    let new_allocation = base == 0 || kind & 0x2000 != 0;
+    let addr = if new_allocation {
+        let preferred = (base != 0).then_some(start);
+        if preferred.is_some() {
+            let Some(proc_pd) = current_process_pd() else { return STATUS_INVALID_HANDLE };
+            let table = WXE_PROCESSES.lock();
+            let Some(proc) = table.iter().find(|p| p.pd == proc_pd) else { return STATUS_INVALID_HANDLE };
+            if proc.modules.iter().any(|m| m.base < start + aligned && start < m.base + m.size as u64) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        }
+        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0) else {
             return STATUS_NO_MEMORY;
         };
         addr
@@ -1096,7 +1107,7 @@ fn nt_allocate_virtual_memory(
         return STATUS_INVALID_PARAMETER;
     };
     if !write_user_u64(base_address_ptr, addr) || !write_user_u64(region_size_ptr, aligned) {
-        if base == 0 { reservation::release(pd, addr); }
+        if new_allocation { reservation::release(pd, addr); }
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
@@ -1153,6 +1164,33 @@ fn image_protection(page: u64) -> u32 {
     }
 }
 
+// A page-table hole alone is insufficient: reserved pages and image
+// padding have owners even before any physical pages are populated.
+#[cfg(target_arch = "x86_64")]
+fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
+    const LIMIT: u64 = (1 << 47) - 65536;
+    if len < 48 || page >= LIMIT {
+        return 0;
+    }
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return 0 };
+    let Some(end) = crate::memory::vma::gap_end(pd, page, LIMIT) else { return 0 };
+    let Some(proc_pd) = current_process_pd() else { return 0 };
+    let end = {
+        let table = WXE_PROCESSES.lock();
+        let Some(proc) = table.iter().find(|p| p.pd == proc_pd) else { return 0 };
+        proc.modules.iter().map(|m| m.base).filter(|&b| b > page).min().unwrap_or(end).min(end)
+    };
+    let end = crate::memory::virtual_mem::first_occupied_user_page(page, end);
+    if end <= page {
+        return 0;
+    }
+    let mut info = [0; 48];
+    info[..8].copy_from_slice(&page.to_le_bytes());
+    info[24..32].copy_from_slice(&(end - page).to_le_bytes());
+    info[32..36].copy_from_slice(&0x10000u32.to_le_bytes()); // MEM_FREE
+    if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 }
+}
+
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
     let page = address & !(PAGE_SIZE - 1);
     if let Some((allocation, end, initial, committed)) = crate::task::scheduler::current_thread_page_directory()
@@ -1164,11 +1202,14 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[16..20].copy_from_slice(&initial.to_le_bytes());
         info[24..32].copy_from_slice(&(end - page).to_le_bytes());
         info[32..36].copy_from_slice(&(if committed { 0x1000u32 } else { 0x2000 }).to_le_bytes());
-        if committed { info[36] = 4; }
+        if committed { info[36] = if initial == 0x40 { 0x40 } else { 4 }; }
         info[40..44].copy_from_slice(&0x20000u32.to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
     let Some((allocation, end)) = image_region(address) else {
+        #[cfg(target_arch = "x86_64")]
+        return query_free_memory(page, out, len);
+        #[cfg(not(target_arch = "x86_64"))]
         return 0;
     };
     if len < 48 {

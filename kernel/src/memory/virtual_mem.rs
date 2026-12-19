@@ -915,6 +915,49 @@ pub fn is_page_mapped(virt: VirtAddr) -> bool {
     }
 }
 
+/// Return the first occupied page at or after a user address in the
+/// current address space. Skip missing page-table subtrees. Non-present
+/// software entries (e.g. swapped pages) also terminate a free interval.
+pub(crate) fn first_occupied_user_page(mut page: u64, limit: u64) -> u64 {
+    let limit = limit.min(1 << 47);
+    while page < limit {
+        let saved = lock_page_table_mutation();
+        // Bound each critical section even for sparse, fragmented tables.
+        for _ in 0..128 {
+            let va = VirtAddr::new(page);
+            let mut entry = current_cr3();
+            let mut step = 0;
+            let indices = [va.pml4_index(), va.pdpt_index(), va.pd_index(), va.pt_index()];
+            for (level, index) in indices.into_iter().enumerate() {
+                let Some(table) = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK)) else {
+                    break;
+                };
+                // SAFETY: the active tree is stable under PAGE_TABLE_LOCK.
+                entry = unsafe { (table as *const u64).add(index).read_volatile() };
+                if entry == 0 {
+                    step = 1u64 << (39 - 9 * level);
+                    break;
+                }
+                if entry & (PAGE_USER | PAGE_PRESENT) != PAGE_USER | PAGE_PRESENT
+                    || entry & PAGE_HUGE != 0
+                {
+                    break;
+                }
+            }
+            if step == 0 {
+                unlock_page_table_mutation(saved);
+                return page;
+            }
+            page = ((page | (step - 1)) + 1).min(limit);
+            if page == limit {
+                break;
+            }
+        }
+        unlock_page_table_mutation(saved);
+    }
+    page
+}
+
 /// Best-effort read of an aligned frame-pointer record during fault
 /// reporting. Never wait for a lock held by the faulting CPU or resolve a
 /// demand page. Read the two words separately in case they straddle pages.

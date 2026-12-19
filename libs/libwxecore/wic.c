@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: MIT
+// Win64 WIC in-memory bitmaps. Sources may be foreign COM objects.
+// Keep locks alive independently of the caller's reference to a bitmap.
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint32_t Hr;
+typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
+typedef struct { int x, y, w, h; } Rect;
+typedef struct { const void *const *v; unsigned refs; } Object;
+typedef struct {
+    Object base;
+    Guid format;
+    unsigned width, height, stride, bpp;
+    double dpi_x, dpi_y;
+    int locks;
+    uint8_t pixels[];
+} Bitmap;
+typedef struct {
+    Object base;
+    Bitmap *owner;
+    Rect rect;
+    unsigned writing;
+} Lock;
+
+__declspec(dllimport) uintptr_t GetProcessHeap(void);
+__declspec(dllimport) void *HeapAlloc(uintptr_t, unsigned, size_t);
+__declspec(dllimport) int HeapFree(uintptr_t, unsigned, void *);
+
+enum {
+    POINTER = 0x80004003u, INVALID = 0x80070057u, NO_INTERFACE = 0x80004002u,
+    MEMORY = 0x8007000eu, FORMAT = 0x88982f80u, SMALL = 0x88982f8cu,
+    LOCKED = 0x88982f0du, MAX_BYTES = 64 * 1024 * 1024
+};
+static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+static const Guid factory = {0xec5ec8a9,0xc395,0x4314,{0x9c,0x77,0x54,0xd7,0xa9,0x35,0xff,0x70}};
+static const void *const factory_methods[28], *const bitmap_methods[11], *const lock_methods[7];
+static int same(const Guid *a, const Guid *b) {
+    for (unsigned i = 0; i < sizeof *a; ++i)
+        if (((const uint8_t *)a)[i] != ((const uint8_t *)b)[i]) return 0;
+    return 1;
+}
+static int wic_id(const Guid *id, unsigned type) {
+    const Guid iid = {type,0xa8f2,0x4877,{0xba,0x0a,0xfd,0x2b,0x66,0x45,0xfb,0x94}};
+    return same(id, &iid);
+}
+static unsigned pixel_size(const Guid *id) {
+    Guid expected = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,id->d[7]}};
+    if (!same(&expected, id)) return 0;
+    unsigned type = id->d[7];
+    return type == 12 ? 3 : type >= 14 && type <= 16 ? 4 : 0;
+}
+static void *create(const void *const *methods, size_t bytes) {
+    Object *o = HeapAlloc(GetProcessHeap(), 8, bytes);
+    if (o) { o->v = methods; o->refs = 1; }
+    return o;
+}
+static unsigned retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
+static void unlock(Bitmap *b, unsigned writing) {
+    if (writing) __atomic_store_n(&b->locks, 0, __ATOMIC_RELEASE);
+    else __atomic_sub_fetch(&b->locks, 1, __ATOMIC_RELEASE);
+}
+static unsigned release(Object *o) {
+    unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
+    if (n) return n;
+    if (o->v == lock_methods) {
+        Lock *l = (Lock *)o;
+        unlock(l->owner, l->writing);
+        release(&l->owner->base);
+    }
+    HeapFree(GetProcessHeap(), 0, o);
+    return 0;
+}
+static Hr query(Object *o, const Guid *id, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!id) return INVALID;
+    if (!same(id, &unknown) && !(o->v == factory_methods && same(id, &factory)) &&
+        !(o->v == bitmap_methods && (wic_id(id, 0x120) || wic_id(id, 0x121))) &&
+        !(o->v == lock_methods && wic_id(id, 0x123))) return NO_INTERFACE;
+    retain(o);
+    *out = o;
+    return 0;
+}
+static Hr unsupported(void) { return 0x80004001u; }
+static Hr palette(void) { return 0x88982f45u; }
+static Hr size(Bitmap *b, unsigned *w, unsigned *h) {
+    if (!w || !h) return POINTER;
+    *w = b->width; *h = b->height;
+    return 0;
+}
+static Hr format(Bitmap *b, Guid *id) {
+    if (!id) return POINTER;
+    *id = b->format;
+    return 0;
+}
+static Hr dpi(Bitmap *b, double *x, double *y) {
+    if (!x || !y) return POINTER;
+    *x = b->dpi_x; *y = b->dpi_y;
+    return 0;
+}
+static Hr set_dpi(Bitmap *b, double x, double y) {
+    if (!(x > 0 && y > 0 && __builtin_isfinite(x) && __builtin_isfinite(y))) return INVALID;
+    b->dpi_x = x; b->dpi_y = y;
+    return 0;
+}
+static Hr region(Bitmap *b, const Rect *r, Rect *out) {
+    *out = r ? *r : (Rect){0,0,(int)b->width,(int)b->height};
+    return out->x < 0 || out->y < 0 || out->w < 1 || out->h < 1 ||
+        (unsigned)out->x + (unsigned)out->w > b->width ||
+        (unsigned)out->y + (unsigned)out->h > b->height ? INVALID : 0;
+}
+static int acquire(Bitmap *b, int writing) {
+    int old = __atomic_load_n(&b->locks, __ATOMIC_RELAXED);
+    do {
+        if (old < 0 || (writing && old) || old == INT32_MAX) return 0;
+    } while (!__atomic_compare_exchange_n(&b->locks, &old, writing ? -1 : old + 1,
+                                         0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED));
+    return 1;
+}
+static uint8_t *first(Bitmap *b, Rect r) {
+    return b->pixels + r.y*b->stride + r.x*b->bpp;
+}
+static void rows(uint8_t *dst, unsigned pitch, const uint8_t *src, unsigned stride,
+                 unsigned row, unsigned height) {
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < row; ++x) dst[y*pitch+x] = src[y*stride+x];
+}
+static Hr copy(Bitmap *b, const Rect *rect, unsigned stride, unsigned cap, uint8_t *dst) {
+    Rect r;
+    if (!dst || region(b, rect, &r)) return INVALID;
+    unsigned row = r.w*b->bpp;
+    if (stride < row) return INVALID;
+    if ((uint64_t)stride*(r.h-1) + row > cap) return SMALL;
+    if (!acquire(b, 0)) return LOCKED;
+    rows(dst, stride, first(b,r), b->stride, row, r.h);
+    unlock(b, 0);
+    return 0;
+}
+static Hr lock_bitmap(Bitmap *b, const Rect *r, unsigned flags, Lock **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    Rect area;
+    if (!flags || flags > 3 || region(b,r,&area)) return INVALID;
+    int writing = flags & 2;
+    if (!acquire(b, writing)) return LOCKED;
+    Lock *l = create(lock_methods, sizeof *l);
+    if (!l) { unlock(b, writing); return MEMORY; }
+    retain(&b->base);
+    l->owner = b; l->rect = area; l->writing = writing;
+    *out = l;
+    return 0;
+}
+static Hr lock_size(Lock *l, unsigned *w, unsigned *h) {
+    if (!w || !h) return POINTER;
+    *w = l->rect.w; *h = l->rect.h;
+    return 0;
+}
+static Hr lock_stride(Lock *l, unsigned *out) {
+    if (!out) return POINTER;
+    *out = l->owner->stride;
+    return 0;
+}
+static Hr lock_data(Lock *l, unsigned *bytes, uint8_t **out) {
+    if (!bytes || !out) return POINTER;
+    Bitmap *b = l->owner;
+    *bytes = (l->rect.h-1)*b->stride + l->rect.w*b->bpp;
+    *out = first(b,l->rect);
+    return 0;
+}
+static Hr lock_format(Lock *l, Guid *id) { return format(l->owner,id); }
+static Hr bitmap(Object *f, unsigned w, unsigned h, const Guid *id, unsigned cache, Bitmap **out) {
+    (void)f;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!id || !w || !h || cache > 2) return INVALID;
+    unsigned bpp = pixel_size(id);
+    if (!bpp) return FORMAT;
+    if (w > MAX_BYTES/bpp) return MEMORY;
+    unsigned stride = (w*bpp+3u)&~3u;
+    if (h > MAX_BYTES/stride) return MEMORY;
+    Bitmap *b = create(bitmap_methods, sizeof *b + h*stride);
+    if (!b) return MEMORY;
+    b->width = w; b->height = h; b->bpp = bpp; b->stride = stride; b->format = *id;
+    b->dpi_x = b->dpi_y = 96;
+    *out = b;
+    return 0;
+}
+static Hr from_memory(Object *f, unsigned w, unsigned h, const Guid *id, unsigned stride,
+                      unsigned cap, const uint8_t *buf, Bitmap **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!buf || !id || !w || !h) return INVALID;
+    uint64_t row = (uint64_t)pixel_size(id)*w;
+    if (!row) return FORMAT;
+    if (stride < row || (uint64_t)stride*(h-1)+row > cap) return INVALID;
+    Hr hr = bitmap(f,w,h,id,2,out);
+    if (!hr) rows((*out)->pixels,(*out)->stride,buf,stride,(unsigned)row,h);
+    return hr;
+}
+#define CALL(o,i,...) ((Hr (*)(Object *, __VA_ARGS__))(o)->v[i])
+static Hr convert(Object *source, const Guid *dest, unsigned cache, Bitmap **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!source || cache > 2) return INVALID;
+    unsigned w, h;
+    Guid src;
+    Hr hr = CALL(source,3,unsigned *,unsigned *)(source,&w,&h);
+    if (!hr) hr = CALL(source,4,Guid *)(source,&src);
+    if (hr) return hr;
+    if (!dest) dest = &src;
+    unsigned bpp = pixel_size(&src);
+    if (!bpp || !pixel_size(dest)) return FORMAT;
+    if (w > MAX_BYTES/bpp) return MEMORY;
+    Bitmap *b;
+    hr = bitmap(NULL,w,h,dest,cache,&b);
+    if (hr) return hr;
+    double xdpi, ydpi;
+    if (!CALL(source,5,double *,double *)(source,&xdpi,&ydpi))
+        set_dpi(b,xdpi,ydpi);
+    unsigned pitch = w*bpp;
+    uint8_t *row = HeapAlloc(GetProcessHeap(),0,pitch);
+    if (!row) { release(&b->base); return MEMORY; }
+    for (unsigned y = 0; y < h; ++y) {
+        Rect rect = {0,(int)y,(int)w,1};
+        hr = CALL(source,7,Rect *,unsigned,unsigned,uint8_t *)(source,&rect,pitch,pitch,row);
+        if (hr) break;
+        for (unsigned x = 0; x < w; ++x) {
+            uint8_t *p = row+x*bpp, *q = b->pixels + y*b->stride + x*b->bpp;
+            unsigned a = src.d[7] >= 15 ? p[3] : 255;
+            for (unsigned i = 0; i < 3; ++i) {
+                unsigned v = p[i];
+                if (src.d[7] == 16 && dest->d[7] != 16) v = a ? (255*v+a/2)/a : 0;
+                if (src.d[7] != 16 && dest->d[7] == 16) v = (v*a+127)/255;
+                q[i] = v > 255 ? 255 : (uint8_t)v;
+            }
+            if (b->bpp == 4) q[3] = dest->d[7] == 14 ? 255 : (uint8_t)a;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,row);
+    if (hr) release(&b->base);
+    else *out = b;
+    return hr;
+}
+static Hr from_source(Object *f, Object *source, unsigned cache, Bitmap **out) {
+    (void)f;
+    return convert(source,NULL,cache,out);
+}
+static const void *const bitmap_methods[] = {
+    query, retain, release, size, format, dpi, palette, copy, lock_bitmap, unsupported, set_dpi
+};
+static const void *const lock_methods[] = {
+    query, retain, release, lock_size, lock_stride, lock_data, lock_format
+};
+#define U unsupported
+static const void *const factory_methods[] = {
+    query, retain, release,
+    U, U, U, U, U, U, U, U, U, U, U, U, U, U,
+    bitmap, from_source, U, from_memory, U, U, U, U, U, U, U
+};
+#undef U
+__declspec(dllexport) Hr WICCreateImagingFactory_Proxy(unsigned version, Object **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (version != 0x236 && version != 0x237) return INVALID;
+    *out = create(factory_methods,sizeof(Object));
+    return *out ? 0 : MEMORY;
+}
+__declspec(dllexport) Hr WICConvertBitmapSource(const Guid *dest, Object *source, Bitmap **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!source || !dest) return INVALID;
+    Guid src;
+    Hr hr = CALL(source,4,Guid *)(source,&src);
+    if (hr) return hr;
+    if (same(&src,dest)) {
+        ((unsigned (*)(Object *))source->v[1])(source);
+        *out = (Bitmap *)source;
+        return 0;
+    }
+    return convert(source,dest,2,out);
+}

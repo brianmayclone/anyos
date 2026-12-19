@@ -44,5 +44,34 @@ void mainCRTStartup(void) {
     if (VirtualProtect(&data, 1, 0x40, &old) || VirtualProtect(code, ~(H)0, 0x40, &old) ||
         !VirtualQuery(&data, &info, sizeof info) || info.protection != 4)
         ExitProcess(8);
+    // A released range remains queryable. A later uncommitted reservation
+    // terminates the gap even though it has no populated page-table leaves.
+    unsigned char *first = VirtualAlloc(0, 65536, 0x2000, 4);
+    unsigned char *next = VirtualAlloc(0, 65536, 0x2000, 4);
+    if (!first || !next || (H)next <= (H)first || !VirtualFree(first, 0, 0x8000))
+        ExitProcess(9);
+    if (VirtualQuery(first + 4159, &info, sizeof info) != sizeof info ||
+        info.base != first + 4096 || info.allocation || info.initial || info.kind ||
+        info.state != 0x10000 || info.size != (H)next - (H)first - 4096)
+        ExitProcess(10);
+    if (VirtualQuery(first, &info, sizeof info - 1) ||
+        VirtualQuery((void *)~(H)0, &info, sizeof info) || !VirtualFree(next, 0, 0x8000))
+        ExitProcess(11);
+    // Exercise placement and page metadata, never execute a probe buffer.
+    unsigned char *fixed = VirtualAlloc(first + 1, 65535, 0x3000, 0x40);
+    if (fixed != first || fixed[0] || fixed[65535] || !VirtualQuery(fixed, &info, sizeof info) ||
+        info.base != first || info.size != 65536 || info.initial != 0x40 ||
+        info.state != 0x1000 || info.protection != 0x40)
+        ExitProcess(12);
+    fixed[0] = 45;
+    if (VirtualAlloc(first, 65536, 0x3000, 4) || VirtualAlloc(code, 1, 0x3000, 4) ||
+        VirtualAlloc((void *)(1ull << 47), 65536, 0x3000, 4) || fixed[0] != 45)
+        ExitProcess(13);
+    if (!VirtualFree(first, 0, 0x8000) ||
+        VirtualAlloc(first, 65536, 0x2000, 4) != first ||
+        VirtualAlloc(first, 65536, 0x2000, 4) ||
+        VirtualAlloc(first, 4096, 0x1000, 4) != first || first[0] ||
+        !VirtualFree(first, 0, 0x8000))
+        ExitProcess(14);
     ExitProcess(0);
 }

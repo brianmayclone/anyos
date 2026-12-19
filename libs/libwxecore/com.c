@@ -384,6 +384,83 @@ CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid,
     return hr;
 }
 
+// The class ID occupies exactly 16 bytes at the current stream position.
+// Keep the original COM object's lifetime independent from its persistence view.
+typedef struct {
+    const struct StreamMethods {
+        void *unknown[3];
+        uint32_t (API *read)(void *, void *, uint32_t, uint32_t *);
+        uint32_t (API *write)(void *, const void *, uint32_t, uint32_t *);
+    } *vt;
+} ClassStream;
+typedef struct Persist Persist;
+struct Persist {
+    const struct PersistMethods {
+        uint32_t (API *query)(Persist *, const Guid *, void **);
+        uint32_t (API *retain)(Persist *);
+        uint32_t (API *release)(Persist *);
+        uint32_t (API *class_id)(Persist *, Guid *);
+        uint32_t (API *dirty)(Persist *);
+        uint32_t (API *load)(Persist *, ClassStream *);
+        uint32_t (API *save)(Persist *, ClassStream *, int);
+    } *vt;
+};
+
+uint32_t WIN(ReadClassStm, 8) ReadClassStm(ClassStream *stream, Guid *id) {
+    if (!stream || !id) return BAD_PTR;
+    uint32_t n = 0;
+    Guid value;
+    uint32_t hr = stream->vt->read(stream, &value, sizeof value, &n);
+    if ((int32_t)hr < 0) return hr;
+    if (n != sizeof value) return 0x8003001eu; // STG_E_READFAULT
+    *id = value;
+    return 0;
+}
+
+uint32_t WIN(WriteClassStm, 8) WriteClassStm(ClassStream *stream, const Guid *id) {
+    if (!stream || !id) return BAD_PTR;
+    uint32_t n = 0;
+    uint32_t hr = stream->vt->write(stream, id, sizeof *id, &n);
+    if ((int32_t)hr < 0) return hr;
+    return n == sizeof *id ? 0 : 0x8003001du; // STG_E_WRITEFAULT
+}
+
+uint32_t WIN(OleSaveToStream, 8) OleSaveToStream(Persist *obj, ClassStream *stream) {
+    if (!obj || !stream) return BAD_PTR;
+    Guid id;
+    uint32_t hr = obj->vt->class_id(obj, &id);
+    if (!hr) hr = WriteClassStm(stream, &id);
+    return hr ? hr : obj->vt->save(obj, stream, 1);
+}
+
+uint32_t WIN(OleLoadFromStream, 12)
+OleLoadFromStream(ClassStream *stream, const Guid *iid, void **out) {
+    static const Guid persist = {{9, 1, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+    static const Guid nil = {{0}};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid || !stream) return BAD_PTR;
+    Guid id;
+    uint32_t hr = ReadClassStm(stream, &id);
+    if (hr || equal_id(&id, &nil)) return hr;
+    void *result = NULL;
+    hr = CoCreateInstance(&id, NULL, INPROC_SERVER, iid, &result);
+    if (hr) return hr;
+    if (!result) return 0x80004002u;
+    Object *obj = result;
+    void *view = NULL;
+    hr = obj->vt->query(obj, &persist, &view);
+    if (!hr && !view) hr = 0x80004002u;
+    if (!hr) {
+        Persist *p = view;
+        hr = p->vt->load(p, stream);
+        p->vt->release(p);
+    }
+    if ((int32_t)hr < 0) obj->vt->release(obj);
+    else *out = result;
+    return hr;
+}
+
 // COM class names are resolved through the WXE registry in this process's
 // architecture view. Lookup never writes a CLSID or activates a server.
 long API RegGetValueW(uintptr_t, const uint16_t *, const uint16_t *, unsigned,
@@ -518,3 +595,6 @@ uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out
     null_class(out);
     return text ? parse_class(text, out) : 0;
 }
+
+#include "moniker.h"
+#include "shell_items.h"

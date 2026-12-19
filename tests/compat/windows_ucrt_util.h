@@ -10,11 +10,51 @@ __declspec(dllimport) int *_errno(void);
 static int __cdecl compare_key(const void *a, const void *b) {
     return *(const unsigned char *)a - *(const unsigned char *)b;
 }
+#ifdef _WIN64
+static int test_time_names(uintptr_t crt) {
+    static const char *names[] = {"_Getdays", "_W_Getdays", "_Getmonths", "_W_Getmonths",
+                                  "_Gettnames", "_W_Gettnames"};
+    static const char *expect[] = {
+        ":Sun:Sunday:Mon:Monday:Tue:Tuesday:Wed:Wednesday:Thu:Thursday:Fri:Friday:Sat:Saturday",
+        ":Jan:January:Feb:February:Mar:March:Apr:April:May:May:Jun:June:Jul:July:Aug:August"
+        ":Sep:September:Oct:October:Nov:November:Dec:December"
+    };
+    void (__cdecl *release)(void *) = GetProcAddress(crt, "free");
+    size_t (__cdecl *format)(char *, size_t, const char *, const int *, void *) =
+        GetProcAddress(crt, "_Strftime");
+    void *data[6];
+    if (!release || !format) return 0;
+    for (unsigned i = 0; i < 6; ++i) {
+        void *(__cdecl *get)(void) = GetProcAddress(crt, names[i]);
+        if (!get || !(data[i] = get())) return 0;
+        for (unsigned j = 0; j < i; ++j)
+            if (data[i] == data[j]) return 0;
+        if (i < 4) {
+            unsigned k = 0;
+            do {
+                unsigned ch = (i & 1) ? ((uint16_t *)data[i])[k] : ((unsigned char *)data[i])[k];
+                if (ch != (unsigned)expect[i / 2][k]) return 0;
+            } while (expect[i / 2][k++]);
+        } else {
+            static const int tm[] = {56, 4, 17, 29, 1, 124, 4, 59, 0};
+            char out[8];
+            if (format(out, sizeof out, "%a %b", tm, data[i]) != 7 ||
+                out[0] != 'T' || out[4] != 'F' || out[7]) return 0;
+        }
+    }
+    for (unsigned i = 0; i < 6; ++i) release(data[i]);
+    return 1;
+}
+#endif
+
 static int test_crt_date(void) {
     uintptr_t crt = GetModuleHandleA("ucrtbase.dll");
     size_t (__cdecl *format)(char *, size_t, const char *, const int *, void *) =
         GetProcAddress(crt, "_Strftime");
     static const int tm[] = {56, 4, 17, 29, 1, 124, 4, 59, 0};
+#ifdef _WIN64
+    if (!test_time_names(crt)) return 0;
+#endif
     char out[64];
     static const char expected[] = "Thu Feb 2024-02-29 17:04:56 PM 060 4 %";
     if (!format || format(out, sizeof out, "%a %b %F %T %p %j %#M %%", tm, NULL) != sizeof expected - 1)

@@ -404,8 +404,13 @@ pub(super) fn with_live_mmap<T>(
     let proc = reg.iter().find(|p| p.pd == pd)?;
     let index = proc.reservations.partition_point(|r| r.end <= addr);
     if let Some(r) = proc.reservations.get(index) {
-        if r.base <= addr && (r.releasing || !r.committed.contains(addr)) {
-            return None;
+        if r.base <= addr {
+            if r.releasing || !r.committed.contains(addr) || !proc.vmas.contains(addr) {
+                return None;
+            }
+            // WXE anonymous reservations are non-executable by default.
+            // Only a new explicitly executable allocation can opt in.
+            return f(Some(if r.initial == 0x40 { 7 } else { 3 }));
         }
     }
     if !proc.vmas.contains(addr) {
@@ -427,4 +432,14 @@ pub fn contains_addr(pd: PhysAddr, addr: u64) -> bool {
     };
 
     proc.vmas.contains(addr)
+}
+
+/// End of the unallocated interval at this address. Account for lazy VMAs
+/// even when no page-table entries have been installed yet.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn gap_end(pd: PhysAddr, page: u64, limit: u64) -> Option<u64> {
+    let reg = VMA_REGISTRY.lock();
+    let ranges = &reg.iter().find(|p| p.pd == pd)?.vmas;
+    let next = ranges.next(page).map_or(limit, |(base, _)| limit.min(base));
+    (next > page).then_some(next)
 }

@@ -53,6 +53,7 @@ dxgi.dll
 d3d11.dll
 d3d10_1.dll
 dwrite.dll
+windowscodecs.dll
 dwmapi.dll
 gdiplus.dll
 uxtheme.dll
@@ -206,6 +207,13 @@ ole32.dll!CoRegisterClassObject=forward:wxegdi.dll!CoRegisterClassObject
 ole32.dll!CoRevokeClassObject=forward:wxegdi.dll!CoRevokeClassObject
 ole32.dll!CoRegisterActivationFilter=forward:wxegdi.dll!CoRegisterActivationFilter
 ole32.dll!CoGetClassObject=forward:wxegdi.dll!CoGetClassObject
+ole32.dll!MkParseDisplayName=forward:wxegdi.dll!MkParseDisplayName
+ole32.dll!CreateFileMoniker=forward:wxegdi.dll!CreateFileMoniker
+ole32.dll!CreateClassMoniker=forward:wxegdi.dll!CreateClassMoniker
+ole32.dll!ReadClassStm=forward:wxegdi.dll!ReadClassStm
+ole32.dll!WriteClassStm=forward:wxegdi.dll!WriteClassStm
+ole32.dll!OleSaveToStream=forward:wxegdi.dll!OleSaveToStream
+ole32.dll!OleLoadFromStream=forward:wxegdi.dll!OleLoadFromStream
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
 oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
 ole32.dll!CoCreateGuid=win32:guid:create
@@ -400,6 +408,8 @@ d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
+windowscodecs.dll!WICCreateImagingFactory_Proxy=forward:wxegdi.dll!WICCreateImagingFactory_Proxy
+windowscodecs.dll!WICConvertBitmapSource=forward:wxegdi.dll!WICConvertBitmapSource
 dwrite.dll!DWriteCreateFactory=forward:wxegdi.dll!DWriteCreateFactory
 dwmapi.dll!DwmSetWindowAttribute=win32:unsupported
 dwmapi.dll!DwmIsCompositionEnabled=forward:wxegdi.dll!DwmIsCompositionEnabled
@@ -554,11 +564,23 @@ msvcrt.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
 ucrtbase.dll!_time64=forward:wxegdi.dll!_time64
 ucrtbase.dll!_gmtime64_s=forward:wxegdi.dll!_gmtime64_s
 ucrtbase.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
+ucrtbase.dll!_Getdays=forward:wxegdi.dll!_Getdays
+ucrtbase.dll!_Getmonths=forward:wxegdi.dll!_Getmonths
+ucrtbase.dll!_Gettnames=forward:wxegdi.dll!_Gettnames
+ucrtbase.dll!_W_Getdays=forward:wxegdi.dll!_W_Getdays
+ucrtbase.dll!_W_Getmonths=forward:wxegdi.dll!_W_Getmonths
+ucrtbase.dll!_W_Gettnames=forward:wxegdi.dll!_W_Gettnames
 ucrtbase.dll!_Strftime=forward:wxegdi.dll!_Strftime
 ucrtbase.dll!strftime=forward:wxegdi.dll!strftime
 api-ms-win-crt-time-l1-1-0.dll!_time64=forward:wxegdi.dll!_time64
 api-ms-win-crt-time-l1-1-0.dll!_gmtime64_s=forward:wxegdi.dll!_gmtime64_s
 api-ms-win-crt-time-l1-1-0.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
+api-ms-win-crt-time-l1-1-0.dll!_Getdays=forward:wxegdi.dll!_Getdays
+api-ms-win-crt-time-l1-1-0.dll!_Getmonths=forward:wxegdi.dll!_Getmonths
+api-ms-win-crt-time-l1-1-0.dll!_Gettnames=forward:wxegdi.dll!_Gettnames
+api-ms-win-crt-time-l1-1-0.dll!_W_Getdays=forward:wxegdi.dll!_W_Getdays
+api-ms-win-crt-time-l1-1-0.dll!_W_Getmonths=forward:wxegdi.dll!_W_Getmonths
+api-ms-win-crt-time-l1-1-0.dll!_W_Gettnames=forward:wxegdi.dll!_W_Gettnames
 api-ms-win-crt-time-l1-1-0.dll!_Strftime=forward:wxegdi.dll!_Strftime
 api-ms-win-crt-time-l1-1-0.dll!strftime=forward:wxegdi.dll!strftime
 ucrtbase.dll!ceilf=crt:leaf
@@ -773,6 +795,10 @@ ole32.dll!CoTaskMemRealloc=forward:wxegdi.dll!CoTaskMemRealloc
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
+shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName
+shell32.dll!SHGetPathFromIDListW=forward:wxegdi.dll!SHGetPathFromIDListW
+shell32.dll!ILCreateFromPathW=forward:wxegdi.dll!ILCreateFromPathW
+shell32.dll!ILFree=forward:wxegdi.dll!ILFree
 shell32.dll!SHCreateDirectory=forward:wxegdi.dll!SHCreateDirectory
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
 shell32.dll!ShellExecuteExW=forward:wxegdi.dll!ShellExecuteExW
@@ -961,6 +987,8 @@ kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
+urlmon.dll!CreateURLMoniker=forward:wxegdi.dll!CreateURLMoniker
+urlmon.dll!MkParseDisplayNameEx=forward:wxegdi.dll!MkParseDisplayNameEx
 urlmon.dll!CoInternetCreateSecurityManager=forward:wxegdi.dll!CoInternetCreateSecurityManager
 wininet.dll!InternetQueryOptionW=forward:wxegdi.dll!InternetQueryOptionW
 wininet.dll!InternetSetStatusCallbackW=forward:wxegdi.dll!InternetSetStatusCallbackW
@@ -2121,6 +2149,7 @@ const BASE_DLLS: &[&str] = &[
     "d3d11.dll",
     "d3d10_1.dll",
     "dwrite.dll",
+    "windowscodecs.dll",
     "dwmapi.dll",
     "gdiplus.dll",
     "uxtheme.dll",
