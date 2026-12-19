@@ -3,6 +3,8 @@
 extern crate alloc;
 #[path = "store_cache.rs"]
 mod cache;
+#[path = "store_local.rs"]
+pub(crate) mod local;
 #[path = "store_desktop.rs"]
 mod desktop;
 #[path = "store_profile.rs"]

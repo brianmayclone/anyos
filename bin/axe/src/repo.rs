@@ -40,7 +40,7 @@ fn base64_digest(data: &[u8]) -> String {
     }
     out
 }
-fn member(zip: &ZipReader, name: &str, limit: usize) -> Option<Vec<u8>> {
+pub(crate) fn member(zip: &ZipReader, name: &str, limit: usize) -> Option<Vec<u8>> {
     let mut found = zip.entries.iter().filter(|e| e.name == name);
     let e = found.next()?;
     if found.next().is_some() || e.uncompressed_size as usize > limit {
@@ -351,6 +351,10 @@ fn subject_key(cert: &[u8]) -> Option<&[u8]> {
 // Support the single RSA/SHA-256 signer layout used by the tested releases.
 // https://source.android.com/docs/security/features/apksigning/v2
 fn signed_by(apk: &[u8], signer: &str) -> Option<()> {
+    (verified_signer(apk)? == signer).then_some(())
+}
+
+pub(crate) fn verified_signer(apk: &[u8]) -> Option<String> {
     use libtls::crypto::sha256::Sha256;
     let eocd = apk.len().checked_sub(22)?;
     let end = apk.get(eocd..)?;
@@ -391,7 +395,6 @@ fn signed_by(apk: &[u8], signer: &str) -> Option<()> {
     let _attributes = field(&mut inner)?;
     let public = libtls::x509::asn1::parse_tlv(spki)?;
     if (!inner.is_empty() && inner != [0; 4])
-        || hex(&sha256(cert)) != signer
         || spki.len() < 128
         || public.total_len != spki.len()
         || public.tag != libtls::x509::asn1::TAG_SEQUENCE
@@ -424,7 +427,7 @@ fn signed_by(apk: &[u8], signer: &str) -> Option<()> {
     root.update(&[0x5a]);
     root.update(&((digests.len() / 32) as u32).to_le_bytes());
     root.update(&digests);
-    (expected == root.finalize()).then_some(())
+    (expected == root.finalize()).then(|| hex(&sha256(cert)))
 }
 
 pub fn verify_apk(bytes: Vec<u8>, p: &Package) -> Result<Vec<u8>, &'static str> {

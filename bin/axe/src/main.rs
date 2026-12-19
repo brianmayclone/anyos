@@ -3,6 +3,7 @@
 anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod installer;
 mod play;
 mod repo;
 mod store;
@@ -114,8 +115,18 @@ fn check_runtime(report: bool) -> bool {
 fn main() {
     let mut buf = [0; 512];
     let raw = process::args(&mut buf);
+    if raw.starts_with('/') || raw.starts_with("install-local ") {
+        installer::show(raw.strip_prefix("install-local ").unwrap_or(raw));
+        return;
+    }
     let args = anyos_std::args::parse(raw, b"");
     match &args.positional[..args.pos_count] {
+        ["remove-local", id] => {
+            if let Err(message) = store::local::remove(id) {
+                println!("axe: {}", message);
+                process::exit(1)
+            }
+        }
         [action @ ("catalog" | "catalog-cache")] => store_command(action, ""),
         [action @ ("install" | "open" | "remove"), package] => store_command(action, package),
         ["inspect", path] => match libaxe::inspect_file(path) {
@@ -221,7 +232,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe catalog | catalog-cache | install ID | open ID | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
+                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | install ID | open ID | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
             );
             process::exit(2)
         }

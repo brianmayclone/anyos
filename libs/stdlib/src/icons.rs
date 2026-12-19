@@ -47,6 +47,7 @@ jpeg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 bmp|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 gif|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 ico|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
+apk|/System/bin/axe|/System/media/icons/apps/default.ico\n\
 exe|/System/bin/wxe|/System/media/icons/dll.ico\n\
 msi|/System/bin/wxe|/System/media/icons/dll.ico\n\
 dlib||/System/media/icons/dll.ico\n\

@@ -1,4 +1,4 @@
-//! Read only the unqualified package attribute on the binary XML root.
+//! Read the binary XML root without loading code or resolving resources.
 use alloc::{string::String, vec::Vec};
 fn word(d: &[u8], p: usize) -> Option<usize> {
     Some(u16::from_le_bytes(d.get(p..p + 2)?.try_into().ok()?) as usize)
@@ -39,7 +39,22 @@ fn string(pool: &[u8], idx: usize) -> Option<String> {
         String::from_utf16(&units).ok()
     }
 }
+#[derive(Default)]
+pub struct ManifestInfo {
+    pub package: String,
+    pub version: Option<String>,
+    pub code: u64,
+    pub split: bool,
+}
+
 pub fn package(xml: &[u8]) -> Option<String> {
+    Some(parse(xml)?.package)
+}
+
+pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
+    let mut info = ManifestInfo::default();
+    let mut low = None;
+    let mut high = None;
     if word(xml, 0)? != 3 || word(xml, 2)? != 8 || int(xml, 4)? != xml.len() {
         return None;
     }
@@ -78,7 +93,40 @@ pub fn package(xml: &[u8]) -> Option<String> {
                     return None;
                 }
                 for attr in ext.get(start..start + stride * count)?.chunks_exact(stride) {
-                    if int(attr, 0)? != 0xffffffff || string(pool, int(attr, 4)?)? != "package" {
+                    let name = string(pool, int(attr, 4)?)?;
+                    let ns = int(attr, 0)?;
+                    let value = int(attr, 16)?;
+                    if ns != 0xffffffff {
+                        if string(pool, ns)? == "http://schemas.android.com/apk/res/android" {
+                            match name.as_str() {
+                                "versionCode" | "versionCodeMajor" => {
+                                    let slot = if name == "versionCode" {
+                                        &mut low
+                                    } else {
+                                        &mut high
+                                    };
+                                    if !matches!(attr[15], 16 | 17) || slot.replace(value).is_some()
+                                    {
+                                        return None;
+                                    }
+                                }
+                                "versionName" if attr[15] == 3 => {
+                                    if info.version.replace(string(pool, value)?).is_some() {
+                                        return None;
+                                    }
+                                }
+                                "isSplitRequired" | "requiredSplitTypes" => {
+                                    info.split |= value != 0 || attr[15] == 3
+                                }
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
+                    if name == "split" {
+                        info.split = true;
+                    }
+                    if name != "package" {
                         continue;
                     }
                     if attr[15] != 3 || result.is_some() {
@@ -104,7 +152,9 @@ pub fn package(xml: &[u8]) -> Option<String> {
         }
     }
     if depth == 0 {
-        result
+        info.package = result?;
+        info.code = (high.unwrap_or(0) as u64) << 32 | low.unwrap_or(0) as u64;
+        Some(info)
     } else {
         None
     }

@@ -3,7 +3,7 @@
 extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 mod manifest;
-pub use manifest::package as manifest_package;
+pub use manifest::{package as manifest_package, parse as manifest_info, ManifestInfo};
 const LIMIT: usize = 32 * 1024 * 1024;
 const MANIFEST_LIMIT: usize = 1024 * 1024;
 pub const RUNTIME: [&str; 3] = [
