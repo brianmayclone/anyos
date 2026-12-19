@@ -191,10 +191,19 @@ struct View {
     struct Column columns[MAX_FIELDS];
     unsigned projection[MAX_FIELDS];
 };
+// Fetched rows retain their immutable view. Only allocate an override
+// array on the first write, and keep it local to this record handle.
+struct RecordField {
+    Unit *text;
+    int number;
+    unsigned changed;
+};
 struct Session;
 static void release_session(struct Session *session);
 struct Slot {
     struct Session *session;
+    struct RecordField *fields;
+    unsigned count;
     unsigned generation, kind, row;
     struct Database *db;
     struct View *view;
@@ -224,7 +233,9 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
         s->db = db;
         s->view = v;
         s->row = row;
-        ++db->refs;
+        s->count = kind == RECORD && v ? v->fields : 0;
+        if (db)
+            ++db->refs;
         if (v)
             ++v->refs;
         return s->generation * SLOTS + i;
@@ -234,6 +245,15 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
 static void free_view(struct View *v) {
     discard(v->data.p);
     discard(v);
+}
+
+static void clear_fields(struct Slot *s) {
+    if (s->fields) {
+        for (unsigned i = 0; i <= s->count; ++i)
+            discard(s->fields[i].text);
+        discard(s->fields);
+        s->fields = NULL;
+    }
 }
 
 unsigned API MsiCloseHandle(unsigned h) {
@@ -247,9 +267,11 @@ unsigned API MsiCloseHandle(unsigned h) {
         release_session(s->session);
         s->session = NULL;
     }
+    clear_fields(s);
     if (s->view && !--s->view->refs)
         free_view(s->view);
-    release_db(s->db);
+    if (s->db)
+        release_db(s->db);
     s->kind = 0;
     return finish(0);
 }
@@ -497,6 +519,62 @@ unsigned API MsiViewFetch(unsigned h, unsigned *out) {
     return finish(*out ? 0 : NO_MEMORY);
 }
 
+unsigned API MsiCreateRecord(unsigned count) {
+    if (count > 65535)
+        return 0;
+    lock_slots();
+    unsigned handle = add_slot(RECORD, NULL, NULL, 0);
+    if (handle)
+        slots[handle % SLOTS].count = count;
+    return finish(handle);
+}
+
+unsigned API MsiRecordGetFieldCount(unsigned h) {
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    return finish(s ? s->count : UINT32_MAX);
+}
+
+// Read a projected database field or its record-local replacement. Text
+// converted from the database belongs to the caller until discard(scratch).
+static unsigned read_field(struct Slot *s, unsigned field, struct RecordField *out,
+                           Unit **scratch) {
+    out->number = INT32_MIN; // MSI_NULL_INTEGER
+    out->text = NULL;
+    if (field > s->count)
+        return 0;
+    if (s->fields && s->fields[field].changed) {
+        *out = s->fields[field];
+        return 0;
+    }
+    if (!field || !s->view)
+        return 0;
+    struct View *v = s->view;
+    const struct Column *c = &v->columns[v->projection[field - 1]];
+    const Byte *p = v->data.p + c->offset + s->row * c->width;
+    unsigned x = c->width == 2 ? u16(p) : u32(p);
+    if (!x)
+        return 0;
+    if (!c->text) {
+        out->number = (int)(x - (c->width == 2 ? 0x8000u : 0x80000000u));
+        return 0;
+    }
+    struct Database *db = s->db;
+    if (x >= db->pool.n / 4)
+        return OPEN_FAILED;
+    unsigned len = db->offsets[x + 1] - db->offsets[x];
+    if (!len)
+        return 0;
+    *scratch = allocate((len + 1) * sizeof(Unit));
+    if (!*scratch)
+        return NO_MEMORY;
+    if (MultiByteToWideChar(db->codepage, 0, (const char *)db->data.p + db->offsets[x],
+                            len, *scratch, len) <= 0)
+        return 1627;
+    out->text = *scratch;
+    return 0;
+}
+
 unsigned API MsiRecordGetStringW(unsigned h, unsigned field, Unit *out, unsigned *size) {
     if (!size)
         return INVALID;
@@ -504,44 +582,115 @@ unsigned API MsiRecordGetStringW(unsigned h, unsigned field, Unit *out, unsigned
     struct Slot *s = lookup(h, RECORD);
     if (!s)
         return finish(BAD_HANDLE);
-    struct View *v = s->view;
-    struct Database *db = s->db;
-    Unit integer[12];
-    Unit *value = integer + 11;
-    *value = 0;
-    Unit *buffer = NULL;
-    if (field && field <= v->fields) {
-        const struct Column *c = &v->columns[v->projection[field - 1]];
-        const Byte *p = v->data.p + c->offset + s->row * c->width;
-        unsigned x = c->width == 2 ? u16(p) : u32(p);
-        if (c->text) {
-            if (x >= db->pool.n / 4)
-                return finish(OPEN_FAILED);
-            unsigned len = db->offsets[x + 1] - db->offsets[x];
-            if (len) {
-                buffer = allocate((len + 1) * 2);
-                if (!buffer)
-                    return finish(NO_MEMORY);
-                int n = MultiByteToWideChar(
-                    db->codepage, 0, (const char *)db->data.p + db->offsets[x], len, buffer, len);
-                if (n <= 0) {
-                    discard(buffer);
-                    return finish(1627);
-                }
-                buffer[n] = 0;
-                value = buffer;
-            }
-        } else if (x) {
-            unsigned bias = c->width == 2 ? 0x8000 : 0x80000000;
-            unsigned mag = x < bias ? bias - x : x - bias;
+    Unit integer[12], *digits = integer + 11, *scratch = NULL;
+    *digits = 0;
+    struct RecordField f;
+    unsigned status = read_field(s, field, &f, &scratch);
+    if (!status) {
+        if (f.number != INT32_MIN) {
+            unsigned mag = f.number < 0 ? -f.number : f.number;
             do {
-                *--value = '0' + mag % 10;
+                *--digits = '0' + mag % 10;
             } while ((mag /= 10));
-            if (x < bias)
-                *--value = '-';
+            if (f.number < 0)
+                *--digits = '-';
+        }
+        if (!copy(f.text ? f.text : digits, out, size))
+            status = MORE_DATA;
+    }
+    discard(scratch);
+    return finish(status);
+}
+
+static int record_number(const Unit *text) {
+    int negative = *text == '-';
+    if (negative)
+        ++text;
+    if (!*text)
+        return INT32_MIN;
+    int value = 0;
+    while (*text) {
+        int digit = *text++ - '0';
+        if (digit < 0 || digit > 9 || value > (INT32_MAX - digit) / 10)
+            return INT32_MIN;
+        value = value * 10 + digit;
+    }
+    return negative ? -value : value;
+}
+
+int API MsiRecordGetInteger(unsigned h, unsigned field) {
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    Unit *scratch = NULL;
+    struct RecordField f;
+    int result = INT32_MIN;
+    if (s && !read_field(s, field, &f, &scratch))
+        result = f.text ? record_number(f.text) : f.number;
+    discard(scratch);
+    finish(0);
+    return result;
+}
+
+int API MsiRecordIsNull(unsigned h, unsigned field) {
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    Unit *scratch = NULL;
+    struct RecordField f;
+    int result = !s || read_field(s, field, &f, &scratch) ||
+                 (!f.text && f.number == INT32_MIN);
+    discard(scratch);
+    return finish(result);
+}
+
+static unsigned set_field(unsigned h, unsigned field, int number, const Unit *text,
+                          const char *ansi) {
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    if (!s || field > s->count)
+        return finish(s ? INVALID : BAD_HANDLE);
+    if (!s->fields) {
+        s->fields = allocate((s->count + 1) * sizeof(*s->fields));
+        if (!s->fields)
+            return finish(NO_MEMORY);
+    }
+    unsigned len = 0;
+    while ((text && text[len]) || (ansi && ansi[len]))
+        if (++len > LIMIT)
+            return finish(INVALID);
+    Unit *value = NULL;
+    if (len) {
+        value = allocate((len + 1) * sizeof(Unit));
+        if (!value)
+            return finish(NO_MEMORY);
+        if (text) {
+            for (unsigned i = 0; i < len; ++i)
+                value[i] = text[i];
+        } else if (MultiByteToWideChar(0, 0, ansi, len, value, len) <= 0) {
+            discard(value);
+            return finish(1627);
         }
     }
-    int ok = copy(value, out, size);
-    discard(buffer);
-    return finish(ok ? 0 : MORE_DATA);
+    discard(s->fields[field].text);
+    s->fields[field] = (struct RecordField){value, number, 1};
+    return finish(0);
+}
+unsigned API MsiRecordSetInteger(unsigned h, unsigned field, int value) {
+    return set_field(h, field, value, NULL, NULL);
+}
+unsigned API MsiRecordSetStringW(unsigned h, unsigned field, const Unit *value) {
+    return set_field(h, field, INT32_MIN, value, NULL);
+}
+unsigned API MsiRecordSetStringA(unsigned h, unsigned field, const char *value) {
+    return set_field(h, field, INT32_MIN, NULL, value);
+}
+unsigned API MsiRecordClearData(unsigned h) {
+    lock_slots();
+    struct Slot *s = lookup(h, RECORD);
+    if (!s)
+        return finish(BAD_HANDLE);
+    if (s->view && !--s->view->refs)
+        free_view(s->view);
+    s->view = NULL;
+    clear_fields(s);
+    return finish(0);
 }

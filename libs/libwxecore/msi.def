@@ -1,6 +1,7 @@
 LIBRARY msi.dll
 EXPORTS
     MsiCloseHandle @8
+    MsiCreateRecord @17
     MsiDatabaseOpenViewW @32
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
@@ -15,13 +16,20 @@ EXPORTS
     MsiOpenPackageW @94
     MsiQueryFeatureStateW @111
     MsiQueryProductStateW @113
+    MsiRecordGetFieldCount @115
+    MsiRecordGetInteger @116
     MsiRecordGetStringW @118
+    MsiRecordIsNull @119
+    MsiRecordSetInteger @121
+    MsiRecordSetStringA @124
+    MsiRecordSetStringW @125
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
     MsiSetPropertyW @145
     MsiViewExecute @159
     MsiViewFetch @160
     MsiDatabaseIsTablePersistentW @165
+    MsiRecordClearData @167
     MsiGetComponentPathW @173
     MsiApplyPatchW @175
     MsiGetPatchInfoW @179
