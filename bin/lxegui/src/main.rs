@@ -95,11 +95,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     let mut client = Client { tid, exit: None };
     let result = x11::serve(listener, mesa, &mut client);
     let code = client.exit.unwrap_or_else(|| {
-        if result.is_err() {
+        if let Err(message) = &result {
             let code = process::try_waitpid(tid);
             if !matches!(code, process::STILL_RUNNING | process::STOPPED) {
                 return code;
             }
+            // The forced exit status below cannot describe the display error.
+            anyos_std::println!("lxe gui: display server failed ({})", message);
             process::kill(tid);
         }
         process::waitpid(tid)
