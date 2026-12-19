@@ -196,3 +196,11 @@ uses `hello.txt`, `second.txt` and `shared.txt`. Place its compiled MSI at
 `bash tests/compat/build-pe-msi-database.sh features.exe --features`.
 It verifies default selection, `ADDLOCAL=Extra` and `ADDLOCAL=ALL`,
 checks the installed files and feature states and removes each installation.
+
+For feature-level conditions, run
+`bash tests/compat/build-msi-conditional.sh multi.msi levels.exe --feature-level`.
+Place the package at the same path and run `levels.exe`. The package
+uses a property set before CostFinalize to enable an extra feature.
+Explicit `ADDLOCAL` selections bypass this condition. The probe checks
+files, feature state and removal across four transactions. Conflicting
+levels and unresolved selections prevent installation before file writes.

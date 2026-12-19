@@ -299,9 +299,11 @@ fn targets<'a>(
         return None;
     }
     for i in 0..features {
-        // Child features and run-from-source semantics require a different plan.
+        // DisallowAdvertise and UIDisallowAbsent constrain advertising
+        // and UI choices only. This engine performs local transactions.
+        const LOCAL_FLAGS: usize = 0x08 | 0x10;
         if word(feature, 2 * (features + i))? != 0
-            || word(feature, 2 * (7 * features + i))? != 0x8000
+            || (word(feature, 2 * (7 * features + i))? ^ 0x8000) & !LOCAL_FLAGS != 0
         {
             return None;
         }
@@ -406,6 +408,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!AppSearch"
                     | "!File"
                     | "!Component"
+                    | "!Condition"
                     | "!Feature"
                     | "!FeatureComponents"
                     | "!MsiFileHash"
@@ -488,7 +491,13 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                 .collect::<Vec<_>>();
             replay.values.insert("ADDLOCAL".into(), ids.join(","));
         }
-        if sequence::cost(db, &replay, true)?.components != preview.components {
+        let replayed = sequence::cost(db, &replay, true)?;
+        if replayed.components != preview.components
+            || replayed
+                .features
+                .iter()
+                .any(|(id, active)| selection.get(id) != active.as_ref())
+        {
             return None;
         }
     }

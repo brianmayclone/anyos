@@ -23,7 +23,15 @@ trap 'rm -rf "$work"' EXIT
     printf 'CopyFolder\tVersionNT>=600\t750\r\n' >>InstallExecuteSequence.idt
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
-    mv tmp.idt Component.idt
+    if [[ ${3:-} == --feature-level ]]; then
+        msiinfo export multi.msi Feature >Feature.idt
+        awk 'BEGIN{FS=OFS="\t"} $1=="Extra"{$8="24\r"} {print}' Feature.idt >Flags.idt
+        printf 'Feature_\tLevel\tCondition\r\ns38\ti2\ts255\r\nCondition\tFeature_\tLevel\r\n' >Condition.idt
+        printf 'Extra\t1\tCOPIED AND REMOVE~<>"ALL"\r\n' >>Condition.idt
+        msibuild multi.msi -i Flags.idt -i Condition.idt
+    else
+        mv tmp.idt Component.idt
+    fi
     if (( ${#extra[@]} )); then
         msiinfo export multi.msi AppSearch >AppSearch.idt
         msiinfo export multi.msi RegLocator >RegLocator.idt
@@ -56,6 +64,8 @@ trap 'rm -rf "$work"' EXIT
 cp "$work/multi.msi" "$out"
 if [[ ${3:-} == --registry ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --registry
+elif [[ ${3:-} == --feature-level ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_FEATURE_LEVEL
 else
     bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_CONDITIONAL_MSI "${extra[@]}"
 fi

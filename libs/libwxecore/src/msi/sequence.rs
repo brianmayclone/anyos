@@ -181,24 +181,38 @@ fn selected<'a>(
     for r in 0..rows {
         let id = *pool.get(word(table, 2 * r)?)?;
         let initial = (word(table, 2 * (5 * rows + r))? ^ 0x8000) as i16;
-        if !identifier(id) || selections.insert(id, Some(initial)).is_some() {
+        if initial < 0 || !identifier(id) || selections.insert(id, Some(initial)).is_some() {
             return None;
         }
     }
     let add = props.get("ADDLOCAL");
-    let remove = props.get("REMOVE");
+    let remove = props.get("REMOVE").filter(|v| !v.is_empty());
     let preselected = add.is_some() || remove.is_some() || props.contains_key("REINSTALL");
     if let Some(table) = db.get("!Condition").filter(|_| !preselected) {
         let n = table.len() / 6;
         if n > 4096 || table.len() != n * 6 {
             return None;
         }
+        let mut applied = BTreeMap::new();
         for r in 0..n {
             let id = *pool.get(word(table, 2 * r)?)?;
             let new = (word(table, 2 * (n + r))? ^ 0x8000) as i16;
             let value = selections.get_mut(id)?;
-            match condition(pool.get(word(table, 2 * (2 * n + r))?)?, props) {
-                Some(true) => *value = Some(new),
+            let expr = pool.get(word(table, 2 * (2 * n + r))?)?;
+            if new < 0 || expr.trim().is_empty() {
+                return None;
+            }
+            match condition(expr, props) {
+                Some(true) => {
+                    // There is no ordering column in Condition. Conflicting
+                    // matches must not depend on physical row order.
+                    if applied.insert(id, new).is_some_and(|old| old != new) {
+                        return None;
+                    }
+                    if value.is_some() {
+                        *value = Some(new);
+                    }
+                }
                 None if *value != Some(new) => *value = None,
                 _ => (),
             }
@@ -284,6 +298,9 @@ pub(super) fn cost<'a>(
     for (key, value) in &options.values {
         props.insert(key.as_str(), value.as_str());
     }
+    // A fresh install has no removal selection, including in packages
+    // whose feature levels test REMOVE~<>"ALL" during CostFinalize.
+    props.entry("REMOVE").or_insert("");
     let mut custom = BTreeMap::new();
     if let Some(table) = db.get("!CustomAction") {
         // Type, Source, Target and ExtendedType. Older schemas without the
@@ -439,6 +456,33 @@ mod tests {
         ] {
             assert_eq!(formatted(invalid, &p), None);
         }
+    }
+
+    #[test]
+    fn feature_levels_respect_preselection_and_reject_ambiguous_matches() {
+        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+        let mut db = Streams::new();
+        let pool = ["", "Extra", r#"REMOVE~<>"ALL""#, "1", "UNKNOWN"];
+        db.insert(
+            "!Feature".into(),
+            words(&[1, 0, 0, 0, 0, 0x8014, 0, 0x8018]),
+        );
+        db.insert("!Condition".into(), words(&[1, 0x8001, 2]));
+        let mut props = Props::from([("REMOVE", "")]);
+        assert_eq!(
+            selected(&db, &pool, &props).unwrap(),
+            [("Extra", Some(true))]
+        );
+        props.insert("ADDLOCAL", "Main");
+        assert_eq!(
+            selected(&db, &pool, &props).unwrap(),
+            [("Extra", Some(false))]
+        );
+        props.remove("ADDLOCAL");
+        db.insert("!Condition".into(), words(&[1, 0x8001, 4]));
+        assert_eq!(selected(&db, &pool, &props).unwrap(), [("Extra", None)]);
+        db.insert("!Condition".into(), words(&[1, 1, 0x8001, 0x8000, 2, 3]));
+        assert!(selected(&db, &pool, &props).is_none());
     }
 
     #[test]

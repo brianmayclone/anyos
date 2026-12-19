@@ -85,7 +85,12 @@ void mainCRTStartup(void) {
 #endif
     if (GetFileAttributesW(BASE) != UINT32_MAX)
         ExitProcess(1);
+#ifdef WXE_FEATURE_LEVEL
+    check(0, 1, 1, 10);
+    check(L"ADDLOCAL=Main", 1, 0, 40);
+#else
     check(0, 1, 0, 10);
+#endif
     check(L"ADDLOCAL=Extra", 0, 1, 20);
     check(L"ADDLOCAL=ALL", 1, 1, 30);
     ExitProcess(0);
