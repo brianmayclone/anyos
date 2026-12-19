@@ -22,11 +22,14 @@ IMPORT __declspec(noreturn) void ExitProcess(unsigned);
 #define MAIN_FILE BASE L"\\hello.txt"
 #endif
 #ifdef WXE_ASSEMBLY
+#ifndef WXE_ASSEMBLY_NAME
+#define WXE_ASSEMBLY_NAME L"AnyMsi.Probe"
+#endif
 IMPORT unsigned MsiProvideAssemblyW(const Unit *, const Unit *, int, unsigned, Unit *, unsigned *);
 static int assembly(const Unit *context, const Unit *expected) {
     Unit path[260];
     unsigned n = 260;
-    unsigned status = MsiProvideAssemblyW(L"AnyMsi.Probe, Version=1.0.0.0, Culture=neutral",
+    unsigned status = MsiProvideAssemblyW(WXE_ASSEMBLY_NAME L", Version=1.0.0.0, Culture=neutral",
                                            context, -1, 0, path, &n);
     if (!expected)
         return status == 2;

@@ -6,6 +6,13 @@ src=$(cd "$(dirname "$0")" && pwd)
 out=${1:?usage: build-msi-conditional.sh OUT.msi OUT.exe}
 exe=${2:?missing test client path}
 extra=()
+assembly=AnyMsi.Probe
+if [[ ${3:-} == --assembly-long ]]; then
+    # Exercise expansion of punctuation in registry components, including
+    # a lookup with different letter case and a local assembly context.
+    for ((i=0; i<12; ++i)); do assembly+=.Long.Name; done
+    extra+=("-DWXE_ASSEMBLY_NAME=L\"${assembly,,}\"")
+fi
 if [[ ${3:-} == --appsearch ]]; then extra+=(-DWXE_APPSEARCH); fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -23,12 +30,12 @@ trap 'rm -rf "$work"' EXIT
     printf 'CopyFolder\tVersionNT>=600\t750\r\n' >>InstallExecuteSequence.idt
     awk 'BEGIN{FS=OFS="\t"} $1=="Example"{$5="COPIED"} $1=="Optional"{$5="NOT COPIED"} {print}' \
         Component.idt >tmp.idt
-    if [[ ${3:-} == --assembly ]]; then
+    if [[ ${3:-} == --assembly || ${3:-} == --assembly-long ]]; then
         printf 'Component_\tFeature_\tFile_Manifest\tFile_Application\tAttributes\r\ns72\ts38\tS72\tS72\tI2\r\nMsiAssembly\tComponent_\r\n' >MsiAssembly.idt
         printf 'Example\tMain\tHello\t\t\r\nOptional\tExtra\tSecond\tSharedFile\t0\r\n' >>MsiAssembly.idt
         printf 'Component_\tName\tValue\r\ns72\ts255\ts255\r\nMsiAssemblyName\tComponent_\tName\r\n' >MsiAssemblyName.idt
         for id in Example Optional; do
-            printf '%s\tname\tAnyMsi.Probe\r\n%s\tversion\t1.0.0.0\r\n%s\tculture\tneutral\r\n' "$id" "$id" "$id" >>MsiAssemblyName.idt
+            printf '%s\tname\t%s\r\n%s\tversion\t1.0.0.0\r\n%s\tculture\tneutral\r\n' "$id" "$assembly" "$id" "$id" >>MsiAssemblyName.idt
         done
         printf 'MsiUnpublishAssemblies\t\t1750\r\nMsiPublishAssemblies\t\t6250\r\n' >>InstallExecuteSequence.idt
         msibuild multi.msi -i MsiAssembly.idt -i MsiAssemblyName.idt
@@ -83,8 +90,8 @@ trap 'rm -rf "$work"' EXIT
 cp "$work/multi.msi" "$out"
 if [[ ${3:-} == --registry ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --registry
-elif [[ ${3:-} == --assembly ]]; then
-    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_ASSEMBLY
+elif [[ ${3:-} == --assembly || ${3:-} == --assembly-long ]]; then
+    bash "$src/build-pe-msi-database.sh" "$exe" --features -DWXE_ASSEMBLY "${extra[@]}"
 elif [[ ${3:-} == --mixed-hashes ]]; then
     bash "$src/build-pe-msi-database.sh" "$exe" --features
 elif [[ ${3:-} == --target-names ]]; then

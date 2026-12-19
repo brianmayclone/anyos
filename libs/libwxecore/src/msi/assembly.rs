@@ -107,6 +107,28 @@ fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
     fields.is_empty().then_some(result)
 }
 
+// Registry component escaping leaves 248 units after the value prefix.
+// Keep published short names stable. The compact bucket is only an index:
+// the reader must match the complete identity stored alongside the path.
+fn index_name(id: &str) -> Option<String> {
+    let mut len = 0;
+    let mut bucket = 0xcbf29ce484222325u64;
+    for unit in id.encode_utf16() {
+        let c = if (97..=122).contains(&unit) {
+            unit - 32
+        } else {
+            unit
+        };
+        len += if matches!(c, 65..=90 | 48..=57 | 95 | 45) {
+            1
+        } else {
+            5
+        };
+        bucket = (bucket ^ u64::from(c)).wrapping_mul(0x100000001b3);
+    }
+    (len > 248).then(|| format!("LONG_{bucket:016X}"))
+}
+
 pub(super) fn publish(
     db: &Streams,
     pool: &[&str],
@@ -142,19 +164,24 @@ pub(super) fn publish(
             name.push('|');
             name.push_str(files.get(entry.application)?);
         }
-        if name.len() >= 480 || !used.insert(name.to_ascii_uppercase()) {
+        let compact = index_name(&name);
+        let index = compact.as_ref().unwrap_or(&name);
+        if name.len() >= 480 || !used.insert(index.to_ascii_uppercase()) {
             return None;
         }
-        let data = path
-            .encode_utf16()
+        let prefix = compact.as_ref().map(|_| name.as_str());
+        let data = prefix
+            .into_iter()
+            .flat_map(|id| id.encode_utf16().chain(core::iter::once(0)))
+            .chain(path.encode_utf16())
             .chain(core::iter::once(0))
             .flat_map(u16::to_le_bytes)
             .collect();
         values.push(Value {
             root,
             key: INDEX.into(),
-            name,
-            kind: 1,
+            kind: if compact.is_some() { 3 } else { 1 },
+            name: compact.unwrap_or(name),
             data,
         });
     }
@@ -164,6 +191,17 @@ pub(super) fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn escaped_registry_boundary() {
+        let fitting = format!("{}abc", ".".repeat(49));
+        assert!(index_name(&fitting).is_none());
+        let long = format!("{fitting}x");
+        let bucket = index_name(&long).unwrap();
+        assert_eq!(bucket.len(), 21);
+        assert_eq!(index_name(&long.to_ascii_uppercase()).unwrap(), bucket);
+        assert_ne!(index_name(&format!("{long}|C:\\Test.exe")).unwrap(), bucket);
+    }
+
     #[test]
     #[ignore = "Set WXE_TEST_ASSEMBLY_MSI to the package from build-msi-conditional.sh --assembly"]
     fn publish_selected_assemblies() {
