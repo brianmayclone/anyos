@@ -28,7 +28,7 @@ pub fn current_tid() -> u32 {
 /// between reading the CPU ID and the per-CPU slot could otherwise return
 /// a different thread's TID. Keep the load between the HAL's nomem asm.
 #[inline]
-pub(super) fn pinned_current_tid() -> u32 {
+pub(crate) fn pinned_current_tid() -> u32 {
     let flags = crate::arch::hal::save_and_disable_interrupts();
     core::sync::atomic::compiler_fence(Ordering::Acquire);
     let tid = current_tid();

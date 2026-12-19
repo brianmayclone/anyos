@@ -2,7 +2,7 @@
 //! with interrupts disabled, so other threads (including the compositor)
 //! keep running while the caller waits.
 //!
-//! Internally a brief [`Spinlock`] protects the `locked` flag.  When the
+//! One atomic word publishes both ownership and lock state. When the
 //! mutex is contended the thread briefly yields, then backs off to a one-tick
 //! scheduler sleep if contention persists.  This avoids the lost-wakeup race
 //! inherent in block/wake designs and requires zero heap allocation, while
@@ -11,7 +11,7 @@
 //! **Must NOT be used from interrupt handlers** — only from preemptible
 //! kernel context (syscalls, kernel threads).
 
-use crate::sync::spinlock::Spinlock;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 
@@ -22,7 +22,8 @@ use core::ops::{Deref, DerefMut};
 /// disk I/O).
 pub struct Mutex<T> {
     // Track the thread (not the CPU). A holder can migrate between retries.
-    inner: Spinlock<Option<u32>>,
+    // Encode TID + 1 in 64 bits so even early boot TID 0 owns the lock.
+    owner: AtomicU64,
     data: UnsafeCell<T>,
 }
 
@@ -41,23 +42,18 @@ impl<T> Mutex<T> {
     /// Create a new unlocked mutex wrapping the given data.
     pub const fn new(data: T) -> Self {
         Mutex {
-            inner: Spinlock::new(None),
+            owner: AtomicU64::new(0),
             data: UnsafeCell::new(data),
         }
     }
 
     /// Acquire the mutex, yielding the current time slice if contended.
-    pub fn lock(&self) -> MutexGuard<T> {
+    pub fn lock(&self) -> MutexGuard<'_, T> {
         let mut attempts = 0u32;
         loop {
-            {
-                let mut locked = self.inner.lock();
-                if locked.is_none() {
-                    *locked = Some(crate::task::scheduler::debug_current_tid());
-                    return MutexGuard { mutex: self };
-                }
-            } // Spinlock released — interrupts re-enabled
-
+            if let Some(guard) = self.try_lock() {
+                return guard;
+            }
             crate::task::scheduler::contention_backoff(&mut attempts);
         }
     }
@@ -67,24 +63,23 @@ impl<T> Mutex<T> {
     /// Returns `Some(guard)` if the mutex was free, `None` if it was already
     /// held. Never blocks or yields. Safe to call from any context including
     /// panic handlers where yielding is not possible.
-    pub fn try_lock(&self) -> Option<MutexGuard<T>> {
-        let mut locked = self.inner.try_lock()?;
-        if locked.is_none() {
-            *locked = Some(crate::task::scheduler::debug_current_tid());
-            Some(MutexGuard { mutex: self })
-        } else {
-            None
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        if self.owner.load(Ordering::Relaxed) != 0 {
+            return None;
         }
+        let tid = crate::task::scheduler::pinned_current_tid();
+        self.owner.compare_exchange(0, u64::from(tid) + 1, Ordering::Acquire, Ordering::Relaxed)
+            .ok().map(|_| MutexGuard { mutex: self })
     }
 
     /// Check if this mutex is currently held (by any thread).
     pub fn is_locked(&self) -> bool {
-        self.inner.lock().is_some()
+        self.owner.load(Ordering::Acquire) != 0
     }
 
     /// Fault recovery cannot wait for the lock or release another thread's guard.
     pub fn is_owned_by_thread(&self, tid: u32) -> bool {
-        tid != 0 && self.inner.try_lock().is_some_and(|owner| *owner == Some(tid))
+        tid != 0 && self.owner.load(Ordering::Acquire) == u64::from(tid) + 1
     }
 
     /// Force-release the mutex unconditionally.
@@ -94,12 +89,7 @@ impl<T> Mutex<T> {
     /// to hold the mutex and is about to be killed. The protected data may be
     /// in a partially-modified state — no further access should occur.
     pub unsafe fn force_unlock(&self) {
-        // Try to acquire the inner spinlock. If we can't (extremely unlikely —
-        // the inner spinlock is held for microseconds), skip: the lock will be
-        // released by its holder momentarily anyway.
-        if let Some(mut locked) = self.inner.try_lock() {
-            *locked = None;
-        }
+        self.owner.store(0, Ordering::Release);
     }
 }
 
@@ -118,7 +108,6 @@ impl<'a, T> DerefMut for MutexGuard<'a, T> {
 
 impl<'a, T> Drop for MutexGuard<'a, T> {
     fn drop(&mut self) {
-        let mut locked = self.mutex.inner.lock();
-        *locked = None;
+        self.mutex.owner.store(0, Ordering::Release);
     }
 }
