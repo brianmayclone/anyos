@@ -205,3 +205,54 @@ weiterer Klick den vorherigen Pegel wiederherstellen.
 Der Mikrofonregler setzt eine direkte HDA-Verbindung zwischen Eingangspin
 und ADC mit regelbarem und stummschaltbarem Verstärker voraus. Er stellt
 keine Aufnahmeberechtigung dar und startet keinen Aufnahmestrom.
+
+## Aufnahmefreigabe
+
+Eine App mit Audiorechten kann einen Aufnahmezugriff anfragen. Der
+Audiomonitor zeigt den vom Kernel gelesenen Threadnamen und die TID an.
+Ein orangefarbener Punkt markiert die Anfrage, ein roter die Aufnahme.
+„Einmal erlauben“ startet die Aufnahme für den anfragenden Thread in
+seinem aktuellen Adressraum. Im Tonmenü lässt sich die Freigabe mit
+„Aufnahme beenden“ widerrufen. Threadende, Beenden des Audiomonitors
+oder Abmeldung verwerfen die Freigabe. Der Kernel verwirft unbeantwortete
+Anfragen nach 30 Sekunden und ungenutzte Freigaben nach 5 Sekunden bei
+der nächsten Prüfung durch den Audiomonitor oder die App.
+
+| SYS_AUDIO_CTL | Argumente | Ergebnis |
+| --- | --- | --- |
+| 11 | keine | 0 bei erfolgreicher Anfrage |
+| 12 | Ausgabepuffer, Länge | Bis zu 4096 Bytes S16LE, 48 kHz, Stereo. 0 vor Freigabe oder bei leerem Ring |
+| 13 | keine | Eigene Anfrage oder Aufnahme beenden |
+| 14 | Puffer, 40 | Nur Audiomonitor. 1 angefragt, 2 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
+| 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
+| 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
+
+Fehler liefern `u32::MAX`. Die App erhält weder DMA-Adressen noch Zugriff
+auf den Aufnahmering. Als Quelle wird derzeit ein direkt am HDA-ADC
+angeschlossener Mikrofon- oder Line-In-Pin unterstützt.
+
+### Synthetischer VM-Test
+
+Für den Test ausschließlich eine isolierte VM mit synthetischer Tonquelle
+verwenden. `tests/audio/capture.rs` als natives Testprogramm mit dem
+gleichen Linkerskript wie `bin/play` in ein privates Overlay einfügen.
+Kernel, Compositor und Audiomonitor müssen zusammen aktualisiert werden.
+
+```sh
+python3 tests/audio/synthetic.py build/audio-synthetic
+export ALSA_CONFIG_PATH="$PWD/build/audio-synthetic/alsa.conf"
+```
+
+QEMU mit dieser Umgebung und folgenden zusätzlichen Argumenten starten.
+
+```sh
+-audiodev alsa,id=pcm,in.dev=synth,out.dev=silent,in.frequency=48000,in.channels=2,in.format=s16 \
+-device intel-hda -device hda-micro,audiodev=pcm,mixer=on
+```
+
+Als Standardnutzer das Testprogramm starten. Selbstfreigabe und Zugriff
+auf die Monitorfunktionen müssen scheitern. Bei Ablehnung bleiben die
+Zähler auf null. Bei Freigabe erzeugt der 1-kHz-Ton etwa einen steigenden
+Nulldurchgang pro 192 Bytes. Ein Widerruf vor Ablauf von zehn Sekunden
+beendet die Übertragung vorzeitig. Nach jedem Lauf muss `after=None`
+erscheinen. Die Test-App schreibt keine Audiodateien.

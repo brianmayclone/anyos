@@ -39,6 +39,10 @@ pub fn sys_desktop_session(op: u32) -> u32 {
     if op != 0 && !is_compositor() {
         return 0;
     }
+    #[cfg(target_arch = "x86_64")]
+    if matches!(op, 1 | 2) {
+        super::capture::logout();
+    }
     match op {
         0 => {
             let id = SESSION.load(Ordering::Acquire);

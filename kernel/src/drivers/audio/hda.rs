@@ -128,7 +128,10 @@ struct BdlEntry {
     ioc: u32, // bit 0 = IOC
 }
 
+pub(crate) mod input;
+
 struct HdaState {
+    capture: Option<input::InputDma>,
     mmio: u64,                     // MMIO virtual base (BAR0 registers)
     corb_virt: u64,                // CORB virtual address (CPU access)
     rirb_virt: u64,                // RIRB virtual address (CPU access)
@@ -244,6 +247,7 @@ fn codec_command(state: &mut HdaState, nid: u16, verb: u32) -> Option<u32> {
 
 #[derive(Clone, Copy)]
 struct InputAmp {
+    pin: u16,
     adc: u16,
     steps: u32,
     kind: u8,
@@ -286,7 +290,7 @@ fn input_amp(state: &mut HdaState, adc: u16, widget: u32, group: u16) -> Option<
     if steps == 0 || amp & (1 << 31) == 0 {
         return None;
     }
-    Some(InputAmp { adc, steps, kind })
+    Some(InputAmp { pin, adc, steps, kind })
 }
 
 // ── Init ────────────────────────────────────────────────────────────────────
@@ -515,6 +519,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         playing: false,
         codec_addr,
         input: None,
+        capture: None,
         dac_nid: 0,
         pin_nid: 0,
         irq: pci.interrupt_line,
@@ -641,6 +646,10 @@ pub fn init_from_pci(pci: &PciDevice) {
 
         // Power up pin
         codec_command(&mut state, pin_nid, VERB_SET_POWER | 0x00);
+    }
+
+    if num_iss > 0 && state.input.is_some() {
+        state.capture = input::InputDma::allocate();
     }
 
     // ── Allocate BDL + PCM buffers ──

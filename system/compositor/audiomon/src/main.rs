@@ -67,6 +67,7 @@ fn glyph(input: bool, level: u8, color: u32) -> [u32; 256] {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Levels {
+    capture: Option<audio::CaptureRequest>,
     output: u8,
     input: Option<(InputSource, u8)>,
 }
@@ -76,6 +77,7 @@ impl Levels {
             return None;
         }
         Some(Self {
+            capture: audio::capture_request(),
             output: audio::audio_get_volume().min(100),
             input: audio::input_gain(None),
         })
@@ -91,7 +93,7 @@ impl Levels {
         1 + usize::from(self.input.is_some())
     }
     fn height(self) -> u32 {
-        12 + ROW as u32 * self.rows() as u32
+        12 + ROW as u32 * self.rows() as u32 + if self.capture.is_some() { 98 } else { 0 }
     }
 }
 
@@ -104,6 +106,43 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
     };
     s.fill(0);
     s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, bg);
+    if let Some(r) = levels.capture {
+        let y = 6 + levels.rows() as i32 * ROW;
+        s.fill_rect(18, y, WIDTH - 36, 1, track);
+        s.fill_circle_aa(
+            23,
+            y + 20,
+            5,
+            if r.active { 0xffff5838 } else { 0xffffad27 },
+        );
+        let title = match (r.active, levels.input) {
+            (true, _) => t("Recording"),
+            (_, Some((InputSource::LineIn, _))) => t("Allow line input?"),
+            _ => t("Allow microphone access?"),
+        };
+        s.text(36, y + 20 - s.line_height(0, 14) / 2, fg, 0, 14, title);
+        let mut name = anyos_std::String::new();
+        for ch in r.name.iter().copied().take_while(|v| *v != 0).take(16) {
+            name.push(if ch.is_ascii_graphic() {
+                ch as char
+            } else {
+                ' '
+            });
+        }
+        let label = anyos_std::format!("{} · #{}", name, r.tid);
+        s.text(18, y + 41 - s.line_height(0, 12) / 2, dim, 0, 12, &label);
+        let mut action = |x: i32, w: u32, label: &str, color: u32, ink: u32| {
+            s.fill_rounded_rect_aa(x, y + 58, w, 30, 10, color);
+            let start = x + (w as i32 - s.text_width(0, 13, label) as i32) / 2;
+            s.text(start, y + 73 - s.line_height(0, 13) / 2, ink, 0, 13, label);
+        };
+        if r.active {
+            action(18, 254, t("Stop recording"), 0xffbd3041, 0xffffffff);
+        } else {
+            action(18, 112, t("Deny"), button, fg);
+            action(138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
+        }
+    }
     for row in 0..levels.rows() {
         let y = 6 + row as i32 * ROW;
         if row != 0 {
@@ -174,12 +213,16 @@ fn main() {
     let mut drag = None;
     let mut light = false;
     let mut ticks = 0;
+    let mut prompt_time = 0;
     loop {
         if ticks == 0 {
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;
             if next != levels || light != theme {
-                if next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0)) {
+                let changed = next.and_then(|v| v.capture) != levels.and_then(|v| v.capture);
+                if changed
+                    || next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0))
+                {
                     if let Some(win) = popup.take() {
                         client.destroy_window(&win);
                     }
@@ -189,7 +232,22 @@ fn main() {
                 let had_device = levels.is_some();
                 levels = next;
                 if let Some(v) = levels {
-                    let px = glyph(false, v.output, if light { 0xff1d1d1f } else { 0xfff1f1f4 });
+                    let mut px =
+                        glyph(false, v.output, if light { 0xff1d1d1f } else { 0xfff1f1f4 });
+                    if let Some(r) = v.capture {
+                        if changed && !r.active {
+                            popup = Popup::open(&client, WIDTH, v.height(), 1);
+                            prompt_time = anyos_std::sys::uptime_ms();
+                        }
+                        for y in 0..6i32 {
+                            for x in 10..16i32 {
+                                if (2 * x - 25).pow(2) + (2 * y - 5).pow(2) <= 32 {
+                                    px[(y * 16 + x) as usize] =
+                                        if r.active { 0xffff5838 } else { 0xffffad27 };
+                                }
+                            }
+                        }
+                    }
                     client.set_icon(ICON, &px);
                     if let Some(win) = &popup {
                         draw(win, v, light);
@@ -230,6 +288,20 @@ fn main() {
                         }
                         let row = ((y - 6) / ROW) as usize;
                         if row >= v.rows() {
+                            if let Some(r) = v.capture {
+                                let local = y - 6 - ROW * v.rows() as i32;
+                                if (58..88).contains(&local) && (18..272).contains(&x) {
+                                    if r.active || x < 130 {
+                                        audio::decide_capture(r.id, false);
+                                    } else if x >= 138
+                                        && anyos_std::sys::uptime_ms().wrapping_sub(prompt_time)
+                                            >= 600
+                                    {
+                                        audio::decide_capture(r.id, true);
+                                    }
+                                    ticks = 0;
+                                }
+                            }
                             continue;
                         }
                         let ry = (y - 6) % ROW;

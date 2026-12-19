@@ -144,3 +144,40 @@ impl Frames<'_> {
         }
     }
 }
+
+impl Frames<'_> {
+    pub fn transfer_size(&self) -> usize {
+        self.payload
+    }
+}
+
+/// Negotiate a default-alternate bulk stream. The class driver passes the
+/// whole accepted reply to COMMIT, including device-specific trailing fields.
+pub fn negotiate_bulk<'a>(
+    mode: &[u8],
+    max_transfer: usize,
+    frame: &'a mut [u8],
+    mut control: impl FnMut(u8, u16, &mut [u8]) -> Option<usize>,
+) -> Option<Frames<'a>> {
+    let probe = Probe::from_record(mode)?;
+    if mode[2] != 0 || mode[4] != 2 {
+        return None;
+    }
+    const PROBE: u16 = 0x0100;
+    const COMMIT: u16 = 0x0200;
+    let mut length = [0; 2];
+    if control(0x85, PROBE, &mut length)? != 2 {
+        return None;
+    }
+    let n = u16::from_le_bytes(length) as usize;
+    let mut storage = [0; 48];
+    let reply = storage.get_mut(..n)?;
+    if !probe.encode(reply) || control(1, PROBE, reply)? != n || control(0x81, PROBE, reply)? != n {
+        return None;
+    }
+    let frames = probe.accept(reply, max_transfer, frame)?;
+    if control(1, COMMIT, reply)? != n {
+        return None;
+    }
+    Some(frames)
+}

@@ -239,3 +239,51 @@ fn convert_wav(wav: &WavInfo) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// Ask for a single recording session on the calling thread. The desktop
+/// user must allow it before the first samples are available.
+pub fn request_capture() -> bool {
+    syscall2(SYS_AUDIO_CTL, 11, 0) == 0
+}
+
+/// PCM S16LE stereo, 48 kHz. Pending consent or an empty ring returns
+/// Some(0). Denied, revoked, timed out or unavailable returns None.
+pub fn read_capture(out: &mut [u8]) -> Option<usize> {
+    let n = syscall3(SYS_AUDIO_CTL, 12, out.as_mut_ptr() as u64, out.len().min(4096) as u64);
+    (n != u32::MAX).then_some(n as usize)
+}
+
+pub fn stop_capture() {
+    syscall2(SYS_AUDIO_CTL, 13, 0);
+}
+
+/// Desktop monitor protocol. The kernel binds this to the foreground
+/// session and the compositor's chosen audiomon thread and address space.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CaptureRequest {
+    pub id: u32,
+    pub tid: u32,
+    pub name: [u8; 32],
+    pub active: bool,
+}
+
+pub fn capture_request() -> Option<CaptureRequest> {
+    let mut b = [0u8; 40];
+    let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, 40);
+    if !matches!(status, 1 | 2) { return None; }
+    Some(CaptureRequest {
+        id: u32::from_le_bytes(b[0..4].try_into().ok()?),
+        tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
+        name: b[8..].try_into().ok()?,
+        active: status == 2,
+    })
+}
+
+pub fn decide_capture(id: u32, allow: bool) -> bool {
+    syscall3(SYS_AUDIO_CTL, 15, id as u64, allow as u64) == 0
+}
+
+/// Only the active compositor may register its trusted audio monitor.
+pub fn bind_capture_monitor(tid: u32) -> bool {
+    syscall2(SYS_AUDIO_CTL, 16, tid as u64) == 0
+}

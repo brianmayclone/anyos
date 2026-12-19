@@ -55,6 +55,9 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
     for line in collect_program_lines(&text, "[autostart]") {
         let tid = process::spawn(line, "");
         if tid != 0 && tid != u32::MAX {
+            if line == "/System/audiomon" {
+                anyos_std::audio::bind_capture_monitor(tid);
+            }
             println!("compositor: launched '{}' (TID={})", line, tid);
             tids.push(tid);
         } else {

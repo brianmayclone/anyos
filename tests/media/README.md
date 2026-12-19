@@ -32,3 +32,10 @@ buffer limits, split MJPEG, YUY2 byte counts, corrupt headers, device errors
 and recovery at a frame ID change. No live endpoint or capture grant is
 created by these tests. The probe and assembler still need integration with
 an authorized USB stream before applications can receive frames.
+
+The xHCI bulk adapter uses an alternate-zero input endpoint with a
+negotiated payload limit of 4096 bytes. Tests simulate GET_LEN, SET_CUR,
+GET_CUR and COMMIT including rejection before COMMIT if the negotiated
+buffer sizes exceed the allocated capacities. The adapter is kernel-only
+and remains inactive until a camera-specific grant and use indicator are
+wired to an application API. Isochronous endpoints are unsupported.

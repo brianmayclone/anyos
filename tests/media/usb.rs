@@ -182,3 +182,36 @@ fn uncompressed_frame_requires_exact_length() {
         &[1, 2, 3, 4]
     );
 }
+
+#[test]
+fn bulk_commit_requires_a_bounded_negotiated_reply() {
+    let mut mode = [0; RECORD];
+    assert_eq!(
+        discover(&config(&[VIDEO, HEADER, JPEG, FRAME, BULK]), &mut mode),
+        1
+    );
+    for (size, payload, expected) in [(6u32, 8u32, true), (7, 8, false), (6, 9, false)] {
+        let mut calls = Vec::new();
+        let mut frame = [0; 6];
+        let stream = media::uvc::negotiate_bulk(&mode, 8, &mut frame, |req, sel, data| {
+            calls.push((req, sel));
+            match (req, sel) {
+                (0x85, 0x100) => data.copy_from_slice(&34u16.to_le_bytes()),
+                (1, 0x100) => assert_eq!(&data[..4], &[1, 0, 1, 1]),
+                (0x81, 0x100) => {
+                    data[18..22].copy_from_slice(&size.to_le_bytes());
+                    data[22..26].copy_from_slice(&payload.to_le_bytes());
+                    data[33] = 45;
+                }
+                (1, 0x200) => assert_eq!(data[33], 45),
+                _ => panic!(),
+            }
+            Some(data.len())
+        });
+        assert_eq!(stream.is_some(), expected);
+        assert_eq!(calls.len(), if expected { 4 } else { 3 });
+        if let Some(s) = stream {
+            assert_eq!(s.transfer_size(), 8);
+        }
+    }
+}

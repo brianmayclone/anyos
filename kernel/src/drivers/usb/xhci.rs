@@ -6,6 +6,7 @@
 //! Class probes and removals run outside the controller lock. No streams,
 //! downstream hub routing or isochronous transfers.
 
+pub(crate) mod camera;
 mod poll;
 use poll::Receive;
 

@@ -339,6 +339,8 @@ pub(crate) fn dispatch_inner(
 
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),
+        #[cfg(target_arch = "x86_64")]
+        SYS_AUDIO_CTL if (11..=16).contains(&arg1) => handlers::capture::control(arg1 as u32, arg2, arg3 as u32),
         SYS_AUDIO_CTL => handlers::sys_audio_ctl(arg1 as u32, arg2 as u32, arg3 as u32),
 
         // Shared memory
