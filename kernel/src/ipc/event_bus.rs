@@ -184,7 +184,7 @@ struct Channel {
 static MODULE_BUS: Spinlock<BTreeMap<u32, Channel>> = Spinlock::new(BTreeMap::new());
 
 /// DJB2 hash for channel name strings.
-fn djb2_hash(bytes: &[u8]) -> u32 {
+pub(crate) fn djb2_hash(bytes: &[u8]) -> u32 {
     let mut hash: u32 = 5381;
     for &b in bytes {
         hash = hash.wrapping_mul(33).wrapping_add(b as u32);

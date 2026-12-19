@@ -11,6 +11,7 @@ extern crate alloc;
 #[path = "../../libcompositor/src/title_actions.rs"]
 mod title_actions;
 pub use title_actions::TitleAction;
+pub use anyos_std::dock;
 
 // Keep native layouts, input conversion and device-pixel canvases on the
 // same rounding rules as the renderer, including at fractional scales.

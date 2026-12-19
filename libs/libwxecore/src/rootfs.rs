@@ -1826,6 +1826,7 @@ user32.dll!GetClassLongPtrW=forward:wxegdi.dll!GetClassLongPtrW
 user32.dll!GetClassInfoExW=forward:wxegdi.dll!GetClassInfoExW
 user32.dll!WxeWindowClassAtom=wxe-ui:class:atom
 user32.dll!WxeWindowIcon=wxe-ui:window:icon
+user32.dll!WxeWindowProgress=wxe-ui:window:progress
 user32.dll!WxeControlPixels=wxe-ui:control:pixels
 user32.dll!WxeNotifyIcon=wxe-ui:tray:notify
 user32.dll!RegisterClassA=forward:wxegdi.dll!RegisterClassA

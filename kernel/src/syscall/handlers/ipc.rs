@@ -199,18 +199,23 @@ pub fn sys_evt_chan_subscribe(chan_id: u32, filter: u32) -> u32 {
 
 /// Copy the ABI's five native-endian words without allocating a temporary
 /// vector. The record may be unaligned and straddle two user pages.
-fn read_event(ptr: u64) -> Option<EventData> {
+fn read_event(channel: u32, ptr: u64) -> Option<EventData> {
     type Words = [u32; 5];
     if !super::helpers::is_user_range_accessible(ptr, core::mem::size_of::<Words>() as u64) {
         return None;
     }
-    let words = unsafe { (ptr as *const Words).read_unaligned() };
+    let mut words = unsafe { (ptr as *const Words).read_unaligned() };
+    // Dock progress carries no owner-bound SHM. Authenticate both broadcast
+    // and unicast metadata here before the event reaches the consumer.
+    if words[0] == 4 && channel == event_bus::djb2_hash(b"dock") {
+        words[1] = crate::task::scheduler::current_tid();
+    }
     Some(EventData { words })
 }
 
 /// Emit to module channel. ebx=chan_id, ecx=event_ptr (20 bytes). Returns 0.
 pub fn sys_evt_chan_emit(chan_id: u32, event_ptr: u64) -> u32 {
-    let Some(evt) = read_event(event_ptr) else {
+    let Some(evt) = read_event(chan_id, event_ptr) else {
         return u32::MAX;
     };
     event_bus::channel_emit(chan_id, evt);
@@ -250,7 +255,7 @@ pub fn sys_evt_chan_destroy(chan_id: u32) -> u32 {
 
 /// Emit to a specific subscriber (unicast). ebx=chan_id, r10=sub_id, rdx=event_ptr.
 pub fn sys_evt_chan_emit_to(chan_id: u32, sub_id: u32, event_ptr: u64) -> u32 {
-    let Some(evt) = read_event(event_ptr) else {
+    let Some(evt) = read_event(chan_id, event_ptr) else {
         return u32::MAX;
     };
     event_bus::channel_emit_to(chan_id, sub_id, evt);

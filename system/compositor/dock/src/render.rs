@@ -21,6 +21,7 @@ pub struct RenderState<'a> {
     pub last_glass: &'a core::cell::Cell<(i32, i32, u32, u32, u32)>,
     pub hover_idx: Option<usize>,
     pub bounce_items: &'a [(usize, u32)],
+    pub progress: &'a crate::progress::Tasks,
     pub now: u32,
     pub drag: Option<DragInfo>,
     /// Mouse position along the dock axis (X for bottom, Y for left/right).
@@ -31,6 +32,27 @@ pub struct RenderState<'a> {
     /// Whether the dock is in keyboard focus mode (draws focus ring on hover_idx).
     pub kb_focus: bool,
     pub pressed: bool,
+}
+
+fn draw_progress(fb: &mut Framebuffer, rs: &RenderState, item: &DockItem, x: i32, y: i32, size: u32) {
+    use anyos_std::dock::Progress;
+    if !item.running { return; }
+    let progress = rs.progress.visible(item.tid);
+    let color = match progress {
+        Progress::Hidden => return,
+        Progress::Error(_) => 0xffff6259,
+        Progress::Paused(_) => 0xffffcb49,
+        Progress::Busy | Progress::Normal(_) => 0xfff9fcff,
+    };
+    let width = size * 4 / 5;
+    let height = ((size + 8) / 16).max(2) * 2;
+    let x = x + ((size - width) / 2) as i32;
+    let y = y + (size - height - size / 14) as i32;
+    fb.fill_rounded_rect(x, y, width, height, (height / 2) as i32, 0xe2232630);
+    let (offset, fill) = crate::progress::segment(progress, width - 2, rs.now, anyos_std::sys::tick_hz());
+    if fill > 0 {
+        fb.fill_rounded_rect(x + 1 + offset as i32, y + 1, fill, height - 2, (height / 2 - 1) as i32, color);
+    }
 }
 
 /// Compute bounce Y-offset for an icon being launched.
@@ -305,6 +327,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
                 fb.fill_rounded_rect(ix, icon_y, icon_size, icon_size, 10, 0xFF3C3C41);
             }
 
+            draw_progress(fb, rs, item, ix, icon_y, icon_size);
             if item.running {
                 let dot_x = ix + icon_size as i32 / 2;
                 let dot_y = icon_baseline_y + 5;
@@ -325,6 +348,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             if let Some((base_y, icon)) = dragged_icon_info {
                 let ghost_x = drag.mouse_x - icon_size as i32 / 2;
                 fb.blit_icon(icon, ghost_x, base_y, icon_size, true);
+                draw_progress(fb, rs, &items[drag.source_idx], ghost_x, base_y, icon_size);
             }
         }
     } else {
@@ -349,6 +373,8 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             } else {
                 fb.fill_rounded_rect(icon_x, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
             }
+
+            draw_progress(fb, rs, item, icon_x, icon_y, draw_size);
 
             // Running indicator dot (at fixed baseline)
             if item.running {
@@ -483,6 +509,8 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         } else {
             fb.fill_rounded_rect(icon_x_final, icon_y, draw_size, draw_size, 10, 0xFF3C3C41);
         }
+
+        draw_progress(fb, rs, item, icon_x_final, icon_y, draw_size);
 
         // Running indicator dot
         if item.running {

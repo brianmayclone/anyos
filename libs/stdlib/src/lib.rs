@@ -30,6 +30,8 @@ pub mod io;
 #[path = "host/io.rs"]
 pub mod io;
 
+pub mod dock;
+
 #[cfg(not(feature = "host"))]
 pub mod ipc;
 #[cfg(feature = "host")]

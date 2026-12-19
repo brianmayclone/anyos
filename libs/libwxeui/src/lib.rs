@@ -104,7 +104,10 @@ pub const THREAD_DPI_CONTEXT: u32 = 0x0169;
 pub const SET_THREAD_DPI_CONTEXT: u32 = 0x016a;
 pub const WINDOW_DPI_CONTEXT: u32 = 0x016b;
 pub const VALIDATE_RECT: u32 = 0x016c;
-pub const LAST_SERVICE: u32 = VALIDATE_RECT;
+/// Window owner progress. Args are TBPFLAG and thousandths. A flag of
+/// 0xffffffff updates the value while preserving paused or error states.
+pub const WINDOW_PROGRESS: u32 = 0x016d;
+pub const LAST_SERVICE: u32 = WINDOW_PROGRESS;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

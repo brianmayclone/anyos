@@ -3,7 +3,6 @@
 // surface queue is drained only by its owner. No user pointer crosses
 // the kernel boundary when another thread posts a message.
 #include "dispatcher.h"
-extern void wxe_forget_progress(uintptr_t);
 
 enum { THREADS = 128, WINDOWS = 256, LIMIT = 512 };
 typedef struct {
@@ -478,7 +477,6 @@ static void discard(u32 tid, uintptr_t h) {
 }
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
-    wxe_forget_progress(owner->h);
     raw_destroy(owner->h);
     free_properties(owner->properties);
     wxe_acc_destroy(owner->annotations);

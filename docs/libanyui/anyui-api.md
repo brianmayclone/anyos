@@ -1565,6 +1565,30 @@ These are also available as methods on `Window` (see [Window](#window)).
 
 ---
 
+### Dock progress
+
+Publish from the thread that owns the visible window. The Dock keeps the icon
+unchanged and draws the most recently updated active task. A task ID belongs
+to its owner. Use ID zero for a single application-wide job.
+
+```rust
+use libanyui_client::dock::{set_progress, Progress};
+
+let task = 0;
+set_progress(task, Progress::Busy);
+set_progress(task, Progress::Normal(660));
+set_progress(task, Progress::Paused(660));
+set_progress(task, Progress::Hidden);
+```
+
+Measured states accept thousandths from 0 to 1000, including
+`Progress::Error(value)`. Clear a job on completion or cancellation to reveal
+the previous job. The Dock drops the owner's jobs when its last window closes.
+The boolean return value reports acceptance by the event bus. It does not
+confirm delivery or display. Native hosts can use `anyos_std::dock` directly.
+
+---
+
 ## Fullscreen API
 
 Direct framebuffer access for fullscreen applications (games, video players).

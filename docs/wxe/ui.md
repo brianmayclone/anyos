@@ -23,6 +23,11 @@ LLVM and runs both programs from the guest terminal.
   Tool windows stay out of the list. Owned windows require
   `WS_EX_APPWINDOW` to appear. Calling `ShowWindow` or changing visibility
   with `SetWindowPos` updates the entry.
+* `ITaskbarList3::SetProgressState` and `SetProgressValue` publish progress
+  through the native host for the calling process's top-level window. The
+  Dock draws the overlay independently of icon resources for both PE32 and
+  PE32+. A value update preserves a paused or error state. Use
+  `TBPF_NOPROGRESS` to remove the overlay.
 * If a Windows UI thread exits unexpectedly, the kernel sets the close
   flag on its window and tray surfaces. The native hosts can leave their
   event loops even when the owner never calls `DestroyWindow`.

@@ -90,6 +90,7 @@ pub struct Controls {
     control_pixels: Vec<u32>,
     fonts_ready: bool,
     labels_changed: bool,
+    progress: anyos_std::dock::Progress,
     icon: Option<crate::dock_icon::Published>,
 }
 
@@ -107,6 +108,7 @@ impl Controls {
             control_pixels: Vec::new(),
             fonts_ready: false,
             labels_changed: false,
+            progress: anyos_std::dock::Progress::Hidden,
             icon: crate::artwork::fallback(),
         }
     }
@@ -343,6 +345,22 @@ impl Controls {
                 child.z_order = next;
             }
             ui::focus_by_tid(anyos_std::process::getpid());
+            return Some(1);
+        }
+        if op == WINDOW_PROGRESS && target == self.parent {
+            use anyos_std::dock::{set_progress, Progress};
+            let (kind, value) = self.progress.parts();
+            let next = if a == u32::MAX {
+                Progress::from_parts(kind.max(2), b)?
+            } else {
+                Progress::from_parts(a, value)?
+            };
+            if next != self.progress {
+                if !set_progress(target, next) {
+                    return None;
+                }
+                self.progress = next;
+            }
             return Some(1);
         }
         if op == WINDOW_ICON && target == self.parent {

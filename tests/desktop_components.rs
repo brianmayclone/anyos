@@ -1,7 +1,12 @@
 //! Geometry, installer selection, motion and the update process protocol.
 extern crate alloc;
+extern crate self as anyos_std;
+#[path = "../libs/stdlib/src/dock.rs"]
+pub mod dock;
+#[path = "../system/compositor/dock/src/progress.rs"]
+mod progress;
 #[path = "../system/compositor/dock/src/motion.rs"]
-mod dock;
+mod motion;
 #[path = "../apps/installer/src/target.rs"]
 mod installer;
 #[path = "../system/compositor/login/src/motion.rs"]

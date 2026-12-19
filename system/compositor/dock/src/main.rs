@@ -20,6 +20,7 @@ mod events;
 mod framebuffer;
 mod identity;
 mod motion;
+mod progress;
 mod raster;
 mod render;
 mod settings;
@@ -116,6 +117,7 @@ struct DockApp {
     dock_chan: u32,
     dock_sub: u32,
     live_icons: Vec<[u32; 5]>,
+    progress: progress::Tasks,
     compositor_chan: u32,
     compositor_reply_chan: u32,
     compositor_sub: u32,
@@ -356,11 +358,16 @@ fn mouse_in_dock_zone(lx: i32, ly: i32) -> bool {
 }
 
 /// Returns true when the dock needs the fast 16ms timer.
+fn busy_visible(a: &DockApp) -> bool {
+    a.items.iter().any(|item| item.running && a.progress.visible(item.tid) == anyos_std::dock::Progress::Busy)
+}
+
 fn needs_fast_timer() -> bool {
     let a = app();
     a.drag_active
         || a.drag_mouse_down
         || !a.bounce_items.is_empty()
+        || busy_visible(a)
         || a.mag_progress != a.mag_target
         || a.slide_progress != a.slide_target
 }
@@ -492,6 +499,7 @@ fn main() {
             dock_chan,
             dock_sub,
             live_icons: Vec::new(),
+            progress: progress::Tasks::default(),
             compositor_chan: compositor_cmd_chan,
             compositor_reply_chan,
             compositor_sub,
@@ -532,6 +540,7 @@ fn main() {
             last_glass: &a.last_glass,
             hover_idx: a.hovered_idx,
             bounce_items: &a.bounce_items,
+            progress: &a.progress,
             now: anyos_std::sys::uptime(),
             drag: None,
             mouse_along: 0,
@@ -770,8 +779,8 @@ fn tick() {
     }
 
     // Poll system events + dock IPC channel
-    process_system_events();
     poll_dock_channel();
+    process_system_events();
 
     // Request the compositor window list once per second.
     // This is a safety net: if EVT_WINDOW_OPENED/CLOSED events were missed
@@ -792,7 +801,7 @@ fn tick() {
         let elapsed_ms = now.wrapping_sub(*start) * 1000 / hz;
         elapsed_ms < 2000
     });
-    if !a.bounce_items.is_empty() {
+    if !a.bounce_items.is_empty() || busy_visible(a) {
         a.needs_redraw = true;
     }
 
@@ -813,6 +822,7 @@ fn tick() {
             last_glass: &a.last_glass,
             hover_idx: a.hovered_idx,
             bounce_items: &a.bounce_items,
+            progress: &a.progress,
             now,
             drag,
             mouse_along,
@@ -1235,6 +1245,7 @@ fn remove_item(a: &mut DockApp, index: usize) {
 }
 
 fn retire_item(a: &mut DockApp, index: usize) {
+    a.progress.forget(a.items[index].tid);
     if a.items[index].pinned {
         a.items[index].running = false;
         a.items[index].tid = 0;
@@ -1247,6 +1258,7 @@ fn retire_item(a: &mut DockApp, index: usize) {
 /// Remove a transient item when its owner's last window closes.
 fn handle_window_closed(app_tid: u32) {
     let a = app();
+    a.progress.forget(app_tid);
     for index in (0..a.items.len()).rev() {
         if a.items[index].tid == app_tid {
             retire_item(a, index);
@@ -1309,6 +1321,9 @@ fn poll_dock_channel() {
         match buf[0] {
             1 => items_changed = true,
             2 => settings_changed = true,
+            anyos_std::dock::SET_PROGRESS => {
+                a.needs_redraw |= a.progress.update(buf[1], buf[2], buf[3], buf[4]);
+            }
             dock_icon::SET_ICON if buf[1] != 0 => {
                 let tid = buf[1];
                 a.live_icons.retain(|e| e[1] != tid);
