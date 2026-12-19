@@ -4,11 +4,10 @@
 import argparse
 import hashlib
 from pathlib import Path
-import shutil
-import subprocess
 import tempfile
 import time
 
+from common_base import overlay
 from linux_gui import boot
 from run import check
 
@@ -33,27 +32,15 @@ def fixture():
 
 
 def stage(args, work):
-    build = args.build.resolve()
-    root = work / "root"
-    shutil.copytree(build / "sysroot", root, symlinks=True)
-    programs = root / "System/bin"
-    drive = root / "System/var/wxe/drive_c"
-    for folder in (programs, drive):
-        check(folder.resolve() == folder, "expected ordinary staging directories")
-        folder.mkdir(parents=True, exist_ok=True)
-    source = args.exe.read_bytes()
-    print("SumatraPDF SHA-256", hashlib.sha256(source).hexdigest(), flush=True)
-    with (programs / "pdfprobe.exe").open("xb") as dst:
-        dst.write(source)
-    with (drive / "two-pages.pdf").open("xb") as dst:
-        dst.write(fixture())
-    disk = work / "pdf.img"
-    with (args.output / "stage.log").open("w") as log:
-        subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
-                        build / "bootx64.efi", "--kernel",
-                        build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                        "--output", disk, "--image-size", "2048", "--sysroot", root],
-                       stdout=log, stderr=subprocess.STDOUT, check=True)
+    with args.exe.open("rb") as stream:
+        print("SumatraPDF SHA-256", hashlib.file_digest(stream, "sha256").hexdigest(), flush=True)
+    pdf = work / "two-pages.pdf"
+    pdf.write_bytes(fixture())
+    files = [(args.exe, "/System/bin/pdfprobe.exe"), (pdf, "/System/var/wxe/drive_c/two-pages.pdf")]
+    if args.wxe:
+        files.append((args.wxe, "/System/bin/wxe"))
+    disk = work / "pdf.qcow2"
+    overlay(args.build / "common-base" / args.base, disk, files)
     return disk
 
 
@@ -86,6 +73,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path, help="SumatraPDF portable x64 executable")
     parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--base", choices=("clean", "lxe", "current"), default="clean")
+    parser.add_argument("--wxe", type=Path, help="override WXE only in the private overlay")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     args = parser.parse_args()
@@ -98,6 +87,10 @@ def main():
             guest.enter("wxe run /system/bin/pdfprobe.exe two-pages.pdf")
             red, blue = bytes((255, 0, 0)), bytes((0, 0, 255))
             expect_page(guest, "first", red, blue)
+            guest.key("pgdn")
+            expect_page(guest, "next", blue, red)
+            guest.key("home")
+            expect_page(guest, "home", red, blue)
             guest.key("end")
             expect_page(guest, "last", blue, red)
     print("PASS SumatraPDF rendered both pages with keyboard navigation")

@@ -7,14 +7,31 @@ separately from individual Windows API fixes.
 | Application | Verified behavior | Remaining work |
 | --- | --- | --- |
 | [7-Zip Extra 26.06](https://www.7-zip.org/download.html) | The console program lists codecs and completes an LZMA2 archive round trip with [default threading](https://github.com/brianmayclone/anyos/issues/747) and `-mmt1`. A separate program verifies the Unicode filename and every byte. | The graphical file manager requires a separate test. |
-| [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | The viewer [renders a two-page file](https://github.com/brianmayclone/anyos/issues/767). Pressing End displays the second page with its own text and graphics. | Toolbar rendering is incomplete. [Runtime keyboard shortcuts](https://github.com/brianmayclone/anyos/issues/777) and [file watching](https://github.com/brianmayclone/anyos/issues/768) still need work. |
+| [SumatraPDF 3.6.1](https://www.sumatrapdfreader.org/download-free-pdf-viewer) | The viewer [renders a two-page file](https://github.com/brianmayclone/anyos/issues/767). [Page Down, Home and End](https://github.com/brianmayclone/anyos/issues/777) switch between pages with distinct text and graphics. | Toolbar rendering is incomplete. [File watching](https://github.com/brianmayclone/anyos/issues/768) still needs verification. |
 | [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/releases) | The portable folder on drive C creates `langs.xml`, initializes tabs and loads toolbar icons. | [Modeless dialog creation](https://github.com/brianmayclone/anyos/issues/48) fails during startup. Editing and saving remain unverified. |
 | [WinMerge 2.16.60.2](https://winmerge.org/downloads/) | The desktop device context is available before window creation. Startup now reaches OLE Automation. | [Type library loading](https://github.com/brianmayclone/anyos/issues/761) blocks the [file comparison workflow](https://github.com/brianmayclone/anyos/issues/47). |
 
+## Shared guest setup
+
+Both tests use the published `build/common-base/clean` UEFI image and a
+disposable qcow2 overlay. The [coordinator](../../tests/compat/common_base.py)
+publishes the base once. Each test adds its own inputs and pins the resolved
+image for the lifetime of the guest. The raw disk stays read-only.
+
+Run from the repository root with KVM, QEMU, OVMF, Python 3.11 or newer,
+`qemu-img`, `qemu-io` and FATtools available. Install the overlay dependency
+locally if needed.
+
+```sh
+uv pip install --target build/common-base/python FATtools==1.1.23
+```
+
+Use `--base current` to follow the latest published flavor. To test a local
+WXE binary, supply `--wxe /path/to/wxe`. Only the test overlay receives it.
+
 ## Repeat the 7-Zip test
 
-Use an existing anyOS build with KVM, QEMU, OVMF, LLVM tools and a native
-`7zz` command. Extract the official 7-Zip Extra package outside the source
+This test also requires LLVM tools and a native `7zz` command. Extract the official 7-Zip Extra package outside the source
 tree. Supply its x64 console executable to the [runner](../../tests/compat/windows_archive.py).
 
 ```sh
@@ -31,8 +48,7 @@ compression to a single thread.
 
 ## Repeat the SumatraPDF test
 
-Supply the extracted portable x64 executable and an existing anyOS build
-with KVM, QEMU and OVMF.
+Supply the extracted portable x64 executable.
 
 ```sh
 python3 tests/compat/windows_pdf.py /path/to/SumatraPDF.exe
@@ -40,5 +56,6 @@ python3 tests/compat/windows_pdf.py /path/to/SumatraPDF.exe
 
 The [runner](../../tests/compat/windows_pdf.py) generates a two-page PDF,
 starts WXE in a disposable guest and checks the desktop framebuffer for
-a red marker. It sends End and waits for a blue marker to replace the red
-one. The build directory retains both screenshots and the serial log.
+a red marker. It sends Page Down, Home and End and checks that the markers
+change from red to blue, back to red and finally blue again. The build
+directory retains screenshots and the serial log.
