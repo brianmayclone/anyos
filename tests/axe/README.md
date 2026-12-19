@@ -129,7 +129,7 @@ entry. Expect `AXE_AEGIS_VAULT_OK encrypted roundtrip`. The test uses an
 ephemeral key and a single entry payload. It writes no vault file and
 does not exercise password unlock or a complete database.
 
-The final step prepares an Android main Looper and constructs the actual
+The probe prepares an Android main Looper and constructs the actual
 AegisApplication and MainActivity classes. The JNI support in
 `framework.h` provides queue polling/wakeup via private futexes, the
 monotonic clock, Android logging and selected read-only SDK properties.
@@ -137,3 +137,11 @@ It supports at most 32 queues per probe process and rejects descriptor
 event registration. The two `AXE_APP_CONSTRUCTOR_OK` markers confirm
 constructor completion. Activity attachment, onCreate, resources and
 an interactive Aegis window are still pending.
+
+The same command exercises a local NDK Binder instance, checks the
+create and destroy callbacks and ping, then constructs Android's
+ActivityThread. Expect `AXE_BINDER_NDK_OK` and `AXE_ACTIVITY_THREAD_OK`.
+The probe uses its own local holder for android.os.Binder. Its finalizer
+releases the native reference. It cannot dispatch Java transactions or
+coexist with libandroid_runtime's Binder JNI registration. Use
+`axe binder` for the separate interprocess Binder driver test.

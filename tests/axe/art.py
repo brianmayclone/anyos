@@ -136,7 +136,7 @@ def stage(image, work, out, aegis=None):
         app = out / "system/app/Aegis"
         app.mkdir(parents=True, exist_ok=True)
         (app / "Aegis.apk").write_bytes(data)
-        subprocess.run(compiler + ["-DAXE_AEGIS", "-o", str(out / "system/bin/aegis-probe")],
+        subprocess.run(compiler + ["-DAXE_AEGIS", "-lbinder_ndk", "-o", str(out / "system/bin/aegis-probe")],
                        check=True)
     (out / "linkerconfig").mkdir(exist_ok=True)
     (out / "linkerconfig/ld.config.txt").write_text(

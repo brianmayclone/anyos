@@ -5,6 +5,7 @@
 
 #ifdef AXE_AEGIS
 #include "framework.h"
+#include "local-binder.h"
 #include "vault.h"
 #endif
 
@@ -161,7 +162,7 @@ __attribute__((force_align_arg_pointer)) void _start(void) {
   const char aegis_ok[] = "AXE_AEGIS_TOTP_OK RFC6238\n";
   write(1, aegis_ok, sizeof aegis_ok - 1);
   if (!check_vault(env, loader, load, account) ||
-      !check_constructors(env, loader, load))
+      !check_constructors(env, loader, load) || !check_activity_thread(env))
     goto failure;
 #endif
   _exit(0);
