@@ -55,6 +55,13 @@ Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
 
+The 45-minute guest run on baseline `06f15fd3c489` reached 100% without
+a normal exit from the launcher. A second deployment reported an access
+denial when reopening a [named event](https://github.com/brianmayclone/anyos/issues/996).
+WXE now recognizes [Authenticated Users](https://github.com/brianmayclone/anyos/issues/999)
+for a verified desktop session. Dedicated 32-bit and 64-bit probes passed.
+The installer still needs an end-to-end run with this change.
+
 The native worker uses private pipes for each session. The PE32 and PE32+
 probes check context creation, absent products, invalid documents, stale
 handles and cleanup. The document store retains original XrML bytes in
@@ -98,7 +105,12 @@ loads the German MSOINTL.dll. [Excel](https://github.com/brianmayclone/anyos/iss
 resolves the synchronization and DPI queries and exits with status 0
 before opening a workbook. [Word](https://github.com/brianmayclone/anyos/issues/677)
 passes OLE initialization and reaches GDI bitmap and brush creation.
-Opening and editing a document remains unverified.
+A cold start from the 45-minute deployment loaded `WINWORD.EXE` and
+exited with status 139 in `Mso20Win32Client` after about five seconds.
+A second guest using the same installed files with the
+[process time](https://github.com/brianmayclone/anyos/issues/998)
+and event membership fixes stopped at the same point. No document window
+opened.
 Neither launch test completes installation or activation.
 
 ### Monitoring the installer
