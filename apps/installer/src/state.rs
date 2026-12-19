@@ -16,6 +16,9 @@ pub static WORKER_PROGRESS: AtomicU32 = AtomicU32::new(0);
 // the full device identity and layout before performing the first write.
 pub static mut REVIEWED_TARGET: Option<DiskEntry> = None;
 
+/// Offer directory enrollment after a fresh install, never during an upgrade.
+pub static DIRECTORY_SETUP: AtomicBool = AtomicBool::new(false);
+
 /// System-filesystem layout chosen by the user on Page 2.
 ///
 ///  * `SYSTEM_FS_EXFAT` (0, default) — classic single-partition install:
@@ -122,6 +125,7 @@ pub struct InstallerApp {
     pub position: ui::Label,
     pub disk_hint: ui::Label,
     pub corefs: ui::Checkbox,
+    pub directory: ui::Checkbox,
     pub pw_field1: ui::TextField,
     pub pw_field2: ui::TextField,
     pub pw_error_label: ui::Label,

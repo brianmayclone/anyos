@@ -436,6 +436,15 @@ pub(crate) fn management_loop(
                 service_tids.push(icons);
             }
             service_tids.extend(config::launch_autostart());
+            // Only a fresh installation with explicit directory onboarding opts in.
+            if process::getuid() == 0
+                && anyos_std::fs::stat("/System/users/directory-setup", &mut [0; 7]) == 0
+            {
+                let tid = process::spawn("/Applications/Settings.app", "--directory-setup");
+                if tid != 0 && tid != u32::MAX {
+                    service_tids.push(tid);
+                }
+            }
             *dock_spawned = true;
         }
 

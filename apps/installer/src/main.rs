@@ -309,6 +309,7 @@ impl InstallerApp {
                 return;
             };
             store_root_password(pw);
+            DIRECTORY_SETUP.store(self.directory.get_state() != 0, Ordering::Release);
         }
         SYSTEM_FS.store(
             if d.supports_corefs() && self.corefs.get_state() != 0 {

@@ -165,8 +165,8 @@ fn disk_row(page: &ui::View, i: usize) -> Row {
     let card = ui::Card::new();
     card.set_position(INSET, 125 + 74 * i as i32);
     card.set_size(INNER, 66);
-    card.add(&icon("database", 16, 19, 28, tc.text));
-    let name = text("", 58, 8, 302, 15, tc.text);
+    card.add(&icon("database", 16, 19, 28, tc.accent));
+    let name = text("", 58, 8, 286, 15, tc.text);
     let detail = text("", 58, 33, 360, 13, tc.text_secondary);
     let size = text("", 352, 9, 92, 14, tc.text);
     size.set_text_align(ui::TEXT_ALIGN_RIGHT);
@@ -223,25 +223,24 @@ pub fn build() -> InstallerApp {
         v
     });
     let welcome = &pages[Page::Welcome as usize];
-    let hero = ui::ImageView::new(128, 128);
-    hero.load_ico("/Applications/Installer.app/Icon.ico", 128);
-    hero.set_position((BODY as i32 - 128) / 2, 66);
-    welcome.add(&hero);
-    center(welcome, "Welcome to anyOS", 212, 30, tc.text);
-    center(
-        welcome,
-        "Choose a destination and set up an administrator account.",
-        273,
-        15,
-        tc.text_secondary,
-    );
-    center(
-        welcome,
-        "You can review your choices before anything changes.",
-        297,
-        15,
-        tc.text_secondary,
-    );
+    center(welcome, "Welcome to anyOS", 40, 30, tc.text);
+    center(welcome, "Set up your computer in a few steps.", 88, 15, tc.text_secondary);
+    let overview = ui::Card::new();
+    overview.set_position(INSET, 142);
+    overview.set_size(INNER, 216);
+    overview.set_color(tc.card_bg);
+    for (i, (glyph, title, caption)) in [
+        ("database", "Choose a drive", "Install on a disk or partition, or upgrade anyOS."),
+        ("user", "Create a local administrator", "Keep access to your computer even when offline."),
+        ("network", "Connect to work or school", "Optionally add Active Directory or LDAP after sign-in."),
+    ].iter().enumerate() {
+        let y = 12 + i as i32 * 68;
+        overview.add(&icon(glyph, 22, y + 13, 28, tc.accent));
+        overview.add(&text(title, 70, y + 2, INNER - 82, 16, tc.text));
+        overview.add(&text(caption, 70, y + 29, INNER - 82, 13, tc.text_secondary));
+    }
+    welcome.add(&overview);
+    center(welcome, "Review your choices before the installer changes your drive.", 382, 13, tc.text_secondary);
 
     let license = &pages[Page::License as usize];
     heading(
@@ -281,20 +280,17 @@ pub fn build() -> InstallerApp {
     let account = &pages[Page::Account as usize];
     heading(
         account,
-        "Administrator password",
-        "Use this password to sign in as root after installation.",
+        "Local administrator",
+        "Sign in as root to manage this computer and recover access.",
     );
-    let pw_field1 = password(account, "Password", "At least 4 characters", 141);
-    let pw_field2 = password(account, "Confirm password", "Repeat your password", 239);
-    let pw_error_label = text("", INSET, 326, INNER, 13, tc.destructive);
+    let pw_field1 = password(account, "Password", "At least 4 characters", 123);
+    let pw_field2 = password(account, "Confirm password", "Repeat your password", 211);
+    let pw_error_label = text("", INSET, 285, INNER, 13, tc.destructive);
     account.add(&pw_error_label);
+    let directory = check(account, "Set up Active Directory or LDAP after first sign-in", 329);
     account.add(&text(
-        "The root account has full access to this computer.",
-        INSET,
-        377,
-        INNER,
-        13,
-        tc.text_secondary,
+        "Settings will open once you sign in as root. You can also do this later.",
+        INSET, 365, INNER, 13, tc.text_secondary,
     ));
 
     let review = &pages[Page::Review as usize];
@@ -344,6 +340,7 @@ pub fn build() -> InstallerApp {
         position,
         corefs,
         disk_hint,
+        directory,
         pw_field1,
         pw_field2,
         pw_error_label,

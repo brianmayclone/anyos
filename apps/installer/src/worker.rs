@@ -348,6 +348,11 @@ pub fn install_worker() {
                     fail("Missing system files. Check the installation log.");
                     return;
                 }
+                if DIRECTORY_SETUP.load(Ordering::Acquire)
+                    && fs::write_bytes("/mnt/target/System/users/directory-setup", b"v1").is_err()
+                {
+                    log("Open Settings > Profile after installation to add a directory account.");
+                }
                 let elapsed =
                     sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Relaxed));
                 let secs = elapsed / 1000;
