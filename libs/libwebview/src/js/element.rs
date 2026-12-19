@@ -3291,9 +3291,7 @@ fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         for fragment_child in children {
             let id = extract_node_id(&fragment_child);
             js_append_child(vm, &vm.current_this.clone(), fragment_child);
-            if parent_id >= 0 || vm.current_this.get_property("host").is_object() {
-                components::connected(vm, id);
-            }
+            components::inserted(vm, &vm.current_this.clone(), id);
         }
         return child;
     }
@@ -3312,9 +3310,7 @@ fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     js_append_child(vm, &vm.current_this.clone(), child.clone());
-    if parent_id >= 0 && child.get_property("__upgraded").to_boolean(){
-        components::connected(vm,child_id);
-    }
+    components::inserted(vm, &vm.current_this.clone(), child_id);
 
     child
 }
@@ -3365,9 +3361,7 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         for fragment_child in children {
             let id = extract_node_id(&fragment_child);
             js_insert_before(vm, &vm.current_this.clone(), fragment_child, &ref_node);
-            if parent_id >= 0 || vm.current_this.get_property("host").is_object() {
-                components::connected(vm, id);
-            }
+            components::inserted(vm, &vm.current_this.clone(), id);
         }
         return new_node;
     }
@@ -3382,6 +3376,7 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     js_insert_before(vm, &vm.current_this.clone(), new_node.clone(), &ref_node);
+    components::inserted(vm, &vm.current_this.clone(), new_id);
 
     new_node
 }
@@ -3688,7 +3683,9 @@ fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 }
             }
             for child in children.into_iter().rev() {
+                let id = extract_node_id(&child);
                 js_prepend_child(vm, &parent_js, child);
+                components::inserted(vm, &parent_js, id);
             }
             continue;
         }
@@ -3723,6 +3720,7 @@ fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
         js_prepend_child(vm, &parent_js, arg.clone());
+        components::inserted(vm, &parent_js, child_id);
     }
     JsValue::Undefined
 }
@@ -3746,7 +3744,9 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                         }
                     }
                 }
+                let id = extract_node_id(&child);
                 js_append_child(vm, &parent_js, child);
+                components::inserted(vm, &parent_js, id);
             }
             continue;
         }
@@ -3764,9 +3764,7 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
         }
         js_append_child(vm, &parent_js, arg.clone());
-        if parent_id >= 0 && arg.get_property("__upgraded").to_boolean(){
-            components::connected(vm,child_id);
-        }
+        components::inserted(vm, &parent_js, child_id);
     }
     JsValue::Undefined
 }

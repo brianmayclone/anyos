@@ -3,7 +3,7 @@
 //! skip that subtree, while root-local queries and painting can traverse it.
 use super::super::{document, VirtualNode};
 use super::{
-    extract_node_id, get_bridge, make_array, make_element, native_fn, read_all_child_ids, selector,
+    extract_node_id, get_bridge, make_array, make_element, native_fn, read_all_child_ids,
     this_node_id, DomMutation,
 };
 use crate::dom::NodeType;
@@ -319,18 +319,40 @@ pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: Js
 }
 
 pub(in crate::js) fn upgrade_defined(vm: &mut Vm, tag: &str) {
-    let ids: Vec<_> = get_bridge(vm)
-        .map(|b| {
-            let dom = b.dom();
-            selector::document_order(dom)
-                .filter(|&id| dom.has_tag_name(id, tag))
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(bridge) = get_bridge(vm) else { return };
+    // Definitions often precede the first instance. Avoid walking every child
+    // collection for each entry in a large component library.
+    let dom = bridge.dom();
+    if !bridge.virtual_nodes.iter().any(|node| node.tag.eq_ignore_ascii_case(tag))
+        && !(0..dom.nodes.len()).any(|id| dom.has_tag_name(id, tag))
+    {
+        return;
+    }
+    // Snapshot candidates in shadow-including tree order before invoking JS.
+    // The committed arena also contains detached nodes and misses live moves.
+    let shadows: alloc::collections::BTreeMap<_, _> = bridge.virtual_nodes.iter()
+        .filter(|node| node.attrs.iter().any(|(key, _)| key == SHADOW))
+        .filter_map(|node| node.parent_id.map(|host| (host, node.id)))
+        .collect();
+    let mut ids = Vec::new();
+    let mut pending = alloc::vec![0];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if id == -9999 || !seen.insert(id) {
+            continue;
+        }
+        if super::read_tag_name(vm, id).eq_ignore_ascii_case(tag) {
+            ids.push(id);
+        }
+        pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+        if let Some(&shadow) = shadows.get(&id) {
+            pending.push(shadow);
+        }
+    }
     for id in ids {
-        let element = make_element(vm, id as i64);
+        let element = make_element(vm, id);
         upgrade(vm, &element, tag);
-        connected(vm, id as i64);
+        connected(vm, id);
     }
 }
 
@@ -349,6 +371,24 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     vm.construct_into(&ctor, &[], node.clone());
 }
 
+/// Live JS parent links take precedence over a stale layout parent.
+pub(super) fn inserted(vm: &mut Vm, parent: &JsValue, id: i64) {
+    let mut node = parent.clone();
+    let mut seen = BTreeSet::new();
+    loop {
+        let parent_id = extract_node_id(&node);
+        if parent_id == 0 || node.strict_eq(&vm.get_global("document")) {
+            connected(vm, id);
+            return;
+        }
+        if parent_id == -9999 || !seen.insert(parent_id) {
+            return;
+        }
+        let host = node.get_property("__shadowHost");
+        node = if host.is_object() { host } else { super::live_parent(vm, &node) };
+    }
+}
+
 pub(super) fn connected(vm: &mut Vm, id: i64) {
     let mut seen = BTreeSet::new();
     let mut pending = alloc::vec![id];
@@ -358,6 +398,10 @@ pub(super) fn connected(vm: &mut Vm, id: i64) {
         }
         let node = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
         if let Some(node) = node {
+            if !node.get_property("__upgraded").to_boolean() {
+                let tag = super::read_tag_name(vm, id);
+                upgrade(vm, &node, &tag);
+            }
             if node.get_property("__upgraded").to_boolean()
                 && !node.get_property("__connected").to_boolean()
             {
@@ -375,13 +419,15 @@ pub(super) fn connected(vm: &mut Vm, id: i64) {
                 if matches!(callback, JsValue::Function(_)) {
                     vm.call_value(&callback, &[], node.clone());
                 }
-                let shadow = extract_node_id(&node.get_property("shadowRoot"));
-                if shadow != -9999 {
-                    pending.push(shadow);
-                }
             }
+            pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+            let shadow = extract_node_id(&node.get_property("shadowRoot"));
+            if shadow != -9999 {
+                pending.push(shadow);
+            }
+        } else {
+            pending.extend(read_all_child_ids(vm, id).into_iter().rev());
         }
-        pending.extend(read_all_child_ids(vm, id));
     }
 }
 
@@ -717,6 +763,31 @@ mod tests {
         assert!(selector::find_first(&dom, "main > section > #entry").is_some());
         assert_eq!(selector::find_all(&dom, "#entry").len(), 1);
         assert!(selector::find_first(&dom, "main input.second[value=ok]").is_some());
+    }
+
+    #[test]
+    fn late_definition_upgrades_live_shadow_and_pending_light_dom_only() {
+        let dom = html::parse("<body><main></main></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            const host = document.createElement('section');
+            host.innerHTML = '<test-late id="light"></test-late>';
+            const root = host.attachShadow({mode:'open'});
+            const inside = document.createElement('test-late');
+            inside.setAttribute('id', 'shadow');
+            root.appendChild(inside);
+            const detached = document.createElement('test-late');
+            detached.setAttribute('id', 'later');
+            document.body.appendChild(host);
+            var events = '';
+            customElements.define('test-late', class extends HTMLElement {
+                connectedCallback(){events += this.getAttribute('id') + ' ';}
+            });
+            var first = events;
+            host.appendChild(detached);
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("first").to_js_string(), "shadow light ");
+        assert_eq!(js.engine.vm().get_global("events").to_js_string(), "shadow light later ");
     }
 
     #[test]
