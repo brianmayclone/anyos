@@ -248,6 +248,15 @@ static int test_window_data(int visible) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
+        uintptr_t (*find)(uintptr_t, const uint16_t *) = GetProcAddress(user, "FindWindowW");
+        uintptr_t (*find_a)(const char *, const char *) = GetProcAddress(user, "FindWindowA");
+        int (*rename)(uintptr_t, const uint16_t *) = GetProcAddress(user, "SetWindowTextW");
+        if (!find || !find_a || !rename || find(atom, L"Window data") != (visible ? h : 0) ||
+            find_a("wxe64storage", "WINDOW DATA") != (visible ? h : 0))
+            return 0;
+        if (visible && (!rename(h, L"Grüße") || find(atom, L"Window data") ||
+            find(0, L"GRÜßE") != h || find((uintptr_t)L"WXE64Storage", 0) != h))
+            return 0;
         if (!test_properties(h, 0)) return 0;
         int (*screen)(uintptr_t, int *) = GetProcAddress(user, "ClientToScreen");
         int (*client)(uintptr_t, int *) = GetProcAddress(user, "ScreenToClient");
@@ -300,7 +309,7 @@ static int test_window_data(int visible) {
             return 0;
         ProbeMessage msg;
         if (!PeekMessageW(&msg, h, 0x402, 0x402, 1) || DispatchMessageW(&msg) != field_value ||
-            !DestroyWindow(h) || foreground() || data_events != 15 || valid_window(h) ||
+            !DestroyWindow(h) || foreground() || data_events != 15 || valid_window(h) || find(atom, 0) ||
             read_field(h, -21) || GetLastError() != 1400)
             return 0;
         // A destroyed top-level window must not terminate the UI thread.

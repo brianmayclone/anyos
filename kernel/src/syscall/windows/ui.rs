@@ -53,6 +53,9 @@ pub(super) struct Desktop {
     pub(super) input_idle: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
+    // Captions are copied at creation and successful title changes. Looking
+    // up another UI thread must never borrow its single command slot.
+    captions: Vec<(u64, String)>,
     children: Vec<ChildClass>,
     trays: Vec<WindowState>,
     colors: Option<(u32, [u32; SYSTEM_COLOR_COUNT])>,
@@ -145,7 +148,9 @@ fn detach(pd: u64, owner: u32) -> Option<WindowState> {
     desktop(pd, |d| {
         let index = d.windows.iter().position(|w| w.owner == owner)?;
         d.children.retain(|c| c.owner != owner);
-        Some(d.windows.remove(index))
+        let removed = d.windows.remove(index);
+        d.captions.retain(|(h, _)| *h != removed.shm as u64);
+        Some(removed)
     })?
 }
 
@@ -158,8 +163,9 @@ pub(super) fn finish_thread() {
     }
     let mut table = WXE_PROCESSES.lock();
     if let Some(process) = table.iter_mut().find(|p| p.pd == pd) {
-        for slot in &mut process.helper_windows {
+        for (i, slot) in process.helper_windows.iter_mut().enumerate() {
             if slot.is_some_and(|h| h.owner == tid) {
+                process.ui.captions.retain(|(h, _)| *h != HELPER_BASE + i as u64);
                 *slot = None;
             }
         }
@@ -452,7 +458,15 @@ fn set_control_text(surface: &Surface, target: u32, ptr: u64, wide: bool) -> Opt
         read_control_text(ptr, wide)
     };
     if let Some(text) = text.filter(|t| t.len() <= TEXT_CAP) {
-        return request(surface, target, SET_TEXT_W, &[], &text).map(u64::from);
+        let result = request(surface, target, SET_TEXT_W, &[], &text)?;
+        if result != 0 && target < 0x4000_0000 {
+            desktop(current_process_pd()?, |d| {
+                if let Some((_, caption)) = d.captions.iter_mut().find(|(h, _)| *h == target as u64) {
+                    *caption = text;
+                }
+            });
+        }
+        return Some(result as u64);
     }
     request(surface, target, EDIT_LOAD_FAILED, &[], "");
     None
@@ -883,13 +897,19 @@ pub(super) struct HelperWindow {
     creation: [u64; 10],
 }
 
-fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], popup: bool) -> Option<u64> {
+fn create_helper(pd: u64, class_atom: u64, procedure: u64, creation: [u64; 10], caption: Option<String>) -> Option<u64> {
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
-    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
+    let process = table.iter_mut().find(|p| p.pd == pd)?;
+    let slots = &mut process.helper_windows;
     let index = slots.iter().position(Option::is_none).unwrap_or(slots.len());
     if index >= HELPER_LIMIT {
         return None;
+    }
+    let popup = caption.is_some();
+    if let Some(title) = caption {
+        process.ui.captions.try_reserve(1).ok()?;
+        process.ui.captions.push((HELPER_BASE + index as u64, title));
     }
     if index == slots.len() {
         slots.push(None);
@@ -935,8 +955,8 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
     let index = usize::try_from(handle.checked_sub(HELPER_BASE)?).ok()?;
     let owner = scheduler::current_tid();
     let mut table = WXE_PROCESSES.lock();
-    let slots = &mut table.iter_mut().find(|p| p.pd == pd)?.helper_windows;
-    let slot = slots.get_mut(index)?;
+    let process = table.iter_mut().find(|p| p.pd == pd)?;
+    let slot = process.helper_windows.get_mut(index)?;
     let window = (*slot)?;
     if window.owner != owner {
         return None;
@@ -950,6 +970,7 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
         return (ptr == 1).then_some(window.class_atom);
     }
     if nr == DESTROY {
+        process.ui.captions.retain(|(h, _)| *h != handle);
         *slot = None;
     }
     drop(table);
@@ -1012,7 +1033,14 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
                 && (width as i32) > 0 && (height as i32) > 0
                 && window_capacity(width, height).is_none()));
     if message_only || hidden_popup {
-        return create_helper(pd, class_atom, procedure, creation, !message_only);
+        let caption = if message_only {
+            None
+        } else if regs.r8 == 0 {
+            Some(String::new())
+        } else {
+            Some(read_wxe_string(regs.r8, wide)?)
+        };
+        return create_helper(pd, class_atom, procedure, creation, caption);
     }
     if s.host != 0 && s.quit.is_none() {
         write_user_u32(last_error_address(), 50); // One native root per UI thread.
@@ -1070,12 +1098,16 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         address, width, height, capacity: size, ..WindowState::default()
     };
     let installed = desktop(pd, |d| {
+        if d.captions.try_reserve(1).is_err() {
+            return false;
+        }
         window.dpi_policy = d.dpi_policy;
         if let Some(index) = d.windows.iter().position(|w| w.owner == owner) {
             if d.windows[index].quit.is_none() {
                 return false;
             }
-            d.windows.remove(index);
+            let removed = d.windows.remove(index);
+            d.captions.retain(|(h, _)| *h != removed.shm as u64);
             d.windows.push(window);
         } else {
             if d.windows.try_reserve(1).is_err() {
@@ -1083,6 +1115,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
             }
             d.windows.push(window);
         }
+        // The native fallback title is not the application's caption.
+        d.captions.push((region as u64, if regs.r8 == 0 { String::new() } else { title }));
         true
     });
     if installed != Some(true) {
@@ -1297,6 +1331,40 @@ fn gpu_fill(regs: &SyscallRegs) -> Option<bool> {
     ))
 }
 
+// As with GetTopWindow, only return HWNDs in the caller's WXE desktop.
+// Match class atoms and names, not pointers into the creator's address space.
+fn find_window(pd: u64, class: u64, title: u64, wide: bool) -> Option<u64> {
+    let name = if class > 0xffff { Some(read_wxe_string(class, wide)?) } else { None };
+    let title = if title == 0 { None } else { Some(read_control_text(title, wide)?) };
+    let table = WXE_PROCESSES.lock();
+    let p = table.iter().find(|p| p.pd == pd)?;
+    let atom = match name {
+        Some(name) => 0xc000 + p.classes.iter()
+            .position(|c| c.procedure != 0 && c.name.eq_ignore_ascii_case(&name))? as u64,
+        None => class,
+    };
+    let matches = |handle: u64, candidate: u64| {
+        (atom == 0 || atom == candidate) && title.as_ref().is_none_or(|filter| {
+            p.ui.captions.iter().any(|(h, caption)| {
+                *h == handle && caption.chars().flat_map(char::to_lowercase)
+                    .eq(filter.chars().flat_map(char::to_lowercase))
+            })
+        })
+    };
+    for w in p.ui.windows.iter().rev() {
+        if !w.close_sent && w.quit.is_none() && matches(w.shm as u64, w.class_atom) {
+            return Some(w.shm as u64);
+        }
+    }
+    for (i, slot) in p.helper_windows.iter().enumerate().rev() {
+        let handle = HELPER_BASE + i as u64;
+        if slot.is_some_and(|w| w.popup && matches(handle, w.class_atom)) {
+            return Some(handle);
+        }
+    }
+    None
+}
+
 pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
@@ -1340,6 +1408,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     // Window handles are scoped to this WXE process. The most recently
     // created or raised live root is last, including hidden windows.
+    if matches!(nr, FIND_WINDOW_W | FIND_WINDOW_A) {
+        return find_window(pd, regs.r10, regs.rdx, nr == FIND_WINDOW_W).unwrap_or(0);
+    }
     if nr == TOP_WINDOW && regs.r10 == 0 {
         return desktop(pd, |d| d.windows.iter().rev()
             .find(|w| !w.close_sent && w.quit.is_none())

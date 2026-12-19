@@ -1383,6 +1383,10 @@ static int window_test(void) {
     int point[2] = {-15, 41};
     if (!screen || !client || !screen(popup, point) || !client(popup, point) || point[0] != -15 || point[1] != 41)
         return 0;
+    u32 (__stdcall *find)(u32, const uint16_t *) = GetProcAddress(GetModuleHandleA("user32.dll"), "FindWindowW");
+    if (!find || find(atom, L"worker") || find(atom, L"OWNED") != popup ||
+        find((u32)L"wxe32test", 0) != popup || find(0, L"owned") != popup)
+        return 0;
     if (!test_properties(h, popup)) return 0;
     int (__stdcall *touch)(u32, u32) = GetProcAddress(GetModuleHandleA("user32.dll"), "RegisterTouchHitTestingWindow");
     if (!touch || !touch(popup, 1) || !touch(popup, 2) || !touch(popup, 0) || touch(h, 3) || GetLastError() != 87)
