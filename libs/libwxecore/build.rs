@@ -302,6 +302,7 @@ fn build_graphics() {
             if source == "msi" {
                 dll.arg("advapi32.lib");
                 println!("cargo:rerun-if-changed=msi_database.h");
+                println!("cargo:rerun-if-changed=msi_session.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
             }
             println!("cargo:rerun-if-changed={source}.def");

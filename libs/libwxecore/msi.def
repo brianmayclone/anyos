@@ -5,16 +5,20 @@ EXPORTS
     MsiEnumClientsW @37
     MsiEnumComponentQualifiersW @39
     MsiEnumProductsW @45
+    MsiGetActiveDatabase @49
     MsiGetProductCodeW @66
     MsiGetProductInfoW @70
+    MsiGetPropertyW @74
     MsiInstallProductW @88
     MsiLocateComponentW @90
     MsiOpenDatabaseW @92
+    MsiOpenPackageW @94
     MsiQueryFeatureStateW @111
     MsiQueryProductStateW @113
     MsiRecordGetStringW @118
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
+    MsiSetPropertyW @145
     MsiViewExecute @159
     MsiViewFetch @160
     MsiDatabaseIsTablePersistentW @165

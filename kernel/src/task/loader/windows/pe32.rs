@@ -229,11 +229,16 @@ fn link(
                 .copied()
             } else if dll == "msi.dll" {
                 match raw & 0x7fff_ffff {
+                    8 => exports.get("MsiCloseHandle"),
                     37 => exports.get("MsiEnumClientsW"),
                     39 => exports.get("MsiEnumComponentQualifiersW"),
                     45 => exports.get("MsiEnumProductsW"),
+                    49 => exports.get("MsiGetActiveDatabase"),
                     66 => exports.get("MsiGetProductCodeW"),
+                    74 => exports.get("MsiGetPropertyW"),
+                    94 => exports.get("MsiOpenPackageW"),
                     137 => exports.get("MsiSetExternalUIW"),
+                    145 => exports.get("MsiSetPropertyW"),
                     173 => exports.get("MsiGetComponentPathW"),
                     179 => exports.get("MsiGetPatchInfoW"),
                     195 => exports.get("MsiGetFileVersionW"),

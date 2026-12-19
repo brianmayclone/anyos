@@ -179,6 +179,7 @@ enum {
     DATABASE = 1,
     VIEW,
     RECORD,
+    SESSION,
     SLOTS = 512
 };
 struct Column {
@@ -190,7 +191,10 @@ struct View {
     struct Column columns[MAX_FIELDS];
     unsigned projection[MAX_FIELDS];
 };
+struct Session;
+static void release_session(struct Session *session);
 struct Slot {
+    struct Session *session;
     unsigned generation, kind, row;
     struct Database *db;
     struct View *view;
@@ -239,6 +243,10 @@ unsigned API MsiCloseHandle(unsigned h) {
     struct Slot *s = &slots[h % SLOTS];
     if (!s->kind || h / SLOTS != s->generation)
         return finish(BAD_HANDLE);
+    if (s->kind == SESSION) {
+        release_session(s->session);
+        s->session = NULL;
+    }
     if (s->view && !--s->view->refs)
         free_view(s->view);
     release_db(s->db);
