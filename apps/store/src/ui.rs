@@ -384,6 +384,21 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     view.add(&divider);
 }
 
+/// Keep the loading indicator centered in the content pane on resize.
+pub fn loading(state: &AppState, w: u32, h: u32, label: &str) {
+    let tc = ui::theme::colors();
+    let center = h as i32 / 2;
+    let ring = ui::Spinner::new();
+    ring.set_size(44, 44);
+    ring.set_position(w as i32 / 2 - 22, center - 42);
+    ring.set_spinner_color(tc.accent);
+    state.content.add(&ring);
+    state.rings.borrow_mut().push(ring);
+    let status = text(label, M as i32, center + 18, w - 2 * M, 15, tc.text_secondary, false);
+    status.set_text_align(ui::TEXT_ALIGN_CENTER);
+    state.content.add(&status);
+}
+
 pub fn browse(state: &mut AppState, w: u32, h: u32) {
     let view = &state.content;
     let tc = ui::theme::colors();
@@ -394,18 +409,14 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     } else {
         t(NAV[state.tab].0)
     };
-    let orbit = discover && libaxe::probe(libaxe::ACTIVITY) == Some(true) && anyos_std::fs::stat(libaxe::ORBIT,&mut [0;7])==0;
-    let reserved = if orbit { 270 } else { 136 };
-    view.add(&text(title, M as i32, 14, inner - reserved, 28, tc.text, true));
-    if discover {
-        pill(view, (w - M - 136) as i32, 19, 136, t("AXE · Inspect APK"),
-             tc.accent, 0xffffffff, |_| crate::axe::inspect());
-        if orbit {
-            pill(view, (w - M - 264) as i32, 19, 120, t("Orbit · AXE test"),
-                 tc.accent, 0xffffffff, |_| crate::axe::play());
-        }
-    }
+    view.add(&text(title, M as i32, 14, inner, 28, tc.text, true));
     let rows = state.results();
+    if state.tab == crate::ANDROID && state.android_pid.is_some()
+        && state.search.is_empty() && rows.is_empty()
+    {
+        loading(state, w, h, t("Loading Android apps from F-Droid…"));
+        return;
+    }
     let mut top = 68;
     if discover {
         let hero_h = (h / 3).clamp(160, 208);
@@ -513,8 +524,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     }
     if rows.is_empty() {
         let empty = if state.tab == crate::ANDROID && state.search.is_empty() {
-            if state.android_pid.is_some() { t("Loading Android apps from F-Droid…") }
-            else { t("No verified Android apps available. Try Refresh.") }
+            t("No verified Android apps available. Try Refresh.")
         } else if state.tab == crate::UPDATES {
             t("No updates available.")
         } else {

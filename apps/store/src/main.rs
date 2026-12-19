@@ -76,6 +76,7 @@ struct AppState {
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
+    starting: bool,
     android_pid: Option<u32>,
     android_checked: bool,
     android_cached: bool,
@@ -311,7 +312,9 @@ impl AppState {
             .set_position((ui::SIDE + 24) as i32, h as i32 - 18);
         self.progress.set_size(inner - 48, 10);
 
-        if let Some(index) = self.detail {
+        if self.starting {
+            ui::loading(self, inner, h, t("Loading apps…"));
+        } else if let Some(index) = self.detail {
             ui::detail(self, index, inner);
         } else {
             ui::browse(self, inner, h);
@@ -446,10 +449,6 @@ fn install_package(index: usize, remove: bool) {
 }
 
 fn show_progress(state: &mut AppState) {
-    let frame = anyos_std::sys::uptime_ms() / 100 % 12;
-    for ring in state.rings.borrow().iter() {
-        ring.set_state(frame * 4);
-    }
     let percent = progress::read();
     // The local animation ticks faster than the installer reports progress.
     let task = percent.map_or(dock::Progress::Busy, |n| dock::Progress::Normal(n * 10));
@@ -560,6 +559,16 @@ fn refresh() {
 fn poll() {
     sync_log();
     let state = app();
+    let frame = anyos_std::sys::uptime_ms() / 100 % 12;
+    for ring in state.rings.borrow().iter() {
+        ring.set_state(frame * 4);
+    }
+    // Present the initial window before scanning package databases.
+    if state.starting {
+        state.starting = false;
+        state.reload();
+        return;
+    }
     let mut launch_failed = false;
     state
         .opening
@@ -756,6 +765,7 @@ fn main() {
             artwork: art::Artwork::new(),
             fetch,
             refresh_pid: None,
+            starting: true,
             android_pid: None,
             android_checked: false,
             android_cached: false,
@@ -770,7 +780,7 @@ fn main() {
             log_dialog: None,
         });
     }
-    app().reload();
+    app().render();
     app().sidebar.search.on_text_changed(|e| {
         let mut buf = [0; 256];
         let n = anyui::Control::from_id(e.id).get_text(&mut buf);

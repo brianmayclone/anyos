@@ -4,7 +4,7 @@
 
 ## Play Orbit
 
-Open **App Store → Discover → Orbit · AXE test** or run `axe play` in
+Run `axe play` in
 Terminal. Click the orange planet to score. Bring the Store forward, then
 select Orbit in the Dock to return to the game. Closing the window ends
 the activity and its desktop host. The game works offline without LXE,
@@ -21,7 +21,7 @@ a Google account or an Android virtual machine.
 | Android 14 ART and Binder | AXE runs Android bytecode and selected framework services. The Binder test exchanges messages and read-only file descriptors between two processes. |
 | Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
 | [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
-| Local APK | **AXE · Inspect APK** or `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
+| Local APK | `axe inspect FILE.apk` reads metadata only. Signatures remain unverified. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
 **Use synthetic accounts only.** Open the Android section in App Store to
