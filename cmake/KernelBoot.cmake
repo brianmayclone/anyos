@@ -95,6 +95,7 @@ endif()
 file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/kernel/src/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/usb/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/network/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/amd/*.gfx*"
   "${CMAKE_SOURCE_DIR}/drivers/gpu/nvidia/*.rs"

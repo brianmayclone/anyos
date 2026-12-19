@@ -9,6 +9,7 @@
 
 pub mod ath_wifi;
 mod dma;
+#[path = "../../../../drivers/network/e1000/mod.rs"]
 pub mod e1000;
 pub mod igc;
 pub mod iwl_wifi;

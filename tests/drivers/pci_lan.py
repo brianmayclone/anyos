@@ -1,0 +1,65 @@
+"""Exercise Intel Ethernet DMA, DHCP and link changes on a single isolated NIC."""
+import argparse
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'compat'))
+from run import Guest
+
+
+def run(args, monitor):
+    log = args.log.absolute()
+    log.write_text('')
+    with args.disk.open('rb') as image:
+        fmt = 'qcow2' if image.read(4) == b'QFI\xfb' else 'raw'
+    cmd = [
+        args.qemu, '-enable-kvm', '-cpu', 'host', '-smp', '2', '-m', '1200',
+        '-display', 'none', '-vga', 'std', '-no-reboot', '-nic', 'none',
+        '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
+        '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
+        '-device', 'ahci,id=ahci0', '-device', 'ide-hd,drive=os,bus=ahci0.0',
+        '-netdev', 'user,id=lan,restrict=on',
+        '-device', f'{args.model},id=nic,netdev=lan,mac=52:54:00:12:34:56',
+        '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
+    ]
+    proc = subprocess.Popen(cmd)
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(5)
+            for _ in range(100):
+                if monitor.exists() or proc.poll() is not None:
+                    break
+                time.sleep(.1)
+            sock.connect(str(monitor))
+            guest = Guest(proc, sock, log, False)
+            guest.wait(rb'\[UEFI\] Framebuffer:', 30)
+            time.sleep(1)
+            guest.key('v')
+            guest.wait(rb'E1000: MAC = 52:54:00:12:34:56', 45)
+            name = b'Intel 82574L' if args.model == 'e1000e' else b'Intel E1000'
+            guest.wait(b"Network: registered '" + name + b"'", 10)
+            guest.wait(rb'DHCP: ACK received', 45)
+            print('PASS', args.model, 'DHCP')
+            for state in ('off', 'on'):
+                guest.send(f'set_link nic {state}')
+                expected = b'DOWN' if state == 'off' else b'UP'
+                guest.wait(b'E1000: link status changed: ' + expected, 10)
+            print('PASS', args.model, 'link down/up')
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--model', choices=['e1000', 'e1000e'], default='e1000e')
+    parser.add_argument('--disk', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
+    parser.add_argument('--qemu', default='qemu-system-x86_64')
+    with tempfile.TemporaryDirectory() as work:
+        run(parser.parse_args(), Path(work) / 'monitor')

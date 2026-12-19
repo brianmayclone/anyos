@@ -1,9 +1,12 @@
-//! Intel E1000 NIC driver (82540EM / 82545EM).
+//! Intel E1000 NIC driver (82540EM / 82545EM / 82574L).
 //!
 //! MMIO-based Ethernet controller with DMA ring buffers for RX/TX.
 //! Supports IRQ-driven and polled packet reception, transmit via descriptor rings,
 //! and MAC address reading from EEPROM/RAL registers.
-//! Supports: 82540EM (8086:100E, QEMU) and 82545EM (8086:100F, VMware).
+//! PCI and PCIe variants share the legacy descriptor layout.
+
+mod controller;
+use controller::Controller;
 
 use super::dma::Ring;
 use crate::arch::x86::vtd::{self, Access};
@@ -174,11 +177,10 @@ pub(crate) fn init(request: vtd::Request) -> bool {
     if E1000_STATE.lock().is_some() {
         return true;
     }
-    // Find the E1000 on the PCI bus:
-    //   82540EM (8086:100E) — QEMU default
-    //   82545EM (8086:100F) — VMware Workstation default
-    let pci_dev = match crate::drivers::pci::find_by_id(0x8086, 0x100E)
-        .or_else(|| crate::drivers::pci::find_by_id(0x8086, 0x100F))
+    // Keep the existing primary NIC priority on machines with multiple adapters.
+    let pci_dev = match [0x100e, 0x100f, 0x10d3]
+        .into_iter()
+        .find_map(|id| crate::drivers::pci::find_by_id(0x8086, id))
     {
         Some(dev) => dev,
         None => {
@@ -197,6 +199,24 @@ pub(crate) fn init(request: vtd::Request) -> bool {
         pci_dev.function
     );
 
+    let Some(model) = Controller::identify(pci_dev.device_id) else {
+        return false;
+    };
+    let Some(bar0) = controller::registers(pci_dev.bars[0], pci_dev.bars[1]) else {
+        return false;
+    };
+    let command =
+        crate::drivers::pci::pci_config_read16(pci_dev.bus, pci_dev.device, pci_dev.function, 4);
+    if command & 6 != 2 {
+        crate::drivers::pci::pci_config_write32(
+            pci_dev.bus,
+            pci_dev.device,
+            pci_dev.function,
+            4,
+            u32::from((command | 2) & !4),
+        );
+    }
+
     let controller = if let Some(unit) = request {
         match vtd::Controller::prepare(unit, &pci_dev) {
             Ok(c) => Some(c),
@@ -206,25 +226,31 @@ pub(crate) fn init(request: vtd::Request) -> bool {
             }
         }
     } else {
-        crate::drivers::pci::enable_bus_master(&pci_dev);
         None
     };
 
-    // Get BAR0 (MMIO base physical address)
-    let bar0 = pci_dev.bars[0] & 0xFFFFFFF0;
-    if bar0 == 0 {
-        crate::serial_verbose_println!("  E1000: BAR0 is zero, cannot map MMIO");
-        return false;
-    }
     crate::serial_verbose_println!("  E1000: BAR0 = {:#010x}", bar0);
 
     // Map MMIO region (128 KiB should be enough for E1000 registers)
     let mmio_virt = E1000_MMIO_VIRT;
+    // Roll back the aperture on all failed probes, including a reset timeout.
+    struct Aperture(usize);
+    impl Drop for Aperture {
+        fn drop(&mut self) {
+            for j in 0..self.0 {
+                virtual_mem::unmap_page(VirtAddr::new(E1000_MMIO_VIRT + (j * FRAME_SIZE) as u64));
+            }
+        }
+    }
+    let mut aperture = Aperture(0);
     let mmio_pages = 32; // 128 KiB = 32 pages
     for i in 0..mmio_pages {
         let phys = PhysAddr::new(bar0 as u64 + (i as u64) * FRAME_SIZE as u64);
         let virt = VirtAddr::new(mmio_virt + (i as u64) * FRAME_SIZE as u64);
-        virtual_mem::map_page(virt, phys, 0x13); // Present + Writable + PCD
+        if virtual_mem::read_pte(virt) != 0 || !virtual_mem::map_page(virt, phys, 0x13) {
+            return false;
+        }
+        aperture.0 += 1;
     }
 
     // Get IRQ line from PCI config
@@ -238,6 +264,24 @@ pub(crate) fn init(request: vtd::Request) -> bool {
         // Wait for reset to complete (busy loop ~10ms)
         for _ in 0..100_000 {
             core::hint::spin_loop();
+        }
+        if model == Controller::Pcie82574 {
+            // EECD.AUTO_RD must be set before consuming the station address.
+            let mut ready = false;
+            for _ in 0..1_000_000 {
+                if mmio_read(mmio_virt, REG_CTRL) & CTRL_RST == 0
+                    && mmio_read(mmio_virt, 0x10) & (1 << 9) != 0
+                {
+                    ready = true;
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+            if !ready {
+                return false;
+            }
+            let txdctl = mmio_read(mmio_virt, 0x3828);
+            mmio_write(mmio_virt, 0x3828, controller::tx_writeback(txdctl));
         }
         // Set Link Up, clear reset
         let ctrl = mmio_read(mmio_virt, REG_CTRL);
@@ -271,6 +315,10 @@ pub(crate) fn init(request: vtd::Request) -> bool {
         mac[4],
         mac[5]
     );
+
+    if mac == [0; 6] || mac[0] & 1 != 0 {
+        return false;
+    }
 
     // --- Clear Multicast Table Array ---
     unsafe {
@@ -370,10 +418,9 @@ pub(crate) fn init(request: vtd::Request) -> bool {
         mmio_write(mmio_virt, REG_TIPG, 10 | (8 << 10) | (6 << 20));
     }
 
-    if request.is_some() {
-        // Publish the translated ring bases before granting DMA.
-        crate::drivers::pci::enable_bus_master(&pci_dev);
-    }
+    // The device now owns both rings and the mapping until shutdown.
+    core::mem::forget(aperture);
+    crate::drivers::pci::enable_bus_master(&pci_dev);
 
     // --- Enable RX ---
     unsafe {
@@ -393,16 +440,6 @@ pub(crate) fn init(request: vtd::Request) -> bool {
             | (15 << TCTL_CT_SHIFT)    // Collision Threshold
             | (64 << TCTL_COLD_SHIFT), // Collision Distance (full duplex)
         );
-    }
-
-    // --- Enable interrupts ---
-    unsafe {
-        mmio_read(mmio_virt, REG_ICR); // Clear any pending
-                                       // RX interrupt coalescing: delay RX interrupt by 64 microseconds.
-                                       // Batches multiple incoming packets into a single interrupt, reducing
-                                       // IRQ overhead by 3-5x under load while adding negligible latency.
-        mmio_write(mmio_virt, REG_RDTR, 64);
-        mmio_write(mmio_virt, REG_IMS, ICR_RXT0 | ICR_LSC | ICR_TXDW);
     }
 
     // Store driver state
@@ -429,12 +466,18 @@ pub(crate) fn init(request: vtd::Request) -> bool {
         *state = Some(e1000);
     }
 
-    // Register IRQ handler
-    crate::arch::x86::irq::register_irq(irq, e1000_irq_handler);
-    if crate::arch::x86::apic::is_initialized() {
-        crate::arch::x86::ioapic::unmask_irq(irq);
-    } else {
-        crate::arch::x86::pic::unmask(irq);
+    // Poll if firmware has no usable INTx route or the shared line is full.
+    if (1..16).contains(&irq) && crate::arch::x86::irq::register_irq(irq, e1000_irq_handler) {
+        if crate::arch::x86::apic::is_initialized() {
+            crate::arch::x86::ioapic::unmask_irq(irq);
+        } else {
+            crate::arch::x86::pic::unmask(irq);
+        }
+        unsafe {
+            mmio_read(mmio_virt, REG_ICR);
+            mmio_write(mmio_virt, REG_RDTR, 64);
+            mmio_write(mmio_virt, REG_IMS, ICR_RXT0 | ICR_LSC | ICR_TXDW);
+        }
     }
 
     // Check link status
@@ -447,7 +490,7 @@ pub(crate) fn init(request: vtd::Request) -> bool {
     );
 
     // Register with the generic network subsystem
-    super::register(Box::new(E1000NetworkDriver));
+    super::register(Box::new(E1000NetworkDriver(model)));
 
     true
 }
@@ -748,7 +791,7 @@ fn process_rx_ring(e1000: &mut E1000) {
 fn e1000_irq_handler(_irq: u8) {
     let mut has_rx = false;
 
-    if !super::is_primary_driver("e1000") {
+    if !super::is_primary_driver("e1000") && !super::is_primary_driver("e1000e") {
         return;
     }
 
@@ -783,11 +826,11 @@ fn e1000_irq_handler(_irq: u8) {
 // ── NetworkDriver trait implementation ──────────────────────────────────────
 
 /// Thin wrapper that delegates to the E1000 static state.
-pub struct E1000NetworkDriver;
+struct E1000NetworkDriver(Controller);
 
 impl super::NetworkDriver for E1000NetworkDriver {
     fn name(&self) -> &str {
-        "Intel E1000"
+        self.0.name()
     }
     fn transmit(&mut self, data: &[u8]) -> bool {
         transmit(data)
@@ -811,7 +854,7 @@ impl super::NetworkDriver for E1000NetworkDriver {
         get_stats()
     }
     fn driver_name(&self) -> &str {
-        "e1000"
+        self.0.driver()
     }
 }
 
@@ -820,5 +863,5 @@ pub fn probe(pci: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     if E1000_STATE.lock().as_ref()?.bdf != (pci.bus, pci.device, pci.function) {
         return None;
     }
-    super::create_hal_driver("Intel E1000 Ethernet")
+    super::create_hal_driver(Controller::identify(pci.device_id)?.name())
 }
