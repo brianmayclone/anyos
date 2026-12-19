@@ -46,12 +46,16 @@ static int user_environment_test(void) {
     unsigned (__stdcall *lookup_ids)(uintptr_t,unsigned,const void *,unsigned,unsigned *,void **) =
         GetProcAddress(slc, "SLGetSLIDList");
     void *(__stdcall *local_free)(void *) = GetProcAddress(base, "LocalFree");
+    unsigned (__stdcall *metadata)(uintptr_t,const void *,const uint16_t *,unsigned *,unsigned *,void **) =
+        GetProcAddress(slc, "SLGetLicenseInformation");
+    unsigned data_type = 0;
     static unsigned document_id[4];
     // Inert, padded transport fixture. Storing it must never grant rights.
     static char payload[1369735];
     static const char sample[] =
         "<r:license xmlns:r=\"urn:mpeg:mpeg21:2003:01-REL-R-NS\" "
         "licenseId=\"{28273571-1874-4554-9c98-da0edc0b3729}\">"
+        "<r:description>Label</r:description><r:version>1</r:version>"
         "<r:issuer><Signature><SignedInfo/><SignatureValue>test</SignatureValue>"
         "</Signature></r:issuer></r:license>";
     for (unsigned i=0; i<sizeof sample; ++i) ((volatile char *)payload)[i]=sample[i];
@@ -71,6 +75,14 @@ static int user_environment_test(void) {
         store(context,sizeof payload,payload,0) ||
         !lookup_ids || !local_free || lookup_ids(context,2,document_id,3,&size,&data) ||
         size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
+        !metadata || metadata(context,document_id,L"Description",&data_type,&size,&data) ||
+        data_type != 1 || size != 12 || !data || ((uint16_t *)data)[0] != 'L' ||
+        ((uint16_t *)data)[5] || local_free(data) ||
+        metadata(context,document_id,L"Version",0,&size,&data) || size != 4 ||
+        !data || ((uint16_t *)data)[0] != '1' || local_free(data) ||
+        metadata(context,document_id,L"LicenseType",&data_type,&size,&data)!=0xc004f012u ||
+        data_type || size || data ||
+        metadata(context,0,L"Version",0,&size,&data)!=0x80070057u ||
         lookup_ids(context,3,document_id,2,&size,&data) ||
         size!=1 || !data || *(unsigned *)data!=document_id[0] || local_free(data) ||
         lookup_ids(context,0,0,0,&size,&data)!=0xc004f012u || size || data ||

@@ -10,6 +10,7 @@ const STATUS: u32 = 2;
 const INSTALL: u32 = 3;
 const REMOVE: u32 = 4;
 const LIST: u32 = 5;
+const INFO: u32 = 6;
 const INVALID: u32 = 0x80070057;
 const NO_PRODUCT: u32 = 0xc004f012;
 const NOT_INSTALLED: u32 = 0xc004f011;
@@ -77,7 +78,7 @@ fn document_id(node: &Element) -> Option<[u8; 16]> {
 
 // File storage only. These documents remain untrusted. Neither a GUID nor
 // the presence of a signature element is evidence of an entitlement.
-fn document_ids(blob: &[u8]) -> Option<Vec<[u8; 16]>> {
+fn parse_document(blob: &[u8]) -> Option<Document> {
     let text = core::str::from_utf8(blob)
         .ok()?
         .trim_start_matches('\u{feff}')
@@ -95,6 +96,12 @@ fn document_ids(blob: &[u8]) -> Option<Vec<[u8; 16]>> {
     if root.attr(&ns) != Some(REL) {
         return None;
     }
+    Some(doc)
+}
+
+fn document_ids(blob: &[u8]) -> Option<Vec<[u8; 16]>> {
+    let doc = parse_document(blob)?;
+    let root = &doc.root;
     if local(root) == "licenseGroup" {
         let mut group = root.child_elements();
         let mut ids = vec![document_id(group.next()?)?];
@@ -197,6 +204,46 @@ fn list_ids(query: &[u8]) -> Result<Vec<[u8; 16]>, u32> {
     Ok(ids)
 }
 
+// Only expose explicit metadata belonging to this license. Never infer
+// policy, activation or a license type from the enclosing file.
+fn license_info(query: &[u8]) -> Result<Vec<u8>, u32> {
+    let key = match u32::from_le_bytes(query[16..].try_into().unwrap()) {
+        1 => "description",
+        2 => "licenseType",
+        3 => "version",
+        _ => return Err(NO_PRODUCT),
+    };
+    let id: [u8; 16] = query[..16].try_into().unwrap();
+    let mut lookup = [0; 24];
+    lookup[0] = 3;
+    lookup[4] = 2;
+    lookup[8..].copy_from_slice(&id);
+    let files = list_ids(&lookup)?;
+    if files.len() != 1 {
+        return Err(INVALID_LICENSE);
+    }
+    let bytes = fs::read_to_vec(&filename(files[0])).map_err(|_| STORE_ERROR)?;
+    let doc = parse_document(&bytes).ok_or(INVALID_LICENSE)?;
+    let entry = if local(&doc.root) == "licenseGroup" {
+        doc.root
+            .child_elements()
+            .find(|e| document_id(e) == Some(id))
+    } else {
+        Some(&doc.root).filter(|e| document_id(e) == Some(id))
+    }
+    .ok_or(NO_PRODUCT)?;
+    let value = entry
+        .attr(key)
+        .or_else(|| entry.child_elements().find(|e| local(e) == key)?.text())
+        .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
+        .ok_or(NO_PRODUCT)?;
+    Ok(value
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect())
+}
+
 pub fn serve() {
     if !reply(HELLO) {
         return;
@@ -215,6 +262,20 @@ pub fn serve() {
         let hr = match (op, n) {
             (CLOSE, 0) => 0,
             (STATUS, 16) => NO_PRODUCT,
+            (INFO, 20) => match license_info(&data) {
+                Err(hr) => hr,
+                Ok(bytes) => {
+                    if !reply(0) || !reply(bytes.len() as u32) {
+                        return;
+                    }
+                    for chunk in bytes.chunks(512) {
+                        if fs::write(1, chunk) as usize != chunk.len() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
+            },
             (LIST, 24) => match list_ids(&data) {
                 Err(hr) => hr,
                 Ok(ids) => {

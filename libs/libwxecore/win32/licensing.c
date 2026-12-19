@@ -42,7 +42,7 @@ DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 
 enum { RPC_ERROR = 0x800706beu, LIMIT = 32, HELLO = 0x534c4301, CLOSE = 1,
-       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5 };
+       STATUS = 2, INSTALL = 3, REMOVE = 4, LIST = 5, INFO = 6 };
 typedef struct {
     u32 busy;
     Handle id, tx, rx;
@@ -128,15 +128,17 @@ static u32 request(Handle id, u32 op, const void *input, u32 size, void *file_id
         (!result && op == INSTALL && !transfer(s->rx, file_id, 16, 0))) {
         result = RPC_ERROR;
         dispose(s);
-    } else if (!result && op == LIST) {
+    } else if (!result && (op == LIST || op == INFO)) {
         IdList *out = file_id;
         u32 count;
-        if (!transfer(s->rx, &count, 4, 0) || !count || count > 4096) {
+        if (!transfer(s->rx, &count, 4, 0) || !count ||
+            (op == LIST ? count > 4096 : count > 8194 || (count & 1))) {
             result = RPC_ERROR;
             dispose(s);
         } else {
-            void *ids = malloc(count * 16);
-            if (!ids || !transfer(s->rx, ids, count * 16, 0)) {
+            u32 bytes = op == LIST ? count * 16 : count;
+            void *ids = malloc(bytes);
+            if (!ids || !transfer(s->rx, ids, bytes, 0)) {
                 result = ids ? RPC_ERROR : 0x8007000eu;
                 if (ids) free(ids);
                 dispose(s);
@@ -193,4 +195,25 @@ SLGetSLIDList(Handle id, u32 source, const void *input, u32 target, u32 *count, 
     if (input) __builtin_memcpy(query + 2, input, 16);
     IdList out = {count, ids};
     return request(id, LIST, query, sizeof query, &out);
+}
+
+u32 WIN(SLGetLicenseInformation, 24)
+SLGetLicenseInformation(Handle id, const void *license, const u16 *name, u32 *kind,
+                        u32 *size, void **data) {
+    if (!license || !name || !*name || !size || !data) return BAD_ARGUMENT;
+    if (kind) *kind = 0;
+    *size = 0;
+    *data = NULL;
+    const u16 *keys[] = {L"Description", L"LicenseType", L"Version"};
+    u32 query[5] = {0};
+    __builtin_memcpy(query, license, 16);
+    for (u32 i = 0; i < 3; ++i) {
+        u32 j = 0;
+        while (keys[i][j] && keys[i][j] == name[j]) ++j;
+        if (!keys[i][j] && !name[j]) query[4] = i + 1;
+    }
+    IdList out = {size, data};
+    u32 result = request(id, INFO, query, sizeof query, &out);
+    if (!result && kind) *kind = 1; // SL_DATA_SZ
+    return result;
 }

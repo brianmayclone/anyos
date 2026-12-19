@@ -43,6 +43,10 @@ the original 1 MiB limit. With a 4 MiB transport limit the worker stored the
 original file. The next delay import, `SLGetSLIDList`, failed with
 `0xc06d007f`. The client now supports queries mapping documents to files
 and back. Both guest architectures passed lookup and deletion tests.
+The next full setup reached 92% and stopped at a missing
+`SLGetLicenseInformation` import. WXE can now return explicit description,
+license type and version strings from a stored license by ID. Missing values
+return an error. Setup completion with this implementation remains unverified.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.
@@ -430,7 +434,7 @@ in the XML. The retail disc launcher stays in a separate directory.
 The optional `--odt-payload` mode includes the four x64 streams,
 their catalogs, versioned cabinet aliases and support files. It implies
 `--odt-local`. Each additional file must match the [SHA-256 manifest](../../tests/compat/office_x64.sha256).
-This mode uses a 12 GiB guest disk and stages about 2.8 GiB of vendor files
+This mode needs at least 12 GiB of guest disk and stages about 2.8 GiB of vendor files
 in a private temporary directory. The x86 application streams are excluded.
 The runner leaves the original setup executable and license prompt intact.
 
