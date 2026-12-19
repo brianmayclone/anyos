@@ -435,6 +435,19 @@ u32 __stdcall LoadIconWithScaleDown(uintptr_t module, const u16 *name, int w, in
 }
 
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
+#ifndef _M_IX86
+    // Embedded bitmap with optional LR_CREATEDIBSECTION and LR_LOADTRANSPARENT.
+    if (kind == 0 && !(flags & ~0x2020u)) {
+        extern uintptr_t wxe_resource_bitmap(const u8 *, size_t, int, int, unsigned);
+        Resource *r = FindResourceW(module, name, (const u16 *)2);
+        if (!r)
+            return 0;
+        uintptr_t bitmap = wxe_resource_bitmap((const u8 *)r->address, r->length, w, h, flags);
+        if (!bitmap)
+            SetLastError(13);
+        return bitmap;
+    }
+#endif
     if (kind != 1) {
         SetLastError(50);
         return 0;

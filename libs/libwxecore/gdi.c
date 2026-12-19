@@ -591,6 +591,76 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
   }
   return result;
 }
+// RT_BITMAP contains a packed DIB (without a BITMAPFILEHEADER). A 32-bit
+// caller may consume alpha directly via the returned DIB section.
+Handle wxe_resource_bitmap(const uint8_t *data, size_t length, int w, int h,
+                           unsigned flags) {
+  Header src;
+  if (length < sizeof(src))
+    return 0;
+  __builtin_memcpy(&src, data, sizeof(src));
+  int indexed = src.depth == 1 || src.depth == 4 || src.depth == 8;
+  Header check = src;
+  if (indexed) check.depth = 32;
+  unsigned colors = src.used;
+  if (indexed && !colors) colors = 1u << src.depth;
+  if (!valid_dib(&check) || src.size > length || colors > (length - src.size) / 4 ||
+      (indexed && colors > (1u << src.depth)))
+    return 0;
+  size_t offset = src.size + (size_t)colors * 4;
+  int height = src.height < 0 ? -src.height : src.height;
+  int stride = ((src.width * src.depth + 31) / 32) * 4;
+  if ((length - offset) / stride < (size_t)height)
+    return 0;
+  Color palette[256];
+  if (indexed) {
+    for (unsigned i = 0; i < colors; ++i) {
+      Color c;
+      __builtin_memcpy(&c, data + src.size + i * 4, 4);
+      palette[i] = c & 0xffffff;
+    }
+    if (flags & 0x20) {
+      unsigned key = data[offset] >> (8 - src.depth);
+      if (key >= colors) return 0;
+      palette[key] = swap_rb(GetSysColor(5));
+    }
+  }
+  if (!w) w = src.width;
+  if (!h) h = height;
+  Header dst = {.size = sizeof(Header), .width = w, .height = h,
+                .planes = 1, .depth = 32};
+  if (w <= 0 || h <= 0 || !valid_dib(&dst))
+    return 0;
+  void *bits;
+  Handle id = flags & 0x2000 ? CreateDIBSection(0, &dst, 0, &bits, 0, 0)
+                             : bitmap(w, h, 0);
+  if (!id)
+    return 0;
+  Image *im = &object(id)->image;
+  for (int y = 0; y < h; ++y) {
+    int sy = y * height / h;
+    if (src.height > 0) sy = height - 1 - sy;
+    const uint8_t *line = data + offset + sy * stride;
+    Color *out = row(im, y);
+    for (int x = 0; x < w; ++x) {
+      int sx = x * src.width / w;
+      if (indexed) {
+        int bit = sx * src.depth;
+        unsigned sample = (line[bit / 8] >> (8 - src.depth - bit % 8)) & ((1u << src.depth) - 1);
+        if (sample >= colors) {
+          DeleteObject(id);
+          return 0;
+        }
+        out[x] = palette[sample];
+        continue;
+      }
+      const uint8_t *p = line + sx * (src.depth / 8);
+      out[x] = p[0] | p[1] << 8 | p[2] << 16 |
+               (src.depth == 32 ? (uint32_t)p[3] << 24 : 0);
+    }
+  }
+  return id;
+}
 static int transfer(Handle bm, unsigned start, unsigned count, void *data,
                     Header *h, unsigned usage, int write) {
   Object *o = object(bm);

@@ -266,6 +266,39 @@ int main(void) {
   Handle dib = CreateDIBSection(0, &info, 0, &bits, 0, 0);
   assert(dib && bits);
   DibInfo desc;
+  // RT_BITMAP is a DIB without the file header. Check the packed row
+  // order, preserved high bytes, scaling and truncated input rejection.
+  struct {
+    Header header;
+    Color px[4];
+  } resource = {{.size = 40, .width = 2, .height = 2, .planes = 1, .depth = 32},
+                {0x00112233, 0x40102030, 0xff00c0de, 0x80404040}};
+  Handle loaded = wxe_resource_bitmap((const uint8_t *)&resource, sizeof resource, 0, 0, 0x2000);
+  assert(loaded && GetObjectW(loaded, sizeof(desc), &desc) == sizeof(desc) &&
+         !memcmp(desc.bitmap.bits, resource.px, sizeof resource.px));
+  assert(DeleteObject(loaded));
+  assert(!wxe_resource_bitmap((const uint8_t *)&resource, sizeof resource - 1, 0, 0, 0));
+  resource.header.height = -2;
+  loaded = wxe_resource_bitmap((const uint8_t *)&resource, sizeof resource, 4, 4, 0);
+  assert(loaded && row(&object(loaded)->image, 0)[1] == resource.px[0] &&
+         row(&object(loaded)->image, 3)[3] == resource.px[3]);
+  assert(DeleteObject(loaded));
+  resource.header.height = 1;
+  resource.header.depth = 24;
+  resource.header.width = 1;
+  loaded = wxe_resource_bitmap((const uint8_t *)&resource, 44, 0, 0, 0x2020);
+  assert(loaded && row(&object(loaded)->image, 0)[0] == 0x112233 && DeleteObject(loaded));
+  resource.header.width = 2;
+  resource.header.used = 2;
+  for (int depth = 1; depth <= 8; depth = depth == 1 ? 4 : depth * 2) {
+    resource.header.depth = depth;
+    resource.px[2] = 1u << (8 - depth);
+    loaded = wxe_resource_bitmap((const uint8_t *)&resource, 52, 0, 0, 0x2020);
+    assert(loaded && row(&object(loaded)->image, 0)[0] == 0x332211 &&
+           row(&object(loaded)->image, 0)[1] == 0x112233 && DeleteObject(loaded));
+  }
+  resource.px[2] = 2;
+  assert(!wxe_resource_bitmap((const uint8_t *)&resource, 52, 0, 0, 0));
   assert(GetObjectW(small, sizeof(desc), &desc) == 32 && !desc.bitmap.bits &&
          desc.bitmap.width == 3 && desc.bitmap.height == 2 && desc.bitmap.stride == 12);
   assert(GetObjectA(dib, 32, &desc) == 32 && desc.bitmap.bits == bits);
