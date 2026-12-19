@@ -378,6 +378,29 @@ ein unverändertes Kontrollwort hinter dem Ausgabebereich. `images=1`
 gibt die Selbstauskunft des Treibers wieder. Bildoperationen und die
 Geräteerkennung durch Anwendungen müssen separat geprüft werden.
 
+## TCP und DNS während einer LXE-Installation
+
+```sh
+mkdir -p build/compat-tcp-install
+python3 -u tests/compat/tcp_install.py >build/compat-tcp-install/run.log 2>&1
+```
+
+Der Test benötigt die veröffentlichte LXE-Basis, Clang, LLD, QEMU, KVM
+und Internetzugriff im Gast. Ein temporäres Overlay enthält zwei native
+Prüfprogramme. Die Installation von XTerm, Adwaita und LLVM läuft im
+Hintergrund. Optional verwendet `--slack-deb DATEI` das passende lokale
+Debian-Paket für den Slack-Installationsweg im Store.
+
+Der Host liefert Testdaten auf einem zufälligen Port an `127.0.0.1`.
+Der Gast erreicht ihn über `10.0.2.2` im QEMU-Benutzernetz. Pro Durchlauf
+prüft er auf acht Verbindungen jeweils 512 KiB bytegenau. `KEEP_OK` misst
+bestehende Verbindungen, `TCP_OK` schließt den Aufbau neuer Verbindungen
+ein. Vor jeder neuen Gruppe leert der Test den DNS-Cache im Gast und
+löst `www.debian.org` auf. `DNS_OK` misst diese Abfrage separat.
+Die Auswertung erfordert Messwerte vor der Installation, beim Download,
+beim Entpacken und nach erfolgreichem Abschluss. Die Zeiten stammen aus
+der Gastuhr. `verify.log` enthält die serielle Ausgabe.
+
 ## Dateizugriffe unter anyOS und LXE vergleichen
 
 Im Projektverzeichnis beide Prüfprogramme bauen und die Linux-Referenz messen.
