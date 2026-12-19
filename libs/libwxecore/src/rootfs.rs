@@ -911,6 +911,7 @@ wininet.dll!InternetQueryOptionW=forward:wxegdi.dll!InternetQueryOptionW
 wininet.dll!InternetSetStatusCallbackW=forward:wxegdi.dll!InternetSetStatusCallbackW
 wininet.dll!InternetSetStatusCallbackA=forward:wxegdi.dll!InternetSetStatusCallbackA
 wininet.dll!InternetOpenW=forward:wxegdi.dll!InternetOpenW
+wininet.dll!InternetOpenUrlW=forward:wxegdi.dll!InternetOpenUrlW
 wininet.dll!InternetCloseHandle=forward:wxegdi.dll!InternetCloseHandle
 wininet.dll!InternetConnectA=forward:wxegdi.dll!InternetConnectA
 wininet.dll!HttpOpenRequestA=forward:wxegdi.dll!HttpOpenRequestA

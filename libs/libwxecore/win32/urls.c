@@ -123,6 +123,33 @@ static int split_url(Url *url, Parsed *p) {
     return 0;
 }
 
+// Convert an absolute HTTP(S) URL into a host and an origin-form request
+// target. The fragment is client-side state and must never reach the server.
+int wxe_http_target(const u16 *input, u16 host[254], u16 *port, int *secure, u16 path[16385]) {
+    Url url = {input, 2, 0};
+    Parsed p = {0};
+    int error = split_url(&url, &p);
+    if (error)
+        return error;
+    if (p.user.at || !p.port || p.host.len > 253)
+        return 12005;
+    for (u32 i = 0; i < p.host.len; i++)
+        host[i] = input[p.host.at + i];
+    host[p.host.len] = 0;
+    *port = p.port;
+    *secure = p.kind == 4;
+    u32 n = 0;
+    if (!p.path.len)
+        path[n++] = '/';
+    for (u32 i = p.path.at; i < url.end && input[i] != '#'; i++) {
+        if (n == 16384)
+            return 12005;
+        path[n++] = input[i];
+    }
+    path[n] = 0;
+    return 0;
+}
+
 static int crack(Url url, u32 flags, Components *out, int winhttp) {
     const u32 reject_userpwd = 0x4000;
     Parsed p = {0};

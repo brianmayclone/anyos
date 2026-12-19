@@ -6,6 +6,8 @@ typedef void (__stdcall *InetCallback)(uintptr_t, uintptr_t, unsigned, void *, u
 INET_IMPORT InetCallback InternetSetStatusCallbackW(uintptr_t, InetCallback);
 INET_IMPORT InetCallback InternetSetStatusCallbackA(uintptr_t, InetCallback);
 INET_IMPORT uintptr_t InternetOpenW(const uint16_t *, unsigned, void *, void *, unsigned);
+INET_IMPORT uintptr_t InternetOpenUrlW(uintptr_t, const uint16_t *, const uint16_t *, unsigned,
+                                       unsigned, uintptr_t);
 INET_IMPORT uintptr_t InternetConnectA(uintptr_t, const char *, uint16_t, const char *, const char *,
                                        unsigned, unsigned, uintptr_t);
 INET_IMPORT uintptr_t HttpOpenRequestA(uintptr_t, const char *, const char *, const char *, const char *,
@@ -56,7 +58,17 @@ static int wininet_test(void) {
         return 81;
 #endif
     uintptr_t h = InternetOpenW(L"WXE test", 1, 0, 0, 0);
-    if (!h || InternetSetStatusCallbackW(h, on_internet))
+    if (!h || InternetOpenUrlW(h, L"http://user@localhost/", 0, 0, 0, 0) || GetLastError() != 12005 ||
+        InternetOpenUrlW(h, L"https://localhost/", 0, 0, 0x1000, 0) || GetLastError() != 50)
+        return 92;
+    uintptr_t direct = InternetOpenUrlW(h, L"http://127.0.0.1/wxe-test-absent.html#client", 0, 0,
+                                         0x84000000, request_ctx);
+    unsigned status = 0;
+    n = sizeof status;
+    if (!direct || !HttpQueryInfoA(direct, 0x20000013, &status, &n, 0) || status != 404 ||
+        !InternetCloseHandle(direct))
+        return 93;
+    if (InternetSetStatusCallbackW(h, on_internet))
         return 87;
     uintptr_t c = InternetConnectA(h, "127.0.0.1", 80, 0, 0, 3, 0, 25);
     if (!c || c != connection_id || InternetSetStatusCallbackA(h, 0) != on_internet)

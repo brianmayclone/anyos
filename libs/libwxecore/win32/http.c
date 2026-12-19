@@ -1001,6 +1001,51 @@ int WIN(HttpSendRequestW, 20)
         return fail(87);
     return WinHttpSendRequest(h, headers, n, body, size, size, 0) && WinHttpReceiveResponse(h, NULL);
 }
+int wxe_http_target(const u16 *input, u16 host[254], u16 *port, int *secure, u16 path[16385]);
+
+Handle WIN(InternetOpenUrlW, 24)
+    InternetOpenUrlW(Handle session, const u16 *url, const u16 *headers, u32 n, u32 flags, uintptr_t context) {
+    // Synchronous GET. Accept cache and transport hints supported by the
+    // shared worker, but no flag disabling certificate or hostname checks.
+    if (flags & ~(0x80000000u | 0x04000000u | 0x00800000u | 0x00400000u | 0x00200000u |
+                  0x80000u | 0x40000u | 0x200u | 0x100u))
+        return fail(50);
+    if ((!headers && n) || n == UINT32_MAX)
+        return fail(87);
+    u16 host[254], port;
+    int secure;
+    u16 *path = malloc(16385 * sizeof(u16));
+    if (!path)
+        return fail(8);
+    u32 err = wxe_http_target(url, host, &port, &secure, path);
+    if (!err && !secure && (flags & 0x800000u))
+        err = 12005;
+    Handle connection = 0, request = 0;
+    if (!err) {
+        connection = WinHttpConnect(session, host, port, 0);
+        if (!connection)
+            err = GetLastError();
+    }
+    if (connection) {
+        // Request objects own a copy of the connection parameters.
+        request = WinHttpOpenRequest(connection, NULL, path, NULL, NULL, NULL,
+                                     (secure ? 0x800000u : 0) | (flags & 0x100));
+        if (!request)
+            err = GetLastError();
+        WinHttpCloseHandle(connection);
+    }
+    free(path);
+    if (!request)
+        return fail(err);
+    if (!set_context(request, context))
+        return 0;
+    if (HttpSendRequestW(request, headers, n, NULL, 0))
+        return request;
+    err = GetLastError();
+    WinHttpCloseHandle(request);
+    return fail(err);
+}
+
 int WIN(InternetReadFile, 16) InternetReadFile(Handle h, void *data, u32 cap, u32 *done) {
     if (!done)
         return fail(87);
