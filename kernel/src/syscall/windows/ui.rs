@@ -366,15 +366,14 @@ struct ChildClass {
 
 fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide: bool) -> Option<u64> {
     let parent = u32::try_from(stack_arg(regs, 9)?).ok()?;
-    if parent == 0 || regs.r9 & 0x40000000 == 0 {
-        return None;
-    }
     let name = if regs.rdx <= 0xffff {
         String::new()
     } else {
         read_wxe_string(regs.rdx, wide)?.to_ascii_lowercase()
     };
     let class = match name.as_str() {
+        "tooltips_class32" => TOOLTIP,
+        _ if parent == 0 || regs.r9 & 0x40000000 == 0 => return None,
         "edit" => EDIT,
         "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
         "rebarwindow32" => REBAR,
@@ -391,6 +390,12 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
             })) == Some(true)) => CUSTOM_CHILD,
         _ => return None,
     };
+    if class == TOOLTIP {
+        // Win32 tooltips are owned popups. The UI host attaches their text
+        // to native controls instead of showing an empty top-level window.
+        let owner = if parent == 0 { s.shm } else { parent };
+        return Some(request(surface, owner, CREATE_CONTROL, &[TOOLTIP | CHILD_HIDDEN], "")? as u64);
+    }
     let text = if regs.r8 == 0 {
         String::new()
     } else {
@@ -703,6 +708,35 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             0xc => set_control_text(surface, target, c, nr == SEND_W), // WM_SETTEXT
             0xd => window_text(surface, target, nr == SEND_W, Some((c, b as u32))),
             0xe => window_text(surface, target, nr == SEND_W, None),
+            TTM_GETTOOLCOUNT if send(CONTROL_KIND, &[], "")? == TOOLTIP as u64 => {
+                send(SEND_W, &[TTM_GETTOOLCOUNT], "")
+            }
+            TTM_ADDTOOLA | TTM_ADDTOOLW | TTM_DELTOOLA | TTM_DELTOOLW
+            | TTM_UPDATETIPTEXTA | TTM_UPDATETIPTEXTW
+                if send(CONTROL_KIND, &[], "")? == TOOLTIP as u64 => {
+                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+                // TOOLINFO version 1 ends after lpszText.
+                if read_user_u32(c)? < (if compat { 40 } else { 56 }) {
+                    return Some(0);
+                }
+                let ptr = |off| {
+                    let field = c.checked_add(off)?;
+                    if compat { read_user_u32(field).map(u64::from) } else { read_user_u64(field) }
+                };
+                let flags = read_user_u32(c.checked_add(4)?)?;
+                let owner = u32::try_from(ptr(8)?).ok()?;
+                let id = ptr(if compat { 12 } else { 16 })?;
+                let message = a as u32;
+                let mut text = String::new();
+                if !matches!(message, TTM_DELTOOLA | TTM_DELTOOLW) {
+                    let addr = ptr(if compat { 36 } else { 48 })?;
+                    // Resource IDs and LPSTR_TEXTCALLBACK are not pointers.
+                    if addr > 0xffff && addr != (if compat { u32::MAX as u64 } else { u64::MAX }) {
+                        text = read_wxe_string(addr, matches!(message, TTM_ADDTOOLW | TTM_UPDATETIPTEXTW))?;
+                    }
+                }
+                send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
+            }
             TCM_GETITEMCOUNT | TCM_DELETEITEM | TCM_DELETEALLITEMS | TCM_GETCURSEL
             | TCM_SETCURSEL if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 let value = send(SEND_W, &[a as u32, b as u32], "")?;
@@ -1865,7 +1899,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
     }
     if matches!(nr, CREATE_A | CREATE_W) {
-        if regs.r9 & 0x40000000 == 0 {
+        let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
+            .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
+        if regs.r9 & 0x40000000 == 0 && !tooltip {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);
             write_user_u32(last_error_address(), 8);
             let Some(h) = create(pd, regs, nr == CREATE_W, s) else { return 0 };

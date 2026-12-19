@@ -53,6 +53,28 @@ void mainCRTStartup(void) {
     if (!SendMessageW(tabs, 0x1308, 0, 0) || SendMessageW(tabs, 0x130a, 0, 0) ||
         !SendMessageW(tabs, 0x1309, 0, 0) || SendMessageW(tabs, 0x1304, 0, 0))
         ExitProcess(7);
+    H tip = CreateWindowExW(8, (H)L"tooltips_class32", NULL, 0x80000001, 0, 0, 0, 0,
+                            tabs, 0, module, 0);
+    struct {
+        U size, flags;
+        H owner, id;
+        int rect[4];
+        H instance;
+        const W *text;
+        H param, reserved;
+    } tool = {sizeof tool, 0x11, h, tabs, {0}, 0, L"Documents", 0, 0};
+    if (!tip || !SendMessageW(tip, 0x432, 0, (H)&tool) ||
+        SendMessageW(tip, 0x40d, 0, 0) != 1)
+        ExitProcess(8);
+    tool.text = L"Dokumente";
+    SendMessageW(tip, 0x439, 0, (H)&tool);
+    SendMessageW(tip, 0x433, 0, (H)&tool);
+    if (SendMessageW(tip, 0x40d, 0, 0))
+        ExitProcess(9);
+    tool.size = 4;
+    if (SendMessageW(tip, 0x432, 0, (H)&tool))
+        ExitProcess(10);
+    DestroyWindow(tip);
     DestroyWindow(h);
     ExitProcess(0);
 }

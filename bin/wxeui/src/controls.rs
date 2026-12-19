@@ -14,6 +14,13 @@ struct Band {
     height: u32,
 }
 
+struct Tool {
+    tip: u32,
+    owner: u32,
+    id: u64,
+    target: u32,
+}
+
 struct Child {
     z_order: u64,
     kind: u32,
@@ -70,6 +77,7 @@ fn button_color(style: u32, pushed: bool) -> u32 {
 pub struct Controls {
     scale: u32,
     children: Vec<Child>,
+    tools: Vec<Tool>,
     parent: u32,
     title: String,
     control_base: u32,
@@ -86,6 +94,7 @@ impl Controls {
         Self {
             scale,
             children: Vec::new(),
+            tools: Vec::new(),
             parent,
             title: String::from(title),
             control_base,
@@ -374,7 +383,12 @@ impl Controls {
         }
         if op == CREATE_CONTROL && self.children.len() < CONTROL_LIMIT as usize {
             let kind = a & 0xff;
-            let parent_view = if target == self.parent {
+            let parent_view = if kind == TOOLTIP {
+                if target != self.parent && !self.children.iter().any(|ch| ch.hwnd == target) {
+                    return None;
+                }
+                None
+            } else if target == self.parent {
                 None
             } else {
                 if kind == REBAR {
@@ -400,7 +414,7 @@ impl Controls {
             let (display, keys, cue) = source.as_deref().map(caption).unwrap_or_default();
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
-                REBAR | SYSLINK | CUSTOM_CHILD => **ui::View::new(),
+                REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
                 TAB_CONTROL => {
                     let tabs = ui::TabBar::new("");
                     tabs.show_plus(false);
@@ -538,6 +552,42 @@ impl Controls {
         let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
         if op == WINDOW_DPI {
             return Some(dpi::scale_size(96, scale));
+        }
+        if op == SEND_W && self.children[idx].kind == TOOLTIP {
+            if a == TTM_GETTOOLCOUNT {
+                return Some(self.tools.iter().filter(|tool| tool.tip == target).count() as u32);
+            }
+            let id = (d as u64) << 32 | c as u64;
+            let index = self.tools.iter().position(|tool| {
+                tool.tip == target && tool.owner == b && tool.id == id
+            });
+            if matches!(a, TTM_DELTOOLA | TTM_DELTOOLW) {
+                let tool = self.tools.remove(index?);
+                if let Some(ch) = self.children.iter().find(|ch| ch.hwnd == tool.target) {
+                    ch.ctrl.set_tooltip("");
+                }
+                return Some(0);
+            }
+            // TTF_IDISHWND identifies the control directly. Rectangle tools
+            // use their containing control until per-region hover is available.
+            let hwnd = if e & 1 != 0 { u32::try_from(id).ok()? } else { b };
+            let ctrl = self.children.iter().find(|ch| ch.hwnd == hwnd).map(|ch| ch.ctrl);
+            if (ctrl.is_none() && hwnd != self.parent)
+                || (b != self.parent && !self.children.iter().any(|ch| ch.hwnd == b)) {
+                return None;
+            }
+            let text = cmd.read_text(&mut self.buf)?;
+            match a {
+                TTM_ADDTOOLA | TTM_ADDTOOLW if index.is_none() && self.tools.len() < 4096 => {
+                    self.tools.push(Tool { tip: target, owner: b, id, target: hwnd });
+                }
+                TTM_UPDATETIPTEXTA | TTM_UPDATETIPTEXTW if self.tools.get(index?).is_some_and(|t| t.target == hwnd) => {}
+                _ => return None,
+            }
+            if let Some(ctrl) = ctrl {
+                ctrl.set_tooltip(text);
+            }
+            return Some(1);
         }
         if op == REBAR_INSERT {
             if self.children[idx].kind != REBAR
@@ -898,6 +948,18 @@ impl Controls {
                     !drop
                 });
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
+                self.tools.retain(|tool| {
+                    if gone(tool.target) {
+                        return false;
+                    }
+                    if gone(tool.tip) || gone(tool.owner) {
+                        if let Some(ch) = self.children.iter().find(|ch| ch.hwnd == tool.target) {
+                            ch.ctrl.set_tooltip("");
+                        }
+                        return false;
+                    }
+                    true
+                });
                 if gone(self.focus) {
                     self.focus = 0;
                 }
