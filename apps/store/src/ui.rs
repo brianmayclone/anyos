@@ -611,12 +611,15 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         return;
     }
     if let Some(app) = &pkg.android {
-        let message = if app.runnable {
+        let temporary_vault = app.runnable && app.id == "com.beemdevelopment.aegis";
+        let message = if temporary_vault {
+            t("Test only. The vault is cleared when you close the app. Do not add real accounts.")
+        } else if app.runnable {
             t("Android support is experimental. AXE verifies the package before installation.")
         } else {
             t("AXE cannot run this app yet.")
         };
-        line(message, 310, 14, tc.text_secondary);
+        line(message, 310, 14, if temporary_vault { tc.warning } else { tc.text_secondary });
         if app.runnable {
             pill(view, x, 398, 122, if pkg.present { t("Open") } else { t("Install") },
                 tc.accent, 0xffffffff, move |_| {
