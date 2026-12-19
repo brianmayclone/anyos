@@ -1920,6 +1920,7 @@ gdi32.dll!RestoreDC=wxe-ui:gdi:dc:restore
 gdi32.dll!SetDCBrushColor=forward:wxegdi.dll!SetDCBrushColor
 gdi32.dll!SetDCPenColor=forward:wxegdi.dll!SetDCPenColor
 gdi32.dll!GetObjectA=forward:wxegdi.dll!GetObjectA
+gdi32.dll!GetObjectType=forward:wxegdi.dll!GetObjectType
 gdi32.dll!GetObjectW=forward:wxegdi.dll!GetObjectW
 gdi32.dll!GetStockObject=forward:wxegdi.dll!GetStockObject
 gdi32.dll!GetCurrentObject=forward:wxegdi.dll!GetCurrentObject

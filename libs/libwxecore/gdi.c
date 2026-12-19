@@ -480,6 +480,27 @@ EXPORT int DeleteObject(Handle id) {
   o->kind = NONE;
   return 1;
 }
+// Query the live handle tables without acquiring a display backing store.
+// The display DC may refer to a window whose client area is still empty.
+EXPORT unsigned GetObjectType(Handle id) {
+  if (!id)
+    return 0;
+  Object *o = object(id);
+  if (o) {
+    switch (o->kind) {
+    case PEN: return 1;
+    case BRUSH: return 2;
+    case FONT: return 6;
+    case BITMAP: return 7;
+    case REGION: return 8;
+    default: return 0;
+    }
+  }
+  Context *d = &contexts[id % DCS];
+  if (d->id == id)
+    return d->screen ? 3 : 10; // OBJ_DC / OBJ_MEMDC
+  return is_display_dc(id) ? 3 : 0;
+}
 // Win32 OBJ_* values differ from our private selection indices. A display
 // backing store is not an application-selectable HBITMAP.
 EXPORT Handle GetCurrentObject(Handle id, unsigned type) {

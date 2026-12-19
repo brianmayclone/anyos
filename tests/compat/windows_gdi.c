@@ -152,12 +152,21 @@ int main(void) {
   assert(screen && other && screen != other && GetDeviceCaps(screen, 88) == 144);
   Rect clip_bounds;
   assert(GetClipBox(screen, &clip_bounds) == 2 && clip_bounds.right == 1024 && clip_bounds.bottom == 768);
+  assert(GetObjectType(screen) == 3 && GetObjectType(other) == 3);
   assert(DeleteDC(screen) && DeleteDC(other) && !GetDeviceCaps(screen, 88));
   assert(!CreateDCA("printer", NULL, NULL, NULL));
   Paint ps;
   Handle window = BeginPaint(42, &ps);
   assert(window == 42 && ps.dc == 42 && ps.rect.bottom == 4);
   Handle a = CreateCompatibleDC(window), b = CreateCompatibleDC(0);
+  assert(!GetObjectType(screen) && !GetObjectType(0) && !GetObjectType(453));
+  assert(GetObjectType(window) == 3 && GetObjectType(child_dc_id) == 3);
+  assert(GetObjectType(a) == 10 && GetObjectType(b) == 10);
+  assert(GetObjectType(GetCurrentObject(a, 7)) == 7);
+  assert(GetObjectType(GetStockObject(7)) == 1 && GetObjectType(GetStockObject(0)) == 2);
+  assert(GetObjectType(GetStockObject(17)) == 6);
+  Handle region_type = CreateRectRgn(0, 0, 3, 5);
+  assert(GetObjectType(region_type) == 8 && DeleteObject(region_type) && !GetObjectType(region_type));
   assert(GetDeviceCaps(window, 88) == 144 && GetDeviceCaps(a, 88) == 144);
   assert(!GetDeviceCaps(0, 88) && !GetDeviceCaps(453, 88));
   {

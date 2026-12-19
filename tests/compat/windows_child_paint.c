@@ -16,6 +16,7 @@ API int SetWindowPos(H, H, int, int, int, int, U);
 API int GetClientRect(H, int *);
 API H GetDC(H);
 API int ReleaseDC(H, H);
+API U GetObjectType(H);
 API int GetDeviceCaps(H, int);
 API int InvalidateRect(H, const int *, int);
 API int PeekMessageW(void *, H, U, U, U);
@@ -45,9 +46,13 @@ static H __stdcall proc(H hwnd, U message, H w, H l) {
         H ps[9];
         H dc = BeginPaint(hwnd, ps);
         H red = CreateSolidBrush(255);
+        if (GetObjectType(dc) != 3 || GetObjectType(red) != 2)
+            ExitProcess(12);
         int rect[4] = {0, 0, 200, 80};
         if (!dc || !red || !FillRect(dc, rect, red) || !DeleteObject(red) || !EndPaint(hwnd, ps))
             ExitProcess(6);
+        if (GetObjectType(red))
+            ExitProcess(13);
         ++paints;
         return 0;
     }
