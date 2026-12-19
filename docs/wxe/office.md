@@ -19,7 +19,7 @@ document editor has opened yet.
 | Configuration | Setup resolved [Shell32 ordinal 165](https://github.com/brianmayclone/anyos/issues/585) and wrote two XML files in the Click-to-Run catalog. The run with [DOS attributes](https://github.com/brianmayclone/anyos/issues/593) and [file timestamps](https://github.com/brianmayclone/anyos/issues/598) passed the previous `ConfigurePackage` failure. |
 | Package publication | [XPath predicate support](https://github.com/brianmayclone/anyos/issues/606) cleared the XML error in `PublishPackage`. With [USERENV profile expansion](https://github.com/brianmayclone/anyos/issues/609) available, Click-to-Run selected `AppVRegistered` and advanced beyond 66%. |
 | Apply configuration | WXE created all four [symbolic links](https://github.com/brianmayclone/anyos/issues/619) in the guest. The deployment passed the earlier error 30088-45. |
-| Update initialization | The [per-user task scheduler](cli.md#scheduled-tasks) lets Office finish `INITUPDATES`. The two [machine schedules](https://github.com/brianmayclone/anyos/issues/749) remain unregistered. |
+| Update initialization | The [system task scheduler](cli.md#scheduled-tasks) registered both [machine schedules](https://github.com/brianmayclone/anyos/issues/749). Office confirmed the frequent update task and completed `INITUPDATES`. |
 | Licensing integration | The [software protection client](https://github.com/brianmayclone/anyos/issues/629) opens a local session. The first file import failed with `0x80070057` in the initial worker test. |
 
 ### Why setup stops at 92%
@@ -29,15 +29,17 @@ Windows could not launch `schtasks.exe`. With [WXE task support](https://github.
 Office launched the utility nine times and marked `INITUPDATES` complete.
 The overall progress then advanced to 78%, 81% and 92%.
 
-The worker continued despite errors for missing tasks and unsupported
-options. Both Office update templates request LocalSystem and the highest
-available run level. The user scheduler does not grant those privileges.
-Automatic updates and service monitoring remain unverified.
+The first run skipped missing tasks and unsupported XML imports. In a
+subsequent deployment WXE registered both LocalSystem tasks. The guest
+tests verified scheduled execution, reboot persistence and rejection of
+user attempts to register a system task. End-to-end Office update delivery
+and service monitoring remain unverified.
 
 The previous license integrator exited with **0x80070424**. With the
 [WXE licensing worker](https://github.com/brianmayclone/anyos/issues/629),
 the installer opened three local sessions. The first attempt to store an
-XrML file returned **0x80070057**. Office displayed **30015-11 (2147942487)**.
+XrML file returned **0x80070057**. The first file was 1,369,735 bytes,
+above the original 1 MiB transport limit. The current limit is 4 MiB. Office displayed **30015-11 (2147942487)**.
 Dismissing the dialog led to an
 [unhandled C++ exception](https://github.com/brianmayclone/anyos/issues/47)
 in the Click-to-Run worker while the launcher continued to wait.

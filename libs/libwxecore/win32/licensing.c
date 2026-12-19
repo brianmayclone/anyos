@@ -138,7 +138,7 @@ SLGetLicensingStatusInformation(Handle id, const void *app, const void *sku, con
 
 u32 WIN(SLInstallLicense, 16) SLInstallLicense(Handle id, u32 n, const void *data, void *file_id) {
     unsigned char ignored[16];
-    if (!data || !n || n > 1024 * 1024) return BAD_ARGUMENT;
+    if (!data || !n || n > 4 * 1024 * 1024) return BAD_ARGUMENT;
     return request(id, INSTALL, data, n, file_id ? file_id : ignored);
 }
 

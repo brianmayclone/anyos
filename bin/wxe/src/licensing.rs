@@ -149,7 +149,7 @@ pub fn serve() {
     while receive(&mut header) {
         let op = u32::from_le_bytes(header[..4].try_into().unwrap());
         let n = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-        if n > 1024 * 1024 {
+        if n > 4 * 1024 * 1024 {
             return;
         }
         let mut data = vec![0; n];

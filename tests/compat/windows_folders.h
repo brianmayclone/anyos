@@ -45,11 +45,13 @@ static int user_environment_test(void) {
         GetProcAddress(slc, "SLUninstallLicense");
     static unsigned document_id[4];
     // Inert, padded transport fixture. Storing it must never grant rights.
-    static const char payload[33000] =
+    static char payload[1369735];
+    static const char sample[] =
         "<r:license xmlns:r=\"urn:mpeg:mpeg21:2003:01-REL-R-NS\" "
         "licenseId=\"{28273571-1874-4554-9c98-da0edc0b3729}\">"
         "<r:issuer><Signature><SignedInfo/><SignatureValue>test</SignatureValue>"
         "</Signature></r:issuer></r:license>";
+    for (unsigned i=0; i<sizeof sample; ++i) ((volatile char *)payload)[i]=sample[i];
     static const char malformed[] = "<license/>";
     unsigned app[4] = {1,2,3,4};
     uintptr_t context = 1;
