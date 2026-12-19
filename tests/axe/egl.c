@@ -8,7 +8,19 @@
 extern int gl_init_software(unsigned, unsigned);
 extern void gl_deinit(void);
 extern const uint32_t *gl_swap_buffers(void);
-static unsigned display, config, context, surface;
+static unsigned display, context, surface;
+struct format {
+  int r, g, b, a, id;
+};
+static const struct format formats[] = {
+    {8, 8, 8, 8, 1}, {8, 8, 8, 0, 2}, {5, 6, 5, 0, 4}};
+static const struct format *active;
+static bool valid(const void *cfg) {
+  for (size_t i = 0; i < sizeof formats / sizeof formats[0]; ++i)
+    if (cfg == &formats[i])
+      return true;
+  return false;
+}
 static _Thread_local int error;
 static _Thread_local bool current;
 static int consumers;
@@ -16,7 +28,11 @@ static bool allocated, bound;
 static bool available;
 static uint32_t front[360 * 640];
 static unsigned lock;
-#define LOG(m) write(1, m "\n", sizeof(m))
+#define LOG(m)                                                                 \
+  do {                                                                         \
+    ssize_t sent = write(1, m "\n", sizeof(m));                                \
+    (void)sent;                                                                \
+  } while (0)
 static void acquire(void) {
   while (__atomic_test_and_set(&lock, __ATOMIC_ACQUIRE)) {
   }
@@ -54,21 +70,26 @@ int eglGetError(void) {
   error = 0;
   return e ? e : 0x3000;
 }
-static int attr(int k) {
+static int attr(const struct format *f, int k) {
   switch (k) {
   case 0x3020:
-    return 32;
+    return f->r + f->g + f->b + f->a;
   case 0x3021:
+    return f->a;
   case 0x3022:
+    return f->b;
   case 0x3023:
+    return f->g;
   case 0x3024:
-    return 8;
+    return f->r;
   case 0x3025:
     return 32;
   case 0x3026:
   case 0x302d:
   case 0x3031:
   case 0x3032:
+  case 0x30e0:
+  case 0x30e1:
   case 0x303b:
     return 0;
   case 0x3027:
@@ -76,6 +97,7 @@ static int attr(int k) {
     return 0x3038;
   case 0x3028:
   case 0x302e:
+    return f->id;
   case 0x303c:
     return 1;
   case 0x3033:
@@ -89,11 +111,11 @@ static int attr(int k) {
   }
 }
 int eglGetConfigAttrib(void *d, void *cfg, int k, int *out) {
-  if (d != &display || cfg != &config || !out || attr(k) < 0) {
+  if (d != &display || !valid(cfg) || !out || attr(cfg, k) < 0) {
     error = 0x3004;
     return 0;
   }
-  *out = attr(k);
+  *out = attr(cfg, k);
   return 1;
 }
 int eglChooseConfig(void *d, const int *a, void **list, int cap, int *n) {
@@ -102,35 +124,42 @@ int eglChooseConfig(void *d, const int *a, void **list, int cap, int *n) {
     return 0;
   }
   *n = 0;
-  if (a)
-    for (int i = 0; i < 64 && a[i] != 0x3038; i += 2) {
-      int k = a[i], v = a[i + 1];
-      if (v == -1)
-        continue;
-      int real = attr(k);
-      if (real < 0) {
-        error = 0x3004;
-        return 0;
+  for (size_t j = 0; j < sizeof formats / sizeof formats[0]; ++j) {
+    const struct format *cfg = &formats[j];
+    bool match = true;
+    if (a)
+      for (int i = 0; i < 64 && a[i] != 0x3038; i += 2) {
+        int k = a[i], v = a[i + 1];
+        if (v == -1)
+          continue;
+        int real = attr(cfg, k);
+        if (real < 0) {
+          error = 0x3004;
+          return 0;
+        }
+        if (k == 0x3040 || k == 0x3033)
+          match &= (real & v) == v;
+        else if (k <= 0x3026 || k == 0x3031 || k == 0x3032)
+          match &= real >= v;
+        else
+          match &= real == v;
       }
-      if (k == 0x3040 || k == 0x3033) {
-        if ((real & v) != v)
-          return 1;
-      } else if (k <= 0x3026 || k == 0x3031 || k == 0x3032) {
-        if (real < v)
-          return 1;
-      } else if (real != v)
-        return 1;
+    if (!match)
+      continue;
+    if (list) {
+      if (*n == cap)
+        break;
+      list[*n] = (void *)cfg;
     }
-  if (list && cap)
-    list[0] = &config;
-  *n = (!list || cap) ? 1 : 0;
+    ++(*n);
+  }
   return 1;
 }
 int eglGetConfigs(void *d, void **list, int cap, int *n) {
   return eglChooseConfig(d, 0, list, cap, n);
 }
 void *eglCreateContext(void *d, void *c, void *share, const int *a) {
-  if (d != &display || !consumers || c != &config || share || allocated || !a ||
+  if (d != &display || !consumers || !valid(c) || share || allocated || !a ||
       a[0] != 0x3098 || a[1] != 2) {
     error = 0x3009;
     return NULL;
@@ -144,10 +173,11 @@ void *eglCreateContext(void *d, void *c, void *share, const int *a) {
   return &context;
 }
 void *eglCreateWindowSurface(void *d, void *c, void *window, const int *a) {
-  if (d != &display || !consumers || c != &config || !window || bound) {
+  if (d != &display || !consumers || !valid(c) || !window || bound) {
     error = 0x300b;
     return NULL;
   }
+  active = c;
   bound = true;
   LOG("AXE_EGL_SURFACE");
   return &surface;
@@ -202,6 +232,11 @@ int eglSwapBuffers(void *d, void *w) {
   acquire();
   for (int i = 0; i < 360 * 640; i++) {
     uint32_t x = src[i];
+    // Internal fragment arithmetic stays in 32 bits. Quantize at presentation.
+    if (active->r == 5) {
+      x &= 0xf8fcf8;
+      x |= ((x >> 5) & 0x070007) | ((x >> 6) & 0x000300);
+    }
     front[i] =
         0xff000000 | (x & 0xff00) | ((x & 255) << 16) | ((x >> 16) & 255);
   }
