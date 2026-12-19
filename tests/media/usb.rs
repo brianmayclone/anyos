@@ -131,16 +131,16 @@ fn probe_bounds_and_mjpeg_resync() {
     assert!(!probe.encode(&mut reply[..24]));
     assert!(probe.encode(&mut reply));
     assert_eq!(&reply[..8], &[1, 0, 1, 1, 21, 22, 5, 0]);
-    let mut buffer = [0; 6];
-    assert!(probe.accept(&reply, 8, &mut buffer).is_none());
+    let limit = 6;
+    assert!(probe.accept(&reply, 8, limit).is_none());
     reply[18] = 6;
     reply[22] = 8;
-    assert!(probe.accept(&reply, 7, &mut buffer).is_none());
-    assert!(probe.accept(&reply, 8, &mut buffer[..5]).is_none());
+    assert!(probe.accept(&reply, 7, limit).is_none());
+    assert!(probe.accept(&reply, 8, 5).is_none());
     reply[3] = 2;
-    assert!(probe.accept(&reply, 8, &mut buffer).is_none());
+    assert!(probe.accept(&reply, 8, limit).is_none());
     reply[3] = 1;
-    let mut stream = probe.accept(&reply, 8, &mut buffer).unwrap();
+    let mut stream = probe.accept(&reply, 8, limit).unwrap();
     let start = [2, 0, 255, 216, 1];
     let end = [2, 2, 2, 255, 217];
     let next = [2, 3, 255, 216, 255, 217];
@@ -174,8 +174,8 @@ fn uncompressed_frame_requires_exact_length() {
     assert!(probe.encode(&mut reply));
     reply[18] = 4;
     reply[22] = 16;
-    let mut buffer = [0; 4];
-    let mut stream = probe.accept(&reply, 16, &mut buffer).unwrap();
+    let limit = 4;
+    let mut stream = probe.accept(&reply, 16, limit).unwrap();
     assert!(stream.push(&[2, 2, 1, 2, 3]).is_none());
     assert_eq!(
         stream.push(&[6, 7, 0, 0, 0, 0, 1, 2, 3, 4]).unwrap(),
@@ -192,8 +192,8 @@ fn bulk_commit_requires_a_bounded_negotiated_reply() {
     );
     for (size, payload, expected) in [(6u32, 8u32, true), (7, 8, false), (6, 9, false)] {
         let mut calls = Vec::new();
-        let mut frame = [0; 6];
-        let stream = media::uvc::negotiate_bulk(&mode, 8, &mut frame, |req, sel, data| {
+        let limit = 6;
+        let stream = media::uvc::negotiate_bulk(&mode, 8, limit, |req, sel, data| {
             calls.push((req, sel));
             match (req, sel) {
                 (0x85, 0x100) => data.copy_from_slice(&34u16.to_le_bytes()),
@@ -212,6 +212,7 @@ fn bulk_commit_requires_a_bounded_negotiated_reply() {
         assert_eq!(calls.len(), if expected { 4 } else { 3 });
         if let Some(s) = stream {
             assert_eq!(s.transfer_size(), 8);
+            assert_eq!(s.frame_size(), 6);
         }
     }
 }

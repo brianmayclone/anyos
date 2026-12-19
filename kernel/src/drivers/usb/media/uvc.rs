@@ -3,6 +3,9 @@
 //! Transport supplies complete payload transfers, never raw USB fragments.
 //! No endpoint is opened here.
 
+extern crate alloc;
+use self::alloc::vec::Vec;
+
 #[derive(Clone, Copy)]
 pub struct Probe {
     format: u8,
@@ -56,13 +59,8 @@ impl Probe {
     }
 
     /// Validate GET_CUR before committing that exact reply. Refuse mode
-    /// changes and sizes beyond the preallocated transport and frame buffers.
-    pub fn accept<'a>(
-        self,
-        reply: &[u8],
-        max_transfer: usize,
-        buffer: &'a mut [u8],
-    ) -> Option<Frames<'a>> {
+    /// changes and sizes beyond the transport and frame size limits.
+    pub fn accept(self, reply: &[u8], max_transfer: usize, limit: usize) -> Option<Frames> {
         if !matches!(reply.len(), 26 | 34 | 48)
             || reply[2] != self.index
             || reply[3] != self.frame
@@ -73,13 +71,17 @@ impl Probe {
         let size = u32::from_le_bytes(reply[18..22].try_into().ok()?) as usize;
         let payload = u32::from_le_bytes(reply[22..26].try_into().ok()?) as usize;
         if size < 4
+            || size > limit
             || !(3..=max_transfer).contains(&payload)
             || (self.format == 2 && size != self.raw_bytes)
         {
             return None;
         }
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(size).ok()?;
+        buf.resize(size, 0);
         Some(Frames {
-            buf: buffer.get_mut(..size)?,
+            buf,
             jpeg: self.format == 1,
             payload,
             used: 0,
@@ -89,8 +91,8 @@ impl Probe {
     }
 }
 
-pub struct Frames<'a> {
-    buf: &'a mut [u8],
+pub struct Frames {
+    buf: Vec<u8>,
     jpeg: bool,
     payload: usize,
     used: usize,
@@ -98,7 +100,7 @@ pub struct Frames<'a> {
     skip: bool,
 }
 
-impl Frames<'_> {
+impl Frames {
     /// Call on transfer loss. Resume only on a fresh frame ID.
     pub fn discard(&mut self) {
         self.used = 0;
@@ -145,7 +147,11 @@ impl Frames<'_> {
     }
 }
 
-impl Frames<'_> {
+impl Frames {
+    pub fn frame_size(&self) -> usize {
+        self.buf.len()
+    }
+
     pub fn transfer_size(&self) -> usize {
         self.payload
     }
@@ -153,12 +159,12 @@ impl Frames<'_> {
 
 /// Negotiate a default-alternate bulk stream. The class driver passes the
 /// whole accepted reply to COMMIT, including device-specific trailing fields.
-pub fn negotiate_bulk<'a>(
+pub fn negotiate_bulk(
     mode: &[u8],
     max_transfer: usize,
-    frame: &'a mut [u8],
+    limit: usize,
     mut control: impl FnMut(u8, u16, &mut [u8]) -> Option<usize>,
-) -> Option<Frames<'a>> {
+) -> Option<Frames> {
     let probe = Probe::from_record(mode)?;
     if mode[2] != 0 || mode[4] != 2 {
         return None;
@@ -175,7 +181,7 @@ pub fn negotiate_bulk<'a>(
     if !probe.encode(reply) || control(1, PROBE, reply)? != n || control(0x81, PROBE, reply)? != n {
         return None;
     }
-    let frames = probe.accept(reply, max_transfer, frame)?;
+    let frames = probe.accept(reply, max_transfer, limit)?;
     if control(1, COMMIT, reply)? != n {
         return None;
     }

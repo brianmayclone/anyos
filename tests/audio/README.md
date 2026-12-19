@@ -223,9 +223,10 @@ der nächsten Prüfung durch den Audiomonitor oder die App.
 | 11 | keine | 0 bei erfolgreicher Anfrage |
 | 12 | Ausgabepuffer, Länge | Bis zu 4096 Bytes S16LE, 48 kHz, Stereo. 0 vor Freigabe oder bei leerem Ring |
 | 13 | keine | Eigene Anfrage oder Aufnahme beenden |
-| 14 | Puffer, 40 | Nur Audiomonitor. 1 angefragt, 2 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
+| 14 | Puffer, 40 | Nur Audiomonitor. Mikrofon 1 angefragt, 2 aktiv. Kamera 3 angefragt, 4 aktiv. Puffer enthält Anfrage-ID und TID als u32 LE sowie 32 Byte Threadname |
 | 15 | Anfrage-ID, 1 oder 0 | Nur Audiomonitor. Freigeben oder ablehnen bzw. widerrufen |
 | 16 | TID | Nur Compositor. Audiomonitor der angemeldeten Sitzung registrieren |
+| 17 | Anfrage-ID | Nur Audiomonitor. Aktive Kameraanzeige bestätigen |
 
 Fehler liefern `u32::MAX`. Die App erhält weder DMA-Adressen noch Zugriff
 auf den Aufnahmering. Als Quelle wird derzeit ein direkt am HDA-ADC

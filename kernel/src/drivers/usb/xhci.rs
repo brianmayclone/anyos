@@ -257,7 +257,12 @@ impl Ring {
     }
 }
 
+// Hardware slot IDs, USB addresses and Vec indices may all be reused.
+// A one-time camera grant must outlive none of these attachments.
+static NEXT_ATTACHMENT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
 struct Slot {
+    attachment: u64,
     id: u8,
     addr: u8,
     port_idx: u8,
@@ -662,6 +667,7 @@ impl XhciController {
         }
         let idx = self.slots.len();
         self.slots.push(Slot {
+            attachment: NEXT_ATTACHMENT.fetch_add(1, Ordering::Relaxed),
             id,
             addr,
             port_idx,
@@ -823,6 +829,19 @@ pub fn bulk_transfer(
     data_phys: u64,
     len: usize,
 ) -> ResultHC<usize> {
+    bulk_for_slot(None, dev_addr, _speed, endpoint, max_packet, _toggle, data_phys, len)
+}
+
+fn bulk_for_slot(
+    expected: Option<u64>,
+    dev_addr: u8,
+    _speed: UsbSpeed,
+    endpoint: u8,
+    max_packet: u16,
+    _toggle: &mut u8,
+    data_phys: u64,
+    len: usize,
+) -> ResultHC<usize> {
     let dci = endpoint_dci(endpoint)?;
     if len == 0 {
         return Ok(0);
@@ -833,6 +852,9 @@ pub fn bulk_transfer(
     let mut guard = XHCI_CTRL.lock();
     let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(dev_addr)?;
+    if expected.is_some_and(|s| s != ctrl.slots[idx].attachment) {
+        return Err("xHCI: attachment changed");
+    }
     let first = len.min(65536 - (data_phys & 0xffff) as usize);
     let common = TRB_NORMAL << 10 | if endpoint & 0x80 != 0 { TRB_ISP } else { 0 };
     let mut td = [Trb {

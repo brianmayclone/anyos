@@ -68,18 +68,30 @@ fn glyph(input: bool, level: u8, color: u32) -> [u32; 256] {
 #[derive(Clone, Copy, PartialEq)]
 struct Levels {
     capture: Option<audio::CaptureRequest>,
+    has_audio: bool,
     output: u8,
     input: Option<(InputSource, u8)>,
 }
 impl Levels {
     fn read() -> Option<Self> {
-        if !audio::audio_is_available() {
+        let capture = audio::capture_request();
+        let has_audio = audio::audio_is_available();
+        if !has_audio && !capture.is_some_and(|r| r.camera) {
             return None;
         }
         Some(Self {
-            capture: audio::capture_request(),
-            output: audio::audio_get_volume().min(100),
-            input: audio::input_gain(None),
+            capture,
+            has_audio,
+            output: if has_audio {
+                audio::audio_get_volume().min(100)
+            } else {
+                0
+            },
+            input: if has_audio {
+                audio::input_gain(None)
+            } else {
+                None
+            },
         })
     }
     fn value(self, row: usize) -> u8 {
@@ -90,7 +102,7 @@ impl Levels {
         }
     }
     fn rows(self) -> usize {
-        1 + usize::from(self.input.is_some())
+        usize::from(self.has_audio) + usize::from(self.input.is_some())
     }
     fn height(self) -> u32 {
         12 + ROW as u32 * self.rows() as u32 + if self.capture.is_some() { 98 } else { 0 }
@@ -108,14 +120,13 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
     s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, bg);
     if let Some(r) = levels.capture {
         let y = 6 + levels.rows() as i32 * ROW;
-        s.fill_rect(18, y, WIDTH - 36, 1, track);
-        s.fill_circle_aa(
-            23,
-            y + 20,
-            5,
-            if r.active { 0xffff5838 } else { 0xffffad27 },
-        );
+        if levels.has_audio {
+            s.fill_rect(18, y, WIDTH - 36, 1, track);
+        }
+        s.fill_circle_aa(23, y + 20, 5, indicator(r));
         let title = match (r.active, levels.input) {
+            (true, _) if r.camera => t("Camera in use"),
+            (false, _) if r.camera => t("Allow camera access?"),
             (true, _) => t("Recording"),
             (_, Some((InputSource::LineIn, _))) => t("Allow line input?"),
             _ => t("Allow microphone access?"),
@@ -137,7 +148,17 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
             s.text(start, y + 73 - s.line_height(0, 13) / 2, ink, 0, 13, label);
         };
         if r.active {
-            action(18, 254, t("Stop recording"), 0xffbd3041, 0xffffffff);
+            action(
+                18,
+                254,
+                if r.camera {
+                    t("Stop camera")
+                } else {
+                    t("Stop recording")
+                },
+                0xffbd3041,
+                0xffffffff,
+            );
         } else {
             action(18, 112, t("Deny"), button, fg);
             action(138, 134, t("Allow once"), 0xff156de1, 0xffffffff);
@@ -198,6 +219,30 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
     }
 }
 
+fn indicator(r: audio::CaptureRequest) -> u32 {
+    if !r.active {
+        0xffffad27
+    } else if r.camera {
+        0xff36d679
+    } else {
+        0xffff5838
+    }
+}
+
+fn camera_icon(color: u32) -> [u32; 256] {
+    let mut px = [0; 256];
+    for y in 4..13i32 {
+        for x in 0..16i32 {
+            let dx = x - x.clamp(3, 8);
+            let dy = y - y.clamp(6, 10);
+            if dx * dx + dy * dy <= 5 || ((12..15).contains(&x) && (y - 8).abs() <= x - 11) {
+                px[(y * 16 + x) as usize] = color;
+            }
+        }
+    }
+    px
+}
+
 fn main() {
     anyos_std::process::sleep(500);
     if !libfont_client::init() {
@@ -221,6 +266,7 @@ fn main() {
             if next != levels || light != theme {
                 let changed = next.and_then(|v| v.capture) != levels.and_then(|v| v.capture);
                 if changed
+                    || next.map(|v| v.has_audio) != levels.map(|v| v.has_audio)
                     || next.map(|v| v.input.map(|m| m.0)) != levels.map(|v| v.input.map(|m| m.0))
                 {
                     if let Some(win) = popup.take() {
@@ -232,8 +278,12 @@ fn main() {
                 let had_device = levels.is_some();
                 levels = next;
                 if let Some(v) = levels {
-                    let mut px =
-                        glyph(false, v.output, if light { 0xff1d1d1f } else { 0xfff1f1f4 });
+                    let ink = if light { 0xff1d1d1f } else { 0xfff1f1f4 };
+                    let mut px = if v.capture.is_some_and(|r| r.camera) {
+                        camera_icon(ink)
+                    } else {
+                        glyph(false, v.output, ink)
+                    };
                     if let Some(r) = v.capture {
                         if changed && !r.active {
                             popup = Popup::open(&client, WIDTH, v.height(), 1);
@@ -242,13 +292,19 @@ fn main() {
                         for y in 0..6i32 {
                             for x in 10..16i32 {
                                 if (2 * x - 25).pow(2) + (2 * y - 5).pow(2) <= 32 {
-                                    px[(y * 16 + x) as usize] =
-                                        if r.active { 0xffff5838 } else { 0xffffad27 };
+                                    px[(y * 16 + x) as usize] = indicator(r);
                                 }
                             }
                         }
                     }
-                    client.set_icon(ICON, &px);
+                    if let Some(r) = v.capture.filter(|r| r.camera && r.active) {
+                        if !client.try_set_icon(ICON, &px) || !audio::camera_indicator_visible(r.id)
+                        {
+                            audio::decide_capture(r.id, false);
+                        }
+                    } else {
+                        client.set_icon(ICON, &px);
+                    }
                     if let Some(win) = &popup {
                         draw(win, v, light);
                         client.present(win);

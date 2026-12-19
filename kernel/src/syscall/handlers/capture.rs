@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: MIT
-//! Session-scoped recording. CAP_AUDIO permits a request, never consent.
+//! Session-scoped recording. CAP_AUDIO or CAP_CAMERA permits a request, never consent.
 //! The compositor binds its own trusted audiomon child for the current
 //! desktop. A request can only be approved by that exact thread and PD.
 use super::{helpers::copy_to_user_bytes, is_compositor, sys_desktop_session, sys_uptime_ms};
 use crate::{drivers::audio::hda::input, sync::spinlock::Spinlock, task::scheduler};
+
+#[cfg(not(anyos_test_uvc))]
+use crate::drivers::usb::xhci::camera;
+#[cfg(anyos_test_uvc)]
+#[path = "capture/synthetic.rs"]
+mod camera;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Identity {
@@ -17,6 +23,9 @@ struct Request {
     name: [u8; 32],
     active: bool,
     updated: u32,
+    camera: Option<camera::Device>,
+    visible: bool,
+    stream: Option<camera::Camera>,
 }
 
 struct Capture {
@@ -28,7 +37,11 @@ struct Capture {
 
 impl Capture {
     fn revoke(&mut self) {
-        if self.request.take().is_some_and(|r| r.active) {
+        if self
+            .request
+            .take()
+            .is_some_and(|r| r.active && r.camera.is_none())
+        {
             input::stop();
         }
     }
@@ -84,13 +97,20 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
         tid: scheduler::current_tid(),
         pd: scheduler::current_thread_page_directory()?.as_u64(),
     };
-    let name = if cmd == 11 {
+    let name = if matches!(cmd, 11 | 18) {
         scheduler::current_thread_name()
     } else {
         [0; 32]
     };
-    let now = sys_uptime_ms();
+    let selected = if cmd == 18 {
+        Some(camera::select()?)
+    } else {
+        None
+    };
     let mut state = STATE.lock();
+    // Sample after locking. A preempted monitor poll must not mistake a
+    // newer reader timestamp for an entire wrap of idle time.
+    let now = sys_uptime_ms();
     if state.session != session {
         return None;
     }
@@ -102,8 +122,8 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
     {
         state.revoke();
     }
-    if cmd == 11 {
-        if state.request.is_some() || !input::available() || caller == broker {
+    if matches!(cmd, 11 | 18) {
+        if state.request.is_some() || (cmd == 11 && !input::available()) || caller == broker {
             return None;
         }
         state.next_id = state.next_id.wrapping_add(1).max(1);
@@ -113,12 +133,15 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             name,
             active: false,
             updated: now,
+            camera: selected,
+            visible: false,
+            stream: None,
         });
         return Some(0);
     }
     let r = state.request.as_mut()?;
     match cmd {
-        12 if caller == r.owner && value >= 4 => {
+        12 if caller == r.owner && r.camera.is_none() && value >= 4 => {
             if !r.active {
                 return Some(0);
             }
@@ -137,7 +160,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             }
             Some(n as u32)
         }
-        13 if caller == r.owner => {
+        13 | 21 if caller == r.owner && (cmd == 21) == r.camera.is_some() => {
             state.revoke();
             Some(0)
         }
@@ -146,7 +169,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             buf[..4].copy_from_slice(&r.id.to_le_bytes());
             buf[4..8].copy_from_slice(&r.owner.tid.to_le_bytes());
             buf[8..].copy_from_slice(&r.name);
-            let mode = if r.active { 2 } else { 1 };
+            let mode = 1 + u32::from(r.active) + 2 * u32::from(r.camera.is_some());
             drop(state);
             copy_to_user_bytes(arg, &buf, 40).then_some(mode)
         }
@@ -158,7 +181,7 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             if value != 1 || r.active {
                 return None;
             }
-            if input::start(now).is_none() {
+            if r.camera.is_none() && input::start(now).is_none() {
                 state.revoke();
                 return None;
             }
@@ -166,6 +189,82 @@ fn run(cmd: u32, arg: u64, value: u32) -> Option<u32> {
             r.updated = now;
             Some(0)
         }
+        // The trusted monitor must confirm that the active camera icon
+        // has been published before the first USB transfer.
+        17 if caller == broker && arg == r.id as u64 && r.active && r.camera.is_some() => {
+            r.visible = true;
+            Some(0)
+        }
+        19 | 20 if caller == r.owner => {
+            let device = r.camera?;
+            if !r.active || !r.visible {
+                return Some(0);
+            }
+            let id = r.id;
+            let existing = r.stream.take();
+            // The grant lock never spans USB waits, allocation, or a copy
+            // into userspace. A grant can disappear while a transfer runs.
+            drop(state);
+            let opened = match existing {
+                Some(s) => Ok(s),
+                None => camera::Camera::open(device),
+            };
+            let Ok(mut stream) = opened else {
+                revoke_if_current(id);
+                return None;
+            };
+            let result = if cmd == 19 {
+                let mut info = [0u8; 16];
+                info[0] = device.mode[5];
+                info[4..12].copy_from_slice(&device.mode[8..16]);
+                info[12..].copy_from_slice(&(stream.frame_size() as u32).to_le_bytes());
+                if !current(id, caller) {
+                    return None;
+                }
+                (value == 16 && copy_to_user_bytes(arg, &info, 16)).then_some(16)
+            } else if (value as usize) < stream.frame_size() {
+                None
+            } else {
+                if !current(id, caller) {
+                    return None;
+                }
+                match stream.next() {
+                    Ok(Some(frame)) if current(id, caller) => {
+                        copy_to_user_bytes(arg, frame, value as usize).then_some(frame.len() as u32)
+                    }
+                    Ok(None) => Some(0),
+                    _ => {
+                        revoke_if_current(id);
+                        return None;
+                    }
+                }
+            };
+            let mut state = STATE.lock();
+            let r = state.request.as_mut()?;
+            if r.id != id || r.owner != caller {
+                return None;
+            }
+            r.stream = Some(stream);
+            if result.is_some() {
+                r.updated = sys_uptime_ms();
+            }
+            result
+        }
         _ => None,
+    }
+}
+
+fn current(id: u32, owner: Identity) -> bool {
+    STATE
+        .lock()
+        .request
+        .as_ref()
+        .is_some_and(|r| r.id == id && r.owner == owner && r.visible && r.active)
+}
+
+fn revoke_if_current(id: u32) {
+    let mut state = STATE.lock();
+    if state.request.as_ref().is_some_and(|r| r.id == id) {
+        state.revoke();
     }
 }

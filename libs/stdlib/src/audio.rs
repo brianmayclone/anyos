@@ -265,17 +265,19 @@ pub struct CaptureRequest {
     pub tid: u32,
     pub name: [u8; 32],
     pub active: bool,
+    pub camera: bool,
 }
 
 pub fn capture_request() -> Option<CaptureRequest> {
     let mut b = [0u8; 40];
     let status = syscall3(SYS_AUDIO_CTL, 14, b.as_mut_ptr() as u64, 40);
-    if !matches!(status, 1 | 2) { return None; }
+    if !(1..=4).contains(&status) { return None; }
     Some(CaptureRequest {
         id: u32::from_le_bytes(b[0..4].try_into().ok()?),
         tid: u32::from_le_bytes(b[4..8].try_into().ok()?),
         name: b[8..].try_into().ok()?,
-        active: status == 2,
+        active: matches!(status,2 | 4),
+        camera: status >= 3,
     })
 }
 
@@ -286,4 +288,10 @@ pub fn decide_capture(id: u32, allow: bool) -> bool {
 /// Only the active compositor may register its trusted audio monitor.
 pub fn bind_capture_monitor(tid: u32) -> bool {
     syscall2(SYS_AUDIO_CTL, 16, tid as u64) == 0
+}
+
+
+/// Only the compositor-bound capture monitor may confirm publication.
+pub fn camera_indicator_visible(id: u32) -> bool {
+    syscall2(SYS_AUDIO_CTL, 17, id as u64) == 0
 }

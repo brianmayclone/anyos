@@ -1294,7 +1294,9 @@ fn load_and_run_with_args_abi_stdio(
             let app_id = bundle_app_id.as_deref().unwrap_or(name);
             let granted_sensitive =
                 crate::task::permissions::read_stored_perms(uid, app_id).unwrap_or(0);
-            auto | (declared & granted_sensitive)
+            // Camera access is always authorized for a single request
+            // by the desktop broker, never by a persisted permission.
+            auto | (declared & (granted_sensitive | CAP_CAMERA))
         }
     } else {
         let parent_caps = crate::task::scheduler::current_thread_capabilities();

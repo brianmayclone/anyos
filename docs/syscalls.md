@@ -317,9 +317,24 @@ unmaps the region or exits.
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 120 | `audio_write` | buf_ptr, buf_len | bytes_written | Write PCM data to audio output (48kHz 16-bit stereo) |
-| 121 | `audio_ctl` | cmd, arg, value | result | 0 stop caller, 1 set master, 2 get master, 3 global playback, 4 available, 5 caller frames pending, 6 PID by slot, 7 gain by PID, 8 set gain by PID, 9 read input gain, 10 set input gain (arg 0–100). Both input commands return (source << 8) OR actual level, where 1 = microphone, 2 = line in and 0 level = mute. Unsupported returns u32::MAX. Commands 11–16 handle recording (see [capture protocol](../tests/audio/README.md#aufnahmefreigabe)). |
+| 121 | `audio_ctl` | cmd, arg, value | result | 0 stop caller, 1 set master, 2 get master, 3 global playback, 4 available, 5 caller frames pending, 6 PID by slot, 7 gain by PID, 8 set gain by PID, 9 read input gain, 10 set input gain (arg 0–100). Both input commands return (source << 8) OR actual level, where 1 = microphone, 2 = line in and 0 level = mute. Unsupported returns u32::MAX. Commands 11–17 handle recording (see [capture protocol](../tests/audio/README.md#aufnahmefreigabe)). |
 
 Both calls require `CAP_AUDIO`. The output is interleaved S16_LE at 48 kHz. A write accepts up to 16 KiB, always in complete stereo frames. Retry only the remaining suffix. Command 6 takes a slot from 0 through 15 in `arg`. Commands 7 and 8 take a PID in `arg`, and 8 takes a gain from 0 through 100 in `value`. These three commands only expose streams owned by the current UID and return `u32::MAX` for invalid or inaccessible targets. The kernel selects the stream for write, stop and drain using the calling process leader.
+
+## Camera
+
+| # | Name | Args | Return | Description |
+|---|------|------|--------|-------------|
+| 719 | `camera` | operation, output, capacity | bytes or status | Requires `camera` and the foreground desktop session. [Native camera API](../tests/media/README.md#native-camera-api) |
+
+Operation 0 requests one-time access. Operation 1 reads a 16-byte mode.
+Byte 0 selects MJPEG (1) or YUY2 (2). Bytes 1–3 are reserved. Width and
+height are u16 at offsets 4 and 6. The frame interval in 100 ns units and
+maximum frame bytes are u32 at offsets 8 and 12. All fields are little
+endian. Operation 2 consumes one USB payload and returns a complete frame
+only when ready. Operation 3 cancels a pending request or stops the
+caller's stream. Success for 0 and 3 returns zero. Operations 1 and 2
+return zero while pending. All errors return `u32::MAX`.
 
 ## Printing
 

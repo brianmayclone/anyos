@@ -33,10 +33,13 @@ pub const CAP_HYPERVISOR: CapSet = 1 << 15;
 /// Access the user's spooler and release jobs to the configured printer.
 pub const CAP_PRINT: CapSet = 1 << 16;
 
+/// Only authorizes requesting the desktop's per-use camera grant.
+pub const CAP_CAMERA: CapSet = 1 << 17;
+
 // ---- Predefined sets ----
 
 /// All capabilities — for system apps (compositor, terminal, finder).
-pub const CAP_ALL: CapSet = (1 << 17) - 1; // bits 0..16
+pub const CAP_ALL: CapSet = (1 << 18) - 1; // bits 0..17
 
 /// Default for CLI programs spawned from terminal.
 pub const CAP_DEFAULT: CapSet =
@@ -61,7 +64,7 @@ pub const CAP_SENSITIVE: CapSet = CAP_FILESYSTEM
 ///
 /// Recognized names: `all`, `filesystem`, `network`, `audio`, `display`, `device`,
 /// `process`, `pipe`, `shm`, `event`, `compositor`, `system`, `dll`, `thread`,
-/// `manage_perms`, `debug`, `hypervisor`, `print`.
+/// `manage_perms`, `debug`, `hypervisor`, `print`, `camera`.
 /// Unknown names are silently ignored.
 pub fn parse_capabilities(s: &str) -> CapSet {
     let mut caps: CapSet = 0;
@@ -86,6 +89,7 @@ pub fn parse_capabilities(s: &str) -> CapSet {
             "debug" => CAP_DEBUG,
             "hypervisor" => CAP_HYPERVISOR,
             "print" => CAP_PRINT,
+            "camera" => CAP_CAMERA,
             _ => 0,
         };
     }
@@ -238,6 +242,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_SET_PRIORITY => CAP_PROCESS,
 
         syscall::SYS_PRINT_RPC => CAP_PRINT,
+        syscall::SYS_CAMERA => CAP_CAMERA,
 
         // Pipes
         syscall::SYS_PIPE_CREATE
