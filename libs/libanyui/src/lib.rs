@@ -4726,6 +4726,7 @@ pub extern "C" fn anyui_add_status_icon(icon_id: u32, pixels: *const u32) {
 #[no_mangle]
 pub extern "C" fn anyui_remove_status_icon(icon_id: u32) {
     let st = state();
+    st.tray_callbacks.retain(|entry| entry.0 != icon_id);
     compositor::remove_status_icon(st.channel_id, icon_id);
 }
 

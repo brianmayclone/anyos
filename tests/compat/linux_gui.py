@@ -55,6 +55,9 @@ def _build_disk(root, disk, args, prepare, shared=False):
     if getattr(args, "startup_test", False):
         subprocess.run(["cc", "-O2", HERE / "linux_x11_startup.c", "-lxcb", "-o", opt / "xstart"],
                        check=True)
+    if getattr(args, "tray_test", False):
+        subprocess.run(["cc", "-O2", "-static", HERE / "linux_x11_tray.c", "-lxcb", "-lXau",
+                        "-lXdmcp", "-o", opt / "xtray"], check=True)
     if getattr(args, "bulk_test", False):
         subprocess.run(["cc", "-O2", HERE / "linux_x11_bulk.c", "-lxcb", "-o", opt / "xbulk"],
                        check=True)
@@ -236,6 +239,43 @@ def verify_startup(guest):
     print("PASS console exits 0 and 42, Ctrl+C, XCB reconnect and initial display after 122 seconds")
 
 
+def verify_tray(guest, qmp):
+    from qmp_mouse import pointer
+    path = guest.log.with_name("tray.ppm")
+    green, red = bytes.fromhex("10c98b"), bytes.fromhex("ff4050")
+
+    def locate(color, removed=False):
+        for _ in range(60):
+            guest.send(f'screendump "{path}"')
+            header, _, pixels = path.read_bytes().partition(b"\n255\n")
+            check(header == b"P6\n1024 768", "unexpected tray framebuffer")
+            bar = pixels[:24 * 1024 * 3]
+            if removed:
+                if green not in bar and red not in bar:
+                    return
+            elif bar.count(color) == 256:
+                y, x = divmod(bar.index(color) // 3, 1024)
+                return x + 8, y + 8
+            time.sleep(.15)
+        raise TimeoutError("unexpected tray icon state")
+
+    try:
+        guest.enter("lxegui /opt/xtray")
+        guest.wait(rb"LXE_TRAY_EMBEDDED", 30)
+        guest.wait(rb"notifyd: show notification", 15)
+        center = locate(green)
+        guest.screenshot("tray-balloon")
+        with pointer(guest, qmp) as mouse:
+            mouse(center, "left-down", "left-up", (800, 120))
+        guest.wait(rb"LXE_TRAY_CLICK_OK", 10)
+        check(locate(red) == center, "icon moved on update")
+        guest.screenshot("tray-update")
+        locate(red, removed=True)
+        print("PASS XEmbed, notification, click, tray update and cleanup")
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def verify_bulk(guest):
     guest.enter("lxe gui /opt/xbulk")
     for frame, color in enumerate([RED, BLUE, RED]):
@@ -286,6 +326,7 @@ def main():
     cli.add_argument("--randr-test", action="store_true", help="query the LXE display through libXrandr")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
     cli.add_argument("--startup-test", action="store_true", help="test console exits and delayed X11 startup (122 s)")
+    cli.add_argument("--tray-test", action="store_true", help="test a windowless XEmbed client")
     cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
     cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
     args = cli.parse_args()
@@ -314,7 +355,10 @@ def main():
             if args.randr_test:
                 guest.command("lxe apt install -y libxrandr2", 300)
             guest.command("lxe ldconfig")
-    with boot(args, disk) as guest:
+    qmp = str(args.output / "tray.qmp") if args.tray_test else None
+    with boot(args, disk, qmp=qmp) as guest:
+        if args.tray_test:
+            verify_tray(guest, qmp)
         if args.namespace_test or not args.image:
             check(b"NAMESPACE PASS" in guest.command("lxe run /opt/testns"), "namespace tests failed")
         for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK")]:

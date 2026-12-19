@@ -2,6 +2,8 @@
 //! Wire primitives and bounded state for one little-endian X11 connection.
 #[path = "colors.rs"]
 mod colors;
+#[path = "tray.rs"]
+pub(super) mod tray;
 #[path = "fonts.rs"]
 pub(crate) mod fonts;
 #[path = "randr.rs"]
@@ -203,7 +205,7 @@ impl Selections {
             }
             23 => {
                 event[0] = 1;
-                let window = if state.settings_selection(atom) {
+                let window = if state.settings_selection(atom) || (owner.is_none() && state.atom(b"_NET_SYSTEM_TRAY_S0") == Some(atom)) {
                     ROOT
                 } else {
                     owner.map_or(0, |s| s.window)
@@ -810,6 +812,9 @@ impl State {
             },
         );
         self.intern(b"_XSETTINGS_S0");
+        for name in [b"_NET_SYSTEM_TRAY_S0".as_slice(), b"_NET_SYSTEM_TRAY_OPCODE", b"_NET_SYSTEM_TRAY_MESSAGE_DATA", b"_XEMBED"] {
+            self.intern(name);
+        }
         let atom = self.intern(b"_XSETTINGS_SETTINGS");
         self.settings_serial = self.settings_serial.wrapping_add(1);
         let serial = self.settings_serial.to_le_bytes();

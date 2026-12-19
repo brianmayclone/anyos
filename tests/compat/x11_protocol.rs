@@ -1740,3 +1740,39 @@ fn destroyed_window_properties_release_space_and_bad_alloc_keeps_display_alive()
         assert_eq!(word(&reply, 8), u16::from(!matches!(window, 15 | 16)));
     }
 }
+
+#[test]
+fn tray_manager_advertises_embedding_and_bounds_balloon_messages() {
+    use protocol::tray::{Message, Request, icon};
+    let mut state = State::default();
+    state.set_dpi(96);
+    let mut selection = req(23, 0, 8);
+    put32(&mut selection, 4, intern(&mut state, b"_NET_SYSTEM_TRAY_S0", true));
+    let mut owners = protocol::Selections::default();
+    let replies = owners.request(7, &state, 8, &selection, |_| true);
+    assert!(matches!(replies.as_slice(), [protocol::SelectionEvent::Core(7, b)] if id(b,8)==1));
+    let mut dock = req(25, 0, 44);
+    put32(&mut dock, 4, 1);
+    dock[12] = 33;
+    dock[13] = 32;
+    put32(&mut dock, 20, intern(&mut state, b"_NET_SYSTEM_TRAY_OPCODE", true));
+    put32(&mut dock, 32, 123);
+    assert!(matches!(state.tray_request(&dock), Some(Request::Dock(123))));
+    assert_eq!(id(&state.embedded(123, 8), 4), 123);
+    dock[13] = 8;
+    assert!(state.tray_request(&dock).is_none());
+    let mut msg = Message::default();
+    msg.begin(4097, 1000, 1);
+    assert!(msg.append(b"rejected").is_none());
+    msg.begin(3, 1000, 2);
+    msg.cancel(2);
+    assert!(msg.append(b"abc").is_none());
+    msg.begin(3, 50000, 3);
+    assert!(msg.append(&[0xe2,0x82]).is_none());
+    assert_eq!(msg.append(&[0xac,0,0]), Some(("€",30000)));
+    assert!(msg.append(b"again").is_none());
+    let pixels = icon(&[0x80800000; 8], 4, 2, 32);
+    assert_eq!(pixels[0],0);
+    assert_eq!(pixels[128],0x80ff0000);
+    assert_eq!(pixels.iter().filter(|&&p| p!=0).count(),128);
+}

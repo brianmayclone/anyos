@@ -149,8 +149,16 @@ impl View {
     }
 }
 
+struct TrayItem {
+    native: Option<ui::TrayIcon>,
+    pixels: [u32; 256],
+    clicks: Rc<Cell<u8>>,
+    balloon: protocol::tray::Message,
+}
+
 #[derive(Default)]
 struct Display {
+    tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
     base: u32,
     glx: glx::Glx,
@@ -444,6 +452,15 @@ impl Display {
     }
 
     fn send_events(&mut self, fd: u32) -> Result<()> {
+        for (&xid, item) in &self.tray {
+            let surface = self.tree.get(xid)?;
+            let center = (surface.w as i32 / 2, surface.h as i32 / 2);
+            for _ in 0..item.clicks.replace(0) {
+                let root = (surface.x + center.0, surface.y + center.1);
+                input(fd, xid, 4, 1, root, center, 0);
+                input(fd, xid, 5, 1, root, center, 1 << 8);
+            }
+        }
         let selected = self.tree.top;
         for (&xid, view) in &self.views {
             if view.inputs.borrow().is_empty() {
@@ -748,7 +765,7 @@ impl Display {
             send(fd, &event)?;
         }
         self.dirty = true;
-        if xid == self.tree.top {
+        if xid == self.tree.top && !self.tray.contains_key(&xid) {
             self.open()?;
             if activate {
                 Self::set_focus(&self.tree, &mut self.focus, fd, xid, 1)?;
@@ -759,6 +776,14 @@ impl Display {
         }
         self.newly_visible(fd, xid)
     }
+    fn visible(&self) -> bool {
+        !self.views.is_empty()
+            || self
+                .tray
+                .keys()
+                .any(|id| self.tree.get(*id).is_ok_and(|s| s.mapped))
+    }
+
     fn present(&mut self) {
         if !self.dirty {
             return;
@@ -768,6 +793,27 @@ impl Display {
             self.tree.select_top(xid);
             if let Some(pixels) = self.tree.compose(&mut self.pixels) {
                 view.canvas.copy_pixels_from(pixels);
+            }
+        }
+        for (&xid, item) in &mut self.tray {
+            self.tree.select_top(xid);
+            let Ok(s) = self.tree.get(xid) else { continue };
+            if !s.mapped {
+                continue;
+            }
+            if let Some(frame) = self.tree.compose(&mut self.pixels) {
+                let pixels = protocol::tray::icon(frame, s.w as usize, s.h as usize, s.depth);
+                if let Some(icon) = &item.native {
+                    if pixels != item.pixels {
+                        icon.set_pixels(&pixels);
+                    }
+                } else {
+                    let icon = ui::TrayIcon::new(xid, &pixels);
+                    let clicks = item.clicks.clone();
+                    icon.on_click(move || clicks.set(clicks.get().saturating_add(1)));
+                    item.native = Some(icon);
+                }
+                item.pixels = pixels;
             }
         }
         self.tree.select_top(selected);
@@ -812,12 +858,77 @@ impl Display {
                 };
                 self.release_grabs(xid);
                 self.close_view(xid);
+                if let Some(item) = self.tray.get_mut(&xid) {
+                    item.native = None;
+                    item.clicks.set(0);
+                }
                 self.dirty = true;
                 for event in events {
                     send(recipient, &event)?;
                 }
             }
             25 if b.len() == 44 => {
+                if let Some(request) = self.state.tray_request(b) {
+                    use protocol::tray::Request;
+                    match request {
+                        Request::Dock(xid) => {
+                            if !self.tree.roots.contains(&xid) {
+                                return error(3, xid);
+                            }
+                            if !self.tray.contains_key(&xid) && self.tray.len() >= 8 {
+                                return error(11, xid);
+                            }
+                            self.close_view(xid);
+                            self.tray.entry(xid).or_insert_with(|| TrayItem {
+                                native: None,
+                                pixels: [0; 256],
+                                clicks: Rc::new(Cell::new(0)),
+                                balloon: Default::default(),
+                            });
+                            let edge = dpi::scale_size(16, self.desktop.scale);
+                            self.tree.resize(xid, edge, edge)?;
+                            let mut event = self.state.embedded(xid, sys::uptime_ms());
+                            put16(&mut event, 2, seq);
+                            send(fd, &event)?;
+                            self.configure_notify(fd, xid)?;
+                            if self.tree.get(xid)?.mapped {
+                                self.expose(fd, xid)?;
+                            } else {
+                                self.map(fd, xid)?;
+                            }
+                            self.dirty = true;
+                        }
+                        Request::Begin(xid, len, timeout, serial) => {
+                            if let Some(item) = self.tray.get_mut(&xid) {
+                                item.balloon.begin(len, timeout, serial);
+                            }
+                        }
+                        Request::Cancel(xid, serial) => {
+                            if let Some(item) = self.tray.get_mut(&xid) {
+                                item.balloon.cancel(serial);
+                            }
+                        }
+                        Request::Data(xid, data) => {
+                            if let Some(item) = self.tray.get_mut(&xid) {
+                                if let Some((msg, timeout)) = item.balloon.append(data) {
+                                    let title = self
+                                        .state
+                                        .title(xid)
+                                        .and_then(|b| core::str::from_utf8(b).ok())
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or("LXE");
+                                    ui::show_notification(
+                                        title,
+                                        msg,
+                                        item.native.as_ref().map(|_| &item.pixels),
+                                        timeout,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
                 let target = match id(b, 4) {
                     0 => self.pointer_window(),
                     // This display's root XID also denotes InputFocus. WM
@@ -1043,6 +1154,7 @@ impl Display {
                 if self.focus.is_some_and(|(xid, _)| xid == id(b, 4)) {
                     self.focus = None;
                 }
+                self.tray.remove(&id(b, 4));
                 self.tree.remove(id(b, 4));
                 let tree = &self.tree;
                 let valid = |win| win == ROOT || tree.surfaces.contains_key(&win);
@@ -1817,7 +1929,7 @@ pub(super) fn serve(
             }
             index += 1;
         }
-        let visible = clients.iter().any(|c| !c.display.views.is_empty());
+        let visible = clients.iter().any(|c| c.display.visible());
         if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
             for client in &mut clients {
                 client.display.present();
@@ -1826,7 +1938,7 @@ pub(super) fn serve(
                 return Ok(());
             }
             for client in &mut clients {
-                if !client.display.views.is_empty() {
+                if client.display.visible() {
                     SEQUENCE.store(client.sequence, Ordering::Relaxed);
                     client.display.send_events(client.socket.0)?;
                 }

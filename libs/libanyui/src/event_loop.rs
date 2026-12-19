@@ -123,7 +123,7 @@ pub fn run_once() -> u32 {
     crate::theme::refresh_scale_cache();
 
     let st = crate::state();
-    if st.quit_requested || st.windows.is_empty() {
+    if st.quit_requested || (st.windows.is_empty() && st.tray_callbacks.is_empty()) {
         return 0;
     }
 
@@ -227,11 +227,11 @@ pub fn run_once() -> u32 {
     }
 
     // ── Phase 1.05: Dispatch tray icon click events ───────────────
-    // EVT_STATUS_ICON_CLICK uses icon_id in ev[1], not a window_id,
-    // so it would be filtered out by the per-window loop below.
+    // ev[1] is a window ID (zero for windowless clients). The icon ID
+    // is the first argument in both delivery paths.
     for ev in all_events.iter_mut() {
         if ev[0] == compositor::EVT_STATUS_ICON_CLICK {
-            let icon_id = ev[1];
+            let icon_id = ev[2];
             if let Some(&(_, cb, ud)) = st.tray_callbacks.iter().find(|e| e.0 == icon_id) {
                 pending_cbs.push(PendingCallback {
                     sample: None,
@@ -2499,7 +2499,7 @@ pub fn run_once() -> u32 {
 
     // Re-acquire state (callbacks may have modified it)
     let st = crate::state();
-    if st.quit_requested || st.windows.is_empty() {
+    if st.quit_requested || (st.windows.is_empty() && st.tray_callbacks.is_empty()) {
         return 0;
     }
 
