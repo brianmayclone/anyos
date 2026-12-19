@@ -22,7 +22,7 @@ use alloc::{
     string::String,
     vec::Vec,
 };
-use anyos_std::{fs, i18n::t, process};
+use anyos_std::{dock, fs, i18n::t, process};
 use anyui::Widget;
 use apkg::{InstalledEntry, PackageInfo, PkgStatus};
 use catalog::PackageKey;
@@ -72,6 +72,7 @@ struct AppState {
     status: anyui::Label,
     details: anyui::Button,
     progress: anyui::ProgressBar,
+    dock_progress: dock::Progress,
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
@@ -444,12 +445,17 @@ fn install_package(index: usize, remove: bool) {
     poll();
 }
 
-fn show_progress(state: &AppState) {
+fn show_progress(state: &mut AppState) {
     let frame = anyos_std::sys::uptime_ms() / 100 % 12;
     for ring in state.rings.borrow().iter() {
         ring.set_state(frame * 4);
     }
     let percent = progress::read();
+    // The local animation ticks faster than the installer reports progress.
+    let task = percent.map_or(dock::Progress::Busy, |n| dock::Progress::Normal(n * 10));
+    if task != state.dock_progress && dock::set_progress(0, task) {
+        state.dock_progress = task;
+    }
     let phase = if lxe::setting_up() {
         "Installing LXE"
     } else if state.removing {
@@ -578,6 +584,8 @@ fn poll() {
             return;
         }
         state.install = None;
+        dock::set_progress(0, dock::Progress::Hidden);
+        state.dock_progress = dock::Progress::Hidden;
         let active = state.active.take();
         for ring in state.rings.get_mut().drain(..) {
             ring.set_visible(false);
@@ -753,6 +761,7 @@ fn main() {
             android_cached: false,
             opening: Vec::new(),
             install: None,
+            dock_progress: dock::Progress::Hidden,
             installing: String::new(),
             active: None,
             rings: core::cell::RefCell::new(Vec::new()),

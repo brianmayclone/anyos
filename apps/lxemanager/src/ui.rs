@@ -1,5 +1,5 @@
 use crate::{inspect::Installation, state::*, worker};
-use anyos_std::{format, i18n::t, process, String};
+use anyos_std::{dock, format, i18n::t, process, String};
 use core::sync::atomic::Ordering;
 use libanyui_client as ui;
 use ui::Widget;
@@ -384,6 +384,7 @@ impl App {
         self.status
             .set_text(t("You can keep working while this runs."));
         self.bar.set_state(0);
+        dock::set_progress(0, dock::Progress::Busy);
         self.layout();
         worker::spawn(op);
         self.timer_id = ui::set_timer(175, || app().poll());
@@ -391,6 +392,7 @@ impl App {
 
     fn poll(&mut self) {
         if WORKER_DONE.load(Ordering::Acquire) {
+            dock::set_progress(0, dock::Progress::Hidden);
             ui::kill_timer(self.timer_id);
             self.timer_id = 0;
             self.page(ScreenMode::Done);
@@ -434,6 +436,9 @@ impl App {
             return;
         }
         self.last_seq = seq;
+        if pct > 0 {
+            dock::set_progress(0, dock::Progress::Normal(pct * 10));
+        }
         self.bar.set_state(pct);
         self.body.set_text(&format!("{pct}%"));
         self.status.set_text(detail.trim());
