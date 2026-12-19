@@ -254,7 +254,6 @@ int test_d2d(int visible) {
         hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
         if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
         if (!test_dwm(hwnd)) return 162;
-        if (!test_dwrite_layout()) return 233;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};
         if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||
@@ -287,6 +286,7 @@ int test_d2d(int visible) {
         return 114;
     D2_FN(b, 3, void, D2Object **)(b, &copy);
     if (copy != f || D2_DROP(copy) != 3) return 122;
+    if (visible && !test_dwrite_layout(t, b, dc, pixel)) return 233;
     if (D2_END(t, NULL, NULL) != 0x88990001) return 123;
     D2_BEGIN(t);
     D2Object *foreign = NULL;

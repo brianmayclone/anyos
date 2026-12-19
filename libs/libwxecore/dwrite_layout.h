@@ -122,3 +122,75 @@ static const void *const dw_layout[] = {
     DW_X, dw_lines, dw_metrics, DW_X, DW_X, dw_min_width, DW_X, DW_X, DW_X
 };
 #undef DW_X
+
+// ID2D1RenderTarget::DrawTextLayout. Request coverage from the same
+// font service as GetMetrics and blend it into the active D2D target.
+// No GDI mask pointer is shared across the process boundary.
+static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (!l || l->base.methods != dw_layout || (flags & ~15u)) { fail(t, BAD_ARG); return; }
+    if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
+    if (!l->length || !l->width || !l->height) return;
+    DwMetrics metrics;
+    Hr hr = dw_metrics(l, &metrics);
+    if (hr) { fail(t, hr); return; }
+    Matrix m = t->matrix;
+    float det = m.a*m.d - m.b*m.c;
+    if (!det || !__builtin_isfinite(det)) return;
+    unsigned w = dw_limit(l->width*l->scale), h = dw_limit(metrics.height*l->scale);
+    float y0 = origin.y + metrics.top;
+    if (!(flags & 2) && l->wrap == 1 && metrics.width > l->width) {
+        origin.x += metrics.left;
+        w = dw_limit(metrics.width*l->scale);
+    }
+    unsigned rows = 65536/w;
+    if (rows > h) rows = h;
+    uint8_t *mask = HeapAlloc(GetProcessHeap(), 0, rows*w);
+    if (!mask) { fail(t, NO_MEMORY); return; }
+    DwRequest r = { .flags = 0x800 | (l->wrap == 1 ? 0x20 : 0x10) |
+                            (l->align == 1 ? 2 : l->align == 2 ? 1 : 0),
+                    .size = dw_size(l->size*l->scale), .width = w, .height = h,
+                    .mask = (uintptr_t)mask };
+    Handle dc = GetDC(0);
+    for (unsigned top = 0; top < h; top += rows) {
+        unsigned count = h-top < rows ? h-top : rows;
+        r.top = top;
+        r.rows = count;
+        if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, dw_string(l), l->length, &r)) {
+            fail(t, 0x80004005);
+            break;
+        }
+        Box band = {origin.x, y0 + top/l->scale, origin.x + w/l->scale, y0 + (top+count)/l->scale};
+        Rect rect = bounds(t, band);
+        for (int y = rect.t; y < rect.b; ++y) {
+            float v = (y+.5f)*96/t->dpi.y - m.y;
+            Pixel *row = t->pixels + y*t->pitch;
+            for (int x = rect.l; x < rect.r; ++x) {
+                float u = (x+.5f)*96/t->dpi.x - m.x;
+                float px = (m.d*u-m.c*v)/det, py = (m.a*v-m.b*u)/det;
+                if ((flags & 2) && (py < origin.y || py >= origin.y+l->height)) continue;
+                float sx = (px-origin.x)*l->scale, sy = (py-y0)*l->scale;
+                if (!(sx >= 0 && sx < w && sy >= top && sy < top+count)) continue;
+                unsigned alpha = mask[((unsigned)sy-top)*w + (unsigned)sx];
+                if (alpha <= 1) continue;
+                if (t->text_aa == 3) alpha = alpha >= 128 ? 255 : 0;
+                Pixel src = pack(b->color, b->props.opacity*alpha/255, 0);
+                row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
+            }
+        }
+        if (top + count >= r.bottom) break;
+    }
+    HeapFree(GetProcessHeap(), 0, mask);
+}
+
+static void dw_draw_text(Target *t, const uint16_t *text, unsigned n, DwFormat *f,
+                         const Box *rect, Brush *b, unsigned flags, unsigned mode) {
+    if (!rect || mode > 2) { fail(t, BAD_ARG); return; }
+    DwFormat *layout;
+    Hr hr = dw_gdi_layout(NULL, text, n, f, rect->r-rect->l, rect->b-rect->t,
+                          t->dpi.y/96, NULL, mode != 1, &layout);
+    if (hr) { fail(t, hr); return; }
+    dw_draw_layout(t, (Point){rect->l, rect->t}, layout, b, flags);
+    release(&layout->base);
+}

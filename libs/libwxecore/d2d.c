@@ -779,6 +779,7 @@ static const void *const brush_methods[] = {
     query, retain, release, get_factory, set_opacity, set_brush_matrix,
     get_opacity, get_brush_matrix, set_color, get_color
 };
+#include "dwrite.h"
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
@@ -786,7 +787,7 @@ static const void *const brush_methods[] = {
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
-    draw_bitmap, unsupported_draw, unsupported_draw, unsupported_draw, \
+    draw_bitmap, dw_draw_text, dw_draw_layout, unsupported_draw, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
     set_tags, get_tags, unsupported_draw, unsupported_draw, flush, unsupported_draw, unsupported_draw, \
@@ -915,4 +916,3 @@ static const void *const context_methods[] = {
     unsupported_draw, unsupported_draw, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };
-#include "dwrite.h"

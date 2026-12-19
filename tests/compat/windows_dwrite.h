@@ -29,7 +29,8 @@ static int test_dwrite(void) {
     return D2_DROP(t) == 0;
 }
 
-static int test_dwrite_layout(void) {
+static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
+                              unsigned (*pixel)(uintptr_t, int, int)) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned layout[] = {0x53737037,0x410b6d14,0x180bfe9b,0x6109b72b};
     unsigned (*make)(unsigned, const void *, D2Object **) =
@@ -52,5 +53,20 @@ static int test_dwrite_layout(void) {
         D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, NULL, 0, &count) != 0x8007007a || count != 1 ||
         D2_FN(l, 59, unsigned, void *, unsigned, unsigned *)(l, &line, 1, &count) || line.length != 9 ||
         D2_FN(l, 28, unsigned, float)(l, width) || D2_FN(l, 60, unsigned, void *)(l, &m) || m.lines != 2) return 0;
-    return D2_DROP(l) == 0;
+    typedef struct { float x, y; } Origin;
+    float blue[] = {0, 0, 1, 1}, area[] = {112, 8, 205, 48};
+    D2_BEGIN(target);
+    D2_FN(target, 47, void, float *)(target, blue);
+    D2_FN(target, 28, void, Origin, D2Object *, D2Object *, unsigned)
+        (target, (Origin){8, 8}, l, brush, 2);
+    D2_FN(target, 27, void, const void *, unsigned, D2Object *, void *, D2Object *, unsigned, unsigned)
+        (target, L"Text", 4, l, area, brush, 0, 0);
+    if (D2_END(target, NULL, NULL)) return 0;
+    unsigned left = 0, right = 0;
+    for (int y = 8; y < 48; y += 2)
+        for (int x = 8; x < 48; x += 2) {
+            left += pixel(dc, x, y) != 0xff0000;
+            right += pixel(dc, x + 104, y) != 0xff0000;
+        }
+    return D2_DROP(l) == 0 && left > 5 && right > 5 && pixel(dc, 0, 0) == 0xff0000;
 }
