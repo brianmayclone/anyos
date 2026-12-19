@@ -5,7 +5,7 @@
 __declspec(dllimport) uintptr_t GetDC(uintptr_t);
 uint32_t *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 void wxe_dc_dirty(uintptr_t);
-int GdiFlush(void);
+int wxe_dc_present(uintptr_t);
 
 typedef struct {
     unsigned width, height, numerator, denominator, format, scan, scaling;
@@ -85,7 +85,7 @@ static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
             }
             tex_finish(src,TEX_RENDER);
             wxe_dc_dirty(s->dc);
-            if (s->dc == GetDC(0) && !GdiFlush()) hr = INVALID_CALL;
+            if (!wxe_dc_present(s->dc)) hr = INVALID_CALL;
             if (!hr) __atomic_add_fetch(&s->frames,1,__ATOMIC_RELEASE);
         }
     }

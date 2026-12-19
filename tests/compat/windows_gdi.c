@@ -52,6 +52,7 @@ int HeapFree(Handle heap, unsigned flags, void *p) {
   return 1;
 }
 static Handle visible = 42;
+static Handle sibling;
 int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
   if (hwnd != visible)
     return 0;
@@ -67,7 +68,10 @@ Handle wxe_class_background(Handle id) {
 Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
 static const Handle child_dc_id = 0x40000005;
 static unsigned child_frames;
-Handle GetDC(Handle id) { return id == child_dc_id ? id : (!id || id == visible) ? visible : 0; }
+Handle GetDC(Handle id) {
+  if (!id) return visible;
+  return id == child_dc_id || id == sibling || id == visible ? id : 0;
+}
 int WxeControlPixels(Handle id, unsigned w, unsigned h, const Color *data) {
   assert(id == child_dc_id && w == 6 && h == 4 && data[0] == 0xff0000);
   child_frames++;
@@ -85,17 +89,17 @@ static int check_monitor(Handle id, Handle dc, const Rect *rect, intptr_t param)
   return 1;
 }
 int GetClientRect(Handle id, Rect *out) {
-  assert(id == visible || id == child_dc_id);
+  assert(id == visible || id == child_dc_id || id == sibling);
   *out = (Rect){0, 0, 6, 4};
   return 1;
 }
 int SetDIBitsToDevice(Handle id, int x, int y, unsigned w, unsigned h, int sx,
                       int sy, unsigned first, unsigned n, const void *bits,
                       const Header *info, unsigned usage) {
-  assert(id == 42 && !x && !y && !sx && !sy && !first && !usage);
+  assert((id == 42 || id == 43) && !x && !y && !sx && !sy && !first && !usage);
   assert(w == 6 && h == 4 && n == h && info->width == 6 && info->height == -4 &&
          info->depth == 32);
-  assert(((const Color *)bits)[0] == 0xff0000);
+  assert(((const Color *)bits)[0] == (id == 42 ? 0xff0000 : 0x563412));
   frames++;
   return h;
 }
@@ -357,6 +361,12 @@ int main(void) {
   assert(SetDCPenColor(43, 0x334455) == 0);
   assert(FillRect(43, &(Rect){0, 0, 2, 2}, GetStockObject(18)));
   assert(GetPixel(43, 0, 0) == 0x123456);
+  sibling = 42;
+  assert(BeginPaint(42, &ps) == 42 && !context(44));
+  assert(SetPixel(42, 0, 0, 255) == 255);
+  assert(GdiFlush() && frames == 3);
+  assert(GdiFlush() && frames == 3);
+  sibling = 0;
   wxe_gdi_destroy(43);
   visible = 42;
   assert(pixels == 24 && GetPixel(42, 3, 2) == 0xff0000);

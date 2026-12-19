@@ -41,7 +41,7 @@ Handle SelectObject(Handle, Handle);
 int DeleteObject(Handle);
 int DeleteDC(Handle);
 int StretchBlt(Handle, int, int, int, int, Handle, int, int, int, int, unsigned);
-int GdiFlush(void);
+int wxe_dc_present(Handle);
 Pixel *wxe_dc_pixels(Handle, int *, int *, int *);
 
 enum {
@@ -381,7 +381,7 @@ static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
             if (r.r > w || r.b > h ||
                 !StretchBlt(t->dest, r.l, r.t, r.r-r.l, r.b-r.t, t->dc,
                             0, 0, t->size.w, t->size.h, 0x00cc0020) ||
-                (t->dest == GetDC(0) && !GdiFlush()))
+                !wxe_dc_present(t->dest))
                 fail(t, LOST);
         }
     }

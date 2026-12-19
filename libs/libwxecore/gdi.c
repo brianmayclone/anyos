@@ -211,7 +211,9 @@ void wxe_gdi_destroy(Handle id) {
 // Only registered guest children in the control range receive a DC.
 static int child_dc(Handle id) { return id >= 0x40000000 && id < 0x7ffe0000; }
 static int is_display_dc(Handle id) {
-  return child_dc(id) ? GetDC(id) == id : GetDC(0) == id;
+  // GetDC(NULL) only identifies the default window. Validate other HWNDs
+  // against the calling thread, including older top-level siblings.
+  return id && GetDC(id == UINT32_MAX ? 0 : id) == id;
 }
 static Context *context(Handle id) {
   if (!id)
@@ -316,7 +318,7 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
-static int flush_surface(Handle id) {
+int wxe_dc_present(Handle id) {
   Surface *slot = find_surface(id);
   if (!slot || !slot->dc.dirty)
     return 1;
@@ -335,7 +337,15 @@ static int flush_surface(Handle id) {
   slot->dc.dirty = 0;
   return 1;
 }
-EXPORT int GdiFlush(void) { return flush_surface(GetDC(0)); }
+EXPORT int GdiFlush(void) {
+  int ok = 1;
+  for (unsigned i = 0; i < 64; ++i) {
+    Handle id = __atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE);
+    if (id && id != UINTPTR_MAX && is_display_dc(id) && !wxe_dc_present(id))
+      ok = 0;
+  }
+  return ok;
+}
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -364,10 +374,10 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {
   return ps && window && ps->dc && find_surface(ps->dc) && GetDC(window) == ps->dc &&
-         flush_surface(ps->dc);
+         wxe_dc_present(ps->dc);
 }
 EXPORT int ReleaseDC(Handle window, Handle id) {
-  return id && GetDC(window) == id && flush_surface(id);
+  return id && GetDC(window) == id && wxe_dc_present(id);
 }
 EXPORT int GetDeviceCaps(Handle id, int index) {
   // Querying monitor DPI before CreateWindow must not allocate a bitmap.
