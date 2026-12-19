@@ -392,30 +392,7 @@ static int identifier(const Unit **q, Unit *out) {
 }
 
 // _Columns supplies the schema, including the biased integer fields.
-static int prepare(struct Database *db, struct View *v, const Unit *q) {
-    if (!keyword(&q, "SELECT"))
-        return 0;
-    spaces(&q);
-    const Unit *fields = q;
-    unsigned count = 0;
-    Unit name[64], table[64];
-    if (*q == '*')
-        ++q;
-    else
-        for (;;) {
-            if (++count > MAX_FIELDS || !identifier(&q, name))
-                return 0;
-            if (*q == '.') {
-                ++q;
-                if (!identifier(&q, name))
-                    return 0;
-            }
-            if (*q != ',')
-                break;
-            ++q;
-        }
-    if (!keyword(&q, "FROM") || !identifier(&q, table) || *q)
-        return 0;
+static int open_table(struct Database *db, struct View *v, const Unit *table) {
     unsigned id = table_id(db, table);
     if (!id)
         return 0;
@@ -440,7 +417,7 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
     if (!total || !stream(db, table, &v->data) || v->data.n % width)
         return 0;
     v->rows = v->data.n / width;
-    v->fields = count ? count : total;
+    v->fields = total;
     unsigned off = 0;
     for (unsigned i = 0; i < total; ++i) {
         if (!v->columns[i].width)
@@ -449,6 +426,166 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
         off += v->columns[i].width * v->rows;
         v->projection[i] = i;
     }
+    return 1;
+}
+
+struct JoinField {
+    unsigned side, index;
+};
+
+// Resolve a fully qualified column. Unqualified columns in a multi-table
+// query are rejected rather than silently selecting the wrong table.
+static int join_field(struct Database *db, const Unit **q, Unit tables[2][64],
+                      struct View inputs[2], struct JoinField *out) {
+    Unit name[64];
+    if (!identifier(q, name) || **q != '.')
+        return 0;
+    unsigned side = compare(name, tables[0]) ? 1 : 0;
+    if (side && compare(name, tables[1]))
+        return 0;
+    ++*q;
+    if (!identifier(q, name))
+        return 0;
+    for (unsigned i = 0; i < inputs[side].fields; ++i) {
+        if (matches(db, inputs[side].columns[i].name, name)) {
+            *out = (struct JoinField){side, i};
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static unsigned key_at(struct View *v, unsigned index, unsigned row) {
+    const struct Column *col = &v->columns[index];
+    const Byte *p = v->data.p + col->offset + row * col->width;
+    return col->width == 2 ? u16(p) : u32(p);
+}
+
+// Materialize the projection in the same column-major layout as a native
+// MSI stream. Limit both the comparison work and the result size in case
+// the query has many duplicate keys. Equal string IDs share the same pool.
+static int join_rows(struct Database *db, struct View *out, struct View input[2],
+                     struct JoinField *columns, const unsigned key[2]) {
+    const struct Column *left = &input[0].columns[key[0]], *right = &input[1].columns[key[1]];
+    if (left->width != right->width || left->text != right->text ||
+        (input[0].rows && input[1].rows > 4 * LIMIT / input[0].rows))
+        return 0;
+    unsigned width = 0;
+    for (unsigned i = 0; i < out->fields; ++i) {
+        out->columns[i] = input[columns[i].side].columns[columns[i].index];
+        width += out->columns[i].width;
+        out->projection[i] = i;
+    }
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        unsigned matched = 0;
+        for (unsigned a = 0; a < input[0].rows; ++a) {
+            unsigned x = key_at(&input[0], key[0], a);
+            if (!x)
+                continue;
+            if (left->text && x >= db->pool.n / 4)
+                return 0;
+            for (unsigned b = 0; b < input[1].rows; ++b) {
+                unsigned y = key_at(&input[1], key[1], b);
+                if (right->text && y >= db->pool.n / 4)
+                    return 0;
+                if (x != y)
+                    continue;
+                if (pass) {
+                    for (unsigned i = 0; i < out->fields; ++i) {
+                        struct View *v = &input[columns[i].side];
+                        struct Column *c = &v->columns[columns[i].index];
+                        unsigned row = columns[i].side ? b : a;
+                        const Byte *src = v->data.p + c->offset + row * c->width;
+                        Byte *dst = out->data.p + out->columns[i].offset + matched * c->width;
+                        for (unsigned j = 0; j < c->width; ++j)
+                            dst[j] = src[j];
+                    }
+                }
+                if (++matched > 16 * LIMIT / width)
+                    return 0;
+            }
+        }
+        if (!pass) {
+            out->rows = matched;
+            out->data.n = matched * width;
+            out->data.p = allocate(out->data.n ? out->data.n : 1);
+            if (!out->data.p)
+                return 0;
+            unsigned offset = 0;
+            for (unsigned i = 0; i < out->fields; ++i) {
+                out->columns[i].offset = offset;
+                offset += matched * out->columns[i].width;
+            }
+        }
+    }
+    return 1;
+}
+
+static int prepare_join(struct Database *db, struct View *out, const Unit *fields,
+                        unsigned count, Unit tables[2][64], const Unit *q) {
+    if (!count || !identifier(&q, tables[1]) || !compare(tables[0], tables[1]) ||
+        !keyword(&q, "WHERE"))
+        return 0;
+    struct View *input = allocate(2 * sizeof(*input));
+    if (!input)
+        return 0;
+    struct JoinField columns[MAX_FIELDS], a, b;
+    int ok = 0;
+    if (!open_table(db, &input[0], tables[0]) || !open_table(db, &input[1], tables[1]))
+        goto done;
+    for (unsigned i = 0; i < count; ++i) {
+        if (i)
+            ++fields;
+        if (!join_field(db, &fields, tables, input, &columns[i]))
+            goto done;
+    }
+    if (!join_field(db, &q, tables, input, &a) || *q++ != '=' ||
+        !join_field(db, &q, tables, input, &b) || *q || a.side == b.side)
+        goto done;
+    unsigned key[2];
+    key[a.side] = a.index;
+    key[b.side] = b.index;
+    out->fields = count;
+    ok = join_rows(db, out, input, columns, key);
+done:
+    discard(input[0].data.p);
+    discard(input[1].data.p);
+    discard(input);
+    return ok;
+}
+
+static int prepare(struct Database *db, struct View *v, const Unit *q) {
+    if (!keyword(&q, "SELECT"))
+        return 0;
+    spaces(&q);
+    const Unit *fields = q;
+    unsigned count = 0;
+    Unit name[64], tables[2][64];
+    Unit *table = tables[0];
+    if (*q == '*')
+        ++q;
+    else
+        for (;;) {
+            if (++count > MAX_FIELDS || !identifier(&q, name))
+                return 0;
+            if (*q == '.') {
+                ++q;
+                if (!identifier(&q, name))
+                    return 0;
+            }
+            if (*q != ',')
+                break;
+            ++q;
+        }
+    if (!keyword(&q, "FROM") || !identifier(&q, table))
+        return 0;
+    if (*q == ',')
+        return prepare_join(db, v, fields, count, tables, q + 1);
+    if (*q || !open_table(db, v, table))
+        return 0;
+    unsigned total = v->fields;
+    if (count)
+        v->fields = count;
     for (unsigned i = 0; i < count; ++i) {
         if (i)
             ++fields;

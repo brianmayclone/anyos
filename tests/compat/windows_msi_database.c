@@ -79,6 +79,11 @@ static void check(unsigned db, const Unit *sql, unsigned expected, unsigned kind
                 ExitProcess(18);
             found++;
         }
+        if (kind == 4) {
+            size = 256;
+            if (MsiRecordGetStringW(row, 2, value, &size) || !size || !same(name, value))
+                ExitProcess(72);
+        }
         if (kind == 2 || kind == 3) {
             size = 256;
             if (MsiRecordGetStringW(row, kind == 2 ? 6 : 2, value, &size) || !size)
@@ -180,6 +185,15 @@ void mainCRTStartup(void) {
           L"SELECT `FeatureComponents`.`Feature_`, `FeatureComponents`.`Component_` FROM "
           L"`FeatureComponents`",
           LINKS, 3);
+    check(db,
+          L"SELECT `Feature`.`Feature`, `FeatureComponents`.`Feature_` FROM "
+          L"`FeatureComponents`, `Feature` WHERE `Feature`.`Feature`=`FeatureComponents`.`Feature_`",
+          LINKS, 4);
+    if (!MsiDatabaseOpenViewW(db, L"SELECT A.x FROM Feature, FeatureComponents "
+                                   L"WHERE Feature.Feature=FeatureComponents.Feature_", &v) || v ||
+        !MsiDatabaseOpenViewW(db, L"SELECT Feature.Title FROM Feature, FeatureComponents "
+                                   L"WHERE Feature.Feature=Feature.Title", &v) || v)
+        ExitProcess(73);
     if (MsiCloseHandle(db) || MsiCloseHandle(db) != 6)
         ExitProcess(5);
     ExitProcess(0);
