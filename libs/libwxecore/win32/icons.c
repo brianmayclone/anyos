@@ -567,3 +567,37 @@ uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
 }
 
 #include "notify.h"
+
+#ifdef _M_X64
+// Composite an image-list entry into the toolbar's private ARGB frame.
+// Holding an image reference keeps removal from invalidating the pixels.
+void wxe_toolbar_icon(uintptr_t h, int index, u32 *pixels, int width, int height,
+                      int left, int top, int right, int bottom, int enabled) {
+    lock();
+    ImageList *list = lookup_list(h);
+    Icon *i = list && index >= 0 && index < list->count ? (*entry_at(list, index))->image : NULL;
+    if (i)
+        __atomic_add_fetch(&i->refs, 1, __ATOMIC_RELAXED);
+    unlock();
+    if (!i)
+        return;
+    int x0 = (left + right - (int)i->width) / 2;
+    int y0 = (top + bottom - (int)i->height) / 2;
+    for (int y = top; y < bottom && y < height; ++y) {
+        if ((u32)(y - y0) >= i->height)
+            continue;
+        for (int x = left; x < right && x < width; ++x) {
+            if ((u32)(x - x0) >= i->width)
+                continue;
+            u32 src = i->pixels[(y - y0) * i->width + x - x0];
+            u32 *dst = pixels + y * width + x;
+            unsigned a = (src >> 24) / (enabled ? 1 : 2);
+            u32 out = 0xff000000;
+            for (int shift = 0; shift < 24; shift += 8)
+                out |= ((((src >> shift) & 255) * a + ((*dst >> shift) & 255) * (255-a) + 127) / 255) << shift;
+            *dst = out;
+        }
+    }
+    release(i);
+}
+#endif
