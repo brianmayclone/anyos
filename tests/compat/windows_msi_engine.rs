@@ -186,3 +186,35 @@ fn conditional_component() {
     broken[pos + 1] = b'X';
     assert!(msi::parse(&broken).is_none());
 }
+
+#[test]
+#[ignore = "WXE_TEST_FOLDERS_MSI from windows_msi_folders.wxs"]
+fn explicit_directories() {
+    use msi::transaction::{transaction_with_publish, CANCEL, CHANGED};
+    let data = std::fs::read(std::env::var("WXE_TEST_FOLDERS_MSI").unwrap()).unwrap();
+    let pkg = msi::parse(&data).unwrap();
+    assert_eq!(pkg.folders, ["Assets/Cache"]);
+    let root = std::env::temp_dir().join(format!("msi-folders-{}", std::process::id()));
+    let dir = root.to_str().unwrap();
+    let run = |remove, proceed, publish| {
+        transaction_with_publish(dir, &pkg.files, &pkg.folders, remove, |_| proceed, || publish)
+    };
+    for bad in ["../outside", ".wxe-msi", "hello.txt", "assets/Other"] {
+        assert!(transaction_with_publish(dir, &pkg.files, &[bad.into()], false, |_| true, || true).is_err());
+        assert!(!root.exists());
+    }
+    assert_eq!(run(false, false, true), Err(CANCEL));
+    assert!(!root.exists());
+    run(false, true, true).unwrap();
+    let cache = root.join("Assets/Cache");
+    assert!(cache.is_dir());
+    let saved = cache.join("user.txt");
+    std::fs::write(&saved, b"saved").unwrap();
+    assert_eq!(run(true, true, true), Err(CHANGED));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"saved");
+    std::fs::remove_file(saved).unwrap();
+    assert!(run(true, true, false).is_err());
+    assert!(cache.is_dir());
+    run(true, true, true).unwrap();
+    assert!(!root.exists());
+}

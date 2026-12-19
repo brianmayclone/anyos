@@ -57,18 +57,20 @@ fn write(path: &str, bytes: &[u8]) -> bool {
     false
 }
 
+#[cfg(test)]
 pub(crate) fn transaction(
     dir: &str,
     files: &[(alloc::string::String, Vec<u8>)],
     remove: bool,
     progress: impl FnMut(usize) -> bool,
 ) -> Result<(), &'static str> {
-    transaction_with_publish(dir, files, remove, progress, || true)
+    transaction_with_publish(dir, files, &[], remove, progress, || true)
 }
 
-pub(super) fn transaction_with_publish(
+pub(crate) fn transaction_with_publish(
     dir: &str,
     files: &[(alloc::string::String, Vec<u8>)],
+    explicit: &[alloc::string::String],
     remove: bool,
     mut progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
@@ -79,15 +81,19 @@ pub(super) fn transaction_with_publish(
     let mut folders = BTreeMap::new();
     let mut entries: BTreeMap<_, (alloc::string::String, bool)> = BTreeMap::new();
     folders.insert(alloc::string::String::from(dir), 0usize);
-    for (name, _) in files {
+    for (name, directory) in files
+        .iter()
+        .map(|(name, _)| (name, false))
+        .chain(explicit.iter().map(|name| (name, true)))
+    {
         if dir.len() + 1 + name.len() > 255 {
             return Err(UNSUPPORTED);
         }
         let mut parent = alloc::string::String::from(dir);
         let mut parts = name.split('/').peekable();
         while let Some(part) = parts.next() {
-            let folder = parts.peek().is_some();
-            if !super::safe_leaf(part) && !(name == RECEIPT && part == RECEIPT) {
+            let folder = directory || parts.peek().is_some();
+            if !super::safe_leaf(part) && !(!directory && name == RECEIPT && part == RECEIPT) {
                 return Err(UNSUPPORTED);
             }
             let path = format!("{parent}/{part}");

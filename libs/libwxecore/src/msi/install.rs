@@ -58,6 +58,7 @@ pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &
         name,
         directory,
         mut files,
+        folders,
         ..
     } = super::parse(&input).ok_or(UNSUPPORTED)?;
     let base = format!("{drive}/Program Files (x86)");
@@ -72,10 +73,17 @@ pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &
     let action = if remove { "Remove" } else { "Install" };
     println!("WXE MSI: {} {} in {}", action, name, dir);
     if !desktop {
-        transaction(&dir, &files, remove, |i| {
-            println!("WXE MSI: {} / {}", i + 1, files.len());
-            true
-        })?;
+        transaction_with_publish(
+            &dir,
+            &files,
+            &folders,
+            remove,
+            |i| {
+                println!("WXE MSI: {} / {}", i + 1, files.len());
+                true
+            },
+            || true,
+        )?;
         println!("WXE MSI: completed");
         return Ok(());
     }
@@ -121,16 +129,23 @@ pub fn run(drive: &str, path: &str, remove: bool, desktop: bool) -> Result<(), &
         return Ok(());
     }
     start.set_enabled(false);
-    let result = transaction(&dir, &files, remove, |i| {
-        bar.set_state((100 * i / files.len()) as u32);
-        message.set_text(if i + 1 == files.len() {
-            "Finishing…"
-        } else {
-            &files[i].0
-        });
-        ui::run_once();
-        ACTION.load(Ordering::Acquire) == 1
-    });
+    let result = transaction_with_publish(
+        &dir,
+        &files,
+        &folders,
+        remove,
+        |i| {
+            bar.set_state((100 * i / files.len()) as u32);
+            message.set_text(if i + 1 == files.len() {
+                "Finishing…"
+            } else {
+                &files[i].0
+            });
+            ui::run_once();
+            ACTION.load(Ordering::Acquire) == 1
+        },
+        || true,
+    );
     if result == Err(CANCEL) {
         return Ok(());
     }

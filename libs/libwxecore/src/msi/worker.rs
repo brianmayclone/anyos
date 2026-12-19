@@ -330,6 +330,7 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
     transaction_with_publish(
         &dir,
         &package.files,
+        &package.folders,
         op == 2,
         |_| true,
         || {

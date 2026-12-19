@@ -40,6 +40,7 @@ pub struct Package {
     pub features: Vec<(String, bool)>,
     pub advertised: Vec<String>,
     pub directory: String,
+    pub folders: Vec<String>,
     pub files: Vec<(String, Vec<u8>)>,
 }
 
@@ -326,14 +327,39 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
     data.is_empty().then_some(out)
 }
 
-/// Resolve each file-only component into a single new application tree.
+/// Resolve a Directory row under the same application root as every file.
+/// A dot aliases its parent, never a path supplied by the caller.
+fn relative_dir<'a>(
+    tree: &BTreeMap<&'a str, (&'a str, &'a str)>,
+    mut dir: &'a str,
+    root: &mut Option<&'a str>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    for _ in 0..16 {
+        if dir == "ProgramFilesFolder" { break; }
+        let &(parent, name) = tree.get(dir)?;
+        if name != "." {
+            parts.push(target_name(name, true)?);
+        }
+        dir = parent;
+    }
+    if dir != "ProgramFilesFolder" { return None; }
+    let base = parts.pop()?;
+    if *root.get_or_insert(base) != base { return None; }
+    parts.reverse();
+    Some(parts.join("/"))
+}
+
+type ComponentPaths<'a> = BTreeMap<&'a str, (String, &'a str, bool)>;
+
+/// Resolve each component into a single new application tree.
 /// The MSI Directory identifiers are references, never filesystem names.
 fn targets<'a>(
     db: &Streams,
     pool: &[&'a str],
     selected: &BTreeMap<&str, bool>,
     components: &[(&str, Option<bool>)],
-) -> Option<(String, BTreeMap<&'a str, (String, &'a str, bool)>)> {
+) -> Option<(String, ComponentPaths<'a>, Vec<String>)> {
     let text = |b: &[u8], i: usize| pool.get(word(b, i)?).copied();
     let feature = db.get("!Feature")?;
     let links = db.get("!FeatureComponents")?;
@@ -399,30 +425,27 @@ fn targets<'a>(
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
-        let mut dir = text(comp, 2 * (2 * count + r))?;
-        let mut parts = Vec::new();
-        for _ in 0..16 {
-            if dir == "ProgramFilesFolder" {
-                break;
-            }
-            let &(parent, name) = tree.get(dir)?;
-            parts.push(target_name(name, true)?);
-            dir = parent;
-        }
-        if dir != "ProgramFilesFolder" {
-            return None;
-        }
-        let base = parts.pop()?;
-        if *root.get_or_insert(base) != base {
-            return None;
-        }
-        parts.reverse();
-        paths.insert(id, (parts.join("/"), key, active));
+        let dir = text(comp, 2 * (2 * count + r))?;
+        paths.insert(id, (relative_dir(&tree, dir, &mut root)?, key, active));
     }
     if !members.is_empty() {
         return None;
     }
-    Some((root?.into(), paths))
+    let mut folders = alloc::collections::BTreeSet::new();
+    if let Some(table) = db.get("!CreateFolder") {
+        let n = table.len() / 4;
+        if n > 16384 || table.len() != 4 * n { return None; }
+        let mut keys = alloc::collections::BTreeSet::new();
+        for r in 0..n {
+            let dir = text(table, 2 * r)?;
+            let component = text(table, 2 * (n + r))?;
+            if !keys.insert((dir, component)) { return None; }
+            let (_, _, active) = paths.get(component)?;
+            let path = relative_dir(&tree, dir, &mut root)?;
+            if *active && !path.is_empty() { folders.insert(path); }
+        }
+    }
+    Some((root?.into(), paths, folders.into_iter().collect()))
 }
 
 fn product_code(code: &str) -> bool {
@@ -450,6 +473,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!_StringPool"
                     | "!Property"
                     | "!Directory"
+                    | "!CreateFolder"
                     | "!CustomAction"
                     | "!Registry"
                     | "!RegLocator"
@@ -490,6 +514,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let preview = sequence::cost(db, options, true)?;
     let mut install = false;
     let mut finalized = false;
+    let mut create_folders = false;
+    let mut remove_folders = false;
     let mut publish = false;
     let mut unpublish = false;
     for step in sequence::steps(db, &pool)? {
@@ -506,6 +532,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             }
             "CostFinalize" => finalized = true,
             "AppSearch" if !finalized => {}
+            "RemoveFolders" if finalized && !install => remove_folders = true,
+            "CreateFolders" if finalized && !install => create_folders = true,
             "RemoveRegistryValues" if !install => unpublish = true,
             "WriteRegistryValues" if install => publish = true,
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
@@ -556,13 +584,23 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
     }
-    let (directory, paths) = targets(db, &pool, &selection, &preview.components)?;
+    if db.get("!CreateFolder").is_some_and(|t| !t.is_empty()) && !(remove_folders && create_folders) {
+        return None;
+    }
+    let (directory, paths, folders) = targets(db, &pool, &selection, &preview.components)?;
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
     if registry_rows && (!options.registry || !publish || !unpublish) {
         return None;
     }
     let mut installed = BTreeMap::new();
     let mut missing = paths.clone();
+    if let Some(table) = db.get("!CreateFolder") {
+        // A null KeyPath can designate the component directory itself.
+        for r in 0..table.len()/4 {
+            let owner = text(table, table.len()/2 + 2*r)?;
+            if paths.get(owner)?.1.is_empty() { missing.remove(owner); }
+        }
+    }
     let media = db.get("!Media")?;
     if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
         return None;
@@ -667,6 +705,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             .map(|(id, active)| (id.into(), active))
             .collect(),
         directory,
+        folders,
         files,
     })
 }
