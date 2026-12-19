@@ -19,7 +19,7 @@ pub fn set_volume(_vol: u8) {}
 
 /// Returns the default master volume used by the software mixer.
 pub fn get_volume() -> u8 {
-    mixer::master_volume()
+    100
 }
 
 /// No hardware audio backend is available yet on ARM64.

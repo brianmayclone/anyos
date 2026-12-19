@@ -322,15 +322,12 @@ pub fn sys_audio_write(buf_ptr: u64, buf_len: u32) -> u32 {
     if buf_ptr == 0 || buf_len == 0 {
         return 0;
     }
-    // Validate the whole PCM range is mapped, then pass it straight to the audio
-    // driver (which copies it into its ring buffer). Preserves the original
-    // full-length write while preventing an unmapped page from faulting.
-    if !is_user_range_accessible(buf_ptr, buf_len as u64) {
-        return 0;
-    }
-    let data =
-        unsafe { core::slice::from_raw_parts(buf_ptr as usize as *const u8, buf_len as usize) };
-    crate::drivers::audio::write_pcm(data) as u32
+    // Copy before acquiring the mixer lock. Writes are bounded by one FIFO
+    // and may be partial, as with the original DMA ring.
+    const MAX_PCM: usize = 16 * 1024;
+    let n = (buf_len as usize).min(MAX_PCM) & !3;
+    let Some(pcm) = copy_user_bytes(buf_ptr, n, MAX_PCM) else { return 0; };
+    crate::drivers::audio::mixer::write(&pcm) as u32
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -340,16 +337,20 @@ pub fn sys_audio_write(_buf_ptr: u64, _buf_len: u32) -> u32 {
 
 /// SYS_AUDIO_CTL: Audio control operations.
 /// arg1 = command, arg2 = argument.
-///   0 = stop playback
+///   0 = stop playback for this process
 ///   1 = set volume (arg2 = 0-100)
 ///   2 = get volume (returns 0-100)
 ///   3 = get status (returns 1 if playing, 0 if not)
 ///   4 = is available (returns 1 if audio hw present)
+///   5 = frames pending for this process
+///   6 = mixer slot to process ID (same user only)
+///   7 = read gain for process ID
+///   8 = set gain for process ID, arg3 = 0-100
 #[cfg(target_arch = "x86_64")]
-pub fn sys_audio_ctl(cmd: u32, arg: u32) -> u32 {
+pub fn sys_audio_ctl(cmd: u32, arg: u32, value: u32) -> u32 {
     match cmd {
         0 => {
-            crate::drivers::audio::stop();
+            crate::drivers::audio::mixer::stop();
             0
         }
         1 => {
@@ -358,7 +359,7 @@ pub fn sys_audio_ctl(cmd: u32, arg: u32) -> u32 {
         }
         2 => crate::drivers::audio::get_volume() as u32,
         3 => {
-            if crate::drivers::audio::is_playing() {
+            if crate::drivers::audio::mixer::has_pending_data() || crate::drivers::audio::is_playing() {
                 1
             } else {
                 0
@@ -371,12 +372,16 @@ pub fn sys_audio_ctl(cmd: u32, arg: u32) -> u32 {
                 0
             }
         }
+        5 => crate::drivers::audio::mixer::queued_frames() as u32,
+        6 => crate::drivers::audio::mixer::slot_pid(arg),
+        7 => crate::drivers::audio::mixer::gain(arg, None),
+        8 => crate::drivers::audio::mixer::gain(arg, Some(value)),
         _ => u32::MAX,
     }
 }
 
 #[cfg(target_arch = "aarch64")]
-pub fn sys_audio_ctl(cmd: u32, _arg: u32) -> u32 {
+pub fn sys_audio_ctl(cmd: u32, _arg: u32, _value: u32) -> u32 {
     match cmd {
         4 => 0, // audio not available on ARM64 yet
         _ => u32::MAX,

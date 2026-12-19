@@ -839,10 +839,13 @@ Audio output is 48 kHz, 16-bit signed stereo (native AC'97 format).
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `audio_write` | `fn audio_write(pcm_data: &[u8]) -> u32` | Write raw PCM data to audio output. Returns bytes accepted. |
-| `audio_stop` | `fn audio_stop()` | Stop audio playback. |
+| `audio_stop` | `fn audio_stop()` | Discard this process’s queued audio. Previously mixed DMA data can still play briefly when other streams are active. |
 | `audio_set_volume` | `fn audio_set_volume(vol: u8)` | Set master volume (0 = mute, 100 = max). |
 | `audio_get_volume` | `fn audio_get_volume() -> u8` | Get current master volume (0-100). |
 | `audio_is_playing` | `fn audio_is_playing() -> bool` | Check if audio playback is active. |
+| `audio_pending_frames` | `fn audio_pending_frames() -> u32` | Frames until this process drains, including outstanding device latency. |
+| `mixer_stream` | `fn mixer_stream(slot: u32) -> Option<(u32, u8)>` | Return the process ID and gain for a slot owned by the current user. Iterate over `0..MIXER_SLOTS`. |
+| `mixer_set_gain` | `fn mixer_set_gain(pid: u32, percent: u8) -> bool` | Set a process gain from 0 to 100. Returns false if the gain or target is invalid. |
 | `audio_is_available` | `fn audio_is_available() -> bool` | Check if audio hardware is available. |
 | `play_wav` | `fn play_wav(data: &[u8]) -> Result<(), &'static str>` | Parse and play a WAV file from raw bytes. |
 

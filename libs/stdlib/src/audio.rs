@@ -20,7 +20,7 @@ pub fn audio_write(pcm_data: &[u8]) -> u32 {
     )
 }
 
-/// Stop audio playback.
+/// Stop this process's playback without interrupting other applications.
 pub fn audio_stop() {
     syscall2(SYS_AUDIO_CTL, 0, 0);
 }
@@ -45,11 +45,37 @@ pub fn audio_is_available() -> bool {
     syscall2(SYS_AUDIO_CTL, 4, 0) != 0
 }
 
+/// Frames still queued for the caller, including the shared DMA pipeline.
+/// On older kernels, fall back to the global busy indication.
+pub fn audio_pending_frames() -> u32 {
+    match syscall2(SYS_AUDIO_CTL, 5, 0) {
+        u32::MAX => u32::from(audio_is_playing()),
+        frames => frames,
+    }
+}
+
+/// Maximum simultaneous application playback streams.
+pub const MIXER_SLOTS: u32 = 16;
+
+/// Return the process and software gain for a slot belonging to this user.
+/// Inactive and other users' slots are indistinguishable.
+pub fn mixer_stream(slot: u32) -> Option<(u32, u8)> {
+    let pid = syscall2(SYS_AUDIO_CTL, 6, slot as u64);
+    if pid == 0 || pid == u32::MAX { return None; }
+    let gain = syscall2(SYS_AUDIO_CTL, 7, pid as u64);
+    (gain <= 100).then_some((pid, gain as u8))
+}
+
+/// Adjust one application by PID, so a recycled slot cannot target a new app.
+pub fn mixer_set_gain(pid: u32, percent: u8) -> bool {
+    percent <= 100 && syscall3(SYS_AUDIO_CTL, 8, pid as u64, percent as u64) == percent as u32
+}
+
 const OUTPUT_RATE: u64 = 48_000;
 const BLOCK_BYTES: usize = 16 * 1024;
 
 /// Queue a PCM WAV (8/16-bit, mono/stereo). Waits for free output space
-/// but returns once the final block is queued. Poll audio_is_playing to drain.
+/// but returns once the final block is queued. Poll audio_pending_frames to drain.
 pub fn play_wav(data: &[u8]) -> Result<(), &'static str> {
     let wav = parse_wav(data)?;
     if !audio_is_available() {

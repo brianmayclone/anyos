@@ -721,8 +721,8 @@ anyOS includes two audio codec drivers for PCM playback: **AC'97** (legacy) and 
 
 **Playback flow:**
 
-1. User program calls `audio_write()` syscall with PCM data
-2. Kernel copies data into identity-mapped DMA buffers
+1. Native applications and LXE ALSA submit stereo PCM to bounded per-process queues. The kernel mixer sums signed samples with independent gains, saturating once after all contributors. It retains any suffix the driver declines and sleeps when the device drains.
+2. The AC’97 driver copies the mixed data to DMA buffers
 3. Buffer Descriptor List (BDL) entry updated with address + sample count
 4. Last Valid Index (LVI) advanced to tell hardware about new data
 5. Hardware DMAs buffer data to DAC, generates audio output

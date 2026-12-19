@@ -492,9 +492,9 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
                         let Some(pcm) = handlers::helpers::copy_user_bytes(a2, bytes, 16384) else {
                             return linux_err(EFAULT);
                         };
-                        (audio::write_pcm(&pcm) / 4) as u64
+                        (audio::mixer::write(&pcm) / 4) as u64
                     }
-                    2 => audio::with_audio(|d| d.queued_frames() as u64).unwrap_or(0),
+                    2 => audio::mixer::queued_frames() as u64,
                     _ => linux_err(EINVAL),
                 }
             }

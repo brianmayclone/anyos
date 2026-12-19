@@ -39,6 +39,10 @@ mod raw {
     pub const SYS_AUDIO_WRITE: u32 = 1;
     pub const SYS_AUDIO_CTL: u32 = 2;
 
+    pub fn syscall3(_: u32, _: u64, _: u64, _: u64) -> u32 {
+        panic!("unexpected mixer mutation during WAV conversion")
+    }
+
     pub fn syscall2(command: u32, arg: u64, len: u64) -> u32 {
         if command == SYS_AUDIO_CTL {
             assert_eq!(arg, 4);

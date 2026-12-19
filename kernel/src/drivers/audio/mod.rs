@@ -116,7 +116,7 @@ impl Driver for AudioHalDriver {
         if !is_available() {
             return Err(DriverError::NotSupported);
         }
-        Ok(write_pcm(buf))
+        Ok(mixer::write(buf))
     }
     fn ioctl(&mut self, cmd: u32, arg: u32) -> Result<u32, DriverError> {
         if !is_available() {

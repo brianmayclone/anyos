@@ -337,7 +337,7 @@ pub(crate) fn dispatch_inner(
 
         // Audio
         SYS_AUDIO_WRITE => handlers::sys_audio_write(arg1, arg2 as u32),
-        SYS_AUDIO_CTL => handlers::sys_audio_ctl(arg1 as u32, arg2 as u32),
+        SYS_AUDIO_CTL => handlers::sys_audio_ctl(arg1 as u32, arg2 as u32, arg3 as u32),
 
         // Shared memory
         SYS_SHM_CREATE => handlers::sys_shm_create(arg1 as u32),
