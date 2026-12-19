@@ -3360,8 +3360,19 @@ fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 // ── Tree manipulation ──
 
+// Custom elements may inspect or move their siblings during connection.
+// Complete the native links first, then deliver reactions in tree order.
+fn connect_fragment(vm: &mut Vm, parent: &JsValue, children: &[JsValue]) {
+    for child in children {
+        if live_parent(vm, child).strict_eq(parent) {
+            components::inserted(vm, parent, extract_node_id(child));
+        }
+    }
+}
+
 fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ensure_children(vm, &vm.current_this.clone());
+    let parent = vm.current_this.clone();
+    ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
     let child = args.first().cloned().unwrap_or(JsValue::Null);
@@ -3374,11 +3385,10 @@ fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 });
             }
         }
-        for fragment_child in children {
-            let id = extract_node_id(&fragment_child);
-            js_append_child(vm, &vm.current_this.clone(), fragment_child);
-            components::inserted(vm, &vm.current_this.clone(), id);
+        for fragment_child in &children {
+            js_append_child(vm, &parent, fragment_child.clone());
         }
+        connect_fragment(vm, &parent, &children);
         return child;
     }
 
@@ -3395,8 +3405,8 @@ fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    js_append_child(vm, &vm.current_this.clone(), child.clone());
-    components::inserted(vm, &vm.current_this.clone(), child_id);
+    js_append_child(vm, &parent, child.clone());
+    components::inserted(vm, &parent, child_id);
 
     child
 }
@@ -3425,7 +3435,8 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ensure_children(vm, &vm.current_this.clone());
+    let parent = vm.current_this.clone();
+    ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);
     let parent_id = this_node_id(vm);
     let new_node = args.first().cloned().unwrap_or(JsValue::Null);
@@ -3444,11 +3455,10 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 });
             }
         }
-        for fragment_child in children {
-            let id = extract_node_id(&fragment_child);
-            js_insert_before(vm, &vm.current_this.clone(), fragment_child, &ref_node);
-            components::inserted(vm, &vm.current_this.clone(), id);
+        for fragment_child in &children {
+            js_insert_before(vm, &parent, fragment_child.clone(), &ref_node);
         }
+        connect_fragment(vm, &parent, &children);
         return new_node;
     }
 
@@ -3461,8 +3471,8 @@ fn el_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         });
     }
 
-    js_insert_before(vm, &vm.current_this.clone(), new_node.clone(), &ref_node);
-    components::inserted(vm, &vm.current_this.clone(), new_id);
+    js_insert_before(vm, &parent, new_node.clone(), &ref_node);
+    components::inserted(vm, &parent, new_id);
 
     new_node
 }
@@ -3769,11 +3779,10 @@ fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                     }
                 }
             }
-            for child in children.into_iter().rev() {
-                let id = extract_node_id(&child);
-                js_prepend_child(vm, &parent_js, child);
-                components::inserted(vm, &parent_js, id);
+            for child in children.iter().rev() {
+                js_prepend_child(vm, &parent_js, child.clone());
             }
+            connect_fragment(vm, &parent_js, &children);
             continue;
         }
 
@@ -3819,22 +3828,21 @@ fn el_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent_js = vm.current_this.clone();
     for arg in args {
         if let Some(children) = fragment_children(arg) {
-            for child in children {
+            for child in &children {
                 if let Some(bridge) = get_bridge(vm) {
                     bridge.mutations.push(DomMutation::AppendChild {
                         parent_id,
-                        child_id: extract_node_id(&child),
+                        child_id: extract_node_id(child),
                     });
                     if parent_id < 0 {
                         if let Some(vn) = bridge.get_virtual_mut(parent_id) {
-                            vn.child_ids.push(extract_node_id(&child));
+                            vn.child_ids.push(extract_node_id(child));
                         }
                     }
                 }
-                let id = extract_node_id(&child);
-                js_append_child(vm, &parent_js, child);
-                components::inserted(vm, &parent_js, id);
+                js_append_child(vm, &parent_js, child.clone());
             }
+            connect_fragment(vm, &parent_js, &children);
             continue;
         }
 

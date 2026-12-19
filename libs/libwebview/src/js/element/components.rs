@@ -566,6 +566,38 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn fragment_connections_observe_all_siblings_before_nested_mutations() {
+        let dom = html::parse("<main></main>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            var events = '';
+            customElements.define('test-row', class extends HTMLElement {
+                connectedCallback() {
+                    events += this.id + this.parentNode.childNodes.length;
+                    if (this.id === 'a') {
+                        events += this.nextSibling.id;
+                        this.appendChild(document.createElement('i'));
+                    }
+                }
+            });
+            for (const method of ['appendChild','insertBefore','append','prepend']) {
+                const f = document.createDocumentFragment();
+                const parent = document.createElement('div');
+                document.querySelector('main').appendChild(parent);
+                for (const id of ['a','b','c']) {
+                    const row = document.createElement('test-row');
+                    row.id = id;
+                    f.appendChild(row);
+                }
+                if (method === 'insertBefore') parent.insertBefore(f, null);
+                else parent[method](f);
+                events += f.childNodes.length + ' ';
+            }
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("events").to_js_string(), "a3bb3c30 ".repeat(4));
+    }
+
+    #[test]
     fn deep_template_clones_copy_the_live_inert_fragment() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");
