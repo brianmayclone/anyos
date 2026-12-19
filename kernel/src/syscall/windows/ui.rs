@@ -1432,7 +1432,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         // Paint is low-priority. Coalesce invalidations without adding a
         // second producer to the native host's single-writer input queue.
         if desktop(pd, |d| {
-            if !s.staged_paint && d.damage.pending(s.shm) {
+            if !s.staged_paint && d.damage.ready(s.shm) {
                 if !stage { d.damage.clear(s.shm); }
                 true
             } else {
@@ -1448,7 +1448,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         if let Some(hwnd) = desktop(pd, |d| {
             d.children.iter().find(|c| {
                 c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT && c.visible &&
-                    !c.staged_paint && d.damage.pending(c.hwnd)
+                    !c.staged_paint && d.damage.ready(c.hwnd)
             }).map(|c| c.hwnd)
         }).flatten() {
             let result = copy_message(ptr, hwnd, WM_PAINT, 0, 0);
@@ -1873,11 +1873,39 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return awareness_context(s.dpi_policy);
         }
     }
-    if matches!(nr, INVALIDATE | VALIDATE_RECT) {
+    if matches!(nr, INVALIDATE | VALIDATE_RECT | UPDATE_REGION) {
         let child = arg.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
         if s.host == 0 || (!child && arg != u64::from(s.shm)) || s.close_sent || s.quit.is_some() {
             write_user_u32(last_error_address(), 1400);
             return 0;
+        }
+        if nr == UPDATE_REGION {
+            let hwnd = arg as u32;
+            let deliver = regs.rdx == 0 && regs.r8 == 0;
+            let snapshot = desktop(pd, |d| {
+                let staged = if child {
+                    &mut d.children.iter_mut().find(|c| c.hwnd == hwnd && c.owner == s.owner)?.staged_paint
+                } else {
+                    &mut d.windows.iter_mut().find(|w| w.shm == hwnd)?.staged_paint
+                };
+                if deliver {
+                    *staged = false;
+                    d.damage.delivered(hwnd);
+                    Some(Vec::new())
+                } else {
+                    d.damage.snapshot(hwnd)
+                }
+            }).flatten();
+            let Some(bytes) = snapshot else {
+                write_user_u32(last_error_address(), 1400);
+                return 0;
+            };
+            let count = bytes.len() as u64 / 16;
+            if count > 0 && count <= regs.r8 && !helpers::copy_to_user_bytes(regs.rdx, &bytes, 32768) {
+                write_user_u32(last_error_address(), 998);
+                return 0;
+            }
+            return count + 1; // Zero signals an error, one an empty region.
         }
         let area = if regs.rdx == 0 {
             None

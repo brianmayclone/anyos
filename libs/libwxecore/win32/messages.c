@@ -709,6 +709,7 @@ void wxe_draw_buttons(u32 parent, u32 only) {
 }
 
 #else
+DISPATCH_IMPORT int WxeUpdateRegion(uintptr_t, void *, unsigned);
 DISPATCH_IMPORT int WxeValidateRect(uintptr_t, const int *);
 #endif
 
@@ -839,7 +840,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         leave();
 #ifdef _M_X64
         if (consume_paint)
-            WxeValidateRect(out->h, NULL);
+            WxeUpdateRegion(out->h, NULL, 0);
 #endif
         return 1;
     }

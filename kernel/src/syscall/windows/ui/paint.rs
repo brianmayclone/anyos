@@ -8,7 +8,7 @@ type Rect = [i32; 4];
 const LIMIT: usize = 2048;
 
 #[derive(Default)]
-pub(super) struct Damage(Vec<(u32, Rect)>);
+pub(super) struct Damage(Vec<(u32, Rect, bool)>);
 
 fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let r = [
@@ -22,19 +22,48 @@ fn intersect(a: Rect, b: Rect) -> Option<Rect> {
 
 impl Damage {
     pub(super) fn clear(&mut self, hwnd: u32) {
-        self.0.retain(|(h, _)| *h != hwnd);
+        self.0.retain(|(h, _, _)| *h != hwnd);
     }
 
     pub(super) fn pending(&self, hwnd: u32) -> bool {
-        self.0.iter().any(|(h, _)| *h == hwnd)
+        self.0.iter().any(|(h, _, _)| *h == hwnd)
     }
 
-    fn push(&mut self, hwnd: u32, rect: Rect) -> Option<()> {
+    // Removing WM_PAINT consumes the notification, not its update region.
+    // Keep the rectangles queryable until BeginPaint or ValidateRect.
+    pub(super) fn ready(&self, hwnd: u32) -> bool {
+        self.0
+            .iter()
+            .any(|&(h, _, delivered)| h == hwnd && !delivered)
+    }
+
+    pub(super) fn delivered(&mut self, hwnd: u32) {
+        for (h, _, delivered) in &mut self.0 {
+            if *h == hwnd {
+                *delivered = true;
+            }
+        }
+    }
+
+    pub(super) fn snapshot(&self, hwnd: u32) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        for &(h, rect, _) in &self.0 {
+            if h == hwnd {
+                bytes.try_reserve(16).ok()?;
+                for value in rect {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        Some(bytes)
+    }
+
+    fn push(&mut self, hwnd: u32, rect: Rect, delivered: bool) -> Option<()> {
         if self.0.len() >= LIMIT {
             return None;
         }
         self.0.try_reserve(1).ok()?;
-        self.0.push((hwnd, rect));
+        self.0.push((hwnd, rect, delivered));
         Some(())
     }
 
@@ -54,16 +83,17 @@ impl Damage {
             return Some(());
         };
         if !validate {
-            if self
+            if let Some((_, _, delivered)) = self
                 .0
-                .iter()
-                .any(|&(h, old)| h == hwnd && intersect(old, r) == Some(r))
+                .iter_mut()
+                .find(|(h, old, _)| *h == hwnd && intersect(*old, r) == Some(r))
             {
+                *delivered = false;
                 return Some(());
             }
             // Reuse a covered slot if possible, including at the limit.
             let mut found = false;
-            self.0.retain_mut(|(h, old)| {
+            self.0.retain_mut(|(h, old, delivered)| {
                 if *h != hwnd || intersect(*old, r) != Some(*old) {
                     return true;
                 }
@@ -72,23 +102,28 @@ impl Damage {
                 }
                 found = true;
                 *old = r;
+                *delivered = false;
                 true
             });
-            return if found { Some(()) } else { self.push(hwnd, r) };
+            return if found {
+                Some(())
+            } else {
+                self.push(hwnd, r, false)
+            };
         }
         if !self.pending(hwnd) {
             return Some(());
         }
         let mut next = Self::default();
-        for &(h, rect) in &self.0 {
+        for &(h, rect, delivered) in &self.0 {
             let Some([l, t, r, b]) = intersect(rect, r).filter(|_| h == hwnd) else {
-                next.push(h, rect)?;
+                next.push(h, rect, delivered)?;
                 continue;
             };
             let [x, y, w, z] = rect;
             for piece in [[x, y, w, t], [x, b, w, z], [x, t, l, b], [r, t, w, b]] {
                 if piece[0] < piece[2] && piece[1] < piece[3] {
-                    next.push(h, piece)?;
+                    next.push(h, piece, delivered)?;
                 }
             }
         }
@@ -120,6 +155,21 @@ mod tests {
         assert!(!d.pending(2));
     }
     #[test]
+    fn delivered_region_survives_removal_and_wakes_on_reinvalidation() {
+        let mut d = Damage::default();
+        d.update(1, CLIENT, None, false).unwrap();
+        assert!(d.ready(1));
+        d.delivered(1);
+        assert!(d.pending(1) && !d.ready(1));
+        d.update(1, CLIENT, Some([25, 50, 75, 150]), true).unwrap();
+        assert_eq!(d.snapshot(1).unwrap().len(), 4 * 16);
+        assert!(!d.ready(1));
+        d.update(1, CLIENT, Some([0, 0, 5, 5]), false).unwrap();
+        assert!(d.ready(1));
+        d.update(1, CLIENT, None, true).unwrap();
+        assert!(d.snapshot(1).unwrap().is_empty());
+    }
+    #[test]
     fn bounded_and_atomic() {
         let mut d = Damage::default();
         for id in 1..=LIMIT as u32 {
@@ -127,7 +177,7 @@ mod tests {
         }
         d.update(1, CLIENT, None, false).unwrap();
         assert!(d.update(1, CLIENT, Some([2, 2, 4, 4]), true).is_none());
-        assert_eq!(d.0[0], (1, CLIENT));
+        assert_eq!(d.0[0], (1, CLIENT, false));
         assert_eq!(d.0.len(), LIMIT);
     }
 }

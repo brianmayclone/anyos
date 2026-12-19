@@ -41,6 +41,11 @@ int UnmapViewOfFile(const void *view) {
 }
 
 static unsigned frames;
+int WxeUpdateRegion(Handle hwnd, void *rect, unsigned capacity) {
+  assert(hwnd && capacity);
+  return GetClientRect(hwnd, rect) ? 2 : 0;
+}
+int ValidateRect(Handle hwnd, const int *area) { return hwnd && !area; }
 Handle GetProcessHeap(void) { return 1; }
 void *HeapAlloc(Handle heap, unsigned flags, size_t bytes) {
   assert(heap == 1 && flags == 8);

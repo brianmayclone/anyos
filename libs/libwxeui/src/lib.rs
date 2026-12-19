@@ -107,7 +107,9 @@ pub const VALIDATE_RECT: u32 = 0x016c;
 /// Window owner progress. Args are TBPFLAG and thousandths. A flag of
 /// 0xffffffff updates the value while preserving paused or error states.
 pub const WINDOW_PROGRESS: u32 = 0x016d;
-pub const LAST_SERVICE: u32 = WINDOW_PROGRESS;
+/// Snapshot the client update region or mark its queued WM_PAINT delivered.
+pub const UPDATE_REGION: u32 = 0x016e;
+pub const LAST_SERVICE: u32 = UPDATE_REGION;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

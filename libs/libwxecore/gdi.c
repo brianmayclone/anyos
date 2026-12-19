@@ -74,6 +74,8 @@ typedef struct {
   int monochrome;
   Handle pattern_source;
   Rect bounds;
+  Rect *parts;
+  unsigned part_count;
   Image image;
 } Object;
 typedef struct {
@@ -346,6 +348,9 @@ EXPORT int GdiFlush(void) {
   }
   return ok;
 }
+IMPORT int WxeUpdateRegion(Handle, void *, unsigned);
+int ValidateRect(Handle, const int *);
+EXPORT int GetUpdateRect(Handle, Rect *, int);
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -370,6 +375,8 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
       slot->dc.dirty = 0;
     }
   }
+  GetUpdateRect(window, &ps->rect, 0);
+  ValidateRect(window, NULL);
   return ps->dc = id;
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {
@@ -477,6 +484,8 @@ EXPORT int DeleteObject(Handle id) {
   } else {
     release(&o->image);
   }
+  if (o->parts)
+    HeapFree(GetProcessHeap(), 0, o->parts);
   o->kind = NONE;
   return 1;
 }
@@ -1215,9 +1224,60 @@ EXPORT int SetRectRgn(Handle id, int x1, int y1, int x2, int y2) {
     SetLastError(87);
     return 0;
   }
+  Object *o = object(id);
+  if (o->parts)
+    HeapFree(GetProcessHeap(), 0, o->parts);
+  o->parts = NULL;
+  o->part_count = 0;
   *r = x1 == x2 || y1 == y2 ? (Rect){0}
        : (Rect){min_i(x1, x2), min_i(y1, y2), max_i(x1, x2), max_i(y1, y2)};
   return 1;
+}
+// Snapshot without validating. The kernel returns count + 1 and never
+// copies a partial list. A second call can therefore safely race repaint.
+static int update_region(Handle hwnd, Object *dest, Rect *bounds) {
+  Rect one, *parts = &one;
+  int status = WxeUpdateRegion(hwnd, parts, 1);
+  if (status > 2) {
+    parts = HeapAlloc(GetProcessHeap(), 8, 2048 * sizeof(Rect));
+    if (!parts) {
+      SetLastError(8);
+      return 0;
+    }
+    status = WxeUpdateRegion(hwnd, parts, 2048);
+  }
+  if (status <= 0 || status > 2049) {
+    if (parts != &one)
+      HeapFree(GetProcessHeap(), 0, parts);
+    return 0;
+  }
+  Rect box = status > 1 ? parts[0] : (Rect){0};
+  for (int i = 1; i < status - 1; ++i) {
+    box.left = min_i(box.left, parts[i].left);
+    box.top = min_i(box.top, parts[i].top);
+    box.right = max_i(box.right, parts[i].right);
+    box.bottom = max_i(box.bottom, parts[i].bottom);
+  }
+  if (bounds)
+    *bounds = box;
+  if (dest) {
+    if (dest->parts)
+      HeapFree(GetProcessHeap(), 0, dest->parts);
+    dest->bounds = box;
+    dest->parts = status > 2 ? parts : NULL;
+    dest->part_count = status > 2 ? status - 1 : 0;
+  }
+  if (parts != &one && (!dest || status <= 2))
+    HeapFree(GetProcessHeap(), 0, parts);
+  return min_i(status, 3);
+}
+EXPORT int GetUpdateRgn(Handle hwnd, Handle id, int erase) {
+  (void)erase;
+  return region(id) ? update_region(hwnd, object(id), NULL) : 0;
+}
+EXPORT int GetUpdateRect(Handle hwnd, Rect *rect, int erase) {
+  (void)erase;
+  return update_region(hwnd, NULL, rect) > 1;
 }
 EXPORT Handle CreateRectRgn(int x1, int y1, int x2, int y2) {
   Object *o = make(REGION);
@@ -1341,7 +1401,9 @@ EXPORT int GetClipRgn(Handle id, Handle rgn) {
   }
   if (!dc->clipped)
     return 0;
-  *out = dc->app_clip;
+  if (!SetRectRgn(rgn, dc->app_clip.left, dc->app_clip.top,
+                  dc->app_clip.right, dc->app_clip.bottom))
+    return -1;
   return 1;
 }
 EXPORT int GetRgnBox(Handle id, Rect *out) {
@@ -1349,20 +1411,42 @@ EXPORT int GetRgnBox(Handle id, Rect *out) {
   if (!r || !out)
     return 0;
   *out = *r;
-  return r->left == r->right ? 1 : 2;
+  return r->left == r->right ? 1 : object(id)->parts ? 3 : 2;
 }
 EXPORT int PtInRegion(Handle id, int x, int y) {
   Rect *r = region(id);
-  return r && r->left <= x && x < r->right && r->top <= y && y < r->bottom;
+  if (!r) return 0;
+  Object *o = object(id);
+  for (unsigned i = 0; i < (o->parts ? o->part_count : 1); ++i) {
+    if (o->parts) r = &o->parts[i];
+    if (r->left <= x && x < r->right && r->top <= y && y < r->bottom)
+      return 1;
+  }
+  return 0;
 }
 EXPORT int RectInRegion(Handle id, const Rect *test) {
   Rect *r = region(id);
-  return r && test && max_i(r->left, test->left) < min_i(r->right, test->right) &&
-         max_i(r->top, test->top) < min_i(r->bottom, test->bottom);
+  if (!r || !test) return 0;
+  Object *o = object(id);
+  for (unsigned i = 0; i < (o->parts ? o->part_count : 1); ++i) {
+    if (o->parts) r = &o->parts[i];
+    if (max_i(r->left, test->left) < min_i(r->right, test->right) &&
+        max_i(r->top, test->top) < min_i(r->bottom, test->bottom))
+      return 1;
+  }
+  return 0;
 }
 EXPORT int EqualRgn(Handle first, Handle second) {
   Rect *a = region(first), *b = region(second);
-  return a && b && a->left == b->left && a->top == b->top &&
+  if (!a || !b) return 0;
+  Object *x = object(first), *y = object(second);
+  if (x->part_count != y->part_count) return 0;
+  for (unsigned i = 0; i < x->part_count; ++i) {
+    Rect *u = &x->parts[i], *v = &y->parts[i];
+    if (u->left != v->left || u->right != v->right || u->top != v->top || u->bottom != v->bottom)
+      return 0;
+  }
+  return a->left == b->left && a->top == b->top &&
          a->right == b->right && a->bottom == b->bottom;
 }
 EXPORT int OffsetRgn(Handle id, int dx, int dy) {
@@ -1380,7 +1464,14 @@ EXPORT int OffsetRgn(Handle id, int dx, int dy) {
   r->right += dx;
   r->top += dy;
   r->bottom += dy;
-  return 2;
+  Object *o = object(id);
+  for (unsigned i = 0; i < o->part_count; ++i) {
+    o->parts[i].left += dx;
+    o->parts[i].right += dx;
+    o->parts[i].top += dy;
+    o->parts[i].bottom += dy;
+  }
+  return o->parts ? 3 : 2;
 }
 IMPORT int WideCharToMultiByte(unsigned, unsigned, const uint16_t *, int,
                                char *, int, const char *, int *);
