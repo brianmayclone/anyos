@@ -40,11 +40,12 @@ pub(in crate::js) fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Clone the live tree, including moves made before the next layout commit.
 /// Do not reparse the original template string or recurse on page-controlled depth.
 pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
-    let mut pending = alloc::vec![(source, None)];
+    let mut pending = alloc::vec![(source, None, None::<usize>, false)];
+    let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
     let mut visited = BTreeSet::new();
     let mut root = None;
     let mut custom = Vec::new();
-    while let Some((original, parent)) = pending.pop() {
+    while let Some((original, parent, content, inert)) = pending.pop() {
         if original == -9999 || !visited.insert(original) {
             continue;
         }
@@ -68,7 +69,8 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
                 node_id: id, name: name.clone(), value: value.clone(),
             });
         }
-        if tag.contains('-') {
+        let template = tag.eq_ignore_ascii_case("template");
+        if !inert && tag.contains('-') {
             custom.push((id, tag.clone()));
         }
         bridge.virtual_nodes.push(VirtualNode {
@@ -79,12 +81,35 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
                 v.child_ids.push(id);
             }
             bridge.mutations.push(DomMutation::AppendChild { parent_id, child_id: id });
+        } else if let Some(index) = content {
+            templates[index].1.push(id);
         } else {
             root = Some(id);
         }
-        if deep && !character {
-            pending.extend(read_all_child_ids(vm, original).into_iter().rev().map(|n| (n, Some(id))));
+        if deep && template {
+            // A live template can contain nodes that are not regular DOM
+            // children. Its copied fragment must remain detached and inert.
+            let children = bridge.element_wrappers.get(&original)
+                .map(|handle| handle.get_property("content"))
+                .filter(|fragment| fragment.get_property("__templateNodeId").is_undefined())
+                .and_then(|fragment| super::fragment_children(&fragment))
+                .map(|nodes| nodes.iter().map(extract_node_id).collect::<Vec<_>>())
+                .unwrap_or_else(|| read_all_child_ids(vm, original));
+            let index = templates.len();
+            templates.push((id, Vec::new()));
+            pending.extend(children.into_iter().rev().map(|n| (n, None, Some(index), true)));
+        } else if deep && !character {
+            pending.extend(read_all_child_ids(vm, original).into_iter().rev()
+                .map(|n| (n, Some(id), None, inert)));
         }
+    }
+    for (id, children) in templates.into_iter().rev() {
+        let fragment = document::doc_create_document_fragment(vm, &[]);
+        for child in children {
+            let handle = make_element(vm, child);
+            super::js_append_child(vm, &fragment, handle);
+        }
+        make_element(vm, id).set_property("content".into(), fragment);
     }
     for (id, tag) in custom {
         let handle = make_element(vm, id);
@@ -482,6 +507,26 @@ mod tests {
         js::{selector, JsRuntime},
     };
     use alloc::string::String;
+
+    #[test]
+    fn deep_template_clones_copy_the_live_inert_fragment() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const t = document.createElement('template');
+            t.innerHTML = '<div>word<!--anchor--></div>';
+            const nested = document.createElement('template');
+            nested.innerHTML = '<em></em>';
+            t.content.firstChild.appendChild(nested);
+            const c = t.cloneNode(true);
+            const d = c.content.firstChild;
+            console.log(t.cloneNode(false).content.childNodes.length, c !== t,
+                        t.content !== c.content, d !== t.content.firstChild,
+                        d.childNodes[1].nodeType, d.lastChild.content.firstChild.tagName,
+                        d.parentNode === c.content, c.childNodes.length);
+        "#)]);
+        assert!(page.js_console().join(" ").contains("0 true true true 8 EM true 0"));
+    }
 
     #[test]
     fn fragments_clone_live_children_and_keep_copies_independent() {
