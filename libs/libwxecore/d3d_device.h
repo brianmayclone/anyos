@@ -3,6 +3,7 @@
 // The context lives inside the device. Each public context reference pins
 // the parent, so an application can release its device before its context.
 #pragma once
+typedef struct Blend Blend;
 typedef struct {
     Object base;
     Object immediate;
@@ -10,6 +11,9 @@ typedef struct {
     unsigned flags;
     int gpu;
     unsigned error;
+    Blend *blends, *bound;
+    unsigned state_lock, sample_mask;
+    float factor[4];
 } D3DDevice;
 
 static Object *d3d_context_device(void *ctx) {
@@ -94,12 +98,16 @@ static Hr d3d_feature(Object *o, unsigned feature, void *data, unsigned size) {
     (void)o; (void)feature; (void)data; (void)size;
     return 0x80070057;
 }
+static const void *const d3d_device_methods[43];
+#include "d3d_blend.h"
+
 // Unsupported slots are callable through the unified Win64 ABI. Resource
 // creation and feature requests must fail until their backend exists.
 static const void *const d3d_device_methods[43] = {
     device_query, retain, release, [3 ... 4] = d3d_unsupported,
     [5] = d3d_texture, [6 ... 8] = d3d_unsupported, [9] = d3d_rtv,
-    [10 ... 28] = d3d_unsupported, [29] = device_format, [30] = device_samples,
+    [10 ... 19] = d3d_unsupported, [20] = make_blend, [21 ... 28] = d3d_unsupported,
+    [29] = device_format, [30] = device_samples,
     [31 ... 32] = d3d_unsupported, [33] = d3d_feature, [34] = read_data,
     [35] = private_data, [36] = private_interface, [37] = device_level,
     [38] = device_flags, [39] = device_error, [40] = device_context,
@@ -108,11 +116,11 @@ static const void *const d3d_device_methods[43] = {
 static const void *const d3d_context_methods[115] = {
     ctx_query, ctx_retain, ctx_release, ctx_device, read_data, private_data, private_interface,
     [7 ... 13] = d3d_unsupported, [14] = d3d_map, [15] = d3d_unmap,
-    [16 ... 46] = d3d_unsupported, [47] = d3d_copy,
+    [16 ... 34] = d3d_unsupported, [35] = set_blend, [36 ... 46] = d3d_unsupported,
+    [47] = d3d_copy,
     [48 ... 49] = d3d_unsupported, [50] = d3d_clear,
-    [51 ... 109] = d3d_unsupported,
-    // No deferred commands or bound pipeline state.
-    [110 ... 113] = d3d_zero, [114] = d3d_unsupported
+    [51 ... 90] = d3d_unsupported, [91] = get_blend, [92 ... 109] = d3d_unsupported,
+    [110] = clear_state, [111 ... 113] = d3d_zero, [114] = d3d_unsupported
 };
 
 static int d3d_gpu_available(void) {
@@ -147,6 +155,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         d->base = (Object){d3d_device_methods, 1};
         d->immediate = (Object){d3d_context_methods, 0};
         d->dxgi.methods = dx_device_methods;
+        clear_state(&d->immediate);
         d->flags = flags;
         d->gpu = driver == 1;
         if (context) {

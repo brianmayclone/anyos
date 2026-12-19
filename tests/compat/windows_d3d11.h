@@ -71,6 +71,41 @@ static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Obj
     return 1;
 }
 
+static int test_blend_state(D2Object *d, D2Object *ctx) {
+    static const unsigned blend[] = {0x75b68faa,0x4159347d,0x64a0458f,0x9acd010f};
+    unsigned desc[66], copied[66], mask;
+    for (unsigned i = 0; i < 66; ++i) desc[i] = 0;
+    desc[2] = desc[5] = desc[8] = 1;
+    desc[3] = desc[6] = 2;
+    desc[4] = desc[7] = 6;
+    desc[9] = 15;
+    D2Object *s = NULL, *copy = NULL;
+    unsigned (*make)(D2Object *, const unsigned *, D2Object **) =
+        D2_FN(d, 20, unsigned, const unsigned *, D2Object **);
+    if (make(d, desc, NULL) != 1 || make(d, desc, &s) || !s ||
+        make(d, desc, &copy) || copy != s || D2_DROP(copy) != 1 ||
+        D2_QUERY(s, blend, &copy) || copy != s || D2_DROP(copy) != 1)
+        return 0;
+    D2_FN(s, 3, void, D2Object **)(s, &copy);
+    if (copy != d) return 0;
+    D2_DROP(copy);
+    D2_FN(s, 7, void, unsigned *)(s, copied);
+    for (unsigned i = 0; i < 10; ++i)
+        if (desc[i] != copied[i]) return 0;
+    desc[5] = 99;
+    if (make(d, desc, &copy) != 0x80070057 || copy) return 0;
+    float factors[4] = {0.25f, 0.5f, 0.75f, 1};
+    D2_FN(ctx, 35, void, D2Object *, const float *, unsigned)(ctx, s, factors, 0x5500);
+    if (D2_DROP(s) != 1) return 0;
+    factors[1] = 0;
+    D2_FN(ctx, 91, void, D2Object **, float *, unsigned *)(ctx, &copy, factors, &mask);
+    if (copy != s || factors[1] != 0.5f || mask != 0x5500 || D2_DROP(copy) != 1)
+        return 0;
+    D2_FN(ctx, 110, void)(ctx);
+    D2_FN(ctx, 91, void, D2Object **, float *, unsigned *)(ctx, &copy, factors, &mask);
+    return !copy && factors[0] == 1 && factors[2] == 1 && mask == 0xffffffffu;
+}
+
 static int test_d3d_device(D3Create create, unsigned driver) {
     static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
@@ -95,7 +130,7 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     if (make(d,desc,NULL,&tex) || !tex ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&rtv) || !rtv)
         return 0;
-    if (!test_d3d_adapter(create, driver, d, tex)) return 0;
+    if (!test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(d,desc,NULL,&read) || !read) return 0;
     const float color[] = {1,0,0,1};

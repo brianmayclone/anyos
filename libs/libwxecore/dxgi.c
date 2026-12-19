@@ -30,9 +30,13 @@ static int matches(const Guid *a, const Guid *b) {
 static unsigned retain(Object *f) {
     return __atomic_add_fetch(&f->refs, 1, __ATOMIC_RELAXED);
 }
+static void d3d_cleanup(Object *);
 static unsigned release(Object *f) {
     unsigned n = __atomic_sub_fetch(&f->refs, 1, __ATOMIC_ACQ_REL);
-    if (!n) HeapFree(GetProcessHeap(), 0, f);
+    if (!n) {
+        d3d_cleanup(f);
+        HeapFree(GetProcessHeap(), 0, f);
+    }
     return n;
 }
 static Hr query(Object *f, const Guid *iid, void **out) {
