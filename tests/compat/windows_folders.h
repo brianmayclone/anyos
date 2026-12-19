@@ -23,6 +23,16 @@ static int user_environment_test(void) {
     unsigned (__stdcall *info)(const uint16_t *, unsigned *, unsigned *, void **) =
         GetProcAddress(slc, "SLGetWindowsInformation");
     unsigned (__stdcall *connect)(uintptr_t *) = GetProcAddress(slc, "SLOpen");
+    typedef unsigned (__stdcall *Deposit)(uintptr_t);
+    typedef uintptr_t (__stdcall *OpenFileW)(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t);
+    OpenFileW open_file = GetProcAddress(base, "CreateFileW");
+    Deposit deposit = GetProcAddress(slc, "SLDepositMigrationBlob");
+    if (!deposit || !open_file || deposit(0) != 0x80070057u ||
+        deposit(~(uintptr_t)0) != 0x80070057u)
+        return 0;
+    uintptr_t file = open_file(L"C:\\Windows\\System32\\slc.dll", 0x80000000u, 7, 0, 3, 0, 0);
+    if (file == ~(uintptr_t)0 || deposit(file) != 0x80070424u || !close(file))
+        return 0;
     unsigned value = 42, size = 1;
     void *data = &size;
     uintptr_t context = 1;
@@ -35,7 +45,9 @@ static int user_environment_test(void) {
     uintptr_t spp = load("sppc.dll");
     connect = GetProcAddress(spp, "SLOpen");
     context = 1;
-    if (!spp || !connect || connect(&context) != 0x80070424u || context || !unload(spp))
+    deposit = GetProcAddress(spp, "SLDepositMigrationBlob");
+    if (!spp || !deposit || deposit(0) != 0x80070057u || !connect ||
+        connect(&context) != 0x80070424u || context || !unload(spp))
         return 0;
     uintptr_t env = load("userenv.dll"), h;
     Expand expand = GetProcAddress(env, "ExpandEnvironmentStringsForUserW");
