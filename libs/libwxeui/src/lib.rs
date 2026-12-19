@@ -302,10 +302,30 @@ pub const FRAME_ROOT: u32 = 1;
 pub const FRAME_WRITING: u32 = 2;
 pub const FRAME_CHILD: u32 = 3;
 
+const WS_EX_TOOLWINDOW: u32 = 0x80;
+
+/// Popups and tool windows often paint their own frame. Keep the system
+/// title bar when explicitly requested, including captioned tool palettes.
+pub fn borderless_window(style: u32, extended: u32) -> bool {
+    const WS_POPUP: u32 = 0x80000000;
+    const WS_CAPTION: u32 = 0x00c00000;
+    style & WS_CAPTION != WS_CAPTION
+        && (style & WS_POPUP != 0 || extended & WS_EX_TOOLWINDOW != 0)
+}
+
+#[test]
+fn popup_and_tool_frames_follow_the_requested_caption() {
+    assert!(borderless_window(0, 0x84));
+    assert!(borderless_window(WS_VISIBLE, 0x80));
+    assert!(borderless_window(0x80000000, 0));
+    assert!(!borderless_window(0x80c00000, 0));
+    assert!(!borderless_window(0x00c00000, 0x80));
+    assert!(!borderless_window(0, 0));
+}
+
 /// A visible owned window needs an explicit taskbar entry request.
 /// Tool palettes stay out of the task switcher even while visible.
 pub fn task_visible(style: u32, extended: u32, owned: bool) -> bool {
-    const WS_EX_TOOLWINDOW: u32 = 0x80;
     const WS_EX_APPWINDOW: u32 = 0x40000;
     style & WS_VISIBLE != 0
         && extended & WS_EX_TOOLWINDOW == 0

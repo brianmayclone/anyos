@@ -32,13 +32,9 @@ pub fn run(args: &str) {
     // A bootstrap window can close before the next Dock refresh.
     let base = surface.control_base.load(Ordering::Acquire);
     let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
-    // A popup can still request a title bar (e.g. a standard dialog).
-    // Only strip the native frame when the popup supplies its own chrome.
-    const WS_POPUP: u32 = 0x80000000;
-    const WS_CAPTION: u32 = 0x00c00000;
     let style = surface.window_style.load(Ordering::Acquire);
     let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
-    if style & WS_POPUP != 0 && style & WS_CAPTION != WS_CAPTION {
+    if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
     let task_for = move |style| task_visible(
