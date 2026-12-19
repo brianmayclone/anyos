@@ -426,6 +426,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             if let Some(value) = handles::inheritance_flags(a1, a2, a3) {
                 return value;
             }
+            // An unknown Win64 object must never alias a low-numbered fd.
+            if a1 > u32::MAX as u64 {
+                return u32::MAX as u64;
+            }
             return super::handlers::sys_fcntl(a1 as u32, a2 as u32, a3 as u32) as u64;
         }
         WXE_PRIV_GET_MODULE_HANDLE_EX_A | WXE_PRIV_GET_MODULE_HANDLE_EX_W => {

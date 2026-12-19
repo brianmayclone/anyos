@@ -46,6 +46,45 @@ IMPORT void OutputDebugStringW(const Unit *);
 
 #include "windows_shell.h"
 
+int test_section_child(const Unit *arg) {
+    uintptr_t h = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        if (arg[i] < 'A' || arg[i] > 'P') return 1;
+        h = (h << 4) | (arg[i] - 'A');
+    }
+    unsigned flags;
+    if (!GetHandleInformation(h, &flags))
+        return GetLastError() == 6 ? 42 : 1;
+    const char *(*map)(uintptr_t, unsigned, unsigned, unsigned, uintptr_t) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "MapViewOfFile");
+    int (*unmap)(const void *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "UnmapViewOfFile");
+    const char *view = map ? map(h, 4, 0, 0, 0) : NULL;
+    return flags == 1 && view && view[0] == 'Z' && unmap && unmap(view) && CloseHandle(h) ? 43 : 1;
+}
+
+void test_section_inheritance(void *section) {
+    uintptr_t h = (uintptr_t)section;
+    unsigned flags;
+    if (h <= UINT32_MAX || !GetHandleInformation(h, &flags) || flags != 1 ||
+        GetHandleInformation(0x100000001ull, &flags) || GetLastError() != 6)
+        ExitProcess(240);
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        static Unit line[] = L"\"/system/bin/hello.exe\" M:AAAAAAAAAAAAAAAA";
+        unsigned end = sizeof line / sizeof *line - 1;
+        for (unsigned i = 0; i < 16; ++i)
+            line[end - 1 - i] = 'A' + ((h >> (i * 4)) & 15);
+        static uintptr_t startup[13] = {sizeof startup};
+        ChildInfo child;
+        unsigned status;
+        if ((pass == 2 && !SetHandleInformation(h, 1, 0)) ||
+            !CreateProcessW(NULL, line, NULL, NULL, pass != 0, 0, NULL, NULL, startup, &child) ||
+            WaitForSingleObject(child.process, 10000) || !GetExitCodeProcess(child.process, &status) ||
+            status != (pass == 1 ? 43 : 42) || !CloseHandle(child.process) || !CloseHandle(child.thread))
+            ExitProcess(241 + pass);
+    }
+}
+
 static void test_children(void) {
     OutputDebugStringA("WXE64_DEBUG_A\n");
     OutputDebugStringW(L"WXE64_DEBUG_W_\u03a9\n");

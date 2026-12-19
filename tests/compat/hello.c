@@ -73,8 +73,12 @@ int test_d2d(int);
 int test_swap(unsigned);
 int test_link_window(int);
 int test_raw_window(void);
+int test_section_child(const Unit *);
+void test_section_inheritance(HANDLE);
 void mainCRTStartup(void) {
   const Unit *mode = _get_wide_winmain_command_line();
+  if (mode && mode[0] == 'M' && mode[1] == ':')
+    ExitProcess(test_section_child(mode + 2));
   if (mode && CompareStringOrdinal(mode, -1, L"qsvc", -1, 0) == 2)
     ExitProcess(80);
   if (mode && CompareStringOrdinal(mode, -1, L"zsvc", -1, 0) == 2)
@@ -230,13 +234,15 @@ void mainCRTStartup(void) {
     ExitProcess(24);
 
   file = CreateFileA(path, 0xc0000000, 0, 0, 3, 0, 0);
-  section = CreateFileMappingA(file, 0, 4, 0, 0, 0);
+  struct { DWORD size; void *descriptor; int inherit; } sa = {sizeof sa, 0, 1};
+  section = CreateFileMappingA(file, &sa, 4, 0, 0, 0);
   char *edit = (char *)MapViewOfFile(section, 2, 0, 0, 0);
   view = MapViewOfFile(section, 4, 0, 0, 0);
   if (!section || !edit || !view) ExitProcess(82);
   if (FlushViewOfFile(edit + 1, sizeof(data)) || GetLastError() != 87)
     ExitProcess(87);
   edit[0] = 'Z';
+  test_section_inheritance(section);
   char first;
   if (view[0] != 'Z' || !FlushViewOfFile(edit, 1)
       || !ReadFile(file, &first, 1, &count, 0) || count != 1 || first != 'Z')

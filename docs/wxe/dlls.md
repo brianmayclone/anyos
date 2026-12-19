@@ -138,6 +138,11 @@ Windows synchronization API still need work.
 `CreateFileMappingA/W` supports unnamed read-only and read/write file
 sections up to 128 MiB. Views of the same section share frames and use
 64 KiB aligned offsets. A view remains usable after both handles close.
+A direct child of the same architecture can inherit an unnamed section
+when both the handle and the process launch opt into inheritance.
+The child receives the same handle value and maps its own view.
+Custom section security descriptors remain unsupported.
+
 Writable mappings require a readable and writable file. On exFAT and
 CoreFS, `FlushViewOfFile` and `UnmapViewOfFile` write dirty pages back
 without changing the caller's file position. Explicitly flush or unmap

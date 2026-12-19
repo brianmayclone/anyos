@@ -201,8 +201,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
     let loaded = loaded.and_then(|result| {
-        if inherited.is_some() && info.i386 {
-            crate::syscall::windows::inherit_handles(pd_phys.as_u64())?;
+        if inherited.is_some() {
+            crate::syscall::windows::inherit_handles(pd_phys.as_u64(), info.i386)?;
         }
         Ok(result)
     });

@@ -15,7 +15,7 @@ _Static_assert(sizeof(SecurityAttributes) == (sizeof(void *) == 4 ? 12 : 24), "S
 #define WxePeek(fd, buffer, length) wxe_call(0x2a6, fd, U(buffer), length, 0)
 #else
 DISPATCH_IMPORT u32 WxePipe(u32 *, u32);
-DISPATCH_IMPORT u32 WxeDescriptor(u32, u32, u32);
+DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, u32);
 DISPATCH_IMPORT u32 WxePeek(u32, void *, u32);
 DISPATCH_IMPORT u32 GetFileType(uintptr_t);
 DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
@@ -68,7 +68,7 @@ int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
         SetLastError(87);
         return 0;
     }
-    u32 value = h > UINT32_MAX ? UINT32_MAX : WxeDescriptor((u32)h, 1, 0);
+    u32 value = WxeDescriptor(h, 1, 0);
     if (value > 1) {
         SetLastError(6);
         return 0;
@@ -83,7 +83,7 @@ int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u3
     }
     if (!mask)
         return GetHandleInformation(h, &flags);
-    if (h > UINT32_MAX || WxeDescriptor((u32)h, 2, (flags & 1) ^ 1)) {
+    if (WxeDescriptor(h, 2, (flags & 1) ^ 1)) {
         SetLastError(6);
         return 0;
     }

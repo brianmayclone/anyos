@@ -110,7 +110,7 @@ pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
     with_handles(|h| insert(&mut h.slots, slot, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
 }
 
-// PE32 Get/SetHandleInformation use the descriptor service. This service
+// Get/SetHandleInformation use the descriptor service. This service
 // reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
@@ -129,11 +129,13 @@ pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64>
     })
 }
 
-// A fresh PE32 process has an empty object table. Preserve handle values
+// A fresh process has an empty object table. Preserve handle values
 // (including gaps), sharing synchronization state and frames but no views.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inherit_handles(child: u64) -> Result<(), &'static str> {
-    if base() != BASE32 {
+pub(crate) fn inherit_handles(child: u64, child_i386: bool) -> Result<(), &'static str> {
+    // The two ABIs encode object handles differently. A cross-ABI
+    // spawn still inherits native descriptors through InheritedFiles.
+    if (base() == BASE32) != child_i386 {
         return Ok(());
     }
     let parent = current_process_pd().ok_or("wxe: no parent address space")?;

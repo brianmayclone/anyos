@@ -51,7 +51,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     }
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let (descriptor, inherit) = security::attributes(regs.rdx)?;
-    if descriptor != 0 || (inherit && !narrow) {
+    if descriptor != 0 {
         return Err(50);
     }
     let limit = pair(regs.r9, stack_arg(regs, 5).ok_or(87u32)?);
@@ -73,7 +73,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Result<u64, u32> {
     // Keep a reference outside the process table lock in case insertion fails.
     let handle = handles::open_slot(
         handles::Object::Section(section.clone()),
-        narrow.then_some(inherit),
+        Some(inherit),
     );
     if handle == 0 {
         return Err(4);
