@@ -35,6 +35,7 @@ pub(super) const GET_PRIORITY: u32 = 0x027d;
 pub(super) const SET_PRIORITY: u32 = 0x027e;
 pub(crate) const NORMAL_PRIORITY: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
 const CREATE_SUSPENDED: u32 = 4;
+const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x10000;
 const STILL_ACTIVE: u32 = 259;
 
 #[derive(Default)]
@@ -302,7 +303,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
     let pd = current_process_pd()?;
     let flags = stack_arg(regs, 5)? as u32;
     let id_out = stack_arg(regs, 6)?;
-    if flags & !CREATE_SUSPENDED != 0
+    if flags & !(CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION) != 0
         || regs.rdx > 32 * 1024 * 1024
         || !helpers::is_user_range_accessible(regs.r10, 1)
         || !helpers::is_user_range_accessible(regs.r8, 1)
@@ -321,7 +322,13 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
             .modules
             .clone()
     };
-    let stack = align_up(regs.rdx.max(1024 * 1024), PAGE_SIZE);
+    // A nonzero reservation replaces the default stack size and rounds
+    // to the Windows allocation granularity. WXE maps this range eagerly.
+    let stack = if flags & STACK_SIZE_PARAM_IS_A_RESERVATION != 0 && regs.rdx != 0 {
+        align_up(regs.rdx, 64 * 1024)
+    } else {
+        align_up(regs.rdx.max(1024 * 1024), PAGE_SIZE)
+    };
     let mut data = 3 * PAGE_SIZE;
     for m in &modules {
         data += align_up(m.size, 16) + m.calls.len() as u64 * 16;
