@@ -7,9 +7,13 @@ if [[ ${1:-} != --isolated ]]; then
     work=$(mktemp -d)
     trap 'rm -r -- "$work"' EXIT
     ssl=$PWD/third_party/bearssl
-    cc -I"$ssl/inc" -c system/compositor/login/tls.c -o "$work/tls.o"
     suite=tests/directory_login.rs
-    if [[ ${1:-} = --join ]]; then suite=tests/domain_join.rs; fi
+    transport=system/compositor/login/tls.c
+    if [[ ${1:-} = --join ]]; then
+        suite=tests/domain_join.rs
+        transport=system/compositor/settings/tls.c
+    fi
+    cc -I"$ssl/inc" -c "$transport" -o "$work/tls.o"
     rustc +stable --edition 2021 --test "$suite" -o "$work/test" \
         -C relocation-model=static -C link-arg="$work/tls.o" \
         -C link-arg="$ssl/build_x64/libbearssl_x64.a"
@@ -63,6 +67,8 @@ for i in {1..100}; do
 done
 openssl x509 -in dc/private/tls/cert.pem -outform DER | sha256sum | cut -d' ' -f1 >pin
 if [[ ${3:-} = --join ]]; then
+    openssl x509 -in dc/private/tls/ca.pem -outform DER >ca.der
+    ./test --exact test_tls::enterprise_trust --ignored
     ./test --exact domain::private_join --ignored
     exit
 fi
