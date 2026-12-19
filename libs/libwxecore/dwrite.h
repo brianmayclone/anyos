@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: MIT
+// DirectWrite objects share WXEGDI's heap and the Win64 COM calling convention.
+static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
+static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
+static const void *const dw_factory[24], *const dw_format[28];
+typedef struct { unsigned granularity, delimiter, count; } DwTrim;
+typedef struct {
+    Object base;
+    unsigned weight, style, stretch;
+    float size, tab;
+    unsigned align, paragraph, wrap, reading, flow;
+    DwTrim trim;
+    unsigned line_mode;
+    float line, baseline;
+    unsigned family_len, locale_len;
+    uint16_t names[];
+} DwFormat;
+static Hr dw_unsupported(void) { return 0x80004001; }
+static Hr dw_query(Object *o, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return BAD_ARG;
+    if (!same(iid, &unknown) && !same(iid, o->methods == dw_factory ? &dw_factory_id : &dw_format_id))
+        return NO_INTERFACE;
+    retain(o);
+    *out = o;
+    return 0;
+}
+static unsigned dw_len(const uint16_t *s) {
+    unsigned n = 0;
+    while (n < 32768 && s[n]) ++n;
+    return n;
+}
+static Hr dw_create_format(Object *factory, const uint16_t *family, void *collection, unsigned weight,
+                           unsigned style, unsigned stretch, float size, const uint16_t *locale, DwFormat **out) {
+    (void)factory;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!family || !locale || !*family || weight < 1 || weight > 999 || style > 2 || stretch > 9 ||
+        !(size > 0 && size <= 16384)) return BAD_ARG;
+    if (collection) return dw_unsupported();
+    unsigned n = dw_len(family), m = dw_len(locale);
+    if (n == 32768 || m == 32768) return BAD_ARG;
+    DwFormat *f = create(NULL, dw_format, sizeof *f + (n + m + 2) * sizeof(uint16_t));
+    if (!f) return NO_MEMORY;
+    f->weight = weight;
+    f->style = style;
+    f->stretch = stretch;
+    f->size = size;
+    f->tab = size * 4;
+    f->family_len = n;
+    f->locale_len = m;
+    for (unsigned i = 0; i <= n; ++i) f->names[i] = family[i];
+    for (unsigned i = 0; i <= m; ++i) f->names[n + 1 + i] = locale[i];
+    *out = f;
+    return 0;
+}
+#define DW_GET(type, field) static type dw_get_##field(DwFormat *f) { return f->field; }
+#define DW_ENUM(field, max) \
+    DW_GET(unsigned, field) \
+    static Hr dw_set_##field(DwFormat *f, unsigned v) { \
+        if (v > max) return BAD_ARG; \
+        f->field = v; \
+        return 0; \
+    }
+DW_ENUM(align, 3)
+DW_ENUM(paragraph, 2)
+DW_ENUM(wrap, 4)
+DW_ENUM(reading, 3)
+DW_ENUM(flow, 3)
+DW_GET(float, tab)
+DW_GET(unsigned, family_len)
+DW_GET(unsigned, locale_len)
+DW_GET(unsigned, weight)
+DW_GET(unsigned, stretch)
+DW_GET(unsigned, style)
+DW_GET(float, size)
+#undef DW_ENUM
+#undef DW_GET
+static Hr dw_set_tab(DwFormat *f, float v) {
+    if (!(v > 0 && v <= 1e9f)) return BAD_ARG;
+    f->tab = v;
+    return 0;
+}
+static Hr dw_set_trim(DwFormat *f, const DwTrim *t, void *sign) {
+    if (!t || t->granularity > 2) return BAD_ARG;
+    if (sign) return dw_unsupported();
+    f->trim = *t;
+    return 0;
+}
+static Hr dw_get_trim(DwFormat *f, DwTrim *t, void **sign) {
+    if (!t || !sign) return POINTER;
+    *t = f->trim;
+    *sign = NULL;
+    return 0;
+}
+static Hr dw_set_line(DwFormat *f, unsigned mode, float line, float baseline) {
+    if (mode > 2 || !(line >= 0)) return BAD_ARG;
+    f->line_mode = mode;
+    f->line = line;
+    f->baseline = baseline;
+    return 0;
+}
+static Hr dw_get_line(DwFormat *f, unsigned *mode, float *line, float *baseline) {
+    if (!mode || !line || !baseline) return POINTER;
+    *mode = f->line_mode;
+    *line = f->line;
+    *baseline = f->baseline;
+    return 0;
+}
+static Hr dw_name(const uint16_t *src, unsigned len, uint16_t *out, unsigned cap) {
+    if (!out) return POINTER;
+    if (cap <= len) return 0x8007007a;
+    for (unsigned i = 0; i <= len; ++i) out[i] = src[i];
+    return 0;
+}
+static Hr dw_family(DwFormat *f, uint16_t *out, unsigned cap) {
+    return dw_name(f->names, f->family_len, out, cap);
+}
+static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
+    return dw_name(f->names + f->family_len + 1, f->locale_len, out, cap);
+}
+#define DW_FORMAT_METHODS \
+    dw_query, retain, release, dw_set_align, dw_set_paragraph, dw_set_wrap, dw_set_reading, \
+    dw_set_flow, dw_set_tab, dw_set_trim, dw_set_line, dw_get_align, dw_get_paragraph, dw_get_wrap, \
+    dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_unsupported, \
+    dw_get_family_len, dw_family, dw_get_weight, dw_get_style, dw_get_stretch, dw_get_size, \
+    dw_get_locale_len, dw_locale
+static const void *const dw_format[] = { DW_FORMAT_METHODS };
+#undef DW_FORMAT_METHODS
+#define DW_U dw_unsupported
+static const void *const dw_factory[] = {
+    dw_query, retain, release, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
+    dw_create_format, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U
+};
+#undef DW_U
+__declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid || mode > 1) return BAD_ARG;
+    if (!same(iid, &dw_factory_id) && !same(iid, &unknown)) return NO_INTERFACE;
+    // Keep a single permanent process reference for the shared factory.
+    static Object shared = { dw_factory, 1, NULL };
+    if (!mode) {
+        retain(&shared);
+        *out = &shared;
+    } else {
+        *out = create(NULL, dw_factory, sizeof(Object));
+    }
+    return *out ? 0 : NO_MEMORY;
+}

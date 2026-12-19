@@ -1234,16 +1234,6 @@ function SleepConditionVariableCS
     sleep_cv 1
 endfunction
 
-; No DirectWrite factory is installed in this profile.
-function DWriteCreateFactory
-    test r8,r8
-    jz .done
-    mov qword [r8],0
-.done:
-    mov eax,0x80004001
-    ret
-endfunction
-
 ; Win64 passes D2D1_POINT_2F packed in RDX. Use the x87 trigonometric
 ; instructions to rotate around the supplied center, in degrees.
 function D2D1MakeRotateMatrix

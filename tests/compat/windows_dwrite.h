@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT
+// Exercise IDWriteFactory and IDWriteTextFormat through the public Win64 ABI.
+static int test_dwrite(void) {
+    static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
+    static const unsigned format[] = {0x9c906818,0x4fd331d7,0x5e7c51a1,0x5ab55d22};
+    uintptr_t dll = LoadLibraryA("dwrite.dll");
+    unsigned (*make)(unsigned, const void *, D2Object **) = GetProcAddress(dll, "DWriteCreateFactory");
+    D2Object *f = (void *)1, *other, *copy, *t;
+    if (!make || make(0, NULL, &f) != 0x80070057 || f ||
+        make(1, format, &f) != 0x80004002 || f || make(2, factory, &f) != 0x80070057 || f ||
+        make(0, factory, &f) || !f || make(0, factory, &copy) || f != copy ||
+        make(1, factory, &other) || other == f || D2_DROP(other)) return 0;
+    D2_DROP(copy);
+    if (D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
+              const void *, D2Object **)(f, L"Segoe UI", NULL, 600, 0, 5, 21.f, L"de-DE", &t) ||
+        !t || D2_QUERY(t, format, &copy) || copy != t || D2_DROP(copy) != 1) return 0;
+    uint16_t name[10];
+    unsigned trim[] = {1, 0, 0}, readback[3];
+    void *sign = f;
+    if (D2_FN(t, 9, unsigned, void *, void *)(t, trim, NULL) ||
+        D2_FN(t, 17, unsigned, void *, void **)(t, readback, &sign) || sign || readback[0] != 1 ||
+        D2_FN(t, 3, unsigned, unsigned)(t, 2) ||
+        D2_FN(t, 11, unsigned)(t) != 2 || D2_FN(t, 22, unsigned)(t) != 600 ||
+        D2_FN(t, 25, float)(t) != 21.f || D2_FN(t, 20, unsigned)(t) != 8 ||
+        D2_FN(t, 21, unsigned, void *, unsigned)(t, name, 8) != 0x8007007a ||
+        D2_FN(t, 21, unsigned, void *, unsigned)(t, name, 9) || name[0] != 'S' || name[8] ||
+        D2_FN(t, 27, unsigned, void *, unsigned)(t, name, 6) || name[3] != 'D' || name[5]) return 0;
+    D2_DROP(f);
+    return D2_DROP(t) == 0;
+}

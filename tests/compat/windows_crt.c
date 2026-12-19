@@ -29,7 +29,6 @@ static void LeaveCriticalSection(void *section) {
 #define WXE_HOST_TEST
 #include "../../libs/libwxecore/locale.c"
 WIN64 void test_D2D1MakeRotateMatrix(float, uint64_t, float *);
-WIN64 int test_DWriteCreateFactory(int, const void *, void **);
 WIN64 void *test_memchr(const void *, int, size_t);
 WIN64 char *test_strchr(const char *, int);
 WIN64 char *test_strrchr(const char *, int);
@@ -82,8 +81,6 @@ int main(void) {
     test_D2D1MakeRotateMatrix(90, 0x4040000040000000ULL, m); // center (2, 3)
     assert(m[0] > -1e-5f && m[0] < 1e-5f && m[1] == 1 && m[2] == -1);
     assert(m[4] == 5 && m[5] == 1);
-    void *factory = m;
-    assert(test_DWriteCreateFactory(0, NULL, &factory) < 0 && !factory);
     const unsigned char bytes[] = {17, 0, 255, 17};
     assert(!test_memchr(NULL, 17, 0));
     assert(!test_memchr(bytes, 255, 2));

@@ -915,3 +915,4 @@ static const void *const context_methods[] = {
     unsupported_draw, unsupported_draw, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };
+#include "dwrite.h"
