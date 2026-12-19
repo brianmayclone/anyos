@@ -40,6 +40,15 @@ pub fn run(args: &str) {
     if style & WS_POPUP != 0 && style & WS_CAPTION != WS_CAPTION {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
+    let task_for = move |style| task_visible(
+        style,
+        surface.window_ex_style.load(Ordering::Acquire),
+        surface.window_owned.load(Ordering::Acquire) != 0,
+    );
+    let mut listed = task_for(style);
+    if !listed {
+        flags |= ui::WIN_FLAG_SKIP_TASKBAR;
+    }
     let win = ui::Window::new_with_flags(
         title,
         -1,
@@ -195,7 +204,13 @@ pub fn run(args: &str) {
             }
             true
         });
-        let show = surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0;
+        let style = surface.window_style.load(Ordering::Acquire);
+        let show = style & WS_VISIBLE != 0;
+        let task = task_for(style);
+        if task != listed {
+            ui::set_task_visibility(anyos_std::process::getpid(), task);
+            listed = task;
+        }
         if visible != show {
             if show {
                 ui::focus_by_tid(anyos_std::process::getpid());

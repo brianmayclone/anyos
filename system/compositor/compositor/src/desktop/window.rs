@@ -38,6 +38,7 @@ pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
 pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 /// Deliver clicks without transferring keyboard focus (e.g. transient menus).
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
+pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
 
 // ── Dimensions ─────────────────────────────────────────────────────────────
 
@@ -482,6 +483,10 @@ pub struct WindowInfo {
 }
 
 impl WindowInfo {
+    pub(crate) fn listed_in_dock(&self) -> bool {
+        self.owner_tid != 0 && self.flags & WIN_FLAG_SKIP_TASKBAR == 0
+    }
+
     fn caption_start(&self) -> i32 {
         let controls = if self.shortcut_slot > 0 {
             shortcut_btn_right()

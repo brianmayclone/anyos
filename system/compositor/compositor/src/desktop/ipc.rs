@@ -423,6 +423,26 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_TASK_VISIBILITY => {
+                let tid = cmd[1];
+                if tid == 0 || cmd[2] > 1 {
+                    return None;
+                }
+                // Hosts with several independent windows cannot be addressed
+                // unambiguously by a single owner TID.
+                let mut owned = self.windows.iter_mut().filter(|w| w.owner_tid == tid);
+                let win = owned.next()?;
+                if owned.next().is_some() || win.listed_in_dock() == (cmd[2] != 0) {
+                    return None;
+                }
+                if cmd[2] != 0 {
+                    win.flags &= !WIN_FLAG_SKIP_TASKBAR;
+                } else {
+                    win.flags |= WIN_FLAG_SKIP_TASKBAR;
+                }
+                // Defer publishing until the render lock is released.
+                Some((None, [proto::CMD_SET_TASK_VISIBILITY, tid, win.id, 0, 0]))
+            }
             proto::CMD_FOCUS_BY_TID => {
                 let owner_tid = cmd[1];
                 if let Some(win_id) = self

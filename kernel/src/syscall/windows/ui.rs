@@ -1258,7 +1258,9 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
-    surface.window_style.store(regs.r9 as u32, Ordering::Relaxed);
+    surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
+    surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
+    surface.window_style.store(regs.r9 as u32, Ordering::Release);
     let initial = creation[5].rotate_left(32);
     if initial as u32 != 0x80000000 {
         surface.window_position.store(initial, Ordering::Relaxed);

@@ -302,6 +302,8 @@ pub const CMD_SET_DOCK_AREA: u32 = 0x1038;
 pub const CMD_SET_GLASS: u32 = 0x103B;
 /// [cmd, mode, blur, 0, 0]. u32::MAX leaves a field unchanged.
 pub const CMD_GLASS_POLICY: u32 = 0x103A;
+/// [command, owner_tid, listed, 0, 0]. Only for single-window task hosts.
+pub const CMD_SET_TASK_VISIBILITY: u32 = 0x103C;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

@@ -283,8 +283,30 @@ pub struct Surface {
     /// Written by the native window host on compositor focus transitions.
     pub foreground: AtomicU32,
     pub keys: AsyncKeys,
+    /// Appended for compatibility with existing surfaces (zero means unowned).
+    pub window_ex_style: AtomicU32,
+    pub window_owned: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
+
+/// A visible owned window needs an explicit taskbar entry request.
+/// Tool palettes stay out of the task switcher even while visible.
+pub fn task_visible(style: u32, extended: u32, owned: bool) -> bool {
+    const WS_EX_TOOLWINDOW: u32 = 0x80;
+    const WS_EX_APPWINDOW: u32 = 0x40000;
+    style & WS_VISIBLE != 0
+        && extended & WS_EX_TOOLWINDOW == 0
+        && (!owned || extended & WS_EX_APPWINDOW != 0)
+}
+
+#[test]
+fn task_visibility_follows_show_owner_and_tool_style() {
+    assert!(!task_visible(0, 0x40000, false));
+    assert!(task_visible(WS_VISIBLE, 0, false));
+    assert!(!task_visible(WS_VISIBLE, 0, true));
+    assert!(task_visible(WS_VISIBLE, 0x40001, true));
+    assert!(!task_visible(WS_VISIBLE, 0x80, false));
+}
 
 /// Some clients measure their controls after CreateWindowEx and set a
 /// missing extent later. Reserve space only along an initially empty axis.

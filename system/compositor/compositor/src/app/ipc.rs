@@ -242,7 +242,7 @@ pub(crate) fn handle_ipc_commands(
                     acquire_lock();
                     let desktop = unsafe { desktop_ref() };
                     for win in &desktop.windows {
-                        if win.owner_tid != 0 && !tids.contains(&win.owner_tid) {
+                        if win.listed_in_dock() && !tids.contains(&win.owner_tid) {
                             tids.push(win.owner_tid);
                         }
                     }
@@ -308,20 +308,25 @@ pub(crate) fn handle_ipc_commands(
             emit_to_target(*target, response);
         }
 
-        if response[0] == ipc_protocol::RESP_WINDOW_CREATED {
-            emit_to_registered_apps(&[
-                ipc_protocol::EVT_WINDOW_OPENED,
-                response[3],
-                response[1],
-                0,
-                0,
-            ]);
-        } else if response[0] == ipc_protocol::RESP_WINDOW_DESTROYED {
-            let app_tid = response[2];
-            let remaining_windows = response[3];
-            if remaining_windows == 0 {
-                emit_to_registered_apps(&[ipc_protocol::EVT_WINDOW_CLOSED, app_tid, 0, 0, 0]);
-            }
+        let (tid, id, created) = match response[0] {
+            ipc_protocol::RESP_WINDOW_CREATED => (response[3], response[1], true),
+            ipc_protocol::RESP_WINDOW_DESTROYED => (response[2], response[1], false),
+            ipc_protocol::CMD_SET_TASK_VISIBILITY => (response[1], response[2], false),
+            _ => continue,
+        };
+        // Account for show/hide commands received in the same IPC batch.
+        // Destroying the last listed window must remove its Dock entry even
+        // when an unlisted utility surface still belongs to the same process.
+        acquire_lock();
+        let desktop = unsafe { desktop_ref() };
+        let mut listed = desktop.windows.iter().filter(|w| w.owner_tid == tid && w.listed_in_dock());
+        let remaining = listed.next().map(|w| w.id);
+        let announced = remaining == Some(id) || listed.any(|w| w.id == id);
+        release_lock();
+        if announced {
+            emit_to_registered_apps(&[ipc_protocol::EVT_WINDOW_OPENED, tid, id, 0, 0]);
+        } else if !created && remaining.is_none() {
+            emit_to_registered_apps(&[ipc_protocol::EVT_WINDOW_CLOSED, tid, 0, 0, 0]);
         }
     }
     true

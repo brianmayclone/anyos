@@ -911,6 +911,15 @@ pub fn focus_by_tid(tid: u32) {
     (lib().focus_by_tid_fn)(tid);
 }
 
+/// Change the Dock entry of a single-window host after a guest visibility change.
+/// Ordinary minimization leaves the entry available for restoring the window.
+pub fn set_task_visibility(tid: u32, visible: bool) {
+    if tid == anyos_std::process::getpid() {
+        let cmd = [0x103C, tid, visible as u32, 0, 0];
+        anyos_std::ipc::evt_chan_emit(get_compositor_channel(), &cmd);
+    }
+}
+
 // ══════════════════════════════════════════════════════════════════════
 //  Widget trait — implemented by all control types
 // ══════════════════════════════════════════════════════════════════════

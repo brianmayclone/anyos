@@ -498,6 +498,8 @@ pub const WIN_FLAG_NO_ACTIVATE: u32 = 0x1000;
 pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 /// Deliver clicks without transferring keyboard focus (e.g. transient menus).
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
+/// Exclude helper surfaces from the Dock without changing their focus or rendering.
+pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
 
 // ── TextField ────────────────────────────────────────────────────────────────
 
@@ -1268,3 +1270,5 @@ impl FileDialog {
         None
     }
 }
+
+pub fn set_task_visibility(_tid: u32, _visible: bool) {}
