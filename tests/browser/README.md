@@ -2,6 +2,8 @@
 
 Compare static first frames against Chrome using the [50-site benchmark](top50.md).
 
+See the [live site checklist](live-sites.md) for Google, Microsoft, YouTube and Bing.
+
 ## Testing Surf inside anyOS
 
 Run the browser in an x86-64 anyOS guest. The following tests boot a
