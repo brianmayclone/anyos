@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build the Win64 modeless dialog probe without a Windows SDK.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+imports() {
+    local dll=$1
+    shift
+    {
+        printf 'LIBRARY %s.dll\nEXPORTS\n' "$dll"
+        printf ' %s\n' "$@"
+    } > "$work/$dll.def"
+    llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
+}
+imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree
+imports user32 CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
+    SetWindowLongPtrW DestroyWindow SendMessageW
+cat >"$work/test.rc" <<EOF
+77 DIALOGEX 0,0,140,80
+STYLE 0x80000040
+CAPTION "Modeless"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "OK", 10, 10, 10, 60, 16
+END
+EOF
+llvm-rc /fo "$work/test.res" "$work/test.rc"
+clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+    -Wall -Wextra -Werror -c "$(dirname "$0")/windows_modeless.c" -o "$work/test.obj"
+lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+    "$work/test.obj" "$work/test.res" "$work"/*.lib

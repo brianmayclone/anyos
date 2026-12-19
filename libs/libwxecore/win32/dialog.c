@@ -4,20 +4,7 @@
 #include "runtime.h"
 
 typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
-typedef struct {
-    const u8 *p;
-    u32 remaining;
-    int bad;
-} Reader;
-typedef struct {
-    const u16 *class_name, *title;
-    u32 style, extended, id;
-    int x, y, w, h;
-} Item;
-typedef struct {
-    Item frame, items[128];
-    u32 count, font;
-} Template;
+#include "dialog_template.h"
 typedef struct {
     u32 hwnd, done;
     int result;
@@ -31,112 +18,6 @@ u32 __stdcall GetDpiForSystem(void);
 int __stdcall SetWindowTextW(u32, const u16 *);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-
-static void skip(Reader *r, u32 n) {
-    if (r->bad || n > r->remaining) {
-        r->bad = 1;
-        return;
-    }
-    r->p += n;
-    r->remaining -= n;
-}
-static u16 word(Reader *r) {
-    const u8 *p = r->p;
-    skip(r, 2);
-    return r->bad ? 0 : p[0] | (p[1] << 8);
-}
-static u32 dword(Reader *r) {
-    u32 lo = word(r);
-    return lo | ((u32)word(r) << 16);
-}
-static const u16 *field(Reader *r) {
-    const u16 *start = (const u16 *)r->p;
-    u16 first = word(r);
-    if (first == 0xffff)
-        return PTR(word(r));
-    if (first)
-        while (word(r)) {
-        }
-    return start;
-}
-static void geometry(Reader *r, Item *i) {
-    i->x = (int16_t)word(r);
-    i->y = (int16_t)word(r);
-    i->w = (int16_t)word(r);
-    i->h = (int16_t)word(r);
-    if (i->w < 0 || i->h < 0)
-        r->bad = 1;
-}
-static int parse(Reader r, Template *t) {
-    if (r.remaining < 18 || (U(r.p) & 1))
-        return 0;
-    static const u16 *const classes[] = {L"Button",  L"Edit",      L"Static",
-                                         L"ListBox", L"ScrollBar", L"ComboBox"};
-    Item *f = &t->frame;
-    u32 first = dword(&r);
-    int ex = first == 0xffff0001;
-    if (ex) {
-        skip(&r, 4); // help ID
-        f->extended = dword(&r);
-        f->style = dword(&r);
-    } else {
-        f->style = first;
-        f->extended = dword(&r);
-    }
-    t->count = word(&r);
-    if (t->count > 128)
-        return 0;
-    geometry(&r, f);
-    const u16 *menu = field(&r);
-    f->class_name = field(&r);
-    f->title = field(&r);
-    // Custom window classes and menus need their own dispatch.
-    if (r.bad || U(menu) <= 65535 || *menu || U(f->class_name) <= 65535 || *f->class_name ||
-        U(f->title) <= 65535)
-        return 0;
-    t->font = 8;
-    if (f->style & 0x40) {
-        t->font = word(&r);
-        if (ex)
-            skip(&r, 4); // weight, italic, charset
-        field(&r);
-    }
-    if (t->font < 1 || t->font > 96 || !f->w || !f->h)
-        return 0;
-    for (u32 j = 0; j < t->count; j++) {
-        Item *i = &t->items[j];
-        skip(&r, (-U(r.p)) & 3);
-        if (ex) {
-            skip(&r, 4);
-            i->extended = dword(&r);
-            i->style = dword(&r);
-        } else {
-            i->style = dword(&r);
-            i->extended = dword(&r);
-        }
-        geometry(&r, i);
-        i->id = ex ? dword(&r) : word(&r);
-        i->class_name = field(&r);
-        if (U(i->class_name) <= 65535) {
-            unsigned k = U(i->class_name) - 0x80;
-            if (k >= 6)
-                return 0;
-            i->class_name = classes[k];
-        }
-        i->title = field(&r);
-        if (U(i->title) <= 65535)
-            return 0; // icon/bitmap resource
-        u32 extra = word(&r);
-        if (extra) {
-            if (!ex && extra < 2)
-                return 0;
-            skip(&r, ex ? extra : extra - 2);
-        }
-        if (r.bad)
-            return 0;
-    }
-    return !r.bad;
-}
 
 static Session *active;
 static Session modeless;
