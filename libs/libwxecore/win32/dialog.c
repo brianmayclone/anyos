@@ -48,7 +48,8 @@ static u16 register_class(const u32 *wc, int extended, int wide) {
     item.wc.size = sizeof(Extended);
     __builtin_memcpy(&item.wc.style, wc, 10 * sizeof(u32));
     if (extended) item.wc.small_icon = wc[10];
-    if (item.wc.menu >= 65536 && !copy_name(item.menu, item.wc.menu, wide)) {
+    if (item.wc.name < 65536 || !copy_name(item.name, item.wc.name, wide) ||
+        (item.wc.menu >= 65536 && !copy_name(item.menu, item.wc.menu, wide))) {
         SetLastError(87);
         return 0;
     }

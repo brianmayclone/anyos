@@ -37,7 +37,7 @@ if [[ -n ${2:-} ]]; then
             import_flags=(-m i386:x86-64)
         fi
         imports kernel32 ExitProcess@4 GetModuleHandleW@4 GetStdHandle@4 WriteFile@20 Sleep@4
-        imports user32 GetDC@4 ReleaseDC@8 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 \
+        imports user32 GetClassNameA@12 GetClassNameW@12 GetDC@4 ReleaseDC@8 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 \
             DestroyWindow@4 ShowWindow@8 MoveWindow@24 GetWindowRect@8 SetWindowPos@28 UpdateWindow@4 InvalidateRect@12 \
             GetWindowTextW@12 DrawTextExW@24 PeekMessageW@20 DispatchMessageW@4
         imports gdi32 GetTextMetricsA@8 GetTextMetricsW@8 GetTextExtentPoint32W@16 CreateSolidBrush@4 DeleteObject@4 \
@@ -46,5 +46,12 @@ if [[ -n ${2:-} ]]; then
             -Wall -Werror -c "$source_dir/windows_owner_draw.c" -o "$tmp/owner.obj"
         lld-link /machine:"$machine" /entry:mainCRTStartup /subsystem:console /nodefaultlib \
             /out:"$2/owner$machine.exe" "$tmp/owner.obj" "$tmp/"*.lib
+        # Optional noninteractive class and metrics test for the compatibility runner.
+        if [[ -n ${3:-} ]]; then
+            clang --target="$target-pc-windows-msvc" -ffreestanding -fno-stack-protector \
+                -Wall -Werror -O2 -DCLASS_PROBE -c "$source_dir/windows_owner_draw.c" -o "$tmp/class.obj"
+            lld-link /machine:"$machine" /entry:mainCRTStartup /subsystem:console /nodefaultlib \
+                /out:"$3/class$machine.exe" "$tmp/class.obj" "$tmp/"*.lib
+        fi
     done
 fi

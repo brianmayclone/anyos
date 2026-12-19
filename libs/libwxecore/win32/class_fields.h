@@ -46,3 +46,54 @@ uintptr_t WIN(GetClassLongPtrW, 8) GetClassLongPtrW(uintptr_t hwnd, int index) {
     return class_field(hwnd, index, sizeof(uintptr_t));
 }
 #endif
+
+#ifndef _M_IX86
+DISPATCH_IMPORT
+#endif
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+
+// Copy under the registration lock. Conversion and writes to application
+// buffers happen after releasing it, including on the truncation path.
+static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
+    if (!out || capacity <= 0) {
+        SetLastError(87);
+        return 0;
+    }
+    u16 name[256];
+    int length = 0;
+    lock();
+    u32 index = WxeWindowClassAtom(hwnd, 1) - FIRST_ATOM;
+    if (index < COUNT && classes[index].wc.proc) {
+        const u16 *source = classes[index].name;
+        while (length < 255 && source[length]) {
+            name[length] = source[length];
+            ++length;
+        }
+    }
+    unlock();
+    if (!length) {
+        SetLastError(1400);
+        return 0;
+    }
+    if (wide) {
+        u16 *dest = out;
+        if (length >= capacity) length = capacity - 1;
+        for (int i = 0; i < length; ++i) dest[i] = name[i];
+        dest[length] = 0;
+    } else {
+        char bytes[1024], *dest = out;
+        length = WideCharToMultiByte(0, 0, name, length, bytes, sizeof(bytes), NULL, NULL);
+        if (!length) return 0;
+        if (length >= capacity) length = capacity - 1;
+        for (int i = 0; i < length; ++i) dest[i] = bytes[i];
+        dest[length] = 0;
+    }
+    return length;
+}
+
+int WIN(GetClassNameA, 12) GetClassNameA(Handle hwnd, char *out, int capacity) {
+    return window_class_name(hwnd, out, capacity, 0);
+}
+int WIN(GetClassNameW, 12) GetClassNameW(Handle hwnd, u16 *out, int capacity) {
+    return window_class_name(hwnd, out, capacity, 1);
+}

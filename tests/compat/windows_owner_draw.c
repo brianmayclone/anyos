@@ -22,6 +22,8 @@ API(int) MoveWindow(H, int, int, int, int, int);
 API(int) UpdateWindow(H);
 API(H) GetDC(H);
 API(int) ReleaseDC(H, H);
+API(int) GetClassNameA(H, char *, int);
+API(int) GetClassNameW(H, uint16_t *, int);
 API(int) GetTextMetricsA(H, int *);
 API(int) GetTextMetricsW(H, int *);
 API(int) GetTextExtentPoint32W(H, Text, int, int *);
@@ -81,6 +83,15 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, L"OwnerProbe", L"Owner probe", 0x92000000, 120, 110, 340, 0,
                              0, 0, module, NULL);
     if (!root) ExitProcess(2);
+    char name[12];
+    uint16_t wide[12];
+    if (GetClassNameA(root, name, 12) != 10 || GetClassNameW(root, wide, 12) != 10)
+        ExitProcess(65);
+    for (unsigned i = 0; i <= 10; ++i)
+        if (name[i] != "OwnerProbe"[i] || wide[i] != L"OwnerProbe"[i]) ExitProcess(66);
+    if (GetClassNameA(root, name, 4) != 3 || name[3] || name[4] != 'r' ||
+        GetClassNameW(root, wide, 4) != 3 || wide[3] || wide[4] != 'r' ||
+        GetClassNameW(root, wide, 0) || GetClassNameA(root, NULL, 4)) ExitProcess(67);
     H dc = GetDC(root);
     int metrics[16], extent[2];
     if (!dc || !GetTextMetricsW(dc, metrics) || metrics[0] <= 0 ||
@@ -97,6 +108,11 @@ void mainCRTStartup(void) {
         if (a[44 + i] != w[44 + i * 2]) ExitProcess(63);
     for (unsigned i = 0; i < 5; ++i)
         if (a[48 + i] != w[52 + i]) ExitProcess(64);
+#ifdef CLASS_PROBE
+    if (!ReleaseDC(root, dc) || !DestroyWindow(root) || GetClassNameA(root, name, 12))
+        ExitProcess(68);
+    ExitProcess(0);
+#endif
     if (!ReleaseDC(root, dc) || !MoveWindow(root, 120, 110, 340, 170, 1))
         ExitProcess(7);
     dc = GetDC(root);
