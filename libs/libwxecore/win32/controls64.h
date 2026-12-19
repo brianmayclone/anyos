@@ -294,3 +294,40 @@ int WIN(EndDeferWindowPos, 4) EndDeferWindowPos(uintptr_t handle) {
     free(b);
     return ok;
 }
+
+// Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
+// The current desktop has one work area and no independent icon positions.
+typedef struct {
+    u32 length, flags, show;
+    int min_x, min_y, max_x, max_y;
+    int left, top, right, bottom;
+} Placement64;
+_Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
+DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
+DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
+int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *placement) {
+    if (!placement || placement->length != sizeof(*placement))
+        return fail(87);
+    int r[4];
+    if (!GetWindowRect(h, r))
+        return fail(1400);
+    *placement = (Placement64){sizeof(*placement), 0, IsWindowVisible(h) ? 1 : 0,
+                               -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
+    return 1;
+}
+int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64 *p) {
+    if (!p || p->length != sizeof(*p))
+        return fail(87);
+    int64_t width = (int64_t)p->right - p->left, height = (int64_t)p->bottom - p->top;
+    if (width <= 0 || height <= 0 || width > INT32_MAX || height > INT32_MAX)
+        return fail(87);
+    // Do not silently convert minimized, maximized or asynchronous placement
+    // into an ordinary resize. All supported modes use the native host.
+    if (p->flags || (p->show != 0 && p->show != 1 && p->show != 4 && p->show != 5 &&
+                     p->show != 8 && p->show != 9 && p->show != 10))
+        return fail(50);
+    u32 flags = 4 | (p->show ? 0x40 : 0x80);
+    if (!p->show || p->show == 4 || p->show == 8)
+        flags |= 0x10;
+    return SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, flags);
+}
