@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT
+#define VK_USE_PLATFORM_WIN32_KHR
+#include <windows.h>
+#include <vulkan/vulkan.h>
+#undef CreateSemaphore
+static void logcode(const char *s, unsigned v) {
+    char b[96];
+    unsigned j = 0;
+    while (*s)
+        b[j++] = *s++;
+    for (int i = 28; i >= 0; i -= 4)
+        b[j++] = "0123456789abcdef"[(v >> i) & 15];
+    b[j++] = '\n';
+    DWORD n;
+    WriteFile(GetStdHandle(-11), b, j, &n, NULL);
+}
+void mainCRTStartup(void) {
+    // Select the sibling ICD for this test process only.
+    wchar_t path[MAX_PATH];
+    DWORD npath = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (!npath || npath >= MAX_PATH)
+        ExitProcess(27);
+    while (npath && path[npath - 1] != L'\\' && path[npath - 1] != L'/')
+        --npath;
+    static const wchar_t manifest[] = L"venus.json";
+    if (!npath || npath + ARRAYSIZE(manifest) > MAX_PATH)
+        ExitProcess(28);
+    for (unsigned j = 0; j < ARRAYSIZE(manifest); ++j)
+        path[npath + j] = manifest[j];
+    if (!SetEnvironmentVariableW(L"VK_DRIVER_FILES", path))
+        ExitProcess(29);
+    HMODULE lib = LoadLibraryA("vulkan-1.dll");
+    if (!lib)
+        ExitProcess(10);
+    PFN_vkGetInstanceProcAddr get = (void *)GetProcAddress(lib, "vkGetInstanceProcAddr");
+    if (!get)
+        ExitProcess(11);
+    PFN_vkCreateInstance create = (void *)get(NULL, "vkCreateInstance");
+    if (!create)
+        ExitProcess(26);
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                             .pApplicationName = "Venus test",
+                             .apiVersion = VK_API_VERSION_1_3};
+    const char *iext[] = {"VK_KHR_surface", "VK_KHR_win32_surface"};
+    VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                               .pApplicationInfo = &app,
+                               .enabledExtensionCount = 2,
+                               .ppEnabledExtensionNames = iext};
+    VkInstance instance = NULL;
+    VkResult r = create(&ci, NULL, &instance);
+    logcode("PROBE Create ", r);
+    if (r)
+        ExitProcess(12);
+    PFN_vkEnumeratePhysicalDevices enumerate = (void *)get(instance, "vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties props =
+        (void *)get(instance, "vkGetPhysicalDeviceProperties");
+    uint32_t count = 8;
+    VkPhysicalDevice list[8];
+    r = enumerate(instance, &count, list);
+    logcode("PROBE Enumerate ", r);
+    logcode("PROBE Count ", count);
+    if (r || !count)
+        ExitProcess(13);
+    VkPhysicalDeviceProperties p;
+    props(list[0], &p);
+    logcode("PROBE Vendor ", p.vendorID);
+    logcode("PROBE device ", p.deviceID);
+    logcode("PROBE type ", p.deviceType);
+    logcode("PROBE API ", p.apiVersion);
+    VkQueueFamilyProperties qprops[16];
+    uint32_t n = 16, i = 0;
+    ((PFN_vkGetPhysicalDeviceQueueFamilyProperties)get(
+        instance, "vkGetPhysicalDeviceQueueFamilyProperties"))(list[0], &n, qprops);
+    for (; i < n; i++)
+        if (qprops[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+            break;
+    if (i == n)
+        ExitProcess(14);
+    float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                                   .queueFamilyIndex = i,
+                                   .queueCount = 1,
+                                   .pQueuePriorities = &priority};
+    const char *dext[] = {"VK_KHR_swapchain"};
+    VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                              .queueCreateInfoCount = 1,
+                              .pQueueCreateInfos = &qci,
+                              .enabledExtensionCount = 1,
+                              .ppEnabledExtensionNames = dext};
+    VkDevice dev = NULL;
+    r = ((PFN_vkCreateDevice)get(instance, "vkCreateDevice"))(list[0], &dci, NULL, &dev);
+    logcode("PROBE Device ", r);
+    if (r)
+        ExitProcess(15);
+    VkQueue q = NULL;
+    ((PFN_vkGetDeviceQueue)get(instance, "vkGetDeviceQueue"))(dev, i, 0, &q);
+    if (!q)
+        ExitProcess(16);
+    r = ((PFN_vkQueueWaitIdle)get(instance, "vkQueueWaitIdle"))(q);
+    logcode("PROBE Idle ", r);
+    if (r)
+        ExitProcess(25);
+#define VK(fn) ((PFN_vk##fn)get(instance, "vk" #fn))
+#define CHECK(fn, ...)                                                                             \
+    do {                                                                                           \
+        r = VK(fn)(__VA_ARGS__);                                                                   \
+        logcode("PROBE " #fn " ", r);                                                              \
+        if (r)                                                                                     \
+            ExitProcess(17);                                                                       \
+    } while (0)
+    VkPhysicalDeviceMemoryProperties mem;
+    VK(GetPhysicalDeviceMemoryProperties)(list[0], &mem);
+    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                             .size = 4096,
+                             .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    VkBuffer buf;
+    CHECK(CreateBuffer, dev, &bi, NULL, &buf);
+    VkMemoryRequirements req;
+    VK(GetBufferMemoryRequirements)(dev, buf, &req);
+    unsigned t;
+    for (t = 0; t < mem.memoryTypeCount; ++t) {
+        logcode("PROBE memflags ", mem.memoryTypes[t].propertyFlags);
+        if ((req.memoryTypeBits & (1u << t)) && (mem.memoryTypes[t].propertyFlags & 6) == 6)
+            break;
+    }
+    if (t == mem.memoryTypeCount)
+        ExitProcess(18);
+    VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                               .allocationSize = req.size,
+                               .memoryTypeIndex = t};
+    VkDeviceMemory memory;
+    CHECK(AllocateMemory, dev, &ai, NULL, &memory);
+    CHECK(BindBufferMemory, dev, buf, memory, 0);
+    void *ptr = NULL;
+    CHECK(MapMemory, dev, memory, 0, req.size, 0, &ptr);
+    for (int j = 0; j < 1024; ++j)
+        ((volatile unsigned *)ptr)[j] = 0x1234;
+    VkCommandPoolCreateInfo poolinfo = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                        .queueFamilyIndex = i};
+    VkCommandPool pool;
+    CHECK(CreateCommandPool, dev, &poolinfo, NULL, &pool);
+    VkCommandBufferAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                         .commandPool = pool,
+                                         .commandBufferCount = 1};
+    VkCommandBuffer cb;
+    CHECK(AllocateCommandBuffers, dev, &alloc, &cb);
+    VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    CHECK(BeginCommandBuffer, cb, &begin);
+    VK(CmdFillBuffer)(cb, buf, 0, 4096, 0x56ca002a);
+    VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                          .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    VK(CmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
+                           &mb, 0, NULL, 0, NULL);
+    CHECK(EndCommandBuffer, cb);
+    VkSubmitInfo sub = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    CHECK(QueueSubmit, q, 1, &sub, VK_NULL_HANDLE);
+    CHECK(QueueWaitIdle, q);
+    for (int j = 0; j < 1024; ++j)
+        if (((volatile unsigned *)ptr)[j] != 0x56ca002a)
+            ExitProcess(19);
+    logcode("PROBE verified ", 1024);
+    HINSTANCE mod = GetModuleHandleW(NULL);
+    WNDCLASSW cls = {
+        .lpfnWndProc = DefWindowProcW, .hInstance = mod, .lpszClassName = L"VulkanWindow"};
+    if (!RegisterClassW(&cls))
+        ExitProcess(21);
+    HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Vulkan | GPU presentation test",
+                                WS_VISIBLE | WS_OVERLAPPEDWINDOW, 200, 120, 524, 360, NULL, NULL,
+                                mod, NULL);
+    if (!hwnd)
+        ExitProcess(22);
+    ShowWindow(hwnd, SW_SHOW);
+    VkSurfaceKHR surface;
+    VkWin32SurfaceCreateInfoKHR sci = {
+        .sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, .hinstance = mod, .hwnd = hwnd};
+    CHECK(CreateWin32SurfaceKHR, instance, &sci, NULL, &surface);
+    VkBool32 support;
+    CHECK(GetPhysicalDeviceSurfaceSupportKHR, list[0], i, surface, &support);
+    if (!support)
+        ExitProcess(23);
+    VkSurfaceCapabilitiesKHR caps;
+    CHECK(GetPhysicalDeviceSurfaceCapabilitiesKHR, list[0], surface, &caps);
+    VkSurfaceFormatKHR formats[16];
+    n = 16;
+    CHECK(GetPhysicalDeviceSurfaceFormatsKHR, list[0], surface, &n, formats);
+    if (!n || !(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
+        ExitProcess(24);
+    logcode("PROBE surface width ", caps.currentExtent.width);
+    logcode("PROBE surface height ", caps.currentExtent.height);
+    VkSwapchainCreateInfoKHR si = {.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+                                   .surface = surface,
+                                   .minImageCount = caps.minImageCount,
+                                   .imageFormat = formats[0].format,
+                                   .imageColorSpace = formats[0].colorSpace,
+                                   .imageExtent = caps.currentExtent,
+                                   .imageArrayLayers = 1,
+                                   .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                   .preTransform = caps.currentTransform,
+                                   .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+                                   .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+                                   .clipped = VK_TRUE};
+    VkSwapchainKHR swap;
+    CHECK(CreateSwapchainKHR, dev, &si, NULL, &swap);
+    VkImage images[8];
+    n = 8;
+    CHECK(GetSwapchainImagesKHR, dev, swap, &n, images);
+    VkSemaphoreCreateInfo smi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphore available, ready;
+    CHECK(CreateSemaphore, dev, &smi, NULL, &available);
+    CHECK(CreateSemaphore, dev, &smi, NULL, &ready);
+    // Alternate two sRGB clears for independently captured desktop images.
+    for (unsigned frame = 0; frame < 8; frame++) {
+        unsigned index = 0;
+        CHECK(AcquireNextImageKHR, dev, swap, UINT64_MAX, available, VK_NULL_HANDLE, &index);
+        CHECK(ResetCommandPool, dev, pool, 0);
+        CHECK(BeginCommandBuffer, cb, &begin);
+        VkImageMemoryBarrier img = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                    .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                    .image = images[index],
+                                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VK(CmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &img);
+        VkClearColorValue color = {
+            {frame % 2 ? 0.03f : 0.91f, 0.3f, frame % 2 ? 0.82f : 0.02f, 1.0f}};
+        VK(CmdClearColorImage)(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1,
+                               &img.subresourceRange);
+        img.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        img.dstAccessMask = 0;
+        img.oldLayout = img.newLayout;
+        img.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        VK(CmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL, 1, &img);
+        CHECK(EndCommandBuffer, cb);
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        sub.waitSemaphoreCount = 1;
+        sub.pWaitSemaphores = &available;
+        sub.pWaitDstStageMask = &stage;
+        sub.signalSemaphoreCount = 1;
+        sub.pSignalSemaphores = &ready;
+        CHECK(QueueSubmit, q, 1, &sub, VK_NULL_HANDLE);
+        VkPresentInfoKHR present = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                                    .waitSemaphoreCount = 1,
+                                    .pWaitSemaphores = &ready,
+                                    .swapchainCount = 1,
+                                    .pSwapchains = &swap,
+                                    .pImageIndices = &index};
+        CHECK(QueuePresentKHR, q, &present);
+        CHECK(QueueWaitIdle, q);
+        for (unsigned k = 0; k < 200; k++) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&msg);
+            Sleep(10);
+        }
+    }
+    VK(DestroySemaphore)(dev, available, NULL);
+    VK(DestroySemaphore)(dev, ready, NULL);
+    VK(DestroySwapchainKHR)(dev, swap, NULL);
+    VK(DestroySurfaceKHR)(instance, surface, NULL);
+    DestroyWindow(hwnd);
+    VK(DestroyCommandPool)(dev, pool, NULL);
+    VK(UnmapMemory)(dev, memory);
+    VK(DestroyBuffer)(dev, buf, NULL);
+    VK(FreeMemory)(dev, memory, NULL);
+    ((PFN_vkDestroyDevice)get(instance, "vkDestroyDevice"))(dev, NULL);
+    ((PFN_vkDestroyInstance)get(instance, "vkDestroyInstance"))(instance, NULL);
+    ExitProcess(0);
+}

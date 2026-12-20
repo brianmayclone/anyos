@@ -1661,8 +1661,8 @@ impl GpuDriver for VirtioGpu {
         self.venus_passed & bit != 0
     }
 
-    fn venus_map(&mut self, bytes: u32) -> Option<(u64, u32)> {
-        self.venus_allocate(bytes)
+    fn venus_map(&mut self, bytes: u32, memory: u64) -> Option<(u64, u32)> {
+        self.venus_allocate(bytes, memory)
     }
     fn venus_control(&mut self, words: &[u32]) -> bool {
         self.venus_submit(words)

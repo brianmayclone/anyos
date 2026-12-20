@@ -21,7 +21,7 @@ fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
 impl VirtioGpu {
-    pub(in super::super) fn venus_allocate(&mut self, size: u32) -> Option<(u64, u32)> {
+    pub(in super::super) fn venus_allocate(&mut self, size: u32, memory: u64) -> Option<(u64, u32)> {
         if size == 0 || size > 4 << 20 {
             return None;
         }
@@ -59,7 +59,7 @@ impl VirtioGpu {
             ctx as u64,
             id as u64 | 2 << 32,
             1,
-            0,
+            memory,
             size,
         ])) != VIRTIO_GPU_RESP_OK_NODATA
         {
@@ -105,7 +105,9 @@ impl VirtioGpu {
             .clients
             .iter_mut()
             .find(|c| c.owner == owner)?;
-        client.blobs.last_mut()?.1 = size as u32;
+        if memory == 0 {
+            client.blobs.last_mut()?.1 = size as u32;
+        }
         Some((addr, id))
     }
     pub(in super::super) fn venus_retire(&mut self, owner: u64, mut ok: bool) {

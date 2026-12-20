@@ -295,6 +295,42 @@ each followed by a successful destroy in the verbose serial log. For a third
 control without the render server but with Venus enabled use
 `-DEXPECT_VENUS=1 -DEXPECT_RENDERER=0`.
 
+### Optional Win64 Vulkan provider
+
+`void *WxeVenusMemory(unsigned bytes, unsigned *resource, uint64_t memory)`
+requests a HOST3D mapping for a nonzero Venus device-memory object ID in
+the caller's renderer context. The same allocation limits apply. A
+device-memory mapping cannot serve as command ring storage. The Mesa
+backend maps only host-coherent allocations and disables asynchronous
+allocation so the renderer has created the object before the mapping.
+
+Build the experimental provider separately with
+`bash scripts/wxe-mesa/build-venus.sh`. Use a MinGW-w64 POSIX cross-compiler,
+Meson, Ninja, Python Mako and PyYAML, patch, curl and DirectX-Headers
+(tested with 1.619.1, set `DIRECTX_INCLUDE` to the directory containing
+`directx` and `dxguids`). The script checks the Mesa 25.0.7 archive and
+builds the driver and probe in `build/wxe-venus/provider/`. Use a separate
+build directory for each patch revision. This does not install a system
+driver. Use the Venus QEMU configuration above and a private overlay.
+
+Place the official x64 Vulkan runtime loader `vulkan-1.dll` and accompanying
+license alongside the three output files in a private guest directory,
+for example `C:\game`. The loader was tested with LunarG 1.4.370.0.
+Run `wxe run c:/game/present.exe` after WXE setup. The probe selects the
+sibling manifest via process-local `VK_DRIVER_FILES`. Check the adapter ID
+and device type separately, then look for `PROBE verified 00000400` and
+eight successful queue presentations followed by exit zero. The test
+compares 1,024 mapped words after a GPU buffer fill and alternates orange
+and blue window clears at two-second intervals. Capture two successive
+desktop frames to verify the colors actually change.
+
+Vulkan renders on the host adapter. Mesa copies each completed image
+through a host-visible staging buffer to a Win32 DIB and flushes GDI.
+One simultaneous instance per process is supported. Long runs, large
+swapchains and repeated allocations can exhaust the process mapping
+budget. No cross-process memory or synchronization handle import is
+provided. This probe does not establish Vulkan profile conformance.
+
 ## Planned handle model
 
 The UI backend needs a WXE handle table separate from POSIX fds and LXE state.

@@ -2739,6 +2739,7 @@ user32.dll!WxeVenusDevices=anyui:gpu:venus-devices
 user32.dll!WxeVenusTestQueue=anyui:gpu:venus-test-queue
 user32.dll!WxeVenusMap=anyui:gpu:venus-map
 user32.dll!WxeVenusControl=anyui:gpu:venus-control
+user32.dll!WxeVenusMemory=anyui:gpu:venus-memory
 user32.dll!SetClassLongA=forward:wxegdi.dll!SetClassLongA
 user32.dll!SetClassLongW=forward:wxegdi.dll!SetClassLongW
 user32.dll!SetClassLongPtrA=forward:wxegdi.dll!SetClassLongPtrA

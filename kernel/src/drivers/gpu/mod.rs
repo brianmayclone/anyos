@@ -435,7 +435,7 @@ pub trait GpuDriver: Send {
     }
 
     /// Allocate process-owned HOST3D storage and return its user VA and resource ID.
-    fn venus_map(&mut self, _bytes: u32) -> Option<(u64, u32)> {
+    fn venus_map(&mut self, _bytes: u32, _memory: u64) -> Option<(u64, u32)> {
         None
     }
 
