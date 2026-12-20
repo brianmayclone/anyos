@@ -1605,6 +1605,31 @@ pub struct JsRuntime {
     native_api_url: String,
 }
 
+/// WHATWG MIME Sniffing §4.6 JavaScript MIME type essence match.
+/// HTTP Content-Type parameters must be removed by the caller. A script
+/// element's type attribute instead has to match the whole essence.
+fn javascript_mime_essence(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "application/ecmascript"
+            | "application/javascript"
+            | "application/x-ecmascript"
+            | "application/x-javascript"
+            | "text/ecmascript"
+            | "text/javascript"
+            | "text/javascript1.0"
+            | "text/javascript1.1"
+            | "text/javascript1.2"
+            | "text/javascript1.3"
+            | "text/javascript1.4"
+            | "text/javascript1.5"
+            | "text/jscript"
+            | "text/livescript"
+            | "text/x-ecmascript"
+            | "text/x-javascript"
+    )
+}
+
 fn js_exception_summary(exc: &JsValue) -> String {
     match exc {
         JsValue::String(s) => s.clone(),
@@ -1798,20 +1823,12 @@ impl JsRuntime {
             } = &dom.nodes[i].node_type
             {
                 // Check type attribute — skip non-JS types.
-                let type_attr = attrs.iter().find(|a| a.name == "type");
-                if let Some(t) = type_attr {
-                    let lower = t.value.to_ascii_lowercase();
-                    if !lower.is_empty()
-                        && lower != "text/javascript"
-                        && lower != "application/javascript"
-                        && lower != "module"
-                    {
-                        continue;
-                    }
+                let kind = attrs.iter().find(|a| a.name == "type")
+                    .map(|t| t.value.trim_ascii()).unwrap_or("");
+                let is_module = kind.eq_ignore_ascii_case("module");
+                if !kind.is_empty() && !is_module && !javascript_mime_essence(kind) {
+                    continue;
                 }
-                let is_module = type_attr
-                    .map(|t| t.value.eq_ignore_ascii_case("module"))
-                    .unwrap_or(false);
                 // Surf loads modules. Legacy classic-script fallbacks
                 // must be excluded before fetching and assigning indices.
                 if !is_module && attrs.iter().any(|a| a.name.eq_ignore_ascii_case("nomodule")) {
@@ -6518,6 +6535,23 @@ mod tests {
         assert!(dom.nodes[source].children.is_empty());
         assert_eq!(dom.nodes[target].children.len(), 2);
         assert_eq!(dom.text_content(target), "text");
+    }
+
+    #[test]
+    fn classic_script_types_must_match_a_full_javascript_essence() {
+        let dom = html::parse(r#"<body>
+            <script type=" Application/X-JavaScript " src="a.js"></script>
+            <script type="text/javascript1.5" src="b.js"></script>
+            <script type="text/javascript1.6" src="version.js"></script>
+            <script type="text/javascript; charset=utf-8" src="parameter.js"></script>
+            <script type="application/json" src="data.js"></script>
+            <script type="text/plain" src="text.js"></script>
+        </body>"#);
+        let entries = JsRuntime::collect_script_entries(&dom);
+        assert!(matches!(entries.as_slice(), [
+            super::ScriptEntry::External { src: a, .. },
+            super::ScriptEntry::External { src: b, .. },
+        ] if a == "a.js" && b == "b.js"));
     }
 
     #[test]

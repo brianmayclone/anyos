@@ -69,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in ("/late.js", "/wrong.js"):
             body = b"window.runs++"
             self.send_response(200)
-            mime = "text/javascript" if self.path == "/late.js" else "text/html"
+            mime = "application/x-javascript; charset=utf-8" if self.path == "/late.js" else "text/html"
             self.send_header("Content-Type", mime)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))

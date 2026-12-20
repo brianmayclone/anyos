@@ -5408,13 +5408,8 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         kind = attr("type");
     }
     if let JsValue::String(mime) = kind {
-        if !matches!(
-            mime.trim().to_ascii_lowercase().as_str(),
-            "" | "text/javascript"
-                | "application/javascript"
-                | "text/ecmascript"
-                | "application/ecmascript"
-        ) {
+        let mime = mime.trim_ascii();
+        if !mime.is_empty() && !super::javascript_mime_essence(mime) {
             return;
         }
     }
@@ -5506,10 +5501,8 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         })?;
         let response = reply.response;
         let (_, value) = response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type"))?;
-        let mime = value.split(';').next()?.trim().to_ascii_lowercase();
-        if (200..300).contains(&response.status) && matches!(mime.as_str(),
-            "text/javascript" | "application/javascript" | "text/ecmascript" | "application/ecmascript")
-        {
+        let mime = value.split(';').next()?.trim_ascii();
+        if (200..300).contains(&response.status) && super::javascript_mime_essence(mime) {
             Some(response.body)
         } else {
             None
@@ -5766,7 +5759,7 @@ mod external_script_tests {
             let mime = if req.url.ends_with("/bad.js") {
                 "text/html"
             } else {
-                "application/javascript"
+                "application/x-javascript; charset=utf-8"
             };
             Some(ScriptResponse {
                 status: 200,
