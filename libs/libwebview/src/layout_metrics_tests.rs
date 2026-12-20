@@ -1203,3 +1203,22 @@ fn generated_sprite_keeps_intrinsic_size_before_scale_and_clip() {
     assert_eq!(pixels[15 * 900 + 15], 0xff0000ff);
     assert_eq!(pixels[19 * 900 + 19], 0xffffffff);
 }
+
+#[test]
+fn svg_icon_and_label_share_a_line_unless_explicitly_block() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body { margin:0 }
+        a { display:inline-block; padding:0 8px; font:14px/30px Arial }
+        svg { vertical-align:middle; margin-right:6px }
+        #block { display:block }
+        </style><a id="link"><svg width="16" height="16" id="pic"></svg>Search</a><a
+        id="second"><svg width="16" height="16" id="block"></svg>Text</a>"#,
+    );
+    let (x, _, w, _) = rect(&view, "pic");
+    let (text_x, _, _, _) = text_rect(view.layout_root_ref().unwrap(), "Search").unwrap();
+    assert_eq!(rect(&view, "link").3, 30);
+    assert_eq!(text_x, x + w + 6);
+    assert_eq!(rect(&view, "second").3, 46);
+}

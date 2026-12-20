@@ -116,7 +116,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.margin_top = 8;
             s.margin_bottom = 8;
         }
-        Tag::Img | Tag::Picture | Tag::Br | Tag::Span | Tag::Label => {
+        Tag::Img | Tag::Svg | Tag::Picture | Tag::Br | Tag::Span | Tag::Label => {
             s.display = Display::Inline;
         }
         Tag::Button => {
