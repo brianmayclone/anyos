@@ -372,6 +372,25 @@ static U test_desktop(const uint16_t *path) {
 }
 static U test_items(void) {
     static const uint16_t path[] = L"C:\\Windows\\System32\\kernel32.dll";
+#ifdef _WIN64
+    U (*props)(const uint16_t *, void *, U, const U *, void *) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetPropertyStoreFromParsingName");
+    static const U pid[] = {0x886d8eeb,0x44468cf2,0xbacd028d,0x99cfbd1d};
+    void **store = NULL;
+    if (!props || props(L"C:\\Windows\\wxe-no-property-file.tmp", NULL, 0, pid, &store) != 0x80070002 ||
+        store || props(path, NULL, 0, pid, &store) || !store) return 130;
+    void **methods = *store;
+    U key[5], total;
+    uint64_t value[3];
+    if (((U (*)(void *, U *))methods[3])(store, &total) || total < 5 ||
+        ((U (*)(void *, U, U *))methods[4])(store, 0, key) || key[4] != 12 ||
+        ((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
+        value[0] != 21 || !value[1]) return 131;
+    key[4] = 99999;
+    if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
+        value[0] || value[1] || value[2] ||
+        ((U (*)(void *))methods[2])(store)) return 132;
+#endif
     uint16_t *list, *copy, text[260];
     if (GetCurrentProcessExplicitAppUserModelID(&list) != 0x80004005 || list ||
         SetCurrentProcessExplicitAppUserModelID(L"WXE.Test") ||
