@@ -66,7 +66,7 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
     if (D2_QUERY(d, dxgi, &dx) ||
         D2_FN(s,6,unsigned,const void *,D2Object **)(s,factory,&f)) return 155;
     D2_DROP(s);
-    desc.effect=1; desc.usage=0x30;
+    desc.effect=1; desc.usage=0x30; desc.format=88;
     if (D2_FN(f,10,unsigned,D2Object *,Desc *,D2Object **)(f,dx,&desc,&s)) return 156;
     D2_DROP(dx); D2_DROP(f);
     if (D2_FN(s,7,unsigned,const void *,D2Object **)(s,device_id,&owner) || owner != d ||
@@ -74,7 +74,8 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(d,7,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&shader) ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view))
         return 157;
-    D2_FN(c,50,void,D2Object *,const float *)(c,view,color);
+    const float opaque_red[] = {1,0,0,0}; // BGRX ignores the alpha component.
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,opaque_red);
     if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
         D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
         pixel(dc(hwnd),173,93)!=255) return 158;

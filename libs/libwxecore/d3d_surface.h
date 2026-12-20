@@ -376,7 +376,9 @@ static void d3d_clear(void *ctx, void *rtv, const float rgba[4]) {
     CpuSurface *s = v->texture->storage;
     if (!tex_acquire(s, TEX_RENDER)) return;
     unsigned low = s->desc.format == DX_RGBA8 ? 0 : 2;
-    uint32_t pixel = (tex_unorm(rgba[3]) << 24) | (tex_unorm(rgba[2 - low]) << 16) |
+    // Clear to opaque X for BGRX. Raw update and copy preserve all bytes.
+    unsigned alpha = s->desc.format == DX_BGRX8 ? 255 : tex_unorm(rgba[3]);
+    uint32_t pixel = (alpha << 24) | (tex_unorm(rgba[2 - low]) << 16) |
                      (tex_unorm(rgba[1]) << 8) | tex_unorm(rgba[low]);
     if (d3d_uses_gpu(device)) {
         // Some adapters accept at most 4 MiB per grid. Include row padding

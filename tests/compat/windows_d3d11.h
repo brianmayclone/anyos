@@ -251,7 +251,7 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
         !test_texture_views(d)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(d,desc,NULL,&read) || !read) return 0;
-    const float color[] = {1,0,0,1};
+    const float color[] = {1,0,0,format == 88 ? 0 : 1};
     D2_FN(c,50,void,D2Object *,const float *)(c,rtv,color);
     if (D2_FN(d,39,unsigned)(d)) return 0;
     static const unsigned box[] = {7, 9, 0, 9, 11, 1};
@@ -290,10 +290,11 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
     if (tmp != d) return 0;
     D2_DROP(tmp);
     if (D2_DROP(c)) return 0;
-    if (format == 28) return 1;
+    if (format != 87) return 1;
     return WriteFile(GetStdHandle((unsigned)-11),driver == 1 ? "D3D_GPU_OK\n" : "D3D_CPU_OK\n",11,&written,NULL);
 }
 
 static int test_d3d_device(D3Create create, unsigned driver) {
-    return test_d3d_format(create, driver, 28) && test_d3d_format(create, driver, 87);
+    return test_d3d_format(create, driver, 28) && test_d3d_format(create, driver, 88) &&
+           test_d3d_format(create, driver, 87);
 }
