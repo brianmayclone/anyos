@@ -32,6 +32,34 @@ static int count_locale(Unit *name, unsigned flags, intptr_t param) {
     return *count < 3;
 }
 
+#ifdef _WIN64
+IMPORT int GetThreadPreferredUILanguages(unsigned, unsigned *, Unit *, unsigned *);
+IMPORT int SetThreadPreferredUILanguages(unsigned, const Unit *, unsigned *);
+static unsigned mui_worker(void *arg) {
+    (void)arg;
+    unsigned count = 0, cap = 0;
+    return !GetThreadPreferredUILanguages(0x48, &count, NULL, &cap) || count ||
+           !SetThreadPreferredUILanguages(4, L"0409\0", &count) || count != 1;
+}
+static void test_thread_languages(void) {
+    Unit out[32];
+    unsigned count = 0, cap = 0, code, id;
+    if (!SetThreadPreferredUILanguages(8, L"de-DE\0fr-FR\0de-DE\0", &count) || count != 2 ||
+        !GetThreadPreferredUILanguages(0x44, &count, NULL, &cap) || count != 2 || cap != 11)
+        ExitProcess(233);
+    uintptr_t thread = CreateThread(NULL, 0, mui_worker, NULL, 0, &id);
+    if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
+        code || !CloseHandle(thread)) ExitProcess(234);
+    if (!GetThreadPreferredUILanguages(0x44, &count, out, &cap) || count != 2 ||
+        out[3] != '7' || out[8] != 'C' || out[9] || out[10] ||
+        GetThreadPreferredUILanguages(0x48, &count, out, &cap) || cap != 13 ||
+        !GetThreadPreferredUILanguages(0x48, &count, out, &cap) || out[0] != 'd' ||
+        out[6] != 'f' || out[12] || !SetThreadPreferredUILanguages(0, NULL, &count) || count ||
+        !GetThreadPreferredUILanguages(0x48, &count, out, &cap) || count || out[0] || out[1])
+        ExitProcess(235);
+}
+#endif
+
 // Run in a disposable WXE profile. Never overwrite an existing preference.
 static void test_ui_preference(void) {
     TestKey user = (TestKey)(int32_t)0x80000001u, desktop;
@@ -71,6 +99,9 @@ static void test_traversal(void) {
 static void test_locale(void) {
     test_traversal();
     test_ui_preference();
+#ifdef _WIN64
+    test_thread_languages();
+#endif
     Unit units[40], decoded[40];
     unsigned count = 0, size = 0, number;
     if (GetUserGeoID(99) != -1 || GetLastError() != 87 || !IsValidLocale(0x407, 1) ||

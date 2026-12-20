@@ -90,6 +90,8 @@ EXPORTS
  LocaleNameToLCID
  LCIDToLocaleName
  GetUserPreferredUILanguages
+ GetThreadPreferredUILanguages
+ SetThreadPreferredUILanguages
  GetStringTypeA
  GetStringTypeExA
  GetStringTypeW

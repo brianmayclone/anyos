@@ -297,6 +297,101 @@ static int preferred(u16 id, u32 flags, u32 *count, u16 *out, u32 *size) {
         out[i] = s[i];
     return 1;
 }
+#ifdef _WIN64
+// Store up to five preference indices in a thread's FLS value. Index 0
+// is the invariant locale, never a UI language, and terminates the list.
+__declspec(dllimport) u32 FlsAlloc(void (*)(void *));
+__declspec(dllimport) int FlsFree(u32);
+__declspec(dllimport) void *FlsGetValue(u32);
+__declspec(dllimport) int FlsSetValue(u32, void *);
+static u32 mui_slot = UINT32_MAX;
+_Static_assert(sizeof locales / sizeof locales[0] <= 256, "MUI index width");
+
+static u32 mui_index(u32 id) {
+    for (u32 i = 1; i < sizeof locales / sizeof locales[0]; ++i)
+        if (locales[i].id == id) return i;
+    return 0;
+}
+static u32 mui_hex(const u16 *s) {
+    u32 id = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned c = s[i];
+        if (c >= '0' && c <= '9') id = 16 * id + c - '0';
+        else if ((c | 32) >= 'a' && (c | 32) <= 'f') id = 16 * id + (c | 32) - 'a' + 10;
+        else return 0;
+    }
+    return s[4] ? 0 : id;
+}
+
+int WIN(SetThreadPreferredUILanguages, 12)
+SetThreadPreferredUILanguages(u32 flags, const u16 *names, u32 *count) {
+    if (flags == 1 && !names && !count) return 1; // MUI_RESET_FILTERS
+    if (flags && flags != 4 && flags != 8) { SetLastError(1004); return 0; }
+    u32 saved = GetLastError(), n = 0;
+    uintptr_t packed = 0;
+    while (names && *names && n < 5) {
+        u32 index = mui_index(flags == 4 ? mui_hex(names) : LocaleNameToLCID(names, 0));
+        if (index) {
+            unsigned i = 0;
+            while (i < n && ((packed >> (8 * i)) & 255) != index) ++i;
+            if (i == n) packed |= (uintptr_t)index << (8 * n++);
+        }
+        while (*names++) {}
+    }
+    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX && n) {
+        u32 fresh = FlsAlloc(NULL);
+        if (fresh == UINT32_MAX) return 0;
+        if (__atomic_compare_exchange_n(&mui_slot, &slot, fresh, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else FlsFree(fresh);
+    }
+    if (slot != UINT32_MAX && !FlsSetValue(slot, (void *)packed)) return 0;
+    if (count) *count = n;
+    SetLastError(saved);
+    return 1;
+}
+
+int WIN(GetThreadPreferredUILanguages, 16)
+GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
+    if (!count || !size || (!out && *size)) { SetLastError(87); return 0; }
+    u32 filter = flags & ~12u;
+    if ((flags & 12) == 12 || (filter && filter != 0x20 && filter != 0x40)) {
+        SetLastError(1004);
+        return 0;
+    }
+    u32 slot = __atomic_load_n(&mui_slot, __ATOMIC_ACQUIRE);
+    uintptr_t packed = slot == UINT32_MAX ? 0 : (uintptr_t)FlsGetValue(slot);
+    u32 indices[7], n = 0;
+    for (; packed && n < 5; packed >>= 8) {
+        u32 index = packed & 255;
+        if (index && index < sizeof locales / sizeof locales[0]) indices[n++] = index;
+    }
+    if (filter != 0x40) {
+        u32 fallback[] = {mui_index(user_language(1)), mui_index(0x409)};
+        for (unsigned j = 0; j < 2; ++j) {
+            u32 i = 0;
+            while (i < n && indices[i] != fallback[j]) ++i;
+            if (i == n && fallback[j]) indices[n++] = fallback[j];
+        }
+    }
+    u32 stride = flags & 4 ? 5 : 6, capacity = *size;
+    *count = n;
+    *size = n ? n * stride + 1 : 2;
+    if (!out) return 1;
+    if (capacity < *size) { SetLastError(122); return 0; }
+    out[0] = 0;
+    for (u32 i = 0; i < n; ++i) {
+        u32 copied, length = stride + 1;
+        if (!preferred(locales[indices[i]].id, flags & 12, &copied, out + i * stride, &length))
+            return 0;
+    }
+    out[*size - 1] = 0;
+    return 1;
+}
+#endif
+
 int WIN(GetSystemPreferredUILanguages, 16)
     GetSystemPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
     return preferred(0x409, flags, count, out, size);
