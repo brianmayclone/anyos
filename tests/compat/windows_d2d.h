@@ -158,11 +158,24 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,projected,1);
     D2_DROP(projected);
     D2_DROP(transform);
-    D2_DROP(slice);
     D2_DROP(tile);
     D2_DROP(fx);
     const float region[] = {2,1,3,2};
     draw_image(ctx,output,top_right,region,0,9); // add over the cleared pixel
+    // Flood has no bitmap input. The color matrix swaps red to blue,
+    // so the premultiplied intensity added to the previous texel is 26.
+    static const unsigned flood_id[] = {0x61c23c20,0x4d8eae69,0x0750cf94,0xf238f68d};
+    static const float tint[] = {1,0,0,.1f};
+    D2Object *flood, *solid;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,flood_id,&flood) ||
+        D2_FN(flood,9,unsigned,unsigned,unsigned,const void *,unsigned)(flood,0,8,tint,sizeof tint))
+        return 0;
+    D2_FN(flood,18,void,D2Object **)(flood,&solid);
+    D2_FN(slice,14,void,unsigned,D2Object *,int)(slice,0,solid,1);
+    D2_DROP(solid);
+    D2_DROP(flood);
+    D2_DROP(slice);
+    draw_image(ctx,output,top_right,region,0,9);
     D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
@@ -188,7 +201,7 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff563400 || view.data[1] != 0xff807f00 || view.data[2] != 0xffefcdab ||
+        view.data[0] != 0xff563400 || view.data[1] != 0xff807f00 || view.data[2] != 0xffefcdc5 ||
         view.data[view.pitch / 4] != 0xff563412 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
         view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||

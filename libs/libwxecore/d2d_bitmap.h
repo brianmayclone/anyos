@@ -224,6 +224,8 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     Effect *matrix = NULL;
+    int flood = 0;
+    Pixel solid = 0;
     const float *atlas = NULL, *plane = NULL;
     // Resolve only supported single-input stages under the factory lock.
     // Visiting each stage once bounds traversal even for a cyclic graph.
@@ -239,6 +241,14 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         } else if (!atlas && fx->type == &builtin[FX_ATLAS]) {
             atlas = fx->values[0].v;
             GFX_COUNT(GS_ATLAS_INPUT);
+        } else if (fx->type == &builtin[FX_FLOOD] && (atlas || (source && !plane))) {
+            // A Flood has no input surface. Its infinite output is limited
+            // by the atlas extent or an explicit source rectangle.
+            const float *c = fx->values[0].v;
+            solid = pack((Color){c[0], c[1], c[2], c[3]}, 1, 0);
+            flood = 1;
+            GFX_COUNT(GS_EFFECT_FLOOD);
+            break;
         } else {
             if (fx->type == &builtin[FX_FLOOD]) GFX_COUNT(GS_EFFECT_FLOOD);
             if (fx->type == &builtin[FX_TILE]) GFX_COUNT(GS_EFFECT_TILE);
@@ -252,26 +262,28 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         }
         image = (Target *)fx->inputs[0];
     }
-    if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
-        GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
-        if (image && image->base.methods == bitmap_methods) {
-            GFX_COUNT(GS_FOREIGN_IMAGE);
-            report_resource_domain(t, image);
+    if (!flood) {
+        if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
+            GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
+            if (image && image->base.methods == bitmap_methods) {
+                GFX_COUNT(GS_FOREIGN_IMAGE);
+                report_resource_domain(t, image);
+            }
+            fail(t, WRONG_DOMAIN);
+            return;
         }
-        fail(t, WRONG_DOMAIN);
-        return;
+        if (image->options & 2) { fail(t, 0x88990021); return; } // D2DERR_BITMAP_CANNOT_DRAW
+        if (image->surface == t->surface) { fail(t, 0x88990025); return; } // D2DERR_BITMAP_BOUND_AS_TARGET
     }
-    if (image->options & 2) { fail(t, 0x88990021); return; } // D2DERR_BITMAP_CANNOT_DRAW
-    if (image->surface == t->surface) { fail(t, 0x88990025); return; } // D2DERR_BITMAP_BOUND_AS_TARGET
     if (linear > 1) { GFX_COUNT(GS_FILTER); fail(t, UNSUPPORTED); return; }
-    float width = image->size.w * 96.f / image->dpi.x;
-    float height = image->size.h * 96.f / image->dpi.y;
+    float width = flood ? 0 : image->size.w * 96.f / image->dpi.x;
+    float height = flood ? 0 : image->size.h * 96.f / image->dpi.y;
     Point crop = {0, 0};
     if (atlas) {
         // InputRect stores origin and extent, not the opposite corner.
         crop = (Point){atlas[0], atlas[1]};
-        width = lower(width - crop.x, atlas[2]);
-        height = lower(height - crop.y, atlas[3]);
+        width = flood ? atlas[2] : lower(width - crop.x, atlas[2]);
+        height = flood ? atlas[3] : lower(height - crop.y, atlas[3]);
         if (!__builtin_isfinite(crop.x + crop.y + width + height)) {
             fail(t, BAD_NUMBER);
             return;
@@ -309,16 +321,18 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     if (unbounded) r = t->clip[t->depth];
     if (r.l >= r.r || r.t >= r.b) return;
     MappedRect map;
-    Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :
-        SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
-    if (result) { fail(t, result); return; }
-    if (!map.bits || ((uintptr_t)map.bits & 3) || map.pitch < (int)image->size.w * 4 ||
-        (map.pitch & 3) || (uint64_t)map.pitch * image->size.h > INT32_MAX) {
-        end_mapping(image);
-        fail(t, BAD_FORMAT);
-        return;
+    if (!flood) {
+        Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :
+            SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
+        if (result) { fail(t, result); return; }
+        if (!map.bits || ((uintptr_t)map.bits & 3) || map.pitch < (int)image->size.w * 4 ||
+            (map.pitch & 3) || (uint64_t)map.pitch * image->size.h > INT32_MAX) {
+            end_mapping(image);
+            fail(t, BAD_FORMAT);
+            return;
+        }
+        GFX_COUNT(GS_D2D_MAPPED);
     }
-    GFX_COUNT(GS_D2D_MAPPED);
     if (matrix) GFX_COUNT(GS_MATRIX_DRAWN);
     int opaque = t->format.alpha == IGNORE_ALPHA;
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
@@ -342,22 +356,22 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                 v_src = (p[3]*u_src + p[4]*v_src + p[5]) / w;
                 u_src = u;
             }
-            float ix = (crop.x + u_src) * image->dpi.x / 96;
-            float iy = (crop.y + v_src) * image->dpi.y / 96;
+            float ix = flood ? 0 : (crop.x + u_src) * image->dpi.x / 96;
+            float iy = flood ? 0 : (crop.y + v_src) * image->dpi.y / 96;
             if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b ||
                 (atlas && (u_src < 0 || v_src < 0 || u_src >= width || v_src >= height)) ||
-                !(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h)) {
+                (!flood && !(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h))) {
                 if (unbounded) row[x] = opaque ? 0xff000000 : 0;
                 continue;
             }
-            Pixel p = bitmap_sample(&map, image->size, ix, iy, linear);
-            if (image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
+            Pixel p = flood ? solid : bitmap_sample(&map, image->size, ix, iy, linear);
+            if (!flood && image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
             if (matrix) p = bitmap_color_matrix(p, matrix);
             if (weight != 256) p = bitmap_lerp(0, p, weight);
             row[x] = bitmap_composite(p, row[x], composite, opaque);
         }
     }
-    result = end_mapping(image);
+    Hr result = flood ? 0 : end_mapping(image);
     if (result) fail(t, result);
 }
 
