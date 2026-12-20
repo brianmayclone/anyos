@@ -114,9 +114,11 @@ static int test_wic_target(D2Object *factory) {
     if (!create(t,size,source,4,&desc,&image) || image ||
         create(t,size,source,12,&desc,&image) || !image) return 0;
     source[0] = 0;
-    D2_BEGIN(t);
-    D2_FN(t,26,void,D2Object *,void *,float,unsigned,void *)(t,image,NULL,1.f,0,NULL);
-    if (D2_END(t,NULL,NULL) || D2_DROP(image) || read(bitmap,NULL,12,24,pixels) ||
+    D2Object *peer;
+    if (target(factory,bitmap,&props,&peer)) return 0;
+    D2_BEGIN(peer);
+    D2_FN(peer,26,void,D2Object *,void *,float,unsigned,void *)(peer,image,NULL,1.f,0,NULL);
+    if (D2_END(peer,NULL,NULL) || D2_DROP(peer) || D2_DROP(image) || read(bitmap,NULL,12,24,pixels) ||
         pixels[0] != 0xff112233 || pixels[1] != source[1] || pixels[2] != 0x80800000 ||
         pixels[3] != source[3] || pixels[4] != source[4]) return 0;
     // Import both classic and device-context snapshots. Clearing the WIC

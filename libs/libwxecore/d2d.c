@@ -88,8 +88,8 @@ typedef struct {
 // Explicit ID2D1Device instances each own a domain. Legacy DXGI render
 // targets instead share resources on the same underlying Direct3D device.
 static int shared_device(Device *a, Device *b) {
-    return a && b && (a == b || (a->surface_domain && b->surface_domain &&
-            a->base.owner == b->base.owner && a->dxgi == b->dxgi));
+    return a && b && (a == b || (a->base.owner == b->base.owner && a->dxgi == b->dxgi &&
+            ((a->surface_domain && b->surface_domain) || (a->wic_domain && b->wic_domain))));
 }
 static const void *const device_methods[9];
 typedef struct Registration Registration;
@@ -99,6 +99,7 @@ struct Factory {
     uint64_t lock[5];
     int multi;
     Registration *registry;
+    Surface *wic_owner;
 };
 static const void *const context_methods[92], *const bitmap_methods[16];
 typedef struct { Table methods; } WicObject;
@@ -210,6 +211,8 @@ static unsigned release(Object *o) {
         if (params) ((unsigned (*)(Object *))params->methods[2])(params);
     }
     if (o->methods == factory_methods) {
+        Surface *owner = ((Factory *)o)->wic_owner;
+        if (owner) SURFACE_FN(owner, 2)(owner);
         release_registry((Factory *)o);
     } else if (o->methods == device_methods) {
         Device *d = (Device *)o;
@@ -448,9 +451,21 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
     // A WIC target uses a software device. Keep the original IWICBitmap
     // and lock it only between BeginDraw and EndDraw, without a pixel copy.
-    void *owner = NULL;
-    hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &owner, NULL, NULL);
-    if (hr) { release(&t->base); return hr; }
+    // WIC targets in one factory share the same software adapter and
+    // bitmap domain. Keep a single factory reference, independent of the
+    // individual context lifetimes. D3D owns no reference to this factory.
+    Surface *owner;
+    {
+        LOCK(f);
+        if (!f->wic_owner) {
+            void *device = NULL;
+            hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &device, NULL, NULL);
+            if (hr) { release(&t->base); return hr; }
+            f->wic_owner = device;
+        }
+        owner = f->wic_owner;
+        SURFACE_FN(owner, 1)(owner);
+    }
     return bind_context_image(f, owner, t, out);
 }
 static Hr create_device(Factory *, Surface *, Device **);
