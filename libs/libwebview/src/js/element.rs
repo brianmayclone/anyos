@@ -1295,6 +1295,11 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
         return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()));
     }
+    if name == "innerHTML" {
+        if let Some(html) = markup::detached_inner_html(vm) {
+            return JsValue::String(html);
+        }
+    }
     let stored = if matches!(name.as_str(), "data" | "nodeValue" | "innerText")
         && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
     {
@@ -1875,6 +1880,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub(super) mod components;
+mod markup;
 mod frame_dom;
 pub(super) mod live_frame;
 pub(super) mod parsed;

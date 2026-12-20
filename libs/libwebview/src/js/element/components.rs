@@ -1141,3 +1141,19 @@ mod tests {
         assert_eq!(dom.attr(field, "value"), Some("connected"));
     }
 }
+
+#[test]
+fn detached_inner_html_follows_children_across_moves() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const source = document.createElement('div');
+        source.innerHTML = 'Count [N] <b title="A&amp;B">A &amp; B</b><br><!--note-->';
+        const target = document.createElement('p');
+        while (source.firstChild) target.appendChild(source.firstChild);
+        console.log(source.innerHTML.length, target.innerHTML);
+        target.innerHTML = target.innerHTML.replace('[N]', '<i>12</i>');
+        console.log(target.querySelector('i').textContent, target.childNodes.length);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 Count [N] <b title=\"A&amp;B\">A &amp; B</b><br><!--note--> 12 6");
+}
