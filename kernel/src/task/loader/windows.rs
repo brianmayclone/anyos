@@ -5,6 +5,8 @@ mod reloc;
 pub(crate) use args::split as split_command_line;
 
 #[cfg(target_arch = "x86_64")]
+mod ldr;
+#[cfg(target_arch = "x86_64")]
 mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
@@ -477,7 +479,7 @@ fn load_pe_image_into_pd(
         .image_base
         .checked_add(info.entry_rva as u64)
         .ok_or("wxe: entry address overflow")?;
-    let (entry, tls_pages) = tls::install(pd_phys, data, info, entry, &imports)?;
+    let (entry, tls_pages) = tls::install(pd_phys, data, info, entry, &imports, path)?;
     for module in &imports.modules {
         protect_pe_image(pd_phys, &module.data, &module.info)?;
     }
@@ -690,7 +692,6 @@ fn desktop_session_id() -> u32 {
 fn write_peb(block: &mut [u8], image_base: u64) {
     put_block_u8(block, WXE_PEB_BASE + 0x02, 0);
     put_block_u64(block, WXE_PEB_BASE + 0x10, image_base);
-    put_block_u64(block, WXE_PEB_BASE + 0x18, 0);
     put_block_u64(block, WXE_PEB_BASE + 0x20, WXE_PROCESS_PARAMS_BASE);
     put_block_u32(block, WXE_PEB_BASE + 0x118, 10);
     put_block_u32(block, WXE_PEB_BASE + 0x11C, 0);

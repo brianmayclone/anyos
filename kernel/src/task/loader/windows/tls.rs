@@ -27,6 +27,7 @@ pub(super) fn install(
     info: &PeImageInfo,
     entry: u64,
     imports: &WxeLoadContext,
+    path: &str,
 ) -> Result<(u64, u32), &'static str> {
     let mut startup = alloc::vec![0x48, 0x83, 0xec, 0x28]; // Win64 shadow space and alignment
                                                            // Reserve the vector even for an EXE without TLS. LoadLibrary may
@@ -78,6 +79,11 @@ pub(super) fn install(
         }
         register_module(pd.as_u64(), module);
     }
+    // Append process metadata to the non-executable TLS data range,
+    // before allocating the independently protected startup code.
+    let metadata = ldr::install(pd, next, info, path, imports)?;
+    pages += metadata;
+    next += metadata as u64 * PAGE_SIZE;
     if startup.len() == 4 {
         return Ok((entry, pages));
     }

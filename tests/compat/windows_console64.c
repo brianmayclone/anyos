@@ -5,6 +5,7 @@ typedef int (*Handler)(unsigned);
 #define API __declspec(dllimport)
 API int SetConsoleCtrlHandler(Handler, int);
 API unsigned GetLastError(void);
+API uintptr_t GetModuleHandleW(const uint16_t *);
 API unsigned SleepEx(unsigned, int);
 API unsigned GetTickCount(void);
 API int PathCanonicalizeA(char *, const char *);
@@ -15,6 +16,40 @@ API int PathAppendW(uint16_t *, const uint16_t *);
 API int PathRemoveFileSpecW(uint16_t *);
 API uint16_t *PathCombineW(uint16_t *, const uint16_t *, const uint16_t *);
 API uint16_t *PathFindFileNameW(const uint16_t *);
+
+// Validate the startup image and kernel32 in the documented Win64
+// PEB_LDR_DATA.InMemoryOrderModuleList. Never follow unbounded links.
+typedef struct Link {
+    struct Link *next, *prev;
+} Link;
+typedef struct {
+    Link load, memory, init;
+    uintptr_t base, entry;
+    unsigned size;
+    struct {
+        uint16_t length, capacity;
+        const uint16_t *text;
+    } path, name;
+} Module;
+static void check_loader(void) {
+    uintptr_t peb;
+    __asm__("movq %%gs:0x60, %0" : "=r"(peb));
+    uintptr_t loader = *(uintptr_t *)(peb + 0x18);
+    if (!loader) ExitProcess(9);
+    Link *head = (Link *)(loader + 0x20), *p = head->next;
+    uintptr_t kernel = GetModuleHandleW(L"kernel32.dll");
+    int found = 0;
+    for (unsigned i = 0; p != head && i < 256; ++i, p = p->next) {
+        Module *m = (Module *)(p - 1);
+        if (!p || p->prev->next != p || p->next->prev != p || !m->base || !m->size ||
+            !m->name.length || m->name.length > m->path.length ||
+            m->name.text[m->name.length / 2] || m->path.text[m->path.length / 2])
+            ExitProcess(10);
+        if (!i && m->base != GetModuleHandleW(0)) ExitProcess(11);
+        if (m->base == kernel && m->name.length == 24) found = 1;
+    }
+    if (!found || p != head) ExitProcess(12);
+}
 
 static int handler(unsigned event) { return event == 0; }
 static Handler volatile relocated = handler;
@@ -51,5 +86,6 @@ void mainCRTStartup(void) {
     unsigned start = GetTickCount();
     if (SleepEx(0, 0) || SleepEx(25, 1) || GetTickCount() - start < 24)
         ExitProcess(8);
+    check_loader();
     ExitProcess(0);
 }
