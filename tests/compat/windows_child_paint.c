@@ -73,6 +73,33 @@ static void wait_caps(int expected) {
     ExitProcess(36 + expected);
 }
 #endif
+#ifdef TEST_UNICODE
+API int TextOutW(H, int, int, const W *, int);
+// On the German layout, send ä, ö, ü, ß, AltGr+E, then the two A keys.
+static void unicode_probe(H expected) {
+    static const unsigned short chars[] = {0xe4, 0xf6, 0xfc, 0xdf, 0x20ac};
+    U seen = 0, released = 0;
+    W received[5];
+    for (U attempts = 0; attempts < 1200 && (seen < 5 || released < 5); ++attempts) {
+        H message[6];
+        if (!PeekMessageW(message, 0, 0x100, 0x102, 1)) {
+            Sleep(10);
+            continue;
+        }
+        if (message[0] != expected) ExitProcess(42);
+        if (message[1] == 0x100) TranslateMessage(message);
+        if (message[1] == 0x101 && message[2] == 0xe7) ++released;
+        if (message[1] == 0x102) {
+            if (seen >= 5 || message[2] != chars[seen]) ExitProcess(50 + seen);
+            received[seen++] = message[2];
+        }
+    }
+    if (seen != 5) ExitProcess(60 + seen);
+    if (released != 5 || GetKeyState(0xe7) < 0) ExitProcess(70 + released);
+    H dc = GetDC(expected);
+    if (!dc || !TextOutW(dc, 2, 4, received, 5) || !ReleaseDC(expected, dc)) ExitProcess(43);
+}
+#endif
 // Send a single A key after the green child appears. The native key
 // and translated character must stay with the moved window. Send A again
 // after it is destroyed to verify routing returns to the root.
@@ -284,6 +311,9 @@ void mainCRTStartup(void) {
 #ifdef TEST_CAPS_LOCK
     wait_caps(1);
     wait_caps(0);
+#endif
+#ifdef TEST_UNICODE
+    unicode_probe(replacement);
 #endif
     key_probe(replacement);
 #else

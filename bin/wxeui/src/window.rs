@@ -139,6 +139,9 @@ pub fn run(args: &str) {
             _ if k.char_code == b'-' as u32 => 0xbd,
             _ if k.char_code == b'.' as u32 => 0xbe,
             _ if k.char_code == 0 && (1..=127).contains(&k.keycode) => (k.keycode as u8).to_ascii_uppercase() as u32,
+            // The UI can deliver a translated Unicode character without a
+            // physical key. Preserve BMP text as VK_PACKET for TranslateMessage.
+            _ if (0x80..=0xffff).contains(&k.char_code) => 0xe7,
             _ if k.char_code == 0 => return,
             _ if k.ctrl() && k.char_code <= 26 => k.char_code + 64,
             _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
