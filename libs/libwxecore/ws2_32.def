@@ -7,6 +7,8 @@ EXPORTS
     WSASetLastError @112
     WSAStartup @115
     WSACleanup @116
+    WSAEventSelect
+    WSAEnumNetworkEvents
     WSACreateEvent
     WSASetEvent
     WSAResetEvent

@@ -337,9 +337,9 @@ fn trace_service(nr: u32, op: u64) -> bool {
         | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
         | 0x0292 | 0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
         | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
-        // Polling recvfrom on every frame is common. Keep other socket
+        // Sample frequent recvfrom and readiness polls. Keep other socket
         // operations visible, including setup and connection failures.
-        0x0306 if op == 17 => {}
+        0x0306 if matches!(op, 17 | 18) => {}
         _ => return true,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };

@@ -3,9 +3,9 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetLastError CloseHandle CreateThread WaitForSingleObject GetTickCount CreateIoCompletionPort SetFileCompletionNotificationModes GetQueuedCompletionStatusEx >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep ExitProcess GetLastError CloseHandle CreateThread WaitForSingleObject GetTickCount CreateIoCompletionPort SetFileCompletionNotificationModes GetQueuedCompletionStatusEx >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY ntdll.dll' EXPORTS NtCreateFile NtClose NtCreateKeyedEvent NtReleaseKeyedEvent NtWaitForKeyedEvent NtDeviceIoControlFile NtCancelIoFileEx RtlNtStatusToDosError >"$work/ntdll.def"
-printf '%s\n' 'LIBRARY ws2_32.dll' EXPORTS WSAStartup WSACleanup socket connect bind getsockname listen accept recv send closesocket WSAIoctl >"$work/ws2_32.def"
+printf '%s\n' 'LIBRARY ws2_32.dll' EXPORTS WSACreateEvent WSACloseEvent WSAWaitForMultipleEvents WSAEventSelect WSAEnumNetworkEvents WSAStartup WSACleanup socket connect bind getsockname listen accept recv send closesocket WSAIoctl >"$work/ws2_32.def"
 for dll in kernel32 ntdll ws2_32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done

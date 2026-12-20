@@ -97,7 +97,103 @@ uintptr_t WSACreateEvent(void) {
 
 int WSASetEvent(uintptr_t event) { return SetEvent(event); }
 int WSAResetEvent(uintptr_t event) { return ResetEvent(event); }
-int WSACloseEvent(uintptr_t event) { return CloseHandle(event); }
+int WSACloseEvent(uintptr_t event) {
+    enter_endpoints();
+    for (unsigned i = 0; i < SOCKET_COUNT; ++i)
+        if (endpoints[i].watch.event == event) endpoints[i].watch = (NetworkWatch){0};
+    leave_endpoints();
+    return CloseHandle(event);
+}
+
+int WSAEventSelect(Socket h, uintptr_t event, unsigned mask) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
+    if ((mask && !event) || (mask & ~(FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE)))
+        return socket_error(WSAEINVAL);
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    if (!h || h != s->handle || s->fd == UINT32_MAX) {
+        leave_endpoints();
+        return socket_error(10038);
+    }
+    if (mask && !s->nonblock) {
+        if (inet_call(12, s->fd, 1, 0, 0, 0)) {
+            leave_endpoints();
+            return -1;
+        }
+        s->nonblock = 1;
+    }
+    s->watch = (NetworkWatch){.event = mask ? event : 0, .interest = mask, .armed = mask};
+    leave_endpoints();
+    return 0;
+}
+
+// Called with the socket generation pinned. The kernel reports hangup
+// after buffered bytes drain, so EOF cannot create a spurious FD_READ.
+static void sample_network(Endpoint *s) {
+    NetworkWatch *w = &s->watch;
+    unsigned armed = w->armed;
+    if (!armed) return;
+    unsigned interest = (armed & (FD_READ | FD_CLOSE | FD_ACCEPT) ? 1 : 0) |
+                        (armed & (FD_WRITE | FD_CONNECT) ? 4 : 0);
+    int status = inet_call(18, s->fd, interest, 1, 0, 0);
+    unsigned bits = 0;
+    if (status < 0 || (status & 8)) {
+        if (armed & FD_CONNECT) {
+            bits = FD_CONNECT;
+            w->record.errors[4] = 10061;
+        } else if (armed & FD_CLOSE) {
+            bits = FD_CLOSE;
+            w->record.errors[5] = 10054;
+        }
+    } else {
+        if (status & 16) bits |= FD_CLOSE;
+        else if (status & 1) bits |= s->listening ? FD_ACCEPT : FD_READ;
+        if (status & 4) bits |= FD_WRITE | FD_CONNECT;
+    }
+    bits &= armed;
+    if (!bits) return;
+    w->armed &= ~bits;
+    w->record.mask |= bits;
+    SetEvent(w->event);
+}
+
+int WSAEnumNetworkEvents(Socket h, uintptr_t event, NetworkEvents *out) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
+    if (!out) return socket_error(WSAEFAULT);
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    if (!h || h != s->handle) {
+        leave_endpoints();
+        return socket_error(10038);
+    }
+    sample_network(s);
+    if (event && !ResetEvent(event)) {
+        leave_endpoints();
+        return -1;
+    }
+    *out = s->watch.record;
+    s->watch.record = (NetworkEvents){0};
+    leave_endpoints();
+    return 0;
+}
+
+static int sample_selected(unsigned count, const uintptr_t *events) {
+    int watching = 0;
+    enter_endpoints();
+    for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
+        Endpoint *s = &endpoints[i];
+        if (!s->handle || !s->watch.event) continue;
+        for (unsigned j = 0; j < count; ++j) {
+            if (events[j] != s->watch.event) continue;
+            sample_network(s);
+            watching = 1;
+            break;
+        }
+    }
+    leave_endpoints();
+    return watching;
+}
+
 
 unsigned WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int all,
                                   unsigned timeout, int alertable) {
@@ -109,7 +205,15 @@ unsigned WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int a
         SetLastError(WSAEINVAL);
         return UINT32_MAX;
     }
-    return WaitForMultipleObjectsEx(count, events, all, timeout, alertable);
+    unsigned start = GetTickCount();
+    for (;;) {
+        int watching = sample_selected(count, events);
+        unsigned elapsed = GetTickCount() - start;
+        unsigned left = timeout == UINT32_MAX ? timeout : elapsed < timeout ? timeout - elapsed : 0;
+        unsigned slice = watching && left > 4 ? 4 : left;
+        unsigned status = WaitForMultipleObjectsEx(count, events, all, slice, alertable);
+        if (status != 258 || !watching || !left) return status;
+    }
 }
 #endif
 
