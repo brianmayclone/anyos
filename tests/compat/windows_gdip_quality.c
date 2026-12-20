@@ -105,6 +105,40 @@ static void bitmap_region(void) {
         GdipDeleteGraphics(g) || GdipDisposeImage(dst) || GdipDisposeImage(src)) ExitProcess(34);
 }
 
+API int GdipGetDC(void *, uintptr_t *);
+API int GdipReleaseDC(void *, uintptr_t);
+API int GdipCreateFromHDC(uintptr_t, void **);
+API uintptr_t CreateCompatibleDC(uintptr_t);
+API int DeleteDC(uintptr_t);
+API uintptr_t SelectObject(uintptr_t, uintptr_t);
+API uint32_t SetPixel(uintptr_t, int, int, uint32_t);
+API uint32_t GetPixel(uintptr_t, int, int);
+API uint32_t SetTextColor(uintptr_t, uint32_t);
+API uint32_t GetTextColor(uintptr_t);
+
+static void test_dc(void) {
+    uintptr_t dc = 0, other = 0;
+    void *g, *image;
+    uint32_t pixels[] = {0x40404040, 0x80112233, 0, 0};
+    if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) ||
+        GdipGetImageGraphicsContext(image, &g) || GdipGetDC(g, &dc) || !dc ||
+        GdipGetDC(g, &other) != 4 || other || GdipDeleteGraphics(g) != 4 ||
+        GdipSetSmoothingMode(g, 3) != 4 || GdipReleaseDC(g, dc + 1) != 2 ||
+        GetPixel(dc, 1, 0) != 0x332211 || SetPixel(dc, 1, 1, 0x123456) != 0x123456 ||
+        GdipReleaseDC(g, dc) || pixels[1] != 0x80112233 || pixels[3] != 0xff563412 ||
+        GdipReleaseDC(g, dc) != 2 || GdipDeleteGraphics(g) || GdipDisposeImage(image))
+        ExitProcess(35);
+    dc = CreateCompatibleDC(0);
+    uint32_t header[10] = {40, 2, (uint32_t)-2, 0x200001};
+    uint32_t *bits;
+    uintptr_t bmp = CreateDIBSection(dc, header, 0, &bits, 0, 0);
+    if (!dc || !bmp || !SelectObject(dc, bmp) || SetTextColor(dc, 0x123456) == 0xffffffff ||
+        GdipCreateFromHDC(dc, &g) || GdipGetDC(g, &other) || other != dc ||
+        SetTextColor(other, 0xabcdef) != 0x123456 || GdipReleaseDC(g, other) ||
+        GetTextColor(dc) != 0x123456 || GdipDeleteGraphics(g) || !DeleteDC(dc) || !DeleteObject(bmp))
+        ExitProcess(36);
+}
+
 void mainCRTStartup(void) {
     uint32_t input[6] = {1};
     uintptr_t token;
@@ -116,6 +150,7 @@ void mainCRTStartup(void) {
         GdipGetImageGraphicsContext(image, &graphics) ||
         GdipCreateSolidFill(0x80ffffff, &brush))
         ExitProcess(1);
+    test_dc();
     for (int h = -2; h <= 2; h += 4) {
         uint32_t header[10] = {40, 1, (uint32_t)h, 0x200001};
         uint32_t *bits, color;

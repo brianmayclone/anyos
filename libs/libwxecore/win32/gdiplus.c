@@ -131,7 +131,12 @@ typedef struct {
 } Bitmap;
 typedef struct {
     Bitmap *target;
-    uintptr_t dc;
+    uintptr_t dc, borrowed;
+#ifndef _M_IX86
+    uintptr_t scratch;
+    u32 *bits;
+    int saved;
+#endif
     int quality, smoothing, interpolation, compositing, text_hint, page_unit;
 } Graphics;
 enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
@@ -354,9 +359,74 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
     (*out)->dc = dc;
     return OK;
 }
+#ifndef _M_IX86
+uintptr_t CreateCompatibleDC(uintptr_t);
+uintptr_t CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
+uintptr_t SelectObject(uintptr_t, uintptr_t);
+int DeleteDC(uintptr_t);
+int DeleteObject(uintptr_t);
+int SaveDC(uintptr_t);
+int RestoreDC(uintptr_t, int);
+
+// A graphics object created on a DC lends that DC and restores its state.
+// For image targets use a top-down DIB so GDI never owns application memory.
+int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
+    if (!out || !g) return INVALID;
+    *out = 0;
+    if (g->borrowed) return BUSY;
+    Bitmap *b = g->target;
+    uintptr_t dc = g->dc;
+    if (dc) {
+        if (!wxe_dc_valid(dc, b->pixels, b->width, b->height)) return INVALID;
+        g->saved = SaveDC(dc);
+        if (!g->saved) return FAILURE;
+    } else {
+        dc = CreateCompatibleDC(0);
+        if (!dc) return NO_MEMORY;
+        u32 header[10] = {40, b->width, -b->height, 0x200001};
+        void *bits = NULL;
+        uintptr_t bitmap = CreateDIBSection(dc, header, 0, &bits, 0, 0);
+        if (!bitmap || !SelectObject(dc, bitmap)) {
+            DeleteDC(dc);
+            if (bitmap) DeleteObject(bitmap);
+            return NO_MEMORY;
+        }
+        g->scratch = bitmap;
+        g->bits = bits;
+        for (int y = 0; y < b->height; ++y)
+            for (int x = 0; x < b->width; ++x)
+                g->bits[y * b->width + x] = *pixel(b, x, y);
+    }
+    *out = g->borrowed = dc;
+    return OK;
+}
+int WIN(GdipReleaseDC, 8) GdipReleaseDC(Graphics *g, uintptr_t dc) {
+    if (!g || !dc || dc != g->borrowed) return INVALID;
+    g->borrowed = 0;
+    if (g->dc) return RestoreDC(dc, g->saved) ? OK : FAILURE;
+    Bitmap *b = g->target;
+    int valid = wxe_dc_valid(dc, g->bits, b->width, b->height);
+    if (valid) {
+        for (int y = 0; y < b->height; ++y) {
+            for (int x = 0; x < b->width; ++x) {
+                u32 *dst = pixel(b, x, y), src = g->bits[y * b->width + x];
+                // GDI color output has no alpha. Preserve untouched ARGB.
+                if (*dst != src) *dst = src | 0xff000000u;
+            }
+        }
+    }
+    DeleteDC(dc);
+    DeleteObject(g->scratch);
+    g->scratch = 0;
+    g->bits = NULL;
+    return valid ? OK : FAILURE;
+}
+#endif
 int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
     if (!g)
         return INVALID;
+    if (g->borrowed)
+        return BUSY;
     g->target->busy = 0;
     int status = OK;
     if (g->dc) {
@@ -370,6 +440,7 @@ int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
 int WIN(GdipSetCompositingQuality, 8) GdipSetCompositingQuality(Graphics *g, int quality) {
     if (!g || quality < 0 || quality > 4)
         return INVALID;
+    if (g->borrowed) return BUSY;
     g->quality = quality;
     return OK;
 }
@@ -377,6 +448,7 @@ int WIN(GdipSetCompositingQuality, 8) GdipSetCompositingQuality(Graphics *g, int
 int WIN(GdipGetCompositingQuality, 8) GdipGetCompositingQuality(Graphics *g, int *quality) {
     if (!g || !quality)
         return INVALID;
+    if (g->borrowed) return BUSY;
     *quality = g->quality;
     return OK;
 }
@@ -385,12 +457,14 @@ int WIN(GdipGetCompositingQuality, 8) GdipGetCompositingQuality(Graphics *g, int
     int WIN(GdipSet##Name, 8) GdipSet##Name(Graphics *g, int value) { \
         if (!g || value < first || value > last) \
             return INVALID; \
+        if (g->borrowed) return BUSY; \
         g->field = value; \
         return OK; \
     } \
     int WIN(GdipGet##Name, 8) GdipGet##Name(Graphics *g, int *out) { \
         if (!g || !out) \
             return INVALID; \
+        if (g->borrowed) return BUSY; \
         *out = g->field; \
         return OK; \
     }
@@ -599,6 +673,7 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     if (src) GFX_COUNT(GS_GDIP_IMAGE);
     if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
         return INVALID;
+    if (g->borrowed) return BUSY;
     Bitmap *dst = g->target;
     // A window can have closed since the caller acquired this graphics
     // object. Its non-owning bitmap view must never outlive a live DC.
