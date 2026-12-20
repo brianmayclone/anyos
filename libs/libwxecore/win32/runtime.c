@@ -202,6 +202,15 @@ int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
 }
 CRT void *malloc(size_t n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
 CRT void free(void *p) { wxe_call(0x201, U(p), 0, 0, 0); }
+// Classic i386 MSVCRT exports the scalar and vector C++ allocation
+// operators with the cdecl ABI. Pair them with the same process heap.
+#pragma comment(linker, "/export:??2@YAPAXI@Z=_wxe_operator_new")
+#pragma comment(linker, "/export:??_U@YAPAXI@Z=_wxe_operator_new")
+#pragma comment(linker, "/export:??3@YAXPAX@Z=_wxe_operator_delete")
+#pragma comment(linker, "/export:??_V@YAXPAX@Z=_wxe_operator_delete")
+void *__cdecl wxe_operator_new(size_t n) { return malloc(n ? n : 1); }
+void __cdecl wxe_operator_delete(void *p) { if (p) free(p); }
+
 CRT void *calloc(size_t n, size_t width) {
     if (width && n > UINT32_MAX / width)
         return NULL;

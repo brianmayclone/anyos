@@ -26,7 +26,25 @@ API int HeapSetInformation(U, U, const U *, U);
 API U GetLastError(void);
 API __declspec(noreturn) void ExitProcess(U);
 
+API U LoadLibraryA(const char *);
+API void *GetProcAddress(U, const char *);
+
+static void check_operators(void) {
+    U crt = LoadLibraryA("msvcrt.dll");
+    for (U array = 0; array <= 1; ++array) {
+        void *(__cdecl *allocate)(U) = GetProcAddress(crt, array ? "??_U@YAPAXI@Z" : "??2@YAPAXI@Z");
+        void (__cdecl *release)(void *) = GetProcAddress(crt, array ? "??_V@YAXPAX@Z" : "??3@YAXPAX@Z");
+        if (!crt || !allocate || !release) ExitProcess(41);
+        unsigned char *p = allocate(65);
+        if (!p) ExitProcess(42);
+        p[64] = 17;
+        release(p);
+        release(0);
+    }
+}
+
 void mainCRTStartup(void) {
+    check_operators();
     U heap = GetProcessHeap(), mode = 2;
     if (!heap || !HeapSetInformation(heap, 0, &mode, sizeof mode))
         ExitProcess(1);
