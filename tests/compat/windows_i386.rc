@@ -27,3 +27,8 @@ END
 #include "windows_icons.rc"
 
 #include "windows_messages.rc"
+
+LANGUAGE 9, 1
+TOKEN RCDATA { 0x0409 }
+LANGUAGE 7, 1
+TOKEN RCDATA { 0x0407 }

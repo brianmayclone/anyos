@@ -40,7 +40,7 @@ static uintptr_t identifier(const u16 *s) {
     }
     return n;
 }
-ResourceHandle WIN(FindResourceW, 12) FindResourceW(uintptr_t module, const u16 *name, const u16 *type) {
+static ResourceHandle find_resource(uintptr_t module, const u16 *name, const u16 *type, u16 language) {
     if (!module)
         module = image();
     u32 len = 0;
@@ -49,9 +49,19 @@ ResourceHandle WIN(FindResourceW, 12) FindResourceW(uintptr_t module, const u16 
         SetLastError(87);
         return NULL;
     }
-    uintptr_t address = WxeFindResource(module, kind, key, &len);
+    uintptr_t address;
+#ifdef _M_IX86
+    if (language) {
+        u32 request[2] = {0, language};
+        address = wxe_call(0x30e, module, kind, key, U(request));
+        len = request[0];
+    } else
+#endif
+    {
+        address = WxeFindResource(module, kind, key, &len);
+    }
     if (!address || !len || address > UINTPTR_MAX - len) {
-        SetLastError(1814);
+        SetLastError(language ? 1815 : 1814);
         return NULL;
     }
     while (__atomic_exchange_n(&table_lock, 1, __ATOMIC_ACQUIRE))
@@ -73,6 +83,15 @@ ResourceHandle WIN(FindResourceW, 12) FindResourceW(uintptr_t module, const u16 
     return NULL;
 }
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+ResourceHandle WIN(FindResourceW, 12) FindResourceW(uintptr_t module, const u16 *name, const u16 *type) {
+    return find_resource(module, name, type, 0);
+}
+#ifdef _M_IX86
+ResourceHandle WIN(FindResourceExW, 16)
+FindResourceExW(uintptr_t module, const u16 *type, const u16 *name, u16 language) {
+    return find_resource(module, name, type, language);
+}
+#endif
 ResourceHandle WIN(FindResourceA, 12) FindResourceA(uintptr_t module, const char *name, const char *type) {
     u16 label[256], kind[256];
     if (ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))

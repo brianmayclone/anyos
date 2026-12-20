@@ -232,6 +232,16 @@ static int resource_test(void) {
     const uint16_t *data = LockResource(LoadResource(0, item));
     if (!data || data[0] != 0x1234 || data[1] != 0x5678)
         return 0;
+    u32 (__stdcall *lookup)(u32, const uint16_t *, const uint16_t *, uint16_t) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "FindResourceExW");
+    const uint16_t *type = (const uint16_t *)10;
+    if (!lookup || lookup(0, type, L"PROBE", 0) != item ||
+        lookup(0, type, L"TOKEN", 0x411) || GetLastError() != 1815) return 0;
+    for (unsigned lang = 0x407; lang <= 0x409; lang += 2) {
+        u32 localized = lookup(0, type, L"token", lang);
+        const uint16_t *value = LockResource(LoadResource(0, localized));
+        if (!value || SizeofResource(0, localized) != 2 || *value != lang) return 0;
+    }
     unsigned char *guid = CoTaskMemAlloc(16);
     uint16_t text[39];
     if (!guid || CoCreateGuid(guid) || (guid[7] >> 4) != 4 || (guid[8] >> 6) != 2 ||

@@ -514,7 +514,13 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a6 if super::syscall_capability_allowed(super::SYS_PIPE_BYTES_AVAILABLE) => {
             return files::peek_pipe(a1, a2, a3 as u32).unwrap_or(u32::MAX) as u64;
         }
-        0x02a2 => return resources::find(a1, a2, a3, a4).unwrap_or(0),
+        0x02a2 => return resources::find(a1, a2, a3, a4, 0).unwrap_or(0),
+        // FindResourceExW supplies [output length, input LANGID].
+        0x030e => {
+            return a4.checked_add(4).and_then(read_user_u16)
+                .and_then(|lang| resources::find(a1, a2, a3, a4, lang))
+                .unwrap_or(0);
+        }
         // The WXE runtime owns Windows handle semantics. Reuse the native
         // pipe and descriptor table, including their close-on-exec flags.
         0x02a3 if super::syscall_capability_allowed(super::SYS_PIPE2) => {

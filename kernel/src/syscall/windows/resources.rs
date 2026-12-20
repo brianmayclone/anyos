@@ -95,7 +95,13 @@ fn named_entry(root: u64, size: u64, off: u64, name: &str) -> Option<u32> {
     None
 }
 
-fn resource(base: u64, kind: u64, name: u32, named: Option<&str>) -> Option<(u64, u64)> {
+fn resource(
+    base: u64,
+    kind: u64,
+    name: u32,
+    named: Option<&str>,
+    language: u16,
+) -> Option<(u64, u64)> {
     let base = if base == 0 {
         wxe_get_module_handle(0, true)
     } else {
@@ -141,7 +147,16 @@ fn resource(base: u64, kind: u64, name: u32, named: Option<&str>) -> Option<(u64
         }
         off = (child & 0x7fff_ffff) as u64;
     }
-    let leaf = entry(root, size, off, None)? as u64;
+    // A neutral request retains the existing host-language selection.
+    // For an explicit LANGID, avoid silently taking a different translation.
+    let leaf = if language == 0 {
+        entry(root, size, off, None)
+    } else {
+        let lang = u32::from(language);
+        entry(root, size, off, Some(lang))
+            .or_else(|| entry(root, size, off, Some(lang & 0x3ff)))
+            .or_else(|| entry(root, size, off, Some(0)))
+    }? as u64;
     if leaf >> 31 != 0 || leaf + 16 > size {
         return None;
     }
@@ -155,13 +170,13 @@ fn resource(base: u64, kind: u64, name: u32, named: Option<&str>) -> Option<(u64
 
 /// Expose a bounded view of a resource in the calling process's mapped
 /// module. Template decoding and callbacks stay in the PE runtime.
-pub(super) fn find(base: u64, kind: u64, key: u64, size: u64) -> Option<u64> {
+pub(super) fn find(base: u64, kind: u64, key: u64, size: u64, language: u16) -> Option<u64> {
     let name = if key > 65535 {
         Some(read_user_utf16_z(key, 256)?)
     } else {
         None
     };
-    let (ptr, len) = resource(base, kind, key as u32, name.as_deref())?;
+    let (ptr, len) = resource(base, kind, key as u32, name.as_deref(), language)?;
     if len == 0 || !write_user_u32(size, len as u32) {
         return None;
     }
@@ -171,7 +186,7 @@ pub(super) fn find(base: u64, kind: u64, key: u64, size: u64) -> Option<u64> {
 /// RT_MANIFEST, CREATEPROCESS_MANIFEST_RESOURCE_ID. Probe only the
 /// executable's embedded manifest, once on its first USER32/GDI service.
 pub(super) fn system_dpi_aware() -> Option<bool> {
-    let (ptr, len) = resource(0, 24, 1, None)?;
+    let (ptr, len) = resource(0, 24, 1, None, 0)?;
     let bytes = crate::syscall::handlers::helpers::copy_user_bytes(ptr, len as usize, 32768)?;
     if let Some(utf16) = bytes.strip_prefix(&[0xff, 0xfe]) {
         let units: Vec<_> = utf16.chunks_exact(2)
@@ -183,7 +198,7 @@ pub(super) fn system_dpi_aware() -> Option<bool> {
 }
 
 fn string_range(base: u64, id: u32) -> Option<(u64, usize)> {
-    let (mut p, len) = resource(base, 6, 1 + (id >> 4), None)?;
+    let (mut p, len) = resource(base, 6, 1 + (id >> 4), None, 0)?;
     let end = p + len;
     for index in 0..=id % 16 {
         if p + 2 > end {
@@ -255,7 +270,7 @@ pub(super) fn load_accelerators_w(pd: u64, base: u64, key: u64) -> Option<u64> {
     } else {
         None
     };
-    let (ptr, len) = resource(base, 9, key as u32, name.as_deref())?;
+    let (ptr, len) = resource(base, 9, key as u32, name.as_deref(), 0)?;
     if len == 0 || len % 8 != 0 || len > 8 * 4096 {
         return None;
     }
