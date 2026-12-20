@@ -110,7 +110,39 @@ static void check_inheritance(void) {
         ExitProcess(19);
 }
 
+// Opt in with --large to exercise the read-only snapshot boundary without
+// adding 128 MiB of file writes to each ordinary section test.
+static void check_large_snapshot(void) {
+    static U block[32768];
+    const W *name = L"wxe-large-section.bin";
+    U file = CreateFileW(name, 0xc0000000, 3, 0, 1, 0, 0), n;
+    if (file == UINT32_MAX) ExitProcess(60);
+    for (U i = 0; i <= 1024; ++i) {
+        U size = i == 1024 ? 4 : sizeof block;
+        block[0] = 100 + i;
+        if (!WriteFile(file, block, size, &n, 0) || n != size) ExitProcess(61);
+    }
+    if (CreateFileMappingW(file, 0, 4, 0, 0, 0) ||
+        CreateFileMappingW(UINT32_MAX, 0, 4, 0, (128u << 20) + 4, 0)) ExitProcess(62);
+    U section = CreateFileMappingW(file, 0, 2, 0, 0, 0);
+    if (!section || !CloseHandle(file)) ExitProcess(63);
+    if (MapViewOfFile(section, 2, 0, 0, 0) || GetLastError() != 5) ExitProcess(64);
+    U *view = MapViewOfFile(section, 4, 0, 0, 0);
+    U *last = MapViewOfFile(section, 4, 0, 128u << 20, 4);
+    if (!view || !last || !CloseHandle(section)) ExitProcess(65);
+    if (view[0] != 100 || view[32u << 20] != 1124 || *last != 1124) ExitProcess(66);
+    if (!UnmapViewOfFile(view) || !UnmapViewOfFile(last) || !DeleteFileW(name)) ExitProcess(67);
+}
+
 void mainCRTStartup(void) {
+    for (const W *s = GetCommandLineW(); *s; ++s) {
+        U i = 0;
+        while (L" --large"[i] && s[i] == L" --large"[i]) ++i;
+        if (!L" --large"[i] && !s[i]) {
+            check_large_snapshot();
+            ExitProcess(0);
+        }
+    }
     check_inheritance();
     const W *name = L"wxe-section-probe.bin";
     U h = CreateFileW(name, 0xc0000000, 3, 0, 1, 0, 0), n, data[] = {42, 55};

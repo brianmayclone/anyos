@@ -197,8 +197,12 @@ fn file_section(
             None,
         ));
     }
-    let data =
-        vfs::shm::Object::load(id, if limit == 0 { len } else { limit }).map_err(|_| 8u32)?;
+    let size = if limit == 0 { len } else { limit };
+    let data = if writable {
+        vfs::shm::Object::load(id, size)
+    } else {
+        vfs::shm::Object::load_read_only(id, size)
+    }.map_err(|_| 8u32)?;
     Ok((data, writable.then_some(pin)))
 }
 

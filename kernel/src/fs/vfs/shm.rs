@@ -9,8 +9,15 @@ const PAGE: usize = 4096;
 pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
+// Read-only file snapshots may exceed the writable SHM object limit.
+// Bound the aggregate physical frames occupied by these larger snapshots,
+// including concurrent loads and views that outlive the original handle.
+const LARGE_SNAPSHOT_PAGES: usize = (512 << 20) / PAGE;
+static LARGE_PAGES: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) struct Object {
     frames: Vec<PhysAddr>,
+    charged_pages: usize,
     pub(crate) size: u64,
 }
 
@@ -19,6 +26,9 @@ impl Drop for Object {
         for frame in self.frames.drain(..) {
             virtual_mem::release_shared_frame(frame);
         }
+        if self.charged_pages != 0 {
+            LARGE_PAGES.fetch_sub(self.charged_pages, Ordering::Release);
+        }
         LIVE.fetch_sub(1, Ordering::Release);
     }
 }
@@ -26,7 +36,7 @@ impl Drop for Object {
 impl Object {
     pub(super) fn empty() -> Self {
         LIVE.fetch_add(1, Ordering::Release);
-        Self { frames: Vec::new(), size: 0 }
+        Self { frames: Vec::new(), size: 0, charged_pages: 0 }
     }
 
     /// Allocate an anonymous, zero-filled object without a VFS name or fd.
@@ -142,11 +152,29 @@ impl Object {
         if size > MAX_SHM_BYTES {
             return Err(FsError::NoSpace);
         }
+        Self::load_read_only(slot, size)
+    }
+
+    /// The caller must pin a readable regular file and forbid writable views
+    /// above MAX_SHM_BYTES. This does not change anonymous or LXE SHM limits.
+    pub(crate) fn load_read_only(slot: u32, size: u64) -> Result<Self, FsError> {
+        if size > (LARGE_SNAPSHOT_PAGES * PAGE) as u64 {
+            return Err(FsError::NoSpace);
+        }
         let count = (size as usize).div_ceil(PAGE);
         let mut frames = Vec::new();
         frames.try_reserve_exact(count).map_err(|_| FsError::NoSpace)?;
         LIVE.fetch_add(1, Ordering::Release);
-        let mut object = Self { frames, size };
+        let mut object = Self { frames, size, charged_pages: 0 };
+        if size > MAX_SHM_BYTES {
+            if count > physical::free_frame_count() / 2 {
+                return Err(FsError::NoSpace);
+            }
+            LARGE_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(count).filter(|&n| n <= LARGE_SNAPSHOT_PAGES)
+            }).map_err(|_| FsError::NoSpace)?;
+            object.charged_pages = count;
+        }
         let mut chunk = alloc::vec![0u8; (size as usize).min(128 << 10)];
         let mut offset = 0;
         while offset < size as usize {
@@ -158,7 +186,7 @@ impl Object {
                 used += read;
             }
             for bytes in chunk[..n].chunks(PAGE) {
-                let frame = physical::alloc_frame().ok_or(FsError::NoSpace)?;
+                let frame = physical::alloc_frame_with(physical::FrameAllocPolicy::Any).ok_or(FsError::NoSpace)?;
                 object.frames.push(frame);
                 let ptr = physmap::phys_to_virt(frame).ok_or(FsError::IoError)?;
                 // SAFETY: this frame is private to the object until published.
