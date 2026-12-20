@@ -1396,7 +1396,6 @@ impl Scheduler {
             };
 
             if timer_tick_reached(current_tick, wake_tick) {
-                let tid = self.threads[idx].tid;
                 let target_cpu = self.ready_cpu_for_thread(idx);
                 self.threads[idx].state.set(ThreadState::Ready);
                 self.threads[idx].wake_at_tick = None;
@@ -1406,7 +1405,7 @@ impl Scheduler {
                 {
                     record_pending_kick(cpu, Some(target_cpu));
                 }
-                self.enqueue_wake(idx, target_cpu);
+                self.enqueue_wake(idx, target_cpu, Some(current_tick));
             } else if next_sleep
                 .map(|current_next| timer_tick_before(wake_tick, current_next))
                 .unwrap_or(true)
@@ -1512,11 +1511,21 @@ impl Scheduler {
             && t.cpu_ticks.wrapping_sub(t.wake_cpu_ticks) <= 1
     }
 
-    fn enqueue_wake(&mut self, idx: usize, cpu: usize) {
+    fn enqueue_wake(&mut self, idx: usize, cpu: usize, now: Option<u32>) {
         let interactive = self.interactive(idx);
         let t = &mut self.threads[idx];
         t.wake_cpu_ticks = t.cpu_ticks;
-        self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, interactive);
+        // A tight timeout poller should not consume every display wake.
+        // Event-driven wakes are independent of this timer cadence.
+        let periodic = match now {
+            Some(tick) => {
+                let elapsed = tick.wrapping_sub(t.last_timer_wake);
+                t.last_timer_wake = tick;
+                elapsed > 1
+            }
+            None => true,
+        };
+        self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, interactive && periodic);
     }
 
     /// Pick the CPU for a thread that is becoming Ready.
@@ -1815,7 +1824,7 @@ impl Scheduler {
         let mut most = 0;
         for cpu in 0..n {
             if cpu != cpu_id {
-                let count = self.per_cpu[cpu].run_queue.total_count();
+                let count = self.per_cpu[cpu].run_queue.steal_load();
                 if count > most {
                     most = count;
                     busiest = cpu;
@@ -1827,7 +1836,7 @@ impl Scheduler {
         }
         for offset in 0..n {
             let victim = (busiest + offset) % n;
-            if victim != cpu_id && !self.per_cpu[victim].run_queue.is_empty() {
+            if victim != cpu_id && self.per_cpu[victim].run_queue.steal_load() != 0 {
                 if let Some(tid) = self.pick_from_queue(victim, cpu_id) {
                     return Some(tid);
                 }
@@ -1848,7 +1857,8 @@ impl Scheduler {
             Discard,
         }
         loop {
-            let (priority, offset, action) = self.per_cpu[cpu].run_queue.find_candidate(|tid| {
+            let mut local_only = stealing;
+            let candidate = self.per_cpu[cpu].run_queue.find_candidate(|tid| {
                 let Some(idx) = self.find_idx(tid) else { return Some(Action::Discard) };
                 let thread = &self.threads[idx];
                 if thread.state != ThreadState::Ready {
@@ -1857,9 +1867,12 @@ impl Scheduler {
                 // Assembly can still be writing PC and SP. Never inspect a
                 // partially saved context or rotate it ahead of other work.
                 if !self.context_saved(idx) {
+                    // Assembly can finish saving without a new enqueue.
+                    local_only = false;
                     return None;
                 }
-                if self.has_pinned_kernel_continuation(idx) {
+                let pinned = self.has_pinned_kernel_continuation(idx);
+                if pinned {
                     let owner = if thread.last_cpu < self.num_cpus() { thread.last_cpu } else { 0 };
                     if owner != cpu {
                         return Some(Action::Move(owner, thread.priority));
@@ -1867,7 +1880,10 @@ impl Scheduler {
                     if stealing {
                         return None;
                     }
-                } else if thread.cpu_mask & (1 << dest) == 0 {
+                }
+                // Affinity and budget exclusions can change while queued.
+                local_only = false;
+                if !pinned && thread.cpu_mask & (1 << dest) == 0 {
                     if stealing { return None; }
                     return Some(Action::Move(self.allowed_cpu(thread.cpu_mask, cpu), thread.priority));
                 }
@@ -1875,7 +1891,13 @@ impl Scheduler {
                     return None;
                 }
                 Some(Action::Run)
-            })?;
+            });
+            let Some((priority, offset, action)) = candidate else {
+                if local_only {
+                    self.per_cpu[cpu].run_queue.mark_local_only();
+                }
+                return None;
+            };
             let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
             match action {
                 Action::Run => {
@@ -1989,7 +2011,7 @@ impl Scheduler {
                 // its next scheduling point without a reschedule interrupt.
                 let needs_kick = (target != current_cpu || self.per_cpu[target].run_queue.is_empty())
                     && (!self.threads[idx].batch || !self.running_work(target));
-                self.enqueue_wake(idx, target);
+                self.enqueue_wake(idx, target, None);
                 #[cfg(target_arch = "aarch64")]
                 if self.threads[idx].is_user
                     && !ARM64_FIRST_USER_WAKE_LOGGED.swap(true, Ordering::Relaxed)

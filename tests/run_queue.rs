@@ -199,3 +199,109 @@ fn folded_bucket_collisions_remain_exact() {
     assert_eq!(core_class::preferred(false, true), 0);
     assert_eq!(core_class::preferred(true, false), 0);
 }
+
+#[test]
+fn deep_queue_allows_another_short_wake_after_three_dispatches() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    assert!(q.enqueue_wake(9, 100, true));
+    assert!(!q.enqueue_wake(10, 100, true));
+    let take = |q: &mut RunQueue| {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        tid
+    };
+    assert_eq!(take(&mut q), 9);
+    assert!(q.enqueue_wake(11, 100, true));
+    assert!(!q.enqueue_wake(12, 100, true));
+    assert!(!q.enqueue_wake(13, 100, false));
+    assert_eq!(snapshot(&q), vec![1, 2, 11, 3, 4, 5, 6, 7, 8, 10, 12, 13]);
+    for expected in [1, 2, 11, 3, 4] {
+        assert_eq!(take(&mut q), expected);
+    }
+    assert!(q.enqueue_wake(14, 100, true));
+    assert_eq!(take(&mut q), 14);
+}
+
+#[test]
+fn local_only_hint_is_invalidated_by_both_insertion_paths() {
+    let mut q = RunQueue::new();
+    q.enqueue(1, 100);
+    q.enqueue(2, 100);
+    q.mark_local_only();
+    assert_eq!(q.steal_load(), 0);
+    q.remove(1);
+    assert_eq!(q.steal_load(), 0);
+    assert_eq!(snapshot(&q), vec![2]);
+    q.enqueue(3, 100);
+    assert_eq!(q.steal_load(), 2);
+    q.mark_local_only();
+    assert!(q.enqueue_wake(4, 100, true));
+    assert_eq!(q.steal_load(), 3);
+    assert_eq!(snapshot(&q), vec![4, 2, 3]);
+}
+
+#[test]
+#[ignore = "timing only"]
+fn local_only_scans() {
+    // All entries in this model have saved, CPU-local continuations.
+    // Compare the scan portion only, excluding scheduler locking and IPIs.
+    for workers in [8, 128] {
+        let mut q = RunQueue::new();
+        for tid in 1..=workers {
+            q.enqueue(tid, 100);
+        }
+        for cached in [false, true] {
+            let start = Instant::now();
+            let mut visits = 0usize;
+            for _ in 0..65536 {
+                if cached && black_box(&q).steal_load() == 0 {
+                    continue;
+                }
+                let candidate = black_box(&q).find_candidate::<()>(|tid| {
+                    black_box(tid);
+                    visits += 1;
+                    None
+                });
+                assert!(candidate.is_none());
+                if cached {
+                    q.mark_local_only();
+                }
+            }
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(visits, workers as usize * if cached { 1 } else { 65536 });
+            println!(
+                "local_only={cached} workers={workers} inspected={visits} elapsed_ns={elapsed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_interactive_wakes_cannot_starve_equal_priority_workers() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let mut turns = [0; 8];
+    let mut advanced = 0;
+    for i in 0..600 {
+        advanced += q.enqueue_wake(100 + i, 100, true) as usize;
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        if tid <= 8 {
+            turns[tid as usize - 1] += 1;
+            q.enqueue(tid, 100);
+        }
+        // An event can be cancelled before it gets to run.
+        if i >= 3 {
+            q.remove(100 + i - 3);
+        }
+    }
+    assert!(advanced <= 201);
+    assert!(turns.iter().all(|&n| n >= 35));
+}

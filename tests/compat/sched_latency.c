@@ -1,0 +1,83 @@
+// gcc -O2 -static tests/compat/sched_latency.c -o sched_latency
+// Keep the periodic task and all workers on one CPU to force contention.
+#define _GNU_SOURCE
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static long ms(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t)) exit(2);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+static int compare(const void *a, const void *b) {
+    long x = *(const long *)a, y = *(const long *)b;
+    return (x > y) - (x < y);
+}
+enum { PERIOD = 4, DURATION = 2000, MAX_WORKERS = 8 };
+static int run(int workers) {
+    int fd[2];
+    if (pipe(fd)) return 3;
+    long start = ms() + 200, stop = start + DURATION;
+    for (int i = 0; i < workers; ++i) {
+        pid_t pid = fork();
+        if (pid < 0) return 4;
+        if (!pid) {
+            close(fd[0]);
+            unsigned blocks = 0;
+            uint32_t x = i + 1;
+            while (ms() < start) sched_yield();
+            while (ms() < stop) {
+                for (int j = 0; j < 65536; ++j) x = 1664525u * x + 1013904223u;
+                __asm__ volatile("" : "+r"(x));
+                ++blocks;
+            }
+            _exit(write(fd[1], &blocks, sizeof blocks) == sizeof blocks ? 0 : 5);
+        }
+    }
+    close(fd[1]);
+    while (ms() < start) sched_yield();
+    long samples[DURATION], count = 0, missed = 0;
+    for (long now = ms(); now < stop - PERIOD && count < DURATION;) {
+        long due = now + PERIOD;
+        struct timespec req = {0, PERIOD * 1000000};
+        if (nanosleep(&req, NULL)) return 6;
+        now = ms();
+        samples[count++] = now - due;
+        if (now - due >= PERIOD) ++missed;
+    }
+    if (!count) return 7;
+    unsigned work = 0;
+    for (int i = 0; i < workers; ++i) {
+        unsigned blocks;
+        int status;
+        if (read(fd[0], &blocks, sizeof blocks) != sizeof blocks || !blocks ||
+            wait(&status) < 0 || status) return 8;
+        work += blocks;
+    }
+    close(fd[0]);
+    qsort(samples, count, sizeof(long), compare);
+    printf("WAKE workers=%d samples=%ld p50=%ld p95=%ld p99=%ld worst=%ld missed=%ld blocks=%u\n",
+           workers, count, samples[count/2], samples[count*95/100], samples[count*99/100],
+           samples[count-1], missed, work);
+    fflush(stdout);
+    return 0;
+}
+int main(void) {
+    cpu_set_t set;
+    if (sched_getaffinity(0, sizeof set, &set)) return 1;
+    int cpu = CPU_SETSIZE-1;
+    while (cpu && !CPU_ISSET(cpu, &set)) --cpu;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    if (sched_setaffinity(0, sizeof set, &set)) return 1;
+    for (int i = 0; i < 3; ++i) {
+        int rc = run(MAX_WORKERS);
+        if (rc) return rc;
+    }
+    return 0;
+}

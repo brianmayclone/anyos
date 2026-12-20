@@ -42,11 +42,19 @@ WXE implements the current process and current thread pseudo-handles in
 both PE widths. Other process handles, Windows processor groups beyond
 one mask and CPU hot removal remain outside this implementation.
 
-Short display-capable wakes can take the front of their existing priority
-queue once per four dispatches under contention. A burst of more than one
-accounted tick or batch policy disables that preference. This estimates
-interactive activity without knowing the foreground window. A sustained
-render loop may receive no boost.
+A short display-capable task can move forward within its priority level.
+Its CPU queue earns one such turn per four dispatches, or per three when
+four or more peers are waiting. In a long queue a wake can reserve a turn
+behind one or two peers while the budget recovers. More than one CPU tick
+in the previous burst, batch policy or a timer wake within one tick of the
+last timer wake disables this preference. Event wakes remain eligible.
+This estimates interactive activity without knowing the foreground window.
+A sustained render loop may receive no boost.
+
+An idle CPU records a queue as local-only after a full steal attempt finds
+only saved continuations pinned to their owner. A new enqueue clears the
+hint. Incomplete saves, CPU masks and bandwidth limits never establish it,
+since their eligibility can change while a task remains queued.
 
 On movable wakes, load takes precedence over core class. On a tie, short
 interactive work prefers performance cores and batch work prefers efficient
@@ -64,6 +72,16 @@ queue operations only. Compile `tests/compat/affinity.c` with
 zero for each CPU count. The test verifies both the returned mask and
 actual CPU after yields and forks. Also run `tests/compat/sched.c` for
 parallel progress. Use the PE32 and PE32+ compatibility suites for WXE.
+
+For wake latency, build `tests/compat/sched_latency.c` with
+`gcc -O2 -static` and run the binary in LXE. It binds a periodic task and
+eight workers to the last allowed CPU. Each two-second window reports
+lateness in guest milliseconds beyond a requested 4 ms sleep. A miss means
+at least 4 ms of extra delay. Zero means no extra tick was observed.
+The next interval starts when the task runs, so check both sample count
+and misses. Compare completed blocks of 65,536 integer operations to guard
+against throughput regressions. Repeat on fresh guests with matching vCPU
+placement. Record host load and outliers along with the median.
 
 ### Hardware rollout
 

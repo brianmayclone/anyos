@@ -227,6 +227,7 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
+    pub(crate) last_timer_wake: u32,
     pub name: [u8; 32],
     pub exit_code: Option<u32>,
     /// Thread blocked in `waitpid`/`waitpid_any` waiting for this thread's state change.
@@ -532,6 +533,7 @@ impl Thread {
             priority,
             batch: false,
             wake_cpu_ticks: 0,
+            last_timer_wake: 0,
             name: name_buf,
             exit_code: None,
             exit_waiter_tid: None,

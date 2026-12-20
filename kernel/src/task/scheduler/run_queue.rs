@@ -35,6 +35,10 @@ pub(super) struct RunQueue {
     /// Cached total count — avoids O(128) sum on every `total_count()` call.
     count: usize,
     wake_budget_delay: u8,
+    /// Set only after a complete inspection found exclusively saved
+    /// kernel continuations owned by this CPU. Removing entries preserves
+    /// that fact. Every insertion must invalidate it.
+    local_only: bool,
     /// A zero counter proves absence. Collisions still require an exact TID
     /// comparison in the FIFOs. Allocate once at scheduler initialization.
     occupancy: Vec<u64>,
@@ -51,6 +55,7 @@ impl RunQueue {
             bits: [0; 2],
             count: 0,
             wake_budget_delay: 0,
+            local_only: false,
             occupancy: alloc::vec![0; TID_BUCKETS],
         }
     }
@@ -63,6 +68,7 @@ impl RunQueue {
             return;
         }
         self.remove(tid);
+        self.local_only = false;
         let p = (priority as usize).min(NUM_PRIORITIES - 1);
         self.levels[p].push_back(tid);
         self.bits[p / 64] |= 1u64 << (p % 64);
@@ -71,24 +77,39 @@ impl RunQueue {
     }
 
     /// Under contention let one short display wake pass equal-priority
-    /// peers, then give at least three ordinary selections a turn.
-    pub(super) fn enqueue_wake(&mut self, tid: u32, priority: u8, interactive: bool) {
-        if interactive
-            && self.wake_budget_delay == 0
-            && priority > 0
-            && (priority as usize) < NUM_PRIORITIES
-            && !self.levels[priority as usize].is_empty()
-            && tid != 0
-        {
-            self.remove(tid);
-            let p = priority as usize;
-            self.levels[p].push_front(tid);
-            self.bits[p / 64] |= 1u64 << (p % 64);
-            self.count += 1;
-            self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
-            self.wake_budget_delay = 4;
+    /// peers. Deep queues have a longer FIFO wait, so reduce the delay
+    /// there. Return true only if this wake actually advanced in the queue.
+    pub(super) fn enqueue_wake(&mut self, tid: u32, priority: u8, interactive: bool) -> bool {
+        let p = priority as usize;
+        let delay = self.wake_budget_delay as usize;
+        if interactive && tid != 0 && p > 0 && p < NUM_PRIORITIES {
+            let peers = self.levels[p].len();
+            // Reserve at most one upcoming turn instead of sending a wake
+            // that just missed the budget to the end of a long queue.
+            if peers > delay && (delay == 0 || (peers >= 4 && delay <= 2)) {
+                self.remove(tid);
+                self.local_only = false;
+                self.levels[p].insert(delay, tid);
+                self.bits[p / 64] |= 1u64 << (p % 64);
+                self.count += 1;
+                self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
+                self.wake_budget_delay += if peers >= 4 { 3 } else { 4 };
+                return true;
+            }
+        }
+        self.enqueue(tid, priority);
+        false
+    }
+
+    pub(super) fn mark_local_only(&mut self) {
+        self.local_only = true;
+    }
+
+    pub(super) fn steal_load(&self) -> usize {
+        if self.local_only {
+            0
         } else {
-            self.enqueue(tid, priority);
+            self.count
         }
     }
 
