@@ -207,7 +207,9 @@ static int test_dwrite_services(D2Object *f) {
     if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
         !ids[0] || ids[1] ||
         D2_FN(face,10,unsigned,const uint16_t *,unsigned,int *,int)(face,ids,1,glyph,0) ||
-        glyph[1] <= 0 || glyph[6] != 1950 || !test_gdi_glyphs(dc, ids[0], glyph[1]) ||
+        // The installed face has glyph A bounds (25, 0) to (1276, 1443).
+        glyph[1] - glyph[0] - glyph[2] != 1251 || glyph[3] != 507 ||
+        glyph[4] - glyph[3] - glyph[5] != 1443 || glyph[6] != 1950 || !test_gdi_glyphs(dc, ids[0], glyph[1]) ||
         D2_DROP(target)) return 0;
     const unsigned char *table;
     void *ctx;

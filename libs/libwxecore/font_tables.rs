@@ -31,7 +31,8 @@ pub fn generate(dir: &Path) {
         let advance = font.advance_width(id);
         let left = font.lsb(id);
         let mut bbox = [0; 4];
-        if let Some(pos) = font.glyph_offset(id) {
+        if let Some(offset) = font.glyph_offset(id) {
+            let pos = font.glyf_offset + offset;
             let b = &font.data[pos + 2..pos + 10];
             for (dest, bytes) in bbox.iter_mut().zip(b.chunks_exact(2)) {
                 *dest = i16::from_be_bytes([bytes[0], bytes[1]]);
