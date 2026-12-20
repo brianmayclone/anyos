@@ -2,6 +2,8 @@
 // Exercise the actual x64 import ABI. Floating point returns use XMM0.
 #pragma once
 int _fltused = 0;
+IMPORT void *_aligned_malloc(size_t, size_t);
+IMPORT void _aligned_free(void *);
 IMPORT double sin(double);
 IMPORT double cos(double);
 IMPORT double tan(double);
@@ -33,6 +35,11 @@ IMPORT int rand_s(unsigned *);
 IMPORT unsigned char SystemFunction036(void *, unsigned);
 
 static int test_crt_numbers(void) {
+    // Exercise the heap API-set imports used by aligned C++ operator new.
+    unsigned char *aligned = _aligned_malloc(129, 64);
+    if (!aligned || ((uintptr_t)aligned & 63)) return 2293;
+    aligned[128] = 1;
+    _aligned_free(aligned);
     char *end;
     Unit *wide;
     *_errno() = 0;
