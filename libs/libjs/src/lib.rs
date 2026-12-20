@@ -1255,6 +1255,47 @@ mod tests {
     }
 
     #[test]
+    fn promise_reads_then_now_and_calls_it_in_a_job() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var steps = [];
+            const t = {get then() {
+                steps.push("get");
+                return function(resolve) {
+                    steps.push(this === t ? "call" : "bad");
+                    resolve(7);
+                };
+            }};
+            Promise.resolve(t).then(v => steps.push(v));
+            steps.push("sync");
+            Promise.resolve().then(() => steps.push("first"));
+        "#);
+        assert_eq!(engine.eval("steps.join(',')").to_js_string(), "get,sync,call,first,7");
+    }
+
+    #[test]
+    fn promise_thenable_rejections_and_first_resolution_win() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var getter = "", call = "", adopted = "";
+            Promise.resolve({get then() {throw "getter"}}).catch(e => getter = e);
+            Promise.resolve({then() {throw "call"}}).catch(e => call = e);
+            new Promise((ok, fail) => {
+                ok({then(resolve, reject) {
+                    resolve({then(next) {next("first")}});
+                    reject("second");
+                    throw "late";
+                }});
+                fail("third");
+            }).then(v => adopted = v, e => adopted = e);
+        "#);
+        assert_eq!(
+            engine.eval("[getter, call, adopted].join(',')").to_js_string(),
+            "getter,call,first",
+        );
+    }
+
+    #[test]
     fn await_assimilates_plain_thenable() {
         let mut engine = JsEngine::new();
         engine.set_step_limit(1_000_000);

@@ -1,4 +1,4 @@
-//! Promise — simplified synchronous implementation.
+//! Promise resolution and reaction jobs.
 //!
 //! Since our VM is single-threaded, Promise reactions are queued as
 //! microtasks and drained by the VM between macrotasks.
@@ -37,18 +37,11 @@ pub fn ctor_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Execute the executor(resolve, reject) synchronously
     if executor.is_function() {
-        let resolve_fn = make_bound_native(
-            "__promise_resolve__",
-            promise_resolve_native,
-            vec![promise.clone()],
-        );
-        let reject_fn = make_bound_native(
-            "__promise_reject__",
-            promise_reject_native,
-            vec![promise.clone()],
-        );
-
-        vm.call_value(&executor, &[resolve_fn, reject_fn], JsValue::Undefined);
+        let (resolve, reject) = resolving_functions(&promise);
+        vm.call_value(&executor, &[resolve, reject.clone()], JsValue::Undefined);
+        if let Some(exc) = vm.last_exception.take() {
+            vm.call_value(&reject, &[exc], JsValue::Undefined);
+        }
     }
 
     JsValue::Undefined // Return undefined → new_object uses this
@@ -153,22 +146,34 @@ fn chain_internal_promise(vm: &mut Vm, source: &JsValue, target: &JsValue) {
     }
 }
 
-fn thenable_resolve_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if same_object(&target, &value) {
-        let err = vm.make_type_error("A promise cannot resolve to itself");
-        settle_promise(vm, &target, "rejected", &err);
-    } else {
-        settle_chained_result(vm, &target, value);
-    }
-    JsValue::Undefined
+/// Each executor or thenable job gets a fresh pair sharing a single slot.
+/// Taking the slot locks in the first result even if adoption is still pending.
+fn resolving_functions(target: &JsValue) -> (JsValue, JsValue) {
+    let slot = JsValue::new_array(vec![target.clone()]);
+    (
+        make_bound_native("__promise_resolve__", promise_resolve_native, vec![slot.clone()]),
+        make_bound_native("__promise_reject__", promise_reject_native, vec![slot]),
+    )
 }
 
-fn thenable_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    settle_promise(vm, &target, "rejected", &value);
+fn take_target(args: &[JsValue]) -> Option<JsValue> {
+    let JsValue::Array(slot) = args.first()? else {
+        return None;
+    };
+    match slot.borrow_mut().pop() {
+        JsValue::Undefined => None,
+        target => Some(target),
+    }
+}
+
+fn run_thenable_job(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let [target, receiver, then_fn] = args {
+        let (resolve, reject) = resolving_functions(target);
+        vm.call_value(then_fn, &[resolve, reject.clone()], receiver.clone());
+        if let Some(exc) = vm.last_exception.take() {
+            vm.call_value(&reject, &[exc], JsValue::Undefined);
+        }
+    }
     JsValue::Undefined
 }
 
@@ -178,26 +183,22 @@ fn adopt_thenable(vm: &mut Vm, target: &JsValue, thenable: &JsValue) -> bool {
         return true;
     }
 
-    let then_fn = vm.get_property_with_proto(thenable, "then");
+    if !thenable.is_object() && !thenable.is_array() && !thenable.is_function() {
+        return false;
+    }
+    // Read the property once now. Only the call to that method is deferred.
+    let then_fn = vm.get_property_invoking_getter(thenable, "then");
+    if let Some(exc) = vm.pending_exception.take() {
+        settle_promise(vm, target, "rejected", &exc);
+        return true;
+    }
     if !then_fn.is_function() {
         return false;
     }
-
-    let resolve = make_bound_native(
-        "__promise_thenable_resolve__",
-        thenable_resolve_runner,
-        vec![target.clone()],
+    vm.enqueue_microtask(
+        native_fn("__promise_thenable_job__", run_thenable_job),
+        vec![target.clone(), thenable.clone(), then_fn],
     );
-    let reject = make_bound_native(
-        "__promise_thenable_reject__",
-        thenable_reject_runner,
-        vec![target.clone()],
-    );
-
-    vm.call_value(&then_fn, &[resolve, reject], thenable.clone());
-    if let Some(exc) = vm.last_exception.take() {
-        settle_promise(vm, target, "rejected", &exc);
-    }
     true
 }
 
@@ -214,7 +215,9 @@ pub(crate) fn settle_chained_result(vm: &mut Vm, target: &JsValue, result: JsVal
 }
 
 fn promise_resolve_native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let promise = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let Some(promise) = take_target(args) else {
+        return JsValue::Undefined;
+    };
     let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     if same_object(&promise, &value) {
         let err = vm.make_type_error("A promise cannot resolve to itself");
@@ -226,7 +229,9 @@ fn promise_resolve_native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn promise_reject_native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let promise = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let Some(promise) = take_target(args) else {
+        return JsValue::Undefined;
+    };
     let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     settle_promise(vm, &promise, "rejected", &value);
     JsValue::Undefined
