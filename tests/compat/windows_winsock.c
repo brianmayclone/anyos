@@ -27,6 +27,42 @@ static int same(const Unit *a, const Unit *b) {
 }
 
 #include "windows_addrinfo.h"
+struct HostEntry {
+    char *name, **aliases;
+    int16_t type, length;
+    uint8_t **addresses;
+};
+IMPORT uintptr_t CreateThread(void *, size_t, unsigned (*)(void *), void *, unsigned, unsigned *);
+IMPORT unsigned WaitForSingleObject(uintptr_t, unsigned);
+IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
+IMPORT int CloseHandle(uintptr_t);
+static struct HostEntry *(*legacy_lookup)(const char *);
+
+static unsigned lookup_thread(void *other) {
+    struct HostEntry *own = legacy_lookup("192.0.2.45");
+    return !own || own == other || own->addresses[0][3] != 45;
+}
+
+static void test_host_entry(uintptr_t dll) {
+    uintptr_t legacy = LoadLibraryA("wsock32.dll");
+    legacy_lookup = GetProcAddress(dll, "gethostbyname");
+    if (!legacy_lookup || legacy_lookup != GetProcAddress(dll, (const char *)52) ||
+        legacy_lookup != GetProcAddress(legacy, "gethostbyname"))
+        ExitProcess(2951);
+    struct HostEntry *entry = legacy_lookup("localhost");
+    if (!entry || !entry->aliases || entry->aliases[0] || !entry->name ||
+        entry->name[0] != 'l' || entry->name[9] || entry->type != 2 || entry->length != 4 ||
+        !entry->addresses || !entry->addresses[0] || entry->addresses[1] ||
+        entry->addresses[0][0] != 127 || entry->addresses[0][3] != 1)
+        ExitProcess(2952);
+    unsigned id, code;
+    uintptr_t thread = CreateThread(NULL, 0, lookup_thread, entry, 0, &id);
+    if (!thread || WaitForSingleObject(thread, 5000) ||
+        !GetExitCodeThread(thread, &code) || code || !CloseHandle(thread) ||
+        entry->addresses[0][3] != 1 || legacy_lookup("::1"))
+        ExitProcess(2953);
+}
+
 void test_winsock(void) {
     uintptr_t dll = LoadLibraryA("WS2_32.dll");
     if (!dll)
@@ -56,6 +92,7 @@ void test_winsock(void) {
         start(0x201, data) || data[0] != 0x101 || data[1] != 0x202 || start(0x202, data) ||
         data[0] != 0x202 || data[204] != 123 || stop())
         ExitProcess(73);
+    test_host_entry(dll);
     test_ansi_lookup(dll);
     static struct Info hints = {.flags = 4, .family = 23, .type = 1};
     if (lookup(L"2001:0db8:0:1:0:0:0:9", L"https", &hints, &list) || !list || list->next ||

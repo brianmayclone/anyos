@@ -1,5 +1,6 @@
 LIBRARY WSOCK32.dll
 EXPORTS
+    gethostbyname=WS2_32.gethostbyname @52
     inet_addr=WS2_32.inet_addr @11
     WSAGetLastError=WS2_32.WSAGetLastError @111
     WSASetLastError=WS2_32.WSASetLastError @112

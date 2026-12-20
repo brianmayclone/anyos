@@ -495,6 +495,100 @@ void API freeaddrinfo(struct Info *info) {
     FreeAddrInfoW(info);
 }
 
+#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+// Winsock owns this per-thread result until the next legacy lookup. Keep
+// aliases and addresses in the same allocation as the returned HOSTENT.
+IMPORT unsigned FlsAlloc(void (*)(void *));
+IMPORT int FlsFree(unsigned);
+IMPORT void *FlsGetValue(unsigned);
+IMPORT int FlsSetValue(unsigned, void *);
+IMPORT int GetComputerNameW(Unit *, unsigned *);
+struct HostEntry {
+    char *name, **aliases;
+    int16_t type, length;
+    uint8_t **addresses;
+};
+_Static_assert(offsetof(struct HostEntry, addresses) == 24, "HOSTENT64");
+
+struct HostBuffer {
+    struct HostEntry entry;
+    char *aliases[1];
+    uint8_t *addresses[2];
+    uint8_t ip[4];
+    char name[255];
+};
+
+static void free_host(void *buffer) {
+    if (buffer)
+        HeapFree(GetProcessHeap(), 0, buffer);
+}
+
+static struct HostBuffer *host_buffer(void) {
+    static unsigned key = UINT32_MAX;
+    unsigned slot = __atomic_load_n(&key, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX) {
+        unsigned fresh = FlsAlloc(free_host);
+        if (fresh == UINT32_MAX)
+            return NULL;
+        if (__atomic_compare_exchange_n(&key, &slot, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else
+            FlsFree(fresh);
+    }
+    struct HostBuffer *buffer = FlsGetValue(slot);
+    if (buffer)
+        return buffer;
+    buffer = HeapAlloc(GetProcessHeap(), 8, sizeof *buffer);
+    if (buffer && !FlsSetValue(slot, buffer)) {
+        free_host(buffer);
+        return NULL;
+    }
+    return buffer;
+}
+
+struct HostEntry *gethostbyname(const char *node) {
+    struct Info hints = {.family = INET};
+    Unit host[255];
+    struct Info *list = NULL;
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return NULL;
+    }
+    if (!node || !*node) {
+        unsigned count = 255;
+        if (!GetComputerNameW(host, &count) || count >= 255) {
+            SetLastError(WSAHOST_NOT_FOUND);
+            return NULL;
+        }
+        host[count] = 0;
+    } else if (!widen_ascii(host, node, 255)) {
+        SetLastError(WSAHOST_NOT_FOUND);
+        return NULL;
+    }
+    if (GetAddrInfoW(host, NULL, &hints, &list))
+        return NULL;
+    struct HostBuffer *buffer = host_buffer();
+    if (!buffer) {
+        freeaddrinfo(list);
+        SetLastError(10055); // WSAENOBUFS
+        return NULL;
+    }
+    unsigned i = 0;
+    do {
+        buffer->name[i] = (char)host[i];
+    } while (buffer->name[i++]);
+    for (i = 0; i < 4; ++i)
+        buffer->ip[i] = list->addr[4 + i];
+    freeaddrinfo(list);
+    buffer->addresses[0] = buffer->ip;
+    buffer->addresses[1] = NULL;
+    buffer->aliases[0] = NULL;
+    buffer->entry = (struct HostEntry){buffer->name, buffer->aliases, INET, 4, buffer->addresses};
+    SetLastError(0);
+    return &buffer->entry;
+}
+#endif
+
 // Legacy numbers-and-dots syntax. Only the final field may occupy more
 // than one octet. Keep getaddrinfo's numeric-host parser independent.
 uint32_t API inet_addr(const char *text) {
