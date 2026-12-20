@@ -239,7 +239,9 @@ fn install_missing_bootstrap_packages(
             }
             if !install_package(config, package, &config.rootfs, 0, &mut progress) {
                 progress.finish();
-                return Err(format!("package '{}' could not be installed", package));
+                return Err(progress.space_error.take().unwrap_or_else(||
+                    format!("package '{}' could not be installed", package)
+                ));
             }
             done += 1;
             progress.set_overall(done, config.bootstrap_seed.len() as u32);
