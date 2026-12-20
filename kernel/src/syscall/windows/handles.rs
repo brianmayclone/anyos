@@ -303,12 +303,14 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
-/// Copy a section, regular file or local pipe with its original access to
-/// a direct Win64 child. No remote handle lookup or arbitrary PID access.
+/// Transfer a section, regular file or local pipe to a direct Win64 child.
+/// Only a same-access move of page-backed memory can go the other way.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
     let Ok(pid) = u32::try_from(target) else { return fail(87) };
-    if base() != BASE64 || !matches!(flags, 2 | 3) {
+    // WxeSendSection encodes child-to-parent direction in the high bit.
+    let returning = flags == 0x8000_0003;
+    if base() != BASE64 || (!returning && !matches!(flags, 2 | 3)) {
         return fail(50);
     }
     let file = u32::try_from(handle).ok().filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
@@ -324,6 +326,9 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
     let Some((files, caps)) = crate::task::scheduler::windows64_child_resources(pid, child_pd) else {
         return fail(5);
     };
+    if returning && (file.is_some() || !super::super::syscall_capability_allowed(super::super::SYS_SHM_MAP)) {
+        return fail(5);
+    }
     if let Some(fd) = file {
         if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 { return fail(5); }
         return match sharing::send_file(fd, flags & 1 != 0, child_pd, &token, &files) {
@@ -338,12 +343,15 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
     // file-backed section's last reference under WXE_PROCESSES.
     let transfer = || -> Result<_, u32> {
         let mut table = WXE_PROCESSES.lock();
-        let src = table.iter().position(|p| p.pd == pd).ok_or(6u32)?;
+        let parent = table.iter().position(|p| p.pd == pd).ok_or(6u32)?;
+        let child = table.iter().position(|p| p.identity == identity && p.pd == child_pd
+            && Arc::ptr_eq(&p.handles.status, &token)).ok_or(5u32)?;
+        let (src, dst) = if returning { (child, parent) } else { (parent, child) };
         let slot = table[src].handles.slots.get(index as usize)
             .and_then(Option::as_ref).ok_or(6u32)?;
         match &slot.object {
-            Object::Section(..) => {}
-            Object::Pipe(end) => {
+            Object::Section(section, _) if !returning || section.page_backed() => {}
+            Object::Pipe(end) if !returning => {
                 if caps & crate::task::capabilities::CAP_PIPE == 0 { return Err(5); }
                 // A completion port belongs to the source process. Only share
                 // the endpoint when no local alias has associated a port.
@@ -354,9 +362,7 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
             _ => return Err(50),
         }
         let copy = Slot { object: slot.object.clone(), inherit: Some(false) };
-        let dst = table.iter_mut().find(|p| p.identity == identity && p.pd == child_pd
-            && Arc::ptr_eq(&p.handles.status, &token)).ok_or(5u32)?;
-        let id = insert(&mut dst.handles.slots, copy, MAX_SLOTS).ok_or(4u32)?;
+        let id = insert(&mut table[dst].handles.slots, copy, MAX_SLOTS).ok_or(4u32)?;
         let removed = if flags & 1 != 0 { table[src].handles.slots[index as usize].take() } else { None };
         Ok((BASE64 + id as u64, removed))
     };

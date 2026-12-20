@@ -80,24 +80,29 @@ DISPATCH_IMPORT uintptr_t WxeSendSection(uintptr_t, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
-    if ((dst & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
-        if (src != UINTPTR_MAX || inherit || (flags & ~1u) != 2 ||
+    int returning = (src & ~DISPATCH_ID_MASK) == DISPATCH_CHILD;
+    if (returning || (dst & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
+        uintptr_t peer = returning ? src : dst;
+        if ((returning ? dst : src) != UINTPTR_MAX || inherit ||
+            (returning ? flags != 3 : (flags & ~1u) != 2) ||
             (object & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
             SetLastError(50);
             return 0;
         }
-        if (!out || (dst & 1)) {
+        if (!out || (peer & 1)) {
             SetLastError(out ? 6 : 87);
             return 0;
         }
         enter();
-        Child *child = lookup(dst);
+        Child *child = lookup(peer);
         if (!child || child->done) {
             leave();
             SetLastError(6);
             return 0;
         }
-        uintptr_t h = WxeSendSection(child->tid, object, flags);
+        // The private transfer service reserves bit 31 for moves back to
+        // the creator. Older kernels reject unknown flags without mutation.
+        uintptr_t h = WxeSendSection(child->tid, object, returning ? 0x80000003u : flags);
         leave();
         if (!h) return 0;
         *out = h;

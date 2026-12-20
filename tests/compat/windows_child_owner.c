@@ -34,12 +34,17 @@ static const W link[] = L"\\\\.\\pipe\\WxeChildPair";
 static const W scratch[] = L"wxe-child-transfer.tmp";
 API int DuplicateHandle(H, H, H, H *, U, int, U);
 static const W exchange[] = L"Local\\WXEChildHandleExchange";
+static const W ready[] = L"Local\\WXEChildSectionReady";
+static const W ack[] = L"Local\\WXEChildSectionTaken";
 static void check_received(void) {
-    H channel = OpenFileMappingW(4, 0, exchange);
-    volatile H *box = MapViewOfFile(channel, 4, 0, 0, 0);
+    H channel = OpenFileMappingW(6, 0, exchange);
+    volatile H *box = MapViewOfFile(channel, 2, 0, 0, 0);
     if (!box || !CloseHandle(channel)) ExitProcess(10);
     H h = *box;
     H file = box[1];
+    H mapped_file = CreateFileMappingW(file, NULL, 2, 0, 0, NULL);
+    if (!mapped_file) ExitProcess(38);
+    box[8] = mapped_file;
     char byte;
     U size;
     if (!CloseHandle(box[2]) || !ReadFile(file, &byte, 1, &size, NULL) || size != 1 || byte != 'Z' ||
@@ -51,6 +56,18 @@ static void check_received(void) {
         !WriteFile(client, "R", 1, &size, NULL) || size != 1 ||
         !ReadFile(server, &byte, 1, &size, NULL) || size != 1 || byte != 'R' ||
         !CloseHandle(client) || !CloseHandle(server)) ExitProcess(27);
+    H notify = OpenEventW(2, 0, ready), done = OpenEventW(0x100000, 0, ack);
+    H mem = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, NULL);
+    volatile H *reply = MapViewOfFile(mem, 2, 0, 0, 0);
+    H offer;
+    if (!notify || !done || !reply) ExitProcess(31);
+    *reply = 0x87654321;
+    if (!UnmapViewOfFile(reply) || !DuplicateHandle(UINTPTR_MAX, mem, UINTPTR_MAX, &offer, 4, 0, 0)
+        || !CloseHandle(mem)) ExitProcess(32);
+    box[6] = offer;
+    box[7] = done;
+    if (!SetEvent(notify) || WaitForSingleObject(done, 10000) || CloseHandle(offer) ||
+        !CloseHandle(mapped_file) || !CloseHandle(notify) || !CloseHandle(done)) ExitProcess(33);
     if (!UnmapViewOfFile(box) || !h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(11);
     volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
@@ -170,8 +187,25 @@ void mainCRTStartup(void) {
         !CloseHandle(sibling[0]) || !CloseHandle(sibling[1])) ExitProcess(6);
 #ifdef _WIN64
     H channel = send_readonly(process[0], ev, path);
+    H notify = CreateEventW(NULL, 1, 0, ready), done = CreateEventW(NULL, 1, 0, ack);
 #endif
     if (!SetEvent(ev)) ExitProcess(7);
+#ifdef _WIN64
+    if (!notify || !done || WaitForSingleObject(notify, 5000)) ExitProcess(34);
+    volatile H *box = MapViewOfFile(channel, 4, 0, 0, 0);
+    H received;
+    if (!box || DuplicateHandle(process[0], box[8], UINTPTR_MAX, &received, 0, 0, 3) ||
+        DuplicateHandle(process[0], box[7], UINTPTR_MAX, &received, 0, 0, 3) ||
+        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 1, 3) ||
+        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 2, 0, 1) ||
+        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 0, 2) ||
+        !DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 0, 3)) ExitProcess(35);
+    if (!UnmapViewOfFile(box) || MapViewOfFile(received, 2, 0, 0, 0) || GetLastError() != 5)
+        ExitProcess(36);
+    volatile H *reply = MapViewOfFile(received, 4, 0, 0, 0);
+    if (!reply || *reply != 0x87654321 || !CloseHandle(received) || !UnmapViewOfFile(reply)
+        || !SetEvent(done) || !CloseHandle(done) || !CloseHandle(notify)) ExitProcess(37);
+#endif
     worker(wait_child);
 #ifdef _WIN64
     if (!CloseHandle(channel)) ExitProcess(16);

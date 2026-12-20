@@ -29,6 +29,12 @@ pub(super) struct Section {
     writable: bool,
 }
 
+impl Section {
+    pub(super) fn page_backed(&self) -> bool {
+        matches!(self.attributes, 0x0800_0000 | 0x0400_0000) // SEC_COMMIT or SEC_RESERVE
+    }
+}
+
 enum Backing {
     Fixed(vfs::shm::Object),
     Reserved(u64, Arc<vma::reservation::SharedPages>),
