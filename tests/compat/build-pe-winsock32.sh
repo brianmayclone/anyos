@@ -13,7 +13,7 @@ EXPORTS
  getaddrinfo@16
  freeaddrinfo@4
  socket@12 @23 NONAME
- inet_addr@4 @10 NONAME
+ inet_addr@4 @11 NONAME
  WSASocketA@24
  WSASocketW@24
  bind@12 @2 NONAME
@@ -26,7 +26,7 @@ EXPORTS
  recv@16
  sendto@24
  recvfrom@24
- ioctlsocket@12
+ ioctlsocket@12 @10 NONAME
  WSAIoctl@36
 DEF
 for dll in kernel32 ws; do

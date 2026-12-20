@@ -1,6 +1,6 @@
 LIBRARY WS2_32.dll
 EXPORTS
-    inet_addr @10
+    inet_addr @11
     WSAGetLastError @111
     WSASetLastError @112
     WSAStartup @115

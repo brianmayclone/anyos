@@ -19,7 +19,7 @@ static void test_ansi_lookup(uintptr_t dll) {
     void (*freeaddrinfo)(struct AnsiInfo *) = GetProcAddress(dll, "freeaddrinfo");
     uint32_t (*inet_addr)(const char *) = GetProcAddress(dll, "inet_addr");
     if (!getaddrinfo || !freeaddrinfo || !inet_addr ||
-        inet_addr != GetProcAddress(dll, (const char *)10)) ExitProcess(61);
+        inet_addr != GetProcAddress(dll, (const char *)11)) ExitProcess(61);
 #endif
     if (inet_addr("4.003.002.0x10") != 0x10020304 || inet_addr("127.1") != 0x0100007f ||
         inet_addr("127.0.0x0102") != 0x0201007f || inet_addr("0x7f000001") != 0x0100007f ||
