@@ -579,7 +579,11 @@ pub fn layout_inline_content_with_pseudo(
             available_width
         };
 
-        if is_oof_block_like && !line.children.is_empty() {
+        // CSS 2.1 §9.2.1.1: a block nested in an inline splits the run
+        // even if its specified width fits beside the preceding content.
+        let interrupts_flow =
+            frag.breaks_after && matches!(frag.layout_box.box_type, BoxType::InlineBlock);
+        if (interrupts_flow || is_oof_block_like) && !line.children.is_empty() {
             trim_trailing_collapsible_spaces(&mut line);
             line.height = if line_h > 0 {
                 line_h.max(line_height)
@@ -592,6 +596,19 @@ pub fn layout_inline_content_with_pseudo(
             line.width = available_width;
             line_x = 0;
             line_h = 0;
+        }
+
+        if interrupts_flow {
+            // Keep the margin box advance separate from the border box.
+            // Neither line-height nor text/vertical alignment applies here.
+            let mut wrapper = LayoutBox::new(None, BoxType::Block);
+            wrapper.x = start_x;
+            wrapper.width = available_width;
+            wrapper.height = fh;
+            wrapper.children.push(frag.layout_box);
+            lines.push(wrapper);
+            line_x = 0;
+            continue;
         }
 
         // Collapsed whitespace must not generate visible advance at the start
@@ -699,6 +716,9 @@ pub fn layout_inline_content_with_pseudo(
     let line_count = lines.len();
     if text_align != TextAlignVal::Left {
         for (line_idx, ln) in lines.iter_mut().enumerate() {
+            if !matches!(ln.box_type, BoxType::LineBox) {
+                continue;
+            }
             // Calculate used width of content in this line.
             let used: i32 = ln.children.last().map(|c| c.x + c.width).unwrap_or(0);
             let free = available_width - used;
@@ -745,6 +765,9 @@ pub fn layout_inline_content_with_pseudo(
 
     // 4. Vertical-align children inside each line.
     for ln in &mut lines {
+        if !matches!(ln.box_type, BoxType::LineBox) {
+            continue;
+        }
         let lh = ln.height;
         for child in &mut ln.children {
             // Default: align to the inline baseline. Replaced elements use the

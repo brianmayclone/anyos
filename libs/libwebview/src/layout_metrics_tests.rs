@@ -1112,3 +1112,20 @@ fn integer_zero_resets_flex_order_and_establishes_stacking_level() {
         assert!(!style.z_index_auto);
     }
 }
+
+#[test]
+fn block_inside_inline_uses_its_margin_box_instead_of_line_height() {
+    let html = r#"<!doctype html><style>
+        body{margin:0;padding:41px 0 0 18px;font:14px/16px Arial}
+        main{display:inline}#count{height:30px;margin-top:-28px}
+        #results{display:inline-block;width:648px;height:60px;vertical-align:top}
+        #thin{height:3px;width:50px}
+        #tail{display:inline-block;vertical-align:top;width:22px;height:30px}
+        </style><body><main><div id=count></div><div id=results></div><div id=thin></div><div id=tail></div></main></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "count").1, 13);
+    assert_eq!(rect(&view, "results"), (18, 43, 648, 60));
+    assert_eq!(rect(&view, "thin"), (18, 103, 50, 3));
+    assert_eq!(rect(&view, "tail"), (18, 106, 22, 30));
+}
