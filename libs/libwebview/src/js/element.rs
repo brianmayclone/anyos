@@ -1463,6 +1463,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         let tag = read_tag_name(vm, nid);
         if tag.eq_ignore_ascii_case("template") {
             let fragment = components::parse_template(vm, &value.to_js_string());
+            fragment.set_hidden_property(components::INERT.into(), JsValue::Bool(true));
             vm.current_this.set_property("content".into(), fragment);
             return JsValue::Undefined;
         }
@@ -1626,7 +1627,7 @@ fn make_template_content(vm: &mut Vm, template_node_id: i64) -> JsValue {
     // cloneNode(deep) — the critical method for template instantiation.
     frag.set(
         String::from("cloneNode"),
-        native_fn("cloneNode", frag_clone_node),
+        native_fn("cloneNode", components::fragment_clone),
     );
 
     // appendChild — so scripts can append to the fragment before inserting.
@@ -1639,34 +1640,6 @@ fn make_template_content(vm: &mut Vm, template_node_id: i64) -> JsValue {
     frag.set_hook_data = template_node_id as usize as *mut u8;
 
     JsValue::Object(Rc::new(RefCell::new(frag)))
-}
-
-/// Deep-clone the template content fragment.  Creates new virtual nodes
-/// for each child subtree so the caller gets independent DOM nodes.
-fn frag_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let deep = args.first().map(|v| v.to_boolean()).unwrap_or(false);
-
-    // Get the template node ID from `this.__templateNodeId`.
-    let template_id = if let JsValue::Object(ref obj) = vm.current_this {
-        let o = obj.borrow();
-        match o.get("__templateNodeId") {
-            JsValue::Number(n) => n as i64,
-            _ => return JsValue::Null,
-        }
-    } else {
-        return JsValue::Null;
-    };
-
-    let fragment = super::document::doc_create_document_fragment(vm, &[]);
-    if deep {
-        for id in read_all_child_ids(vm, template_id) {
-            let child = components::clone_tree(vm, id, true);
-            if child.is_object() {
-                js_append_child(vm, &fragment, child);
-            }
-        }
-    }
-    fragment
 }
 
 /// Read ALL child node IDs of a real DOM node (elements + text nodes).

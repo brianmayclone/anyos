@@ -16,6 +16,9 @@ pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(source) = args.first() else {
         return JsValue::Null;
     };
+    if source.get_property("nodeType").to_number() == 11.0 {
+        return copy_fragment(vm, source, args.get(1).is_some_and(JsValue::to_boolean), false);
+    }
     let clone = source.get_property("cloneNode");
     if !matches!(clone, JsValue::Function(_)) {
         return JsValue::Null;
@@ -25,10 +28,28 @@ pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(in crate::js) fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let source = vm.current_this.clone();
+    let inert = source.get_property(INERT).to_boolean()
+        || !source.get_property("__templateNodeId").is_undefined();
+    copy_fragment(vm, &source, args.first().is_some_and(JsValue::to_boolean), inert)
+}
+
+// Template contents are owned by an inert document. Cloning keeps that
+// owner while importing into the live document uses its element registry.
+pub(super) const INERT: &str = "\0templateContent";
+
+fn copy_fragment(vm: &mut Vm, source: &JsValue, deep: bool, inert: bool) -> JsValue {
     let result = document::doc_create_document_fragment(vm, &[]);
-    if args.first().is_some_and(|deep| deep.to_boolean()) {
-        for node in super::fragment_children(&source).unwrap_or_default() {
-            let child = clone_tree(vm, extract_node_id(&node), true);
+    if inert {
+        result.set_hidden_property(INERT.into(), JsValue::Bool(true));
+    }
+    if deep {
+        let ids = if let JsValue::Number(n) = source.get_property("__templateNodeId") {
+            super::read_all_child_ids(vm, n as i64)
+        } else {
+            super::fragment_children(source).unwrap_or_default().iter().map(extract_node_id).collect()
+        };
+        for id in ids {
+            let child = copy_tree(vm, id, true, inert);
             if child.is_object() {
                 super::js_append_child(vm, &result, child);
             }
@@ -40,7 +61,11 @@ pub(in crate::js) fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Clone the live tree, including moves made before the next layout commit.
 /// Do not reparse the original template string or recurse on page-controlled depth.
 pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
-    let mut pending = alloc::vec![(source, None, None::<usize>, false)];
+    copy_tree(vm, source, deep, false)
+}
+
+fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
+    let mut pending = alloc::vec![(source, None, None::<usize>, inert)];
     let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
     let mut visited = BTreeSet::new();
     let mut root = None;
@@ -70,8 +95,8 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
             });
         }
         let template = tag.eq_ignore_ascii_case("template");
-        if !inert && tag.contains('-') {
-            custom.push((id, tag.clone()));
+        if tag.contains('-') {
+            custom.push((id, tag.clone(), inert));
         }
         bridge.virtual_nodes.push(VirtualNode {
             id, tag, attrs, text_content: text, child_ids: Vec::new(), parent_id: parent,
@@ -104,9 +129,11 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
         }
     }
     attach_template_contents(vm, templates);
-    for (id, tag) in custom {
+    for (id, tag, inert) in custom {
         let handle = make_element(vm, id);
-        upgrade(vm, &handle, &tag);
+        if !inert {
+            upgrade(vm, &handle, &tag);
+        }
     }
     root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
 }
@@ -116,6 +143,7 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
 fn attach_template_contents(vm: &mut Vm, templates: Vec<(i64, Vec<i64>)>) {
     for (id, children) in templates.into_iter().rev() {
         let fragment = document::doc_create_document_fragment(vm, &[]);
+        fragment.set_hidden_property(INERT.into(), JsValue::Bool(true));
         for child in children {
             let handle = make_element(vm, child);
             super::js_append_child(vm, &fragment, handle);
@@ -999,6 +1027,34 @@ mod tests {
         assert!(selector::find_first(&dom, "main > section > #entry").is_some());
         assert_eq!(selector::find_all(&dom, "#entry").len(), 1);
         assert!(selector::find_first(&dom, "main input.second[value=ok]").is_some());
+    }
+
+    #[test]
+    fn template_clones_defer_custom_element_upgrade_until_adoption() {
+        let dom = html::parse("<body></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            let calls = '';
+            const template = document.createElement('template');
+            template.innerHTML = '<div><x-entry title="pending"></x-entry></div>';
+            class Entry extends HTMLElement {
+                static get observedAttributes() { return ['title']; }
+                constructor() { super(); calls += 'C'; }
+                attributeChangedCallback(name, old, value) { calls += value; }
+                connectedCallback() { calls += '+'; }
+            }
+            customElements.define('x-entry', Entry);
+            const copy = template.content.cloneNode(true);
+            calls += '/';
+            copy.firstChild.firstChild.removeAttribute('title');
+            document.body.appendChild(copy);
+            calls += '/';
+            const imported = document.importNode(template.content, true);
+            calls += '/';
+            document.body.appendChild(imported);
+            globalThis.observed = calls;
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("observed").to_js_string(), "/C+/Cpending/+");
     }
 
     #[test]
