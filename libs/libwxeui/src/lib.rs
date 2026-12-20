@@ -127,6 +127,7 @@ pub mod virgl;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
+pub const WM_ACTIVATE: u32 = 0x06;
 pub const WM_SHOWWINDOW: u32 = 0x18;
 pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WM_KEYDOWN: u32 = 0x100;

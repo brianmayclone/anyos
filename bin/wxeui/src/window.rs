@@ -98,10 +98,16 @@ pub fn run(args: &str) {
     if !visible {
         win.minimize();
     }
-    win.on_focus(move |_| surface.foreground.store(1, Ordering::Release));
+    win.on_focus(move |_| {
+        if surface.foreground.swap(1, Ordering::AcqRel) == 0 {
+            surface.push(WM_ACTIVATE, 1, 0); // WA_ACTIVE
+        }
+    });
     win.on_blur(move |_| {
-        surface.foreground.store(0, Ordering::Release);
         surface.keys.clear();
+        if surface.foreground.swap(0, Ordering::AcqRel) != 0 {
+            surface.push(WM_ACTIVATE, 0, 0); // WA_INACTIVE
+        }
     });
     let canvas = ui::Canvas::new(lw, lh);
     if scale != 100 && !canvas.set_pixel_size(width.max(1), height.max(1)) {
