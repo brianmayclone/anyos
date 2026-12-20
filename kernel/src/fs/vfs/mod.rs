@@ -2460,6 +2460,27 @@ pub fn mount(path: &str, fs_type: FsType, device_id: u32) {
     });
 }
 
+/// Mount a raw installer ISO as root and report its whole-disk device to userspace.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn mount_installer_disk(dev: &crate::drivers::storage::blockdev::BlockDevice) -> Result<(), FsError> {
+    let iso = Iso9660Fs::new_on_disk(dev.id)?;
+    if iso.volume_id != "ANYOS_LIVE" {
+        return Err(FsError::NotFound);
+    }
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    state.iso9660_fs = Some(iso);
+    state.overlay_fs = Some(OverlayFs::new());
+    set_root_blockdev_id(dev.id);
+    crate::drivers::storage::blockdev::protect_installer_disk(dev.id);
+    state.mount_points.push(MountPoint {
+        path: String::from("/"),
+        fs_type: FsType::Iso9660,
+        device_id: dev.id as u32,
+    });
+    Ok(())
+}
+
 /// Remove a mount point entry by path (used to clean up failed mounts).
 pub fn remove_mount(path: &str) {
     let mut vfs = vfs_lock();
@@ -7030,6 +7051,11 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
             }
         }
         1 => {
+            // The ISO backend is shared; an installer mounted from disk
+            // cannot also serve an optical mount.
+            if state.iso9660_fs.as_ref().is_some_and(Iso9660Fs::is_raw_disk) {
+                return Err(FsError::Busy);
+            }
             // ISO 9660 (CD-ROM)
             if state.iso9660_fs.is_some() {
                 // Already have an ISO fs instance — just add mount point
@@ -7044,7 +7070,7 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
             state.mount_points.push(MountPoint {
                 path: String::from(mount_path),
                 fs_type: FsType::Iso9660,
-                device_id: 0,
+                device_id: u32::MAX,
             });
             crate::serial_verbose_println!("  Mounted ISO 9660 at '{}'", mount_path);
             Ok(())
@@ -8273,7 +8299,9 @@ pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
                     FsType::CoreFs => "corefs",
                     FsType::Fuse => "fuse",
                 };
-                let dev = if mp.path == "/" {
+                let dev = if mp.fs_type == FsType::Iso9660 {
+                    mp.device_id
+                } else if mp.path == "/" {
                     root_id.unwrap_or(mp.device_id)
                 } else {
                     mp.device_id

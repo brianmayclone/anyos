@@ -16,32 +16,38 @@ pub(super) fn init_storage_and_userspace(
     mut acpi_info: Option<arch::x86::acpi::AcpiInfo>,
 ) -> ! {
     let params = boot_info.boot_params;
-    let esp = core::str::from_utf8(&params).ok().and_then(|s| {
-        s.trim_end_matches('\0').split_ascii_whitespace()
-            .find_map(|token| token.strip_prefix("esp=")?.parse::<u64>().ok())
-    });
-    detect_and_register_root_partition(esp);
+    let len = params.iter().position(|&byte| byte == 0).unwrap_or(params.len());
+    let params = core::str::from_utf8(&params[..len]).unwrap_or("");
+    let esp = params.split_ascii_whitespace()
+        .find_map(|token| token.strip_prefix("esp=")?.parse::<u64>().ok());
+    let raw_iso = params.split_ascii_whitespace().any(|token| token == "iso_disk");
+    let optical_iso = params.split_ascii_whitespace().any(|token| token == "iso_cd");
+    let optical = drivers::storage::atapi::is_present() && drivers::storage::atapi::capacity_lba() > 0
+        || drivers::storage::ahci::atapi_is_present()
+        || drivers::usb::storage::first_cdrom_disk_id().is_some();
+    let setup = raw_iso || optical_iso || (SETUP_MODE.load(Ordering::Relaxed) && optical);
+    detect_and_register_root_partition(esp, setup);
 
     fs::blockcache::init();
     serial_println!("  Block cache initialized (8 MiB, 16384 sectors)");
     fs::vfs::init();
-    // Never initialize or modify an installed root when booting the installer.
-    let optical = SETUP_MODE.load(Ordering::Relaxed) && ((drivers::storage::atapi::is_present()
-        && drivers::storage::atapi::capacity_lba() > 0) || drivers::storage::ahci::atapi_is_present());
-    if !optical {
+    // Installer boot must never initialize the destination filesystem.
+    if !setup {
         fs::vfs::mount("/", fs::vfs::FsType::Fat, 0);
-    }
-    // Dual-partition layouts add `/boot` as a second sub-mount so that
-    // Stage 2 and the early kernel can continue to read the (small) boot
-    // filesystem while user-facing paths (/System, /Applications, /Users)
-    // all live on the larger root partition.
-    if !optical { fs::vfs::mount_boot_if_present(); }
-    if boot_info.boot_mode == 1 && !SETUP_MODE.load(Ordering::Relaxed) {
-        fs::vfs::mount_uefi_boot();
+        fs::vfs::mount_boot_if_present();
+        if boot_info.boot_mode == 1 && !SETUP_MODE.load(Ordering::Relaxed) {
+            fs::vfs::mount_uefi_boot();
+        }
     }
     fs::vfs::mount_devfs();
     drivers::storage::async_io::init();
-    maybe_mount_cdrom_root();
+    if raw_iso {
+        SETUP_MODE.store(true, Ordering::Relaxed);
+        mount_raw_installer(esp);
+    } else {
+        maybe_mount_cdrom_root();
+        assert!(!setup || fs::vfs::has_overlay(), "Installer optical media unavailable");
+    }
     if !SETUP_MODE.load(Ordering::Relaxed) {
         try_mount_corefs_partitions();
         drivers::storage::blockdev::mount_secondary_disks();
@@ -74,7 +80,7 @@ pub(super) fn init_storage_and_userspace(
     super::userspace::start_userspace(boot_info, NOGUI.load(Ordering::Relaxed))
 }
 
-fn detect_and_register_root_partition(esp: Option<u64>) {
+fn detect_and_register_root_partition(esp: Option<u64>, setup: bool) {
     use drivers::storage::blockdev;
     use fs::partition::PartitionType;
 
@@ -116,6 +122,10 @@ fn detect_and_register_root_partition(esp: Option<u64>) {
     }
 
     blockdev::scan_and_register_partitions(0);
+
+    if setup {
+        return;
+    }
 
     let devices = blockdev::list_devices();
 
@@ -319,24 +329,59 @@ fn try_mount_corefs_partitions() {
     }
 }
 
+/// Select the raw installer by its MBR signature, ISO identifier and, when
+/// supplied by UEFI, the exact ESP offset of the booted medium.
+fn mount_raw_installer(esp: Option<u64>) {
+    use drivers::storage::blockdev;
+    let mut candidates = blockdev::list_devices().into_iter().filter(|dev| {
+        if dev.partition.is_some()
+            || dev.size_sectors == 0
+            || Some(dev.disk_id) == drivers::usb::storage::first_cdrom_disk_id()
+        {
+            return false;
+        }
+        let mut mbr = [0u8; 512];
+        if !dev.read_sector(0, &mut mbr)
+            || &mbr[440..444] != b"ANYO"
+            || mbr[450] != 0xef
+            || &mbr[510..512] != b"\x55\xaa"
+        {
+            return false;
+        }
+        let esp_start = u32::from_le_bytes(mbr[454..458].try_into().unwrap()) as u64;
+        if esp.is_some_and(|expected| esp_start != expected) {
+            return false;
+        }
+        let mut pvd = [0u8; 2048];
+        dev.read_sectors(64, 4, &mut pvd)
+            && &pvd[..7] == b"\x01CD001\x01"
+            && core::str::from_utf8(&pvd[40..72]).is_ok_and(|s| s.trim() == "ANYOS_LIVE")
+    });
+    let source = candidates.next().expect("Raw installer medium unavailable");
+    assert!(candidates.next().is_none(), "Multiple matching raw installer media");
+    fs::vfs::mount_installer_disk(&source).expect("Failed to mount raw installer filesystem");
+    serial_println!("  Raw ISO installer mounted from disk {} (device {})", source.disk_id, source.id);
+}
+
 fn maybe_mount_cdrom_root() {
     let ide_cd =
         drivers::storage::atapi::is_present() && drivers::storage::atapi::capacity_lba() > 0;
     let ahci_cd = drivers::storage::ahci::atapi_is_present();
     serial_println!("  CD-ROM: IDE={} AHCI={}", ide_cd, ahci_cd);
 
-    if !(ide_cd || ahci_cd) {
+    let usb_cd = drivers::usb::storage::first_cdrom_disk_id().is_some();
+    if !(ide_cd || ahci_cd || usb_cd) {
         return;
     }
 
     if fs::vfs::has_root_fs() {
-        fs::vfs::mount("/mnt/cdrom0", fs::vfs::FsType::Iso9660, 0);
+        fs::vfs::mount("/mnt/cdrom0", fs::vfs::FsType::Iso9660, u32::MAX);
         return;
     }
 
     serial_println!("  No disk filesystem detected, using ISO 9660 as root filesystem");
     fs::vfs::remove_mount("/");
-    fs::vfs::mount("/", fs::vfs::FsType::Iso9660, 0);
+    fs::vfs::mount("/", fs::vfs::FsType::Iso9660, u32::MAX);
     fs::vfs::enable_overlay();
     SETUP_MODE.store(true, Ordering::Relaxed);
     crate::drivers::serial::set_verbose(true);

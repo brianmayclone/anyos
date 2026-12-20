@@ -39,6 +39,7 @@ xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests
 for firmware in BIOS UEFI; do
     grep -Eq "El Torito boot img .* $firmware +y +none" build/ci-tests/boot.log
 done
+python3 tests/compat/check_installer_iso.py build/anyos.iso
 # Check the actual release medium even when the working sysroot has extra users.
 accounts=$(mktemp -d)
 trap 'chmod -R u+w "$accounts" && rm -rf "$accounts"' EXIT

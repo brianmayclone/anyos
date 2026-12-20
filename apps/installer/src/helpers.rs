@@ -48,7 +48,7 @@ pub fn detect_disks() -> Vec<DiskEntry> {
         let Some((kind, id)) = fields.nth(1).zip(fields.next()) else {
             continue;
         };
-        if matches!(kind, "exfat" | "fat16" | "ntfs" | "corefs") {
+        if matches!(kind, "exfat" | "fat16" | "ntfs" | "corefs" | "iso9660") {
             if let Some(device) = all.iter().find(|d| Some(d.device_id) == id.parse().ok()) {
                 busy[device.disk_id as usize] = true;
             }
