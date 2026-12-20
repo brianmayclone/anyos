@@ -95,3 +95,30 @@ child64.exe from the first build alongside hello.exe.
 The Steam installer exercises PE32 startup and window creation. Reaching an
 installer dialog alone gives no evidence of D3D draws, shader execution or a
 usable client login window.
+
+## Optional Win64 Direct3D 11 provider
+
+For static Win64 imports, a launcher can pass
+`WXE_D3D11_PROVIDER=application` in the child's environment. The loader
+then resolves `d3d11.dll` and `dxgi.dll` beside the executable and applies
+the usual application DLL read permission checks. Supply both libraries.
+Other imports retain the normal System32-first search. A qualified
+`C:\Windows\System32\dxgi.dll` request still selects the system module,
+which lets the Vulkan loader query the display without recursively
+entering the application's Vulkan-based DXGI provider.
+
+To check selection, put a matching optional Win64 provider pair and both
+test executables in `C:\game` in a private VM overlay. The test starts
+two children with the same executable and a different working directory,
+checks the selected modules with and without the option and looks up
+both system libraries by absolute path. It does not create a device.
+
+```sh
+src=tests/graphics/windows_d3d11_provider.c
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib "$src" \
+  -Wl,-e,mainCRTStartup -lkernel32 -o provider.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -DTEST_PROVIDER_CHILD "$src" \
+  -Wl,-e,mainCRTStartup -lkernel32 -ld3d11 -ldxgi -o provider-child.exe
+```
+
+Run `wxe run c:/game/provider.exe` and check for exit 0.

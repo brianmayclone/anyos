@@ -118,6 +118,7 @@ struct WxeLoadedModule {
 
 struct WxeLoadContext {
     app_dir: String,
+    local_d3d11: bool,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
     init_order: Vec<usize>,
     depth: usize,
@@ -428,6 +429,9 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
+        local_d3d11: environment.as_ref().is_some_and(|vars| {
+            vars.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D11_PROVIDER=application"))
+        }),
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
@@ -1459,30 +1463,35 @@ fn ensure_wxe_module_loaded(
         return Err("wxe: DLL dependency chain too deep");
     }
 
-    // Generated WXE libraries retain priority. Resolve other DLLs beside
-    // the executable, including imports of imports. Never search the cwd.
+    // A caller can explicitly select a matching application-local D3D11
+    // and DXGI pair. Never search the cwd or redirect other system imports.
+    let local_provider = ctx.local_d3d11 && matches!(name.as_str(), "d3d11.dll" | "dxgi.dll");
     let system = wxe_system32_path(&name);
-    let (path, data) = match crate::fs::vfs::read_file_to_vec(&system) {
-        Ok(data) => (system, data),
-        Err(_) => {
-            if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
-                return Err("wxe: imported DLL missing");
-            }
-            let local = alloc::format!("{}/{}", ctx.app_dir, name);
-            let (uid, gid, mode) =
-                crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
-            if !crate::fs::permissions::check_permission(
-                uid,
-                gid,
-                mode,
-                crate::fs::permissions::PERM_READ,
-            ) {
-                return Err("wxe: application DLL permission denied");
-            }
-            let data = crate::fs::vfs::read_file_to_vec(&local)
-                .map_err(|_| "wxe: imported DLL missing")?;
-            (local, data)
+    let system_image = if local_provider {
+        None
+    } else {
+        crate::fs::vfs::read_file_to_vec(&system).ok()
+    };
+    let (path, data) = if let Some(data) = system_image {
+        (system, data)
+    } else {
+        if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
+            return Err("wxe: imported DLL missing");
         }
+        let local = alloc::format!("{}/{}", ctx.app_dir, name);
+        let (uid, gid, mode) =
+            crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
+        if !crate::fs::permissions::check_permission(
+            uid,
+            gid,
+            mode,
+            crate::fs::permissions::PERM_READ,
+        ) {
+            return Err("wxe: application DLL permission denied");
+        }
+        let data = crate::fs::vfs::read_file_to_vec(&local)
+            .map_err(|_| "wxe: imported DLL missing")?;
+        (local, data)
     };
     let mut data = data;
     let mut info = inspect_pe64(&data)?;
