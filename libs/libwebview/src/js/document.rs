@@ -591,7 +591,8 @@ fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Tag(&arg_string(args, 0)).document(vm, true)
+    let name = arg_string(args, 0);
+    element::parsed::by_tag(vm, &name).unwrap_or_else(|| Query::Tag(&name).document(vm, true))
 }
 
 fn doc_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {

@@ -38,6 +38,7 @@ use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
+    sibling_order: u32,
     pub box_type: BoxType,
     pub x: i32,
     pub y: i32,
@@ -403,13 +404,26 @@ impl LayoutBox {
     /// Share the renderer’s stacking order with hit testing. The layout tree
     /// stays in document order, which the inline and flex layout passes need.
     pub(crate) fn paint_children(&self) -> impl DoubleEndedIterator<Item = &LayoutBox> {
-        fn phase(b: &LayoutBox) -> (u8, i32) {
-            if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
-                (if b.z_index < 0 { 0 } else { 3 }, b.z_index)
+        fn phase(b: &LayoutBox) -> (u8, i32, u32) {
+            // A transparent wrapper without a stacking context must not trap
+            // its only positive layer behind a sibling backdrop. Keep the
+            // wrapper in the traversal for its coordinate system and clip.
+            let mut layer = b;
+            while !layer.isolates_fixed_layers() && layer.children.len() == 1
+                && layer.bg_color == 0 && layer.border_width == 0
+                && layer.text.is_none() && layer.image_src.is_none()
+                && !layer.children[0].is_fixed
+            {
+                layer = &layer.children[0];
+            }
+            if layer.creates_stacking_context && !layer.z_index_auto && layer.z_index > 0 {
+                (3, layer.z_index, b.sibling_order)
+            } else if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
+                (if b.z_index < 0 { 0 } else { 3 }, b.z_index, b.sibling_order)
             } else if b.is_positioned || b.is_out_of_flow || b.is_fixed {
-                (2, 0)
+                (2, 0, b.sibling_order)
             } else {
-                (1, 0)
+                (1, 0, 0)
             }
         }
         let children = &self.children;
@@ -469,6 +483,7 @@ impl LayoutBox {
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
         LayoutBox {
             node_id,
+            sibling_order: 0,
             box_type,
             x: 0,
             y: 0,
@@ -3087,6 +3102,16 @@ pub(super) fn layout_children_ex_with_budget(
         abs_box.static_position_width = Some(static_w);
         abs_box.static_position_height = Some(static_h);
         parent.children.push(abs_box);
+    }
+
+    // Deferred absolute boxes are appended after layout. Recover DOM
+    // order for ties in paint and hit testing without moving flow fragments.
+    if !deferred_abs.is_empty() && parent.children.len() > 1 {
+        let order: alloc::collections::BTreeMap<_, _> = child_ids.iter().enumerate()
+            .map(|(i, &id)| (id, (i + 1) as u32)).collect();
+        for child in &mut parent.children {
+            child.sibling_order = child.node_id.and_then(|id| order.get(&id).copied()).unwrap_or(0);
+        }
     }
 
     // Clearfix rules often use generated content with `display: table`, and

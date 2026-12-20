@@ -5049,7 +5049,7 @@ fn style_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == "style") {
                 attr.1 = crate::css::update_inline_style(&attr.1, &css_prop, &val_str);
             } else if !val_str.is_empty() {
-                vn.attrs.push((String::from("style"), alloc::format!("{}: {}", css_prop, val_str)));
+                vn.attrs.push((String::from("style"), crate::css::update_inline_style("", &css_prop, &val_str)));
             }
         }
     }

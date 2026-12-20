@@ -486,3 +486,18 @@ fn fixed_panel_sizes_inline_and_block_frames_against_its_height() {
         assert_eq!(view.node_bounds(id).unwrap().3, 375, "{display}");
     }
 }
+
+#[test]
+fn later_nested_dialog_paints_and_hits_above_equal_backdrop() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0}
+          .layer {position:absolute;left:0;top:0;width:180px;height:80px;z-index:5}
+        </style>
+        <body><div class="layer" id="shade"></div><div><div style="position:relative">
+        <div class="layer" id="panel"></div></div></div></body>
+    "#);
+    let id = view.hit_test_node_viewport(30, 30, 0).unwrap();
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("panel"));
+}

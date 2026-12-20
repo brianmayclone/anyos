@@ -165,13 +165,52 @@ pub(crate) fn update_inline_style(current: &str, property: &str, value: &str) ->
             append(name, raw);
         }
     });
-    append(property, value.trim());
+    let value = value.trim();
+    append(property, value);
+    // CSSOM parses a single property with its own EOF. At EOF open
+    // functions close implicitly. Serialize those closers explicitly so
+    // later assignments cannot become part of this property's value.
+    if value.contains('(') && !property.is_empty() {
+        let mut depth = 0usize;
+        let mut quote = None;
+        let mut bytes = value.bytes().peekable();
+        while let Some(c) = bytes.next() {
+            if c == b'\\' {
+                bytes.next();
+            } else if let Some(q) = quote {
+                if c == q { quote = None; }
+            } else if c == b'/' && bytes.peek() == Some(&b'*') {
+                bytes.next();
+                while let Some(ch) = bytes.next() {
+                    if ch == b'*' && bytes.peek() == Some(&b'/') {
+                        bytes.next();
+                        break;
+                    }
+                }
+            } else if c == b'\'' || c == b'"' {
+                quote = Some(c);
+            } else if c == b'(' {
+                depth += 1;
+            } else if c == b')' {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        for _ in 0..depth { updated.push(')'); }
+    }
     updated
 }
 
 #[cfg(test)]
 mod inline_write_tests {
     use super::*;
+    #[test]
+    fn function_eof_is_local_to_each_cssom_write() {
+        let s = update_inline_style("", "width", "calc(100% - var(--gap, 0px");
+        let s = update_inline_style(&s, "background", "url('(')");
+        let s = update_inline_style(&s, "width", "calc(100% - 1px");
+        assert_eq!(s, "background: url('('); width: calc(100% - 1px)");
+    }
+
     #[test]
     fn replacement_preserves_custom_properties_quotes_and_data_urls() {
         let initial = r#"Opacity: 0; --X: 'a;b'; --x: b; background: url(data:image/png;base64,abc); opacity: 1 !important"#;

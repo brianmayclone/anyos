@@ -32,6 +32,12 @@ fn install_accessors(obj: &mut JsObject, names: &[&str]) {
 
 fn install_queries(obj: &mut JsObject) {
     obj.set(
+        "getElementsByTagName".into(),
+        native_fn("getElementsByTagName", |vm, args| {
+            by_tag(vm, &arg_string(args, 0)).unwrap_or_else(|| make_array(Vec::new()))
+        }),
+    );
+    obj.set(
         "querySelector".into(),
         native_fn("querySelector", |vm, args| query(vm, args, false, false)),
     );
@@ -433,6 +439,27 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
 }
 
+/// A saved Document method may be applied to another document. Resolve
+/// the traversal root from the receiver rather than the running script.
+pub(in crate::js) fn by_tag(vm: &mut Vm, name: &str) -> Option<JsValue> {
+    let (key, root) = lookup(&vm.current_this)?;
+    let doc = get_bridge(vm)?.parsed_docs.get_mut(&key)?;
+    let ids: Vec<_> = selector::tree_order(&doc.dom, root.unwrap_or(0), false)
+        .skip(usize::from(root.is_some()))
+        .filter(|&id| {
+            doc.dom.tag(id).is_some_and(|tag| {
+                name == "*"
+                    || doc
+                        .dom
+                        .raw_tag_name(id)
+                        .unwrap_or(tag.tag_name())
+                        .eq_ignore_ascii_case(name)
+            })
+        })
+        .collect();
+    Some(make_array(ids.into_iter().map(|id| doc.node(id)).collect()))
+}
+
 fn query(vm: &mut Vm, args: &[JsValue], all: bool, by_id: bool) -> JsValue {
     let Some((key, root)) = lookup(&vm.current_this) else {
         return JsValue::Null;
@@ -513,4 +540,17 @@ pub(super) fn adopt(bridge: &mut DomBridge, arg: &JsValue, owner: &JsValue) -> b
     }
     bridge.parsed_docs.insert(key, doc);
     true
+}
+
+#[test]
+fn borrowed_tag_lookup_uses_the_receiving_document() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<body></body>");
+    page.execute_js(&[alloc::string::String::from(r#"
+        const doc=new DOMParser().parseFromString('<body><strong>hello</strong></body>', 'text/html');
+        const get=document.getElementsByTagName;
+        globalThis.pass=get.call(doc,'body')[0]===doc.body &&
+            doc.getElementsByTagName('strong').length===1 && get.call(document,'strong').length===0;
+    "#)]);
+    assert!(page.js_runtime.engine.vm().get_global("pass").to_boolean());
 }
