@@ -234,12 +234,19 @@ request is invalid or the device has no usable protocol description. The
 first words describe the wire format and Vulkan XML version. These values
 do not establish device availability, Vulkan API support or an installed ICD.
 
+`unsigned WxeVenusOpen(void)` requests a protocol context through GPU syscall
+523. It returns one only if the device accepts creation for the caller or
+the caller already owns one. Contexts are separate from VirGL and automatically
+released at process teardown. No raw submissions or host pointers are exposed.
+
 For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
 run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
 Venus-capable host and build `bash tests/compat/build-pe-venus.sh positive.exe
 -DEXPECT_VENUS=1`. Both tests check bounds, repeated reads and the expected
-presence of protocol data. Success is exit code zero.
+presence of protocol data and four repeated context requests. Success is exit
+code zero. Run the positive test twice and check for two distinct context IDs,
+each followed by a successful destroy in the verbose serial log.
 
 ## Planned handle model
 

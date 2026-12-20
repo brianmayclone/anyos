@@ -148,6 +148,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         // GPU 3D acceleration — always allowed (contexts/surfaces are GPU-isolated)
         | syscall::SYS_GPU_3D_SUBMIT
         | syscall::SYS_GPU_COMPUTE
+        | syscall::SYS_GPU_VENUS
         | syscall::SYS_GPU_3D_QUERY
         | syscall::SYS_GPU_3D_SYNC
         | syscall::SYS_GPU_3D_SURFACE_DMA

@@ -8,6 +8,8 @@ pub const GPU_COMPUTE_GLASS: u32 = 32;
 pub mod video;
 pub mod encode;
 pub const SYS_GPU_VIDEO: u32 = 522;
+/// Operation 0 opens an isolated Venus context for the caller.
+pub const SYS_GPU_VENUS: u32 = 523;
 pub use grid::Grid;
 /// 520(GRID, code_ptr, code_words, data_ptr, groups_x << 32 | buffer_bytes).
 pub const GPU_COMPUTE_GRID: u32 = 16;

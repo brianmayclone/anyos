@@ -852,6 +852,11 @@ pub fn gpu_3d_venus_caps(caps: &mut [u32; 64]) -> usize {
     if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
 }
 
+/// Open one process-local Venus context. Released on address space teardown.
+pub fn gpu_venus_open() -> bool {
+    syscall1(SYS_GPU_VENUS, 0) == 1
+}
+
 /// Maximum VirGL payload in words, or zero on older kernels.
 pub fn gpu_3d_virgl_submit_words() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 5) as u32

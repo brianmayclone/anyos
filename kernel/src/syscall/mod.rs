@@ -483,6 +483,7 @@ pub(crate) fn dispatch_inner(
 
         // GPU 3D acceleration (SVGA3D)
         SYS_GPU_3D_SUBMIT => handlers::sys_gpu_3d_submit(arg1, arg2 as u32),
+        SYS_GPU_VENUS => handlers::sys_gpu_venus(arg1),
         SYS_GPU_3D_QUERY => handlers::sys_gpu_3d_query(arg1 as u32, arg2, arg3),
         SYS_GPU_3D_SYNC => handlers::sys_gpu_3d_sync(),
         SYS_GPU_3D_SURFACE_DMA => handlers::sys_gpu_3d_surface_dma(

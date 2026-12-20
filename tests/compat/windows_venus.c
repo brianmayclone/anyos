@@ -5,6 +5,7 @@
 #endif
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned WxeVenusCaps(unsigned *, unsigned);
+IMPORT unsigned WxeVenusOpen(void);
 IMPORT void *GetStdHandle(unsigned);
 IMPORT int WriteFile(void *, const char *, unsigned, unsigned *, void *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -31,5 +32,8 @@ void mainCRTStartup(void) {
             text[offsets[i] + j] = "0123456789abcdef"[(fields[i] >> (28 - j * 4)) & 15];
     unsigned written = 0;
     WriteFile(GetStdHandle(-11), text, sizeof(text) - 1, &written, 0);
-    ExitProcess(!!bytes == EXPECT_VENUS ? 0 : 6);
+    if (!!bytes != EXPECT_VENUS) ExitProcess(6);
+    for (unsigned i = 0; i < 4; ++i)
+        if (WxeVenusOpen() != EXPECT_VENUS) ExitProcess(7);
+    ExitProcess(0);
 }

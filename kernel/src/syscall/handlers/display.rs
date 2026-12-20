@@ -1649,6 +1649,11 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 // GPU 3D Acceleration (SVGA3D)
 // =========================================================================
 
+/// SYS_GPU_VENUS (523): no caller-controlled device IDs or command data.
+pub fn sys_gpu_venus(operation: u64) -> u32 {
+    (operation == 0 && crate::drivers::gpu::with_gpu(|g| g.open_venus()) == Some(true)) as u32
+}
+
 /// SYS_GPU_3D_QUERY (513): Query 3D GPU capabilities.
 /// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts,
 /// 3 = VIRGL (308 bytes), 4 = VIRGL2 (up to 2048 bytes, returns actual size),

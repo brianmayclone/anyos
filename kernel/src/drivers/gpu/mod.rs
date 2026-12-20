@@ -419,6 +419,11 @@ pub trait GpuDriver: Send {
         &[]
     }
 
+    /// Ensure an independent Venus context exists for the current process.
+    fn open_venus(&mut self) -> bool {
+        false
+    }
+
     /// Variable-size VIRGL2, length in bytes. Zero means unavailable.
     fn virgl_caps_v2(&mut self, _out: &mut [u8; 2048]) -> usize {
         0

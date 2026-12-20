@@ -56,6 +56,10 @@ const VIRTIO_GPU_CMD_MOVE_CURSOR: u32 = 0x0301;
 // Feature bits
 const VIRTIO_GPU_F_VIRGL: u64 = 1 << 0;
 const VIRTIO_GPU_F_EDID: u64 = 1 << 1;
+const VIRTIO_GPU_F_RESOURCE_BLOB: u64 = 1 << 3;
+const VIRTIO_GPU_F_CONTEXT_INIT: u64 = 1 << 4;
+const VENUS_FEATURES: u64 = VIRTIO_GPU_F_RESOURCE_BLOB | VIRTIO_GPU_F_CONTEXT_INIT;
+const VENUS_CAPSET: u32 = 4;
 
 // ──────────────────────────────────────────────
 // VirtIO GPU Response Types
@@ -497,6 +501,8 @@ pub struct VirtioGpu {
     // 3D (virgl) state
     virgl_capable: bool,
     venus_caps: Vec<u8>,
+    venus_negotiated: bool,
+    venus_contexts: super::contexts::Contexts,
     grid_capable: bool,
     grid_cache: Option<grid::CachedGrid>,
     contexts: super::contexts::Contexts,
@@ -527,14 +533,14 @@ impl VirtioGpu {
             }
             let info = unsafe { payload.cast::<[u32; 4]>().read_volatile() };
             // VIRTIO_GPU_CAPSET_VENUS is ID 4, not necessarily index 4.
-            if info[0] != 4 {
+            if info[0] != VENUS_CAPSET {
                 continue;
             }
             let len = info[2] as usize;
             if !(16..=256).contains(&len) || len % 4 != 0 {
                 return None;
             }
-            let req = [VIRTIO_GPU_CMD_GET_CAPSET as u64, 0, 0, 4 | ((info[1] as u64) << 32)];
+            let req = [VIRTIO_GPU_CMD_GET_CAPSET as u64, 0, 0, VENUS_CAPSET as u64 | ((info[1] as u64) << 32)];
             let bytes = unsafe { core::slice::from_raw_parts(req.as_ptr().cast(), 32) };
             unsafe { core::ptr::write_bytes(payload, 0, len) };
             if self.ctrl_reply(bytes) != (VIRTIO_GPU_RESP_OK_CAPSET, 24 + info[2]) {
@@ -1171,12 +1177,12 @@ impl VirtioGpu {
 
     // ── 3D (virgl) operations ──
 
-    /// Create a virgl rendering context.
-    fn cmd_ctx_create(&mut self, ctx_id: u32) -> bool {
+    /// Zero selects legacy VirGL. Explicit protocols require CONTEXT_INIT.
+    fn cmd_ctx_create(&mut self, ctx_id: u32, context_init: u32) -> bool {
         let mut cmd = CtxCreate {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_CTX_CREATE),
             nlen: 6,
-            context_init: 0,
+            context_init,
             debug_name: [0u8; 64],
         };
         cmd.hdr.ctx_id = ctx_id;
@@ -1431,7 +1437,7 @@ impl VirtioGpu {
             return Some(ctx.id);
         }
         let id = self.contexts.next_id()?;
-        if !self.cmd_ctx_create(id) {
+        if !self.cmd_ctx_create(id, 0) {
             return None;
         }
         self.contexts.insert(owner, id);
@@ -1618,7 +1624,31 @@ impl GpuDriver for VirtioGpu {
         self.virgl_capable
     }
 
+    fn open_venus(&mut self) -> bool {
+        if !self.venus_negotiated || !self.venus_caps.starts_with(&1u32.to_le_bytes()) {
+            return false;
+        }
+        let owner = Self::current_owner();
+        if self.venus_contexts.find(owner).is_some() {
+            return true;
+        }
+        // IDs share one device namespace. Keep ownership and lookups separate
+        // so VirGL submissions and surfaces never use a Venus context.
+        let Some(id) = self.contexts.next_id() else { return false; };
+        if !self.cmd_ctx_create(id, VENUS_CAPSET) {
+            return false;
+        }
+        self.venus_contexts.insert(owner, id);
+        super::register_3d_owner(owner);
+        crate::serial_verbose_println!("  VirtIO GPU: opened Venus context {}", id);
+        true
+    }
+
     fn release_3d_context(&mut self, owner: u64) {
+        if let Some(ctx) = self.venus_contexts.take(owner) {
+            let destroyed = self.cmd_ctx_destroy(ctx.id);
+            crate::serial_verbose_println!("  VirtIO GPU: destroyed Venus context {} ok={}", ctx.id, destroyed);
+        }
         self.release_grid(owner);
         if let Some(ctx) = self.contexts.take(owner) {
             for resource in ctx.resources {
@@ -2793,7 +2823,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     let device = VirtioDevice::new(pci_dev, &caps);
 
     // 3-6. Initialize device (reset, negotiate features)
-    let desired = VIRTIO_F_VERSION_1 | VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID;
+    let desired = VIRTIO_F_VERSION_1 | VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID | VENUS_FEATURES;
     let negotiated = match device.init_device(desired) {
         Ok(n) => {
             crate::serial_verbose_println!("  VirtIO GPU: features negotiated OK");
@@ -2968,6 +2998,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         edid_capable,
         virgl_capable,
         venus_caps: Vec::new(),
+        venus_negotiated: negotiated & VENUS_FEATURES == VENUS_FEATURES,
+        venus_contexts: super::contexts::Contexts::default(),
         grid_capable: false,
         grid_cache: None,
         contexts: super::contexts::Contexts::default(),
