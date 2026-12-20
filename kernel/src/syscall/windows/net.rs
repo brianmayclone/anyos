@@ -56,3 +56,22 @@ pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
     }
     .unwrap_or(WSAHOST_NOT_FOUND)
 }
+
+/// Only IPv4 TCP/UDP endpoints are exposed. The shared socket implementation
+/// owns descriptors and releases them on process exit. Copy the four request
+/// fields once, before a transport call can sleep.
+pub(super) fn inet(op: u64, fd: u64, request: u64) -> u64 {
+    if !syscall::syscall_capability_allowed(syscall::SYS_TCP_CONNECT)
+        || !syscall::syscall_capability_allowed(syscall::SYS_UDP_BIND)
+    {
+        return (-13i64) as u64;
+    }
+    let Some(bytes) = syscall::handlers::helpers::copy_user_bytes(request, 16, 16) else {
+        return (-14i64) as u64;
+    };
+    let mut args = [0; 4];
+    for (out, field) in args.iter_mut().zip(bytes.chunks_exact(4)) {
+        *out = u32::from_le_bytes([field[0], field[1], field[2], field[3]]) as u64;
+    }
+    syscall::linux::native_inet(op, fd as u32, args)
+}

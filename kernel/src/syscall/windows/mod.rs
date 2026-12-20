@@ -399,6 +399,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02ca => return overlapped::flush(a1),
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x02a1 => return net::lookup(a1, a2, a3),
+        0x0306 => return net::inet(a1, a2, a3),
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
         #[cfg(target_arch = "x86_64")]

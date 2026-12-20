@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
+cat >"$work/ws.def" <<'DEF'
+LIBRARY WS2_32.dll
+EXPORTS
+ WSAStartup@8 @115 NONAME
+ WSACleanup@0 @116 NONAME
+ WSAGetLastError@0
+ socket@12 @23 NONAME
+ bind@12 @2 NONAME
+ closesocket@4 @3 NONAME
+ connect@12 @4 NONAME
+ listen@8 @13 NONAME
+ accept@12 @1 NONAME
+ getsockname@12
+ send@16
+ recv@16
+ sendto@24
+ recvfrom@24
+ ioctlsocket@12
+ WSAIoctl@36
+DEF
+for dll in kernel32 ws; do
+    llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
+done
+clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+    -c "$(dirname "$0")/windows_winsock32.c" -o "$work/net.obj"
+lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+    "$work/net.obj" "$work/kernel32.lib" "$work/ws.lib"

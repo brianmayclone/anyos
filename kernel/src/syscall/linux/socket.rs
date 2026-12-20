@@ -2458,3 +2458,48 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     };
     result as u32
 }
+
+/// Direct access to the anyOS IPv4 descriptor layer for WXE. Both ABIs
+/// use a 16-byte sockaddr_in and a 32-bit address length. Keep protocol
+/// restrictions here as well as in the PE process.
+pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
+    if op == 23 {
+        return match (a, b) {
+            (SOCK_STREAM, 0 | IPPROTO_TCP) | (SOCK_DGRAM, 0 | IPPROTO_UDP) =>
+                linux_socket(AF_INET, a | SOCK_CLOEXEC, b),
+            _ => linux_err(EPROTONOSUPPORT),
+        };
+    }
+    let Ok(socket_id) = fd_socket_id(fd) else { return linux_err(EBADF); };
+    let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF); };
+    let tcp = entry.kind == LinuxSocketKind::InetStream;
+    if !tcp && (entry.kind != LinuxSocketKind::InetDatagram || entry.protocol == 1) {
+        return linux_err(EBADF);
+    }
+    match op {
+        1 if tcp => linux_accept4(fd, a, b, SOCK_CLOEXEC),
+        2 if matches!(entry.state, LinuxSocketState::New | LinuxSocketState::Udp { local_port: 0, .. }) =>
+            linux_bind(fd, a, b),
+        3 => {
+            if !crate::task::scheduler::current_fd_close_if(fd, FdKind::LinuxSocket { socket_id }) {
+                return linux_err(EBADF);
+            }
+            socket_decref(socket_id);
+            0
+        }
+        4 => linux_connect(fd, a, b),
+        5 => linux_getpeername(fd, a, b),
+        6 => linux_getsockname(fd, a, b),
+        12 => {
+            crate::task::scheduler::current_fd_set_nonblock(fd, a != 0);
+            0
+        }
+        0x4004_667f if handlers::helpers::is_user_range_writable(a, 4) =>
+            linux_socket_fionread(socket_id, a),
+        13 if tcp => linux_listen(fd, a),
+        16 | 17 if b <= i32::MAX as u64 => linux_recvfrom(fd, a, b, 0, c, d),
+        19 | 20 if b <= i32::MAX as u64 => linux_sendto(fd, a, b, 0, c, d),
+        22 if tcp => linux_shutdown(fd, a),
+        _ => linux_err(EINVAL),
+    }
+}
