@@ -1640,3 +1640,20 @@ fn centered_flex_column_heading_uses_fit_width_for_line_alignment() {
     assert_eq!(rect(&view, "fixed").2, 180);
     assert_eq!(rect(&view, "stretch").2, 616);
 }
+
+#[test]
+fn absolute_shrink_to_fit_reserves_outer_margins_for_flex_badge() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} section {position:relative; width:382px; height:214px; overflow:hidden}
+        #badge {position:absolute; display:flex; right:0; bottom:0; margin:8px}
+        #time {margin-left:4px; padding:0 4px; font-size:12px; line-height:20px; white-space:nowrap}
+        </style><body><section><div><div id="badge"><div id="time">10:35</div></div></div></section></body>"#,
+    );
+    let (x, _, w, _) = rect(&view, "badge");
+    let (tx, _, tw, _) = text_rect(view.layout_root_ref().unwrap(), "10:35").unwrap();
+    assert_eq!(x + w, 374);
+    assert_eq!(x + 8, tx);
+    assert_eq!(tx + tw + 4, 374);
+}
