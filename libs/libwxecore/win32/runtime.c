@@ -595,6 +595,22 @@ void WIN(DeleteCriticalSection, 4) DeleteCriticalSection(CS *c) {
 }
 #include "../crt_exit.h"
 
+// x86 instruction and data caches are coherent. Serialize local instruction
+// fetch after writes, without changing page permissions or reading the range.
+int WIN(FlushInstructionCache, 12) FlushInstructionCache(u32 process, const void *address, u32 size) {
+    if (process != GetCurrentProcess()) {
+        SetLastError(6);
+        return 0;
+    }
+    if (address && size && size - 1 > UINT32_MAX - U(address)) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 leaf = 0;
+    __asm__ volatile("cpuid" : "+a"(leaf) : : "ebx", "ecx", "edx", "memory");
+    return 1;
+}
+
 // The native memory service expects pointer-sized in/out arguments even
 // when the caller uses the i386 gate. The previous protection is a DWORD.
 int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protection, u32 *previous) {

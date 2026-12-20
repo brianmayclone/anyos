@@ -7,6 +7,8 @@ API int IsBadReadPtr(const void *, U);
 API int IsBadWritePtr(void *, U);
 API int VirtualProtect(void *, U, U, U *);
 API U VirtualQuery(void *, U *, U);
+API U GetCurrentProcess(void);
+API int FlushInstructionCache(U, const void *, U);
 API U GetLastError(void);
 API __declspec(noreturn) void ExitProcess(U);
 
@@ -30,5 +32,11 @@ void mainCRTStartup(void) {
         ExitProcess(3);
     if (IsBadWritePtr(page, sizeof page) || page[0] != 1)
         ExitProcess(5);
+    U self = GetCurrentProcess();
+    if (!FlushInstructionCache(self, page, sizeof page) ||
+        !FlushInstructionCache(self, 0, 0) || FlushInstructionCache(0, page, 1) ||
+        GetLastError() != 6 || FlushInstructionCache(self, (void *)0xfffffff0u, 32) ||
+        GetLastError() != 87 || VirtualQuery(page, info, sizeof info) != 28 || info[5] != 4)
+        ExitProcess(6);
     ExitProcess(0);
 }
