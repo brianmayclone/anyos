@@ -11,7 +11,7 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     let Some(css) = view.prepared_stylesheets.as_ref() else {
         return svg;
     };
-    if !css.has_svg_paint || svg.len() > LIMIT {
+    if svg.len() > LIMIT {
         return svg;
     }
     let Some(source) = view.dom() else { return svg };
@@ -27,6 +27,14 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
         }
         ancestors.push(id);
         parent = source.nodes[id].parent;
+    }
+    if !css.has_svg_paint && !ancestors.iter().any(|&id| {
+        source.attr(id, "style").is_some_and(|s| {
+            s.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"fill"))
+                || s.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"stroke"))
+        })
+    }) {
+        return svg;
     }
     let mut dom = Dom::new();
     let mut budget = LIMIT;
@@ -109,16 +117,32 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     let mut out = String::new();
     let mut prev = 0;
     let mut remaining = LIMIT - svg.len();
-    for (i, paints) in css.svg_paints(&dom, start).into_iter().enumerate() {
-        use crate::css::CssValue;
-        let id = start + i;
-        if dom.attr(id, "style").is_some() {
-            continue;
-        }
-        for (attr, paint) in ["fill", "stroke"].into_iter().zip(paints) {
-            if dom.attr(id, attr).is_some() {
+    use crate::css::{CssValue, Property};
+    // The standalone SVG parser cannot see the HTML control's paint.
+    // Carry only the nearest enclosing values to the SVG root. Descendant
+    // inheritance stays inside the SVG tree (e.g. a group with fill=none).
+    let mut inherited: [Option<CssValue>; 2] = [None, None];
+    for (id, paints) in css.svg_paints(&dom, 0).into_iter().enumerate() {
+        let inline = dom.attr(id, "style").map(crate::css::parse_inline_style).unwrap_or_default();
+        for (index, attr) in ["fill", "stroke"].into_iter().enumerate() {
+            let local = inline.iter().rev().filter(|d| matches!((&d.property, index),
+                (Property::SvgFill, 0) | (Property::SvgStroke, 1)
+            )).min_by_key(|d| !d.important);
+            if id < start {
+                if let Some(value) = local.map(|d| &d.value).or(paints[index]) {
+                    if !matches!(value, CssValue::Inherit) {
+                        inherited[index] = Some(value.clone());
+                    }
+                }
                 continue;
             }
+            if local.is_some() || dom.attr(id, attr).is_some() {
+                continue;
+            }
+            let paint = match paints[index] {
+                None | Some(CssValue::Inherit) if id == start => inherited[index].as_ref(),
+                other => other,
+            };
             let color;
             let value = match paint {
                 Some(CssValue::Color(rgb)) if rgb >> 24 == 255 => {
@@ -133,7 +157,7 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
                 return svg;
             };
             remaining = left;
-            let slot = slots[i];
+            let slot = slots[id - start];
             out.push_str(&svg[prev..slot]);
             let _ = write!(out, " {attr}=\"{value}\"");
             prev = slot;
@@ -373,6 +397,31 @@ mod tests {
         assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
         let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
         assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
+    }
+
+    #[test]
+    fn inline_svg_inherits_each_paint_from_nearest_html_ancestor() {
+        let prepare = |outer: &str, svg: &str| {
+            let mut view = WebView::new_headless(400, 200);
+            view.set_html_no_js(&alloc::format!("{outer}{svg}</div>"));
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len())
+                .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+                .unwrap();
+            apply_svg_paints(&view, id, svg.into())
+        };
+        let outer = "<style>body{fill:red;stroke:blue} div{fill:currentColor}</style><body><div>";
+        let svg = r#"<svg style="width:100%"><path fill="none"/></svg>"#;
+        assert_eq!(
+            prepare(outer, svg),
+            svg.replacen("<svg", r##"<svg fill="currentColor" stroke="#0000ff""##, 1)
+        );
+        let local = r#"<svg fill="none" style="stroke:red"><path/></svg>"#;
+        assert_eq!(prepare(outer, local), local);
+        assert_eq!(
+            prepare(r#"<div style="fill:currentColor">"#, svg),
+            svg.replacen("<svg", r#"<svg fill="currentColor""#, 1)
+        );
     }
 
     #[test]
