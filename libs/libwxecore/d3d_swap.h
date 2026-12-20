@@ -66,6 +66,7 @@ static Hr swap_buffer(Swap *s, unsigned index, const Guid *iid, void **out) {
     return result;
 }
 static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
+    GFX_COUNT(GS_DXGI_PRESENT);
     if (sync > 4 || (flags & ~1u)) return INVALID_CALL;
     if (sync) return UNSUPPORTED; // No retrace scheduler yet.
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
@@ -82,8 +83,12 @@ static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
                 unsigned sy = (uint64_t)y * src->desc.height / h;
                 const uint32_t *line = (const uint32_t *)(src->pixels + (size_t)sy * src->pitch);
                 uint32_t *row = dst + (ptrdiff_t)y * pitch;
-                for (int x=0; x<w; ++x)
-                    row[x] = line[(uint64_t)x * src->desc.width / w] | 0xff000000u;
+                for (int x=0; x<w; ++x) {
+                    uint32_t pixel = line[(uint64_t)x * src->desc.width / w];
+                    if (dx_linear_format(src->desc.format) == DX_RGBA8)
+                        pixel = (pixel & 0xff00u) | ((pixel & 255) << 16) | ((pixel >> 16) & 255);
+                    row[x] = pixel | 0xff000000u;
+                }
             }
             tex_finish(src,TEX_RENDER);
             wxe_dc_dirty(s->dc);
@@ -101,13 +106,13 @@ static Hr swap_desc(Swap *s, SwapDesc *out) {
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);
     return 0;
 }
-static Hr swap_allocate(Swap *s, unsigned w, unsigned h) {
+static Hr swap_allocate(Swap *s, unsigned w, unsigned h, unsigned fmt) {
     int width,height,pitch;
     if (!wxe_dc_pixels(s->dc,&width,&height,&pitch) || width <= 0 || height <= 0) return INVALID_CALL;
     if (!w) w = width;
     if (!h) h = height;
     unsigned bind = TEX_RTV | ((s->desc.usage & 0x10) ? TEX_SRV : 0);
-    D3DTextureDesc desc = {w,h,1,1,87,1,0,TEX_DEFAULT,bind,0,0};
+    D3DTextureDesc desc = {w,h,1,1,fmt,1,0,TEX_DEFAULT,bind,0,0};
     void *next = NULL;
     Hr hr = d3d_texture(s->device,&desc,NULL,&next);
     if (!hr) {
@@ -115,15 +120,16 @@ static Hr swap_allocate(Swap *s, unsigned w, unsigned h) {
         s->texture = next;
         s->desc.width = w;
         s->desc.height = h;
+        s->desc.format = fmt;
         if (prev) tex_release(prev);
     }
     return hr;
 }
 static Hr swap_resize(Swap *s, unsigned buffers, unsigned w, unsigned h, unsigned fmt, unsigned flags) {
-    if (buffers > 1 || (fmt && fmt != 87) || flags) return UNSUPPORTED;
+    if (buffers > 1 || (fmt && !dx_color_format(fmt)) || flags) return UNSUPPORTED;
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     Hr hr = __atomic_load_n(&s->texture->base.refs,__ATOMIC_ACQUIRE) == 1 ?
-        swap_allocate(s,w,h) : INVALID_CALL;
+        swap_allocate(s,w,h,fmt ? fmt : s->desc.format) : INVALID_CALL;
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);
     return hr;
 }
@@ -156,7 +162,7 @@ static Hr swapchain(Object *f, void *raw, void *desc, void **out) {
     if (!device || !d || !d->window || (device->methods != d3d_device_methods && !is_ten(device))) return INVALID_CALL;
     // The single buffer is preserved across Present. This also supplies
     // the sequential model's content guarantee without a buffer rotation.
-    if (!d->windowed || d->format != 87 || d->effect > 1 || d->flags || d->samples != 1 ||
+    if (!d->windowed || !dx_color_format(d->format) || d->effect > 1 || d->flags || d->samples != 1 ||
         d->quality || d->buffers != 1 || (d->usage & ~0x10u) != 0x20) return UNSUPPORTED;
     uintptr_t dc = WxeGetSurface(d->window);
     if (!dc) return INVALID_CALL;
@@ -166,7 +172,7 @@ static Hr swapchain(Object *f, void *raw, void *desc, void **out) {
     s->desc = *d;
     s->dc = dc;
     s->device = device;
-    Hr hr = swap_allocate(s,d->width,d->height);
+    Hr hr = swap_allocate(s,d->width,d->height,d->format);
     if (hr) { HeapFree(GetProcessHeap(),0,s); return hr; }
     retain(f);
     s->factory = f;

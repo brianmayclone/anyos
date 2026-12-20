@@ -21,6 +21,52 @@ const IMAGE_CACHE_SMALL_IMAGE_PROTECT_BYTES: usize = 2 * 1024 * 1024;
 pub const PROGRESSIVE_BAND_VIEWPORTS_BEFORE: i32 = 1;
 pub const PROGRESSIVE_BAND_VIEWPORTS_AFTER: i32 = 3;
 
+// Derived pixels are allocated during paint, independently of decoded-image
+// insertion. Bound them across all tabs and release the charge with the entry.
+use core::sync::atomic::{AtomicUsize, Ordering};
+static SCALED_WORDS: AtomicUsize = AtomicUsize::new(0);
+const MAX_SCALED_WORDS: usize = 16 * 1024 * 1024 / 4;
+
+pub(super) struct ScaledRows {
+    width: usize,
+    // The last word of each row marks completion. A clipped first paint
+    // must never expose unpainted rows on a later scroll.
+    data: Vec<u32>,
+}
+
+impl ScaledRows {
+    pub(super) fn prepare(slot: &mut Option<Self>, width: usize, height: usize) -> Option<&mut Self> {
+        let words = width.checked_add(1)?.checked_mul(height)?;
+        if !(4096..=MAX_SCALED_WORDS / 8).contains(&words) { return None; }
+        if !slot.as_ref().is_some_and(|s| s.width == width && s.data.len() == words) {
+            *slot = None;
+            SCALED_WORDS.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                (used + words <= MAX_SCALED_WORDS).then_some(used + words)
+            }).ok()?;
+            let mut data = Vec::new();
+            if data.try_reserve_exact(words).is_err() {
+                SCALED_WORDS.fetch_sub(words, Ordering::Relaxed);
+                return None;
+            }
+            data.resize(words, 0);
+            *slot = Some(Self { width, data });
+        }
+        slot.as_mut()
+    }
+
+    pub(super) fn row(&mut self, y: usize) -> (&mut [u32], &mut u32) {
+        let start = y * (self.width + 1);
+        let (pixels, marker) = self.data[start..].split_at_mut(self.width);
+        (pixels, &mut marker[0])
+    }
+}
+
+impl Drop for ScaledRows {
+    fn drop(&mut self) {
+        SCALED_WORDS.fetch_sub(self.data.len(), Ordering::Relaxed);
+    }
+}
+
 /// Image cache entry (decoded pixel data).
 pub struct ImageEntry {
     pub src: String,
@@ -30,6 +76,7 @@ pub struct ImageEntry {
     /// Independent of URL, tab, allocator address and LRU touches.
     pub(super) revision: u64,
     pub(super) opaque: bool,
+    pub(super) scaled_rows: RefCell<Option<ScaledRows>>,
     /// LRU generation (higher = more recently used).
     generation: Cell<u64>,
 }
@@ -44,7 +91,7 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels, width, height, revision, opaque, generation: Cell::new(0) })
+        Some(Self { src, pixels, width, height, revision, opaque, scaled_rows: RefCell::new(None), generation: Cell::new(0) })
     }
 
     fn next_revision() -> u64 {
@@ -157,6 +204,7 @@ impl ImageCache {
             if entry.width == w && entry.height == h && entry.pixels.len() == frame.len() {
                 core::mem::swap(frame, &mut entry.pixels);
                 entry.generation.set(generation);
+                entry.scaled_rows.get_mut().take();
                 entry.opaque = true;
                 entry.revision = ImageEntry::next_revision();
                 return;
@@ -228,6 +276,7 @@ impl ImageCache {
             let entry = &mut self.entries[i];
             self.total_bytes -= entry.byte_size();
             // clear() would retain the entire allocation for an empty image.
+            entry.scaled_rows.get_mut().take();
             entry.pixels = Vec::new();
         }
     }

@@ -2,6 +2,88 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+/// Inputs to the isolated SVG selector tree. A new prepared stylesheet
+/// snapshot invalidates previous matches, even if its rules have the same
+/// length. A weak reference prevents address reuse without retaining rules.
+#[derive(Clone)]
+pub struct PaintKey {
+    sheets: alloc::sync::Weak<crate::style::PreparedStylesheets>,
+    fingerprint: u64,
+    sprite_revision: u64,
+    color: Option<u32>,
+    size: Option<(u32, u32)>,
+}
+
+impl PartialEq for PaintKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.sheets.ptr_eq(&other.sheets)
+            && self.fingerprint == other.fingerprint
+            && self.sprite_revision == other.sprite_revision
+            && self.color == other.color
+            && self.size == other.size
+    }
+}
+
+impl PaintKey {
+    /// Sprite references depend on other DOM nodes and external resources.
+    /// Always prepare those before consulting the final raster cache.
+    pub fn new(
+        view: &WebView,
+        root: usize,
+        svg: &str,
+        color: Option<u32>,
+        size: Option<(u32, u32)>,
+    ) -> Option<Self> {
+        if svg.contains("<use") {
+            return None;
+        }
+        Self::prepared(view, root, svg, color, size, 0)
+    }
+
+    /// Call after LocalSvgRoots::prepare has embedded local symbol bodies.
+    /// The caller tracks external sprite loads separately for this document.
+    pub fn prepared(
+        view: &WebView,
+        root: usize,
+        svg: &str,
+        color: Option<u32>,
+        size: Option<(u32, u32)>,
+        sprite_revision: u64,
+    ) -> Option<Self> {
+        use crate::dom::NodeType;
+        const LIMIT: usize = 256 * 1024;
+        if svg.len() > LIMIT {
+            return None;
+        }
+        let sheets = alloc::sync::Arc::downgrade(view.prepared_stylesheets.as_ref()?);
+        let dom = view.dom()?;
+        let mut parent = dom.nodes.get(root)?.parent;
+        let mut fingerprint = 0xcbf29ce484222325u64;
+        let mut budget = LIMIT;
+        let mut mix = |bytes: &[u8]| {
+            for b in bytes.len().to_le_bytes().iter().chain(bytes) {
+                fingerprint = (fingerprint ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+        };
+        mix(svg.as_bytes());
+        for _ in 0..64 {
+            let Some(id) = parent else { break };
+            let node = dom.nodes.get(id)?;
+            if let NodeType::Element { tag, attrs } = &node.node_type {
+                mix(&(*tag as usize).to_le_bytes());
+                mix(&attrs.len().to_le_bytes());
+                for attr in attrs {
+                    budget = budget.checked_sub(attr.name.len() + attr.value.len())?;
+                    mix(attr.name.as_bytes());
+                    mix(attr.value.as_bytes());
+                }
+            }
+            parent = node.parent;
+        }
+        parent.is_none().then_some(Self { sheets, fingerprint, color, size, sprite_revision })
+    }
+}
+
 /// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
 pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
@@ -11,7 +93,7 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     let Some(css) = view.prepared_stylesheets.as_ref() else {
         return svg;
     };
-    if !css.has_svg_paint || svg.len() > LIMIT {
+    if svg.len() > LIMIT {
         return svg;
     }
     let Some(source) = view.dom() else { return svg };
@@ -27,6 +109,14 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
         }
         ancestors.push(id);
         parent = source.nodes[id].parent;
+    }
+    if !css.has_svg_paint && !ancestors.iter().any(|&id| {
+        source.attr(id, "style").is_some_and(|s| {
+            s.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"fill"))
+                || s.as_bytes().windows(6).any(|w| w.eq_ignore_ascii_case(b"stroke"))
+        })
+    }) {
+        return svg;
     }
     let mut dom = Dom::new();
     let mut budget = LIMIT;
@@ -109,16 +199,32 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     let mut out = String::new();
     let mut prev = 0;
     let mut remaining = LIMIT - svg.len();
-    for (i, paints) in css.svg_paints(&dom, start).into_iter().enumerate() {
-        use crate::css::CssValue;
-        let id = start + i;
-        if dom.attr(id, "style").is_some() {
-            continue;
-        }
-        for (attr, paint) in ["fill", "stroke"].into_iter().zip(paints) {
-            if dom.attr(id, attr).is_some() {
+    use crate::css::{CssValue, Property};
+    // The standalone SVG parser cannot see the HTML control's paint.
+    // Carry only the nearest enclosing values to the SVG root. Descendant
+    // inheritance stays inside the SVG tree (e.g. a group with fill=none).
+    let mut inherited: [Option<CssValue>; 2] = [None, None];
+    for (id, paints) in css.svg_paints(&dom, 0).into_iter().enumerate() {
+        let inline = dom.attr(id, "style").map(crate::css::parse_inline_style).unwrap_or_default();
+        for (index, attr) in ["fill", "stroke"].into_iter().enumerate() {
+            let local = inline.iter().rev().filter(|d| matches!((&d.property, index),
+                (Property::SvgFill, 0) | (Property::SvgStroke, 1)
+            )).min_by_key(|d| !d.important);
+            if id < start {
+                if let Some(value) = local.map(|d| &d.value).or(paints[index]) {
+                    if !matches!(value, CssValue::Inherit) {
+                        inherited[index] = Some(value.clone());
+                    }
+                }
                 continue;
             }
+            if local.is_some() || dom.attr(id, attr).is_some() {
+                continue;
+            }
+            let paint = match paints[index] {
+                None | Some(CssValue::Inherit) if id == start => inherited[index].as_ref(),
+                other => other,
+            };
             let color;
             let value = match paint {
                 Some(CssValue::Color(rgb)) if rgb >> 24 == 255 => {
@@ -133,7 +239,7 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
                 return svg;
             };
             remaining = left;
-            let slot = slots[i];
+            let slot = slots[id - start];
             out.push_str(&svg[prev..slot]);
             let _ = write!(out, " {attr}=\"{value}\"");
             prev = slot;
@@ -342,6 +448,34 @@ impl<'a> LocalSvgRoots<'a> {
 mod tests {
     use super::*;
     #[test]
+    fn inline_svg_paint_key_tracks_the_isolated_selector_tree() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg><path d="M1 1L4 4"/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            "<style>main {{fill:red}}</style><main>{svg}</main>"
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len())
+            .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+            .unwrap();
+        let parent = dom.nodes[id].parent.unwrap();
+        let key = |view: &WebView| PaintKey::new(view, id, svg, Some(1), Some((24, 24))).unwrap();
+        let first = key(&view);
+        assert!(first == key(&view));
+        assert!(PaintKey::new(&view, id, "<svg/>", Some(1), Some((24, 24))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, svg, Some(2), Some((24, 24))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, svg, Some(1), Some((24, 12))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, "<svg><use href='#star'/></svg>", None, None).is_none());
+        view.dom_val.as_mut().unwrap().set_attr(parent, "class", "alt");
+        let changed = key(&view);
+        assert!(changed != first);
+        view.add_stylesheet(".alt { fill: blue }");
+        assert!(PaintKey::new(&view, id, svg, None, None).is_none());
+        view.relayout();
+        assert!(changed != key(&view));
+    }
+
+    #[test]
     fn inline_paths_match_document_css_without_overwriting_local_paints() {
         let mut view = WebView::new_headless(400, 200);
         let svg = r#"<svg class="icon" viewBox="0 0 24 24"><g class="row">
@@ -373,6 +507,47 @@ mod tests {
         assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
         let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
         assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
+    }
+
+    #[test]
+    fn inline_svg_inherits_each_paint_from_nearest_html_ancestor() {
+        let prepare = |outer: &str, svg: &str| {
+            let mut view = WebView::new_headless(400, 200);
+            view.set_html_no_js(&alloc::format!("{outer}{svg}</div>"));
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len())
+                .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+                .unwrap();
+            apply_svg_paints(&view, id, svg.into())
+        };
+        let outer = "<style>body{fill:red;stroke:blue} div{fill:currentColor}</style><body><div>";
+        let svg = r#"<svg style="width:100%"><path fill="none"/></svg>"#;
+        assert_eq!(
+            prepare(outer, svg),
+            svg.replacen("<svg", r##"<svg fill="currentColor" stroke="#0000ff""##, 1)
+        );
+        let local = r#"<svg fill="none" style="stroke:red"><path/></svg>"#;
+        assert_eq!(prepare(outer, local), local);
+        assert_eq!(
+            prepare(r#"<div style="fill:currentColor">"#, svg),
+            svg.replacen("<svg", r#"<svg fill="currentColor""#, 1)
+        );
+    }
+
+    #[test]
+    fn prepared_use_tracks_local_symbols_and_external_sprite_loads() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r##"<svg id="source"><path fill="red"/></svg>
+            <svg id="icon"><use href="#source"/><use href="icons.svg#more"/></svg>"##);
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let body = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        assert!(body.contains("red"));
+        let key = |markup: &str, rev| PaintKey::prepared(&view, id, markup, None, None, rev).unwrap();
+        let first = key(&body, 0);
+        assert!(first == key(&body, 0));
+        assert!(first != key(&body.replace("red", "blue"), 0));
+        assert!(first != key(&body, 512));
     }
 
     #[test]

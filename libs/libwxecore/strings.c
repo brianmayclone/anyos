@@ -140,6 +140,23 @@ static int checked_case(Unit *text, size_t cap, int upper) {
 }
 
 EXPORT int _wcsupr_s(Unit *text, size_t cap) { return checked_case(text, cap, 1); }
+#ifndef _M_IX86
+EXPORT Unit *wcsstr(const Unit *text, const Unit *part) {
+    if (!*part)
+        return (Unit *)text;
+    for (; *text; ++text) {
+        size_t i = 0;
+        while (part[i] && text[i] == part[i])
+            ++i;
+        if (!part[i])
+            return (Unit *)text;
+    }
+    return NULL;
+}
+EXPORT Unit *_wcslwr(Unit *text) {
+    return checked_case(text, SIZE_MAX, 0) ? NULL : text;
+}
+#endif
 EXPORT int _wcslwr_s(Unit *text, size_t cap) { return checked_case(text, cap, 0); }
 
 #ifndef _M_IX86
@@ -399,6 +416,9 @@ EXPORT int isalpha(int ch) { return islower(ch) || isupper(ch); }
 EXPORT int isdigit(int ch) { return (unsigned)ch - '0' < 10; }
 EXPORT int isalnum(int ch) { return isalpha(ch) || isdigit(ch); }
 EXPORT int isxdigit(int ch) { return isdigit(ch) || (unsigned)tolower(ch) - 'a' < 6; }
+#ifndef _M_IX86
+EXPORT int isblank(int ch) { return ch == ' ' || ch == 9; }
+#endif
 EXPORT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
 EXPORT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
 EXPORT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }
@@ -467,6 +487,15 @@ static size_t string_span(const char *text, const char *set, int accept) {
         if (!!(mask[c >> 5] & (1u << (c & 31))) != accept)
             break;
         ++i;
+    }
+    return i;
+}
+EXPORT size_t wcscspn(const Unit *text, const Unit *reject) {
+    size_t i = 0;
+    for (; text[i]; ++i) {
+        for (const Unit *r = reject; *r; ++r)
+            if (text[i] == *r)
+                return i;
     }
     return i;
 }
@@ -704,12 +733,19 @@ static void swap_items(unsigned char *a, unsigned char *b, size_t width) {
         b[i] = tmp;
     }
 }
-static void sift(unsigned char *p, size_t root, size_t n, size_t width, Compare cmp) {
+typedef int (__cdecl *CompareCtx)(void *, const void *, const void *);
+typedef struct { Compare plain; CompareCtx contextual; void *ctx; } SortOrder;
+
+static int compare_items(SortOrder order, const void *a, const void *b) {
+    return order.plain ? order.plain(a, b) : order.contextual(order.ctx, a, b);
+}
+
+static void sift(unsigned char *p, size_t root, size_t n, size_t width, SortOrder order) {
     while (root < n / 2) {
         size_t child = 2 * root + 1;
-        if (child + 1 < n && cmp(p + child * width, p + (child + 1) * width) < 0)
+        if (child + 1 < n && compare_items(order, p + child * width, p + (child + 1) * width) < 0)
             ++child;
-        if (cmp(p + root * width, p + child * width) >= 0)
+        if (compare_items(order, p + root * width, p + child * width) >= 0)
             break;
         swap_items(p + root * width, p + child * width, width);
         root = child;
@@ -718,18 +754,267 @@ static void sift(unsigned char *p, size_t root, size_t n, size_t width, Compare 
 
 // Bounded stack, including already ordered input or many duplicate keys.
 // All comparisons run in the calling PE using that architecture's C ABI.
-EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
-    if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
+static void sort_items(void *base, size_t count, size_t width, SortOrder order) {
+    if ((!order.plain && !order.contextual) || !width || (!base && count) || count > SIZE_MAX / width ||
         (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
         *_errno() = 22;
         return;
     }
     unsigned char *p = base;
     for (size_t i = count / 2; i > 0; --i)
-        sift(p, i - 1, count, width, cmp);
+        sift(p, i - 1, count, width, order);
     while (count > 1) {
         --count;
         swap_items(p, p + count * width, width);
-        sift(p, 0, count, width, cmp);
+        sift(p, 0, count, width, order);
     }
 }
+
+EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
+    sort_items(base, count, width, (SortOrder){cmp, NULL, NULL});
+}
+
+#ifndef _M_IX86
+EXPORT void *bsearch(const void *key, const void *base, size_t count, size_t width, Compare cmp) {
+    if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
+        (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
+        *_errno() = 22;
+        return NULL;
+    }
+    const unsigned char *p = base;
+    while (count) {
+        size_t mid = count / 2;
+        const unsigned char *item = p + mid * width;
+        int order = cmp(key, item);
+        if (!order) return (void *)item;
+        if (order < 0) {
+            count = mid;
+        } else {
+            p = item + width;
+            count -= mid + 1;
+        }
+    }
+    return NULL;
+}
+
+EXPORT void qsort_s(void *base, size_t count, size_t width, CompareCtx cmp, void *ctx) {
+    sort_items(base, count, width, (SortOrder){NULL, cmp, ctx});
+}
+
+IMPORT int GetFileAttributesExW(const Unit *, unsigned, void *);
+
+// Win64 CRT _stat64. WIN32_FILE_ATTRIBUTE_DATA uses DWORD alignment for
+// FILETIME values and stores the length high word before the low word.
+typedef struct {
+    uint32_t drive;
+    uint16_t ino, mode, links, uid, gid, reserved;
+    uint32_t rdev, pad;
+    int64_t size, accessed, modified, created;
+} Stat64;
+_Static_assert(sizeof(Stat64) == 56 && offsetof(Stat64, size) == 24, "_stat64 ABI");
+
+static int64_t unix_seconds(const unsigned *words) {
+    uint64_t ticks = ((uint64_t)words[1] << 32) | words[0];
+    return ticks ? (int64_t)(ticks / 10000000) - INT64_C(11644473600) : 0;
+}
+
+EXPORT int _wstat64(const Unit *path, Stat64 *out) {
+    if (!path || !out) {
+        *_errno() = 22;
+        return -1;
+    }
+    unsigned data[9];
+    if (!GetFileAttributesExW(path, 0, data)) {
+        *_errno() = GetLastError() == 5 ? 13 : 2;
+        return -1;
+    }
+    int directory = (data[0] & 16) != 0;
+    uint64_t size = ((uint64_t)data[7] << 32) | data[8];
+    if (!directory && size > INT64_MAX) {
+        *_errno() = 132; // EOVERFLOW
+        return -1;
+    }
+    unsigned mode = directory ? 0x4000 | 0111 : 0x8000;
+    if (!directory) {
+        const Unit *extension = NULL;
+        for (const Unit *p = path; *p; ++p)
+            if (*p == '.') extension = p + 1;
+        if (extension && (!_wcsnicmp(extension, L"exe", 4) || !_wcsnicmp(extension, L"com", 4) ||
+                          !_wcsnicmp(extension, L"bat", 4) || !_wcsnicmp(extension, L"cmd", 4)))
+            mode |= 0111;
+    }
+    mode |= 0444;
+    if (directory || !(data[0] & 1)) mode |= 0222;
+    int64_t modified = unix_seconds(data + 5);
+    int64_t accessed = unix_seconds(data + 3);
+    int64_t created = unix_seconds(data + 1);
+    // WXE exposes a single DOS drive C (zero-based index 2).
+    *out = (Stat64){2, 0, (uint16_t)mode, 1, 0, 0, 0, 2, 0,
+                    directory ? 0 : (int64_t)size, accessed ? accessed : modified,
+                    modified, created ? created : modified};
+    return 0;
+}
+#endif
+
+#ifndef _M_IX86
+// Use the calling thread's LC_CTYPE, independent of the process ANSI page.
+// Win64 wchar_t holds one UTF-16 unit, so mbtowc cannot return a surrogate pair.
+IMPORT int ___mb_cur_max_func(void);
+static int invalid_sequence(void) {
+    *_errno() = 42; // EILSEQ
+    return -1;
+}
+
+EXPORT int mbtowc(Unit *out, const char *text, size_t limit) {
+    if (!text || !limit) return 0;
+    const unsigned char *p = (const unsigned char *)text;
+    unsigned value = p[0], width = 1;
+    if (value >= 128 && ___mb_cur_max_func() > 1) {
+        if (value < 0xc2 || value >= 0xf0) return invalid_sequence();
+        width = value < 0xe0 ? 2 : 3;
+        if (width > limit) return invalid_sequence();
+        value &= width == 2 ? 31 : 15;
+        for (unsigned i = 1; i < width; ++i) {
+            if ((p[i] & 0xc0) != 0x80) return invalid_sequence();
+            value = (value << 6) | (p[i] & 63);
+        }
+        if ((width == 3 && value < 0x800) || (value >= 0xd800 && value <= 0xdfff))
+            return invalid_sequence();
+    }
+    if (out) *out = (Unit)value;
+    return value ? (int)width : 0;
+}
+
+EXPORT size_t wcstombs(char *out, const Unit *text, size_t limit) {
+    if (out && !limit) return 0;
+    if (!text) {
+        *_errno() = 22;
+        return SIZE_MAX;
+    }
+    int utf8 = ___mb_cur_max_func() > 1;
+    size_t n = 0;
+    while (!out || n < limit) {
+        unsigned value = *text++;
+        if (!value) {
+            if (out) out[n] = 0;
+            break;
+        }
+        if (value >= 0xd800 && value <= 0xdfff) {
+            if (value >= 0xdc00 || *text < 0xdc00 || *text > 0xdfff)
+                return (size_t)invalid_sequence();
+            value = 0x10000 + ((value - 0xd800) << 10) + (*text++ - 0xdc00);
+        }
+        if (!utf8 && value > 255) return (size_t)invalid_sequence();
+        unsigned width = !utf8 || value < 128 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+        if (out) {
+            if (width > limit - n) break;
+            for (unsigned i = width - 1; i; --i) {
+                out[n + i] = (char)(0x80 | (value & 63));
+                value >>= 6;
+            }
+            out[n] = (char)(value | (width == 1 ? 0 : width == 2 ? 0xc0 : width == 3 ? 0xe0 : 0xf0));
+        }
+        n += width;
+    }
+    return n;
+}
+#endif
+
+#ifndef _M_IX86
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int, const char *, int *);
+
+EXPORT char *_fullpath(char *out, const char *path, size_t capacity) {
+    // Use the same DOS drive and current-directory rules as CreateFileW.
+    if (!path || !*path) path = ".";
+    if (out && !capacity) {
+        *_errno() = 22;
+        return NULL;
+    }
+    int units = MultiByteToWideChar(0, 0, path, -1, NULL, 0);
+    if (!units || units > 4096) {
+        *_errno() = units ? 34 : 22;
+        return NULL;
+    }
+    Unit *input = malloc((units + 4096) * sizeof(Unit));
+    if (!input) {
+        *_errno() = 12;
+        return NULL;
+    }
+    Unit *full = input + units;
+    unsigned n = MultiByteToWideChar(0, 0, path, -1, input, units)
+        ? GetFullPathNameW(input, 4096, full, NULL) : 0;
+    int bytes = n && n < 4096 ? WideCharToMultiByte(0, 0, full, -1, NULL, 0, NULL, NULL) : 0;
+    int error = 0;
+    char *result = out;
+    if (n >= 4096 || (out && (size_t)bytes > capacity))
+        error = 34;
+    else if (!bytes)
+        error = 22;
+    else if (!out && !(result = malloc(bytes)))
+        error = 12;
+    else if (!WideCharToMultiByte(0, 0, full, -1, result, bytes, NULL, NULL)) {
+        if (!out) free(result);
+        error = 42;
+    }
+    free(input);
+    if (error) {
+        *_errno() = error;
+        return NULL;
+    }
+    return result;
+}
+#endif
+
+#ifndef _M_IX86
+IMPORT int CreateDirectoryW(const Unit *, const void *);
+IMPORT unsigned GetCurrentDirectoryW(unsigned, Unit *);
+
+EXPORT int _wmkdir(const Unit *path) {
+    if (!path || !*path) {
+        *_errno() = 22;
+        return -1;
+    }
+    if (CreateDirectoryW(path, NULL)) return 0;
+    unsigned e = GetLastError();
+    *_errno() = e == 183 || e == 80 ? 17 : e == 3 || e == 2 ? 2 : e == 87 ? 22 : 13;
+    return -1;
+}
+
+static Unit *wide_path(Unit *out, const Unit *path, size_t capacity) {
+    if (out && !capacity) {
+        *_errno() = 22;
+        return NULL;
+    }
+    // Avoid a race between querying the length and reading the path. Ask the
+    // Win32 API to normalize directly into a private, bounded snapshot.
+    Unit *value = malloc(4096 * sizeof(Unit));
+    if (!value) {
+        *_errno() = 12;
+        return NULL;
+    }
+    unsigned n = path && *path ? GetFullPathNameW(path, 4096, value, NULL)
+                               : GetCurrentDirectoryW(4096, value);
+    if (!n || n >= 4096 || (out && n >= capacity)) {
+        free(value);
+        *_errno() = n ? 34 : 22;
+        return NULL;
+    }
+    if (!out) return value;
+    for (unsigned i = 0; i <= n; ++i) out[i] = value[i];
+    free(value);
+    return out;
+}
+
+EXPORT Unit *_wfullpath(Unit *out, const Unit *path, size_t capacity) {
+    return wide_path(out, path, capacity);
+}
+
+EXPORT Unit *_wgetcwd(Unit *out, int capacity) {
+    if (capacity < 0) {
+        *_errno() = 22;
+        return NULL;
+    }
+    return wide_path(out, NULL, (size_t)capacity);
+}
+#endif

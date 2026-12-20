@@ -174,14 +174,299 @@ static U test_monikers(void) {
 IMPORT SHGetFolderLocation(void *, U, void *, U, uint16_t **);
 IMPORT SHGetSpecialFolderLocation(void *, U, uint16_t **);
 IMPORT SHParseDisplayName(const uint16_t *, void *, uint16_t **, U, U *);
+IMPORT SHGetPathFromIDListEx(const uint16_t *, uint16_t *, U, U);
 IMPORT SHGetPathFromIDListW(const uint16_t *, uint16_t *);
 __declspec(dllimport) uint16_t *API ILCreateFromPathW(const uint16_t *);
 __declspec(dllimport) void API ILFree(void *);
 IMPORT GetCurrentProcessExplicitAppUserModelID(uint16_t **);
 IMPORT SetCurrentProcessExplicitAppUserModelID(const uint16_t *);
+typedef struct { U type; uint16_t *text; } ShellString;
+typedef struct {
+    U (API *query)(void *, const B *, void **);
+    U (API *add)(void *);
+    U (API *release)(void *);
+    U (API *parse)(void *, void *, void *, const uint16_t *, U *, uint16_t **, U *);
+    void *enumerate;
+    U (API *bind)(void *, uint16_t *, void *, const B *, void **);
+    void *storage;
+    U (API *compare)(void *, uintptr_t, uint16_t *, uint16_t *);
+    void *view;
+    U (API *attributes)(void *, U, uint16_t **, U *);
+    void *ui;
+    U (API *display)(void *, uint16_t *, U, ShellString *);
+} Desktop;
+IMPORT SHGetDesktopFolder(Desktop ***);
+IMPORT SHBindToParent(const uint16_t *, const B *, Desktop ***, uint16_t **);
+__declspec(dllimport) uint16_t *API ILCombine(const void *, const void *);
+__declspec(dllimport) uint16_t *API ILClone(const void *);
+__declspec(dllimport) uint16_t *API ILFindLastID(const void *);
+__declspec(dllimport) uint16_t *API ILCloneFirst(const void *);
+IMPORT ILRemoveLastID(void *);
+#ifdef _WIN64
+__declspec(dllimport) void *API GetModuleHandleA(const char *);
+__declspec(dllimport) void *API GetProcAddress(void *, const char *);
+#endif
+static U test_combine(const uint16_t *path, uint16_t *list) {
+#ifdef _WIN64
+    void *module = GetModuleHandleA("shell32.dll");
+    static const char *names[] = {"ILFindLastID", "ILRemoveLastID", "ILClone", "ILCloneFirst",
+                                  "ILCombine", "ILGetSize", "ILGetNext", "ILFree", "SHCreateDirectory"};
+    static const U ordinals[] = {16, 17, 18, 19, 25, 152, 153, 155, 165};
+    if (!module || GetProcAddress(module, (const char *)22)) return 100;
+    for (U i = 0; i < sizeof ordinals/sizeof ordinals[0]; ++i) {
+        void *fn = GetProcAddress(module, names[i]);
+        if (!fn || fn != GetProcAddress(module, (const char *)(uintptr_t)ordinals[i]))
+            return 101 + i;
+    }
+#endif
+    const B odd[] = {3,0,9,0,0}, invalid[] = {1,0,0,0};
+    uint16_t root = 0, text[260];
+    if (ILCombine(NULL, NULL) || ILCombine(invalid, NULL)) return 105;
+    B *joined = (B *)ILCombine(odd, odd);
+    if (!joined || joined[2] != 9 || joined[3] != 3 || joined[5] != 9 ||
+        joined[6] || joined[7]) return 106;
+#ifdef _WIN64
+    U (*size)(const void *) = GetProcAddress(module, "ILGetSize");
+    const B *(*next)(const void *) = GetProcAddress(module, "ILGetNext");
+    if (!next || next(NULL) || next(invalid) || next(&root) || next(joined) != joined + 3 ||
+        next(joined + 3) != joined + 6 || next(joined + 6)) return 140;
+    if (!size || size(NULL) || size(invalid) || size(&root) != 2 || size(odd) != 5 ||
+        size(joined) != 8 || size(list) < 4) return 111;
+#endif
+    if ((B *)ILFindLastID(joined) != joined + 3 || !ILRemoveLastID(joined) ||
+        (B *)ILFindLastID(joined) != joined || !ILRemoveLastID(joined) ||
+        ILRemoveLastID(joined)) return 110;
+    ILFree(joined);
+    uint16_t *drive = ILCloneFirst(list);
+    if (!drive || !SHGetPathFromIDListW(drive, text) || text[0] != 'C' || text[3]) return 111;
+    ILFree(drive);
+    uint16_t *base = ILCreateFromPathW(L"C:\\");
+    if (!base) return 107;
+    uint16_t *items[] = {ILCombine(base, (B *)list + *list), ILCombine(&root, list),
+                         ILCombine(NULL, list), ILClone(list)};
+    ILFree(base);
+    for (U i = 0; i < 4; ++i) {
+        if (!items[i] || items[i] == list || !SHGetPathFromIDListW(items[i], text)) return 108;
+        for (U j = 0; ; ++j) {
+            if (path[j] != text[j]) return 109;
+            if (!text[j]) break;
+        }
+        ILFree(items[i]);
+    }
+    return 0;
+}
+typedef struct {
+    U (API *query)(void *, const B *, void **);
+    U (API *add)(void *);
+    U (API *release)(void *);
+    U (API *bind)(void *, void *, const B *, const B *, void **);
+    U (API *parent)(void *, void **);
+    U (API *name)(void *, U, uint16_t **);
+    U (API *flags)(void *, U, U *);
+    U (API *compare)(void *, void *, U, int *);
+} Item;
+IMPORT SHCreateItemFromIDList(const uint16_t *, const B *, Item ***);
+IMPORT SHCreateItemFromParsingName(const uint16_t *, void *, const B *, Item ***);
+static U test_shell_item(const uint16_t *path, const B *folder) {
+    static const B id[16] = {0x1e,0x6d,0x82,0x43,0x18,0xe7,0xee,0x42,
+                             0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe};
+    static const B handler[16] = {0x24,0xe2,0x81,0x39,0x59,0xf5,0xd3,0x11,
+                                  0x8e,0x3a,0x00,0xc0,0x4f,0x68,0x37,0xd5};
+    Item **a, **b, **parent;
+    // The WXE picker returns native guest paths. Keep this namespace
+    // distinct from a backslash-prefixed path relative to the drive.
+    static const uint16_t native[] = L"/System/bin/wxe";
+    if (SHCreateItemFromParsingName(native, NULL, id, &a)) return 130;
+    uint16_t *native_name;
+    if ((*a)->name(a, 0x80058000, &native_name) || !native_name) return 131;
+    for (U i = 0; i < sizeof native/2; ++i)
+        if (native_name[i] != native[i]) return 132;
+    CoTaskMemFree(native_name);
+    (*a)->release(a);
+    if (!SHCreateItemFromParsingName(L"/System/../System", NULL, id, &a) || a) return 133;
+    uint16_t *list = ILCreateFromPathW(path);
+    if (!list || SHCreateItemFromIDList(list, id, &a)) return 120;
+    ILFree(list);
+    if (!SHCreateItemFromParsingName(L"C:\\missing-item-1218", NULL, id, &b) || b ||
+        SHCreateItemFromParsingName(path, NULL, folder, &b) != 0x80004002 || b ||
+        SHCreateItemFromParsingName(path, NULL, id, &b)) return 121;
+    int order = 1;
+    U flags;
+    if ((*a)->compare(a, b, 0, &order) || order ||
+        (*a)->flags(a, 0x60000000, &flags) != 1 || flags != 0x40000000) return 122;
+    (*b)->release(b);
+    uint16_t *name;
+    if ((*a)->name(a, 0x80058000, &name) || !name) return 123;
+    for (U i = 0; ; ++i) {
+        if (path[i] != name[i]) return 124;
+        if (!path[i]) break;
+    }
+    CoTaskMemFree(name);
+    if ((*a)->parent(a, (void **)&parent) ||
+        (*a)->compare(a, parent, 0, &order) != 1 || order <= 0) return 125;
+    (*a)->release(a);
+    if ((*parent)->flags(parent, 0x60000000, &flags) || flags != 0x60000000 ||
+        (*parent)->name(parent, 0, &name) || !name) return 126;
+    for (U i = 0; i < sizeof L"System32"/2; ++i)
+        if (name[i] != L"System32"[i]) return 127;
+    CoTaskMemFree(name);
+    Desktop **dir;
+    if ((*parent)->bind(parent, NULL, handler, folder, (void **)&dir)) return 128;
+    (*parent)->release(parent);
+    if ((*dir)->parse(dir, NULL, NULL, L"kernel32.dll", NULL, &list, NULL)) return 129;
+    ILFree(list);
+    (*dir)->release(dir);
+    return 0;
+}
+static U test_desktop(const uint16_t *path) {
+    static const B folder[16] = {0xe6,0x14,0x02,0,[8] = 0xc0,[15] = 0x46};
+    Desktop **d;
+    void *other;
+    if (!SHGetDesktopFolder(NULL) || SHGetDesktopFolder(&d) || !d ||
+        (*d)->query(d, folder, &other) || other != d || (*d)->release(other) != 1 ||
+        (*d)->query(d, iid, &other) != 0x80004002 || other) return 92;
+    uint16_t *list;
+    U attrs = 0x60000000, used;
+    if ((*d)->parse(d, NULL, NULL, path, &used, &list, &attrs) || !list ||
+        attrs != 0x40000000 || !used || path[used]) return 93;
+    Desktop **parent;
+    uint16_t *last, *relative;
+    if (SHBindToParent(list, folder, &parent, &last) || last != ILFindLastID(list)) return 113;
+    ShellString full;
+    if ((*parent)->display(parent, last, 0x8000, &full) || full.type || !full.text) return 114;
+    for (U i = 0; i <= used; ++i) if (path[i] != full.text[i]) return 115;
+    CoTaskMemFree(full.text);
+    U count;
+    attrs = 0x60000000;
+    if ((*parent)->parse(parent, NULL, NULL, L"kernel32.dll", &count, &relative, &attrs) ||
+        count != 12 || attrs != 0x40000000 || (*parent)->compare(parent, 0, last, relative))
+        return 116;
+    ILFree(relative);
+    if (!(*parent)->bind(parent, last, NULL, folder, &other) || other ||
+        !(*parent)->parse(parent, NULL, NULL, L"..", NULL, &relative, NULL) || relative)
+        return 117;
+    (*parent)->release(parent);
+    uint16_t *dir = ILCreateFromPathW(L"C:\\Windows");
+    if (!dir || (*d)->bind(d, dir, NULL, folder, (void **)&parent)) return 118;
+    ILFree(dir);
+    attrs = 0x60000000;
+    if ((*parent)->parse(parent, NULL, NULL, L"System32\\kernel32.dll", NULL, &relative, NULL) ||
+        (*parent)->attributes(parent, 1, &relative, &attrs) || attrs != 0x40000000) return 119;
+    ILFree(relative);
+    (*parent)->release(parent);
+    U code = test_shell_item(path, folder);
+    if (!code) code = test_combine(path, list);
+    if (code) return code;
+    attrs = 0x60000000;
+    if ((*d)->attributes(d, 1, &list, &attrs) || attrs != 0x40000000 ||
+        (*d)->compare(d, 0, list, list)) return 94;
+    ShellString name;
+    if ((*d)->display(d, list, 0x8000, &name) || name.type || !name.text) return 95;
+    for (U i = 0; i <= used; ++i) if (path[i] != name.text[i]) return 96;
+    CoTaskMemFree(name.text);
+    if ((*d)->display(d, list, 1, &name) || name.type || !name.text) return 97;
+    for (U i = 0; i < sizeof L"kernel32.dll"/2; ++i)
+        if (L"kernel32.dll"[i] != name.text[i]) return 98;
+    CoTaskMemFree(name.text);
+    ILFree(list);
+    if (!(*d)->parse(d, NULL, NULL, L"invalid", &used, &list, &attrs) ||
+        list || used || attrs || (*d)->release(d)) return 99;
+    return 0;
+}
+#ifdef _WIN64
+static U read_header(void *self, uint64_t pos, B *out, U n, U *count) {
+    const B *bytes = ((const B **)self)[1];
+    if (pos || n != 8) return 0x80070057;
+    for (U i = 0; i < n; ++i) out[i] = bytes[i];
+    *count = n;
+    return 0;
+}
+static U test_storage_probe(const uint16_t *path) {
+    void *ole = GetModuleHandleA("ole32.dll");
+    U (*is_file)(const uint16_t *) = GetProcAddress(ole, "StgIsStorageFile");
+    U (*is_bytes)(void *) = GetProcAddress(ole, "StgIsStorageILockBytes");
+    typedef U (*Open)(const void *, void *, U, void *, U, void **);
+    Open open_file = GetProcAddress(ole, "StgOpenStorage");
+    Open open_bytes = GetProcAddress(ole, "StgOpenStorageOnILockBytes");
+    static const B magic[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
+    const void *methods[] = {NULL,NULL,NULL,read_header};
+    const void *lock[] = {methods,"ordinary"};
+    void *store = (void *)1;
+    if (!is_file || !is_bytes || !open_file || !open_bytes || is_file(path) != 1 ||
+        open_file(path, NULL, 0x40, NULL, 0, &store) != 0x800300fb || store ||
+        !(is_file(L"C:\\Windows\\wxe-no-storage.tmp") & 0x80000000u) ||
+        is_bytes(lock) != 1 || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x800300fb ||
+        store) return 133;
+    lock[1] = "PK\x03\x04\x00\x00\x00\x00";
+    if (is_bytes(lock) != 1) return 134;
+    lock[1] = magic;
+    if (is_bytes(lock) || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x80004001 ||
+        store) return 135;
+    return 0;
+}
+#endif
 static U test_items(void) {
     static const uint16_t path[] = L"C:\\Windows\\System32\\kernel32.dll";
+#ifdef _WIN64
+    U probe = test_storage_probe(path);
+    if (probe) return probe;
+    U (*props)(const uint16_t *, void *, U, const U *, void *) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetPropertyStoreFromParsingName");
+    static const U pid[] = {0x886d8eeb,0x44468cf2,0xbacd028d,0x99cfbd1d};
+    void **store = NULL;
+    if (!props || props(L"C:\\Windows\\wxe-no-property-file.tmp", NULL, 0, pid, &store) != 0x80070002 ||
+        store || props(path, NULL, 0, pid, &store) || !store) return 130;
+    void **methods = *store;
+    U key[5], total;
+    uint64_t value[3];
+    if (((U (*)(void *, U *))methods[3])(store, &total) || total < 5 ||
+        ((U (*)(void *, U, U *))methods[4])(store, 0, key) || key[4] != 12 ||
+        ((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
+        value[0] != 21 || !value[1]) return 131;
+    U (*clear)(uint64_t *) = GetProcAddress(GetModuleHandleA("ole32.dll"), "PropVariantClear");
+    if (!clear || clear(value) || value[0] || value[1] || value[2] || clear(value)) return 134;
+    U previous = refs;
+    add(&persist);
+    value[0] = 13;
+    value[1] = (uintptr_t)&persist;
+    if (clear(value) || value[0] || refs != previous) return 135;
+    value[0] = 0xffff;
+    if (clear(value) != 0x80020008 || value[0] != 0xffff) return 136;
+    key[4] = 99999;
+    if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
+        value[0] || value[1] || value[2] ||
+        ((U (*)(void *))methods[2])(store)) return 132;
+    Moniker *ctx;
+    if (CreateBindCtx(0, &ctx) || props(path, ctx, 8, pid, &store) || !store ||
+        MK(ctx,2)(ctx) || MK((Moniker *)store,2)((Moniker *)store)) return 133;
+#endif
     uint16_t *list, *copy, text[260];
+#ifdef _WIN64
+    U (*known_list)(const U *, U, uintptr_t, uint16_t **) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetKnownFolderIDList");
+    void (*settings)(U *, U) = GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetSettings");
+    U display = 0x80000010;
+    if (!settings) return 141;
+    settings(&display, 0x22);
+    if (display != 0x8000001a) return 142;
+    settings(&display, 0x888);
+    if (display != 0x8000012a) return 143;
+    static const U windows[] = {0xf38bf404, 0x42f21d43, 0xde670593, 0x23fc280b};
+    if (!known_list || known_list(windows, 0, 1, &list) != 0x80070057 || list ||
+        known_list(windows, 0, 0, &list) || !list || !SHGetPathFromIDListW(list, text))
+        return 137;
+    struct { uintptr_t icon; U index, attrs; uint16_t name[260], type[80]; } info;
+    uintptr_t (*file_info)(const uint16_t *, U, void *, U, U) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetFileInfoW");
+    if (!file_info || file_info(list, 0, &info, sizeof info - 1, 0xe08) ||
+        !file_info(list, 0, &info, sizeof info, 0xe08) ||
+        (info.attrs & 0x60000000) != 0x60000000 || info.name[0] != 'W' ||
+        info.name[7] || !info.type[0] || !file_info(path, 0, &info, sizeof info, 0x200) ||
+        info.name[0] != 'k' || info.name[12]) return 139;
+    for (U i = 0; i < sizeof L"C:\\Windows" / 2; ++i)
+        if (text[i] != L"C:\\Windows"[i]) return 138;
+    ILFree(list);
+#endif
     if (GetCurrentProcessExplicitAppUserModelID(&list) != 0x80004005 || list ||
         SetCurrentProcessExplicitAppUserModelID(L"WXE.Test") ||
         GetCurrentProcessExplicitAppUserModelID(&list) || !list ||
@@ -203,6 +488,11 @@ static U test_items(void) {
         attrs != 0x40000000 || !SHGetPathFromIDListW(list, text)) return 18;
     for (U i = 0; i < sizeof(path)/sizeof(*path); ++i)
         if (path[i] != text[i]) return 19;
+    U cap = sizeof(path) / sizeof(*path);
+    text[cap-1] = '!';
+    if (SHGetPathFromIDListEx(list, text, 0, 0) || *text != 'C' ||
+        SHGetPathFromIDListEx(list, text, cap-1, 0) || *text || text[cap-1] != '!' ||
+        !SHGetPathFromIDListEx(list, text, cap, 0) || text[cap-1]) return 112;
     list[0] = 3;
     if (SHGetPathFromIDListW(list, text) || *text) return 20;
     CoTaskMemFree(list);
@@ -214,7 +504,7 @@ static U test_items(void) {
     ILFree(list);
     if (!SHParseDisplayName(L"C:\\Windows\\..\\missing", NULL, &list, 0, &attrs) ||
         list || attrs) return 23;
-    return 0;
+    return test_desktop(path);
 }
 
 IMPORT CoIncrementMTAUsage(void **);
@@ -256,7 +546,34 @@ static U test_mta(void) {
     return 0;
 }
 
+#ifdef _WIN64
+static U test_filter(void) {
+    U (API *set_filter)(void *, void **) =
+        GetProcAddress(GetModuleHandleA("ole32.dll"), "CoRegisterMessageFilter");
+    if (!set_filter) return 111;
+    refs = 1;
+    void *old = &persist;
+    if (CoInitializeEx(NULL, 0) || set_filter(&persist, &old) != 1 || old || refs != 1)
+        return 112;
+    CoUninitialize();
+    if (CoInitializeEx(NULL, 2) || set_filter(&persist, &old) || old || refs != 2)
+        return 113;
+    if (set_filter(&factory, &old) || old != &persist || refs != 3 || release(old) != 2)
+        return 114;
+    if (set_filter(NULL, NULL) || refs != 1 || set_filter(&persist, NULL)) return 115;
+    if (CoInitializeEx(NULL, 2) != 1) return 116;
+    CoUninitialize();
+    if (refs != 2) return 117;
+    CoUninitialize();
+    return refs == 1 ? 0 : 118;
+}
+#endif
+
 static U test(void) {
+#ifdef _WIN64
+    U filter = test_filter();
+    if (filter) return filter;
+#endif
     U mta = test_mta();
     if (mta) return mta;
     U cookie;

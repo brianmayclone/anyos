@@ -13,11 +13,15 @@ use alloc::{boxed::Box, collections::BTreeMap, string::String};
 use libjs::{vm::native_fn, JsValue, Vm};
 
 mod history;
+pub(in crate::js) mod messages;
 
 pub(crate) struct LiveFrame {
     // Keep the child private: all mutations outside an event commit (e.g.
     // timer callbacks or pixel updates) invalidate synchronous layout reuse.
     page: Box<WebView>,
+    isolated: bool,
+    scroll_y: i32,
+    owner_origin: String,
     document: JsValue,
     target: JsValue,
     nodes: BTreeMap<usize, JsValue>,
@@ -115,6 +119,7 @@ impl Drop for LiveFrame {
                     };
                     pending.extend(f.object_proto.take());
                     pending.extend(f.this_binding.take());
+                    pending.extend(f.bound_target.take().map(JsValue::Function));
                     pending.extend(f.super_class.take());
                     if let Some(proto) = f.prototype.take() {
                         pending.push(JsValue::Object(proto));
@@ -258,7 +263,51 @@ pub(super) fn descendant(dom: &Dom, mut node: usize, root: usize) -> bool {
     false
 }
 
+pub(super) fn valid_frame_target(dom: &Dom, id: usize, src: &str) -> bool {
+    descendant(dom, id, 0)
+        && dom.tag(id) == Some(Tag::Iframe)
+        && dom.attr(id, "src").map(str::trim) == Some(src)
+        && dom.attr(id, "srcdoc").is_none()
+        && dom.attr(id, "sandbox").is_none()
+}
+
 impl WebView {
+    /// Signal a completed network navigation. A foreign document remains
+    /// isolated: its only interaction here is a load event on the parent node.
+    pub fn complete_frame_navigation(
+        &mut self,
+        id: usize,
+        src: &str,
+        requested_url: &str,
+        child: Box<WebView>,
+    ) -> bool {
+        if same_origin(&self.current_url, requested_url)
+            && same_origin(&self.current_url, &child.current_url)
+        {
+            return self.attach_child_frame(id, src, requested_url, child);
+        }
+        if !child.headless || origin(requested_url).is_none() || origin(&child.current_url).is_none() {
+            return false;
+        }
+        let Some(dom) = self.dom() else {
+            self.waiting_frames.push((id, src.into(), requested_url.into(), child));
+            return true;
+        };
+        if !valid_frame_target(dom, id, src) {
+            return false;
+        }
+        let Some(target) = self.js_runtime.element_wrappers.get(&(id as i64)).cloned() else {
+            return false;
+        };
+        self.js_runtime.live_frames.remove(&id);
+        if child.js_runtime.parent_messages.is_some() {
+            self.install_isolated_frame(id, src, target.clone(), child);
+        }
+        let document = target.get_property("contentDocument");
+        self.queue_frame_load(target, document, src);
+        true
+    }
+
     /// Called only on the owning thread after network, script and layout
     /// completion. Both URL arguments are host-provided, never JS globals.
     pub fn attach_child_frame(
@@ -281,12 +330,7 @@ impl WebView {
                 .push((id, src.into(), requested_url.into(), child));
             return true;
         };
-        if !descendant(dom, id, 0)
-            || dom.tag(id) != Some(Tag::Iframe)
-            || dom.attr(id, "src").map(str::trim) != Some(src)
-            || dom.attr(id, "srcdoc").is_some()
-            || dom.attr(id, "sandbox").is_some()
-        {
+        if !valid_frame_target(dom, id, src) {
             return false;
         }
         let Some(target) = self.js_runtime.element_wrappers.get(&(id as i64)).cloned() else {
@@ -308,6 +352,9 @@ impl WebView {
         child.js_runtime.engine.vm().track_realm_allocations();
         let mut frame = LiveFrame {
             page: child,
+            isolated: false,
+            scroll_y: 0,
+            owner_origin: String::new(),
             document: document.clone(),
             target: target.clone(),
             nodes: BTreeMap::new(),
@@ -330,6 +377,11 @@ impl WebView {
         document.set_property("documentElement".into(), frame.proxy(vm, 0));
         frame.expose_window_functions();
         self.js_runtime.live_frames.insert(id, frame);
+        self.queue_frame_load(target, document, src);
+        true
+    }
+
+    fn queue_frame_load(&mut self, target: JsValue, document: JsValue, src: &str) {
         let timer_id = self.js_runtime.next_timer_id;
         self.js_runtime.next_timer_id += 1;
         push_pending_timer(
@@ -338,14 +390,13 @@ impl WebView {
                 id: timer_id,
                 callback: native_fn("__iframe_load_event", super::iframe_load_event_timer),
                 this_arg: target,
-                args: alloc::vec![document],
+                args: alloc::vec![document, JsValue::String(src.into())],
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
                 is_raf: false,
             },
         );
-        true
     }
 
     pub(crate) fn update_child_pixels(&mut self) -> bool {
@@ -359,6 +410,16 @@ impl WebView {
         for (&id, frame) in &mut self.js_runtime.live_frames {
             // Inline execution and edits newer than a staged image still
             // take the same rendering path exactly once.
+            if frame.isolated {
+                if let Some(Some([_, _, w, h])) = self.js_runtime.geometry.get(id) {
+                    if *w > 0 && *h > 0 && *w <= 1920 && *h <= 1200
+                        && (frame.page.viewport_width != *w || frame.page.viewport_height != *h as u32)
+                    {
+                        frame.page.resize(*w as u32, *h as u32);
+                        frame.dirty = true;
+                    }
+                }
+            }
             frame.prepare_snapshot(id);
             if let Some(image) = frame.prepared.take() {
                 self.images.add_prepared(image);
@@ -427,18 +488,20 @@ impl LiveFrame {
             view.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
             core::mem::swap(&mut view.images, &mut self.page.images);
         } else {
-            self.page.render_viewport_at(0);
-            self.page.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
+            self.scroll_y = self.scroll_y.clamp(0, (self.page.total_height() - h as i32).max(0));
+            self.page.render_viewport_at(self.scroll_y);
+            self.page.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, self.scroll_y);
         }
         self.prepared = ImageEntry::prepare(crate::iframe_snapshot_key(id), pixels, w, h);
         self.dirty = false;
     }
 
     pub(in crate::js) fn has_pending_js_work(&self) -> bool {
-        self.page.has_pending_js_work()
+        self.has_outgoing_messages() || self.page.has_pending_js_work()
     }
 
     pub(in crate::js) fn next_timer_delay_ms(&self) -> Option<u64> {
+        if self.has_outgoing_messages() { return Some(0); }
         self.page.js_runtime.next_timer_delay_ms()
     }
 
@@ -846,7 +909,7 @@ fn with_frame<T>(
     let id = id as usize;
     let bridge = get_bridge(vm)?;
     let frame = bridge.live_frames.get(&id)?;
-    if !frame.document.strict_eq(&document)
+    if frame.isolated || !frame.document.strict_eq(&document)
         || !frame
             .target
             .get_property("contentDocument")
@@ -1129,6 +1192,35 @@ mod tests {
                 .to_js_string(),
             "cid"
         );
+    }
+
+    #[test]
+    fn foreign_frame_load_notifies_parent_without_exposing_child() {
+        let (mut page, id) = parent();
+        page.eval_js_for_devtools("f.onload = () => { globalThis.loaded = true; };");
+        let url = "https://other.test/input.html";
+        let state = page.take_js_execution_state().unwrap();
+        assert!(page.complete_frame_navigation(id, "input.html", url, child(url)));
+        page.finish_js_execution_state(state);
+        assert!(page.js_runtime.live_frames.is_empty());
+        let mut state = page.take_js_execution_state().unwrap();
+        assert_eq!(state.run_timers_with_budget(16, 8), 1);
+        page.finish_js_execution_state(state);
+        assert!(page.js_runtime.engine.vm().get_global("loaded").to_boolean());
+        assert!(!page.complete_frame_navigation(id, "old.html", url, child(url)));
+    }
+
+    #[test]
+    fn foreign_frame_load_is_discarded_after_navigation() {
+        let (mut page, id) = parent();
+        page.eval_js_for_devtools("f.onload = () => { globalThis.loaded = true; };");
+        let url = "https://other.test/input.html";
+        assert!(page.complete_frame_navigation(id, "input.html", url, child(url)));
+        page.dom_val.as_mut().unwrap().set_attr(id, "src", "next.html");
+        let mut state = page.take_js_execution_state().unwrap();
+        assert_eq!(state.run_timers_with_budget(16, 8), 1);
+        page.finish_js_execution_state(state);
+        assert!(!page.js_runtime.engine.vm().get_global("loaded").to_boolean());
     }
 
     #[test]

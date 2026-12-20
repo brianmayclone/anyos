@@ -363,8 +363,11 @@ pub(super) fn measure_max_content(
             crate::style::FlexDirection::Row | crate::style::FlexDirection::RowReverse
         );
 
-    // Inline formatting context → max-content is the unwrapped line width.
-    if !is_flex && children_form_inline_run(dom, styles, children) {
+    // Mixed flow generates anonymous blocks around each run of inline
+    // siblings. Measure each run unwrapped, then take the widest block.
+    let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot);
+    if !is_flex && has_inline_run(dom, styles, children, mixed) {
+        let mut widest = 0i32;
         let mut total = 0i32;
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
@@ -376,6 +379,9 @@ pub(super) fn measure_max_content(
                 continue;
             }
             if matches!(cst.position, Position::Absolute | Position::Fixed) {
+                continue;
+            }
+            if matches!(dom.get(cid).node_type, NodeType::Comment(_)) {
                 continue;
             }
             let mut trailing = false;
@@ -398,6 +404,14 @@ pub(super) fn measure_max_content(
             let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
                 + cst.margin_left
                 + cst.margin_right;
+            if matches!(dom.get(cid).node_type, NodeType::Element { .. })
+                && !inline_fragment(cst.display)
+            {
+                widest = widest.max(total).max(contribution);
+                pending_space = None;
+                total = 0;
+                continue;
+            }
             if contribution > 0 && total > 0 {
                 if let Some(id) = pending_space.take() {
                     let space = &styles[id];
@@ -417,7 +431,7 @@ pub(super) fn measure_max_content(
                 pending_space = trailing.then_some(cid);
             }
         }
-        return clamp_intrinsic_outer_width(st, total + pad_border, pad_border, viewport_w);
+        return clamp_intrinsic_outer_width(st, widest.max(total) + pad_border, pad_border, viewport_w);
     }
 
     // Flex container → sum of children's max-content widths + gaps.
@@ -476,7 +490,14 @@ pub(super) fn measure_max_content(
     clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
 }
 
-fn children_form_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId]) -> bool {
+fn inline_fragment(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::Contents
+    )
+}
+
+fn has_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], mixed: bool) -> bool {
     let mut saw_inline = false;
     for &cid in children {
         let st = &styles[cid];
@@ -486,23 +507,15 @@ fn children_form_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[Nod
         if matches!(st.position, Position::Absolute | Position::Fixed) {
             continue;
         }
+        if st.float != crate::style::FloatVal::None {
+            return false;
+        }
         match &dom.get(cid).node_type {
             NodeType::Comment(_) => continue,
-            NodeType::Text(text) => {
-                if !text.trim().is_empty() {
-                    saw_inline = true;
-                }
-            }
-            NodeType::Element { .. } => match st.display {
-                Display::Inline
-                | Display::InlineBlock
-                | Display::InlineFlex
-                | Display::InlineGrid
-                | Display::Contents => {
-                    saw_inline = true;
-                }
-                _ => return false,
-            },
+            NodeType::Text(text) => saw_inline |= !text.trim().is_empty(),
+            NodeType::Element { .. } if inline_fragment(st.display) => saw_inline = true,
+            NodeType::Element { .. } if !mixed => return false,
+            _ => {}
         }
     }
     saw_inline
@@ -858,6 +871,28 @@ pub fn layout_flex(
             .filter(|&w| w > 0)
     };
 
+    // A maximum caps an auto-sized column after intrinsic measurement.
+    // Keep shorter columns at their natural height. The limit does not
+    // provide a definite height for percentage-sized descendants.
+    let column_limits = if !is_row && definite_container_height.is_none() {
+        let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+            parent.padding.top + parent.padding.bottom
+                + parent.border_top_width + parent.border_bottom_width
+        } else {
+            0
+        };
+        let resolve = |calc| super::block::resolve_definite_block_calc(calc, parent_height);
+        parent_style.max_height.filter(|h| *h >= 0)
+            .or_else(|| parent_style.max_height_calc.and_then(resolve))
+            .map(|max| {
+                let min = parent_style.min_height_calc.and_then(resolve)
+                    .unwrap_or(parent_style.min_height);
+                ((min.max(0) - edges).max(0), (max - edges).max(0))
+            })
+    } else {
+        None
+    };
+
     for line in &mut lines {
         let count = line.end - line.start;
         if count == 0 {
@@ -866,7 +901,10 @@ pub fn layout_flex(
 
         // Distribute free space along main axis.
         let total_gaps = gap * (count as i32 - 1).max(0);
-        let free_space = if main_size > 0 {
+        let main_size = column_limits
+            .map(|(min, max)| line.total_main.min(max).max(min))
+            .unwrap_or(main_size);
+        let free_space = if main_size > 0 || column_limits.is_some() {
             // `line.total_main` is accumulated with inter-item gaps during line
             // construction, so do not subtract `total_gaps` a second time here.
             main_size - line.total_main
@@ -875,6 +913,26 @@ pub fn layout_flex(
         };
 
         let total_grow: i32 = items[line.start..line.end].iter().map(|it| it.grow).sum();
+        // A non-scrolling auto-height column item at its intrinsic minimum
+        // cannot absorb negative free space. Freeze it before distributing
+        // shrinkage, so its share reaches siblings with overflow:auto.
+        if !is_row && free_space < 0 {
+            for item in &mut items[line.start..line.end] {
+                let st = &styles[item.node_id];
+                if st.min_height_auto
+                    && st.overflow_y == crate::style::OverflowVal::Visible
+                    && st.overflow_x == crate::style::OverflowVal::Visible
+                    && st.height.is_none()
+                    && st.height_pct.is_none()
+                    && st.height_calc.is_none()
+                    && st.flex_basis.is_none()
+                    && st.flex_basis_pct.is_none()
+                    && item.layout.is_some()
+                {
+                    item.shrink = 0;
+                }
+            }
+        }
         let total_scaled_shrink: i64 = items[line.start..line.end]
             .iter()
             .map(|it| it.main_base.max(0) as i64 * it.shrink.max(0) as i64)
@@ -954,22 +1012,6 @@ pub fn layout_flex(
                 s
             } else {
                 let mut s = final_size;
-                // CSS Flexbox §4.5. The auto basis of a non-scrolling
-                // column item was measured at the resolved cross width.
-                // Preserve that content height unless the author permits
-                // shrinking it (e.g. min-height:0 or overflow:auto).
-                if st.min_height_auto
-                    && st.overflow_y == crate::style::OverflowVal::Visible
-                    && st.overflow_x == crate::style::OverflowVal::Visible
-                    && st.height.is_none()
-                    && st.height_pct.is_none()
-                    && st.height_calc.is_none()
-                    && st.flex_basis.is_none()
-                    && st.flex_basis_pct.is_none()
-                    && items[i].layout.is_some()
-                {
-                    s = s.max(base);
-                }
                 if st.min_height > 0 {
                     s = s.max(st.min_height + main_margins);
                 }
@@ -988,6 +1030,18 @@ pub fn layout_flex(
         } else {
             0
         };
+        // Flexbox §9.4: clamp a single line to the container's inner
+        // minimum cross size. This is an alignment constraint, not a
+        // definite height for resolving percentages on descendants.
+        if single_line && is_row && parent_style.min_height > 0 {
+            let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+                parent.padding.top + parent.padding.bottom
+                    + parent.border_top_width + parent.border_bottom_width
+            } else {
+                0
+            };
+            cross_max = cross_max.max(parent_style.min_height - edges);
+        }
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_main = main_sizes[idx];
             let st = &styles[items[i].node_id];
@@ -1009,7 +1063,7 @@ pub fn layout_flex(
                 Some((item_main - item_margins).max(0))
             };
 
-            let mut child_box = if let Some(existing) = items[i].layout.take() {
+            let mut child_box = if let Some(mut existing) = items[i].layout.take() {
                 let existing_main = if is_row {
                     existing.width + existing.margin.left + existing.margin.right
                 } else {
@@ -1018,7 +1072,16 @@ pub fn layout_flex(
                 // Re-layout if the resolved size differs from the initial measurement.
                 // This is common when flex-grow/shrink changed the size from the
                 // max-content base, or when Phase 1 didn't cache a layout.
-                if existing_main != item_main {
+                if matches!(dom.get(items[i].node_id).node_type, NodeType::Text(_)) {
+                    // Anonymous flex text has no child nodes for build_block to
+                    // traverse. Preserve its measured run and cross-axis metrics.
+                    if is_row {
+                        existing.width = item_main.max(0);
+                    } else {
+                        existing.height = item_main.max(0);
+                    }
+                    existing
+                } else if existing_main != item_main {
                     if let Some(forced_h) = forced_child_outer_height {
                         build_block_with_forced_outer_height(
                             dom,

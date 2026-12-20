@@ -1034,6 +1034,18 @@ pub fn typed_array_set_index(obj: &JsObject, index: usize, val: f64) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn typed_view_object_brands() {
+        let tags = crate::JsEngine::new().eval(r#"
+            const bytes = new Uint8Array(4);
+            const tag = Function.call.bind(Object.prototype.toString);
+            [tag(bytes), tag(bytes.subarray(1)), tag(new Float32Array(2)),
+             tag(bytes.buffer), tag(new DataView(bytes.buffer)), tag({})].join('/');
+        "#);
+        assert_eq!(tags.to_js_string(),
+            "[object Uint8Array]/[object Uint8Array]/[object Float32Array]/[object ArrayBuffer]/[object DataView]/[object Object]");
+    }
+
+    #[test]
     fn copied_terminal_rows_are_independent_and_subarrays_share_only_their_view() {
         let ok = crate::JsEngine::new().eval(
             r#"

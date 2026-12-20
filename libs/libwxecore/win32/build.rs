@@ -30,8 +30,10 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let bear = "../../third_party/bearssl";
     println!("cargo:rerun-if-changed={bear}/inc");
     println!("cargo:rerun-if-changed={bear}/src");
+    println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     let mut verification = Vec::new();
     for unit in [
+        "symcipher/aes_ct", "symcipher/aes_ct_dec", "symcipher/aes_ct_cbcdec",
         "hash/md5", "codec/dec32le", "codec/enc32le",
         "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
@@ -39,11 +41,18 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
         "int/i31_muladd", "int/i31_bitlen", "int/i31_sub", "int/i31_add",
         "int/i32_div32", "x509/x509_decoder",
+        "x509/x509_minimal", "hash/sha2big", "hash/multihash",
+        "codec/dec64be", "codec/enc64be", "codec/dec64le", "codec/enc64le",
+        "ec/ec_prime_i31", "ec/ecdsa_i31_vrfy_asn1", "ec/ecdsa_i31_vrfy_raw",
+        "ec/ecdsa_atr", "ec/ecdsa_i31_bits", "ec/ec_secp256r1", "ec/ec_secp384r1",
+        "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
+        "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
     ] {
+        if suffix != "64" && unit.starts_with("symcipher/") { continue; }
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([
-                "-Os", "-ffreestanding", "-fno-builtin",
+                "-Os", "-ffreestanding", "-fno-builtin", "-DBR_USE_WIN32_TIME=0", "-Dstrlen=wxe_verify_strlen",
                 "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
                 "-idirafter", "../libc64/include", "-c",
             ])
@@ -172,6 +181,12 @@ pub fn build() {
         );
     }
     run(
+        Command::new(env::var_os("LLVM_RC").unwrap_or_else(|| "llvm-rc".into()))
+            .arg("/fo")
+            .arg(dir.join("profile32.res"))
+            .arg("win32/profile.rc"),
+    );
+    run(
         Command::new(env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into()))
             .current_dir(dir)
             .args([
@@ -185,11 +200,13 @@ pub fn build() {
                 "/export:Wxe32Missing",
                 "/out:wxe32.dll",
                 "/timestamp:0",
+                "profile32.res",
                 "runtime32.obj",
                 "exception32.obj",
                 "/export:RaiseException=_RaiseException@16",
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
+                "/export:SHCloneSpecialIDList=_SHCloneSpecialIDList@12,@89",
                 "/export:SHCreateDirectory=_SHCreateDirectory@8,@165",
                 "/export:LoadIconWithScaleDown=_LoadIconWithScaleDown@20,@381",
                 "shlwapi32.obj",
@@ -270,12 +287,40 @@ pub fn build() {
                 "/export:InitOnceComplete=_InitOnceComplete@12",
                 "/export:InitOnceExecuteOnce=_InitOnceExecuteOnce@16",
                 "ws2_3232.obj",
+                "/export:accept=_accept@12",
+                "/export:bind=_bind@12",
+                "/export:closesocket=_closesocket@4",
+                "/export:connect=_connect@12",
+                "/export:getpeername=_getpeername@12",
+                "/export:getsockname=_getsockname@12",
+                "/export:getsockopt=_getsockopt@20",
+                "/export:setsockopt=_setsockopt@20",
+                "/export:htonl=_htonl@4",
+                "/export:htons=_htons@4",
+                "/export:inet_addr=_inet_addr@4",
+                "/export:ioctlsocket=_ioctlsocket@12",
+                "/export:listen=_listen@8",
+                "/export:ntohl=_ntohl@4",
+                "/export:ntohs=_ntohs@4",
+                "/export:recv=_recv@16",
+                "/export:recvfrom=_recvfrom@24",
+                "/export:select=_select@20",
+                "/export:__WSAFDIsSet=___WSAFDIsSet@8",
+                "/export:send=_send@16",
+                "/export:sendto=_sendto@24",
+                "/export:shutdown=_shutdown@8",
+                "/export:socket=_socket@12",
+                "/export:WSASocketA=_WSASocketA@24",
+                "/export:WSASocketW=_WSASocketW@24",
+                "/export:WSAIoctl=_WSAIoctl@36",
                 "/export:WSAGetLastError=_WSAGetLastError@0,@111",
                 "/export:WSASetLastError=_WSASetLastError@4,@112",
                 "/export:WSAStartup=_WSAStartup@8,@115",
                 "/export:WSACleanup=_WSACleanup@0,@116",
                 "/export:InetNtopW=_InetNtopW@16",
                 "/export:GetAddrInfoW=_GetAddrInfoW@16",
+                "/export:getaddrinfo=_getaddrinfo@16",
+                "/export:freeaddrinfo=_freeaddrinfo@4",
                 "/export:FreeAddrInfoW=_FreeAddrInfoW@4",
                 "apartment32.obj",
                 "com32.obj",

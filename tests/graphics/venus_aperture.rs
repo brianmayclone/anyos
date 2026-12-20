@@ -1,0 +1,52 @@
+//! rustc --edition 2021 --test tests/graphics/venus_aperture.rs
+extern crate alloc;
+#[path = "../../kernel/src/drivers/gpu/virtio_gpu/venus/aperture.rs"]
+mod aperture;
+use aperture::Aperture;
+
+const MIB: u64 = 1 << 20;
+const WINDOW: u64 = 512 * MIB;
+
+#[test]
+fn separate_clients_and_reuse_only_after_release() {
+    let (mut a, mut b, mut busy) = (Aperture::default(), Aperture::default(), 0);
+    assert_eq!(a.reserve(&mut busy, WINDOW, 4096), Some(16 * MIB));
+    assert_eq!(b.reserve(&mut busy, WINDOW, 32 * MIB), Some(32 * MIB));
+    assert_eq!(a.reserve(&mut busy, WINDOW, 32 * MIB), Some(64 * MIB));
+    assert_eq!(
+        a.reserve(&mut busy, WINDOW, 16 * MIB - 4096),
+        Some(16 * MIB + 4096)
+    );
+    b.release(&mut busy);
+    assert_eq!(a.reserve(&mut busy, WINDOW, 32 * MIB), Some(32 * MIB));
+    a.release(&mut busy);
+    assert_eq!(busy, 0);
+}
+
+#[test]
+fn quota_and_window_bounds() {
+    let (mut a, mut busy) = (Aperture::default(), 0);
+    for size in [0, 1, 64 * MIB + 4096, u64::MAX] {
+        assert_eq!(a.reserve(&mut busy, WINDOW, size), None);
+    }
+    assert_eq!(a.reserve(&mut busy, 32 * MIB - 1, 4096), None);
+    assert_eq!(busy, 0);
+    for i in 0..4 {
+        assert_eq!(
+            a.reserve(&mut busy, WINDOW, 64 * MIB),
+            Some((16 + 64 * i) * MIB)
+        );
+    }
+    assert_eq!(a.reserve(&mut busy, WINDOW, 4096), None);
+}
+
+#[test]
+fn fragmentation_does_not_cross_owner_boundaries() {
+    let (mut a, mut busy) = (Aperture::default(), 0x5555_5554);
+    assert_eq!(a.reserve(&mut busy, WINDOW, 32 * MIB), None);
+    assert_eq!(busy, 0x5555_5554);
+    busy = 0x7fff_fffe;
+    assert_eq!(a.reserve(&mut busy, WINDOW, 16 * MIB), Some(496 * MIB));
+    a.release(&mut busy);
+    assert_eq!(busy, 0x7fff_fffe);
+}

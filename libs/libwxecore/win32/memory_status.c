@@ -2,6 +2,24 @@
 // Shared PE32/PE32+ processor and memory queries. The kernel reports KiB.
 #include "dispatcher.h"
 
+DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
+
+// Only the current-process pseudo handle can reach this data allocator.
+// Preserve the native reservation, ownership and page protection checks.
+typedef void *DataPage;
+DataPage WIN(VirtualAllocEx, 20) VirtualAllocEx(uintptr_t process, void *address, uintptr_t size,
+                                          u32 type, u32 protection) {
+    if (process != UINTPTR_MAX) {
+        SetLastError(6);
+        return NULL;
+    }
+    if (protection != 1 && protection != 2 && protection != 4) {
+        SetLastError(50);
+        return NULL;
+    }
+    return VirtualAlloc(address, size, type, protection);
+}
+
 typedef struct {
     uint64_t installed, managed, free, used, load;
 } Stats;
@@ -35,6 +53,38 @@ int WIN(GlobalMemoryStatusEx, 4) GlobalMemoryStatusEx(MemoryStatus *out) {
     *out = (MemoryStatus){sizeof *out, (u32)s.load, total, available, total, available,
                           space, used < space ? space - used : 0, 0};
     return 1;
+}
+
+typedef struct {
+    u32 length, load;
+    uintptr_t total, available, commit_limit, commit_free, space, unallocated;
+} LegacyMemoryStatus;
+_Static_assert(sizeof(LegacyMemoryStatus) == 8 + 6 * sizeof(void *), "MEMORYSTATUS");
+
+#ifdef _M_IX86
+u32 __stdcall GetModuleHandleA(const char *);
+#endif
+
+void WIN(GlobalMemoryStatus, 4) GlobalMemoryStatus(LegacyMemoryStatus *out) {
+    if (!out) { SetLastError(87); return; }
+    MemoryStatus s = {.length = sizeof s};
+    *out = (LegacyMemoryStatus){.length = sizeof *out};
+    if (!GlobalMemoryStatusEx(&s)) return;
+#ifdef _M_IX86
+    // Older x86 clients treat the physical totals as signed values unless
+    // the executable opted into IMAGE_FILE_LARGE_ADDRESS_AWARE.
+    u32 image = GetModuleHandleA(NULL);
+    u32 pe = DWORD(image + 0x3c);
+    u32 limit = INT32_MAX;
+    if (pe <= 4096 - 24 && DWORD(image + pe) == 0x4550 &&
+        (*(u16 *)PTR(image + pe + 22) & 0x20)) limit = UINT32_MAX;
+    if (s.total > limit) s.total = limit;
+    if (s.available > limit) s.available = limit;
+    if (s.commit_limit > UINT32_MAX) s.commit_limit = UINT32_MAX;
+    if (s.commit_free > UINT32_MAX) s.commit_free = UINT32_MAX;
+#endif
+    *out = (LegacyMemoryStatus){sizeof *out, s.load, s.total, s.available,
+                                s.commit_limit, s.commit_free, s.space, s.unallocated};
 }
 
 int WIN(GetPhysicallyInstalledSystemMemory, 4) GetPhysicallyInstalledSystemMemory(uint64_t *kib) {
@@ -93,4 +143,29 @@ int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
     default:
         return 0;
     }
+}
+
+int __stdcall GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
+
+#ifdef _M_IX86
+static uintptr_t WxeCpuAffinity(u32 op, uintptr_t mask) { return wxe_call(0x2ef, op, mask, 0, 0); }
+#else
+DISPATCH_IMPORT uintptr_t WxeCpuAffinity(u32, uintptr_t);
+#endif
+static uintptr_t check_affinity(uintptr_t handle, uintptr_t current, uintptr_t mask) {
+    if (handle != current) {
+        SetLastError(6);
+        return 0;
+    }
+    uintptr_t previous = mask ? WxeCpuAffinity(current == UINTPTR_MAX ? 1 : 2, mask) : 0;
+    if (!previous) SetLastError(87);
+    return previous;
+}
+
+uintptr_t WIN(SetThreadAffinityMask, 8) SetThreadAffinityMask(uintptr_t thread, uintptr_t mask) {
+    return check_affinity(thread, UINTPTR_MAX - 1, mask);
+}
+
+int WIN(SetProcessAffinityMask, 8) SetProcessAffinityMask(uintptr_t process, uintptr_t mask) {
+    return check_affinity(process, UINTPTR_MAX, mask) != 0;
 }

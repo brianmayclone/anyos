@@ -114,6 +114,7 @@ impl Renderer {
             name: String::new(),
             seen: true,
             covered: false,
+            transparent: false,
             doc_x: x,
             doc_y: y,
             doc_w: w,

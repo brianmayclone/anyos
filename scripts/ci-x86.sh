@@ -12,7 +12,7 @@ mkdir -p build/ci-tests dist
 for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
             tests/{run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations}.rs \
-            tests/drivers/{notebook,intel_wlan}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
+            drivers/storage/ide/prd.rs tests/drivers/{notebook,intel_wlan}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
             system/utilities/taskmanager/tests/metrics.rs bin/avm/src/profile.rs kernel/src/fs/exfat/overwrite.rs \
             libs/libgpu_abi/src/lib.rs; do
     binary="build/ci-tests/$(basename "$file" .rs)"
@@ -28,14 +28,25 @@ cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o 
 build/ci-tests/windows_crt
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p asld --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
-cmake -S . -B build -G Ninja -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
+# Keep public media minimal until the matching source bundle is published.
+cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 font_header=$(find build/user-target -path '*/libwxecore-*/out/font.h' -print -quit)
 test -s "$font_header"
 cc -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
 build/ci-tests/windows_gdi
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log
-grep -q 'El Torito boot img' build/ci-tests/boot.log
+for firmware in BIOS UEFI; do
+    grep -Eq "El Torito boot img .* $firmware +y +none" build/ci-tests/boot.log
+done
+# Check the actual release medium even when the working sysroot has extra users.
+accounts=$(mktemp -d)
+trap 'chmod -R u+w "$accounts" && rm -rf "$accounts"' EXIT
+xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/USERS "$accounts/db" -extract /USERS "$accounts/homes"
+cmp "$accounts/db/PASSWD" build/iso-accounts/System/users/passwd
+cmp "$accounts/db/GROUP" build/iso-accounts/System/users/group
+test "$(cut -d: -f1 "$accounts/db/PASSWD")" = root
+test -z "$(find "$accounts/homes" -mindepth 1 -print -quit)"
 rm -f build/ci-tests/krnl64
 xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/KRNL64 build/ci-tests/krnl64
 bash scripts/export-store.sh dist/store "$version"

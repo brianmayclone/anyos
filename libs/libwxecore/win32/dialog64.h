@@ -3,6 +3,7 @@
 // Keep callbacks in the caller's thread and never hold the queue lock
 // across a dialog procedure or a round trip to anyUI.
 DISPATCH_IMPORT uintptr_t WxeGetParent(uintptr_t);
+DISPATCH_IMPORT int WxeReparentChild(uintptr_t, uintptr_t);
 
 uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
     enter();
@@ -13,8 +14,8 @@ uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
     return managed ? parent : WxeGetParent(h);
 }
 
-// Registered classes maintain their hierarchy in this process. Widget
-// transfers between native anyUI surfaces require host-side support.
+// Registered child windows share the native host of their root. Make
+// the native change first, without holding the process queue lock.
 uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     if (parent == 1) parent = 0;
     enter();
@@ -42,6 +43,17 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     }
     uintptr_t old = b->child_of ? b->child_of :
                     (b->style & 0x40000000 || b->parent == UINTPTR_MAX - 2) ? b->parent : 1;
+    if (b->proc && h >= 0x40000000 && h < 0x7ffe0000 && old != parent) {
+        u32 serial = b->serial;
+        leave();
+        if (!WxeReparentChild(h, parent)) return fail(50);
+        enter();
+        b = binding(h);
+        if (!b || b->serial != serial) {
+            leave();
+            return fail(1400);
+        }
+    }
     if (b->proc) {
         b->parent = parent;
         b->child_of = parent;
@@ -50,7 +62,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     leave();
     return old;
 }
-DISPATCH_IMPORT short GetKeyState(int);
+DISPATCH_IMPORT short WxeGetKeyState(int);
 DISPATCH_IMPORT uintptr_t GetNextDlgTabItem(uintptr_t, uintptr_t, int);
 DISPATCH_IMPORT uintptr_t GetFocus(void);
 DISPATCH_IMPORT uintptr_t SetFocus(uintptr_t);
@@ -61,6 +73,39 @@ uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_
 DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
+
+int WIN(ChangeWindowMessageFilterEx, 16)
+ChangeWindowMessageFilterEx(uintptr_t h, u32 message, u32 action, u32 *filter) {
+    (void)message;
+    if (action > 2 || (filter && filter[0] != 8)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (filter) filter[1] = 0;
+    if (!IsWindow(h)) {
+        SetLastError(1400);
+        return 0;
+    }
+    // WXE has no configurable cross-integrity message delivery. Never
+    // report that a requested exception to the filter was installed.
+    SetLastError(50);
+    return 0;
+}
+
+uintptr_t WIN(SendDlgItemMessageW, 20)
+SendDlgItemMessageW(uintptr_t dialog, int id, u32 message, uintptr_t w, uintptr_t l) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    return child ? SendMessageW(child, message, w, l) : 0;
+}
+u32 WIN(IsDlgButtonChecked, 8) IsDlgButtonChecked(uintptr_t dialog, int id) {
+    return (u32)SendDlgItemMessageW(dialog, id, 0xf0, 0, 0); // BM_GETCHECK
+}
+int WIN(CheckDlgButton, 12) CheckDlgButton(uintptr_t dialog, int id, u32 state) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    if (!child || state > 2) return 0;
+    SendMessageW(child, 0xf1, state, 0); // BM_SETCHECK
+    return SendMessageW(child, 0xf0, 0, 0) == state;
+}
 
 // The native bridge owns built-in widgets. Registered classes retain
 // their current style locally, separate from the creation snapshot.
@@ -107,12 +152,26 @@ static int disabled_target(uintptr_t h) {
     return 0;
 }
 
+short WIN(GetKeyState, 4) GetKeyState(int vk) {
+    if ((unsigned)vk >= 256) return 0;
+    if (vk == 1 || vk == 2 || (vk >= 0x10 && vk <= 0x12) || vk == 0x14)
+        return WxeGetKeyState(vk);
+    enter();
+    unsigned slot = queue_slot(me());
+    int down = slot < THREADS && queue_keys[slot][vk];
+    leave();
+    return down ? (short)0x8000 : 0;
+}
+
 int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
     if (!state) return fail(87);
-    // Keep in sync with KEY_STATE in kernel/src/syscall/windows/ui.rs.
-    // The WXE queue currently tracks mouse buttons and aggregate modifiers.
-    static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12};
-    __builtin_memset(state, 0, 256);
+    enter();
+    unsigned slot = queue_slot(me());
+    if (slot < THREADS) __builtin_memcpy(state, queue_keys[slot], 256);
+    else __builtin_memset(state, 0, 256);
+    leave();
+    // Buttons, aggregate modifiers and Caps Lock come from the native host.
+    static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12, 0x14};
     for (unsigned i = 0; i < sizeof keys; ++i) {
         short value = GetKeyState(keys[i]);
         state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);

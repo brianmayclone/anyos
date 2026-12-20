@@ -11,6 +11,7 @@ struct Paint {
     opacity: Option<i32>,
     background: Option<u32>,
     matched: bool,
+    visibility_changed: bool,
 }
 
 impl Paint {
@@ -112,6 +113,9 @@ impl WebView {
                 false
             }
         });
+        if updates.values().any(|paint| paint.visibility_changed) {
+            self.renderer.sync_control_opacity(root);
+        }
         self.renderer.refresh_paint_ranges(root, &ranges);
         if ranges
             .iter()
@@ -149,6 +153,7 @@ fn apply(
         let opacity = update.opacity.unwrap_or(bx.opacity);
         let background = update.background.unwrap_or(bx.bg_color);
         if bx.opacity != opacity || bx.bg_color != background {
+            update.visibility_changed |= (bx.opacity <= 0) != (opacity <= 0);
             bx.opacity = opacity;
             bx.bg_color = background;
             // Opacity animations create a stacking context for their duration.

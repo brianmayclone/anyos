@@ -1,84 +1,112 @@
 # App compatibility on anyOS
 
-[Linux · LXE](#linux-apps) · [Windows · WXE](#windows-apps) · [Android · AXE](#android-apps) · [Updating this page](#updating-this-page)
+[Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**Evidence reviewed on 19 December 2026.** These results come from individual x86-64 anyOS guest tests across several builds. Choose the edition of the app carefully. For example, LibreOffice Calc on Linux saved and reopened spreadsheets. The Windows build passed a version check.
+**59 app and platform combinations** · 33 Linux · 20 Windows · 6 Android
 
-| Test depth | What the test established |
-| --- | --- |
-| **Workflow** | A specific task succeeded. The result column describes exactly what was checked. |
-| **Launch** | A window appeared or a console program responded. |
-| **Install** | The package was installed. No usable window was confirmed. |
-| **Blocked** | Setup or startup stopped before the intended result. |
+Reviewed 20 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
-The [App Store badges](app-store.md#installing-software) describe the scope of testing for [catalog entries](../apps/store/catalog.tsv). A limited app can complete a useful task. Some tests use separately supplied installers, portable binaries or diagnostic configurations.
+Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
+
+| Mark | Installable | Usable |
+|:---:|---|---|
+| **✓** | The package or installer put the app in place on anyOS. | The task in the last column worked. Other features may be missing. |
+| **✗** | Setup hit a confirmed blocker. | A known failure prevented the task. |
+| **?** | Unverified, bundled, portable or supplied as an extracted directory. | Only startup was checked, or the result is still inconclusive. |
+
+A portable program can earn **? / ✓**. A working installer can earn **✓ / ✗**. Links lead to test procedures, results or open issues. The [Store catalog](../apps/store/catalog.tsv) describes availability separately. You may need to supply an installer, license or additional runtime.
 
 ## Linux apps
 
-**LXE · Beta testing** · [Setup and requirements](lxe/README.md#setting-up-lxe)
+**LXE · Beta** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)
 
-| App | Depth | Verified result | Limits |
-| --- | --- | --- | --- |
-| [LibreOffice Writer and Calc](../tests/compat/libreoffice.py) | Workflow | Saved and reopened an ODT document and a formula in both ODS and XLSX. [Calc retained the cell value when the selection moved](https://github.com/brianmayclone/anyos/issues/931). | [Spreadsheet checks](https://github.com/brianmayclone/anyos/issues/568) cover specific files. Complex workbooks and macros remain unverified. |
-| [Visual Studio Code 1.151.0](lxe/vendor-desktops.md) | Workflow | [Installed from Discover](https://github.com/brianmayclone/anyos/issues/700) under a standard account. Opened the editor, edited and saved text. | Startup can be slow. Extensions remain unverified. |
-| [Blender 3.4.1](../tests/compat/blender.py) | Workflow | Edited the scene in the viewport. Cycles rendered on the guest CPU. | The [tested setup](lxe/cli.md#blender) used llvmpipe. No GPU render was verified. |
-| [GIMP 2.10](lxe/cli.md#gimp) | Launch | Installed the Debian package and [opened an image](../assets/screenshots/anyos-gimp-lxe.png). | The initial plug-in scan can take time. |
-| [Inkscape](lxe/README.md#desktop-applications) | Workflow | Moved a rectangle, saved the SVG and checked the exported PNG pixels. | Complex documents and extensions remain untested. |
-| [Audacity](../tests/compat/audacity.py) | Workflow | Opened, played, cut and exported a PCM WAV. | [No microphone capture](lxe/cli.md#audacity). The plug-in helper can fault on exit. |
-| [Kdenlive](lxe/README.md#desktop-applications) | Workflow | Placed video and audio on the timeline and rendered H.264/AAC to MP4. | [Frame count](https://github.com/brianmayclone/anyos/issues/773) and [exit after export](https://github.com/brianmayclone/anyos/issues/774) need further checks. |
-| [DaVinci Resolve Free 21.2.2](lxe/README.md#davinci-resolve-free) | Workflow | Installed the vendor build, opened the [Full HD editor](../assets/screenshots/anyos-resolve-editor.png) and created a timeline that persisted after exit. | Requires the tested [shared GPU and Grid configuration](lxe/grid.md#davinci-resolve-free). [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export remain unverified. |
-| [KiCad](lxe/README.md#desktop-applications) | Workflow | Created a project, saved a two-pad PCB and rotated the board in 3D. | Component models and hardware acceleration remain unverified. |
-| [DB Browser for SQLite](lxe/README.md#desktop-applications) | Workflow | Imported CSV, ran SQL and read a committed row after restart. The integrity check passed. | Large imports and concurrent writers remain untested. |
-| [Chrome and Firefox ESR](../apps/store/catalog.tsv) | Workflow | Loaded local pages. Firefox accepted keyboard input. | Firefox reported reduced protection. These checks cover local content only. |
-| [Thunderbird](../apps/store/catalog.tsv) | Launch | Opened account setup. | Sending and receiving mail remain untested. |
-| [ChatGPT and Claude Desktop](lxe/vendor-desktops.md) | Install | Verified packages, Finder launchers and icons. | [Claude exited before opening a window. No ChatGPT window appeared during the test](https://github.com/brianmayclone/anyos/issues/20). |
-| [Minecraft Launcher](lxe/minecraft.md) | Launch | The launcher updated and reached sign-in. | Gameplay remains unverified. |
-| [Steam](https://github.com/brianmayclone/anyos/issues/81) | Launch | Reached the animated loading screen. | The helper timed out before sign-in. Gameplay remains unverified. |
+| Software | Platform | Installable | Usable | What worked or stopped the test |
+|---|---|:---:|:---:|---|
+| [0 A.D. 28](https://github.com/brianmayclone/anyos/issues/1185) | Linux · LXE | ? | ✓ | Played [Acropolis Bay](../assets/screenshots/anyos-0ad-lxe.png) and moved a worker with VirGL. [Edge artifacts](https://github.com/brianmayclone/anyos/issues/1327) were reported. |
+| [Audacity](../tests/compat/audacity.py) | Linux · LXE | ✓ | ✓ | Played, cut and exported PCM WAV. [Recording](lxe/cli.md#audacity) remains unverified. The plug-in helper can fault on exit. |
+| [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. The viewport used llvmpipe. |
+| [ChatGPT Desktop](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Verified the package and Finder launcher. No window appeared during the test. |
+| [Claude Desktop](lxe/vendor-desktops.md) | Linux · LXE | ✓ | ✗ | The official package installs. The process exits before opening a window. |
+| [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
+| [DB Browser for SQLite](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Imported CSV, ran SQL, reopened a committed row and checked database integrity. |
+| [feh](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Viewed images and navigated with the keyboard. |
+| [Firefox ESR](../assets/screenshots/anyos-firefox-lxe.png) | Linux · LXE | ✓ | ✓ | Loaded a local page and accepted keyboard input. Firefox reported reduced protection. |
+| [GIMP 2.10](lxe/cli.md#gimp) | Linux · LXE | ✓ | ✓ | [Opened an image](../assets/screenshots/anyos-gimp-lxe.png). Editing and export remain unverified. |
+| [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
+| [Inkscape](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Moved a rectangle, saved SVG and verified exported PNG pixels. |
+| [Kdenlive](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Rendered H.264 and AAC to MP4. [Frame count](https://github.com/brianmayclone/anyos/issues/773) and [exit after export](https://github.com/brianmayclone/anyos/issues/774) need further checks. |
+| [KiCad](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Saved a two-pad PCB and rotated it in 3D. |
+| [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
+| [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. |
+| [Microsoft Teams Web](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The Firefox shortcut installs. The page stayed blank or closed before sign-in. |
+| [Minecraft Launcher](lxe/minecraft.md) | Linux · LXE | ✓ | ? | Updated and reached sign-in. Gameplay remains unverified. |
+| [Mosaic Studio](../examples/compat/mosaic/) | Linux · LXE | ? | ✓ | Edited and saved a pixel-art scene in the sample app. |
+| [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The official Linux package installs. Slack exits before sign-in. |
+| [Steam](https://github.com/brianmayclone/anyos/issues/81) | Linux · LXE | ? | ✗ | Reached the animated loading screen. The helper timed out before sign-in. |
+| [Thunderbird](../assets/screenshots/anyos-thunderbird-lxe.png) | Linux · LXE | ✓ | ? | Account setup opened. Sending and receiving remain untested. |
+| [Visual Studio Code 1.151.0](https://github.com/brianmayclone/anyos/issues/700) | Linux · LXE | ✓ | ✓ | Installed from Discover as a standard user, edited and reopened a Python file. [Extensions remain unverified](lxe/vendor-desktops.md). |
+| [xloadimage](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Displayed an image through X11. |
 
-### Container tools
+### Developer and container tools
 
-Both tools have [Store entries](../apps/store/catalog.tsv). The [container tests](../tests/compat/linux_containers.py) distinguish pulling an image from running its payload.
-
-| Tool | Verified result | Limits |
-| --- | --- | --- |
-| [Podman 4.3.1](app-store.md#container-tools) | Pulled `hello-world` with VFS storage, retained the image across reboot and ran it with `--network none`. | [Default bridge creation](https://github.com/brianmayclone/anyos/issues/372) still blocks the normal run. |
-| [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Two diagnostic boots printed the `hello-world` greeting and returned zero using VFS and no bridge. | The test used a one-time version-check diagnostic. [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) still fails the Linux ABI check. |
+| Software | Platform | Installable | Usable | What worked or stopped the test |
+|---|---|:---:|:---:|---|
+| [Cargo](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Built and ran a Rust project offline. |
+| [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
+| [Geekbench 7](lxe/cli.md#geekbench-7) | Linux · LXE | ? | ✓ | CPU workloads ran. GPU availability depends on the driver. Online scores require uploading system details. |
+| [GitHub CLI](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Opened local help. Authenticated operations remain untested. |
+| [Node.js](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Ran JavaScript timers and local file operations. |
+| [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ? | ? | Java runtime smoke test only. |
+| [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Pulled hello-world with VFS storage, rebooted and [ran it offline](../tests/compat/linux_containers.py) with `--network none`. [Default bridge setup](https://github.com/brianmayclone/anyos/issues/372) is blocked. |
+| [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. |
+| [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. |
 
 ## Windows apps
 
-**WXE · Alpha testing** · [Run a Windows application](wxe/cli.md) · [Repeat the portable app tests](wxe/portable-apps.md)
+**WXE · Alpha** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
 
-| App | Depth | Verified result | Limits |
-| --- | --- | --- | --- |
-| [Mosaic Studio](../examples/compat/mosaic/) | Workflow | Edited the [same scene](../assets/screenshots/anyos-mosaic-windows.png) as the Linux build using the Windows executable. | This is an anyOS sample with a software renderer. |
-| [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Workflow | Compressed and extracted a Unicode filename with default threading. A separate reader checked every byte. | Console edition only. |
-| [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Workflow | Rendered two pages. Page Down, Home and End changed the visible page as expected. | Toolbar drawing is incomplete. [File watching](https://github.com/brianmayclone/anyos/issues/768) remains unverified. |
-| [Notepad++ 8.9.9.1](https://github.com/brianmayclone/anyos/issues/736) | Blocked | A separate run without optional plug-ins showed the first document tab. | The intact release stops at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). [Editor input](https://github.com/brianmayclone/anyos/issues/800) remains open. |
-| [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Blocked | Reached OLE Automation during startup. | Type library loading blocks a file comparison. |
-| [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Launch | The original console binary printed its version and exited successfully. | The Windows desktop workflow remains experimental. |
-| [GIMP 2.10.34](wxe/cli.md) | Launch | The console version check ran. | The GUI stops at DirectWrite initialization. |
-| [Microsoft Office x64](../tests/compat/windows_office.py) | Blocked | The German offline Click-to-Run deployment completed `INTEGRATE_INSTALL` and reported **100%** progress after the [registry fix](https://github.com/brianmayclone/anyos/issues/986). | The launcher returned zero. Background completion remains unverified. [Word](wxe/office.md#testing-word-and-excel-separately) shows its blue startup window and reports error 6. Excel exits without a workbook. PowerPoint reports insufficient resources after its splash screen. Outlook stops during MAPI initialization. |
-| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Blocked | The bootstrapper requested .NET Framework 4.7.2 or later. Separate prerequisite installers passed [cached-patch detection](https://github.com/brianmayclone/anyos/issues/714). | Both prerequisite runs reached a [PE32 memory allocation blocker](https://github.com/brianmayclone/anyos/issues/715). The IDE has not launched. |
+The Office installation marks refer to the **German x64 offline deployment**. [Click-to-Run](wxe/office.md) published the programs and a launcher run returned zero at 100%. Background completion and activation remain unverified. Teams uses a separate MSIX package.
+
+| Software | Platform | Installable | Usable | What worked or stopped the test |
+|---|---|:---:|:---:|---|
+| [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
+| [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
+| [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
+| [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
+| [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ? | Console version check passed. The desktop workflow remains unverified. |
+| [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the workbook. |
+| [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ✗ | Stops during MAPI initialization. |
+| [Microsoft PowerPoint](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the presentation. |
+| [Microsoft Teams](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ✗ | The extracted client passes [NCrypt checks](https://github.com/brianmayclone/anyos/issues/1531) and starts logging. No window appears. Guest registration remains unverified. |
+| [Microsoft Word](https://github.com/brianmayclone/anyos/issues/1202) | Windows · WXE | ✓ | ✗ | The ribbon and [File → Open](../assets/screenshots/anyos-word-open-wxe.png) appear. Opening DOCX, RTF and TXT still fails. |
+| [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
+| [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
+| [Notepad++ 8.9.9.1](https://github.com/brianmayclone/anyos/issues/736) | Windows · WXE | ? | ✗ | The intact release stops at [NppConverter](https://github.com/brianmayclone/anyos/issues/786). A separate run without optional plug-ins opened a tab. |
+| [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
+| [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
+| [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
+| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | The .NET Framework prerequisite reached a [PE32 allocation failure](https://github.com/brianmayclone/anyos/issues/715). |
+| [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |
+| [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✗ | ✗ | The installer detects the RTX 5090 through the test [Venus driver](https://github.com/brianmayclone/anyos/issues/1514). The Vulkan profile check still blocks installation. |
+| [Xonotic 0.8.6](https://github.com/brianmayclone/anyos/issues/1453) | Windows · WXE | ? | ✓ | Joined an [offline match](../assets/screenshots/anyos-xonotic-wxe.png), moved and fired with stereo output. Tested the extracted game with VirGL and updated WXE libraries. |
 
 ## Android apps
 
-**AXE · Experimental** · [Runtime and installation](axe/README.md)
+**AXE · Experimental** · [APK installation and launch profiles](axe/README.md)
 
-The Store can install a verified APK even when AXE has no matching launch profile. Google Play services are unavailable. **Use synthetic accounts only for authenticator tests.**
+AXE needs a matching runtime profile to launch an APK. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** The three F-Droid game tests used software graphics without networking or audio. Closing these games discards saves and settings.
 
-| App | Depth | Verified result | Limits |
-| --- | --- | --- | --- |
-| [Orbit](../tests/compat/axe_guest.py) | Workflow | Played the bundled APK, scored with pointer input, restored the window from the Dock and closed it. | Bundled native sample. |
-| [Aegis 3.4.3](../tests/compat/store_axe.py) | Launch | Installed the F-Droid build and opened an interactive empty vault. | Session data disappears on exit. |
-| [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Workflow | Completed onboarding and manual pairing with a synthetic account using the publisher’s APK. | The [encrypted local test profile](axe/2fas.md) has limited persistence. Camera pairing and cloud backup remain unverified. |
-| [Unciv 5.0.6](https://github.com/brianmayclone/anyos/issues/941) | Workflow | Selected a language, started Quickstart, generated a world and reached the tutorial. | Short offline session. |
-| [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Workflow | Recruited units, conquered territory and played a turn against the AI. | Tutorial session only. |
-| [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Workflow | Selected the warrior, moved and picked up a book. | Opening sequence only. |
-
-The [three F-Droid game tests](../tests/compat/store_unciv.py) used software graphics without audio or networking. **Closing the window discards saves and settings** for all three games.
+| Software | Platform | Installable | Usable | What worked or stopped the test |
+|---|---|:---:|:---:|---|
+| [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Android · AXE | ✓ | ✓ | Completed onboarding and manual pairing with a synthetic account. [Persistence is limited](axe/2fas.md). Camera pairing and backup remain unverified. |
+| [Aegis 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ? | Opened an interactive empty vault. Session data disappears on exit. |
+| [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
+| [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
+| [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
+| [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 
 ## Updating this page
 
-1. Reproduce the task on a [shared guest baseline](compat-vms.md). Record the resolved commit, app version, package source, graphics backend and any overlays or diagnostic flags in the tracking issue.
-2. Link the test or issue and describe the last observable result. Verify saved output by reopening it. For installers, check the final exit status and launch the installed application before claiming completion.
-3. Review the [Store catalog](../apps/store/catalog.tsv) and the relevant subsystem guide. Keep a stock configuration separate from diagnostic runs. Update the review date and retain any unresolved blocker.
+1. Reproduce the task on a [shared guest baseline](compat-vms.md). Record the commit, app version, package source, graphics backend and any extra drivers or diagnostic flags.
+2. [Find or open an issue](https://github.com/brianmayclone/anyos/issues). Describe the last successful action and the first failure. Keep credentials, private paths, raw logs and third-party packages out of the report.
+3. Update the two marks independently. Verify saved output by reopening it. Check the [Store catalog](../apps/store/catalog.tsv) and the subsystem guide for stale claims, then update the counts and review date.

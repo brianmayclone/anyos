@@ -356,6 +356,12 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 Some("__math__") => "Math",
                 Some("__json__") => "JSON",
                 Some("__error__") => "Error",
+                Some(super::native_typed_array::TYPED_ARRAY_TAG) => {
+                    super::native_typed_array::get_typed_array_info(&this)
+                        .map_or("Object", |(_, _, _, kind)| kind.name())
+                }
+                Some(super::native_typed_array::ARRAYBUFFER_TAG) => "ArrayBuffer",
+                Some(super::native_typed_array::DATAVIEW_TAG) => "DataView",
                 _ => "Object",
             }
         }
@@ -945,6 +951,11 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if matches!(args.first(), None | Some(JsValue::Null | JsValue::Undefined)) {
+        let err = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
     match args.first() {
         Some(v @ JsValue::Object(obj)) => {
             // Proxy receivers must dispatch through the getPrototypeOf trap
@@ -1394,6 +1405,11 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
 
 /// `Object.getOwnPropertyDescriptors(obj)`.
 pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if matches!(args.first(), None | Some(JsValue::Null | JsValue::Undefined)) {
+        let err = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
     let result = JsValue::new_object();
     match args.first() {
         Some(JsValue::Object(obj)) => {

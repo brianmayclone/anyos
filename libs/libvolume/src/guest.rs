@@ -12,7 +12,7 @@ pub fn inventory() -> Result<Vec<Device>> {
     let count = sys::disk_list(&mut records);
     let mut mounts = vec![0; 65536];
     let size = fs::list_mounts(&mut mounts) as usize;
-    if size >= mounts.len() - 1 {
+    if size == 0 || size >= mounts.len() - 1 {
         return Err("Cannot verify mounts.");
     }
     let list = decode(

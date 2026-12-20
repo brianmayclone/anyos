@@ -1,4 +1,4 @@
-// Both GDI backends currently expose the printable ASCII range. TEXTMETRICA
+// The ANSI range is limited to one byte per character. TEXTMETRICA
 // shares the eleven LONGs with TEXTMETRICW but the four WCHARs become bytes.
 typedef struct {
     int height, ascent, descent, internal, external, average, maximum, weight, overhang, aspect_x, aspect_y;
@@ -16,7 +16,7 @@ EXPORT int GetTextMetricsA(Handle dc, TextMetricsA *out) {
         return 0;
     *out = (TextMetricsA){m.height, m.ascent, m.descent, m.internal, m.external,
                          m.average, m.maximum, m.weight, m.overhang, m.aspect_x, m.aspect_y,
-                         m.first, m.last, m.fallback, m.space,
+                         m.first, m.last > 255 ? 255 : m.last, m.fallback, m.space,
                          m.italic, m.underlined, m.struck, m.family, m.charset, {0}};
     return 1;
 }

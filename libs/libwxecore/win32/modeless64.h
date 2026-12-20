@@ -157,7 +157,7 @@ CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
     return create_indirect(instance, ptr, parent, proc, param, 0);
 }
 
-DISPATCH_IMPORT int ShowWindow(uintptr_t, int);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
 void WIN(PostQuitMessage, 4) PostQuitMessage(int);
 
@@ -173,14 +173,15 @@ int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     return live ? 1 : fail(1400);
 }
 
-uintptr_t WIN(DialogBoxIndirectParamW, 20)
-DialogBoxIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
-                        WindowProc64 proc, uintptr_t param) {
+static uintptr_t modal_dialog(uintptr_t instance, const u8 *ptr, u32 resource_size,
+                              uintptr_t parent, WindowProc64 proc, uintptr_t param) {
     if (parent && !IsWindow(parent))
         return fail(1400);
     int restore = parent && IsWindowEnabled(parent);
     if (restore) EnableWindow(parent, 0);
-    uintptr_t h = create_indirect(instance, ptr, parent, proc, param, 1);
+    uintptr_t h = resource_size
+        ? create_dialog(instance, (Reader){ptr, resource_size, 0}, parent, proc, param, 1)
+        : create_indirect(instance, ptr, parent, proc, param, 1);
     uintptr_t result = UINTPTR_MAX;
     int shown = 0;
     while (h) {
@@ -215,4 +216,33 @@ DialogBoxIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
     }
     if (restore && IsWindow(parent)) EnableWindow(parent, 1);
     return result;
+}
+
+uintptr_t WIN(DialogBoxIndirectParamW, 20)
+DialogBoxIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                        WindowProc64 proc, uintptr_t param) {
+    return modal_dialog(instance, ptr, 0, parent, proc, param);
+}
+
+uintptr_t WIN(DialogBoxParamW, 20)
+DialogBoxParamW(uintptr_t instance, const u16 *key, uintptr_t parent,
+                WindowProc64 proc, uintptr_t param) {
+    u32 size = 0;
+    const u8 *ptr = (const u8 *)WxeFindResource(instance, 5, (uintptr_t)key, &size);
+    if (!ptr || !size || size > 1024 * 1024) {
+        fail(1814);
+        return UINTPTR_MAX;
+    }
+    return modal_dialog(instance, ptr, size, parent, proc, param);
+}
+
+int WIN(SetDlgItemTextW, 12) SetDlgItemTextW(uintptr_t dialog, int id, const u16 *text) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    return child && SendMessageW(child, 0x0c, 0, (uintptr_t)text);
+}
+
+u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(uintptr_t dialog, int id, u16 *out, int capacity) {
+    if (!out || capacity <= 0) return fail(87);
+    uintptr_t child = GetDlgItem(dialog, id);
+    return child ? (u32)SendMessageW(child, 0x0d, (u32)capacity, (uintptr_t)out) : 0;
 }

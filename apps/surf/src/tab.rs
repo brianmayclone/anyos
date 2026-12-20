@@ -403,7 +403,7 @@ pub(crate) struct DeferredFontRequest {
 
 #[derive(Clone)]
 pub(crate) struct InlineSvgCacheEntry {
-    pub(crate) node_id: usize,
+    pub(crate) input: Option<libwebview::inline_svg::PaintKey>,
     pub(crate) content_hash: u64,
 }
 
@@ -593,14 +593,17 @@ pub(crate) struct TabState {
     pub(crate) deferred_images_inflight: usize,
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
+    pub(crate) stylesheet_links: Vec<(usize, String)>,
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
-    pub(crate) inline_svg_cache: Vec<InlineSvgCacheEntry>,
+    pub(crate) inline_svg_cache: alloc::collections::BTreeMap<usize, InlineSvgCacheEntry>,
+    pub(crate) svg_sprites: crate::svg_sprites::SpriteStore,
     /// Number of JS console lines already mirrored to Surf's system log.
     pub(crate) js_console_logged_len: usize,
     /// True while DOM + JS runtime are detached and executing on the JS worker.
     pub(crate) js_worker_busy: bool,
     pub(crate) pending_pointer: alloc::collections::VecDeque<crate::callbacks::CanvasInput>,
+    pub(crate) pending_submit: Option<crate::callbacks::PendingSubmit>,
     pub(crate) pending_keys: Vec<(libanyui_client::KeyEvent, bool)>,
     pub(crate) timer_clock: crate::timer::TimerClock,
 }
@@ -645,12 +648,15 @@ impl TabState {
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
             deferred_images_inflight: 0,
+            stylesheet_links: Vec::new(),
             css_background_scan_pending: false,
-            inline_svg_cache: Vec::new(),
+            inline_svg_cache: alloc::collections::BTreeMap::new(),
+            svg_sprites: Default::default(),
             js_console_logged_len: 0,
             js_worker_busy: false,
             pending_pointer: alloc::collections::VecDeque::new(),
             pending_keys: Vec::new(),
+            pending_submit: None,
             timer_clock: crate::timer::TimerClock::default(),
         }
     }
@@ -748,6 +754,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     st.tabs[st.active_tab].js_console_logged_len = 0;
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
+    st.tabs[st.active_tab].pending_submit = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -801,6 +808,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     st.tabs[st.active_tab].js_console_logged_len = 0;
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
+    st.tabs[st.active_tab].pending_submit = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -832,6 +840,7 @@ fn navigate_file(path: &str, replace: bool) {
     let generation = crate::net_worker::new_generation();
     st.tabs[tab_idx].pending_keys.clear();
     st.tabs[tab_idx].pending_pointer.clear();
+    st.tabs[tab_idx].pending_submit = None;
     st.tabs[tab_idx].load_state.begin_navigation(generation, replace);
     st.tabs[tab_idx].js_worker_busy = false;
     st.tabs[tab_idx].js_console_logged_len = 0;
@@ -897,8 +906,10 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].image_request_aliases.clear();
     st.tabs[tab_idx].requested_iframe_snapshots.clear();
     st.tabs[tab_idx].deferred_images_inflight = 0;
+    st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].css_background_scan_pending = false;
     st.tabs[tab_idx].inline_svg_cache.clear();
+    st.tabs[tab_idx].svg_sprites.clear();
     st.tabs[tab_idx].webview.set_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
 

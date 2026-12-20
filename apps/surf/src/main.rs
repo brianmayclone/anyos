@@ -73,6 +73,7 @@ mod http;
 mod js_worker;
 mod net_worker;
 mod resources;
+mod svg_sprites;
 mod settings;
 mod tab;
 mod media;
@@ -123,7 +124,11 @@ const IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD: usize = 8;
 const MAX_DEFERRED_FONT_INFLIGHT: usize = 2;
 const DEFERRED_FONT_BATCH_SIZE: usize = 2;
 const MAX_BACKGROUND_RENDERS_PER_FLUSH: usize = 2;
-const SCRIPT_PUMP_DELAY_MS: u32 = 16;
+// A ready job runs on the JS worker. Yield to UI input between jobs,
+// but do not wait an entire frame for each script in a document.
+fn script_pump_delay_ms() -> u32 {
+    if scroll_interaction_hot() { 16 } else { 1 }
+}
 const IDLE_TILE_PRERENDER_MIN_DELAY_MS: u32 = 32;
 const JS_TIMER_CALLBACK_BUDGET: usize = 4;
 const RELAYOUT_FOLLOWUP_DELAY_MS: u32 = 16;
@@ -733,6 +738,7 @@ pub(crate) fn refresh_active_viewport_tiles() {
 fn resume_viewport_after_js(tab_index: usize) {
     callbacks::drain_pointer(tab_index);
     keyboard::drain(tab_index);
+    callbacks::drain_submit(tab_index);
     if state().active_tab != tab_index || scroll_interaction_hot() {
         return;
     }
@@ -998,10 +1004,10 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
         st.tabs[result.tab_index].js_worker_busy = false;
     }
     crate::surf_log!(
-        "[surf] finished {} script [{}]: {} exec_ms={}",
+        "[surf] finished {} script [{}] inline={} exec_ms={}",
         label,
         slot,
-        script_label,
+        script_label == "<inline>",
         result.exec_ms
     );
     mirror_new_js_console_lines(result.tab_index);
@@ -1034,6 +1040,9 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
             {
                 let st = state();
                 if result.tab_index < st.tabs.len() {
+                    let tab = &mut st.tabs[result.tab_index];
+                    let added = resources::queue_stylesheets(tab, &base_url, result.tab_index);
+                    tab.load_state.on_stylesheets_added(added);
                     if let Some(dom) = st.tabs[result.tab_index].webview.dom() {
                         resources::queue_images(dom, &base_url, result.tab_index, false);
                     }
@@ -1124,6 +1133,9 @@ fn finish_js_timer_job(
             {
                 let st = state();
                 if tab_index < st.tabs.len() {
+                    let tab = &mut st.tabs[tab_index];
+                    let added = resources::queue_stylesheets(tab, &base_url, tab_index);
+                    tab.load_state.on_stylesheets_added(added);
                     if let Some(dom) = st.tabs[tab_index].webview.dom() {
                         resources::queue_images(dom, &base_url, tab_index, false);
                     }
@@ -1465,7 +1477,7 @@ fn schedule_script_pump_for_tab(tab_index: usize) {
     if !script_work_pending_for_tab(tab_index) {
         return;
     }
-    st.script_pump_timer = ui_lib::set_timer(SCRIPT_PUMP_DELAY_MS, pump_script_tick);
+    st.script_pump_timer = ui_lib::set_timer(script_pump_delay_ms(), pump_script_tick);
 }
 
 fn schedule_script_pump() {
@@ -1473,7 +1485,7 @@ fn schedule_script_pump() {
     if st.script_pump_timer != 0 || !any_script_work_pending() {
         return;
     }
-    st.script_pump_timer = ui_lib::set_timer(SCRIPT_PUMP_DELAY_MS, pump_script_tick);
+    st.script_pump_timer = ui_lib::set_timer(script_pump_delay_ms(), pump_script_tick);
 }
 
 fn next_script_tab() -> Option<usize> {
@@ -2016,6 +2028,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             log_main_phase_elapsed("handle_nav_error", start_ms);
         }
         net_worker::FetchResult::CssDone {
+            source_order,
             tab_index,
             href,
             url,
@@ -2028,7 +2041,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
         } => {
             record_resource_completion(&url, body.len() as u64, timing, from_cache);
             let start_ms = anyos_std::sys::uptime_ms();
-            handle_css_done(tab_index, href, body, headers, parsed, generation);
+            handle_css_done(tab_index, href, body, headers, parsed, generation, source_order);
             log_main_phase_elapsed("handle_css_done", start_ms);
         }
         net_worker::FetchResult::ImageDone {
@@ -2116,8 +2129,8 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             if changed {
                 if let Some(frame) = child_frame {
                     let requested = ui::format_url(&url);
-                    if state().tabs[tab_index].webview.attach_child_frame(node_id, &src, &requested, frame) {
-                        crate::surf_log!("[surf] attached same-origin frame tab={} node={}", tab_index, node_id);
+                    if state().tabs[tab_index].webview.complete_frame_navigation(node_id, &src, &requested, frame) {
+                        crate::surf_log!("[surf] completed frame navigation tab={} node={}", tab_index, node_id);
                         schedule_js_runtime_timer();
                     }
                 }
@@ -2482,7 +2495,9 @@ fn handle_nav_done(
     st.tabs[tab_idx].favicon_h = 0;
     st.tabs[tab_idx].requested_favicon_url.clear();
     st.tabs[tab_idx].css_background_scan_pending = false;
+    st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].inline_svg_cache.clear();
+    st.tabs[tab_idx].svg_sprites.clear();
 
     // Set URL and cookies on the JS runtime before rendering.
     st.tabs[tab_idx].webview.set_url(&url_str);
@@ -2509,6 +2524,7 @@ fn handle_nav_done(
     st.tabs[tab_idx].webview.js_runtime().set_same_origin_get(&url_str, http::script_get);
     st.tabs[tab_idx].webview.js_runtime().set_cacheable_same_origin_get(http::cached_script_get);
     st.tabs[tab_idx].webview.js_runtime().set_script_transport(&url_str, http::script_request);
+    st.tabs[tab_idx].webview.js_runtime().set_xhr_worker(net_worker::submit_xhr);
     crate::surf_log!(
         "[surf] html parsed: tab={} title_present={} dom_present={}",
         tab_idx,
@@ -2562,7 +2578,7 @@ fn handle_nav_done(
     // hundreds of images block external scripts in the single network worker.
     let pending_stylesheet_count = if let Some(dom) = st.tabs[tab_idx].webview.dom() {
         resources::queue_favicon(dom, &base_url, tab_idx);
-        let css_count = resources::queue_stylesheets(dom, &base_url, tab_idx);
+        let css_count = resources::queue_stylesheets(&mut st.tabs[tab_idx], &base_url, tab_idx);
         css_count
     } else {
         0
@@ -2672,6 +2688,9 @@ fn handle_nav_done(
     log_tab_load_state(tab_idx, "after_queue_images");
 
     if pending_stylesheet_count == 0 {
+        // With only inline CSS there is no stylesheet completion callback.
+        // Discover CSS images after the first style resolution in this case.
+        st.tabs[tab_idx].css_background_scan_pending = true;
         request_render(tab_idx, RenderWork::Layout, RenderSchedule::Immediate);
     }
 
@@ -2716,6 +2735,7 @@ fn handle_css_done(
     headers: String,
     parsed: Option<net_worker::DecodedCss>,
     generation: u32,
+    source_order: Vec<usize>,
 ) {
     let st = state();
     if tab_index >= st.tabs.len() {
@@ -2759,13 +2779,10 @@ fn handle_css_done(
         debug_text_prefix(&css_text, 120)
     );
 
-    if let Some(parsed) = parsed {
-        st.tabs[tab_index]
-            .webview
-            .add_parsed_stylesheet(parsed.sheet);
-    } else {
-        st.tabs[tab_index].webview.add_stylesheet(&css_text);
-    }
+    let mut sheet = parsed.map(|p| p.sheet)
+        .unwrap_or_else(|| libwebview::css::parse_stylesheet(&css_text));
+    sheet.source_order = source_order.clone();
+    st.tabs[tab_index].webview.add_parsed_stylesheet(sheet);
     crate::surf_log!("[surf] applied CSS: {}", href);
 
     // Process @import URLs from the newly added stylesheet.
@@ -2786,9 +2803,13 @@ fn handle_css_done(
         st.tabs[tab_index]
             .load_state
             .on_stylesheets_added(imports.len());
-        for import_url in imports {
+        for (index, import_url) in imports.into_iter().enumerate() {
+            let mut path = source_order.clone();
+            path.pop();
+            path.extend_from_slice(&[index, usize::MAX]);
             let resolved = crate::http::resolve_url(&base_url, &import_url);
             crate::net_worker::submit(crate::net_worker::FetchRequest::Css {
+                source_order: path,
                 tab_index,
                 href: String::from(import_url.as_str()),
                 url: resolved,
@@ -2920,7 +2941,7 @@ fn handle_image_done(
     src: String,
     url: http::Url,
     encoded_len: usize,
-    _body: Vec<u8>,
+    body: Vec<u8>,
     headers: String,
     decoded_raster: Option<net_worker::DecodedRaster>,
     priority: net_worker::ImagePriority,
@@ -2942,6 +2963,16 @@ fn handle_image_done(
         image_priority_name(priority),
         generation
     );
+
+    if let Some(sprite) = src.strip_prefix(svg_sprites::PREFIX) {
+        let tab = &mut st.tabs[tab_index];
+        if tab.svg_sprites.finish(sprite, body) {
+            if let Some(base) = tab.current_url.clone() {
+                return resources::queue_inline_svgs(&tab.webview, &base, tab_index);
+            }
+        }
+        return false;
+    }
 
     if resources::is_favicon_src(&src) {
         if let Some(decoded_raster) = decoded_raster {

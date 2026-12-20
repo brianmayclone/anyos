@@ -2,6 +2,14 @@
 //! deadline covers every window, with no callbacks or per-widget timers.
 const FRAME_MS: u32 = 16;
 
+#[inline]
+pub(crate) fn enabled() -> bool {
+    #[cfg(target_os = "none")]
+    unsafe { core::ptr::read_volatile(0x0400_001c as *const u32) & 4 == 0 }
+    #[cfg(not(target_os = "none"))]
+    { true }
+}
+
 #[derive(Default)]
 pub struct Clock {
     last: Option<u32>,
@@ -67,7 +75,7 @@ impl Tween {
     pub fn advance(&mut self, now: u32, on: bool, duration_ms: u16) -> Step {
         let old = self.current;
         let target = on as u8 * 255;
-        if !self.initialized || duration_ms == 0 {
+        if !self.initialized || duration_ms == 0 || !enabled() {
             self.snap(on);
         } else if target != self.to {
             self.start_ms = now;
@@ -101,7 +109,7 @@ pub struct Interaction {
 
 impl Interaction {
     pub fn advance(&mut self, now: u32, hovered: bool, pressed: bool, disabled: bool) -> Step {
-        let duration = if disabled { 0 } else { 112 };
+        let duration = if disabled { 0 } else if hovered { 88 } else { 120 };
         self.hover
             .advance(now, hovered && !disabled, duration)
             .merge(self.press.advance(

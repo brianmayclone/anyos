@@ -165,3 +165,17 @@ fn persistent_writers_never_reuse_stale_gpu_storage() {
     assert_eq!(buf.flush(25, 1), Err(GL_INVALID_VALUE));
     assert!(!buf.busy());
 }
+
+#[test]
+fn staging_fits_hd_and_preserves_fragmented_fallbacks() {
+    let hd = 1920 * 1080 * 4;
+    let large = surface::staging_candidates(1 << 18);
+    let small = surface::staging_candidates((1 << 18) - 1);
+    assert_eq!(small, &[512, 128, 16]);
+    assert!(large.ends_with(small));
+    assert_eq!(surface::stripe_layout(1920, 1080, hd, large[0] * 4096), Some((7680, 1080)));
+    for pages in large {
+        let (pitch, rows) = surface::stripe_layout(1920, 1080, hd, pages * 4096).unwrap();
+        assert!(rows > 0 && pitch * rows <= pages * 4096);
+    }
+}

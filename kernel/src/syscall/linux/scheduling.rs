@@ -15,7 +15,7 @@ pub(super) fn priority_bound(policy: i32, maximum: bool) -> u64 {
     }
 }
 
-fn target(pid: i32) -> Result<u32, i32> {
+pub(super) fn target(pid: i32) -> Result<u32, i32> {
     match pid {
         0 => Ok(scheduler::current_tid()),
         1.. => scheduler::linux_pid_native(pid as u32).ok_or(ESRCH),

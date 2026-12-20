@@ -1071,6 +1071,18 @@ impl CapturedCell {
         Ok(value)
     }
 
+    pub(crate) fn scanned_length(&self) -> Option<usize> {
+        let cached = self.receiver.borrow();
+        let receiver = cached.as_ref()?.borrow();
+        if let Some(data) = &receiver.buffer_data {
+            return Some(data.borrow().len() / 2);
+        }
+        match receiver.primitive_value.as_deref()? {
+            JsValue::String(s) => Some(s.len()),
+            _ => None,
+        }
+    }
+
     /// Private VM receiver, used only with unmodified native string methods.
     pub(crate) fn string_receiver(&self) -> Option<JsValue> {
         let value = self.borrow();
@@ -1082,6 +1094,12 @@ impl CapturedCell {
         let snapshot = cached.get_or_insert_with(|| {
             let tag = if text.is_ascii() { "StringScanASCII" } else { "StringScanUTF16" };
             let mut receiver = JsObject::with_tag(tag);
+            // Only private scan receivers carry this UTF-16 byte buffer.
+            // Keep the original text for slice and avoid encoding ASCII.
+            if tag == "StringScanUTF16" {
+                let bytes = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                receiver.buffer_data = Some(Rc::new(RefCell::new(bytes)));
+            }
             receiver.primitive_value = Some(Box::new(value.clone()));
             Rc::new(RefCell::new(receiver))
         });
@@ -1102,6 +1120,8 @@ pub struct JsFunction {
     /// Arguments pre-bound via `Function.prototype.bind()` — prepended to
     /// the actual call arguments (ES2023 §10.4.1.1 [[Call]]).
     pub bound_args: Vec<JsValue>,
+    /// Original constructor for [[Construct]]. Nested binds flatten their argument prefix.
+    pub bound_target: Option<Rc<RefCell<JsFunction>>>,
     /// Captured upvalue cells — shared `Rc<CapturedCell>` for each closed-over variable.
     pub upvalues: Vec<Rc<CapturedCell>>,
     /// Captured `with`-scope chain at function creation time.
@@ -1440,6 +1460,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1456,6 +1477,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1476,6 +1498,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1492,6 +1515,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,

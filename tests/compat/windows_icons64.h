@@ -94,3 +94,43 @@ int test_notify_click(void) {
     uintptr_t (*icon)(uintptr_t, const uint16_t *) = GetProcAddress(user, "LoadIconW");
     return icon && test_icon_classes(user, module, icon(module, (const uint16_t *)101), 0, 1);
 }
+
+// Exercise both icon planes and the composed result on an independent DC.
+static int test_icon_pixels(void) {
+    uintptr_t module = GetModuleHandleA(0), user = LoadLibraryA("user32.dll");
+    uintptr_t common = LoadLibraryA("comctl32.dll"), gdi = LoadLibraryA("gdi32.dll");
+    uintptr_t (*load)(uintptr_t,const uint16_t *,unsigned,int,int,unsigned) =
+        GetProcAddress(user, "LoadImageW");
+    int (*destroy)(uintptr_t) = GetProcAddress(user, "DestroyIcon");
+    int (*draw)(uintptr_t,int,int,uintptr_t,int,int,unsigned,uintptr_t,unsigned) =
+        GetProcAddress(user, "DrawIconEx");
+    int (*normal)(uintptr_t,int,int,uintptr_t) = GetProcAddress(user, "DrawIcon");
+    uintptr_t (*list)(int,int,unsigned,int,int) = GetProcAddress(common, "ImageList_Create");
+    int (*add)(uintptr_t,int,uintptr_t) = GetProcAddress(common, "ImageList_ReplaceIcon");
+    int (*render)(uintptr_t,int,uintptr_t,int,int,unsigned) = GetProcAddress(common, "ImageList_Draw");
+    int (*drop_list)(uintptr_t) = GetProcAddress(common, "ImageList_Destroy");
+    uintptr_t (*new_dc)(uintptr_t) = GetProcAddress(gdi, "CreateCompatibleDC");
+    uintptr_t (*bitmap)(uintptr_t,int,int) = GetProcAddress(gdi, "CreateCompatibleBitmap");
+    uintptr_t (*select)(uintptr_t,uintptr_t) = GetProcAddress(gdi, "SelectObject");
+    int (*del)(uintptr_t) = GetProcAddress(gdi, "DeleteObject");
+    int (*del_dc)(uintptr_t) = GetProcAddress(gdi, "DeleteDC");
+    unsigned (*pixel)(uintptr_t,int,int) = GetProcAddress(gdi, "GetPixel");
+    if (!load || !destroy || !draw || !normal || !list || !add || !render || !drop_list ||
+        !new_dc || !bitmap || !select || !del || !del_dc || !pixel) return 1;
+    uintptr_t dc = new_dc(0), bm = bitmap(dc, 8, 8), old = select(dc,bm);
+    uintptr_t icon = load(module, L"APPICON", 1, 2, 2, 0);
+    uintptr_t mask = load(module, L"APPICON", 1, 1, 1, 0);
+    if (!old || !icon || !mask || !draw(dc,1,1,icon,4,4,0,0,3) ||
+        pixel(dc,1,1) != 0x101820 || pixel(dc,4,1) != 0xff8000 ||
+        pixel(dc,1,4) != 0x00ff00 || pixel(dc,4,4) != 0x563412 || pixel(dc,5,4)) return 2;
+    if (!draw(dc,-1,0,icon,0,0,0,0,3) || pixel(dc,0,0) != 0xff8000 ||
+        !draw(dc,0,0,mask,0,0,0,0,3) || pixel(dc,0,0) != 0xff8000 ||
+        !draw(dc,0,0,mask,0,0,0,0,1) || pixel(dc,0,0) != 0xffffff ||
+        !draw(dc,0,0,icon,0,0,0,0,2) || pixel(dc,0,0) != 0x203040) return 3;
+    uintptr_t icons = list(2,2,0x20,1,1);
+    if (!icons || add(icons,-1,icon) || !destroy(icon) || !destroy(mask) ||
+        draw(dc,0,0,icon,2,2,0,0,3) || !render(icons,0,dc,6,6,1) ||
+        pixel(dc,7,7) != 0x563412 || !drop_list(icons) || render(icons,0,dc,0,0,1)) return 4;
+    if (select(dc,old) != bm || !del(bm) || !del_dc(dc)) return 5;
+    return 0;
+}

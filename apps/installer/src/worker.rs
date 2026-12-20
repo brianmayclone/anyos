@@ -10,6 +10,8 @@ use crate::helpers::{devices, fix_case};
 use crate::script::{self, StepAction};
 use crate::state::*;
 
+mod runtimes;
+
 struct CopyStats {
     files: u32,
     dirs: u32,
@@ -69,7 +71,7 @@ fn log_raw(line: &str) {
 
 fn set_phase(text: &str) {
     unsafe {
-        ui::marshal_set_text(PHASE_LABEL_ID, text);
+        ui::marshal_set_text(PHASE_LABEL_ID, anyos_std::i18n::t(text));
     }
 }
 
@@ -135,7 +137,7 @@ pub fn install_worker() {
         fail("No destination was confirmed.");
         return;
     };
-    if crate::helpers::is_uefi_boot() || !crate::helpers::detect_disks().contains(reviewed) {
+    if !crate::helpers::detect_disks().contains(reviewed) {
         fail("The destination changed. No files were written.");
         return;
     }
@@ -189,6 +191,9 @@ pub fn install_worker() {
 
         match &step.action {
             StepAction::Bootloader => {
+                if reviewed.efi.is_some() {
+                    continue;
+                }
                 if mode == 1 {
                     log("  Skipped (partition install)");
                     continue;
@@ -201,6 +206,14 @@ pub fn install_worker() {
                 log("  Bootloader written to MBR");
             }
             StepAction::Partition => {
+                if let Some(dest) = reviewed.efi {
+                    if let Err(e) = install_efi(reviewed, dest) {
+                        fail(e);
+                        return;
+                    }
+                    log("  Created private EFI and system partitions");
+                    continue;
+                }
                 if mode == 1 {
                     log("  Skipped (partition install)");
                     continue;
@@ -344,8 +357,26 @@ pub fn install_worker() {
                 log("  boot.cfg written");
             }
             StepAction::Finish => {
+                set_phase("Preparing applications");
+                if let Err(message) = runtimes::prepare(pct) {
+                    fail(message);
+                    return;
+                }
                 if !installed_files_exist("/mnt/target") {
                     fail("Missing system files. Check the installation log.");
+                    return;
+                }
+                let lang = LANG_CODES[LANGUAGE.load(Ordering::Acquire) as usize];
+                let layout = format!("{}", anyos_std::kbd::get_layout());
+                if fs::write_bytes("/mnt/target/System/settings/language.conf", lang.as_bytes())
+                    .is_err()
+                    || fs::write_bytes(
+                        "/mnt/target/System/settings/keyboard.conf",
+                        layout.as_bytes(),
+                    )
+                    .is_err()
+                {
+                    fail("Cannot save language and keyboard settings.");
                     return;
                 }
                 if DIRECTORY_SETUP.load(Ordering::Acquire)
@@ -460,7 +491,11 @@ fn log_upgrade_stats(stats: ApplyStats) {
 // ── Disk helpers ───────────────────────────────────────────────────────────
 
 fn present(path: &str) -> bool {
-    fs::stat(path, &mut [0u32; 7]) == 0
+    let ok = fs::stat(path, &mut [0u32; 7]) == 0;
+    if !ok {
+        log_raw(&format!("Required file unavailable: {}", path));
+    }
+    ok
 }
 
 fn installed_files_exist(prefix: &str) -> bool {
@@ -485,6 +520,23 @@ fn mount_target(id: u32) -> bool {
 
 // Resolve new partitions by geometry, never just by enumeration order.
 // Both formatters are shared with Disk Utility and check their disk writes.
+fn install_efi(
+    d: &crate::target::DiskEntry,
+    dest: libvolume::table::installer::Destination,
+) -> libvolume::Result<()> {
+    let mut raw = crate::helpers::raw(d)?;
+    let esp = fs::read_to_vec("/esp.img").map_err(|_| "Cannot load the EFI boot volume.")?;
+    let mut ids = [[0u8; 16]; 3];
+    for id in &mut ids {
+        if sys::random(id) != 16 {
+            return Err("Cannot generate partition identifiers.");
+        }
+        id[7] = (id[7] & 15) | 0x40;
+        id[8] = (id[8] & 63) | 128;
+    }
+    libvolume::table::installer::prepare_install(&raw, dest, esp, ids)?.apply(&mut raw)
+}
+
 fn format_target(d: &crate::target::DiskEntry) -> Result<u32, &'static str> {
     let dual = d.supports_corefs() && SYSTEM_FS.load(Ordering::Acquire) == SYSTEM_FS_COREFS;
     let (id, extra) = if d.partition_index.is_some() {
@@ -495,34 +547,48 @@ fn format_target(d: &crate::target::DiskEntry) -> Result<u32, &'static str> {
             return Err("Could not read the new partition table.");
         }
         let parts = devices();
-        let find = |idx, start, size| {
-            parts
+        if let Some(dest) = d.efi {
+            let esp = libvolume::table::installer::ESP_SECTORS;
+            let part = parts
                 .iter()
                 .find(|p| {
                     p.disk_id == d.disk_id
-                        && p.partition_index == Some(idx)
-                        && p.start_lba == start
-                        && p.size_sectors == size
+                        && p.partition_index.is_some()
+                        && p.start_lba == dest.start + esp
+                        && p.size_sectors == dest.sectors - esp
                 })
-                .map(|p| p.device_id)
-        };
-        let tail = if dual {
-            corefs_mib_to_sectors(SYSTEM_FS_COREFS_SIZE_MIB.load(Ordering::Acquire)) as u64
+                .ok_or("Could not verify the new GPT system partition.")?;
+            (part.device_id, None)
         } else {
-            0
-        };
-        let start = PARTITION_START as u64;
-        let id = find(0, start, d.size_sectors - start - tail)
-            .ok_or("Could not verify the new system partition.")?;
-        let extra = if dual {
-            Some(
-                find(1, d.size_sectors - tail, tail)
-                    .ok_or("Could not verify the CoreFS partition.")?,
-            )
-        } else {
-            None
-        };
-        (id, extra)
+            let find = |idx, start, size| {
+                parts
+                    .iter()
+                    .find(|p| {
+                        p.disk_id == d.disk_id
+                            && p.partition_index == Some(idx)
+                            && p.start_lba == start
+                            && p.size_sectors == size
+                    })
+                    .map(|p| p.device_id)
+            };
+            let tail = if dual {
+                corefs_mib_to_sectors(SYSTEM_FS_COREFS_SIZE_MIB.load(Ordering::Acquire)) as u64
+            } else {
+                0
+            };
+            let start = PARTITION_START as u64;
+            let id = find(0, start, d.size_sectors - start - tail)
+                .ok_or("Could not verify the new system partition.")?;
+            let extra = if dual {
+                Some(
+                    find(1, d.size_sectors - tail, tail)
+                        .ok_or("Could not verify the CoreFS partition.")?,
+                )
+            } else {
+                None
+            };
+            (id, extra)
+        }
     };
     let run = |path: &str, id: u8, label: &str| {
         let tid = process::spawn(path, &format!("{} --device {} --label {}", path, id, label));

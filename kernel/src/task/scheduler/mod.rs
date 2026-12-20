@@ -36,6 +36,9 @@ mod fork;
 mod fpu;
 mod lifecycle;
 mod perm;
+pub(crate) mod affinity;
+mod tid_cache;
+mod core_class;
 mod priority;
 pub(crate) mod resources;
 mod run_queue;
@@ -135,13 +138,6 @@ fn clamp_priority(priority: u8, context: &str) -> u8 {
 // =============================================================================
 
 static SCHEDULER: Spinlock<Option<Scheduler>> = Spinlock::new(None);
-
-/// TID → index hash cache. 1024 slots with multiplicative hash + linear probing.
-/// Larger table (4x) reduces collisions; linear probing (up to 4 probes)
-/// catches collisions that the old 256-slot table missed entirely.
-/// Only accessed under the SCHEDULER lock — no synchronization needed.
-const TID_CACHE_SIZE: usize = 1024;
-static mut TID_INDEX_CACHE: [(u32, usize); TID_CACHE_SIZE] = [(0, 0); TID_CACHE_SIZE];
 
 // =============================================================================
 // Per-CPU atomics (lock-free, read by ISR/panic handlers)
@@ -603,7 +599,13 @@ fn periodic_maintenance_due(next_tick: &AtomicU32, now: u32, interval_ticks: u32
         .is_ok()
 }
 
-pub(super) fn note_sleeper_deadline(wake_at: u32) {
+pub(super) fn arm_sleeper(thread: &mut Thread, wake_at: u32) {
+    thread.short_timeout = run_queue::short_timeout(crate::arch::hal::timer_current_ticks(), wake_at);
+    thread.wake_at_tick = Some(wake_at);
+    note_sleeper_deadline(wake_at);
+}
+
+fn note_sleeper_deadline(wake_at: u32) {
     loop {
         if !SLEEPER_WAKE_ARMED.load(Ordering::Acquire) {
             NEXT_SLEEPER_WAKE_TICK.store(wake_at, Ordering::Relaxed);
@@ -664,6 +666,28 @@ static PER_CPU_CONTENDED_BUSY: [AtomicU32; MAX_CPUS] = {
 /// original mode until the owning CPU can acquire the scheduler lock.
 static CONTENDED_USER: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 
+/// When local timers fire together, one failed try_lock can cost a full
+/// time slice. On a busy CPU poll the owner read-only for a bounded time,
+/// then make at most one more atomic attempt. Never wait for our own CPU.
+#[inline]
+fn timer_scheduler_lock(
+    cpu: usize,
+) -> Option<crate::sync::spinlock::SpinlockGuard<'static, Option<Scheduler>>> {
+    if let Some(guard) = SCHEDULER.try_lock() {
+        return Some(guard);
+    }
+    if !PER_CPU_HAS_THREAD[cpu].load(Ordering::Relaxed) || SCHEDULER.is_held_by_cpu(cpu as u32) {
+        return None;
+    }
+    for _ in 0..48 {
+        if !SCHEDULER.is_locked() {
+            return SCHEDULER.try_lock();
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
 fn note_contended(cpu: usize, user: bool) {
     if user {
         CONTENDED_USER[cpu].fetch_add(1, Ordering::Relaxed);
@@ -678,8 +702,18 @@ fn timer_from_user(cpu: usize) -> bool {
     { let _ = cpu; false } // User IRQs use schedule_tick_from_user_irq.
 }
 
-fn charge_missed(thread: &mut Thread, cpu: usize, missed: u32) {
+/// Only the owning CPU writes its counters. Both dispatch paths drain them
+/// with local interrupts disabled. Avoid dirtying a shared cache line on
+/// every context switch when the preceding timer tick acquired the lock.
+#[inline]
+fn drain_missed(cpu: usize, outgoing: Option<&mut Thread>) {
+    if PER_CPU_CONTENDED_BUSY[cpu].load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let missed = PER_CPU_CONTENDED_BUSY[cpu].swap(0, Ordering::Relaxed);
     let user = CONTENDED_USER[cpu].swap(0, Ordering::Relaxed).min(missed);
+    // Clear both counters together even if no live owner remains.
+    let Some(thread) = outgoing else { return };
     let system = missed - user;
     thread.cpu_ticks = thread.cpu_ticks.wrapping_add(missed);
     #[cfg(target_arch = "x86_64")]
@@ -964,6 +998,7 @@ pub struct Scheduler {
     /// All threads known to the scheduler (any state).
     /// Slab-allocated for pointer stability across Vec resizes.
     threads: Vec<ThreadBox>,
+    tid_cache: tid_cache::TidCache,
     /// Per-CPU state: current thread + priority queue.
     per_cpu: Vec<PerCpuState>,
     /// Per-CPU idle thread TIDs. Always valid — never reaped.
@@ -1064,6 +1099,7 @@ impl Scheduler {
 
         let mut sched = Scheduler {
             threads: Vec::with_capacity(128),
+            tid_cache: tid_cache::TidCache::new(),
             per_cpu,
             idle_tid: [0; MAX_CPUS],
         };
@@ -1079,51 +1115,19 @@ impl Scheduler {
     /// O(1) via hash cache with linear probing (up to 4 probes), O(n) fallback.
     #[inline]
     fn find_idx(&self, tid: u32) -> Option<usize> {
-        if tid == 0 {
-            return None;
-        }
-        // Multiplicative hash for better distribution across 1024 slots
-        let base_slot = (tid.wrapping_mul(2654435761) as usize) & (TID_CACHE_SIZE - 1);
-
-        // Fast path: check hash cache with linear probing (up to 4 probes)
-        for probe in 0..4 {
-            let slot = (base_slot + probe) & (TID_CACHE_SIZE - 1);
-            let (cached_tid, cached_idx) = unsafe { TID_INDEX_CACHE[slot] };
-            if cached_tid == tid
-                && cached_idx < self.threads.len()
-                && self.threads[cached_idx].tid == tid
-            {
-                return Some(cached_idx);
-            }
-            if cached_tid == 0 {
-                break; // Empty slot → no point probing further
-            }
-        }
-        // Slow path: linear scan + populate cache
-        if let Some(idx) = self.threads.iter().position(|t| t.tid == tid) {
-            // Insert into first available probe slot
-            for probe in 0..4 {
-                let slot = (base_slot + probe) & (TID_CACHE_SIZE - 1);
-                if unsafe { TID_INDEX_CACHE[slot] }.0 == 0 || probe == 3 {
-                    unsafe {
-                        TID_INDEX_CACHE[slot] = (tid, idx);
-                    }
-                    break;
-                }
-            }
-            return Some(idx);
-        }
-        None
+        self.tid_cache.find(&self.threads, tid, |t| t.tid)
     }
 
-    /// Invalidate all TID cache entries (called after swap_remove in reap).
     #[inline]
-    fn invalidate_tid_cache(&mut self) {
-        unsafe {
-            for slot in TID_INDEX_CACHE.iter_mut() {
-                *slot = (0, 0);
-            }
-        }
+    fn thread_by_tid(&self, tid: u32) -> Option<&Thread> {
+        let idx = self.find_idx(tid)?;
+        Some(self.threads[idx].as_ref())
+    }
+
+    #[inline]
+    fn thread_by_tid_mut(&mut self, tid: u32) -> Option<&mut Thread> {
+        let idx = self.find_idx(tid)?;
+        Some(self.threads[idx].as_mut())
     }
 
     /// Get index of the current thread on the given CPU.
@@ -1243,7 +1247,6 @@ impl Scheduler {
             }
         };
         self.threads.push(thread);
-        self.invalidate_tid_cache();
         let idx = self.threads.len() - 1;
 
         if old_tid != 0 {
@@ -1356,7 +1359,7 @@ impl Scheduler {
             if t.is_idle || self.is_idle_tid(t.tid) || t.critical || t.affinity_cpu != busiest_cpu {
                 continue;
             }
-            if t.state == ThreadState::Ready && t.priority <= victim_pri && !self.migration_pinned(idx) {
+            if t.cpu_mask & (1 << lightest_cpu) != 0 && t.state == ThreadState::Ready && t.priority <= victim_pri && !self.migration_pinned(idx) {
                 victim_idx = Some(idx);
                 victim_pri = t.priority;
             }
@@ -1366,7 +1369,7 @@ impl Scheduler {
             #[cfg(target_arch = "x86_64")]
             if crate::memory::numa::node_count() > 1 {
                 lightest_cpu = Self::choose_lightest(n_cpus, 0, Some(busiest_cpu), |cpu| {
-                    aff_count[cpu] as usize
+                    if self.threads[idx].cpu_mask & (1 << cpu) == 0 { usize::MAX } else { aff_count[cpu] as usize }
                 });
             }
             let tid = self.threads[idx].tid;
@@ -1394,8 +1397,6 @@ impl Scheduler {
             };
 
             if timer_tick_reached(current_tick, wake_tick) {
-                let tid = self.threads[idx].tid;
-                let pri = self.threads[idx].priority;
                 let target_cpu = self.ready_cpu_for_thread(idx);
                 self.threads[idx].state.set(ThreadState::Ready);
                 self.threads[idx].wake_at_tick = None;
@@ -1405,7 +1406,7 @@ impl Scheduler {
                 {
                     record_pending_kick(cpu, Some(target_cpu));
                 }
-                self.per_cpu[target_cpu].run_queue.enqueue(tid, pri);
+                self.enqueue_wake(idx, target_cpu, true);
             } else if next_sleep
                 .map(|current_next| timer_tick_before(wake_tick, current_next))
                 .unwrap_or(true)
@@ -1494,6 +1495,32 @@ impl Scheduler {
         Self::choose_lightest(n, start, origin, |cpu| self.effective_cpu_load(cpu))
     }
 
+    fn allowed_cpu(&self, mask: u64, origin: usize) -> usize {
+        if mask == u64::MAX { return self.least_loaded_cpu(Some(origin)); }
+        if mask.is_power_of_two() { return mask.trailing_zeros() as usize; }
+        let n = self.num_cpus();
+        Self::choose_lightest(n, origin, Some(origin), |cpu| {
+            if mask & (1 << cpu) == 0 { usize::MAX } else { self.effective_cpu_load(cpu) }
+        })
+    }
+
+    /// Short bursts between sleeps indicate event-driven display work.
+    /// No executable names or persistent priority changes are involved.
+    fn interactive(&self, idx: usize) -> bool {
+        let t = &self.threads[idx];
+        t.is_user && !t.batch && t.capabilities & crate::task::capabilities::CAP_DISPLAY != 0
+            && t.cpu_ticks.wrapping_sub(t.wake_cpu_ticks) <= 1
+    }
+
+    fn enqueue_wake(&mut self, idx: usize, cpu: usize, timed: bool) {
+        let interactive = self.interactive(idx);
+        let t = &mut self.threads[idx];
+        t.wake_cpu_ticks = t.cpu_ticks;
+        // A real event may interrupt even a short timeout.
+        let eligible = interactive && (!timed || !t.short_timeout);
+        self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, eligible);
+    }
+
     /// Pick the CPU for a thread that is becoming Ready.
     ///
     /// Kernel continuations stay on their last CPU.  Normal user threads keep
@@ -1511,12 +1538,22 @@ impl Scheduler {
         } else {
             0
         };
+        let mask = self.threads[idx].cpu_mask;
+        let class = core_class::preferred(self.threads[idx].batch, self.interactive(idx)) & mask;
+        if class != 0 {
+            return Self::choose_lightest(n, preferred, Some(preferred), |cpu| {
+                core_class::score(cpu, mask, class, self.effective_cpu_load(cpu))
+            });
+        }
+        if mask & (1 << preferred) == 0 {
+            return self.allowed_cpu(mask, preferred);
+        }
         let preferred_load = self.effective_cpu_load(preferred);
         if preferred_load == 0 {
             return preferred;
         }
 
-        let best = self.least_loaded_cpu(Some(preferred));
+        let best = self.allowed_cpu(mask, preferred);
         let best_load = self.effective_cpu_load(best);
         if best_load == 0 || best_load + 1 < preferred_load {
             best
@@ -1535,13 +1572,14 @@ impl Scheduler {
         }
 
         let local_backlog = self.per_cpu[current_cpu].run_queue.total_count();
-        if local_backlog == 0 {
+        let mask = self.threads[idx].cpu_mask;
+        if local_backlog == 0 && mask & (1 << current_cpu) != 0 {
             return current_cpu;
         }
 
         // Start on the current CPU, so an equal load cannot displace it.
         Self::choose_lightest(n, current_cpu, Some(current_cpu), |cpu| {
-            if cpu == current_cpu { local_backlog } else { self.effective_cpu_load(cpu) }
+            if mask & (1 << cpu) == 0 { usize::MAX } else if cpu == current_cpu { local_backlog } else { self.effective_cpu_load(cpu) }
         })
     }
 
@@ -1582,7 +1620,18 @@ impl Scheduler {
     fn add_thread_blocked(&mut self, mut thread: ThreadBox) -> u32 {
         let tid = thread.tid;
         thread.state.set(ThreadState::Blocked);
-        let cpu = self.least_loaded_cpu(None);
+        if let Some(i) = self.current_idx(get_cpu_id()) {
+            let parent = &self.threads[i];
+            if parent.is_user && (thread.is_user
+                || thread.context.get_pc() == crate::task::loader::user_thread_trampoline as *const () as usize as u64
+                || thread.context.get_pc() == crate::task::loader::fork_child_trampoline as *const () as usize as u64
+                || thread.context.get_pc() == crate::task::loader::thread_create_trampoline as *const () as usize as u64)
+            {
+                thread.process_mask = parent.process_mask;
+                thread.cpu_mask = if parent.abi.is_linux() { parent.cpu_mask } else { parent.process_mask };
+            }
+        }
+        let cpu = self.allowed_cpu(thread.cpu_mask, get_cpu_id());
         thread.last_cpu = cpu;
         thread.affinity_cpu = cpu;
         self.threads.push(thread);
@@ -1742,8 +1791,7 @@ impl Scheduler {
                             }
                         }
                     }
-                    // Invalidate TID→index cache (indices shifted by swap_remove)
-                    self.invalidate_tid_cache();
+                    self.tid_cache.swap_removed(tid, self.threads.get(i).map(|t| t.tid), i);
                     reaped[reap_count] = Some(thread);
                     reap_count += 1;
                     // Don't increment — check swapped-in element
@@ -1768,7 +1816,7 @@ impl Scheduler {
         let mut most = 0;
         for cpu in 0..n {
             if cpu != cpu_id {
-                let count = self.per_cpu[cpu].run_queue.total_count();
+                let count = self.per_cpu[cpu].run_queue.steal_load();
                 if count > most {
                     most = count;
                     busiest = cpu;
@@ -1780,8 +1828,8 @@ impl Scheduler {
         }
         for offset in 0..n {
             let victim = (busiest + offset) % n;
-            if victim != cpu_id && !self.per_cpu[victim].run_queue.is_empty() {
-                if let Some(tid) = self.pick_from_queue(victim, true) {
+            if victim != cpu_id && self.per_cpu[victim].run_queue.steal_load() != 0 {
+                if let Some(tid) = self.pick_from_queue(victim, cpu_id) {
                     return Some(tid);
                 }
             }
@@ -1790,17 +1838,19 @@ impl Scheduler {
     }
 
     fn pick_eligible(&mut self, cpu: usize) -> Option<u32> {
-        self.pick_from_queue(cpu, false)
+        self.pick_from_queue(cpu, cpu)
     }
 
-    fn pick_from_queue(&mut self, cpu: usize, stealing: bool) -> Option<u32> {
+    fn pick_from_queue(&mut self, cpu: usize, dest: usize) -> Option<u32> {
+        let stealing = cpu != dest;
         enum Action {
             Run,
             Move(usize, u8),
             Discard,
         }
         loop {
-            let (priority, offset, action) = self.per_cpu[cpu].run_queue.find_candidate(|tid| {
+            let mut local_only = stealing;
+            let candidate = self.per_cpu[cpu].run_queue.find_candidate(|tid| {
                 let Some(idx) = self.find_idx(tid) else { return Some(Action::Discard) };
                 let thread = &self.threads[idx];
                 if thread.state != ThreadState::Ready {
@@ -1809,9 +1859,12 @@ impl Scheduler {
                 // Assembly can still be writing PC and SP. Never inspect a
                 // partially saved context or rotate it ahead of other work.
                 if !self.context_saved(idx) {
+                    // Assembly can finish saving without a new enqueue.
+                    local_only = false;
                     return None;
                 }
-                if self.has_pinned_kernel_continuation(idx) {
+                let pinned = self.has_pinned_kernel_continuation(idx);
+                if pinned {
                     let owner = if thread.last_cpu < self.num_cpus() { thread.last_cpu } else { 0 };
                     if owner != cpu {
                         return Some(Action::Move(owner, thread.priority));
@@ -1820,14 +1873,29 @@ impl Scheduler {
                         return None;
                     }
                 }
+                // Affinity and budget exclusions can change while queued.
+                local_only = false;
+                if !pinned && thread.cpu_mask & (1 << dest) == 0 {
+                    if stealing { return None; }
+                    return Some(Action::Move(self.allowed_cpu(thread.cpu_mask, cpu), thread.priority));
+                }
                 if thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
                     return None;
                 }
                 Some(Action::Run)
-            })?;
+            });
+            let Some((priority, offset, action)) = candidate else {
+                if local_only {
+                    self.per_cpu[cpu].run_queue.mark_local_only();
+                }
+                return None;
+            };
             let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
             match action {
-                Action::Run => return Some(tid),
+                Action::Run => {
+                    self.per_cpu[cpu].run_queue.record_dispatch();
+                    return Some(tid);
+                }
                 Action::Move(owner, priority) => self.per_cpu[owner].run_queue.enqueue(tid, priority),
                 Action::Discard => {}
             }
@@ -1935,9 +2003,7 @@ impl Scheduler {
                 // its next scheduling point without a reschedule interrupt.
                 let needs_kick = (target != current_cpu || self.per_cpu[target].run_queue.is_empty())
                     && (!self.threads[idx].batch || !self.running_work(target));
-                self.per_cpu[target]
-                    .run_queue
-                    .enqueue(tid, self.threads[idx].priority);
+                self.enqueue_wake(idx, target, false);
                 #[cfg(target_arch = "aarch64")]
                 if self.threads[idx].is_user
                     && !ARM64_FIRST_USER_WAKE_LOGGED.swap(true, Ordering::Relaxed)
@@ -2347,6 +2413,8 @@ pub fn kunit_reaper_keeps_atomic_current_tid() -> bool {
 
 /// Initialize the global scheduler.
 pub fn init() {
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    core_class::detect(0);
     let mut sched = SCHEDULER.lock();
     *sched = Some(Scheduler::new());
     if let Some(s) = sched.as_mut() {
@@ -2474,7 +2542,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
     TOTAL_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
     PER_CPU_TOTAL[cpu_id].fetch_add(1, Ordering::Relaxed);
 
-    let mut guard = match SCHEDULER.try_lock() {
+    let mut guard = match timer_scheduler_lock(cpu_id) {
         Some(s) => s,
         None => {
             if !PER_CPU_HAS_THREAD[cpu_id].load(Ordering::Relaxed) {
@@ -2518,19 +2586,15 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
         let outgoing_idx = outgoing_tid.and_then(|t| sched.find_idx(t));
         let outgoing_is_idle = outgoing_tid == Some(idle_tid);
 
-        let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
-        if missed > 0 && !outgoing_is_idle {
-            if let Some(idx) = outgoing_idx {
-                charge_missed(&mut sched.threads[idx], cpu_id, missed);
-            }
-        }
+        drain_missed(cpu_id, outgoing_idx.filter(|_| !outgoing_is_idle)
+            .map(|idx| sched.threads[idx].as_mut()));
 
         if outgoing_is_idle {
             IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
             PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
         } else if let Some(idx) = outgoing_idx {
             if sched.threads[idx].state == ThreadState::Running {
-                sched.threads[idx].cpu_ticks += 1;
+                sched.threads[idx].cpu_ticks = sched.threads[idx].cpu_ticks.wrapping_add(1);
                 if let Some(groups) = &sched.threads[idx].linux_identity.devices {
                     groups.cpu.group.throttled(1);
                     groups.cpuacct.group.account(true, 1);
@@ -2662,6 +2726,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
                 ));
             }
         }
+        affinity::publish(cpu_id, sched.current_idx(cpu_id).map_or(u64::MAX, |i| sched.threads[i].cpu_mask));
     }
 
     guard.release_no_irq_restore();
@@ -2700,6 +2765,12 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
 /// Voluntary yield: reschedule without incrementing CPU accounting counters.
 pub fn schedule() {
     schedule_inner(ScheduleSource::Voluntary);
+}
+
+/// Report the actual handoff from this voluntary scheduling decision.
+/// Timer preemption before or after it must not affect the result.
+pub(crate) fn yield_to_ready() -> bool {
+    schedule_inner(ScheduleSource::Voluntary)
 }
 
 fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) -> bool {
@@ -2849,14 +2920,15 @@ struct RejectedContext {
 
 #[derive(PartialEq, Eq)]
 enum ScheduleSource {
+    Affinity,
     Voluntary,
     Timer,
     #[cfg(target_arch = "x86_64")]
     Ipi,
 }
 
-fn schedule_inner(source: ScheduleSource) {
-    let from_irq = source != ScheduleSource::Voluntary;
+fn schedule_inner(source: ScheduleSource) -> bool {
+    let from_irq = !matches!(source, ScheduleSource::Voluntary | ScheduleSource::Affinity);
     let from_timer = source == ScheduleSource::Timer;
     // Read CPU ID and set in-scheduler flag atomically w.r.t. timer interrupts.
     // Inside an IRQ handler IF is already 0.
@@ -2879,7 +2951,7 @@ fn schedule_inner(source: ScheduleSource) {
         } else if !from_irq {
             crate::arch::hal::restore_interrupt_state(saved_flags);
         }
-        return;
+        return false;
     }
 
     // Mark this CPU as inside the scheduler to prevent timer nesting.
@@ -2918,7 +2990,12 @@ fn schedule_inner(source: ScheduleSource) {
         },
     );
     let mut guard = if from_irq {
-        match SCHEDULER.try_lock() {
+        let attempt = if from_timer {
+            timer_scheduler_lock(cpu_id_early)
+        } else {
+            SCHEDULER.try_lock()
+        };
+        match attempt {
             Some(s) => s,
             None => {
                 if from_timer {
@@ -2930,7 +3007,7 @@ fn schedule_inner(source: ScheduleSource) {
                     }
                 }
                 PER_CPU_IN_SCHEDULER[cpu_id_early].store(false, Ordering::Release);
-                return;
+                return false;
             }
         }
     } else {
@@ -2946,6 +3023,7 @@ fn schedule_inner(source: ScheduleSource) {
     // Interrupts stayed disabled throughout lock acquisition.
     let cpu_id = cpu_id_early;
     // Extract context switch parameters under the lock
+    let switched_to_ready;
     let switch_info: Option<(
         *mut CpuContext,
         *const CpuContext,
@@ -2964,7 +3042,7 @@ fn schedule_inner(source: ScheduleSource) {
                 if !from_irq {
                     crate::arch::hal::restore_interrupt_state(saved_flags);
                 }
-                return;
+                return false;
             }
         };
 
@@ -2989,12 +3067,8 @@ fn schedule_inner(source: ScheduleSource) {
         };
 
         // Drain contended-busy ticks
-        let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
-        if missed > 0 && !outgoing_is_idle {
-            if let Some(idx) = outgoing_idx {
-                charge_missed(&mut sched.threads[idx], cpu_id, missed);
-            }
-        }
+        drain_missed(cpu_id, outgoing_idx.filter(|_| !outgoing_is_idle)
+            .map(|idx| sched.threads[idx].as_mut()));
 
         // CPU tick accounting
         if from_timer {
@@ -3003,7 +3077,7 @@ fn schedule_inner(source: ScheduleSource) {
                 PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
             } else if let Some(idx) = outgoing_idx {
                 if sched.threads[idx].state == ThreadState::Running {
-                    sched.threads[idx].cpu_ticks += 1;
+                    sched.threads[idx].cpu_ticks = sched.threads[idx].cpu_ticks.wrapping_add(1);
                     let user = timer_from_user(cpu_id);
                     if let Some(groups) = &sched.threads[idx].linux_identity.devices {
                         groups.cpu.group.throttled(1);
@@ -3011,13 +3085,33 @@ fn schedule_inner(source: ScheduleSource) {
                     }
                     #[cfg(target_arch = "x86_64")]
                     if !user {
-                        sched.threads[idx].kernel_ticks += 1;
+                        sched.threads[idx].kernel_ticks = sched.threads[idx].kernel_ticks.wrapping_add(1);
                     }
                 }
             }
         }
 
-        let next_idx = sched.select_for_switch(cpu_id, outgoing_idx, &mut corrupt_diag);
+        // Only a completed syscall/IRQ can hand its continuation to
+        // another core. Assembly publishes save_complete after saving
+        // the stack and FPU. The destination owns the continuation.
+        let mut selecting = outgoing_idx;
+        if source == ScheduleSource::Affinity {
+            if let Some(idx) = outgoing_idx {
+                let t = &sched.threads[idx];
+                if t.is_user && t.state == ThreadState::Running && t.cpu_mask & (1 << cpu_id) == 0 {
+                    selecting = None;
+                    let dest = sched.allowed_cpu(t.cpu_mask, cpu_id);
+                    let t = &mut sched.threads[idx];
+                    t.last_cpu = dest;
+                    t.affinity_cpu = dest;
+                    t.context.save_complete = 0;
+                    t.state.set(ThreadState::Ready);
+                    sched.per_cpu[dest].run_queue.enqueue(t.tid, t.priority);
+                    record_pending_kick(cpu_id, Some(dest));
+                }
+            }
+        }
+        let next_idx = sched.select_for_switch(cpu_id, selecting, &mut corrupt_diag);
         switch_info = if let Some(next_idx) = next_idx {
             let next_tid = sched.threads[next_idx].tid;
             let kstack_top = sched.threads[next_idx].kernel_stack_top();
@@ -3221,6 +3315,12 @@ fn schedule_inner(source: ScheduleSource) {
                 None
             }
         };
+        switched_to_ready = switch_info.is_some_and(|(_, _, _, _, prev, next)| {
+            next != idle_tid && next != prev
+        });
+        if switch_info.is_some() || source == ScheduleSource::Affinity {
+            affinity::publish(cpu_id, sched.current_idx(cpu_id).map_or(u64::MAX, |i| sched.threads[i].cpu_mask));
+        }
         #[cfg(target_arch = "x86_64")]
         if switch_info.is_some() {
             let bit = 1u64 << cpu_id;
@@ -3380,6 +3480,7 @@ fn schedule_inner(source: ScheduleSource) {
     if !from_irq {
         crate::arch::hal::restore_interrupt_state(saved_flags);
     }
+    switched_to_ready
 }
 
 // =============================================================================
@@ -3427,6 +3528,8 @@ pub fn run() -> ! {
 
 /// Register the idle thread for an AP.
 pub fn register_ap_idle(cpu_id: usize) {
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    if cpu_id < MAX_CPUS { core_class::detect(cpu_id); }
     if cpu_id >= MAX_CPUS {
         crate::serial_verbose_println!(
             "  WARN: ignoring AP idle registration for CPU{} (max {})",

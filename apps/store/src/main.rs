@@ -77,9 +77,12 @@ struct AppState {
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
     starting: bool,
-    android_pid: Option<u32>,
+    catalog_job: Option<axe::Refresh>,
+    catalog_ring: Option<anyui::Spinner>,
+    android_filter: anyui::Checkbox,
     android_checked: bool,
     android_cached: bool,
+    hide_unsupported: bool,
     opening: Vec<u32>,
     install: Option<process::Thread>,
     installing: String,
@@ -250,7 +253,9 @@ impl AppState {
             .enumerate()
             .filter_map(|(i, pkg)| {
                 match self.tab {
-                    ANDROID if pkg.android.is_none() => return None,
+                    ANDROID if !pkg.android.as_ref().is_some_and(|app| {
+                        app.visible(self.hide_unsupported)
+                    }) => return None,
                     NATIVE if pkg.android.is_some() || pkg.linux.is_some() => return None,
                     DEBIAN if pkg.linux.is_none() => return None,
                     INSTALLED if apkg::get_status(pkg, &self.installed) == PkgStatus::Available => {
@@ -292,8 +297,9 @@ impl AppState {
     }
 
     fn render(&mut self) {
-        // Spinner controls are owned by this view. The existing poll timer
-        // advances only visible controls, and is shared by all copies.
+        // Keep only installation rings for the current page.
+        self.catalog_ring = None;
+        self.android_filter.set_visible(self.tab == ANDROID && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
         self.content.clear();
         let (w, h) = self.win.get_size();
@@ -410,7 +416,7 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     let pkg = &state.packages[index];
-    if pkg.linux.is_some() || (pkg.android.is_some() && state.android_pid.is_some()) {
+    if pkg.linux.is_some() || (pkg.android.is_some() && state.catalog_job.is_some()) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
@@ -450,7 +456,9 @@ fn install_package(index: usize, remove: bool) {
 
 fn show_progress(state: &mut AppState) {
     let percent = progress::read();
-    // The local animation ticks faster than the installer reports progress.
+    for ring in state.rings.borrow().iter() {
+        ring.set_progress(percent);
+    }
     let task = percent.map_or(dock::Progress::Busy, |n| dock::Progress::Normal(n * 10));
     if task != state.dock_progress && dock::set_progress(0, task) {
         state.dock_progress = task;
@@ -469,7 +477,9 @@ fn show_progress(state: &mut AppState) {
         None => {
             // Slide a fixed-width segment instead of inventing a percentage.
             let span = width / 4;
-            let tick = anyos_std::sys::uptime_ms() % 2400;
+            let tick = if anyui::theme::animations_enabled() {
+                anyos_std::sys::uptime_ms() % 2400
+            } else { 0 };
             let position = tick.min(2400 - tick) * (width - span) / 1200;
             (position, span, 100, String::new())
         }
@@ -550,8 +560,8 @@ fn refresh() {
     if state.fetch.is_empty() {
         state.fetch = feed::start();
     }
-    if state.android_pid.is_none() {
-        state.android_pid = axe::refresh();
+    if state.catalog_job.is_none() {
+        state.catalog_job = axe::refresh(false);
     }
     state.refresh_pid = Some(process::spawn("/System/bin/apkg", "apkg update"));
 }
@@ -559,15 +569,20 @@ fn refresh() {
 fn poll() {
     sync_log();
     let state = app();
-    let frame = anyos_std::sys::uptime_ms() / 100 % 12;
-    for ring in state.rings.borrow().iter() {
-        ring.set_state(frame * 4);
-    }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
         state.reload();
         return;
+    }
+    if let Some(job) = state.catalog_job.as_mut() {
+        let previous = job.percent;
+        job.drain();
+        if previous != job.percent {
+            if let Some(ring) = &state.catalog_ring {
+                ring.set_progress(job.percent);
+            }
+        }
     }
     let mut launch_failed = false;
     state
@@ -656,16 +671,16 @@ fn poll() {
         return;
     }
     let mut reload = false;
-    if let Some(pid) = state.android_pid {
+    if let Some(pid) = state.catalog_job.as_ref().map(|job| job.pid) {
         let code = process::try_waitpid(pid);
         if code != process::STILL_RUNNING {
-            state.android_pid = None;
+            state.catalog_job = None;
             state.android_checked = code == 0;
             if state.android_cached && code != 0 && state.install.is_none() {
-                state.android_pid = axe::refresh();
+                state.catalog_job = axe::refresh(false);
             }
             state.android_cached = false;
-            reload |= code == 0 || state.android_pid.is_none();
+            reload |= code == 0 || state.catalog_job.is_none();
         }
     }
     if let Some(pid) = state.refresh_pid {
@@ -697,18 +712,18 @@ fn select(tab: usize) {
     state.tab = tab;
     // Leave the large F-Droid index off the normal Store startup path.
     if tab == ANDROID
-        && state.android_pid.is_none()
+        && state.catalog_job.is_none()
         && state.install.is_none()
         && !state.android_checked
     {
         // Runtime profiles may have changed since the last system update.
         // Re-evaluate the signed local index once, before fetching a new one.
         if state.packages.iter().any(|pkg| pkg.android.is_some()) {
-            state.android_pid = axe::refresh_cached();
-            state.android_cached = state.android_pid.is_some();
+            state.catalog_job = axe::refresh(true);
+            state.android_cached = state.catalog_job.is_some();
         }
-        if state.android_pid.is_none() {
-            state.android_pid = axe::refresh();
+        if state.catalog_job.is_none() {
+            state.catalog_job = axe::refresh(false);
         }
     }
     if !state.search.is_empty() {
@@ -730,6 +745,16 @@ fn main() {
     let content = anyui::View::new();
     content.set_color(tc.window_bg);
     win.add(&content);
+    // Keep the checkbox alive across asynchronous artwork and page refreshes.
+    let android_filter = anyui::Checkbox::new(t("Hide unsupported apps"));
+    android_filter.set_visible(false);
+    android_filter.on_checked_changed(|event| {
+        let state = app();
+        state.hide_unsupported = event.checked;
+        state.page = 0;
+        state.render();
+    });
+    win.add(&android_filter);
     let status = anyui::Label::new("");
     status.set_text_color(tc.text_secondary);
     status.set_font_size(12);
@@ -766,9 +791,12 @@ fn main() {
             fetch,
             refresh_pid: None,
             starting: true,
-            android_pid: None,
+            catalog_job: None,
+            catalog_ring: None,
+            android_filter,
             android_checked: false,
             android_cached: false,
+            hide_unsupported: false,
             opening: Vec::new(),
             install: None,
             dock_progress: dock::Progress::Hidden,
@@ -790,7 +818,7 @@ fn main() {
         if query != app().search {
             let state = app();
             state.search = query.into();
-            if !state.search.is_empty() {
+            if !state.search.is_empty() && state.tab != ANDROID {
                 state.tab = DISCOVER;
             }
             state.filter();

@@ -18,11 +18,17 @@ typedef struct {
 _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG ABI");
 typedef struct {
     u32 tid, category, seen, hook, sender;
+    u32 internal_paint;
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 static u32 last_message_time[THREADS], last_device[THREADS];
+#ifdef _M_IX86
+static u32 last_position[THREADS];
+#else
+static unsigned char queue_keys[THREADS][256];
+#endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
 static unsigned char attached[THREADS][THREADS];
@@ -31,13 +37,14 @@ static unsigned char attached[THREADS][THREADS];
 extern void *calloc(size_t, size_t);
 extern void free(void *);
 typedef struct {
-    u32 h, tid, root, user, dialog_user, dialog_result;
+    u32 h, tid, root, user, dialog_user, dialog_result, system_menu;
     WindowInfo info;
     int owner_button, drawing;
     u8 *extra;
     u32 serial;
     struct WindowProperty *properties;
     u32 touch_policy;
+    u32 bitmap, resource_bitmap;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -148,6 +155,11 @@ static int ensure_queue(void) {
     if (free_slot >= 0) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
+#ifdef _M_IX86
+        last_position[free_slot] = 0;
+#else
+        __builtin_memset(queue_keys[free_slot], 0, 256);
+#endif
     }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
@@ -166,9 +178,90 @@ static Owner *find_window(u32 h) {
     return NULL;
 }
 
+// STM_SETIMAGE returns the old handle. Only bitmaps loaded by the dialog
+// template are owned by the control, and replacing one transfers ownership.
+extern int wxe_present_bitmap(u32 hwnd, u32 bitmap);
+extern int wxe_delete_bitmap(u32 bitmap);
+u32 wxe_bitmap_message(u32 hwnd, u32 message, u32 bitmap, int from_template) {
+    enter();
+    Owner *o = find_window(hwnd);
+    if (!o || o->tid != me() || (o->info.style & 31) != 14) {
+        leave();
+        return 0;
+    }
+    u32 old = o->bitmap, serial = o->serial;
+    leave();
+    if (message == 0x173)
+        return old;
+    if (!wxe_present_bitmap(hwnd, bitmap))
+        return 0;
+    enter();
+    o = find_window(hwnd);
+    int ok = o && o->serial == serial;
+    if (ok) {
+        o->bitmap = bitmap;
+        o->resource_bitmap = from_template ? bitmap : 0;
+    }
+    leave();
+    return from_template ? ok : old;
+}
+
 static u32 raw_owner(uintptr_t h) {
     Owner *o = find_window(h);
     return o ? o->tid : 0;
+}
+
+extern u32 __stdcall CreateMenu(void);
+extern int __stdcall IsMenu(u32);
+extern int __stdcall DestroyMenu(u32);
+extern void wxe_init_system_menu(u32 menu, u32 style);
+
+u32 WIN(GetSystemMenu, 8) GetSystemMenu(u32 h, int revert) {
+    enter();
+    Owner *owner = find_window(h);
+    if (!owner || !(owner->info.style & 0x80000)) {
+        leave();
+        return owner ? 0 : fail(1400);
+    }
+    if (revert) {
+        if (owner->system_menu)
+            DestroyMenu(owner->system_menu);
+        owner->system_menu = 0;
+    } else if (!IsMenu(owner->system_menu)) {
+        owner->system_menu = CreateMenu();
+        if (owner->system_menu)
+            wxe_init_system_menu(owner->system_menu, owner->info.style);
+    }
+    u32 menu = owner->system_menu;
+    leave();
+    return menu;
+}
+
+int WIN(IsWindow, 4) IsWindow(u32 h) {
+    enter();
+    int valid = h && raw_owner(h) != 0;
+    leave();
+    return valid;
+}
+
+typedef u32 (__stdcall *WindowProc32)(u32, u32, u32, u32);
+u32 WIN(CallWindowProcW, 20) CallWindowProcW(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
+    return proc ? proc(h, m, w, l) : fail(87);
+}
+u32 WIN(CallWindowProcA, 20) CallWindowProcA(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
+    return CallWindowProcW(proc, h, m, w, l);
+}
+
+u32 WIN(GetMessagePos, 0) GetMessagePos(void) {
+    u32 tid = me(), point = 0;
+    enter();
+    for (int i = 0; i < THREADS; ++i)
+        if (threads[i] == tid) {
+            point = last_position[i];
+            break;
+        }
+    leave();
+    return point;
 }
 #else
 static u32 raw_owner(uintptr_t h);
@@ -181,6 +274,7 @@ static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
+static unsigned queue_slot(u32 tid);
 #include "message_hooks64.h"
 #include "window64.h"
 #include "dialog64.h"
@@ -189,6 +283,44 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "modeless64.h"
 #include "toolbar64.h"
 #endif
+
+#ifdef _M_IX86
+u32 __stdcall GetWindowLongW(u32, int);
+int __stdcall GetClientRect(u32, void *);
+#endif
+static int point_origin(uintptr_t h, u32 *origin, int *rtl) {
+    if (!h || h == 1) return 1;
+    if (!ClientToScreen(h, origin)) return 0;
+    *rtl = !!(GetWindowLongW(h, -20) & 0x00400000); // WS_EX_LAYOUTRTL
+    if (*rtl) {
+        u32 rect[4];
+        if (!GetClientRect(h, rect)) return 0;
+        origin[0] += rect[2] - rect[0];
+    }
+    return 1;
+}
+
+int WIN(MapWindowPoints, 16) MapWindowPoints(uintptr_t from, uintptr_t to, u32 *points, u32 count) {
+    u32 a[2] = {0}, b[2] = {0};
+    int src_rtl = 0, dst_rtl = 0;
+    if (count && !points) return fail(87);
+    if (!point_origin(from, a, &src_rtl) || !point_origin(to, b, &dst_rtl))
+        return fail(1400);
+    // Offset in source coordinates, followed by reflection at the new origin.
+    u32 dx = src_rtl ? b[0] - a[0] : a[0] - b[0], dy = a[1] - b[1];
+    for (u32 i = 0; i < count; ++i) {
+        u32 *p = points + 2ull * i;
+        p[0] += dx;
+        p[1] += dy;
+        if (src_rtl != dst_rtl) p[0] = 0u - p[0];
+    }
+    if (count == 2 && src_rtl != dst_rtl && (int)points[0] > (int)points[2]) {
+        u32 left = points[0];
+        points[0] = points[2];
+        points[2] = left;
+    }
+    return (dx & 0xffff) | (dy << 16);
+}
 
 #ifdef _M_IX86
 
@@ -299,6 +431,15 @@ enum {
     DWL_DLGPROC = 4,
     DWL_USER = 8
 };
+// Copy the current procedure under the queue lock, then invoke it with
+// the lock released. The kernel knows only the original class procedure.
+u32 wxe_window_proc(u32 h) {
+    enter();
+    Owner *owner = find_window(h);
+    u32 proc = owner ? owner->info.proc : 0;
+    leave();
+    return proc;
+}
 static u32 window_long(u32 h, int index, int write, u32 value) {
     enter();
     Owner *owner = find_window(h);
@@ -358,7 +499,8 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
             field = &owner->dialog_user;
         break;
     }
-    if (!field || (write && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
+    int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && owner->tid == me() && value;
+    if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
         leave();
         return fail(field ? 50 : 1413); // unsupported mutation or invalid index
     }
@@ -512,24 +654,144 @@ void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
     if (!style) SetLastError(1400);
 }
 
-// Position is reported by the native compositor. A PE client can
-// preserve the current position, but has no right to move the shared
-// desktop pointer. Never claim that an unavailable warp succeeded.
+// A process may confine its virtual pointer. The compositor's shared
+// desktop pointer and other processes' input are never moved or captured.
+DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
+#ifndef _M_IX86
+DISPATCH_IMPORT int WxeNativeCursorPos(int *);
+#endif
+static int cursor_limited, cursor_area[4];
+
+static int cursor_bounds(int *rect) {
+    enter();
+    int limited = cursor_limited;
+    if (limited)
+        for (unsigned i = 0; i < 4; ++i) rect[i] = cursor_area[i];
+    leave();
+    return limited;
+}
+
+int WIN(GetClipCursor, 4) GetClipCursor(int *rect) {
+    if (!rect) return fail(87);
+    int area[4];
+    if (!cursor_bounds(area)) {
+        area[0] = area[1] = 0;
+        area[2] = GetSystemMetrics(0);
+        area[3] = GetSystemMetrics(1);
+        if (area[2] <= 0 || area[3] <= 0) return fail(5);
+    }
+    for (unsigned i = 0; i < 4; ++i) rect[i] = area[i];
+    return 1;
+}
+
+int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
+    int area[4];
+    if (rect) {
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        if (w <= 0 || h <= 0) return fail(5);
+        area[0] = rect[0] < 0 ? 0 : rect[0];
+        area[1] = rect[1] < 0 ? 0 : rect[1];
+        area[2] = rect[2] > w ? w : rect[2];
+        area[3] = rect[3] > h ? h : rect[3];
+        if (area[0] >= area[2] || area[1] >= area[3]) return fail(87);
+    }
+    enter();
+    cursor_limited = rect != NULL;
+#ifndef _M_IX86
+    cursor_offset[0] = cursor_offset[1] = 0;
+#endif
+    if (rect)
+        for (unsigned i = 0; i < 4; ++i) cursor_area[i] = area[i];
+    leave();
+    return 1;
+}
+
+static void confine_point(int *point, const int *area) {
+    for (unsigned i = 0; i < 2; ++i) {
+        if (point[i] < area[i]) point[i] = area[i];
+        if (point[i] >= area[i + 2]) point[i] = area[i + 2] - 1;
+    }
+}
+
 #ifdef _M_IX86
 int WIN(GetCursorPos, 4) GetCursorPos(int *pt) {
-    return wxe_call(0x13c, U(pt), 0, 0, 0);
-}
 #else
 DISPATCH_IMPORT int GetCursorPos(int *);
+int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
 #endif
+    if (!pt) return fail(87);
+    int area[4];
+    int limited = cursor_bounds(area);
+#ifdef _M_IX86
+    int available = wxe_call(0x13c, U(pt), 0, 0, 0);
+#else
+    int available = WxeNativeCursorPos(pt);
+#endif
+    // A one-pixel clip fixes the position even before the first event.
+    if (!available) {
+        if (!limited || area[2] - area[0] != 1 || area[3] - area[1] != 1) return 0;
+        pt[0] = area[0]; pt[1] = area[1];
+    }
+#ifndef _M_IX86
+    if (available && limited) {
+        enter();
+        Window64 *b = capture_window ? binding(capture_window) : NULL;
+        if (b && b->tid == me()) {
+            pt[0] += cursor_offset[0];
+            pt[1] += cursor_offset[1];
+        }
+        leave();
+    }
+#endif
+    if (limited) confine_point(pt, area);
+    return 1;
+}
+
 int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
-    int pos[2];
-    if (GetCursorPos(pos) && pos[0] == x && pos[1] == y) return 1;
+    int pos[2], target[] = {x, y}, area[4];
+    if (cursor_bounds(area)) confine_point(target, area);
+#ifndef _M_IX86
+    // Recenter only this thread's captured, clipped pointer. Keep the
+    // physical pointer intact so subsequent motion produces a fresh delta.
+    if (WxeNativeCursorPos(pos)) {
+        enter();
+        Window64 *b = capture_window ? binding(capture_window) : NULL;
+        if (cursor_limited && b && b->tid == me()) {
+            confine_point(target, cursor_area);
+            cursor_offset[0] = target[0] - pos[0];
+            cursor_offset[1] = target[1] - pos[1];
+            leave();
+            return 1;
+        }
+        leave();
+    }
+#endif
+    if (GetCursorPos(pos) && pos[0] == target[0] && pos[1] == target[1]) return 1;
     return fail(5);
 }
 
+// Native mouse coordinates are client relative except for wheel messages.
+// Apply the screen-space clip before capture and child hit testing.
+static void confine_mouse(uint64_t *event) {
+    int area[4];
+    if (event[1] < 0x200 || event[1] > 0x20e || !cursor_bounds(area)) return;
+    int wheel = event[1] == 0x20a || event[1] == 0x20e;
+    int point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+    if (!wheel) MapWindowPoints(event[0], 0, (u32 *)point, 1);
+    confine_point(point, area);
+    if (!wheel) MapWindowPoints(0, event[0], (u32 *)point, 1);
+    event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
+}
+
 #include "user_timers.h"
+#ifdef _M_X64
+int WIN(PostMessageW,16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#include "mouse_tracking.h"
+#endif
 static void discard(u32 tid, uintptr_t h) {
+#ifdef _M_X64
+    discard_tracking(tid,h);
+#endif
     discard_user_timers(tid, h);
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)
@@ -540,6 +802,10 @@ static void discard(u32 tid, uintptr_t h) {
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
     raw_destroy(owner->h);
+    if (owner->resource_bitmap)
+        wxe_delete_bitmap(owner->resource_bitmap);
+    if (owner->system_menu)
+        DestroyMenu(owner->system_menu);
     free_properties(owner->properties);
     wxe_acc_destroy(owner->annotations);
     wxe_release_window_dc(owner->h);
@@ -628,6 +894,7 @@ static unsigned queue_slot(u32 tid) {
     return THREADS;
 }
 
+static int shared_input(u32 a, u32 b);
 int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     if (!a || !b || a == b) return fail(87);
     enter();
@@ -636,6 +903,12 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
         leave();
         return fail(87);
     }
+#ifdef _M_X64
+    // Reset both input groups before the link is changed.
+    for (unsigned i = 0; i < THREADS; ++i)
+        if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
+            __builtin_memset(queue_keys[i], 0, 256);
+#endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
     return 1;
@@ -699,7 +972,7 @@ static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 
         leave();
         return fail(1816);
     }
-    queue[count++] = (Message){.tid = tid, .category = category,
+    queue[count++] = (Message){.tid = tid, .category = category, .internal_paint = category == 32,
                                .data = {.h = h, .msg = msg, .w = w, .l = l, .ticks = ticks}};
     leave();
     return 1;
@@ -849,6 +1122,7 @@ uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
         return fail(1400);
     }
     uintptr_t previous = capture_window;
+    if (previous != h) cursor_offset[0] = cursor_offset[1] = 0;
     capture_window = h;
     leave();
     if (previous && previous != h)
@@ -860,7 +1134,10 @@ int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
     enter();
     Window64 *b = capture_window ? binding(capture_window) : NULL;
     uintptr_t h = b && b->tid == me() ? capture_window : 0;
-    if (h) capture_window = 0;
+    if (h) {
+        capture_window = 0;
+        cursor_offset[0] = cursor_offset[1] = 0;
+    }
     leave();
     if (h) SendMessageW(h, 0x215, 0, 0);
     return 1;
@@ -943,6 +1220,34 @@ static void capture_mouse(uint64_t *event) {
         MapWindowPoints(event[0], h, point, 1);
     } else {
         h = event[0];
+        if (event[1] == 0x201) {
+            enter();
+            Window64 *window = h ? binding(h) : NULL;
+            u32 serial = window && window->caption && point[1] < window->caption ? window->serial : 0;
+            leave();
+            int screen[2] = {(int)point[0],(int)point[1]};
+            if (serial && ClientToScreen(h,screen)) {
+                u32 pos = (u16)screen[0] | ((u32)screen[1] << 16);
+                if (call_bound(h,serial,0x84,0,pos) == 2) { // HTCAPTION
+                    u32 now = GetTickCount();
+                    enter();
+                    window = binding(h);
+                    if (window && window->serial == serial) {
+                        u32 last = window->caption_point;
+                        int twice = window->caption_press && now - window->caption_press <= 500 &&
+                            (u32)screen[0] - (int16_t)last + 2 < 4 &&
+                            (u32)screen[1] - (int16_t)(last>>16) + 2 < 4;
+                        window->caption_press = twice ? 0 : now;
+                        window->caption_point = pos;
+                        event[1] = twice ? 0xa3 : 0xa1;
+                        event[2] = 2;
+                        event[3] = pos;
+                    }
+                    leave();
+                    return;
+                }
+            }
+        }
         for (unsigned depth = 0; depth < WINDOWS; ++depth) {
             uint64_t pos = point[0] | ((uint64_t)point[1] << 32);
             uintptr_t child = ChildWindowFromPointEx(h, pos, 7);
@@ -959,6 +1264,12 @@ static void capture_mouse(uint64_t *event) {
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 static int poll_native(uintptr_t painting) {
     enter();
+#ifdef _M_X64
+    if (poll_tracking()) {
+        leave();
+        return POLL_STAGED;
+    }
+#endif
     if (count + reserved == LIMIT) {
         leave();
         return POLL_ERROR;
@@ -970,10 +1281,30 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
+    if (status == 1) confine_mouse(event);
 #else
     int status = WxeTryMessage(event);
     if (status == 1) {
         u32 message = event[1];
+        if (message == 0x2a3) {
+            enter();
+            unsigned i = queue_slot(me());
+            MouseTrack *t = i < THREADS ? &tracking[i] : NULL;
+            if (!t || !t->tid || (t->request.flags & M_NC)) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            MouseRequest request = t->request;
+            clear_tracking(t);
+            if (!(request.flags & M_LEAVE)) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            event[0] = request.h;
+            leave();
+        }
         if ((message >= 0x100 && message <= 0x109) ||
             (message >= 0x200 && message <= 0x20e) ||
             message == 0x111 || message == 0x4e || message == 0x10) {
@@ -985,6 +1316,7 @@ static int poll_native(uintptr_t painting) {
             }
             leave();
         }
+        confine_mouse(event);
         capture_mouse(event);
     }
 #endif
@@ -1003,6 +1335,25 @@ static int poll_native(uintptr_t painting) {
         return status < 0 ? POLL_ERROR : POLL_IDLE;
     }
     u32 msg = event[1];
+#ifdef _M_X64
+    if (msg == 5 && event[0]) {
+        Window64 *window = binding(event[0]);
+        if (window && window->initial_size) {
+            // ShowWindow delivered this native size synchronously. A
+            // different size is a real resize and must still be queued.
+            u32 delivered = window->initial_size;
+            window->initial_size = 0;
+            if (delivered == (u32)event[3]) {
+                leave();
+                return POLL_STAGED;
+            }
+        }
+    }
+    if (trackers && msg >= 0x200 && msg <= 0x209) {
+        unsigned i = queue_slot(me());
+        if (i < THREADS && tracking[i].tid) tracking[i].buttons = (u16)event[2];
+    }
+#endif
     if (msg == 0x024d && !permits_touch_test((uintptr_t)event[0])) {
         leave();
         return POLL_STAGED;
@@ -1095,12 +1446,14 @@ DISPATCH_IMPORT int WxeValidateRect(uintptr_t, const int *);
 
 // Only consume native QS_PAINT events. A posted WM_PAINT, a pending
 // WM_QUIT and all input must remain available to the message loop.
+enum { REMOVE_INTERNAL_PAINT = 2 };
 static int native_paint(uintptr_t h, int remove) {
     u32 tid = me();
     enter();
     for (u32 i = 0; i < count; ++i) {
         Message *m = queue + i;
         if (m->tid == tid && m->data.h == h && m->category == 32 && m->data.msg == 15) {
+            if (remove == REMOVE_INTERNAL_PAINT && !m->internal_paint) continue;
             if (remove)
                 remove_event(i);
             leave();
@@ -1200,6 +1553,38 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     wxe_draw_buttons(h, 0);
     return 1;
 }
+
+int WIN(ValidateRect, 8) ValidateRect(u32 h, const int *rect) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    int status = wxe_call(0x16c, h, U(rect), 0, 0);
+    if (status == 1) native_paint(h, 1);
+    return status != 0;
+}
+
+int WIN(RedrawWindow, 16) RedrawWindow(u32 h, const int *rect, u32 region, u32 flags) {
+    enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
+           NOINTERNALPAINT = 16, NOERASE = 32, UPDATENOW = 256 };
+    if (flags & ~0xfffu) return fail(87);
+    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    if (region) return fail(50); // No PE32 GDI region decomposition yet.
+    // Native controls share the PE32 top-level surface. UpdateWindow
+    // stages unrelated input and calls the window procedure without locks.
+    int erase = (flags & ERASE) && !(flags & NOERASE);
+    if (flags & INVALIDATE) {
+        native_paint(h, REMOVE_INTERNAL_PAINT);
+        if (!InvalidateRect(h, rect, erase)) return 0;
+    }
+    if ((flags & VALIDATE) && !ValidateRect(h, rect)) return 0;
+    if (flags & NOINTERNALPAINT) native_paint(h, REMOVE_INTERNAL_PAINT);
+    else if ((flags & INTERNALPAINT) && !native_paint(h, 0)) {
+        u32 unused;
+        int status = wxe_call(0x16e, h, U(&unused), 0, 0);
+        if (!status) return 0;
+        if (status == 1 && (!ensure_queue() || !enqueue(me(), h, 15, 0, 0, 32))) return 0;
+    }
+    return !(flags & UPDATENOW) || UpdateWindow(h);
+}
+
 #endif
 
 // Queue inspection and sent messages do not advance the last removal time.
@@ -1293,9 +1678,23 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
+#ifdef _M_X64
+            // Only native input changes the synchronous keyboard state.
+            // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.
+            if (m->category == 1 && out->w < 256 &&
+                (out->msg == 0x100 || out->msg == 0x101 ||
+                 out->msg == 0x104 || out->msg == 0x105)) {
+                for (unsigned j = 0; j < THREADS; ++j)
+                    if (threads[j] && shared_input(tid, threads[j]))
+                        queue_keys[j][out->w] = (out->msg & 1) ? 0 : 0x80;
+            }
+#endif
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;
+#ifdef _M_IX86
+                    last_position[j] = (u16)out->x | ((u32)out->y << 16);
+#endif
                     // Posted messages, including posted key codes, are
                     // not evidence of an input device.
                     last_device[j] = m->category == 1 ? 1 :
@@ -1342,6 +1741,73 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return 1;
     }
 }
+#ifdef _M_X64
+DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
+    // A borderless top-level popup covers its whole monitor when maximized.
+    // Reuse SetWindowPos so the kernel validates the monitor and surface size.
+    if (mode == 3 || mode == 9) {
+        int rect[4];
+        enter();
+        Window64 *window = h ? binding(h) : NULL;
+        u32 token = window && window->tid == me() && !child_parent(window) &&
+            (window->style & 0x80c00000u) == 0x80000000u ? window->serial : 0;
+        int saved = token && window->popup_restore[2] > window->popup_restore[0];
+        if (saved) __builtin_memcpy(rect, window->popup_restore, sizeof rect);
+        leave();
+        if (token && mode == 3 && saved) {
+            mode = 5;
+        } else if (token && ((mode == 3 && GetWindowRect(h, rect)) || (mode == 9 && saved))) {
+            int maximize = mode == 3;
+            int x = maximize ? 0 : rect[0], y = maximize ? 0 : rect[1];
+            int w = maximize ? GetSystemMetrics(0) : rect[2] - x;
+            int height = maximize ? GetSystemMetrics(1) : rect[3] - y;
+            if (SetWindowPos(h, 0, x, y, w, height, 0x14)) {
+                enter();
+                window = binding(h);
+                if (window && window->serial == token) {
+                    if (maximize) {
+                        window->style |= 0x01000000u;
+                        __builtin_memcpy(window->popup_restore, rect, sizeof rect);
+                    } else {
+                        window->style &= ~0x01000000u;
+                        __builtin_memset(window->popup_restore, 0, sizeof rect);
+                    }
+                }
+                leave();
+                mode = 5;
+            }
+        }
+    }
+    int was_visible = WxeShowWindow(h, mode);
+    if (!mode || was_visible)
+        return was_visible;
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->tid == me() && !child_parent(b) && b->proc &&
+        !(b->style & 0x10000000) && !b->shown ? b->serial : 0;
+    if (serial)
+        b->shown = 1;
+    leave();
+    if (serial) {
+        // A hidden top-level window receives its client geometry on first
+        // show. Do not enter the message pump or consume application posts.
+        int bounds[4], origin[2] = {0, 0};
+        if (GetClientRect(h, bounds)) {
+            u32 size = (u16)bounds[2] | ((u32)(u16)bounds[3] << 16);
+            enter();
+            b = binding(h);
+            if (b && b->serial == serial)
+                b->initial_size = size;
+            leave();
+            call_bound(h, serial, 5, 0, size);
+        }
+        if (ClientToScreen(h, origin))
+            call_bound(h, serial, 3, 0, (u16)origin[0] | ((u32)(u16)origin[1] << 16));
+    }
+    return was_visible;
+}
+#endif
 int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     return PeekMessageW(out, h, low, high, flags);
 }
@@ -1363,7 +1829,9 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         fail(87);
         return UINT32_MAX;
     }
-    if ((n && (flags & 1)) || (flags & 2)) {
+    // An alertable wait observes the same empty APC queue as the dispatcher.
+    // Still wait for handles, input and timeout instead of returning WAIT_FAILED.
+    if (n && (flags & 1)) {
         fail(50);
         return UINT32_MAX;
     }
@@ -1422,4 +1890,8 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
     SetLastError(0);
     return live;
 }
+#endif
+
+#ifdef _M_X64
+#include "co_wait.h"
 #endif

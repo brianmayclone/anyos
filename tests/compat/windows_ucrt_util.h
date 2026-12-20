@@ -53,6 +53,11 @@ static int test_crt_date(void) {
         GetProcAddress(crt, "_Strftime");
     static const int tm[] = {56, 4, 17, 29, 1, 124, 4, 59, 0};
 #ifdef _WIN64
+    int64_t (*make_time)(int *) = GetProcAddress(crt, "_mktime64");
+    static int leap[] = {0, 60, 23, 28, 1, 124, 0, 0, -1};
+    if (!make_time || make_time(leap) != 1709164800 || leap[3] != 29 || leap[6] != 4 ||
+        leap[7] != 59 || leap[8] != 0)
+        return 0;
     if (!test_time_names(crt)) return 0;
 #endif
     char out[64];

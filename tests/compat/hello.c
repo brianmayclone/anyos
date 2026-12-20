@@ -7,6 +7,7 @@ typedef void *HANDLE;
 
 IMPORT int CryptAcquireContextA(HANDLE *, const char *, const char *, DWORD, DWORD);
 IMPORT int CryptAcquireContextW(HANDLE *, const Unit *, const Unit *, DWORD, DWORD);
+IMPORT int CryptGenRandom(HANDLE, DWORD, void *);
 IMPORT int CryptReleaseContext(HANDLE, DWORD);
 IMPORT int CryptCreateHash(HANDLE, DWORD, HANDLE, DWORD, HANDLE *);
 IMPORT int CryptHashData(HANDLE, const void *, DWORD, DWORD);
@@ -78,6 +79,13 @@ int test_raw_window(void);
 int test_section_child(const Unit *);
 void test_section_inheritance(HANDLE);
 #include "windows_session_key.h"
+#include "windows_msvcrt_wgl.h"
+static int publish_once(HANDLE *control, HANDLE value, HANDLE *context) {
+  if (!control || !value) return 0;
+  *context = value;
+  return 1;
+}
+
 void mainCRTStartup(void) {
   if (!test_session_keys()) ExitProcess(2337);
   const Unit *mode = _get_wide_winmain_command_line();
@@ -163,9 +171,38 @@ void mainCRTStartup(void) {
       _wtol(L"-2147483648") != (-2147483647 - 1))
     ExitProcess(29);
   if (!LoadLibraryExA("kernel32.dll", 0, 0x800) ||
+      !LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll", 0, 8) ||
+      LoadLibraryExA("kernel32.dll", 0, 8) || GetLastError() != 87 ||
+      LoadLibraryExA("C:\\Windows\\System32\\..\\kernel32.dll", 0, 8) || GetLastError() != 87 ||
+      LoadLibraryExA("C:\\Windows\\System32\\kernel32.dll", 0, 0x808) || GetLastError() != 87 ||
       LoadLibraryExA("plugin.dll", 0, 2) || GetLastError() != 87 ||
       LoadLibraryExA("plugin.dll", 0, 0x800))
     ExitProcess(30);
+  // DbgHelp queries its own image via downlevel API-set imports.
+  HANDLE memory = LoadLibraryA("api-ms-win-core-memory-l1-1-0.dll");
+  HANDLE loader = LoadLibraryA("api-ms-win-core-libraryloader-l1-1-0.dll");
+  HANDLE strings = LoadLibraryA("api-ms-win-crt-string-l1-1-0.dll");
+  if (!memory || !loader || !strings) ExitProcess(2301);
+  HANDLE (*module)(const char *) = GetProcAddress(loader, "GetModuleHandleA");
+  size_t (*query)(HANDLE, void *, size_t) = GetProcAddress(memory, "VirtualQuery");
+  size_t (*wide_length)(const Unit *) = GetProcAddress(strings, "wcslen");
+  uintptr_t region[6];
+  if (!module || !query || !wide_length || !module(0) ||
+      query(module(0), region, sizeof region) != sizeof region ||
+      region[1] != (uintptr_t)module(0) || wide_length(L"test") != 4)
+    ExitProcess(2302);
+
+  HANDLE filesystem = LoadLibraryA("api-ms-win-crt-filesystem-l1-1-0.dll");
+  int (*wstat64)(const Unit *, void *) = GetProcAddress(filesystem, "_wstat64");
+  uint64_t metadata[8];
+  metadata[7] = 1234;
+  if (!wstat64 || wstat64(L"C:\\Windows\\System32", metadata) ||
+      (metadata[0] >> 48 & 0xf000) != 0x4000 || metadata[3] ||
+      wstat64(L"C:\\Windows\\System32\\kernel32.dll", metadata) ||
+      (metadata[0] >> 48 & 0xf000) != 0x8000 || !metadata[3] || metadata[7] != 1234 ||
+      wstat64(L"C:\\Windows\\Temp\\WXE.absent", metadata) != -1 || *_errno() != 2)
+    ExitProcess(2303);
+
   DWORD fmt = RegisterClipboardFormatW(L"AnyOS");
   if (fmt < 0xc000 || fmt > 0xffff || RegisterClipboardFormatW(L"anyos") != fmt ||
       GetClipboardFormatNameW(fmt, wide, 4) != 3 || wide[0] != 'A' || wide[3] ||
@@ -284,6 +321,7 @@ void mainCRTStartup(void) {
 
   HANDLE provider, hash;
   unsigned char digest[32];
+  unsigned char random_first[32], random_second[32];
   static const unsigned char expected_sha256[] = {
     0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
     0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
@@ -293,9 +331,14 @@ void mainCRTStartup(void) {
       || !CryptReleaseContext(provider, 0)
       || CryptAcquireContextW(&provider, 0, L"unknown", 24, 0xf0000040)
       || !CryptAcquireContextW(&provider, 0, L"Microsoft Enhanced RSA and AES Cryptographic Provider", 24, 0xf0000040)
+      || !CryptGenRandom(provider, 32, random_first) || !CryptGenRandom(provider, 32, random_second)
+      || CryptGenRandom(provider, 1, 0) || GetLastError() != 87
       || !CryptCreateHash(provider, 0x800c, 0, 0, &hash)
       || !CryptHashData(hash, "a", 1, 0) || !CryptHashData(hash, "bc", 2, 0))
     ExitProcess(88);
+  unsigned different = 0;
+  for (DWORD i = 0; i < 32; ++i) different |= random_first[i] ^ random_second[i];
+  if (!different) ExitProcess(315);
   count = 0;
   if (!CryptGetHashParam(hash, 2, 0, &count, 0) || count != 32) ExitProcess(89);
   count = 31;
@@ -307,6 +350,7 @@ void mainCRTStartup(void) {
   if (CryptHashData(hash, "z", 1, 0) || !CryptDestroyHash(hash)
       || CryptDestroyHash(hash) || !CryptReleaseContext(provider, 0))
     ExitProcess(92);
+  if (CryptGenRandom(provider, 32, random_first) || GetLastError() != 6) ExitProcess(316);
 
   static const unsigned char expected_md5[] = {
     0x90,0x01,0x50,0x98,0x3c,0xd2,0x4f,0xb0,0xd6,0x96,0x3f,0x7d,0x28,0xe1,0x7f,0x72
@@ -333,6 +377,7 @@ void mainCRTStartup(void) {
     ExitProcess(595);
 
   HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
+  if (!test_legacy_msvcrt(crtlib)) ExitProcess(2546);
   unsigned short (*upcase)(unsigned short) = GetProcAddress(ntlib, "RtlUpcaseUnicodeChar");
   if (!upcase || upcase(0xfc) != 0xdc || upcase(0xd800) != 0xd800) ExitProcess(109);
   DWORD (*begin)(HANDLE *, DWORD, HANDLE *) = GetProcAddress(ntlib, "RtlRunOnceBeginInitialize");
@@ -356,6 +401,241 @@ void mainCRTStartup(void) {
       || begin(&control, 0, 0) != 0x103 || complete(&control, 0, &lock_word)
       || begin(&control, 1, &published) || published != &lock_word || GetLastError() != 321)
     ExitProcess(96);
+  DWORD (*execute)(HANDLE *, int (*)(HANDLE *, HANDLE, HANDLE *), HANDLE, HANDLE *) =
+      GetProcAddress(ntlib, "RtlRunOnceExecuteOnce");
+  HANDLE retry = 0;
+  published = 0;
+  SetLastError(322);
+  if (!execute || execute(&retry, publish_once, 0, &published) != 0xc0000001u ||
+      execute(&retry, publish_once, &lock_word, &published) || published != &lock_word ||
+      execute(&retry, publish_once, 0, &published) || published != &lock_word ||
+      GetLastError() != 322)
+    ExitProcess(603);
+  HANDLE ldap = LoadLibraryA("wldap32.dll");
+  int (*unicode)(const char *, int, Unit *, int) = GetProcAddress(ldap, "LdapUTF8ToUnicode");
+  int (*utf8)(const Unit *, int, char *, int) = GetProcAddress(ldap, "LdapUnicodeToUTF8");
+  const char *(*ldap_text)(DWORD) = GetProcAddress(ldap, (const char *)22);
+  const Unit *(*wide_message)(DWORD) = GetProcAddress(ldap, "ldap_err2stringW");
+  Unit wide_buf[3] = {0, 0, '!'};
+  char narrow_buf[4] = {0, 0, 0, '!'};
+  if (!ldap || !unicode || !utf8 || !ldap_text || !wide_message ||
+      ldap_text(0)[0] != 'S' || wide_message(49)[0] != 'I' ||
+      unicode("AΩ", 3, 0, 0) != 2 || unicode("AΩ", 3, wide_buf, 2) != 2 ||
+      wide_buf[0] != 'A' || wide_buf[1] != 0x3a9 || wide_buf[2] != '!' ||
+      utf8(wide_buf, 2, narrow_buf, 3) != 3 || narrow_buf[0] != 'A' ||
+      (unsigned char)narrow_buf[1] != 0xce || (unsigned char)narrow_buf[2] != 0xa9 ||
+      narrow_buf[3] != '!')
+    ExitProcess(605);
+  HANDLE mb = LoadLibraryA("api-ms-win-crt-multibyte-l1-1-0.dll");
+  int (*setcp)(int) = GetProcAddress(mb, "_setmbcp");
+  char *(*findmb)(const char *, unsigned) = GetProcAddress(mb, "_mbschr");
+  char *(*anymb)(const char *, const char *) = GetProcAddress(mb, "_mbspbrk");
+  int (*cmpmb)(const char *, const char *, size_t) = GetProcAddress(mb, "_mbsnbcmp");
+  char *(*copymb)(char *, const char *, size_t) = GetProcAddress(mb, "_mbsnbcpy");
+  char bounded[4] = { '!', '!', '!', '!' };
+  const char *letters = "aΩz";
+  if (!mb || !setcp || !findmb || !anymb || !cmpmb || !copymb ||
+      setcp(1252) || findmb(letters, 0xa9) != letters + 2 ||
+      setcp(65001) || findmb(letters, 0xa9) || findmb(letters, 0) != letters + 4 ||
+      anymb(letters, "zΩ") != letters + 1 || cmpmb(letters, "aΩx", 3) ||
+      cmpmb(letters, "aΩx", 4) <= 0 ||
+      copymb(bounded, letters, 2) != bounded || bounded[0] != 'a' || bounded[1] ||
+      bounded[2] != '!' || setcp(0))
+    ExitProcess(606);
+  HANDLE drive_kernel = LoadLibraryA("kernel32.dll");
+  DWORD (*drives)(void) = GetProcAddress(drive_kernel, "GetLogicalDrives");
+  DWORD (*roots_a)(DWORD, char *) = GetProcAddress(drive_kernel, "GetLogicalDriveStringsA");
+  DWORD (*roots_w)(DWORD, Unit *) = GetProcAddress(drive_kernel, "GetLogicalDriveStringsW");
+  if (!drives || !roots_a || !roots_w)
+    ExitProcess(634);
+  static char ansi_roots[106];
+  static Unit wide_roots[106];
+  DWORD root_mask = drives(), capacity = roots_w(0, 0);
+  ansi_roots[0] = 123;
+  if (!(root_mask & 4) || capacity < 5 || capacity > 105 || capacity % 4 != 1 ||
+      roots_a(capacity - 1, ansi_roots) != capacity || ansi_roots[0] != 123)
+    ExitProcess(635);
+  ansi_roots[capacity] = wide_roots[capacity] = 123;
+  if (roots_a(capacity, ansi_roots) != capacity - 1 ||
+      roots_w(capacity, wide_roots) != capacity - 1 ||
+      ansi_roots[capacity] != 123 || wide_roots[capacity] != 123 ||
+      ansi_roots[capacity - 1] || wide_roots[capacity - 1])
+    ExitProcess(636);
+  for (DWORD i = 0; i < capacity - 1; i += 4) {
+    char letter = ansi_roots[i];
+    if (letter < 'A' || letter > 'Z' || !(root_mask & (1u << (letter - 'A'))) ||
+        ansi_roots[i + 1] != ':' || ansi_roots[i + 2] != 92 || ansi_roots[i + 3])
+      ExitProcess(637);
+    root_mask &= ~(1u << (letter - 'A'));
+    for (DWORD j = i; j < i + 4; ++j)
+      if (ansi_roots[j] != wide_roots[j])
+        ExitProcess(638);
+  }
+  if (root_mask)
+    ExitProcess(639);
+  HANDLE display_user = LoadLibraryA("user32.dll");
+  DWORD (*map_key)(DWORD, DWORD) = GetProcAddress(display_user, "MapVirtualKeyW");
+  if (!map_key || map_key(27, 0) != 1 || map_key(1, 1) != 27 ||
+      map_key(0x25, 4) != 0xe04b || map_key(0xe04b, 3) != 0x25 ||
+      map_key(0x36, 1) != 0x10 || map_key(0x36, 3) != 0xa1 ||
+      map_key(0xa3, 4) != 0xe01d || map_key('F', 2) != 'F' || map_key('A', 5))
+    ExitProcess(629);
+  int (*display_mode)(const Unit *, DWORD, void *) = GetProcAddress(display_user, "EnumDisplaySettingsW");
+  int (*metric)(int) = GetProcAddress(display_user, "GetSystemMetrics");
+  static DWORD devmode[56];
+  devmode[55] = 123456;
+  devmode[17] = 72;
+  if (!display_mode || !metric || display_mode(0, 0, devmode))
+    ExitProcess(607);
+  devmode[17] = 220;
+  if (!display_mode(0, 0xffffffff, devmode) || devmode[17] != 220 || devmode[42] != 32 ||
+      devmode[43] != (DWORD)metric(0) || devmode[44] != (DWORD)metric(1) ||
+      !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
+      display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)
+    ExitProcess(608);
+  int (*display_mode_a)(const char *, DWORD, void *) =
+      GetProcAddress(display_user, "EnumDisplaySettingsA");
+  static DWORD devmode_a[40];
+  devmode_a[9] = 123;
+  devmode_a[39] = 13579;
+  if (!display_mode_a || display_mode_a(0, 0, devmode_a))
+    ExitProcess(632);
+  devmode_a[9] = 156;
+  if (!display_mode_a(0, 0xffffffff, devmode_a) || devmode_a[9] != 156 ||
+      devmode_a[26] != devmode[42] || devmode_a[27] != devmode[43] ||
+      devmode_a[28] != devmode[44] || devmode_a[30] != devmode[46] ||
+      !display_mode_a("\\\\.\\display1", 0, devmode_a) || display_mode_a(0, 1, devmode_a) ||
+      display_mode_a("unknown", 0, devmode_a) || devmode_a[39] != 13579)
+    ExitProcess(633);
+  HANDLE display_gdi = LoadLibraryA("gdi32.dll");
+  HANDLE (*create_dib)(HANDLE, const DWORD *, DWORD, DWORD **, HANDLE, DWORD) =
+      GetProcAddress(display_gdi, "CreateDIBSection");
+  int (*get_dib)(HANDLE, int, void *) = GetProcAddress(display_gdi, "GetObjectW");
+  int (*delete_dib)(HANDLE) = GetProcAddress(display_gdi, "DeleteObject");
+  static DWORD v4[27] = {108, 16, -16, 0x200001, 3, 0, 0, 0, 0, 0,
+                         0xff0000, 0xff00, 0xff, 0xff000000};
+  static DWORD description[26];
+  DWORD *pixels = 0;
+  HANDLE dib;
+  if (!create_dib || !get_dib || !delete_dib ||
+      !(dib = create_dib(0, v4, 0, &pixels, 0, 0)) || !pixels)
+    ExitProcess(609);
+  pixels[255] = 0x80ff3300;
+  if (get_dib(dib, sizeof description, description) != sizeof description ||
+      description[12] != 3 || description[18] != v4[10] || description[19] != v4[11] ||
+      description[20] != v4[12] || pixels[255] != 0x80ff3300 || !delete_dib(dib))
+    ExitProcess(610);
+  v4[10] = 0xff;
+  if (create_dib(0, v4, 0, &pixels, 0, 0) || pixels)
+    ExitProcess(611);
+  HANDLE vcrt = LoadLibraryA("vcruntime140.dll");
+  const char *(*substring)(const char *, const char *) = GetProcAddress(vcrt, "strstr");
+  const Unit *(*wide_substring)(const Unit *, const Unit *) = GetProcAddress(vcrt, "wcsstr");
+  short (*classify_float)(const float *) = GetProcAddress(LoadLibraryA("ucrtbase.dll"), "_fdtest");
+  const char *feature = "GL_A GL_B";
+  const Unit *wide_feature = L"aΩΩa";
+  union { DWORD bits; float x; } single_test = {1};
+  if (!substring || !wide_substring || !classify_float ||
+      substring(feature, "GL_B") != feature + 5 || substring(feature, "GL_C") ||
+      substring(feature, "") != feature || wide_substring(wide_feature, L"Ωa") != wide_feature + 2 ||
+      wide_substring(wide_feature, L"Ωb") || wide_substring(wide_feature, L"") != wide_feature ||
+      classify_float(&single_test.x) != -2)
+    ExitProcess(612);
+  single_test.bits = 0xff800000;
+  if (classify_float(&single_test.x) != 1)
+    ExitProcess(613);
+  HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
+  float (*nearest)(float) = GetProcAddress(ucrt_case, "roundf");
+  long (*nearest_integer)(float) = GetProcAddress(ucrt_case, "lroundf");
+  long (*nearest_double)(double) = GetProcAddress(ucrt_case, "lround");
+  float (*root_float)(float) = GetProcAddress(ucrt_case, "sqrtf");
+  if (!nearest || !nearest_integer || !nearest_double || !root_float ||
+      nearest(-2.5f) != -3 || nearest(2.5f) != 3 || nearest(2.49f) != 2 ||
+      nearest_integer(-0.5f) != -1 || nearest_integer(0.5f) != 1 ||
+      nearest_double(2147483647.25) != 2147483647 ||
+      nearest_double(2147483647.5) != (-2147483647 - 1) || root_float(9.0f) != 3)
+    ExitProcess(619);
+  int *(*local_time)(const long long *) = GetProcAddress(ucrt_case, "_localtime64");
+  int *(*gmt_time)(const long long *) = GetProcAddress(ucrt_case, "_gmtime64");
+  long long seconds = 0;
+  int *calendar = local_time ? local_time(&seconds) : 0;
+  if (!gmt_time || !calendar || calendar[3] != 1 || calendar[4] != 0 ||
+      calendar[5] != 70 || calendar[6] != 4 || calendar[8] != 0)
+    ExitProcess(620);
+  seconds = 32535215999LL;
+  if (gmt_time(&seconds) != calendar || calendar[5] != 1100 || calendar[7] != 364)
+    ExitProcess(621);
+  seconds++;
+  if (gmt_time(&seconds) || local_time(0))
+    ExitProcess(622);
+  int (*draw)(void) = GetProcAddress(ucrt_case, "rand");
+  void (*seed)(unsigned) = GetProcAddress(ucrt_case, "srand");
+  if (!draw || !seed || draw() != 41 || draw() != 18467)
+    ExitProcess(624);
+  seed(0);
+  if (draw() != 38)
+    ExitProcess(625);
+  seed(1);
+  if (draw() != 41 || draw() != 18467 || draw() != 6334)
+    ExitProcess(626);
+  float (*exp_float)(float) = GetProcAddress(ucrt_case, "expf");
+  if (!exp_float || exp_float(0) != 1 || exp_float(1) != 2.718281828459045f ||
+      exp_float(-__builtin_inff()) != 0 || !__builtin_isinf(exp_float(90)))
+    ExitProcess(629);
+  double (*scale_binary)(double, int) = GetProcAddress(ucrt_case, "ldexp");
+  if (!scale_binary || scale_binary(-7.0, -3) != -0.875 ||
+      scale_binary(1.0, -1074) != 0x1p-1074 || scale_binary(0x1p-1074, 1074) != 1.0 ||
+      !__builtin_isinf(scale_binary(1, 1024)) || !__builtin_signbit(scale_binary(-0., 8)))
+    ExitProcess(630);
+  char *(*copy_string)(char *, const char *) = GetProcAddress(ucrt_case, "strcpy");
+  char copy_text[5] = {'x', 'x', 'x', 'x', 'x'};
+  if (!copy_string || copy_string(copy_text, "abc") != copy_text || copy_text[0] != 'a' ||
+      copy_text[2] != 'c' || copy_text[3] || copy_text[4] != 'x' ||
+      copy_string(copy_text, "") != copy_text || copy_text[0] || copy_text[1] != 'b')
+    ExitProcess(631);
+  float (*log_float)(float) = GetProcAddress(ucrt_case, "logf");
+  if (!log_float || log_float(1) != 0 || log_float(2) != 0.6931471805599453f ||
+      log_float(0) != -__builtin_inff() || !__builtin_isnan(log_float(-1)))
+    ExitProcess(628);
+  int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
+  char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
+  double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");
+  float (*read_float)(const char *, char **) = GetProcAddress(ucrt_case, "strtof");
+  int (*double_sign)(double) = GetProcAddress(ucrt_case, "_dsign");
+  double (*truncate_double)(double) = GetProcAddress(ucrt_case, "trunc");
+  char *unit_end = 0;
+  if (!blank || !tz_names || !diff_seconds || !read_float || !double_sign || !truncate_double ||
+      !blank(9) || !blank(32) || blank(10) || blank(-1) || !tz_names()[0] ||
+      tz_names()[0][0] != 'U' || !tz_names()[1] || diff_seconds(42, 44) != -2 ||
+      double_sign(-0.0) != 0x8000 || double_sign(42.0) || truncate_double(-2.75) != -2.0)
+    ExitProcess(614);
+  long *(*zone_offset)(void) = GetProcAddress(ucrt_case, "__timezone");
+  int *(*zone_daylight)(void) = GetProcAddress(ucrt_case, "__daylight");
+  void (*zone_reset)(void) = GetProcAddress(ucrt_case, "_tzset");
+  DWORD (*dynamic_zone)(void *) = GetProcAddress(LoadLibraryA("kernel32.dll"), "GetDynamicTimeZoneInformation");
+  static Unit zone_data[217];
+  zone_data[216] = 77;
+  if (!zone_offset || !zone_daylight || !zone_reset || !dynamic_zone ||
+      dynamic_zone(zone_data) || zone_data[2] != 'U' || zone_data[86] != 'U' ||
+      zone_data[87] != 'T' || zone_data[88] != 'C' || zone_data[89] ||
+      zone_data[216] != 77 || dynamic_zone(0) != (DWORD)-1 || GetLastError() != 87)
+    ExitProcess(617);
+  *zone_offset() = 3600;
+  *zone_daylight() = 1;
+  zone_reset();
+  if (*zone_offset() || *zone_daylight()) ExitProcess(618);
+  single_test.x = read_float("1.0000000596046447753906250001px", &unit_end);
+  if (single_test.bits != 0x3f800001 || !unit_end || *unit_end != 'p' ||
+      read_float("1.000000059604644775390625", 0) != 1.0f)
+    ExitProcess(615);
+  single_test.x = read_float("-0x1p-149", 0);
+  if (single_test.bits != 0x80000001) ExitProcess(616);
+  Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
+  int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
+  Unit mixed[] = { 'X', 0x3a9, 0 };
+  if (!lower || lower(mixed) != mixed || mixed[0] != 'x' || mixed[1] != 0x3c9 ||
+      mixed[2] || !process_id || (DWORD)process_id() != pid)
+    ExitProcess(604);
   if (aligned(12, 3) || aligned(SIZE_MAX, 16)) ExitProcess(97);
   void *empty_block = aligned(0, 16);
   if (!empty_block || ((uintptr_t)empty_block & 15)) ExitProcess(107);

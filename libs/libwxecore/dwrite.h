@@ -4,6 +4,8 @@ static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
 static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
 static const void *const dw_factory[24], *const dw_format[28], *const dw_layout[67];
+typedef struct { float width, height, baseline; int sideways; } DwInlineMetrics;
+typedef struct { unsigned first, length; } DwRange;
 typedef struct { unsigned granularity, delimiter, count; } DwTrim;
 typedef struct {
     Object base;
@@ -11,6 +13,9 @@ typedef struct {
     float size, tab;
     unsigned align, paragraph, wrap, reading, flow;
     DwTrim trim;
+    Object *sign, *embedded;
+    DwInlineMetrics inline_metrics;
+    DwRange span;
     unsigned line_mode;
     float line, baseline;
     unsigned family_len, locale_len;
@@ -87,16 +92,28 @@ static Hr dw_set_tab(DwFormat *f, float v) {
     f->tab = v;
     return 0;
 }
-static Hr dw_set_trim(DwFormat *f, const DwTrim *t, void *sign) {
+static unsigned dw_format_release(DwFormat *f) {
+    unsigned left = __atomic_sub_fetch(&f->base.refs, 1, __ATOMIC_ACQ_REL);
+    if (left) return left;
+    if (f->embedded) ((unsigned (*)(Object *))f->embedded->methods[2])(f->embedded);
+    if (f->sign) ((unsigned (*)(Object *))f->sign->methods[2])(f->sign);
+    HeapFree(GetProcessHeap(), 0, f);
+    return 0;
+}
+static Hr dw_set_trim(DwFormat *f, const DwTrim *t, Object *sign) {
     if (!t || t->granularity > 2) return BAD_ARG;
-    if (sign) return dw_unsupported();
+    if (sign) ((unsigned (*)(Object *))sign->methods[1])(sign);
+    Object *previous = f->sign;
+    f->sign = sign;
+    if (previous) ((unsigned (*)(Object *))previous->methods[2])(previous);
     f->trim = *t;
     return 0;
 }
 static Hr dw_get_trim(DwFormat *f, DwTrim *t, void **sign) {
     if (!t || !sign) return POINTER;
     *t = f->trim;
-    *sign = NULL;
+    if (f->sign) ((unsigned (*)(Object *))f->sign->methods[1])(f->sign);
+    *sign = f->sign;
     return 0;
 }
 static Hr dw_set_line(DwFormat *f, unsigned mode, float line, float baseline) {
@@ -128,7 +145,7 @@ static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
     return dw_name(f->names + f->family_len + 1, f->locale_len, out, cap);
 }
 #define DW_FORMAT_METHODS \
-    dw_query, retain, release, dw_set_align, dw_set_paragraph, dw_set_wrap, dw_set_reading, \
+    dw_query, retain, dw_format_release, dw_set_align, dw_set_paragraph, dw_set_wrap, dw_set_reading, \
     dw_set_flow, dw_set_tab, dw_set_trim, dw_set_line, dw_get_align, dw_get_paragraph, dw_get_wrap, \
     dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_fonts_collection, \
     dw_get_family_len, dw_family, dw_get_weight, dw_get_style, dw_get_stretch, dw_get_size, \
@@ -185,14 +202,16 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
     return dw_default_params(factory, out);
 }
 #include "dwrite_services.h"
+#include "dwrite_inline.h"
 #define DW_U dw_unsupported
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
     dw_default_params, dw_monitor_params, dw_custom_params, DW_U, DW_U,
-    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, DW_U, dw_create_analyzer, DW_U, DW_U
+    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, DW_U, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
+    GFX_COUNT(GS_DWRITE_FACTORY);
     if (!out) return POINTER;
     *out = NULL;
     if (!iid || mode > 1) return BAD_ARG;

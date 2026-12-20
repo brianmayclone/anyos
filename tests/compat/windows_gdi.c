@@ -150,7 +150,40 @@ static void check_borders(void) {
   }
 }
 
+typedef struct {
+  unsigned flags, size, width, height, top, rows;
+  uintptr_t mask;
+  unsigned result[3];
+} MaskRequest;
+static int mask_calls;
+int WxeDrawTextMask(Handle id, const uint16_t *text, int count, void *data) {
+  MaskRequest *r = data;
+  assert(id == 1 && count == 2);
+  ++mask_calls;
+  r->result[0] = text[0];
+  if (r->mask)
+    memset((void *)r->mask, text[1], r->width * r->rows);
+  return 1;
+}
+static void test_text_collisions(void) {
+  // 31 * 'A' + 'a' == 31 * 'B' + 'B'. Both keys must remain usable.
+  const uint16_t keys[2][2] = {{'A', 'a'}, {'B', 'B'}};
+  for (int i = 0; i < 8; ++i) {
+    const uint16_t *text = keys[i % 2];
+    unsigned char pixels[33] = {0};
+    MaskRequest r = {.flags = 0x400, .size = 12, .width = 8, .height = 4};
+    assert(wxe_text_request(1, text, 2, &r) && r.result[0] == text[0]);
+    r.flags = 0;
+    r.rows = 4;
+    r.mask = (uintptr_t)pixels;
+    assert(wxe_text_request(1, text, 2, &r) && r.result[0] == text[0]);
+    assert(pixels[0] == text[1] && pixels[31] == text[1] && pixels[32] == 0);
+  }
+  assert(mask_calls == 4);
+}
+
 int main(void) {
+  test_text_collisions();
   Handle outer = GetDC(0), inner = GetDC(0);
   assert(outer && inner && outer != inner && !DeleteDC(outer));
   union { OutlineW w; OutlineA a; char bytes[320]; } outline;
@@ -226,6 +259,22 @@ int main(void) {
   assert(GetObjectType(window) == 3 && GetObjectType(child_dc_id) == 3);
   assert(GetObjectType(a) == 10 && GetObjectType(b) == 10);
   assert(GetObjectType(GetCurrentObject(a, 7)) == 7);
+  struct { uint16_t version, count; Color entries[2]; } source_palette =
+      {0x300, 2, {0x010203, 0x112233}};
+  Handle palette = CreatePalette((const LogicalPalette *)&source_palette);
+  Handle standard = GetStockObject(15);
+  uint16_t entries;
+  Color last[2] = {0, 0};
+  source_palette.entries[1] = 0;
+  assert(palette && GetObjectType(palette) == 5 && GetObjectType(standard) == 5);
+  assert(GetObjectW(palette, 2, &entries) == 2 && entries == 2);
+  assert(GetPaletteEntries(palette, 1, 2, last) == 1 && last[0] == 0x112233 && !last[1]);
+  assert(GetPaletteEntries(standard, 0, 0, NULL) == 20 && !SelectObject(a, palette));
+  assert(SelectPalette(a, palette, 0) == standard && !RealizePalette(a));
+  assert(SaveDC(a) && SelectPalette(a, standard, 1) == palette && !DeleteObject(palette));
+  assert(RestoreDC(a, -1) && GetCurrentObject(a, 5) == palette);
+  assert(SelectPalette(a, standard, 0) == palette && DeleteObject(palette));
+  assert(!SelectPalette(a, palette, 0) && RealizePalette(0) == ~0u);
   assert(GetObjectType(GetStockObject(7)) == 1 && GetObjectType(GetStockObject(0)) == 2);
   assert(GetObjectType(GetStockObject(17)) == 6);
   Handle region_type = CreateRectRgn(0, 0, 3, 5);
@@ -252,6 +301,10 @@ int main(void) {
     assert(SetViewportOrgEx(dc, 5, 6, &old) && !old.x && !old.y);
     assert(GetViewportOrgEx(dc, &old) && old.x == 5 && old.y == 6);
     assert(GetWindowOrgEx(a, &old) && !old.x && !old.y);
+    assert(!OffsetWindowOrgEx(dc, INT32_MAX, 0, NULL));
+    assert(OffsetWindowOrgEx(dc, -2, 1, &old) && old.x == 1 && old.y == 2);
+    assert(OffsetWindowOrgEx(dc, 2, -1, &old) && old.x == -1 && old.y == 3);
+    assert(GetWindowOrgEx(a, &old) && !old.x && !old.y);
     assert(LPtoDP(dc, &p, 1) && p.x == 6 && p.y == 7);
     assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
     assert(SetPixel(dc, 2, 3, 0xff00ff) == 0xff00ff);
@@ -261,6 +314,14 @@ int main(void) {
     assert(LPtoDP(dc, &p, 1) && p.x == 7 && p.y == 4);
     assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
     assert(SetPixel(dc, 2, 3, 0xabcdef) == 0xabcdef);
+    World scale = {1.5f, 0, 0, 2, 0.25f, -1}, shear = {1, 1, 0, 1, 0, 0};
+    assert(!SetWorldTransform(dc, &scale) && SetGraphicsMode(dc, 2) == 1);
+    assert(SetWorldTransform(dc, &scale) && !SetWorldTransform(dc, &shear));
+    // World and page transforms compose before rounding, including negative extents.
+    assert(LPtoDP(dc, &p, 1) && p.x == 10 && p.y == 0);
+    assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
+    assert(!SetGraphicsMode(dc, 1) && ModifyWorldTransform(dc, NULL, 1));
+    assert(SetGraphicsMode(dc, 1) == 2);
     assert(SetMapMode(dc, 7) == 8 && SetWindowExtEx(dc, 1, 1, NULL));
     assert(SetViewportExtEx(dc, 10, -5, NULL));
     assert(GetViewportExtEx(dc, &old) && old.x == 5 && old.y == -5);
@@ -494,6 +555,18 @@ int main(void) {
   assert(GetObjectA(red, 16, fields) == 16 && fields[1] == 255);
   assert(GetObjectW(GetStockObject(5), 16, fields) == 16 && fields[0] == 1);
   Handle b0 = SelectObject(b, dib);
+  // An unscaled 32-bit transfer preserves coverage and clips the source
+  // origin. Exercise both scanline orders against a bottom-up target.
+  Color packed[] = {1, 0x7f223344, 3, 4, 5, 0x80667788};
+  Color *dest = bits;
+  assert(StretchDIBits(b, -1, 0, 3, 2, 0, 0, 3, 2, packed, &info, 0, SRCCOPY) == 2);
+  assert(dest[0] == packed[1] && dest[1] == packed[2] &&
+         dest[3] == packed[4] && dest[4] == packed[5]);
+  info.height = -2;
+  assert(StretchDIBits(b, 1, 0, 2, 2, 1, 0, 2, 2, packed, &info, 0, SRCCOPY) == 2);
+  assert(dest[0] == packed[1] && dest[1] == packed[4] && dest[2] == packed[5] &&
+         dest[4] == packed[1] && dest[5] == packed[2]);
+  info.height = 2;
   // BI_RGB surfaces can be reused as textures. A solid RGB brush must
   // leave the caller's coverage byte intact, including in bottom-up DIBs.
   Color *line = row(&object(dib)->image, 0);
@@ -537,6 +610,8 @@ int main(void) {
   assert(pixels == 48 && !context(42));
   assert(SetDCBrushColor(43, 0x123456) == 0xffffff);
   assert(SetDCPenColor(43, 0x334455) == 0);
+  assert(GetDCBrushColor(43) == 0x123456 && GetDCPenColor(43) == 0x334455);
+  assert(GetDCBrushColor(0) == UINT32_MAX && GetDCPenColor(0) == UINT32_MAX);
   assert(FillRect(43, &(Rect){0, 0, 2, 2}, GetStockObject(18)));
   assert(GetPixel(43, 0, 0) == 0x123456);
   sibling = 42;

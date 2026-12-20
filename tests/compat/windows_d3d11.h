@@ -210,13 +210,13 @@ static int test_d2d_hardware(D2Object *device, D2Object *context, int gpu) {
     return 1;
 }
 
-static int test_d3d_device(D3Create create, unsigned driver) {
+static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
     static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
     struct Mapped { void *data; unsigned pitch, depth; } view;
     unsigned desc[11];
     for (unsigned i=0;i<11;++i) desc[i]=0;
-    desc[0]=driver == 1 ? 2048 : 259; desc[1]=driver == 1 ? 2048 : 145; desc[2]=desc[3]=desc[5]=1; desc[4]=87; desc[8]=0x20;
+    desc[0]=driver == 1 ? 2048 : 259; desc[1]=driver == 1 ? 2048 : 145; desc[2]=desc[3]=desc[5]=1; desc[4]=format; desc[8]=0x20;
     D2Object *d = NULL, *c = NULL, *tex = NULL, *read = NULL, *rtv = NULL, *tmp = NULL;
     unsigned level = 0, support = 0, written;
     unsigned hr = create(NULL,driver,0,0x20,levels,3,7,(void **)&d,&level,(void **)&c);
@@ -237,7 +237,7 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     D2_FN(c,110,void)(c);
     D2_FN(c,83,void,unsigned *)(c,&topology);
     if (topology) return 0;
-    if (D2_FN(d,29,unsigned,unsigned,unsigned *)(d,87,&support) || !(support & 0x4000))
+    if (D2_FN(d,29,unsigned,unsigned,unsigned *)(d,format,&support) || !(support & 0x4000))
         return 0;
     unsigned (*make)(D2Object *,const unsigned *,void *,D2Object **) =
         D2_FN(d,5,unsigned,const unsigned *,void *,D2Object **);
@@ -250,8 +250,16 @@ static int test_d3d_device(D3Create create, unsigned driver) {
         !test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c) ||
         !test_texture_views(d)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
+    // Copy sRGB into its linear family without decoding the stored bytes.
+    if (format == 29) desc[4] = 28;
+    if (format == 91) desc[4] = 87;
+    if (format == 93) desc[4] = 88;
     if (make(d,desc,NULL,&read) || !read) return 0;
-    const float color[] = {1,0,0,1};
+    const float color[] = {.5f,.003f,.25f,.5f};
+    // Linear RGB 128,1,64 becomes 188,10,137. Alpha remains linear.
+    unsigned cleared = format == 29 ? 0x80890abc : format == 91 ? 0x80bc0a89 :
+                       format == 93 ? 0xffbc0a89 : format == 28 ? 0x80400180 :
+                       format == 88 ? 0xff800140 : 0x80800140;
     D2_FN(c,50,void,D2Object *,const float *)(c,rtv,color);
     if (D2_FN(d,39,unsigned)(d)) return 0;
     static const unsigned box[] = {7, 9, 0, 9, 11, 1};
@@ -278,7 +286,7 @@ static int test_d3d_device(D3Create create, unsigned driver) {
         const unsigned *row = (const unsigned *)((const char *)view.data + view.pitch*y);
         for (unsigned x = 0; x < desc[0]; ++x) {
             unsigned wanted = x >= 7 && x < 9 && y >= 9 && y < 11
-                ? pixels[(y - 9) * 3 + x - 7] : 0xffff0000;
+                ? pixels[(y - 9) * 3 + x - 7] : cleared;
             if (x >= 3 && x < 5 && y >= 1 && y < 3)
                 wanted = pixels[(y - 1) * 3 + x - 3];
             if (row[x] != wanted) return 0;
@@ -290,5 +298,12 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     if (tmp != d) return 0;
     D2_DROP(tmp);
     if (D2_DROP(c)) return 0;
+    if (format != 87) return 1;
     return WriteFile(GetStdHandle((unsigned)-11),driver == 1 ? "D3D_GPU_OK\n" : "D3D_CPU_OK\n",11,&written,NULL);
+}
+
+static int test_d3d_device(D3Create create, unsigned driver) {
+    return test_d3d_format(create, driver, 28) && test_d3d_format(create, driver, 88) &&
+           test_d3d_format(create, driver, 29) && test_d3d_format(create, driver, 91) &&
+           test_d3d_format(create, driver, 93) && test_d3d_format(create, driver, 87);
 }

@@ -32,7 +32,7 @@ use uefi::prelude::*;
 use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
 use uefi::proto::console::text::{Key, ScanCode};
 use uefi::proto::media::file::{File, FileAttribute, FileInfo, FileMode};
-use uefi::proto::media::fs::SimpleFileSystem;
+use uefi::proto::loaded_image::LoadedImage;
 use uefi::system;
 
 // -- Constants (must match kernel expectations) --------------------------------
@@ -363,7 +363,7 @@ fn main() -> Status {
 
     // -- Step 2: Load kernel from data partition ------------------------------
     serial_print("[UEFI] Loading kernel...\n");
-    let kernel = load_kernel();
+    let (kernel, optical, esp_start) = load_kernel();
     serial_print("[UEFI] Kernel loaded, size=");
     serial_print_hex(kernel.size as u64);
     serial_print(" addr=");
@@ -412,6 +412,13 @@ fn main() -> Status {
         &mut boot_info.boot_params,
         BOOT_ENTRIES[selected_entry].params,
     );
+    if optical {
+        serial_print("[UEFI] Installation disc selected\n");
+        copy_boot_params(&mut boot_info.boot_params, b"setup verbose");
+    } else if let Some(start) = esp_start {
+        let params = core::str::from_utf8(BOOT_ENTRIES[selected_entry].params).unwrap_or("");
+        copy_boot_params(&mut boot_info.boot_params,alloc::format!("{params} esp={start}").as_bytes());
+    }
     boot_info.edid_data = [0u8; 128];
     boot_info.edid_valid = 0;
     boot_info.gop_pci = gop_pci;
@@ -1032,28 +1039,32 @@ fn copy_boot_params(dst: &mut [u8; 64], params: &[u8]) {
 
 // -- Kernel loading -----------------------------------------------------------
 
-fn load_kernel() -> KernelImage {
-    let fs_handles = boot::find_handles::<SimpleFileSystem>().expect("No filesystem handles found");
+fn load_kernel() -> (KernelImage, bool, Option<u64>) {
+    use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
 
-    for handle in &fs_handles {
-        let mut fs = match boot::open_protocol_exclusive::<SimpleFileSystem>(*handle) {
-            Ok(fs) => fs,
-            Err(_) => continue,
-        };
-
-        let mut root = match fs.open_volume() {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-
-        for path in &[KERNEL_PATH, KERNEL_FALLBACK] {
-            if let Some(kernel) = try_load_kernel_from(&mut root, path) {
-                return kernel;
-            }
+    // Stay on the device selected by firmware. An installed ESP can be
+    // enumerated before the installation disc, or vice versa.
+    let handle = boot::image_handle();
+    let (optical, esp_start) = {
+        let image = boot::open_protocol_exclusive::<LoadedImage>(handle).expect("Loaded image");
+        let device = image.device().expect("Boot device");
+        let path = boot::open_protocol_exclusive::<DevicePath>(device).expect("Boot device path");
+        let cd = path.node_iter().any(|node| {
+            node.full_type() == (DeviceType::MEDIA, DeviceSubType::MEDIA_CD_ROM)
+        });
+        let start = path.node_iter().find_map(|node| {
+            <&uefi::proto::device_path::media::HardDrive>::try_from(node).ok().map(|hd|hd.partition_start())
+        });
+        (cd,start)
+    };
+    let mut fs = boot::get_image_file_system(handle).expect("Boot filesystem");
+    let mut root = fs.open_volume().expect("Boot volume");
+    for path in &[KERNEL_PATH, KERNEL_FALLBACK] {
+        if let Some(kernel) = try_load_kernel_from(&mut root, path) {
+            return (kernel, optical, esp_start);
         }
     }
-
-    panic!("Kernel not found on any partition!");
+    panic!("Kernel not found on boot volume");
 }
 
 fn try_load_kernel_from(

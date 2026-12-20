@@ -142,6 +142,9 @@ static const Guid schema_cache60 = {{0x07, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0
 static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 #ifndef _M_IX86
+static const Guid file_open_class = {{0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
+                                      0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7}};
+static uint32_t file_open_factory(const Guid *, void **);
 static const Guid wic_class = {{0x62,0xf2,0xca,0xca,0x70,0x93,0x15,0x46,0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
 uint32_t wxe_wic_factory(const uint8_t *, void **);
 #endif
@@ -428,6 +431,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
         return wxe_xsl_factory(iid->bytes, out);
 #ifndef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_open_class))
+        return file_open_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
 #endif
@@ -688,3 +693,8 @@ uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out
 #include "running_table.h"
 #include "bind_context.h"
 #include "shell_items.h"
+#ifndef _M_IX86
+#include "shell_properties.h"
+#include "storage_probe.h"
+#include "open_dialog.h"
+#endif

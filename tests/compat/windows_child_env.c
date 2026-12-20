@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+// Both ABIs launch a second instance with an explicit Unicode environment.
+#include <stddef.h>
+#include <stdint.h>
+typedef uintptr_t H;
+typedef uint32_t U;
+typedef uint16_t W;
+#define API __declspec(dllimport) __stdcall
+API int CloseHandle(H);
+API const W *GetCommandLineW(void);
+API U GetModuleFileNameW(H, W *, U);
+API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *);
+API U WaitForSingleObject(H, U);
+API int GetExitCodeProcess(H, U *);
+API __declspec(noreturn) void ExitProcess(U);
+API W *GetEnvironmentStringsW(void);
+API int FreeEnvironmentStringsW(W *);
+API U GetEnvironmentVariableW(const W *, W *, U);
+
+void mainCRTStartup(void) {
+    W environment[] = L"FIRST=\x03a9\0LAST=7\0";
+    W value[16];
+    for (const W *arg = GetCommandLineW(); *arg; ++arg) {
+        if (*arg != ' ' || arg[1] != '#') continue;
+        W *block = GetEnvironmentStringsW();
+        if (!block) ExitProcess(6);
+        for (U i = 0; i < sizeof(environment) / sizeof(W); ++i)
+            if (block[i] != environment[i]) ExitProcess(7);
+        if (!FreeEnvironmentStringsW(block)) ExitProcess(8);
+        if (GetEnvironmentVariableW(L"first", value, 16) != 1 || value[0] != 0x3a9 ||
+            GetEnvironmentVariableW(L"last", value, 16) != 1 || value[0] != '7' ||
+            GetEnvironmentVariableW(L"ProgramFiles", value, 16))
+            ExitProcess(1);
+        ExitProcess(0);
+    }
+    W path[260], line[] = L"probe.exe #";
+    static W oversized[2050] = L"OVER=";
+    static H startup[17] = {104};
+    H process[4];
+    U code;
+    if (sizeof(H) == 4) startup[0] = 68;
+    for (U i = 5; i < 2048; ++i) oversized[i] = 'a';
+    if (!GetModuleFileNameW(0, path, 260) ||
+        CreateProcessW(path, line, NULL, NULL, 0, 0x400, oversized, NULL, startup, process) ||
+        CreateProcessW(path, line, NULL, NULL, 0, 0x400, L"INVALID\0", NULL, startup, process))
+        ExitProcess(2);
+    if (!CreateProcessW(path, line, NULL, NULL, 0, 0x400, environment, NULL, startup, process))
+        ExitProcess(3);
+    if (!CloseHandle(process[1]) || WaitForSingleObject(process[0], 5000) ||
+        !GetExitCodeProcess(process[0], &code) || !CloseHandle(process[0]))
+        ExitProcess(4);
+    if (GetEnvironmentVariableW(L"first", value, 16)) ExitProcess(5);
+    ExitProcess(code);
+}

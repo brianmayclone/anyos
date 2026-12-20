@@ -1472,3 +1472,14 @@ pub(crate) fn canvas_circle(
         }
     }
 }
+
+/// Composite a single antialiased sample inside both the clip and the framebuffer.
+pub(crate) fn blend_at(s: &Surface, x: i32, y: i32, color: u32) {
+    if x < s.clip_x || y < s.clip_y || x as u32 >= s.width || y as u32 >= s.height
+        || x.wrapping_sub(s.clip_x) as u32 >= s.clip_w
+        || y.wrapping_sub(s.clip_y) as u32 >= s.clip_h { return; }
+    unsafe {
+        let dst = s.pixels.add(y as usize * s.width as usize + x as usize);
+        *dst = over(color, *dst);
+    }
+}

@@ -13,6 +13,8 @@ pub(super) mod ranges;
 pub(super) struct FileIo {
     pub(super) position: Mutex<()>,
     pub(super) overlapped: bool,
+    completion: Mutex<Option<[u64; 2]>>,
+    list_directory: bool,
     pub(super) can_write: bool,
     pub(super) write_attributes: bool,
     range_count: Arc<AtomicUsize>,
@@ -28,6 +30,54 @@ pub(super) fn io(fd: u32) -> Option<Arc<FileIo>> {
         .flatten()
         .find(|f| f.fd == Some(fd) || f.aliases.contains(&fd))?;
     file.io.clone()
+}
+
+/// The runtime owns the port queue. Keep only the opaque port and key here,
+/// alongside the open file description, so numeric descriptor reuse cannot
+/// inherit another file's completion destination. Duplicates share the binding.
+pub(super) fn completion(handle: u64, op: u64, ptr: u64) -> Result<(), u32> {
+    let fd = u32::try_from(handle).map_err(|_| 50u32)?;
+    let file = io(fd).filter(|s| s.overlapped).ok_or(50u32)?;
+    match op {
+        3 => {
+            let port = read_user_u64(ptr).filter(|&p| p != 0).ok_or(87u32)?;
+            let key = ptr.checked_add(8).and_then(read_user_u64).ok_or(998u32)?;
+            let mut slot = file.completion.lock();
+            if slot.is_some() {
+                return Err(87);
+            }
+            *slot = Some([port, key]);
+        }
+        4 => {
+            let [port, key] = (*file.completion.lock()).ok_or(1168u32)?;
+            let out = ptr.checked_add(8).ok_or(998u32)?;
+            if !write_user_u64(ptr, port) || !write_user_u64(out, key) {
+                return Err(998);
+            }
+        }
+        5 => {
+            if !file.list_directory || !super::super::syscall_capability_allowed(super::super::SYS_READDIR) {
+                return Err(5);
+            }
+            let id = files::regular_file(fd).ok_or(6u32)?;
+            if !matches!(crate::fs::vfs::fstat_with_dos(id), Ok((crate::fs::file::FileType::Directory, ..))) {
+                return Err(267);
+            }
+            let path = crate::fs::vfs::get_fd_path(id).map_err(|_| 6u32)?;
+            if !io(fd).is_some_and(|f| Arc::ptr_eq(&file, &f)) {
+                return Err(6);
+            }
+            let units = path.encode_utf16().count();
+            if units == 0 || units >= 512 {
+                return Err(206);
+            }
+            if crt::write_user_wide(ptr, &path, 512) != units {
+                return Err(998);
+            }
+        }
+        _ => return Err(87),
+    }
+    Ok(())
 }
 
 pub(super) const VIOLATION: u32 = 0xc000_0043;
@@ -78,7 +128,7 @@ impl Reservation {
         if desired & (0x8000_0000 | 1 | 0x20) != 0 {
             access |= READ;
         }
-        if desired & (GENERIC_WRITE | FILE_WRITE_DATA | 4) != 0 {
+        if desired & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 {
             access |= WRITE;
         }
         if desired & 0x10000 != 0 {
@@ -145,6 +195,8 @@ impl Reservation {
         file.fd = Some(fd);
         file.io = Some(Arc::new(FileIo {
             position: Mutex::new(()),
+            completion: Mutex::new(None),
+            list_directory: file.access & READ != 0,
             overlapped,
             can_write: file.access & WRITE != 0,
             write_attributes: file.write_attributes,

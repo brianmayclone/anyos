@@ -47,6 +47,10 @@ STREAM_API uint32_t GetHGlobalFromStream(MemoryStream *, void **);
 
 static int test_memory_stream(void) {
     MemoryStream *a, *b, *dst;
+    void *wave = GlobalAlloc(0x2002, 65536);
+    if (!wave || !GlobalLock(wave) || GlobalSize(wave) != 65536 ||
+        GlobalUnlock(wave) || GetLastError() || GlobalFree(wave))
+        return 2822;
     void *handle = GlobalAlloc(0x42, 3);
     char *raw = GlobalLock(handle);
     if (!raw || GlobalHandle(raw) != handle || GlobalFlags(handle) != 1 || raw[0] || raw[2] ||

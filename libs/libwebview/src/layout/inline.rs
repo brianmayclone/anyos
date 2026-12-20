@@ -167,6 +167,7 @@ fn apply_inline_control_style(bx: &mut LayoutBox, style: Option<&ComputedStyle>)
     };
 
     bx.color = style.color;
+    bx.background_color_specified = style.background_color_specified;
     bx.bg_color = if style.background_color_is_current {
         style.color
     } else {
@@ -434,6 +435,7 @@ pub fn layout_inline_content(
         text_align,
         line_height,
         viewport_w,
+        0,
         None,
         None,
     )
@@ -452,6 +454,7 @@ pub fn layout_inline_content_with_pseudo(
     text_align: TextAlignVal,
     line_height: i32,
     viewport_w: i32,
+    parent_height: i32,
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
 ) -> Vec<LayoutBox> {
@@ -515,6 +518,7 @@ pub fn layout_inline_content_with_pseudo(
             images,
             0,
             viewport_w,
+            parent_height,
         );
     }
 
@@ -578,7 +582,11 @@ pub fn layout_inline_content_with_pseudo(
             available_width
         };
 
-        if is_oof_block_like && !line.children.is_empty() {
+        // CSS 2.1 §9.2.1.1: a block nested in an inline splits the run
+        // even if its specified width fits beside the preceding content.
+        let interrupts_flow =
+            frag.breaks_after && matches!(frag.layout_box.box_type, BoxType::InlineBlock);
+        if (interrupts_flow || is_oof_block_like) && !line.children.is_empty() {
             trim_trailing_collapsible_spaces(&mut line);
             line.height = if line_h > 0 {
                 line_h.max(line_height)
@@ -591,6 +599,19 @@ pub fn layout_inline_content_with_pseudo(
             line.width = available_width;
             line_x = 0;
             line_h = 0;
+        }
+
+        if interrupts_flow {
+            // Keep the margin box advance separate from the border box.
+            // Neither line-height nor text/vertical alignment applies here.
+            let mut wrapper = LayoutBox::new(None, BoxType::Block);
+            wrapper.x = start_x;
+            wrapper.width = available_width;
+            wrapper.height = fh;
+            wrapper.children.push(frag.layout_box);
+            lines.push(wrapper);
+            line_x = 0;
+            continue;
         }
 
         // Collapsed whitespace must not generate visible advance at the start
@@ -698,8 +719,11 @@ pub fn layout_inline_content_with_pseudo(
     let line_count = lines.len();
     if text_align != TextAlignVal::Left {
         for (line_idx, ln) in lines.iter_mut().enumerate() {
+            if !matches!(ln.box_type, BoxType::LineBox) {
+                continue;
+            }
             // Calculate used width of content in this line.
-            let used: i32 = ln.children.last().map(|c| c.x + c.width).unwrap_or(0);
+            let used = ln.children.last().map(|c| c.x + c.width + c.margin.right).unwrap_or(0);
             let free = available_width - used;
             if free > 0 {
                 match text_align {
@@ -744,6 +768,9 @@ pub fn layout_inline_content_with_pseudo(
 
     // 4. Vertical-align children inside each line.
     for ln in &mut lines {
+        if !matches!(ln.box_type, BoxType::LineBox) {
+            continue;
+        }
         let lh = ln.height;
         for child in &mut ln.children {
             // Default: align to the inline baseline. Replaced elements use the
@@ -841,6 +868,7 @@ fn collect_inline_fragments(
     images: &ImageCache,
     inherited_bg: u32,
     viewport_w: i32,
+    parent_height: i32,
 ) {
     let node = dom.get(node_id);
     let style = &styles[node_id];
@@ -1096,9 +1124,14 @@ fn collect_inline_fragments(
                     .height
                     .map(resolve_specified_height)
                     .or_else(|| {
-                        style
-                            .height_calc
-                            .map(|(px100, _)| resolve_specified_height(px100 / 100))
+                        style.height_pct.and_then(|pct| {
+                            super::block::resolve_definite_block_calc((0, pct), parent_height)
+                        }).map(resolve_specified_height)
+                    })
+                    .or_else(|| {
+                        style.height_calc.and_then(|calc| {
+                            super::block::resolve_definite_block_calc(calc, parent_height)
+                        }).map(resolve_specified_height)
                     })
                     .or_else(|| {
                         dom.attr(node_id, "height")
@@ -1428,7 +1461,7 @@ fn collect_inline_fragments(
 
             // Render only plain-text buttons as native form controls.
             // Rich buttons with SVG/text children should keep their DOM content.
-            if *tag == Tag::Button && super::button_uses_native_control(dom, node_id) {
+            if *tag == Tag::Button && super::button_uses_native_control(dom, node_id, &styles[node_id]) {
                 emit_button_fragment(dom, styles, node_id, out);
                 return;
             }
@@ -1530,6 +1563,7 @@ fn collect_inline_fragments(
                     }
                 });
                 if node_id < styles.len() {
+                    ta.background_color_specified = styles[node_id].background_color_specified;
                     ta.bg_color = styles[node_id].background_color;
                     ta.color = styles[node_id].color;
                     ta.accent_color = styles[node_id].accent_color;
@@ -1870,9 +1904,18 @@ fn collect_inline_fragments(
                     layout_width,
                     images,
                     viewport_w,
-                    0,
+                    parent_height,
                 );
                 block_box.box_type = BoxType::InlineBlock;
+                // Inline-level boxes use zero for horizontal auto margins.
+                // Alignment is controlled by the enclosing line, not by the
+                // block layout used to measure the contents.
+                if style.margin_left_auto {
+                    block_box.margin.left = 0;
+                }
+                if style.margin_right_auto {
+                    block_box.margin.right = 0;
+                }
                 block_box.x = block_box.margin.left;
                 block_box.y = block_box.margin.top;
                 let w = block_box.width + block_box.margin.left + block_box.margin.right;
@@ -2002,6 +2045,7 @@ fn collect_inline_fragments(
                     images,
                     child_bg,
                     viewport_w,
+                    parent_height,
                 );
             }
 

@@ -1,12 +1,15 @@
 # Win32 desktop tests with external programs
 
-Build the x86-64 anyOS UEFI kernel, system tools and sysroot with CMake and
-Ninja. Run this from the source directory with one or more local, trusted
+Use the [shared UEFI baseline](../../docs/compat-vms.md) and its FATtools
+dependency. Run from the source directory with one or more local, trusted
 x86-64 PE32+ GUI executables. The runner needs Python 3, Pillow, QEMU,
 OVMF and the normal anyOS first-login desktop with the German keymap.
 KVM is the default. Use `--memory-mib` to change the 1536 MiB guest RAM
 allocation, `--tcg` for software emulation, `--ovmf` for a
-different firmware path or `--build` for a separate CMake output directory.
+different firmware path or `--build` for a separate output directory.
+By default the runner resolves `common-base/current` under that directory.
+Use `--base` to pin a published version and repeat `--put HOST GUEST` to
+stage changed runtime files such as `/System/bin/wxe` and `/System/bin/wxeui`.
 
 ```sh
 python3 tests/compat/windows_apps.py --file-dialogs --documents \
@@ -15,6 +18,15 @@ python3 tests/compat/windows_apps.py --file-dialogs --documents \
     --wordpad /path/to/wordpad.exe
 ```
 
+For a standalone Win64 COM test with no external executable, run
+`python3 tests/compat/windows_apps.py --open-dialog`. This builds a PE with
+Clang, llvm-dlltool and lld-link. The probe creates an owner window,
+cancels the first native Open dialog, then selects the staged Desktop
+file. It releases the dialog before querying the selected shell item
+and verifies the parent path, filter index and bytes read through
+`CreateFileW`. This covers one existing filesystem file. Folder selection,
+multi-selection, custom controls and event sinks remain unsupported.
+
 `--file-dialogs` and `--documents` run independently or together.
 Add `--wide-documents` to test a longer UTF-16LE document and
 `--guard-documents` to test rejected content. These optional cases
@@ -22,26 +34,25 @@ build a standalone console PE from `windows_document.c` using
 `clang`, `llvm-dlltool` and `lld-link`. No Windows SDK is required.
 
 The runner validates PE type and architecture, prints the SHA-256 hashes
-and copies the supplied files into a temporary copy of the sysroot. Each
-program gets a new offline VM snapshot, a fresh `wxe init` and a launch via
-`wxe run`. The external files stay outside the source tree and normal disk
-image. Screenshots, serial logs and the image build log remain in the
-printed `windows-*` directory. The disposable disk is deleted on exit.
+and baseline commit, then stages the supplied files in a private QCOW2
+overlay. Each program gets a new offline snapshot, an offline `wxe setup`
+and a launch via `wxe run`. Screenshots and serial logs remain in the
+printed `windows-*` directory. The overlay is deleted on exit.
 
 * Both editors must draw visible text across two lines, erase it with
   Backspace and return to the initial contents within a caret-width tolerance.
 * With `--file-dialogs` each editor starts without a document. The test
   types `probe`, presses Ctrl+S and enters the name of an existing
-  `/zzx.txt`. Enter must accept the default **No** in the overwrite prompt
-  and preserve the unsaved edit. A second Ctrl+S saves to `/picked.txt`.
+  `/Desktop/zzx.txt`. Enter must accept the default **No** in the overwrite prompt
+  and preserve the unsaved edit. A second Ctrl+S saves to `/Desktop/picked.txt`.
   The test accepts WordPad's plain-text warning. It cancels Ctrl+O with
   Escape and verifies that the editor is unchanged. Another Ctrl+O moves
-  down the root listing to the last file, `zzx.txt`, and opens it. The
+  down the Desktop listing to the last file, `zzx.txt`, and opens it. The
   test appends `3` and saves with Ctrl+S. After exit, native `hexdump`
-  must read exactly `probe` from `/picked.txt`, `original text3` from
-  `/zzx.txt` and the untouched `original text` from `/wxe.txt`. An early
+  must read exactly `probe` from `/Desktop/picked.txt`, `original text3` from
+  `/Desktop/zzx.txt` and the untouched `original text` from `/wxe.txt`. An early
   exFAT write to the protected file fails the test. The expected picker
-  order assumes the standard sysroot and these disposable fixtures.
+  order assumes the standard desktop and these disposable fixtures.
 * With `--documents` each editor must open `/wxe.txt` from its command line.
   The runner stages `original text` on the disposable disk and sends End,
   `123`, Ctrl+S and Alt+F4. A separate native `hexdump` checks the saved

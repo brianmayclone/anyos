@@ -38,6 +38,55 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
 }
 // NT I/O services use the 64-bit IO_STATUS_BLOCK even when the caller
 // enters through the i386 gate. Synchronous Win32 counts are DWORDs.
+// Common statuses emitted by the WXE NT file, memory and wait services.
+u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
+    if (!status || (status & 0x20000000u)) return status; // Customer status.
+    if ((status >> 28) == 0xd) status &= ~0x10000000u;
+    if ((status >> 16) == 0xc007 || (status >> 16) == 0x8007)
+        return status & 0xffff;
+    switch (status) {
+    case 0x00000102: return 1460;
+    case 0x00000103: return 997;
+    case 0x80000005: return 234;
+    case 0x80000006: return 18;
+    case 0xc0000001: return 31;
+    case 0xc0000002: return 1;
+    case 0xc0000005: return 998;
+    case 0xc0000008: return 6;
+    case 0xc000000d: return 87;
+    case 0xc000000f: case 0xc0000034: return 2;
+    case 0xc0000011: return 38;
+    case 0xc0000017: return 8;
+    case 0xc0000018: return 487;
+    case 0xc0000022: return 5;
+    case 0xc0000023: return 122;
+    case 0xc0000033: return 123;
+    case 0xc0000035: return 183;
+    case 0xc000003a: return 3;
+    case 0xc0000043: return 32;
+    case 0xc0000054: case 0xc0000055: return 33;
+    case 0xc000007f: return 112;
+    case 0xc000009a: return 1450;
+    case 0xc00000bb: return 50;
+    case 0xc0000103: return 267;
+    case 0xc0000120: return 995;
+    case 0xc0000135: return 126;
+    case 0xc0000139: return 127;
+    default: return 317; // ERROR_MR_MID_NOT_FOUND
+    }
+}
+u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
+                                     u32 *io, const void *buf, u32 len,
+                                     const int64_t *offset, const u32 *key) {
+    if (!io || (!buf && len)) return 0xc000000d;
+    if (event || apc || context || key || (offset && *offset != -2))
+        return 0xc00000bb; // No APC completion or positioned I/O in this gate.
+    uint64_t native[2] = {0};
+    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, 0);
+    io[0] = status;
+    io[1] = (u32)native[1];
+    return status;
+}
 static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
     if (done)
         *done = 0;
@@ -74,16 +123,25 @@ typedef int (__stdcall *DllEntry)(void *, u32, void *);
 typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
 _Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
 enum { MAX_DLL_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord) };
+typedef struct {
+    u32 debug;
+    int lock, depth;
+    u32 owner, sem, spin;
+} CS;
+void __stdcall EnterCriticalSection(CS *);
+void __stdcall LeaveCriticalSection(CS *);
+static CS loader_lock = {.lock = -1};
 static u8 no_thread_calls[MAX_DLL_RECORDS];
 static u32 attached;
 static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
 static u32 record_count(void) {
     u32 count = 0;
-    while (count < MAX_DLL_RECORDS && records()[count].base)
+    while (count < MAX_DLL_RECORDS && __atomic_load_n(&records()[count].base, __ATOMIC_ACQUIRE))
         ++count;
     return count;
 }
 static int application_module(u32 base) {
+    if (!base || base == UINT32_MAX) return 0;
     for (u32 i = 0, n = record_count(); i < n; ++i)
         if (U(records()[i].base) == base)
             return 1;
@@ -101,7 +159,7 @@ int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
             __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
     return 1;
 }
-static int dll_notify(u32 reason) {
+static int dll_notify_locked(u32 reason) {
     int attach = reason == 1 || reason == 2;
     u32 n = reason == 1 ? record_count() : attached;
     if (!reason)
@@ -115,10 +173,16 @@ static int dll_notify(u32 reason) {
             dll->tls(dll->base, reason, NULL);
         if (dll->entry && !dll->entry(dll->base, reason, NULL) && reason == 1)
             return 0;
-        if (reason == 1)
+        if (reason == 1 && attached <= i)
             attached = i + 1;
     }
     return 1;
+}
+static int dll_notify(u32 reason) {
+    EnterCriticalSection(&loader_lock);
+    int ok = dll_notify_locked(reason);
+    LeaveCriticalSection(&loader_lock);
+    return ok;
 }
 void release_children(void);
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
@@ -163,6 +227,9 @@ void WIN(Sleep, 4) Sleep(u32 ms) {
     int64_t interval = -(int64_t)ms * 10000;
     wxe_call(6, 0, U(&interval), 0, 0);
 }
+int WIN(SwitchToThread, 0) SwitchToThread(void) {
+    return wxe_call(0x309, 0, 0, 0, 0) == 1;
+}
 u32 WIN(InterlockedIncrement, 4) InterlockedIncrement(volatile u32 *value) {
     return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST);
 }
@@ -185,8 +252,27 @@ int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
     *out = 1;
     return 1;
 }
+int WIN(IsWow64Process2, 12) IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
+    int wow;
+    if (!IsWow64Process(process, machine ? &wow : NULL))
+        return 0;
+    *machine = wow ? 0x014c : 0;
+    if (native)
+        *native = 0x8664;
+    return 1;
+}
+
 CRT void *malloc(size_t n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
 CRT void free(void *p) { wxe_call(0x201, U(p), 0, 0, 0); }
+// Classic i386 MSVCRT exports the scalar and vector C++ allocation
+// operators with the cdecl ABI. Pair them with the same process heap.
+#pragma comment(linker, "/export:??2@YAPAXI@Z=_wxe_operator_new")
+#pragma comment(linker, "/export:??_U@YAPAXI@Z=_wxe_operator_new")
+#pragma comment(linker, "/export:??3@YAXPAX@Z=_wxe_operator_delete")
+#pragma comment(linker, "/export:??_V@YAXPAX@Z=_wxe_operator_delete")
+void *__cdecl wxe_operator_new(size_t n) { return malloc(n ? n : 1); }
+void __cdecl wxe_operator_delete(void *p) { if (p) free(p); }
+
 CRT void *calloc(size_t n, size_t width) {
     if (width && n > UINT32_MAX / width)
         return NULL;
@@ -418,6 +504,12 @@ u32 WIN(OpenThread, 12) OpenThread(u32 access, int inherit, u32 tid) {
 u32 WIN(ResumeThread, 4) ResumeThread(u32 h) {
     return wxe_call(0x27b, h, 0, 0, 0);
 }
+int WIN(GetThreadInformation, 16) GetThreadInformation(u32 h, u32 kind, void *data, u32 size) {
+    return (int)wxe_call(0x307, h, kind, U(data), size);
+}
+int WIN(SetThreadInformation, 16) SetThreadInformation(u32 h, u32 kind, const void *data, u32 size) {
+    return (int)wxe_call(0x308, h, kind, U(data), size);
+}
 int WIN(GetThreadPriority, 4) GetThreadPriority(u32 h) {
     return (int)wxe_call(0x27d, h, 0, 0, 0);
 }
@@ -488,11 +580,6 @@ CRT __declspec(noreturn) void abort(void) {
     ExitProcess(3);
 }
 
-typedef struct {
-    u32 debug;
-    int lock, depth;
-    u32 owner, sem, spin;
-} CS;
 int WIN(InitializeCriticalSectionEx, 12) InitializeCriticalSectionEx(CS *c, u32 spin, u32 flags) {
     if (!c || (flags & ~0x01000000u)) {
         SetLastError(87);
@@ -687,7 +774,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "ole32.dll") || equals(name, "oleaut32.dll") || equals(name, "oleacc.dll") ||
          equals(name, "setupapi.dll") || equals(name, "netapi32.dll") ||
          equals(name, "msi.dll") || equals(name, "cabinet.dll") || equals(name, "wintrust.dll") ||
-         equals(name, "bcrypt.dll") ||
+         equals(name, "bcrypt.dll") || equals(name, "bcryptprimitives.dll") ||
          equals(name, "msdelta.dll") ||
          equals(name, "rstrtmgr.dll") || equals(name, "wtsapi32.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
@@ -762,15 +849,52 @@ int WIN(GetProcessMitigationPolicy, 16)
     *policy = image_policy;
     return 1;
 }
+// Use the kernel mapper only for explicit DOS paths. System API aliases
+// remain in wxe32.dll. Keep mapped modules pinned like static dependencies.
+static u32 map_plugin(const void *s, int wide) {
+    if ((wide ? ((const u16 *)s)[0] : ((const u8 *)s)[0]) == 0 ||
+        (wide ? ((const u16 *)s)[1] : ((const u8 *)s)[1]) != ':')
+        return 0;
+    u32 index = record_count();
+    if (index >= MAX_DLL_RECORDS)
+        return 0;
+    uint64_t callback = 0;
+    u32 base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, 0, U(&callback));
+    if (!base || application_module(base))
+        return base;
+    DllRecord *record = &records()[index];
+    record->tls = NULL;
+    record->entry = PTR((u32)callback);
+    __atomic_store_n(&record->base, PTR(base), __ATOMIC_RELEASE);
+    if (record->entry && !record->entry(PTR(base), 1, NULL)) {
+        // Keep indices stable if DllMain loaded another plug-in recursively.
+        record->entry = NULL;
+        __atomic_store_n(&record->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+        wxe_call(0x279, base, 0, 0, 0);
+        SetLastError(1114);
+        return 0;
+    }
+    if (attached <= index) attached = index + 1;
+    return base;
+}
+
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
-    if (!s || file || (flags & ~0x1f00u)) {
+    // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
+    // The PE32 mapper accepts explicit drive paths and core imports only.
+    if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
     }
-    u32 search = flags ? flags : directories;
+    u32 search = flags == 8 ? 0xa00 : (flags ? flags : directories);
     if (search & 0x1000)
         search |= 0xe00;
+    EnterCriticalSection(&loader_lock);
     u32 loaded = lookup(s, wide, search, image_policy & 4);
+    if (!loaded && (search & 0x300))
+        loaded = map_plugin(s, wide);
+    LeaveCriticalSection(&loader_lock);
+    if (!loaded && GetLastError() == 1114)
+        return 0;
     if (!loaded) {
         // Only report simple module names. Never print paths or arguments.
         char line[164] = "WXE32: unresolved module ";
@@ -818,7 +942,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         !(U(name) >= 6 && U(name) <= 9) && U(name) != 149 && U(name) != 150 && U(name) != 165 && U(name) != 195 &&
         U(name) != 111 && U(name) != 112 && U(name) != 115 &&
         U(name) != 116 && U(name) != 20 && U(name) != 22 && U(name) != 23 &&
-        U(name) != 49 && U(name) != 74 && U(name) != 94 && U(name) != 145 &&
+        U(name) != 49 && U(name) != 74 && U(name) != 89 && U(name) != 94 && U(name) != 145 &&
         U(name) != 37 && U(name) != 39 && U(name) != 45 && U(name) != 66 && U(name) != 137 &&
         U(name) != 173 && U(name) != 200 && U(name) != 201 && U(name) != 203 &&
         U(name) != 179 && U(name) != 205 && U(name) != 219 && U(name) != 381) {
@@ -1177,24 +1301,51 @@ static void system_info(u32 *out, int native) {
 }
 void WIN(GetNativeSystemInfo, 4) GetNativeSystemInfo(u32 *out) { system_info(out, 1); }
 void WIN(GetSystemInfo, 4) GetSystemInfo(u32 *out) { system_info(out, 0); }
-static u32 system_dir(void *out, u32 cap, int wide) {
-    static const char name[] = "C:\\Windows\\SysWOW64";
-    if (cap < sizeof name)
-        return sizeof name;
+static u32 system_dir(void *out, u32 cap, int wide, int windows) {
+    static const char system_dir[] = "C:\\Windows\\SysWOW64";
+    static const char windows_dir[] = "C:\\Windows";
+    const char *name = windows ? windows_dir : system_dir;
+    u32 size = windows ? sizeof windows_dir : sizeof system_dir;
+    if (cap < size)
+        return size;
     if (!out) {
         SetLastError(87);
         return 0;
     }
-    for (u32 i = 0; i < sizeof name; i++) {
+    for (u32 i = 0; i < size; i++) {
         if (wide)
             ((u16 *)out)[i] = name[i];
         else
             ((char *)out)[i] = name[i];
     }
-    return sizeof name - 1;
+    return size - 1;
 }
-u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1); }
-u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0); }
+u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
+u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
+
+u32 WIN(GetWindowsDirectoryW, 8) GetWindowsDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 1); }
+u32 WIN(GetWindowsDirectoryA, 8) GetWindowsDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 1); }
+
+// MSGBOXPARAMS on x86 has ten DWORD fields. Resource IDs need to be
+// resolved in the caller's module before passing text to the UI service.
+extern int __stdcall LoadStringW(u32, u32, u16 *, int);
+int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
+    if (!p || p[0] != 40) {
+        SetLastError(87);
+        return 0;
+    }
+    const u16 *text = PTR(p[3]), *caption = PTR(p[4]);
+    u16 message[1024], title[256];
+    if (p[3] && p[3] < 65536) {
+        if (!LoadStringW(p[2], p[3], message, 1024)) return 0;
+        text = message;
+    }
+    if (p[4] && p[4] < 65536) {
+        if (!LoadStringW(p[2], p[4], title, 256)) return 0;
+        caption = title;
+    }
+    return MessageBoxW(p[1], text, caption, p[5]);
+}
 
 CRT void *memcpy(void *dst, const void *src, size_t count) {
     for (size_t i = 0; i < count; i++)
@@ -1338,6 +1489,9 @@ int WIN(SetConsoleMode, 8) SetConsoleMode(u32 handle, u32 mode) {
     modes[handle] = mode;
     return 1;
 }
+// The native console reads and writes UTF-8, like the Win64 interface.
+u32 WIN(GetConsoleCP, 0) GetConsoleCP(void) { return 65001; }
+u32 WIN(GetConsoleOutputCP, 0) GetConsoleOutputCP(void) { return 65001; }
 int WIN(GetConsoleMode, 8) GetConsoleMode(u32 handle, u32 *mode) {
     if (!mode) {
         SetLastError(87);
@@ -1356,6 +1510,16 @@ int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *w
         return 0;
     }
     return wxe_call(0x210, handle, U(s), n, U(written));
+}
+
+int WIN(ReplaceFileW, 24)
+ReplaceFileW(const u16 *dst, const u16 *src, const u16 *backup, u32 flags,
+             const void *exclude, const void *reserved) {
+    if (exclude || reserved) {
+        SetLastError(87);
+        return 0;
+    }
+    return wxe_call(0x29b, U(dst), U(src), U(backup), flags);
 }
 
 int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
@@ -1466,33 +1630,7 @@ u32 WIN(GetLogicalDrives, 0) GetLogicalDrives(void) {
     return mask;
 }
 
-static u32 drive_strings(u32 cap, void *out, int wide) {
-    u32 mask = GetLogicalDrives(), count = 0;
-    char roots[26 * 4 + 1];
-    for (unsigned i = 0; i < 26; ++i) {
-        if (mask & (1u << i)) {
-            roots[count++] = 'A' + i;
-            roots[count++] = ':';
-            roots[count++] = '\\';
-            roots[count++] = 0;
-        }
-    }
-    roots[count] = 0;
-    // Success excludes the last terminator. Buffer sizing includes it.
-    if (cap <= count)
-        return count + 1;
-    if (!out) {
-        SetLastError(87);
-        return 0;
-    }
-    for (u32 i = 0; i <= count; ++i) {
-        if (wide)
-            ((u16 *)out)[i] = roots[i];
-        else
-            ((char *)out)[i] = roots[i];
-    }
-    return count;
-}
+#include "drive_strings.h"
 u32 WIN(GetLogicalDriveStringsW, 8) GetLogicalDriveStringsW(u32 cap, u16 *out) {
     return drive_strings(cap, out, 1);
 }
@@ -1621,8 +1759,7 @@ CRT u16 *_wcsdup(const u16 *s) {
     return copy;
 }
 
-// WXE currently has no per-process affinity restriction. Read the active
-// CPU mask from the same anyOS snapshot as SYSTEM_INFO.
+// Keep the process subset distinct from the online processor mask.
 int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *allowed, u32 *active) {
     if (process != UINT32_MAX || !allowed || !active) {
         SetLastError(process != UINT32_MAX ? 6 : 87);
@@ -1634,8 +1771,46 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
         SetLastError(31);
         return 0;
     }
-    *allowed = info[4];
+    u32 mask = wxe_call(0x2ef, 0, 0, 0, 0);
+    if (!mask || (mask & ~info[4])) {
+        SetLastError(31);
+        return 0;
+    }
+    *allowed = mask;
     *active = info[4];
+    return 1;
+}
+
+// Mirror WXE's single virtual package and node on i386. The processor
+// mask is a DWORD here, so the union starts at byte 8 rather than 16.
+typedef struct {
+    u32 mask, relation;
+    uint64_t data[2];
+} ProcessorRecord32;
+_Static_assert(sizeof(ProcessorRecord32) == 24, "SYSTEM_LOGICAL_PROCESSOR_INFORMATION PE32");
+
+int WIN(GetLogicalProcessorInformation, 8)
+GetLogicalProcessorInformation(ProcessorRecord32 *out, u32 *length) {
+    if (!length) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 info[9] = {0};
+    system_info(info, 0);
+    if (!info[4] || !info[5] || info[5] > 32) {
+        SetLastError(31);
+        return 0;
+    }
+    u32 capacity = *length;
+    *length = (info[5] + 2) * sizeof(*out);
+    if (capacity < *length || !out) {
+        SetLastError(capacity < *length ? 122 : 87);
+        return 0;
+    }
+    for (u32 bits = info[4]; bits; bits &= bits - 1)
+        *out++ = (ProcessorRecord32){.mask = bits & -bits};
+    *out++ = (ProcessorRecord32){.mask = info[4], .relation = 1};
+    *out = (ProcessorRecord32){.mask = info[4], .relation = 3};
     return 1;
 }
 

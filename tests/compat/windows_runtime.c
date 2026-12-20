@@ -56,6 +56,7 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 #include "windows_actctx.h"
 #include "windows_ucrt_strings.h"
 #include "windows_ucrt_format.h"
+#include "windows_msvcrt_files.h"
 #include "windows_ucrt_util.h"
 #include "windows_ucrt_numbers.h"
 #include "windows_winrt.h"
@@ -85,6 +86,7 @@ IMPORT short VkKeyScanExW(Unit, uintptr_t);
 IMPORT short VkKeyScanW(Unit);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 #include "windows_regdelete.h"
+#include "windows_device_inventory.h"
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
 IMPORT unsigned StringFromCLSID(const uint8_t *, Unit **);
@@ -130,6 +132,43 @@ static unsigned change_locale(void *ready) {
     if (!SetEvent((uintptr_t)ready))
         return 1;
     return !setlocale(0, ".utf8");
+}
+
+static void test_legacy_locale(void) {
+    uintptr_t crt = LoadLibraryA("msvcrt.dll");
+    const char *(*select)(unsigned, const char *) = GetProcAddress(crt, "setlocale");
+    const Unit *(*wide)(unsigned, const Unit *) = GetProcAddress(crt, "_wsetlocale");
+    int (*width)(void) = GetProcAddress(crt, "___mb_cur_max_func");
+    size_t (*format)(char *, size_t, const char *, const int *) = GetProcAddress(crt, "strftime");
+    if (!select || !wide || !width || !format || !select(0, ".utf8") || width() != 4 ||
+        !wide(0, L"C") || width() != 1 || select(6, NULL))
+        ExitProcess(2810);
+    int (*decode)(Unit *, const char *, size_t) = GetProcAddress(crt, "mbtowc");
+    size_t (*encode)(char *, const Unit *, size_t) = GetProcAddress(crt, "wcstombs");
+    Unit ch = 0;
+    char bytes[8];
+    bytes[0] = 0;
+    static const Unit pair[] = {0xd83d, 0xde00, 0};
+    if (!decode || !encode || decode(&ch, "Q", 1) != 1 || ch != 'Q' ||
+        decode(&ch, "", 1) || ch || decode(&ch, "\xff", 1) != 1 || ch != 255 ||
+        encode(bytes, L"\u20ac", sizeof bytes) != SIZE_MAX || !select(0, ".utf8"))
+        ExitProcess(2813);
+    if (decode(&ch, "\xe2\x82\xac", 3) != 3 || ch != 0x20ac ||
+        decode(NULL, "\xc3\xa4", 2) != 2 || decode(&ch, "\xc3", 1) != -1 ||
+        decode(&ch, "\xe0\x80\x80", 3) != -1 || decode(&ch, "\xed\xa0\x80", 3) != -1 ||
+        encode(NULL, pair, 0) != 4 || encode(bytes, pair, 3) || bytes[0] ||
+        encode(bytes, pair, 5) != 4 || (unsigned char)bytes[0] != 0xf0 ||
+        (unsigned char)bytes[1] != 0x9f || (unsigned char)bytes[2] != 0x98 ||
+        (unsigned char)bytes[3] != 0x80 || bytes[4] || !select(0, "C"))
+        ExitProcess(2814);
+    const char *name = select(0, NULL);
+    static const int leap[] = {5, 6, 0, 29, 1, 124, 4, 59, 0};
+    char date[11];
+    if (!name || name[0] != 'C' || name[1] || format(date, sizeof date, "%Y-%m-%d", leap) != 10)
+        ExitProcess(2811);
+    for (unsigned i = 0; i < sizeof date; ++i)
+        if (date[i] != "2024-02-29"[i])
+            ExitProcess(2812);
 }
 
 static void test_locale_lock(void) {
@@ -332,8 +371,25 @@ static unsigned time_worker(void *arg) {
 }
 
 static void test_cpu_times(void) {
+    unsigned (*delay)(unsigned, const int64_t *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDelayExecution");
+    int64_t yield = 0, relative = -10000;
+    if (!delay || delay(0, &yield) || delay(0, &relative) ||
+        delay(0, NULL) != 0xc0000005u)
+        ExitProcess(2339);
     uint64_t start, other, end = 1, kernel, user, k2, u2;
     uintptr_t process = GetCurrentProcess(), thread = GetCurrentThread();
+    uintptr_t real, private_copy;
+    unsigned flags;
+    if (!DuplicateHandle(process, thread, process, &real, 0, 1, 2) ||
+        real <= UINT32_MAX || real == thread ||
+        !GetHandleInformation(real, &flags) || flags != 1 ||
+        !DuplicateHandle(process, real, process, &private_copy, 0, 0, 2) ||
+        !GetHandleInformation(private_copy, &flags) || flags ||
+        !SetHandleInformation(real, 1, 0) || !GetHandleInformation(real, &flags) || flags ||
+        !CloseHandle(real) || GetHandleInformation(real, &flags) || GetLastError() != 6 ||
+        !CloseHandle(private_copy))
+        ExitProcess(2338);
     if (!GetProcessTimes(process, &start, &end, &kernel, &user) || !start || end)
         ExitProcess(2331);
     end = 1;
@@ -432,6 +488,13 @@ void test_runtime(void) {
         || result_code != 0x1234 || !CloseHandle(worker) || !profile_type(&flags_out) ||
         !release(userenv))
         ExitProcess(597);
+    uintptr_t shcore = LoadLibraryA("api-ms-win-shcore-obsolete-l1-1-0.dll");
+    Unit **(*split_args)(const Unit *, int *) = GetProcAddress(shcore, "CommandLineToArgvW");
+    int nargs = 0;
+    Unit **words = split_args ? split_args(L"demo \"a b\" c", &nargs) : NULL;
+    if (!words || nargs != 3 || words[1][0] != 'a' || words[1][1] != ' ' ||
+        words[1][2] != 'b' || words[1][3] || words[2][0] != 'c' || words[3] ||
+        LocalFree(words) || !release(shcore)) ExitProcess(623);
     static const struct { const char *contract, *host, *symbol; } contracts[] = {
         {"api-ms-win-core-synch-l1-2-0.dll", "kernel32.dll", "InitializeCriticalSectionEx"},
         {"api-ms-win-core-fibers-l1-1-1.dll", "kernel32.dll", "FlsAlloc"},
@@ -440,12 +503,44 @@ void test_runtime(void) {
         {"api-ms-win-appmodel-runtime-l1-1-2.dll", "kernel32.dll", "GetCurrentPackageFullName"},
         {"api-ms-win-appmodel-runtime-l1-1-0.dll", "kernel32.dll", "GetCurrentPackageId"},
         {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
+        {"api-ms-win-shcore-obsolete-l1-1-0.dll", "shell32.dll", "CommandLineToArgvW"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoInitializeEx"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoUninitialize"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoIncrementMTAUsage"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoDecrementMTAUsage"},
+        {"combase.dll", "ole32.dll", "CoIncrementMTAUsage"},
+        {"combase.dll", "ole32.dll", "CoDecrementMTAUsage"},
+        {"api-ms-win-crt-time-l1-1-0.dll", "ucrtbase.dll", "_Wcsftime"},
+        {"api-ms-win-core-processthreads-l1-1-0.dll", "advapi32.dll", "OpenProcessToken"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegCloseKey"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegCreateKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegDeleteValueW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegEnumKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegGetValueW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegNotifyChangeKeyValue"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegOpenKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryInfoKeyW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryValueExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegSetValueExW"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetTokenInformation"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "AllocateAndInitializeSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "CopySid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "CreateWellKnownSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "EqualSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "FreeSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetLengthSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetSidSubAuthority"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetSidSubAuthorityCount"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "InitializeAcl"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "IsValidSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "MakeSelfRelativeSD"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "RevertToSelf"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);
         void *target = GetProcAddress(GetModuleHandleA(contracts[i].host), contracts[i].symbol);
         if (!api || !target || GetProcAddress(api, contracts[i].symbol) != target || !release(api))
-            ExitProcess(600 + i);
+            ExitProcess(i < 15 ? 600 + i : 3000 + i);
     }
     int (*package_id)(unsigned *, void *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetCurrentPackageId");
     unsigned size_bytes = 0, sentinel = 123;
@@ -456,6 +551,14 @@ void test_runtime(void) {
         ExitProcess(621);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
+    size_t (*facet_time)(Unit *, size_t, const Unit *, const int *, const void *) =
+        GetProcAddress(GetModuleHandleA("ucrtbase.dll"), "_Wcsftime");
+    static const int leap[] = {5, 6, 0, 29, 1, 124, 4, 59, 0};
+    Unit year[5];
+    if (!facet_time || facet_time(year, 5, L"%Y", leap, NULL) != 4 ||
+        year[0] != '2' || year[1] != '0' || year[2] != '2' || year[3] != '4' || year[4] ||
+        facet_time(year, 4, L"%Y", leap, NULL) || year[0])
+        ExitProcess(624);
     if (!test_timer_queue()) ExitProcess(198);
     static const TestTable table = {factory_query, factory_add, factory_release, factory_create};
     Factory error = {&table};
@@ -474,6 +577,7 @@ void test_runtime(void) {
         ExitProcess(sddl_error);
     test_dispatch();
     test_file_stream();
+    test_legacy_locale();
     test_locale_lock();
     uintptr_t cp_module = GetModuleHandleA("kernel32.dll");
     unsigned (*acp)(void) = GetProcAddress(cp_module, "GetACP");
@@ -510,6 +614,7 @@ void test_runtime(void) {
     int number_error = test_crt_numbers();
     if (number_error)
         ExitProcess(number_error);
+    test_msvcrt_files();
     int format_error = test_ucrt_format();
     if (format_error)
         ExitProcess(format_error);
@@ -544,6 +649,8 @@ void test_runtime(void) {
         ExitProcess(584);
     test_shell_paths();
     if (!known_folder_test()) ExitProcess(187);
+    int devices = device_inventory();
+    if (devices) ExitProcess(2860 + devices);
     int deletion = test_registry_delete();
     if (deletion) ExitProcess(deletion);
     int sc_error = test_services();
@@ -637,10 +744,15 @@ void test_runtime(void) {
     } a = {0, ".?AVTest@runtime@wxe@@"}, b = {0, ".?AVTest@runtime@wxe@@"},
       number = {0, ".H"}, other = {0, ".?AV?$Box@H@@"};
     static uintptr_t list[2];
+    size_t (*type_hash)(const void *) =
+        GetProcAddress(GetModuleHandleA("vcruntime140.dll"), "__std_type_info_hash");
+    if (!type_hash || type_hash(&number) != 0xaf64054c2966377bULL ||
+        type_hash(&a) != 0x0034877f51424bd0ULL)
+        ExitProcess(630);
     const char *name = __std_type_info_name(&a, list);
     if (!equal(name, "class wxe::runtime::Test") || !list[0] || a.cached != name ||
         name != __std_type_info_name(&a, list) || __std_type_info_compare(&a, &b) ||
-        !__std_type_info_compare(&a, &number) ||
+        type_hash(&a) != type_hash(&b) || !__std_type_info_compare(&a, &number) ||
         !equal(__std_type_info_name(&number, list), "int") ||
         !equal(__std_type_info_name(&other, list), other.raw))
         ExitProcess(61);
@@ -657,16 +769,28 @@ void test_runtime(void) {
 
     if (!IsProcessorFeaturePresent(10) || IsProcessorFeaturePresent(~0u))
         ExitProcess(64);
+    int (*wow2)(uintptr_t, uint16_t *, uint16_t *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process2");
+    uint16_t process_machine = 1, native_machine = 0;
+    if (!wow2 || !wow2(GetCurrentProcess(), &process_machine, &native_machine) ||
+        process_machine != 0 || native_machine != 0x8664 ||
+        !wow2(GetCurrentProcess(), &process_machine, NULL) ||
+        wow2(GetCurrentProcess(), NULL, NULL) || GetLastError() != 87 ||
+        wow2(0, &process_machine, &native_machine) || GetLastError() != 6)
+        ExitProcess(629);
     int wow = 1;
     unsigned version[71];
     version[0] = 4;
     if (GetVersionExW(version) || GetLastError() != 87 ||
         IsWow64Process(GetCurrentProcess(), 0) || GetLastError() != 87)
         ExitProcess(64);
+    for (unsigned i = 5; i < 69; ++i) version[i] = 0xabababab;
     version[0] = sizeof version;
     if (!IsWow64Process(GetCurrentProcess(), &wow) || wow ||
         IsWow64Process(0, &wow) || GetLastError() != 6 || !GetVersionExW(version))
         ExitProcess(64);
+    for (unsigned i = 5; i < 69; ++i)
+        if (version[i]) ExitProcess(64);
     if (GetVersion() != (version[1] | (version[2] << 8) | ((version[3] & 0x7fff) << 16)))
         ExitProcess(64);
     unsigned ansi[40];

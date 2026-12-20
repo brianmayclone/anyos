@@ -75,6 +75,7 @@ u32 WIN(OpenEventW, 12) OpenEventW(u32 access, int inherit, const u16 *name) {
 }
 int WIN(SetEvent, 4) SetEvent(u32 h) { return wxe_call(0x271, h, 0, 0, 0); }
 int WIN(ResetEvent, 4) ResetEvent(u32 h) { return wxe_call(0x272, h, 0, 0, 0); }
+#include "address_wait.h"
 static u32 mutex(const u32 *attrs, const void *name, u32 flags, u32 access, int wide) {
     return wxe_call(wide ? 0x2b6 : 0x2b5, U(attrs), U(name), flags, access);
 }

@@ -136,9 +136,9 @@ fn raster_card_timing() {
 
 // Independent scalar reference. Test all four corners by distance from the
 // nearest pixel edge. In particular, do not call the span or blend kernels.
-fn contains(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> bool {
+fn coverage(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> u32 {
     if x < 0 || y < 0 || x >= w || y >= h {
-        return false;
+        return 0;
     }
     for ((dx, dy), radius) in [
         (x, y),
@@ -150,10 +150,16 @@ fn contains(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> bool {
     .zip(radii)
     {
         if dx < radius && dy < radius {
-            return (radius - dx).pow(2) + (radius - dy).pow(2) <= radius.pow(2);
+            return (0..64)
+                .filter(|i| {
+                    let u = (radius - dx) * 16 - 2 * (i % 8) - 1;
+                    let v = (radius - dy) * 16 - 2 * (i / 8) - 1;
+                    u * u + v * v <= (radius * 16).pow(2)
+                })
+                .count() as u32;
         }
     }
-    true
+    64
 }
 
 fn reference_pixel(fg: u32, bg: u32, opacity: u8) -> u32 {
@@ -249,17 +255,22 @@ fn clipped_panels_and_borders_match_scalar_composition() {
                 && py >= clip.1
                 && px < clip.0 + clip.2
                 && py < clip.1 + clip.3;
-            let inside = contains(px - x, py - y, w, h, radii);
-            let hole = trial % 5 >= 3
-                && contains(
+            let inside = coverage(px - x, py - y, w, h, radii);
+            let hole = if trial % 5 >= 3 {
+                coverage(
                     px - x - left,
                     py - y - top,
                     w - left - right,
                     h - top - bottom,
                     inner,
-                );
-            let expected = if visible && inside && !hole {
-                reference_pixel(color, base[i], opacity)
+                )
+            } else {
+                0
+            };
+            let n = inside.saturating_sub(hole);
+            let expected = if visible && n > 0 {
+                let alpha = ((color >> 24) * n + 32) / 64;
+                reference_pixel((color & 0xffffff) | (alpha << 24), base[i], opacity)
             } else {
                 base[i]
             };
@@ -291,6 +302,47 @@ fn clipping_does_not_create_new_corners_at_the_end_of_a_fade() {
         assert_eq!(pixels[10] >> 24, opacity as u32);
         assert_eq!(pixels[31], 0);
     }
+}
+
+// Independent scalar reference, including transparent source texels.
+fn filtered_reference(image: &crate::renderer::ImageEntry, x: i32, y: i32, w: i32, h: i32) -> u32 {
+    let (sw, sh) = (image.width as i32, image.height as i32);
+    let linear = sw <= 2 * w && sh <= 2 * h;
+    let weights = |pos, src: i32, dst: i32| {
+        if linear || src < dst {
+            let at = ((pos as f64 + 0.5) * src as f64 / dst as f64 - 0.5)
+                .clamp(0., (src - 1) as f64);
+            let low = at as i32;
+            let right = ((at - low as f64) * 256.).round() as u32;
+            vec![(low, 256 - right), ((low + 1).min(src - 1), right)]
+        } else {
+            (0..src).filter_map(|i| {
+                let overlap = ((i + 1) * dst).min((pos + 1) * src) - (i * dst).max(pos * src);
+                (overlap > 0).then_some((i, overlap as u32))
+            }).collect()
+        }
+    };
+    let mut total = 0u64;
+    let mut alpha = 0u64;
+    let mut rgb = [0u64; 3];
+    for (v, wy) in weights(y, sh, h) {
+        for (u, wx) in weights(x, sw, w) {
+            let p = image.pixels[(v * sw + u) as usize];
+            let weight = (wx * wy) as u64;
+            total += weight;
+            let a = weight * (p >> 24) as u64;
+            alpha += a;
+            for (c, sum) in rgb.iter_mut().enumerate() {
+                *sum += a * ((p >> (8 * c)) & 255) as u64;
+            }
+        }
+    }
+    if alpha == 0 { return 0; }
+    let mut result = ((alpha + total / 2) / total) << 24;
+    for (c, sum) in rgb.iter().enumerate() {
+        result |= ((sum + alpha / 2) / alpha) << (8 * c);
+    }
+    result as u32
 }
 
 #[test]
@@ -352,9 +404,7 @@ fn cropped_images_preserve_all_four_corner_samples() {
                                         px, py, sx, sy, x, y, dw, dh, radii,
                                     ) as u32;
                                 }
-                                let u = (px - x) as usize * sw / dw as usize;
-                                let v = (py - y) as usize * sh / dh as usize;
-                                let color = image.pixels[v * sw + u];
+                                let color = filtered_reference(&image, px - x, py - y, dw, dh);
                                 let alpha = (color >> 24) * coverage / 4;
                                 expected = reference_pixel(
                                     (color & 0x00ffffff) | (alpha << 24),
@@ -372,4 +422,34 @@ fn cropped_images_preserve_all_four_corner_samples() {
             }
         }
     }
+}
+
+#[test]
+fn scaled_photo_rows_preserve_partial_tiles_masks_and_resizes() {
+    let source = checker(233, 217, true);
+    let mut cache = ImageCache::new();
+    cache.add("photo".into(), source.clone(), 233, 217);
+    let mut reference = crate::renderer::ImageEntry::prepare(
+        "uncached".into(), source, 233, 217,
+    ).unwrap();
+    reference.opaque = false;
+    let photo = cache.get_ref("photo").unwrap();
+    for (w, h, clip, radius) in [
+        (80, 72, (0, 27, 96, 19), 2),
+        (80, 72, (0, 0, 96, 96), 0),
+        (80, 72, (0, 0, 96, 96), 13),
+        (80, 72, (9, 6, 34, 50), 7),
+        (72, 80, (0, 0, 96, 96), 5),
+    ] {
+        let paint = |image| {
+            let mut out = checker(96, 96, false);
+            blit_image_buf_clipped(out.as_mut_ptr(), 96, 96, 4, 3, w, h, clip, [radius; 4], image);
+            out
+        };
+        assert_eq!(paint(photo), paint(&reference));
+        assert!(photo.scaled_rows.borrow().is_some());
+        assert!(reference.scaled_rows.borrow().is_none());
+    }
+    cache.add("photo".into(), vec![0xffffffff; 233 * 217], 233, 217);
+    assert!(cache.get_ref("photo").unwrap().scaled_rows.borrow().is_none());
 }

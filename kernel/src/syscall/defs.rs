@@ -214,6 +214,7 @@ pub const SYS_LISTGROUPS: u32 = 231;
 pub const SYS_GETUSERNAME: u32 = 232;
 pub const SYS_DIRECTORY_PROFILE: u32 = 722;
 pub const SYS_CONFIGURE_DIRECTORY: u32 = 724;
+pub const SYS_CPU_AFFINITY: u32 = 725;
 pub const SYS_SET_IDENTITY: u32 = 233;
 pub const SYS_CHPASSWD: u32 = 234;
 pub const SYS_GETHOMEDIR: u32 = 235;
@@ -322,7 +323,7 @@ pub const SYS_GPU_3D_SURFACE_DMA_READ: u32 = 516;
 pub const SYS_GPU_QUERY_TYPE: u32 = 517;
 pub const SYS_GPU_3D_RESOURCE_CREATE: u32 = 518;
 pub const SYS_GPU_3D_RESOURCE_DESTROY: u32 = 519;
-pub use libgpu_abi::{SYS_GPU_3D_RESOURCE_CREATE_EXT, SYS_GPU_COMPUTE, SYS_GPU_VIDEO};
+pub use libgpu_abi::{SYS_GPU_3D_RESOURCE_CREATE_EXT, SYS_GPU_COMPUTE, SYS_GPU_VIDEO, SYS_GPU_VENUS};
 
 // Hardware virtualization (VT-x / AMD-V)
 pub const SYS_VM_CREATE: u32 = 600;

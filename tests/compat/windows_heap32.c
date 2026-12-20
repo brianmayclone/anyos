@@ -26,7 +26,25 @@ API int HeapSetInformation(U, U, const U *, U);
 API U GetLastError(void);
 API __declspec(noreturn) void ExitProcess(U);
 
+API U LoadLibraryA(const char *);
+API void *GetProcAddress(U, const char *);
+
+static void check_operators(void) {
+    U crt = LoadLibraryA("msvcrt.dll");
+    for (U array = 0; array <= 1; ++array) {
+        void *(__cdecl *allocate)(U) = GetProcAddress(crt, array ? "??_U@YAPAXI@Z" : "??2@YAPAXI@Z");
+        void (__cdecl *release)(void *) = GetProcAddress(crt, array ? "??_V@YAXPAX@Z" : "??3@YAXPAX@Z");
+        if (!crt || !allocate || !release) ExitProcess(41);
+        unsigned char *p = allocate(65);
+        if (!p) ExitProcess(42);
+        p[64] = 17;
+        release(p);
+        release(0);
+    }
+}
+
 void mainCRTStartup(void) {
+    check_operators();
     U heap = GetProcessHeap(), mode = 2;
     if (!heap || !HeapSetInformation(heap, 0, &mode, sizeof mode))
         ExitProcess(1);
@@ -113,5 +131,22 @@ void mainCRTStartup(void) {
     for (U i = 0; i < chars; ++i)
         if (wide[i] != L"\\Device\\HarddiskVolume1\0"[i])
             ExitProcess(25);
+    // Keep a small allocation alive after each temporary workspace.
+    // Advancing the allocation hint monotonically strands large gaps
+    // between these records and eventually blocks a larger workspace.
+    uint8_t *records[82];
+    for (U i = 0; i < 82; ++i) {
+        uint8_t *workspace = HeapAlloc(heap, 0, 16u << 20);
+        records[i] = HeapAlloc(heap, 0, 4096);
+        if (!workspace || !records[i] || !HeapFree(heap, 0, workspace))
+            ExitProcess(26);
+        records[i][0] = (uint8_t)i;
+    }
+    void *next = HeapAlloc(heap, 0, 64u << 20);
+    if (!next || !HeapFree(heap, 0, next))
+        ExitProcess(27);
+    for (U i = 0; i < 82; ++i)
+        if (records[i][0] != i || !HeapFree(heap, 0, records[i]))
+            ExitProcess(28);
     ExitProcess(0);
 }

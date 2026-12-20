@@ -11,15 +11,27 @@ typedef struct {
     int min, max, pos;
     u32 page;
 } ScrollState;
+// Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
+// The current desktop has one work area and no independent icon positions.
 typedef struct {
+    u32 length, flags, show;
+    int min_x, min_y, max_x, max_y;
+    int left, top, right, bottom;
+} Placement64;
+_Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
+typedef struct {
+    Placement64 destroying;
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
-    int owner_button, drawing, reparented;
+    u32 caption, caption_press;
+    uintptr_t caption_point;
+    int owner_button, drawing, reparented, edit;
     int modal_state;
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
-    u32 touch_policy;
+    u32 touch_policy, shown, initial_size;
+    int popup_restore[4];
     ScrollState scroll[3];
     Annotation *annotations;
     struct Subclass64 *subclasses;
@@ -125,10 +137,14 @@ typedef struct {
 static Caret carets[THREADS];
 static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
+static int cursor_offset[2];
 static void release_binding(Window64 *b) {
     unsigned q = queue_slot(b->tid);
     if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
-    if (capture_window == b->h) capture_window = 0;
+    if (capture_window == b->h) {
+        capture_window = 0;
+        cursor_offset[0] = cursor_offset[1] = 0;
+    }
     if (clipboard_window == b->h) clipboard_window = 0;
     if (clipboard_owner == b->h) clipboard_owner = 0;
     if (b->system_menu)
@@ -155,6 +171,7 @@ Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
 
 void wxe_acc_unlock(void) { leave(); }
 
+DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -182,6 +199,23 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -20:
     case -16: {
         u32 style = index == -20 ? b->extended : b->style;
+        // The native child visibility bit follows ShowWindow, SetWindowPos
+        // and rebar changes. Query it outside the message queue lock.
+        if (!write && index == -16 && child_parent(b) && b->tid == me()) {
+            leave();
+            return (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
+        }
+        // A resizable top-level window may switch between its decorated
+        // style and a borderless popup for desktop fullscreen. SetWindowPos
+        // applies the new layout. Keep ownership and child bindings fixed.
+        // WS_CLIPCHILDREN and WS_CLIPSIBLINGS can change with the
+        // frame. They do not change ownership or the child relationship.
+        const u32 frame_bits = 0x86cf0000u;
+        if (write && index == -16 && !b->child_of && !((style ^ (u32)value) & ~frame_bits) &&
+            ((style ^ (u32)value) & 0x80000000u)) {
+            b->style = (u32)value;
+            write = 0;
+        }
         leave();
         return write ? fail(50) : style;
     }
@@ -293,9 +327,9 @@ int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a
 
 // CREATE_PROC passes a stack-local CREATESTRUCT. Establish the binding
 // before WM_NCCREATE so the app may set GWLP_USERDATA or subclass there.
-static u32 create_binding(uintptr_t h, const uintptr_t *create) {
+static u32 create_binding(uintptr_t h, const uintptr_t *create, uintptr_t *icon) {
     u32 size = 0;
-    uintptr_t icon = 0, proc = wxe_class_info(h, &size, &icon);
+    uintptr_t proc = wxe_class_info(h, &size, icon);
     if (!proc || !create || !ensure_queue())
         return 0;
     unsigned char *extra = size ? malloc(size) : NULL;
@@ -322,8 +356,6 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create) {
                     .scroll = {{.max = 100}, {.max = 100}, {0}},
                     .size = size, .extra = extra};
     leave();
-    if (icon)
-        wxe_bind_icon(h, icon);
     return serial;
 }
 
@@ -333,20 +365,62 @@ static uintptr_t call_bound(uintptr_t h, u32 serial, u32 m, uintptr_t w, uintptr
 
 static void draw_buttons(uintptr_t parent, u32 serial);
 
+static int caption_hit(uintptr_t h, uintptr_t point) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 height = b ? b->caption : 0;
+    leave();
+    int r[4];
+    if (!height || !GetWindowRect(h,r)) return 0;
+    int x = (int16_t)point, y = (int16_t)(point>>16);
+    return x >= r[0] && x < r[2] && (u32)y - r[1] < height;
+}
+
+static void client_frame(uintptr_t h, u32 serial, u32 style) {
+    // Resizable, captioned, non-popup root. The proposed outer rectangle
+    // becomes the entire client only when the class leaves it unchanged.
+    if ((style & 0xc0c40000u) != 0x00c40000u) return;
+    struct { uintptr_t h, after; int x, y, width, height; u32 flags; } pos = {.h = h};
+    struct { int r[3][4]; void *pos; } params = {.pos = &pos};
+    if (!GetWindowRect(h, params.r[0])) return;
+    int *r = params.r[0];
+    pos.x = r[0];
+    pos.y = r[1];
+    pos.width = (u32)r[2] - r[0];
+    pos.height = (u32)r[3] - r[1];
+    __builtin_memcpy(params.r[1], r, sizeof params.r[0]);
+    __builtin_memcpy(params.r[2], r, sizeof params.r[0]);
+    uintptr_t result = call_bound(h, serial, 0x83, 1, (uintptr_t)&params);
+    uint64_t inset = (u16)((u32)r[0] - pos.x) | (uint64_t)(u16)((u32)r[1] - pos.y) << 16 |
+        (uint64_t)(u16)((u32)pos.x + pos.width - r[2]) << 32 |
+        (uint64_t)(u16)((u32)pos.y + pos.height - r[3]) << 48;
+    if (WxeClientFrame(h, !result && !inset, inset, style)) {
+        enter();
+        Window64 *b = binding(h);
+        if (b && b->serial == serial) b->caption = (u16)(inset >> 16);
+        leave();
+    }
+}
+
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b ? b->serial : 0;
     leave();
     int creating = !serial && m == 1;
+    uintptr_t icon = 0;
     if (creating) {
-        serial = create_binding(h, (const uintptr_t *)l);
+        serial = create_binding(h, (const uintptr_t *)l, &icon);
         if (!serial)
             return UINTPTR_MAX;
     }
     if (!serial)
         return 0;
     int accepted = !creating || call_bound(h, serial, 0x81, 0, l);
+    if (accepted && creating) {
+        client_frame(h, serial, ((const uintptr_t *)l)[6]);
+        if (icon) wxe_bind_icon(h, icon);
+    }
     uintptr_t result = accepted ? call_bound(h, serial, m, w, l) : UINTPTR_MAX;
     if (m == 15)
         draw_buttons(h, serial);

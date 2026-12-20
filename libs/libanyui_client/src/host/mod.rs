@@ -828,6 +828,9 @@ impl Spinner {
     }
     pub fn stop(_timer_id: u32) {}
     pub fn set_spinner_color(&self, _color: u32) {}
+    pub fn set_progress(&self, percent: Option<u32>) {
+        self.ctrl.set_state(percent.map_or(u32::MAX, |p| (1 << 31) | p.min(100)));
+    }
 }
 
 // ── ListBox ─────────────────────────────────────────────────────────────

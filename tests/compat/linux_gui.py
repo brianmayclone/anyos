@@ -124,6 +124,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
         disk = Path(disk).resolve(strict=True)
         with disk.open("rb") as stream:
             disk_format = "qcow2" if stream.read(4) == b"QFI\xfb" else "raw"
+        from common_base import check_baseline
+        check_baseline(disk, disk_format)
         if install or scratch_partition is not None:
             check(disk.stat().st_mode & 0o222, "persistent tests require a writable overlay")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", "6144",
@@ -236,6 +238,8 @@ def verify_startup(guest):
     check(b"LXE_X11_CONCURRENT_OK" in log, "X11 connection limit or reuse failed")
     log = guest.command("lxe gui --user /opt/xstart argb", 20)
     check(b"LXE_X11_ARGB_OK" in log, "X11 ARGB window round trip failed")
+    log = guest.command("lxe gui --user /opt/xstart fullscreen", 20)
+    check(b"LXE_X11_FULLSCREEN_OK" in log, "X11 fullscreen transition failed")
     print("PASS 32 simultaneous XCB clients, overflow rejection and slot reuse")
     guest.enter("lxegui /opt/xstart delay")
     log = guest.wait(rb"lxe linux execve: tid=\d+ linux='/opt/xstart'", 15)

@@ -72,18 +72,9 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
             }
         }
         "has" => {
-            if p.peek() == b'(' {
-                p.pos += 1;
-                skip_spaces_only(p);
-                let inner = parse_simple_selector(p);
-                skip_spaces_only(p);
-                if p.peek() == b')' {
-                    p.pos += 1;
-                }
-                Some(PseudoClass::Has(Box::new(inner)))
-            } else {
-                Some(PseudoClass::Unsupported)
-            }
+            let input = core::str::from_utf8(p.input).ok()?;
+            let args = parse_pseudo_has_arg(input, &mut p.pos)?;
+            lower_pseudo_class_ast(&CssPseudoClassAst::Has(args))
         }
         "-moz-focusring" => Some(PseudoClass::FocusVisible),
         "focus-visible" => Some(PseudoClass::FocusVisible),

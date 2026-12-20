@@ -1,15 +1,12 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 
-/// Scrollbar track width in pixels.
-const BAR_W: u32 = 10;
-/// Padding around scrollbar edges.
-const BAR_PAD: i32 = 2;
+#[path = "scroll_metrics.rs"]
+mod metrics;
+use metrics::{BAR_W, BAR_PAD, BAR_EXTENT};
 /// Minimum thumb height in pixels.
 const MIN_THUMB: i32 = 20;
 /// Corner radius for the rounded thumb.
 const THUMB_RADIUS: u32 = 4;
-/// Logical space reserved by a visible scrollbar, including its edge padding.
-const BAR_EXTENT: u32 = BAR_W + (BAR_PAD as u32 * 2);
 const WHEEL_STEP_PX: i32 = 44;
 const KINETIC_FP: i32 = 256;
 const KINETIC_WHEEL_IMPULSE_FP: i32 = 1300 * KINETIC_FP;

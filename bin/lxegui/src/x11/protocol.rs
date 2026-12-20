@@ -11,6 +11,7 @@ pub(super) mod randr;
 use core::cell::RefCell;
 use alloc::{
     rc::Rc,
+    string::String,
     collections::{BTreeMap, BTreeSet},
     vec,
     vec::Vec,
@@ -911,7 +912,10 @@ impl State {
         let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
+        self.intern(b"UTF8_STRING");
+        let title = self.intern(b"_NET_WM_NAME");
         let state = self.intern(b"_NET_WM_STATE");
+        let fullscreen = self.intern(b"_NET_WM_STATE_FULLSCREEN");
         let horizontal = self.intern(b"_NET_WM_STATE_MAXIMIZED_HORZ");
         let vertical = self.intern(b"_NET_WM_STATE_MAXIMIZED_VERT");
         let moveresize = self.intern(b"_NET_WM_MOVERESIZE");
@@ -928,7 +932,9 @@ impl State {
             atom
         };
         let supported = [
+            title,
             state,
+            fullscreen,
             horizontal,
             vertical,
             moveresize,
@@ -945,13 +951,14 @@ impl State {
     }
 
     /// Prepare a state change without publishing it until the drawable fits.
-    pub(super) fn maximize(
+    pub(super) fn change_wm_state(
         &self, xid: u32, action: u32, flags: [u32; 2],
-    ) -> Option<(u32, [bool; 2], Vec<u8>)> {
+    ) -> Option<(u32, [bool; 3], Vec<u8>)> {
         let state = self.atom(b"_NET_WM_STATE")?;
         let axes = [
             self.atom(b"_NET_WM_STATE_MAXIMIZED_HORZ")?,
             self.atom(b"_NET_WM_STATE_MAXIMIZED_VERT")?,
+            self.atom(b"_NET_WM_STATE_FULLSCREEN")?,
         ];
         if action > 2 || !axes.iter().any(|a| flags.contains(a)) {
             return None;
@@ -978,6 +985,14 @@ impl State {
         }
         let updated = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         Some((state, axes.map(|a| values.contains(&a)), updated))
+    }
+
+    pub(super) fn fullscreen(&self, xid: u32) -> bool {
+        let Some(atom) = self.atom(b"_NET_WM_STATE_FULLSCREEN") else { return false };
+        let Some(state) = self.atom(b"_NET_WM_STATE") else { return false };
+        self.properties.get(&(xid, state)).is_some_and(|p| {
+            p.kind == 4 && p.format == 32 && p.bytes.chunks_exact(4).any(|a| id(a, 0) == atom)
+        })
     }
 
     pub(super) fn publish_state(&mut self, xid: u32, atom: u32, bytes: Vec<u8>) {
@@ -1060,12 +1075,42 @@ impl State {
             && self.atom(b"_NET_WM_WINDOW_TYPE_SPLASH") == Some(id(&p.bytes, 0))
     }
 
+    pub(super) fn title_property(&self, atom: u32) -> bool {
+        matches!(atom, 39 | 67) || self.atom(b"_NET_WM_NAME") == Some(atom)
+    }
+
     pub(super) fn title(&self, window: u32) -> Option<&[u8]> {
-        let name = self
-            .atom(b"_NET_WM_NAME")
-            .and_then(|id| self.properties.get(&(window, id)))
-            .or_else(|| self.properties.get(&(window, 39)))?;
-        (name.format == 8).then(|| &name.bytes[..name.bytes.len().min(255)])
+        // ICCCM WM_CLASS holds instance and class, each terminated by NUL.
+        // Prefer the application class over a per-process instance name.
+        let text = |atom| self.properties.get(&(window, atom))
+            .filter(|p| p.format == 8).map(|p| p.bytes.as_slice());
+        let useful = |s: &&[u8]| s.iter().any(|b| !b.is_ascii_whitespace() && !b.is_ascii_control());
+        let first = |atom| text(atom)?.split(|&c| c == 0).next().filter(useful);
+        self.atom(b"_NET_WM_NAME").and_then(first)
+            .or_else(|| first(39))
+            .or_else(|| {
+                // Some SDL versions inherit the dynamic loader as WM_CLASS.
+                text(67)?.split(|&c| c == 0).nth(1).filter(useful)
+                    .or_else(|| first(67))
+                    .filter(|s| !s.starts_with(b"ld-linux-") && !s.starts_with(b"ld-musl-"))
+            })
+    }
+
+    pub(super) fn caption(&self, window: u32, fallback: &str) -> String {
+        let bytes = self.title(window).unwrap_or(fallback.as_bytes());
+        // WM_NAME can be Latin-1. Bound the native caption without splitting
+        // UTF-8 code points or forwarding embedded control characters.
+        let truncated = bytes.len() > 255;
+        let bytes = &bytes[..bytes.len().min(255)];
+        let valid = match core::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) if truncated && e.error_len().is_none() => {
+                core::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or("")
+            }
+            Err(_) => return bytes.iter().copied().map(char::from)
+                .filter(|c| !c.is_control()).take(127).collect(),
+        };
+        valid.chars().filter(|c| !c.is_control()).collect()
     }
 
     /// _NET_WM_ICON is a sequence of CARDINAL width, height and ARGB
@@ -1483,9 +1528,9 @@ fn keysyms(code: usize) -> (u32, u32) {
     (sym, 0)
 }
 
-/// Keep the client drawable intact. Only scale the native splash canvas
+/// Keep the client drawable intact. Only scale the native canvas
 /// when its original dimensions exceed the available desktop.
-pub(super) fn fit_splash(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {
+pub(super) fn fit_canvas(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {
     let (w, h) = size;
     let (aw, ah) = area;
     if aw == 0 || ah == 0 || (w <= aw && h <= ah) {
@@ -1499,4 +1544,60 @@ pub(super) fn fit_splash(size: (u32, u32), area: (u32, u32)) -> (u32, u32) {
     } else {
         (scale(w, ah, h), ah)
     }
+}
+
+/// Sample pixel centres on the reduced canvas. Nearest-neighbour sampling
+/// drops thin glyph strokes when an oversized client is only slightly shrunk.
+pub(super) fn downsample(
+    src: &[u32],
+    (w, h): (u32, u32),
+    dst: &mut Vec<u32>,
+    (cw, ch): (u32, u32),
+) -> bool {
+    if cw == 0 || ch == 0 || cw > w || ch > h || w as u64 * h as u64 != src.len() as u64 {
+        return false;
+    }
+    let count = cw as usize * ch as usize;
+    if dst.try_reserve(count.saturating_sub(dst.len())).is_err() {
+        return false;
+    }
+    dst.resize(count, 0);
+    // Interpolate two non-adjacent channels at a time with eight fraction bits.
+    fn mix(a: u32, b: u32, t: u32) -> u32 {
+        const MASK: u32 = 0xff00ff;
+        let pair = |x: u32, y: u32| {
+            (((x & MASK) * (256 - t) + (y & MASK) * t + 0x800080) >> 8) & MASK
+        };
+        pair(a, b) | (pair(a >> 8, b >> 8) << 8)
+    }
+    let dx = ((w as u64) << 24) / cw as u64;
+    let dy = ((h as u64) << 24) / ch as u64;
+    let mut y = (dy - (1 << 24)) / 2;
+    for row in dst.chunks_exact_mut(cw as usize) {
+        let i = (y >> 24) as usize * w as usize;
+        let j = (i + w as usize).min(src.len() - w as usize);
+        let mut x = (dx - (1 << 24)) / 2;
+        for pixel in row {
+            let a = (x >> 24) as usize;
+            let b = (a + 1).min(w as usize - 1);
+            let fx = (x >> 16) as u32 & 255;
+            *pixel = mix(
+                mix(src[i + a], src[i + b], fx),
+                mix(src[j + a], src[j + b], fx),
+                (y >> 16) as u32 & 255,
+            );
+            x += dx;
+        }
+        y += dy;
+    }
+    true
+}
+
+/// A ZPixmap may include extra columns from the client's aligned row pitch.
+/// Presenting every strip would copy a full window for each partial update.
+/// A small update or the strip covering the last row flushes immediately.
+pub fn image_strip(request: &[u8], width: u16, height: u16) -> bool {
+    request.len() >= 65536 && request[1] == 2 && coord(request, 16) == 0
+        && word(request, 12) >= width
+        && coord(request, 18) + i32::from(word(request, 14)) < i32::from(height)
 }

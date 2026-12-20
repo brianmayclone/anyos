@@ -70,6 +70,39 @@ fn property(mode: u8, data: &[u8]) -> Vec<u8> {
     b
 }
 #[test]
+fn title_uses_modern_then_legacy_name_then_class_and_executable() {
+    let mut s = State::default();
+    s.set_desktop((1024, 768), (0, 0, 1024, 768));
+    let name = intern(&mut s, b"_NET_WM_NAME", true);
+    let utf8 = intern(&mut s, b"UTF8_STRING", true);
+    assert_ne!(name, 0);
+    assert_ne!(utf8, 0);
+    assert_eq!(s.caption(7, "app"), "app");
+    let mut loader = property(0, b"ld-linux-x86-64.so.2\0ld-linux-x86-64.so.2\0");
+    put32(&mut loader, 8, 67);
+    s.handle(0, &loader).unwrap();
+    assert_eq!(s.caption(7, "app"), "app");
+    let mut class = property(0, b"instance\0Application\0");
+    put32(&mut class, 8, 67);
+    s.handle(0, &class).unwrap();
+    assert_eq!(s.caption(7, "app"), "Application");
+    s.handle(0, &property(0, b"Caf\xe9")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Café");
+    let mut modern = property(0, "Sitzung • 2\0".as_bytes());
+    put32(&mut modern, 8, name);
+    put32(&mut modern, 12, utf8);
+    s.handle(0, &modern).unwrap();
+    s.handle(0, &property(0, b"Legacy")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Sitzung • 2");
+    let mut del = req(19, 0, 12);
+    put32(&mut del, 4, 7);
+    put32(&mut del, 8, name);
+    s.handle(0, &del).unwrap();
+    assert_eq!(s.caption(7, "app"), "Legacy");
+    s.handle(0, &property(0, b"  \0")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Application");
+}
+#[test]
 fn property_offsets_are_four_byte_units_and_deletion_waits_for_last_matching_read() {
     let mut s = State::default();
     for (mode, bytes) in [(0, &b"ab"[..]), (1, b"0123"), (2, b"c")] {
@@ -1713,11 +1746,12 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
 }
 
 #[test]
-fn splash_fit_keeps_aspect_ratio_and_never_enlarges() {
-    assert_eq!(protocol::fit_splash((1110, 490), (1600, 800)), (1110, 490));
-    assert_eq!(protocol::fit_splash((1110, 490), (1024, 661)), (1024, 452));
-    assert_eq!(protocol::fit_splash((800, 900), (1024, 675)), (600, 675));
-    assert_eq!(protocol::fit_splash((1110, 490), (0, 0)), (1110, 490));
+fn canvas_fit_keeps_aspect_ratio_and_never_enlarges() {
+    assert_eq!(protocol::fit_canvas((1024, 768), (1024, 633)), (844, 633));
+    assert_eq!(protocol::fit_canvas((1110, 490), (1600, 800)), (1110, 490));
+    assert_eq!(protocol::fit_canvas((1110, 490), (1024, 661)), (1024, 452));
+    assert_eq!(protocol::fit_canvas((800, 900), (1024, 675)), (600, 675));
+    assert_eq!(protocol::fit_canvas((1110, 490), (0, 0)), (1110, 490));
 }
 
 #[test]
@@ -1895,6 +1929,7 @@ fn maximize_toggles_requested_axes_and_preserves_other_window_state() {
     let mut state = State::default();
     state.set_desktop((1024, 768), (0, 25, 1024, 661));
     let wm = intern(&mut state, b"_NET_WM_STATE", true);
+    let fs = intern(&mut state, b"_NET_WM_STATE_FULLSCREEN", true);
     let h = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_HORZ", true);
     let v = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_VERT", true);
     let other = intern(&mut state, b"_NET_WM_STATE_ABOVE", false);
@@ -1907,14 +1942,16 @@ fn maximize_toggles_requested_axes_and_preserves_other_window_state() {
     put32(&mut change, 24, other);
     assert!(state.handle(1, &change).unwrap().is_none());
     let mut apply = |action, flags| {
-        let (atom, axes, bytes) = state.maximize(42, action, flags)?;
+        let (atom, axes, bytes) = state.change_wm_state(42, action, flags)?;
         state.publish_state(42, atom, bytes);
         Some((atom, axes))
     };
-    assert_eq!(apply(1, [v, h]), Some((wm, [true, true])));
-    assert_eq!(apply(1, [h, 0]), Some((wm, [true, true])));
-    assert_eq!(apply(2, [v, 0]), Some((wm, [true, false])));
-    assert_eq!(apply(0, [v, h]), Some((wm, [false, false])));
+    assert_eq!(apply(1, [v, h]), Some((wm, [true, true, false])));
+    assert_eq!(apply(1, [h, 0]), Some((wm, [true, true, false])));
+    assert_eq!(apply(1, [fs, 0]), Some((wm, [true, true, true])));
+    assert_eq!(apply(2, [fs, 0]), Some((wm, [true, true, false])));
+    assert_eq!(apply(2, [v, 0]), Some((wm, [true, false, false])));
+    assert_eq!(apply(0, [v, h]), Some((wm, [false, false, false])));
     assert_eq!(apply(2, [other, 0]), None);
     let mut get = req(20, 0, 24);
     put32(&mut get, 4, 42);
@@ -2016,4 +2053,55 @@ fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     assert_eq!(buttons.request(&grab[..12]), Err((16, 0)));
     put16(&mut grab, 22, 0x100);
     assert_eq!(buttons.request(&grab), Err((2, 0x100)));
+}
+
+#[test]
+fn canvas_reduction_keeps_one_pixel_strokes_and_channels() {
+    let mut out = Vec::new();
+    let src = [0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff];
+    assert!(protocol::downsample(&src, (2, 2), &mut out, (1, 1)));
+    assert_eq!(out, [0xff808080]);
+    assert!(protocol::downsample(&src, (2, 2), &mut out, (1, 2)));
+    assert_eq!(out, [0xff008080, 0xffff8080]);
+    assert!(!protocol::downsample(&src, (2, 2), &mut out, (3, 1)));
+}
+
+#[test]
+fn padded_zpixmap_strips_wait_for_the_last_row() {
+    let mut image = vec![0; 24 + 1376 * 47 * 4];
+    image[0] = 72;
+    image[1] = 2;
+    put16(&mut image, 12, 1376);
+    put16(&mut image, 14, 47);
+    assert!(protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 799);
+    assert!(protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 803);
+    assert!(!protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 0);
+    assert!(!protocol::image_strip(&image[..24], 1366, 850));
+    assert!(!protocol::image_strip(&image, 1600, 850));
+    put16(&mut image, 16, 5);
+    assert!(!protocol::image_strip(&image, 1366, 850));
+}
+
+#[test]
+fn image_copy_sets_storage_alpha_and_preserves_masked_planes() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 2, 1)).unwrap();
+    let mut put = req(72, 2, 32);
+    put16(&mut put, 12, 2);
+    put16(&mut put, 14, 1);
+    put[21] = 24;
+    put32(&mut put, 24, 0x12345678);
+    put32(&mut put, 28, 0x00112233);
+    let dst = tree.get_mut(4).unwrap();
+    let mut gc = GraphicsContext::for_depth(24);
+    dst.put_image(&put, &gc).unwrap();
+    assert_eq!(dst.pixels, [0xff345678, 0xff112233]);
+    gc.change(2, &0x0000ff00u32.to_le_bytes()).unwrap();
+    put32(&mut put, 24, 0x00aabbcc);
+    put32(&mut put, 28, 0x00ddeeff);
+    dst.put_image(&put, &gc).unwrap();
+    assert_eq!(dst.pixels, [0xff34bb78, 0xff11ee33]);
 }

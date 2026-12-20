@@ -136,6 +136,8 @@ type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
 
 struct View {
     restore: [Option<(i32, u32)>; 2],
+    fullscreen_event: Rc<Cell<Option<bool>>>,
+    windowed: Option<(i32, i32, u32, u32)>,
     drag_anchor: Cell<Option<(i32, i32)>>,
     display_size: Cell<(u32, u32)>,
     window: ui::Window,
@@ -166,6 +168,7 @@ struct TrayItem {
 
 #[derive(Default)]
 struct Display {
+    application: String,
     tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
     base: u32,
@@ -192,7 +195,9 @@ struct Display {
     selection_events: protocol::SelectionEvents,
     gc: BTreeMap<u32, GraphicsContext>,
     pixels: Vec<u32>,
+    reduced: Vec<u32>,
     dirty: bool,
+    image_start: Option<u32>,
     dock_artwork: Option<dock_icon::Published>,
 }
 
@@ -227,6 +232,8 @@ impl Display {
         send(fd, &changes)?;
         if old.scale != desktop.scale {
             self.state.set_dpi(desktop.dpi());
+        }
+        if old.scale != desktop.scale || old.area != desktop.area {
             for xid in self.views.keys().copied().collect::<Vec<_>>() {
                 let s = self.tree.get(xid)?;
                 self.resize_window(xid, s.w as u32, s.h as u32)?;
@@ -254,15 +261,21 @@ impl Display {
     }
 
     fn display_size(&self, xid: u32, w: u32, h: u32) -> (u32, u32) {
-        // Some toolkits only set Motif decorations on an ARGB splash.
-        // Leave fullscreen clients and override-redirect popups untouched.
+        let Ok(surface) = self.tree.get(xid) else { return (w, h) };
+        if surface.override_redirect || self.views.get(&xid).is_some_and(|v| v.windowed.is_some()) {
+            return (w, h);
+        }
+        let (_, _, aw, ah) = self.desktop.area;
+        if !self.state.borderless(xid) {
+            // Fixed-size clients cannot be resized by the native WM. Reserve
+            // the compositor's title bar in addition to the desktop insets.
+            let title = dpi::scale_size(28, self.desktop.scale);
+            return protocol::fit_canvas((w, h), (aw, ah.saturating_sub(title)));
+        }
+        // Keep intentional borderless fullscreen windows pixel-exact.
         let (sw, sh) = self.desktop.screen;
-        if (w > sw || h > sh) && self.tree.get(xid).is_ok_and(|s| {
-            !s.override_redirect && self.state.borderless(xid)
-                && (s.depth == 32 || self.state.is_splash(xid))
-        }) {
-            let (_, _, aw, ah) = self.desktop.area;
-            return protocol::fit_splash((w, h), (aw, ah));
+        if (w > sw || h > sh) && (surface.depth == 32 || self.state.is_splash(xid)) {
+            return protocol::fit_canvas((w, h), (aw, ah));
         }
         (w, h)
     }
@@ -277,11 +290,15 @@ impl Display {
         {
             let (cw, ch) = self.display_size(xid, w, h);
             let (lw, lh) = self.desktop.logical(cw, ch);
-            if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+            if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
                 return Err("device pixel canvas unavailable");
             }
             display_size.set((cw, ch));
-            win.resize(lw, lh);
+            // The compositor owns the fullscreen surface and restores its
+            // pre-transition bounds before delivering the exit callback.
+            if self.views[&xid].windowed.is_none() {
+                win.resize(lw, lh);
+            }
             canvas.set_size(lw, lh);
             self.dirty = true;
         }
@@ -293,7 +310,7 @@ impl Display {
         let (w, h) = (surface.w as u32, surface.h as u32);
         let xid = self.tree.top;
         let inputs = Events::default();
-        let title = String::from_utf8_lossy(self.state.title(xid).unwrap_or(b"Linux"));
+        let title = self.state.caption(xid, &self.application);
         let (cw, ch) = self.display_size(xid, w, h);
         let (lw, lh) = self.desktop.logical(cw, ch);
         let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
@@ -316,7 +333,7 @@ impl Display {
             win.set_color(0);
         }
         let canvas = ui::Canvas::new(lw, lh);
-        if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+        if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
             win.destroy();
             return Err("device pixel canvas unavailable");
         }
@@ -415,10 +432,20 @@ impl Display {
                 events.borrow_mut().push((1, 1, 0, 0, 0));
             });
         }
+        let fullscreen_event = Rc::new(Cell::new(None));
+        if !surface.override_redirect && !self.state.is_splash(xid) {
+            let enter = fullscreen_event.clone();
+            let exit = fullscreen_event.clone();
+            win.on_fullscreen_enter(move |_| enter.set(Some(true)));
+            win.on_fullscreen_exit(move |_| exit.set(Some(false)));
+            win.set_fullscreen_capable(self.state.fullscreen(xid));
+        }
         self.views.insert(
             xid,
             View {
                 restore: [None; 2],
+                fullscreen_event,
+                windowed: None,
                 drag_anchor: Cell::new(None),
                 window: win,
                 display_size: Cell::new((cw, ch)),
@@ -463,7 +490,55 @@ impl Display {
         Ok(())
     }
 
+    // A client request may be denied when another window has focus.
+    // Publish the X11 transition only after the compositor confirms it.
+    fn fullscreen_event(&mut self, fd: u32, xid: u32, entered: bool) -> Result<()> {
+        let view = self.views.get_mut(&xid).unwrap();
+        let s = self.tree.get(xid)?;
+        let current = (s.x, s.y, s.w as u32, s.h as u32);
+        let events = s.events;
+        let (x, y, w, h) = if entered {
+            let (w, h) = self.desktop.screen;
+            (0, 0, w, h)
+        } else {
+            view.windowed.unwrap_or(current)
+        };
+        let flag = self.state.atom(b"_NET_WM_STATE_FULLSCREEN").unwrap_or(0);
+        let Some((atom, _, updated)) = self.state.change_wm_state(xid, entered as u32, [flag, 0])
+        else {
+            if entered { view.window.exit_fullscreen(); }
+            return Ok(());
+        };
+        if (w, h) != (current.2, current.3) && self.tree.resize(xid, w, h).is_err() {
+            if entered { view.window.exit_fullscreen(); }
+            return Ok(());
+        }
+        if entered {
+            view.windowed.get_or_insert(current);
+        } else {
+            view.windowed = None;
+        }
+        let s = self.tree.get_mut(xid)?;
+        (s.x, s.y) = (x, y);
+        self.state.publish_state(xid, atom, updated);
+        self.resize_window(xid, w, h)?;
+        if events & (1 << 22) != 0 {
+            let mut event = packet(28);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, atom);
+            put32(&mut event, 12, sys::uptime_ms());
+            send(fd, &event)?;
+        }
+        self.configure_notify(fd, xid)?;
+        self.expose(fd, xid)
+    }
+
     fn send_events(&mut self, fd: u32) -> Result<()> {
+        while let Some((xid, entered)) = self.views.iter().find_map(|(&xid, view)| {
+            view.fullscreen_event.take().map(|entered| (xid, entered))
+        }) {
+            self.fullscreen_event(fd, xid, entered)?;
+        }
         for (&xid, item) in &self.tray {
             let surface = self.tree.get(xid)?;
             let center = (surface.w as i32 / 2, surface.h as i32 / 2);
@@ -826,11 +901,26 @@ impl Display {
         if !self.dirty {
             return;
         }
+        // Never postpone a lone partial update indefinitely. Subsequent
+        // strips cannot move this deadline while the producer is active.
+        if let Some(start) = self.image_start {
+            if sys::uptime_ms().wrapping_sub(start) < 12 {
+                return;
+            }
+            self.image_start = None;
+        }
         let selected = self.tree.top;
         for (&xid, view) in &self.views {
             self.tree.select_top(xid);
             if let Some(pixels) = self.tree.compose(&mut self.pixels) {
-                view.canvas.copy_pixels_from(pixels);
+                let Ok(surface) = self.tree.get(xid) else { continue };
+                let size = (surface.w as u32, surface.h as u32);
+                let target = view.display_size.get();
+                if size == target {
+                    view.canvas.copy_pixels_from(pixels);
+                } else if protocol::downsample(pixels, size, &mut self.reduced, target) {
+                    view.canvas.copy_pixels_from(&self.reduced);
+                }
             }
         }
         for (&xid, item) in &mut self.tray {
@@ -895,8 +985,19 @@ impl Display {
         if message != self.state.atom(b"_NET_WM_STATE") {
             return Ok(false);
         }
-        let Some((atom, axes, updated)) = self.state.maximize(xid, id(b, 24), [id(b, 28), id(b, 32)])
+        let Some((atom, axes, updated)) = self.state.change_wm_state(xid, id(b, 24), [id(b, 28), id(b, 32)])
         else { return Ok(false) };
+        if axes[2] != view.windowed.is_some() {
+            if axes[2] {
+                view.window.set_fullscreen_capable(true);
+            } else {
+                view.window.exit_fullscreen();
+            }
+            return Ok(true);
+        }
+        if axes[2] {
+            return Ok(true);
+        }
         let (left, top, width, height) = self.desktop.area;
         let (cx, cy) = view.canvas.get_abs_position();
         let dx = dpi::edge(cx, self.desktop.scale).max(0) as u32;
@@ -1305,6 +1406,9 @@ impl Display {
             12 if b.len() >= 12 => {
                 let xid = id(b, 4);
                 let s = self.tree.get(xid)?;
+                if self.views.get(&xid).is_some_and(|v| v.windowed.is_some()) {
+                    return self.configure_notify(fd, xid);
+                }
                 let mask = word(b, 8) as u32;
                 let x = value(mask, &b[12..], 1)?.map_or(s.x, |v| v as i16 as i32);
                 let y = value(mask, &b[12..], 2)?.map_or(s.y, |v| v as i16 as i32);
@@ -1401,9 +1505,14 @@ impl Display {
                     {
                         self.publish_icon(xid);
                     }
-                    if let (Some(view), Some(title)) = (self.views.get(&xid), self.state.title(xid))
-                    {
-                        view.window.set_title(&String::from_utf8_lossy(title));
+                }
+                // GetProperty with delete set can also retire the current title.
+                if (matches!(b[0], 18 | 19) || (b[0] == 20 && b[1] != 0))
+                    && b.len() >= 12 && self.state.title_property(id(b, 8))
+                {
+                    let xid = id(b, 4);
+                    if let Some(view) = self.views.get(&xid) {
+                        view.window.set_title(&self.state.caption(xid, &self.application));
                     }
                 }
             }
@@ -1697,6 +1806,13 @@ impl Display {
                 let gc = requester.map_or(&self.gc, |other| &other.gc).get(&id(b, 8)).ok_or("missing graphics context")?;
                 let s = self.tree.get_mut(id(b, 4))?;
                 s.put_image(b, gc)?;
+                if s.mapped {
+                    if protocol::image_strip(b, s.w, s.h) {
+                        self.image_start.get_or_insert_with(sys::uptime_ms);
+                    } else {
+                        self.image_start = None;
+                    }
+                }
                 self.dirty |= s.mapped;
             }
             70 if b.len() >= 12 => {
@@ -1732,6 +1848,17 @@ impl Display {
                 }
                 self.dirty |= dest.mapped;
             }
+            // ForceScreenSaver targets this virtual display only. It has
+            // no idle timer or screensaver, so neither Reset nor Active
+            // affects the host session.
+            115 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if b.len() != 4 {
+                    send(fd, &protocol::error(seq, 16, 115, 0))?;
+                } else if b[1] > 1 {
+                    send(fd, &protocol::error(seq, 2, 115, b[1] as u32))?;
+                }
+            }
             127 => {}
             op => {
                 anyos_std::println!("lxe gui: unsupported X11 request {}", op);
@@ -1757,6 +1884,7 @@ struct Connection {
     ready: bool,
     big_requests: bool,
     queue: Vec<u8>,
+    queued: usize,
     sequence: u16,
     started: u32,
 }
@@ -1784,6 +1912,7 @@ impl Connection {
             ready: false,
             big_requests: false,
             queue: Vec::new(),
+            queued: 0,
             sequence: 0,
             started: sys::uptime_ms(),
         }
@@ -1799,7 +1928,6 @@ impl Connection {
 
     fn pump(
         &mut self,
-        buf: &mut [u8],
         available: usize,
         before: &mut [Connection],
         after: &mut [Connection],
@@ -1808,15 +1936,21 @@ impl Connection {
         let fd = self.socket.0;
         let queue = &mut self.queue;
         SEQUENCE.store(self.sequence, Ordering::Relaxed);
-        let n = available.min(buf.len());
-        let got = net::tcp_recv(fd, &mut buf[..n]) as usize;
+        // Receive straight into the incomplete X11 frame. Keep the initialized
+        // high-water mark to avoid copying or clearing each image strip.
+        let n = available.min(65536);
+        let end = self.queued + n;
+        if queue.len() < end {
+            queue.resize(end, 0);
+        }
+        let got = net::tcp_recv(fd, &mut queue[self.queued..end]) as usize;
         if got == 0 || got > n {
             return Err("X11 read failed");
         }
-        queue.extend_from_slice(&buf[..got]);
+        self.queued += got;
         let mut used = 0;
         loop {
-            let b = &mut queue[used..];
+            let b = &mut queue[used..self.queued];
             let (size, offset) = if !self.ready {
                 if b.len() < 12 {
                     break;
@@ -1951,7 +2085,10 @@ impl Connection {
             }
             used += size;
         }
-        queue.drain(..used);
+        if used != 0 {
+            queue.copy_within(used..self.queued, 0);
+            self.queued -= used;
+        }
         self.sequence = SEQUENCE.load(Ordering::Relaxed);
         Ok(())
     }
@@ -1977,6 +2114,7 @@ pub(super) fn serve(
     listener: Socket,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
+    application: &str,
 ) -> Result<()> {
     let mut clients: Vec<Connection> = Vec::new();
     let mut selections = protocol::Selections::default();
@@ -1984,6 +2122,7 @@ pub(super) fn serve(
     let mut idle_ms = 5;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
+    let mut mesa_retries = 0u8;
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
     loop {
@@ -2005,6 +2144,7 @@ pub(super) fn serve(
                 }
                 idle_ms = 5;
                 let mut connection = Connection::new(socket, next << 21);
+                connection.display.application = String::from(application);
                 if let Some(first) = clients.first() {
                     connection.display.state.share_atoms(&first.display.state);
                 }
@@ -2023,6 +2163,12 @@ pub(super) fn serve(
             Some(server) => server.poll(&mut buf)?,
             None => false,
         };
+        // Virpipe alternates short synchronous requests with replies.
+        // Let Mesa run and retry briefly before paying a full timer tick.
+        // Only actual GPU traffic rearms the budget. Idle windows sleep.
+        if pending {
+            mesa_retries = 24;
+        }
         let mut index = 0;
         while index < clients.len() {
             let (before, remaining) = clients.split_at_mut(index);
@@ -2040,7 +2186,7 @@ pub(super) fn serve(
                 Err("X11 handshake timed out")
             } else if available > 0 {
                 pending = true;
-                client.pump(&mut buf, available as usize, before, after, &mut selections)
+                client.pump(available as usize, before, after, &mut selections)
             } else {
                 Ok(())
             };
@@ -2064,7 +2210,7 @@ pub(super) fn serve(
                 }
                 // Do not turn another client's valid connection into a
                 // timed-out splash display. The transport owns its lifetime.
-                if index == 0 && !timeout && !(gone && client.queue.is_empty()) {
+                if index == 0 && !timeout && !(gone && client.queued == 0) {
                     return Err(message);
                 }
                 clients.remove(index);
@@ -2098,6 +2244,9 @@ pub(super) fn serve(
         } else if clients.is_empty() {
             process::sleep(idle_ms);
             idle_ms = (idle_ms * 2).min(100);
+        } else if mesa_retries > 0 {
+            mesa_retries -= 1;
+            process::yield_cpu();
         } else if now.wrapping_sub(last_traffic) < 32 {
             // Mesa and GTK alternate synchronous queries and X11 writes.
             // Avoid an entire idle interval between messages of a hot frame.

@@ -1,13 +1,56 @@
 # Microsoft Office on WXE
 
-The German Microsoft 365 installer copies Word, Excel and PowerPoint
-into the Office application directory in an isolated anyOS guest.
-**Setup reports 100% and the launcher returns zero.** Completion of all
-background work remains unverified. Word displays its frameless blue
-startup window and reports error 6. Excel exits without a workbook.
-PowerPoint displays its splash screen and reports insufficient resources.
-Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
-No document editor has opened yet.
+[Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
+
+## Current desktop results
+
+**Word reaches the document window.** The German x64 build displays a blank page,
+the ribbon and the status bar. The Insert tab now lays out multi-line labels
+[around inline icons](../../libs/libwxecore/dwrite_layout.h). In the latest
+[File → Open test](https://github.com/brianmayclone/anyos/issues/1528),
+selecting **Browse** left the window open. The file picker still did not appear.
+[Existing DOCX, RTF and TXT files](https://github.com/brianmayclone/anyos/issues/1202)
+failed to open. Editing and saving a document remain unverified.
+
+[![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
+
+Excel and PowerPoint report resource errors before opening a workbook or
+presentation. Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
+[Teams](https://github.com/brianmayclone/anyos/issues/1407) uses a separate MSIX.
+The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
+starts logging and initializes COM. With offline package metadata, it reaches
+[ApplicationData](https://github.com/brianmayclone/anyos/issues/1553) and
+[PropertyValue](https://github.com/brianmayclone/anyos/issues/1552). No Teams
+window has appeared yet.
+
+### Isolated desktop MSIX test
+
+For a private compatibility guest, stage a locally supplied, licensed x64 MSIX
+with `tests/compat/msix.py`. Its `--help` describes the required certificates
+and application ID. Supply independently trusted CA bundles and an expected
+signing certificate. Use a fresh output directory and pass `--receipt` with
+a separate private output path. The tool verifies the signature, publisher and
+signed block map before publishing the expanded files.
+
+Set `WXE_MSIX_CATALOG` to the absolute receipt path when building the private
+WXE binary. Place the payload under `C:\Program Files\WindowsApps\<full name>`
+using the full name from receipt line seven. Launch the executable from line
+one using `wxe run --` and its native path. Use a fresh overlay on the current
+compatibility baseline. Keep the receipt and generated test binary private.
+
+This mode exposes read-only identity for one full-trust desktop application.
+The first AppModel query checks the image path and hashes the executable and
+manifest on disk. The result is cached in that process. These checks do not
+provide kernel code integrity, package authorization, capability grants or a
+deployment service. Default builds have no catalog. For a synthetic regression,
+see `tests/compat/build-pe-desktop-package.sh`.
+
+## Installation evidence
+
+The German offline installer published the application files. A launcher run
+reached **100%** and returned zero. Completion of all background work and
+license activation remain unverified. The sections below also record earlier
+failures so that individual setup and startup regressions can be reproduced.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
 | --- | --- |
@@ -94,6 +137,8 @@ reports `SL_E_APPLICATION_POLICIES_MISSING`. A successful cache
 update grants no license or activation.
 
 ### Testing Word and Excel separately
+
+The following runs document earlier startup blockers. See the [current desktop results](#current-desktop-results) for the latest application behavior.
 
 The launch tests use a copy of the published files captured before rollback.
 The [package loader](https://github.com/brianmayclone/anyos/issues/621)
@@ -706,9 +751,19 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   worker wakeups, manual and automatic reset, periodic timers, cancellation
   and synchronized list operations. [Positioned Win64 disk I/O](https://github.com/brianmayclone/anyos/issues/228)
   completes inline, publishes the byte count and status, then signals
-  the event. Deferred disk operations, file association with a completion
-  port, concurrency throttling, named timers and APC callbacks remain
-  unsupported.
+  the event. An [associated completion port #1252](https://github.com/brianmayclone/anyos/issues/1252)
+  also receives the key, request address and byte count of each successful
+  Win64 overlapped transfer. The binding follows the open file description
+  across duplicates and expires on final close.
+- Win64 `ReadDirectoryChangesW` supports overlapped completion-port requests.
+  `GetQueuedCompletionStatus` checks pending directory snapshots every
+  100 ms while waiting, including subdirectories on request. Closing the
+  directory cancels its pending requests. Each process can have 32 watches,
+  with at most 4,096 entries and 24 levels per watch. Changes between
+  snapshots can be missed. Renames appear as removal and creation. Waiting
+  on an event alone does not drive directory comparisons. Synchronous and
+  APC directory requests, deferred disk transfers, concurrency throttling
+  and named timers remain unsupported.
 - The guest exercises message-only windows, cross-thread posting, filtered
   peeks, callbacks and timeouts. Wait-any supports native handles and
   pending messages. [Win64 alertable waits #223](https://github.com/brianmayclone/anyos/issues/223)

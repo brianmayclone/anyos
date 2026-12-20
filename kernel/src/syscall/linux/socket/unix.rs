@@ -444,7 +444,7 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     } else {
         anon_pipe::create_socket(packet)
     };
-    let tx = anon_pipe::create_addressed_socket(name, packet);
+    let tx = anon_pipe::create_addressed_socket(name, packet, launcher.is_some());
     if rx == 0 || tx == 0 {
         for p in [rx, tx] {
             if p != 0 {

@@ -9,6 +9,8 @@ IMPORT unsigned K32GetProcessImageFileNameW(uintptr_t, Unit *, unsigned);
 IMPORT int QueryFullProcessImageNameA(uintptr_t, unsigned, char *, unsigned *);
 IMPORT int QueryFullProcessImageNameW(uintptr_t, unsigned, Unit *, unsigned *);
 IMPORT int GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
+IMPORT int SetProcessAffinityMask(uintptr_t, uintptr_t);
+IMPORT uintptr_t SetThreadAffinityMask(uintptr_t, uintptr_t);
 IMPORT void GetSystemInfo(void *);
 IMPORT uintptr_t EncodePointer(uintptr_t);
 IMPORT uintptr_t DecodePointer(uintptr_t);
@@ -82,7 +84,13 @@ static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
            GetLastError() == 87;
 }
 
+#include "windows_station.h"
+#include "windows_loader_lock.h"
+#include "windows_ansi_queries.h"
+#include "windows_thread_power.h"
+
 static void test_process(void) {
+    test_loader_lock();
     test_identity();
     unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;
     if (!ProcessIdToSessionId(pid, &session) || session == UINT32_MAX ||
@@ -90,8 +98,23 @@ static void test_process(void) {
         ProcessIdToSessionId(0, &session) || GetLastError() != 87 ||
         ProcessIdToSessionId(pid, NULL) || GetLastError() != 87)
         ExitProcess(210);
+    if (!test_station(session) || !test_ansi_queries()) ExitProcess(210);
+    if (!test_thread_yield() || !test_thread_power()) ExitProcess(245);
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
     uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (*get_policy)(uintptr_t, unsigned, unsigned *, size_t) =
+        GetProcAddress(module, "GetProcessMitigationPolicy");
+    int (*set_policy)(unsigned, const unsigned *, size_t) =
+        GetProcAddress(module, "SetProcessMitigationPolicy");
+    unsigned image = 0, unsupported = 7, clear = 0;
+    if (!get_policy || !set_policy || !get_policy(self, 10, &image, 4) || image != 4 ||
+        !set_policy(10, &image, 4) || set_policy(10, &clear, 4) || GetLastError() != 5 ||
+        set_policy(10, &unsupported, 4) || GetLastError() != 50 ||
+        get_policy(self, 10, &image, (1ull << 32) + 4) || GetLastError() != 87 ||
+        get_policy(0, 10, &image, 4) || GetLastError() != 87 ||
+        get_policy(self, 8, &image, 4) || GetLastError() != 50 ||
+        !get_policy(self, 10, &image, 4) || image != 4)
+        ExitProcess(1837);
     uintptr_t (*open_process)(unsigned, int, unsigned) = GetProcAddress(module, "OpenProcess");
     unsigned (*process_id)(uintptr_t) = GetProcAddress(module, "GetProcessId");
     if (!open_process || !process_id || process_id(self) != pid ||
@@ -118,6 +141,56 @@ static void test_process(void) {
     for (unsigned i = 0; i <= n; ++i)
         if (wide[i] != path[i] || (unsigned char)ansi[i] != path[i])
             ExitProcess(181);
+    uintptr_t helper = LoadLibraryA("imagehlp.dll"), main_base = GetModuleHandleA(NULL);
+    const unsigned *(*nt_header)(uintptr_t) = helper ? GetProcAddress(helper, "ImageNtHeader") : NULL;
+    const void *(*directory)(uintptr_t, unsigned char, unsigned short, unsigned *) =
+        helper ? GetProcAddress(helper, "ImageDirectoryEntryToData") : NULL;
+    const unsigned *header = nt_header ? nt_header(main_base) : NULL;
+    unsigned dir_bytes = 99;
+    if (!header || *header != 0x4550 || nt_header(1) || nt_header(main_base + 4096) ||
+        !directory || !directory(main_base, 1, 1, &dir_bytes) || dir_bytes < 20 ||
+        directory(main_base, 1, 4, &dir_bytes) || dir_bytes ||
+        directory(main_base, 1, 65535, &dir_bytes) || directory(main_base, 0, 1, &dir_bytes))
+        ExitProcess(1836);
+    uintptr_t keys = LoadLibraryA("ncrypt.dll"), provider = UINTPTR_MAX;
+    unsigned (*enumerate)(unsigned *, void **, unsigned) =
+        keys ? GetProcAddress(keys, "NCryptEnumStorageProviders") : NULL;
+    unsigned (*open_provider)(uintptr_t *, const Unit *, unsigned) =
+        keys ? GetProcAddress(keys, "NCryptOpenStorageProvider") : NULL;
+    unsigned providers = 1;
+    void *list = &providers;
+    if (!enumerate || !open_provider || enumerate(&providers, &list, 0x40) ||
+        list || providers || enumerate(NULL, &list, 0) != 0x80090027 ||
+        enumerate(&providers, &list, 1) != 0x80090009 ||
+        open_provider(&provider, NULL, 0) != 0x80090013 || provider ||
+        open_provider(&provider, L"unknown", 1) != 0x80090009 ||
+        open_provider(NULL, NULL, 0) != 0x80090027)
+        ExitProcess(1834);
+    unsigned (*finish_key)(uintptr_t, unsigned) = GetProcAddress(keys, "NCryptFinalizeKey");
+    unsigned (*export_key)(uintptr_t, uintptr_t, const Unit *, void *, void *, unsigned, unsigned *, unsigned) =
+        GetProcAddress(keys, "NCryptExportKey");
+    unsigned guard = 123, written = 456;
+    if (!finish_key || !export_key || finish_key(1, 0) != 0x80090026 ||
+        export_key(1, 0, L"unknown", NULL, &guard, sizeof guard, &written, 0) != 0x80090026 ||
+        guard != 123 || written != 456)
+        ExitProcess(1835);
+    uintptr_t hid = LoadLibraryA("hid.dll");
+    void (*hid_guid)(void *) = hid ? GetProcAddress(hid, "HidD_GetHidGuid") : NULL;
+    unsigned guid[5] = {0, 0, 0, 0, 42};
+    if (!hid_guid) ExitProcess(1832);
+    hid_guid(guid);
+    if (guid[0] != 0x4d1e55b2 || guid[1] != 0x11cff16f ||
+        guid[2] != 0x1100cb88 || guid[3] != 0x30000011 || guid[4] != 42)
+        ExitProcess(1833);
+    uintptr_t psapi = LoadLibraryA("psapi.dll");
+    unsigned (*module_name)(uintptr_t, uintptr_t, Unit *, unsigned) =
+        psapi ? GetProcAddress(psapi, "GetModuleFileNameExW") : NULL;
+    if (!module_name || module_name(self, 0, wide, 260) != n ||
+        module_name(0xffffffff, 0, wide, 260) || GetLastError() != 6 ||
+        !GetProcAddress(psapi, "GetModuleFileNameExA") ||
+        !GetProcAddress(psapi, "GetProcessImageFileNameA") ||
+        !GetProcAddress(psapi, "GetProcessImageFileNameW"))
+        ExitProcess(1831);
     uintptr_t kernel = GetModuleHandleA("kernel32.dll");
     size = 260;
     if (!kernel || !K32GetModuleFileNameExA(self, kernel, ansi, size) ||
@@ -134,6 +207,15 @@ static void test_process(void) {
     GetSystemInfo(info);
     if (!GetProcessAffinityMask(self, &allowed, &active) || !active || active != info[3] ||
         allowed != active || GetProcessAffinityMask(0, &allowed, &active) || GetLastError() != 6 ||
+        !SetProcessAffinityMask(self, allowed) || SetProcessAffinityMask(self, 0) || GetLastError() != 87 ||
+        SetProcessAffinityMask(0, active) || GetLastError() != 6 ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, allowed) != allowed ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, 0) || GetLastError() != 87 ||
+        SetThreadAffinityMask(0, active) || GetLastError() != 6 ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, 1) != active ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, active) != 1 ||
+        !SetProcessAffinityMask(self, 1) || !GetProcessAffinityMask(self, &allowed, &active) ||
+        allowed != 1 || active != info[3] || !SetProcessAffinityMask(self, active) ||
         GetProcessAffinityMask(self, NULL, &active) || GetLastError() != 87)
         ExitProcess(184);
 
@@ -159,6 +241,42 @@ static void test_process(void) {
         rows[count+1].relation != 3 || rows[count+1].mask != active)
         ExitProcess(184);
 
+    int (*extended)(unsigned, void *, unsigned *) =
+        GetProcAddress(kernel, "GetLogicalProcessorInformationEx");
+    static uint64_t ext[66 * 6 + 10];
+    unsigned total = 0;
+    if (!extended || extended(0xffff, NULL, &total) || GetLastError() != 122 ||
+        total != (count + 2) * 48 + 80 || total > sizeof ext)
+        ExitProcess(2415);
+    unsigned capacity = total - 1;
+    ext[0] = UINT64_MAX;
+    if (extended(0xffff, ext, &capacity) || GetLastError() != 122 ||
+        capacity != total || ext[0] != UINT64_MAX ||
+        !extended(0xffff, ext, &capacity) || capacity != total)
+        ExitProcess(2416);
+    for (unsigned i = 0; i < count + 2; ++i) {
+        const uint64_t *row = ext + 6 * i;
+        if (row[0] != ((48ull << 32) | rows[i].relation) ||
+            row[3] >> 48 != 1 || row[4] != rows[i].mask || row[5])
+            ExitProcess(2417);
+    }
+    const uint64_t *group = ext + 6 * (count + 2);
+    if (group[0] != ((80ull << 32) | 4) || group[1] != 0x10001 ||
+        (group[4] & 0xffff) != count * 257 || group[9] != active)
+        ExitProcess(2418);
+    for (unsigned filter = 0; filter <= 4; ++filter) {
+        capacity = sizeof ext;
+        if (filter == 2) {
+            if (extended(filter, ext, &capacity) || GetLastError() != 50)
+                ExitProcess(2419);
+        } else if (!extended(filter, ext, &capacity) || (unsigned)ext[0] != filter ||
+                   capacity != (filter == 0 ? 48 * count : filter == 4 ? 80 : 48))
+            ExitProcess(2420);
+    }
+    if (extended(0, ext, NULL) || GetLastError() != 87 ||
+        extended(1234, ext, &capacity) || GetLastError() != 87)
+        ExitProcess(2421);
+
     unsigned (*get_mode)(void) = GetProcAddress(kernel, "GetErrorMode");
     unsigned (*set_mode)(unsigned) = GetProcAddress(kernel, "SetErrorMode");
     if (!get_mode || !set_mode)
@@ -181,9 +299,52 @@ IMPORT int OpenProcessToken(uintptr_t, unsigned, uintptr_t *);
 IMPORT int OpenThreadToken(uintptr_t, unsigned, int, uintptr_t *);
 IMPORT int GetTokenInformation(uintptr_t, unsigned, void *, unsigned, unsigned *);
 IMPORT int DuplicateToken(uintptr_t, unsigned, uintptr_t *);
+IMPORT int IsUserAnAdmin(void);
 IMPORT int CheckTokenMembership(uintptr_t, const void *, int *);
 IMPORT unsigned GetLengthSid(const void *);
 IMPORT int IsValidSid(const void *);
+
+#include "windows_nt_registry.h"
+
+static void test_user_path(unsigned uid) {
+    typedef struct { uint16_t length, maximum; Unit *buffer; } NativeString;
+    uintptr_t ntdll = GetModuleHandleA("ntdll.dll");
+    unsigned (*format)(NativeString *) = GetProcAddress(ntdll, "RtlFormatCurrentUserKeyPath");
+    void (*release)(NativeString *) = GetProcAddress(ntdll, "RtlFreeUnicodeString");
+    NativeString path;
+    static const Unit prefix[] = L"\\Registry\\User\\S-1-22-1-";
+    if (!format || !release || format(NULL) != 0xc000000d || format(&path) || !path.buffer ||
+        path.length < sizeof prefix || path.length > sizeof prefix + 8 || path.length % 2 ||
+        path.maximum != path.length + 2 || path.buffer[path.length / 2])
+        ExitProcess(204);
+    unsigned i = 0, value = 0;
+    for (; prefix[i]; ++i)
+        if (path.buffer[i] != prefix[i]) ExitProcess(204);
+    for (; i < path.length / 2; ++i) {
+        if (path.buffer[i] < '0' || path.buffer[i] > '9') ExitProcess(204);
+        value = value * 10 + path.buffer[i] - '0';
+    }
+    test_nt_registry(path.buffer, path.length / 2);
+    release(&path);
+    if (value != uid || path.buffer || path.length || path.maximum) ExitProcess(204);
+}
+
+static void test_process_owner(unsigned uid) {
+    unsigned (*query)(uintptr_t, unsigned, unsigned, void **, void **, void **, void **, void **) =
+        GetProcAddress(GetModuleHandleA("advapi32.dll"), "GetSecurityInfo");
+    void *owner, *group, *sd, *field;
+    int inferred;
+    if (!query || query(UINTPTR_MAX, 6, 3, &owner, &group, NULL, NULL, &sd) || !sd ||
+        !GetSecurityDescriptorOwner(sd, &field, &inferred) || field != owner || inferred ||
+        !IsValidSid(owner) || ((unsigned *)owner)[2] != 1 || ((unsigned *)owner)[3] != uid ||
+        !GetSecurityDescriptorGroup(sd, &field, &inferred) || field != group || inferred ||
+        !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
+        ExitProcess(204);
+    if (query(UINTPTR_MAX, 6, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
+        query(UINTPTR_MAX, 1, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
+        query(0, 6, 1, &owner, NULL, NULL, NULL, &sd) != 6 || owner || sd)
+        ExitProcess(204);
+}
 
 static void test_tokens(void) {
     uintptr_t token, duplicate;
@@ -193,6 +354,15 @@ static void test_tokens(void) {
         unsigned dwords[32];
     } info;
     unsigned *d = info.dwords;
+    uintptr_t (*open_process)(unsigned, int, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "OpenProcess");
+    uintptr_t query = open_process(0x400, 0, GetCurrentProcessId());
+    uintptr_t sync = open_process(0x100000, 0, GetCurrentProcessId());
+    if (!query || !sync || !OpenProcessToken(query, 8, &token) || !token ||
+        !CloseHandle(token) || !CloseHandle(query) ||
+        OpenProcessToken(query, 8, &token) || token || GetLastError() != 6 ||
+        OpenProcessToken(sync, 8, &token) || token || GetLastError() != 5 || !CloseHandle(sync))
+        ExitProcess(203);
     // The WXE principal can be queried but cannot be changed through these handles.
     if (OpenProcessToken(0xffffffff, 8, &token) || token || GetLastError() != 6 ||
         OpenProcessToken(UINTPTR_MAX, 0x20, &token) || token || GetLastError() != 5 ||
@@ -206,6 +376,9 @@ static void test_tokens(void) {
         GetLengthSid(d + 4) != 16 || d[6] != 1)
         ExitProcess(204);
     unsigned uid = d[7];
+    test_user_path(uid);
+    test_process_owner(uid);
+    if (IsUserAnAdmin() != (uid == 0)) ExitProcess(204);
     if (GetTokenInformation(UINTPTR_MAX - 3, 25, NULL, 0, &needed) || needed != 28 ||
         GetLastError() != 122 || !GetTokenInformation(token, 25, &info, 28, &needed) ||
         info.pointers[0] != (uintptr_t)(d + 4) || d[2] != 0x60 ||

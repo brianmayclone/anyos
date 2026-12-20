@@ -89,12 +89,18 @@ impl Decoder {
     }
 
     pub fn feed(&mut self, data: &[u8]) {
+        self.records(data, |(phase, done, total)| {
+            if phase != Phase::Download {
+                publish(phase, done, total);
+            }
+        });
+    }
+
+    pub fn records(&mut self, data: &[u8], mut accept: impl FnMut((Phase, u32, u32))) {
         for &byte in data {
             if byte == b'\n' {
                 if let Some(record) = self.line.get(..self.len).and_then(parse) {
-                    if record.0 != Phase::Download {
-                        publish(record.0, record.1, record.2);
-                    }
+                    accept(record);
                 }
                 self.len = 0;
             } else if self.len <= self.line.len() {
@@ -167,4 +173,16 @@ mod tests {
         decoder.feed(b"AXE-PROGRESS 100 done\n");
         assert_eq!(read(), Some(99));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn catalog_accepts_split_records_without_updating_installation() {
+    let mut decoder = Decoder::new();
+    let mut samples = alloc::vec::Vec::new();
+    decoder.records(b"AXE-PROGRESS 31 Receiving pack", |r| samples.push(r));
+    assert!(samples.is_empty());
+    decoder.records(b"age data\nAXE-PROGRESS 105 invalid\nAXE-PROGRESS 92 Updating Android catalog\n",
+                    |r| samples.push(r));
+    assert_eq!(samples, [(Phase::Android, 31, 100), (Phase::Android, 92, 100)]);
 }

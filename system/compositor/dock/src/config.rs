@@ -14,6 +14,7 @@ const LEGACY_DOCK_DEFAULT: &str = "\
 # Dock programs configuration\n\
 # Format: name|path\n\
 Finder|/Applications/Finder.app\n\
+App Store|/Applications/App Store.app\n\
 Surf|/Applications/Surf.app\n\
 Terminal|/Applications/Terminal.app\n\
 Activity Monitor|/Applications/Management/Activity Monitor.app\n\
@@ -243,14 +244,18 @@ fn decode_icon_at_size(data: &[u8], target_size: u32) -> Option<Icon> {
 }
 
 pub fn scale_icon(pixels: &[u32], src_w: u32, src_h: u32, target: u32) -> Option<Icon> {
-    let (w, h) = crate::artwork::content_size(pixels, src_w, src_h)?;
+    use crate::sampling::{sample, Span};
+    let (left, top, w, h) = crate::artwork::bounds(pixels, src_w, src_h)?;
     let (width, height) = crate::artwork::fit(w, h, target);
-    let mut dst = vec![0; width as usize * height as usize];
-    libimage_client::trim_and_scale(pixels, src_w, src_h, &mut dst, width, height).then_some(Icon {
-        width,
-        height,
-        pixels: dst,
-    })
+    let src = &pixels[top as usize * src_w as usize + left as usize..];
+    let mut dst = Vec::with_capacity(width as usize * height as usize);
+    for y in 0..height {
+        let row = Span::new(y, h, height);
+        for x in 0..width {
+            dst.push(sample(src, src_w, Span::new(x, w, width), row));
+        }
+    }
+    Some(Icon { width, height, pixels: dst })
 }
 
 /// Load and decode an ICO icon at the given target size.

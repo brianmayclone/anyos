@@ -15,9 +15,11 @@ API int UnmapViewOfFile(const volatile void *);
 typedef struct { H base, allocation; U initial; H size; U state, protection, kind; } Info;
 API H VirtualQuery(const volatile void *, Info *, H);
 API volatile U *VirtualAlloc(volatile void *, H, U, U);
+API volatile U *VirtualAllocEx(H, volatile void *, H, U, U);
 API int VirtualFree(volatile void *, H, U);
 API U GetLastError(void);
 API H CreateEventW(void *, int, int, const W *);
+API H OpenEventW(U, int, const W *);
 API int CloseHandle(H);
 API const W *GetCommandLineW(void);
 API U GetModuleFileNameW(H, W *, U);
@@ -72,9 +74,64 @@ static void child(void) {
     ExitProcess(0);
 }
 
+static void mandatory_label(void) {
+    // Self-relative SACL containing one mandatory label, null DACL.
+    U sd[] = {0x80140001, 0, 0, 20, 0, 0x001c0002, 1, 0x00140011,
+              1, 0x101, 0x10000000, 0x4000, 0x00080002, 0};
+    struct { U bytes; void *sd; int inherit; } sa = {sizeof sa, sd, 0};
+    const U rights[] = {4, 2, 4};
+    const U denied[] = {2, 4, 4 | 8};
+    for (U i = 0; i != 3; i++) {
+        sd[8] = 1u << i;
+        H h = CreateFileMappingA(~(H)0, &sa, 4, 0, 64, alias);
+        if (!h) ExitProcess(60);
+        sd[8] = 0; // Subsequent opens must use the captured label.
+        H other = OpenFileMappingA(rights[i], 0, alias);
+        if (!other || !CloseHandle(other) || OpenFileMappingA(denied[i], 0, alias) ||
+            GetLastError() != 5 || !CloseHandle(h)) ExitProcess(61 + i);
+    }
+    const U wait = 0x100000;
+    const U event_allow[] = {wait, 2, 2};
+    const U event_deny[] = {2, 0x20000, wait};
+    for (U i = 0; i != 3; i++) {
+        sd[8] = 1u << i;
+        H event = CreateEventW(&sa, 1, 0, name);
+        if (!event) ExitProcess(68);
+        H other = OpenEventW(event_allow[i], 0, name);
+        if (!other || !CloseHandle(other) || OpenEventW(event_deny[i], 0, name) ||
+            GetLastError() != 5 || !CloseHandle(event)) ExitProcess(69 + i);
+    }
+    sd[8] = 1;
+    sd[11] = 0x1000;
+    H h = CreateFileMappingW(~(H)0, &sa, 4, 0, 64, name);
+    H other = OpenFileMappingA(2, 0, alias);
+    if (!h || !other || !CloseHandle(other) || !CloseHandle(h)) ExitProcess(64);
+    sd[4] = 48; // A lower integrity level must not override an empty DACL.
+    h = CreateFileMappingW(~(H)0, &sa, 4, 0, 64, name);
+    if (!h || OpenFileMappingA(4, 0, alias) || GetLastError() != 5 || !CloseHandle(h))
+        ExitProcess(65);
+    sd[7] = 0x00140002; // Audit ACE is not a mandatory label.
+    if (CreateFileMappingA(~(H)0, &sa, 4, 0, 64, alias) || GetLastError() != 50)
+        ExitProcess(66);
+    sd[7] = 0x00140011;
+    sd[8] = 8;
+    if (CreateFileMappingA(~(H)0, &sa, 4, 0, 64, alias) || GetLastError() != 1336)
+        ExitProcess(67);
+}
+
 void mainCRTStartup(void) {
     for (const W *arg = GetCommandLineW(); *arg; ++arg)
         if (*arg == ' ' && arg[1] == '#') child();
+    mandatory_label();
+    volatile U *data = VirtualAllocEx(~(H)0, NULL, 65536, 0x2000, 1);
+    if (!data || VirtualAllocEx(~(H)0, data, 4096, 0x1000, 4) != data || *data)
+        ExitProcess(72);
+    *data = 42;
+    if (VirtualAllocEx(0, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
+        VirtualAllocEx(37, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
+        VirtualAllocEx(~(H)0, NULL, 4096, 0x3000, 0x40) || GetLastError() != 50 ||
+        *data != 42 || !VirtualFree(data, 0, 0x8000))
+        ExitProcess(73);
     volatile U *alloc = VirtualAlloc(NULL, 65536, 0x2000, 1);
     Info info;
     if (!alloc || ((H)alloc & 65535) ||
@@ -82,6 +139,11 @@ void mainCRTStartup(void) {
         info.size != 65536 || info.state != 0x2000 || info.kind != 0x20000 ||
         VirtualAlloc(alloc, 0, 0x1000, 4) || VirtualAlloc(alloc, 4096, 0x1000, 0) ||
         VirtualAlloc(alloc, 4096, 0x1000, 4) != alloc || *alloc) ExitProcess(37);
+    *alloc = 37;
+    if (VirtualAlloc(alloc, 8192, 0x80000, 4) || *alloc != 37 ||
+        VirtualAlloc(alloc, 4096, 0x80000, 4) != alloc || *alloc ||
+        VirtualQuery(alloc, &info, sizeof info) != sizeof info ||
+        info.state != 0x1000 || info.protection != 4) ExitProcess(39);
     *alloc = 37;
     if (VirtualFree(alloc, 1, 0x8000) || *alloc != 37 || !VirtualFree(alloc, 0, 0x8000) ||
         VirtualFree(alloc, 0, 0x8000) || VirtualAlloc(alloc, 65536, 0x3000, 4) != alloc ||
@@ -94,6 +156,7 @@ void mainCRTStartup(void) {
     if (!v || *v || MapViewOfFile(h, 0x24, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(3);
     *v = 42;
+    if (VirtualAlloc(v, 1, 0x80000, 4) || *v != 42) ExitProcess(40);
     H other = CreateFileMappingA(~(H)0, NULL, 4, 0, 512, alias);
     if (!other || GetLastError() != 183 || !CloseHandle(other)) ExitProcess(4);
     if (CreateEventW(NULL, 0, 0, name) || GetLastError() != 6 ||

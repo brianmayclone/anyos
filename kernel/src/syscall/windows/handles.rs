@@ -44,6 +44,9 @@ pub(super) enum Object {
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
+    /// The backing resource remains owned by this process's Venus context.
+    #[cfg(target_arch = "x86_64")]
+    VenusMemory { resource: u32, bytes: u64, address: u64 },
     Thread {
         tid: u32,
         access: u32,
@@ -267,12 +270,12 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
         return 0;
     }
-    let Some(flags) = stack_arg(regs, 7) else {
+    let Some(flags) = stack_arg(regs, 7).map(|v| v as u32) else {
         return 0;
     };
     if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::io(*fd).is_some()) {
         // This path supports only same-access, noninheritable file handles.
-        if flags != 2 || stack_arg(regs, 6) != Some(0) {
+        if flags != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0) {
             return fail(50);
         }
         let copy = match sharing::duplicate_file(fd) {
@@ -306,7 +309,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     }
     let mut inheritance = None;
     if let Object::Process { access, .. } = &mut copy {
-        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
+        let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32) else { return fail(87) };
         if flags & !3 != 0 || (inherit != 0 && base() != BASE32) {
             return fail(50);
         }
@@ -328,7 +331,13 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         if flags & !1 != 2 {
             return fail(50);
         }
-        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v != 0));
+        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
+    }
+    #[cfg(target_arch = "x86_64")]
+    if matches!(copy, Object::VenusMemory { .. })
+        && (flags & !1 != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0))
+    {
+        return fail(50);
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -338,11 +347,16 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         _ => None,
     };
     if let Some((access, kind)) = restricted {
-        if flags as u32 & !3 != 0 {
+        if flags & !3 != 0 {
             return fail(87);
         }
-        if stack_arg(regs, 6).map(|n| n as u32) != Some(0) {
-            return fail(50); // No inheritable handles.
+        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
+        if kind == Kind::Thread {
+            // The same-ABI child handle table retains the original thread
+            // identity, worker status and access mask, including reductions.
+            inheritance = Some(inherit as u32 != 0);
+        } else if inherit as u32 != 0 {
+            return fail(50);
         }
         if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
             let Some(desired) = stack_arg(regs, 5).and_then(|n| kind.access(n as u32)) else {
@@ -360,6 +374,19 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         return 0;
     }
     1
+}
+
+/// Importing a Win32 binary semaphore takes an independent reference with
+/// permission to wait and signal. Reject unrelated and reduced-rights handles.
+pub(super) fn duplicate_binary_semaphore(handle: u64) -> u64 {
+    let Some(Object::Semaphore { count, max: 1, access }) = lookup(handle) else {
+        return 0;
+    };
+    let required = SYNCHRONIZE | SEMAPHORE_MODIFY_STATE;
+    if access & required != required {
+        return 0;
+    }
+    open(Object::Semaphore { count, max: 1, access: required })
 }
 
 pub(super) fn completion_event(handle: u64) -> Result<Arc<Spinlock<Event>>, u32> {
@@ -835,7 +862,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_)) {
+    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::VenusMemory { .. }) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }

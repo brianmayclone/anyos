@@ -25,6 +25,7 @@ const VIRTIO_PCI_CAP_COMMON_CFG: u8 = 1;
 const VIRTIO_PCI_CAP_NOTIFY_CFG: u8 = 2;
 const VIRTIO_PCI_CAP_ISR_CFG: u8 = 3;
 const VIRTIO_PCI_CAP_DEVICE_CFG: u8 = 4;
+const VIRTIO_PCI_CAP_SHARED_MEMORY_CFG: u8 = 8;
 
 // ──────────────────────────────────────────────
 // Device Status Bits
@@ -101,6 +102,10 @@ pub struct VirtioPciCaps {
     pub device_bar: u8,
     pub device_offset: u32,
     pub device_len: u32,
+    /// BAR for shared memory ID 1, only when it starts at offset zero and
+    /// spans at least one standard 64 KiB VirtIO MMIO mapping.
+    pub shared_bar_1: Option<u8>,
+    pub shared_bytes_1: u64,
 }
 
 /// Walk the PCI capabilities list and find all VirtIO PCI capability structures.
@@ -124,6 +129,8 @@ pub fn find_capabilities(pci: &PciDevice) -> Option<VirtioPciCaps> {
         device_bar: 0,
         device_offset: 0,
         device_len: 0,
+        shared_bar_1: None,
+        shared_bytes_1: 0,
     };
 
     let mut found_common = false;
@@ -144,9 +151,9 @@ pub fn find_capabilities(pci: &PciDevice) -> Option<VirtioPciCaps> {
 
         if cap_id == PCI_CAP_ID_VENDOR {
             // VirtIO PCI capability structure:
-            // offset+2: cfg_type (u8)
-            // offset+3: bar (u8)
-            // offset+4: padding (3 bytes) + id (1 byte) — we skip
+            // offset+2: capability length (u8)
+            // offset+3: cfg_type (u8)
+            // offset+4: bar (u8), id (u8), padding (2 bytes)
             // offset+8: offset within BAR (u32)
             // offset+12: length (u32)
             let cfg_type = pci::pci_config_read8(pci.bus, pci.device, pci.function, cap_offset + 3);
@@ -191,6 +198,24 @@ pub fn find_capabilities(pci: &PciDevice) -> Option<VirtioPciCaps> {
                         bar,
                         bar_offset
                     );
+                }
+                VIRTIO_PCI_CAP_SHARED_MEMORY_CFG if cap_offset <= 0xe8 && bar < 6 => {
+                    let read = |delta| pci::pci_config_read8(
+                        pci.bus, pci.device, pci.function, cap_offset + delta,
+                    );
+                    let high = |delta| pci::pci_config_read32(
+                        pci.bus, pci.device, pci.function, cap_offset + delta,
+                    );
+                    let mmio = pci.bars[bar as usize];
+                    let assigned = mmio & !0xf != 0
+                        || (mmio & 6 == 4 && bar < 5 && pci.bars[bar as usize + 1] != 0);
+                    if read(2) >= 24 && read(5) == 1 && bar_offset == 0 && high(16) == 0
+                        && (length >= 65536 || high(20) != 0)
+                        && assigned && mmio & 1 == 0 && (mmio & 6 == 0 || (mmio & 6 == 4 && bar < 5))
+                    {
+                        caps.shared_bar_1 = Some(bar);
+                        caps.shared_bytes_1 = length as u64 | (high(20) as u64) << 32;
+                    }
                 }
                 VIRTIO_PCI_CAP_DEVICE_CFG => {
                     caps.device_bar = bar;

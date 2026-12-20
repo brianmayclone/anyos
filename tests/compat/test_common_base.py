@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from common_base import DISK, overlay, share_models
+from common_base import DISK, check_baseline, overlay, share_models
 
 
 class CommonBaseTest(unittest.TestCase):
@@ -24,6 +24,25 @@ class CommonBaseTest(unittest.TestCase):
             image.chmod(0o444)
             (version / "manifest.json").write_text(json.dumps({"size": image.stat().st_size}))
         self.current.symlink_to("before")
+
+    def test_reject_stale_nested_overlay_at_boot(self):
+        versions = self.root / "versions"
+        versions.mkdir()
+        base = (self.root / "before").rename(versions / "before")
+        (base / "manifest.json").write_text(json.dumps(
+            dict(size=(base / DISK).stat().st_size, flavor="lxe", commit="before")))
+        self.current.unlink()
+        self.current.symlink_to(base)
+        overlay(self.current, self.disk, [])
+        child = self.root / "child.qcow2"
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                        "-b", self.disk, child], check=True)
+        check_baseline(child, "qcow2", self.root)
+        self.current.unlink()
+        self.current.symlink_to("after")
+        for disk, fmt in [(child, "qcow2"), (base / DISK, "raw")]:
+            with self.assertRaisesRegex(ValueError, "Stale VM base"):
+                check_baseline(disk, fmt, self.root)
 
     def test_share_only_equal_read_only_models(self):
         path = Path("sysroot/System/Library/Models")

@@ -14,11 +14,12 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d2d_effects.h"
 #include "windows_dwrite.h"
 #include "windows_wic.h"
+#include "windows_bitmap.h"
 #include "windows_d3d11.h"
 #include "windows_d3d10.h"
 #include "windows_swap.h"
 
-static int test_context_target(D2Object *device, D2Object *d) {
+static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
     static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
     unsigned desc[11];
@@ -44,9 +45,40 @@ static int test_context_target(D2Object *device, D2Object *d) {
     D2_DROP(target);
     D2_FN(ctx,75,void,D2Object **)(ctx, &copy);
     if (copy != target || D2_DROP(copy) != 1) return 0;
+    // ID2D1DeviceContext has an additional run-description argument.
+    // Validate its own method slot and delayed error reporting.
+    D2_BEGIN(ctx);
+    D2_FN(ctx,82,void,uint64_t,void *,void *,void *,unsigned)(ctx,0,NULL,NULL,NULL,0);
+    if (D2_END(ctx, NULL, NULL) != 0x80070057) return 0;
+    // Pixel drawing units must survive state restoration. Leave the DPI
+    // doubled while drawing the 3x3 texture checked below.
+    D2Object *factory, *state;
+    D2_FN(ctx,3,void,D2Object **)(ctx,&factory);
+    if (D2_FN(factory,20,unsigned,void *,void *,D2Object **)(factory,NULL,NULL,&state)) return 0;
+    D2_DROP(factory);
+    D2_FN(ctx,51,void,float,float)(ctx,192,192);
+    D2_FN(ctx,80,void,unsigned)(ctx,1);
+    D2_FN(ctx,43,void,D2Object *)(ctx,state);
+    D2_FN(ctx,80,void,unsigned)(ctx,0);
+    if (D2_FN(ctx,81,unsigned)(ctx)) return 0;
+    D2_FN(ctx,44,void,D2Object *)(ctx,state);
+    D2_DROP(state);
+    float xdpi, ydpi;
+    D2_FN(ctx,52,void,float *,float *)(ctx,&xdpi,&ydpi);
+    if (D2_FN(ctx,81,unsigned)(ctx) != 1 || xdpi != 192 || ydpi != 192) return 0;
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
     D2_FN(ctx,47,void,const float *)(ctx, color);
+    // A solid brush from another context on the same D2D device remains
+    // usable after its original context is released.
+    D2Object *peer, *shared;
+    static const float one[] = {0,0,1,1};
+    if (D2_FN(device,4,unsigned,unsigned,D2Object **)(device,0,&peer) ||
+        D2_FN(peer,8,unsigned,const float *,void *,D2Object **)(peer,color,NULL,&shared))
+        return 0;
+    D2_DROP(peer);
+    D2_FN(ctx,17,void,const float *,D2Object *)(ctx,one,shared);
+    D2_DROP(shared);
     // Source-only 2x1 atlas with a padded stride, sampled into a separate
     // target. The D2D bitmap must pin the source after the caller drops it.
     static const unsigned atlas_desc[11] = {2,1,1,1,87,1,0,0,8,0,0};
@@ -57,15 +89,131 @@ static int test_context_target(D2Object *device, D2Object *d) {
     if (make(d, atlas_desc, &initial, &atlas) || D2_QUERY(atlas, surface_id, &input) ||
         D2_FN(ctx,62,unsigned,D2Object *,const void *,D2Object **)(ctx, input, props, &image) ||
         D2_FN(image,12,unsigned)(image)) return 0;
+    unsigned (*share)(D2Object *,const void *,D2Object *,const void *,D2Object **) =
+        D2_FN(ctx,6,unsigned,const void *,D2Object *,const void *,D2Object **);
+    D2Object *alias;
+    if (share(ctx,surface_id,input,props,&alias) || D2_DROP(alias)) return 0;
     D2_DROP(input);
     D2_DROP(atlas);
+    // Image bounds are independent of the clip or size of the bound target.
+    // Rotating the image swaps the two extents and reverses the x axis.
+    unsigned (*local_bounds)(D2Object *,D2Object *,float *) =
+        D2_FN(ctx,70,unsigned,D2Object *,float *);
+    unsigned (*world_bounds)(D2Object *,D2Object *,float *) =
+        D2_FN(ctx,71,unsigned,D2Object *,float *);
+    const float rotate[] = {0,1,-1,0,9,-2}, reset[] = {1,0,0,1,0,0};
+    float box[4];
+    D2_FN(ctx,30,void,const float *)(ctx,rotate);
+    if (local_bounds(ctx,image,box) || box[0] || box[1] || box[2]!=2 || box[3]!=1 ||
+        world_bounds(ctx,image,box) || box[0]!=8 || box[1]!=-2 || box[2]!=9 || box[3])
+        return 0;
+    D2_FN(ctx,30,void,const float *)(ctx,reset);
     const float dst[] = {1,1,3,2}, src[] = {0,0,2,1}, last[] = {0,2,1,3};
     D2_FN(ctx,85,void,D2Object *,const float *,float,unsigned,const float *,void *)
         (ctx, image, dst, 1, 0, src, NULL);
     D2_FN(ctx,26,void,D2Object *,const float *,float,unsigned,const float *)
         (ctx, image, last, 1, 1, src);
+    // DrawImage maps the source rectangle's upper-left corner to the
+    // requested target offset. Null offsets start at the target origin.
+    const float offset[] = {1, 0}, blue_only[] = {1, 0, 2, 1};
+    void (*draw_image)(D2Object *, D2Object *, const float *, const float *, unsigned, unsigned) =
+        D2_FN(ctx, 83, void, D2Object *, const float *, const float *, unsigned, unsigned);
+    draw_image(ctx, image, offset, NULL, 1, 0);
+    draw_image(ctx, image, NULL, blue_only, 0, 0);
+    D2_DROP(image);
+    // CopyFromMemory must honor the source pitch and preserve pixels outside
+    // a partial update. Read them back through the independent D3D texture.
+    D2Size dimensions = {2,2};
+    if (D2_FN(ctx,57,unsigned,D2Size,const void *,unsigned,const void *,D2Object **)
+            (ctx, dimensions, NULL, 0, props, &image)) return 0;
+    unsigned (*upload)(D2Object *,const unsigned *,const void *,unsigned) =
+        D2_FN(image,10,unsigned,const unsigned *,const void *,unsigned);
+    static const unsigned rows[] = {0,0,0xdeadbeef,0xff123456,0xff889900};
+    static const unsigned sub[] = {1,1,2,2}, invalid[] = {1,0,3,1};
+    static const unsigned replacement = 0xffabcdef;
+    // A view created before upload must see later writes even after the
+    // original bitmap has been released.
+    static const unsigned bitmap_id[] = {0xa2296057,0x4099ea42,0x9f533b98,0x265450b6};
+    if (share(ctx,bitmap_id,image,NULL,&alias) || alias == image) return 0;
+    if (upload(image,NULL,rows,12) || !upload(image,invalid,rows,12) ||
+        !upload(image,NULL,rows,4) || upload(image,sub,&replacement,4))
+        return 0;
+    D2_DROP(image);
+    image = alias;
+    const float lower[] = {0,1,2,2}, corner[] = {1,2};
+    draw_image(ctx,image,corner,lower,0,0);
+    // A matrix swaps R and B. Bounded source copy preserves unrelated pixels.
+    static const unsigned matrix_id[] = {0x921f03d6,0x47df641c,0xbbb42d85,0x11ae5361};
+    static const float swap_rb[20] = {0,0,1,0, 0,1,0,0, 1,0,0,0, 0,0,0,1, 0,0,0,0};
+    D2Object *fx, *output;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,matrix_id,&fx) ||
+        D2_FN(fx,9,unsigned,unsigned,unsigned,const void *,unsigned)(fx,0,17,swap_rb,sizeof swap_rb))
+        return 0;
+    D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,image,1);
+    D2_FN(fx,18,void,D2Object **)(fx,&output);
+    const float cell[] = {0,1,1,2}, origin[] = {0,1};
+    draw_image(ctx,output,origin,cell,0,11);
+    const float top_right[] = {2,0};
+    draw_image(ctx,output,top_right,cell,0,5); // destination out
+    draw_image(ctx,output,top_right,cell,0,6); // source atop transparent
+    draw_image(ctx,output,NULL,cell,0,12); // mask invert over blue
+    static const unsigned atlas_id[] = {0x913e2be4,0x4fe2fdcf,0x5424f0a5,0x08f44ff1};
+    const float crop[] = {1,1,1,1}; // x, y, width, height
+    D2Object *slice, *tile;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,atlas_id,&slice) ||
+        D2_FN(slice,9,unsigned,unsigned,unsigned,const void *,unsigned)(slice,0,8,crop,sizeof crop))
+        return 0;
+    D2_FN(slice,14,void,unsigned,D2Object *,int)(slice,0,image,1);
+    D2_FN(slice,18,void,D2Object **)(slice,&tile);
+    // Project the cropped texel with a translation and a nonconstant W.
+    // The source rectangle is expressed in the output space of the effect.
+    static const unsigned transform_id[] = {0xe8467b04,0x4b8aec61,0xd7d4deb5,0x5aeaeb3d};
+    static const float projection[] = {2,0,0,.25f, 0,2,0,0, 0,0,1,0, 2,1,0,1};
+    D2Object *transform, *projected;
+    const unsigned hard = 1;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,transform_id,&transform) ||
+        D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
+            (transform,1,11,&hard,sizeof hard) ||
+        D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
+            (transform,2,16,projection,sizeof projection)) return 0;
+    D2_FN(transform,14,void,unsigned,D2Object *,int)(transform,0,tile,1);
+    D2_FN(transform,18,void,D2Object **)(transform,&projected);
+    D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,projected,1);
+    D2_DROP(projected);
+    D2_DROP(transform);
+    D2_DROP(tile);
+    D2_DROP(fx);
+    const float region[] = {2,1,3,2};
+    draw_image(ctx,output,top_right,region,0,9); // add over the cleared pixel
+    // Flood has no bitmap input. The color matrix swaps red to blue,
+    // so the premultiplied intensity added to the previous texel is 26.
+    static const unsigned flood_id[] = {0x61c23c20,0x4d8eae69,0x0750cf94,0xf238f68d};
+    static const float tint[] = {1,0,0,.1f};
+    D2Object *flood, *solid;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,flood_id,&flood) ||
+        D2_FN(flood,9,unsigned,unsigned,unsigned,const void *,unsigned)(flood,0,8,tint,sizeof tint))
+        return 0;
+    D2_FN(flood,18,void,D2Object **)(flood,&solid);
+    D2_FN(slice,14,void,unsigned,D2Object *,int)(slice,0,solid,1);
+    D2_DROP(solid);
+    D2_DROP(flood);
+    D2_DROP(slice);
+    if (local_bounds(ctx,output,box) || box[0]!=2 || box[1]!=.8f ||
+        box[2]!=3.2f || box[3]!=3) return 0;
+    draw_image(ctx,output,top_right,region,0,9);
+    D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
+    // An explicitly separate ID2D1Device remains a distinct resource domain
+    // even when both were created with the same IDXGIDevice.
+    if (D2_FN(other,4,unsigned,unsigned,D2Object **)(other,0,&peer) ||
+        D2_FN(peer,8,unsigned,const float *,void *,D2Object **)(peer,color,NULL,&shared))
+        return 0;
+    D2_BEGIN(ctx);
+    D2_FN(ctx,17,void,const float *,D2Object *)(ctx,one,shared);
+    D2_DROP(peer);
+    D2_DROP(shared);
+    if (D2_END(ctx,NULL,NULL) != 0x88990015) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
     D2_DROP(surface);
     if (D2_DROP(ctx)) return 0;
@@ -78,7 +226,9 @@ static int test_context_target(D2Object *device, D2Object *d) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00 ||
+        view.data[0] != 0xff563400 || view.data[1] != 0xff807f00 || view.data[2] != 0xffefcdc5 ||
+        view.data[view.pitch / 4] != 0xff563412 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
+        view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
         view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;
@@ -102,7 +252,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
-    if (!test_context_target(a, d)) return 0;
+    if (!test_context_target(a, d, b)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
     D2_FN(a, 3, void, D2Object **)(a, &copy);
@@ -204,6 +354,8 @@ static int test_dwm(uintptr_t hwnd) {
 }
 
 int test_d2d(int visible) {
+    int icons = test_icon_pixels();
+    if (icons) return 2400 + icons;
     if (!test_dwrite()) return 232;
     if (!test_wic()) return 2350;
     if (!test_dxgi())
@@ -251,12 +403,119 @@ int test_d2d(int visible) {
     if (!new_dc || !bitmap || !select || !del || !del_dc || !pixel || !get_dc) return 105;
     uintptr_t dc, image = 0, old = 0, hwnd = 0;
     D2Props props = {1,87,3,96,96,0,0};
+    {
+        uintptr_t dc = new_dc(0), image = bitmap(dc, 4, 4), old = select(dc, image);
+        if (!dc || !image || !old) return 2450;
+        int bitmap_status = test_bitmap_bits(gdi, dc);
+        if (bitmap_status) return bitmap_status;
+        uintptr_t (*dib)(uintptr_t, const void *, unsigned, const void *, const void *, unsigned) =
+            GetProcAddress(gdi, "CreateDIBitmap");
+        int (*stretch)(uintptr_t,int,int,int,int,int,int,int,int,const void *,const void *,unsigned,unsigned) =
+            GetProcAddress(gdi, "StretchDIBits");
+        if (!dib || !stretch) return 2451;
+        // Two bottom-up rows of BGR with two padding bytes per row.
+        static unsigned info[] = {40,2,2,0x180001,0,16,0,0,0,0};
+        unsigned char rgb[] = {255,0,0, 255,255,255, 7,7, 0,0,255, 0,255,0, 7,7};
+        uintptr_t sample = dib(dc, info, 4, rgb, info, 0);
+        if (!sample || select(dc, sample) != image || pixel(dc,0,0) != 0xff ||
+            pixel(dc,1,0) != 0xff00 || pixel(dc,0,1) != 0xff0000 ||
+            select(dc, image) != sample || !del(sample)) return 2452;
+        if (stretch(dc,-1,0,4,4,0,0,2,2,rgb,info,0,0xcc0020) != 2 ||
+            pixel(dc,0,0) != 0xff || pixel(dc,1,0) != 0xff00 ||
+            pixel(dc,0,3) != 0xff0000 || pixel(dc,2,3) != 0xffffff) return 2453;
+        info[2] = -2;
+        info[3] = 0x200001;
+        unsigned bgra[] = {0x112233,0x445566,0x778899,0xaabbcc};
+        if (stretch(dc,0,0,4,4,1,0,1,2,bgra,info,0,0xcc0020) != 2 ||
+            pixel(dc,1,1) != 0x665544 || pixel(dc,3,3) != 0xccbbaa) return 2454;
+        info[4] = 5;
+        if (dib(dc, info, 4, bgra, info, 0) ||
+            stretch(dc,0,0,4,4,0,0,2,2,bgra,info,0,0xcc0020)) return 2455;
+        if (select(dc, old) != image || !del(image) || !del_dc(dc)) return 2456;
+    }
     if (visible) {
         static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0,0,0,0,0,0, (uintptr_t)L"WXE64D2D", 0};
         uint16_t atom = RegisterClassExW(wc);
         hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
         if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
         if (!test_dwm(hwnd)) return 162;
+        // The configured Western ACP must draw the same accented letters,
+        // Euro sign and punctuation as the equivalent counted UTF-16 run.
+        static const unsigned char ansi[] = {0xe4,0xf6,0xfc,0xdf,0x80,0x84,0x93,0x96,0x85,0};
+        static const uint16_t wide[] = {0xe4,0xf6,0xfc,0xdf,0x20ac,0x201e,0x201c,0x2013,0x2026,0};
+        uintptr_t canvas = new_dc(dc), sheet = bitmap(dc, 160, 128), prior = select(canvas, sheet);
+        if (!canvas || !sheet || !prior) return 2460;
+        uintptr_t user = LoadLibraryA("user32.dll");
+        int (*size_a)(uintptr_t,const void *,int,int *) = GetProcAddress(gdi,"GetTextExtentPoint32A");
+        int (*size_w)(uintptr_t,const void *,int,int *) = GetProcAddress(gdi,"GetTextExtentPoint32W");
+        int (*text_a)(uintptr_t,int,int,const void *,int) = GetProcAddress(gdi,"TextOutA");
+        int (*text_w)(uintptr_t,int,int,const void *,int) = GetProcAddress(gdi,"TextOutW");
+        int (*draw_a)(uintptr_t,const void *,int,int *,unsigned) = GetProcAddress(user,"DrawTextA");
+        int (*draw_w)(uintptr_t,const void *,int,int *,unsigned) = GetProcAddress(user,"DrawTextW");
+        int a[2], wide_size[2], ra[4] = {0,64,160,96}, rw[4] = {0,96,160,128};
+        if (!size_a || !size_w || !text_a || !text_w || !draw_a || !draw_w ||
+            !size_a(canvas,ansi,9,a) || !size_w(canvas,wide,9,wide_size) || a[0] != wide_size[0] || a[1] != wide_size[1])
+            return 2461;
+        if (!text_a(canvas,0,0,ansi,9) || !text_w(canvas,0,32,wide,9) ||
+            !draw_a(canvas,ansi,-1,ra,0x820) || !draw_w(canvas,wide,-1,rw,0x820)) return 2462;
+        for (int band = 0; band < 128; band += 64) {
+            unsigned ink = 0;
+            for (int y = band; y < band + 32; ++y)
+                for (int x = 0; x < 160; ++x) {
+                    unsigned c = pixel(canvas,x,y);
+                    if (c != pixel(canvas,x,y+32)) return 2463;
+                    ink += c != 0 && c != 0xffffff;
+                }
+            if (!ink) return 2464;
+        }
+        typedef int (*Extended)(uintptr_t,int,int,unsigned,const int *,const void *,unsigned,const int *);
+        Extended ext_w = GetProcAddress(gdi,"ExtTextOutW"), ext_a = GetProcAddress(gdi,"ExtTextOutA");
+        unsigned (*indices)(uintptr_t,const uint16_t *,int,uint16_t *,unsigned) =
+            GetProcAddress(gdi,"GetGlyphIndicesW");
+        unsigned (*background)(uintptr_t,unsigned) = GetProcAddress(gdi,"SetBkColor");
+        int (*bk_mode)(uintptr_t,int) = GetProcAddress(gdi,"SetBkMode");
+        int clip[4] = {0,0,100,64}, whole[4] = {0,0,160,128};
+        if (!ext_w || !ext_a || !indices || !background || !bk_mode ||
+            background(canvas,0x3366aa) == ~0u || !bk_mode(canvas,1) ||
+            !ext_w(canvas,0,0,2,whole,0,0,0) || pixel(canvas,159,127) != 0x3366aa) return 2466;
+        uint16_t ids[2];
+        int advances[] = {50,0,30,0};
+        if (indices(canvas,wide,2,ids,0) != 2 ||
+            !ext_w(canvas,3,0,0x2014,clip,ids,2,advances) ||
+            !ext_a(canvas,3,32,4,clip,ansi,2,advances) ||
+            ext_w(canvas,0,0,4,NULL,wide,2,0)) return 2467;
+        unsigned second = 0;
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 100; ++x) {
+                unsigned c = pixel(canvas,x,y);
+                if (c != pixel(canvas,x,y+32)) return 2468;
+                if (x >= 53 && c != 0x3366aa) ++second;
+            }
+        if (!second || !ext_w(canvas,100,0,4,clip,wide,2,0) ||
+            pixel(canvas,103,10) != 0x3366aa || !text_w(canvas,110,80,wide,2)) return 2469;
+        int (*mode)(uintptr_t) = GetProcAddress(gdi, "GetGraphicsMode");
+        int (*change)(uintptr_t,int) = GetProcAddress(gdi, "SetGraphicsMode");
+        int (*get)(uintptr_t,float *) = GetProcAddress(gdi, "GetWorldTransform");
+        int (*set)(uintptr_t,const float *) = GetProcAddress(gdi, "SetWorldTransform");
+        int (*modify)(uintptr_t,const float *,unsigned) = GetProcAddress(gdi, "ModifyWorldTransform");
+        int (*forward)(uintptr_t,int *,int) = GetProcAddress(gdi, "LPtoDP");
+        int (*back)(uintptr_t,int *,int) = GetProcAddress(gdi, "DPtoLP");
+        int (*save)(uintptr_t) = GetProcAddress(gdi, "SaveDC");
+        int (*restore)(uintptr_t,int) = GetProcAddress(gdi, "RestoreDC");
+        unsigned (*put)(uintptr_t,int,int,unsigned) = GetProcAddress(gdi, "SetPixel");
+        float scale[] = {2,0,0,3,10,20}, move[] = {1,0,0,1,2,3}, transform[6];
+        int point[2] = {3,4};
+        if (!mode || !change || !set || !get || !modify || !forward || !back ||
+            !save || !restore || !put || mode(canvas) != 1 || set(canvas,scale) ||
+            change(canvas,2) != 1 || !set(canvas,scale) || change(canvas,1)) return 2481;
+        if (!forward(canvas,point,1) || point[0] != 16 || point[1] != 32 ||
+            !back(canvas,point,1) || point[0] != 3 || point[1] != 4 ||
+            !save(canvas) || !modify(canvas,move,2) || !get(canvas,transform) ||
+            transform[4] != 14 || transform[5] != 29 || !restore(canvas,-1)) return 2482;
+        if (!modify(canvas,move,3) || put(canvas,3,4,0x552211) != 0x552211 ||
+            !modify(canvas,0,1) || change(canvas,1) != 2 ||
+            pixel(canvas,18,35) != 0x552211) return 2483;
+        if (select(canvas, prior) != sheet || !del(sheet) || !del_dc(canvas)) return 2465;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};
         if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||

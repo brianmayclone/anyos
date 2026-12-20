@@ -12,6 +12,11 @@ API __declspec(noreturn) void ExitProcess(U);
 API H CreateDialogIndirectParamW(H, const void *, H, Proc, H);
 API H CreateDialogParamW(H, H, H, Proc, H);
 API H GetDlgItem(H, int);
+API H SendDlgItemMessageW(H, int, U, H, H);
+API int CheckDlgButton(H, int, U);
+API U IsDlgButtonChecked(H, int);
+API int ChangeWindowMessageFilterEx(H, U, U, U *);
+API U GetLastError(void);
 API int DestroyWindow(H);
 API H GetWindowLongPtrW(H, int);
 API H SetWindowLongPtrW(H, int, H);
@@ -23,6 +28,7 @@ API int GetWindowSubclass(H, Subclass, H, H *);
 API int RemoveWindowSubclass(H, Subclass, H);
 API H DefSubclassProc(H, U, H, H);
 API H GetSystemMenu(H, int);
+API int DeleteMenu(H, U, U);
 API int IsMenu(H);
 API int IsIconic(H);
 API int GetAutoRotationState(U *);
@@ -56,7 +62,11 @@ static H check_helpers(H h) {
     H data, menu = GetSystemMenu(h, 0);
     if (!IsMenu(menu) || GetSystemMenu(h, 0) != menu || GetMenuItemCount(menu) != 7 ||
         GetMenuItemID(menu, 6) != 0xf060 || EnableMenuItem(menu, 0xf060, 2) ||
-        EnableMenuItem(menu, 6, 0x400) != 2 || GetSystemMenu(h, 1) || IsMenu(menu))
+        EnableMenuItem(menu, 6, 0x400) != 2 || !DeleteMenu(menu, 0xf010, 0) ||
+        DeleteMenu(menu, 0xf010, 0) || GetMenuItemCount(menu) != 6 ||
+        GetMenuItemID(menu, 1) != 0xf000 || !DeleteMenu(menu, 4, 0x400) ||
+        GetMenuItemID(menu, 4) != 0xf060 || DeleteMenu(menu, 5, 0x400) ||
+        GetMenuItemCount(menu) != 5 || GetSystemMenu(h, 1) || IsMenu(menu))
         ExitProcess(12);
     if (!SetWindowSubclass(h, subclass, 1, 0) || !SetWindowSubclass(h, subclass, 2, 0) ||
         !SetWindowSubclass(h, subclass, 1, 0x100000002ull) ||
@@ -91,6 +101,9 @@ static H callback(H hwnd, U message, H w, H l) {
     return 0;
 }
 
+API int SetDlgItemTextW(H, int, const uint16_t *);
+API U GetDlgItemTextW(H, int, uint16_t *, int);
+API H DialogBoxParamW(H, H, H, Proc, H);
 API H DialogBoxIndirectParamW(H, const void *, H, Proc, H);
 API int EndDialog(H, H);
 API int PostMessageW(H, U, H, H);
@@ -99,6 +112,16 @@ static H owner;
 static H modal_proc(H h, U msg, H w, H l) {
     if (msg == 0x110) {
         if (IsWindowEnabled(owner)) ExitProcess(27);
+        if (l == 0x100000006ull) {
+            if (IsDlgButtonChecked(h, 11) || !CheckDlgButton(h, 11, 1) ||
+                IsDlgButtonChecked(h, 11) != 1 || SendDlgItemMessageW(h, 11, 0xf0, 0, 0) != 1 ||
+                !CheckDlgButton(h, 11, 0) || IsDlgButtonChecked(h, 11) ||
+                CheckDlgButton(h, 99, 0) || IsDlgButtonChecked(h, 99)) ExitProcess(35);
+            uint16_t text[5];
+            if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
+                text[0] != 'T' || text[3] != 't' || text[4] || SetDlgItemTextW(h, 999, L"bad"))
+                ExitProcess(34);
+        }
         if (l == 77) {
             int rect[4];
             if (!GetWindowRect(GetDlgItem(h, 10), rect) ||
@@ -124,6 +147,13 @@ void mainCRTStartup(void) {
     H first = CreateDialogIndirectParamW(module, classic, 0, callback, 0x1234567880000000ull);
     if (!first || count != 1 || IsIconic(first) || IsZoomed(first))
         ExitProcess(1);
+    U filter[] = {4, 17};
+    if (ChangeWindowMessageFilterEx(first, 0x401, 1, filter) || GetLastError() != 87 ||
+        filter[1] != 17) ExitProcess(36);
+    filter[0] = 8;
+    if (ChangeWindowMessageFilterEx(first, 0x401, 1, filter) || GetLastError() != 50 ||
+        filter[1] || ChangeWindowMessageFilterEx(0, 0x401, 1, 0) || GetLastError() != 1400)
+        ExitProcess(37);
     int rect[4], points[4] = {-13, 17, 7, 25};
     if (!GetWindowRect(first, rect) ||
         MapWindowPoints(first, 0, points, 2) != (((U)rect[0] & 0xffff) | ((U)rect[1] << 16)) ||
@@ -155,6 +185,10 @@ void mainCRTStartup(void) {
     };
     if (DialogBoxIndirectParamW(module, warning, first, modal_proc, 77) != 77 ||
         cancelled != 3 || disabled != 3 || enabled != 3) ExitProcess(31);
+    if (DialogBoxParamW(module, 77, first, modal_proc, 0x100000006ull) != 0x100000006ull ||
+        !IsWindowEnabled(first) || cancelled != 4 || disabled != 4 || enabled != 4 ||
+        DialogBoxParamW(module, 99, first, modal_proc, 0) != UINTPTR_MAX || !IsWindowEnabled(first))
+        ExitProcess(33);
     H menu = check_helpers(first);
     H second = CreateDialogParamW(module, 77, first, callback, 0x600000123ull);
     if (!second || first == second || count != 2)

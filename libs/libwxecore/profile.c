@@ -16,6 +16,16 @@ IMPORT uintptr_t CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned,
 IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(uintptr_t);
 IMPORT void SetLastError(unsigned);
+#ifndef WXE_HOST_TEST
+IMPORT unsigned GetLogicalDrives(void);
+#include "win32/drive_strings.h"
+EXPORT unsigned GetLogicalDriveStringsA(unsigned cap, char *out) {
+    return drive_strings(cap, out, 0);
+}
+EXPORT unsigned GetLogicalDriveStringsW(unsigned cap, Unit *out) {
+    return drive_strings(cap, out, 1);
+}
+#endif
 #include "win32/product_info.h"
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT int RtlGetVersion(unsigned *);
@@ -84,18 +94,46 @@ EXPORT int IsWow64Process(uintptr_t process, int *wow64) {
   return 1;
 }
 
+EXPORT int IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
+  int wow;
+  if (!IsWow64Process(process, machine ? &wow : NULL))
+    return 0;
+  *machine = wow ? 0x014c : 0;
+  if (native)
+    *native = 0x8664;
+  return 1;
+}
+
 // Use the WXE loader including its TLS and DllMain callbacks. Do not treat
 // unsupported data-file or resource mappings as executable code.
 EXPORT uintptr_t LoadLibraryExA(const char *name, uintptr_t file, unsigned flags) {
-  enum { SEARCH_SYSTEM32 = 0x800, SEARCH_DEFAULT_DIRS = 0x1000 };
-  if (!name || !*name || file || (flags & ~(SEARCH_SYSTEM32 | SEARCH_DEFAULT_DIRS))) {
+  static const char prefix[] = "C:\\Windows\\System32\\";
+  enum { ALTERED_SEARCH_PATH = 8, SEARCH_SYSTEM32 = 0x800, SEARCH_DEFAULT_DIRS = 0x1000 };
+  if (!name || !*name || file ||
+      (flags != ALTERED_SEARCH_PATH && (flags & ~(SEARCH_SYSTEM32 | SEARCH_DEFAULT_DIRS)))) {
     SetLastError(87);
     return 0;
   }
-  if (flags != SEARCH_SYSTEM32)
+  if (flags == ALTERED_SEARCH_PATH) {
+    // WXE already resolves dependencies in System32 first. The altered
+    // order is equivalent only for modules directly in that directory.
+    for (size_t i = 0; i < sizeof prefix - 1; ++i) {
+      unsigned char c = *name++, expected = prefix[i];
+      if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+      if (expected >= 'A' && expected <= 'Z') expected += 'a' - 'A';
+      if (c != expected) {
+        SetLastError(87);
+        return 0;
+      }
+    }
+    if (!*name || *name == '.') {
+      SetLastError(87);
+      return 0;
+    }
+  } else if (flags != SEARCH_SYSTEM32) {
     return LoadLibraryA(name);
+  }
   char path[260];
-  static const char prefix[] = "C:\\Windows\\System32\\";
   size_t i = 0;
   for (; i < sizeof prefix - 1; i++)
     path[i] = prefix[i];

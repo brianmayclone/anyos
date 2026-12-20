@@ -8,6 +8,7 @@
 //! QEMU: `-vga virtio` (virtio-vga with VGA BIOS compat) or `-device virtio-gpu-pci`.
 
 mod grid;
+mod venus;
 use super::GpuDriver;
 use crate::drivers::pci::PciDevice;
 use crate::drivers::virtio::virtqueue::VirtQueue;
@@ -44,6 +45,7 @@ const VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D: u32 = 0x0205;
 const VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D: u32 = 0x0206;
 const VIRTIO_GPU_CMD_SUBMIT_3D: u32 = 0x0207;
 
+const VIRTIO_GPU_CMD_GET_CAPSET_INFO: u32 = 0x0108;
 const VIRTIO_GPU_CMD_GET_CAPSET: u32 = 0x0109;
 
 // EDID query (QEMU 3.1+, requires edid=on in device config)
@@ -55,6 +57,10 @@ const VIRTIO_GPU_CMD_MOVE_CURSOR: u32 = 0x0301;
 // Feature bits
 const VIRTIO_GPU_F_VIRGL: u64 = 1 << 0;
 const VIRTIO_GPU_F_EDID: u64 = 1 << 1;
+const VIRTIO_GPU_F_RESOURCE_BLOB: u64 = 1 << 3;
+const VIRTIO_GPU_F_CONTEXT_INIT: u64 = 1 << 4;
+const VENUS_FEATURES: u64 = VIRTIO_GPU_F_RESOURCE_BLOB | VIRTIO_GPU_F_CONTEXT_INIT;
+const VENUS_CAPSET: u32 = 4;
 
 // ──────────────────────────────────────────────
 // VirtIO GPU Response Types
@@ -62,6 +68,7 @@ const VIRTIO_GPU_F_EDID: u64 = 1 << 1;
 
 const VIRTIO_GPU_RESP_OK_NODATA: u32 = 0x1100;
 const VIRTIO_GPU_RESP_OK_DISPLAY_INFO: u32 = 0x1101;
+const VIRTIO_GPU_RESP_OK_CAPSET_INFO: u32 = 0x1102;
 const VIRTIO_GPU_RESP_OK_CAPSET: u32 = 0x1103;
 const VIRTIO_GPU_RESP_OK_EDID: u32 = 0x1104;
 
@@ -494,6 +501,15 @@ pub struct VirtioGpu {
 
     // 3D (virgl) state
     virgl_capable: bool,
+    venus_caps: Vec<u8>,
+    venus_negotiated: bool,
+    venus_version: u32,
+    venus_aperture: u64,
+    venus_transport: venus::Transport,
+    venus_tested: u16,
+    venus_passed: u16,
+    venus_device_data: Vec<u8>,
+    venus_contexts: super::contexts::Contexts,
     grid_capable: bool,
     grid_cache: Option<grid::CachedGrid>,
     contexts: super::contexts::Contexts,
@@ -506,6 +522,43 @@ pub struct VirtioGpu {
 unsafe impl Send for VirtioGpu {}
 
 impl VirtioGpu {
+    /// Read only the protocol description, once at initialization. This does
+    /// not establish a Venus context or indicate Vulkan hardware readiness.
+    fn read_venus_caps(&mut self) -> Option<Vec<u8>> {
+        if self.device.device_cfg == 0 {
+            return None;
+        }
+        let count = unsafe { core::ptr::read_volatile((self.device.device_cfg + 12) as *const u32) };
+        let payload = unsafe { self.resp_buf_ptr().add(24) };
+        // Limit initialization time even if a device reports an invalid count.
+        for index in 0..count.min(64) {
+            let req = [VIRTIO_GPU_CMD_GET_CAPSET_INFO as u64, 0, 0, index as u64];
+            let bytes = unsafe { core::slice::from_raw_parts(req.as_ptr().cast(), 32) };
+            unsafe { core::ptr::write_bytes(payload, 0, 16) };
+            if self.ctrl_reply(bytes) != (VIRTIO_GPU_RESP_OK_CAPSET_INFO, 40) {
+                return None;
+            }
+            let info = unsafe { payload.cast::<[u32; 4]>().read_volatile() };
+            // VIRTIO_GPU_CAPSET_VENUS is ID 4, not necessarily index 4.
+            if info[0] != VENUS_CAPSET {
+                continue;
+            }
+            let len = info[2] as usize;
+            if !(16..=256).contains(&len) || len % 4 != 0 {
+                return None;
+            }
+            let req = [VIRTIO_GPU_CMD_GET_CAPSET as u64, 0, 0, VENUS_CAPSET as u64 | ((info[1] as u64) << 32)];
+            let bytes = unsafe { core::slice::from_raw_parts(req.as_ptr().cast(), 32) };
+            unsafe { core::ptr::write_bytes(payload, 0, len) };
+            if self.ctrl_reply(bytes) != (VIRTIO_GPU_RESP_OK_CAPSET, 24 + info[2]) {
+                return None;
+            }
+            let caps = unsafe { core::slice::from_raw_parts(payload, len) };
+            return Some(caps.to_vec());
+        }
+        None
+    }
+
     #[inline]
     fn dma_ptr(phys: u64) -> *mut u8 {
         physmap::phys_to_virt_or_identity(PhysAddr::new(phys))
@@ -867,7 +920,7 @@ impl VirtioGpu {
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 
-    fn cmd_resource_unref(&mut self, resource_id: u32) {
+    fn cmd_resource_unref(&mut self, resource_id: u32) -> bool {
         let cmd = ResourceUnref {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_UNREF),
             resource_id,
@@ -879,7 +932,7 @@ impl VirtioGpu {
                 core::mem::size_of::<ResourceUnref>(),
             )
         };
-        self.send_ctrl_cmd(bytes);
+        self.send_ctrl_cmd(bytes) == VIRTIO_GPU_RESP_OK_NODATA
     }
 
     /// Attach one contiguous range as the backing store. Used by all
@@ -887,10 +940,36 @@ impl VirtioGpu {
     /// that already had a contiguous allocation. New scatter-gather
     /// callers should use [`cmd_attach_backing_pages`] directly.
     fn cmd_attach_backing(&mut self, resource_id: u32, pages_phys: u64, num_pages: usize) -> bool {
-        let pages: alloc::vec::Vec<u64> = (0..num_pages as u64)
-            .map(|i| pages_phys + i * 4096)
-            .collect();
-        self.cmd_attach_backing_pages(resource_id, &pages)
+        // A contiguous range always coalesces to exactly one entry.
+        // Avoid allocating per-page addresses and rebuilding that same run
+        // while the GPU lock is held for each readback or upload.
+        let Some(length) = num_pages.checked_mul(4096).and_then(|n| u32::try_from(n).ok())
+        else { return false; };
+        if length == 0 || pages_phys.checked_add(length as u64).is_none() {
+            return false;
+        }
+        #[repr(C)]
+        struct Attach {
+            request: ResourceAttachBacking,
+            entry: MemEntry,
+        }
+        const _: () = assert!(core::mem::size_of::<Attach>() == 48);
+        let cmd = Attach {
+            request: ResourceAttachBacking {
+                hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING),
+                resource_id,
+                nr_entries: 1,
+            },
+            entry: MemEntry { addr: pages_phys, length, padding: 0 },
+        };
+        // SAFETY: the C layout has no implicit padding and every field is
+        // initialized. send_ctrl_cmd copies the request synchronously.
+        let bytes = unsafe {
+            core::slice::from_raw_parts(
+                core::ptr::addr_of!(cmd).cast::<u8>(), core::mem::size_of::<Attach>(),
+            )
+        };
+        self.send_ctrl_cmd(bytes) == VIRTIO_GPU_RESP_OK_NODATA
     }
 
     /// Attach a list of physical pages as the backing store for a
@@ -1105,12 +1184,12 @@ impl VirtioGpu {
 
     // ── 3D (virgl) operations ──
 
-    /// Create a virgl rendering context.
-    fn cmd_ctx_create(&mut self, ctx_id: u32) -> bool {
+    /// Zero selects legacy VirGL. Explicit protocols require CONTEXT_INIT.
+    fn cmd_ctx_create(&mut self, ctx_id: u32, context_init: u32) -> bool {
         let mut cmd = CtxCreate {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_CTX_CREATE),
             nlen: 6,
-            context_init: 0,
+            context_init,
             debug_name: [0u8; 64],
         };
         cmd.hdr.ctx_id = ctx_id;
@@ -1365,7 +1444,7 @@ impl VirtioGpu {
             return Some(ctx.id);
         }
         let id = self.contexts.next_id()?;
-        if !self.cmd_ctx_create(id) {
+        if !self.cmd_ctx_create(id, 0) {
             return None;
         }
         self.contexts.insert(owner, id);
@@ -1505,6 +1584,10 @@ impl GpuDriver for VirtioGpu {
         (payload / 4).min(65_536) as u32
     }
 
+    fn venus_caps(&self) -> &[u8] {
+        &self.venus_caps
+    }
+
     fn virgl_caps_v1(&mut self, out: &mut [u8; 308]) -> bool {
         if !self.virgl_capable { return false; }
         // GET_CAPSET (0x109), capset ID 1, version 1. Clear the payload as
@@ -1548,7 +1631,71 @@ impl GpuDriver for VirtioGpu {
         self.virgl_capable
     }
 
+    fn venus_device_data(&self) -> &[u8] {
+        &self.venus_device_data
+    }
+
+    fn venus_version(&self) -> u32 {
+        self.venus_version
+    }
+
+    fn test_venus_queue(&mut self, index: usize) -> bool {
+        // The queue uses VkDeviceQueueTimelineInfoMESA, so require the
+        // supports_multiple_timelines word from the protocol capset.
+        if index >= self.venus_device_data.len() / 16
+            || index >= 16
+            || self.venus_aperture == 0
+            || self.venus_caps.get(152..156) != Some(&1u32.to_le_bytes())
+        {
+            return false;
+        }
+        // Keep this potentially slow initialization check out of boot and
+        // bound the work to one attempt per enumerated adapter per boot.
+        let bit = 1u16 << index;
+        if self.venus_tested & bit == 0 {
+            self.venus_tested |= bit;
+            if self.probe_venus(self.venus_aperture, Some(index)).is_some() {
+                self.venus_passed |= bit;
+            }
+        }
+        self.venus_passed & bit != 0
+    }
+
+    fn venus_map(&mut self, bytes: u32, memory: u64, export: Option<bool>) -> Option<(u64, u32)> {
+        self.venus_allocate(bytes, memory, export)
+    }
+    fn venus_control(&mut self, words: &[u32]) -> bool {
+        self.venus_submit(words)
+    }
+
+    fn open_venus(&mut self) -> bool {
+        // CTX_CREATE alone can be acknowledged even with no render server.
+        // Require a previously completed anonymous Vulkan version request.
+        if self.venus_version == 0 {
+            return false;
+        }
+        let owner = Self::current_owner();
+        if self.venus_contexts.find(owner).is_some() {
+            return true;
+        }
+        // IDs share one device namespace. Keep ownership and lookups separate
+        // so VirGL submissions and surfaces never use a Venus context.
+        let Some(id) = self.contexts.next_id() else { return false; };
+        if !self.cmd_ctx_create(id, VENUS_CAPSET) {
+            return false;
+        }
+        self.venus_contexts.insert(owner, id);
+        super::register_3d_owner(owner);
+        crate::serial_verbose_println!("  VirtIO GPU: opened Venus context {}", id);
+        true
+    }
+
     fn release_3d_context(&mut self, owner: u64) {
+        if let Some(ctx) = self.venus_contexts.take(owner) {
+            let destroyed = self.cmd_ctx_destroy(ctx.id);
+            self.venus_retire(owner, destroyed);
+            crate::serial_verbose_println!("  VirtIO GPU: destroyed Venus context {} ok={}", ctx.id, destroyed);
+        }
         self.release_grid(owner);
         if let Some(ctx) = self.contexts.take(owner) {
             for resource in ctx.resources {
@@ -2723,7 +2870,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     let device = VirtioDevice::new(pci_dev, &caps);
 
     // 3-6. Initialize device (reset, negotiate features)
-    let desired = VIRTIO_F_VERSION_1 | VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID;
+    let desired = VIRTIO_F_VERSION_1 | VIRTIO_GPU_F_VIRGL | VIRTIO_GPU_F_EDID | VENUS_FEATURES;
     let negotiated = match device.init_device(desired) {
         Ok(n) => {
             crate::serial_verbose_println!("  VirtIO GPU: features negotiated OK");
@@ -2824,11 +2971,11 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
     };
 
-    // A single 2 MiB staging area handles an 800x600 color target in
-    // one transfer. Use stripes if contiguous memory is fragmented. No
-    // allocation is made for simple 2D devices.
+    // Prefer a whole 1080p BGRA frame on machines with at least 1 GiB
+    // free. Keep striped transfers for fragmented and low-memory guests.
     let (cmd_3d_buf, staging_pages) = if virgl_capable {
-        [512usize, 128, 16].into_iter().find_map(|pages| {
+        let pages = super::surface::staging_candidates(physical::free_frame_count());
+        pages.iter().copied().find_map(|pages| {
             let p = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
             unsafe {
                 core::ptr::write_bytes(physmap::phys_to_virt_or_identity(p), 0, pages * 4096);
@@ -2897,6 +3044,15 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         supported: Vec::new(),
         edid_capable,
         virgl_capable,
+        venus_caps: Vec::new(),
+        venus_version: 0,
+        venus_aperture: 0,
+        venus_transport: venus::Transport::default(),
+        venus_tested: 0,
+        venus_passed: 0,
+        venus_device_data: Vec::new(),
+        venus_negotiated: negotiated & VENUS_FEATURES == VENUS_FEATURES,
+        venus_contexts: super::contexts::Contexts::default(),
         grid_capable: false,
         grid_cache: None,
         contexts: super::contexts::Contexts::default(),
@@ -2907,6 +3063,22 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     };
 
     if virgl_capable {
+        gpu.venus_caps = gpu.read_venus_caps().unwrap_or_default();
+        crate::serial_verbose_println!("  VirtIO GPU: Venus protocol capset bytes={}", gpu.venus_caps.len());
+        if let Some(bar) = caps.shared_bar_1 {
+            if gpu.venus_negotiated && gpu.venus_caps.get(16..20) == Some(&1u32.to_le_bytes()) {
+                let base = virtio::map_bar(pci_dev, bar);
+                if base != 0 {
+                    if let Some((version, devices)) = gpu.probe_venus(base, None) {
+                        gpu.venus_aperture = base;
+                        gpu.venus_transport.bytes = caps.shared_bytes_1;
+                        gpu.venus_version = version;
+                        gpu.venus_device_data = devices;
+                    }
+                }
+            }
+        }
+        crate::serial_verbose_println!("  VirtIO GPU: Venus instance version {:#x}", gpu.venus_version);
         gpu.grid_capable = gpu.probe_grid();
         crate::serial_println!("  VirtIO GPU: compute grid verified={}", gpu.grid_capable);
     }

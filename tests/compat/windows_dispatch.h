@@ -4,6 +4,11 @@ IMPORT void Sleep(unsigned);
 IMPORT uint64_t GetTickCount64(void);
 IMPORT uintptr_t CreateIoCompletionPort(uintptr_t, uintptr_t, uintptr_t, unsigned);
 IMPORT int PostQueuedCompletionStatus(uintptr_t, unsigned, uintptr_t, uintptr_t);
+typedef struct {
+    uintptr_t key, overlapped, internal;
+    unsigned bytes;
+} CompletionEntry;
+IMPORT int GetQueuedCompletionStatusEx(uintptr_t, CompletionEntry *, unsigned, unsigned *, unsigned, int);
 IMPORT int GetQueuedCompletionStatus(uintptr_t, unsigned *, uintptr_t *, uintptr_t *, unsigned);
 IMPORT uintptr_t CreateWaitableTimerA(const void *, int, const char *);
 IMPORT uintptr_t CreateWaitableTimerW(const void *, int, const Unit *);
@@ -69,9 +74,31 @@ static void test_alertable_wait(void) {
         if (!handles[i])
             ExitProcess(231);
     }
+    uintptr_t ole = LoadLibraryA("ole32.dll");
+    unsigned (*init)(void *, unsigned) = GetProcAddress(ole, "CoInitializeEx");
+    void (*uninit)(void) = GetProcAddress(ole, "CoUninitialize");
+    unsigned (*co_wait)(unsigned, unsigned, unsigned, const uintptr_t *, unsigned *) =
+        GetProcAddress(ole, "CoWaitForMultipleHandles");
+    unsigned index;
+    if (!ole || !init || !uninit || !co_wait || init(NULL, 2) > 1 ||
+        co_wait(32, 0, 3, handles, &index) != 0x80070057 ||
+        co_wait(0, 0, 0, handles, &index) != 0x80010120 ||
+        co_wait(0, 5, 3, handles, &index) != 0x80010115 ||
+        !SetEvent(handles[2]) || co_wait(0, 100, 3, handles, &index) || index != 2 ||
+        co_wait(2, 0, 3, handles, &index) != 0x80010115 ||
+        !SetEvent(handles[0]) || !SetEvent(handles[1]) ||
+        co_wait(1, 100, 2, handles, &index) || index) ExitProcess(2301);
+    uninit();
+    uintptr_t winmm = LoadLibraryA("winmm.dll");
+    unsigned (*media_time)(void) = GetProcAddress(winmm, "timeGetTime");
+    if (!winmm || !media_time) ExitProcess(232);
+    unsigned before = (unsigned)GetTickCount64();
+    unsigned media_start = media_time();
+    if (media_start - before > (unsigned)GetTickCount64() - before) ExitProcess(232);
     uint64_t start = GetTickCount64();
     if (WaitForMultipleObjectsEx(3, handles, 0, 10, 1) != 258 ||
-        GetTickCount64() - start < 10 || !SetEvent(handles[2]) || !SetEvent(handles[1]) ||
+        GetTickCount64() - start < 10 || media_time() - media_start < 10 ||
+        !SetEvent(handles[2]) || !SetEvent(handles[1]) ||
         WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 1 ||
         WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 2 ||
         WaitForSingleObjectEx(handles[2], 0, 1) != 258)
@@ -112,6 +139,21 @@ static void test_dispatch(void) {
         bytes != 7 || key != test_key || overlapped != test_overlapped ||
         !GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, 0) || bytes || key || overlapped)
         ExitProcess(171);
+
+    CompletionEntry batch[2];
+    unsigned removed = 9;
+    if (GetQueuedCompletionStatusEx(port, batch, 0, &removed, 0, 0) || GetLastError() != 87 ||
+        GetQueuedCompletionStatusEx(port, NULL, 1, &removed, 0, 0) || GetLastError() != 87 ||
+        GetQueuedCompletionStatusEx(port, batch, 2, &removed, 1, 1) || removed || GetLastError() != 258 ||
+        !PostQueuedCompletionStatus(port, 7, test_key, test_overlapped) ||
+        !PostQueuedCompletionStatus(port, 0, 0, 0) ||
+        !PostQueuedCompletionStatus(port, 9, test_key, 1) ||
+        !GetQueuedCompletionStatusEx(port, batch, 2, &removed, 0, 0) || removed != 2 ||
+        batch[0].bytes != 7 || batch[0].key != test_key || batch[0].overlapped != test_overlapped ||
+        batch[0].internal || batch[1].bytes || batch[1].key || batch[1].overlapped || batch[1].internal ||
+        !GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, 0) ||
+        bytes != 9 || key != test_key || overlapped != 1)
+        ExitProcess(1711);
 
     struct { unsigned length; void *descriptor; int inherit; } attrs = {sizeof attrs, NULL, 0};
     uintptr_t timer = CreateWaitableTimerW(&attrs, 0, NULL);
@@ -324,6 +366,14 @@ static void test_messages(void) {
         MsgWaitForMultipleObjectsEx(2, handles, 0, 8, 1) != UINT32_MAX || GetLastError() != 50 ||
         MsgWaitForMultipleObjectsEx(64, handles, 0, 8, 0) != UINT32_MAX || GetLastError() != 87)
         ExitProcess(194);
+    // MWMO_ALERTABLE with an empty APC queue must still block or wake
+    // on normal inputs. An automatic event is consumed exactly once.
+    if (!SetEvent(handles[1]) || MsgWaitForMultipleObjectsEx(2, handles, 20, 8, 2) != 1 ||
+        MsgWaitForMultipleObjectsEx(2, handles, 2, 8, 2) != 258 ||
+        !PostThreadMessageW(self, 0x403, 0, 0) ||
+        MsgWaitForMultipleObjectsEx(2, handles, 20, 8, 2) != 2 ||
+        !PeekMessageW(&msg, UINTPTR_MAX, 0x403, 0x403, 1))
+        ExitProcess(197);
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, message_worker, &self, 0, &id);
     if (!thread || MsgWaitForMultipleObjects(2, handles, 0, 5000, 8) != 2 ||
@@ -359,7 +409,38 @@ IMPORT int SystemTimeToTzSpecificLocalTime(const int *, const Unit *, Unit *);
 IMPORT int TzSpecificLocalTimeToSystemTime(const int *, const Unit *, Unit *);
 IMPORT int QueryUnbiasedInterruptTime(uint64_t *);
 
+static void test_calendar_locale(void) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (*info)(const Unit *, unsigned, const Unit *, unsigned, Unit *, int, unsigned *) =
+        GetProcAddress(module, "GetCalendarInfoEx");
+    Unit data[32];
+    unsigned value = 0;
+    if (!info || info(L"de-DE", 1, NULL, 0x17, NULL, 0, NULL) != 5 ||
+        info(L"de-DE", 1, NULL, 0x17, data, 5, NULL) != 5 ||
+        data[0] != 'M' || data[1] != 0xe4 || data[2] != 'r' || data[3] != 'z' || data[4] ||
+        info(L"en-US", 1, NULL, 7, data, 6, NULL) || GetLastError() != 122 ||
+        info(L"en-US", 1, NULL, 7, data, 7, NULL) != 7 || data[0] != 'M' || data[6] ||
+        info(L"en-GB", 1, NULL, 5, data, 32, NULL) != 11 || data[0] != 'd' ||
+        info(NULL, 1, NULL, 0x21, data, 1, NULL) != 1 || data[0] ||
+        info(L"de-DE", 1, NULL, 0x20000001, NULL, 0, &value) != 2 || value != 1 ||
+        info(L"de-DE", 1, NULL, 0x20000001, data, 32, &value) || GetLastError() != 87 ||
+        info(L"en-US", 1, NULL, 0xffff, data, 32, NULL) || GetLastError() != 1004)
+        ExitProcess(381);
+    int (*locale)(const Unit *, unsigned, Unit *, int) = GetProcAddress(module, "GetLocaleInfoEx");
+    if (!locale || locale(L"en-US", 0x20001009, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"en-US", 0x25, data, 2) != 2 || data[0] != '0' || data[1] ||
+        locale(L"de-DE", 0x25, data, 2) != 2 || data[0] != '1' || data[1] ||
+        locale(L"en-GB", 0x20000022, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"de-DE", 0x2000100a, (Unit *)&value, 2) != 2 || value != 9 ||
+        locale(L"en-US", 0x2000100a, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"en-US", 0x20001005, (Unit *)&value, 2) != 2 || value != 0 ||
+        locale(L"de-DE", 0x20001014, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"de-DE", 0x1009, data, 1) || GetLastError() != 122)
+        ExitProcess(382);
+}
+
 static void test_calendar(void) {
+    test_calendar_locale();
     Unit time[8], back[8], leap[8] = {2000, 2, 0, 29, 1, 41, 12, 150};
     int zone[43];
     int64_t ft = 0;

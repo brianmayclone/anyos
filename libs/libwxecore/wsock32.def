@@ -1,0 +1,31 @@
+LIBRARY WSOCK32.dll
+EXPORTS
+    gethostbyname=WS2_32.gethostbyname @52
+    inet_addr=WS2_32.inet_addr @11
+    inet_ntoa=WS2_32.inet_ntoa @12
+    WSAGetLastError=WS2_32.WSAGetLastError @111
+    WSASetLastError=WS2_32.WSASetLastError @112
+    WSAStartup=WS2_32.WSAStartup @115
+    WSACleanup=WS2_32.WSACleanup @116
+    accept=WS2_32.accept @1
+    bind=WS2_32.bind @2
+    closesocket=WS2_32.closesocket @3
+    connect=WS2_32.connect @4
+    getpeername=WS2_32.getpeername @5
+    getsockname=WS2_32.getsockname @6
+    getsockopt=WS2_32.getsockopt @7
+    htonl=WS2_32.htonl @8
+    htons=WS2_32.htons @9
+    ioctlsocket=WS2_32.ioctlsocket @10
+    listen=WS2_32.listen @13
+    ntohl=WS2_32.ntohl @14
+    ntohs=WS2_32.ntohs @15
+    recv=WS2_32.recv @16
+    recvfrom=WS2_32.recvfrom @17
+    select=WS2_32.select @18
+    send=WS2_32.send @19
+    sendto=WS2_32.sendto @20
+    setsockopt=WS2_32.setsockopt @21
+    shutdown=WS2_32.shutdown @22
+    socket=WS2_32.socket @23
+    __WSAFDIsSet=WS2_32.__WSAFDIsSet @151

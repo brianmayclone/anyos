@@ -844,6 +844,37 @@ pub fn gpu_3d_virgl_caps2(caps: &mut [u32; 512]) -> usize {
     if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
 }
 
+/// Venus protocol words reported by virtio-gpu. This metadata alone does
+/// not imply that a usable Vulkan device or ICD is present.
+pub fn gpu_3d_venus_caps(caps: &mut [u32; 64]) -> usize {
+    let size = core::mem::size_of_val(caps) as u64;
+    let n = syscall3(SYS_GPU_3D_QUERY, 6, caps.as_mut_ptr() as u64, size);
+    if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
+}
+
+/// Vulkan API version, vendor, device and VkPhysicalDeviceType per adapter.
+/// Software devices retain VK_PHYSICAL_DEVICE_TYPE_CPU. Returns record count.
+pub fn gpu_venus_devices(devices: &mut [[u32; 4]; 16]) -> usize {
+    let size = core::mem::size_of_val(devices) as u64;
+    let n = syscall3(SYS_GPU_3D_QUERY, 7, devices.as_mut_ptr() as u64, size);
+    if n > size || n % 16 != 0 { 0 } else { (n / 16) as usize }
+}
+
+/// One fixed timestamp command buffer test per adapter per boot.
+pub fn gpu_venus_test_queue(index: u32) -> bool {
+    syscall2(SYS_GPU_VENUS, 2, index as u64) == 1
+}
+
+/// Open one process-local Venus context. Released on address space teardown.
+pub fn gpu_venus_open() -> bool {
+    syscall1(SYS_GPU_VENUS, 0) == 1
+}
+
+/// Vulkan instance version queried through Venus. Zero means unavailable.
+pub fn gpu_venus_instance_version() -> u32 {
+    syscall1(SYS_GPU_VENUS, 1) as u32
+}
+
 /// Maximum VirGL payload in words, or zero on older kernels.
 pub fn gpu_3d_virgl_submit_words() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 5) as u32

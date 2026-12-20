@@ -142,18 +142,14 @@ pub fn parse_path_d(d: &str) -> Vec<PathCmd> {
 
             b'A' | b'a' => {
                 let rel = cmd == b'a';
-                while let Some(vals) = iter.next_n(7) {
-                    let (ex, ey) = if rel {
-                        (cx + vals[5], cy + vals[6])
-                    } else {
-                        (vals[5], vals[6])
-                    };
+                while let Some((rx, ry)) = iter.next_pair() {
+                    let Some(x_rot) = iter.next_f32() else { break };
+                    let Some(large) = iter.next_flag() else { break };
+                    let Some(sweep) = iter.next_flag() else { break };
+                    let Some((x, y)) = iter.next_pair() else { break };
+                    let (ex, ey) = if rel { (cx + x, cy + y) } else { (x, y) };
                     cmds.push(PathCmd::ArcTo {
-                        rx: vals[0], ry: vals[1],
-                        x_rot: vals[2],
-                        large: vals[3] != 0.0,
-                        sweep: vals[4] != 0.0,
-                        x: ex, y: ey,
+                        rx, ry, x_rot, large, sweep, x: ex, y: ey,
                     });
                     last_ctrl_x = ex; last_ctrl_y = ey;
                     cx = ex; cy = ey;
@@ -252,6 +248,19 @@ impl<'a> PathTokens<'a> {
         core::str::from_utf8(&self.data[start..self.pos])
             .ok()
             .and_then(|s| s.parse().ok())
+    }
+
+    // Arc flags are individual terminals. Neither a separator between the
+    // flags nor one before the x coordinate is required by SVG path syntax.
+    fn next_flag(&mut self) -> Option<bool> {
+        self.skip_ws();
+        let flag = match self.data.get(self.pos)? {
+            b'0' => false,
+            b'1' => true,
+            _ => return None,
+        };
+        self.pos += 1;
+        Some(flag)
     }
 
     fn next_pair(&mut self) -> Option<(f32, f32)> {
@@ -480,12 +489,14 @@ fn flatten_arc(
     let n_segs = arc_segment_count(d_theta, rx, ry, scale);
     let dt = d_theta / n_segs as f32;
     let mut theta = theta1;
-    for _ in 0..n_segs {
+    for _ in 1..n_segs {
         theta += dt;
         let px = cos_phi * rx * libm_cos(theta) - sin_phi * ry * libm_sin(theta) + cx;
         let py = sin_phi * rx * libm_cos(theta) + cos_phi * ry * libm_sin(theta) + cy;
         out.push(apply_and_scale(xform, px, py, scale));
     }
+    // Preserve the exact junction with the following segment.
+    out.push(apply_and_scale(xform, x2, y2, scale));
 }
 
 fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
@@ -508,11 +519,7 @@ fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
 }
 
 fn angle(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 {
-    let dot = ux * vx + uy * vy;
-    let len = libm_sqrt((ux*ux + uy*uy) * (vx*vx + vy*vy));
-    let clamped = { let v = dot / len.max(1e-10); if v < -1.0 { -1.0 } else if v > 1.0 { 1.0 } else { v } };
-    let a = libm_acos(clamped);
-    if ux * vy - uy * vx < 0.0 { -a } else { a }
+    crate::types::libm_atan2(ux * vy - uy * vx, ux * vx + uy * vy)
 }
 
 // ── Rect → polygon ───────────────────────────────────────────────────
@@ -566,6 +573,39 @@ pub fn ellipse_to_poly(cx: f32, cy: f32, rx: f32, ry: f32, xform: &Transform, sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_flags_are_single_digits_even_without_separators() {
+        let compact = parse_path_d("M1 1A2 2 0 013 4 5 5 0 109 10a6 6 0 11.5-.25Z");
+        let spaced = parse_path_d("M1 1A2 2 0 0 1 3 4 5 5 0 1 0 9 10a6 6 0 1 1 .5 -.25Z");
+        assert_eq!(compact.len(), 5);
+        assert!(matches!(compact[1], PathCmd::ArcTo { large: false, sweep: true, x: 3., y: 4., .. }));
+        assert!(matches!(compact[2], PathCmd::ArcTo { large: true, sweep: false, x: 9., y: 10., .. }));
+        assert!(matches!(compact[3], PathCmd::ArcTo { large: true, sweep: true, x: 9.5, y: 9.75, .. }));
+        let raster = |commands: &[PathCmd]| flatten(commands, &Transform::identity(), 1.);
+        assert_eq!(raster(&compact), raster(&spaced));
+    }
+
+    #[test]
+    fn malformed_arc_flags_do_not_become_boolean_numbers() {
+        for invalid in ["M0 0A1 1 0 2 0 5 0", "M0 0a1 1 0 0 -1 3 0"] {
+            assert_eq!(parse_path_d(invalid).len(), 1);
+        }
+    }
+
+    #[test]
+    fn steep_arcs_keep_their_quadrant_and_endpoint() {
+        for x in [-1.0, -0.01, 0.01, 1.0] {
+            for y in [-16.0f32, -1.0, 0.1, 1.0, 16.0] {
+                assert!((angle(1., 0., x, y) - y.atan2(x)).abs() < 0.00002);
+            }
+        }
+        let mut points = Vec::new();
+        flatten_arc(0., 20., 20., 20., 0., false, false, 20., 0.,
+            &mut points, &Transform::identity(), 1.);
+        assert_eq!(points.last(), Some(&(20., 0.)));
+        assert!(points.iter().all(|&(x,y)| (x*x + y*y - 400.).abs() < 1.));
+    }
 
     #[test]
     fn arc_flattening_uses_multiple_segments_per_quarter_circle() {

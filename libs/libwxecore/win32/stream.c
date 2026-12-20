@@ -110,6 +110,9 @@ WIN(LocalReAlloc, 12) void *LocalReAlloc(void *p, size_t n, u32 flags) {
 #endif
 
 WIN(GlobalAlloc, 8) void *GlobalAlloc(u32 flags, size_t n) {
+    // GMEM_DDESHARE (GMEM_SHARE) is ignored on Win32. The allocation
+    // remains private to this process, including for legacy wave buffers.
+    flags &= ~0x2000u;
     if (flags & ~(MOVEABLE | ZEROINIT)) {
         SetLastError(50);
         return NULL;

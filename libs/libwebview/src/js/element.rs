@@ -165,6 +165,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
         o.borrow_mut().properties.insert("attributes".into(),
             Property::accessor(Some(native_fn("get attributes", el_attributes)), None));
     }
+    proto.set_property("getAttributeNode".into(), native_fn("getAttributeNode", el_attribute_node));
     proto.set_property("getAttributeNames".into(), native_fn("getAttributeNames", el_attribute_names));
     proto.set_property(
         String::from("getAttribute"),
@@ -178,6 +179,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
         String::from("setAttributeNode"),
         native_fn("setAttributeNode", el_set_attribute_node),
     );
+    proto.set_property("toggleAttribute".into(), native_fn("toggleAttribute", el_toggle_attribute));
     proto.set_property(
         String::from("removeAttribute"),
         native_fn("removeAttribute", el_remove_attribute),
@@ -296,7 +298,14 @@ pub(super) fn install_event_target(obj: &mut JsObject) {
     }
 }
 
+fn has_child_nodes(vm:&mut Vm,_:&[JsValue])->JsValue {
+    let node = vm.current_this.clone();
+    let children = vm.get_property_invoking_getter(&node, "childNodes");
+    JsValue::Bool(matches!(children, JsValue::Array(a) if a.borrow().len() != 0))
+}
+
 pub fn populate_node_prototype(proto: &JsValue) {
+    proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
     install_tree_getters(proto, false);
     proto.set_property("contains".into(), native_fn("contains", el_contains));
     proto.set_property("getRootNode".into(), native_fn("getRootNode", el_get_root_node));
@@ -417,7 +426,7 @@ pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
         ("children", make_array(elements)),
         ("childNodes", make_array(nodes)),
     ] {
-        obj.properties.insert(name.into(), Property::data(value));
+        obj.properties.insert(name.into(), Property::hidden(value));
     }
     obj.invalidate_shape();
 }
@@ -506,6 +515,7 @@ pub(super) fn populate_character_data_prototype(obj: &mut JsObject) {
 }
 
 fn install_direct_node_methods(obj: &mut JsObject) {
+    obj.set("getAttributeNode".into(), native_fn("getAttributeNode", el_attribute_node));
     obj.set("getAttributeNS".into(), native_fn("getAttributeNS", el_get_attribute_ns));
     obj.set("setAttributeNS".into(), native_fn("setAttributeNS", el_set_attribute_ns));
     obj.set("hasAttributeNS".into(), native_fn("hasAttributeNS", el_has_attribute_ns));
@@ -519,6 +529,7 @@ fn install_direct_node_methods(obj: &mut JsObject) {
         String::from("setAttribute"),
         native_fn("setAttribute", el_set_attribute),
     );
+    obj.set("toggleAttribute".into(), native_fn("toggleAttribute", el_toggle_attribute));
     obj.set(
         String::from("removeAttribute"),
         native_fn("removeAttribute", el_remove_attribute),
@@ -992,6 +1003,16 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             install_reflected_accessors(&mut obj, &["data"]);
         }
     }
+    if matches!(tag_name.as_str(), "STYLE" | "LINK") {
+        obj.properties.insert("sheet".into(), Property::accessor(
+            Some(native_fn("get sheet", super::document::stylesheets::element_sheet)), None));
+    }
+    if matches!(tag_name.as_str(), "A" | "AREA") {
+        obj.properties.insert(
+            "origin".into(),
+            Property::accessor(Some(native_fn("get origin", hyperlink_origin)), None),
+        );
+    }
     if tag_name == "IFRAME" {
         // Iframe has live browsing-context properties. Install this after the
         // generic reflected properties so src/contentDocument/contentWindow
@@ -1015,6 +1036,14 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             obj_rc.borrow_mut().properties.insert(
                 String::from("content"), Property::data(content_obj),
             );
+        }
+    }
+
+    // Native DOM members normally live on prototypes. Keep the instance
+    // implementation out of Object.keys and JSON while allowing new expandos.
+    if let JsValue::Object(instance) = &result {
+        for property in instance.borrow_mut().properties.values_mut() {
+            property.enumerable = false;
         }
     }
 
@@ -1168,6 +1197,8 @@ fn make_dataset(vm: &mut Vm, node_id: i64) -> JsValue {
 }
 
 const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
+    "lang",
+    "dir",
     "className",
     "innerHTML",
     "outerHTML",
@@ -1201,6 +1232,22 @@ fn install_reflected_accessors(obj: &mut JsObject, names: &[&str]) {
     let get = native_fn("get reflected DOM property", el_reflected_property_get);
     let set = native_fn("set reflected DOM property", el_reflected_property_set);
     for name in names {
+        // A saved descriptor can be called directly or under a different
+        // accessor. In both cases the VM's current property name is unrelated.
+        if *name == "textContent" {
+            obj.properties.insert(
+                String::from(*name),
+                Property::accessor(
+                    Some(native_fn("get textContent", |vm, _| {
+                        reflected_get(vm, "textContent".into())
+                    })),
+                    Some(native_fn("set textContent", |vm, args| {
+                        reflected_set(vm, args, "textContent".into())
+                    })),
+                ),
+            );
+            continue;
+        }
         obj.properties.insert(
             String::from(*name),
             Property::accessor(Some(get.clone()), Some(set.clone())),
@@ -1256,13 +1303,44 @@ fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
     text
 }
 
+fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let mut href = vm.current_this.get_property("__dom_prop_href");
+    if href.is_undefined() {
+        href = read_attribute(vm, this_node_id(vm), "href");
+    }
+    if href.is_null() || href.is_undefined() {
+        return JsValue::String(String::new());
+    }
+    let url = super::http::resolve_request_url(vm, href.to_js_string().trim());
+    JsValue::String(super::http::serialized_origin(&url).unwrap_or_else(|| "null".into()))
+}
+
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let name = vm.current_property_name.clone();
+    reflected_get(vm, vm.current_property_name.clone())
+}
+
+fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
+    if name == "dir" {
+        // Reflect the enumerated attribute, not the inherited CSS direction.
+        let raw = el_get_attribute(vm, &[JsValue::String(name)]);
+        if let JsValue::String(value) = raw {
+            let lower = value.to_ascii_lowercase();
+            if matches!(lower.as_str(), "ltr" | "rtl" | "auto") {
+                return JsValue::String(lower);
+            }
+        }
+        return JsValue::String(String::new());
+    }
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
     if name == "textContent" && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 1 | 11) {
         return JsValue::String(live_descendant_text(vm, &vm.current_this.clone()));
+    }
+    if name == "innerHTML" {
+        if let Some(html) = markup::detached_inner_html(vm) {
+            return JsValue::String(html);
+        }
     }
     let stored = if matches!(name.as_str(), "data" | "nodeValue" | "innerText")
         && matches!(vm.current_this.get_property("nodeType").to_number() as i32, 3 | 8)
@@ -1304,7 +1382,10 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = vm.current_property_name.clone();
+    reflected_set(vm, args, vm.current_property_name.clone())
+}
+
+fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
     if name == "src" {
         super::media::source::attach(vm, &value.to_js_string());
@@ -1320,7 +1401,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name == "className" {
         return el_set_attribute(vm, &[JsValue::String("class".into()), value]);
     }
-    if name == "id" {
+    if name == "id" || name == "dir" {
         return el_set_attribute(vm, &[JsValue::String(name), value]);
     }
     if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
@@ -1332,8 +1413,9 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             _ => value.to_js_string(),
         };
         let node_id = this_node_id(vm);
+        super::mutation_observer::changing(vm, node_id);
         vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-        vm.current_this.set_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
+        vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
         if let Some(bridge) = get_bridge(vm) {
             bridge.mutations.push(DomMutation::SetTextContent { node_id, text });
         }
@@ -1358,7 +1440,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return el_replace_children(vm, &children);
     }
     vm.current_this
-        .set_property(reflected_storage_name(&name), value.clone());
+        .set_hidden_property(reflected_storage_name(&name), value.clone());
 
     let nid = this_node_id(vm);
     if name == "innerHTML" {
@@ -1399,15 +1481,14 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
             "contentWindow" | "contentDocument" => {}
             _ => {
-                bridge.mutations.push(DomMutation::SetAttribute {
-                    node_id: nid,
-                    name: String::from(reflected_attribute_name(&name)),
-                    value: value.to_js_string(),
-                });
+                queue_attribute(bridge, nid, reflected_attribute_name(&name).into(), value.to_js_string());
             }
         }
     }
 
+    if name == "src" {
+        prepare_connected_script(vm);
+    }
     JsValue::Undefined
 }
 
@@ -1451,7 +1532,7 @@ fn el_event_handler_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let callback = args.first().cloned().unwrap_or(JsValue::Null);
     vm.current_this
-        .set_property(event_handler_storage_name(&name), callback.clone());
+        .set_hidden_property(event_handler_storage_name(&name), callback.clone());
 
     let node_id=if vm.current_this.get_property("nodeType").to_number()==9.0 {0}
         else {super::event_listener_node_key(this_node_id(vm))};
@@ -1695,10 +1776,17 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let name = arg_string(args, 0);
+    if name.eq_ignore_ascii_case("dir") {
+        let pending = vm.current_this.get_property("__dirAttribute");
+        if !pending.is_undefined() {
+            return pending;
+        }
+        return super::live_attribute(vm, nid, "dir");
+    }
     if name.eq_ignore_ascii_case("hidden") {
         let pending = vm.current_this.get_property("__hiddenAttribute");
         if !pending.is_undefined() { return pending; }
-        return read_attribute(vm, nid, "hidden");
+        return super::live_attribute(vm, nid, "hidden");
     }
     if name.eq_ignore_ascii_case("id") {
         let pending = vm.current_this.get_property("__idAttribute");
@@ -1711,9 +1799,9 @@ fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("nomodule") {
         let pending = vm.current_this.get_property("__noModuleAttribute");
         if !pending.is_undefined() { return pending; }
-        return read_attribute(vm, nid, "nomodule");
+        return super::live_attribute(vm, nid, "nomodule");
     }
-    read_attribute(vm, nid, &name)
+    super::live_attribute(vm, nid, &name)
 }
 
 // Keep the same DOMTokenList object when script writes className or class.
@@ -1734,10 +1822,23 @@ fn cache_id(element: &JsValue, value: JsValue) {
     element.set_hidden_property(reflected_storage_name("id"), id);
 }
 
+// Keep the virtual selector tree in sync for both reflected properties and
+// setAttribute before the UI thread receives the mutation batch.
+fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value: String) {
+    if let Some(node) = bridge.get_virtual_mut(nid) {
+        if let Some(attr) = node.attrs.iter_mut().find(|(k, _)| k == &name) {
+            attr.1 = value.clone();
+        } else {
+            node.attrs.push((name.clone(), value.clone()));
+        }
+    }
+    bridge.mutations.push(DomMutation::SetAttribute { node_id: nid, name, value });
+}
+
 fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
-    let old = read_attribute(vm,nid,&name);
+    let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(args, 1);
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
@@ -1759,6 +1860,10 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::String(value.clone()));
     }
+    if name.eq_ignore_ascii_case("dir") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::String(value.clone()));
+    }
     if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::String(value.clone()));
@@ -1770,21 +1875,7 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Update virtual node if applicable.
     if let Some(bridge) = get_bridge(vm) {
-        if nid < 0 {
-            if let Some(vn) = bridge.get_virtual_mut(nid) {
-                // Update or insert attribute.
-                if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == &name) {
-                    attr.1 = value.clone();
-                } else {
-                    vn.attrs.push((name.clone(), value.clone()));
-                }
-            }
-        }
-        bridge.mutations.push(DomMutation::SetAttribute {
-            node_id: nid,
-            name: name.clone(),
-            value: value.clone(),
-        });
+        queue_attribute(bridge, nid, name.clone(), value.clone());
     }
 
     // Update cached properties on `this`.
@@ -1809,6 +1900,9 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         ensure_iframe_browsing_context(vm, &frame);
         iframe_queue_load_event(vm, frame);
     }
+    if name.eq_ignore_ascii_case("src") {
+        prepare_connected_script(vm);
+    }
     components::attribute_changed(vm,&name,old,JsValue::String(value));
     JsValue::Undefined
 }
@@ -1832,6 +1926,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub(super) mod components;
+mod markup;
 mod frame_dom;
 pub(super) mod live_frame;
 pub(super) mod parsed;
@@ -1953,6 +2048,12 @@ fn iframe_queue_load_event(vm: &mut Vm, frame: JsValue) {
 fn iframe_load_event_timer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if args.first().is_some_and(|doc| !vm.current_this.get_property("contentDocument").strict_eq(doc)) {
         return JsValue::Undefined;
+    }
+    if let Some(JsValue::String(src)) = args.get(1) {
+        let id = extract_node_id(&vm.current_this);
+        if id < 0 || !get_bridge(vm).is_some_and(|b| live_frame::valid_frame_target(b.dom(), id as usize, src)) {
+            return JsValue::Undefined;
+        }
     }
     iframe_fire_load_event(vm, vm.current_this.clone());
     JsValue::Undefined
@@ -2552,6 +2653,27 @@ fn install_frame_methods(obj: &JsValue) {
     );
 }
 
+/// toggleAttribute preserves the value when force matches current presence.
+fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let mut name = arg_string(args, 0);
+    if matches!(vm.current_this.get_property("namespaceURI"), JsValue::String(ns) if ns=="http://www.w3.org/1999/xhtml") {
+        name.make_ascii_lowercase();
+    }
+    if name.is_empty() || name.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | 0)) {
+        vm.throw_native(vm.make_error("InvalidCharacterError"));
+        return JsValue::Undefined;
+    }
+    let key = JsValue::String(name);
+    let exists = !el_get_attribute(vm, core::slice::from_ref(&key)).is_null();
+    let enable = args.get(1).map_or(!exists, JsValue::to_boolean);
+    if enable && !exists {
+        el_set_attribute(vm, &[key, JsValue::String(String::new())]);
+    } else if !enable && exists {
+        el_remove_attribute(vm, &[key]);
+    }
+    JsValue::Bool(enable)
+}
+
 fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
@@ -2559,11 +2681,15 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         name = String::from("class");
     }
 
+    let old = super::live_attribute(vm, nid, &name);
     if name.eq_ignore_ascii_case("class") {
         cache_class(&vm.current_this, &JsValue::Null);
     } else if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::Null);
+    } else if name.eq_ignore_ascii_case("dir") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::Null);
     } else if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::Null);
@@ -2579,7 +2705,10 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         bridge
             .mutations
-            .push(DomMutation::RemoveAttribute { node_id: nid, name });
+            .push(DomMutation::RemoveAttribute { node_id: nid, name: name.clone() });
+    }
+    if !old.is_null() {
+        components::attribute_changed(vm, &name, old, JsValue::Null);
     }
     JsValue::Undefined
 }
@@ -2622,6 +2751,14 @@ fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
     attr.set_property("value".into(), JsValue::String(value));
     attr.set_property("ownerElement".into(), owner.clone());
     attr
+}
+
+fn el_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = arg_string(args, 0);
+    let id = this_node_id(vm);
+    node_attributes(vm, id).into_iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&name))
+        .map_or(JsValue::Null, |(key, value)| attribute_node(&vm.current_this, key, value))
 }
 
 fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -2787,6 +2924,9 @@ fn el_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::window_event_receiver(vm) {
+        return super::window::win_add_event_listener(vm, args);
+    }
     if update_local_listener(vm, args, false) {
         return JsValue::Undefined;
     }
@@ -2908,7 +3048,12 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         event.set_property("currentTarget".into(), JsValue::Null);
         return JsValue::Bool(!event.get_property("defaultPrevented").to_boolean());
     }
-    let nid = this_node_id(vm);
+    let key = if super::window_event_receiver(vm) {
+        vm.current_this = vm.get_global("window");
+        usize::MAX
+    } else {
+        super::event_listener_node_key(this_node_id(vm))
+    };
     let event = args.first().cloned().unwrap_or(JsValue::Undefined);
     let event_name = match event.get_property("type") {
         JsValue::String(s) if !s.is_empty() => s,
@@ -2916,7 +3061,7 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     JsValue::Bool(dispatch_synthetic_event(
         vm,
-        super::event_listener_node_key(nid),
+        key,
         &event_name,
         Some(event),
     ))
@@ -3587,7 +3732,7 @@ fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Internal traversal must not call a page's parentNode override. DOM
 /// polyfills can implement that getter using contains() itself.
-fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
+pub(super) fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
     let assigned = node.get_property("parentNode");
     if !assigned.is_undefined() {
         return assigned;
@@ -3761,6 +3906,10 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if let Some([_, _, w, h]) = committed_rect(vm, this_node_id(vm)) {
         return JsValue::Number(if width { w } else { h } as f64);
     }
+    let node_id = this_node_id(vm);
+    if let Some([w, h]) = get_bridge(vm).and_then(|b| b.revealed_size(node_id)) {
+        return JsValue::Number(if width { w } else { h } as f64);
+    }
     vm.current_this.get_property(&name)
 }
 
@@ -3770,6 +3919,11 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         (y as f64, x as f64, w as f64, h as f64)
     } else if let Some((w, h)) = detached_text_size(&vm.current_this) {
         (0.0, 0.0, w, h)
+    } else if let Some([w, h]) = {
+        let id = this_node_id(vm);
+        get_bridge(vm).and_then(|b| b.revealed_size(id))
+    } {
+        (0.0, 0.0, w as f64, h as f64)
     } else if let JsValue::Object(obj) = &vm.current_this {
         let o = obj.borrow();
         let top = match o.get("offsetTop") {
@@ -4162,93 +4316,32 @@ fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
     let position = arg_string(args, 0).to_ascii_lowercase();
     let element = args.get(1).cloned().unwrap_or(JsValue::Null);
-    let child_id = extract_node_id(&element);
-    if child_id == -9999 {
+    if extract_node_id(&element) == -9999 {
         return JsValue::Null;
     }
 
-    if let Some(bridge) = get_bridge(vm) {
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-
-        match position.as_str() {
-            "beforebegin" => {
-                if let Some(pid) = parent_id {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: pid,
-                        new_child_id: child_id,
-                        ref_child_id: nid,
-                    });
-                }
+    // Use the same live references for the synchronous wrapper splice and
+    // the queued DOM mutation, even when the target is still detached.
+    let target = vm.current_this.clone();
+    match position.as_str() {
+        "beforebegin" | "afterend" => {
+            if extract_node_id(&live_parent(vm, &target)) == -9999 {
+                return JsValue::Null;
             }
-            "afterbegin" => {
-                let first = if nid >= 0 {
-                    bridge
-                        .dom()
-                        .nodes
-                        .get(nid as usize)
-                        .and_then(|n| n.children.first().copied())
-                        .map(|id| id as i64)
-                } else {
-                    None
-                };
-                if let Some(ref_id) = first {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: nid,
-                        new_child_id: child_id,
-                        ref_child_id: ref_id,
-                    });
-                } else {
-                    bridge.mutations.push(DomMutation::AppendChild {
-                        parent_id: nid,
-                        child_id,
-                    });
-                }
-            }
-            "beforeend" => {
-                bridge.mutations.push(DomMutation::AppendChild {
-                    parent_id: nid,
-                    child_id,
-                });
-            }
-            "afterend" => {
-                if let Some(pid) = parent_id {
-                    let next = if nid >= 0 {
-                        let dom = bridge.dom();
-                        dom.nodes.get(pid as usize).and_then(|p| {
-                            let pos = p.children.iter().position(|&c| c == nid as usize);
-                            pos.and_then(|i| p.children.get(i + 1).map(|&c| c as i64))
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(ref_id) = next {
-                        bridge.mutations.push(DomMutation::InsertBefore {
-                            parent_id: pid,
-                            new_child_id: child_id,
-                            ref_child_id: ref_id,
-                        });
-                    } else {
-                        bridge.mutations.push(DomMutation::AppendChild {
-                            parent_id: pid,
-                            child_id,
-                        });
-                    }
-                }
-            }
-            _ => {}
+            insert_siblings(vm, &args[1..2], position == "afterend", false);
         }
+        "afterbegin" => {
+            ensure_children(vm, &target);
+            let first = target.get_property("firstChild");
+            if first.is_object() {
+                return el_insert_before(vm, &[element, first]);
+            }
+            return el_append_child(vm, &args[1..2]);
+        }
+        "beforeend" => return el_append_child(vm, &args[1..2]),
+        _ => return JsValue::Null,
     }
     element
 }
@@ -4974,7 +5067,7 @@ fn style_property_hook(data: *mut u8, key: &str, value: &JsValue) {
             if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == "style") {
                 attr.1 = crate::css::update_inline_style(&attr.1, &css_prop, &val_str);
             } else if !val_str.is_empty() {
-                vn.attrs.push((String::from("style"), alloc::format!("{}: {}", css_prop, val_str)));
+                vn.attrs.push((String::from("style"), crate::css::update_inline_style("", &css_prop, &val_str)));
             }
         }
     }
@@ -5132,8 +5225,8 @@ pub(super) fn clear_js_parent_links(child: &JsValue) {
 fn set_js_parent(child: &mut JsObject, parent: &JsValue) {
     // A shallow wrapper can still have a getter reading the pre-commit DOM.
     let element = if is_element(parent) { parent.clone() } else { JsValue::Null };
-    child.properties.insert("parentNode".into(), Property::data(parent.clone()));
-    child.properties.insert("parentElement".into(), Property::data(element));
+    child.properties.insert("parentNode".into(), Property::hidden(parent.clone()));
+    child.properties.insert("parentElement".into(), Property::hidden(element));
 }
 
 fn is_element(child: &JsValue) -> bool {
@@ -5320,6 +5413,16 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
     }
 }
 
+/// A script inserted without a source remains eligible until src is set.
+/// Reuse the insertion path so a detached or already started script stays inert.
+fn prepare_connected_script(vm: &mut Vm) {
+    let script = vm.current_this.clone();
+    if script.get_property("__freshScript").to_boolean() {
+        let parent = script.get_property("parentNode");
+        prepare_classic_script(vm, &parent, &script);
+    }
+}
+
 /// A connected classic inline script runs before appendChild/insertBefore
 /// returns. Its currentScript and exception scope are distinct from those
 /// of the script making the insertion.
@@ -5358,36 +5461,39 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         return;
     }
     let id = extract_node_id(script);
-    if !read_attribute(vm, id, "nomodule").is_null() || script.get_property("noModule").to_boolean() {
+    // A connected node can have pending mutations not yet reflected in
+    // the committed DOM. Include them when checking the script's policy.
+    let attrs = node_attributes(vm, id);
+    let attr = |name: &str| {
+        attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| JsValue::String(v.clone()))
+            .unwrap_or(JsValue::Null)
+    };
+    if !attr("nomodule").is_null() || script.get_property("noModule").to_boolean() {
         return;
     }
     let mut kind = script.get_property("__dom_prop_type");
     if kind.is_undefined() {
-        kind = read_attribute(vm, id, "type");
+        kind = attr("type");
     }
     if let JsValue::String(mime) = kind {
-        if !matches!(
-            mime.trim().to_ascii_lowercase().as_str(),
-            "" | "text/javascript"
-                | "application/javascript"
-                | "text/ecmascript"
-                | "application/ecmascript"
-        ) {
+        let mime = mime.trim_ascii();
+        if !mime.is_empty() && !super::javascript_mime_essence(mime) {
             return;
         }
     }
     let mut source = script.get_property("__dom_prop_src");
     if source.is_undefined() {
-        source = read_attribute(vm, id, "src");
+        source = attr("src");
     }
     if let JsValue::String(url) = source {
         // An external script is a separate task, never an inline fallback.
         // Capture the source now. Moving the node must not execute it twice.
-        let requires_integrity = !read_attribute(vm, id, "integrity").is_null()
+        let requires_integrity = !attr("integrity").is_null()
             || script.get_property("integrity").to_boolean();
         let credentials = script.get_property("crossOrigin").to_js_string()
             .eq_ignore_ascii_case("use-credentials")
-            || read_attribute(vm, id, "crossorigin").to_js_string()
+            || attr("crossorigin").to_js_string()
                 .eq_ignore_ascii_case("use-credentials");
         script.delete_property("__freshScript");
         if let Some(bridge) = get_bridge(vm) {
@@ -5464,10 +5570,8 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         })?;
         let response = reply.response;
         let (_, value) = response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type"))?;
-        let mime = value.split(';').next()?.trim().to_ascii_lowercase();
-        if (200..300).contains(&response.status) && matches!(mime.as_str(),
-            "text/javascript" | "application/javascript" | "text/ecmascript" | "application/ecmascript")
-        {
+        let mime = value.split(';').next()?.trim_ascii();
+        if (200..300).contains(&response.status) && super::javascript_mime_essence(mime) {
             Some(response.body)
         } else {
             None
@@ -5711,8 +5815,83 @@ fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 #[cfg(all(test, feature = "host"))]
+mod direction_tests {
+    use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn search_input_direction_reflects_only_known_local_values() {
+        let mut dom = html::parse(
+            r#"<html dir="rtl"><body><input id="q" type="search"><textarea dir="Auto"></textarea>"#,
+        );
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const q = document.getElementById("q");
+            const r = [q.dir.length, document.querySelector("textarea").dir];
+            q.dir = "RTL";
+            r.push(q.dir, q.getAttribute("dir"));
+            q.setAttribute("DIR", "other");
+            r.push(q.dir, q.getAttribute("dir"));
+            q.setAttribute("dir", " LTR ");
+            r.push(q.dir);
+            q.removeAttribute("dir");
+            r.push(q.dir, q.hasAttribute("dir"));
+            window.values = r.join("/");
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(
+            runtime.eval_with_dom("window.values", &dom).to_js_string(),
+            "0/auto/rtl/RTL//other///false"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
 mod external_script_tests {
     use crate::{html, js::{JsRuntime, ScriptRequest, ScriptResponse}};
+
+    #[test]
+    fn connected_scripts_start_when_their_first_source_is_set() {
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let url = "https://example.test/";
+        runtime.set_script_transport(url, |req| {
+            assert!(req.url.ends_with("/ok.js") || req.url.ends_with("/bad.js"));
+            let mime = if req.url.ends_with("/bad.js") {
+                "text/html"
+            } else {
+                "application/x-javascript; charset=utf-8"
+            };
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![("Content-Type".into(), mime.into())],
+                body: "window.log += 'B'".into(),
+                ..Default::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "A";
+            function script() {
+                const s = document.createElement('script');
+                s.addEventListener('load', () => window.log += 'L');
+                s.onerror = () => window.log += 'E';
+                document.head.appendChild(s);
+                return s;
+            }
+            var good = script(), bad = script(), integrity = script();
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        runtime.eval_with_dom(r#"
+            good.src = '/ok.js';
+            good.src = '/repeat.js';
+            bad.setAttribute('src', '/bad.js');
+            integrity.setAttribute('integrity', 'required');
+            integrity.src = '/protected.js';
+        "#, &dom);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "A");
+        runtime.tick_with_budget(&dom, 1, 10);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABLEE");
+    }
 
     #[test]
     fn inserted_scripts_run_once_on_a_later_turn_with_response_checks() {

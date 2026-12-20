@@ -1,4 +1,4 @@
-use super::raster::{blit_image_buf_clipped, fill_rect_buf};
+use super::raster::{blit_fitted_image, blit_image_buf_clipped, fill_rect_buf};
 use super::*;
 
 pub(super) fn resolve_axis_origin(start: i32, size: i32, value: i32, is_percent: bool) -> i32 {
@@ -82,16 +82,16 @@ pub(super) fn blit_image_scaled(
             };
             let ox = dx + resolve_object_position_offset(dw - fw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - fh, pos_y, pos_y_is_percent);
-            blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, image,
+            blit_fitted_image(
+                buf, stride, buf_h, ox, oy, fw, fh, clip, (dx, dy, dw, dh), radii, image,
             );
         }
         ObjectFit::Cover => {
             let (fw, fh) = fit_cover_size(dw, dh, src_w, src_h);
             let ox = dx + resolve_object_position_offset(dw - fw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - fh, pos_y, pos_y_is_percent);
-            blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, fw, fh, clip, radii, image,
+            blit_fitted_image(
+                buf, stride, buf_h, ox, oy, fw, fh, clip, (dx, dy, dw, dh), radii, image,
             );
         }
         ObjectFit::None => {
@@ -99,8 +99,8 @@ pub(super) fn blit_image_scaled(
             let nh = src_h as i32;
             let ox = dx + resolve_object_position_offset(dw - nw, pos_x, pos_x_is_percent);
             let oy = dy + resolve_object_position_offset(dh - nh, pos_y, pos_y_is_percent);
-            blit_image_buf_clipped(
-                buf, stride, buf_h, ox, oy, nw, nh, clip, radii, image,
+            blit_fitted_image(
+                buf, stride, buf_h, ox, oy, nw, nh, clip, (dx, dy, dw, dh), radii, image,
             );
         }
     }

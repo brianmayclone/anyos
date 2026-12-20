@@ -295,6 +295,25 @@ fn build_theme_card(panel: &ui::View) {
     theme_row.add(&theme_dd);
 
     layout::build_separator(&card);
+    let motion_row = layout::build_setting_row(&card, i18n::t("Animations"), false);
+    let motion = ui::DropDown::new(&format!("{}|{}|{}", i18n::t("Automatic"), i18n::t("Off"), i18n::t("On")));
+    motion.set_dock(ui::DOCK_FILL);
+    motion.set_margin(196, 8, 0, 8);
+    motion.set_size(280, 28);
+    let motion_mode = || libconf_schema::profile("settings")
+        .read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
+    motion.set_selected_index(motion_mode());
+    motion.on_selection_changed(move |e| {
+        if e.index <= 2 && libconf_schema::profile("settings").write_i64("motion_mode", e.index as i64).is_ok() {
+            ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x103E, 0, 0, 0, 0]);
+        } else {
+            motion.set_selected_index(motion_mode());
+            ui::show_notification(i18n::t("Settings"), i18n::t("Could not save your preference."), None, 3500);
+        }
+    });
+    motion_row.add(&motion);
+
+    layout::build_separator(&card);
     let row = layout::build_setting_row(&card, "Glassy", false);
     let mut available = ui::theme::glassy_available();
     let glass = ui::DropDown::new(&glassy_modes(available));

@@ -46,6 +46,7 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     button_type: u32,
+    wrap: bool,
     face: Option<ui::ImageView>,
     pushed: bool,
     caption: Option<String>,
@@ -54,15 +55,32 @@ struct Child {
 }
 
 impl Child {
-    fn present(&mut self, pixels: &[u32], width: u32, height: u32) {
+    fn reflow(&self) {
+        if self.wrap {
+            if let Some(source) = &self.caption {
+                let text = caption(source).0;
+                let width = self.ctrl.get_size().0;
+                let font = self.ctrl.get_font_size().max(1) as u16;
+                self.ctrl.set_text(&crate::draw_text::wrap_label(&text, width, font));
+            }
+        }
+    }
+
+    // Reserve the backing image before attaching nested HWNDs. The native
+    // view paints in insertion order, even when the parent draws last.
+    fn backing_view(&mut self) -> ui::ImageView {
         let ctrl = &self.ctrl;
-        let (w, h) = ctrl.get_size();
-        let face = self.face.get_or_insert_with(|| {
-            let view = ui::ImageView::new(w, h);
+        *self.face.get_or_insert_with(|| {
+            let view = ui::ImageView::new(0, 0);
             view.set_scale_mode(ui::SCALE_STRETCH);
             ctrl.add_child(view.id());
             view
-        });
+        })
+    }
+
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32) {
+        let (w, h) = self.ctrl.get_size();
+        let face = self.backing_view();
         face.set_size(w, h);
         face.set_pixels(pixels, width, height);
     }
@@ -92,12 +110,15 @@ fn button_color(style: u32, pushed: bool) -> u32 {
 }
 
 pub struct Controls {
+    pub pointer: crate::pointer::Pointer,
     scale: u32,
     children: Vec<Child>,
     tools: Vec<Tool>,
     parent: u32,
     title: String,
     control_base: u32,
+    next_child: u32,
+    radio_click: Rc<Cell<u32>>,
     focus: u32,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
@@ -108,6 +129,24 @@ pub struct Controls {
 }
 
 impl Controls {
+    fn refresh_list(child: &Child) {
+        let grid = ui::DataGrid::from_id(child.ctrl.id());
+        let mut data = Vec::new();
+        for (i, (text, ..)) in child.items.iter().enumerate() {
+            if i != 0 { data.push(0x1e); }
+            data.extend(text.bytes().map(|b| if matches!(b, 0x1e | 0x1f) { b' ' } else { b }));
+        }
+        grid.set_row_count(child.items.len() as u32);
+        grid.set_data_raw(&data);
+    }
+
+    // Native edit widgets handle their own input. Registered child HWNDs
+    // receive key messages through the PE message queue.
+    pub fn focused_window(&self) -> u32 {
+        self.children.iter().find(|c| c.hwnd == self.focus && c.kind == CUSTOM_CHILD)
+            .map_or(0, |c| c.hwnd)
+    }
+
     pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
         Self {
             scale,
@@ -116,11 +155,14 @@ impl Controls {
             parent,
             title: String::from(title),
             control_base,
+            next_child: 0,
+            radio_click: Rc::new(Cell::new(0)),
             focus: 0,
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
             fonts_ready: false,
             labels_changed: false,
+            pointer: Default::default(),
             progress: anyos_std::dock::Progress::Hidden,
             icon: crate::artwork::fallback(),
         }
@@ -177,6 +219,19 @@ impl Controls {
         }
     }
 
+    fn check_radio(&self, index: usize) {
+        let parent = self.children[index].parent;
+        let first = self.children[..=index].iter()
+            .rposition(|c| c.parent == parent && c.group).unwrap_or(0);
+        for (i, ch) in self.children.iter().enumerate().skip(first) {
+            if ch.parent != parent { continue; }
+            if i != first && ch.group { break; }
+            if ch.kind == BUTTON && ch.button_type == 9 {
+                ch.ctrl.set_state((i == index) as u32);
+            }
+        }
+    }
+
     // Handle a physical Alt chord in the window that owns these controls.
     // Ctrl+Alt and AltGr stay available for keyboard layout input.
     pub fn access_key(&mut self, surface: &Surface, key: char) -> bool {
@@ -208,16 +263,7 @@ impl Controls {
         }
         match child.button_type {
             3 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
-            9 => {
-                // A WS_GROUP starts a group and the following one ends it.
-                let first = self.children[..=target].iter().rposition(|c| c.group).unwrap_or(0);
-                for (i, ch) in self.children.iter().enumerate().skip(first) {
-                    if i != first && ch.group { break; }
-                    if ch.parent == child.parent && ch.kind == BUTTON && ch.button_type == 9 {
-                        ch.ctrl.set_state((i == target) as u32);
-                    }
-                }
-            }
+            9 => self.check_radio(target),
             _ => {}
         }
         surface.push(WM_COMMAND, child.id & 0xffff, child.hwnd);
@@ -230,6 +276,14 @@ impl Controls {
         surface: &'static Surface,
         position: impl FnOnce([u32; 6]) -> bool,
     ) {
+        // Native radio widgets are siblings in the dialog's existing view.
+        // Settle WS_GROUP selection before the parent can query BM_GETCHECK.
+        let clicked = self.radio_click.replace(0);
+        if clicked != 0 {
+            if let Some(i) = self.children.iter().position(|ch| ch.hwnd == clicked) {
+                self.check_radio(i);
+            }
+        }
         let cmd = &surface.command;
         let op = cmd.op.load(Ordering::Acquire);
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
@@ -279,7 +333,46 @@ impl Controls {
         }
     }
 
-    fn layout_bands(&self, idx: usize) {
+    // A reparented child may be older than its parent.
+    fn subtree(&self, hwnd: u32) -> [bool; CONTROL_LIMIT as usize] {
+        let mut affected = [false; CONTROL_LIMIT as usize];
+        let Some(slot) = affected.get_mut(hwnd.wrapping_sub(self.control_base) as usize) else {
+            return affected;
+        };
+        *slot = true;
+        loop {
+            let mut changed = false;
+            for child in &self.children {
+                let slot = (child.hwnd - self.control_base) as usize;
+                let parent = child.parent.wrapping_sub(self.control_base) as usize;
+                if !affected[slot] && affected.get(parent) == Some(&true) {
+                    affected[slot] = true;
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+        affected
+    }
+
+    // Custom child windows have explicit positions. Only publish their
+    // root-relative rectangles after anyUI has applied the move. A moved
+    // parent changes every nested client origin, even without WM_SIZE.
+    fn publish_geometry(&self, surface: &Surface, hwnd: u32) {
+        let affected = self.subtree(hwnd);
+        for child in &self.children {
+            if child.kind != CUSTOM_CHILD || !affected[(child.hwnd - self.control_base) as usize] {
+                continue;
+            }
+            let (x, y) = child.ctrl.get_abs_position();
+            let (w, h) = child.ctrl.get_size();
+            let (x, w) = dpi::span(x, w, self.scale);
+            let (y, h) = dpi::span(y, h, self.scale);
+            surface.publish_child_rect(child.hwnd, x, y, w, h);
+        }
+    }
+
+    fn layout_bands(&self, idx: usize, surface: &Surface) {
         let bar = &self.children[idx];
         let width = bar.ctrl.get_size().0;
         let (mut x, mut y, mut height) = (0u32, 0u32, 0u32);
@@ -302,6 +395,7 @@ impl Controls {
             height = height.max(band.height);
         }
         bar.ctrl.set_size(width, (y + height).min(4096));
+        self.publish_geometry(surface, bar.hwnd);
     }
 
     fn execute(&mut self, win: &ui::Window, surface: &'static Surface, op: u32) -> Option<u32> {
@@ -327,8 +421,13 @@ impl Controls {
             }
             return Some(1);
         }
-        if op == WINDOW_CURSOR && target == self.parent && a <= 1 {
-            win.set_cursor_visible(a != 0);
+        if op == WINDOW_CURSOR && target == self.parent && a <= 2 {
+            if a == 2 {
+                self.pointer.replace(b, cmd.read_bytes(&mut self.buf)?)?;
+            } else {
+                self.pointer.replace(0, &[])?;
+            }
+            if a == 1 { win.set_cursor_visible(true); } else { win.use_software_cursor(); }
             return Some(1);
         }
         if op == DRAW_TEXT && target == self.parent {
@@ -437,15 +536,22 @@ impl Controls {
                 }
                 let parent = self
                     .children
-                    .iter()
+                    .iter_mut()
                     .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
+                if parent.kind == CUSTOM_CHILD {
+                    parent.backing_view();
+                }
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
             let text = cmd.read_text(&mut self.buf)?;
+            // Rotate through the reserved HWND range before reusing a slot.
+            // A wizard may destroy its old page again after it has created
+            // the next one. Immediate reuse would destroy the new page.
             let hwnd = (0..CONTROL_LIMIT)
-                .filter_map(|i| self.control_base.checked_add(i))
+                .filter_map(|i| self.control_base.checked_add((self.next_child + i) % CONTROL_LIMIT))
                 .find(|h| self.children.iter().all(|child| child.hwnd != *h))?;
+            self.next_child = (hwnd - self.control_base + 1) % CONTROL_LIMIT;
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
@@ -456,6 +562,13 @@ impl Controls {
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
+                LIST_VIEW => {
+                    let grid = ui::DataGrid::new(size(e), size(f));
+                    grid.set_columns(&[ui::ColumnDef::new("").width(size(e).saturating_sub(16))]);
+                    grid.set_header_height(0);
+                    grid.set_row_height(20);
+                    *grid
+                }
                 TAB_CONTROL => {
                     let tabs = ui::TabBar::new("");
                     tabs.show_plus(false);
@@ -489,9 +602,16 @@ impl Controls {
                     *label
                 }
                 PROGRESS => *ui::ProgressBar::new(0),
+                BUTTON if button_type == 7 => **ui::GroupBox::new(text),
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
-                    radio.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
+                    let clicked = self.radio_click.clone();
+                    radio.on_checked_changed(move |e| {
+                        if e.checked {
+                            clicked.set(hwnd);
+                            surface.push(WM_COMMAND, b & 0xffff, hwnd);
+                        }
+                    });
                     *radio
                 }
                 BUTTON if button_type == 3 => {
@@ -536,6 +656,15 @@ impl Controls {
             } else {
                 win.add(&ctrl);
             }
+            // A group box frames sibling controls even if the template
+            // creates the frame last. Keep the edit and browse button above it.
+            if kind == BUTTON && button_type == 7 {
+                for ch in &self.children {
+                    if ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7) {
+                        ch.ctrl.bring_to_front();
+                    }
+                }
+            }
             let mut links = (kind == SYSLINK).then(|| crate::syslink::Links::new(text, 13));
             if let Some(links) = &mut links {
                 links.render(ctrl, hwnd, surface);
@@ -553,6 +682,7 @@ impl Controls {
             self.children.push(Child {
                 z_order,
                 button_type,
+                wrap: kind == STATIC && (a >> 16) & 31 <= 2,
                 face: None,
                 pushed: false,
                 caption: source,
@@ -578,6 +708,9 @@ impl Controls {
                 progress: (0, 100, 0, 10),
                 label_color: 0,
             });
+            self.children.last()?.reflow();
+            surface.publish_visibility(hwnd, Some(visible));
+            if kind == CUSTOM_CHILD { self.publish_geometry(surface, hwnd); }
             return Some(hwnd);
         }
         if target == self.parent {
@@ -597,6 +730,44 @@ impl Controls {
             }
         }
         let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        if op == REPARENT_CHILD {
+            if self.children[idx].kind != CUSTOM_CHILD {
+                return None;
+            }
+            if self.children[idx].parent == a {
+                return Some(1);
+            }
+            // Validate the entire chain before passing control IDs to anyUI.
+            let mut up = a;
+            for _ in 0..CONTROL_LIMIT {
+                if up == target {
+                    return None;
+                }
+                if up == self.parent {
+                    break;
+                }
+                up = self.children.iter().find(|c| c.hwnd == up && c.kind == CUSTOM_CHILD)?.parent;
+            }
+            if up != self.parent {
+                return None;
+            }
+            let ctrl = self.children[idx].ctrl;
+            let (x, y) = ctrl.get_abs_position();
+            let (px, py) = if a == self.parent {
+                win.add(&ctrl);
+                (0, 0)
+            } else {
+                let parent = self.children.iter_mut().find(|c| c.hwnd == a)?;
+                parent.backing_view();
+                parent.ctrl.add_child(ctrl.id());
+                parent.ctrl.get_abs_position()
+            };
+            ctrl.set_position(x.saturating_sub(px), y.saturating_sub(py));
+            self.children[idx].parent = a;
+            self.publish_geometry(surface, target);
+            self.children[idx].z_order = self.children.iter().map(|c| c.z_order).max().unwrap_or(0) + 1;
+            return Some(1);
+        }
         if op == WINDOW_DPI {
             return Some(dpi::scale_size(96, scale));
         }
@@ -656,7 +827,7 @@ impl Controls {
                 width: size(d).max(w),
                 height: size(e).max(h),
             });
-            self.layout_bands(idx);
+            self.layout_bands(idx, surface);
             return Some(1);
         }
         if op == SEND_W && self.children[idx].kind == REBAR {
@@ -674,7 +845,8 @@ impl Controls {
                     let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
                     child.visible = c != 0;
                     child.ctrl.set_visible(child.visible);
-                    self.layout_bands(idx);
+                    surface.publish_visibility(hwnd, Some(child.visible));
+                    self.layout_bands(idx, surface);
                     Some(1)
                 }
                 _ => None,
@@ -683,9 +855,11 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
-            CONTROL_PIXELS if child.kind == CUSTOM_CHILD || (child.kind == BUTTON && child.button_type == 11) => {
-                // Commit only complete frames from owner-drawn buttons or
-                // registered child windows. Retain the native input target.
+            CONTROL_PIXELS if child.kind == CUSTOM_CHILD
+                || (child.kind == BUTTON && child.button_type == 11)
+                || (child.kind == STATIC && matches!(child.button_type, 3 | 14)) => {
+                // GDI surfaces use BGRX. SS_ICON supplies an ARGB image
+                // with transparency, including the legacy AND mask.
                 let bytes = cmd.read_bytes(&mut self.buf)?;
                 let count = a.checked_mul(b)? as usize;
                 if count == 0 || count > 1024 * 1024 || c.checked_add(d)? > b
@@ -702,7 +876,7 @@ impl Controls {
                     return None;
                 }
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
-                    u32::from_le_bytes([p[0], p[1], p[2], 255])
+                    u32::from_le_bytes([p[0], p[1], p[2], if child.kind == STATIC { p[3] } else { 255 }])
                 }));
                 if pixels.len() == count {
                     child.present(pixels, a, b);
@@ -734,6 +908,7 @@ impl Controls {
                         ctrl.set_text(text);
                     }
                 }
+                child.reflow();
                 child.modified.set(false);
                 if child.incomplete {
                     child.edit?.set_read_only(child.read_only);
@@ -758,10 +933,41 @@ impl Controls {
             FONT_SIZE if (1..=256).contains(&a) => {
                 let font = size(a).max(1);
                 ctrl.set_font_size(font);
+                child.reflow();
                 if let Some(links) = &mut child.links {
                     links.font = font;
                     links.render(ctrl, target, surface);
                 }
+            }
+            SEND_W if child.kind == LIST_VIEW => {
+                let grid = ui::DataGrid::from_id(ctrl.id());
+                let index = b as usize;
+                let items = &mut child.items;
+                match a {
+                    LVM_GETITEMCOUNT => return Some(items.len() as u32),
+                    LVM_GETITEMTEXTW => return Some(cmd.set_text(&items.get(index)?.0) as u32),
+                    LVM_DELETEALLITEMS => items.clear(),
+                    LVM_DELETEITEM if index < items.len() => { items.remove(index); }
+                    LVM_ENSUREVISIBLE if index < items.len() => {
+                        grid.set_scroll_offset(b);
+                        return Some(1);
+                    }
+                    LVM_INSERTITEMW | LVM_SETITEMTEXTW => {
+                        let text = cmd.read_text(&mut self.buf)?;
+                        if a == LVM_INSERTITEMW {
+                            if items.len() >= 65536 { return Some(u32::MAX); }
+                            let at = index.min(items.len());
+                            items.insert(at, (String::from(text), 0, 0));
+                        } else {
+                            items.get_mut(index)?.0 = String::from(text);
+                        }
+                    }
+                    _ => return None,
+                }
+                if child.visible {
+                    Self::refresh_list(child);
+                }
+                return Some(if a == LVM_INSERTITEMW { b.min(child.items.len() as u32 - 1) } else { 1 });
             }
             SEND_W if child.kind == TAB_CONTROL => {
                 let items = &mut child.items;
@@ -909,7 +1115,7 @@ impl Controls {
                 ctrl.set_state(ratio as u32);
                 return Some(old);
             }
-            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx),
+            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
             COMBO_INSERT => {
                 let combo = child.combo?;
                 let text = cmd.read_text(&mut self.buf)?;
@@ -982,6 +1188,7 @@ impl Controls {
                 if e & 0xc0 != 0 {
                     child.visible = e & 0x40 != 0;
                     ctrl.set_visible(child.visible);
+                    surface.publish_visibility(target, Some(child.visible));
                 }
                 if e & 1 == 0 {
                     if child.kind == TAB_CONTROL {
@@ -989,29 +1196,34 @@ impl Controls {
                         ctrl.set_size(size(c), child.tab_height.min(TAB_ROW_HEIGHT));
                     } else {
                         ctrl.set_size(size(c), size(d));
+                        child.reflow();
+                        if let Some(face) = &child.face {
+                            face.set_size(size(c), size(d));
+                        }
                     }
                     if let Some(links) = &mut child.links {
                         links.render(ctrl, target, surface);
                     }
                 }
+                if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
+                    self.publish_geometry(surface, target);
+                }
             }
             SHOW => {
+                if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
                 ctrl.set_visible(a != 0);
+                surface.publish_visibility(target, Some(a != 0));
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }
             DESTROY => {
                 ctrl.remove();
-                // Native views own all descendants. Retire their HWNDs in
-                // parent-first insertion order, even after slot reuse.
                 let base = self.control_base;
-                let mut removed = [false; CONTROL_LIMIT as usize];
-                self.children.retain(|ch| {
-                    let parent = ch.parent.wrapping_sub(base) as usize;
-                    let drop = ch.hwnd == target || removed.get(parent) == Some(&true);
-                    removed[(ch.hwnd - base) as usize] = drop;
-                    !drop
-                });
+                let removed = self.subtree(target);
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
+                for ch in &self.children {
+                    if gone(ch.hwnd) { surface.publish_visibility(ch.hwnd, None); }
+                }
+                self.children.retain(|ch| !gone(ch.hwnd));
                 self.tools.retain(|tool| {
                     if gone(tool.target) {
                         return false;

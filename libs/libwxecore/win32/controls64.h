@@ -98,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button) {
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit) {
     if (!h || !(style & 0x40000000))
         return h;
     enter();
@@ -113,7 +113,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button};
+                        .owner_button = owner_button, .edit = edit};
     }
     leave();
     if (b) {
@@ -125,6 +125,19 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
     return fail(8);
 }
 
+static int edit_class(uintptr_t cls, int wide) {
+    if (cls <= 65535) return cls == 0x81;
+    const char *names[] = {"edit", "richedit20a", "richedit20w", "richedit50w"};
+    for (unsigned j = 0; j < sizeof names / sizeof *names; ++j) {
+        for (unsigned i = 0; ; ++i) {
+            unsigned c = wide ? ((const u16 *)cls)[i] : ((const uint8_t *)cls)[i];
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned)names[j][i]) break;
+            if (!c) return 1;
+        }
+    }
+    return 0;
+}
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -134,7 +147,8 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
         return remember_control(h, parent, id, module, style, ex, \
-            h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W')); \
+            h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
+            h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W')); \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
@@ -144,6 +158,49 @@ DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
+
+DISPATCH_IMPORT u32 GetSysColor(int);
+int SaveDC(uintptr_t);
+int RestoreDC(uintptr_t, int);
+int IntersectClipRect(uintptr_t, int, int, int, int);
+u32 SetBkColor(uintptr_t, u32);
+u32 SetTextColor(uintptr_t, u32);
+u32 SetTextAlign(uintptr_t, u32);
+int SetBkMode(uintptr_t, int);
+int ExtTextOutW(uintptr_t, int, int, unsigned, const void *, const u16 *, unsigned, const int *);
+int DrawTextW(uintptr_t, const u16 *, int, void *, unsigned);
+
+// WM_PRINT uses the caller's HDC, including its mapping and clip. Query the
+// native edit for its current text without exposing the HDC to the host.
+static void print_edit(uintptr_t h, uintptr_t dc, u32 flags, u32 style, uintptr_t font) {
+    int r[4];
+    if (!dc || !(flags & 12) || ((flags & 1) && !IsWindowVisible(h)) ||
+        !GetClientRect(h, r) || r[2] <= 0 || r[3] <= 0) return;
+    int level = SaveDC(dc);
+    if (!level) return;
+    if (IntersectClipRect(dc, 0, 0, r[2], r[3]) == 2) {
+        int disabled = !!(style & 0x08000000);
+        SetBkColor(dc, GetSysColor(disabled || (style & 0x800) ? 15 : 5));
+        ExtTextOutW(dc, 0, 0, 2, r, NULL, 0, NULL);
+        if (flags & 4) {
+            // Bound the viewport copy to the GDI text request limit.
+            u16 *text = malloc(4097 * sizeof *text);
+            uintptr_t count = text ? WxeSendMessageW(h, 13, 4097, (uintptr_t)text) : 0;
+            if (count && count <= 4096) {
+                if (style & 32)
+                    for (uintptr_t i = 0; i < count; ++i) text[i] = 0x2022;
+                if (font) SelectObject(dc, font);
+                SetTextColor(dc, GetSysColor(disabled ? 17 : 8));
+                SetBkMode(dc, 1);
+                SetTextAlign(dc, 0);
+                unsigned format = 0x800 | (style & 3) | ((style & 4) ? 0x10 : 0x24);
+                DrawTextW(dc, text, (int)count, r, format);
+            }
+            if (text) free(text);
+        }
+    }
+    RestoreDC(dc, level);
+}
 
 typedef Window64 SendBinding;
 static SendBinding *send_binding(uintptr_t h) { return binding(h); }
@@ -172,6 +229,13 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
                 leave();
                 return 0;
             }
+        }
+        if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
+            uintptr_t font = b->font;
+            u32 style = b->style;
+            leave();
+            print_edit(h, w, m == 0x318 ? 4 : (u32)l, style, font);
+            return 0;
         }
         if (b && !b->proc && (m == 0x30 || m == 0x31)) {
             uintptr_t font = b->font;
@@ -289,7 +353,17 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     // current geometry again, which must not generate another WM_SIZE.
     u32 before[4], after_rect[4];
     int measured = serial && GetWindowRect(h, before);
-    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, p.flags);
+    // The private layout bit never appears in WM_WINDOWPOSCHANGING or
+    // WM_WINDOWPOSCHANGED. The kernel checks the requested monitor bounds.
+    enter();
+    Window64 *window = h ? binding(h) : NULL;
+    int popup = window && (window->style & 0xc0c00000u) == 0x80000000u;
+    u32 root = window && !child_parent(window) && window->tid == me() ? window->serial : 0;
+    u32 style = root ? window->style : 0;
+    leave();
+    if (root && (p.flags & 0x20)) client_frame(h, root, style); // SWP_FRAMECHANGED
+    u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
+    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {
             if (before[0] == after_rect[0] && before[1] == after_rect[1])
@@ -403,14 +477,6 @@ int WIN(EndDeferWindowPos, 4) EndDeferWindowPos(uintptr_t handle) {
     return ok;
 }
 
-// Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
-// The current desktop has one work area and no independent icon positions.
-typedef struct {
-    u32 length, flags, show;
-    int min_x, min_y, max_x, max_y;
-    int left, top, right, bottom;
-} Placement64;
-_Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
 int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
     if (!state) return fail(87);
     // The WXE desktop has no orientation sensor or automatic rotation.
@@ -420,40 +486,6 @@ int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
 
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 
-static int point_origin(uintptr_t h, u32 *origin, int *rtl) {
-    if (!h || h == 1) return 1;
-    if (!ClientToScreen(h, origin)) return 0;
-    *rtl = !!(GetWindowLongW(h, -20) & 0x00400000); // WS_EX_LAYOUTRTL
-    if (*rtl) {
-        u32 rect[4];
-        if (!GetClientRect(h, rect)) return 0;
-        origin[0] += rect[2] - rect[0];
-    }
-    return 1;
-}
-
-int WIN(MapWindowPoints, 16) MapWindowPoints(uintptr_t from, uintptr_t to, u32 *points, u32 count) {
-    u32 a[2] = {0}, b[2] = {0};
-    int src_rtl = 0, dst_rtl = 0;
-    if (count && !points) return fail(87);
-    if (!point_origin(from, a, &src_rtl) || !point_origin(to, b, &dst_rtl))
-        return fail(1400);
-    // Offset in source coordinates, followed by reflection at the new origin.
-    u32 dx = src_rtl ? b[0] - a[0] : a[0] - b[0], dy = a[1] - b[1];
-    for (u32 i = 0; i < count; ++i) {
-        u32 *p = points + 2ull * i;
-        p[0] += dx;
-        p[1] += dy;
-        if (src_rtl != dst_rtl) p[0] = 0u - p[0];
-    }
-    if (count == 2 && src_rtl != dst_rtl && (int)points[0] > (int)points[2]) {
-        u32 left = points[0];
-        points[0] = points[2];
-        points[2] = left;
-    }
-    return (dx & 0xffff) | (dy << 16);
-}
-DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 // anyOS composites native host windows. There is no DWM redirection
 // surface, timing queue, or independent DWM cloaking state in WXE.
 u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {
@@ -482,12 +514,43 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
     if (!placement || placement->length != sizeof(*placement))
         return fail(87);
     int r[4];
-    if (!GetWindowRect(h, r))
-        return fail(1400);
+    if (!GetWindowRect(h, r)) {
+        enter();
+        Window64 *b = h ? binding(h) : NULL;
+        int saved = b && b->destroying.length;
+        if (saved) *placement = b->destroying;
+        leave();
+        return saved ? 1 : fail(1400);
+    }
     *placement = (Placement64){sizeof(*placement), 0, IsWindowVisible(h) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
 }
+// The native thunk detaches the surface before dispatching WM_DESTROY.
+// Preserve the final placement until WM_NCDESTROY releases this binding.
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
+    leave();
+    Placement64 last = {.length = sizeof last};
+    if (serial && GetWindowPlacement(h, &last)) {
+        enter();
+        if (b->serial == serial) b->destroying = last;
+        leave();
+    }
+    int ok = WxeDestroyWindow(h);
+    if (ok) wxe_gdi_destroy(h);
+    enter();
+    if (serial && b->serial == serial) b->destroying.length = 0;
+    if (ok) {
+        raw_destroy(h);
+        release_children(h);
+    }
+    leave();
+    return ok;
+}
+
 int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64 *p) {
     if (!p || p->length != sizeof(*p))
         return fail(87);

@@ -29,10 +29,19 @@ pub(crate) fn send_segment(
     payload: &[u8],
 ) -> bool {
     let tcp_len = TCP_HEADER_LEN + payload.len();
-    let mut segment = [0u8; 1536]; // stack buffer, fits MTU
-    if tcp_len > segment.len() {
-        return false;
-    }
+    let mut small = [0u8; 1536];
+    let mut burst = alloc::vec::Vec::new();
+    let segment = if tcp_len <= small.len() {
+        &mut small[..tcp_len]
+    } else {
+        if remote_ip.0[0] != 127 || payload.len() > LOOPBACK_PAYLOAD
+            || burst.try_reserve_exact(tcp_len).is_err()
+        {
+            return false;
+        }
+        burst.resize(tcp_len, 0);
+        &mut burst[..]
+    };
 
     // Source port
     segment[0] = (local_port >> 8) as u8;
@@ -182,19 +191,7 @@ fn tcp_checksum_and_send(
     segment[16] = 0;
     segment[17] = 0;
 
-    let mut sum = pseudo_sum;
-    let mut i = 0;
-    while i + 1 < tcp_len {
-        sum += ((segment[i] as u32) << 8) | (segment[i + 1] as u32);
-        i += 2;
-    }
-    if i < tcp_len {
-        sum += (segment[i] as u32) << 8;
-    }
-    while sum >> 16 != 0 {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    let cksum = !(sum as u16);
+    let cksum = tcp_checksum(pseudo_sum, segment);
     segment[16] = (cksum >> 8) as u8;
     segment[17] = (cksum & 0xFF) as u8;
 
@@ -314,19 +311,7 @@ fn tcp_checksum_and_send_v6(
     segment[16] = 0;
     segment[17] = 0;
 
-    let mut sum = pseudo_sum;
-    let mut i = 0;
-    while i + 1 < tcp_len {
-        sum += ((segment[i] as u32) << 8) | (segment[i + 1] as u32);
-        i += 2;
-    }
-    if i < tcp_len {
-        sum += (segment[i] as u32) << 8;
-    }
-    while sum >> 16 != 0 {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    let cksum = !(sum as u16);
+    let cksum = tcp_checksum(pseudo_sum, segment);
     segment[16] = (cksum >> 8) as u8;
     segment[17] = (cksum & 0xFF) as u8;
 

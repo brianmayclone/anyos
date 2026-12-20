@@ -185,7 +185,7 @@ struct VirglState {
     tex_cache: Vec<samplers::Texture>,
 
     // Bit 0 selects linear minification, bit 1 linear magnification.
-    sampler_states: [u32; 4],
+    sampler_states: [u32; 5],
 
     samplers: samplers::Bindings,
 
@@ -361,14 +361,18 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
 
     // Resources currently use a single mip level. Keep all four min/mag
     // filter combinations resident so an atlas can request NEAREST.
-    let mut sampler_states = [0; 4];
+    let mut sampler_states = [0; 5];
     for (flags, handle) in sampler_states.iter_mut().enumerate() {
         *handle = alloc_h();
+        // Dedicated linear clamp sampler for 2D images. Repeating the
+        // opposite border would leak unrelated colours into the edges.
+        let wrap = if flags == 4 { 2 | (2 << 3) } else { 0 };
+        let flags = flags.min(3);
         let min = flags as u32 & 1;
         let mag = flags as u32 >> 1;
         cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_STATE, 9);
         cmd.push(*handle);
-        cmd.push((min << 9) | (2 << 11) | (mag << 13));
+        cmd.push(wrap | (min << 9) | (2 << 11) | (mag << 13));
         cmd.push_f32(0.0);
         cmd.push_f32(-1000.0);
         cmd.push_f32(1000.0);

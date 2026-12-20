@@ -186,11 +186,11 @@ The hardware path requires a successful compute submission and checked
 readback through the active anyOS GPU driver. The software renderer
 fills textures on the CPU. The WARP selector uses anyOS code.
 
-The immediate context supports BGRA8 textures, render target views,
-clears, copies, staging readback and Direct2D surface access. The current
+The immediate context supports BGRA8 and RGBA8 UNORM textures, render target views,
+clears, copies, staging readback and BGRA8 Direct2D surface access. The current
 device selects the 9_1 API profile only. **Feature-level coverage is
-incomplete.** There is no shader pipeline, general draw support or
-D3D10.1 device.
+incomplete.** D3D10CreateDevice1 shares the texture path. General draws and
+shaders are missing. See the [DirectX coverage matrix](directx.md).
 
 A device exposes its DXGI adapter and parent factory. Windowed discard
 swap chains support back buffer access, resizing and immediate presentation

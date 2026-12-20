@@ -18,6 +18,9 @@ EXPORTS
  GetStdHandle
  WriteFile
  GetOverlappedResult
+ ReadDirectoryChangesW
+ CancelIo
+ CancelIoEx
  FlushFileBuffers
  LockFile
  UnlockFile
@@ -87,6 +90,8 @@ EXPORTS
  LocaleNameToLCID
  LCIDToLocaleName
  GetUserPreferredUILanguages
+ GetThreadPreferredUILanguages
+ SetThreadPreferredUILanguages
  GetStringTypeA
  GetStringTypeExA
  GetStringTypeW
@@ -152,6 +157,8 @@ EXPORTS
  QueryFullProcessImageNameA
  QueryFullProcessImageNameW
  GetProcessAffinityMask
+ SetProcessAffinityMask
+ SetThreadAffinityMask
  GetSystemInfo
  EncodePointer
  DecodePointer
@@ -172,6 +179,7 @@ EXPORTS
  CreateIoCompletionPort
  PostQueuedCompletionStatus
  GetQueuedCompletionStatus
+ GetQueuedCompletionStatusEx
  CreateWaitableTimerA
  CreateWaitableTimerW
  CreateTimerQueueTimer
@@ -212,11 +220,11 @@ EXPORTS
 DEF
 llvm-dlltool -m i386:x86-64 -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 printf 'LIBRARY ucrtbase.dll\nEXPORTS\n wcsftime\n _get_wide_winmain_command_line\n _get_narrow_winmain_command_line\n _wtol\n _errno\n _get_initial_wide_environment\n _wmakepath_s\n _wsplitpath_s\n' > "$tmp/ucrt.def"
-printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n towlower\n towupper\n iswalpha\n iswspace\n isxdigit\n wcstok_s\n wcsnlen\n wcsncmp\n _wcsnicmp\n _strnicmp\n wmemcpy_s\n strcpy_s\n strcspn\n strspn\n' > "$tmp/string.def"
+printf 'LIBRARY api-ms-win-crt-string-l1-1-0.dll\nEXPORTS\n wcsncpy_s\n strncpy_s\n strnlen\n tolower\n towlower\n towupper\n iswalpha\n iswspace\n isxdigit\n wcstok_s\n wcsnlen\n wcsncmp\n _wcsnicmp\n _strnicmp\n wmemcpy_s\n strcpy_s\n wcscspn\n strcspn\n strspn\n' > "$tmp/string.def"
 printf 'LIBRARY api-ms-win-crt-convert-l1-1-0.dll\nEXPORTS\n _ui64toa_s\n strtod\n wcstod\n wcstol\n wcstoll\n strtoull\n _itow_s\n' > "$tmp/convert.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n strchr\n' > "$tmp/vcrt.def"
-printf 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll\nEXPORTS\n __acrt_iob_func\n _get_stream_buffer_pointers\n __stdio_common_vswprintf_s\n __stdio_common_vsnwprintf_s\n __stdio_common_vsnprintf_s\n __stdio_common_vswscanf\n __stdio_common_vsscanf\n' > "$tmp/stdio.def"
-printf 'LIBRARY SHELL32.dll\nEXPORTS\n ShellExecuteExW\n ShellExecuteExA\n SHGetKnownFolderPath\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"
+printf 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll\nEXPORTS\n __stdio_common_vfwprintf\n fputwc\n _wsopen_s\n _read\n _write\n _close\n _lseeki64\n fgetc\n ungetc\n ftell\n fseek\n feof\n _wfopen_s\n fclose\n fflush\n fread\n fwrite\n __stdio_common_vfprintf\n __acrt_iob_func\n _get_stream_buffer_pointers\n __stdio_common_vswprintf_s\n __stdio_common_vsnwprintf_s\n __stdio_common_vsnprintf_s\n __stdio_common_vswscanf\n __stdio_common_vsscanf\n' > "$tmp/stdio.def"
+printf 'LIBRARY SHELL32.dll\nEXPORTS\n IsUserAnAdmin\n ShellExecuteW\n ShellExecuteA\n ShellExecuteExW\n ShellExecuteExA\n SHGetKnownFolderPath\n SHGetFolderPathW\n SHGetFolderPathA\n SHGetSpecialFolderPathW\n SHGetSpecialFolderPathA\n' > "$tmp/shell32.def"
 printf 'LIBRARY SHLWAPI.dll\nEXPORTS\n SHCreateStreamOnFileEx\n' > "$tmp/shlwapi.def"
 printf 'LIBRARY OLE32.dll\nEXPORTS\n CreateStreamOnHGlobal\n GetHGlobalFromStream\n CLSIDFromString\n CLSIDFromProgID\n CoCreateGuid\n CoInitializeEx\n CoInitialize\n CoUninitialize\n CoEnableCallCancellation\n CoDisableCallCancellation\n CoCancelCall\n CoGetApartmentType\n GetErrorInfo\n SetErrorInfo\n CoInitializeSecurity\n CoQueryAuthenticationServices\n CoRegisterClassObject\n CoRevokeClassObject\n CoGetClassObject\n CoCreateInstance\n StringFromGUID2\n StringFromCLSID\n IIDFromString\n StringFromIID\n CoTaskMemFree\n' > "$tmp/ole32.def"
 printf 'LIBRARY NORMALIZ.dll\nEXPORTS\n IdnToAscii\n IdnToUnicode\n' > "$tmp/normaliz.def"
@@ -224,7 +232,7 @@ printf 'LIBRARY VERSION.dll\nEXPORTS\n GetFileVersionInfoSizeExW\n GetFileVersio
 printf 'LIBRARY WININET.dll\nEXPORTS\n InternetSetStatusCallbackW\n InternetSetStatusCallbackA\n InternetQueryOptionW\n InternetOpenW\n InternetOpenUrlW\n InternetConnectA\n HttpOpenRequestA\n HttpAddRequestHeadersA\n HttpSendRequestW\n HttpQueryInfoA\n InternetReadFile\n InternetCloseHandle\n' > "$tmp/wininet.def"
 printf 'LIBRARY WINHTTP.dll\nEXPORTS\n WinHttpCrackUrl\n WinHttpOpen\n WinHttpConnect\n WinHttpOpenRequest\n WinHttpSetOption\n WinHttpQueryOption\n WinHttpSendRequest\n WinHttpReceiveResponse\n WinHttpQueryHeaders\n WinHttpQueryDataAvailable\n WinHttpReadData\n WinHttpCloseHandle\n' > "$tmp/winhttp.def"
 printf 'LIBRARY SECUR32.dll\nEXPORTS\n GetUserNameExW\n' > "$tmp/secur32.def"
-printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n CryptAcquireContextA\n CryptAcquireContextW\n CryptReleaseContext\n CryptGenKey\n CryptImportKey\n CryptExportKey\n CryptDestroyKey\n CryptCreateHash\n CryptHashData\n CryptGetHashParam\n CryptDestroyHash\n RegisterEventSourceW\n DeregisterEventSource\n ReportEventW\n EventRegister\n EventUnregister\n EventSetInformation\n EventProviderEnabled\n EventEnabled\n EventWriteTransfer\n EventWrite\n OpenProcessToken\n OpenThreadToken\n GetTokenInformation\n DuplicateToken\n CheckTokenMembership\n GetLengthSid\n IsValidSid\n GetSecurityDescriptorOwner\n GetSecurityDescriptorGroup\n GetSecurityDescriptorDacl\n GetSecurityDescriptorSacl\n GetAclInformation\n AddAce\n SetEntriesInAclW\n ConvertStringSecurityDescriptorToSecurityDescriptorW\n SystemFunction036\n GetUserNameA\n GetUserNameW\n RegGetValueW\n OpenSCManagerW\n OpenServiceW\n CloseServiceHandle\n QueryServiceStatus\n QueryServiceStatusEx\n QueryServiceConfigW\n RegOpenKeyExW\n RegOpenKeyExA\n RegOpenKeyA\n RegCreateKeyExA\n RegCreateKeyExW\n RegSetValueExA\n RegSetValueExW\n RegDeleteValueW\n RegDeleteTreeW\n RegDeleteKeyA\n RegDeleteKeyW\n RegDeleteKeyExW\n RegCloseKey\n RegQueryInfoKeyA\n RegQueryInfoKeyW\n RegEnumValueW\n RegEnumKeyW\n RegEnumKeyA\n RegEnumKeyExA\n RegEnumKeyExW\n' > "$tmp/advapi32.def"
+printf 'LIBRARY ADVAPI32.dll\nEXPORTS\n CryptAcquireContextA\n CryptAcquireContextW\n CryptGenRandom\n CryptReleaseContext\n CryptGenKey\n CryptImportKey\n CryptExportKey\n CryptDestroyKey\n CryptCreateHash\n CryptHashData\n CryptGetHashParam\n CryptDestroyHash\n RegisterEventSourceW\n DeregisterEventSource\n ReportEventW\n EventRegister\n EventUnregister\n EventSetInformation\n EventProviderEnabled\n EventEnabled\n EventWriteTransfer\n EventWrite\n OpenProcessToken\n OpenThreadToken\n GetTokenInformation\n DuplicateToken\n CheckTokenMembership\n GetLengthSid\n IsValidSid\n GetSecurityDescriptorOwner\n GetSecurityDescriptorGroup\n GetSecurityDescriptorDacl\n GetSecurityDescriptorSacl\n GetAclInformation\n AddAce\n SetEntriesInAclW\n ConvertStringSecurityDescriptorToSecurityDescriptorW\n SystemFunction036\n GetUserNameA\n GetUserNameW\n RegGetValueW\n OpenSCManagerW\n OpenServiceW\n CloseServiceHandle\n QueryServiceStatus\n QueryServiceStatusEx\n QueryServiceConfigW\n RegOpenKeyExW\n RegOpenKeyExA\n RegOpenKeyA\n RegCreateKeyExA\n RegCreateKeyExW\n RegSetValueExA\n RegSetValueExW\n RegDeleteValueW\n RegDeleteTreeW\n RegDeleteKeyA\n RegDeleteKeyW\n RegDeleteKeyExW\n RegCloseKey\n RegQueryInfoKeyA\n RegQueryInfoKeyW\n RegEnumValueW\n RegEnumKeyW\n RegEnumKeyA\n RegEnumKeyExA\n RegEnumKeyExW\n' > "$tmp/advapi32.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __std_type_info_name\n __std_type_info_compare\n __std_type_info_destroy_list\n' > "$tmp/rt.def"
 printf 'LIBRARY USER32.dll\nEXPORTS\n CharNextA\n CharNextW\n CharNextExA\n CharPrevA\n CharPrevW\n CharPrevExA\n GetWindowThreadProcessId\n RegisterClassExW\n CreateWindowExW\n DestroyWindow\n PostThreadMessageW\n PostMessageW\n PeekMessageW\n GetMessageW\n DispatchMessageW\n MsgWaitForMultipleObjectsEx\n MsgWaitForMultipleObjects\n GetKeyboardLayout\n GetKeyboardLayoutList\n VkKeyScanExW\n VkKeyScanW\n MessageBoxA\n MessageBoxW\n RegisterWindowMessageA\n RegisterWindowMessageW\n RegisterClipboardFormatA\n RegisterClipboardFormatW\n GetClipboardFormatNameW\n' > "$tmp/user32.def"
 cat >> "$tmp/user32.def" <<'DEF'
@@ -238,8 +246,8 @@ printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n _initialize_onexit_
 printf 'LIBRARY api-ms-win-crt-utility-l1-1-0.dll\nEXPORTS\n qsort\n rand_s\n' > "$tmp/util_utility.def"
 printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\n _localtime64_s\n' > "$tmp/util_time.def"
 printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n __initialize_lconv_for_unsigned_char\n _setmbcp\n _getmbcp\n _configthreadlocale\n _create_locale\n _wcreate_locale\n _get_current_locale\n _free_locale\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
-printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _finite\n _dclass\n powf\n _fdclass\n _fdsign\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
-printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
+printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _finite\n _dtest\n _dclass\n powf\n _fdclass\n _fdsign\n round\n log\n log10\n exp\n pow\n sin\n cos\n tan\n asin\n acos\n atan\n atan2\n fmod\n sinf\n atan2f\n' > "$tmp/util_math.def"
+printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _aligned_malloc\n _aligned_free\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
 cat > "$tmp/rpc.def" <<'DEF'
 LIBRARY rpcrt4.dll
 EXPORTS
@@ -305,7 +313,7 @@ lld-link /dll /nodefaultlib /entry:attach /base:0x293000000 /out:"$dir/blocked.d
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
     "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"
 
-printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlCaptureStackBackTrace\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n RtlUnwindEx\n' > "$tmp/seh.def"
+printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n AddVectoredExceptionHandler\n RemoveVectoredExceptionHandler\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlCaptureStackBackTrace\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n RtlUnwindEx\n' > "$tmp/seh.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __C_specific_handler\n __std_terminate\n __CxxFrameHandler3\n _CxxThrowException\n __uncaught_exceptions\n __current_exception\n __current_exception_context\n __processing_throw\n __RTDynamicCast\n __RTtypeid\n __AdjustPointer\n __std_exception_copy\n __std_exception_destroy\n' > "$tmp/eh.def"
 for dll in seh eh; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"

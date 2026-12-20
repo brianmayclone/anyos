@@ -317,6 +317,21 @@ mod tests {
     }
 
     #[test]
+    fn nullish_reflection_throws_instead_of_repeating_the_end_of_a_chain() {
+        let mut engine = JsEngine::new();
+        for method in ["getPrototypeOf", "getOwnPropertyDescriptors"] {
+            for arg in ["null", "undefined", ""] {
+                let script = alloc::format!(
+                    "try {{ Object.{method}({arg}); }} catch (e) {{ globalThis.caught = e.name; }} caught"
+                );
+                assert_eq!(engine.eval("globalThis.caught = 'none'").to_js_string(), "none");
+                assert_eq!(engine.eval(&script).to_js_string(), "TypeError", "{script}");
+            }
+        }
+        assert!(engine.eval("Object.getPrototypeOf(Object.prototype) === null").to_boolean());
+    }
+
+    #[test]
     fn reentrant_bytecode_preserves_the_native_caller_receiver() {
         let mut engine = JsEngine::new();
         let callback = engine.eval("(function(){ const f = () => 1; f(...[]); return this; })");
@@ -455,6 +470,37 @@ mod tests {
     }
 
     #[test]
+    fn local_scans_keep_utf16_offsets_and_invalidate_on_reassignment() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(text) {
+                const before = text.length;
+                const first = text.charCodeAt(2048), next = text.charCodeAt(2049);
+                const end = text.charCodeAt(text.length), length = text.length;
+                const old = text.charCodeAt((text = "B".repeat(4096), 0));
+                const changed = text.charCodeAt(0);
+                return [before,first,next,end,length,old,changed,text.length,text.slice(2,4)].join(",");
+            }
+            exercise("Ä".repeat(2048) + "😀")
+        "#);
+        assert_eq!(result.to_js_string(), "2050,55357,56832,NaN,2050,196,66,4096,BB");
+    }
+
+    #[test]
+    fn local_scans_respect_method_replacement() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(text) {
+                const first = text.charCodeAt(0);
+                String.prototype.charCodeAt = String.prototype.charCodeAt.bind("B");
+                return first + text.charCodeAt(0);
+            }
+            exercise("A".repeat(2048))
+        "#);
+        assert_eq!(result.to_number(), 131.0);
+    }
+
+    #[test]
     fn captured_string_scan_preserves_alias_writes_and_argument_order() {
         let mut engine = JsEngine::new();
         let result = engine.eval(r#"
@@ -568,6 +614,24 @@ mod tests {
     }
 
     #[test]
+    fn iterable_collections_can_be_cloned_by_their_inherited_constructor() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            function clone(source) {
+                const entries = [];
+                for (const item of source) entries.push(item);
+                return new source.constructor(entries);
+            }
+            const set = clone(new Set([4, 8]));
+            const map = clone(new Map([["foo", 42]]));
+            [set.constructor === Set, map.constructor === Map, set.has(8), map.get("foo"),
+             Object.keys(Set.prototype).includes("constructor"),
+             Object.keys(Map.prototype).includes("constructor")].join("|")
+        "#);
+        assert_eq!(value.to_js_string(), "true|true|true|42|false|false");
+    }
+
+    #[test]
     fn map_iterators_expose_a_real_prototype_with_next() {
         let mut engine = JsEngine::new();
         let result = engine.eval(
@@ -576,6 +640,24 @@ mod tests {
              typeof Object.getPrototypeOf(it).next === 'function'",
         );
         assert!(result.to_boolean());
+    }
+
+    #[test]
+    fn new_bound_constructor_forwards_prefix_and_prototype() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function Listener(a,b,c) { this.data = a + b.params + c; }
+            Listener.prototype.read = function() { return this.data; };
+            var ignored = {};
+            var Bound = Listener.bind.apply(Listener, [ignored, 'a', {params:'b'}]);
+            var Again = Bound.bind(null, 'c');
+            function Other() {}
+            var instance = new Again();
+            var explicit = Reflect.construct(Bound, ['d'], Other);
+            [instance.read(), instance instanceof Listener && instance instanceof Again, ignored.data === undefined,
+             explicit.data, explicit instanceof Other].join('/');
+        "#);
+        assert_eq!(result.to_js_string(), "abc/true/true/abd/true");
     }
 
     #[test]

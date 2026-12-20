@@ -93,6 +93,7 @@ resources.
 |---|------|------|--------|-------------|
 | 170 | `thread_create` | entry_rip, user_rsp, name_ptr, name_len, priority | tid or 0 | Create new thread in current process address space |
 | 171 | `set_priority` | tid (0=self), priority (0–127) | 0 or error | Change thread scheduling priority (0=lowest/idle, 127=highest/real-time) |
+| 725 | `cpu_affinity` | 0, writable u64 pointer or 1, mask low u32, mask high u32 | 0 or error | Read or replace the calling process CPU set. Bit 0 selects CPU 0. Reject empty sets and offline CPUs. |
 | 172 | `set_critical` | — | 0 | Mark thread as critical (won't be killed on process exit) |
 
 ## Memory Management
@@ -121,6 +122,7 @@ resources.
 |---|------|------|--------|-------------|
 | 211 | `random_strong` | destination, bytes | bytes copied or 0 | At most 256 bytes. Requires a complete read from a hardware or VirtIO random source. |
 | 522 | `gpu_video` | op, index or handle, x, y, flags | operation result or 0xffffffff | x86-64 native H.264. Only query is available without display permission. |
+| 523 | `gpu_venus` | operation | result or zero | Operation 0 opens one Venus protocol context per address space. The kernel releases it at process teardown. Operation 1 returns the renderer Vulkan instance version or zero. Operation 2 takes the adapter index as its second argument and verifies the graphics queue, returning one on success. |
 | 708 | `desktop_session` | op | token, frame serial or 0 | Query active session (0) or frame serial (3). Only the compositor may publish login (1), logout (2) or a frame (4). |
 
 The desktop token combines generation in the high half and UID in the low
@@ -659,7 +661,7 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 512 | `gpu_3d_submit` | cmd_buf_ptr, word_count | 0 or error | Submit a complete little-endian u32 stream. SVGA3D accepts up to 16,384 words. For VirGL use query 5 (at most 65,536 words). Overlong submissions fail without sending a prefix |
-| 513 | `gpu_3d_query` | query_type, optional dst, len | result | Query 3D support (0), driver hardware version (1), isolated contexts (2), VirGL capsets (3, 4), or VirGL payload capacity in words (5). Older kernels return zero for query 5. Use at most 16,376 VirGL words in that case |
+| 513 | `gpu_3d_query` | query_type, optional dst, len | result | Query 3D support (0), driver hardware version (1), isolated contexts (2), VirGL capsets (3, 4), VirGL payload capacity in words (5), the Venus protocol capset (6) or Vulkan device records (7). Queries 6 and 7 take a 256-byte buffer and return bytes copied. Older kernels return zero for query 5. Use at most 16,376 VirGL words in that case |
 | 514 | `gpu_3d_sync` | — | 0 or error | Synchronize GPU: wait for all submitted 3D commands to complete |
 | 515 | `gpu_3d_surface_dma` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA upload from system memory to GPU surface |
 | 516 | `gpu_3d_surface_dma_read` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA transfer from GPU surface to system memory (readback) |

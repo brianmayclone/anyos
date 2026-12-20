@@ -50,18 +50,38 @@ fn text(s: &str, x: i32, y: i32, w: u32, sz: u32, color: u32) -> ui::Label {
     v
 }
 
-fn center(page: &ui::View, s: &str, y: i32, sz: u32, color: u32) -> ui::Label {
+fn center(
+    captions: &mut Vec<(ui::Label, &'static str)>,
+    page: &ui::View,
+    s: &'static str,
+    y: i32,
+    sz: u32,
+    color: u32,
+) -> ui::Label {
     let v = text(s, INSET, y, INNER, sz, color);
+    if !s.is_empty() {
+        captions.push((v, s));
+    }
     v.set_text_align(ui::TEXT_ALIGN_CENTER);
     page.add(&v);
     v
 }
 
-fn heading(page: &ui::View, title: &str, desc: &str) -> ui::Label {
+fn heading(
+    captions: &mut Vec<(ui::Label, &'static str)>,
+    page: &ui::View,
+    title: &'static str,
+    desc: &'static str,
+) -> ui::Label {
     let tc = ui::theme::colors();
     let v = text(title, INSET, 40, INNER, 25, tc.text);
     page.add(&v);
-    page.add(&text(desc, INSET, 82, INNER, 14, tc.text_secondary));
+    if !title.is_empty() {
+        captions.push((v, title));
+    }
+    let subtitle = text(desc, INSET, 82, INNER, 14, tc.text_secondary);
+    captions.push((subtitle, desc));
+    page.add(&subtitle);
     v
 }
 
@@ -82,7 +102,18 @@ fn check(page: &ui::View, title: &str, y: i32) -> ui::Checkbox {
 }
 
 pub fn symbol(iv: &ui::ImageView, name: &str, color: u32, sz: u32) {
-    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, sz) {
+    let fallback = match name {
+        "user" => "users",
+        "list-check" => "clipboard-check",
+        _ => "circle-check",
+    };
+    if let Some(icon) = [name, fallback, "circle-check"]
+        .iter()
+        .find_map(|candidate| {
+            ui::Icon::system(candidate, ui::IconType::Outline, color, sz)
+                .filter(|i| i.pixels.iter().any(|pixel| pixel >> 24 != 0))
+        })
+    {
         iv.set_pixels(&icon.pixels, sz, sz);
     }
 }
@@ -139,12 +170,15 @@ fn sidebar(win: &ui::Window) -> Vec<(ui::ImageView, ui::Label, ui::ImageView)> {
     let mut steps = Vec::new();
     for (i, (name, _)) in STEPS.iter().enumerate() {
         let card = selection();
-        card.set_position(14, 104 + 46 * i as i32);
+        let midpoint = 104 + 46 * i as i32 + 38 / 2;
+        card.set_position(14, midpoint - 19);
         bar.add(&card);
         let iv = ui::ImageView::new(19, 19);
-        iv.set_position(28, 113 + 46 * i as i32);
+        iv.set_position(28, midpoint - 10);
         bar.add(&iv);
-        let title = text(name, 58, 111 + 46 * i as i32, SIDE - 72, 14, tc.text);
+        // Left-aligned labels start at the line origin. Include the
+        // two logical pixels of leading in the 14 px caption's line box.
+        let title = text(name, 58, midpoint - (14 + 2) / 2, SIDE - 72, 14, tc.text);
         bar.add(&title);
         steps.push((card, title, iv));
     }
@@ -189,8 +223,16 @@ fn disk_row(page: &ui::View, i: usize) -> Row {
     }
 }
 
-fn password(page: &ui::View, title: &str, placeholder: &str, y: i32) -> ui::TextField {
-    page.add(&text(title, INSET, y, INNER, 14, ui::theme::colors().text));
+fn password(
+    captions: &mut Vec<(ui::Label, &'static str)>,
+    page: &ui::View,
+    title: &'static str,
+    placeholder: &str,
+    y: i32,
+) -> ui::TextField {
+    let label = text(title, INSET, y, INNER, 14, ui::theme::colors().text);
+    captions.push((label, title));
+    page.add(&label);
     let field = ui::TextField::new();
     field.set_position(INSET, y + 30);
     field.set_size(INNER, 38);
@@ -203,6 +245,7 @@ fn password(page: &ui::View, title: &str, placeholder: &str, y: i32) -> ui::Text
 }
 
 pub fn build() -> InstallerApp {
+    let mut captions = Vec::new();
     let tc = ui::theme::colors();
     let win = ui::Window::new_with_flags(
         "Install anyOS",
@@ -223,27 +266,101 @@ pub fn build() -> InstallerApp {
         v
     });
     let welcome = &pages[Page::Welcome as usize];
-    center(welcome, "Welcome to anyOS", 40, 30, tc.text);
-    center(welcome, "Set up your computer in a few steps.", 88, 15, tc.text_secondary);
+    center(&mut captions, welcome, "Welcome to anyOS", 40, 30, tc.text);
+    center(
+        &mut captions,
+        welcome,
+        "Set up your computer in a few steps.",
+        88,
+        15,
+        tc.text_secondary,
+    );
     let overview = ui::Card::new();
-    overview.set_position(INSET, 142);
-    overview.set_size(INNER, 216);
+    overview.set_position(INSET, 138);
+    overview.set_size(INNER, 156);
     overview.set_color(tc.card_bg);
-    for (i, (glyph, title, caption)) in [
-        ("database", "Choose a drive", "Install on a disk or partition, or upgrade anyOS."),
-        ("user", "Create a local administrator", "Keep access to your computer even when offline."),
-        ("network", "Connect to work or school", "Optionally add Active Directory or LDAP after sign-in."),
-    ].iter().enumerate() {
-        let y = 12 + i as i32 * 68;
-        overview.add(&icon(glyph, 22, y + 13, 28, tc.accent));
-        overview.add(&text(title, 70, y + 2, INNER - 82, 16, tc.text));
-        overview.add(&text(caption, 70, y + 29, INNER - 82, 13, tc.text_secondary));
+    let lang = ui::DropDown::new("English|Deutsch|Français|Italiano|Schwizerdütsch");
+    lang.set_selected_index(0);
+    lang.on_selection_changed(|e| {
+        if (e.index as usize) < LANG_CODES.len() {
+            let a = app();
+            if a.page != Page::Welcome {
+                return;
+            }
+            LANGUAGE.store(e.index as u32, core::sync::atomic::Ordering::Release);
+            anyos_std::env::set("LANG", LANG_CODES[e.index as usize]);
+            anyos_std::i18n::init();
+            a.refresh_language();
+        }
+    });
+    use anyos_std::kbd;
+    let mut layouts = [kbd::LayoutInfo {
+        id: 0,
+        code: [0; 8],
+        label: [0; 4],
+    }; 32];
+    let count = kbd::list_layouts(&mut layouts) as usize;
+    let available = layouts.get(..count).unwrap_or_default();
+    let mut items = String::new();
+    let mut selected = 0;
+    for (i, l) in available.iter().enumerate() {
+        if i > 0 {
+            items.push('|');
+        }
+        if l.id == kbd::get_layout() {
+            selected = i as u32;
+        }
+        items.push_str(kbd::code_str(&l.code));
+    }
+    let keyboard = ui::DropDown::new(&items);
+    keyboard.set_selected_index(selected);
+    keyboard.set_enabled(!available.is_empty());
+    keyboard.on_selection_changed(move |e| {
+        if let Some(l) = layouts
+            .get(..count)
+            .and_then(|list| list.get(e.index as usize))
+        {
+            if kbd::set_layout(l.id) != 0 {
+                ui::MessageBox::show(
+                    ui::MessageBoxType::Warning,
+                    "Cannot change keyboard layout.",
+                    None,
+                );
+            }
+        }
+    });
+    for (title, y, control) in [
+        ("System language", 29, lang),
+        ("Keyboard layout", 97, keyboard),
+    ] {
+        let caption = text(title, 24, y + 7, 182, 15, tc.text);
+        captions.push((caption, title));
+        overview.add(&caption);
+        control.set_position(208, y);
+        control.set_size(INNER - 232, 32);
+        overview.add(&control);
     }
     welcome.add(&overview);
-    center(welcome, "Review your choices before the installer changes your drive.", 382, 13, tc.text_secondary);
+    center(
+        &mut captions,
+        welcome,
+        "Your keyboard selection applies immediately.",
+        318,
+        13,
+        tc.text_secondary,
+    );
+    center(
+        &mut captions,
+        welcome,
+        "You can change both settings after installation.",
+        341,
+        13,
+        tc.text_secondary,
+    );
 
     let license = &pages[Page::License as usize];
     heading(
+        &mut captions,
         license,
         "Software license",
         "Read the terms and select Agree to continue.",
@@ -258,6 +375,7 @@ pub fn build() -> InstallerApp {
 
     let destination = &pages[Page::Destination as usize];
     heading(
+        &mut captions,
         destination,
         "Where should anyOS go?",
         "Choose a disk or partition. You’ll confirm the destination later.",
@@ -270,8 +388,8 @@ pub fn build() -> InstallerApp {
     let more = button("Next", INSET + INNER as i32 - 90, 350, 90);
     destination.add(&prev);
     destination.add(&more);
-    let position = center(destination, "", 355, 13, tc.text_secondary);
-    let disk_hint = center(destination, "", 209, 14, tc.text_secondary);
+    let position = center(&mut captions, destination, "", 355, 13, tc.text_secondary);
+    let disk_hint = center(&mut captions, destination, "", 209, 14, tc.text_secondary);
     let corefs = check(
         destination,
         "Add a CoreFS partition (128 MiB, experimental)",
@@ -279,22 +397,44 @@ pub fn build() -> InstallerApp {
     );
     let account = &pages[Page::Account as usize];
     heading(
+        &mut captions,
         account,
         "Local administrator",
         "Sign in as root to manage this computer and recover access.",
     );
-    let pw_field1 = password(account, "Password", "At least 4 characters", 123);
-    let pw_field2 = password(account, "Confirm password", "Repeat your password", 211);
+    let pw_field1 = password(
+        &mut captions,
+        account,
+        "Password",
+        "At least 4 characters",
+        123,
+    );
+    let pw_field2 = password(
+        &mut captions,
+        account,
+        "Confirm password",
+        "Repeat your password",
+        211,
+    );
     let pw_error_label = text("", INSET, 285, INNER, 13, tc.destructive);
     account.add(&pw_error_label);
-    let directory = check(account, "Set up Active Directory or LDAP after first sign-in", 329);
-    account.add(&text(
-        "Settings will open once you sign in as root. You can also do this later.",
-        INSET, 365, INNER, 13, tc.text_secondary,
-    ));
+    let directory = check(
+        account,
+        "Set up Active Directory or LDAP after first sign-in",
+        329,
+    );
+    let hint = "Settings will open once you sign in as root. You can also do this later.";
+    let label = text(hint, INSET, 365, INNER, 13, tc.text_secondary);
+    account.add(&label);
+    captions.push((label, hint));
 
     let review = &pages[Page::Review as usize];
-    let review_title = heading(review, "", "Check the destination before continuing.");
+    let review_title = heading(
+        &mut captions,
+        review,
+        "",
+        "Check the destination before continuing.",
+    );
     let target = ui::Card::new();
     target.set_position(INSET, 130);
     target.set_size(INNER, 97);
@@ -313,25 +453,42 @@ pub fn build() -> InstallerApp {
     let progress = &pages[Page::Install as usize];
     let install_icon = icon("download", (BODY as i32 - 48) / 2, 86, 48, tc.accent);
     progress.add(&install_icon);
-    let install_title = center(progress, "Installing anyOS", 172, 26, tc.text);
-    let install_detail = center(progress, "", 226, 14, tc.text_secondary);
+    let install_title = center(
+        &mut captions,
+        progress,
+        "Installing anyOS",
+        172,
+        26,
+        tc.text,
+    );
+    let install_detail = center(&mut captions, progress, "", 226, 14, tc.text_secondary);
     let progress_bar = ui::ProgressBar::new(0);
     progress_bar.set_position(INSET, 279);
     progress_bar.set_size(INNER, 12);
     progress.add(&progress_bar);
-    let phase_label = center(progress, "Preparing installation…", 307, 14, tc.text);
-    let status_label = center(progress, "", 337, 13, tc.text_secondary);
+    let phase_label = center(
+        &mut captions,
+        progress,
+        "Preparing installation…",
+        307,
+        14,
+        tc.text,
+    );
+    let status_label = center(&mut captions, progress, "", 337, 13, tc.text_secondary);
 
     let footer_y = WIN_H as i32 - 54;
     let back = button("Back", WIN_W as i32 - INSET - 264, footer_y, 96);
     let next = button("Continue", WIN_W as i32 - INSET - 156, footer_y, 156);
     let show_log = button("View log", SIDE as i32 + INSET, footer_y, 100);
+    let advanced = button("Advanced…", SIDE as i32 + INSET, footer_y, 130);
+    win.add(&advanced);
     win.add(&back);
     win.add(&next);
     win.add(&show_log);
 
     InstallerApp {
         win,
+        captions,
         pages,
         steps,
         rows,
@@ -356,6 +513,8 @@ pub fn build() -> InstallerApp {
         install_title,
         install_icon,
         install_detail,
+        advanced,
+        editing: false,
         back,
         next,
         show_log,

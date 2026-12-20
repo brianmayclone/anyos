@@ -1723,6 +1723,7 @@ dependencies = [
  "libanyui_client",
  "libini_client",
  "libinstall",
+ "libvolume",
  "libzip_client",
 ]
 
@@ -2163,6 +2164,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libvirpipe"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
+]
+
+[[package]]
 name = "libvolume"
 version = "0.1.0"
 dependencies = [
@@ -2203,6 +2212,8 @@ dependencies = [
  "libtls",
  "libwxeui",
  "libzip_client",
+ "webpki-root-certs",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2315,6 +2326,7 @@ dependencies = [
  "libgpu",
  "liblxecore",
  "libsyscall",
+ "libvirpipe",
 ]
 
 [[package]]
@@ -3625,6 +3637,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webpki-root-certs"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "804f18a4ac2676ffb4e8b5b5fa9ae38af06df08162314f96a68d2a363e21a8ca"
+dependencies = [
+ "rustls-pki-types",
+]
+
+[[package]]
 name = "webpki-roots"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3802,6 +3823,7 @@ dependencies = [
  "libanyui_client",
  "libcompositor_client",
  "libfont_client",
+ "libvirpipe",
  "libwxeui",
 ]
 

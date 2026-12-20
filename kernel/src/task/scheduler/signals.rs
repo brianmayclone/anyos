@@ -227,7 +227,7 @@ pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: Sign
 
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
-        let idx = match sched.threads.iter().position(|t| t.tid == tid) {
+        let idx = match sched.find_idx(tid) {
             Some(i) => i,
             None => return false,
         };
@@ -286,10 +286,9 @@ pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: Sign
                 if sched.threads[idx].sleep_remaining > 0 {
                     let now = crate::arch::hal::timer_current_ticks();
                     let wake_at = now.wrapping_add(sched.threads[idx].sleep_remaining);
-                    sched.threads[idx].wake_at_tick = Some(wake_at);
                     sched.threads[idx].sleep_remaining = 0;
                     sched.threads[idx].state.set(ThreadState::Blocked);
-                    super::note_sleeper_deadline(wake_at);
+                    super::arm_sleeper(&mut sched.threads[idx], wake_at);
                     crate::serial_verbose_println!(
                         "Signal {}: continued T{} (re-sleeping)",
                         sig,
@@ -325,7 +324,7 @@ pub fn send_sigchld_to_thread(tid: u32, child_pid: u32, status: u32) -> bool {
 
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
-        if let Some(thread) = sched.threads.iter_mut().find(|thread| thread.tid == tid) {
+        if let Some(thread) = sched.thread_by_tid_mut(tid) {
             queue_signal(
                 thread,
                 crate::ipc::signal::SIGCHLD,
@@ -644,7 +643,7 @@ pub fn set_thread_parent_tid(tid: u32, parent: u32) {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
-        if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+        if let Some(thread) = sched.thread_by_tid_mut(tid) {
             thread.parent_tid = parent;
         }
     }
@@ -656,7 +655,7 @@ pub fn set_thread_parent_tid(tid: u32, parent: u32) {
 pub fn detach_child(parent_tid: u32, child_tid: u32) -> u32 {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
-        if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == child_tid) {
+        if let Some(thread) = sched.thread_by_tid_mut(child_tid) {
             if thread.parent_tid == parent_tid {
                 thread.parent_tid = 0;
                 return 0;
@@ -682,7 +681,7 @@ pub fn current_parent_tid() -> u32 {
 pub fn set_thread_signals(tid: u32, signals: crate::ipc::signal::SignalState) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
-        if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+        if let Some(thread) = sched.thread_by_tid_mut(tid) {
             // Fork child inherits handler table and blocked mask, but pending signals are cleared
             thread.signals.altstack = signals.altstack;
             thread.signals.handlers = signals.handlers;
@@ -726,7 +725,7 @@ pub fn thread_exists(tid: u32) -> bool {
 pub fn get_thread_parent_tid(tid: u32) -> u32 {
     let guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_ref() {
-        if let Some(thread) = sched.threads.iter().find(|t| t.tid == tid) {
+        if let Some(thread) = sched.thread_by_tid(tid) {
             return thread.parent_tid;
         }
     }
@@ -768,7 +767,7 @@ pub fn stop_current_thread(sig: u32) {
 pub fn is_thread_stopped(tid: u32) -> bool {
     let guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_ref() {
-        if let Some(thread) = sched.threads.iter().find(|t| t.tid == tid) {
+        if let Some(thread) = sched.thread_by_tid(tid) {
             return thread.state == ThreadState::Stopped;
         }
     }

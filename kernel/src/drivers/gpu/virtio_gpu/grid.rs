@@ -207,7 +207,7 @@ impl VirtioGpu {
         self.next_resource_id = sid.checked_add(1)?;
         let words = packets(job, sid)?;
         let ctx = self.contexts.next_id()?;
-        if !self.cmd_ctx_create(ctx) {
+        if !self.cmd_ctx_create(ctx, 0) {
             return None;
         }
         if !self.cmd_resource_create_3d(sid, 0, 64, 1 << 14, job.bytes() as u32, 1, 1, 1, 0, 0, 0) {

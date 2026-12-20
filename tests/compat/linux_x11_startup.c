@@ -21,6 +21,14 @@ static int sync_display(xcb_connection_t *c) {
 static int connect_and_sync(void) {
     xcb_connection_t *c = xcb_connect(NULL, NULL);
     int status = sync_display(c);
+    // SDL resets the screensaver during active gameplay. Reject invalid
+    // modes with BadValue, and leave the display connection usable.
+    for (unsigned mode = 0; !status && mode <= 2; mode++) {
+        xcb_generic_error_t *e = xcb_request_check(c, xcb_force_screen_saver_checked(c, mode));
+        if (mode == 2 ? (!e || e->error_code != XCB_VALUE) : e != NULL)
+            status = 7;
+        free(e);
+    }
     xcb_disconnect(c);
     return status;
 }
@@ -32,6 +40,56 @@ static xcb_window_t map_view(xcb_connection_t *c) {
                       XCB_WINDOW_CLASS_INPUT_OUTPUT, s->root_visual, 0, NULL);
     xcb_map_window(c, win);
     return sync_display(c) ? XCB_NONE : win;
+}
+
+static xcb_atom_t find_atom(xcb_connection_t *c, const char *name) {
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(
+        c, xcb_intern_atom(c, 1, strlen(name), name), NULL);
+    xcb_atom_t atom = r ? r->atom : XCB_NONE;
+    free(r);
+    return atom;
+}
+
+static int fullscreen_window(void) {
+    xcb_connection_t *c = xcb_connect(NULL, NULL);
+    if (sync_display(c))
+        return 2;
+    xcb_screen_t *s = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+    xcb_atom_t state = find_atom(c, "_NET_WM_STATE");
+    xcb_atom_t fullscreen = find_atom(c, "_NET_WM_STATE_FULLSCREEN");
+    xcb_window_t win = map_view(c);
+    if (!state || !fullscreen || !win)
+        return 15;
+    for (int enter = 1; enter >= 0; --enter) {
+        xcb_client_message_event_t event = {
+            .response_type = XCB_CLIENT_MESSAGE, .window = win, .type = state,
+            .format = 32, .data.data32 = {enter, fullscreen, 0, 1, 0}
+        };
+        xcb_send_event(c, 0, s->root,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&event);
+        xcb_flush(c);
+        // Wait for the compositor confirmation, not just X11 request parsing.
+        int ok = 0;
+        for (int i = 0; !ok && i < 80; ++i) {
+            usleep(50000);
+            xcb_get_geometry_reply_t *g =
+                xcb_get_geometry_reply(c, xcb_get_geometry(c, win), NULL);
+            xcb_get_property_reply_t *r = xcb_get_property_reply(c,
+                xcb_get_property(c, 0, win, state, XCB_ATOM_ATOM, 0, 16), NULL);
+            ok = g && g->width == (enter ? s->width_in_pixels : 200) &&
+                 g->height == (enter ? s->height_in_pixels : 125) &&
+                 r && r->format == 32 && r->value_len == (unsigned)enter &&
+                 (!enter || *(xcb_atom_t *)xcb_get_property_value(r) == fullscreen);
+            free(g);
+            free(r);
+        }
+        if (!ok)
+            return enter ? 16 : 17;
+    }
+    xcb_disconnect(c);
+    puts("LXE_X11_FULLSCREEN_OK");
+    return 0;
 }
 
 static int argb_window(void) {
@@ -145,6 +203,8 @@ int main(int argc, char **argv) {
         return 42;
     if (!strcmp(argv[1], "many"))
         return concurrent_displays();
+    if (!strcmp(argv[1], "fullscreen"))
+        return fullscreen_window();
     if (!strcmp(argv[1], "argb"))
         return argb_window();
     if (!strcmp(argv[1], "delay")) {

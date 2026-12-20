@@ -27,10 +27,13 @@ def build_probes(work, sip_only):
         for name in ("modeless", "hooks", "toolbar", "placement"):
             build(name, work / f"{name}.exe")
             names.append(name)
+        build("plugin32", work)
+        names.append("plugin32")
         build("strings32", work / "strings32.exe")
+        build("strings32", work / "fixed32.exe", "fixed32")
         build("strings32", work / "strings64.exe", "x64")
         build("tabs", work / "tabs32.exe", work / "tabs64.exe")
-        names.extend(["strings32", "strings64", "tabs32", "tabs64"])
+        names.extend(["strings32", "fixed32", "strings64", "tabs32", "tabs64"])
     return [(work / f"{name}.exe", f"/System/bin/{name}.exe") for name in names]
 
 
@@ -46,9 +49,12 @@ def main():
         work = Path(tmp)
         probes = build_probes(work, args.sip_only)
         disk = work / "wxe.qcow2"
-        overlay(ROOT / "clean", disk, probes)
+        plugins = [] if args.sip_only else ["plugin32.dll", "reject32.dll"]
+        overlay(ROOT / "clean", disk, probes + [(work / dll, "/System/bin/" + dll) for dll in plugins])
         with boot(args, disk, fresh=True) as guest:
             guest.command("wxe setup")
+            for dll in plugins:
+                guest.command(f"cp /system/bin/{dll} /system/var/wxe/drive_c/{dll}")
             for _, path in probes:
                 output = guest.command("wxe run " + path.lower())
                 check(re.search(rb"wxe run: process \d+ exited with 0\b", output),

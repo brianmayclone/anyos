@@ -22,6 +22,12 @@ static int version(u32 *out, int wide) {
 int WIN(GetVersionExW, 4) GetVersionExW(u32 *out) { return version(out, 1); }
 int WIN(GetVersionExA, 4) GetVersionExA(u32 *out) { return version(out, 0); }
 u32 WIN(RtlGetVersion, 4) RtlGetVersion(u32 *out) { return version(out, 1) ? 0 : 0xc000000d; }
+u32 WIN(GetVersion, 0) GetVersion(void) {
+    u32 info[69] = { sizeof info };
+    if (!version(info, 1))
+        return 0;
+    return (info[1] & 255) | ((info[2] & 255) << 8) | ((info[3] & 0x7fff) << 16);
+}
 u32 WIN(GetACP, 0) GetACP(void) { return 65001; }
 u32 WIN(GetOEMCP, 0) GetOEMCP(void) { return GetACP(); }
 #include "codepage_info.h"

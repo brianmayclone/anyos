@@ -32,10 +32,9 @@ int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t menu) {
     return 0;
 }
 
-#ifdef _M_X64
 // Store generation and command flags together so a stale menu cannot
 // mutate a newly allocated slot. Ordinary empty menus have no such entry.
-static uint64_t system_state[256];
+static _Alignas(8) uint64_t system_state[256];
 static const u32 commands[] = {0xf120, 0xf010, 0xf000, 0xf020, 0xf030, 0, 0xf060};
 #define COMMANDS (sizeof commands / sizeof commands[0])
 
@@ -47,46 +46,57 @@ void wxe_init_system_menu(uintptr_t menu, u32 style) {
     if (!(style & 0x40000) || (style & 0x21000000)) state |= 3 << 4;
     if (!(style & 0x20000) || (style & 0x20000000)) state |= 3 << 6;
     if (!(style & 0x10000) || (style & 0x01000000)) state |= 3 << 8;
-    __atomic_store_n(&system_state[menu & 255], (menu << 32) | state, __ATOMIC_RELEASE);
+    __atomic_store_n(&system_state[menu & 255], ((uint64_t)menu << 32) | state, __ATOMIC_RELEASE);
 }
 
-static int is_system_menu(uintptr_t menu) {
-    return (__atomic_load_n(&system_state[menu & 255], __ATOMIC_ACQUIRE) >> 32) == menu;
+// Keep original command flags in the low 14 bits. Bits 16..22 mark
+// deleted entries. Resolve positions only among the surviving entries.
+static unsigned menu_index(u32 state, u32 item, int by_position) {
+    for (unsigned i = 0; i < COMMANDS; ++i) {
+        if (state & (1u << (16 + i))) continue;
+        if (by_position ? item-- == 0 : commands[i] == item) return i;
+    }
+    return COMMANDS;
 }
-
 u32 WIN(GetMenuItemID, 8) GetMenuItemID(uintptr_t menu, int index) {
-    if (IsMenu(menu) && is_system_menu(menu) && (u32)index < COMMANDS)
-        return commands[index];
-    return ~0u;
+    if (!IsMenu(menu)) return ~0u;
+    uint64_t state = __atomic_load_n(&system_state[menu & 255], __ATOMIC_ACQUIRE);
+    if ((state >> 32) != menu) return ~0u;
+    unsigned i = menu_index((u32)state, (u32)index, 1);
+    return i < COMMANDS ? commands[i] : ~0u;
 }
 
-int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t menu, u32 command, u32 flags) {
-    if (!IsMenu(menu)) return -1;
-    unsigned index = command;
-    if (!(flags & 0x400))
-        for (index = 0; index < COMMANDS && commands[index] != command; ++index) {}
-    if (index >= COMMANDS) return -1;
-    unsigned shift = 2 * index;
+static int update_command(uintptr_t menu, u32 command, u32 flags, int remove) {
+    if (!IsMenu(menu)) { SetLastError(1401); return -1; }
     uint64_t *slot = &system_state[menu & 255];
     uint64_t old = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     while ((old >> 32) == menu) {
-        uint64_t next = (old & ~((uint64_t)3 << shift)) | ((flags & 3) << shift);
+        unsigned index = menu_index((u32)old, command, flags & 0x400);
+        if (index >= COMMANDS) break;
+        unsigned shift = 2 * index;
+        uint64_t next = remove ? old | (1u << (16 + index))
+            : (old & ~((uint64_t)3 << shift)) | ((flags & 3) << shift);
         if (__atomic_compare_exchange_n(slot, &old, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
             return (old >> shift) & 3;
     }
+    SetLastError(1456); // ERROR_MENU_ITEM_NOT_FOUND
     return -1;
 }
-#endif
 
+int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t menu, u32 command, u32 flags) {
+    return update_command(menu, command, flags, 0);
+}
+int WIN(DeleteMenu, 12) DeleteMenu(uintptr_t menu, u32 command, u32 flags) {
+    return update_command(menu, command, flags, 1) != -1;
+}
 int WIN(GetMenuItemCount, 4) GetMenuItemCount(uintptr_t menu) {
-    if (IsMenu(menu)) {
-#ifdef _M_X64
-        if (is_system_menu(menu)) return COMMANDS;
-#endif
-        return 0;
-    }
-    SetLastError(1401);
-    return -1;
+    if (!IsMenu(menu)) { SetLastError(1401); return -1; }
+    uint64_t state = __atomic_load_n(&system_state[menu & 255], __ATOMIC_ACQUIRE);
+    if ((state >> 32) != menu) return 0;
+    int count = 0;
+    for (unsigned i = 0; i < COMMANDS; ++i)
+        if (!(state & (1u << (16 + i)))) ++count;
+    return count;
 }
 
 #ifdef _M_X64

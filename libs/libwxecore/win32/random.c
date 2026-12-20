@@ -10,7 +10,7 @@ DISPATCH_IMPORT u32 WxeRandomStrong(void *, u32);
 #endif
 DISPATCH_IMPORT int *_errno(void);
 
-uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+int WIN(ProcessPrng, 8) ProcessPrng(void *buffer, size_t size) {
     uintptr_t start = (uintptr_t)buffer;
     if (size && (!start || size - 1 > UINTPTR_MAX - start))
         return 0;
@@ -24,6 +24,10 @@ uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
     return 1;
 }
 
+uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+    return ProcessPrng(buffer, size);
+}
+
 CRT int rand_s(u32 *out) {
     if (!out)
         return *_errno() = 22;
@@ -33,3 +37,23 @@ CRT int rand_s(u32 *out) {
     }
     return 0;
 }
+
+#ifndef _M_IX86
+// The traditional CRT generator is repeatable and unrelated to rand_s.
+// Encode the initial seed of 1 as zero in the Win64 per-thread TEB page,
+// immediately after the CRT calendar buffer.
+static u32 *crt_seed(void) {
+    uintptr_t teb;
+    __asm__("movq %%gs:0x30, %0" : "=r"(teb));
+    return (u32 *)(teb + 0xfa4);
+}
+
+CRT void srand(u32 seed) { *crt_seed() = seed ^ 1u; }
+
+CRT int rand(void) {
+    u32 *stored = crt_seed();
+    u32 value = (*stored ^ 1u) * 214013u + 2531011u;
+    *stored = value ^ 1u;
+    return (value >> 16) & 0x7fff;
+}
+#endif

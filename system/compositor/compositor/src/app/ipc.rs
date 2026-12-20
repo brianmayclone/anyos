@@ -1,6 +1,7 @@
 //! Compositor IPC command handling.
 
 use anyos_std::ipc;
+
 use anyos_std::Vec;
 
 use crate::config;
@@ -172,6 +173,17 @@ pub(crate) fn handle_ipc_commands(
                 }
                 i += 1;
             }
+            ipc_protocol::CMD_REFRESH_MOTION => {
+                let mode = libconf_schema::profile("compositor")
+                    .read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
+                acquire_lock();
+                let desktop = unsafe { desktop_ref() };
+                desktop.frame_budget.set_mode(mode);
+                desktop.compositor.glass.set_motion(desktop.frame_budget.controls_enabled());
+                release_lock();
+                signal_render();
+                i += 1;
+            }
             ipc_protocol::CMD_SET_FONT_SMOOTHING => {
                 let new_mode = cmd[1].min(2);
                 let old_mode = desktop::theme::read_font_smoothing();
@@ -287,6 +299,7 @@ pub(crate) fn handle_ipc_commands(
                         | ipc_protocol::CMD_RESIZE_SHM
                         | ipc_protocol::CMD_LIST_WINDOW_TIDS
                         | ipc_protocol::CMD_SET_THEME
+                        | ipc_protocol::CMD_REFRESH_MOTION
                         | ipc_protocol::CMD_SET_FONT_SMOOTHING
                         | ipc_protocol::CMD_SET_SCALE => break,
                         _ => {}

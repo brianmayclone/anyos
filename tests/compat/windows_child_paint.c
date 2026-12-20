@@ -16,6 +16,10 @@ API int EnumChildWindows(H, Enumerator, H);
 API H ChildWindowFromPoint(H, uint64_t);
 API H WindowFromPoint(uint64_t);
 API int ClientToScreen(H, int *);
+API H SetParent(H, H);
+API H GetParent(H);
+API H GetFocus(void);
+API H SetFocus(H);
 API H ChildWindowFromPointEx(H, uint64_t, U);
 API int EnumWindows(Enumerator, H);
 API int EnumThreadWindows(U, Enumerator, H);
@@ -31,7 +35,11 @@ API int CloseHandle(H);
 API int AttachThreadInput(U, U, int);
 API int MoveWindow(H, int, int, int, int, int);
 API int SetWindowPos(H, H, int, int, int, int, U);
+API int ShowWindow(H, int);
+API int IsWindowVisible(H);
+API H GetWindowLongPtrW(H, int);
 API int GetClientRect(H, int *);
+API int GetWindowRect(H, int *);
 API H GetDC(H);
 API int GetScrollRange(H, U, int *, int *);
 API int SetScrollRange(H, U, int, int, int);
@@ -45,6 +53,86 @@ API int GetDeviceCaps(H, int);
 API int InvalidateRect(H, const int *, int);
 API int PeekMessageW(void *, H, U, U, U);
 API H DispatchMessageW(const void *);
+#ifdef TEST_KEYBOARD
+API int TranslateMessage(const void *);
+API short GetKeyState(int);
+API int GetKeyboardState(unsigned char *);
+API int PostMessageW(H, U, H, H);
+static int key_is_down(int down) {
+    unsigned char keys[256];
+    return GetKeyboardState(keys) && keys['A'] == (down ? 0x80 : 0) &&
+           (GetKeyState('A') < 0) == down;
+}
+#ifdef TEST_CAPS_LOCK
+// Toggle Caps Lock twice before sending the two normal A keystrokes.
+static void wait_caps(int expected) {
+    for (U i = 0; i < 400; ++i) {
+        unsigned char keys[256];
+        if (GetKeyboardState(keys) && keys[0x14] == expected &&
+            (GetKeyState(0x14) & 1) == expected) return;
+        Sleep(20);
+    }
+    ExitProcess(36 + expected);
+}
+#endif
+#ifdef TEST_UNICODE
+API int TextOutW(H, int, int, const W *, int);
+// On the German layout, send ä, ö, ü, ß, AltGr+E, then the two A keys.
+static void unicode_probe(H expected) {
+    static const unsigned short chars[] = {0xe4, 0xf6, 0xfc, 0xdf, 0x20ac};
+    U seen = 0, released = 0;
+    W received[5];
+    for (U attempts = 0; attempts < 1200 && (seen < 5 || released < 5); ++attempts) {
+        H message[6];
+        if (!PeekMessageW(message, 0, 0x100, 0x102, 1)) {
+            Sleep(10);
+            continue;
+        }
+        if (message[0] != expected) ExitProcess(42);
+        if (message[1] == 0x100) TranslateMessage(message);
+        if (message[1] == 0x101 && message[2] == 0xe7) ++released;
+        if (message[1] == 0x102) {
+            if (seen >= 5 || message[2] != chars[seen]) ExitProcess(50 + seen);
+            received[seen++] = message[2];
+        }
+    }
+    if (seen != 5) ExitProcess(60 + seen);
+    if (released != 5 || GetKeyState(0xe7) < 0) ExitProcess(70 + released);
+    H dc = GetDC(expected);
+    if (!dc || !TextOutW(dc, 2, 4, received, 5) || !ReleaseDC(expected, dc)) ExitProcess(43);
+}
+#endif
+// Send a single A key after the green child appears. The native key
+// and translated character must stay with the moved window. Send A again
+// after it is destroyed to verify routing returns to the root.
+static void key_probe(H expected) {
+    H posted[6];
+    if (!PostMessageW(expected, 0x100, 'A', 1) ||
+        !PeekMessageW(posted, expected, 0x100, 0x100, 1) || !key_is_down(0)) ExitProcess(32);
+    U seen = 0;
+    for (U attempts = 0; attempts < 800 && seen != 7; ++attempts) {
+        H message[6];
+        if (!PeekMessageW(message, 0, 0x100, 0x102, 0)) {
+            Sleep(10);
+            continue;
+        }
+        if (!key_is_down((seen & 3) == 1) ||
+            !PeekMessageW(message, 0, 0x100, 0x102, 1)) ExitProcess(33);
+        if (message[0] != expected) ExitProcess(29);
+        if (message[1] == 0x100 && message[2] == 'A') {
+            if (!key_is_down(1)) ExitProcess(34);
+            seen |= 1;
+            if (!TranslateMessage(message)) ExitProcess(30);
+        }
+        if (message[1] == 0x101 && message[2] == 'A') {
+            if (!key_is_down(0)) ExitProcess(35);
+            seen |= 2;
+        }
+        if (message[1] == 0x102 && message[2] == 'a') seen |= 4;
+    }
+    if (seen != 7) ExitProcess(31);
+}
+#endif
 API H BeginPaint(H, void *);
 API int EndPaint(H, const void *);
 API H CreateSolidBrush(U);
@@ -107,13 +195,101 @@ static H __stdcall proc(H hwnd, U message, H w, H l) {
     }
     return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
 }
+#ifdef TEST_MOUSE
+typedef struct { U size, flags; H h; U timeout; } MouseRequest;
+API int TrackMouseEvent(MouseRequest *);
+API int GetCursorPos(int *);
+static void check_tracking(H root) {
+    H msg[8];
+    int p[2];
+    // The guest runner moves a real pointer into and then out of the root.
+    for (U j=0; !PeekMessageW(msg,root,0x200,0x200,1); ++j) {
+        if (j == 500) ExitProcess(71);
+        Sleep(10);
+    }
+    if (!GetCursorPos(p)) ExitProcess(72);
+    MouseRequest track = {sizeof(track),3,root,70};
+    MouseRequest query = {sizeof(query),0x40000000,0,0};
+    if (!TrackMouseEvent(&track) || !TrackMouseEvent(&query) || query.h != root ||
+        query.flags != 3 || query.timeout != 70) ExitProcess(73);
+    track.flags = 0x80000001;
+    if (!TrackMouseEvent(&track)) ExitProcess(74);
+    Sleep(90);
+    if (PeekMessageW(msg,root,0x2a1,0x2a1,1)) ExitProcess(75);
+    track.flags = 1;
+    if (!TrackMouseEvent(&track)) ExitProcess(76);
+    Sleep(90);
+    if (!PeekMessageW(msg,root,0x2a1,0x2a1,1) || PeekMessageW(msg,root,0x2a1,0x2a1,1))
+        ExitProcess(77);
+    for (U j=0; !PeekMessageW(msg,root,0x2a3,0x2a3,1); ++j) {
+        if (j == 500) ExitProcess(78);
+        Sleep(10);
+    }
+    if (PeekMessageW(msg,root,0x2a3,0x2a3,1)) ExitProcess(79);
+    query.flags = 0x40000000;
+    if (!TrackMouseEvent(&query) || query.h || query.flags) ExitProcess(80);
+    DestroyWindow(root);
+    ExitProcess(0);
+}
+#endif
+
+#ifdef TEST_PRINT
+API H SendMessageW(H,U,H,H);
+API H CreateCompatibleDC(H);
+API H CreateDIBSection(H,const U *,U,U **,H,U);
+API H SelectObject(H,H);
+API U SetTextColor(H,U);
+API U GetTextColor(H);
+API int IntersectClipRect(H,int,int,int,int);
+API int DeleteDC(H);
+
+static void check_print(H root, H module, const W *name) {
+    H edit = CreateWindowExW(0,(H)name,L"Grüße €",0x40000000,0,0,120,24,root,12,module,0);
+    H dc = CreateCompatibleDC(0);
+    U header[10] = {40,120,(U)-24,0x200001};
+    U *bits = NULL;
+    H bmp = CreateDIBSection(dc,header,0,&bits,0,0);
+    if (!edit || !dc || !bmp || !bits || !SelectObject(dc,bmp) ||
+        IntersectClipRect(dc,0,0,108,24) != 2) ExitProcess(81);
+    SetTextColor(dc,0x123456);
+    for (U i=0;i<120*24;i++) bits[i]=0x123456;
+    SendMessageW(edit,0x317,dc,5);
+    if (bits[0]!=0x123456) ExitProcess(82);
+    for (U m=0x317; m<=0x318; ++m) {
+        for (U i=0;i<120*24;i++) bits[i]=0x123456;
+        SendMessageW(edit,m,dc,m==0x317 ? 12 : 0);
+        U ink=0;
+        for (U i=0;i<120*24;i++) {
+            U rgb=bits[i]&0xffffff;
+            if (i%120>=108) {
+                if (rgb!=0x123456) ExitProcess(83);
+            } else if (rgb==0x123456) ExitProcess(84);
+            else if (rgb!=0xffffff) ink++;
+        }
+        if (ink<8 || ink>=108*24 || GetTextColor(dc)!=0x123456) ExitProcess(85);
+    }
+    if (!DeleteDC(dc) || !DeleteObject(bmp)) ExitProcess(86);
+    DestroyWindow(edit);
+}
+#endif
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"PaintTest", 0};
     U atom = RegisterClassExW(wc);
-    H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 0, 0, 320, 100, 0, 0, module, 0);
+    H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
+#ifdef TEST_PRINT
+    check_print(root,module,L"EDIT");
+    check_print(root,module,L"RichEdit20W");
+    check_print(root,module,L"RICHEDIT50W");
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
+#ifdef TEST_MOUSE
+    check_tracking(root);
+#endif
     host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
     if (!host) ExitProcess(9);
     child = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
@@ -126,7 +302,7 @@ void mainCRTStartup(void) {
     suppress = 0;
     if (!SetWindowPos(host, 0, 10, 10, 200, 80, 0x414) ||
         changes != 1 || sizes != 1 || moves != 1 ||
-        !GetClientRect(child, bounds) || bounds[2] != 200 || bounds[3] != 80)
+        !GetClientRect(child, bounds) || bounds[0] || bounds[1] || bounds[2] != 200 || bounds[3] != 80)
         ExitProcess(11);
     if (!MoveWindow(host, 10, 10, 200, 80, 1) || changes != 2 || sizes != 1 || moves != 1 ||
         !MoveWindow(host, 11, 10, 200, 80, 1) || sizes != 1 || moves != 2 ||
@@ -169,6 +345,15 @@ void mainCRTStartup(void) {
         if (paints != i)
             ExitProcess(7);
     }
+    // Paint the parent for the first time after the red child. Its blue
+    // frame should surround the child, never obscure the child pixels.
+    if (!MoveWindow(child, 5, 6, 160, 54, 1)) ExitProcess(24);
+    H blue = CreateSolidBrush(0xff0000);
+    int parent_rect[4] = {0, 0, 200, 80};
+    dc = GetDC(host);
+    if (!dc || !blue || !FillRect(dc, parent_rect, blue) ||
+        !DeleteObject(blue) || !ReleaseDC(host, dc)) ExitProcess(25);
+    Sleep(2000);
     for (U i = 0; i < 100 && GetActiveWindow() != root; ++i) Sleep(10);
     if (GetActiveWindow() != root || SetActiveWindow(root) != root ||
         SetActiveWindow(child) || GetLastError() != 1400 ||
@@ -188,6 +373,63 @@ void mainCRTStartup(void) {
         !EnumChildWindows(root, enumerate, 2) || seen != 6 ||
         !EnumChildWindows(host, enumerate, replacement) || seen != 7)
         ExitProcess(15);
+    // Transfer an older child to a newer sibling. Its original parent
+    // must no longer own it, including after destruction.
+    H panel = CreateWindowExW(0, atom, NULL, 0x50000000, 220, 10, 90, 75,
+                             root, 101, module, 0);
+    int from[2] = {0, 0}, to[2] = {0, 0};
+    if (!IsWindowVisible(replacement)) ExitProcess(38);
+    ShowWindow(replacement, 0);
+    if (IsWindowVisible(replacement) || (GetWindowLongPtrW(replacement, -16) & 0x10000000) ||
+        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x57) || !IsWindowVisible(replacement) ||
+        !(GetWindowLongPtrW(replacement, -16) & 0x10000000) ||
+        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x97) || IsWindowVisible(replacement) ||
+        (GetWindowLongPtrW(replacement, -16) & 0x10000000))
+        ExitProcess(39);
+    ShowWindow(replacement, 5);
+    if (!IsWindowVisible(replacement)) ExitProcess(40);
+    SetFocus(replacement);
+    if (!panel || GetFocus() != replacement || !ClientToScreen(replacement, from) ||
+        SetParent(replacement, panel) != host || GetParent(replacement) != panel ||
+        !ClientToScreen(replacement, to) || from[0] != to[0] || from[1] != to[1] ||
+        SetParent(panel, replacement) || GetParent(panel) != root ||
+        !DestroyWindow(host) || GetFocus() != replacement ||
+        !MoveWindow(replacement, 4, 5, 70, 32, 1)) ExitProcess(26);
+    // Moving an ancestor must change the root-relative position of a
+    // reparented child, even when the child receives no direct resize.
+    int origin[2] = {0, 0};
+    if (!ClientToScreen(root, origin) || !GetWindowRect(replacement, bounds) ||
+        bounds[0] != origin[0]+224 || bounds[1] != origin[1]+15 ||
+        bounds[2]-bounds[0] != 70 || bounds[3]-bounds[1] != 32 ||
+        !MoveWindow(panel, 210, 8, 90, 75, 1)) ExitProcess(41);
+    for (int i = 0; i < 32; ++i) {
+        int p[2] = {1, 2};
+        if (!ClientToScreen(replacement, p) || !GetWindowRect(replacement, bounds) ||
+            bounds[0] != origin[0]+214 || bounds[1] != origin[1]+13 ||
+            p[0] != bounds[0]+1 || p[1] != bounds[1]+2) ExitProcess(42);
+    }
+    if (!MoveWindow(panel, 220, 10, 90, 75, 1)) ExitProcess(43);
+    dc = GetDC(replacement);
+    H green = CreateSolidBrush(0xff00);
+    if (!dc || !green || !FillRect(dc, parent_rect, green) || !DeleteObject(green) ||
+        !ReleaseDC(replacement, dc)) ExitProcess(27);
+#ifdef TEST_KEYBOARD
+#ifdef TEST_CAPS_LOCK
+    wait_caps(1);
+    wait_caps(0);
+#endif
+#ifdef TEST_UNICODE
+    unicode_probe(replacement);
+#endif
+    key_probe(replacement);
+#else
+    Sleep(2000);
+#endif
+    if (!DestroyWindow(panel) || GetParent(replacement) || GetFocus() == replacement ||
+        GetDC(replacement) || IsWindowVisible(replacement)) ExitProcess(28);
+#ifdef TEST_KEYBOARD
+    key_probe(root);
+#endif
     DestroyWindow(root);
     ExitProcess(0);
 }

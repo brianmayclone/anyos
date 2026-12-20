@@ -34,6 +34,7 @@ pub(crate) struct Glass {
     dark: bool,
     mode: u32,
     published: Option<u32>,
+    reduce_motion: bool,
     blur: u32,
     refresh: bool,
     last_check: Option<u32>,
@@ -184,8 +185,16 @@ impl Glass {
         }
     }
 
+    pub(crate) fn set_motion(&mut self, enabled: bool) {
+        if self.reduce_motion != !enabled {
+            self.reduce_motion = !enabled;
+            self.publish(self.published.unwrap_or(0) & 3);
+        }
+    }
+
     // This word is a UI hint only. The render path never trusts it.
     fn publish(&mut self, state: u32) {
+        let state = state | ((self.reduce_motion as u32) << 2);
         if self.published != Some(state)
             && anyos_std::dll::set_dll_u32(0x0400_0000, 0x1C, state) == 0
         {

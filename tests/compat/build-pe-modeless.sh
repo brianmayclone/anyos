@@ -12,11 +12,12 @@ imports() {
     } > "$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree
-imports user32 DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
+imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree GetLastError
+imports user32 SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
+    SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked ChangeWindowMessageFilterEx \
     SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \
-    GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem
+    GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem DeleteMenu
 imports comctl32 SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc
 cat >"$work/test.rc" <<EOF
 77 DIALOGEX 0,0,140,80
@@ -25,6 +26,7 @@ CAPTION "Modeless"
 FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON "OK", 10, 10, 10, 60, 16
+    AUTOCHECKBOX "Check", 11, 10, 34, 60, 16
 END
 EOF
 llvm-rc /fo "$work/test.res" "$work/test.rc"

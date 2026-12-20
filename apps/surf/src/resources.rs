@@ -135,33 +135,6 @@ fn mark_image_requested(tab_index: usize, request_key: &str, src: &str) -> bool 
     should_submit
 }
 
-fn inline_svg_cache_matches(tab_index: usize, node_id: usize, content_hash: u64) -> bool {
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return false;
-    }
-    st.tabs[tab_index]
-        .inline_svg_cache
-        .iter()
-        .any(|entry| entry.node_id == node_id && entry.content_hash == content_hash)
-}
-
-fn remember_inline_svg_cache(tab_index: usize, node_id: usize, content_hash: u64) {
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return;
-    }
-    let cache = &mut st.tabs[tab_index].inline_svg_cache;
-    if let Some(entry) = cache.iter_mut().find(|entry| entry.node_id == node_id) {
-        entry.content_hash = content_hash;
-    } else {
-        cache.push(crate::tab::InlineSvgCacheEntry {
-            node_id,
-            content_hash,
-        });
-    }
-}
-
 pub(crate) fn resolve_css_resource_urls(css: &str, css_url: &crate::http::Url) -> String {
     let bytes = css.as_bytes();
     let mut out = String::with_capacity(css.len());
@@ -498,11 +471,12 @@ fn latin1_to_utf8(bytes: &[u8]) -> String {
 /// each external stylesheet is applied and the layout refreshed as it arrives,
 /// giving a progressive-rendering effect without blocking the UI thread.
 pub(crate) fn queue_stylesheets(
-    dom: &libwebview::dom::Dom,
+    tab: &mut crate::tab::TabState,
     base_url: &crate::http::Url,
     tab_index: usize,
 ) -> usize {
-    let generation = crate::net_worker::current_generation();
+    let Some(dom) = tab.webview.dom() else { return 0 };
+    let generation = tab.load_state.generation;
     let mut count = 0u32;
 
     for (i, node) in dom.nodes.iter().enumerate() {
@@ -519,9 +493,15 @@ pub(crate) fn queue_stylesheets(
                 continue;
             }
             if let Some(href) = dom.attr(i, "href") {
-                if !href.is_empty() {
+                if !href.is_empty() && node.parent.is_some() {
+                    if tab.stylesheet_links.iter().any(|(id, url)| *id == i && url == href) {
+                        continue;
+                    }
+                    tab.stylesheet_links.retain(|(id, _)| *id != i);
+                    tab.stylesheet_links.push((i, String::from(href)));
                     let css_url = crate::http::resolve_url(base_url, href);
                     crate::net_worker::submit(crate::net_worker::FetchRequest::Css {
+                        source_order: vec![i, usize::MAX],
                         tab_index,
                         href: crate::ui::format_url(&css_url),
                         url: css_url,
@@ -1172,14 +1152,7 @@ pub(crate) fn queue_images(
         let st = crate::state();
         if tab_index < st.tabs.len() {
             let webview = &st.tabs[tab_index].webview;
-            for i in 0..dom.nodes.len() {
-                let Some(style) = webview.resolved_style_ref(i) else {
-                    continue;
-                };
-                let bg_src = match &style.background_image {
-                    libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
-                    _ => continue,
-                };
+            for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
                 if bg_src.starts_with("data:") {
                     if webview.has_decoded_image(bg_src)
                         || st.tabs[tab_index]
@@ -1190,18 +1163,16 @@ pub(crate) fn queue_images(
                     {
                         continue;
                     }
-                    bg_data_uri_decodes.push(bg_src.clone());
+                    bg_data_uri_decodes.push(String::from(bg_src));
                     continue;
                 }
-                if deferred.iter().any(|(_, req)| req.src == *bg_src) {
+                if deferred.iter().any(|(_, req)| req.src == bg_src) {
                     continue;
                 }
                 let img_url = crate::http::resolve_url(base_url, bg_src);
                 let request_key = image_request_key_for_url(&img_url);
                 let priority = crate::net_worker::ImagePriority::Viewport;
-                let (width, height) = webview.node_bounds(i)
-                    .map(|(_, _, w, h)| (Some(w), Some(h)))
-                    .unwrap_or((None, None));
+                let (width, height) = size.map_or((None, None), |(w, h)| (Some(w), Some(h)));
                 if !mark_image_requested(tab_index, &request_key, bg_src) {
                     continue;
                 }
@@ -1211,7 +1182,7 @@ pub(crate) fn queue_images(
                     crate::tab::DeferredImageRequest {
                         node_id: i,
                         dom_index: i,
-                        src: bg_src.clone(),
+                        src: String::from(bg_src),
                         url: img_url,
                         priority,
                         width,
@@ -1263,6 +1234,28 @@ pub(crate) fn queue_images(
     }
 }
 
+/// A pseudo-element can use one small part of a larger image sheet. Request
+/// its intrinsic pixels first so a background sharing the URL cannot shrink it.
+fn css_images(
+    view: &libwebview::WebView,
+    node_count: usize,
+) -> impl Iterator<Item = (usize, &str, Option<(i32, i32)>)> {
+    let generated = view.generated_image_urls()
+        .filter(|(_, src)| !src.is_empty())
+        .map(|(id, src)| (id, src, None));
+    let backgrounds = (0..node_count).filter_map(move |id| {
+        let style = view.resolved_style_ref(id)?;
+        match &style.background_image {
+            libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => {
+                let size = view.node_bounds(id).map(|(_, _, w, h)| (w, h));
+                Some((id, src.as_str(), size))
+            }
+            _ => None,
+        }
+    });
+    generated.chain(backgrounds)
+}
+
 pub(crate) fn queue_background_images(
     base_url: &crate::http::Url,
     tab_index: usize,
@@ -1280,14 +1273,7 @@ pub(crate) fn queue_background_images(
             return 0;
         };
         let webview = &st.tabs[tab_index].webview;
-        for i in 0..dom.nodes.len() {
-            let Some(style) = webview.resolved_style_ref(i) else {
-                continue;
-            };
-            let bg_src = match &style.background_image {
-                libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
-                _ => continue,
-            };
+        for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
             if bg_src.starts_with("data:") {
                 if webview.has_decoded_image(bg_src)
                     || st.tabs[tab_index]
@@ -1298,23 +1284,20 @@ pub(crate) fn queue_background_images(
                 {
                     continue;
                 }
-                data_uri_decodes.push(bg_src.clone());
+                data_uri_decodes.push(String::from(bg_src));
                 continue;
             }
             if webview.has_decoded_image(bg_src)
-                || candidates.iter().any(|req| req.src == *bg_src)
+                || candidates.iter().any(|req| req.src == bg_src)
             {
                 continue;
             }
             let img_url = crate::http::resolve_url(base_url, bg_src);
-            let (width, height) = webview
-                .node_bounds(i)
-                .map(|(_, _, w, h)| (Some(w), Some(h)))
-                .unwrap_or((None, None));
+            let (width, height) = size.map_or((None, None), |(w, h)| (Some(w), Some(h)));
             candidates.push(crate::tab::DeferredImageRequest {
                 node_id: i,
                 dom_index: i,
-                src: bg_src.clone(),
+                src: String::from(bg_src),
                 url: img_url,
                 priority: crate::net_worker::ImagePriority::Viewport,
                 width,
@@ -1382,6 +1365,19 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
         };
         for node_id in 0..dom.nodes.len() {
             if !matches!(dom.tag(node_id), Some(libwebview::dom::Tag::Iframe)) {
+                continue;
+            }
+
+            // Detached nodes are still in the arena. Wait for insertion before
+            // claiming the request key, otherwise completion can be discarded
+            // before a script appends the iframe's parent.
+            let mut ancestor = node_id;
+            for _ in 0..dom.nodes.len() {
+                let Some(parent) = dom.nodes.get(ancestor).and_then(|n| n.parent) else { break };
+                ancestor = parent;
+                if ancestor == 0 { break; }
+            }
+            if ancestor != 0 {
                 continue;
             }
 
@@ -1613,6 +1609,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(&html);
+    frame.enable_frame_messaging();
     frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
     frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);
     frame.js_runtime().set_script_transport(&document_url, crate::http::script_request);
@@ -1793,7 +1790,7 @@ pub(crate) fn inline_svg_key(node_id: usize) -> String {
 /// each one with `libsvg_client`, and store the result in the image cache under
 /// the synthetic key `__svg_<node_id>__`.
 ///
-/// Called once per page load, immediately after `queue_images()`.
+/// Revisited after layout changes, script updates and sprite fetches.
 pub(crate) fn queue_inline_svgs(
     webview: &libwebview::WebView,
     base_url: &crate::http::Url,
@@ -1826,23 +1823,45 @@ pub(crate) fn queue_inline_svgs(
             };
 
             let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
-            let svg = apply_svg_inherited_color(
-                svg,
-                webview.resolved_style_ref(node_id).map(|style| style.color),
-            );
-            collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
-
-            let key = inline_svg_key(node_id);
+            let raw = reconstruct_inline_svg(attrs, &inner);
+            let color = webview.resolved_style_ref(node_id).map(|style| style.color);
             let target = raster_target(webview, node_id);
-            let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
-            let content_hash = fnv1a64(&svg) ^ size_key;
-            if inline_svg_cache_matches(tab_index, node_id, content_hash) {
+            let revision = if raw.contains("<use") {
+                crate::state().tabs[tab_index].svg_sprites.revision()
+            } else {
+                0
+            };
+            let input = libwebview::inline_svg::PaintKey::prepared(
+                webview, node_id, &raw, color, target, revision,
+            );
+            let previous = crate::state().tabs[tab_index].inline_svg_cache.get(&node_id);
+            if input.is_some() && previous.is_some_and(|entry| entry.input == input) {
                 skipped_cached += 1;
                 continue;
             }
+            let previous_hash = previous.map(|entry| entry.content_hash);
+            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, raw);
+            collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
+            let key = inline_svg_key(node_id);
+            let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
+            let content_hash = fnv1a64(&svg) ^ size_key ^ revision.rotate_left(21) ^ color.unwrap_or(0) as u64;
+            crate::state().tabs[tab_index].inline_svg_cache.insert(
+                node_id, crate::tab::InlineSvgCacheEntry { input, content_hash },
+            );
+            if previous_hash == Some(content_hash) {
+                skipped_cached += 1;
+                continue;
+            }
+            let mut svg = svg;
+            if revision != 0 {
+                for (url, text) in crate::state().tabs[tab_index].svg_sprites.loaded() {
+                    if let Some(expanded) = expand_svg_uses_from_sprite(&svg, base_url, url, text) {
+                        svg = expanded;
+                    }
+                }
+            }
+            let svg = apply_svg_inherited_color(svg, color);
             decode_svg_at_size(svg.as_bytes(), &key, tab_index, target);
-            remember_inline_svg_cache(tab_index, node_id, content_hash);
             count += 1;
         }
     }
@@ -1862,64 +1881,6 @@ pub(crate) fn queue_inline_svgs(
         );
     }
     count > 0
-}
-
-pub(crate) fn reraster_inline_svgs_with_sprite(
-    webview: &libwebview::WebView,
-    base_url: &crate::http::Url,
-    tab_index: usize,
-    sprite_url: &str,
-    sprite_body: &[u8],
-) -> bool {
-    let Some(dom) = webview.dom() else {
-        return false;
-    };
-    let Ok(sprite_text) = core::str::from_utf8(sprite_body) else {
-        return false;
-    };
-    let mut count = 0u32;
-
-    let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
-    for (node_id, node) in dom.nodes.iter().enumerate() {
-        if let libwebview::dom::NodeType::Element {
-            tag: libwebview::dom::Tag::Svg,
-            attrs,
-            ..
-        } = &node.node_type
-        {
-            let Some(inner) = inline_svg_inner_markup(dom, node_id) else {
-                continue;
-            };
-            let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
-            // Sprite content (e.g. fill="var(--primary-color)") would survive
-            // through apply_svg_inherited_color if we ran it first, so expand
-            // the sprite uses *before* substituting CSS variables / fills.
-            let Some(expanded) =
-                expand_svg_uses_from_sprite(&svg, base_url, sprite_url, sprite_text)
-            else {
-                continue;
-            };
-            let expanded = apply_svg_inherited_color(
-                expanded,
-                webview.resolved_style_ref(node_id).map(|style| style.color),
-            );
-            let key = inline_svg_key(node_id);
-            decode_svg_at_size(expanded.as_bytes(), &key, tab_index, raster_target(webview, node_id));
-            count += 1;
-        }
-    }
-
-    if count > 0 {
-        crate::surf_log!(
-            "[surf] rerasterised {} inline SVG(s) after sprite load {}",
-            count,
-            sprite_url
-        );
-        true
-    } else {
-        false
-    }
 }
 
 fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -> Option<String> {
@@ -2059,7 +2020,7 @@ fn queue_svg_sprite_fetches(tab_index: usize, sprite_urls: Vec<String>) {
     let generation = st.tabs[tab_index].load_state.generation;
     let mut queued = 0u32;
     for src in sprite_urls {
-        if st.tabs[tab_index].webview.has_decoded_image(&src) {
+        if !st.tabs[tab_index].svg_sprites.request(&src) {
             continue;
         }
         let url = match crate::http::parse_url(&src) {
@@ -2068,7 +2029,7 @@ fn queue_svg_sprite_fetches(tab_index: usize, sprite_urls: Vec<String>) {
         };
         crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
             tab_index,
-            src,
+            src: alloc::format!("{}{}", crate::svg_sprites::PREFIX, src),
             url,
             target_width: None,
             target_height: None,
@@ -2096,6 +2057,12 @@ fn svg_use_sprite_url(use_tag: &str, base_url: &crate::http::Url) -> Option<Stri
         return None;
     }
     let url = crate::http::resolve_url(base_url, &href[..hash]);
+    // External use references are same-origin, unlike ordinary images.
+    if url.scheme != base_url.scheme || !url.host.eq_ignore_ascii_case(&base_url.host)
+        || url.port != base_url.port
+    {
+        return None;
+    }
     Some(crate::ui::format_url(&url))
 }
 

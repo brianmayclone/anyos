@@ -1,4 +1,4 @@
-//! USB Mass Storage class driver (Bulk-Only Transport).
+//! USB Mass Storage class driver (Bulk-Only and USB Attached SCSI).
 //!
 //! Supports SCSI transparent command set (subclass 0x06) and ATAPI
 //! (subclass 0x02, for CD/DVD-ROM) with bulk-only transport (protocol 0x50).
@@ -6,7 +6,7 @@
 //! Implements: INQUIRY, TEST_UNIT_READY, READ_CAPACITY, READ_10, WRITE_10,
 //! REQUEST_SENSE, START_STOP_UNIT (eject).
 
-use super::{ControllerType, UsbDevice, UsbInterface, UsbSpeed};
+use super::{uas, ControllerType, UsbDevice, UsbInterface, UsbSpeed};
 use crate::memory::{address::PhysAddr, physical, physmap};
 
 /// Controllers consume physical addresses. Kernel threads can be running
@@ -65,6 +65,8 @@ const BOUNCE_SIZE: usize = BOUNCE_PAGES * 4096;
 
 /// Per-device state for a USB mass storage device.
 struct UsbStorageDevice {
+    uas: Option<uas::Pipes>,
+    uas_pending: bool,
     usb_addr: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -78,7 +80,7 @@ struct UsbStorageDevice {
     tag: u32,
     block_count: u32,
     block_size: u32,
-    /// 1 page: CBW at offset 0 (31 bytes), CSW at offset 64 (13 bytes).
+    /// Command and status page shared by BOT and UAS, at offsets 0 and 64.
     cbw_csw_phys: u64,
     /// 64 KiB bounce buffer for sector data (16 contiguous pages).
     bounce_phys: u64,
@@ -153,8 +155,8 @@ pub fn flush(disk_id: u8) -> Option<bool> {
         cb,
     };
     Some(
-        send_cbw(dev, &command)
-            .and_then(|_| recv_csw(dev, tag))
+        send_command(dev, &command)
+            .and_then(|_| finish_command(dev, tag))
             .is_ok(),
     )
 }
@@ -166,9 +168,74 @@ fn alloc_cdrom_index() -> u64 {
     i
 }
 
-// ── CBW / CSW Transfer ───────────────────────────
+// ── SCSI transport     ───────────────────────────
 
-fn send_cbw(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
+fn uas_reply(dev: &UsbStorageDevice, endpoint: u8) -> Result<uas::Reply, &'static str> {
+    let phys = dev.cbw_csw_phys + 64;
+    let n = super::bulk_transfer(
+        dev.usb_addr,
+        dev.controller,
+        dev.speed,
+        endpoint,
+        dev.max_packet_in,
+        &mut 0,
+        phys,
+        512,
+    )?;
+    if n > 512 {
+        return Err("UAS oversized status");
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(dma_ptr(phys), n) };
+    uas::reply(bytes).ok_or("UAS invalid IU or tag")
+}
+
+fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
+    if let Some(pipes) = dev.uas {
+        // USB_STORAGE_DEVICES serializes I/O. Only reuse tag 1 after
+        // consuming the matching completion. A failed transfer remains
+        // quarantined until unplug instead of retrying an ambiguous write.
+        if dev.uas_pending {
+            return Err("UAS previous command incomplete");
+        }
+        dev.uas_pending = true;
+        let command = uas::command(cbw.cb);
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                command.as_ptr(),
+                dma_ptr(dev.cbw_csw_phys),
+                command.len(),
+            );
+        }
+        let sent = super::bulk_transfer(
+            dev.usb_addr,
+            dev.controller,
+            dev.speed,
+            pipes.command,
+            dev.max_packet_out,
+            &mut 0,
+            dev.cbw_csw_phys,
+            command.len(),
+        )?;
+        if sent != command.len() {
+            return Err("UAS short command");
+        }
+        if dev.speed == UsbSpeed::High && cbw.data_transfer_length != 0 {
+            let expected = if cbw.flags == CBW_FLAG_IN {
+                uas::Reply::ReadReady
+            } else {
+                uas::Reply::WriteReady
+            };
+            match uas_reply(dev, pipes.status)? {
+                response if response == expected => (),
+                uas::Reply::Complete(_) => {
+                    dev.uas_pending = false;
+                    return Err("UAS missing data phase");
+                }
+                _ => return Err("UAS wrong data direction"),
+            }
+        }
+        return Ok(());
+    }
     // Copy CBW to DMA buffer at cbw_csw_phys
     unsafe {
         core::ptr::copy_nonoverlapping(
@@ -193,7 +260,22 @@ fn send_cbw(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn recv_csw(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<Csw, &'static str> {
+/// Return the BOT data residue. With UAS the caller checks each actual
+/// transfer length and the final SCSI status separately.
+fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, &'static str> {
+    if let Some(pipes) = dev.uas {
+        match uas_reply(dev, pipes.status)? {
+            uas::Reply::Complete(status) => {
+                dev.uas_pending = false;
+                return if status == 0 {
+                    Ok(0)
+                } else {
+                    Err("UAS SCSI status")
+                };
+            }
+            _ => return Err("UAS missing completion"),
+        }
+    }
     // CSW at cbw_csw_phys + 64 (avoid overlap with CBW)
     let csw_phys = dev.cbw_csw_phys + 64;
     let read = super::bulk_transfer(
@@ -219,7 +301,7 @@ fn recv_csw(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<Csw, &'stat
     if csw.status != 0 {
         return Err("CSW command failed");
     }
-    Ok(csw)
+    Ok(csw.data_residue)
 }
 
 // ── SCSI Commands ────────────────────────────────
@@ -252,8 +334,8 @@ fn scsi_test_unit_ready(dev: &mut UsbStorageDevice) -> Result<(), &'static str> 
             0,
         ],
     };
-    send_cbw(dev, &cbw)?;
-    recv_csw(dev, tag)?;
+    send_command(dev, &cbw)?;
+    finish_command(dev, tag)?;
     Ok(())
 }
 
@@ -268,7 +350,7 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
         cb_length: 6,
         cb: [SCSI_INQUIRY, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     };
-    send_cbw(dev, &cbw)?;
+    send_command(dev, &cbw)?;
     // Data phase: read 36 bytes into bounce buffer
     let received = super::bulk_transfer(
         dev.usb_addr,
@@ -280,8 +362,8 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
         dev.bounce_phys,
         36,
     )?;
-    let status = recv_csw(dev, tag)?;
-    if received != 36 || status.data_residue != 0 {
+    let status = finish_command(dev, tag)?;
+    if received != 36 || status != 0 {
         return Err("incomplete SCSI inquiry response");
     }
     let mut result = [0u8; 36];
@@ -320,7 +402,7 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
             0,
         ],
     };
-    send_cbw(dev, &cbw)?;
+    send_command(dev, &cbw)?;
     let received = super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
@@ -331,8 +413,8 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
         dev.bounce_phys,
         8,
     )?;
-    let status = recv_csw(dev, tag)?;
-    if received != 8 || status.data_residue != 0 {
+    let status = finish_command(dev, tag)?;
+    if received != 8 || status != 0 {
         return Err("incomplete SCSI read capacity response");
     }
     let buf: [u8; 8] = unsafe {
@@ -374,7 +456,7 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
         cb_length: 10,
         cb,
     };
-    send_cbw(dev, &cbw)?;
+    send_command(dev, &cbw)?;
 
     // Data phase: may need multiple bulk transfers
     let mut received = 0usize;
@@ -403,7 +485,7 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
         } // short packet
     }
 
-    if recv_csw(dev, tag)?.data_residue != 0 || received != byte_count as usize {
+    if finish_command(dev, tag)? != 0 || received != byte_count as usize {
         return Err("incomplete SCSI data transfer");
     }
     Ok(())
@@ -429,7 +511,7 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
         cb_length: 10,
         cb,
     };
-    send_cbw(dev, &cbw)?;
+    send_command(dev, &cbw)?;
 
     // Data phase: send data from bounce buffer
     let mut sent = 0usize;
@@ -458,7 +540,7 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
         }
     }
 
-    if recv_csw(dev, tag)?.data_residue != 0 || sent != byte_count as usize {
+    if finish_command(dev, tag)? != 0 || sent != byte_count as usize {
         return Err("incomplete SCSI data transfer");
     }
     Ok(())
@@ -492,7 +574,7 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
             0,
         ],
     };
-    send_cbw(dev, &cbw)?;
+    send_command(dev, &cbw)?;
     let received = super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
@@ -503,8 +585,8 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
         dev.bounce_phys,
         18,
     )?;
-    let status = recv_csw(dev, tag)?;
-    if received != 18 || status.data_residue != 0 {
+    let status = finish_command(dev, tag)?;
+    if received != 18 || status != 0 {
         return Err("incomplete SCSI request sense response");
     }
     let mut result = [0u8; 18];
@@ -551,8 +633,8 @@ fn scsi_start_stop_unit(
             0,
         ],
     };
-    send_cbw(dev, &cbw)?;
-    recv_csw(dev, tag)?;
+    send_command(dev, &cbw)?;
+    finish_command(dev, tag)?;
     Ok(())
 }
 
@@ -655,6 +737,9 @@ fn read_attached(disk_id: u8, optical: Option<u64>, lba: u32, count: u32, buf: &
                 ok = true;
                 break;
             }
+            if dev.uas.is_some() {
+                return false;
+            }
             bot_error_recovery(dev);
         }
         if !ok {
@@ -714,6 +799,9 @@ pub fn usb_storage_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool 
                 ok = true;
                 break;
             }
+            if dev.uas.is_some() {
+                return false;
+            }
             // Re-copy data to bounce buffer after recovery (toggles reset)
             unsafe {
                 core::ptr::copy_nonoverlapping(
@@ -765,15 +853,35 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         dev.address,
     );
 
+    let uas = match (iface.subclass, iface.protocol) {
+        (0x06 | 0x02, 0x50) => None,
+        (0x06, 0x62)
+            if dev.controller == ControllerType::Xhci
+                && matches!(dev.speed, UsbSpeed::High | UsbSpeed::Super) =>
+        {
+            let superspeed = dev.speed == UsbSpeed::Super;
+            let Some(pipes) = uas::layout(&dev.config_raw, superspeed) else {
+                crate::serial_verbose_println!("  UAS: unsupported pipe layout");
+                return false;
+            };
+            if superspeed && !super::xhci::uas_streams_ready(dev.address, pipes) {
+                crate::serial_verbose_println!("  UAS: no xHCI stream support");
+                return false;
+            }
+            Some(pipes)
+        }
+        _ => return false,
+    };
+
     // Find bulk IN and bulk OUT endpoints
     let bulk_in = iface.endpoints.iter().find(|ep| {
         (ep.attributes & 0x03) == 2    // Bulk transfer type
-            && (ep.address & 0x80) != 0 // IN direction
+            && (ep.address & 0x80) != 0 && uas.is_none_or(|p| p.input == ep.address)
     });
 
     let bulk_out = iface.endpoints.iter().find(|ep| {
         (ep.attributes & 0x03) == 2    // Bulk transfer type
-            && (ep.address & 0x80) == 0 // OUT direction
+            && (ep.address & 0x80) == 0 && uas.is_none_or(|p| p.output == ep.address)
     });
 
     let (ep_in, ep_out) = match (bulk_in, bulk_out) {
@@ -792,12 +900,6 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             return false;
         }
     };
-
-    // Support SCSI transparent (0x06) and ATAPI (0x02) with Bulk-Only (0x50)
-    if (iface.subclass != 0x06 && iface.subclass != 0x02) || iface.protocol != 0x50 {
-        crate::serial_verbose_println!("  USB Storage: unsupported subclass/protocol combination");
-        return false;
-    }
 
     if [ep_in, ep_out].iter().any(|ep| {
         !(1..=1024).contains(&ep.max_packet_size) || ep.address & 15 == 0 || ep.address & 0x70 != 0
@@ -833,6 +935,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     }
 
     let mut stor_dev = UsbStorageDevice {
+        uas,
+        uas_pending: false,
         usb_addr: dev.address,
         controller: dev.controller,
         speed: dev.speed,
@@ -862,6 +966,10 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         if scsi_test_unit_ready(&mut stor_dev).is_ok() {
             ready = true;
             break;
+        }
+        if stor_dev.uas_pending {
+            // No valid completion, so retrying the same tag is unsafe.
+            return false;
         }
         // For CDROMs, check REQUEST_SENSE for "becoming ready" (ASC=0x04, ASCQ=0x01)
         if stor_dev.is_cdrom {
@@ -898,6 +1006,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             let vendor = core::str::from_utf8(&inquiry[8..16]).unwrap_or("?").trim();
             let product = core::str::from_utf8(&inquiry[16..32]).unwrap_or("?").trim();
             stor_dev.device_type = inquiry[0] & 0x1F;
+            if uas.is_some() && (inquiry[0] != 0 || inquiry[4] < 31) {
+                return false;
+            }
             if stor_dev.device_type == SCSI_DEVTYPE_CDROM {
                 stor_dev.is_cdrom = true;
             }
@@ -914,6 +1025,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         }
         Err(e) => {
             crate::serial_verbose_println!("  USB Storage: INQUIRY failed: {}", e);
+            if uas.is_some() {
+                return false;
+            }
         }
     }
 

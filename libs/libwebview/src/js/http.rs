@@ -172,7 +172,7 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
     alloc::format!("{}{}", origin, joined_path)
 }
 
-fn serialized_origin(url: &str) -> Option<String> {
+pub(super) fn serialized_origin(url: &str) -> Option<String> {
     let (scheme, host, port) = origin(url)?;
     let mut result = alloc::format!("{scheme}://{}", host.to_ascii_lowercase());
     if !matches!((scheme, port), ("http", 80) | ("https", 443)) {
@@ -327,6 +327,24 @@ fn cors_allows(headers: &[(String, String)], expected: &str, include: bool) -> b
 }
 
 pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Reply> {
+    prepare_request(vm, options)?.run()
+}
+
+/// Only owned request data and transport functions may leave the JS thread.
+pub(super) enum Prepared {
+    Simple {
+        url: String,
+        load: fn(&str) -> Option<(u16, Vec<u8>)>,
+    },
+    Full {
+        request: ScriptRequest,
+        load: fn(&ScriptRequest) -> Option<ScriptResponse>,
+        source: String,
+        include_credentials: bool,
+    },
+}
+
+pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Prepared> {
     let mut url = resolve_request_url(vm, &options.url);
     if let Some(i) = url.find('#') {
         url.truncate(i);
@@ -392,17 +410,7 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
             } else {
                 load
             };
-            let (status, body) = load(&url)?;
-            return Some(Reply {
-                url,
-                kind: "basic",
-                response: ScriptResponse {
-                    status,
-                    body,
-                    headers: Vec::new(),
-                    status_text: String::from(if status == 200 { "OK" } else { "" }),
-                },
-            });
+            return Some(Prepared::Simple { url, load });
         }
     }
     let request = ScriptRequest {
@@ -414,7 +422,53 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
         cross_origin,
         no_cors,
     };
-    let mut response = handler.request?(&request)?;
+    Some(Prepared::Full {
+        request,
+        load: handler.request?,
+        source,
+        include_credentials: options.include_credentials,
+    })
+}
+
+impl Prepared {
+    pub(super) fn url(&self) -> &str {
+        match self {
+            Self::Simple { url, .. } => url,
+            Self::Full { request, .. } => &request.url,
+        }
+    }
+
+    pub(super) fn run(self) -> Option<Reply> {
+        match self {
+            Self::Simple { url, load } => {
+                let (status, body) = load(&url)?;
+                Some(Reply {
+                    url,
+                    kind: "basic",
+                    response: ScriptResponse {
+                        status,
+                        body,
+                        headers: Vec::new(),
+                        status_text: String::from(if status == 200 { "OK" } else { "" }),
+                    },
+                })
+            }
+            Self::Full { request, load, source, include_credentials } => {
+                let response = load(&request)?;
+                filter_response(request, response, source, include_credentials)
+            }
+        }
+    }
+}
+
+fn filter_response(
+    request: ScriptRequest,
+    mut response: ScriptResponse,
+    source: String,
+    include_credentials: bool,
+) -> Option<Reply> {
+    let cross_origin = request.cross_origin;
+    let no_cors = request.no_cors;
     if !(200..600).contains(&response.status)
         || matches!(response.status, 301 | 302 | 303 | 307 | 308)
     {
@@ -428,7 +482,7 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
                 response: ScriptResponse::default(),
             });
         }
-        if !cors_allows(&response.headers, &source, options.include_credentials) {
+        if !cors_allows(&response.headers, &source, include_credentials) {
             return None;
         }
     }
@@ -458,6 +512,27 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
 mod tests {
     use super::*;
     use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn detached_anchor_resolves_script_origin_before_dom_commit() {
+        let dom = html::parse("<script src='https://CDN.example:443/app.js'></script>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/news/", &[String::from(r#"
+            const link = document.createElement('a');
+            link.href = document.currentScript.src;
+            var cdn = link.origin;
+            link.href = '../popup';
+            var local = link.origin;
+            link.href = '//static.example:8443/path?q=1';
+            var port = link.origin;
+            link.href = 'data:text/plain,abc';
+            var opaque = link.origin;
+        "#)]);
+        for (key, expected) in [("cdn", "https://cdn.example"), ("local", "https://example.test"),
+                                ("port", "https://static.example:8443"), ("opaque", "null")] {
+            assert_eq!(runtime.engine.vm().get_global(key).to_js_string(), expected, "{key}");
+        }
+    }
 
     #[test]
     fn relative_urls_preserve_query_values_and_empty_path_segments() {

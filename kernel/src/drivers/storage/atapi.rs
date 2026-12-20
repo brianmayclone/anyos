@@ -6,6 +6,8 @@
 
 use crate::arch::x86::port::{inb, inw, outb, outw};
 
+static SECONDARY_IO: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
+
 // ATA I/O port bases
 const PRIMARY_BASE: u16 = 0x1F0;
 const PRIMARY_CTRL: u16 = 0x3F6;
@@ -46,6 +48,7 @@ pub struct AtapiDrive {
     base: u16,
     ctrl: u16,
     slave: bool,
+    dma: bool,
     pub model: [u8; 40],
     pub capacity_lba: u32,
 }
@@ -55,9 +58,15 @@ static mut ATAPI_DRIVE: AtapiDrive = AtapiDrive {
     base: 0,
     ctrl: 0,
     slave: false,
+    dma: false,
     model: [0; 40],
     capacity_lba: 0,
 };
+
+pub(crate) fn dma_channel() -> Option<usize> {
+    let drive = unsafe { &ATAPI_DRIVE };
+    (drive.present && drive.dma).then_some((drive.base == SECONDARY_BASE) as usize)
+}
 
 /// Check if an ATAPI drive was detected.
 pub fn is_present() -> bool {
@@ -170,6 +179,7 @@ fn try_identify_atapi(base: u16, ctrl: u16, slave: bool) -> Option<AtapiDrive> {
             base,
             ctrl,
             slave,
+            dma: super::ata::dma::active_mode(&identify),
             model,
             capacity_lba: 0,
         })
@@ -193,45 +203,77 @@ fn read_capacity(drive: &AtapiDrive) -> Option<(u32, u32)> {
 
 /// Send a 12-byte SCSI packet and read response data.
 fn send_packet_read(drive: &AtapiDrive, packet: &[u8; 12], buf: &mut [u8]) -> bool {
+    let _channel = if drive.base == PRIMARY_BASE {
+        super::ata::PRIMARY_IO.lock()
+    } else {
+        SECONDARY_IO.lock()
+    };
+    let len = buf.len();
+    let issue = |dma: bool| {
+        unsafe {
+            let base = drive.base;
+            let ctrl = drive.ctrl;
+            let drive_sel = if drive.slave { 0xB0 } else { 0xA0 };
+
+            outb(base + REG_DRIVE_HEAD, drive_sel);
+            for _ in 0..4 {
+                inb(ctrl);
+            }
+
+            if !wait_bsy(base) {
+                return false;
+            }
+
+            outb(base + REG_FEATURES, dma as u8);
+            // Keep phases block aligned. A 0xfffe-byte phase can split an ISO sector.
+            let limit = len as u16;
+            outb(base + REG_BYTE_COUNT_LO, limit as u8);
+            outb(base + REG_BYTE_COUNT_HI, (limit >> 8) as u8);
+
+            // Issue PACKET command
+            outb(base + REG_COMMAND, CMD_PACKET);
+            for _ in 0..4 {
+                inb(ctrl);
+            }
+            if !wait_bsy(base) {
+                return false;
+            }
+
+            if !wait_drq(base) {
+                return false;
+            }
+
+            // Send 12-byte packet as 6 little-endian words
+            for i in 0..6 {
+                let word = (packet[i * 2 + 1] as u16) << 8 | packet[i * 2] as u16;
+                outw(base + REG_DATA, word);
+            }
+
+            true
+        }
+    };
+    if drive.dma && packet[0] == SCSI_READ_10 {
+        if let Some(ok) =
+            super::ata::dma::packet_read((drive.base == SECONDARY_BASE) as usize, buf, || {
+                issue(true)
+            })
+        {
+            return ok;
+        }
+    }
+    if !issue(false) {
+        return false;
+    }
     unsafe {
         let base = drive.base;
         let ctrl = drive.ctrl;
-        let drive_sel = if drive.slave { 0xB0 } else { 0xA0 };
-
-        outb(base + REG_DRIVE_HEAD, drive_sel);
-        for _ in 0..4 {
-            inb(ctrl);
-        }
-
-        if !wait_bsy(base) {
-            return false;
-        }
-
-        outb(base + REG_FEATURES, 0);
-        // Keep phases block aligned. A 0xfffe-byte phase can split an ISO sector.
-        let limit = buf.len() as u16;
-        outb(base + REG_BYTE_COUNT_LO, limit as u8);
-        outb(base + REG_BYTE_COUNT_HI, (limit >> 8) as u8);
-
-        // Issue PACKET command
-        outb(base + REG_COMMAND, CMD_PACKET);
-        if !wait_bsy(base) {
-            return false;
-        }
-
-        if !wait_drq(base) {
-            return false;
-        }
-
-        // Send 12-byte packet as 6 little-endian words
-        for i in 0..6 {
-            let word = (packet[i * 2 + 1] as u16) << 8 | packet[i * 2] as u16;
-            outw(base + REG_DATA, word);
-        }
-
         // Read data in DRQ phases
         let mut offset = 0usize;
         loop {
+            // Let the device transition out of the preceding DRQ phase.
+            for _ in 0..4 {
+                inb(ctrl);
+            }
             if !wait_bsy(base) {
                 return false;
             }
@@ -274,6 +316,12 @@ pub fn init() {
     ];
 
     for &(base, ctrl, slave, name) in &positions {
+        // An ATA master was already identified and its response drained.
+        // Another IDENTIFY here would leave all 256 data words pending and
+        // the first DMA command would be ignored while DRQ remains asserted.
+        if base == PRIMARY_BASE && !slave && super::ata::disk_total_sectors() != 0 {
+            continue;
+        }
         if let Some(mut drive) = try_identify_atapi(base, ctrl, slave) {
             let model_str = core::str::from_utf8(&drive.model).unwrap_or("???").trim();
 

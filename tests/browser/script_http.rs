@@ -109,6 +109,7 @@ mod deflate {
 
 #[test]
 fn repeated_gets_and_cache_bypasses() {
+    static RECOVERY: AtomicUsize = AtomicUsize::new(0);
     static READS: AtomicUsize = AtomicUsize::new(0);
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", server.local_addr().unwrap());
@@ -171,6 +172,13 @@ fn repeated_gets_and_cache_bypasses() {
             } else {
                 path.to_string()
             };
+            if path == "/recover" {
+                if RECOVERY.fetch_add(1, Ordering::Relaxed) == 0 {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n8\r\npartial").unwrap();
+                    continue;
+                }
+                assert!(fields.iter().any(|line| line == "Accept-Encoding: identity"));
+            }
             let length = if path == "/short" { 100 } else { body.len() };
             write!(socket,"HTTP/1.1 {status}\r\nConnection: close\r\nDate: Wed, 16 Dec 2026 10:00:00 GMT\r\nLast-Modified: Wed, 16 Dec 2026 09:00:00 GMT\r\n{extra}Content-Length: {length}\r\n\r\n{body}").unwrap();
         }
@@ -212,7 +220,11 @@ fn repeated_gets_and_cache_bypasses() {
         );
         assert!(http::cached_script_get(&format!("{base}/short")).is_none());
     }
-    assert_eq!(count() - initial, 12);
+    // Each permanent truncation gets exactly one retry and stays uncached.
+    assert_eq!(count() - initial, 14);
+    let initial = count();
+    assert_eq!(http::script_get(&format!("{base}/recover")).unwrap().1, b"/recover");
+    assert_eq!(count() - initial, 2);
     let initial = count();
     let url = format!("{base}/large");
     for _ in 0..2 {
@@ -252,6 +264,10 @@ fn repeated_gets_and_cache_bypasses() {
         .headers
         .iter()
         .any(|(k, v)| { k == "access-control-allow-origin" && v == "https://example.test" }));
+    request.url = format!("{base}/short");
+    let before = count();
+    assert!(http::script_request(&request).is_none());
+    assert_eq!(count() - before, 1, "never replay POST on a short read");
     request.url = format!("{base}/redirect");
     let before = count();
     assert!(http::script_request(&request).is_none());

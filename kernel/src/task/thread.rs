@@ -226,6 +226,9 @@ pub struct Thread {
     /// Batch workers keep their normal priority but do not preempt a
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
+    pub(crate) wake_cpu_ticks: u32,
+    /// An expired or short polling timeout should not displace equal-priority work.
+    pub(crate) short_timeout: bool,
     pub name: [u8; 32],
     pub exit_code: Option<u32>,
     /// Thread blocked in `waitpid`/`waitpid_any` waiting for this thread's state change.
@@ -294,6 +297,8 @@ pub struct Thread {
     /// Wake-ups always target this CPU.  Only changed by the periodic
     /// load rebalancer when this CPU is genuinely overloaded.
     pub affinity_cpu: usize,
+    pub(crate) cpu_mask: u64,
+    pub(crate) process_mask: u64,
     /// True for per-CPU idle threads (never reaped, never killed, never enqueued).
     pub is_idle: bool,
     /// True for critical system threads (compositor) that must not be killed by RSP recovery.
@@ -367,6 +372,14 @@ pub struct Thread {
     pub(crate) linux_subreaper: bool,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
+    /// WXE process leaders keep an identity independent of recycled TIDs.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_generation: u64,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_parent_generation: u64,
+    /// WXE execution-speed preference. None delegates the decision to the scheduler.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_eco: Option<bool>,
     /// Userspace ABI personality for syscall dispatch.
     pub abi: AbiPersonality,
     /// lxe rootfs backing Linux ABI path translation.
@@ -528,6 +541,8 @@ impl Thread {
             kernel_stack: stack,
             priority,
             batch: false,
+            wake_cpu_ticks: 0,
+            short_timeout: false,
             name: name_buf,
             exit_code: None,
             exit_waiter_tid: None,
@@ -560,6 +575,8 @@ impl Thread {
             pcid: 0,
             last_cpu: 0,
             affinity_cpu: 0,
+            cpu_mask: u64::MAX,
+            process_mask: u64::MAX,
             is_idle: false,
             critical: false,
             io_read_bytes: 0,
@@ -593,6 +610,12 @@ impl Thread {
             linux_pdeathsig: 0,
             linux_subreaper: false,
             parent_tid: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_generation: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_eco: None,
+            #[cfg(target_arch = "x86_64")]
+            windows_parent_generation: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],
             linux_exe: None,

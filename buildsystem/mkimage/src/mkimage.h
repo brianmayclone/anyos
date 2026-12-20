@@ -101,6 +101,8 @@ typedef struct {
     const char *bootloader; /* UEFI .efi */
     const char *output;
     const char *sysroot;
+    const char *iso_lxe; /* Offline installer payload, never copied to /System */
+    const char *iso_users; /* Isolated release account directory */
     int         image_size; /* MiB */
     int         fs_start;   /* sector */
     int         reset;      /* 1 = force full rebuild, 0 = incremental if possible */

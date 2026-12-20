@@ -195,7 +195,7 @@ impl MenuBar {
             super::MenuItem {
                 item_id: SYS_MENU_ABOUT,
                 flags: 0,
-                label: String::from("About anyOS"),
+                label: String::from(anyos_std::i18n::t("About anyOS")),
             },
             super::MenuItem {
                 item_id: 0,
@@ -205,17 +205,17 @@ impl MenuBar {
             super::MenuItem {
                 item_id: SYS_MENU_SETTINGS,
                 flags: 0,
-                label: String::from("System Settings..."),
+                label: String::from(anyos_std::i18n::t("System Settings...")),
             },
             super::MenuItem {
                 item_id: SYS_MENU_NOTIFICATIONS,
                 flags: 0,
-                label: String::from("Notifications..."),
+                label: String::from(anyos_std::i18n::t("Notifications...")),
             },
             super::MenuItem {
                 item_id: SYS_MENU_TILE_WINDOWS,
                 flags: 0,
-                label: String::from("Tile Windows"),
+                label: String::from(anyos_std::i18n::t("Tile Windows")),
             },
             super::MenuItem {
                 item_id: 0,
@@ -225,7 +225,7 @@ impl MenuBar {
             super::MenuItem {
                 item_id: SYS_MENU_LOGOUT,
                 flags: 0,
-                label: String::from("Log Out"),
+                label: String::from(anyos_std::i18n::t("Log Out")),
             },
             super::MenuItem {
                 item_id: 0,
@@ -235,17 +235,17 @@ impl MenuBar {
             super::MenuItem {
                 item_id: SYS_MENU_SLEEP,
                 flags: MENU_FLAG_DISABLED,
-                label: String::from("Sleep"),
+                label: String::from(anyos_std::i18n::t("Sleep")),
             },
             super::MenuItem {
                 item_id: SYS_MENU_RESTART,
                 flags: 0,
-                label: String::from("Restart"),
+                label: String::from(anyos_std::i18n::t("Restart")),
             },
             super::MenuItem {
                 item_id: SYS_MENU_SHUTDOWN,
                 flags: 0,
-                label: String::from("Shut Down"),
+                label: String::from(anyos_std::i18n::t("Shut Down")),
             },
         ])
     }

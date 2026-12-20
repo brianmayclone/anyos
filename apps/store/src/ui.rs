@@ -1,7 +1,7 @@
 //! UI helpers — card creation, detail view population, category icons.
 
-use crate::apkg::{format_size, PkgStatus};
 use crate::catalog::Coverage;
+use crate::apkg::{format_size, PkgStatus};
 use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
 use alloc::{format, string::String};
@@ -234,6 +234,7 @@ fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool 
     ring.set_size(24, 24);
     ring.set_position(x, y);
     ring.set_spinner_color(color);
+    ring.set_progress(crate::progress::read());
     state.content.add(&ring);
     state.rings.borrow_mut().push(ring);
     true
@@ -244,7 +245,7 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     let (name, tag, subtitle) = if blender {
         ("Blender", "3D SPOTLIGHT", "Rendered on anyOS")
     } else {
-        ("Visual Studio Code", "DEVELOPMENT", "Microsoft · LXE")
+        ("Visual Studio Code", "DEVELOPMENT", "Code editor and debugger")
     };
     let id = if blender { "blender" } else { "code" };
     let Some(index) = state.packages.iter().position(|p| p.linux.as_ref().is_some_and(|e| e.id == id)) else {
@@ -302,6 +303,62 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     );
 }
 
+fn fit(value: &str, width: u32, size: u16) -> String {
+    // Limit expensive measurements of long repository descriptions.
+    let mut end = value.len();
+    if ui::measure_text(value, 0, size).0 <= width { return value.into(); }
+    let dots = ui::measure_text("…", 0, size).0;
+    let mut lo = 0;
+    while end > lo + 1 {
+        let mid = (end + lo) / 2;
+        let part = &value[..value.floor_char_boundary(mid)];
+        if ui::measure_text(part, 0, size).0 + dots <= width {
+            lo = mid;
+        } else {
+            end = mid;
+        }
+    }
+    format!("{}…", value[..value.floor_char_boundary(lo)].trim_end())
+}
+
+fn summary(pkg: &apkg::PackageInfo) -> &str {
+    let description = pkg.description.trim();
+    if !description.is_empty() && !description.starts_with("Debian · ") {
+        return description.split_once(". ").map_or(description, |(first, _)| first);
+    }
+    t(match pkg.category.as_str() {
+        "games" | "game" => "Games",
+        "web" | "net" | "network" => "Internet",
+        "media" | "audio" | "graphics" => "Creativity",
+        "office" | "editor" => "Productivity",
+        "education" => "Education",
+        "dev" => "Development",
+        "system" => "System",
+        _ => "Utilities",
+    })
+}
+
+fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u32) {
+    let tc = ui::theme::colors();
+    let (platform, status) = if let Some(app) = &pkg.android {
+        ("AXE", if app.runnable { "Experimental" } else { "Not supported yet" })
+    } else if let Some(entry) = &pkg.linux {
+        ("LXE", entry.coverage.label())
+    } else {
+        ("anyOS", "")
+    };
+    let label = if status.is_empty() { platform.into() } else { format!("{platform} · {}", t(status)) };
+    let label = fit(&label, available.saturating_sub(14), 10);
+    let width = (ui::measure_text(&label, 0, 10).0 + 14).min(available);
+    let bg = art::rounded(width, 17, 7, tc.control_hover);
+    bg.set_position(x, y);
+    view.add(&bg);
+    let tag = text(&label, x, y, width, 10, tc.text_secondary, false);
+    tag.set_size(width, 17);
+    tag.set_text_align(ui::TEXT_ALIGN_CENTER);
+    view.add(&tag);
+}
+
 fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let pkg = &state.packages[index];
     let status = apkg::get_status(pkg, &state.installed);
@@ -314,7 +371,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     hit.set_size(50, 56);
     hit.on_click(move |_| crate::action(index));
     view.add(&hit);
-    let label_width = width - 148;
+    let label_width = width - 156;
     let mut name = if pkg.name == "surf" {
         String::from("Surf")
     } else {
@@ -326,35 +383,16 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         }
         name.push('…');
     }
-    let title = text(&name, x + 60, y + 8, label_width, 14, tc.text, true);
+    let title = text(&name, x + 60, y + 1, label_width, 14, tc.text, true);
     title.on_click(move |_| {
         let s = crate::app();
         s.detail = Some(index);
         s.render();
     });
     view.add(&title);
-    let (subtitle, color) = if let Some(app) = &pkg.android {
-        let status = if app.runnable { "Experimental" } else { "Not supported yet" };
-        (format!("AXE  ·  {}", t(status)), if app.runnable { link() } else { tc.text_secondary })
-    } else if let Some(entry) = &pkg.linux {
-        let color = if entry.coverage == Coverage::Experimental {
-            tc.warning
-        } else {
-            tc.text_secondary
-        };
-        (format!("LXE  ·  {}", t(entry.coverage.label())), color)
-    } else {
-        (format!("anyOS  ·  {}", pkg.version), tc.text_secondary)
-    };
-    view.add(&text(
-        &subtitle,
-        x + 60,
-        y + 31,
-        label_width,
-        12,
-        color,
-        false,
-    ));
+    let subtitle = fit(summary(pkg), label_width, 12);
+    view.add(&text(&subtitle, x + 60, y + 23, label_width, 12, tc.text_secondary, false));
+    badge(view, pkg, x + 60, y + 46, width - 65);
     let action = if pkg.android.as_ref().is_some_and(|app| !app.runnable) {
         t("Details")
     } else if pkg.present && (pkg.bundle.is_some() || pkg.android.is_some()) && status != PkgStatus::Updatable {
@@ -385,15 +423,16 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
 }
 
 /// Keep the loading indicator centered in the content pane on resize.
-pub fn loading(state: &AppState, w: u32, h: u32, label: &str) {
+pub fn loading(state: &mut AppState, w: u32, h: u32, label: &str) {
     let tc = ui::theme::colors();
     let center = h as i32 / 2;
     let ring = ui::Spinner::new();
     ring.set_size(44, 44);
     ring.set_position(w as i32 / 2 - 22, center - 42);
     ring.set_spinner_color(tc.accent);
+    ring.set_progress(state.catalog_job.as_ref().and_then(|job| job.percent));
     state.content.add(&ring);
-    state.rings.borrow_mut().push(ring);
+    state.catalog_ring = Some(ring);
     let status = text(label, M as i32, center + 18, w - 2 * M, 15, tc.text_secondary, false);
     status.set_text_align(ui::TEXT_ALIGN_CENTER);
     state.content.add(&status);
@@ -411,13 +450,24 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     };
     view.add(&text(title, M as i32, 14, inner, 28, tc.text, true));
     let rows = state.results();
-    if state.tab == crate::ANDROID && state.android_pid.is_some()
+    let mut top = 68;
+    if state.tab == crate::ANDROID {
+        let label = t("Hide unsupported apps");
+        let width = ui::measure_text(label, 0, 14).0 + 42;
+        let filter = &state.android_filter;
+        filter.set_size(width, 28);
+        let y = if ui::measure_text(title, 1, 28).0 + width + 16 > inner {
+            top += 32;
+            57
+        } else { 20 };
+        filter.set_position((SIDE + w - M - width) as i32, y);
+    }
+    if state.tab == crate::ANDROID && state.catalog_job.is_some()
         && state.search.is_empty() && rows.is_empty()
     {
         loading(state, w, h, t("Loading Android apps from F-Droid…"));
         return;
     }
-    let mut top = 68;
     if discover {
         let hero_h = (h / 3).clamp(160, 208);
         if inner >= 635 {
@@ -523,7 +573,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         );
     }
     if rows.is_empty() {
-        let empty = if state.tab == crate::ANDROID && state.search.is_empty() {
+        let empty = if state.tab == crate::ANDROID && !state.hide_unsupported && state.search.is_empty() {
             t("No verified Android apps available. Try Refresh.")
         } else if state.tab == crate::UPDATES {
             t("No updates available.")
@@ -574,23 +624,18 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         tc.text,
         true,
     ));
-    let subtitle = if let Some(app) = &pkg.android {
+    let width = inner - 110;
+    view.add(&text(&fit(summary(pkg), width, 14), x + 110, 123, width, 14, tc.text_secondary, false));
+    badge(view, pkg, x + 110, 154, width);
+    let metadata = if let Some(app) = &pkg.android {
         let source = if app.upstream { t("Official release") } else { "F-Droid" };
-        format!("AXE  ·  {}  ·  {}  ·  {}", source, pkg.version, app.id)
+        format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
     } else if let Some(app) = &pkg.linux {
-        format!("LXE  ·  {}  ·  {}", t(app.coverage.label()), app.id)
+        app.id.clone()
     } else {
-        format!("anyOS  ·  {}  ·  {}", pkg.version, pkg.category)
+        format!("{}  ·  {}", pkg.version, pkg.category)
     };
-    view.add(&text(
-        &subtitle,
-        x + 110,
-        130,
-        inner - 110,
-        14,
-        tc.text_secondary,
-        false,
-    ));
+    view.add(&text(&fit(&metadata, inner, 12), x, 185, inner, 12, tc.text_secondary, false));
     let line = |s: &str, y: i32, sz: u32, color: u32| {
         let mut part = String::new();
         let mut offset = y;
@@ -607,7 +652,12 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         }
         view.add(&text(&part, x, offset, inner, sz, color, false));
     };
-    line(&pkg.description, 193, 15, tc.text);
+    let body = pkg.description.trim();
+    let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
+    let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width { body } else { remaining };
+    if !notes.is_empty() {
+        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text);
+    }
     if activity(state, index, x, 311, link()) {
         line(
             t(if state.removing {
@@ -638,7 +688,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             t("AXE cannot run this app yet.")
         };
         line(message, 310, 14, if temporary_vault || twofas || game { tc.warning } else { tc.text_secondary });
-        if state.android_pid.is_some() {
+        if state.catalog_job.is_some() {
             line(t("Updating package index..."), 398, 14, tc.text_secondary);
             return;
         }

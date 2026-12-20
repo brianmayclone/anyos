@@ -25,7 +25,7 @@ fn find_handle_base() -> u64 {
 }
 
 pub(super) const CRT_OPEN_HANDLE: u32 = 0x0241;
-const CRT_CLOSE: u32 = 0x0242;
+pub(super) const CRT_CLOSE: u32 = 0x0242;
 pub(super) const CRT_FSTAT64: u32 = 0x0243;
 
 pub(super) fn regular_file(fd: u32) -> Option<u32> {
@@ -111,7 +111,16 @@ pub(super) fn seek(
     };
     let state = sharing::io(fd);
     let _guard = state.as_ref().map(|s| s.position.lock());
-    let pos = crate::fs::vfs::lseek(global_id, distance, whence).ok()?;
+    let pos = match crate::fs::vfs::lseek(global_id, distance, whence) {
+        Ok(pos) => pos,
+        // A validated whence and a negative displacement below the
+        // beginning of the file leave the native cursor untouched.
+        Err(crate::fs::vfs::FsError::InvalidPath) if distance < 0 => {
+            write_user_u32(last_error_address(), 131); // ERROR_NEGATIVE_SEEK
+            return Some(if extended { 0 } else { u32::MAX as u64 });
+        }
+        Err(_) => return None,
+    };
     if extended {
         return Some((output == 0 || write_user_u64(output, pos)) as u64);
     }
@@ -135,12 +144,44 @@ pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
         return Err(6);
     }
     let id = regular_file(fd).ok_or(6u32)?;
+    if vfs::get_fd_flags(id).map_err(file_error)?.append {
+        return Err(5);
+    }
     let (_, size, pos, _) = vfs::fstat(id).map_err(file_error)?;
     if sharing::ranges::denied(&io, size.min(pos), size.abs_diff(pos), true) {
         return Err(33); // ERROR_LOCK_VIOLATION
     }
     vfs::ftruncate_to(id, pos).map_err(file_error)?;
     Ok(1)
+}
+
+// The DOS namespace currently mounts only C:. Never manufacture a DOS
+// name for an unrelated native descriptor or expose its host-side path.
+pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Result<u64, u32> {
+    let slot = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+    let prefix = match flags & !8 { // FILE_NAME_OPENED
+        0 => r"\\?\C:",
+        4 => "", // VOLUME_NAME_NONE
+        1 | 2 => return Err(50), // No volume GUID or NT device namespace.
+        _ => return Err(87),
+    };
+    let path = crate::fs::vfs::get_fd_path(slot).map_err(file_error)?;
+    let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)
+        .filter(|s| s.is_empty() || s.starts_with('/')).ok_or(3u32)?;
+    let mut name = String::from(prefix);
+    if relative.is_empty() {
+        name.push('\\');
+    } else {
+        name.extend(relative.chars().map(|ch| if ch == '/' { '\\' } else { ch }));
+    }
+    let units = name.encode_utf16().count();
+    if capacity as usize <= units {
+        return Ok(units as u64 + 1);
+    }
+    if crt::write_user_wide(out, &name, units + 1) != units {
+        return Err(998);
+    }
+    Ok(units as u64)
 }
 
 pub(super) fn file_type(handle: u64) -> Option<u64> {
@@ -903,8 +944,13 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let dir = read_wxe_string(dir, true).ok_or(87u32)?;
     let dir = dir.trim_end_matches(['/', '\\']);
-    let prefix = read_wxe_string(prefix, true).ok_or(87u32)?;
-    let prefix: String = prefix.chars().take(3).collect();
+    // A caller can omit the stem and request a numeric temporary name.
+    // Keep rejecting unreadable non-null pointers.
+    let prefix: String = if prefix == 0 {
+        String::new()
+    } else {
+        read_wxe_string(prefix, true).ok_or(87u32)?.chars().take(3).collect()
+    };
     if prefix.contains(['/', '\\', ':']) || dir.is_empty() {
         return Err(123);
     }

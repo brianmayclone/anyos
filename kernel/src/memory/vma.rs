@@ -383,6 +383,16 @@ pub fn get_mmap_hint(pd: PhysAddr) -> u32 {
         .map_or(MMAP_BASE as u32, |p| p.mmap_hint as u32)
 }
 
+/// Reconsider a released low mapping on the next allocation. Updating the
+/// hint under the registry lock preserves an earlier gap released by a peer.
+/// This never changes ownership. Every search still consults the live VMAs.
+pub(crate) fn reconsider_low_gap(pd: PhysAddr, addr: u32) {
+    let mut reg = VMA_REGISTRY.lock();
+    if let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) {
+        proc.mmap_hint = proc.mmap_hint.min(u64::from(addr));
+    }
+}
+
 /// Set the mmap_hint for a process (used after fork child setup).
 pub fn set_mmap_hint(pd: PhysAddr, hint: u32) {
     let mut reg = VMA_REGISTRY.lock();

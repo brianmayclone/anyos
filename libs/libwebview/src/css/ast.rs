@@ -97,7 +97,7 @@ enum CssPseudoClassAst {
     Not(Vec<CssSimpleSelectorAst>),
     Is(Vec<CssSimpleSelectorAst>),
     Where(Vec<CssSimpleSelectorAst>),
-    Has(Box<CssSimpleSelectorAst>),
+    Has(Vec<(Combinator, CssSelectorAst)>),
     Empty,
     Checked,
     Disabled,
@@ -131,15 +131,7 @@ struct CssSimpleSelectorAst {
 }
 
 #[derive(Clone, Debug)]
-enum CssCombinatorAst {
-    Descendant,
-    Child,
-    AdjacentSibling,
-    GeneralSibling,
-}
-
-#[derive(Clone, Debug)]
 struct CssSelectorAst {
     first: CssSimpleSelectorAst,
-    rest: Vec<(CssCombinatorAst, CssSimpleSelectorAst)>,
+    rest: Vec<(Combinator, CssSimpleSelectorAst)>,
 }

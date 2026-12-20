@@ -103,6 +103,17 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
                 .map(|n| (n, Some(id), None, inert)));
         }
     }
+    attach_template_contents(vm, templates);
+    for (id, tag) in custom {
+        let handle = make_element(vm, id);
+        upgrade(vm, &handle, &tag);
+    }
+    root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
+}
+
+// Build the deepest fragment first so access to a nested template always
+// sees its own detached children, including comments and whitespace.
+fn attach_template_contents(vm: &mut Vm, templates: Vec<(i64, Vec<i64>)>) {
     for (id, children) in templates.into_iter().rev() {
         let fragment = document::doc_create_document_fragment(vm, &[]);
         for child in children {
@@ -111,16 +122,11 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
         }
         make_element(vm, id).set_property("content".into(), fragment);
     }
-    for (id, tag) in custom {
-        let handle = make_element(vm, id);
-        upgrade(vm, &handle, &tag);
-    }
-    root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
 }
 
 /// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
 /// component instances without executing any scripts contained in the markup.
-pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
+pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
     let fragment = document::doc_create_document_fragment(vm, &[]);
     let mut comments = alloc::collections::BTreeMap::new();
     let dom = crate::html::parse_template_fragment(source, &mut comments);
@@ -132,10 +138,11 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
         .children
         .iter()
         .rev()
-        .map(|&n| (n, None))
+        .map(|&n| (n, None, None::<usize>))
         .collect();
     let mut roots = Vec::new();
-    while let Some((index, parent)) = pending.pop() {
+    let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
+    while let Some((index, parent, content)) = pending.pop() {
         let id = bridge.alloc_virtual_id();
         let node = dom.get(index);
         let mut attrs = Vec::new();
@@ -182,6 +189,7 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
                 }
             }
         };
+        let template = tag.eq_ignore_ascii_case("template");
         bridge.virtual_nodes.push(VirtualNode {
             id,
             tag,
@@ -198,11 +206,21 @@ pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
                 parent_id,
                 child_id: id,
             });
+        } else if let Some(slot) = content {
+            templates[slot].1.push(id);
         } else {
             roots.push(id);
         }
-        pending.extend(node.children.iter().rev().map(|&n| (n, Some(id))));
+        if template {
+            let slot = templates.len();
+            templates.push((id, Vec::new()));
+            pending.extend(node.children.iter().rev().map(|&n| (n, None, Some(slot))));
+        } else {
+            pending.extend(node.children.iter().rev().map(|&n| (n, Some(id), None)));
+        }
     }
+    attach_template_contents(vm, templates);
+
     // Bind sibling links before insertion. A renderer may save the node
     // after a comment as an end marker while the fragment is still inert.
     for id in roots {
@@ -304,7 +322,10 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: JsValue) {
-    let target = vm.current_this.clone();
+    notify_attribute(vm, vm.current_this.clone(), name, old, value);
+}
+
+fn notify_attribute(vm: &mut Vm, target: JsValue, name: &str, old: JsValue, value: JsValue) {
     if !target.get_property("__upgraded").to_boolean() {
         return;
     }
@@ -323,7 +344,7 @@ pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: Js
         {
             vm.call_value(
                 &callback,
-                &[JsValue::String(name.into()), old, value],
+                &[JsValue::String(name.into()), old, value, JsValue::Null],
                 target,
             );
         }
@@ -379,9 +400,25 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
         return;
     }
     let hooks = registry.get_property("__lifecycle").get_property(&name);
+    // Parsed nodes and deep imports already have attributes at upgrade.
+    // Snapshot in document order before construction so constructor writes
+    // are not replayed a second time as initial attribute changes.
+    let initial = if matches!(hooks.get_property("observedAttributes"),
+        JsValue::Array(names) if names.borrow().length > 0)
+    {
+        super::node_attributes(vm, extract_node_id(node))
+    } else {
+        Vec::new()
+    };
     node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
     vm.construct_into(&ctor, &[], node.clone());
+    for (name, value) in initial {
+        if vm.pending_exception.is_some() {
+            break;
+        }
+        notify_attribute(vm, node.clone(), &name, JsValue::Null, JsValue::String(value));
+    }
 }
 
 /// Live JS parent links take precedence over a stale layout parent.
@@ -760,6 +797,26 @@ mod tests {
     }
 
     #[test]
+    fn detached_fragment_matches_selector_chains_before_commit() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const box = document.createElement('div');
+            box.innerHTML = '<section><div class="group"><b></b> <span id="one"></span><span id="two"></span></div><i></i></section>';
+            const frag = document.createDocumentFragment();
+            frag.appendChild(box.firstChild);
+            const first = frag.querySelector('.group span');
+            console.log(first && first.id,
+                        frag.querySelectorAll('section > .group span').length,
+                        frag.querySelector('section > span') === null,
+                        frag.querySelector('.group i') === null,
+                        frag.querySelector('.group > b + span') === first,
+                        frag.querySelectorAll('.group > b ~ span').length);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "one 2 true true true 2");
+    }
+
+    #[test]
     fn fragment_selectors_are_shared_and_support_shadow_receivers() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");
@@ -945,6 +1002,30 @@ mod tests {
     }
 
     #[test]
+    fn existing_observed_attributes_precede_custom_element_connection() {
+        let dom = html::parse("<body><test-upgrade title='A' modal></test-upgrade></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            window.trace = '';
+            const template = document.createElement('template');
+            template.innerHTML = '<test-upgrade modal title="B" other="ignored"></test-upgrade>';
+            class Panel extends HTMLElement {
+                static get observedAttributes() { return ['title', 'modal']; }
+                constructor() { super(); window.trace += 'C'; }
+                attributeChangedCallback(name, old, value) {
+                    window.trace += name + '=' + old + '/' + value + ';';
+                }
+                connectedCallback() { window.trace += '+'; }
+            }
+            customElements.define('test-upgrade', Panel);
+            document.body.appendChild(document.importNode(template.content, true));
+        "#)]);
+        let window = js.engine.vm().get_global("window");
+        assert_eq!(window.get_property("trace").to_js_string(),
+                   "Ctitle=null/A;modal=null/;+Cmodal=null/;title=null/B;+");
+    }
+
+    #[test]
     fn definition_retains_lifecycle_callbacks_and_observed_attributes() {
         let dom = html::parse("<body></body>");
         let mut js = JsRuntime::new();
@@ -1120,4 +1201,103 @@ mod tests {
             .unwrap();
         assert_eq!(dom.attr(field, "value"), Some("connected"));
     }
+}
+
+#[test]
+fn detached_inner_html_follows_children_across_moves() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const source = document.createElement('div');
+        source.innerHTML = 'Count [N] <b title="A&amp;B">A &amp; B</b><br><!--note-->';
+        const target = document.createElement('p');
+        while (source.firstChild) target.appendChild(source.firstChild);
+        console.log(source.innerHTML.length, target.innerHTML);
+        target.innerHTML = target.innerHTML.replace('[N]', '<i>12</i>');
+        console.log(target.querySelector('i').textContent, target.childNodes.length);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 Count [N] <b title=\"A&amp;B\">A &amp; B</b><br><!--note--> 12 6");
+}
+
+#[test]
+fn replace_child_retains_position_in_committed_dom() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main><b>First</b><i>Next</i><em>Last</em></main>");
+    page.execute_js(&[String::from(r#"
+        const root = document.querySelector("main");
+        const p = document.createElement('p');
+        p.textContent = 'New';
+        root.replaceChild(p, root.firstChild);
+        console.log(root.textContent);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "NewNextLast");
+    let dom = page.dom().unwrap();
+    let main = (0..dom.nodes.len()).find(|&n| dom.has_tag_name(n, "main")).unwrap();
+    assert_eq!(dom.text_content(main), "NewNextLast");
+    page.execute_js(&[String::from(r#"
+        const box = document.querySelector("main");
+        box.replaceChild(box.lastChild, box.firstChild);
+    "#)]);
+    assert_eq!(page.dom().unwrap().text_content(main), "LastNext");
+}
+
+#[test]
+fn element_keys_expose_only_expando_properties() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const list = document.createElement('ul');
+        list.innerHTML = '<li>Hi</li>';
+        const copy = list.firstChild.cloneNode(true);
+        list.appendChild(copy);
+        copy.id = 'item';
+        const main = document.querySelector('main');
+        main.appendChild(list);
+        console.log(Object.keys(main).length, Object.keys(list).length, Object.keys(copy).length);
+        copy.extra = 7;
+        console.log(JSON.stringify({item:copy}), copy.parentNode===list, copy.textContent);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 0 0 {\"item\":{\"extra\":7}} true Hi");
+}
+
+#[test]
+fn adjacent_elements_update_detached_order_before_connection() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const group = document.createElement('section');
+        group.innerHTML = '<p>c</p><aside>f</aside>';
+        const p = group.firstChild;
+        function add(pos, letter) {
+            const node = document.createElement('span');
+            node.textContent = letter;
+            return p.insertAdjacentElement(pos, node) === node;
+        }
+        console.log(add("beforeBegin", "a"), add("afterEnd", "e"),
+                    add("afterBegin", "b"), add("beforeEnd", "d"));
+        console.log(group.textContent, p.nextSibling.textContent, p.previousSibling.textContent);
+        console.log(group.insertAdjacentElement("afterend", document.createElement("b")) === null);
+        document.querySelector("main").appendChild(group);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true true abcdef e a true");
+    assert_eq!(page.dom().unwrap().text_content(0), "abcdef");
+}
+
+#[test]
+fn parsed_nested_templates_own_their_inert_fragments() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const t = document.createElement('template');
+        t.innerHTML = '<div><template> A<!--slot--><em>word</em></template></div>';
+        const nested = t.content.querySelector('template');
+        const f = nested.content;
+        console.log(nested.childNodes.length, f.childNodes.length, f.firstChild.nodeType,
+                    f.firstChild.parentNode === f, f instanceof DocumentFragment);
+        f.appendChild(document.createElement('b'));
+        const copied = document.importNode(t.content, true).querySelector('template');
+        console.log(copied.content.lastChild.tagName, copied.content.childNodes[1].nodeType,
+                    copied.childNodes.length, copied.content !== f);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 3 3 true true B 8 0 true");
 }

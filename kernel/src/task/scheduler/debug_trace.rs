@@ -734,10 +734,11 @@ pub fn debug_wait_event(debugger_tid: u32, target_tid: u32, buf_ptr: u64, size: 
             // Write event data to user buffer if provided
             if buf_ptr != 0 && size >= 12 {
                 unsafe {
-                    let dst = buf_ptr as *mut u32;
-                    dst.write(event_type);
-                    let addr_dst = (buf_ptr + 4) as *mut u64;
-                    addr_dst.write(addr);
+                    // The public repr(C) DebugEvent aligns addr to eight
+                    // bytes. Keep the original packed twelve-byte ABI too.
+                    let offset = if size >= 16 { 8 } else { 4 };
+                    (buf_ptr as *mut u32).write_unaligned(event_type);
+                    ((buf_ptr + offset) as *mut u64).write_unaligned(addr);
                 }
             }
             event_type

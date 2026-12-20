@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use anyos_std::process::Thread;
 use anyos_std::sys::uptime_ms;
 use libgpu::{
-    Device2d, Strip, Vertex, MODE_COPY, MODE_OVER, MODE_PREMULTIPLIED, MODE_RADIAL, RAMP_SIZE,
+    Device2d, Strip, Vertex, MODE_COPY, MODE_FILTERED, MODE_OVER, MODE_PREMULTIPLIED, MODE_RADIAL, RAMP_SIZE,
 };
 use libstd::sync::Mutex;
 
@@ -39,7 +39,7 @@ impl Brush<'_> {
             Self::Linear { opaque, .. } => *opaque,
             Self::Radial { stops, .. } => stops.iter().all(|s| s.color >> 24 == 255),
             Self::Transform { .. } => false,
-            Self::Image { .. } => false,
+            Self::Image { image, .. } => image.opaque,
         }
     }
 }
@@ -85,8 +85,9 @@ struct Painter {
     device: Device2d,
     backdrop: Texture,
     source: [Texture; 4],
-    cost: [Cost; 4],
+    cost: [Cost; 5],
     image_revision: u64,
+    premul: Vec<u32>,
     ramp: Vec<u32>,
     input: Vec<u32>,
     output: Vec<u32>,
@@ -144,6 +145,7 @@ impl Painter {
             source: Default::default(),
             cost: Default::default(),
             image_revision: 0,
+            premul: Vec::new(),
             ramp: alloc::vec![0; RAMP_SIZE],
             input: alloc::vec![0xff000000; 8],
             output: Vec::new(),
@@ -233,17 +235,28 @@ impl Painter {
                     [
                         nx,
                         ny,
-                        (x as f32 + u * w as f32 - 0.5 + 0.5 / image.width as f32) / dw as f32,
-                        (y as f32 + v * h as f32 - 0.5 + 0.5 / image.height as f32) / dh as f32,
+                        (x as f32 + u * w as f32) / dw as f32,
+                        (y as f32 + v * h as f32) / dh as f32,
                     ]
                 });
                 let len = (image.width * image.height) as usize;
-                (
-                    &image.pixels[..len],
-                    [image.width, image.height],
-                    MODE_OVER,
-                    quad,
-                )
+                // Filter premultiplied colours so transparent texels cannot
+                // bleed into their neighbours. Reuse the upload across tiles.
+                let pixels = if image.opaque {
+                    &image.pixels[..len]
+                } else {
+                    if self.image_revision != revision {
+                        self.premul.clear();
+                        if self.premul.try_reserve_exact(len).is_err() { return false; }
+                        self.premul.extend(image.pixels[..len].iter().map(|&p| {
+                            let a = p >> 24;
+                            let mul = |c: u32| ((c & 255) * a + 127) / 255;
+                            (a << 24) | (mul(p >> 16) << 16) | (mul(p >> 8) << 8) | mul(p)
+                        }));
+                    }
+                    &self.premul[..]
+                };
+                (pixels, [image.width, image.height], MODE_FILTERED, quad)
             }
         };
         let src = &mut self.source[index];
@@ -287,7 +300,7 @@ impl Painter {
 }
 
 /// Calibrate on live content, including upload, readback and tile copies.
-/// While measuring use the original CPU output. Hardware source-over can
+/// During calibration keep the CPU result on any mismatch. Hardware source-over can
 /// differ by one unit per multiply due to fixed-point rounding.
 pub(super) fn paint(
     destination: &mut [u32],
@@ -334,7 +347,10 @@ pub(super) fn paint(
     let State::Active(painter) = &mut *slot else {
         return false;
     };
-    if painter.cost[index].disabled {
+    // A small thumbnail may spend more time on driver submission than on
+    // filtering. Do not let that switch off acceleration for large photos.
+    let budget = if index == 2 && w * h >= 131072 { 4 } else { index };
+    if painter.cost[budget].disabled || (index == 2 && !painter.device.filtered_paints()) {
         return false;
     }
     let begin = uptime_ms();
@@ -342,7 +358,10 @@ pub(super) fn paint(
     painter.input.clear();
     let rows = &mut destination[y0 as usize * stride..y1 as usize * stride];
     let opaque = brush.opaque();
-    if !opaque || painter.cost[index].trials < 3 {
+    // First use of the filtered sampler can include shader compilation.
+    // Validate its pixels but time only warm calls over several tiles.
+    let samples = if index == 2 { 6 } else { 3 };
+    if !opaque || painter.cost[budget].trials < samples {
         if painter
             .input
             .try_reserve_exact(w as usize * h as usize)
@@ -350,17 +369,19 @@ pub(super) fn paint(
         {
             return false;
         }
-        for row in rows.chunks_exact(stride) {
-            painter
-                .input
-                .extend_from_slice(&row[x0 as usize..x1 as usize]);
+        if opaque {
+            painter.input.resize(w as usize * h as usize, 0);
+        } else {
+            for row in rows.chunks_exact(stride) {
+                painter.input.extend_from_slice(&row[x0 as usize..x1 as usize]);
+            }
         }
     }
     if !painter.draw([w as u32, h as u32], brush, index) {
         *slot = State::Disabled;
         return false;
     }
-    let cost = &mut painter.cost[index];
+    let cost = &mut painter.cost[budget];
     let write = |pixels: &[u32], dst: &mut [u32]| {
         for (row, src) in dst.chunks_exact_mut(stride).zip(pixels.chunks_exact(width)) {
             row[x0 as usize..x1 as usize].copy_from_slice(src);
@@ -368,7 +389,7 @@ pub(super) fn paint(
     };
     write(&painter.output, rows);
     let elapsed = uptime_ms().wrapping_sub(begin);
-    if cost.trials < 3 {
+    if cost.trials < samples {
         let t = uptime_ms();
         reference(painter.input.as_mut_ptr(), w as u32);
         let cpu = uptime_ms().wrapping_sub(t);
@@ -382,11 +403,18 @@ pub(super) fn paint(
                     .any(|shift| ((**a >> shift) & 255u32).abs_diff((**b >> shift) & 255u32) > 2)
             })
             .count();
-        write(&painter.input, rows);
+        if bad != 0 || index != 2 {
+            write(&painter.input, rows);
+        }
+        if index != 2 || cost.trials > 0 {
+            cost.gpu_ms += elapsed;
+            cost.cpu_ms += cpu;
+        }
         cost.trials += 1;
-        cost.gpu_ms += elapsed;
-        cost.cpu_ms += cpu;
-        cost.disabled = bad != 0 || (cost.trials == 3 && cost.gpu_ms >= cost.cpu_ms);
+        // A tie at millisecond resolution is common on small image tiles.
+        // Prefer offloading in that case, but keep the slow-frame guard.
+        let slower = if index == 2 { cost.gpu_ms > cost.cpu_ms } else { cost.gpu_ms >= cost.cpu_ms };
+        cost.disabled = bad != 0 || (cost.trials == samples && slower);
         anyos_std::println!(
             "[webview/gpu] {} {}x{} sample={} cpu={}ms gpu={}ms mismatch={} disabled={}",
             ["radial", "transform", "image", "linear"][index],
@@ -405,6 +433,10 @@ pub(super) fn paint(
         cost.disabled = true;
     }
     if cost.disabled {
+        if index == 2 {
+            // The other image size class can still use this texture slot.
+            painter.image_revision = 0;
+        }
         painter.device.release(2 + index as u32);
         painter.source[index] = Texture::default();
     }

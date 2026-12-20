@@ -464,34 +464,10 @@ pub fn make_window(
         native_fn("cancelAnimationFrame", super::native_clear_timeout),
     );
 
-    // Events.
-    obj.set(
-        String::from("addEventListener"),
-        native_fn("addEventListener", win_add_event_listener),
-    );
+    // Standard event methods are inherited from EventTarget below.
     obj.set(
         String::from("installListener"),
         native_fn("installListener", win_add_event_listener),
-    );
-    obj.set(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", super::native_remove_event_listener),
-    );
-    obj.set(
-        String::from("dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
-    );
-    obj.set(
-        String::from("__shady_native_addEventListener"),
-        native_fn("addEventListener", win_add_event_listener),
-    );
-    obj.set(
-        String::from("__shady_native_removeEventListener"),
-        native_fn("removeEventListener", super::native_remove_event_listener),
-    );
-    obj.set(
-        String::from("__shady_native_dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
     );
 
     // Base64 encoding/decoding (W3C HTML §8.3).
@@ -509,7 +485,23 @@ pub fn make_window(
 
     // Performance (W3C Performance Timeline §4).
     let perf = JsValue::new_object();
-    let navigation_entry = make_navigation_timing_entry(viewport_w, viewport_h);
+    let mut parent = None;
+    for name in ["PerformanceEntry", "PerformanceResourceTiming", "PerformanceNavigationTiming"] {
+        let ctor = make_native_constructor(vm, name, illegal_constructor, parent.take());
+        if let JsValue::Function(func) = &ctor {
+            parent = func.borrow().prototype.clone();
+        }
+        if name == "PerformanceEntry" {
+            if let Some(proto) = &parent {
+                perf.set_hidden_property("\0entryPrototype".into(), JsValue::Object(proto.clone()));
+            }
+        }
+        obj.set(name.into(), ctor);
+    }
+    let navigation_entry = make_navigation_timing_entry(document.get_property("URL").to_js_string());
+    if let JsValue::Object(entry) = &navigation_entry {
+        entry.borrow_mut().prototype = parent;
+    }
     perf.set_hidden_property(
         String::from("__surfPerformanceEntries"),
         JsValue::new_array(vec![navigation_entry]),
@@ -542,7 +534,7 @@ pub fn make_window(
         "loadEventStart",
         "loadEventEnd",
     ] {
-        timing.set_property(String::from(key), JsValue::Number(1.0));
+        timing.set_property(String::from(key), JsValue::Number(0.0));
     }
     perf.set_property(String::from("timing"), timing);
     let navigation = JsValue::new_object();
@@ -653,7 +645,7 @@ pub fn make_window(
     );
     obj.set(
         String::from("MutationObserver"),
-        native_ctor_fn("MutationObserver", win_mutation_observer_ctor),
+        native_ctor_fn("MutationObserver", super::mutation_observer::constructor),
     );
     obj.set(
         String::from("IntersectionObserver"),
@@ -851,8 +843,11 @@ pub fn make_window(
         String::from("Image"),
         native_ctor_fn("Image", super::document::native_image_ctor),
     );
-    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto);
-    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, None);
+    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto.clone());
+    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, event_target_proto);
+    if let JsValue::Function(func) = &window_ctor {
+        obj.prototype = func.borrow().prototype.clone();
+    }
     let node_proto = match &node_ctor {
         JsValue::Function(func) => func.borrow().prototype.clone(),
         _ => None,
@@ -1159,7 +1154,7 @@ fn window_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     }
 }
 
-fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = super::arg_string(args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     // Third argument: boolean or EventListenerOptions { capture: bool }.
@@ -1654,6 +1649,32 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    if obj.get("display").is_undefined() {
+        let display = get_bridge(vm).and_then(|bridge| {
+            let id = bridge.resolve_node_id(node_id)?;
+            bridge.geometry.displays.get(id).copied()
+        });
+        if let Some(display) = display {
+            use crate::style::Display;
+            let name = match display {
+                Display::Block => "block",
+                Display::Inline => "inline",
+                Display::InlineBlock => "inline-block",
+                Display::ListItem => "list-item",
+                Display::TableRow => "table-row",
+                Display::TableCell => "table-cell",
+                Display::Flex => "flex",
+                Display::InlineFlex => "inline-flex",
+                Display::Grid => "grid",
+                Display::InlineGrid => "inline-grid",
+                Display::FlowRoot => "flow-root",
+                Display::Contents => "contents",
+                Display::None => "none",
+            };
+            obj.set("display".into(), JsValue::String(name.into()));
+        }
+    }
+
     // Computed width/height resolve auto and percentages after layout,
     // including wrappers created by JS before they were attached to the DOM.
     if let Some([_, _, w, h]) = super::element::committed_rect(vm, node_id) {
@@ -2102,89 +2123,6 @@ fn make_dom_rect(x: f64, y: f64, width: f64, height: f64) -> JsValue {
     rect.set_property(String::from("right"), JsValue::Number(x + width));
     rect.set_property(String::from("bottom"), JsValue::Number(y + height));
     rect
-}
-
-fn win_mutation_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let obs = JsValue::new_object();
-
-    // Store callback and observed config.
-    obs.set_property(String::from("__callback"), callback);
-    obs.set_property(String::from("__observing"), JsValue::Bool(false));
-    obs.set_property(String::from("__target"), JsValue::Null);
-    obs.set_property(String::from("__records"), JsValue::new_array(Vec::new()));
-    // Options booleans.
-    obs.set_property(String::from("__childList"), JsValue::Bool(false));
-    obs.set_property(String::from("__attributes"), JsValue::Bool(false));
-    obs.set_property(String::from("__characterData"), JsValue::Bool(false));
-    obs.set_property(String::from("__subtree"), JsValue::Bool(false));
-
-    obs.set_property(
-        String::from("observe"),
-        native_fn("observe", |vm, args| {
-            let target = args.first().cloned().unwrap_or(JsValue::Null);
-            let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-
-            if let JsValue::Object(obj) = &vm.current_this {
-                let mut o = obj.borrow_mut();
-                o.set(String::from("__observing"), JsValue::Bool(true));
-                o.set(String::from("__target"), target);
-                o.set(
-                    String::from("__childList"),
-                    JsValue::Bool(opts.get_property("childList").to_boolean()),
-                );
-                o.set(
-                    String::from("__attributes"),
-                    JsValue::Bool(opts.get_property("attributes").to_boolean()),
-                );
-                o.set(
-                    String::from("__characterData"),
-                    JsValue::Bool(opts.get_property("characterData").to_boolean()),
-                );
-                o.set(
-                    String::from("__subtree"),
-                    JsValue::Bool(opts.get_property("subtree").to_boolean()),
-                );
-            }
-
-            // Register in bridge so mutations trigger callback.
-            let observer = vm.current_this.clone();
-            if let Some(bridge) = super::get_bridge(vm) {
-                bridge.event_listeners.push(super::EventListener {
-                    node_id: usize::MAX - 1, // special sentinel for mutation observers
-                    event: String::from("__mutation_observer"),
-                    callback: observer,
-                    inline: false,
-                    capture: false,
-                });
-            }
-            JsValue::Undefined
-        }),
-    );
-
-    obs.set_property(
-        String::from("disconnect"),
-        native_fn("disconnect", |vm, _| {
-            if let JsValue::Object(obj) = &vm.current_this {
-                obj.borrow_mut()
-                    .set(String::from("__observing"), JsValue::Bool(false));
-            }
-            JsValue::Undefined
-        }),
-    );
-
-    obs.set_property(
-        String::from("takeRecords"),
-        native_fn("takeRecords", |vm, _| {
-            let records = vm.current_this.get_property("__records");
-            // Clear records after taking.
-            vm.current_this
-                .set_property(String::from("__records"), JsValue::new_array(Vec::new()));
-            records
-        }),
-    );
-
-    obs
 }
 
 fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -3484,17 +3422,11 @@ fn performance_entry(name: String, entry_type: &str, start_time: f64, duration: 
     entry
 }
 
-fn make_navigation_timing_entry(viewport_w: u32, viewport_h: u32) -> JsValue {
-    let entry = performance_entry(
-        String::from("document"),
-        "navigation",
-        0.0,
-        anyos_std::sys::uptime_ms() as f64,
-    );
-    entry.set_property(
-        String::from("initiatorType"),
-        JsValue::String(String::new()),
-    );
+fn make_navigation_timing_entry(url: String) -> JsValue {
+    // The bridge currently receives no main-resource phase measurements.
+    // Do not report guest uptime as load duration or assume HTTP/2.
+    let entry = performance_entry(url, "navigation", 0.0, 0.0);
+    entry.set_property("initiatorType".into(), JsValue::String("navigation".into()));
     entry.set_property(
         String::from("type"),
         JsValue::String(String::from("navigate")),
@@ -3508,43 +3440,40 @@ fn make_navigation_timing_entry(viewport_w: u32, viewport_h: u32) -> JsValue {
     entry.set_property(String::from("connectEnd"), JsValue::Number(0.0));
     entry.set_property(String::from("secureConnectionStart"), JsValue::Number(0.0));
     entry.set_property(String::from("requestStart"), JsValue::Number(0.0));
-    entry.set_property(String::from("responseStart"), JsValue::Number(1.0));
-    entry.set_property(String::from("responseEnd"), JsValue::Number(1.0));
-    entry.set_property(String::from("domInteractive"), JsValue::Number(1.0));
+    entry.set_property(String::from("responseStart"), JsValue::Number(0.0));
+    entry.set_property(String::from("responseEnd"), JsValue::Number(0.0));
+    entry.set_property(String::from("domInteractive"), JsValue::Number(0.0));
     entry.set_property(
         String::from("domContentLoadedEventStart"),
-        JsValue::Number(1.0),
+        JsValue::Number(0.0),
     );
     entry.set_property(
         String::from("domContentLoadedEventEnd"),
-        JsValue::Number(1.0),
+        JsValue::Number(0.0),
     );
-    entry.set_property(String::from("domComplete"), JsValue::Number(1.0));
-    entry.set_property(String::from("loadEventStart"), JsValue::Number(1.0));
-    entry.set_property(String::from("loadEventEnd"), JsValue::Number(1.0));
+    entry.set_property(String::from("domComplete"), JsValue::Number(0.0));
+    entry.set_property(String::from("loadEventStart"), JsValue::Number(0.0));
+    entry.set_property(String::from("loadEventEnd"), JsValue::Number(0.0));
     entry.set_property(String::from("transferSize"), JsValue::Number(0.0));
     entry.set_property(String::from("encodedBodySize"), JsValue::Number(0.0));
     entry.set_property(String::from("decodedBodySize"), JsValue::Number(0.0));
     entry.set_property(
         String::from("nextHopProtocol"),
-        JsValue::String(String::from("h2")),
+        JsValue::String(String::new()),
     );
     entry.set_property(
         String::from("renderBlockingStatus"),
         JsValue::String(String::from("blocking")),
     );
-    entry.set_property(
-        String::from("__viewportWidth"),
-        JsValue::Number(viewport_w as f64),
-    );
-    entry.set_property(
-        String::from("__viewportHeight"),
-        JsValue::Number(viewport_h as f64),
-    );
     entry
 }
 
 fn push_performance_entry(perf: &JsValue, entry: JsValue) {
+    if let (JsValue::Object(value), JsValue::Object(proto)) =
+        (&entry, perf.get_property("\0entryPrototype"))
+    {
+        value.borrow_mut().prototype = Some(proto);
+    }
     let entries = performance_entries(perf);
     if let JsValue::Array(arr) = entries {
         arr.borrow_mut().push(entry);

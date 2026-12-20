@@ -43,6 +43,7 @@ const IPPROTO_UDP: u64 = 17;
 const SOL_SOCKET: u64 = 1;
 const SO_TYPE: u64 = 3;
 const SO_ERROR: u64 = 4;
+const SO_REUSEADDR: u64 = 2;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
 const SO_PASSCRED: u64 = 16;
@@ -424,9 +425,17 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
         if !matches!(table[index].state, LinuxSocketState::New) {
             return linux_err(EINVAL);
         }
-        if table.iter().any(|s| s.in_use && s.network == table[index].network && matches!(s.state,
-            LinuxSocketState::TcpBound { local_port, .. } | LinuxSocketState::TcpListener { local_port, .. }
-            if local_port == port)) {
+        // An explicitly shared bind can overlap another unlistened bind
+        // owned by the same user. Never replace a live listener, share an
+        // ephemeral allocation or relax a socket that did not opt in.
+        let current = &table[index];
+        if table.iter().any(|s| s.in_use && s.network == current.network && match s.state {
+            LinuxSocketState::TcpBound { local_port, .. } => local_port == port &&
+                !(requested != 0 && current.tcp_options.reuse_address &&
+                  s.tcp_options.reuse_address && s.owner_uid == current.owner_uid),
+            LinuxSocketState::TcpListener { local_port, .. } => local_port == port,
+            _ => false,
+        }) {
             if requested != 0 { break; }
             continue;
         }
@@ -1228,6 +1237,10 @@ pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
 fn pair_read_info(rx: u32, ptr: u64, len: u64, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if len == 0 { return 0; }
     let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    pair_read_bounded(rx, ptr, n, nonblock, info)
+}
+
+fn pair_read_bounded(rx: u32, ptr: u64, n: usize, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if !handlers::helpers::is_user_range_accessible(ptr, n as u64) {
         return linux_err(EFAULT);
     }
@@ -1260,7 +1273,14 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
         }
         return 0;
     }
-    let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    // A native service stream can carry a full command burst. Keep
+    // ordinary pipes and packet sockets at their original atomic limit.
+    let limit = if !packet && len > anon_pipe::PIPE_BUF_SIZE as u64 {
+        anon_pipe::capacity(tx).unwrap_or(anon_pipe::PIPE_BUF_SIZE as u32).min(256 * 1024) as u64
+    } else {
+        anon_pipe::PIPE_BUF_SIZE as u64
+    };
+    let n = len.min(limit) as usize;
     let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, n) else {
         return linux_err(EFAULT);
     };
@@ -1276,13 +1296,32 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
     if !matches!(
         (level, opt),
         (IPPROTO_TCP, TCP_NODELAY | TCP_KEEPIDLE | TCP_KEEPINTVL | TCP_KEEPCNT | TCP_USER_TIMEOUT)
-            | (SOL_SOCKET, SO_KEEPALIVE)
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_REUSEADDR | SO_SNDBUF)
     ) {
         return Err(ENOPROTOOPT);
     }
     if (len as i32) < 4 { return Err(EINVAL); }
     let bytes = handlers::helpers::copy_user_bytes(ptr, 4, 4).ok_or(EFAULT)?;
     let value = i32::from_ne_bytes(bytes.try_into().unwrap());
+    apply_tcp_option(id, level, opt, value, None)
+}
+
+// WSAIoctl supplies both timers in milliseconds. Round up to the native
+// transport's one-second resolution, never sending earlier than requested.
+// Publish the timers and enable bit together even on a connected stream.
+fn set_tcp_keepalive(id: u32, enabled: u64, idle: u64, interval: u64) -> Result<u64, i32> {
+    let timers = if enabled != 0 {
+        let seconds = |ms: u64| {
+            u16::try_from(ms.div_ceil(1000)).ok().filter(|n| *n != 0).ok_or(EINVAL)
+        };
+        Some((seconds(idle)?, seconds(interval)?))
+    } else {
+        None
+    };
+    apply_tcp_option(id, SOL_SOCKET, SO_KEEPALIVE, i32::from(enabled != 0), timers)
+}
+
+fn apply_tcp_option(id: u32, level: u64, opt: u64, value: i32, timers: Option<(u16, u16)>) -> Result<u64, i32> {
     let mut table = LINUX_SOCKETS.lock();
     let socket = &mut table[socket_index(id).ok_or(EBADF)?];
     if !socket.in_use { return Err(EBADF); }
@@ -1292,6 +1331,13 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
     let mut options = socket.tcp_options;
     match (level, opt) {
         (IPPROTO_TCP, TCP_NODELAY) => options.no_delay = value != 0,
+        (SOL_SOCKET, SO_REUSEADDR) => options.reuse_address = value != 0,
+        (SOL_SOCKET, SO_SNDBUF) if value >= 0 => {
+            // Retain at least one segment for retransmission. A reduction
+            // only limits fresh writes, never discards unacknowledged data.
+            use crate::net::tcp::tcb;
+            options.send_capacity = (value as usize).clamp(tcb::MSS, tcb::MAX_SEND_BUF) as u32;
+        }
         (IPPROTO_TCP, TCP_KEEPIDLE) if (1..=32767).contains(&value) =>
             options.keep_idle_secs = value as u16,
         (IPPROTO_TCP, TCP_KEEPINTVL) if (1..=32767).contains(&value) =>
@@ -1299,7 +1345,13 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
         (IPPROTO_TCP, TCP_KEEPCNT) if (1..=127).contains(&value) =>
             options.keep_count = value as u8,
         (IPPROTO_TCP, TCP_USER_TIMEOUT) if value >= 0 => options.user_timeout_ms = value as u32,
-        (SOL_SOCKET, SO_KEEPALIVE) => options.keepalive = value != 0,
+        (SOL_SOCKET, SO_KEEPALIVE) => {
+            options.keepalive = value != 0;
+            if let Some((idle, interval)) = timers {
+                options.keep_idle_secs = idle;
+                options.keep_interval_secs = interval;
+            }
+        }
         _ => return Err(EINVAL),
     }
     let key = socket.stream_key;
@@ -1390,7 +1442,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let Some(socket) = socket_entry(socket_id) else {
         return linux_err(EBADF);
     };
-    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
+    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && matches!(optname, SO_KEEPALIVE | SO_REUSEADDR)) {
         if !matches!(socket.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) {
             return linux_err(ENOPROTOOPT);
         }
@@ -1401,6 +1453,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             (IPPROTO_TCP, TCP_KEEPCNT) => socket.tcp_options.keep_count as u32,
             (IPPROTO_TCP, TCP_USER_TIMEOUT) => socket.tcp_options.user_timeout_ms,
             (SOL_SOCKET, SO_KEEPALIVE) => socket.tcp_options.keepalive as u32,
+            (SOL_SOCKET, SO_REUSEADDR) => socket.tcp_options.reuse_address as u32,
             _ => return linux_err(ENOPROTOOPT),
         }
     } else if level == 0 && optname == ipv4_errors::IP_RECVERR {
@@ -1432,7 +1485,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             {
                 use crate::net::tcp::tcb;
                 if send {
-                    tcb::MAX_SEND_BUF as u32
+                    socket.tcp_options.send_capacity
                 } else {
                     tcb::RECV_BUF_SIZE as u32
                 }
@@ -2447,7 +2500,13 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
             // Avoid allocating a scratch page on every idle poll.
             let (ready, closed, _) = anon_pipe::read_status(rx);
             if !ready && !closed && len != 0 { linux_err(EAGAIN) }
-            else { pair_read(rx, ptr, len, true) }
+            else if ready && len > anon_pipe::PIPE_BUF_SIZE as u64 {
+                // Bound the temporary allocation by the queued bytes, not
+                // the caller-provided length. A short read is valid here.
+                let n = len.min(anon_pipe::bytes_available(rx) as u64).min(256 * 1024) as usize;
+                if n == 0 { linux_err(EAGAIN) }
+                else { pair_read_bounded(rx, ptr, n, true, &mut None) }
+            } else { pair_read(rx, ptr, len, true) }
         }
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
         #[cfg(target_arch = "x86_64")]
@@ -2457,4 +2516,95 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
         _ => linux_err(EINVAL),
     };
     result as u32
+}
+
+/// Accept a queued IPv4 connection into a fresh application-supplied
+/// descriptor. No pending I/O is retained when the queue is empty.
+fn accept_into(listener: LinuxSocketState, destination: u32) -> u64 {
+    let LinuxSocketState::TcpListener { listener_id, .. } = listener else {
+        return linux_err(EINVAL);
+    };
+    let Ok(id) = fd_socket_id(destination) else { return linux_err(EBADF) };
+    let Some(target) = socket_entry(id) else { return linux_err(EBADF) };
+    let Some(index) = socket_index(id) else { return linux_err(EBADF) };
+    if target.kind != LinuxSocketKind::InetStream || !matches!(target.state, LinuxSocketState::New) {
+        return linux_err(EINVAL);
+    }
+    let (tcp_id, remote_ip, remote_port) = crate::net::tcp::accept(listener_id, 0);
+    if tcp_id == u32::MAX {
+        return linux_err(EAGAIN);
+    }
+    // Polling the stack can yield. Revalidate the destination's generation
+    // and state before making the connection visible to another thread.
+    let mut table = LINUX_SOCKETS.lock();
+    let dst = &mut table[index];
+    if !dst.in_use || dst.stream_key != target.stream_key || !matches!(dst.state, LinuxSocketState::New)
+        || !stream::configure(tcp_id, dst.stream_key, dst.tcp_options)
+    {
+        drop(table);
+        crate::net::tcp::close(tcp_id);
+        return linux_err(EINVAL);
+    }
+    dst.state = LinuxSocketState::TcpConnected { tcp_id, remote_ip: remote_ip.0, remote_port };
+    0
+}
+
+/// Direct access to the anyOS IPv4 descriptor layer for WXE. Both ABIs
+/// use a 16-byte sockaddr_in and a 32-bit address length. Keep protocol
+/// restrictions here as well as in the PE process.
+pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
+    if op == 23 {
+        return match (a, b) {
+            (SOCK_STREAM, 0 | IPPROTO_TCP) | (SOCK_DGRAM, 0 | IPPROTO_UDP) =>
+                linux_socket(AF_INET, a | SOCK_CLOEXEC, b),
+            _ => linux_err(EPROTONOSUPPORT),
+        };
+    }
+    let Ok(socket_id) = fd_socket_id(fd) else { return linux_err(EBADF); };
+    let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF); };
+    let tcp = entry.kind == LinuxSocketKind::InetStream;
+    if !tcp && (entry.kind != LinuxSocketKind::InetDatagram || entry.protocol == 1) {
+        return linux_err(EBADF);
+    }
+    match op {
+        1 if tcp => linux_accept4(fd, a, b, SOCK_CLOEXEC),
+        25 if tcp && a <= u32::MAX as u64 => accept_into(entry.state, a as u32),
+        2 if matches!(entry.state, LinuxSocketState::New | LinuxSocketState::Udp { local_port: 0, .. }) =>
+            linux_bind(fd, a, b),
+        3 => {
+            if !crate::task::scheduler::current_fd_close_if(fd, FdKind::LinuxSocket { socket_id }) {
+                return linux_err(EBADF);
+            }
+            socket_decref(socket_id);
+            0
+        }
+        4 => linux_connect(fd, a, b),
+        5 => linux_getpeername(fd, a, b),
+        6 => linux_getsockname(fd, a, b),
+        // Restrict WXE to implemented options with four-byte values.
+        7 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF)) =>
+            linux_getsockopt(fd, a, b, c, d),
+        7 if a == SOL_SOCKET && b == SO_REUSEADDR && tcp => linux_getsockopt(fd, a, b, c, d),
+        21 if a == SOL_SOCKET && matches!(b, SO_REUSEADDR | SO_SNDBUF) =>
+            set_tcp_option(socket_id, a, b, c, d).unwrap_or_else(linux_err),
+        24 if tcp => set_tcp_keepalive(socket_id, a, b, c).unwrap_or_else(linux_err),
+        21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
+            linux_setsockopt(fd, a, b, c, d),
+        12 => {
+            crate::task::scheduler::current_fd_set_nonblock(fd, a != 0);
+            0
+        }
+        0x4004_667f if handlers::helpers::is_user_range_writable(a, 4) =>
+            linux_socket_fionread(socket_id, a),
+        13 if tcp => linux_listen(fd, a),
+        16 | 17 if b <= i32::MAX as u64 => linux_recvfrom(fd, a, b, 0, c, d),
+        18 => {
+            if b != 0 { crate::net::poll(); }
+            socket_readiness(socket_id, (a & 5) as i16).0 as u64
+        }
+        19 | 20 if b <= i32::MAX as u64 => linux_sendto(fd, a, b, 0, c, d),
+        22 if tcp => linux_shutdown(fd, a),
+        _ => linux_err(EINVAL),
+    }
 }

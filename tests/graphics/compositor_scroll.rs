@@ -40,6 +40,14 @@ fn run(case: &str, alpha: u32, updates: &[Rect]) {
         } else {
             // Scroll the client up four rows and fill the newly exposed strip.
             surface.rotate_left(W as usize * 4);
+            if case == "rounded" {
+                // Reapply a fixed window mask after scrolling the content.
+                for row in surface.chunks_exact_mut(W as usize) {
+                    row[0] |= 0xff000000;
+                }
+                surface[0] = 0;
+                surface[((H - 1) * W) as usize] = 0x7f443322;
+            }
         }
         let start = Instant::now();
         for r in updates {
@@ -79,6 +87,7 @@ fn run(case: &str, alpha: u32, updates: &[Rect]) {
 fn scroll_benchmark() {
     let viewport = [Rect::new(X, Y, W, H)];
     run("opaque", 255, &viewport);
+    run("rounded", 255, &viewport);
     run("glass", 194, &viewport);
     // Two passes over the same horizontal bands, interleaved out of order.
     let bands: Vec<_> = (0..256)

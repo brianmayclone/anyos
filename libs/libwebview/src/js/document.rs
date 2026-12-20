@@ -73,7 +73,7 @@ pub fn populate_document_prototype(proto: &JsValue) {
         String::from("createEvent"),
         native_fn("createEvent", doc_create_event),
     );
-    // createTreeWalker / createRange stubs (used by React hydration).
+    proto.set_property("createNodeIterator".into(), native_fn("createNodeIterator", super::node_iterator::create));
     proto.set_property(
         String::from("createTreeWalker"),
         native_fn("createTreeWalker", doc_create_tree_walker),
@@ -373,6 +373,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("head"),
         Property::accessor(Some(native_fn("get head", doc_get_head)), None),
     );
+    obj.properties.insert("styleSheets".into(), Property::readonly(stylesheets::collection()));
     obj.properties.insert("all".into(), Property::readonly(query::document_all()));
     obj.properties.insert(
         String::from("images"),
@@ -579,6 +580,7 @@ fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if active.is_null() { doc_get_body(vm, &[]) } else { active }
 }
 
+pub(super) mod stylesheets;
 mod query;
 use query::Query;
 
@@ -591,7 +593,8 @@ fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Tag(&arg_string(args, 0)).document(vm, true)
+    let name = arg_string(args, 0);
+    element::parsed::by_tag(vm, &name).unwrap_or_else(|| Query::Tag(&name).document(vm, true))
 }
 
 fn doc_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -635,39 +638,16 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
-    if let Some(query) = Query::simple(&sel) {
-        return query.document(vm, false);
-    }
-    if sel.is_empty() {
-        return JsValue::Null;
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        if let Some(id) = selector::find_first(dom, &sel) {
-            return element::make_element(vm, id as i64);
-        }
-    }
-    JsValue::Null
+    Query::simple(&sel)
+        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
+        .document(vm, false)
 }
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
-    if let Some(query) = Query::simple(&sel) {
-        return query.document(vm, true);
-    }
-    if sel.is_empty() {
-        return make_array(Vec::new());
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let ids = selector::find_all(dom, &sel);
-        let elems: Vec<JsValue> = ids
-            .iter()
-            .map(|&id| element::make_element(vm, id as i64))
-            .collect();
-        return make_array(elems);
-    }
-    make_array(Vec::new())
+    Query::simple(&sel)
+        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
+        .document(vm, true)
 }
 
 fn doc_write(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {

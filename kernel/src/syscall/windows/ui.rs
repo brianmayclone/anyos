@@ -12,9 +12,11 @@ mod filename;
 mod find;
 mod file_dialog;
 mod formats;
+mod keys;
 mod palette;
 mod paint;
 mod tray;
+mod virgl_host;
 mod pointer_devices;
 mod session;
 
@@ -30,6 +32,8 @@ pub(super) struct WindowState {
     address: u64,
     width: u32,
     height: u32,
+    frame: Frame,
+    fullscreen: bool,
     capacity: usize,
     dpi_policy: Option<u32>,
     quit: Option<u32>,
@@ -37,8 +41,8 @@ pub(super) struct WindowState {
     session_watch: bool,
     clipboard_seen: Option<u32>,
     pointers: Option<pointer_devices::Watch>,
-    key: Option<(u32, u32, u32)>,
-    pending_char: Option<u32>,
+    key: Option<(u32, u32, u32, u32)>,
+    pending_char: Option<(u32, u32)>,
     staged_paint: bool,
     last_polled: bool,
     modifiers: u32,
@@ -60,6 +64,7 @@ pub(super) struct Desktop {
     pub(super) input_idle: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
+    virgl_started: bool,
     damage: paint::Damage,
     // Captions are copied at creation and successful title changes. Looking
     // up another UI thread must never borrow its single command slot.
@@ -285,14 +290,29 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
     cmd.target.store(target, Ordering::Relaxed);
     cmd.set_args(args);
     cmd.op.store(op, Ordering::Release);
-    for _ in 0..1000 {
+    // A reply from a concurrently running window host is usually available
+    // before a scheduler round trip. Keep this speculative wait bounded.
+    for _ in 0..4096 {
+        if cmd.op.load(Ordering::Acquire) == 0 {
+            return Some(cmd.result.load(Ordering::Relaxed));
+        }
+        core::hint::spin_loop();
+    }
+    // Let a running host acknowledge short operations without imposing a
+    // fixed two-tick latency on every text measurement. Keep the existing
+    // two-second budget for a sleeping or unresponsive host.
+    for attempt in 0..2016 {
         if cmd.op.load(Ordering::Acquire) == 0 {
             return Some(cmd.result.load(Ordering::Relaxed));
         }
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
-        crate::syscall::handlers::sys_sleep(2);
+        if attempt < 16 {
+            scheduler::schedule();
+        } else {
+            crate::syscall::handlers::sys_sleep(1);
+        }
     }
     None
 }
@@ -412,6 +432,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
         "systabcontrol32" => TAB_CONTROL,
+        "syslistview32" => LIST_VIEW,
         _ if parent == s.shm || (parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
@@ -638,6 +659,23 @@ fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
     }
 }
 
+fn child_bounds(surface: &Surface, target: u32, nr: u32) -> Option<[u32; 4]> {
+    if let Some([x, y, w, h]) = surface.child_rect(target) {
+        if nr == GET_WINDOW_RECT {
+            return Some([x, y, w, h]);
+        }
+        // Client coordinates start at zero. At fractional scale the span
+        // rounded at the child origin may differ by one pixel from the
+        // span rounded at zero, so let the native host measure that case.
+        if surface.coordinate_scale.load(Ordering::Acquire) == 100 {
+            return Some([0, 0, w, h]);
+        }
+    }
+    if request(surface, target, nr, &[], "")? == 0 { return None; }
+    let [x, y, w, h, ..] = surface.command.args();
+    Some([x, y, w, h])
+}
+
 fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     let target: u32 = regs.r10.try_into().ok()?;
     if target == 0 {
@@ -693,14 +731,12 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
         }
         GET_RECT | GET_WINDOW_RECT => {
             // The native child coordinates are relative to its root's client area.
-            if send(nr, &[], "")? == 0 {
-                return None;
-            }
-            let [x, y, w, h, ..] = surface.command.args();
-            let origin = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
+            let [x, y, w, h] = child_bounds(surface, target, nr)?;
+            let origin = if nr == GET_RECT { 0 } else { s.client_origin(surface) };
             Some(copy_rect(a, x.wrapping_add(origin as u32), y.wrapping_add((origin >> 32) as u32), w, h))
         }
-        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
+        IS_VISIBLE => surface.child_visibility(target).map(u64::from).or_else(|| send(nr, &[], "")),
+        SET_FOCUS | GET_PARENT | DESTROY | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
             send(nr, &[], "")
         }
         SHOW | GET_DLG_ITEM | ENABLE_WINDOW | FONT_SIZE => send(nr, &[a as u32], ""),
@@ -711,15 +747,30 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             } else {
                 (a, b, c, stack_arg(regs, 5)?, 0)
             };
-            let (w, h) = if flags & 1 == 0 { (w as u32, h as u32) } else { (s.width, s.height) };
+            // The PE dispatcher marks borderless popup layouts. A desktop
+            // fullscreen transition also needs a full monitor-sized move.
+            let fullscreen = flags & 0x8000_0003 == 0x8000_0000 && x as u32 == 0 && y as u32 == 0
+                && screen_size().is_some_and(|screen| {
+                    let display = s.metrics(screen);
+                    (w as u32, h as u32) == (display.metric(0, display.dpi), display.metric(1, display.dpi))
+                });
+            let (w, h) = if fullscreen {
+                (w as u32, h as u32)
+            } else if flags & 1 == 0 {
+                s.frame.client(w as u32, h as u32)
+            } else {
+                (s.width, s.height)
+            };
             if surface_size(w.max(1), h.max(1))? > s.capacity {
                 return None;
             }
-            if send(SET_POS, &[x as u32, y as u32, w, h, flags], "")? == 0 {
+            if send(SET_POS, &[x as u32, y as u32, w, h, flags, fullscreen as u32], "")? == 0 {
                 return None;
             }
-            place_window(surface, x as u32, y as u32, flags);
+            // Preserve the saved windowed position during the transition.
+            place_window(surface, x as u32, y as u32, flags | if fullscreen { 2 } else { 0 });
             state(current_process_pd()?, s.shm, |owner| {
+                owner.fullscreen = fullscreen;
                 owner.width = w;
                 owner.height = h;
             })?;
@@ -778,6 +829,38 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                     }
                 }
                 send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
+            }
+            LVM_GETITEMCOUNT | LVM_DELETEITEM | LVM_DELETEALLITEMS | LVM_ENSUREVISIBLE
+                if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                send(SEND_W, &[a as u32, b as u32], "")
+            }
+            LVM_INSERTITEMA | LVM_INSERTITEMW | LVM_SETITEMTEXTA | LVM_SETITEMTEXTW
+            | LVM_GETITEMTEXTA | LVM_GETITEMTEXTW if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+                let msg = a as u32;
+                let wide = matches!(msg, LVM_INSERTITEMW | LVM_SETITEMTEXTW | LVM_GETITEMTEXTW);
+                let insert = matches!(msg, LVM_INSERTITEMA | LVM_INSERTITEMW);
+                // LVITEM has the same first five fields on both architectures.
+                // Only marshal a primary text item. Never forward a PE pointer.
+                if read_user_u32(c.checked_add(8)?)? != 0 {
+                    return Some(if insert { u64::MAX } else { 0 });
+                }
+                let index = if insert { read_user_u32(c.checked_add(4)?)? } else { b as u32 };
+                let ptr = || if compat {
+                    read_user_u32(c.checked_add(20)?).map(u64::from)
+                } else {
+                    read_user_u64(c.checked_add(24)?)
+                };
+                if matches!(msg, LVM_GETITEMTEXTA | LVM_GETITEMTEXTW) {
+                    if send(SEND_W, &[LVM_GETITEMTEXTW, index], "")? == 0 { return Some(0); }
+                    let cap = read_user_u32(c.checked_add(if compat { 24 } else { 32 })?)?;
+                    return command_text(surface, wide, Some((ptr()?, cap)));
+                }
+                let text = if !insert || read_user_u32(c)? & 1 != 0 {
+                    read_control_text(ptr()?, wide)?
+                } else { String::new() };
+                let op = if insert { LVM_INSERTITEMW } else { LVM_SETITEMTEXTW };
+                send(SEND_W, &[op, index], &text).map(|v| v as i32 as i64 as u64)
             }
             TCM_GETITEMRECT if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 if c == 0 || send(SEND_W, &[TCM_GETITEMRECT, b as u32], "")? == 0 {
@@ -1068,7 +1151,50 @@ fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
     Some(awareness_context(root.dpi_policy))
 }
 
+// Win32 exposes the outer bounds for overlapped windows, while anyUI
+// allocates and resizes only the drawable area. Keep the two separate.
+// Dialog templates and popups use their own client-sized creation path.
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    side: u32,
+    top: u32,
+    bottom: u32,
+}
+
+impl Frame {
+    fn overlapped(metrics: DisplayMetrics, style: u32, ex: u32, menu: bool) -> Self {
+        const CAPTION: u32 = 0x00c0_0000;
+        if style & (0xc000_0000 | CAPTION) != CAPTION {
+            return Self::default();
+        }
+        // Match AdjustWindowRectEx at the caller's DPI, including the
+        // sunken client edge and small caption on tool windows.
+        let metric = |index| metrics.metric(index, metrics.dpi);
+        let sizing = style & WS_THICKFRAME != 0;
+        let edge = ex & 0x200 != 0;
+        let side = metric(if sizing { 32 } else { 7 }) + if edge { metric(45) } else { 0 };
+        let bottom = metric(if sizing { 33 } else { 8 }) + if edge { metric(46) } else { 0 };
+        let top = bottom + metric(if ex & 0x80 != 0 { 51 } else { 4 })
+            + if menu { metric(15) } else { 0 };
+        Self { side, top, bottom }
+    }
+
+    fn client(self, width: u32, height: u32) -> (u32, u32) {
+        (width.saturating_sub(2 * self.side), height.saturating_sub(self.top + self.bottom))
+    }
+}
+
 impl WindowState {
+    fn client_origin(&self, surface: &Surface) -> u64 {
+        if self.fullscreen {
+            return 0;
+        }
+        let pos = surface.window_position.load(Ordering::Acquire);
+        let x = (pos as u32).wrapping_add(self.frame.side);
+        let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
+        x as u64 | ((y as u64) << 32)
+    }
+
     fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
         DisplayMetrics::new(
             screen,
@@ -1204,8 +1330,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     } else {
         (width, height)
     };
-    // The host currently uses a fixed-size canvas. Fit oversized resizable
-    // windows with default placement before exposing their client geometry.
+    // Fit oversized resizable windows before exposing the client geometry.
     // Leave space for native chrome, the menu bar and the dock.
     if regs.r9 & 0x40000 != 0 && stack_arg(regs, 5)? as u32 == 0x80000000 {
         if let Some(screen) = screen_size() {
@@ -1239,7 +1364,18 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
-    let size = window_capacity(width, height)?;
+    let frame = Frame::overlapped(s.metrics((0, 0)), regs.r9 as u32, regs.r10 as u32, creation[2] != 0);
+    let (width, height) = frame.client(width, height);
+    let mut size = window_capacity(width, height)?;
+    // Reserve room only for roots which can be resized interactively. The
+    // kernel and host both bound future frames by this actual mapping.
+    if regs.r9 as u32 & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+        if let Some((w, h)) = screen_size() {
+            if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
+                size = size.max(full);
+            }
+        }
+    }
     // Reserve disjoint HWND ranges even when two owners create their first
     // controls simultaneously. Do not recycle stale child HWNDs on close.
     let control_base = desktop(pd, |d| {
@@ -1271,6 +1407,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
+    if frame.top != 0 && regs.r9 as u32 & WS_THICKFRAME != 0 && procedure != 0
+        && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
+    {
+        surface.client_frame.store(1, Ordering::Release);
+    }
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
     surface.window_style.store(regs.r9 as u32, Ordering::Release);
@@ -1290,7 +1431,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     };
     let mut window = WindowState {
         control_base, class_atom, procedure, creation, host, owner, shm: region,
-        address, width, height, capacity: size, ..WindowState::default()
+        address, width, height, frame, capacity: size, ..WindowState::default()
     };
     let installed = desktop(pd, |d| {
         if d.captions.try_reserve(1).is_err() {
@@ -1363,12 +1504,22 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
     // PE32 and blocking callers consume the event immediately.
     let stage = !consume
         && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
+    let mut target = s.shm;
+    let registered_child = |hwnd: u32| {
+        hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && desktop(pd, |d| d.children.iter().any(|c| c.hwnd == hwnd && c.owner == s.owner))
+                .unwrap_or(false)
+    };
     let (message, w, l) = loop {
         if let Some(code) = s.quit {
             break (0x12, code, 0);
         }
-        if let Some(ch) = s.pending_char {
+        if let Some((ch, hwnd)) = s.pending_char {
             state(pd, s.shm, |s| s.pending_char = None);
+            if hwnd != s.shm && !registered_child(hwnd) {
+                return 2;
+            }
+            target = hwnd;
             break (WM_CHAR, ch, 1);
         }
         if s.close_sent {
@@ -1380,9 +1531,27 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             return u32::MAX as u64;
         }
         let surface = unsafe { &*(s.address as *const Surface) };
-        if let Some((message, w, l)) = surface.pop() {
+        if let Some((hwnd, message, w, l)) = surface.pop_target() {
+            if message == NATIVE_RESIZE {
+                let (width, height) = (l & 0xffff, l >> 16);
+                if !surface_size(width, height).is_some_and(|len| len <= s.capacity) {
+                    continue;
+                }
+                state(pd, s.shm, |owner| {
+                    owner.width = width;
+                    owner.height = height;
+                    owner.fullscreen = w != 0;
+                });
+                break (WM_SIZE, 0, l);
+            }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
                 record_input(pd);
+            }
+            if matches!(message, WM_KEYDOWN | WM_KEYUP) && hwnd != 0 {
+                if !registered_child(hwnd) {
+                    continue;
+                }
+                target = hwnd;
             }
             if message == WM_KEYDOWN {
                 // Check *at dequeue*. The user may already have pressed
@@ -1405,10 +1574,13 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     continue;
                 }
                 state(pd, s.shm, |s| {
-                    s.key = Some((w & 0xffff, l, flags));
+                    s.key = Some((w & 0xffff, l, flags, target));
                     s.modifiers = flags;
                 });
-                break (message, w & 0xffff, 1);
+                break (message, vk, keys::message(vk));
+            }
+            if message == WM_KEYUP {
+                break (message, w, keys::message(w) | 0xc0000000);
             }
             if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
                 state(pd, s.shm, |s| {
@@ -1477,7 +1649,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         }
         crate::syscall::handlers::sys_sleep(5);
     };
-    let result = copy_message(ptr, s.shm, message, w, l);
+    let result = copy_message(ptr, target, message, w, l);
     if result == 1 && stage && message == WM_PAINT {
         state(pd, s.shm, |window| window.staged_paint = true);
     }
@@ -1509,7 +1681,15 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
             !w.close_sent && w.quit.is_none())?;
         Some((*w, c.bounds))
     })??;
-    if root.owner == scheduler::current_tid() { return None; }
+    if root.owner == scheduler::current_tid() {
+        // The owner can use the same single-publication path for large
+        // custom child images instead of synchronously staging every strip.
+        // Leave small images and older hosts on the existing command path.
+        if nr == CONTROL_PIXELS && regs.rdx.saturating_mul(regs.r8) > (TEXT_CAP / 4) as u64 {
+            return publish_child_frame(pd, root, hwnd, regs);
+        }
+        return None;
+    }
     match nr {
         GET_DC => Some(regs.r10),
         GET_RECT => Some(copy_rect(regs.rdx, 0, 0, bounds[2] as u32, bounds[3] as u32)),
@@ -1623,6 +1803,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
                     }
                 }
             }
+            surface.frame_size.store(s.width | (s.height << 16), Ordering::Relaxed);
             surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
             return Some(s.height as u64);
         }
@@ -1678,6 +1859,87 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
+    if nr == MAP_VIRTUAL_KEY {
+        return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
+    }
+    if nr == VENUS_SEMAPHORE {
+        return handles::duplicate_binary_semaphore(regs.r10);
+    }
+    if nr == VENUS_EXPORT {
+        let (memory, bytes) = (regs.r10, regs.rdx);
+        if memory == 0 || !(1..=64 << 20).contains(&bytes) || regs.r8 > 1 {
+            return 0;
+        }
+        let Some((address, resource)) =
+            crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes as u32, memory, Some(regs.r8 != 0))).flatten()
+        else {
+            return 0;
+        };
+        return handles::open(handles::Object::VenusMemory { resource, bytes, address });
+    }
+    if nr == VENUS_IMPORT {
+        let Some(handles::Object::VenusMemory { resource, bytes, address }) =
+            handles::lookup(regs.r10)
+        else {
+            return 0;
+        };
+        if bytes != regs.rdx || !helpers::copy_to_user_bytes(regs.r8, &address.to_le_bytes(), 8) {
+            return 0;
+        }
+        return resource as u64;
+    }
+    if nr == VENUS_MAP || nr == VENUS_MEMORY {
+        let memory = if nr == VENUS_MAP {
+            0
+        } else if regs.r8 != 0 {
+            regs.r8
+        } else {
+            return 0;
+        };
+        let bytes = regs.r10 as u32;
+        if !helpers::is_user_range_writable(regs.rdx, 4) {
+            return 0;
+        }
+        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes, memory, None)).flatten() {
+            if helpers::copy_to_user_bytes(regs.rdx, &id.to_le_bytes(), 4) {
+                return addr;
+            }
+        }
+        return 0;
+    }
+    if nr == VENUS_CONTROL {
+        let len = regs.rdx as u32 as usize;
+        if !matches!(len, 16 | 24 | 140) {
+            return 0;
+        }
+        let Some(data) = helpers::copy_user_bytes(regs.r10, len, 140) else {
+            return 0;
+        };
+        let mut words = [0u32; 35];
+        for (slot, word) in words.iter_mut().zip(data.chunks_exact(4)) {
+            *slot = u32::from_le_bytes(word.try_into().unwrap());
+        }
+        return (crate::drivers::gpu::with_gpu(|g| g.venus_control(&words[..len / 4]))
+            == Some(true)) as u64;
+    }
+    if nr == VENUS_TEST_QUEUE {
+        return crate::syscall::handlers::sys_gpu_venus(2, regs.r10 as u32 as u64) as u64;
+    }
+    if nr == VENUS_DEVICES {
+        return crate::syscall::handlers::sys_gpu_3d_query(7, regs.r10, regs.rdx) as u64;
+    }
+    if nr == VENUS_VERSION {
+        return crate::syscall::handlers::sys_gpu_venus(1, 0) as u64;
+    }
+    if nr == VENUS_OPEN {
+        return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
+    }
+    if nr == VENUS_CAPS {
+        return crate::syscall::handlers::sys_gpu_3d_query(6, regs.r10, regs.rdx) as u64;
+    }
+    if nr == VIRGL_OPEN {
+        return virgl_host::open(pd).unwrap_or(0);
+    }
     if nr == GPU_FILL {
         static FIRST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
         let done = gpu_fill(regs).unwrap_or(false);
@@ -1832,13 +2094,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
                 let surface = unsafe { &*(w.address as *const Surface) };
                 if !child {
-                    return Some(surface.window_position.load(Ordering::Acquire));
+                    return Some(w.client_origin(surface));
                 }
-                if request(surface, handle as u32, GET_WINDOW_RECT, &[], "")? == 0 {
-                    return None;
-                }
-                let [x, y, ..] = surface.command.args();
-                let base = surface.window_position.load(Ordering::Acquire);
+                let [x, y, ..] = child_bounds(surface, handle as u32, GET_WINDOW_RECT)?;
+                let base = w.client_origin(surface);
                 Some(x.wrapping_add(base as u32) as u64
                     | ((y.wrapping_add((base >> 32) as u32) as u64) << 32))
             })
@@ -2076,7 +2335,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // A worker can present a notification owned by another thread. Never
     // borrow that thread's synchronous command slot or invoke its WNDPROC.
     // Only process-owned root windows may receive these atomic updates.
-    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS)
+    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME)
         && arg != 0 && arg < 0x4000_0000
     {
         let target = desktop(pd, |d| d.windows.iter().copied().find(|w| {
@@ -2088,11 +2347,54 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         let surface = unsafe { &*(target.address as *const Surface) };
         match nr {
-            SHOW => return show_window(surface, regs.rdx as u32 != 0),
+            CLIENT_FRAME => {
+                if target.owner != scheduler::current_tid() {
+                    return 0;
+                }
+                if matches!(regs.rdx, 2 | 3) {
+                    if surface.client_frame.load(Ordering::Acquire) <= 1 { return 0; }
+                    surface.show_request.store(if regs.rdx == 2 { 0xf012 } else { 0xf030 }, Ordering::Release);
+                    return 1;
+                }
+                if target.frame.top == 0 { return 0; }
+                let width = target.width + 2 * target.frame.side;
+                let height = target.height + target.frame.top + target.frame.bottom;
+                let [left, top, right, bottom] = core::array::from_fn(|i| (regs.r8 >> (16*i)) as u16 as u32);
+                let caption = top != 0 && top <= target.frame.top && left == right
+                    && left < target.frame.side && bottom < target.frame.bottom;
+                let custom = (regs.rdx != 0 || caption)
+                    && surface_size(width, height).is_some_and(|size| size <= target.capacity);
+                return desktop(pd, |d| {
+                    let Some(w) = d.windows.iter_mut().find(|w| w.shm == target.shm) else { return 0 };
+                    let value = if custom { width | (height << 16) } else { 0 };
+                    if custom && caption && w.creation[6] & 0x80000 != 0 {
+                        surface.caption_height.store(top, Ordering::Release);
+                    }
+                    surface.client_frame.store(value, Ordering::Release);
+                    if custom {
+                        w.width = width;
+                        w.height = height;
+                        w.frame = Frame::default();
+                    }
+                    custom as u64
+                }).unwrap_or(0);
+            }
+            SHOW => {
+                let mode = regs.rdx as u32;
+                if matches!(mode, 3 | 9) {
+                    surface.show_request.store(mode, Ordering::Release);
+                }
+                return show_window(surface, mode != 0);
+            }
             IS_VISIBLE => return (surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0) as u64,
             GET_RECT | GET_WINDOW_RECT => {
-                let pos = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
-                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, target.width, target.height);
+                if nr == GET_RECT || target.fullscreen {
+                    return copy_rect(regs.rdx, 0, 0, target.width, target.height);
+                }
+                let pos = surface.window_position.load(Ordering::Acquire);
+                let width = target.width + 2 * target.frame.side;
+                let height = target.height + target.frame.top + target.frame.bottom;
+                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, width, height);
             }
             SET_POS => {
                 let Some(flags) = stack_arg(regs, 7) else { return 0 };
@@ -2129,6 +2431,43 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     let surface = unsafe { &*(s.address as *const Surface) };
+    if nr == REPARENT_CHILD {
+        // A registered child belongs to one native host. Keep both HWNDs
+        // in that host and validate ancestry independently of the PE.
+        let is_child = |h: u64| h.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
+        if !is_child(arg) || !(is_child(regs.rdx) || regs.rdx == u64::from(s.shm)) {
+            return 0;
+        }
+        let valid = desktop(pd, |d| {
+            let lookup = |h| d.children.iter().find(|c| c.owner == s.owner && c.hwnd as u64 == h);
+            if lookup(arg).is_none() {
+                return false;
+            }
+            let mut up = regs.rdx;
+            for _ in 0..CONTROL_LIMIT {
+                if up == s.shm as u64 {
+                    return true;
+                }
+                if up == arg || !is_child(up) {
+                    return false;
+                }
+                let Some(parent) = lookup(up) else { return false };
+                up = parent.creation[3];
+            }
+            false
+        });
+        if valid != Some(true)
+            || request(surface, arg as u32, nr, &[regs.rdx as u32], "") != Some(1)
+        {
+            return 0;
+        }
+        return desktop(pd, |d| {
+            let Some(child) = d.children.iter_mut().find(|c| c.owner == s.owner && c.hwnd as u64 == arg)
+            else { return 0 };
+            child.creation[3] = regs.rdx;
+            1
+        }).unwrap_or(0);
+    }
     if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
         if handle.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 {
@@ -2143,19 +2482,29 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                         if request(surface, child.hwnd, DESTROY, &[], "") != Some(1) {
                             return 0;
                         }
-                        // Children are appended after their parent. Retire the entire
-                        // subtree in creation order before dispatching WM_DESTROY.
+                        // SetParent can move an older child under a newer parent.
+                        // Resolve the subtree before retiring any of its HWNDs.
                         desktop(pd, |d| {
                             let mut removed = [false; CONTROL_LIMIT as usize];
                             removed[(child.hwnd - s.control_base) as usize] = true;
+                            loop {
+                                let mut changed = false;
+                                for c in &d.children {
+                                    let slot = c.hwnd.wrapping_sub(s.control_base) as usize;
+                                    let parent = (c.creation[3] as u32).wrapping_sub(s.control_base) as usize;
+                                    if c.owner == s.owner && slot < removed.len() && !removed[slot]
+                                        && removed.get(parent) == Some(&true)
+                                    {
+                                        removed[slot] = true;
+                                        changed = true;
+                                    }
+                                }
+                                if !changed { break; }
+                            }
                             d.children.retain(|c| {
                                 let slot = c.hwnd.wrapping_sub(s.control_base) as usize;
                                 if c.owner != s.owner || slot >= removed.len() {
                                     return true;
-                                }
-                                let parent = (c.creation[3] as u32).wrapping_sub(s.control_base) as usize;
-                                if removed.get(parent) == Some(&true) {
-                                    removed[slot] = true;
                                 }
                                 if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]
@@ -2169,9 +2518,21 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
     }
     match nr {
+        WINDOW_CURSOR if arg == 2 => {
+            // Packed ARGB cursor metadata. Copy the caller's image into the
+            // existing bounded window command, never expose a user pointer.
+            let [w, h, x, y] = (regs.rdx as u32).to_le_bytes();
+            if x >= w || y >= h || w > 128 || h > 128 {
+                return 0;
+            }
+            let len = w as usize * h as usize * 4;
+            let Some(data) = helpers::copy_user_bytes(regs.r8, len, TEXT_CAP) else { return 0 };
+            request_bytes(surface, s.shm, nr, &[2, regs.rdx as u32], &data).unwrap_or(0) as u64
+        }
         WINDOW_CURSOR if arg <= 1 => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
         }
+        KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
         KEY_STATE => {
             let down = match arg {
                 1 | 2 => s.pointer.is_some_and(|(_, buttons)| buttons & arg as u32 != 0),
@@ -2186,7 +2547,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // as exposed by GetWindowRect. Report queue-relative coordinates.
         CURSOR_POS => {
             let Some((xy, _)) = s.pointer else { return 0 };
-            let origin = surface.window_position.load(Ordering::Acquire);
+            let origin = s.client_origin(surface);
             let x = (xy as i16 as u32).wrapping_add(origin as u32);
             let y = ((xy >> 16) as i16 as u32).wrapping_add((origin >> 32) as u32);
             write_user_u64(arg, x as u64 | ((y as u64) << 32)) as u64
@@ -2264,11 +2625,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,
         TRANSLATE_ACCEL if arg == s.shm as u64 => {
-            let Some((vk, _, flags)) = s.key else {
+            let Some((vk, _, flags, hwnd)) = s.key else {
                 return 0;
             };
             let msg = regs.r8;
-            if read_user_u64(msg) != Some(arg)
+            if read_user_u64(msg) != Some(hwnd as u64)
                 || msg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
                 || msg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
@@ -2281,12 +2642,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             (1 << 16) | command as u64
         }
         TRANSLATE => {
-            let Some((vk, ch, _)) = s.key else {
+            let Some((vk, ch, _, hwnd)) = s.key else {
                 return 0;
             };
             if ch == 0
                 || ch > 0xffff
-                || read_user_u64(arg) != Some(s.shm as u64)
+                || read_user_u64(arg) != Some(hwnd as u64)
                 || arg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
                 || arg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
@@ -2294,7 +2655,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             state(pd, s.shm, |s| {
                 s.key = None;
-                s.pending_char = Some(ch);
+                s.pending_char = Some((ch, hwnd));
             });
             1
         }

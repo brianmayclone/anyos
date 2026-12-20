@@ -155,3 +155,251 @@ fn wake_and_drain() {
         );
     }
 }
+
+#[test]
+fn short_display_wakes_have_a_bounded_lead() {
+    let mut q = RunQueue::new();
+    q.enqueue(1, 100);
+    q.enqueue(2, 101);
+    q.enqueue_wake(3, 100, true);
+    q.enqueue_wake(4, 100, true);
+    q.enqueue_wake(5, 100, false);
+    assert_eq!(snapshot(&q), vec![2, 3, 1, 4, 5]);
+    for expected in [2, 3, 1, 4] {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        assert_eq!(q.take_candidate(p, off), Some(expected));
+        q.record_dispatch();
+    }
+    q.enqueue_wake(6, 100, true);
+    assert_eq!(snapshot(&q), vec![6, 5]);
+}
+
+#[path = "../kernel/src/task/scheduler/core_class.rs"]
+mod core_class;
+#[test]
+fn load_beats_class_and_affinity_beats_both() {
+    use core_class::score;
+    assert!(score(1, 3, 1, 0) < score(0, 3, 1, 1));
+    assert!(score(0, 3, 1, 0) < score(1, 3, 1, 0));
+    assert!(score(0, 2, 1, 0) > score(1, 2, 1, 99));
+    assert_eq!(score(0, 3, 0, 2), score(1, 3, 0, 2));
+}
+
+#[test]
+fn folded_bucket_collisions_remain_exact() {
+    let mut q = RunQueue::new();
+    // Both low chunks cancel, so all these IDs share bucket zero.
+    for tid in [1025, 2050, 3075] {
+        q.enqueue(tid, 100);
+    }
+    q.retain(|tid| tid == 2050);
+    q.enqueue(3075, 100);
+    q.enqueue(2050, 100);
+    assert_eq!(snapshot(&q), vec![3075, 2050]);
+    assert_eq!(core_class::preferred(false, true), 0);
+    assert_eq!(core_class::preferred(true, false), 0);
+}
+
+#[test]
+fn deep_queue_allows_another_short_wake_after_three_dispatches() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    assert!(q.enqueue_wake(9, 100, true));
+    assert!(q.enqueue_wake(10, 100, true));
+    assert_eq!(snapshot(&q), vec![9, 1, 2, 10, 3, 4, 5, 6, 7, 8]);
+    let take = |q: &mut RunQueue| {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        tid
+    };
+    assert_eq!(take(&mut q), 9);
+    assert!(!q.enqueue_wake(11, 100, true));
+    assert!(!q.enqueue_wake(12, 100, true));
+    assert!(!q.enqueue_wake(13, 100, false));
+    assert_eq!(snapshot(&q), vec![1, 2, 10, 3, 4, 5, 6, 7, 8, 11, 12, 13]);
+    for expected in [1, 2, 10, 3, 4] {
+        assert_eq!(take(&mut q), expected);
+    }
+    assert!(q.enqueue_wake(14, 100, true));
+    assert_eq!(take(&mut q), 14);
+}
+
+#[test]
+fn local_only_hint_is_invalidated_by_both_insertion_paths() {
+    let mut q = RunQueue::new();
+    q.enqueue(1, 100);
+    q.enqueue(2, 100);
+    q.mark_local_only();
+    assert_eq!(q.steal_load(), 0);
+    q.remove(1);
+    assert_eq!(q.steal_load(), 0);
+    assert_eq!(snapshot(&q), vec![2]);
+    q.enqueue(3, 100);
+    assert_eq!(q.steal_load(), 2);
+    q.mark_local_only();
+    assert!(q.enqueue_wake(4, 100, true));
+    assert_eq!(q.steal_load(), 3);
+    assert_eq!(snapshot(&q), vec![4, 2, 3]);
+}
+
+#[test]
+#[ignore = "timing only"]
+fn local_only_scans() {
+    // All entries in this model have saved, CPU-local continuations.
+    // Compare the scan portion only, excluding scheduler locking and IPIs.
+    for workers in [8, 128] {
+        let mut q = RunQueue::new();
+        for tid in 1..=workers {
+            q.enqueue(tid, 100);
+        }
+        for cached in [false, true] {
+            let start = Instant::now();
+            let mut visits = 0usize;
+            for _ in 0..65536 {
+                if cached && black_box(&q).steal_load() == 0 {
+                    continue;
+                }
+                let candidate = black_box(&q).find_candidate::<()>(|tid| {
+                    black_box(tid);
+                    visits += 1;
+                    None
+                });
+                assert!(candidate.is_none());
+                if cached {
+                    q.mark_local_only();
+                }
+            }
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(visits, workers as usize * if cached { 1 } else { 65536 });
+            println!(
+                "local_only={cached} workers={workers} inspected={visits} elapsed_ns={elapsed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_interactive_wakes_cannot_starve_equal_priority_workers() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let mut turns = [0; 8];
+    let mut advanced = 0;
+    for i in 0..600 {
+        advanced += q.enqueue_wake(100 + i, 100, true) as usize;
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        if tid <= 8 {
+            turns[tid as usize - 1] += 1;
+            q.enqueue(tid, 100);
+        }
+        // An event can be cancelled before it gets to run.
+        if i >= 3 {
+            q.remove(100 + i - 3);
+        }
+    }
+    assert!(advanced <= 201);
+    assert!(turns.iter().all(|&n| n >= 35));
+}
+
+#[test]
+fn timer_polling_is_classified_at_arm_time_across_rollover() {
+    use run_queue::short_timeout;
+    for now in [0u32, 1, 150, u32::MAX - 1, u32::MAX] {
+        assert!(short_timeout(now, now.wrapping_sub(1)));
+        assert!(short_timeout(now, now));
+        assert!(short_timeout(now, now.wrapping_add(1)));
+        assert!(short_timeout(now, now.wrapping_add(2)));
+        assert!(!short_timeout(now, now.wrapping_add(3)));
+        assert!(!short_timeout(now, now.wrapping_add(i32::MAX as u32)));
+    }
+}
+
+#[test]
+fn a_delayed_one_tick_poller_leaves_the_display_turn_available() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    // The polling task waited seven turns after its previous timer expired.
+    let now = 47;
+    assert!(!q.enqueue_wake(9, 100, !run_queue::short_timeout(now, now + 1)));
+    assert!(q.enqueue_wake(10, 100, !run_queue::short_timeout(now, now + 4)));
+    assert_eq!(snapshot(&q), vec![10, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+#[test]
+fn spare_turns_preserve_wake_order_and_charge_the_next_burst() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let take = |q: &mut RunQueue| {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        tid
+    };
+    for _ in 0..1024 {
+        let tid = take(&mut q);
+        q.enqueue(tid, 100);
+    }
+    assert!(q.enqueue_wake(9, 100, true));
+    assert!(q.enqueue_wake(10, 100, true));
+    assert!(!q.enqueue_wake(11, 100, true));
+    assert_eq!(snapshot(&q), vec![9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 11]);
+    assert_eq!(take(&mut q), 9);
+    assert!(q.enqueue_wake(12, 100, true));
+    assert_eq!(snapshot(&q), vec![10, 1, 2, 12, 3, 4, 5, 6, 7, 8, 11]);
+}
+
+#[test]
+fn shallow_queues_do_not_spend_spare_turns() {
+    let mut q = RunQueue::new();
+    for tid in 1..=5 {
+        q.enqueue(tid, 100);
+    }
+    for _ in 0..4 {
+        assert!(q.take_candidate(100, 0).is_some());
+        q.record_dispatch();
+    }
+    assert!(q.enqueue_wake(6, 100, true));
+    assert!(!q.enqueue_wake(7, 100, true));
+    assert_eq!(snapshot(&q), vec![6, 5, 7]);
+}
+
+#[test]
+fn bursts_after_idle_service_keep_the_long_term_dispatch_limit() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let mut workers = [0; 8];
+    let mut advanced = 0;
+    for step in 0..6000 {
+        if step >= 16 {
+            // Constant arrivals after a quiet period. Each request can
+            // also be withdrawn before the dispatcher reaches it.
+            advanced += usize::from(q.enqueue_wake(step + 100, 100, true));
+            if step >= 24 {
+                q.remove(step + 100 - 8);
+            }
+            // Each reservation costs three turns. The budget ranges
+            // from two saved turns to six owed, a span of eight.
+            assert!(advanced * 3 <= (step - 16) as usize + 8);
+        }
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        if tid <= 8 {
+            workers[tid as usize - 1] += 1;
+            q.enqueue(tid, 100);
+        }
+    }
+    assert!(workers.iter().all(|&n| n >= 450), "{workers:?}");
+}

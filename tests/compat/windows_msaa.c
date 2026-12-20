@@ -68,6 +68,12 @@ static int run(void) {
     if (!oleacc || !GetProcAddress(oleacc, "AccessibleObjectFromWindow") ||
         AccessibleObjectFromWindow(h, CLIENT, &accessible, &a) || !a)
         return 4;
+#ifdef _WIN64
+    H uia = LoadLibraryW(L"UIAutomationCore.DLL");
+    int (*listening)(void) = uia ? GetProcAddress(uia, "UiaClientsAreListening") : NULL;
+    if (!listening || listening())
+        return 30;
+#endif
     void *bytes = NULL;
     U size, oo, oc;
     H oh = UINTPTR_MAX;

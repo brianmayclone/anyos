@@ -5,6 +5,7 @@ impl Renderer {
         &mut self,
         kind: FormFieldKind,
         bx: &LayoutBox,
+        transparent: bool,
         x: i32,
         y: i32,
         parent: &ui::View,
@@ -38,6 +39,37 @@ impl Renderer {
             FormFieldKind::Hidden => self.track_hidden_control(kind, bx, x, y),
             FormFieldKind::File => self.track_file_input_control(kind, bx, x, y),
             FormFieldKind::Progress | FormFieldKind::Meter => {}
+        }
+
+        self.sync_control_visibility(bx, kind, transparent);
+    }
+
+    // Widget surfaces are composited above the tiles. Match a fully
+    // transparent subtree without recreating controls or losing values.
+    fn sync_control_visibility(&mut self, bx: &LayoutBox, kind: FormFieldKind, transparent: bool) {
+        if let Some(fc) = self.find_control_mut(bx.node_id.unwrap_or(0), kind) {
+            if fc.control_id != 0 && fc.transparent != transparent {
+                fc.transparent = transparent;
+                if !fc.covered {
+                    ui::Control::from_id(fc.control_id).set_visible(!transparent);
+                }
+            }
+        }
+    }
+
+    /// Paint-only opacity transitions skip the usual widget walks.
+    pub(crate) fn sync_control_opacity(&mut self, root: &LayoutBox) {
+        fn visit(renderer: &mut Renderer, bx: &LayoutBox, transparent: bool) {
+            let transparent = transparent || bx.opacity <= 0;
+            if let Some(kind) = bx.form_field {
+                renderer.sync_control_visibility(bx, kind, transparent);
+            }
+            for child in &bx.children {
+                visit(renderer, child, transparent);
+            }
+        }
+        if self.form_controls.iter().any(|fc| fc.control_id != 0) {
+            visit(self, root, false);
         }
     }
 }

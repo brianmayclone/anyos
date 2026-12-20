@@ -45,6 +45,7 @@ struct Row {
     sectors: u64,
     max: u64,
     system: bool,
+    can_resize: bool,
     active: bool,
     format: &'static str,
 }
@@ -72,13 +73,12 @@ struct Window {
     grid: ui::DataGrid,
     selected: ui::Label,
     detail: ui::Label,
-    size: ui::TextField,
+    main: ui::Window,
+    dialog: Option<ui::Window>,
     resize: ui::Button,
-    format: ui::DropDown,
-    erase: ui::Button,
-    remove: ui::Button,
+    manage: ui::Button,
     mount: ui::Button,
-    boot: ui::Button,
+
     status: ui::Label,
     confirm: ui::Button,
     cancel: ui::Button,
@@ -141,7 +141,7 @@ fn main() {
     let summary = label(&overview, "", 280, 13, 468, 13, false);
     summary.set_text_align(ui::TEXT_ALIGN_RIGHT);
     let bar = place(&overview, ui::Canvas::new(730, 46), 19, 42, 730, 46);
-    let grid = place(&w, ui::DataGrid::new(768, 158), 20, 178, 768, 158);
+    let grid = place(&w, ui::DataGrid::new(768, 202), 20, 178, 768, 202);
     grid.set_columns(&[
         ui::ColumnDef::new("Volume").width(176),
         ui::ColumnDef::new("Format").width(94),
@@ -151,27 +151,12 @@ fn main() {
     ]);
     grid.set_row_height(32);
     grid.set_header_height(28);
-    let controls = place(&w, ui::Card::new(), 20, 350, 768, 126);
-    let selected = label(&controls, "", 18, 11, 476, 16, true);
-    let detail = label(&controls, "", 18, 38, 478, 12, false);
-    let mount = place(&controls, ui::Button::new("Mount"), 618, 16, 132, 32);
-    let boot = place(&controls, ui::Button::new("Boot flag"), 506, 16, 102, 32);
-    let size = place(&controls, ui::TextField::new(), 18, 76, 108, 32);
-    size.set_max_length(9);
-    size.set_placeholder("Size");
-    label(&controls, "MiB", 133, 82, 32, 12, false);
-    let resize = place(&controls, ui::Button::new("Resize…"), 166, 76, 112, 32);
-    let format = place(
-        &controls,
-        ui::DropDown::new("exFAT|CoreFS"),
-        316,
-        76,
-        128,
-        32,
-    );
-    format.set_selected_index(0);
-    let erase = place(&controls, ui::Button::new("Format…"), 454, 76, 112, 32);
-    let remove = place(&controls, ui::Button::new("Delete…"), 618, 76, 132, 32);
+    let controls = place(&w, ui::Card::new(), 20, 394, 768, 82);
+    let selected = label(&controls, "", 18, 14, 360, 16, true);
+    let detail = label(&controls, "", 18, 43, 376, 12, false);
+    let manage = place(&controls, ui::Button::new("More…"), 406, 24, 96, 34);
+    let resize = place(&controls, ui::Button::new("Resize…"), 512, 24, 112, 34);
+    let mount = place(&controls, ui::Button::new("Mount"), 634, 24, 116, 34);
     let status = label(&w, "", 23, 502, 760, 13, false);
     let cancel = place(&w, ui::Button::new("Cancel"), 586, 494, 88, 34);
     let confirm = place(&w, ui::Button::new("Apply"), 684, 494, 102, 34);
@@ -192,13 +177,11 @@ fn main() {
             grid,
             selected,
             detail,
-            size,
+            main: w,
+            dialog: None,
             resize,
-            format,
-            erase,
-            remove,
+            manage,
             mount,
-            boot,
             status,
             confirm,
             cancel,
@@ -231,10 +214,8 @@ fn main() {
     });
     a.refresh.on_click(|_| app().reload(true));
     a.mount.on_click(|_| app().request("mount"));
-    a.resize.on_click(|_| app().request("resize"));
-    a.erase.on_click(|_| app().request("format"));
-    a.remove.on_click(|_| app().request("delete"));
-    a.boot.on_click(|_| app().request("boot"));
+    a.resize.on_click(|_| app().size_dialog());
+    a.manage.on_click(|_| app().manage_dialog());
     a.cancel.on_click(|_| {
         let a = app();
         a.preview = None;
@@ -260,7 +241,7 @@ fn main() {
 }
 impl Window {
     fn busy(&self) -> bool {
-        self.preview.is_some() || self.job.is_some()
+        self.preview.is_some() || self.job.is_some() || self.dialog.is_some()
     }
     fn notice(&self, msg: &str, error: bool) {
         let t = ui::theme::colors();
@@ -283,6 +264,7 @@ impl Window {
         if !force && current == self.devices && self.theme == ui::theme::colors().window_bg {
             return;
         }
+        self.close_dialog();
         self.theme = ui::theme::colors().window_bg;
         self.preview = None;
         self.devices = current;
@@ -361,14 +343,20 @@ impl Window {
                     let max = p
                         .and_then(|p| table.as_ref().map(|t| t.space(p)))
                         .unwrap_or(v.sectors);
+                    let format = probe(v);
                     self.rows.push(Row {
+                        can_resize: p.is_some_and(|p| {
+                            p.start == v.start
+                                && p.sectors == v.sectors
+                                && libvolume::resize_candidate(p, self.gpt, format)
+                        }),
                         dev: Some(v.clone()),
                         start: v.start,
                         sectors: v.sectors,
                         max,
                         system: p.is_none_or(|p| p.protected),
                         active: p.is_some_and(|p| p.active),
-                        format: probe(v),
+                        format,
                     });
                 }
             }
@@ -381,6 +369,7 @@ impl Window {
                 for (start, sectors) in table.gaps() {
                     self.rows.push(Row {
                         dev: None,
+                        can_resize: sectors >= 2048,
                         start,
                         sectors,
                         max: sectors,
@@ -393,6 +382,7 @@ impl Window {
             if self.rows.is_empty() {
                 self.rows.push(Row {
                     dev: Some(d.clone()),
+                    can_resize: false,
                     start: 0,
                     sectors: d.sectors,
                     max: d.sectors,
@@ -489,7 +479,6 @@ impl Window {
         let mut status = "Select a partition or an unallocated range.";
         let r = self.row();
         if let Some(r) = r {
-            self.size.set_text(&format!("{}", r.sectors / 2048));
             if let Some(d) = &r.dev {
                 self.selected.set_text(&format!(
                     "{}    ·    {}    ·    {}",
@@ -510,23 +499,23 @@ impl Window {
                     "Mount"
                 });
                 status = "Preview changes before applying them. Keep a backup of important files.";
+                if !r.can_resize {
+                    status = "Resize requires a supported exFAT or CoreFS data partition.";
+                }
                 if r.system || r.active {
                     status = "This partition is protected.";
                 }
             } else {
                 self.selected.set_text("New partition");
-                self.detail.set_text(&format!(
-                    "Up to {} MiB available here. Format the new partition separately.",
-                    r.sectors / 2048
-                ));
+                self.detail
+                    .set_text(&format!("Up to {} MiB available here.", r.sectors / 2048));
                 self.resize.set_text("Create…");
                 self.mount.set_text("Mount");
-                status = "Enter a size to preview a new unformatted partition.";
+                status = "Create a partition here, then format it separately.";
             }
         } else {
             self.selected.set_text("No selection");
             self.detail.set_text("");
-            self.size.set_text("");
         }
         if self.mounted {
             status = "Unmount all volumes on this disk before editing partitions.";
@@ -544,16 +533,16 @@ impl Window {
         let target = d.is_some_and(|d| d.index.is_some());
         let writable = ready && self.editable && !self.mounted && r.is_some_and(|r| !r.system);
         let edit = writable && r.is_some_and(|r| !r.active);
-        let resize = edit && (!target || r.is_some_and(|r| matches!(r.format, "exFAT" | "CoreFS")));
+        let can_resize = edit && r.is_some_and(|r| r.can_resize);
         self.disk_picker.set_enabled(ready);
         self.refresh.set_enabled(ready);
         self.grid.set_enabled(ready);
-        self.size.set_enabled(resize);
-        self.resize.set_enabled(resize);
-        self.format.set_enabled(edit && target);
-        self.erase.set_enabled(edit && target);
-        self.remove.set_enabled(edit && target);
-        self.boot.set_enabled(writable && target && !self.gpt);
+        self.manage.set_visible(target && writable);
+        self.manage.set_enabled(target && writable);
+        self.resize.set_visible(can_resize);
+        self.resize.set_position(if target { 512 } else { 638 }, 24);
+        self.resize.set_enabled(can_resize);
+        self.mount.set_visible(target);
         self.mount.set_enabled(
             ready
                 && target
@@ -565,6 +554,219 @@ impl Window {
         self.status
             .set_size(if self.preview.is_some() { 554 } else { 760 }, 26);
     }
+    fn close_dialog(&mut self) {
+        if let Some(dialog) = self.dialog.take() {
+            dialog.destroy();
+        }
+    }
+
+    fn modal(&mut self, title: &str, height: u32) -> ui::Window {
+        let w = ui::Window::new_with_flags(
+            title,
+            -1,
+            -1,
+            456,
+            height,
+            ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_NO_MINIMIZE,
+        );
+        w.set_color(ui::theme::colors().window_bg);
+        w.set_modal(&self.main);
+        w.on_close_request(|_| app().close_dialog());
+        w.on_key_down(|e| {
+            if e.keycode == ui::KEY_ESCAPE {
+                app().close_dialog();
+            }
+        });
+        self.dialog = Some(w);
+        w
+    }
+
+    fn size_dialog(&mut self) {
+        if self.busy() || !self.editable || self.mounted {
+            return;
+        }
+        let Some(row) = self.row().filter(|r| r.can_resize) else {
+            return;
+        };
+        let Some(dev) = row.dev.as_ref().or(self.disk.as_ref()) else {
+            return;
+        };
+        let create = row.dev.is_none();
+        let name = dev.name();
+        let title = format!(
+            "{} {}",
+            if create {
+                "Create a partition on"
+            } else {
+                "Resize"
+            },
+            name
+        );
+        let available = row.max;
+        let max = available / 2048;
+        let current = row.sectors;
+        let prefix = if create {
+            format!("create {} {}", name, row.start)
+        } else {
+            format!("resize {}", name)
+        };
+        let identity = dev.identity();
+        let w = self.modal(
+            if create {
+                "Create partition"
+            } else {
+                "Resize partition"
+            },
+            272,
+        );
+        label(&w, &title, 22, 18, 412, 19, true);
+        label(
+            &w,
+            &format!(
+                "{} {}    ·    Maximum {} MiB",
+                if create { "Available" } else { "Current size" },
+                capacity(current),
+                max
+            ),
+            22,
+            52,
+            412,
+            13,
+            false,
+        );
+        label(&w, "New size", 22, 100, 133, 14, true);
+        let size = place(&w, ui::TextField::new(), 156, 90, 218, 36);
+        size.set_max_length(9);
+        if create || current % 2048 == 0 {
+            size.set_text(&format!("{}", current / 2048));
+        }
+        label(&w, "MiB", 386, 100, 46, 14, false);
+        let hint = label(&w, "", 22, 143, 412, 13, false);
+        label(
+            &w,
+            "Preview checks the layout without writing to disk.",
+            22,
+            172,
+            412,
+            13,
+            false,
+        );
+        let cancel = place(&w, ui::Button::new("Cancel"), 218, 216, 96, 34);
+        let preview = place(&w, ui::Button::new("Preview"), 324, 216, 110, 34);
+        preview.set_color(ui::theme::colors().accent);
+        let update = move || {
+            let mut buf = [0; 32];
+            let len = size.get_text(&mut buf) as usize;
+            let mib = buf
+                .get(..len)
+                .and_then(|b| core::str::from_utf8(b).ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .filter(|n| *n > 0 && *n <= max);
+            let valid = mib.is_some_and(|n| create || n * 2048 != current);
+            preview.set_enabled(valid);
+            let colors = ui::theme::colors();
+            hint.set_text_color(if mib.is_none() {
+                colors.destructive
+            } else {
+                colors.text_secondary
+            });
+            match mib {
+                None => hint.set_text(&format!("Enter a whole number between 1 and {} MiB.", max)),
+                Some(_) if !valid => hint.set_text("Enter a different size to preview the change."),
+                Some(n) => hint.set_text(&format!(
+                    "{} will remain unallocated.",
+                    capacity(available - n * 2048)
+                )),
+            }
+            mib.filter(|_| valid)
+        };
+        update();
+        size.on_text_changed(move |_| {
+            update();
+        });
+        let submit = move || {
+            if let Some(n) = update() {
+                let a = app();
+                if a.dialog.as_ref().map(|d| d.id()) != Some(w.id()) {
+                    return;
+                }
+                a.close_dialog();
+                a.start(format!("{} {}M --expect {}", prefix, n, identity), false);
+            }
+        };
+        let submit_key = submit.clone();
+        size.on_submit(move |_| submit_key());
+        preview.on_click(move |_| submit());
+        cancel.on_click(|_| app().close_dialog());
+        size.focus();
+        size.select_all();
+    }
+
+    fn manage_dialog(&mut self) {
+        if self.busy() || !self.editable || self.mounted {
+            return;
+        }
+        let Some(row) = self.row().filter(|r| !r.system) else {
+            return;
+        };
+        let Some(dev) = &row.dev else { return };
+        let title = format!("{}    ·    {}", dev.name(), capacity(row.sectors));
+        let active = row.active;
+        let boot = !self.gpt;
+        let w = self.modal("Partition actions", if boot { 262 } else { 212 });
+        label(&w, &title, 22, 18, 412, 19, true);
+        label(
+            &w,
+            "Review each change before applying it.",
+            22,
+            50,
+            412,
+            13,
+            false,
+        );
+        let fs = place(&w, ui::DropDown::new("exFAT|CoreFS"), 22, 92, 250, 32);
+        fs.set_selected_index(0);
+        fs.set_enabled(!active);
+        let format = place(&w, ui::Button::new("Format…"), 286, 92, 148, 32);
+        format.set_enabled(!active);
+        format.on_click(move |_| {
+            let a = app();
+            let action = if fs.selected_index() == 1 {
+                "format corefs"
+            } else {
+                "format exfat"
+            };
+            a.close_dialog();
+            a.request(action);
+        });
+        if boot {
+            let flag = place(
+                &w,
+                ui::Button::new(if active {
+                    "Clear boot flag…"
+                } else {
+                    "Set boot flag…"
+                }),
+                22,
+                142,
+                412,
+                32,
+            );
+            flag.on_click(|_| {
+                app().close_dialog();
+                app().request("boot");
+            });
+        }
+        let y = if boot { 206 } else { 156 };
+        let delete = place(&w, ui::Button::new("Delete partition…"), 22, y, 184, 34);
+        delete.set_enabled(!active);
+        delete.on_click(|_| {
+            app().close_dialog();
+            app().request("delete");
+        });
+        place(&w, ui::Button::new("Cancel"), 328, y, 106, 34).on_click(|_| app().close_dialog());
+    }
+
     fn request(&mut self, action: &str) {
         if self.busy() {
             return;
@@ -577,36 +779,8 @@ impl Window {
         };
         let name = d.name();
         let cmd = match action {
-            "resize" => {
-                let mut buf = [0; 32];
-                let len = self.size.get_text(&mut buf) as usize;
-                let Some(mib) = buf
-                    .get(..len)
-                    .and_then(|b| core::str::from_utf8(b).ok())
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-                    .filter(|n| *n > 0 && *n <= r.max / 2048)
-                else {
-                    self.notice(
-                        "Enter a positive whole number of MiB within the available space.",
-                        true,
-                    );
-                    return;
-                };
-                if r.dev.is_some() {
-                    format!("resize {} {}M", name, mib)
-                } else {
-                    format!("create {} {} {}M", name, r.start, mib)
-                }
-            }
-            "format" => format!(
-                "format {} {}",
-                name,
-                if self.format.selected_index() == 1 {
-                    "corefs"
-                } else {
-                    "exfat"
-                }
-            ),
+            "format exfat" => format!("format {} exfat", name),
+            "format corefs" => format!("format {} corefs", name),
             "mount" if d.mount.is_some() => format!("unmount {}", name),
             _ => format!("{} {}", action, name),
         };

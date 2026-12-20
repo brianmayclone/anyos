@@ -6,13 +6,21 @@ use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
+#[path = "caption.rs"]
+mod caption;
+use caption::caption_buttons;
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
     let (Some(shm), Some(width), Some(height)) = (number(), number(), number()) else {
         return;
     };
-    let Some(capacity) = window_capacity(width, height) else { return };
+    let Some(initial) = window_capacity(width, height) else { return };
+    let capacity = ipc::shm_size(shm) as usize;
+    if capacity < initial {
+        return;
+    }
     if !ui::init() {
         return;
     }
@@ -22,6 +30,22 @@ pub fn run(args: &str) {
     }
     // The WXE owner publishes exactly one complete frame at a time.
     let surface = unsafe { &*(addr as *const Surface) };
+    // Let the owner negotiate a custom caption before native creation.
+    // Older clients and synchronous commands must still be able to start.
+    for _ in 0..100 {
+        if surface.client_frame.load(Ordering::Acquire) != 1
+            || surface.command.op.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        anyos_std::process::sleep(1);
+    }
+    let frame = surface.client_frame.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire)
+        .err().unwrap_or(0);
+    let (width, height) = if frame != 0 {
+        let (w, h) = (frame & 0xffff, frame >> 16);
+        if !surface_size(w, h).is_some_and(|n| n <= capacity) { return; }
+        (w, h)
+    } else { (width, height) };
     surface.frame_protocol.store(1, Ordering::Release);
     crate::palette::publish(&surface.palette);
     let scale = surface.coordinate_scale.load(Ordering::Acquire).clamp(100, 300);
@@ -33,8 +57,20 @@ pub fn run(args: &str) {
     let base = surface.control_base.load(Ordering::Acquire);
     let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
     let style = surface.window_style.load(Ordering::Acquire);
-    let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
-    if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
+    let mut flags = 0;
+    if style & WS_THICKFRAME == 0 {
+        flags |= ui::WIN_FLAG_NOT_RESIZABLE;
+    }
+    if style & WS_MAXIMIZEBOX == 0 {
+        flags |= ui::WIN_FLAG_NO_MAXIMIZE;
+    }
+    if style & 0x20000 == 0 { flags |= ui::WIN_FLAG_NO_MINIMIZE; }
+    if frame != 0 {
+        flags |= ui::WIN_FLAG_BORDERLESS;
+        if surface.caption_height.load(Ordering::Acquire) != 0 {
+            flags |= 0x10000; // WIN_FLAG_CLIENT_CAPTION
+        }
+    } else if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
     let task_for = move |style| task_visible(
@@ -62,10 +98,16 @@ pub fn run(args: &str) {
     if !visible {
         win.minimize();
     }
-    win.on_focus(move |_| surface.foreground.store(1, Ordering::Release));
+    win.on_focus(move |_| {
+        if surface.foreground.swap(1, Ordering::AcqRel) == 0 {
+            surface.push(WM_ACTIVATE, 1, 0); // WA_ACTIVE
+        }
+    });
     win.on_blur(move |_| {
-        surface.foreground.store(0, Ordering::Release);
         surface.keys.clear();
+        if surface.foreground.swap(0, Ordering::AcqRel) != 0 {
+            surface.push(WM_ACTIVATE, 0, 0); // WA_INACTIVE
+        }
     });
     let canvas = ui::Canvas::new(lw, lh);
     if scale != 100 && !canvas.set_pixel_size(width.max(1), height.max(1)) {
@@ -76,9 +118,23 @@ pub fn run(args: &str) {
     canvas.set_size(lw, lh);
     canvas.set_interactive(true);
     win.add(&canvas);
+    // A desktop-mode PE keeps its monitor-sized drawable when the user
+    // temporarily leaves fullscreen. Project pointer coordinates through
+    // the same viewport as the scaled canvas.
+    let viewport = Rc::new(core::cell::Cell::new(None::<(u32, u32, u32, u32)>));
+    let input = viewport.clone();
     let xy = move |x: i32, y: i32| {
-        (dpi::edge(x, scale) as u16 as u32) | ((dpi::edge(y, scale) as u32) << 16)
+        let map = |v: i32, size: u32, extent: u32|
+            (v as i64 * size as i64 / extent.max(1) as i64) as i32;
+        let (x, y) = if let Some((w, h, lw, lh)) = input.get() {
+            (map(x, w, lw), map(y, h, lh))
+        } else {
+            (dpi::edge(x, scale), dpi::edge(y, scale))
+        };
+        (x as u16 as u32) | ((y as u32) << 16)
     };
+    let down = xy.clone();
+    let up = xy.clone();
     // EVENT_CHANGE only fires for a drag *outside* the hovered control.
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
@@ -91,7 +147,7 @@ pub fn run(args: &str) {
         };
         surface.keys.update(button, true);
         BUTTON.store(button, Ordering::Relaxed);
-        surface.push(message, button, xy(x, y));
+        surface.push(message, button, down(x, y));
     });
     canvas.on_mouse_up(move |x, y, _| {
         let button = BUTTON.swap(0, Ordering::Relaxed);
@@ -101,12 +157,20 @@ pub fn run(args: &str) {
             2 => WM_RBUTTONUP,
             _ => return,
         };
-        surface.push(message, 0, xy(x, y));
+        surface.push(message, 0, up(x, y));
     });
+    let pointer = Rc::new(core::cell::Cell::new(None));
+    let leave = pointer.clone();
+    canvas.on_mouse_leave(move |_| {
+        leave.set(None);
+        surface.push(0x2a3, 0, 0); // WM_MOUSELEAVE, gated by TrackMouseEvent in the PE
+    });
+    let motion = pointer.clone();
     canvas.on_mouse_move(move |x, y| {
+        motion.set(Some(xy(x, y)));
         surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
     });
-    let key_event = move |k: &ui::KeyEvent, down: bool| {
+    let key_event = move |k: &ui::KeyEvent, down: bool, target: u32| {
         surface.keys.update(0x10, k.shift());
         surface.keys.update(0x11, k.ctrl());
         surface.keys.update(0x12, k.alt());
@@ -125,10 +189,18 @@ pub fn run(args: &str) {
             ui::KEY_UP => 38,
             ui::KEY_RIGHT => 39,
             ui::KEY_DOWN => 40,
+            // Modifier-only events carry a raw set-1 code and no text.
+            // A standalone Alt must reach SDL before its shortcut key.
+            0x2a | 0x36 if k.char_code == 0 => 0x10,
+            0x1d if k.char_code == 0 => 0x11,
+            0x38 if k.char_code == 0 => 0x12,
             _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
             _ if k.char_code == b'-' as u32 => 0xbd,
             _ if k.char_code == b'.' as u32 => 0xbe,
             _ if k.char_code == 0 && (1..=127).contains(&k.keycode) => (k.keycode as u8).to_ascii_uppercase() as u32,
+            // The UI can deliver a translated Unicode character without a
+            // physical key. Preserve BMP text as VK_PACKET for TranslateMessage.
+            _ if (0x80..=0xffff).contains(&k.char_code) => 0xe7,
             _ if k.char_code == 0 => return,
             _ if k.ctrl() && k.char_code <= 26 => k.char_code + 64,
             _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
@@ -145,9 +217,9 @@ pub fn run(args: &str) {
         // current state after a delayed dequeue loses short key chords.
         let flags = (k.shift() as u32) << 2 | (k.ctrl() as u32) << 3 | (k.alt() as u32) << 4;
         if down {
-            surface.push(WM_KEYDOWN, vk | (flags << 16), ch);
+            surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
         } else {
-            surface.push(WM_KEYUP, vk, 0xc0000001);
+            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
         }
     };
     let shortcuts = controls.clone();
@@ -159,9 +231,12 @@ pub fn run(args: &str) {
                 }
             }
         }
-        key_event(k, true);
+        key_event(k, true, shortcuts.try_borrow().map_or(0, |c| c.focused_window()));
     });
-    win.on_key_up(move |k| key_event(k, false));
+    let releases = controls.clone();
+    win.on_key_up(move |k| {
+        key_event(k, false, releases.try_borrow().map_or(0, |c| c.focused_window()));
+    });
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
     });
@@ -169,6 +244,7 @@ pub fn run(args: &str) {
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
     let mut moved_while_hidden = false;
+    let mut first_show = true;
     let mut native_position = win.get_position();
     let desktop_scale = ui::theme::get_scale_factor();
     let project = move |(x, y): (i32, i32)| {
@@ -178,15 +254,37 @@ pub fn run(args: &str) {
     if surface.move_pending.load(Ordering::Acquire) == 0 {
         surface.window_position.store(project(native_position), Ordering::Release);
     }
-    let timer = ui::set_timer(10, move || {
+    let resized = Rc::new(core::cell::Cell::new(false));
+    if style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+        let signal = resized.clone();
+        win.on_resize(move |_| signal.set(true));
+    }
+    let fullscreen_event = Rc::new(core::cell::Cell::new(None));
+    let entered = fullscreen_event.clone();
+    let exited = fullscreen_event.clone();
+    win.on_fullscreen_enter(move |_| entered.set(Some(true)));
+    win.on_fullscreen_exit(move |_| exited.set(Some(false)));
+    if style & WS_THICKFRAME != 0 {
+        win.set_fullscreen_capable(false);
+    }
+    let mut fullscreen = false;
+    let mut pending_fullscreen = false;
+    let mut desktop_client = false;
+    let mut custom_frame = frame != 0;
+    let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
             return;
         }
         crate::palette::publish(&surface.palette);
         let Ok(mut controls) = controls.try_borrow_mut() else { return };
-        controls.poll(&win, surface, |[_, _, w, h, flags, _]| {
-            if flags & 1 == 0 && dimensions != (w, h) {
+        let current = dimensions;
+        let transition = fullscreen_event.take();
+        if let Some(active) = transition {
+            fullscreen = active;
+        }
+        let mut resize = |w: u32, h: u32, native: bool, desktop: bool| {
+            if dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {
                     return false;
                 }
@@ -202,12 +300,70 @@ pub fn run(args: &str) {
                 pixels.resize(count, 0);
                 let lw = dpi::logical_size(w, scale).max(1);
                 let lh = dpi::logical_size(h, scale).max(1);
-                win.resize(lw, lh);
+                if !native && !desktop && !fullscreen {
+                    win.resize(lw, lh);
+                }
                 canvas.set_size(lw, lh);
                 dimensions = (w, h);
-                surface.push(WM_SIZE, 0, w | (h << 16));
+                surface.push(if native { NATIVE_RESIZE } else { WM_SIZE },
+                    (native && desktop) as u32, w | (h << 16));
                 surface.push(WM_PAINT, 0, 0);
+            } else if native && transition.is_some() {
+                surface.push(NATIVE_RESIZE, desktop as u32, w | (h << 16));
             }
+            true
+        };
+        let next = surface.client_frame.load(Ordering::Acquire);
+        if next > 1 && !custom_frame {
+            let (w,h) = (next & 0xffff, next >> 16);
+            if resize(w,h,false,false) {
+                custom_frame = true;
+                let mode = if surface.caption_height.load(Ordering::Acquire) != 0 { 3 } else { 2 };
+                ipc::evt_chan_emit(ui::get_compositor_channel(),
+                    &[0x103d, anyos_std::process::getpid(), mode, 0, 0]);
+            }
+        }
+        if resized.replace(false) || transition.is_some() {
+            let (mut lw, mut lh) = win.get_size();
+            if desktop_client {
+                // Desktop mode may be the first window request. In that
+                // case there are no usable saved windowed bounds to restore.
+                if transition == Some(false) && style & WS_THICKFRAME != 0 {
+                    let (left, top, aw, ah) = ui::work_area();
+                    let available = ah.saturating_sub(28);
+                    if aw != 0 && available != 0 {
+                        let (w, h) = current;
+                        let ratio = (aw * 1000 / w.max(1)).min(available * 1000 / h.max(1));
+                        lw = (w * ratio / 1000).max(1);
+                        lh = (h * ratio / 1000).max(1);
+                        win.resize(lw, lh);
+                        win.move_to((left + (aw - lw) / 2) as i32, top as i32);
+                    }
+                }
+                canvas.set_size(lw, lh);
+                viewport.set(Some((current.0, current.1, lw, lh)));
+            } else {
+                let previous = (dpi::logical_size(current.0, scale).max(1),
+                                dpi::logical_size(current.1, scale).max(1));
+                if ((lw, lh) != previous || transition.is_some()) && lw != 0 && lh != 0
+                    && !resize(dpi::scale_size(lw, scale), dpi::scale_size(lh, scale), true, fullscreen)
+                {
+                    if fullscreen { win.exit_fullscreen(); }
+                    else { win.resize(previous.0, previous.1); }
+                }
+            }
+        }
+        controls.poll(&win, surface, |[_, _, w, h, flags, desktop]| {
+            if flags & 1 != 0 { return true; }
+            let desktop = desktop != 0;
+            if desktop && (w, h) == current && !canvas.set_pixel_size(w.max(1), h.max(1)) {
+                return false;
+            }
+            if !resize(w, h, false, desktop) { return false; }
+            desktop_client = desktop;
+            viewport.set(None);
+            pending_fullscreen = desktop && !fullscreen;
+            if fullscreen && !desktop { win.exit_fullscreen(); }
             true
         });
         let style = surface.window_style.load(Ordering::Acquire);
@@ -229,18 +385,49 @@ pub fn run(args: &str) {
                 surface.push(WM_PAINT, 0, 0);
             }
         }
+        if show {
+            let request = surface.show_request.swap(0, Ordering::AcqRel);
+            let action = match request { 3 => 2, 9 => 1, 0xf012 => 3, 0xf030 => 4, _ => 0 };
+            if action != 0 {
+                ipc::evt_chan_emit(ui::get_compositor_channel(),
+                    &[0x103d, anyos_std::process::getpid(), 0, action, 0]);
+            }
+        }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
-        if visible {
+        if visible && pending_fullscreen {
+            pending_fullscreen = false;
+            win.set_fullscreen_capable(true);
+        }
+        // A move queued while the PE was hidden refers to its old frame.
+        // Never apply it over the compositor's monitor-sized placement.
+        if desktop_client {
+            moved_while_hidden = false;
+        } else if visible && !fullscreen {
             let current = win.get_position();
             if moved_while_hidden {
                 let pos = surface.window_position.load(Ordering::Acquire);
-                win.move_to(dpi::logical_edge(pos as i32, scale), dpi::logical_edge((pos >> 32) as i32, scale));
+                let x = dpi::logical_edge(pos as i32, scale);
+                let mut y = dpi::logical_edge((pos >> 32) as i32, scale);
+                // Keep a newly shown caption reachable above the client area.
+                // Preserve off-screen helpers and later explicit moves.
+                if first_show && flags & ui::WIN_FLAG_BORDERLESS == 0 && x >= 0 && y >= 0 {
+                    let (left, top, width, _) = ui::work_area();
+                    if (left..left.saturating_add(width)).contains(&(x as u32)) && y < top as i32 {
+                        y = top as i32;
+                        let adjusted = (pos & 0xffff_ffff) | ((dpi::edge(y, scale) as u64) << 32);
+                        let _ = surface.window_position.compare_exchange(
+                            pos, adjusted, Ordering::AcqRel, Ordering::Acquire,
+                        );
+                    }
+                }
+                win.move_to(x, y);
                 moved_while_hidden = false;
             } else if current != native_position {
                 let _ = surface.window_position.compare_exchange(
                     project(native_position), project(current), Ordering::AcqRel, Ordering::Acquire,
                 );
             }
+            first_show = false;
             native_position = current;
         }
         let frame = surface.frame_ready.load(Ordering::Acquire);
@@ -259,6 +446,17 @@ pub fn run(args: &str) {
                         child_pixels.push(unsafe { src.add(i).read_volatile() } | 0xff000000);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
+                    // A client may paint its title in a nested window, above the root canvas.
+                    let caption = surface.caption_height.load(Ordering::Acquire);
+                    if custom_frame && caption != 0 {
+                        if let Some([x, y, cw, ch]) = surface.child_rect(target) {
+                            if (cw, ch) == (w, h) && (y as i32) < caption as i32 {
+                                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2, scale);
+                                caption_buttons(&mut child_pixels, w, (x as i32, y as i32),
+                                    dimensions.0, caption, scale, style, zoomed);
+                            }
+                        }
+                    }
                     controls.present_child(target, &child_pixels, w, h);
                     return;
                 }
@@ -269,6 +467,12 @@ pub fn run(args: &str) {
         if frame != FRAME_ROOT {
             // A PE may create or move a STATIC after presenting its last frame.
             controls.match_label_contrast(&pixels, dimensions.0, false);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), false);
+            return;
+        }
+        let size = surface.frame_size.load(Ordering::Relaxed);
+        if size != 0 && (size & 0xffff, size >> 16) != dimensions {
+            surface.frame_ready.store(0, Ordering::Release);
             return;
         }
         let src = (addr + PIXELS) as *const u32;
@@ -277,14 +481,51 @@ pub fn run(args: &str) {
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
+            let caption = surface.caption_height.load(Ordering::Acquire);
+            if custom_frame && caption != 0 {
+                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2,scale);
+                caption_buttons(&mut pixels, dimensions.0, (0, 0), dimensions.0, caption, scale, style, zoomed);
+            }
             controls.match_label_contrast(&pixels, dimensions.0, true);
-            canvas.copy_pixels_from(&pixels);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
         }
-    });
+    };
     surface.push(WM_SIZE, 0, width | (height << 16));
     surface.push(WM_PAINT, 0, 0);
-    ui::run();
-    ui::kill_timer(timer);
+    // A synchronous PE call can immediately issue another request. Coalesce
+    // short bursts without a complete event-loop pass (or a full timer
+    // tick) per query. Never poll speculatively on an idle window. Return
+    // to input and composition after at most 5ms or 128 commands.
+    let pending = || surface.command.op.load(Ordering::Acquire) != 0;
+    let mut busy = 0;
+    while ui::run_once() {
+        let command = pending();
+        if command || surface.frame_ready.load(Ordering::Acquire) != 0 {
+            busy = 5;
+        }
+        let start = anyos_std::sys::uptime_ms();
+        pump();
+        if command {
+            'batch: for _ in 0..128 {
+                let since = anyos_std::sys::uptime_ms();
+                if since.wrapping_sub(start) >= 5 { break; }
+                while !pending() {
+                    for _ in 0..64 { core::hint::spin_loop(); }
+                    if anyos_std::sys::uptime_ms() != since { break 'batch; }
+                }
+                pump();
+            }
+        }
+        if pending() || surface.frame_ready.load(Ordering::Acquire) != 0 {
+            continue;
+        }
+        if busy != 0 {
+            busy -= 1;
+            anyos_std::process::sleep(1);
+        } else {
+            anyos_std::process::sleep(10);
+        }
+    }
     surface.closed.store(1, Ordering::Release);
     ipc::shm_unmap(shm);
 }

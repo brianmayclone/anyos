@@ -38,6 +38,7 @@ use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
+    sibling_order: u32,
     pub box_type: BoxType,
     pub x: i32,
     pub y: i32,
@@ -47,6 +48,8 @@ pub struct LayoutBox {
     // Preserve the most negative contribution when the top margin
     // collapses through several ancestors. The net value alone loses it.
     collapsed_top_negative: i32,
+    // Float margin edges escape ordinary blocks up to the nearest BFC.
+    escaping_float_bottom: i32,
     pub padding: Edges,
     pub border_width: i32,
     pub children: Vec<LayoutBox>,
@@ -57,6 +60,7 @@ pub struct LayoutBox {
     pub italic: bool,
     pub color: u32,
     pub bg_color: u32,
+    pub(crate) background_color_specified: bool,
     pub accent_color: u32,
     pub uses_dark_color_scheme: bool,
     pub appearance_none: bool,
@@ -378,6 +382,7 @@ impl LayoutBox {
             || self.opacity != 255
             || self.transform_rotate != 0
             || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
+            || (self.is_out_of_flow && self.clip_rect.is_some())
             || !matches!(self.clip_path, crate::style::ClipPathVal::None)
     }
 
@@ -399,13 +404,26 @@ impl LayoutBox {
     /// Share the renderer’s stacking order with hit testing. The layout tree
     /// stays in document order, which the inline and flex layout passes need.
     pub(crate) fn paint_children(&self) -> impl DoubleEndedIterator<Item = &LayoutBox> {
-        fn phase(b: &LayoutBox) -> (u8, i32) {
-            if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
-                (if b.z_index < 0 { 0 } else { 3 }, b.z_index)
+        fn phase(b: &LayoutBox) -> (u8, i32, u32) {
+            // A transparent wrapper without a stacking context must not trap
+            // its only positive layer behind a sibling backdrop. Keep the
+            // wrapper in the traversal for its coordinate system and clip.
+            let mut layer = b;
+            while !layer.isolates_fixed_layers() && layer.children.len() == 1
+                && layer.bg_color == 0 && layer.border_width == 0
+                && layer.text.is_none() && layer.image_src.is_none()
+                && !layer.children[0].is_fixed
+            {
+                layer = &layer.children[0];
+            }
+            if layer.creates_stacking_context && !layer.z_index_auto && layer.z_index > 0 {
+                (3, layer.z_index, b.sibling_order)
+            } else if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
+                (if b.z_index < 0 { 0 } else { 3 }, b.z_index, b.sibling_order)
             } else if b.is_positioned || b.is_out_of_flow || b.is_fixed {
-                (2, 0)
+                (2, 0, b.sibling_order)
             } else {
-                (1, 0)
+                (1, 0, 0)
             }
         }
         let children = &self.children;
@@ -439,22 +457,33 @@ impl LayoutBox {
             .map(move |i| order.as_ref().map_or_else(|| &children[i], |list| list[i]))
     }
 
-    /// Native search chrome always uses the system theme and adds icons.
-    /// A page styling its own search surface needs a plain editable field.
+    /// Keep the native editor for input, selection and the caret, but let
+    /// the CSS box own its surface. A transparent background is intentional.
+    pub(crate) fn author_text_surface(&self) -> bool {
+        self.appearance_none
+            || self.background_color_specified
+            || self.bg_color != 0
+            || self.border_top_width > 0
+            || self.border_right_width > 0
+            || self.border_bottom_width > 0
+            || self.border_left_width > 0
+            || self.border_radius > 0
+            || self.border_top_left_radius > 0
+            || self.border_top_right_radius > 0
+            || self.border_bottom_right_radius > 0
+            || self.border_bottom_left_radius > 0
+            || !self.box_shadows.is_empty()
+            || !matches!(self.background_image, crate::style::BackgroundImageVal::None)
+    }
+
     pub(crate) fn styled_search_input(&self) -> bool {
-        self.form_is_search
-            && (self.appearance_none
-                || self.bg_color != 0
-                || self.border_radius > 0
-                || self.border_top_left_radius > 0
-                || self.border_top_right_radius > 0
-                || self.border_bottom_left_radius > 0
-                || self.border_bottom_right_radius > 0)
+        self.form_is_search && self.author_text_surface()
     }
 
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
         LayoutBox {
             node_id,
+            sibling_order: 0,
             box_type,
             x: 0,
             y: 0,
@@ -462,6 +491,7 @@ impl LayoutBox {
             height: 0,
             margin: Edges::default(),
             collapsed_top_negative: 0,
+            escaping_float_bottom: 0,
             padding: Edges::default(),
             border_width: 0,
             children: Vec::new(),
@@ -471,6 +501,7 @@ impl LayoutBox {
             italic: false,
             color: 0xFF000000,
             bg_color: 0,
+            background_color_specified: false,
             accent_color: 0,
             uses_dark_color_scheme: false,
             appearance_none: false,
@@ -1133,7 +1164,20 @@ fn resolve_form_control_width(
     fallback.max(1)
 }
 
-fn button_uses_native_control(dom: &Dom, node_id: NodeId) -> bool {
+fn button_uses_native_control(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
+    // ID, attribute and ancestor selectors can size otherwise plain buttons.
+    // The intrinsic native widget does not implement these CSS constraints.
+    if style.width.is_some() || style.height.is_some()
+        || style.width_pct.is_some() || style.height_pct.is_some()
+        || style.width_calc.is_some() || style.height_calc.is_some()
+        || style.min_width > 0 || style.min_height > 0
+        || style.max_width.is_some() || style.max_height.is_some()
+        || style.min_width_calc.is_some() || style.min_height_calc.is_some()
+        || style.max_width_calc.is_some() || style.max_height_calc.is_some()
+    {
+        return false;
+    }
+
     // Modern sites style even text-only <button>s through classes. Treating
     // those as fixed native controls gives them the wrong intrinsic height and
     // ignores CSS padding/line-height (CoreVM nav, Speedometer start button).
@@ -1244,7 +1288,7 @@ pub(super) fn intrinsic_form_control_width(
                 ),
             }
         }
-        Tag::Button if button_uses_native_control(dom, node_id) => {
+        Tag::Button if button_uses_native_control(dom, node_id, &styles[node_id]) => {
             let text = dom.visible_text_content(node_id);
             let label = text.trim();
             let label = if label.is_empty() { "Button" } else { label };
@@ -1708,6 +1752,7 @@ pub fn layout_with_budget(
     root.height = (height + top + root.padding.bottom).max(body_definite_h);
 
     resolve_absolute_alignment(
+        dom,
         &mut root,
         styles,
         pseudo,
@@ -1767,6 +1812,7 @@ fn resolve_inline_alignment(
 }
 
 fn resolve_absolute_alignment(
+    dom: &Dom,
     root: &mut LayoutBox,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -1777,7 +1823,7 @@ fn resolve_absolute_alignment(
     // The initial containing block is the viewport. The recursive pass
     // replaces it with the padding box of each positioned ancestor.
     resolve_absolute_alignment_rec(
-        root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
+        dom, root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
         viewport_h,
     );
 }
@@ -1870,6 +1916,7 @@ fn insert_positioned_pseudo<'a>(
 }
 
 fn resolve_absolute_alignment_rec(
+    dom: &Dom,
     bx: &mut LayoutBox,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -2061,6 +2108,37 @@ fn resolve_absolute_alignment_rec(
                         vertical_cb_size > 0,
                     );
 
+                    // A static wrapper can be empty in normal flow. Its width
+                    // must not clamp an absolutely positioned flex group. Once
+                    // the real containing block is known, lay out the items
+                    // again if shrink-to-fit changed, before resolving right.
+                    if let Some(id) = child.node_id.filter(|_| {
+                        !is_fixed && style.width.is_none() && style.width_pct.is_none()
+                            && style.width_calc.is_none()
+                            && matches!(style.display, Display::Flex | Display::InlineFlex)
+                            && (left.is_some() != right.is_some())
+                            && horizontal_cb_size != parent_border_w
+                    }) {
+                        let available = horizontal_cb_size
+                            .saturating_sub(left.or(right).unwrap_or(0)).max(0);
+                        let preferred = measure_abs_auto_width(
+                            dom, styles, pseudo, id, images, viewport_w, available,
+                        );
+                        if preferred != child.width {
+                            let mut group = build_block(
+                                dom, styles, pseudo, id, preferred, images, viewport_w, vertical_cb_size,
+                            );
+                            shrink_abs_box_to_contents(&mut group);
+                            group.is_out_of_flow = true;
+                            group.is_positioned = true;
+                            group.static_position_x = child.static_position_x;
+                            group.static_position_y = child.static_position_y;
+                            group.static_position_width = child.static_position_width;
+                            group.static_position_height = child.static_position_height;
+                            *child = group;
+                        }
+                    }
+
                     let mut width = child.width;
                     let mut ml = child.margin.left;
                     let mut mr = child.margin.right;
@@ -2081,7 +2159,10 @@ fn resolve_absolute_alignment_rec(
                         static_size_x,
                         style.width.is_none()
                             && style.width_pct.is_none()
-                            && style.width_calc.is_none(),
+                            && style.width_calc.is_none()
+                            && !style.width_fit_content
+                            && !style.width_min_content
+                            && !style.width_max_content,
                         true,
                         child.padding.left
                             + child.padding.right
@@ -2141,6 +2222,7 @@ fn resolve_absolute_alignment_rec(
         }
 
         resolve_absolute_alignment_rec(
+            dom,
             child,
             styles,
             pseudo,
@@ -2301,6 +2383,7 @@ pub(super) fn layout_children_ex_with_budget(
     let mut cursor_y: i32 = bw + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
+    let mut descendant_float_bottom = 0;
     let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
     let mut can_collapse_top = !parent_is_bfc
         && bw == 0
@@ -2448,7 +2531,13 @@ pub(super) fn layout_children_ex_with_budget(
 
                 let total_w = placed.width + placed.margin.left + placed.margin.right;
                 let total_h = placed.height + placed.margin.top + placed.margin.bottom;
-                let place_y = float_ctx.find_y_for_float(float_val, total_w, total_h, cursor_y);
+                let container = &styles[_parent_node];
+                let place_y = parent.children.last_mut()
+                    .filter(|_| style.clear == ClearVal::None && container.text_indent == 0)
+                    .and_then(|line| float_ctx.fit_on_line(
+                        line, cursor_y, float_val, total_w, total_h, container.text_align,
+                    ))
+                    .unwrap_or_else(|| float_ctx.find_y_for_float(float_val, total_w, total_h, cursor_y));
                 let relative_x = placed.x;
                 let relative_y = placed.y;
 
@@ -2666,6 +2755,10 @@ pub(super) fn layout_children_ex_with_budget(
             }
 
             placed.y = placed_y + relative_y;
+            if placed.escaping_float_bottom > 0 {
+                descendant_float_bottom = descendant_float_bottom
+                    .max(placed_y.saturating_add(placed.escaping_float_bottom));
+            }
             cursor_y = placed_y + placed.height + placed.margin.bottom;
             prev_margin_bottom = placed.margin.bottom;
 
@@ -2804,6 +2897,7 @@ pub(super) fn layout_children_ex_with_budget(
                 parent_align,
                 parent_style.line_height,
                 viewport_w,
+                parent_height,
                 before_inline_ps,
                 after_inline_ps,
             );
@@ -3016,6 +3110,16 @@ pub(super) fn layout_children_ex_with_budget(
         parent.children.push(abs_box);
     }
 
+    // Deferred absolute boxes are appended after layout. Recover DOM
+    // order for ties in paint and hit testing without moving flow fragments.
+    if !deferred_abs.is_empty() && parent.children.len() > 1 {
+        let order: alloc::collections::BTreeMap<_, _> = child_ids.iter().enumerate()
+            .map(|(i, &id)| (id, (i + 1) as u32)).collect();
+        for child in &mut parent.children {
+            child.sibling_order = child.node_id.and_then(|id| order.get(&id).copied()).unwrap_or(0);
+        }
+    }
+
     // Clearfix rules often use generated content with `display: table`, and
     // real-world CSS sometimes mutates display through fallbacks. Apply the
     // pseudo clear even if it did not generate a visible block box.
@@ -3048,16 +3152,13 @@ pub(super) fn layout_children_ex_with_budget(
     // BFC (Block Formatting Context) containment (CSS2 §9.4.1, CSS Display §3):
     // Elements that establish a new BFC must contain their own floated children.
     // If any floats extend below cursor_y, expand cursor_y to cover them.
-    if parent_is_bfc && !float_ctx.floats.is_empty() {
-        let float_bottom = float_ctx
-            .floats
-            .iter()
-            .map(|f| f.y + f.height)
-            .max()
-            .unwrap_or(0);
-        if float_bottom > cursor_y {
-            cursor_y = float_bottom;
-        }
+    let float_bottom = float_ctx.floats.iter()
+        .map(|f| f.y.saturating_add(f.height))
+        .fold(descendant_float_bottom, i32::max);
+    if parent_is_bfc {
+        cursor_y = cursor_y.max(float_bottom);
+    } else {
+        parent.escaping_float_bottom = float_bottom;
     }
 
     cursor_y
@@ -3235,6 +3336,41 @@ impl FloatContext {
         max_bottom
     }
 
+    /// A float following inline content can occupy the remaining space of
+    /// that line. If no wrapping is needed, realign the fragments in place.
+    fn fit_on_line(
+        &self, line: &mut LayoutBox, cursor: i32, side: FloatVal,
+        width: i32, height: i32, align: TextAlignVal,
+    ) -> Option<i32> {
+        if line.box_type != BoxType::LineBox || line.y + line.height != cursor
+            || width <= 0 || height <= 0 || line.height <= 0
+            || self.available_width_at(line.y, height) != line.width
+        {
+            return None;
+        }
+        let first = line.children.first()?;
+        let last = line.children.last()?;
+        let start = first.x - first.margin.left;
+        let end = last.x + last.width + last.margin.right;
+        let remaining = line.width - width - (end - start);
+        if remaining < 0 || start < 0 || end > line.width {
+            return None;
+        }
+        let offset = match align {
+            TextAlignVal::Right => remaining,
+            TextAlignVal::Center => remaining / 2,
+            _ => 0,
+        };
+        if side == FloatVal::Left {
+            line.x += width;
+        }
+        line.width -= width;
+        for child in &mut line.children {
+            child.x += offset - start;
+        }
+        Some(line.y)
+    }
+
     /// Find the Y position where a float of `width` can be placed.
     /// Scans downward from `start_y` in 1-px increments until there's room.
     fn find_y_for_float(&self, _side: FloatVal, width: i32, height: i32, start_y: i32) -> i32 {
@@ -3371,6 +3507,17 @@ fn measure_min_content(
             continue;
         }
         let cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
+        // A capped child cannot force a fit-content parent to the width of
+        // its overflowing descendants. Percentage caps need a definite basis.
+        let cw = if let Some(maximum) = child.max_width.filter(|&v| v >= 0) {
+            let edges = if child.box_sizing == BoxSizing::BorderBox { 0 } else {
+                child.padding_left + child.padding_right
+                    + child.border_left.width + child.border_right.width
+            };
+            cw.min(maximum.max(child.min_width).saturating_add(edges))
+        } else {
+            cw
+        };
         if row {
             if !first {
                 width = width.saturating_add(st.column_gap);
@@ -3423,6 +3570,12 @@ pub(super) fn shrink_to_fit_width(
         if w > 0 {
             return to_outer(w).min(max_width);
         }
+    }
+    // Resolve calc percentages against the containing block, before
+    // substituting the shrink-to-fit result as the forced outer width.
+    if let Some((px100, pct100)) = style.width_calc {
+        let w = px100 / 100 + (max_width as i64 * pct100 as i64 / 10000) as i32;
+        return to_outer(w.max(0)).min(max_width);
     }
     // Otherwise, use max-content width (natural width without forced line-wrapping).
     // This is the correct CSS shrink-to-fit algorithm: it prevents block children
@@ -3551,4 +3704,46 @@ fn measure_abs_auto_width(
     }
 
     (content_w + pad_border).min(max_width).max(1)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn absolute_flex_uses_positioned_ancestor_through_narrow_wrapper() {
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        header { position:relative; width:540px; height:80px; margin-left:20px }
+        section { width:1px }
+        nav { display:flex; position:absolute; right:8px; top:6px; gap:12px }
+        a { width:80px; height:40px }
+        </style>
+        <header><section><nav id="nav"><a id="login">Sign in</a><a id="menu">Menu</a></nav></section></header>"#);
+    let dom = view.dom().unwrap();
+    for (id, x, width) in [("nav", 380, 172), ("login", 380, 80), ("menu", 472, 80)] {
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        assert_eq!(view.node_bounds(node), Some((x, 6, width, 40)), "{id}");
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn fit_content_preserves_inline_auto_margins_and_capped_child() {
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        section { position:fixed; left:0; right:0; margin:auto;
+                  width:fit-content; min-width:506px; max-width:800px }
+        section { box-sizing:border-box; height:100%; max-height:52px }
+        section * { box-sizing:inherit }
+        form { display:inline-flex; margin:auto; width:100%; max-width:400px;
+               height:100%; min-height:40px; padding-right:10px }
+        span { width:900px }
+        </style>
+        <section id="panel"><form id="query"><span></span></form></section>"#);
+    let dom = view.dom().unwrap();
+    for (id, width) in [("panel", 506), ("query", 400)] {
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let (x, _, w, h) = view.node_bounds(node).unwrap();
+        assert_eq!((x, w, h), (197, width, 52), "{id}");
+    }
 }

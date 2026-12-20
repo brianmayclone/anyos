@@ -10,6 +10,7 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libzip_client = { path = "../../libs/libzip_client" }
 libini_client = { path = "../../libs/libini_client" }
 libinstall = { path = "../../libs/libinstall" }
+libvolume = { path = "../../libs/libvolume" }
 
 [profile.dev]
 panic = "abort"

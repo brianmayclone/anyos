@@ -43,7 +43,7 @@ static void ipv4(char *s, const unsigned char *bytes) {
     *s = 0;
 }
 
-u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
+static u32 adapter_info(Adapter *out, u32 *bytes, unsigned char live[24]) {
     if (!bytes)
         return 87;
     u32 available = WxeNetworkInfo(5, NULL);
@@ -53,7 +53,7 @@ u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
         *bytes = 0;
         return 232;
     }
-    unsigned char configs[8 * 128], live[24];
+    unsigned char configs[8 * 128];
     unsigned count = WxeNetworkInfo(7, configs);
     if (count > 8 || WxeNetworkInfo(0, live))
         return 5;
@@ -90,3 +90,132 @@ u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
     ipv4(out->gateway.address, live + 8);
     return 0;
 }
+
+u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
+    unsigned char live[24];
+    return adapter_info(out, bytes, live);
+}
+
+#ifndef _M_IX86
+// A single IP_ADAPTER_ADDRESSES_LH and its linked records share the
+// caller's buffer. None of the returned pointers reference temporary data.
+typedef struct {
+    u32 length, flags;
+    void *next;
+    void *address;
+    int address_length;
+    u32 pad;
+} IpNode;
+typedef struct {
+    IpNode node;
+    u32 origin, suffix_origin, dad, valid, preferred, lease;
+    uint8_t prefix_length;
+} UnicastNode;
+typedef struct { IpNode node; u32 bits; } PrefixNode;
+typedef struct {
+    u32 length, index;
+    void *next;
+    char *name;
+    UnicastNode *unicast;
+    IpNode *anycast, *multicast, *dns;
+    u16 *suffix, *description, *friendly;
+    uint8_t physical[8];
+    u32 physical_len, flags, mtu, type, status, ipv6_index, zones[16];
+    PrefixNode *prefix;
+    uint64_t tx_speed, rx_speed;
+    IpNode *wins, *gateway;
+    u32 metric4, metric6;
+    uint64_t luid;
+    uint8_t remaining[216];
+} AdapterAddresses;
+typedef struct {
+    AdapterAddresses adapter;
+    UnicastNode unicast;
+    IpNode dns, gateway;
+    PrefixNode prefix;
+    uint8_t addr[4][16];
+    char name[17];
+    u16 description[65], friendly[17], suffix;
+} AdapterResult;
+_Static_assert(sizeof(AdapterAddresses) == 448 && offsetof(AdapterAddresses, gateway) == 208,
+               "IP_ADAPTER_ADDRESSES_LH");
+_Static_assert(sizeof(UnicastNode) == 64 && sizeof(PrefixNode) == 40, "IPv4 address node ABI");
+
+static int nonzero_ip(const uint8_t *ip) {
+    return ip[0] | ip[1] | ip[2] | ip[3];
+}
+static void fill_node(IpNode *node, u32 length, uint8_t *addr, const uint8_t *ip) {
+    node->length = length;
+    node->address = addr;
+    node->address_length = 16;
+    addr[0] = 2; // AF_INET
+    for (unsigned i = 0; i < 4; ++i) addr[i+4] = ip[i];
+}
+
+u32 WIN(GetAdaptersAddresses, 20)
+GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, u32 *bytes) {
+    if (!bytes || reserved || (family && family != 2 && family != 23)) return 87;
+    if (family == 23) return 232; // no IPv6 adapter on this bridge
+    if (flags & ~0x3ffu) return 50;
+    Adapter info;
+    uint8_t live[24];
+    u32 size = sizeof info;
+    u32 error = adapter_info(&info, &size, live);
+    if (error) return error;
+    if (!out || *bytes < sizeof *out) {
+        *bytes = sizeof *out;
+        return 111;
+    }
+    *bytes = sizeof *out;
+    for (size_t i = 0; i < sizeof *out; ++i) ((uint8_t *)out)[i] = 0;
+    AdapterAddresses *a = &out->adapter;
+    a->length = sizeof *a;
+    a->index = info.index;
+    a->name = out->name;
+    a->description = out->description;
+    a->suffix = &out->suffix;
+    if (!(flags & 32)) a->friendly = out->friendly;
+    for (unsigned i = 0; i < 16 && info.name[i]; ++i) {
+        out->name[i] = info.name[i];
+        out->friendly[i] = (uint8_t)info.name[i];
+    }
+    for (unsigned i = 0; i < 64 && info.description[i]; ++i)
+        out->description[i] = (uint8_t)info.description[i];
+    a->physical_len = info.address_length;
+    for (unsigned i = 0; i < a->physical_len; ++i) a->physical[i] = info.mac[i];
+    a->type = info.type;
+    a->status = live[22] ? 1 : 2;
+    a->flags = 0x80 | (info.dhcp ? 4 : 0); // IPv4 enabled, optional DHCP
+    a->luid = ((uint64_t)a->type << 48) | ((uint64_t)a->index << 24);
+    if (nonzero_ip(live)) {
+        uint8_t network[4];
+        unsigned bits = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            network[i] = live[i] & live[i+4];
+            for (unsigned mask = 128; mask; mask >>= 1)
+                if (live[i+4] & mask) ++bits;
+        }
+        if (!(flags & 1)) {
+            UnicastNode *u = a->unicast = &out->unicast;
+            fill_node(&u->node, sizeof *u, out->addr[0], live);
+            u->origin = u->suffix_origin = info.dhcp ? 3 : 1;
+            u->dad = 4;
+            u->prefix_length = bits;
+        }
+        if (flags & 16) {
+            a->prefix = &out->prefix;
+            fill_node(&out->prefix.node, sizeof out->prefix, out->addr[1], network);
+            out->prefix.bits = bits;
+        }
+    }
+    if (!(flags & 8) && nonzero_ip(live + 12)) {
+        a->dns = &out->dns;
+        fill_node(a->dns, sizeof out->dns, out->addr[2], live + 12);
+    }
+    if ((flags & 128) && nonzero_ip(live + 8)) {
+        a->gateway = &out->gateway;
+        fill_node(a->gateway, sizeof out->gateway, out->addr[3], live + 8);
+    }
+    return 0;
+}
+#endif

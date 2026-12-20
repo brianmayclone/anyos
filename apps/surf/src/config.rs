@@ -232,22 +232,21 @@ pub fn fetch_favicon(bookmark_url: &str) -> Option<(Vec<u32>, u32, u32)> {
     None
 }
 
-/// Simple nearest-neighbor downscale to target_size x target_size.
+#[path = "../../../libs/librender/src/sampling.rs"]
+mod sampling;
+
 fn scale_icon(src: &[u32], sw: u32, sh: u32, target: u32) -> (Vec<u32>, u32, u32) {
-    if sw == target && sh == target {
-        return (Vec::from(src), sw, sh);
+    if sw == 0 || sh == 0 || sw as u64 * sh as u64 > src.len() as u64 {
+        return (Vec::new(), 0, 0);
     }
-    let tw = target;
-    let th = target;
-    let mut dst = alloc::vec![0u32; (tw * th) as usize];
-    for y in 0..th {
-        let sy = (y * sh / th).min(sh - 1);
-        for x in 0..tw {
-            let sx = (x * sw / tw).min(sw - 1);
-            dst[(y * tw + x) as usize] = src[(sy * sw + sx) as usize];
+    let mut dst = Vec::with_capacity((target * target) as usize);
+    for y in 0..target {
+        let row = sampling::Span::new(y, sh, target);
+        for x in 0..target {
+            dst.push(sampling::sample(src, sw, sampling::Span::new(x, sw, target), row));
         }
     }
-    (dst, tw, th)
+    (dst, target, target)
 }
 
 /// Read the text content of a TextField.

@@ -2,6 +2,18 @@
 // Exercise the actual x64 import ABI. Floating point returns use XMM0.
 #pragma once
 int _fltused = 0;
+IMPORT void *_aligned_malloc(size_t, size_t);
+IMPORT void _aligned_free(void *);
+IMPORT double sin(double);
+IMPORT double cos(double);
+IMPORT double tan(double);
+IMPORT double asin(double);
+IMPORT double acos(double);
+IMPORT double atan(double);
+IMPORT double atan2(double, double);
+IMPORT double fmod(double, double);
+IMPORT float sinf(float);
+IMPORT float atan2f(float, float);
 IMPORT double pow(double, double);
 IMPORT double floor(double);
 IMPORT double ceil(double);
@@ -10,6 +22,7 @@ IMPORT double sqrt(double);
 IMPORT int _isnan(double);
 IMPORT int _finite(double);
 IMPORT short _dclass(double);
+IMPORT short _dtest(const double *);
 IMPORT float powf(float, float);
 IMPORT short _fdclass(float);
 IMPORT int _fdsign(float);
@@ -20,9 +33,21 @@ IMPORT double exp(double);
 IMPORT double strtod(const char *, char **);
 IMPORT double wcstod(const Unit *, Unit **);
 IMPORT int rand_s(unsigned *);
+IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT unsigned char SystemFunction036(void *, unsigned);
 
 static int test_crt_numbers(void) {
+    int (*prefix)(const char *, const char *, size_t) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "_strnicmp");
+    if (!prefix || prefix("Map", "map2", 3) || prefix("Map", "map2", 4) >= 0 ||
+        prefix("B", "a", 1) <= 0) return 2823;
+    double (*parse_double)(const char *) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "atof");
+    if (!parse_double || parse_double("  -1.25e2px") != -125.0 || parse_double(".5") != 0.5 ||
+        parse_double("invalid") != 0.0) return 2815;
+    // Exercise the heap API-set imports used by aligned C++ operator new.
+    unsigned char *aligned = _aligned_malloc(129, 64);
+    if (!aligned || ((uintptr_t)aligned & 63)) return 2293;
+    aligned[128] = 1;
+    _aligned_free(aligned);
     char *end;
     Unit *wide;
     *_errno() = 0;
@@ -45,6 +70,18 @@ static int test_crt_numbers(void) {
         log(1) != 0 || log10(10) != 1 || exp(0) != 1 ||
         floor(-1.25) != -2 || ceil(-1.25) != -1 || round(-1.5) != -2 || *_errno())
         return 2264;
+    value.x = sin(-0.0);
+    if (value.bits != (UINT64_C(1) << 63) || cos(0) != 1 || tan(0) != 0 ||
+        asin(1) != 0x1.921fb54442d18p0 || acos(-1) != 0x1.921fb54442d18p1 ||
+        atan(1) != 0x1.921fb54442d18p-1 || atan2(-0.0, -1) != -0x1.921fb54442d18p1 ||
+        sinf(0.5f) != 0.47942555f || atan2f(1, -1) != 2.3561945f ||
+        fmod(-7, 2) != -1 || fmod(0x1p1000, 3) != 1 || *_errno())
+        return 2291;
+    if (sin(1e100) > -0.380637731005027 || sin(1e100) < -0.380637731005030 ||
+        cos(1e100) < 0.924724238751932 || cos(1e100) > 0.924724238751936 ||
+        !_isnan(acos(1.25)) || *_errno() != 33)
+        return 2292;
+    *_errno() = 0;
     value.x = pow(-2, 0.5);
     if (value.x == value.x || *_errno() != 33)
         return 2265;
@@ -65,7 +102,7 @@ static int test_crt_numbers(void) {
     if (_dclass(value.x) != 2 || _dclass(-0.0) != 0 || _dclass(2.0) != -1 ||
         powf(-3.0f, 3.0f) != -27.0f || powf(9.0f, 0.5f) != 3.0f) return 2286;
     value.bits = 1;
-    if (_dclass(value.x) != -2 || !_finite(value.x)) return 2287;
+    if (_dclass(value.x) != -2 || _dtest(&value.x) != -2 || !_finite(value.x)) return 2287;
     value.bits = UINT64_C(0x7ff0000000000000);
     if (_dclass(value.x) != 1) return 2288;
     if (!_finite(-0.0) || !_finite(0.5) || _finite(value.x) || _finite(single.x))
@@ -89,6 +126,19 @@ static int test_crt_numbers(void) {
     if (!SystemFunction036(bytes + 1, 300) || bytes[0] || bytes[301])
         return 2269;
     unsigned tail = 0;
+    for (unsigned i = 257; i < 301; ++i)
+        tail |= bytes[i];
+    if (!tail) return 2270;
+    uintptr_t module = LoadLibraryA("bcryptprimitives.dll");
+    int (*prng)(void *, uintptr_t) = GetProcAddress(module, "ProcessPrng");
+    if (!module || !prng || !prng(NULL, 0) || prng(NULL, (uintptr_t)1 << 32) ||
+        prng((void *)(UINTPTR_MAX - 8), 32))
+        return 2269;
+    for (unsigned i = 1; i < 301; ++i)
+        bytes[i] = 0;
+    if (!prng(bytes + 1, 300) || bytes[0] || bytes[301])
+        return 2269;
+    tail = 0;
     for (unsigned i = 257; i < 301; ++i)
         tail |= bytes[i];
     return tail ? 0 : 2270;

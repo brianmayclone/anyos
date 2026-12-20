@@ -55,3 +55,96 @@ int MONITOR_API(GetMonitorInfoW, 8) GetMonitorInfoW(uintptr_t monitor, MonitorIn
   return monitor_info(monitor, info, 1);
 }
 #undef MONITOR_API
+
+#ifndef _M_IX86
+// DEVMODEW through dmDisplayFrequency. Only the active logical desktop
+// mode is available. Leave caller-owned driver-private bytes untouched.
+typedef struct {
+  uint16_t device[32], spec, driver, size, extra;
+  uint32_t fields;
+  int32_t x, y;
+  uint32_t orientation, fixed_output;
+  uint16_t printer[5], form[32], dpi;
+  uint32_t bits, width, height, flags, frequency;
+} DisplayModeW;
+_Static_assert(sizeof(DisplayModeW) == 188, "Win64 DEVMODEW display prefix");
+
+EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayModeW *mode) {
+  if (!mode || mode->size < sizeof(*mode) || (index && index != 0xffffffff && index != 0xfffffffe))
+    return 0;
+  static const char name[] = "\\\\.\\DISPLAY1";
+  if (device) {
+    for (unsigned i = 0; i < sizeof name; ++i) {
+      unsigned c = device[i];
+      if (c >= 'a' && c <= 'z') c -= 32;
+      if (c != (unsigned)name[i]) return 0;
+    }
+  }
+  Rect screen = screen_rect();
+  if (screen.right <= screen.left || screen.bottom <= screen.top)
+    return 0;
+  unsigned size = mode->size;
+  for (unsigned i = 0; i < size && i < 220; ++i)
+    ((unsigned char *)mode)[i] = 0;
+  mode->size = size;
+  mode->spec = 0x401;
+  for (unsigned i = 0; i < sizeof name; ++i)
+    mode->device[i] = name[i];
+  mode->fields = 0x7c00a0; // position, orientation, depth, width, height, flags, frequency
+  mode->x = screen.left;
+  mode->y = screen.top;
+  mode->width = screen.right - screen.left;
+  mode->height = screen.bottom - screen.top;
+  mode->bits = WxeGetDisplayCaps(12);
+  mode->frequency = WxeGetDisplayCaps(116);
+  return 1;
+}
+
+// The ANSI form has two 32-byte names instead of UTF-16 arrays.
+typedef struct {
+  char device[32];
+  uint16_t spec, driver, size, extra;
+  uint32_t fields;
+  int32_t x, y;
+  uint32_t orientation, fixed_output;
+  uint16_t printer[5];
+  char form[32];
+  uint16_t dpi;
+  uint32_t bits, width, height, flags, frequency;
+} DisplayModeA;
+_Static_assert(sizeof(DisplayModeA) == 124, "Win64 DEVMODEA display prefix");
+
+EXPORT int EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA *mode) {
+  if (!mode || mode->size < sizeof(*mode))
+    return 0;
+  uint16_t name[32];
+  if (device) {
+    for (unsigned i = 0; i < 32; ++i) {
+      name[i] = (unsigned char)device[i];
+      if (!name[i])
+        break;
+    }
+  }
+  DisplayModeW wide;
+  wide.size = sizeof(wide);
+  if (!EnumDisplaySettingsW(device ? name : 0, index, &wide))
+    return 0;
+  unsigned size = mode->size;
+  for (unsigned i = 0; i < size && i < 156; ++i)
+    ((unsigned char *)mode)[i] = 0;
+  for (unsigned i = 0; i < 32; ++i)
+    mode->device[i] = (char)wide.device[i];
+  mode->size = size;
+  mode->spec = wide.spec;
+  mode->fields = wide.fields;
+  mode->x = wide.x;
+  mode->y = wide.y;
+  mode->orientation = wide.orientation;
+  mode->bits = wide.bits;
+  mode->width = wide.width;
+  mode->height = wide.height;
+  mode->flags = wide.flags;
+  mode->frequency = wide.frequency;
+  return 1;
+}
+#endif

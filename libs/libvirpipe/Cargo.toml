@@ -1,0 +1,8 @@
+[package]
+name = "libvirpipe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libsyscall = { path = "../libsyscall" }

@@ -8,6 +8,8 @@ pub(crate) use args::split as split_command_line;
 mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use pe32::load_plugin32;
 
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
@@ -145,7 +147,52 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None)
+}
+
+/// Self-extracting programs may append gigabytes of installer data. Keep
+/// their file intact for normal reads, but never allocate that overlay as
+/// part of the executable. Positional reads pin the same file throughout.
+#[cfg(target_arch = "x86_64")]
+fn read_program_image(path: &str) -> Result<Vec<u8>, &'static str> {
+    use crate::fs::{file::FileFlags, vfs};
+    struct Program(u32);
+    impl Drop for Program {
+        fn drop(&mut self) {
+            vfs::decref(self.0);
+        }
+    }
+    let file = Program(vfs::open(path, FileFlags::READ_ONLY).map_err(|_| "wxe: open failed")?);
+    let len = vfs::fstat(file.0).map_err(|_| "wxe: stat failed")?.1;
+    let read_to = |data: &mut Vec<u8>, end: usize| -> Result<(), &'static str> {
+        let mut pos = data.len();
+        if end as u64 > len || end as u64 > MAX_PE_IMAGE_SIZE {
+            return Err("wxe: invalid PE file extent");
+        }
+        data.try_reserve_exact(end - pos).map_err(|_| "wxe: insufficient image memory")?;
+        data.resize(end, 0);
+        while pos < end {
+            let n = vfs::read_at(file.0, pos as u64, &mut data[pos..end.min(pos + 65536)])
+                .map_err(|_| "wxe: program read failed")?;
+            if n == 0 || n > end - pos {
+                return Err("wxe: short program read");
+            }
+            pos += n;
+        }
+        Ok(())
+    };
+    let mut data = Vec::new();
+    read_to(&mut data, len.min(128 << 10) as usize)?;
+    let pe = inspect_pe_headers(&data, len, true, true)?;
+    let mut end = (pe.size_of_headers as usize).max(data.len());
+    for i in 0..pe.section_count as usize {
+        let section = parse_section(&data, pe.sections_offset + i * 40)?;
+        if section.raw_size != 0 {
+            end = end.max(section.raw_ptr as usize + section.raw_size as usize);
+        }
+    }
+    read_to(&mut data, end)?;
+    Ok(data)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -156,6 +203,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     stdio: super::SpawnStdio,
     inherited: Option<crate::task::scheduler::InheritedFiles>,
     working_directory: Option<&str>,
+    environment: Option<Vec<String>>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -168,21 +216,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    let mut data = match crate::fs::vfs::read_file_to_vec(path) {
-        Ok(data) => data,
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  wxe load_and_run: read_file_to_vec('{}') failed: {:?}",
-                path,
-                e
-            );
-            return Err("Failed to read program file");
-        }
-    };
-    if data.is_empty() {
-        return Err("Program file is empty");
-    }
-
+    let mut data = read_program_image(path)?;
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
@@ -209,9 +243,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::memory::vma::init_process(pd_phys, mmap_start);
     let loaded = if info.i386 {
-        pe32::load(data, pd_phys, info, path, args)
+        pe32::load(data, pd_phys, info, path, args, environment)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -287,6 +321,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
     }
 
+    if scheduler::register_windows_process(tid, windows_parent).is_none() {
+        scheduler::kill_thread(tid);
+        crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+        return Err("Missing Windows process owner");
+    }
     if !try_store_pending_program(tid, result.entry, result.stack_top, 0) {
         crate::serial_verbose_println!(
             "wxe load_and_run: pending-program table full for '{}' (tid={})",
@@ -341,6 +380,7 @@ fn load_pe_image_into_pd(
     path: &str,
     name: &str,
     args: &str,
+    environment: Option<Vec<String>>,
 ) -> Result<super::LoadResult, &'static str> {
     let image_start = align_down(info.image_base, PAGE_SIZE);
     let image_delta = info.image_base - image_start;
@@ -419,6 +459,7 @@ fn load_pe_image_into_pd(
         path,
         name,
         args,
+        environment,
         aslr_stack_top,
         stack_bottom,
     )?;
@@ -476,6 +517,7 @@ fn install_wxe_process_block(
     path: &str,
     name: &str,
     args: &str,
+    environment: Option<Vec<String>>,
     stack_top: u64,
     stack_bottom: u64,
 ) -> Result<WxeRuntimePointers, &'static str> {
@@ -503,7 +545,7 @@ fn install_wxe_process_block(
         WXE_MAX_STRING_BYTES,
     )?;
 
-    let env_entries = default_environment_entries(false);
+    let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
     write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     write_env_w(&mut block, WXE_ENV_W_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     // UCRT exposes char **envp, distinct from the Win32 flat environment
@@ -592,6 +634,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
+        pe32_imports: None,
         pd: pd_phys.as_u64(),
         peb_base: WXE_PEB_BASE,
         teb_base: WXE_TEB_BASE,
@@ -605,7 +648,7 @@ fn install_wxe_process_block(
         modules,
     });
 
-    // Seed the per-process environment store with the Windows defaults so
+    // Seed the per-process environment store from the same block so
     // GetEnvironmentVariableW/SetEnvironmentVariableW have something to read.
     let pd_u64 = pd_phys.as_u64();
     for entry in &env_entries {
@@ -942,25 +985,37 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
-    // Unresolved-import stub: log the caller RIP via a syscall, then return 0.
-    //   mov r10, [rsp]        ; caller return address -> a1
-    //   mov eax, 0x02FF       ; WXE_PRIV_UNRESOLVED_STUB
-    //   syscall               ; kernel logs and returns 0 in rax
-    //   ret
-    // Only clobbers volatile registers (r10/rax/rcx/r11), so it is a valid
-    // Win64 callee for any unresolved import regardless of signature.
-    copy_to_user_pd(
-        pd_phys,
-        WXE_IMPORT_STUB_ADDR,
-        &[
-            0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp]
-            0xB8, 0xFF, 0x02, 0x00, 0x00, // mov eax, 0x02FF
-            0x0F, 0x05, // syscall
-            0xC3, // ret
-        ],
-    );
+    copy_to_user_pd(pd_phys, WXE_IMPORT_STUB_ADDR, &IMPORT_STUBS);
     Ok(pages)
 }
+
+// The page is immutable before any DLL runs. Each importer can reuse its
+// slots, including late loads, by correlating the caller RIP with the image.
+// Slot zero remains the fallback for absent DLLs and overflow.
+const IMPORT_STUB_SIZE: usize = 17;
+const IMPORT_STUB_COUNT: usize = PAGE_SIZE as usize / IMPORT_STUB_SIZE;
+
+#[cfg(target_arch = "x86_64")]
+static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
+    let code: [u8; IMPORT_STUB_SIZE] = [
+        0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp] (return address)
+        0xBA, 0, 0, 0, 0, // mov edx, slot
+        0xB8, 0xFF, 0x02, 0, 0, // mov eax, WXE_PRIV_UNRESOLVED_STUB
+        0x0F, 0x05, // syscall returns zero
+        0xC3, // ret
+    ];
+    let mut page = [0; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT];
+    let mut i = 0;
+    while i < page.len() {
+        page[i] = if i % IMPORT_STUB_SIZE == 5 {
+            (i / IMPORT_STUB_SIZE) as u8
+        } else {
+            code[i % IMPORT_STUB_SIZE]
+        };
+        i += 1;
+    }
+    page
+};
 
 #[cfg(target_arch = "x86_64")]
 fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static str> {
@@ -1233,6 +1288,7 @@ fn resolve_imports_for_image(
         return Ok(());
     }
 
+    let mut next_slot = 1;
     for desc_idx in 0..MAX_IMPORT_DESCRIPTORS {
         let desc_rva = info
             .import_rva
@@ -1281,6 +1337,10 @@ fn resolve_imports_for_image(
                 })?;
             Some(ImportSource::Resident(base))
         };
+        // The generic fallback returns zero, which would mean success for
+        // NCrypt SECURITY_STATUS results. Never publish such an import.
+        let key_storage = normalize_dll_name(&dll_name) == "ncrypt.dll";
+        let mut missing_key_api = key_storage && source.is_none();
         let mut source = source;
         let lookup_rva = if original_first_thunk != 0 {
             original_first_thunk
@@ -1333,13 +1393,23 @@ fn resolve_imports_for_image(
                     };
                     (symbol, addr)
                 };
+                if key_storage && addr.is_none() {
+                    crate::serial_verbose_println!("wxe loader: missing key storage API {}", symbol);
+                    missing_key_api = true;
+                    continue;
+                }
                 addr.unwrap_or_else(|| {
+                    let slot = if next_slot < IMPORT_STUB_COUNT {
+                        next_slot += 1;
+                        next_slot - 1
+                    } else {
+                        0
+                    };
                     crate::serial_verbose_println!(
-                        "wxe loader: unresolved import {}!{} -> stub",
-                        dll_name,
-                        symbol
+                        "wxe loader: unresolved import {}!{} -> stub slot={} image={:#x} size={:#x}",
+                        dll_name, symbol, slot, image_base, info.size_of_image
                     );
-                    WXE_IMPORT_STUB_ADDR
+                    WXE_IMPORT_STUB_ADDR + (slot * IMPORT_STUB_SIZE) as u64
                 })
             } else {
                 WXE_IMPORT_STUB_ADDR
@@ -1355,6 +1425,9 @@ fn resolve_imports_for_image(
                 .checked_add(iat_rva as u64)
                 .ok_or("wxe: IAT address overflow")?;
             copy_to_user_pd(pd_phys, iat_addr, &target.to_le_bytes());
+        }
+        if missing_key_api {
+            return Err("wxe: unresolved key storage import");
         }
     }
 

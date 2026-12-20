@@ -74,6 +74,10 @@ void mainCRTStartup(void) {
         info.state != 0x1000 || info.protection != 0x40)
         ExitProcess(12);
     fixed[0] = 45;
+    if (!VirtualProtect(fixed, 4096, 0x20, &old) || old != 0x40 ||
+        !IsBadWritePtr(fixed, 1) || !VirtualProtect(fixed, 4096, 0x40, &old) ||
+        old != 0x20 || IsBadWritePtr(fixed, 1) || fixed[0] != 45)
+        ExitProcess(20);
     if (VirtualAlloc(first, 65536, 0x3000, 4) || VirtualAlloc(code, 1, 0x3000, 4) ||
         VirtualAlloc((void *)(1ull << 47), 65536, 0x3000, 4) || fixed[0] != 45)
         ExitProcess(13);
@@ -83,5 +87,64 @@ void mainCRTStartup(void) {
         VirtualAlloc(first, 4096, 0x1000, 4) != first || first[0] ||
         !VirtualFree(first, 0, 0x8000))
         ExitProcess(14);
+    // Lazy RX pages and resident protection transitions in a private
+    // reservation. Check permissions and contents without executing data.
+    p = VirtualAlloc(0, 65536, 0x2000, 1);
+    if (!p || VirtualAlloc(p, 12288, 0x1000, 0x20) != p ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 12288 ||
+        info.initial != 1 || info.protection != 0x20 || p[4096] ||
+        !IsBadWritePtr(p + 4096, 1) || IsBadReadPtr(p + 4096, 1))
+        ExitProcess(17);
+    if (!VirtualProtect(p + 4097, 1, 4, &old) || old != 0x20 ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 4096 || info.protection != 0x20 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.size != 4096 || info.protection != 4 ||
+        IsBadWritePtr(p + 4096, 1) || !IsBadWritePtr(p + 8192, 1))
+        ExitProcess(18);
+    p[4096] = 123;
+    if (VirtualProtect(p, 12289, 4, &old) || VirtualProtect(p, 4096, 0x40, &old) ||
+        !VirtualProtect(p + 4096, 4096, 0x20, &old) || old != 4 ||
+        !IsBadWritePtr(p + 4096, 1) || p[4096] != 123 ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 12288 || info.protection != 0x20 ||
+        VirtualAlloc(p, 12288, 0x1000, 4) != p || IsBadWritePtr(p + 4096, 1) ||
+        VirtualAlloc(p, 12288, 0x1000, 0x20) != p || !IsBadWritePtr(p + 4096, 1) ||
+        p[4096] != 123 || !VirtualFree(p, 0, 0x8000))
+        ExitProcess(19);
+    // Keep the reservation and resident neighbors when a range straddles
+    // two pages. Recommits must not expose the old contents or permissions.
+    p = VirtualAlloc(0, 16384, 0x3000, 4);
+    if (!p)
+        ExitProcess(21);
+    p[0] = 9;
+    p[8191] = 37;
+    p[8192] = 42;
+    p[12288] = 10;
+    if (!VirtualProtect(p + 4096, 8192, 0x20, &old) ||
+        VirtualFree(p + 4096, 0, 0x4000) || VirtualFree(p + 12288, 4097, 0x4000) ||
+        VirtualFree(p + 4096, ~(H)0, 0x4000) || p[8191] != 37 || p[8192] != 42 ||
+        !VirtualFree(p + 8191, 2, 0x4000) || !VirtualFree(p + 4096, 8192, 0x4000) ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.state != 0x2000 ||
+        info.size != 8192 || info.allocation != p || info.protection ||
+        !IsBadReadPtr(p + 4096, 1) || !IsBadReadPtr(p + 8192, 1) ||
+        p[0] != 9 || p[12288] != 10)
+        ExitProcess(22);
+    if (VirtualAlloc(p + 4096, 8192, 0x1000, 4) != p + 4096 ||
+        p[8191] || p[8192] || IsBadWritePtr(p + 8192, 1) ||
+        !VirtualFree(p, 0, 0x4000) || !VirtualQuery(p, &info, sizeof info) ||
+        info.state != 0x2000 || info.size != 16384 || !VirtualFree(p, 0, 0x8000))
+        ExitProcess(23);
+    // Discard the middle pages, without decommitting or making them writable.
+    p = VirtualAlloc(0, 16384, 0x3000, 4);
+    if (!p) ExitProcess(24);
+    p[0] = 9;
+    p[8191] = 37;
+    p[8192] = 42;
+    p[12288] = 10;
+    if (!VirtualProtect(p + 4096, 8192, 2, &old) ||
+        VirtualAlloc(p, 0, 0x80000, 4) || VirtualAlloc(p, 1, 0x81000, 4) ||
+        VirtualAlloc(p + 8191, 2, 0x80000, 4) != p + 4096 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.state != 0x1000 ||
+        info.protection != 2 || info.size != 8192 || !IsBadWritePtr(p + 4096, 1) ||
+        p[8191] || p[8192] || p[0] != 9 || p[12288] != 10 ||
+        !VirtualFree(p, 0, 0x8000)) ExitProcess(25);
     ExitProcess(0);
 }

@@ -2,6 +2,8 @@
 //! Optional in-guest Mesa virpipe endpoint. Mesa owns the GL context and
 //! produces Gallium packets. The native process owns the VirGL resources.
 //! Each vtest v0/v2 stream has its own resource handles and VirGL subcontexts.
+#![no_std]
+extern crate alloc;
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 use anyos_std::{fs, net::LxeStream};
 use libsyscall as gpu;
@@ -12,6 +14,7 @@ type Result<T> = core::result::Result<T, &'static str>;
 const TRACE: bool = option_env!("LXE_VIRGL_TRACE").is_some();
 
 struct Resource {
+    charge: u32,
     id: u32,
     target: u32,
     format: u32,
@@ -36,29 +39,35 @@ impl Drop for Resource {
 pub struct Server {
     listener: LxeStream,
     caps: Caps,
-    clients: Vec<Client>,
+    clients: Vec<Client<LxeStream>>,
 }
 
 // A Chromium GPU process may probe GL while the toolkit keeps its Mesa
 // descriptor open. Never wait for an unrelated X11 display to disconnect.
 const MAX_CLIENTS: u8 = 8;
-const SHARED_BUDGET: u64 = 128 << 20;
+// Large scenes keep many mip chains resident. Bound aggregate mappings per
+// stream separately from the 32 MiB limit on individual shared objects.
+const SHARED_BUDGET: u64 = 512 << 20;
 
-struct Client {
-    client: LxeStream,
+struct Client<T> {
+    client: T,
     slot: u8,
     contexts: alloc::collections::BTreeSet<u32>,
     closed: bool,
     resources: BTreeMap<u32, Resource>,
+    resource_units: u32,
     initialized: bool,
     shared: bool,
     blob: Option<Blob>,
     publish: Option<u32>,
     input: Vec<u8>,
+    decoded: Vec<u32>,
     output: Vec<u8>,
     sent: usize,
     stalls: u8,
-    front: Vec<u8>,
+    front: DisplayReply,
+    inline: InlineUpload,
+    upload: Vec<u8>,
 }
 
 fn append(out: &mut Vec<u8>, values: &[u32]) {
@@ -67,26 +76,77 @@ fn append(out: &mut Vec<u8>, values: &[u32]) {
     }
 }
 
+fn capabilities() -> Result<Caps> {
+    let caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
+    if !gpu::gpu_3d_isolated() {
+        return Err("VirGL requires an isolated context");
+    }
+    let mut extended = [0; 512];
+    let n = gpu::gpu_3d_virgl_caps2(&mut extended);
+    if TRACE {
+        anyos_std::println!(
+            "virpipe raw flags={:#x} 3d={} cube={} layers={} feature={}",
+            extended[98],
+            extended[122],
+            extended[123],
+            extended[67],
+            extended[139]
+        );
+    }
+    let mut caps = Caps::new(caps, &mut extended[..n]);
+    caps.submit_words = submit_limit(gpu::gpu_3d_virgl_submit_words());
+    Ok(caps)
+}
+
+pub trait Stream {
+    fn read(&self, out: &mut [u8]) -> i32;
+    fn write(&self, data: &[u8]) -> i32;
+    fn supports_buffers(&self) -> bool {
+        false
+    }
+    fn share_buffer(&self, _bytes: usize) -> core::result::Result<u32, i32> {
+        Err(-22)
+    }
+}
+
+impl Stream for LxeStream {
+    fn read(&self, out: &mut [u8]) -> i32 {
+        self.read(out)
+    }
+    fn write(&self, data: &[u8]) -> i32 {
+        self.write(data)
+    }
+    fn supports_buffers(&self) -> bool {
+        self.supports_buffers()
+    }
+    fn share_buffer(&self, bytes: usize) -> core::result::Result<u32, i32> {
+        self.share_buffer(bytes)
+    }
+}
+
+/// One isolated native context and stream, without an endpoint listener.
+pub struct Session<T> {
+    client: Client<T>,
+    caps: Caps,
+}
+
+impl<T: Stream> Session<T> {
+    pub fn new(stream: T) -> Result<Self> {
+        let caps = capabilities()?;
+        Ok(Self {
+            client: Client::new(1, stream, caps.submit_words),
+            caps,
+        })
+    }
+
+    pub fn poll(&mut self, scratch: &mut [u8]) -> Result<bool> {
+        self.client.poll(scratch, &self.caps)
+    }
+}
+
 impl Server {
     pub fn new() -> Result<Self> {
-        let caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
-        if !gpu::gpu_3d_isolated() {
-            return Err("VirGL requires an isolated context");
-        }
-        let mut extended = [0; 512];
-        let n = gpu::gpu_3d_virgl_caps2(&mut extended);
-        if TRACE {
-            anyos_std::println!(
-                "virpipe raw flags={:#x} 3d={} cube={} layers={} feature={}",
-                extended[98],
-                extended[122],
-                extended[123],
-                extended[67],
-                extended[139]
-            );
-        }
-        let mut caps = Caps::new(caps, &mut extended[..n]);
-        caps.submit_words = submit_limit(gpu::gpu_3d_virgl_submit_words());
+        let caps = capabilities()?;
         let listener =
             LxeStream::listen("/tmp/.virgl_test").map_err(|_| "Mesa socket unavailable")?;
         if TRACE {
@@ -109,7 +169,8 @@ impl Server {
                 if TRACE {
                     anyos_std::println!("virpipe accepted client {}", slot);
                 }
-                self.clients.push(Client::new(slot, client));
+                self.clients
+                    .push(Client::new(slot, client, self.caps.submit_words));
             }
         }
         let mut busy = false;
@@ -127,7 +188,7 @@ impl Server {
     }
 }
 
-impl Drop for Client {
+impl<T> Drop for Client<T> {
     fn drop(&mut self) {
         for &id in &self.contexts {
             gpu::gpu_3d_submit(&[1 << 16 | 30, id]);
@@ -135,23 +196,27 @@ impl Drop for Client {
     }
 }
 
-impl Client {
-    fn new(slot: u8, client: LxeStream) -> Self {
+impl<T: Stream> Client<T> {
+    fn new(slot: u8, client: T, submit_words: usize) -> Self {
         Self {
             client,
             slot,
             closed: false,
             contexts: alloc::collections::BTreeSet::new(),
             resources: BTreeMap::new(),
+            resource_units: 0,
             initialized: false,
             shared: false,
             blob: None,
             publish: None,
             input: Vec::new(),
+            decoded: Vec::new(),
             output: Vec::new(),
             sent: 0,
             stalls: 0,
-            front: Vec::new(),
+            front: DisplayReply::default(),
+            inline: InlineUpload::new(submit_words),
+            upload: Vec::new(),
         }
     }
 
@@ -159,15 +224,25 @@ impl Client {
         let mut busy = false;
         for _ in 0..64 {
             let client = &self.client;
-            if self.sent < self.output.len() {
-                let written = client.write(&self.output[self.sent..]);
+            let header = self.sent < self.output.len();
+            let reply = if header {
+                &self.output[self.sent..]
+            } else {
+                self.front.remaining()
+            };
+            if !reply.is_empty() {
+                let written = client.write(reply);
                 if written == -11 || written == -4 {
                     break;
                 }
-                if written <= 0 {
+                if written <= 0 || written as usize > reply.len() {
                     return Err("Mesa write failed");
                 }
-                self.sent += written as usize;
+                if header {
+                    self.sent += written as usize;
+                } else {
+                    self.front.advance(written as usize);
+                }
                 busy = true;
                 continue;
             }
@@ -188,10 +263,12 @@ impl Client {
             if let Some((op, size)) = frame(&self.input)? {
                 let mut input = core::mem::take(&mut self.input);
                 let body = &input[8..size];
-                let words: Vec<u32> = body[..if op == PUT { 44 } else { body.len() }]
-                    .chunks_exact(4)
-                    .map(word)
-                    .collect();
+                // A draw stream can exceed 256 KiB. Reuse its aligned
+                // allocation across frames, even between short fence requests.
+                let mut words = core::mem::take(&mut self.decoded);
+                words.clear();
+                let header = &body[..if op == PUT { 44 } else { body.len() }];
+                words.extend(header.chunks_exact(4).map(word));
                 if TRACE {
                     anyos_std::println!(
                         "virpipe op={} size={} {:?}",
@@ -200,7 +277,8 @@ impl Client {
                         &words[..words.len().min(12)]
                     );
                 }
-                self.handle(op, words, body.get(44..).unwrap_or(&[]), caps)?;
+                self.handle(op, &mut words, body.get(44..).unwrap_or(&[]), caps)?;
+                self.decoded = words;
                 input.drain(..size);
                 self.input = input;
             } else {
@@ -213,7 +291,7 @@ impl Client {
                 }
                 if read == 0 {
                     self.closed = true;
-                    if !self.input.is_empty() || !self.front.is_empty() || self.blob.is_some() {
+                    if !self.input.is_empty() || self.front.waiting() || self.blob.is_some() {
                         return Err("truncated Mesa stream");
                     }
                     break;
@@ -225,7 +303,10 @@ impl Client {
         if busy {
             self.stalls = 0;
         }
-        if !busy && self.sent < self.output.len() && self.stalls < 4 {
+        if !busy
+            && (self.sent < self.output.len() || !self.front.remaining().is_empty())
+            && self.stalls < 4
+        {
             self.stalls += 1;
             // A full pipe means the peer must run before the next write.
             anyos_std::process::yield_cpu();
@@ -234,16 +315,17 @@ impl Client {
         Ok(busy)
     }
 
-    fn handle(&mut self, op: u32, mut words: Vec<u32>, data: &[u8], caps: &Caps) -> Result<()> {
+    fn handle(&mut self, op: u32, words: &mut [u32], data: &[u8], caps: &Caps) -> Result<()> {
         if !self.initialized && op != INIT {
             return Err("expected Mesa handshake");
         }
-        if !self.front.is_empty() && op != WAIT {
+        if self.front.waiting() && op != WAIT {
             return Err("expected front-buffer fence");
         }
         if self.blob.is_some() && op != CREATE_BLOB {
             return Err("unmatched blob allocation");
         }
+        self.front.request(op, words);
         match op {
             INIT if !self.initialized => self.initialized = true,
             PING => {
@@ -271,7 +353,7 @@ impl Client {
                     gpu::gpu_3d_sync();
                 }
                 append(&mut self.output, &[1, WAIT, 0]);
-                self.output.append(&mut self.front);
+                self.front.release();
             }
             CREATE | CREATE2 if self.shared == (op == CREATE2) => {
                 let bytes = words.get(10).copied().unwrap_or(0);
@@ -285,11 +367,18 @@ impl Client {
                 // Mesa's synthetic fence is an eight-byte buffer without a layer count.
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
+                let charge = resource_charge(self.shared, &desc);
                 if handle == 0
                     || self.resources.contains_key(&handle)
-                    || self.resources.len() >= 512
+                    || self.resource_units + charge > RESOURCE_BUDGET
                     || !gpu::valid_resource_shape(&desc)
                 {
+                    if TRACE {
+                        anyos_std::println!(
+                            "virpipe: rejected resource handle={} live={} desc={:?}",
+                            handle, self.resources.len(), desc
+                        );
+                    }
                     return Err("unsupported VirGL resource");
                 }
                 let id = gpu::gpu_3d_resource_create_ext(&desc);
@@ -297,6 +386,7 @@ impl Client {
                     return Err("VirGL allocation failed");
                 }
                 let mut resource = Resource {
+                    charge,
                     id,
                     target,
                     format,
@@ -316,23 +406,25 @@ impl Client {
                     resource.shared = Some((fd, bytes));
                 }
                 self.resources.insert(handle, resource);
+                self.resource_units += charge;
             }
             UNREF => {
-                self.resources
+                let released = self.resources
                     .remove(&words[0])
                     .ok_or("unknown VirGL release")?;
+                self.resource_units -= released.charge;
             }
             SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
-                self.blob = Some(Blob::parse(&words)?);
+                self.blob = Some(Blob::parse(words)?);
             }
             CREATE_BLOB if self.shared && caps.storage => {
                 let blob = self
                     .blob
                     .take()
-                    .filter(|b| b.matches(&words))
+                    .filter(|b| b.matches(words))
                     .ok_or("invalid blob request")?;
                 let used: usize = self.resources.values().map(|r| r.persistent.len()).sum();
-                if self.resources.len() >= 512
+                if self.resource_units + FULL_CHARGE > RESOURCE_BUDGET
                     || blob.bytes as usize > MAX_TRANSFER.saturating_sub(used)
                     || !self.can_share(blob.bytes)
                 {
@@ -355,6 +447,7 @@ impl Client {
                 self.resources.insert(
                     handle,
                     Resource {
+                        charge: FULL_CHARGE,
                         id,
                         target: 0,
                         format: 64,
@@ -367,14 +460,15 @@ impl Client {
                         persistent: vec![0; blob.bytes as usize],
                     },
                 );
+                self.resource_units += FULL_CHARGE;
                 append(&mut self.output, &[1, CREATE_BLOB, handle]);
                 self.publish = Some(handle);
             }
             SUBMIT => {
-                relocate(&mut words, caps.submit_words, |handle| {
+                relocate(words, caps.submit_words, |handle| {
                     self.resources.get(&handle).map(|r| r.id)
                 })?;
-                scope_contexts(&mut words, self.slot, &mut self.contexts)?;
+                scope_contexts(words, self.slot, &mut self.contexts)?;
                 for res in self
                     .resources
                     .values_mut()
@@ -382,13 +476,15 @@ impl Client {
                 {
                     res.upload_mapping()?;
                 }
-                submit_batch(&words, caps.submit_words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
+                submit_batch(words, caps.submit_words, |chunk| {
+                    gpu::gpu_3d_submit(chunk) == 0
+                })?;
                 for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
                     res.publish_mapping()?;
                 }
             }
-            GET | PUT if !self.shared => self.transfer(op, &words, data)?,
-            GET2 | PUT2 if self.shared => self.transfer_shared(op, &words)?,
+            GET | PUT if !self.shared => self.transfer(op, words, data)?,
+            GET2 | PUT2 if self.shared => self.transfer_shared(op, words)?,
 
             _ => return Err("unexpected vtest operation"),
         }
@@ -396,6 +492,7 @@ impl Client {
     }
 
     fn can_share(&self, bytes: u32) -> bool {
+        if bytes == 0 { return true; }
         let used: u64 = self
             .resources
             .values()
@@ -410,34 +507,46 @@ impl Client {
         };
         let res = self.resources.get(&id).ok_or("unknown shared resource")?;
         let (fd, capacity) = res.shared.ok_or("missing shared buffer")?;
-        let texel = gpu::virgl_texel_bytes(res.target, res.format)
-            .ok_or("unsupported VirGL transfer format")?;
-        let size = if op == GET2 && res.bind & ((1 << 7) | (1 << 18)) != 0
-            && level == 0 && z == 0 && d == 1 && h > 1
+        let (cols, rows, texel) = match bc_bytes(res.target, res.format) {
+            Some(bytes) if op == PUT2 => (w.div_ceil(4), h.div_ceil(4), bytes),
+            _ => (
+                w,
+                h,
+                gpu::virgl_texel_bytes(res.target, res.format)
+                    .ok_or("unsupported VirGL transfer format")?,
+            ),
+        };
+        let size = if op == GET2
+            && res.bind & ((1 << 7) | (1 << 18)) != 0
+            && level == 0
+            && z == 0
+            && d == 1
+            && h > 1
         {
             display_read_size(res.w, texel, [x, y], h, offset, size).unwrap_or(size)
         } else {
             size
         };
         let (pitch, row_bytes, span) =
-            shared_rows(capacity, offset, size, w, h, texel).ok_or("invalid shared range")?;
+            shared_rows(capacity, offset, size, cols, rows, texel).ok_or("invalid shared range")?;
         let args = [id, level, pitch, 0, x, y, z, w, h, d, size];
         if fs::lseek(fd, offset as i32, 0) != offset {
             return Err("shared buffer seek failed");
         }
         if op == PUT2 {
-            let mut data = vec![0; size as usize];
+            let mut data = core::mem::take(&mut self.upload);
+            data.resize(size as usize, 0);
             if fs::read(fd, &mut data[..span as usize]) != span {
                 return Err("shared upload failed");
             }
             self.transfer(PUT, &args, &data)?;
+            // Retain small streaming buffers, not large one-off textures.
+            if data.capacity() <= 1024 * 1024 {
+                self.upload = data;
+            }
         } else {
             self.transfer(GET, &args, &[])?;
-            let bytes = if self.front.is_empty() {
-                &mut self.output
-            } else {
-                &mut self.front
-            };
+            let bytes = &mut self.output;
             if bytes.len() != size as usize {
                 return Err("unexpected shared download size");
             }
@@ -462,14 +571,14 @@ impl Client {
     }
 
     fn transfer(&mut self, op: u32, words: &[u32], data: &[u8]) -> Result<()> {
-        let [handle, level, stride, _, x, y, z, w, h, d, size] = *words else {
+        let [handle, level, stride, layer, x, y, z, w, h, d, size] = *words else {
             return Err("invalid transfer");
         };
         let res = self
             .resources
             .get(&handle)
             .ok_or("unknown transfer resource")?;
-        if d != 1
+        if (d != 1 && (op != PUT || res.target != 3))
             || size as usize > MAX_TRANSFER
             || !transfer_fits(
                 [res.w, res.h, res.slices],
@@ -480,7 +589,37 @@ impl Client {
                 [w, h, d],
             )
         {
+            if TRACE {
+                anyos_std::println!(
+                    "virpipe: rejected transfer op={} target={} format={} extent={}x{}x{} last={} request={:?}",
+                    op, res.target, res.format, res.w, res.h, res.slices, res.last, words
+                );
+            }
             return Err("invalid transfer bounds");
+        }
+        if let Some(bytes) = bc_bytes(res.target, res.format) {
+            if op != PUT || d != 1
+                || (w % 4 != 0 && x + w != (res.w >> level).max(1))
+                || (h % 4 != 0 && y + h != (res.h >> level).max(1))
+            {
+                return Err("unsupported compressed texture region");
+            }
+            let pitch = if stride == 0 {
+                w.div_ceil(4) * bytes
+            } else {
+                stride
+            };
+            return self.inline.upload_blocks(
+                res.id,
+                level,
+                [x, y, z],
+                [w, h],
+                pitch,
+                bytes,
+                4,
+                data,
+                |cmd| gpu::gpu_3d_submit(cmd) == 0,
+            );
         }
         let texel = gpu::virgl_texel_bytes(res.target, res.format)
             .ok_or("unsupported VirGL transfer format")?;
@@ -489,6 +628,15 @@ impl Client {
         } else {
             stride
         };
+        if d > 1 {
+            if size as usize != data.len() {
+                return Err("invalid volume size");
+            }
+            return self.inline.upload_volume(
+                res.id, level, [x, y, z], [w, h, d], pitch, layer, texel, data,
+                |cmd| gpu::gpu_3d_submit(cmd) == 0,
+            );
+        }
         if pitch < w * texel || pitch.checked_mul(h) != Some(size) {
             return Err("invalid transfer pitch");
         }
@@ -498,13 +646,14 @@ impl Client {
             // Inline writes include the actual mip level and texel offsets.
             // Pack only the requested rows so a sub-rectangle never requires
             // a read/modify/write of the entire texture.
-            return upload_region(
+            return self.inline.upload_blocks(
                 res.id,
                 level,
                 [x, y, z],
                 [w, h],
                 pitch,
                 texel,
+                1,
                 data,
                 |cmd| gpu::gpu_3d_submit(cmd) == 0,
             );
@@ -518,14 +667,14 @@ impl Client {
         }
         // Mesa waits for the display fence before it reads the image.
         let scanout = op == GET && res.bind & ((1 << 7) | (1 << 18)) != 0 && full;
-        let result = if scanout {
-            &mut self.front
+        let result = if scanout && !self.shared {
+            self.front.prepare(size as usize, packed)
         } else {
-            &mut self.output
+            if op == GET {
+                self.output.resize(size as usize, 0);
+            }
+            self.output.as_mut_slice()
         };
-        if op == GET {
-            result.resize(size as usize, 0);
-        }
         if packed {
             let rc = if op == GET {
                 gpu::gpu_3d_surface_dma_read(res.id, result, w, h)

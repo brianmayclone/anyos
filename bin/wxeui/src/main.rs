@@ -9,8 +9,10 @@ mod draw_text;
 mod dock_icon;
 mod controls;
 mod palette;
+mod pointer;
 mod syslink;
 mod tray;
+mod virgl;
 mod window;
 use anyos_std::process;
 use anyui::Widget;
@@ -24,6 +26,9 @@ static RESULT: AtomicU32 = AtomicU32::new(0);
 fn main() {
     let mut buf = [0; 256];
     let raw = process::args(&mut buf);
+    if let Some(args) = raw.strip_prefix("virgl ") {
+        return virgl::run(args);
+    }
     if let Some(colors) = raw.strip_prefix("colors ") {
         return palette::run(colors);
     }

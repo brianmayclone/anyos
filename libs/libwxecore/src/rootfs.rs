@@ -9,16 +9,20 @@ kernelbase.dll
 kernel32.dll
 msvcrt.dll
 ucrtbase.dll
+api-ms-win-crt-multibyte-l1-1-0.dll
 vcruntime140.dll
 advapi32.dll
 shell32.dll
 setupapi.dll
+cfgmgr32.dll
 shlwapi.dll
 ole32.dll
 oleaut32.dll
 oleacc.dll
+uiautomationcore.dll
 netapi32.dll
 bcrypt.dll
+bcryptprimitives.dll
 msdelta.dll
 rstrtmgr.dll
 wtsapi32.dll
@@ -51,6 +55,7 @@ secur32.dll
 d2d1.dll
 dxgi.dll
 d3d11.dll
+d3d9.dll
 d3d10_1.dll
 dwrite.dll
 usp10.dll
@@ -61,6 +66,7 @@ uxtheme.dll
 imm32.dll
 winspool.drv
 ws2_32.dll
+wldap32.dll
 winmm.dll
 msi.dll
 normaliz.dll
@@ -79,8 +85,17 @@ api-ms-win-core-file-l1-1-0.dll
 api-ms-win-core-processthreads-l1-1-0.dll
 api-ms-win-core-memory-l1-1-0.dll
 api-ms-win-core-synch-l1-1-0.dll
+api-ms-win-core-synch-l1-2-0.dll
 api-ms-win-core-console-l1-1-0.dll
 api-ms-win-core-errorhandling-l1-1-0.dll
+api-ms-win-core-com-l1-1-0.dll
+api-ms-win-core-libraryloader-l1-1-0.dll
+api-ms-win-core-localization-l1-1-0.dll
+api-ms-win-core-localregistry-l1-1-0.dll
+api-ms-win-core-rtlsupport-l1-1-0.dll
+api-ms-win-core-sysinfo-l1-2-0.dll
+api-ms-win-core-threadpool-l1-1-0.dll
+api-ms-win-core-util-l1-1-0.dll
 api-ms-win-core-libraryloader-l1-2-0.dll
 api-ms-win-core-heap-l1-1-0.dll
 api-ms-win-core-timezone-l1-1-0.dll
@@ -93,7 +108,14 @@ api-ms-win-core-handle-l1-1-0.dll
 api-ms-win-core-namedpipe-l1-1-0.dll
 shcore.dll
 api-ms-win-shcore-scaling-l1-1-1.dll
+api-ms-win-shcore-obsolete-l1-1-0.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
+psapi.dll
+hid.dll
+ncrypt.dll
+wsock32.dll
+imagehlp.dll
+mswsock.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -204,6 +226,8 @@ api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
 api-ms-win-core-winrt-l1-1-0.dll!RoActivateInstance=forward:wxegdi.dll!RoActivateInstance
+combase.dll!CoIncrementMTAUsage=forward:ole32.dll!CoIncrementMTAUsage
+combase.dll!CoDecrementMTAUsage=forward:ole32.dll!CoDecrementMTAUsage
 combase.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 combase.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 combase.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
@@ -263,7 +287,10 @@ ole32.dll!OleSaveToStream=forward:wxegdi.dll!OleSaveToStream
 ole32.dll!OleLoadFromStream=forward:wxegdi.dll!OleLoadFromStream
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
 oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
+uiautomationcore.dll!UiaClientsAreListening=forward:wxegdi.dll!UiaClientsAreListening
 ole32.dll!CoCreateGuid=win32:guid:create
+ole32.dll!RegisterDragDrop=forward:wxegdi.dll!RegisterDragDrop
+ole32.dll!RevokeDragDrop=forward:wxegdi.dll!RevokeDragDrop
 ole32.dll!OleInitialize=forward:wxegdi.dll!OleInitialize
 ole32.dll!OleUninitialize=forward:wxegdi.dll!OleUninitialize
 ole32.dll!CoInitializeEx=forward:wxegdi.dll!CoInitializeEx
@@ -275,6 +302,12 @@ ole32.dll!CoCancelCall=forward:wxegdi.dll!CoCancelCall
 ole32.dll!CoIncrementMTAUsage=forward:wxegdi.dll!CoIncrementMTAUsage
 ole32.dll!CoDecrementMTAUsage=forward:wxegdi.dll!CoDecrementMTAUsage
 ole32.dll!CoGetApartmentType=forward:wxegdi.dll!CoGetApartmentType
+ole32.dll!CoWaitForMultipleHandles=forward:wxegdi.dll!CoWaitForMultipleHandles
+ole32.dll!StgIsStorageFile=forward:wxegdi.dll!StgIsStorageFile
+ole32.dll!StgIsStorageILockBytes=forward:wxegdi.dll!StgIsStorageILockBytes
+ole32.dll!StgOpenStorage=forward:wxegdi.dll!StgOpenStorage
+ole32.dll!StgOpenStorageOnILockBytes=forward:wxegdi.dll!StgOpenStorageOnILockBytes
+ole32.dll!CoRegisterMessageFilter=forward:wxegdi.dll!CoRegisterMessageFilter
 ole32.dll!GetErrorInfo=forward:wxegdi.dll!GetErrorInfo
 ole32.dll!SetErrorInfo=forward:wxegdi.dll!SetErrorInfo
 ole32.dll!StringFromGUID2=forward:wxegdi.dll!StringFromGUID2
@@ -285,6 +318,8 @@ ole32.dll!GetHGlobalFromStream=forward:wxegdi.dll!GetHGlobalFromStream
 ntdll.dll!RtlLookupFunctionEntry=forward:wxegdi.dll!RtlLookupFunctionEntry
 ntdll.dll!RtlVirtualUnwind=forward:wxegdi.dll!RtlVirtualUnwind
 ntdll.dll!RtlUnwindEx=forward:wxegdi.dll!RtlUnwindEx
+ntdll.dll!RtlAddVectoredExceptionHandler=forward:wxegdi.dll!AddVectoredExceptionHandler
+ntdll.dll!RtlRemoveVectoredExceptionHandler=forward:wxegdi.dll!RemoveVectoredExceptionHandler
 ntdll.dll!RtlRaiseException=forward:wxegdi.dll!RtlRaiseException
 ntdll.dll!RtlCaptureContext=forward:wxegdi.dll!RtlCaptureContext
 ntdll.dll!RtlCaptureStackBackTrace=forward:wxegdi.dll!RtlCaptureStackBackTrace
@@ -293,7 +328,17 @@ ntdll.dll!NtTerminateProcess=nt:0x0001
 ntdll.dll!ZwTerminateProcess=nt:0x0001
 ntdll.dll!NtTerminateThread=nt:0x0002
 ntdll.dll!ZwTerminateThread=nt:0x0002
-ntdll.dll!NtClose=nt:0x0003
+ntdll.dll!WxeNtClose=nt:0x0003
+ntdll.dll!LdrLockLoaderLock=forward:wxegdi.dll!LdrLockLoaderLock
+ntdll.dll!LdrUnlockLoaderLock=forward:wxegdi.dll!LdrUnlockLoaderLock
+ntdll.dll!NtCancelIoFileEx=forward:wxegdi.dll!NtCancelIoFileEx
+ntdll.dll!NtClose=forward:wxegdi.dll!NtClose
+ntdll.dll!NtCreateKey=forward:wxegdi.dll!NtCreateKey
+ntdll.dll!NtOpenKey=forward:wxegdi.dll!NtOpenKey
+ntdll.dll!NtOpenKeyEx=forward:wxegdi.dll!NtOpenKeyEx
+ntdll.dll!NtQueryValueKey=forward:wxegdi.dll!NtQueryValueKey
+ntdll.dll!NtSetValueKey=forward:wxegdi.dll!NtSetValueKey
+ntdll.dll!NtDeleteKey=forward:wxegdi.dll!NtDeleteKey
 ntdll.dll!ZwClose=nt:0x0003
 ntdll.dll!NtReadFile=nt:0x0004
 ntdll.dll!ZwReadFile=nt:0x0004
@@ -325,6 +370,8 @@ ntdll.dll!NtQueryInformationFile=nt:0x0010
 ntdll.dll!ZwQueryInformationFile=nt:0x0010
 ntdll.dll!RtlGetCurrentPeb=rtl:peb
 ntdll.dll!RtlGetVersion=rtl:version
+ntdll.dll!RtlFormatCurrentUserKeyPath=forward:wxegdi.dll!RtlFormatCurrentUserKeyPath
+ntdll.dll!RtlFreeUnicodeString=forward:wxegdi.dll!RtlFreeUnicodeString
 ntdll.dll!RtlInitUnicodeString=rtl:unicode:init
 ntdll.dll!RtlValidRelativeSecurityDescriptor=forward:wxegdi.dll!RtlValidRelativeSecurityDescriptor
 ntdll.dll!RtlUpcaseUnicodeChar=forward:wxegdi.dll!RtlUpcaseUnicodeChar
@@ -337,8 +384,10 @@ ntdll.dll!RtlReleaseSRWLockShared=forward:kernelbase.dll!ReleaseSRWLockShared
 ntdll.dll!RtlTryAcquireSRWLockExclusive=forward:kernelbase.dll!TryAcquireSRWLockExclusive
 ntdll.dll!RtlTryAcquireSRWLockShared=forward:kernelbase.dll!TryAcquireSRWLockShared
 ntdll.dll!RtlRunOnceBeginInitialize=forward:wxegdi.dll!RtlRunOnceBeginInitialize
+ntdll.dll!RtlRunOnceExecuteOnce=forward:wxegdi.dll!RtlRunOnceExecuteOnce
 ntdll.dll!RtlRunOnceComplete=forward:wxegdi.dll!RtlRunOnceComplete
 ntdll.dll!RtlAllocateHeap=rtl:heap:alloc
+ntdll.dll!RtlDisownModuleHeapAllocation=forward:wxegdi.dll!RtlDisownModuleHeapAllocation
 ntdll.dll!RtlFreeHeap=rtl:heap:free
 ntdll.dll!RtlReAllocateHeap=rtl:heap:realloc
 advapi32.dll!OpenSCManagerW=forward:wxegdi.dll!OpenSCManagerW
@@ -409,7 +458,20 @@ ucrtbase.dll!_beginthreadex=win32:thread:create
 ucrtbase.dll!_endthreadex=win32:thread:exit
 ucrtbase.dll!wcscat=crt:leaf
 ucrtbase.dll!strlen=crt:leaf
+ucrtbase.dll!_mbschr=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbschr
+ucrtbase.dll!_mbspbrk=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbspbrk
+ucrtbase.dll!_mbsnbcpy=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcpy
+ucrtbase.dll!_mbsnbcmp=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcmp
+ucrtbase.dll!_setmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_setmbcp
+ucrtbase.dll!_getmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_getmbcp
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbschr=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbschr
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbspbrk=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbspbrk
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbsnbcpy=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcpy
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbsnbcmp=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcmp
+api-ms-win-crt-multibyte-l1-1-0.dll!_setmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_setmbcp
+api-ms-win-crt-multibyte-l1-1-0.dll!_getmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_getmbcp
 ucrtbase.dll!strncpy=crt:leaf
+ucrtbase.dll!strcpy=crt:leaf
 ucrtbase.dll!strncmp=crt:leaf
 ucrtbase.dll!wcslen=crt:leaf
 ucrtbase.dll!wcscpy=crt:leaf
@@ -434,6 +496,7 @@ msvcrt.dll!strcat=crt:leaf
 msvcrt.dll!_strdup=crt:leaf
 msvcrt.dll!strstr=crt:leaf
 msvcrt.dll!_stricmp=crt:leaf
+msvcrt.dll!_strnicmp=forward:wxegdi.dll!_strnicmp
 msvcrt.dll!_get_osfhandle=win32:osf-handle
 msvcrt.dll!_open_osfhandle=crt:open-handle
 msvcrt.dll!_close=crt:close
@@ -443,9 +506,37 @@ msvcrt.dll!_wfindfirst64=crt:find-first-w
 msvcrt.dll!_findnext64=crt:find-next
 msvcrt.dll!_wfindnext64=crt:find-next-w
 msvcrt.dll!_findclose=crt:find-close
-msvcrt.dll!fputc=crt:fputc
-msvcrt.dll!fputs=crt:leaf
-msvcrt.dll!fwrite=crt:fwrite
+msvcrt.dll!fopen=forward:wxegdi.dll!fopen
+msvcrt.dll!_wfopen=forward:wxegdi.dll!_wfopen
+msvcrt.dll!_wfsopen=forward:wxegdi.dll!_wfsopen
+msvcrt.dll!fclose=forward:wxegdi.dll!fclose
+msvcrt.dll!fflush=forward:wxegdi.dll!fflush
+msvcrt.dll!fread=forward:wxegdi.dll!fread
+msvcrt.dll!fwrite=forward:wxegdi.dll!fwrite
+msvcrt.dll!fputc=forward:wxegdi.dll!fputc
+msvcrt.dll!fputs=forward:wxegdi.dll!fputs
+msvcrt.dll!fgetc=forward:wxegdi.dll!fgetc
+msvcrt.dll!getc=forward:wxegdi.dll!fgetc
+msvcrt.dll!putc=forward:wxegdi.dll!fputc
+msvcrt.dll!ungetc=forward:wxegdi.dll!ungetc
+msvcrt.dll!fgetpos=forward:wxegdi.dll!fgetpos
+msvcrt.dll!fsetpos=forward:wxegdi.dll!fsetpos
+msvcrt.dll!feof=forward:wxegdi.dll!feof
+msvcrt.dll!clearerr=forward:wxegdi.dll!clearerr
+msvcrt.dll!ferror=forward:wxegdi.dll!ferror
+msvcrt.dll!_fseeki64=forward:wxegdi.dll!_fseeki64
+msvcrt.dll!_ftelli64=forward:wxegdi.dll!_ftelli64
+msvcrt.dll!fseek=forward:wxegdi.dll!fseek
+msvcrt.dll!ftell=forward:wxegdi.dll!ftell
+msvcrt.dll!rewind=forward:wxegdi.dll!rewind
+msvcrt.dll!_fileno=forward:wxegdi.dll!_fileno
+msvcrt.dll!_read=forward:wxegdi.dll!_read
+msvcrt.dll!_sopen=forward:wxegdi.dll!_sopen
+msvcrt.dll!_dup=forward:wxegdi.dll!_dup
+msvcrt.dll!_write=forward:wxegdi.dll!_write
+msvcrt.dll!_lseeki64=forward:wxegdi.dll!_lseeki64
+msvcrt.dll!_telli64=forward:wxegdi.dll!_telli64
+msvcrt.dll!vfprintf=forward:wxegdi.dll!vfprintf
 msvcrt.dll!_getpid=win32:id:process
 msvcrt.dll!abort=crt:leaf
 msvcrt.dll!strncmp=crt:leaf
@@ -458,12 +549,15 @@ msvcrt.dll!_wtof=crt:leaf
 msvcrt.dll!memcpy=ucrt:memcpy
 msvcrt.dll!memmove=ucrt:memmove
 msvcrt.dll!memcmp=ucrt:memcmp
+msvcrt.dll!_setjmp=crt:leaf
+msvcrt.dll!longjmp=crt:leaf
 msvcrt.dll!memchr=crt:leaf
 msvcrt.dll!memset=ucrt:memset
 # Direct2D software targets use the native WXE GDI surfaces.
 d2d1.dll!D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
 d3d11.dll!D3D11CreateDeviceAndSwapChain=forward:wxegdi.dll!D3D11CreateDeviceAndSwapChain
 d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
+d3d9.dll!Direct3DCreate9=forward:wxegdi.dll!Direct3DCreate9
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
@@ -479,6 +573,8 @@ usp10.dll!ScriptLayout=forward:wxegdi.dll!ScriptLayout
 usp10.dll!ScriptGetProperties=forward:wxegdi.dll!ScriptGetProperties
 usp10.dll!ScriptBreak=forward:wxegdi.dll!ScriptBreak
 usp10.dll!ScriptItemizeOpenType=forward:wxegdi.dll!ScriptItemizeOpenType
+usp10.dll!ScriptShapeOpenType=forward:wxegdi.dll!ScriptShapeOpenType
+usp10.dll!ScriptPlaceOpenType=forward:wxegdi.dll!ScriptPlaceOpenType
 usp10.dll!ScriptItemize=forward:wxegdi.dll!ScriptItemize
 dwrite.dll!DWriteCreateFactory=forward:wxegdi.dll!DWriteCreateFactory
 dwmapi.dll!DwmSetWindowAttribute=win32:unsupported
@@ -502,12 +598,29 @@ gdiplus.dll!GdipSaveImageToFile=forward:wxegdi.dll!GdipSaveImageToFile
 gdiplus.dll!GdipLoadImageFromFile=forward:wxegdi.dll!GdipLoadImageFromFile
 gdiplus.dll!GdipCreateBitmapFromFile=forward:wxegdi.dll!GdipCreateBitmapFromFile
 gdiplus.dll!GdipCreateBitmapFromHBITMAP=forward:wxegdi.dll!GdipCreateBitmapFromHBITMAP
+gdiplus.dll!GdipCreateHBITMAPFromBitmap=forward:wxegdi.dll!GdipCreateHBITMAPFromBitmap
 gdiplus.dll!GdipCloneImage=forward:wxegdi.dll!GdipCloneImage
 gdiplus.dll!GdipGetImageWidth=forward:wxegdi.dll!GdipGetImageWidth
 gdiplus.dll!GdipGetImageHeight=forward:wxegdi.dll!GdipGetImageHeight
+gdiplus.dll!GdipBitmapLockBits=forward:wxegdi.dll!GdipBitmapLockBits
+gdiplus.dll!GdipBitmapUnlockBits=forward:wxegdi.dll!GdipBitmapUnlockBits
+gdiplus.dll!GdipBitmapSetPixel=forward:wxegdi.dll!GdipBitmapSetPixel
+gdiplus.dll!GdipGetImagePixelFormat=forward:wxegdi.dll!GdipGetImagePixelFormat
+gdiplus.dll!GdipGetImageDimension=forward:wxegdi.dll!GdipGetImageDimension
+gdiplus.dll!GdipGetImageType=forward:wxegdi.dll!GdipGetImageType
+gdiplus.dll!GdipDrawImageI=forward:wxegdi.dll!GdipDrawImageI
+gdiplus.dll!GdipDrawImageRectRectI=forward:wxegdi.dll!GdipDrawImageRectRectI
+gdiplus.dll!GdipCreateImageAttributes=forward:wxegdi.dll!GdipCreateImageAttributes
+gdiplus.dll!GdipDisposeImageAttributes=forward:wxegdi.dll!GdipDisposeImageAttributes
+gdiplus.dll!GdipSetImageAttributesColorMatrix=forward:wxegdi.dll!GdipSetImageAttributesColorMatrix
+gdiplus.dll!GdipSetImageAttributesColorKeys=forward:wxegdi.dll!GdipSetImageAttributesColorKeys
+gdiplus.dll!GdipDrawImageRectRect=forward:wxegdi.dll!GdipDrawImageRectRect
+gdiplus.dll!GdipDrawImageRect=forward:wxegdi.dll!GdipDrawImageRect
 gdiplus.dll!GdipBitmapGetPixel=forward:wxegdi.dll!GdipBitmapGetPixel
 gdiplus.dll!GdipDisposeImage=forward:wxegdi.dll!GdipDisposeImage
 gdiplus.dll!GdipGetImageGraphicsContext=forward:wxegdi.dll!GdipGetImageGraphicsContext
+gdiplus.dll!GdipGetDC=forward:wxegdi.dll!GdipGetDC
+gdiplus.dll!GdipReleaseDC=forward:wxegdi.dll!GdipReleaseDC
 gdiplus.dll!GdipCreateFromHDC=forward:wxegdi.dll!GdipCreateFromHDC
 gdiplus.dll!GdipDeleteGraphics=forward:wxegdi.dll!GdipDeleteGraphics
 gdiplus.dll!GdipSetCompositingQuality=forward:wxegdi.dll!GdipSetCompositingQuality
@@ -559,6 +672,8 @@ vcruntime140.dll!memmove=ucrt:memmove
 vcruntime140.dll!memcmp=ucrt:memcmp
 vcruntime140.dll!memchr=crt:leaf
 vcruntime140.dll!strchr=crt:leaf
+vcruntime140.dll!strstr=crt:leaf
+vcruntime140.dll!wcsstr=forward:wxegdi.dll!wcsstr
 vcruntime140.dll!strrchr=crt:leaf
 ucrtbase.dll!strchr=crt:leaf
 ucrtbase.dll!strrchr=crt:leaf
@@ -566,6 +681,7 @@ api-ms-win-crt-string-l1-1-0.dll!strchr=crt:leaf
 api-ms-win-crt-string-l1-1-0.dll!strrchr=crt:leaf
 vcruntime140.dll!wcschr=crt:leaf
 vcruntime140.dll!wcsrchr=forward:wxegdi.dll!wcsrchr
+vcruntime140.dll!__std_type_info_hash=forward:wxegdi.dll!__std_type_info_hash
 vcruntime140.dll!__std_type_info_name=forward:wxegdi.dll!__std_type_info_name
 vcruntime140.dll!__std_type_info_compare=forward:wxegdi.dll!__std_type_info_compare
 vcruntime140.dll!__std_type_info_destroy_list=forward:wxegdi.dll!__std_type_info_destroy_list
@@ -602,49 +718,155 @@ msvcrt.dll!log10=forward:wxegdi.dll!log10
 msvcrt.dll!exp=forward:wxegdi.dll!exp
 msvcrt.dll!powf=forward:wxegdi.dll!powf
 msvcrt.dll!pow=forward:wxegdi.dll!pow
+msvcrt.dll!sin=forward:wxegdi.dll!sin
+msvcrt.dll!sinf=forward:wxegdi.dll!sinf
+msvcrt.dll!cos=forward:wxegdi.dll!cos
+msvcrt.dll!cosf=forward:wxegdi.dll!cosf
+msvcrt.dll!tan=forward:wxegdi.dll!tan
+msvcrt.dll!tanf=forward:wxegdi.dll!tanf
+msvcrt.dll!atan=forward:wxegdi.dll!atan
+msvcrt.dll!atanf=forward:wxegdi.dll!atanf
+msvcrt.dll!asin=forward:wxegdi.dll!asin
+msvcrt.dll!asinf=forward:wxegdi.dll!asinf
+msvcrt.dll!acos=forward:wxegdi.dll!acos
+msvcrt.dll!acosf=forward:wxegdi.dll!acosf
+msvcrt.dll!atan2=forward:wxegdi.dll!atan2
+msvcrt.dll!atan2f=forward:wxegdi.dll!atan2f
+msvcrt.dll!fmod=forward:wxegdi.dll!fmod
+msvcrt.dll!fmodf=forward:wxegdi.dll!fmodf
 ucrtbase.dll!ceil=forward:wxegdi.dll!ceil
 ucrtbase.dll!floor=forward:wxegdi.dll!floor
 ucrtbase.dll!floorf=forward:wxegdi.dll!floorf
 ucrtbase.dll!sqrt=forward:wxegdi.dll!sqrt
 ucrtbase.dll!_finite=forward:wxegdi.dll!_finite
 ucrtbase.dll!_isnan=forward:wxegdi.dll!_isnan
+ucrtbase.dll!_dtest=forward:wxegdi.dll!_dtest
+ucrtbase.dll!_dsign=forward:wxegdi.dll!_dsign
+ucrtbase.dll!trunc=forward:wxegdi.dll!trunc
+ucrtbase.dll!_fdtest=forward:wxegdi.dll!_fdtest
 ucrtbase.dll!_dclass=forward:wxegdi.dll!_dclass
 ucrtbase.dll!_fdclass=forward:wxegdi.dll!_fdclass
 ucrtbase.dll!_fdsign=forward:wxegdi.dll!_fdsign
 ucrtbase.dll!round=forward:wxegdi.dll!round
+ucrtbase.dll!roundf=forward:wxegdi.dll!roundf
+ucrtbase.dll!lround=forward:wxegdi.dll!lround
+ucrtbase.dll!lroundf=forward:wxegdi.dll!lroundf
+ucrtbase.dll!sqrtf=forward:wxegdi.dll!sqrtf
 ucrtbase.dll!log=forward:wxegdi.dll!log
+ucrtbase.dll!expf=forward:wxegdi.dll!expf
+ucrtbase.dll!ldexp=forward:wxegdi.dll!ldexp
+ucrtbase.dll!logf=forward:wxegdi.dll!logf
 ucrtbase.dll!log10=forward:wxegdi.dll!log10
 ucrtbase.dll!exp=forward:wxegdi.dll!exp
 ucrtbase.dll!powf=forward:wxegdi.dll!powf
 ucrtbase.dll!pow=forward:wxegdi.dll!pow
+ucrtbase.dll!sin=forward:wxegdi.dll!sin
+ucrtbase.dll!sinf=forward:wxegdi.dll!sinf
+ucrtbase.dll!cos=forward:wxegdi.dll!cos
+ucrtbase.dll!cosf=forward:wxegdi.dll!cosf
+ucrtbase.dll!tan=forward:wxegdi.dll!tan
+ucrtbase.dll!tanf=forward:wxegdi.dll!tanf
+ucrtbase.dll!atan=forward:wxegdi.dll!atan
+ucrtbase.dll!atanf=forward:wxegdi.dll!atanf
+ucrtbase.dll!asin=forward:wxegdi.dll!asin
+ucrtbase.dll!asinf=forward:wxegdi.dll!asinf
+ucrtbase.dll!acos=forward:wxegdi.dll!acos
+ucrtbase.dll!acosf=forward:wxegdi.dll!acosf
+ucrtbase.dll!atan2=forward:wxegdi.dll!atan2
+ucrtbase.dll!atan2f=forward:wxegdi.dll!atan2f
+ucrtbase.dll!fmod=forward:wxegdi.dll!fmod
+ucrtbase.dll!fmodf=forward:wxegdi.dll!fmodf
 api-ms-win-crt-math-l1-1-0.dll!ceil=forward:wxegdi.dll!ceil
 api-ms-win-crt-math-l1-1-0.dll!floor=forward:wxegdi.dll!floor
 api-ms-win-crt-math-l1-1-0.dll!floorf=forward:wxegdi.dll!floorf
 api-ms-win-crt-math-l1-1-0.dll!sqrt=forward:wxegdi.dll!sqrt
 api-ms-win-crt-math-l1-1-0.dll!_finite=forward:wxegdi.dll!_finite
 api-ms-win-crt-math-l1-1-0.dll!_isnan=forward:wxegdi.dll!_isnan
+api-ms-win-crt-math-l1-1-0.dll!_dtest=forward:wxegdi.dll!_dtest
+api-ms-win-crt-math-l1-1-0.dll!_dsign=forward:wxegdi.dll!_dsign
+api-ms-win-crt-math-l1-1-0.dll!trunc=forward:wxegdi.dll!trunc
+api-ms-win-crt-math-l1-1-0.dll!_fdtest=forward:wxegdi.dll!_fdtest
 api-ms-win-crt-math-l1-1-0.dll!_dclass=forward:wxegdi.dll!_dclass
 api-ms-win-crt-math-l1-1-0.dll!_fdclass=forward:wxegdi.dll!_fdclass
 api-ms-win-crt-math-l1-1-0.dll!_fdsign=forward:wxegdi.dll!_fdsign
 api-ms-win-crt-math-l1-1-0.dll!round=forward:wxegdi.dll!round
+api-ms-win-crt-math-l1-1-0.dll!roundf=forward:wxegdi.dll!roundf
+api-ms-win-crt-math-l1-1-0.dll!lround=forward:wxegdi.dll!lround
+api-ms-win-crt-math-l1-1-0.dll!lroundf=forward:wxegdi.dll!lroundf
+api-ms-win-crt-math-l1-1-0.dll!sqrtf=forward:wxegdi.dll!sqrtf
 api-ms-win-crt-math-l1-1-0.dll!log=forward:wxegdi.dll!log
+api-ms-win-crt-math-l1-1-0.dll!expf=forward:wxegdi.dll!expf
+api-ms-win-crt-math-l1-1-0.dll!ldexp=forward:wxegdi.dll!ldexp
+api-ms-win-crt-math-l1-1-0.dll!logf=forward:wxegdi.dll!logf
 api-ms-win-crt-math-l1-1-0.dll!log10=forward:wxegdi.dll!log10
 api-ms-win-crt-math-l1-1-0.dll!exp=forward:wxegdi.dll!exp
 api-ms-win-crt-math-l1-1-0.dll!powf=forward:wxegdi.dll!powf
 api-ms-win-crt-math-l1-1-0.dll!pow=forward:wxegdi.dll!pow
+api-ms-win-crt-math-l1-1-0.dll!sin=forward:wxegdi.dll!sin
+api-ms-win-crt-math-l1-1-0.dll!sinf=forward:wxegdi.dll!sinf
+api-ms-win-crt-math-l1-1-0.dll!cos=forward:wxegdi.dll!cos
+api-ms-win-crt-math-l1-1-0.dll!cosf=forward:wxegdi.dll!cosf
+api-ms-win-crt-math-l1-1-0.dll!tan=forward:wxegdi.dll!tan
+api-ms-win-crt-math-l1-1-0.dll!tanf=forward:wxegdi.dll!tanf
+api-ms-win-crt-math-l1-1-0.dll!atan=forward:wxegdi.dll!atan
+api-ms-win-crt-math-l1-1-0.dll!atanf=forward:wxegdi.dll!atanf
+api-ms-win-crt-math-l1-1-0.dll!asin=forward:wxegdi.dll!asin
+api-ms-win-crt-math-l1-1-0.dll!asinf=forward:wxegdi.dll!asinf
+api-ms-win-crt-math-l1-1-0.dll!acos=forward:wxegdi.dll!acos
+api-ms-win-crt-math-l1-1-0.dll!acosf=forward:wxegdi.dll!acosf
+api-ms-win-crt-math-l1-1-0.dll!atan2=forward:wxegdi.dll!atan2
+api-ms-win-crt-math-l1-1-0.dll!atan2f=forward:wxegdi.dll!atan2f
+api-ms-win-crt-math-l1-1-0.dll!fmod=forward:wxegdi.dll!fmod
+api-ms-win-crt-math-l1-1-0.dll!fmodf=forward:wxegdi.dll!fmodf
+msvcrt.dll!isalnum=forward:wxegdi.dll!isalnum
+msvcrt.dll!isxdigit=forward:wxegdi.dll!isxdigit
+msvcrt.dll!isspace=forward:wxegdi.dll!isspace
+msvcrt.dll!wcscspn=forward:wxegdi.dll!wcscspn
+msvcrt.dll!strcspn=forward:wxegdi.dll!strcspn
+msvcrt.dll!strspn=forward:wxegdi.dll!strspn
+msvcrt.dll!strtol=forward:wxegdi.dll!strtol
+msvcrt.dll!strtoul=forward:wxegdi.dll!strtoul
+msvcrt.dll!_strtoi64=forward:wxegdi.dll!_strtoi64
+msvcrt.dll!_strtoui64=forward:wxegdi.dll!_strtoui64
+msvcrt.dll!atoi=forward:wxegdi.dll!atoi
+msvcrt.dll!bsearch=forward:wxegdi.dll!bsearch
+msvcrt.dll!qsort_s=forward:wxegdi.dll!qsort_s
+msvcrt.dll!_aligned_realloc=forward:wxegdi.dll!_aligned_realloc
+msvcrt.dll!_vscprintf=forward:wxegdi.dll!_vscprintf
+msvcrt.dll!_vsnprintf=forward:wxegdi.dll!_vsnprintf
+msvcrt.dll!_snprintf=forward:wxegdi.dll!_snprintf
 msvcrt.dll!strtod=forward:wxegdi.dll!strtod
+msvcrt.dll!atof=forward:wxegdi.dll!atof
 msvcrt.dll!wcstod=forward:wxegdi.dll!wcstod
 ucrtbase.dll!strtod=forward:wxegdi.dll!strtod
+ucrtbase.dll!strtof=forward:wxegdi.dll!strtof
 ucrtbase.dll!wcstod=forward:wxegdi.dll!wcstod
 api-ms-win-crt-convert-l1-1-0.dll!strtod=forward:wxegdi.dll!strtod
+api-ms-win-crt-convert-l1-1-0.dll!strtof=forward:wxegdi.dll!strtof
 api-ms-win-crt-convert-l1-1-0.dll!wcstod=forward:wxegdi.dll!wcstod
+msvcrt.dll!rand=forward:wxegdi.dll!rand
+msvcrt.dll!srand=forward:wxegdi.dll!srand
 msvcrt.dll!rand_s=forward:wxegdi.dll!rand_s
+ucrtbase.dll!rand=forward:wxegdi.dll!rand
+ucrtbase.dll!srand=forward:wxegdi.dll!srand
 ucrtbase.dll!rand_s=forward:wxegdi.dll!rand_s
+api-ms-win-crt-utility-l1-1-0.dll!rand=forward:wxegdi.dll!rand
+api-ms-win-crt-utility-l1-1-0.dll!srand=forward:wxegdi.dll!srand
 api-ms-win-crt-utility-l1-1-0.dll!rand_s=forward:wxegdi.dll!rand_s
 msvcrt.dll!_time64=forward:wxegdi.dll!_time64
+msvcrt.dll!_gmtime64=forward:wxegdi.dll!_gmtime64
+msvcrt.dll!_localtime64=forward:wxegdi.dll!_localtime64
 msvcrt.dll!_gmtime64_s=forward:wxegdi.dll!_gmtime64_s
 msvcrt.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
 ucrtbase.dll!_time64=forward:wxegdi.dll!_time64
+ucrtbase.dll!_mktime64=forward:wxegdi.dll!_mktime64
+ucrtbase.dll!__tzname=forward:wxegdi.dll!__tzname
+ucrtbase.dll!__timezone=forward:wxegdi.dll!__timezone
+ucrtbase.dll!__daylight=forward:wxegdi.dll!__daylight
+ucrtbase.dll!_tzset=forward:wxegdi.dll!_tzset
+ucrtbase.dll!_difftime64=forward:wxegdi.dll!_difftime64
+ucrtbase.dll!_gmtime64=forward:wxegdi.dll!_gmtime64
+ucrtbase.dll!_localtime64=forward:wxegdi.dll!_localtime64
 ucrtbase.dll!_gmtime64_s=forward:wxegdi.dll!_gmtime64_s
 ucrtbase.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
 ucrtbase.dll!_Getdays=forward:wxegdi.dll!_Getdays
@@ -656,6 +878,14 @@ ucrtbase.dll!_W_Gettnames=forward:wxegdi.dll!_W_Gettnames
 ucrtbase.dll!_Strftime=forward:wxegdi.dll!_Strftime
 ucrtbase.dll!strftime=forward:wxegdi.dll!strftime
 api-ms-win-crt-time-l1-1-0.dll!_time64=forward:wxegdi.dll!_time64
+api-ms-win-crt-time-l1-1-0.dll!_mktime64=forward:wxegdi.dll!_mktime64
+api-ms-win-crt-time-l1-1-0.dll!__tzname=forward:wxegdi.dll!__tzname
+api-ms-win-crt-time-l1-1-0.dll!__timezone=forward:wxegdi.dll!__timezone
+api-ms-win-crt-time-l1-1-0.dll!__daylight=forward:wxegdi.dll!__daylight
+api-ms-win-crt-time-l1-1-0.dll!_tzset=forward:wxegdi.dll!_tzset
+api-ms-win-crt-time-l1-1-0.dll!_difftime64=forward:wxegdi.dll!_difftime64
+api-ms-win-crt-time-l1-1-0.dll!_gmtime64=forward:wxegdi.dll!_gmtime64
+api-ms-win-crt-time-l1-1-0.dll!_localtime64=forward:wxegdi.dll!_localtime64
 api-ms-win-crt-time-l1-1-0.dll!_gmtime64_s=forward:wxegdi.dll!_gmtime64_s
 api-ms-win-crt-time-l1-1-0.dll!_localtime64_s=forward:wxegdi.dll!_localtime64_s
 api-ms-win-crt-time-l1-1-0.dll!_Getdays=forward:wxegdi.dll!_Getdays
@@ -668,7 +898,9 @@ api-ms-win-crt-time-l1-1-0.dll!_Strftime=forward:wxegdi.dll!_Strftime
 api-ms-win-crt-time-l1-1-0.dll!strftime=forward:wxegdi.dll!strftime
 ucrtbase.dll!ceilf=crt:leaf
 api-ms-win-crt-time-l1-1-0.dll!wcsftime=forward:wxegdi.dll!wcsftime
+api-ms-win-crt-time-l1-1-0.dll!_Wcsftime=forward:wxegdi.dll!_Wcsftime
 ucrtbase.dll!wcsftime=forward:wxegdi.dll!wcsftime
+ucrtbase.dll!_Wcsftime=forward:wxegdi.dll!_Wcsftime
 msvcrt.dll!wcsftime=forward:wxegdi.dll!wcsftime
 api-ms-win-crt-time-l1-1-0.dll!_ftime64=crt:ftime64
 api-ms-win-crt-time-l1-1-0.dll!_ftime64_s=crt:ftime64
@@ -688,6 +920,12 @@ msvcrt.dll!_errno=ucrt:errno-ptr
 msvcrt.dll!_initterm=ucrt:initterm
 msvcrt.dll!__iob_func=ucrt:iob
 msvcrt.dll!localeconv=crt:localeconv
+msvcrt.dll!mbtowc=forward:wxegdi.dll!mbtowc
+msvcrt.dll!wcstombs=forward:wxegdi.dll!wcstombs
+msvcrt.dll!setlocale=forward:api-ms-win-crt-locale-l1-1-0.dll!setlocale
+msvcrt.dll!_wsetlocale=forward:api-ms-win-crt-locale-l1-1-0.dll!_wsetlocale
+msvcrt.dll!___mb_cur_max_func=forward:api-ms-win-crt-locale-l1-1-0.dll!___mb_cur_max_func
+msvcrt.dll!strftime=forward:wxegdi.dll!strftime
 api-ms-win-crt-string-l1-1-0.dll!isalpha=forward:wxegdi.dll!isalpha
 api-ms-win-crt-string-l1-1-0.dll!isalnum=forward:wxegdi.dll!isalnum
 api-ms-win-crt-string-l1-1-0.dll!isdigit=forward:wxegdi.dll!isdigit
@@ -698,6 +936,7 @@ api-ms-win-crt-string-l1-1-0.dll!iscntrl=forward:wxegdi.dll!iscntrl
 api-ms-win-crt-string-l1-1-0.dll!isprint=forward:wxegdi.dll!isprint
 api-ms-win-crt-string-l1-1-0.dll!ispunct=forward:wxegdi.dll!ispunct
 api-ms-win-crt-string-l1-1-0.dll!isspace=forward:wxegdi.dll!isspace
+api-ms-win-crt-string-l1-1-0.dll!isblank=forward:wxegdi.dll!isblank
 api-ms-win-crt-string-l1-1-0.dll!iswalpha=forward:wxegdi.dll!iswalpha
 api-ms-win-crt-string-l1-1-0.dll!iswalnum=forward:wxegdi.dll!iswalnum
 api-ms-win-crt-string-l1-1-0.dll!iswdigit=forward:wxegdi.dll!iswdigit
@@ -712,6 +951,7 @@ api-ms-win-crt-string-l1-1-0.dll!_wcsnicmp=forward:wxegdi.dll!_wcsnicmp
 api-ms-win-crt-string-l1-1-0.dll!_strnicmp=forward:wxegdi.dll!_strnicmp
 api-ms-win-crt-string-l1-1-0.dll!strcpy_s=forward:wxegdi.dll!strcpy_s
 api-ms-win-crt-string-l1-1-0.dll!strcat_s=forward:wxegdi.dll!strcat_s
+api-ms-win-crt-string-l1-1-0.dll!wcscspn=forward:wxegdi.dll!wcscspn
 api-ms-win-crt-string-l1-1-0.dll!strcspn=forward:wxegdi.dll!strcspn
 api-ms-win-crt-string-l1-1-0.dll!strspn=forward:wxegdi.dll!strspn
 api-ms-win-crt-string-l1-1-0.dll!strncat_s=forward:wxegdi.dll!strncat_s
@@ -727,6 +967,7 @@ ucrtbase.dll!iscntrl=forward:wxegdi.dll!iscntrl
 ucrtbase.dll!isprint=forward:wxegdi.dll!isprint
 ucrtbase.dll!ispunct=forward:wxegdi.dll!ispunct
 ucrtbase.dll!isspace=forward:wxegdi.dll!isspace
+ucrtbase.dll!isblank=forward:wxegdi.dll!isblank
 ucrtbase.dll!iswalpha=forward:wxegdi.dll!iswalpha
 ucrtbase.dll!iswalnum=forward:wxegdi.dll!iswalnum
 ucrtbase.dll!iswdigit=forward:wxegdi.dll!iswdigit
@@ -741,16 +982,27 @@ ucrtbase.dll!_wcsnicmp=forward:wxegdi.dll!_wcsnicmp
 ucrtbase.dll!_strnicmp=forward:wxegdi.dll!_strnicmp
 ucrtbase.dll!strcpy_s=forward:wxegdi.dll!strcpy_s
 ucrtbase.dll!strcat_s=forward:wxegdi.dll!strcat_s
+ucrtbase.dll!wcscspn=forward:wxegdi.dll!wcscspn
 ucrtbase.dll!strcspn=forward:wxegdi.dll!strcspn
 ucrtbase.dll!strspn=forward:wxegdi.dll!strspn
 api-ms-win-crt-filesystem-l1-1-0.dll!_access=forward:wxegdi.dll!_access
 api-ms-win-crt-environment-l1-1-0.dll!_wdupenv_s=forward:wxegdi.dll!_wdupenv_s
 ucrtbase.dll!_wdupenv_s=forward:wxegdi.dll!_wdupenv_s
 msvcrt.dll!_wdupenv_s=forward:wxegdi.dll!_wdupenv_s
+api-ms-win-crt-filesystem-l1-1-0.dll!_wstat64=forward:wxegdi.dll!_wstat64
 api-ms-win-crt-filesystem-l1-1-0.dll!_waccess=forward:wxegdi.dll!_waccess
 ucrtbase.dll!_access=forward:wxegdi.dll!_access
+ucrtbase.dll!_wstat64=forward:wxegdi.dll!_wstat64
 ucrtbase.dll!_waccess=forward:wxegdi.dll!_waccess
 msvcrt.dll!_access=forward:wxegdi.dll!_access
+msvcrt.dll!_fullpath=forward:wxegdi.dll!_fullpath
+msvcrt.dll!_wfullpath=forward:wxegdi.dll!_wfullpath
+msvcrt.dll!_wgetcwd=forward:wxegdi.dll!_wgetcwd
+msvcrt.dll!_wmkdir=forward:wxegdi.dll!_wmkdir
+ucrtbase.dll!_wmkdir=forward:wxegdi.dll!_wmkdir
+api-ms-win-crt-filesystem-l1-1-0.dll!_wmkdir=forward:wxegdi.dll!_wmkdir
+msvcrt.dll!remove=forward:wxegdi.dll!remove
+msvcrt.dll!_wstat64=forward:wxegdi.dll!_wstat64
 msvcrt.dll!_waccess=forward:wxegdi.dll!_waccess
 ucrtbase.dll!_wmakepath_s=forward:wxegdi.dll!_wmakepath_s
 api-ms-win-crt-filesystem-l1-1-0.dll!_wmakepath_s=forward:wxegdi.dll!_wmakepath_s
@@ -781,6 +1033,7 @@ msvcrt.dll!toupper=crt:leaf
 api-ms-win-crt-string-l1-1-0.dll!_wcsicmp=forward:wxegdi.dll!_wcsicmp
 api-ms-win-crt-string-l1-1-0.dll!wcscmp=crt:leaf
 api-ms-win-crt-string-l1-1-0.dll!strcmp=crt:leaf
+api-ms-win-crt-string-l1-1-0.dll!strcpy=crt:leaf
 api-ms-win-crt-string-l1-1-0.dll!strncmp=crt:leaf
 ucrtbase.dll!_wtol=forward:wxegdi.dll!_wtol
 ucrtbase.dll!strtol=forward:wxegdi.dll!strtol
@@ -815,6 +1068,11 @@ ucrtbase.dll!wcscpy_s=forward:wxegdi.dll!wcscpy_s
 ucrtbase.dll!wcscat_s=forward:wxegdi.dll!wcscat_s
 ucrtbase.dll!wcsncpy_s=forward:wxegdi.dll!wcsncpy_s
 ucrtbase.dll!_wcsupr_s=forward:wxegdi.dll!_wcsupr_s
+api-ms-win-crt-private-l1-1-0.dll!_o__wcslwr=forward:wxegdi.dll!_wcslwr
+api-ms-win-crt-string-l1-1-0.dll!_wcslwr=forward:wxegdi.dll!_wcslwr
+api-ms-win-crt-runtime-l1-1-0.dll!_getpid=win32:id:process
+ucrtbase.dll!_getpid=win32:id:process
+ucrtbase.dll!_wcslwr=forward:wxegdi.dll!_wcslwr
 ucrtbase.dll!_wcslwr_s=forward:wxegdi.dll!_wcslwr_s
 ucrtbase.dll!_get_wide_winmain_command_line=forward:wxegdi.dll!_get_wide_winmain_command_line
 ucrtbase.dll!_get_narrow_winmain_command_line=forward:wxegdi.dll!_get_narrow_winmain_command_line
@@ -826,9 +1084,35 @@ ucrtbase.dll!_set_app_type=crt:leaf
 ucrtbase.dll!_query_app_type=crt:leaf
 ucrtbase.dll!__acrt_iob_func=crt:leaf
 ucrtbase.dll!_get_stream_buffer_pointers=crt:leaf
-ucrtbase.dll!fputc=crt:fputc
-ucrtbase.dll!fputs=crt:leaf
-ucrtbase.dll!fwrite=crt:fwrite
+ucrtbase.dll!_wsopen_s=forward:wxegdi.dll!_wsopen_s
+ucrtbase.dll!_lseeki64=forward:wxegdi.dll!_lseeki64
+ucrtbase.dll!_read=forward:wxegdi.dll!_read
+ucrtbase.dll!_write=forward:wxegdi.dll!_write
+ucrtbase.dll!fgetc=forward:wxegdi.dll!fgetc
+ucrtbase.dll!ungetc=forward:wxegdi.dll!ungetc
+ucrtbase.dll!_wfopen=forward:wxegdi.dll!_wfopen
+ucrtbase.dll!fputwc=forward:wxegdi.dll!fputwc
+ucrtbase.dll!__stdio_common_vfwprintf=forward:wxegdi.dll!__stdio_common_vfwprintf
+ucrtbase.dll!_wfopen_s=forward:wxegdi.dll!_wfopen_s
+ucrtbase.dll!_wfsopen=forward:wxegdi.dll!_wfsopen
+ucrtbase.dll!fclose=forward:wxegdi.dll!fclose
+ucrtbase.dll!fflush=forward:wxegdi.dll!fflush
+ucrtbase.dll!ferror=forward:wxegdi.dll!ferror
+ucrtbase.dll!fread=forward:wxegdi.dll!fread
+ucrtbase.dll!feof=forward:wxegdi.dll!feof
+ucrtbase.dll!clearerr=forward:wxegdi.dll!clearerr
+ucrtbase.dll!fgetpos=forward:wxegdi.dll!fgetpos
+ucrtbase.dll!fsetpos=forward:wxegdi.dll!fsetpos
+ucrtbase.dll!_fseeki64=forward:wxegdi.dll!_fseeki64
+ucrtbase.dll!_ftelli64=forward:wxegdi.dll!_ftelli64
+ucrtbase.dll!ftell=forward:wxegdi.dll!ftell
+ucrtbase.dll!fseek=forward:wxegdi.dll!fseek
+ucrtbase.dll!rewind=forward:wxegdi.dll!rewind
+ucrtbase.dll!_lock_file=forward:wxegdi.dll!_lock_file
+ucrtbase.dll!_unlock_file=forward:wxegdi.dll!_unlock_file
+ucrtbase.dll!fputc=forward:wxegdi.dll!fputc
+ucrtbase.dll!fputs=forward:wxegdi.dll!fputs
+ucrtbase.dll!fwrite=forward:wxegdi.dll!fwrite
 ucrtbase.dll!_get_osfhandle=win32:osf-handle
 ucrtbase.dll!_open_osfhandle=crt:open-handle
 ucrtbase.dll!_close=crt:close
@@ -855,7 +1139,7 @@ ucrtbase.dll!__p___wargv=ucrt:wargv-ptr
 ucrtbase.dll!_errno=ucrt:errno-ptr
 ucrtbase.dll!_get_initial_narrow_environment=ucrt:narrow-env-get
 ucrtbase.dll!_get_initial_wide_environment=ucrt:wide-env-get
-ucrtbase.dll!__stdio_common_vfprintf=crt:vfprintf
+ucrtbase.dll!__stdio_common_vfprintf=forward:wxegdi.dll!__stdio_common_vfprintf
 ucrtbase.dll!__stdio_common_vswprintf=forward:wxegdi.dll!__stdio_common_vswprintf
 ucrtbase.dll!__stdio_common_vswprintf_s=forward:wxegdi.dll!__stdio_common_vswprintf_s
 ucrtbase.dll!__stdio_common_vsnwprintf_s=forward:wxegdi.dll!__stdio_common_vsnwprintf_s
@@ -876,11 +1160,15 @@ ucrtbase.dll!_cexit=forward:wxegdi.dll!_cexit
 ucrtbase.dll!exit=forward:wxegdi.dll!exit
 ucrtbase.dll!_exit=forward:wxegdi.dll!_exit
 ucrtbase.dll!abort=crt:leaf
+api-ms-win-crt-heap-l1-1-0.dll!_aligned_malloc=forward:wxegdi.dll!_aligned_malloc
+api-ms-win-crt-heap-l1-1-0.dll!_aligned_free=forward:wxegdi.dll!_aligned_free
 api-ms-win-crt-heap-l1-1-0.dll!malloc=ucrt:malloc
 api-ms-win-crt-heap-l1-1-0.dll!_msize=forward:wxegdi.dll!_msize
 api-ms-win-crt-heap-l1-1-0.dll!calloc=ucrt:calloc
 api-ms-win-crt-heap-l1-1-0.dll!realloc=ucrt:realloc
 api-ms-win-crt-heap-l1-1-0.dll!free=ucrt:free
+ucrtbase.dll!_aligned_malloc=forward:wxegdi.dll!_aligned_malloc
+ucrtbase.dll!_aligned_free=forward:wxegdi.dll!_aligned_free
 ucrtbase.dll!malloc=ucrt:malloc
 ucrtbase.dll!_msize=forward:wxegdi.dll!_msize
 ucrtbase.dll!calloc=ucrt:calloc
@@ -892,21 +1180,43 @@ ucrtbase.dll!memset=ucrt:memset
 ucrtbase.dll!memcmp=ucrt:memcmp
 ucrtbase.dll!memchr=crt:leaf
 ole32.dll!CoTaskMemFree=ucrt:free
+ole32.dll!PropVariantClear=forward:wxegdi.dll!PropVariantClear
 ole32.dll!CoTaskMemAlloc=ucrt:malloc
 ole32.dll!CoGetMalloc=forward:wxegdi.dll!CoGetMalloc
 ole32.dll!CoTaskMemRealloc=forward:wxegdi.dll!CoTaskMemRealloc
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
+cfgmgr32.dll!CM_Get_Device_ID_List_SizeW=forward:wxegdi.dll!CM_Get_Device_ID_List_SizeW
+cfgmgr32.dll!CM_Get_Device_ID_ListW=forward:wxegdi.dll!CM_Get_Device_ID_ListW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
 shell32.dll!DragAcceptFiles=forward:wxegdi.dll!DragAcceptFiles
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
+shell32.dll!SHCreateItemFromIDList=forward:wxegdi.dll!SHCreateItemFromIDList
+shell32.dll!SHCreateItemFromParsingName=forward:wxegdi.dll!SHCreateItemFromParsingName
+shell32.dll!SHGetPropertyStoreFromParsingName=forward:wxegdi.dll!SHGetPropertyStoreFromParsingName
+shell32.dll!SHBindToParent=forward:wxegdi.dll!SHBindToParent
+shell32.dll!SHGetDesktopFolder=forward:wxegdi.dll!SHGetDesktopFolder
 shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName
+shell32.dll!SHGetPathFromIDListEx=forward:wxegdi.dll!SHGetPathFromIDListEx
 shell32.dll!SHGetPathFromIDListW=forward:wxegdi.dll!SHGetPathFromIDListW
+shell32.dll!ILGetSize=forward:wxegdi.dll!ILGetSize
+shell32.dll!ILGetNext=forward:wxegdi.dll!ILGetNext
+shell32.dll!ILCombine=forward:wxegdi.dll!ILCombine
+shell32.dll!ILClone=forward:wxegdi.dll!ILClone
+shell32.dll!ILFindLastID=forward:wxegdi.dll!ILFindLastID
+shell32.dll!ILRemoveLastID=forward:wxegdi.dll!ILRemoveLastID
+shell32.dll!ILCloneFirst=forward:wxegdi.dll!ILCloneFirst
 shell32.dll!ILCreateFromPathW=forward:wxegdi.dll!ILCreateFromPathW
 shell32.dll!ILFree=forward:wxegdi.dll!ILFree
 shell32.dll!SHCreateDirectory=forward:wxegdi.dll!SHCreateDirectory
+shell32.dll!IsUserAnAdmin=forward:wxegdi.dll!IsUserAnAdmin
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
+shell32.dll!SHGetKnownFolderIDList=forward:wxegdi.dll!SHGetKnownFolderIDList
+shell32.dll!SHGetFileInfoW=forward:wxegdi.dll!SHGetFileInfoW
+shell32.dll!SHGetSettings=forward:wxegdi.dll!SHGetSettings
 shell32.dll!ShellExecuteExW=forward:wxegdi.dll!ShellExecuteExW
 shell32.dll!ShellExecuteExA=forward:wxegdi.dll!ShellExecuteExA
+shell32.dll!ShellExecuteA=forward:wxegdi.dll!ShellExecuteA
+shell32.dll!ShellExecuteW=forward:wxegdi.dll!ShellExecuteW
 shell32.dll!GetCurrentProcessExplicitAppUserModelID=forward:wxegdi.dll!GetCurrentProcessExplicitAppUserModelID
 shell32.dll!SetCurrentProcessExplicitAppUserModelID=forward:wxegdi.dll!SetCurrentProcessExplicitAppUserModelID
 shell32.dll!SHGetFolderLocation=forward:wxegdi.dll!SHGetFolderLocation
@@ -922,18 +1232,25 @@ kernel32.dll!RtlUnwindEx=forward:wxegdi.dll!RtlUnwindEx
 kernel32.dll!RtlCaptureContext=forward:wxegdi.dll!RtlCaptureContext
 kernel32.dll!RtlCaptureStackBackTrace=forward:wxegdi.dll!RtlCaptureStackBackTrace
 kernel32.dll!RtlPcToFileHeader=forward:wxegdi.dll!RtlPcToFileHeader
+kernel32.dll!AddVectoredExceptionHandler=forward:wxegdi.dll!AddVectoredExceptionHandler
+kernel32.dll!RemoveVectoredExceptionHandler=forward:wxegdi.dll!RemoveVectoredExceptionHandler
 kernel32.dll!RaiseException=forward:wxegdi.dll!RaiseException
 kernel32.dll!SetUnhandledExceptionFilter=forward:wxegdi.dll!SetUnhandledExceptionFilter
 kernel32.dll!UnhandledExceptionFilter=forward:wxegdi.dll!UnhandledExceptionFilter
 kernel32.dll!CreateDirectoryW=win32:file:mkdir
+kernel32.dll!CreateDirectoryA=forward:wxegdi.dll!CreateDirectoryA
+kernel32.dll!GetCurrentDirectoryA=forward:wxegdi.dll!GetCurrentDirectoryA
 kernel32.dll!RemoveDirectoryW=win32:file:rmdir
 kernelbase.dll!RemoveDirectoryW=win32:file:rmdir
 kernel32.dll!GetTempPathW=win32:file:temp-path
+kernel32.dll!GetTempPathA=forward:wxegdi.dll!GetTempPathA
+kernel32.dll!GetTempFileNameA=forward:wxegdi.dll!GetTempFileNameA
 # WXE launches desktop accounts. Their TEMP and TMP point at the same guest directory.
 kernelbase.dll!GetTempPath2W=win32:file:temp-path
 kernel32.dll!GetTempPath2W=forward:kernelbase.dll!GetTempPath2W
 kernel32.dll!GetTempFileNameW=win32:file:temp-file
 kernel32.dll!MoveFileExW=win32:file:move-ex
+kernel32.dll!MoveFileExA=forward:wxegdi.dll!MoveFileExA
 kernel32.dll!DeleteFileW=win32:file:delete-w
 kernel32.dll!ReplaceFileW=win32:file:replace-w
 kernel32.dll!lstrlenA=forward:wxegdi.dll!lstrlenA
@@ -944,6 +1261,8 @@ kernel32.dll!IsValidCodePage=forward:wxegdi.dll!IsValidCodePage
 kernel32.dll!LocalFree=win32:local-free
 kernel32.dll!GetStartupInfoA=win32:startup-info-w
 kernel32.dll!GetStartupInfoW=win32:startup-info-w
+kernelbase.dll!AddVectoredExceptionHandler=forward:wxegdi.dll!AddVectoredExceptionHandler
+kernelbase.dll!RemoveVectoredExceptionHandler=forward:wxegdi.dll!RemoveVectoredExceptionHandler
 kernelbase.dll!RaiseException=forward:wxegdi.dll!RaiseException
 kernelbase.dll!SetUnhandledExceptionFilter=forward:wxegdi.dll!SetUnhandledExceptionFilter
 kernelbase.dll!UnhandledExceptionFilter=forward:wxegdi.dll!UnhandledExceptionFilter
@@ -959,6 +1278,8 @@ kernelbase.dll!FreeEnvironmentStringsW=win32:env:free
 kernelbase.dll!GetCurrentProcess=win32:pseudo:process
 kernelbase.dll!IsProcessorFeaturePresent=forward:wxegdi.dll!IsProcessorFeaturePresent
 kernel32.dll!IsProcessorFeaturePresent=forward:wxegdi.dll!IsProcessorFeaturePresent
+kernelbase.dll!IsWow64Process2=forward:wxegdi.dll!IsWow64Process2
+kernel32.dll!IsWow64Process2=forward:wxegdi.dll!IsWow64Process2
 kernelbase.dll!IsWow64Process=forward:wxegdi.dll!IsWow64Process
 kernel32.dll!IsWow64Process=forward:wxegdi.dll!IsWow64Process
 kernelbase.dll!GetVersion=forward:wxegdi.dll!GetVersion
@@ -983,16 +1304,20 @@ kernel32.dll!LocaleNameToLCID=forward:wxegdi.dll!LocaleNameToLCID
 kernel32.dll!GetSystemDefaultLocaleName=forward:wxegdi.dll!GetSystemDefaultLocaleName
 kernel32.dll!GetUserDefaultLocaleName=forward:wxegdi.dll!GetUserDefaultLocaleName
 kernel32.dll!GetThreadLocale=forward:wxegdi.dll!GetThreadLocale
+kernel32.dll!SetThreadPreferredUILanguages=forward:wxegdi.dll!SetThreadPreferredUILanguages
+kernel32.dll!GetThreadPreferredUILanguages=forward:wxegdi.dll!GetThreadPreferredUILanguages
 kernel32.dll!GetSystemPreferredUILanguages=forward:wxegdi.dll!GetSystemPreferredUILanguages
 kernel32.dll!GetUserPreferredUILanguages=forward:wxegdi.dll!GetUserPreferredUILanguages
 kernel32.dll!IsValidLocaleName=forward:wxegdi.dll!IsValidLocaleName
 kernel32.dll!GetLocaleInfoEx=forward:wxegdi.dll!GetLocaleInfoEx
+kernel32.dll!GetCalendarInfoEx=forward:wxegdi.dll!GetCalendarInfoEx
 kernel32.dll!GetUserGeoID=forward:wxegdi.dll!GetUserGeoID
 kernel32.dll!IsValidLocale=forward:wxegdi.dll!IsValidLocale
 kernel32.dll!ResolveLocaleName=forward:wxegdi.dll!ResolveLocaleName
 kernel32.dll!EnumSystemLocalesW=forward:wxegdi.dll!EnumSystemLocalesW
 kernel32.dll!EnumSystemLocalesEx=forward:wxegdi.dll!EnumSystemLocalesEx
 kernel32.dll!GetLocaleInfoW=forward:wxegdi.dll!GetLocaleInfoW
+kernel32.dll!GetLocaleInfoA=forward:wxegdi.dll!GetLocaleInfoA
 kernel32.dll!AreFileApisANSI=forward:wxegdi.dll!AreFileApisANSI
 kernel32.dll!GetStringTypeA=forward:wxegdi.dll!GetStringTypeA
 kernel32.dll!GetStringTypeExA=forward:wxegdi.dll!GetStringTypeExA
@@ -1048,7 +1373,7 @@ kernelbase.dll!GetCurrentProcessId=win32:id:process
 kernelbase.dll!DisableThreadLibraryCalls=win32:thread:disable-calls
 kernelbase.dll!OpenThread=win32:thread:open
 kernelbase.dll!CreateThread=win32:thread:create
-kernelbase.dll!FreeLibrary=win32:module:free
+kernelbase.dll!FreeLibrary=forward:wxegdi.dll!WxeLockedFree
 kernelbase.dll!FreeLibraryAndExitThread=win32:module:free-exit
 kernelbase.dll!ExitThread=win32:thread:exit
 kernelbase.dll!ResumeThread=win32:thread:resume
@@ -1071,6 +1396,9 @@ kernelbase.dll!DeleteCriticalSection=win32:cs:delete
 kernelbase.dll!InitializeConditionVariable=win32:cv:init
 kernelbase.dll!WakeConditionVariable=win32:cv:wake
 kernelbase.dll!WakeAllConditionVariable=win32:cv:broadcast
+kernelbase.dll!GetThreadInformation=win32:thread:get-information
+kernelbase.dll!SwitchToThread=win32:thread:yield
+kernelbase.dll!SetThreadInformation=win32:thread:set-information
 kernelbase.dll!GetThreadPriority=win32:thread:get-priority
 kernelbase.dll!SetThreadPriority=win32:thread:set-priority
 kernelbase.dll!GetExitCodeThread=win32:thread:status
@@ -1082,16 +1410,22 @@ kernelbase.dll!GetModuleHandleExW=win32:module:handle-ex-w
 kernelbase.dll!GetModuleHandleA=win32:module:handle-a
 kernelbase.dll!GetModuleHandleW=win32:module:handle-w
 kernelbase.dll!GetProcAddress=win32:module:proc
-kernelbase.dll!LoadLibraryA=win32:module:load-a
+kernelbase.dll!LoadLibraryA=forward:wxegdi.dll!WxeLockedLoadA
 kernelbase.dll!LoadLibraryExA=forward:wxegdi.dll!LoadLibraryExA
-kernelbase.dll!LoadLibraryW=win32:module:load-w
-kernelbase.dll!LoadLibraryExW=win32:module:load-ex-w
+kernelbase.dll!LoadLibraryW=forward:wxegdi.dll!WxeLockedLoadW
+kernelbase.dll!LoadLibraryExW=forward:wxegdi.dll!WxeLockedLoadExW
 kernelbase.dll!GetStdHandle=win32:console:std-handle
 kernelbase.dll!SetStdHandle=win32:console:set-std-handle
 kernelbase.dll!CreateFileA=win32:file:create-a
 kernelbase.dll!CreateFileW=win32:file:create-w
+kernel32.dll!WxeLoadLibraryA=win32:module:load-a
+kernel32.dll!SetDllDirectoryA=forward:wxegdi.dll!SetDllDirectoryA
+kernel32.dll!SetDllDirectoryW=forward:wxegdi.dll!SetDllDirectoryW
+kernel32.dll!WxeLoadLibraryW=win32:module:load-w
+kernel32.dll!WxeFreeLibrary=win32:module:free
 kernel32.dll!WxeSpawnChild=win32:child:spawn
 kernel32.dll!WxePollIdle=win32:child:idle
+kernel32.dll!WxeCurrentProcessQuery=win32:process:self-query
 kernel32.dll!WxePollChild=win32:child:poll
 kernel32.dll!CreateProcessW=forward:wxegdi.dll!CreateProcessW
 kernel32.dll!CreateProcessA=forward:wxegdi.dll!CreateProcessA
@@ -1102,6 +1436,7 @@ kernel32.dll!WxeLicenseStart=win32:license:start
 kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
+iphlpapi.dll!GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
 xmllite.dll!CreateXmlReader=forward:wxegdi.dll!CreateXmlReader
 xmllite.dll!CreateXmlReaderInputWithEncodingName=forward:wxegdi.dll!CreateXmlReaderInputWithEncodingName
@@ -1180,7 +1515,11 @@ kernel32.dll!CreatePipe=forward:wxegdi.dll!CreatePipe
 kernel32.dll!GetHandleInformation=forward:wxegdi.dll!GetHandleInformation
 kernel32.dll!SetHandleInformation=forward:wxegdi.dll!SetHandleInformation
 kernel32.dll!PeekNamedPipe=forward:wxegdi.dll!PeekNamedPipe
-kernelbase.dll!WriteFile=win32:file:write
+kernel32.dll!CancelIo=forward:wxegdi.dll!CancelIo
+kernel32.dll!CancelIoEx=forward:wxegdi.dll!CancelIoEx
+kernel32.dll!ReadDirectoryChangesW=forward:wxegdi.dll!ReadDirectoryChangesW
+kernel32.dll!WxeWriteFile=win32:file:write
+kernelbase.dll!WriteFile=forward:wxegdi.dll!WxeDispatchWrite
 kernelbase.dll!LockFile=win32:file:lockfile
 kernel32.dll!LockFile=forward:kernelbase.dll!LockFile
 kernelbase.dll!UnlockFile=win32:file:unlockfile
@@ -1200,6 +1539,10 @@ kernelbase.dll!CompareFileTime=forward:wxegdi.dll!CompareFileTime
 kernelbase.dll!GetFileInformationByHandle=win32:file:handle-info
 kernelbase.dll!GetFileAttributesExW=win32:file:attr-ex-w
 kernelbase.dll!GetDriveTypeA=win32:file:drive-a
+kernelbase.dll!GetFinalPathNameByHandleW=win32:file:final-path-w
+kernelbase.dll!GetLogicalDriveStringsA=forward:wxegdi.dll!GetLogicalDriveStringsA
+kernelbase.dll!GetLogicalDriveStringsW=forward:wxegdi.dll!GetLogicalDriveStringsW
+kernelbase.dll!GetLogicalDrives=win32:file:logical-drives
 kernelbase.dll!GetDriveTypeW=win32:file:drive-w
 kernelbase.dll!GetDiskFreeSpaceA=win32:file:disk-clusters-a
 kernelbase.dll!GetDiskFreeSpaceW=win32:file:disk-clusters-w
@@ -1261,6 +1604,9 @@ kernelbase.dll!GetSystemTimeAsFileTime=win32:time:filetime
 kernelbase.dll!GetSystemTimePreciseAsFileTime=win32:time:filetime
 kernel32.dll!GetSystemTimePreciseAsFileTime=forward:kernelbase.dll!GetSystemTimePreciseAsFileTime
 kernelbase.dll!VirtualAlloc=win32:memory:alloc
+kernelbase.dll!VirtualAllocEx=forward:wxegdi.dll!VirtualAllocEx
+kernelbase.dll!GetProcessMitigationPolicy=forward:wxegdi.dll!GetProcessMitigationPolicy
+kernelbase.dll!SetProcessMitigationPolicy=forward:wxegdi.dll!SetProcessMitigationPolicy
 kernelbase.dll!VirtualFree=win32:memory:free
 kernelbase.dll!VirtualProtect=win32:memory:protect
 kernelbase.dll!HeapCreate=win32:heap:create
@@ -1269,10 +1615,12 @@ kernelbase.dll!HeapAlloc=win32:heap:alloc
 kernelbase.dll!HeapFree=win32:heap:free
 kernelbase.dll!HeapReAlloc=win32:heap:realloc
 kernelbase.dll!HeapSize=forward:wxegdi.dll!HeapSize
+kernelbase.dll!HeapSetInformation=forward:wxegdi.dll!HeapSetInformation
 kernelbase.dll!GetProcessHeap=win32:heap:process
 kernelbase.dll!GetLastError=win32:last-error:get
 kernelbase.dll!SetLastError=win32:last-error:set
 kernelbase.dll!GetSystemInfo=win32:system:info
+kernelbase.dll!GlobalMemoryStatus=forward:wxegdi.dll!GlobalMemoryStatus
 kernelbase.dll!GlobalMemoryStatusEx=forward:wxegdi.dll!GlobalMemoryStatusEx
 kernelbase.dll!GetPhysicallyInstalledSystemMemory=forward:wxegdi.dll!GetPhysicallyInstalledSystemMemory
 kernelbase.dll!GetSystemPowerStatus=forward:wxegdi.dll!GetSystemPowerStatus
@@ -1305,8 +1653,10 @@ kernel32.dll!WxeWaitAll=win32:handle:wait-all
 kernelbase.dll!WaitForSingleObject=forward:wxegdi.dll!WaitForSingleObject
 kernelbase.dll!WaitForSingleObjectEx=forward:wxegdi.dll!WaitForSingleObjectEx
 kernelbase.dll!CreateIoCompletionPort=forward:wxegdi.dll!CreateIoCompletionPort
+kernelbase.dll!SetFileCompletionNotificationModes=forward:wxegdi.dll!SetFileCompletionNotificationModes
 kernelbase.dll!PostQueuedCompletionStatus=forward:wxegdi.dll!PostQueuedCompletionStatus
 kernelbase.dll!GetQueuedCompletionStatus=forward:wxegdi.dll!GetQueuedCompletionStatus
+kernelbase.dll!GetQueuedCompletionStatusEx=forward:wxegdi.dll!GetQueuedCompletionStatusEx
 kernelbase.dll!CreateWaitableTimerA=forward:wxegdi.dll!CreateWaitableTimerA
 kernelbase.dll!CreateWaitableTimerW=forward:wxegdi.dll!CreateWaitableTimerW
 kernelbase.dll!SetWaitableTimer=forward:wxegdi.dll!SetWaitableTimer
@@ -1350,6 +1700,7 @@ kernelbase.dll!ReadConsoleW=win32:console:read-w
 kernelbase.dll!WriteConsoleA=win32:console:write-a
 kernelbase.dll!WriteConsoleW=win32:console:write-w
 kernel32.dll!GetEnvironmentVariableW=win32:env:get-w
+kernel32.dll!GetEnvironmentVariableA=forward:wxegdi.dll!GetEnvironmentVariableA
 kernel32.dll!SetEnvironmentVariableW=win32:env:set-w
 kernel32.dll!GetModuleFileNameA=win32:module:filename-a
 kernel32.dll!GetModuleFileNameW=win32:module:filename-w
@@ -1361,6 +1712,35 @@ kernel32.dll!GetSystemWindowsDirectoryA=forward:wxegdi.dll!GetWindowsDirectoryA
 kernel32.dll!GetSystemWindowsDirectoryW=forward:wxegdi.dll!GetWindowsDirectoryW
 kernel32.dll!GetSystemWow64DirectoryA=forward:wxegdi.dll!GetSystemWow64DirectoryA
 kernel32.dll!GetSystemWow64DirectoryW=forward:wxegdi.dll!GetSystemWow64DirectoryW
+ncrypt.dll!NCryptEnumStorageProviders=forward:wxegdi.dll!NCryptEnumStorageProviders
+ncrypt.dll!NCryptOpenStorageProvider=forward:wxegdi.dll!NCryptOpenStorageProvider
+ncrypt.dll!NCryptOpenKey=forward:wxegdi.dll!NCryptOpenKey
+ncrypt.dll!NCryptGetProperty=forward:wxegdi.dll!NCryptGetProperty
+ncrypt.dll!NCryptDecrypt=forward:wxegdi.dll!NCryptDecrypt
+ncrypt.dll!NCryptSignHash=forward:wxegdi.dll!NCryptSignHash
+ncrypt.dll!BCryptSetProperty=forward:wxegdi.dll!BCryptSetProperty
+ncrypt.dll!BCryptGenerateSymmetricKey=forward:wxegdi.dll!BCryptGenerateSymmetricKey
+ncrypt.dll!BCryptDecrypt=forward:wxegdi.dll!BCryptDecrypt
+ncrypt.dll!BCryptDestroyKey=forward:wxegdi.dll!BCryptDestroyKey
+ncrypt.dll!BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
+ncrypt.dll!BCryptGetProperty=forward:wxegdi.dll!BCryptGetProperty
+ncrypt.dll!NCryptCreatePersistedKey=forward:wxegdi.dll!NCryptCreatePersistedKey
+ncrypt.dll!NCryptImportKey=forward:wxegdi.dll!NCryptImportKey
+ncrypt.dll!NCryptExportKey=forward:wxegdi.dll!NCryptExportKey
+ncrypt.dll!NCryptSetProperty=forward:wxegdi.dll!NCryptSetProperty
+ncrypt.dll!NCryptFinalizeKey=forward:wxegdi.dll!NCryptFinalizeKey
+ncrypt.dll!NCryptDeleteKey=forward:wxegdi.dll!NCryptDeleteKey
+ncrypt.dll!NCryptFreeObject=forward:wxegdi.dll!NCryptFreeObject
+ncrypt.dll!NCryptFreeBuffer=forward:wxegdi.dll!NCryptFreeBuffer
+mswsock.dll!AcceptEx=forward:ws2_32.dll!WxeAcceptEx
+mswsock.dll!GetAcceptExSockaddrs=forward:ws2_32.dll!WxeGetAcceptExSockaddrs
+imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
+imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
+hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
+psapi.dll!GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA
+psapi.dll!GetModuleFileNameExW=forward:kernel32.dll!K32GetModuleFileNameExW
+psapi.dll!GetProcessImageFileNameA=forward:kernel32.dll!K32GetProcessImageFileNameA
+psapi.dll!GetProcessImageFileNameW=forward:kernel32.dll!K32GetProcessImageFileNameW
 kernel32.dll!K32GetModuleFileNameExA=forward:wxegdi.dll!K32GetModuleFileNameExA
 kernel32.dll!K32GetModuleFileNameExW=forward:wxegdi.dll!K32GetModuleFileNameExW
 kernel32.dll!K32GetProcessImageFileNameA=forward:wxegdi.dll!K32GetProcessImageFileNameA
@@ -1368,7 +1748,10 @@ kernel32.dll!K32GetProcessImageFileNameW=forward:wxegdi.dll!K32GetProcessImageFi
 kernel32.dll!QueryFullProcessImageNameA=forward:wxegdi.dll!QueryFullProcessImageNameA
 kernel32.dll!QueryFullProcessImageNameW=forward:wxegdi.dll!QueryFullProcessImageNameW
 kernel32.dll!GetProcessAffinityMask=forward:wxegdi.dll!GetProcessAffinityMask
+kernel32.dll!SetThreadAffinityMask=forward:wxegdi.dll!SetThreadAffinityMask
+kernel32.dll!SetProcessAffinityMask=forward:wxegdi.dll!SetProcessAffinityMask
 kernel32.dll!GetLogicalProcessorInformation=forward:wxegdi.dll!GetLogicalProcessorInformation
+kernel32.dll!GetLogicalProcessorInformationEx=forward:wxegdi.dll!GetLogicalProcessorInformationEx
 kernel32.dll!GetErrorMode=forward:wxegdi.dll!GetErrorMode
 kernel32.dll!SetErrorMode=forward:wxegdi.dll!SetErrorMode
 kernel32.dll!EncodePointer=forward:wxegdi.dll!EncodePointer
@@ -1378,6 +1761,7 @@ kernel32.dll!GetProfileIntA=forward:wxegdi.dll!GetProfileIntA
 kernel32.dll!GetProfileIntW=forward:wxegdi.dll!GetProfileIntW
 kernel32.dll!GetPrivateProfileIntA=forward:wxegdi.dll!GetPrivateProfileIntA
 kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
+kernel32.dll!WritePrivateProfileStringW=forward:wxegdi.dll!WritePrivateProfileStringW
 kernel32.dll!CompareStringEx=forward:wxegdi.dll!CompareStringEx
 kernel32.dll!CompareStringW=forward:wxegdi.dll!CompareStringW
 kernel32.dll!CompareStringOrdinal=forward:wxegdi.dll!CompareStringOrdinal
@@ -1431,6 +1815,9 @@ kernel32.dll!DeleteCriticalSection=forward:kernelbase.dll!DeleteCriticalSection
 kernel32.dll!InitializeConditionVariable=forward:kernelbase.dll!InitializeConditionVariable
 kernel32.dll!WakeConditionVariable=forward:kernelbase.dll!WakeConditionVariable
 kernel32.dll!WakeAllConditionVariable=forward:kernelbase.dll!WakeAllConditionVariable
+kernel32.dll!GetThreadInformation=forward:kernelbase.dll!GetThreadInformation
+kernel32.dll!SwitchToThread=forward:kernelbase.dll!SwitchToThread
+kernel32.dll!SetThreadInformation=forward:kernelbase.dll!SetThreadInformation
 kernel32.dll!GetThreadPriority=forward:kernelbase.dll!GetThreadPriority
 kernel32.dll!SetThreadPriority=forward:kernelbase.dll!SetThreadPriority
 kernel32.dll!GetExitCodeThread=forward:kernelbase.dll!GetExitCodeThread
@@ -1464,6 +1851,10 @@ kernel32.dll!CompareFileTime=forward:kernelbase.dll!CompareFileTime
 kernel32.dll!GetFileInformationByHandle=forward:kernelbase.dll!GetFileInformationByHandle
 kernel32.dll!GetFileAttributesExW=forward:kernelbase.dll!GetFileAttributesExW
 kernel32.dll!GetDriveTypeA=forward:kernelbase.dll!GetDriveTypeA
+kernel32.dll!GetFinalPathNameByHandleW=forward:kernelbase.dll!GetFinalPathNameByHandleW
+kernel32.dll!GetLogicalDriveStringsA=forward:wxegdi.dll!GetLogicalDriveStringsA
+kernel32.dll!GetLogicalDriveStringsW=forward:wxegdi.dll!GetLogicalDriveStringsW
+kernel32.dll!GetLogicalDrives=forward:kernelbase.dll!GetLogicalDrives
 kernel32.dll!GetDriveTypeW=forward:kernelbase.dll!GetDriveTypeW
 kernel32.dll!GetDiskFreeSpaceA=forward:kernelbase.dll!GetDiskFreeSpaceA
 kernel32.dll!GetDiskFreeSpaceW=forward:kernelbase.dll!GetDiskFreeSpaceW
@@ -1494,6 +1885,8 @@ kernel32.dll!UnmapViewOfFile=forward:kernelbase.dll!UnmapViewOfFile
 kernel32.dll!SetEndOfFile=forward:kernelbase.dll!SetEndOfFile
 kernel32.dll!FindNextFileW=forward:kernelbase.dll!FindNextFileW
 kernel32.dll!FindFirstFileW=forward:kernelbase.dll!FindFirstFileW
+kernel32.dll!FindFirstFileA=forward:wxegdi.dll!FindFirstFileA
+kernel32.dll!FindNextFileA=forward:wxegdi.dll!FindNextFileA
 kernel32.dll!FindFirstFileExW=forward:kernelbase.dll!FindFirstFileExW
 kernel32.dll!CopyFileExW=forward:kernelbase.dll!CopyFileExW
 kernel32.dll!CreateSymbolicLinkW=forward:kernelbase.dll!CreateSymbolicLinkW
@@ -1525,6 +1918,7 @@ kernel32.dll!SystemTimeToFileTime=forward:wxegdi.dll!SystemTimeToFileTime
 kernel32.dll!FileTimeToSystemTime=forward:wxegdi.dll!FileTimeToSystemTime
 kernel32.dll!GetSystemTime=forward:wxegdi.dll!GetSystemTime
 kernel32.dll!GetLocalTime=forward:wxegdi.dll!GetLocalTime
+kernel32.dll!GetDynamicTimeZoneInformation=forward:wxegdi.dll!GetDynamicTimeZoneInformation
 kernel32.dll!GetTimeZoneInformation=forward:wxegdi.dll!GetTimeZoneInformation
 kernel32.dll!TzSpecificLocalTimeToSystemTime=forward:wxegdi.dll!TzSpecificLocalTimeToSystemTime
 kernel32.dll!SystemTimeToTzSpecificLocalTime=forward:wxegdi.dll!SystemTimeToTzSpecificLocalTime
@@ -1532,6 +1926,9 @@ kernel32.dll!FileTimeToLocalFileTime=forward:wxegdi.dll!FileTimeToLocalFileTime
 kernel32.dll!LocalFileTimeToFileTime=forward:wxegdi.dll!LocalFileTimeToFileTime
 kernel32.dll!QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime
 kernel32.dll!VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
+kernel32.dll!VirtualAllocEx=forward:kernelbase.dll!VirtualAllocEx
+kernel32.dll!GetProcessMitigationPolicy=forward:kernelbase.dll!GetProcessMitigationPolicy
+kernel32.dll!SetProcessMitigationPolicy=forward:kernelbase.dll!SetProcessMitigationPolicy
 kernel32.dll!VirtualFree=forward:kernelbase.dll!VirtualFree
 kernel32.dll!IsBadReadPtr=win32:memory:bad-read
 kernel32.dll!IsBadWritePtr=win32:memory:bad-write
@@ -1543,6 +1940,11 @@ kernel32.dll!HeapAlloc=forward:kernelbase.dll!HeapAlloc
 kernel32.dll!HeapFree=forward:kernelbase.dll!HeapFree
 kernel32.dll!HeapReAlloc=forward:kernelbase.dll!HeapReAlloc
 kernel32.dll!HeapSize=forward:kernelbase.dll!HeapSize
+kernel32.dll!HeapSetInformation=forward:kernelbase.dll!HeapSetInformation
+kernel32.dll!WxeRawAlloc=raw:alloc
+kernel32.dll!WxeRawSize=raw:size
+kernel32.dll!WxeRawFree=raw:free
+kernel32.dll!WxeRawRealloc=raw:realloc
 kernel32.dll!WxeHeapSize=win32:heap:block-size
 kernel32.dll!WxeRpc=win32:rpc
 kernel32.dll!WxeService=win32:service
@@ -1564,6 +1966,7 @@ kernel32.dll!GlobalGetAtomNameA=forward:wxegdi.dll!GlobalGetAtomNameA
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!WxeLookupAddress=win32:net:lookup
+kernel32.dll!WxeInetCall=win32:net:inet
 kernel32.dll!WxeFindResource=win32:resource:find
 kernel32.dll!QueryActCtxW=forward:wxegdi.dll!QueryActCtxW
 kernel32.dll!CreateActCtxW=forward:wxegdi.dll!CreateActCtxW
@@ -1596,8 +1999,10 @@ kernel32.dll!WxeExpandProfileEnvironment=win32:env:profile-w
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
 kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random
+kernel32.dll!WxeCpuAffinity=win32:system:affinity
 kernel32.dll!WxeMemoryStats=win32:system:memory
 kernel32.dll!WxePlayback=win32:audio:playback
+kernel32.dll!GlobalMemoryStatus=forward:kernelbase.dll!GlobalMemoryStatus
 kernel32.dll!GlobalMemoryStatusEx=forward:kernelbase.dll!GlobalMemoryStatusEx
 kernel32.dll!GetPhysicallyInstalledSystemMemory=forward:kernelbase.dll!GetPhysicallyInstalledSystemMemory
 kernel32.dll!GetSystemPowerStatus=forward:kernelbase.dll!GetSystemPowerStatus
@@ -1607,6 +2012,7 @@ advapi32.dll!CryptDestroyKey=forward:wxegdi.dll!CryptDestroyKey
 advapi32.dll!CryptExportKey=forward:wxegdi.dll!CryptExportKey
 advapi32.dll!CryptAcquireContextA=forward:wxegdi.dll!CryptAcquireContextA
 advapi32.dll!CryptAcquireContextW=forward:wxegdi.dll!CryptAcquireContextW
+advapi32.dll!CryptGenRandom=forward:wxegdi.dll!CryptGenRandom
 advapi32.dll!CryptReleaseContext=forward:wxegdi.dll!CryptReleaseContext
 advapi32.dll!CryptCreateHash=forward:wxegdi.dll!CryptCreateHash
 advapi32.dll!CryptHashData=forward:wxegdi.dll!CryptHashData
@@ -1617,6 +2023,7 @@ kernel32.dll!WxeLocalUserName=win32:security:local-user
 kernel32.dll!WxeLocalHostName=win32:security:local-host
 kernel32.dll!GetComputerNameA=forward:secur32.dll!GetComputerNameA
 kernel32.dll!GetComputerNameW=forward:secur32.dll!GetComputerNameW
+bcryptprimitives.dll!ProcessPrng=forward:wxegdi.dll!ProcessPrng
 bcrypt.dll!BCryptOpenAlgorithmProvider=forward:wxegdi.dll!BCryptOpenAlgorithmProvider
 bcrypt.dll!BCryptCloseAlgorithmProvider=forward:wxegdi.dll!BCryptCloseAlgorithmProvider
 bcrypt.dll!BCryptCreateHash=forward:wxegdi.dll!BCryptCreateHash
@@ -1624,6 +2031,10 @@ bcrypt.dll!BCryptHashData=forward:wxegdi.dll!BCryptHashData
 bcrypt.dll!BCryptFinishHash=forward:wxegdi.dll!BCryptFinishHash
 bcrypt.dll!BCryptDestroyHash=forward:wxegdi.dll!BCryptDestroyHash
 bcrypt.dll!BCryptGetProperty=forward:wxegdi.dll!BCryptGetProperty
+bcrypt.dll!BCryptSetProperty=forward:wxegdi.dll!BCryptSetProperty
+bcrypt.dll!BCryptGenerateSymmetricKey=forward:wxegdi.dll!BCryptGenerateSymmetricKey
+bcrypt.dll!BCryptDecrypt=forward:wxegdi.dll!BCryptDecrypt
+bcrypt.dll!BCryptDestroyKey=forward:wxegdi.dll!BCryptDestroyKey
 bcrypt.dll!BCryptGenRandom=forward:wxegdi.dll!BCryptGenRandom
 msdelta.dll!ApplyDeltaB=forward:wxegdi.dll!ApplyDeltaB
 msdelta.dll!CreateDeltaB=forward:wxegdi.dll!CreateDeltaB
@@ -1640,6 +2051,15 @@ crypt32.dll!CryptSIPAddProvider=forward:wxegdi.dll!CryptSIPAddProvider
 crypt32.dll!CryptSIPRemoveProvider=forward:wxegdi.dll!CryptSIPRemoveProvider
 crypt32.dll!CryptQueryObject=forward:wxegdi.dll!CryptQueryObject
 crypt32.dll!CertCloseStore=forward:wxegdi.dll!CertCloseStore
+crypt32.dll!CertOpenStore=forward:wxegdi.dll!CertOpenStore
+crypt32.dll!CertGetCertificateChain=forward:wxegdi.dll!CertGetCertificateChain
+crypt32.dll!CertFreeCertificateChain=forward:wxegdi.dll!CertFreeCertificateChain
+crypt32.dll!CertCreateCertificateContext=forward:wxegdi.dll!CertCreateCertificateContext
+crypt32.dll!CertAddEncodedCertificateToStore=forward:wxegdi.dll!CertAddEncodedCertificateToStore
+crypt32.dll!CertAddCertificateContextToStore=forward:wxegdi.dll!CertAddCertificateContextToStore
+crypt32.dll!CertEnumCertificatesInStore=forward:wxegdi.dll!CertEnumCertificatesInStore
+crypt32.dll!CertDuplicateCertificateContext=forward:wxegdi.dll!CertDuplicateCertificateContext
+crypt32.dll!CertFreeCertificateContext=forward:wxegdi.dll!CertFreeCertificateContext
 crypt32.dll!CryptMsgClose=forward:wxegdi.dll!CryptMsgClose
 crypt32.dll!CryptMsgGetParam=forward:wxegdi.dll!CryptMsgGetParam
 crypt32.dll!CryptMsgOpenToDecode=forward:wxegdi.dll!CryptMsgOpenToDecode
@@ -1662,6 +2082,7 @@ wintrust.dll!WTHelperProvDataFromStateData=forward:wxegdi.dll!WTHelperProvDataFr
 wintrust.dll!WTHelperGetProvSignerFromChain=forward:wxegdi.dll!WTHelperGetProvSignerFromChain
 netapi32.dll!NetGetJoinInformation=forward:wxegdi.dll!NetGetJoinInformation
 netapi32.dll!NetApiBufferFree=forward:wxegdi.dll!NetApiBufferFree
+netapi32.dll!DavGetHTTPFromUNCPath=forward:wxegdi.dll!DavGetHTTPFromUNCPath
 advapi32.dll!GetUserNameA=forward:secur32.dll!GetUserNameA
 advapi32.dll!GetUserNameW=forward:secur32.dll!GetUserNameW
 advapi32.dll!OpenProcessToken=forward:wxegdi.dll!OpenProcessToken
@@ -1669,6 +2090,7 @@ advapi32.dll!DuplicateToken=forward:wxegdi.dll!DuplicateToken
 advapi32.dll!GetTokenInformation=forward:wxegdi.dll!GetTokenInformation
 advapi32.dll!CreatePrivateObjectSecurityWithMultipleInheritance=forward:wxegdi.dll!CreatePrivateObjectSecurityWithMultipleInheritance
 advapi32.dll!DestroyPrivateObjectSecurity=forward:wxegdi.dll!DestroyPrivateObjectSecurity
+advapi32.dll!GetSecurityInfo=forward:wxegdi.dll!GetSecurityInfo
 advapi32.dll!GetSecurityDescriptorOwner=forward:wxegdi.dll!GetSecurityDescriptorOwner
 advapi32.dll!GetSecurityDescriptorGroup=forward:wxegdi.dll!GetSecurityDescriptorGroup
 advapi32.dll!GetSecurityDescriptorDacl=forward:wxegdi.dll!GetSecurityDescriptorDacl
@@ -1738,8 +2160,10 @@ kernel32.dll!WaitForSingleObjectEx=forward:kernelbase.dll!WaitForSingleObjectEx
 kernel32.dll!WaitForMultipleObjects=forward:wxegdi.dll!WaitForMultipleObjects
 kernel32.dll!WaitForMultipleObjectsEx=forward:wxegdi.dll!WaitForMultipleObjectsEx
 kernel32.dll!CreateIoCompletionPort=forward:kernelbase.dll!CreateIoCompletionPort
+kernel32.dll!SetFileCompletionNotificationModes=forward:kernelbase.dll!SetFileCompletionNotificationModes
 kernel32.dll!PostQueuedCompletionStatus=forward:kernelbase.dll!PostQueuedCompletionStatus
 kernel32.dll!GetQueuedCompletionStatus=forward:kernelbase.dll!GetQueuedCompletionStatus
+kernel32.dll!GetQueuedCompletionStatusEx=forward:kernelbase.dll!GetQueuedCompletionStatusEx
 kernel32.dll!CreateWaitableTimerA=forward:kernelbase.dll!CreateWaitableTimerA
 kernel32.dll!CreateWaitableTimerW=forward:kernelbase.dll!CreateWaitableTimerW
 kernel32.dll!SetWaitableTimer=forward:kernelbase.dll!SetWaitableTimer
@@ -1795,9 +2219,199 @@ api-ms-win-core-file-l1-1-0.dll!GetFileAttributesW=forward:kernelbase.dll!GetFil
 api-ms-win-core-file-l1-1-0.dll!GetFileSizeEx=forward:kernelbase.dll!GetFileSizeEx
 api-ms-win-core-file-l1-1-0.dll!SetFilePointerEx=forward:kernelbase.dll!SetFilePointerEx
 api-ms-win-core-processthreads-l1-1-0.dll!ExitProcess=forward:kernelbase.dll!ExitProcess
+api-ms-win-core-com-l1-1-0.dll!CoTaskMemAlloc=forward:ole32.dll!CoTaskMemAlloc
+api-ms-win-core-com-l1-1-0.dll!CoInitializeEx=forward:ole32.dll!CoInitializeEx
+api-ms-win-core-com-l1-1-0.dll!CoUninitialize=forward:ole32.dll!CoUninitialize
+api-ms-win-core-com-l1-1-0.dll!CoIncrementMTAUsage=forward:ole32.dll!CoIncrementMTAUsage
+api-ms-win-core-com-l1-1-0.dll!CoDecrementMTAUsage=forward:ole32.dll!CoDecrementMTAUsage
+api-ms-win-core-com-l1-1-0.dll!CoGetApartmentType=forward:ole32.dll!CoGetApartmentType
+api-ms-win-core-com-l1-1-0.dll!CoTaskMemRealloc=forward:ole32.dll!CoTaskMemRealloc
+api-ms-win-core-com-l1-1-0.dll!CoCreateInstance=forward:ole32.dll!CoCreateInstance
+api-ms-win-core-com-l1-1-0.dll!CoRegisterClassObject=forward:ole32.dll!CoRegisterClassObject
+api-ms-win-core-com-l1-1-0.dll!CoRevokeClassObject=forward:ole32.dll!CoRevokeClassObject
+api-ms-win-core-com-l1-1-0.dll!CoWaitForMultipleHandles=forward:ole32.dll!CoWaitForMultipleHandles
+api-ms-win-core-com-l1-1-0.dll!CreateStreamOnHGlobal=forward:ole32.dll!CreateStreamOnHGlobal
+api-ms-win-core-com-l1-1-0.dll!PropVariantClear=forward:ole32.dll!PropVariantClear
+api-ms-win-core-com-l1-1-0.dll!StringFromGUID2=forward:ole32.dll!StringFromGUID2
+api-ms-win-core-com-l1-1-0.dll!IIDFromString=forward:ole32.dll!IIDFromString
+api-ms-win-core-com-l1-1-0.dll!CLSIDFromString=forward:ole32.dll!CLSIDFromString
+api-ms-win-core-com-l1-1-0.dll!CoTaskMemFree=forward:ole32.dll!CoTaskMemFree
+api-ms-win-core-debug-l1-1-0.dll!OutputDebugStringA=forward:kernel32.dll!OutputDebugStringA
+api-ms-win-core-debug-l1-1-0.dll!OutputDebugStringW=forward:kernel32.dll!OutputDebugStringW
+api-ms-win-core-errorhandling-l1-1-0.dll!AddVectoredExceptionHandler=forward:wxegdi.dll!AddVectoredExceptionHandler
+api-ms-win-core-errorhandling-l1-1-0.dll!RemoveVectoredExceptionHandler=forward:wxegdi.dll!RemoveVectoredExceptionHandler
+api-ms-win-core-errorhandling-l1-1-0.dll!RaiseException=forward:kernel32.dll!RaiseException
+api-ms-win-core-errorhandling-l1-1-0.dll!SetErrorMode=forward:kernel32.dll!SetErrorMode
+api-ms-win-core-errorhandling-l1-1-0.dll!SetUnhandledExceptionFilter=forward:kernel32.dll!SetUnhandledExceptionFilter
+api-ms-win-core-errorhandling-l1-1-0.dll!UnhandledExceptionFilter=forward:kernel32.dll!UnhandledExceptionFilter
+api-ms-win-core-file-l1-1-0.dll!CreateDirectoryW=forward:kernel32.dll!CreateDirectoryW
+api-ms-win-core-file-l1-1-0.dll!DeleteFileW=forward:kernel32.dll!DeleteFileW
+api-ms-win-core-file-l1-1-0.dll!FindClose=forward:kernel32.dll!FindClose
+api-ms-win-core-file-l1-1-0.dll!FindFirstFileW=forward:kernel32.dll!FindFirstFileW
+api-ms-win-core-file-l1-1-0.dll!FindNextFileW=forward:kernel32.dll!FindNextFileW
+api-ms-win-core-file-l1-1-0.dll!GetFileInformationByHandle=forward:kernel32.dll!GetFileInformationByHandle
+api-ms-win-core-file-l1-1-0.dll!GetFileSize=forward:kernel32.dll!GetFileSize
+api-ms-win-core-file-l1-1-0.dll!GetFullPathNameW=forward:kernel32.dll!GetFullPathNameW
+api-ms-win-core-file-l1-1-0.dll!RemoveDirectoryW=forward:kernel32.dll!RemoveDirectoryW
+api-ms-win-core-file-l1-1-0.dll!SetEndOfFile=forward:kernel32.dll!SetEndOfFile
+api-ms-win-core-file-l1-1-0.dll!SetFilePointer=forward:kernel32.dll!SetFilePointer
+api-ms-win-core-file-l1-1-0.dll!SetFileTime=forward:kernel32.dll!SetFileTime
+api-ms-win-core-handle-l1-1-0.dll!DuplicateHandle=forward:kernel32.dll!DuplicateHandle
+api-ms-win-core-interlocked-l1-1-0.dll!InitializeSListHead=forward:kernel32.dll!InitializeSListHead
+api-ms-win-core-io-l1-1-0.dll!DeviceIoControl=forward:kernel32.dll!DeviceIoControl
+api-ms-win-core-libraryloader-l1-1-0.dll!FreeLibrary=forward:kernel32.dll!FreeLibrary
+api-ms-win-core-libraryloader-l1-1-0.dll!GetModuleFileNameW=forward:kernel32.dll!GetModuleFileNameW
+api-ms-win-core-libraryloader-l1-1-0.dll!GetModuleHandleA=forward:kernel32.dll!GetModuleHandleA
+api-ms-win-core-libraryloader-l1-1-0.dll!GetModuleHandleExW=forward:kernel32.dll!GetModuleHandleExW
+api-ms-win-core-libraryloader-l1-1-0.dll!GetModuleHandleW=forward:kernel32.dll!GetModuleHandleW
+api-ms-win-core-libraryloader-l1-1-0.dll!GetProcAddress=forward:kernel32.dll!GetProcAddress
+api-ms-win-core-libraryloader-l1-1-0.dll!LoadLibraryExA=forward:kernel32.dll!LoadLibraryExA
+api-ms-win-core-libraryloader-l1-1-0.dll!LoadLibraryExW=forward:kernel32.dll!LoadLibraryExW
+api-ms-win-core-localization-l1-1-0.dll!LCMapStringEx=forward:kernel32.dll!LCMapStringEx
+api-ms-win-core-localization-l1-1-0.dll!LCMapStringW=forward:kernel32.dll!LCMapStringW
+api-ms-win-core-localregistry-l1-1-0.dll!RegCloseKey=forward:advapi32.dll!RegCloseKey
+api-ms-win-core-localregistry-l1-1-0.dll!RegOpenKeyExW=forward:advapi32.dll!RegOpenKeyExW
+api-ms-win-core-localregistry-l1-1-0.dll!RegQueryValueExW=forward:advapi32.dll!RegQueryValueExW
+api-ms-win-core-memory-l1-1-0.dll!CreateFileMappingW=forward:kernel32.dll!CreateFileMappingW
+api-ms-win-core-memory-l1-1-0.dll!MapViewOfFile=forward:kernel32.dll!MapViewOfFile
+api-ms-win-core-memory-l1-1-0.dll!UnmapViewOfFile=forward:kernel32.dll!UnmapViewOfFile
+api-ms-win-core-memory-l1-1-0.dll!VirtualQuery=forward:kernel32.dll!VirtualQuery
+api-ms-win-core-misc-l1-1-0.dll!FormatMessageW=forward:kernel32.dll!FormatMessageW
+api-ms-win-core-misc-l1-1-0.dll!LocalAlloc=forward:kernel32.dll!LocalAlloc
+api-ms-win-core-misc-l1-1-0.dll!LocalFree=forward:kernel32.dll!LocalFree
+api-ms-win-core-misc-l1-1-0.dll!Sleep=forward:kernel32.dll!Sleep
+api-ms-win-core-processthreads-l1-1-0.dll!GetCurrentThread=forward:kernel32.dll!GetCurrentThread
+api-ms-win-security-base-l1-1-0.dll!GetTokenInformation=forward:advapi32.dll!GetTokenInformation
+api-ms-win-security-base-l1-1-0.dll!AllocateAndInitializeSid=forward:advapi32.dll!AllocateAndInitializeSid
+api-ms-win-security-base-l1-1-0.dll!CopySid=forward:advapi32.dll!CopySid
+api-ms-win-security-base-l1-1-0.dll!CreateWellKnownSid=forward:advapi32.dll!CreateWellKnownSid
+api-ms-win-security-base-l1-1-0.dll!EqualSid=forward:advapi32.dll!EqualSid
+api-ms-win-security-base-l1-1-0.dll!FreeSid=forward:advapi32.dll!FreeSid
+api-ms-win-security-base-l1-1-0.dll!GetLengthSid=forward:advapi32.dll!GetLengthSid
+api-ms-win-security-base-l1-1-0.dll!GetSidSubAuthority=forward:advapi32.dll!GetSidSubAuthority
+api-ms-win-security-base-l1-1-0.dll!GetSidSubAuthorityCount=forward:advapi32.dll!GetSidSubAuthorityCount
+api-ms-win-security-base-l1-1-0.dll!InitializeAcl=forward:advapi32.dll!InitializeAcl
+api-ms-win-security-base-l1-1-0.dll!IsValidSid=forward:advapi32.dll!IsValidSid
+api-ms-win-security-base-l1-1-0.dll!MakeSelfRelativeSD=forward:advapi32.dll!MakeSelfRelativeSD
+api-ms-win-security-base-l1-1-0.dll!RevertToSelf=forward:advapi32.dll!RevertToSelf
+api-ms-win-core-processthreads-l1-1-0.dll!OpenProcessToken=forward:advapi32.dll!OpenProcessToken
+api-ms-win-core-registry-l1-1-0.dll!RegCloseKey=forward:advapi32.dll!RegCloseKey
+api-ms-win-core-registry-l1-1-0.dll!RegCreateKeyExW=forward:advapi32.dll!RegCreateKeyExW
+api-ms-win-core-registry-l1-1-0.dll!RegDeleteValueW=forward:advapi32.dll!RegDeleteValueW
+api-ms-win-core-registry-l1-1-0.dll!RegEnumKeyExW=forward:advapi32.dll!RegEnumKeyExW
+api-ms-win-core-registry-l1-1-0.dll!RegGetValueW=forward:advapi32.dll!RegGetValueW
+api-ms-win-core-registry-l1-1-0.dll!RegNotifyChangeKeyValue=forward:advapi32.dll!RegNotifyChangeKeyValue
+api-ms-win-core-registry-l1-1-0.dll!RegOpenKeyExW=forward:advapi32.dll!RegOpenKeyExW
+api-ms-win-core-registry-l1-1-0.dll!RegQueryInfoKeyW=forward:advapi32.dll!RegQueryInfoKeyW
+api-ms-win-core-registry-l1-1-0.dll!RegQueryValueExW=forward:advapi32.dll!RegQueryValueExW
+api-ms-win-core-registry-l1-1-0.dll!RegSetValueExW=forward:advapi32.dll!RegSetValueExW
+api-ms-win-core-processthreads-l1-1-0.dll!OpenThreadToken=forward:advapi32.dll!OpenThreadToken
+api-ms-win-core-processthreads-l1-1-0.dll!TlsAlloc=forward:kernel32.dll!TlsAlloc
+api-ms-win-core-processthreads-l1-1-0.dll!TlsFree=forward:kernel32.dll!TlsFree
+api-ms-win-core-processthreads-l1-1-0.dll!TlsGetValue=forward:kernel32.dll!TlsGetValue
+api-ms-win-core-processthreads-l1-1-0.dll!TlsSetValue=forward:kernel32.dll!TlsSetValue
+api-ms-win-core-rtlsupport-l1-1-0.dll!RtlCaptureContext=forward:kernel32.dll!RtlCaptureContext
+api-ms-win-core-rtlsupport-l1-1-0.dll!RtlLookupFunctionEntry=forward:kernel32.dll!RtlLookupFunctionEntry
+api-ms-win-core-rtlsupport-l1-1-0.dll!RtlVirtualUnwind=forward:kernel32.dll!RtlVirtualUnwind
+api-ms-win-core-string-l1-1-0.dll!GetStringTypeW=forward:kernel32.dll!GetStringTypeW
+api-ms-win-core-string-l1-1-0.dll!MultiByteToWideChar=forward:kernel32.dll!MultiByteToWideChar
+api-ms-win-core-string-l1-1-0.dll!WideCharToMultiByte=forward:kernel32.dll!WideCharToMultiByte
+api-ms-win-core-synch-l1-1-0.dll!AcquireSRWLockExclusive=forward:kernel32.dll!AcquireSRWLockExclusive
+api-ms-win-core-synch-l1-1-0.dll!AcquireSRWLockShared=forward:kernel32.dll!AcquireSRWLockShared
+api-ms-win-core-synch-l1-1-0.dll!DeleteCriticalSection=forward:kernel32.dll!DeleteCriticalSection
+api-ms-win-core-synch-l1-1-0.dll!EnterCriticalSection=forward:kernel32.dll!EnterCriticalSection
+api-ms-win-core-synch-l1-1-0.dll!InitializeCriticalSection=forward:kernel32.dll!InitializeCriticalSection
+api-ms-win-core-synch-l1-1-0.dll!InitializeCriticalSectionAndSpinCount=forward:kernel32.dll!InitializeCriticalSectionAndSpinCount
+api-ms-win-core-synch-l1-1-0.dll!InitializeSRWLock=forward:kernel32.dll!InitializeSRWLock
+api-ms-win-core-synch-l1-1-0.dll!LeaveCriticalSection=forward:kernel32.dll!LeaveCriticalSection
+api-ms-win-core-synch-l1-1-0.dll!OpenProcess=forward:kernel32.dll!OpenProcess
+api-ms-win-core-synch-l1-1-0.dll!ReleaseSRWLockExclusive=forward:kernel32.dll!ReleaseSRWLockExclusive
+api-ms-win-core-synch-l1-1-0.dll!ReleaseSRWLockShared=forward:kernel32.dll!ReleaseSRWLockShared
+api-ms-win-core-sysinfo-l1-1-0.dll!GetSystemDirectoryW=forward:kernel32.dll!GetSystemDirectoryW
+api-ms-win-core-sysinfo-l1-1-0.dll!GetSystemInfo=forward:kernel32.dll!GetSystemInfo
+api-ms-win-core-sysinfo-l1-1-0.dll!GetSystemTime=forward:kernel32.dll!GetSystemTime
+api-ms-win-core-sysinfo-l1-1-0.dll!GetTickCount64=forward:kernel32.dll!GetTickCount64
+api-ms-win-core-sysinfo-l1-1-0.dll!GetTickCount=forward:kernel32.dll!GetTickCount
+api-ms-win-core-sysinfo-l1-1-0.dll!SystemTimeToFileTime=forward:kernel32.dll!SystemTimeToFileTime
+api-ms-win-core-sysinfo-l1-2-0.dll!GetNativeSystemInfo=forward:kernel32.dll!GetNativeSystemInfo
+api-ms-win-core-threadpool-l1-1-0.dll!CloseThreadpoolWork=forward:kernel32.dll!CloseThreadpoolWork
+api-ms-win-core-threadpool-l1-1-0.dll!CreateThreadpoolWork=forward:kernel32.dll!CreateThreadpoolWork
+api-ms-win-core-threadpool-l1-1-0.dll!SubmitThreadpoolWork=forward:kernel32.dll!SubmitThreadpoolWork
+api-ms-win-core-threadpool-l1-1-0.dll!WaitForThreadpoolWorkCallbacks=forward:kernel32.dll!WaitForThreadpoolWorkCallbacks
+api-ms-win-core-util-l1-1-0.dll!DecodePointer=forward:kernel32.dll!DecodePointer
+api-ms-win-core-util-l1-1-0.dll!EncodePointer=forward:kernel32.dll!EncodePointer
+api-ms-win-crt-private-l1-1-0.dll!_CxxThrowException=forward:vcruntime140.dll!_CxxThrowException
+api-ms-win-crt-private-l1-1-0.dll!__C_specific_handler=forward:vcruntime140.dll!__C_specific_handler
+api-ms-win-crt-private-l1-1-0.dll!__CxxFrameHandler3=forward:vcruntime140.dll!__CxxFrameHandler3
+api-ms-win-crt-private-l1-1-0.dll!__uncaught_exception=forward:vcruntime140.dll!__uncaught_exception
+api-ms-win-crt-private-l1-1-0.dll!strchr=forward:vcruntime140.dll!strchr
+api-ms-win-crt-private-l1-1-0.dll!strrchr=forward:vcruntime140.dll!strrchr
+api-ms-win-crt-private-l1-1-0.dll!wcschr=forward:vcruntime140.dll!wcschr
+api-ms-win-crt-private-l1-1-0.dll!wcsrchr=forward:vcruntime140.dll!wcsrchr
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vfprintf=forward:ucrtbase.dll!__stdio_common_vfprintf
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vsnprintf_s=forward:ucrtbase.dll!__stdio_common_vsnprintf_s
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vsnwprintf_s=forward:ucrtbase.dll!__stdio_common_vsnwprintf_s
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vsprintf=forward:ucrtbase.dll!__stdio_common_vsprintf
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vsprintf_s=forward:ucrtbase.dll!__stdio_common_vsprintf_s
+api-ms-win-crt-private-l1-1-0.dll!_o___stdio_common_vsscanf=forward:ucrtbase.dll!__stdio_common_vsscanf
+api-ms-win-crt-private-l1-1-0.dll!_o__aligned_free=forward:ucrtbase.dll!_aligned_free
+api-ms-win-crt-private-l1-1-0.dll!_o__aligned_malloc=forward:ucrtbase.dll!_aligned_malloc
+api-ms-win-crt-private-l1-1-0.dll!_o__cexit=forward:ucrtbase.dll!_cexit
+api-ms-win-crt-private-l1-1-0.dll!_o__close=forward:ucrtbase.dll!_close
+api-ms-win-crt-private-l1-1-0.dll!_o__configure_narrow_argv=forward:ucrtbase.dll!_configure_narrow_argv
+api-ms-win-crt-private-l1-1-0.dll!_o__crt_atexit=forward:ucrtbase.dll!_crt_atexit
+api-ms-win-crt-private-l1-1-0.dll!_o__dclass=forward:ucrtbase.dll!_dclass
+api-ms-win-crt-private-l1-1-0.dll!_o__execute_onexit_table=forward:ucrtbase.dll!_execute_onexit_table
+api-ms-win-crt-private-l1-1-0.dll!_o__free_base=forward:ucrtbase.dll!free
+api-ms-win-crt-private-l1-1-0.dll!_o__initialize_narrow_environment=forward:ucrtbase.dll!_initialize_narrow_environment
+api-ms-win-crt-private-l1-1-0.dll!_o__initialize_onexit_table=forward:ucrtbase.dll!_initialize_onexit_table
+api-ms-win-crt-private-l1-1-0.dll!_o__itoa_s=forward:ucrtbase.dll!_itoa_s
+api-ms-win-crt-private-l1-1-0.dll!_o__malloc_base=forward:ucrtbase.dll!malloc
+api-ms-win-crt-private-l1-1-0.dll!_o__open_osfhandle=forward:ucrtbase.dll!_open_osfhandle
+api-ms-win-crt-private-l1-1-0.dll!_o__register_onexit_function=forward:ucrtbase.dll!_register_onexit_function
+api-ms-win-crt-private-l1-1-0.dll!_o__stricmp=forward:ucrtbase.dll!_stricmp
+api-ms-win-crt-private-l1-1-0.dll!_o__strnicmp=forward:ucrtbase.dll!_strnicmp
+api-ms-win-crt-private-l1-1-0.dll!_o__wcsdup=forward:ucrtbase.dll!_wcsdup
+api-ms-win-crt-private-l1-1-0.dll!_o__wcsicmp=forward:ucrtbase.dll!_wcsicmp
+api-ms-win-crt-private-l1-1-0.dll!_o__wcsnicmp=forward:ucrtbase.dll!_wcsnicmp
+api-ms-win-crt-private-l1-1-0.dll!_o__wdupenv_s=forward:ucrtbase.dll!_wdupenv_s
+api-ms-win-crt-private-l1-1-0.dll!_o__wmakepath_s=forward:ucrtbase.dll!_wmakepath_s
+api-ms-win-crt-private-l1-1-0.dll!_o__wsplitpath_s=forward:ucrtbase.dll!_wsplitpath_s
+api-ms-win-crt-private-l1-1-0.dll!_o__wtoi=forward:ucrtbase.dll!_wtoi
+api-ms-win-crt-private-l1-1-0.dll!_o_abort=forward:ucrtbase.dll!abort
+api-ms-win-crt-private-l1-1-0.dll!_o_atoi=forward:ucrtbase.dll!atoi
+api-ms-win-crt-private-l1-1-0.dll!_o_atol=forward:ucrtbase.dll!atol
+api-ms-win-crt-private-l1-1-0.dll!_o_ceilf=forward:ucrtbase.dll!ceilf
+api-ms-win-crt-private-l1-1-0.dll!_o_isspace=forward:ucrtbase.dll!isspace
+api-ms-win-crt-private-l1-1-0.dll!_o_iswspace=forward:ucrtbase.dll!iswspace
+api-ms-win-crt-private-l1-1-0.dll!_o_iswxdigit=forward:ucrtbase.dll!iswxdigit
+api-ms-win-crt-private-l1-1-0.dll!_o_qsort=forward:ucrtbase.dll!qsort
+api-ms-win-crt-private-l1-1-0.dll!_o_strcat_s=forward:ucrtbase.dll!strcat_s
+api-ms-win-crt-private-l1-1-0.dll!_o_strcpy_s=forward:ucrtbase.dll!strcpy_s
+api-ms-win-crt-private-l1-1-0.dll!_o_strncat_s=forward:ucrtbase.dll!strncat_s
+api-ms-win-crt-private-l1-1-0.dll!_o_strncpy_s=forward:ucrtbase.dll!strncpy_s
+api-ms-win-crt-private-l1-1-0.dll!_o_tolower=forward:ucrtbase.dll!tolower
+api-ms-win-crt-private-l1-1-0.dll!_o_towlower=forward:ucrtbase.dll!towlower
+api-ms-win-crt-private-l1-1-0.dll!_o_wcscat_s=forward:ucrtbase.dll!wcscat_s
+api-ms-win-crt-private-l1-1-0.dll!_o_wcscpy_s=forward:ucrtbase.dll!wcscpy_s
+api-ms-win-crt-private-l1-1-0.dll!_o_wcsncat_s=forward:ucrtbase.dll!wcsncat_s
+api-ms-win-crt-private-l1-1-0.dll!_o_wcsncpy_s=forward:ucrtbase.dll!wcsncpy_s
+api-ms-win-crt-private-l1-1-0.dll!_o_wcstoul=forward:ucrtbase.dll!wcstoul
+api-ms-win-crt-private-l1-1-0.dll!_o_wmemcpy_s=forward:ucrtbase.dll!wmemcpy_s
+api-ms-win-crt-string-l1-1-0.dll!strlen=forward:ucrtbase.dll!strlen
+api-ms-win-crt-string-l1-1-0.dll!strncpy=forward:ucrtbase.dll!strncpy
+api-ms-win-crt-string-l1-1-0.dll!wcslen=forward:ucrtbase.dll!wcslen
+api-ms-win-crt-string-l1-1-0.dll!wcsncpy=forward:ucrtbase.dll!wcsncpy
 api-ms-win-core-memory-l1-1-0.dll!VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
+api-ms-win-core-memory-l1-1-0.dll!VirtualAllocEx=forward:kernelbase.dll!VirtualAllocEx
 api-ms-win-core-memory-l1-1-0.dll!VirtualFree=forward:kernelbase.dll!VirtualFree
 api-ms-win-core-memory-l1-1-0.dll!VirtualProtect=forward:kernelbase.dll!VirtualProtect
+api-ms-win-core-synch-l1-2-0.dll!InitOnceExecuteOnce=forward:kernel32.dll!InitOnceExecuteOnce
+api-ms-win-core-synch-l1-2-0.dll!Sleep=forward:kernel32.dll!Sleep
+api-ms-win-core-synch-l1-2-0.dll!InitializeConditionVariable=forward:kernel32.dll!InitializeConditionVariable
+api-ms-win-core-synch-l1-2-0.dll!SleepConditionVariableCS=forward:kernel32.dll!SleepConditionVariableCS
+api-ms-win-core-synch-l1-2-0.dll!WakeAllConditionVariable=forward:kernel32.dll!WakeAllConditionVariable
+api-ms-win-core-synch-l1-2-0.dll!WakeConditionVariable=forward:kernel32.dll!WakeConditionVariable
 api-ms-win-core-synch-l1-2-0.dll!InitializeCriticalSectionEx=forward:kernelbase.dll!InitializeCriticalSectionEx
 api-ms-win-core-synch-l1-1-0.dll!Sleep=forward:kernelbase.dll!Sleep
 api-ms-win-core-synch-l1-1-0.dll!CreateMutexA=forward:kernelbase.dll!CreateMutexA
@@ -1859,6 +2473,11 @@ user32.dll!GetClipboardFormatNameW=wxe-ui:clipboard:name-w
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
 user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w
 user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
+user32.dll!GetProcessWindowStation=forward:wxegdi.dll!GetProcessWindowStation
+user32.dll!GetUserObjectInformationW=forward:wxegdi.dll!GetUserObjectInformationW
+user32.dll!GetUserObjectInformationA=forward:wxegdi.dll!GetUserObjectInformationA
+user32.dll!EnumDisplaySettingsA=forward:wxegdi.dll!EnumDisplaySettingsA
+user32.dll!EnumDisplaySettingsW=forward:wxegdi.dll!EnumDisplaySettingsW
 user32.dll!EnumDisplayMonitors=forward:wxegdi.dll!EnumDisplayMonitors
 user32.dll!GetMonitorInfoA=forward:wxegdi.dll!GetMonitorInfoA
 user32.dll!GetMonitorInfoW=forward:wxegdi.dll!GetMonitorInfoW
@@ -1873,9 +2492,15 @@ user32.dll!WxeValidateRect=anyui:window:validate
 user32.dll!RedrawWindow=forward:wxegdi.dll!RedrawWindow
 user32.dll!ValidateRect=forward:wxegdi.dll!ValidateRect
 user32.dll!GetAsyncKeyState=anyui:window:async-key-state
-user32.dll!GetKeyState=anyui:window:key-state
-user32.dll!GetCursorPos=anyui:window:cursor-pos
+user32.dll!MapVirtualKeyA=anyui:window:map-key
+user32.dll!MapVirtualKeyW=anyui:window:map-key
+user32.dll!WxeGetKeyState=anyui:window:key-state
+user32.dll!GetKeyState=forward:wxegdi.dll!GetKeyState
+user32.dll!WxeNativeCursorPos=anyui:window:cursor-pos
+user32.dll!GetCursorPos=forward:wxegdi.dll!WxeCursorPos
 user32.dll!SetCursorPos=forward:wxegdi.dll!SetCursorPos
+user32.dll!ClipCursor=forward:wxegdi.dll!ClipCursor
+user32.dll!GetClipCursor=forward:wxegdi.dll!GetClipCursor
 user32.dll!WxeSetCursorVisible=wxe-ui:window:cursor-visible
 user32.dll!LoadCursorA=forward:wxegdi.dll!LoadCursorA
 user32.dll!LoadCursorW=forward:wxegdi.dll!LoadCursorW
@@ -1888,11 +2513,15 @@ user32.dll!ShowCursor=forward:wxegdi.dll!ShowCursor
 user32.dll!SetCursor=forward:wxegdi.dll!SetCursor
 user32.dll!LoadIconA=forward:wxegdi.dll!LoadIconA
 user32.dll!LoadIconW=forward:wxegdi.dll!LoadIconW
+user32.dll!DrawIcon=forward:wxegdi.dll!DrawIcon
+user32.dll!DrawIconEx=forward:wxegdi.dll!DrawIconEx
 user32.dll!LoadBitmapA=forward:wxegdi.dll!LoadBitmapA
 user32.dll!LoadBitmapW=forward:wxegdi.dll!LoadBitmapW
 user32.dll!LoadImageA=forward:wxegdi.dll!LoadImageA
 user32.dll!LoadImageW=forward:wxegdi.dll!LoadImageW
+user32.dll!CreateIconIndirect=forward:wxegdi.dll!CreateIconIndirect
 user32.dll!GetIconInfo=forward:wxegdi.dll!GetIconInfo
+user32.dll!CopyImage=forward:wxegdi.dll!CopyImage
 user32.dll!CopyIcon=forward:wxegdi.dll!CopyIcon
 user32.dll!DestroyIcon=forward:wxegdi.dll!DestroyIcon
 user32.dll!ClientToScreen=anyui:window:client-to-screen
@@ -1928,6 +2557,8 @@ shlwapi.dll!SHCreateStreamOnFileEx=forward:wxegdi.dll!SHCreateStreamOnFileEx
 shlwapi.dll!PathBuildRootW=forward:wxegdi.dll!PathBuildRootW
 shlwapi.dll!PathGetDriveNumberW=forward:wxegdi.dll!PathGetDriveNumberW
 shlwapi.dll!PathIsRelativeW=forward:wxegdi.dll!PathIsRelativeW
+shlwapi.dll!PathFileExistsW=forward:wxegdi.dll!PathFileExistsW
+shlwapi.dll!PathIsDirectoryW=forward:wxegdi.dll!PathIsDirectoryW
 shlwapi.dll!PathIsUNCW=forward:wxegdi.dll!PathIsUNCW
 shlwapi.dll!PathIsNetworkPathW=forward:wxegdi.dll!PathIsNetworkPathW
 shlwapi.dll!PathGetArgsW=forward:wxegdi.dll!PathGetArgsW
@@ -1968,11 +2599,12 @@ comctl32.dll!ImageList_GetIconSize=forward:wxegdi.dll!ImageList_GetIconSize
 comctl32.dll!ImageList_GetImageCount=forward:wxegdi.dll!ImageList_GetImageCount
 comctl32.dll!ImageList_ReplaceIcon=forward:wxegdi.dll!ImageList_ReplaceIcon
 comctl32.dll!ImageList_GetIcon=forward:wxegdi.dll!ImageList_GetIcon
+comctl32.dll!ImageList_Draw=forward:wxegdi.dll!ImageList_Draw
 comctl32.dll!ImageList_Remove=forward:wxegdi.dll!ImageList_Remove
 comctl32.dll!ImageList_SetIconSize=forward:wxegdi.dll!ImageList_SetIconSize
 comctl32.dll!ImageList_Destroy=forward:wxegdi.dll!ImageList_Destroy
 comctl32.dll!CreateStatusWindowW=anyui:window:status-w
-gdi32.dll!EnumFontFamiliesExW=crt:leaf
+gdi32.dll!EnumFontFamiliesExW=forward:wxegdi.dll!EnumFontFamiliesExW
 user32.dll!wsprintfW=crt:leaf
 user32.dll!GetKeyboardState=forward:wxegdi.dll!GetKeyboardState
 user32.dll!GetAutoRotationState=forward:wxegdi.dll!GetAutoRotationState
@@ -1993,6 +2625,9 @@ user32.dll!WxeIsWindowEnabled=anyui:window:enabled
 user32.dll!IsWindowEnabled=forward:wxegdi.dll!IsWindowEnabled
 user32.dll!CreateDialogIndirectParamW=forward:wxegdi.dll!CreateDialogIndirectParamW
 user32.dll!DialogBoxIndirectParamW=forward:wxegdi.dll!DialogBoxIndirectParamW
+user32.dll!DialogBoxParamW=forward:wxegdi.dll!DialogBoxParamW
+user32.dll!GetDlgItemTextW=forward:wxegdi.dll!GetDlgItemTextW
+user32.dll!SetDlgItemTextW=forward:wxegdi.dll!SetDlgItemTextW
 user32.dll!EndDialog=forward:wxegdi.dll!EndDialog
 user32.dll!CreateDialogParamW=forward:wxegdi.dll!CreateDialogParamW
 user32.dll!IsDialogMessageW=forward:wxegdi.dll!IsDialogMessageW
@@ -2009,6 +2644,10 @@ user32.dll!FindWindowW=anyui:window:find-w
 user32.dll!FindWindowA=anyui:window:find-a
 user32.dll!GetTopWindow=anyui:window:top
 user32.dll!GetDlgItem=anyui:window:child
+user32.dll!SendDlgItemMessageW=forward:wxegdi.dll!SendDlgItemMessageW
+user32.dll!IsDlgButtonChecked=forward:wxegdi.dll!IsDlgButtonChecked
+user32.dll!CheckDlgButton=forward:wxegdi.dll!CheckDlgButton
+user32.dll!ChangeWindowMessageFilterEx=forward:wxegdi.dll!ChangeWindowMessageFilterEx
 user32.dll!WxeWindowRegion=anyui:window:region
 user32.dll!SetWindowRgn=forward:wxegdi.dll!SetWindowRgn
 user32.dll!GetWindowRgn=forward:wxegdi.dll!GetWindowRgn
@@ -2056,6 +2695,7 @@ user32.dll!AdjustWindowRect=forward:wxegdi.dll!AdjustWindowRect
 user32.dll!AdjustWindowRectEx=forward:wxegdi.dll!AdjustWindowRectEx
 shell32.dll!SHAppBarMessage=forward:wxegdi.dll!SHAppBarMessage
 user32.dll!WxePrimaryInsets=wxe-ui:display:insets
+user32.dll!WxeClientFrame=wxe-ui:window:client-frame
 user32.dll!GetSysColor=wxe-ui:display:color
 user32.dll!IsMenu=forward:wxegdi.dll!IsMenu
 user32.dll!CreateMenu=forward:wxegdi.dll!CreateMenu
@@ -2063,6 +2703,7 @@ user32.dll!GetSystemMenu=forward:wxegdi.dll!GetSystemMenu
 user32.dll!GetMenuItemID=forward:wxegdi.dll!GetMenuItemID
 user32.dll!EnableMenuItem=forward:wxegdi.dll!EnableMenuItem
 user32.dll!DestroyMenu=forward:wxegdi.dll!DestroyMenu
+user32.dll!DeleteMenu=forward:wxegdi.dll!DeleteMenu
 user32.dll!GetMenuItemCount=forward:wxegdi.dll!GetMenuItemCount
 user32.dll!GetMenuCheckMarkDimensions=forward:wxegdi.dll!GetMenuCheckMarkDimensions
 user32.dll!GetDoubleClickTime=anyui:profile:double-click-time
@@ -2076,6 +2717,7 @@ shcore.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
 shcore.dll!GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
 shcore.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 shcore.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
+api-ms-win-shcore-obsolete-l1-1-0.dll!CommandLineToArgvW=forward:shell32.dll!CommandLineToArgvW
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
 api-ms-win-shcore-scaling-l1-1-1.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
@@ -2105,6 +2747,10 @@ gdi32.dll!GetOutlineTextMetricsW=forward:wxegdi.dll!GetOutlineTextMetricsW
 gdi32.dll!GetOutlineTextMetricsA=forward:wxegdi.dll!GetOutlineTextMetricsA
 gdi32.dll!GetFontData=forward:wxegdi.dll!GetFontData
 gdi32.dll!GetCharWidth32W=forward:wxegdi.dll!GetCharWidth32W
+gdi32.dll!GetGlyphIndicesW=forward:wxegdi.dll!GetGlyphIndicesW
+gdi32.dll!GetGlyphOutlineW=forward:wxegdi.dll!GetGlyphOutlineW
+gdi32.dll!GetCharABCWidthsW=forward:wxegdi.dll!GetCharABCWidthsW
+gdi32.dll!GetCharABCWidthsI=forward:wxegdi.dll!GetCharABCWidthsI
 gdi32.dll!GetCharWidth32A=forward:wxegdi.dll!GetCharWidth32A
 gdi32.dll!GetTextFaceW=forward:wxegdi.dll!GetTextFaceW
 gdi32.dll!GetTextFaceA=forward:wxegdi.dll!GetTextFaceA
@@ -2118,6 +2764,18 @@ user32.dll!GetPointerDevices=anyui:pointer:devices
 user32.dll!RegisterPointerDeviceNotifications=anyui:pointer:register
 user32.dll!WxeLookupClassW=wxe-ui:class:lookup-w
 user32.dll!WxeGpuFill=anyui:gpu:fill
+user32.dll!WxeVirglOpen=anyui:gpu:virgl
+user32.dll!WxeVenusCaps=anyui:gpu:venus-caps
+user32.dll!WxeVenusOpen=anyui:gpu:venus-open
+user32.dll!WxeVenusInstanceVersion=anyui:gpu:venus-version
+user32.dll!WxeVenusDevices=anyui:gpu:venus-devices
+user32.dll!WxeVenusTestQueue=anyui:gpu:venus-test-queue
+user32.dll!WxeVenusMap=anyui:gpu:venus-map
+user32.dll!WxeVenusControl=anyui:gpu:venus-control
+user32.dll!WxeVenusMemory=anyui:gpu:venus-memory
+user32.dll!WxeVenusExport=anyui:gpu:venus-export
+user32.dll!WxeVenusImport=anyui:gpu:venus-import
+user32.dll!WxeVenusSemaphore=anyui:gpu:venus-semaphore
 user32.dll!SetClassLongA=forward:wxegdi.dll!SetClassLongA
 user32.dll!SetClassLongW=forward:wxegdi.dll!SetClassLongW
 user32.dll!SetClassLongPtrA=forward:wxegdi.dll!SetClassLongPtrA
@@ -2136,6 +2794,7 @@ user32.dll!WxeWindowClassAtom=wxe-ui:class:atom
 user32.dll!WxeWindowIcon=wxe-ui:window:icon
 user32.dll!WxeWindowProgress=wxe-ui:window:progress
 user32.dll!WxeControlPixels=wxe-ui:control:pixels
+user32.dll!WxeReparentChild=wxe-ui:control:reparent
 user32.dll!WxeNotifyIcon=wxe-ui:tray:notify
 user32.dll!RegisterClassA=forward:wxegdi.dll!RegisterClassA
 user32.dll!RegisterClassW=forward:wxegdi.dll!RegisterClassW
@@ -2154,7 +2813,8 @@ user32.dll!DefWindowProcW=forward:wxegdi.dll!DefWindowProcW
 user32.dll!RegisterRawInputDevices=forward:wxegdi.dll!RegisterRawInputDevices
 user32.dll!GetRegisteredRawInputDevices=forward:wxegdi.dll!GetRegisteredRawInputDevices
 user32.dll!GetRawInputData=forward:wxegdi.dll!GetRawInputData
-user32.dll!ShowWindow=anyui:window:show
+user32.dll!WxeShowWindow=anyui:window:show
+user32.dll!ShowWindow=forward:wxegdi.dll!ShowWindow
 user32.dll!UpdateWindow=anyui:window:update
 user32.dll!WxeTryMessage=wxe-ui:message:try
 user32.dll!WxeWindowOwner=wxe-ui:window:owner
@@ -2179,6 +2839,7 @@ user32.dll!GetOpenClipboardWindow=forward:wxegdi.dll!GetOpenClipboardWindow
 user32.dll!GetClipboardOwner=forward:wxegdi.dll!GetClipboardOwner
 user32.dll!ChildWindowFromPoint=forward:wxegdi.dll!ChildWindowFromPoint
 user32.dll!WindowFromPoint=forward:wxegdi.dll!WindowFromPoint
+user32.dll!TrackMouseEvent=forward:wxegdi.dll!TrackMouseEvent
 user32.dll!ChildWindowFromPointEx=forward:wxegdi.dll!ChildWindowFromPointEx
 user32.dll!SetScrollRange=forward:wxegdi.dll!SetScrollRange
 user32.dll!GetScrollRange=forward:wxegdi.dll!GetScrollRange
@@ -2236,16 +2897,34 @@ user32.dll!DrawTextA=forward:wxegdi.dll!DrawTextA
 msimg32.dll!AlphaBlend=forward:wxegdi.dll!AlphaBlend
 gdi32.dll!StretchBlt=forward:wxegdi.dll!StretchBlt
 gdi32.dll!CreateBitmap=forward:wxegdi.dll!CreateBitmap
+gdi32.dll!GetStretchBltMode=forward:wxegdi.dll!GetStretchBltMode
+gdi32.dll!SetBitmapDimensionEx=forward:wxegdi.dll!SetBitmapDimensionEx
+gdi32.dll!GetBitmapDimensionEx=forward:wxegdi.dll!GetBitmapDimensionEx
+gdi32.dll!GetBitmapBits=forward:wxegdi.dll!GetBitmapBits
+gdi32.dll!CreateBitmapIndirect=forward:wxegdi.dll!CreateBitmapIndirect
 gdi32.dll!CreatePatternBrush=forward:wxegdi.dll!CreatePatternBrush
 gdi32.dll!CreateCompatibleBitmap=forward:wxegdi.dll!CreateCompatibleBitmap
 gdi32.dll!SetPixel=forward:wxegdi.dll!SetPixel
 gdi32.dll!GetPixel=forward:wxegdi.dll!GetPixel
+user32.dll!WindowFromDC=forward:wxegdi.dll!WindowFromDC
+gdi32.dll!ChoosePixelFormat=forward:wxegdi.dll!ChoosePixelFormat
+gdi32.dll!DescribePixelFormat=forward:wxegdi.dll!DescribePixelFormat
+gdi32.dll!GetPixelFormat=forward:wxegdi.dll!GetPixelFormat
+gdi32.dll!SetPixelFormat=forward:wxegdi.dll!SetPixelFormat
+gdi32.dll!SwapBuffers=forward:wxegdi.dll!SwapBuffers
 gdi32.dll!CreateDIBSection=forward:wxegdi.dll!CreateDIBSection
+gdi32.dll!CreateDIBitmap=forward:wxegdi.dll!CreateDIBitmap
+gdi32.dll!StretchDIBits=forward:wxegdi.dll!StretchDIBits
 gdi32.dll!GetDIBits=forward:wxegdi.dll!GetDIBits
 gdi32.dll!SetDIBits=forward:wxegdi.dll!SetDIBits
 gdi32.dll!LineTo=forward:wxegdi.dll!LineTo
 gdi32.dll!MoveToEx=forward:wxegdi.dll!MoveToEx
 gdi32.dll!SetROP2=forward:wxegdi.dll!SetROP2
+gdi32.dll!GetGraphicsMode=forward:wxegdi.dll!GetGraphicsMode
+gdi32.dll!SetGraphicsMode=forward:wxegdi.dll!SetGraphicsMode
+gdi32.dll!GetWorldTransform=forward:wxegdi.dll!GetWorldTransform
+gdi32.dll!SetWorldTransform=forward:wxegdi.dll!SetWorldTransform
+gdi32.dll!ModifyWorldTransform=forward:wxegdi.dll!ModifyWorldTransform
 gdi32.dll!SetMapMode=forward:wxegdi.dll!SetMapMode
 gdi32.dll!GetMapMode=forward:wxegdi.dll!GetMapMode
 gdi32.dll!SetViewportOrgEx=forward:wxegdi.dll!SetViewportOrgEx
@@ -2258,6 +2937,15 @@ gdi32.dll!SetWindowExtEx=forward:wxegdi.dll!SetWindowExtEx
 gdi32.dll!GetWindowExtEx=forward:wxegdi.dll!GetWindowExtEx
 gdi32.dll!LPtoDP=forward:wxegdi.dll!LPtoDP
 gdi32.dll!DPtoLP=forward:wxegdi.dll!DPtoLP
+gdi32.dll!GetSystemPaletteUse=forward:wxegdi.dll!GetSystemPaletteUse
+gdi32.dll!CreatePalette=forward:wxegdi.dll!CreatePalette
+gdi32.dll!GetPaletteEntries=forward:wxegdi.dll!GetPaletteEntries
+gdi32.dll!SelectPalette=forward:wxegdi.dll!SelectPalette
+gdi32.dll!RealizePalette=forward:wxegdi.dll!RealizePalette
+gdi32.dll!GetBrushOrgEx=forward:wxegdi.dll!GetBrushOrgEx
+gdi32.dll!GetDCPenColor=forward:wxegdi.dll!GetDCPenColor
+gdi32.dll!GetDCBrushColor=forward:wxegdi.dll!GetDCBrushColor
+gdi32.dll!OffsetWindowOrgEx=forward:wxegdi.dll!OffsetWindowOrgEx
 gdi32.dll!SetBrushOrgEx=forward:wxegdi.dll!SetBrushOrgEx
 gdi32.dll!SetStretchBltMode=forward:wxegdi.dll!SetStretchBltMode
 gdi32.dll!GdiFlush=forward:wxegdi.dll!GdiFlush
@@ -2299,8 +2987,8 @@ gdi32.dll!SetBkColor=forward:wxegdi.dll!SetBkColor
 gdi32.dll!SetBkMode=forward:wxegdi.dll!SetBkMode
 gdi32.dll!TextOutA=forward:wxegdi.dll!TextOutA
 gdi32.dll!TextOutW=forward:wxegdi.dll!TextOutW
-gdi32.dll!ExtTextOutA=anyui:gdi:text:ext-out-a
-gdi32.dll!ExtTextOutW=anyui:gdi:text:ext-out-w
+gdi32.dll!ExtTextOutA=forward:wxegdi.dll!ExtTextOutA
+gdi32.dll!ExtTextOutW=forward:wxegdi.dll!ExtTextOutW
 gdi32.dll!GetTextExtentPoint32A=forward:wxegdi.dll!GetTextExtentPoint32A
 gdi32.dll!GetTextExtentPoint32W=forward:wxegdi.dll!GetTextExtentPoint32W
 gdi32.dll!CreateFontIndirectA=forward:wxegdi.dll!CreateFontIndirectA
@@ -2411,6 +3099,7 @@ const BASE_DLLS: &[&str] = &[
     "advapi32.dll",
     "shell32.dll",
     "setupapi.dll",
+    "cfgmgr32.dll",
     "shlwapi.dll",
     "ole32.dll",
     "oleaut32.dll",
@@ -2427,11 +3116,13 @@ const BASE_DLLS: &[&str] = &[
     "riched20.dll",
     "comdlg32.dll",
     "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-multibyte-l1-1-0.dll",
     "api-ms-win-crt-heap-l1-1-0.dll",
     "secur32.dll",
     "d2d1.dll",
     "dxgi.dll",
     "d3d11.dll",
+    "d3d9.dll",
     "d3d10_1.dll",
     "dwrite.dll",
     "usp10.dll",
@@ -2442,6 +3133,7 @@ const BASE_DLLS: &[&str] = &[
     "imm32.dll",
     "winspool.drv",
     "ws2_32.dll",
+    "wldap32.dll",
     "winmm.dll",
     "msi.dll",
     "normaliz.dll",
@@ -2457,8 +3149,10 @@ const BASE_DLLS: &[&str] = &[
     "xmllite.dll",
     "wininet.dll",
     "oleacc.dll",
+    "uiautomationcore.dll",
     "netapi32.dll",
     "bcrypt.dll",
+    "bcryptprimitives.dll",
     "msdelta.dll",
     "rstrtmgr.dll",
     "wtsapi32.dll",
@@ -2477,7 +3171,22 @@ const BASE_DLLS: &[&str] = &[
     "osppc.dll",
     "shcore.dll",
     "api-ms-win-shcore-scaling-l1-1-1.dll",
+    "api-ms-win-shcore-obsolete-l1-1-0.dll",
     "api-ms-win-shcore-stream-winrt-l1-1-0.dll",
+    "api-ms-win-core-com-l1-1-0.dll",
+    "api-ms-win-core-libraryloader-l1-1-0.dll",
+    "api-ms-win-core-localization-l1-1-0.dll",
+    "api-ms-win-core-localregistry-l1-1-0.dll",
+    "api-ms-win-core-rtlsupport-l1-1-0.dll",
+    "api-ms-win-core-sysinfo-l1-2-0.dll",
+    "api-ms-win-core-threadpool-l1-1-0.dll",
+    "api-ms-win-core-util-l1-1-0.dll",
+    "psapi.dll",
+    "hid.dll",
+    "ncrypt.dll",
+    "wsock32.dll",
+    "imagehlp.dll",
+    "mswsock.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
@@ -2499,9 +3208,11 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == WXEGDI) {
         return false;
     }
-    if !fs::read_to_vec(&join(&config.drive_c, "Windows/SysWOW64/wxe32.dll"))
-        .is_ok_and(|bytes| bytes.as_slice() == WXE32) {
-        return false;
+    for path in PE32_RUNTIME_PATHS {
+        if !fs::read_to_vec(&join(&config.drive_c, path))
+            .is_ok_and(|bytes| bytes.as_slice() == WXE32) {
+            return false;
+        }
     }
     fs::read_to_vec(&dll_routes_path(config)).is_ok_and(|routes| routes == DLL_ROUTES.as_bytes())
         && crate::cmdroutes::cmd_dlls()
@@ -2524,6 +3235,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
 }
 
 pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
+    ensure_layout_for_drive(config, &config.drive_c)
+}
+
+pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     let mut ok = true;
     for dir in [
         config.root.as_str(),
@@ -2599,7 +3314,7 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
 
     let drive_map = alloc::format!(
         "C={}\nZ={}\n",
-        config.drive_c,
+        drive,
         if config.drive_z.is_empty() {
             "<disabled>"
         } else {
@@ -2639,6 +3354,12 @@ const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll")
 const MSI_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/msi.dll"));
 const WXEGDI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxegdi.dll"));
 const WXE32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxe32.dll"));
+// PE32 resolves kernel32 exports to the shared runtime. File-based version
+// queries through GetSystemDirectoryW must see that same image.
+const PE32_RUNTIME_PATHS: [&str; 2] = [
+    "Windows/SysWOW64/wxe32.dll",
+    "Windows/SysWOW64/kernel32.dll",
+];
 
 /// The VC redistributable can replace the unversioned compatibility image.
 /// Compare with the exact generated bytes before transferring ownership.
@@ -2657,7 +3378,10 @@ pub(crate) fn redistributable_fallback(name: &str, data: &[u8]) -> Option<alloc:
 }
 
 pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
-    let mut ok = fs::write_bytes(&join(&config.drive_c, "Windows/SysWOW64/wxe32.dll"), WXE32).is_ok();
+    let mut ok = true;
+    for path in PE32_RUNTIME_PATHS {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), WXE32).is_ok();
+    }
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
     let mut seed = 1u32;
 
@@ -2703,6 +3427,10 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/oleaut32.dll")).to_vec()
         } else if *dll == "winmm.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/winmm.dll")).to_vec()
+        } else if *dll == "wldap32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/wldap32.dll")).to_vec()
+        } else if *dll == "wsock32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/wsock32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {

@@ -8,6 +8,103 @@ extern uint8_t __stdcall SystemFunction036(void *, u32);
 extern void *memcpy(void *, const void *, size_t);
 extern void *memset(void *, int, size_t);
 
+#ifndef _M_IX86
+// WXE has no registered key storage providers. BCrypt algorithm handles
+// and verification-only CryptoAPI providers are not persisted key stores.
+enum {
+    NTE_BAD_FLAGS = 0x80090009u,
+    NTE_BAD_PROVIDER = 0x80090013u,
+    NTE_INVALID_HANDLE = 0x80090026u,
+    NTE_INVALID_PARAMETER = 0x80090027u,
+};
+
+u32 WIN(NCryptEnumStorageProviders, 12)
+NCryptEnumStorageProviders(u32 *count, void **providers, u32 flags) {
+    if (!count || !providers) return NTE_INVALID_PARAMETER;
+    *count = 0;
+    *providers = NULL;
+    return (flags & ~0x40u) ? NTE_BAD_FLAGS : 0; // NCRYPT_SILENT_FLAG
+}
+
+u32 WIN(NCryptOpenStorageProvider, 12)
+NCryptOpenStorageProvider(uintptr_t *provider, const u16 *name, u32 flags) {
+    (void)name;
+    if (!provider) return NTE_INVALID_PARAMETER;
+    *provider = 0;
+    return flags ? NTE_BAD_FLAGS : NTE_BAD_PROVIDER;
+}
+
+// Every operation below requires a provider-issued handle. Reject all
+// handles before touching caller data until storage registration exists.
+// In particular, never accept a BCrypt handle here or claim a key was saved.
+u32 WIN(NCryptOpenKey, 20)
+NCryptOpenKey(uintptr_t provider, uintptr_t *key, const u16 *name, u32 spec, u32 flags) {
+    (void)provider; (void)key; (void)name; (void)spec; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptGetProperty, 24)
+NCryptGetProperty(uintptr_t object, const u16 *property, void *out, u32 capacity, u32 *written, u32 flags) {
+    (void)object; (void)property; (void)out; (void)capacity; (void)written; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptDecrypt, 32)
+NCryptDecrypt(uintptr_t key, const void *input, u32 length, void *padding, void *out,
+              u32 capacity, u32 *written, u32 flags) {
+    (void)key; (void)input; (void)length; (void)padding;
+    (void)out; (void)capacity; (void)written; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptSignHash, 32)
+NCryptSignHash(uintptr_t key, void *padding, const void *hash, u32 length, void *out,
+               u32 capacity, u32 *written, u32 flags) {
+    (void)key; (void)padding; (void)hash; (void)length;
+    (void)out; (void)capacity; (void)written; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptCreatePersistedKey, 24)
+NCryptCreatePersistedKey(uintptr_t provider, uintptr_t *key, const u16 *alg,
+                         const u16 *name, u32 spec, u32 flags) {
+    (void)provider; (void)key; (void)alg; (void)name; (void)spec; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptImportKey, 32)
+NCryptImportKey(uintptr_t provider, uintptr_t wrapping_key, const u16 *type, void *params,
+                uintptr_t *key, const void *input, u32 length, u32 flags) {
+    (void)provider; (void)wrapping_key; (void)type; (void)params; (void)key; (void)input; (void)length; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptExportKey, 32)
+NCryptExportKey(uintptr_t key, uintptr_t wrapping_key, const u16 *type, void *params,
+                void *output, u32 capacity, u32 *written, u32 flags) {
+    (void)key; (void)wrapping_key; (void)type; (void)params; (void)output; (void)capacity; (void)written; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptSetProperty, 20)
+NCryptSetProperty(uintptr_t object, const u16 *property, const void *input, u32 length, u32 flags) {
+    (void)object; (void)property; (void)input; (void)length; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptFinalizeKey, 8) NCryptFinalizeKey(uintptr_t key, u32 flags) {
+    (void)key; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptDeleteKey, 8) NCryptDeleteKey(uintptr_t key, u32 flags) {
+    (void)key; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+
+// Until a provider can issue an object or allocate a result buffer there
+// are no valid NCrypt objects or allocations to release.
+u32 WIN(NCryptFreeObject, 4) NCryptFreeObject(uintptr_t object) {
+    (void)object;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptFreeBuffer, 4) NCryptFreeBuffer(void *buffer) {
+    (void)buffer;
+    return NTE_INVALID_PARAMETER;
+}
+#endif
+
 enum {
     INVALID_HANDLE = 0xc0000008u,
     INVALID_PARAMETER = 0xc000000du,
@@ -19,6 +116,7 @@ enum {
     REUSABLE = 0x20,
     SHA256 = 1,
     RNG = 2,
+    AES = 3,
 };
 
 typedef struct {
@@ -50,6 +148,10 @@ static int equal(const u16 *s, const u16 *expected) {
     return *s == *expected;
 }
 
+#ifdef _WIN64
+#include "bcrypt_aes.h"
+#endif
+
 u32 WIN(BCryptOpenAlgorithmProvider, 16)
     BCryptOpenAlgorithmProvider(uintptr_t *out, const u16 *name, const u16 *provider, u32 flags) {
     if (!out)
@@ -58,6 +160,9 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
     if (!name || !*name)
         return INVALID_PARAMETER;
     u32 kind = equal(name, L"SHA256") ? SHA256 : equal(name, L"RNG") ? RNG : 0;
+#ifdef _WIN64
+    if (equal(name, L"AES")) kind = AES;
+#endif
     if (!kind || provider)
         return NOT_FOUND;
     if (flags & ~(kind == SHA256 ? REUSABLE : 0u))
@@ -96,6 +201,9 @@ u32 WIN(BCryptGetProperty, 24)
     lock();
     Algorithm a = algorithms[h & 31];
     u32 kind = a.id == h ? a.kind : hashes[h & 63].id == h ? SHA256 : 0;
+#ifdef _WIN64
+    if (h && aes_keys[h & 31].id == h) kind = AES;
+#endif
     unlock();
     if (!h || !kind)
         return INVALID_HANDLE;
@@ -103,8 +211,17 @@ u32 WIN(BCryptGetProperty, 24)
     const void *data = &value;
     u32 length = sizeof(value);
     if (equal(key, L"AlgorithmName")) {
-        data = kind == SHA256 ? L"SHA256" : L"RNG";
+        data = kind == SHA256 ? L"SHA256" : kind == AES ? L"AES" : L"RNG";
         length = kind == SHA256 ? sizeof(L"SHA256") : sizeof(L"RNG");
+#ifdef _WIN64
+    } else if (kind == AES && equal(key, L"ObjectLength")) {
+        value = sizeof(br_aes_ct_cbcdec_keys);
+    } else if (kind == AES && equal(key, L"BlockLength")) {
+        value = 16;
+    } else if (kind == AES && equal(key, L"ChainingMode")) {
+        data = L"ChainingModeCBC";
+        length = sizeof(L"ChainingModeCBC");
+#endif
     } else if (kind == SHA256 && equal(key, L"ObjectLength"))
         value = sizeof(br_sha256_context);
     else if (kind == SHA256 && equal(key, L"HashDigestLength"))
@@ -224,7 +341,7 @@ u32 WIN(BCryptGenRandom, 16) BCryptGenRandom(uintptr_t h, void *out, u32 count, 
     if (flags & 2) { // BCRYPT_USE_SYSTEM_PREFERRED_RNG
         if (h)
             return INVALID_PARAMETER;
-    } else {
+    } else if (h != 0x81) { // BCRYPT_RNG_ALG_HANDLE needs no provider allocation.
         lock();
         Algorithm a = algorithms[h & 31];
         unlock();
@@ -489,7 +606,6 @@ int WIN(CryptReleaseContext, 8) CryptReleaseContext(uintptr_t h, u32 flags) {
     return valid ? 1 : capi_error(6);
 }
 
-#ifdef _M_IX86
 int WIN(CryptGenRandom, 12) CryptGenRandom(uintptr_t h, u32 count, void *out) {
     lock();
     int valid = h && providers[h & 31].id == h;
@@ -500,7 +616,7 @@ int WIN(CryptGenRandom, 12) CryptGenRandom(uintptr_t h, u32 count, void *out) {
         return capi_error(87);
     return SystemFunction036(out, count) ? 1 : capi_error(31);
 }
-#else
+#ifndef _M_IX86
 int WIN(CryptCreateHash, 20)
 CryptCreateHash(uintptr_t h, u32 alg, uintptr_t key, u32 flags, uintptr_t *out) {
     if (!out) return capi_error(87);

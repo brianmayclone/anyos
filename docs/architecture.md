@@ -244,21 +244,62 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - **Bitmap-indexed O(1) dispatch**: 2x u64 bitmap for instant highest-priority thread selection
 - **Per-CPU run queues** with FIFO ordering within each priority level and inter-CPU work stealing
 - LAPIC timer at 1000 Hz (1 ms time slices) for preemption
-- Thread states: `Ready`, `Running`, `Sleeping`, `Blocked`, `Dead`
+- Thread states include `Ready`, `Running`, `Blocked`, `Terminated` and `Stopped`
 - Context switch saves/restores: RAX-RDI, R8-R15, RSP, RBP, RIP, RFLAGS, CR3, FPU state
 - Lazy FPU switching via CR0.TS flag (only saves/restores 512-byte `FxState` when needed)
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
-Each CPU's run queue counts ready entries in 1,024 buckets indexed by the
-low ten bits of the thread ID. A zero count lets a wakeup skip searching
-the queues for a duplicate. A nonzero count still requires an exact ID
-match, so collisions cannot remove a different thread. Reprioritization,
-dequeue and subtree exit all update the counts under the scheduler lock.
-The table costs 4 KiB per configured CPU slot. The
-[run queue tests](../tests/run_queue.rs) check FIFO ordering against a
-reference model and include an optional timing test with dense, scattered
-and deliberately colliding IDs.
+Each CPU's run queue tracks ready threads in 1,024 buckets. Each bucket
+holds a count and a wrapping sum of thread IDs. Empty buckets and singleton
+buckets with a different ID let wakeups skip a search. Possible matches
+still require an exact ID comparison. The table costs 8 KiB per CPU slot.
+The [run queue tests](../tests/run_queue.rs) check queue order, collision
+handling and bounded advancement of short display wakeups.
+
+The scheduler records whether a timeout is due within two ticks when
+arming it. On expiry these short waits use normal queue order, even if
+the thread spent several ticks waiting for CPU time after its previous
+wakeup. An event that interrupts the wait can still advance an eligible
+display thread. With four or more peers at the same priority, advancing
+a wakeup costs three dispatches. Once earlier reservations are paid off,
+the queue can save up to two turns. A pair of wakeups after a quiet
+period can then run back to back in arrival order. Under sustained load
+the queue advances one wakeup per three dispatches on average. Smaller
+queues ignore saved turns.
+
+When a timer interrupt on a busy CPU encounters a scheduler lock held
+by another CPU, it polls the lock at most 48 times and retries acquisition
+once if the lock becomes free. A failed retry uses the usual missed-tick
+accounting. Idle CPUs and reschedule interrupts skip the retry.
+
+The [latency probe](../tests/compat/sched_latency.c) pins a periodic
+task and its workers to one CPU. Run `sched_latency 1 4 8 16 8 4 1` to
+compare two-second windows under rising and falling contention. Each
+window reports extra delay beyond a four-millisecond sleep in whole
+milliseconds. `missed` counts delays of at least another four milliseconds.
+Compare total work and the least and most productive workers alongside
+the latency percentiles.
+
+Use `sched_latency --pressure 8 8 8` to exercise scheduler lock contention.
+Up to three other CPUs in the original affinity mask run yield loops
+while the workers and timer stay on the last allowed CPU. Each window
+includes the number of pressure tasks, its monotonic start time, the
+deadline of the first worst delay, and the one-based sample number.
+This distinguishes delays after the warm-up from those later in a run.
+
+A separate 8 KiB cache belongs to the scheduler and maps thread IDs to
+indices in its thread table. Lookups inspect up to four slots and validate
+each hit against the live thread ID before using the index. A miss falls
+back to the thread table. Removing a thread updates only its entry and the
+entry for the thread moved into its place. Lookups continue past empty
+slots so a removal cannot hide a colliding entry. The scheduler lock
+protects both the table and cache.
+
+The [thread cache tests](../tests/scheduler_tid_cache.rs) exercise collisions,
+ID reuse and stale indices. The [LXE stress test](../tests/compat/sched_churn.c)
+creates 256 children in groups of eight, checks their CPU placement across
+yields and collects their exit statuses out of creation order.
 
 Native and Linux syscall returns skip the scheduler lock when the calling
 thread's signal queue is known to be empty. This cache stores full thread
@@ -768,7 +809,7 @@ anyOS includes USB host controller drivers for all USB generations plus class dr
 | Driver | Description |
 |--------|-------------|
 | **HID** | USB keyboards and mice (interrupt transfers, polling thread) |
-| **Mass Storage** | USB storage devices (Bulk-Only Transport, SCSI pass-through) |
+| **Mass Storage** | USB storage devices (Bulk-Only Transport and [USB Attached SCSI on xHCI](device-manager.md)) |
 | **Hub** | Hub detection, port enumeration, device attach/detach |
 | **Audio** | USB audio class devices |
 | **CDC-ACM** | USB serial ports (Abstract Control Model, e.g., Arduino/modems) |

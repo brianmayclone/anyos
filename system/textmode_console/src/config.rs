@@ -14,7 +14,7 @@
 //! These modes match the values accepted by the `bin/mode` utility.
 
 use anyos_std::{fs, kbd, sys};
-use libconf_schema::{default_int, manifest, RegistryScope, ServiceSchema};
+use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
 /// Predefined console dimensions indexed by `CONSOLE_MODE` (1-based).
 const MODES: [(u32, u32); 3] = [(80, 25), (120, 37), (160, 50)];
@@ -23,7 +23,7 @@ const INPUTMON_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     RegistryScope::User,
     1,
     &["config"],
-    &[default_int("config/layout", 1)],
+    &[],
     &[],
 );
 const INPUTMON_SCHEMA: ServiceSchema<'static> =
@@ -41,9 +41,10 @@ pub fn apply_system_config() {
 
 fn apply_keyboard_layout() {
     let _ = INPUTMON_SCHEMA.register();
-    if let Some(id) = INPUTMON_SCHEMA.read_i64("config/layout") {
-        kbd::set_layout(id.max(0) as u32);
-    }
+    let id = INPUTMON_SCHEMA.read_i64("config/layout")
+        .and_then(|id|u32::try_from(id).ok())
+        .unwrap_or_else(anyos_std::kbd::system_layout);
+    anyos_std::kbd::set_layout(id);
 }
 
 // ─── Console mode ─────────────────────────────────────────────────────────────

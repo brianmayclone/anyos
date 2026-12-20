@@ -115,13 +115,30 @@ pub const POINTER_DEVICES: u32 = 0x0171;
 pub const CLIPBOARD_LISTEN: u32 = 0x0172;
 pub const CLIPBOARD_UNLISTEN: u32 = 0x0173;
 pub const CLIPBOARD_SEQUENCE: u32 = 0x0174;
-pub const LAST_SERVICE: u32 = CLIPBOARD_SEQUENCE;
+pub const REPARENT_CHILD: u32 = 0x0175;
+pub const MAP_VIRTUAL_KEY: u32 = 0x0176;
+pub const VIRGL_OPEN: u32 = 0x0177;
+pub const CLIENT_FRAME: u32 = 0x0178;
+pub const VENUS_CAPS: u32 = 0x0179;
+pub const VENUS_OPEN: u32 = 0x017a;
+pub const VENUS_VERSION: u32 = 0x017b;
+pub const VENUS_DEVICES: u32 = 0x017c;
+pub const VENUS_TEST_QUEUE: u32 = 0x017d;
+pub const VENUS_MAP: u32 = 0x017e;
+pub const VENUS_CONTROL: u32 = 0x017f;
+pub const VENUS_MEMORY: u32 = 0x0180;
+pub const VENUS_EXPORT: u32 = 0x0181;
+pub const VENUS_IMPORT: u32 = 0x0182;
+pub const VENUS_SEMAPHORE: u32 = 0x0183;
+pub const LAST_SERVICE: u32 = VENUS_SEMAPHORE;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
+pub mod virgl;
 pub const WM_CHAR: u32 = 0x102;
 pub const WM_CLOSE: u32 = 0x10;
 pub const WM_PAINT: u32 = 15;
+pub const WM_ACTIVATE: u32 = 0x06;
 pub const WM_SHOWWINDOW: u32 = 0x18;
 pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WM_KEYDOWN: u32 = 0x100;
@@ -133,6 +150,11 @@ pub const WM_RBUTTONDOWN: u32 = 0x204;
 pub const WM_RBUTTONUP: u32 = 0x205;
 pub const WM_COMMAND: u32 = 0x111;
 pub const WM_SIZE: u32 = 5;
+/// Native client-area resize. Consume inside the Windows service before
+/// delivering WM_SIZE so redraws and GetClientRect see the new dimensions.
+pub const NATIVE_RESIZE: u32 = 0x10001;
+pub const WS_THICKFRAME: u32 = 0x40000;
+pub const WS_MAXIMIZEBOX: u32 = 0x10000;
 pub const CREATE_CONTROL: u32 = 1;
 // CREATE_CONTROL packs the class, common flags and class-specific style
 // bits in the first command word. The other five words hold ID and bounds.
@@ -161,6 +183,17 @@ pub const SYSLINK: u32 = 9;
 pub const CUSTOM_CHILD: u32 = 10;
 pub const TAB_CONTROL: u32 = 11;
 pub const TOOLTIP: u32 = 12;
+pub const LIST_VIEW: u32 = 13;
+pub const LVM_GETITEMCOUNT: u32 = 0x1004;
+pub const LVM_INSERTITEMA: u32 = 0x1007;
+pub const LVM_DELETEITEM: u32 = 0x1008;
+pub const LVM_DELETEALLITEMS: u32 = 0x1009;
+pub const LVM_ENSUREVISIBLE: u32 = 0x1013;
+pub const LVM_GETITEMTEXTA: u32 = 0x102d;
+pub const LVM_SETITEMTEXTA: u32 = 0x102e;
+pub const LVM_INSERTITEMW: u32 = 0x104d;
+pub const LVM_GETITEMTEXTW: u32 = 0x1073;
+pub const LVM_SETITEMTEXTW: u32 = 0x1074;
 pub const TTM_ADDTOOLA: u32 = 0x404;
 pub const TTM_DELTOOLA: u32 = 0x405;
 pub const TTM_UPDATETIPTEXTA: u32 = 0x40c;
@@ -302,6 +335,20 @@ pub struct Surface {
     pub frame_protocol: AtomicU32,
     pub frame_child: AtomicU32,
     pub frame_size: AtomicU32,
+    // Zero for an older host or an unused slot. The native host is the
+    // only writer, including rebar-driven visibility changes.
+    visibility: [AtomicU8; CONTROL_LIMIT as usize],
+    // Root-relative coordinates. Zero means the host must resolve the
+    // geometry again (including on older hosts). Publish all four values
+    // as one snapshot so a concurrent resize cannot tear a rectangle.
+    child_rects: [AtomicU64; CONTROL_LIMIT as usize],
+    /// 0 native, 1 awaiting WM_NCCALCSIZE, otherwise a full-client
+    /// width and height packed as two unsigned 16-bit integers.
+    pub client_frame: AtomicU32,
+    /// One-shot Win32 show request, consumed by the native window host.
+    pub show_request: AtomicU32,
+    /// Height reserved by the client for a system menu and caption buttons.
+    pub caption_height: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -410,7 +457,64 @@ fn asynchronous_state_consumes_only_press_edges() {
     assert_eq!(keys.take(256), 0);
 }
 
+#[test]
+fn child_bounds_preserve_signed_coordinates_and_fall_back_on_overflow() {
+    // Surface is a zero-initialized shared-memory layout of integer fields.
+    let s: Surface = unsafe { core::mem::zeroed() };
+    s.control_base.store(512, Ordering::Release);
+    assert_eq!(s.child_rect(512), None);
+    s.publish_child_rect(512, -32768, 32767, 65535, 32767);
+    assert_eq!(s.child_rect(512), Some([(-32768i32) as u32, 32767, 65535, 32767]));
+    s.publish_child_rect(512, 32768, 0, 0, 0);
+    assert_eq!(s.child_rect(512), None);
+    s.publish_child_rect(512, 0, 0, 0, 0);
+    assert_eq!(s.child_rect(512), Some([0; 4]));
+    s.publish_visibility(512, None);
+    assert_eq!(s.child_rect(512), None);
+    assert_eq!(s.child_rect(511), None);
+}
+
 impl Surface {
+    pub fn publish_child_rect(&self, hwnd: u32, x: i32, y: i32, w: u32, h: u32) {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        let Some(rect) = self.child_rects.get(slot) else { return };
+        let value = if i16::try_from(x).is_ok() && i16::try_from(y).is_ok() && w <= 65535 && h <= 32767 {
+            (1 << 63) | ((h as u64) << 48) | ((w as u64) << 32)
+                | ((y as u16 as u64) << 16) | x as u16 as u64
+        } else { 0 };
+        rect.store(value, Ordering::Release);
+    }
+
+    pub fn child_rect(&self, hwnd: u32) -> Option<[u32; 4]> {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        let value = self.child_rects.get(slot)?.load(Ordering::Acquire);
+        (value >> 63 != 0).then_some([
+            value as i16 as u32, (value >> 16) as i16 as u32,
+            (value >> 32) as u16 as u32, (value >> 48) as u32 & 0x7fff,
+        ])
+    }
+
+    pub fn publish_visibility(&self, hwnd: u32, visible: Option<bool>) {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        if visible.is_none() {
+            if let Some(rect) = self.child_rects.get(slot) {
+                rect.store(0, Ordering::Release);
+            }
+        }
+        if let Some(value) = self.visibility.get(slot) {
+            value.store(visible.map_or(0, |v| 1 + v as u8), Ordering::Release);
+        }
+    }
+
+    pub fn child_visibility(&self, hwnd: u32) -> Option<bool> {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        match self.visibility.get(slot)?.load(Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn push(&self, message: u32, wparam: u32, lparam: u32) {
         self.push_to(0, message, wparam, lparam);
     }

@@ -12,6 +12,7 @@ use crate::control::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 
 pub struct DropDown {
     pub(crate) text_base: TextControlBase,
+    hover: crate::motion::Tween,
     /// Set to true when the user clicks the header; the event loop reads
     /// this flag to open a popup and immediately clears it.
     pub(crate) open: bool,
@@ -22,6 +23,7 @@ impl DropDown {
         Self {
             text_base,
             open: false,
+            hover: Default::default(),
         }
     }
 
@@ -70,6 +72,11 @@ impl Control for DropDown {
         ControlKind::DropDown
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.hover.advance(now, b.hovered && !b.disabled, if b.disabled { 0 } else { 96 })
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
@@ -77,8 +84,14 @@ impl Control for DropDown {
         let tc = crate::theme::colors();
         let corner = crate::theme::input_corner();
 
-        let palette =
-            crate::controls::chrome::flat_field_palette(0, ctx.hovered, ctx.focused, ctx.disabled);
+        use crate::controls::chrome::{blend, flat_field_palette};
+        let mut palette = flat_field_palette(0, false, ctx.focused, ctx.disabled);
+        let hover = self.hover.value(ctx.hovered);
+        if hover != 0 {
+            let over = flat_field_palette(0, true, ctx.focused, ctx.disabled);
+            palette.fill = blend(palette.fill, over.fill, hover);
+            palette.border = blend(palette.border, over.border, hover);
+        }
         if ctx.focused && !ctx.disabled {
             crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
         }

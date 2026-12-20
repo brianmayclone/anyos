@@ -20,6 +20,57 @@ bits 64
     %pop
 %endmacro
 
+; Ordinary C nonlocal returns, using the Win64 256-byte _JUMP_BUFFER.
+; Frame is preserved for ABI consumers. There is no SEH unwind pass here.
+function _setjmp
+    mov [rcx],rdx
+    mov [rcx+8],rbx
+    lea rax,[rsp+8]
+    mov [rcx+16],rax
+    mov [rcx+24],rbp
+    mov [rcx+32],rsi
+    mov [rcx+40],rdi
+    mov [rcx+48],r12
+    mov [rcx+56],r13
+    mov [rcx+64],r14
+    mov [rcx+72],r15
+    mov rax,[rsp]
+    mov [rcx+80],rax
+    stmxcsr [rcx+88]
+    fnstcw [rcx+92]
+    mov word [rcx+94],0
+%assign i 6
+%rep 10
+    movdqu [rcx+i*16],xmm%+i
+%assign i i+1
+%endrep
+    xor eax,eax
+    ret
+endfunction
+
+function longjmp
+    mov eax,edx
+    cmp eax,1
+    adc eax,0
+    mov rbx,[rcx+8]
+    mov rbp,[rcx+24]
+    mov rsi,[rcx+32]
+    mov rdi,[rcx+40]
+    mov r12,[rcx+48]
+    mov r13,[rcx+56]
+    mov r14,[rcx+64]
+    mov r15,[rcx+72]
+    ldmxcsr [rcx+88]
+    fldcw [rcx+92]
+%assign i 6
+%rep 10
+    movdqu xmm%+i,[rcx+i*16]
+%assign i i+1
+%endrep
+    mov rsp,[rcx+16]
+    jmp [rcx+80]
+endfunction
+
 ; HRESULT zero would incorrectly tell applications that a COM interface
 ; was returned. Clear the output and fail before they dereference it.
 function CoCreateInstance
@@ -795,6 +846,101 @@ function ceilf
     ret
 endfunction
 
+; Stay on the calling thread's mappings for ordinary CRT copies. Each
+; generated export is relocated independently, so share code at assembly
+; time only. RDI and RSI are nonvolatile under the Win64 ABI.
+%macro copy_forward 0
+    push rdi
+    push rsi
+    mov rdi,rcx
+    mov rsi,rdx
+    mov rcx,r8
+    rep movsb
+    pop rsi
+    pop rdi
+    ret
+%endmacro
+
+function memcpy
+    mov rax,rcx
+    copy_forward
+endfunction
+
+function memmove
+    mov rax,rcx
+    sub rcx,rdx
+    jz .done
+    cmp rcx,r8
+    jb .reverse
+    mov rcx,rax
+    copy_forward
+.reverse:
+    ; Only a destination inside and above the source needs a reverse
+    ; copy. Keep DF clear even if the caller faults on an unmapped page.
+    cmp r8,8
+    jb .tail
+    sub r8,8
+    mov r9,[rdx+r8]
+    mov [rax+r8],r9
+    jmp .reverse
+.tail:
+    test r8,r8
+    jz .done
+    dec r8
+    mov r9b,[rdx+r8]
+    mov [rax+r8],r9b
+    jmp .tail
+.done:
+    ret
+endfunction
+
+function memset
+    push rdi
+    mov rdi,rcx
+    mov r9,rcx
+    mov rcx,r8
+    mov eax,edx
+    rep stosb
+    mov rax,r9
+    pop rdi
+    ret
+endfunction
+
+; Never access past either end, including when a string ends at a page boundary.
+function memcmp
+    xor eax,eax
+.block:
+    cmp r8,16
+    jb .tail
+    movdqu xmm0,[rcx]
+    movdqu xmm1,[rdx]
+    pcmpeqb xmm0,xmm1
+    pmovmskb r9d,xmm0
+    xor r9d,0xffff
+    jnz .diff
+    add rcx,16
+    add rdx,16
+    sub r8,16
+    jmp .block
+.diff:
+    bsf r9d,r9d
+    add rcx,r9
+    add rdx,r9
+.tail:
+    test r8,r8
+    jz .done
+    movzx eax,byte [rcx]
+    movzx r9d,byte [rdx]
+    sub eax,r9d
+    jnz .done
+    inc rcx
+    inc rdx
+    dec r8
+    jmp .tail
+.done:
+    ret
+endfunction
+
 function memchr
     test r8,r8
     jz .missing
@@ -962,8 +1108,13 @@ function RtlGetVersion
     mov dword [rcx+8],0
     mov dword [rcx+12],19041
     mov dword [rcx+16],2
-    mov word [rcx+20],0
+    ; Clear all 128 WCHARs, ending exactly at the basic layout's limit.
     xor eax,eax
+    mov edx,256
+.clear_csd:
+    mov [rcx+rdx+12],rax
+    sub edx,8
+    jnz .clear_csd
     ret
 .bad:
     mov eax,0xc000000d
@@ -1333,5 +1484,68 @@ function GetCPInfo
     ret
 .bad:
     xor eax,eax
+    ret
+endfunction
+
+; Dynamic TLS is unrelated to the PE loader's static TLS array at gs:58.
+; The kernel remains authoritative. Cache successful Win64 reads for low
+; indices in private TEB storage (900..cff). PEB c00..dff holds a generation
+; per slot so freeing a slot invalidates all threads, including when a later
+; allocation reuses its index. Unused TEB entries are initially zero.
+function TlsGetValue
+    mov r10d,ecx
+    cmp ecx,64
+    jae .slow
+    mov rax,[gs:0x60]
+    mov rdx,[rax+r10*8+0xc00]
+    inc rdx
+    cmp rdx,[gs:r10*8+0x900]
+    jne .miss
+    mov rax,[gs:r10*8+0xb00]
+    mov dword [gs:0x68],0
+    ret
+.miss:
+    mov [rsp+8],r10
+    mov [rsp+16],rdx
+    mov eax,0x277
+    syscall
+    cmp dword [gs:0x68],0
+    jne .done
+    mov r10,[rsp+8]
+    mov rdx,[rsp+16]
+    mov [gs:r10*8+0xb00],rax
+    mov [gs:r10*8+0x900],rdx
+.done:
+    ret
+.slow:
+    mov eax,0x277
+    syscall
+    ret
+endfunction
+
+function TlsSetValue
+    mov r10d,ecx
+    cmp ecx,64
+    jae .slow
+    mov qword [gs:r10*8+0x900],0
+.slow:
+    mov eax,0x278
+    syscall
+    ret
+endfunction
+
+function TlsFree
+    mov r10d,ecx
+    mov [rsp+8],r10
+    mov eax,0x276
+    syscall
+    test eax,eax
+    jz .done
+    mov r10,[rsp+8]
+    cmp r10d,64
+    jae .done
+    mov rdx,[gs:0x60]
+    lock inc qword [rdx+r10*8+0xc00]
+.done:
     ret
 endfunction

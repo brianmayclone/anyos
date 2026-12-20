@@ -168,6 +168,11 @@ impl Window {
         (lib().set_cursor_visible)(self.container.ctrl.id, if visible { 1 } else { 0 });
     }
 
+    /// Hide the native pointer without requesting relative mouse input.
+    pub fn use_software_cursor(&self) {
+        (lib().set_cursor_visible)(self.container.ctrl.id, 2);
+    }
+
     /// Register a typed key-up handler on this window.
     pub fn on_key_up(&self, mut f: impl FnMut(&KeyEvent) + 'static) {
         let (thunk, ud) = events::register(move |_id, _| {
@@ -181,6 +186,14 @@ impl Window {
     /// If `auto_enter` is true, immediately enter fullscreen mode.
     pub fn set_fullscreen_capable(&self, auto_enter: bool) {
         (lib().set_fullscreen_capable)(self.container.ctrl.id, if auto_enter { 1 } else { 0 });
+    }
+
+    /// Request a return to the saved windowed bounds. Older libraries
+    /// without this entry point can still exit via the system shortcut.
+    pub fn exit_fullscreen(&self) {
+        if let Some(exit) = lib().exit_fullscreen {
+            exit(self.container.ctrl.id);
+        }
     }
 
     /// Register a callback for when the window enters fullscreen mode.

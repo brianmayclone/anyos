@@ -5,9 +5,14 @@
 typedef uint32_t u32;
 #define API __declspec(dllimport) __stdcall
 API void Sleep(u32);
+API u32 GetConsoleCP(void);
+API u32 GetConsoleOutputCP(void);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
 API u32 GetCurrentDirectoryW(u32, uint16_t *);
+API int SetCurrentDirectoryW(const uint16_t *);
+API u32 SetFilePointer(u32, int, int *, u32);
+API int SetEndOfFile(u32);
 API void OutputDebugStringA(const char *);
 API void OutputDebugStringW(const uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
@@ -30,6 +35,7 @@ API u32 GetLongPathNameW(const uint16_t *, uint16_t *, u32);
 API int FindNextFileW(u32, void *);
 API int FindClose(u32);
 API int DeleteFileW(const uint16_t *);
+API int ReplaceFileW(const uint16_t *, const uint16_t *, const uint16_t *, u32, const void *, const void *);
 API int MoveFileExW(const uint16_t *, const uint16_t *, u32);
 API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
 API int GetFileSizeEx(u32, uint64_t *);
@@ -134,6 +140,7 @@ API u32 SetWindowLongW(u32, int, u32);
 API u32 SetWindowLongA(u32, int, u32);
 API int InvalidateRect(u32, const int *, int);
 API int UpdateWindow(u32);
+API int RedrawWindow(u32, const int *, u32, u32);
 API int PeekMessageW(u32 *, u32, u32, u32, u32);
 API int PostMessageW(u32, u32, u32, u32);
 API int GdipCreateBitmapFromHICON(u32, u32 *);
@@ -257,6 +264,7 @@ API int PeekNamedPipe(u32, void *, u32, u32 *, u32 *, u32 *);
 API int CreatePipe(u32 *, u32 *, const u32 *, u32);
 API int SetHandleInformation(u32, u32, u32);
 API int GetHandleInformation(u32, u32 *);
+API int DuplicateHandle(u32, u32, u32, u32 *, u32, int, u32);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API void WSASetLastError(int);
@@ -553,10 +561,104 @@ typedef u32(__stdcall *ObjectMethod)(u32, void *);
 typedef u32(__stdcall *FindFamily)(u32, u32, u32 *);
 typedef u32(__stdcall *ReleaseObject)(u32);
 #define PKG_CALL(obj, slot, kind) ((kind)(*(u32 **)(obj))[slot])
+static int test_system_file_version(const u32 *profile) {
+    u32 (__stdcall *directory)(uint16_t *, u32) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetSystemDirectoryW");
+    u32 mod = GetModuleHandleA("version.dll");
+    u32 (__stdcall *size)(const uint16_t *, u32 *) = GetProcAddress(mod, "GetFileVersionInfoSizeW");
+    int (__stdcall *load)(const uint16_t *, u32, u32, void *) = GetProcAddress(mod, "GetFileVersionInfoW");
+    int (__stdcall *query)(const void *, const uint16_t *, u32 **, u32 *) = GetProcAddress(mod, "VerQueryValueW");
+    uint16_t path[260];
+    static const uint16_t suffix[] = L"\\kernel32.dll";
+    u32 n = directory ? directory(path, 260) : 0;
+    if (!n || n > 260 - sizeof suffix / 2 || !size || !load || !query) return 0;
+    for (u32 i = 0; i < sizeof suffix / 2; ++i) path[n+i] = suffix[i];
+    u32 block[512], *fixed = NULL, bytes = size(path, NULL);
+    return bytes && bytes <= sizeof block && load(path, 0, bytes, block) &&
+           query(block, L"\\", &fixed, &n) && fixed && n == 52 &&
+           fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
+           fixed[3] >> 16 == profile[3] && fixed[9] == 2;
+}
+static int test_stage_options(void) {
+    static const uint16_t name[] = L"Windows.Management.Deployment.StagePackageOptions";
+    static const u32 factory_id[] = {0x35, 0, 0xc0, 0x46000000};
+    typedef u32(__stdcall *SetFlag)(u32, unsigned char);
+    typedef u32(__stdcall *SetNumber)(u32, u32);
+    u32 cls, factory, first, second, mode = ~0u;
+    unsigned char flag[2] = {2, 73};
+    if (WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, factory_id, &factory) ||
+        PKG_CALL(factory, 6, ObjectMethod)(factory, &first) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) || RoActivateInstance(cls, &second) ||
+        WindowsDeleteString(cls) || PKG_CALL(first, 15, SetNumber)(first, 2) ||
+        PKG_CALL(first, 14, ObjectMethod)(first, &mode) || mode != 2 ||
+        PKG_CALL(first, 19, SetFlag)(first, 1) ||
+        PKG_CALL(first, 18, ObjectMethod)(first, flag) || flag[0] != 1 || flag[1] != 73 ||
+        PKG_CALL(second, 18, ObjectMethod)(second, flag) || flag[0] ||
+        PKG_CALL(first, 27, SetFlag)(first, 1) != 0x80004001 ||
+        PKG_CALL(first, 26, ObjectMethod)(first, flag) || flag[0] ||
+        PKG_CALL(first, 2, ReleaseObject)(first) || PKG_CALL(second, 2, ReleaseObject)(second))
+        return 0;
+    return 1;
+}
+static int test_local_uri(void) {
+    static const u32 iid[] = {0x44a9796f, 0x4fdf723e, 0x3e0318a2, 0x84c0b075};
+    static const uint16_t name[] = L"Windows.Foundation.Uri";
+    static const uint16_t path[] = L"C:\\folder a\\local.msix";
+    static const uint16_t canonical[] = L"file:///C:/folder%20a/local.msix";
+    u32 cls, factory, input, uri, absolute, raw, ext, n;
+    if (WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, iid, &factory) || WindowsDeleteString(cls) ||
+        WindowsCreateString(path, sizeof path / 2 - 1, &input) ||
+        PKG_CALL(factory, 6, FindFamily)(factory, input, &uri) || WindowsDeleteString(input) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) ||
+        PKG_CALL(uri, 6, ObjectMethod)(uri, &absolute) ||
+        PKG_CALL(uri, 16, ObjectMethod)(uri, &raw) ||
+        PKG_CALL(uri, 9, ObjectMethod)(uri, &ext) || PKG_CALL(uri, 2, ReleaseObject)(uri))
+        return 0;
+    const uint16_t *value = WindowsGetStringRawBuffer(absolute, &n);
+    if (!value || n != sizeof canonical / 2 - 1) return 0;
+    for (u32 j = 0; j < n; ++j)
+        if (value[j] != canonical[j]) return 0;
+    value = WindowsGetStringRawBuffer(raw, &n);
+    if (!value || n != sizeof path / 2 - 1 || value[2] != '\\') return 0;
+    value = WindowsGetStringRawBuffer(ext, &n);
+    return value && n == 5 && value[0] == '.' && value[4] == 'x' &&
+           !WindowsDeleteString(ext) && !WindowsDeleteString(raw) && !WindowsDeleteString(absolute);
+}
+static int test_desktop_version(void) {
+    static const u32 iid[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
+    static const uint16_t name[] = L"Windows.System.Profile.AnalyticsInfo";
+    int (__stdcall *version)(u32 *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVersionExW");
+    u32 cls, factory, info, family, build, size, profile[69];
+    profile[0] = sizeof profile;
+    if (!version || !version(profile) || !test_system_file_version(profile) ||
+        WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, iid, &factory) || WindowsDeleteString(cls) ||
+        PKG_CALL(factory, 6, ObjectMethod)(factory, &info) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) ||
+        PKG_CALL(info, 6, ObjectMethod)(info, &family) ||
+        PKG_CALL(info, 7, ObjectMethod)(info, &build) || PKG_CALL(info, 2, ReleaseObject)(info))
+        return 0;
+    const uint16_t *value = WindowsGetStringRawBuffer(family, &size);
+    if (!value || size != 15) return 0;
+    for (u32 j = 0; j < size; ++j)
+        if (value[j] != L"Windows.Desktop"[j]) return 0;
+    value = WindowsGetStringRawBuffer(build, &size);
+    if (!value || !size || size > 20) return 0;
+    uint64_t number = 0;
+    for (u32 j = 0; j < size; ++j) {
+        if (value[j] < '0' || value[j] > '9') return 0;
+        number = number * 10 + value[j] - '0';
+    }
+    return (number >> 48) == profile[1] && ((number >> 32) & 65535) == profile[2] &&
+           ((number >> 16) & 65535) == profile[3] && !WindowsDeleteString(family) &&
+           !WindowsDeleteString(build);
+}
 static int package_manager(const uint16_t *family, const uint16_t *full, u32 units) {
     static const u32 factory_iid[4] = {0x35, 0, 0xc0, 0x46000000};
     u32 cls, filter, factory, manager, list, iter, pkg, id, result, length;
-    if (RoInitialize(1) ||
+    if (RoInitialize(1) || !test_desktop_version() || !test_local_uri() || !test_stage_options() ||
         WindowsCreateString(L"Windows.Management.Deployment.PackageManager", 44, &cls) ||
         WindowsCreateString(family, 24, &filter) ||
         RoGetActivationFactory(cls, factory_iid, &factory) ||
@@ -676,6 +778,10 @@ static int winrt_test(void) {
     return 1;
 }
 
+#include "windows_station.h"
+#include "windows_ansi_queries.h"
+#include "windows_thread_power.h"
+
 static int test_random(void) {
     typedef unsigned char(__stdcall *Random)(void *, u32);
     u32 prov = LoadLibraryExA("api-ms-win-security-systemfunctions-l1-1-0", 0, 0x800);
@@ -691,7 +797,12 @@ static int test_random(void) {
         return 0;
     for (unsigned j = 1; j <= 513; ++j)
         seen |= data[j];
-    return !!seen;
+    u32 module = LoadLibraryExA("bcryptprimitives.dll", 0, 0x800);
+    int (__stdcall *prng)(void *, u32) = GetProcAddress(module, "ProcessPrng");
+    if (!seen || !module || !prng || !prng(0, 0) || prng(0, 3) ||
+        prng((void *)0xfffffff0, 64) || !prng(data + 1, 513) || data[0] != 17 || data[514] != 91)
+        return 0;
+    return 1;
 }
 static unsigned init_count, destroy_count, paint_count;
 static int paint_border(u32 dc) {
@@ -734,7 +845,15 @@ static int paint_test(u32 h) {
         msg[2] != 123 || msg[3] != 456 || !PeekMessageW(msg, h, 0x100, 0x100, 1) || msg[2] != 'A' ||
         !InvalidateRect(h, empty, 0) || !UpdateWindow(h) || paint_count != 1 || !InvalidateRect(h, area, 0) ||
         !InvalidateRect(h, 0, 0) || !PeekMessageW(msg, h, 15, 15, 0) || !UpdateWindow(h) ||
-        paint_count != 2 || !UpdateWindow(h) || paint_count != 2 || PeekMessageW(msg, h, 15, 15, 1))
+        paint_count != 2 || !UpdateWindow(h) || paint_count != 2 || PeekMessageW(msg, h, 15, 15, 1) ||
+        !RedrawWindow(h, empty, 0, 0x101) || paint_count != 2 ||
+        !RedrawWindow(h, area, 0, 1) || !RedrawWindow(h, 0, 0, 0x108) || paint_count != 2 ||
+        !RedrawWindow(h, area, 0, 0x105) || paint_count != 3 ||
+        !RedrawWindow(h, 0, 0, 0x102) || paint_count != 4 ||
+        !RedrawWindow(h, 0, 0, 2) || !RedrawWindow(h, 0, 0, 0x110) || paint_count != 4 ||
+        !InvalidateRect(h, area, 0) || !PeekMessageW(msg, h, 15, 15, 0) ||
+        !RedrawWindow(h, 0, 0, 0x110) || paint_count != 5 ||
+        RedrawWindow(~0u, 0, 0, 1) || GetLastError() != 1400)
         return 0;
     return 1;
 }
@@ -904,7 +1023,35 @@ static int nested_test(void) {
     __asm__ volatile("movl %0,%%fs:0" : : "r"(reg[2]) : "memory");
     return top == reg && reg[0] == &reg[2] && nested_steps == 7;
 }
+typedef int (__stdcall *VectorFilter)(const u32 **);
+API void *AddVectoredExceptionHandler(u32, VectorFilter);
+API u32 RemoveVectoredExceptionHandler(void *);
+API int SetThreadStackGuarantee(u32 *);
+static void *first_vector;
+static volatile unsigned vector_sequence;
+static int __stdcall first_raise(const u32 **p) {
+    if (p && p[0] && p[0][0] == 0xe0001237 && RemoveVectoredExceptionHandler(first_vector))
+        vector_sequence = 1;
+    return 0;
+}
+static int __stdcall final_raise(const u32 **p) {
+    if (!p || !p[0] || !p[1] || p[0][0] != 0xe0001237) return 0;
+    vector_sequence = 10 * vector_sequence + 2;
+    return -1;
+}
 static int exception_test(void) {
+    u32 reserve = 0;
+    if (!SetThreadStackGuarantee(&reserve) || reserve) return 0;
+    reserve = 4096;
+    if (SetThreadStackGuarantee(&reserve) || GetLastError() != 50 || reserve != 4096 ||
+        SetThreadStackGuarantee(NULL) || GetLastError() != 87) return 0;
+    void *last = AddVectoredExceptionHandler(0, final_raise);
+    first_vector = AddVectoredExceptionHandler(1, first_raise);
+    if (!last || !first_vector) return 0;
+    RaiseException(0xe0001237, 0, 0, NULL);
+    RaiseException(0xe0001237, 0, 0, NULL);
+    if (vector_sequence != 122 || RemoveVectoredExceptionHandler(first_vector) ||
+        !RemoveVectoredExceptionHandler(last)) return 0;
     void *reg[2];
     const u32 args[] = {123, 456};
     __asm__ volatile("movl %%fs:0,%0" : "=r"(reg[0]));
@@ -942,11 +1089,46 @@ API u32 CreateIoCompletionPort(u32, u32, u32, u32);
 API int PostQueuedCompletionStatus(u32, u32, u32, u32);
 API int GetQueuedCompletionStatus(u32, u32 *, u32 *, u32 *, u32);
 API int GetProcessAffinityMask(u32, u32 *, u32 *);
+API int GetLogicalProcessorInformation(void *, u32 *);
+API int SetProcessAffinityMask(u32, u32);
+API u32 SetThreadAffinityMask(u32, u32);
 API void GetSystemInfo(u32 *);
 API int GetLocaleInfoEx(const uint16_t *, u32, uint16_t *, int);
 __declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
 
 API u32 CreateThread(void *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
+API int WaitOnAddress(const volatile void *, const void *, u32, u32);
+API void WakeByAddressSingle(void *);
+API void WakeByAddressAll(void *);
+
+static u32 __stdcall address_worker(void *p) {
+    u32 expected = 0;
+    while (!__atomic_load_n((u32 *)p, __ATOMIC_ACQUIRE)) {
+        if (!WaitOnAddress(p, &expected, 4, 2000)) return 1;
+    }
+    return 0;
+}
+static int test_address_wait(void) {
+    uint64_t value = 0, match = 0, other = 1;
+    for (u32 size = 1; size <= 8; size *= 2) {
+        if (!WaitOnAddress(&value, &other, size, 0) ||
+            WaitOnAddress(&value, &match, size, 0) || GetLastError() != 1460) return 0;
+    }
+    if (WaitOnAddress(&value, &match, 3, 0) || GetLastError() != 87 ||
+        WaitOnAddress(&value, &match, 4, 10) || GetLastError() != 1460) return 0;
+    static u32 flag;
+    u32 tid, a = CreateThread(NULL, 0, address_worker, &flag, 0, &tid);
+    u32 b = CreateThread(NULL, 0, address_worker, &flag, 0, &tid);
+    if (!a || !b) return 0;
+    Sleep(30);
+    __atomic_store_n(&flag, 1, __ATOMIC_RELEASE);
+    WakeByAddressSingle(&flag);
+    if (WaitForSingleObject(a, 200) && WaitForSingleObject(b, 200)) return 0;
+    WakeByAddressAll(&flag);
+    return !WaitForSingleObject(a, 500) && !WaitForSingleObject(b, 500) &&
+           CloseHandle(a) && CloseHandle(b);
+}
+
 API u32 ResumeThread(u32);
 API int GetExitCodeThread(u32, u32 *);
 #include "windows_nested_worker.h"
@@ -1197,6 +1379,7 @@ API u32 K32GetModuleFileNameExW(u32, u32, uint16_t *, u32);
 API int GetSystemPowerStatus(u32 *);
 API void GetSystemTimePreciseAsFileTime(uint64_t *);
 API int CreateWellKnownSid(u32, const void *, void *, u32 *);
+API int IsUserAnAdmin(void);
 API int CheckTokenMembership(u32, const void *, int *);
 API int RevertToSelf(void);
 API int OpenThreadToken(u32, u32, int, u32 *);
@@ -1493,6 +1676,7 @@ static int status_test(void) {
            buf[0] == 'C' && buf[3] == 'P' && !OpenThreadToken(~1u, 8, 0, &h) && GetLastError() == 1008 &&
            RevertToSelf() && !CreateWellKnownSid(26, 0, 0, &n) && GetLastError() == 122 && n == 16 &&
            CreateWellKnownSid(26, 0, sid, &n) && sid[2] == 32 && sid[3] == 544 &&
+           CheckTokenMembership(0, sid, &member) && IsUserAnAdmin() == member &&
            CreateWellKnownSid(1, 0, sid, &n) && n == 12 && CheckTokenMembership(0, sid, &member) && member;
 }
 API int GetUserGeoID(u32);
@@ -1563,7 +1747,29 @@ static int profile_test(void) {
         LCMapStringEx(L"de-DE", 0x200, L"fünf", -1, buf, 8, 0, 0, 0) != 5 || buf[0] != 'F' ||
         buf[1] != 0xdc || buf[4] || LCMapStringEx(0, 0x100, buf, 4, buf, 3, 0, 0, 0) || GetLastError() != 122)
         return 0;
+    struct { u32 mask, relation; uint64_t data[2]; } rows[34];
+    u32 bytes = 0, cores = 0;
+    if (GetLogicalProcessorInformation(rows, 0) || GetLastError() != 87 ||
+        GetLogicalProcessorInformation(0, &bytes) || GetLastError() != 122 ||
+        bytes != (info[5] + 2) * 24 || bytes > sizeof rows ||
+        !GetLogicalProcessorInformation(rows, &bytes))
+        return 0;
+    for (u32 i = 0; i < info[5]; ++i) {
+        if (rows[i].relation || rows[i].mask != (1u << i) || rows[i].data[0] || rows[i].data[1])
+            return 0;
+        cores |= rows[i].mask;
+    }
+    if (cores != info[4] || rows[info[5]].mask != cores || rows[info[5]].relation != 1 ||
+        rows[info[5]+1].mask != cores || rows[info[5]+1].relation != 3)
+        return 0;
     return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
+           SetProcessAffinityMask(~0u, p) && !SetProcessAffinityMask(~0u, 0) && GetLastError() == 87 &&
+           !SetProcessAffinityMask(0, p) && GetLastError() == 6 &&
+           SetThreadAffinityMask(~1u, p) == p && !SetThreadAffinityMask(~1u, 0) && GetLastError() == 87 &&
+           !SetThreadAffinityMask(0, p) && GetLastError() == 6 &&
+           SetThreadAffinityMask(~1u, 1) == p && SetThreadAffinityMask(~1u, p) == 1 &&
+           SetProcessAffinityMask(~0u, 1) && GetProcessAffinityMask(~0u, &p, &sys) &&
+           p == 1 && sys == info[4] && SetProcessAffinityMask(~0u, sys) &&
            GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
            buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
            value == 0x407 && !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&
@@ -1655,6 +1861,12 @@ static int list_test(void) {
 
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
+    if (!GetCurrentDirectoryW(260, dir) || !SetCurrentDirectoryW(L"C:\\Windows") ||
+        GetFullPathNameW(L"c:.", 260, a, 0) != 10 || !text_equal(a, L"C:\\Windows") ||
+        GetFullPathNameW(L"C:x", 260, a, 0) != 12 || !text_equal(a, L"C:\\Windows\\x") ||
+        GetFullPathNameW(L"C:\\x", 260, a, 0) != 4 || !text_equal(a, L"C:\\x") ||
+        !SetCurrentDirectoryW(dir))
+        return 54;
     uint16_t *parts[2] = {0, b};
     const uint16_t *name = L"C:\\folder\\..\\x.txt";
     if (GetFullPathNameW(name, 0, 0, parts) != 9 || parts[0] || GetFullPathNameW(name, 260, a, parts) != 8 ||
@@ -1680,7 +1892,15 @@ static int file_test(void) {
     if (!GetLongPathNameW(b, a, 260) || !text_equal(a, b))
         return 54;
     u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
-    if (h == ~0u || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
+    if (h == ~0u || SetFilePointer(h, -1, 0, 2) != ~0u || GetLastError() != 131 ||
+        SetFilePointer(h, 0, 0, 1) != 0 || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
+        return 55;
+    if (!GetTempFileNameW(dir, L"WXE", 0, a) ||
+        ReplaceFileW(a, b, 0, 0, 0, a) || GetLastError() != 87 ||
+        ReplaceFileW(a, b, 0, 8, 0, 0) || GetLastError() != 50 ||
+        !ReplaceFileW(a, b, 0, 1, 0, 0) ||
+        CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0) != ~0u || GetLastError() != 2 ||
+        !MoveFileExW(a, b, 0))
         return 55;
     u32 record[592 / 4];
     if (FindFirstFileExW(b, 2, record, 0, 0, 0) != ~0u || GetLastError() != 87 ||
@@ -1691,8 +1911,28 @@ static int file_test(void) {
         GetLastError() != 18 || !FindClose(h))
         return 56;
     h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
-    if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h) || !DeleteFileW(b))
+    if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h))
         return 56;
+    // FILE_APPEND_DATA without FILE_WRITE_DATA must ignore a seek before writing.
+    u32 (__stdcall *nt_write)(u32, u32, void *, void *, u32 *, const void *, u32,
+                              const int64_t *, const u32 *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtWriteFile");
+    u32 io[2] = {1, 0};
+    char content[6];
+    if (!nt_write || CreateFileW(b, 0x120114, 7, 0, 5, 0, 0) != ~0u || GetLastError() != 5)
+        return 57;
+    h = CreateFileW(b, 0x120114, 7, 0, 4, 0, 0);
+    if (h == ~0u || SetFilePointer(h, 0, 0, 0) ||
+        SetEndOfFile(h) || GetLastError() != 5 ||
+        nt_write(h, 0, NULL, NULL, io, "1", 1, NULL, NULL) || io[0] || io[1] != 1 ||
+        SetFilePointer(h, 0, 0, 0) || !WriteFile(h, "2", 1, &n, 0) || n != 1 ||
+        !CloseHandle(h)) return 57;
+    h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
+    if (h == ~0u || !GetFileSizeEx(h, &len) || len != sizeof content ||
+        !ReadFile(h, content, sizeof content, &n, 0) || n != sizeof content ||
+        !CloseHandle(h) || !DeleteFileW(b)) return 57;
+    for (unsigned i = 0; i < sizeof content; ++i)
+        if (content[i] != "test12"[i]) return 57;
     return 0;
 }
 static int format_test(void) {
@@ -1715,6 +1955,29 @@ static int format_test(void) {
 }
 static int pipe_test(void) {
     u32 r, w, flags = 0, n = 0, buf = 0, word = 12345678, attrs[] = {12, 0, 1};
+    u32 thread = 0, copy = 0;
+    if (!DuplicateHandle(~0u, ~1u, ~0u, &thread, 0, 1, 2) ||
+        !GetHandleInformation(thread, &flags) || flags != 1 ||
+        !DuplicateHandle(~0u, thread, ~0u, &copy, 0, 0, 2) ||
+        !GetHandleInformation(copy, &flags) || flags ||
+        !SetHandleInformation(thread, 1, 0) || !GetHandleInformation(thread, &flags) || flags ||
+        !CloseHandle(copy) || !CloseHandle(thread))
+        return 0;
+    u32 (__stdcall *dos_error)(u32) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlNtStatusToDosError");
+    if (!dos_error || dos_error(0) || dos_error(0xc0000008) != 6 ||
+        dos_error(0xc0000034) != 2 || dos_error(0xc0000022) != 5 ||
+        dos_error(0x80070057) != 87 || dos_error(0xd00000bb) != 50 ||
+        dos_error(0xcfffffff) != 317) return 0;
+    u32 (__stdcall *nt_write)(u32, u32, void *, void *, u32 *, const void *, u32,
+                              const int64_t *, const u32 *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtWriteFile");
+    u32 io[3] = {1, 0, 123};
+    if (!nt_write || !CreatePipe(&r, &w, attrs, 0) ||
+        nt_write(w, 1, NULL, NULL, io, &word, 4, NULL, NULL) != 0xc00000bb ||
+        nt_write(w, 0, NULL, NULL, io, &word, 4, NULL, NULL) || io[0] || io[1] != 4 ||
+        io[2] != 123 || !ReadFile(r, &buf, 4, &n, 0) || n != 4 || buf != word ||
+        !CloseHandle(w) || !CloseHandle(r)) return 0;
     if (!CreatePipe(&r, &w, attrs, 0) || r == w || r < 3 || GetFileType(r) != 3 ||
         !GetHandleInformation(r, &flags) || flags != 1 || !SetHandleInformation(r, 1, 0) ||
         !GetHandleInformation(r, &flags) || flags || !WriteFile(w, &word, 4, &n, 0) || n != 4 ||
@@ -1768,8 +2031,21 @@ int mainCRTStartup(void) {
     if (ProcessIdToSessionId(0, &session) || session != ~0u || ProcessIdToSessionId(teb[8], 0) ||
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
         return 2;
+    if (!test_station(session) || !test_ansi_queries()) return 2;
+    if (GetConsoleCP() != 65001 || GetConsoleOutputCP() != 65001) return 248;
+    if (!test_address_wait()) return 247;
+    if (!test_thread_yield() || !test_thread_power()) return 245;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
+    int (__stdcall *wow2)(u32, uint16_t *, uint16_t *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process2");
+    uint16_t process_machine = 1, native_machine = 0;
+    if (!wow2 || !wow2(~0u, &process_machine, &native_machine) ||
+        process_machine != 0x14c || native_machine != 0x8664 ||
+        !wow2(~0u, &process_machine, NULL) ||
+        wow2(~0u, NULL, NULL) || GetLastError() != 87 ||
+        wow2(0, &process_machine, &native_machine) || GetLastError() != 6)
+        return 212;
     int wow = 0;
     if (!IsWow64Process(~0u, &wow) || !wow || !IsProcessorFeaturePresent(10))
         return 4;

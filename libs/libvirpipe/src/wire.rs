@@ -9,14 +9,17 @@ pub const UNREF: u32 = 3;
 pub const GET: u32 = 4;
 pub const PUT: u32 = 5;
 pub const SUBMIT: u32 = 6;
-const MAX_BATCH_WORDS: usize = 65_536;
+// Mesa can append state packets beyond the nominal 64K-word command
+// buffer. A batch can span several submits, each bounded by the device.
+const MAX_SUBMIT_WORDS: usize = 65_536;
+const MAX_BATCH_WORDS: usize = 2 * MAX_SUBMIT_WORDS;
 // Older kernels expose no limit query and reserve a 32-byte Submit3d header.
 pub const LEGACY_WORDS: usize = (64 * 1024 - 32) / 4;
 
 pub fn submit_limit(reported: u32) -> usize {
     match reported as usize {
         0 => LEGACY_WORDS,
-        n => n.min(MAX_BATCH_WORDS),
+        n => n.min(MAX_SUBMIT_WORDS),
     }
 }
 pub const WAIT: u32 = 7;
@@ -27,6 +30,64 @@ pub const CREATE2: u32 = 12;
 pub const GET2: u32 = 13;
 pub const PUT2: u32 = 14;
 pub const CREATE_BLOB: u32 = 18;
+
+/// A vtest v0 display download is sent immediately after its fence reply.
+/// Keep the pixels in the DMA destination through partial stream writes.
+#[derive(Default)]
+pub struct DisplayReply {
+    pixels: alloc::vec::Vec<u8>,
+    waiting: bool,
+    synchronized: Option<u32>,
+    readback: bool,
+    offset: usize,
+}
+
+impl DisplayReply {
+    /// Mesa vtest v0 uses WAIT then GET for synchronous CPU reads, but
+    /// GET then WAIT for presentation. Only an immediately preceding
+    /// blocking fence for this same resource can satisfy the CPU read.
+    pub fn request(&mut self, op: u32, words: &[u32]) {
+        self.readback = op == GET
+            && self.synchronized.is_some()
+            && self.synchronized == words.first().copied();
+        self.synchronized = match (op, words) {
+            (WAIT, &[handle, 1]) if handle != 0 && !self.waiting => Some(handle),
+            _ => None,
+        };
+    }
+
+    pub fn prepare(&mut self, size: usize, packed: bool) -> &mut [u8] {
+        // A packed DMA overwrites every byte. Never reuse padding from a
+        // previous frame when copying rows with a different pitch.
+        if !packed {
+            self.pixels.clear();
+        }
+        self.pixels.resize(size, 0);
+        self.offset = 0;
+        self.waiting = !self.readback;
+        &mut self.pixels
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub fn release(&mut self) {
+        self.waiting = false;
+    }
+
+    pub fn remaining(&self) -> &[u8] {
+        if self.waiting {
+            &[]
+        } else {
+            &self.pixels[self.offset..]
+        }
+    }
+
+    pub fn advance(&mut self, n: usize) {
+        self.offset += n;
+    }
+}
 
 pub struct Caps {
     pub legacy: [u32; 77],
@@ -341,66 +402,134 @@ pub fn transfer_fits(
     true
 }
 
-/// Build complete RESOURCE_INLINE_WRITE packets, including subresources and
-/// partial rows. The kernel accepts at most 16,384 words per submission.
-pub fn upload_region(
-    id: u32,
-    level: u32,
-    [x, y, z]: [u32; 3],
-    [width, height]: [u32; 2],
-    pitch: u32,
-    texel: u32,
-    data: &[u8],
-    mut submit: impl FnMut(&[u32]) -> bool,
-) -> Result<()> {
-    const LIMIT: u32 = 48 * 1024;
-    if !(1..=16).contains(&texel)
-        || width == 0
-        || height == 0
-        || width.checked_mul(texel).is_none_or(|n| n > pitch)
-        || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
-        || x.checked_add(width).is_none()
-        || y.checked_add(height).is_none()
-    {
-        return Err("invalid inline transfer");
+/// BC1..BC5 and their sRGB variants store one 4x4 block per 8 or 16 bytes.
+/// Buffers remain byte-addressed even with a typed resource format.
+pub fn bc_bytes(target: u32, format: u32) -> Option<u32> {
+    if target == 0 { return None; }
+    match format {
+        105 | 106 | 109 | 110 | 113 | 114 => Some(8),
+        107 | 108 | 111 | 112 | 115 | 116 => Some(16),
+        _ => None,
     }
-    let mut cmd = alloc::vec::Vec::new();
-    for left in (0..width).step_by((LIMIT / texel) as usize) {
-        let w = (width - left).min(LIMIT / texel);
-        let stride = w * texel;
-        for top in (0..height).step_by((LIMIT / stride) as usize) {
-            let h = (height - top).min(LIMIT / stride);
-            let len = h * stride;
-            cmd.clear();
-            cmd.extend_from_slice(&[
-                ((11 + len.div_ceil(4)) << 16) | 9,
-                id,
-                level,
-                0,
-                stride,
-                len,
-                x + left,
-                y + top,
-                z,
-                w,
-                h,
-                1,
-            ]);
-            cmd.resize(12 + len.div_ceil(4) as usize, 0u32);
-            // SAFETY: the initialized payload is at least len bytes long.
-            let dst = unsafe {
-                core::slice::from_raw_parts_mut(cmd[12..].as_mut_ptr().cast::<u8>(), len as usize)
-            };
-            for (row, line) in dst.chunks_exact_mut(stride as usize).enumerate() {
-                let src = ((top + row as u32) * pitch + left * texel) as usize;
-                line.copy_from_slice(&data[src..src + stride as usize]);
-            }
-            if !submit(&cmd) {
-                return Err("VirGL inline upload failed");
-            }
+}
+
+/// Keep the packet header and payload within both the device submission
+/// limit and the 16-bit VirGL payload count. One instance per client.
+pub struct InlineUpload {
+    limit: u32,
+    cmd: alloc::vec::Vec<u32>,
+}
+
+impl InlineUpload {
+    pub fn new(words: usize) -> Self {
+        Self {
+            limit: (words.min(MAX_SUBMIT_WORDS).saturating_sub(12) * 4) as u32,
+            cmd: alloc::vec::Vec::new(),
         }
     }
-    Ok(())
+
+    /// Split a 3D box into depth-one inline writes. Validate the entire source
+    /// range first so a malformed final slice cannot trigger a partial upload.
+    pub fn upload_volume(
+        &mut self,
+        id: u32,
+        level: u32,
+        [x, y, z]: [u32; 3],
+        [width, height, depth]: [u32; 3],
+        pitch: u32,
+        layer_stride: u32,
+        texel: u32,
+        data: &[u8],
+        mut submit: impl FnMut(&[u32]) -> bool,
+    ) -> Result<()> {
+        let bytes = pitch.checked_mul(height).ok_or("volume pitch overflow")?;
+        let layer = if layer_stride == 0 { bytes } else { layer_stride };
+        if bytes == 0 || depth == 0 || layer < bytes || z.checked_add(depth).is_none()
+            || data.len() > MAX_TRANSFER
+            || layer.checked_mul(depth).map(|v| v as usize) != Some(data.len())
+        {
+            return Err("invalid volume stride");
+        }
+        for (index, slice) in data.chunks_exact(layer as usize).enumerate() {
+            self.upload_blocks(
+                id, level, [x, y, z + index as u32], [width, height],
+                pitch, texel, 1, &slice[..bytes as usize], &mut submit,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Source strides are in bytes per block row. VirGL boxes still use pixels,
+    /// including for mip tails smaller than one compression block.
+    pub fn upload_blocks(
+        &mut self,
+        id: u32,
+        level: u32,
+        [x, y, z]: [u32; 3],
+        [pixels, lines]: [u32; 2],
+        pitch: u32,
+        texel: u32,
+        block: u32,
+        data: &[u8],
+        mut submit: impl FnMut(&[u32]) -> bool,
+    ) -> Result<()> {
+        let limit = self.limit;
+        if !matches!(block, 1 | 4) || x % block != 0 || y % block != 0 {
+            return Err("invalid block alignment");
+        }
+        let width = pixels.div_ceil(block);
+        let height = lines.div_ceil(block);
+        if !(1..=16).contains(&texel) || texel > limit
+            || width == 0
+            || height == 0
+            || width.checked_mul(texel).is_none_or(|n| n > pitch)
+            || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
+            || x.checked_add(pixels).is_none()
+            || y.checked_add(lines).is_none()
+        {
+            return Err("invalid inline transfer");
+        }
+        let cmd = &mut self.cmd;
+        for left in (0..width).step_by((limit / texel) as usize) {
+            let w = (width - left).min(limit / texel);
+            let stride = w * texel;
+            for top in (0..height).step_by((limit / stride) as usize) {
+                let h = (height - top).min(limit / stride);
+                let len = h * stride;
+                cmd.resize(12 + len.div_ceil(4) as usize, 0u32);
+                cmd[..12].copy_from_slice(&[
+                    ((11 + len.div_ceil(4)) << 16) | 9,
+                    id,
+                    level,
+                    0,
+                    stride,
+                    len,
+                    x + left * block,
+                    y + top * block,
+                    z,
+                    (pixels - left * block).min(w.saturating_mul(block)),
+                    (lines - top * block).min(h.saturating_mul(block)),
+                    1,
+                ]);
+                // A shorter upload can reuse a previous nonzero final word.
+                if len % 4 != 0 {
+                    *cmd.last_mut().unwrap() = 0;
+                }
+                // SAFETY: the initialized payload is at least len bytes long.
+                let dst = unsafe {
+                    core::slice::from_raw_parts_mut(cmd[12..].as_mut_ptr().cast::<u8>(), len as usize)
+                };
+                for (row, line) in dst.chunks_exact_mut(stride as usize).enumerate() {
+                    let src = ((top + row as u32) * pitch + left * texel) as usize;
+                    line.copy_from_slice(&data[src..src + stride as usize]);
+                }
+                if !submit(cmd) {
+                    return Err("VirGL inline upload failed");
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Mesa selects its subcontext at the start of each command buffer. IDs
@@ -481,5 +610,18 @@ impl Blob {
 
     pub fn matches(self, words: &[u32]) -> bool {
         words == [2, 1, self.bytes, 0, self.id, 0]
+    }
+}
+
+/// Count up to eight 1024² textures or 1 MiB buffers per slot. Their
+/// combined size stays below a full 16M-texel image or 32 MiB buffer.
+/// Keep other resources and all shared mappings at their original charge.
+pub const FULL_CHARGE: u32 = 8;
+pub const RESOURCE_BUDGET: u32 = 512 * FULL_CHARGE;
+pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
+    match *desc {
+        [0, _, _, 1..=1_048_576, 1, 1, 1, 0, 0] if !shared => 1,
+        [2, _, _, 1..=1024, 1..=1024, 1, 1, _, 0 | 1] if !shared => 1,
+        _ => FULL_CHARGE,
     }
 }

@@ -17,6 +17,7 @@ __declspec(dllimport) int _wcsnicmp(const uint16_t *, const uint16_t *, size_t);
 __declspec(dllimport) int _strnicmp(const char *, const char *, size_t);
 __declspec(dllimport) int wmemcpy_s(uint16_t *, size_t, const uint16_t *, size_t);
 __declspec(dllimport) int strcpy_s(char *, size_t, const char *);
+__declspec(dllimport) size_t wcscspn(const uint16_t *, const uint16_t *);
 __declspec(dllimport) size_t strcspn(const char *, const char *);
 __declspec(dllimport) size_t strspn(const char *, const char *);
 __declspec(dllimport) int *_errno(void);
@@ -75,6 +76,10 @@ static int test_crt_strings(void) {
     if (piece != text + 7 || wcsnlen(piece, 2) != 2 || _wcsnicmp(piece, L"two", SIZE_MAX) ||
         wcstok_s(NULL, L":;", &next) || wcstok_s(text, NULL, &next))
         return 228;
+    if (wcscspn(L"abc", L"") != 3 || wcscspn(L"", L"ab") ||
+        wcscspn(L":abc", L"=:") || wcscspn(L"a\u20acb", L"\u20ac") != 1 ||
+        wcscspn(L"C:\\Test", L"/\\") != 2)
+        return 229;
     char name[5];
     if (strcpy_s(name, sizeof name, "Ab:c") || _strnicmp(name, "aBcd", 2) ||
         !_strnicmp(name, "aBcd", 3) || strcspn(name, ",:") != 2 ||

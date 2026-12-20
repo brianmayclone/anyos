@@ -35,13 +35,15 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
 }
 
 fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &'static str> {
-    // Preserve fixed images when possible. Windows' usual 4 MiB EXE base
-    // falls below the anyOS user load floor, so those images need fixups.
+    // WXE starts in a fresh page directory without a low identity map.
+    // inspect_pe already enforces a 64 KiB null guard and image alignment.
+    // A non-relocatable main EXE may occupy the remaining low interval,
+    // keeping the shared DLIB area and the existing DLL policy intact.
     let can_move = info.reloc_rva != 0 && info.reloc_size != 0;
     if !can_move {
-        if info.image_base < PROGRAM_LOAD_ADDR
-            || info.image_base + info.size_of_image as u64 > RUNTIME
-        {
+        let end = info.image_base + info.size_of_image as u64;
+        let low_exe = !info.is_dll && end <= crate::memory::user_vmap::DLIB_REGION_START;
+        if (!low_exe && info.image_base < PROGRAM_LOAD_ADDR) || end > RUNTIME {
             return Err("wxe: PE32 preferred base unavailable and no relocations");
         }
         return Ok(());
@@ -130,6 +132,7 @@ fn system(dll: &str) -> bool {
             | "oleacc.dll"
             | "combase.dll"
             | "bcrypt.dll"
+            | "bcryptprimitives.dll"
             | "msdelta.dll"
             | "rstrtmgr.dll"
             | "wtsapi32.dll"
@@ -161,7 +164,7 @@ fn link(
     pd: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
-    block: &mut Vec<u8>,
+    mut block: Option<&mut Vec<u8>>,
     exports: &BTreeMap<String, u32>,
     modules: &[modules::Module],
     missing: &mut usize,
@@ -212,6 +215,8 @@ fn link(
                 exports.get("LoadIconWithScaleDown").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
+            } else if dll == "shell32.dll" && raw == 0x8000_02a8 {
+                exports.get("IsUserAnAdmin").copied()
             } else if dll == "shlwapi.dll" && raw == 0x8000_00db {
                 exports.get("QISearch").copied()
             } else if dll == "oleaut32.dll" {
@@ -259,10 +264,33 @@ fn link(
                 .copied()
             } else if dll == "ws2_32.dll" {
                 match raw & 0x7fff_ffff {
+                    1 => exports.get("accept"),
+                    2 => exports.get("bind"),
+                    3 => exports.get("closesocket"),
+                    4 => exports.get("connect"),
+                    5 => exports.get("getpeername"),
+                    6 => exports.get("getsockname"),
+                    7 => exports.get("getsockopt"),
+                    8 => exports.get("htonl"),
+                    9 => exports.get("htons"),
+                    10 => exports.get("ioctlsocket"),
+                    11 => exports.get("inet_addr"),
+                    13 => exports.get("listen"),
+                    14 => exports.get("ntohl"),
+                    15 => exports.get("ntohs"),
+                    16 => exports.get("recv"),
+                    17 => exports.get("recvfrom"),
+                    18 => exports.get("select"),
+                    19 => exports.get("send"),
+                    20 => exports.get("sendto"),
+                    21 => exports.get("setsockopt"),
+                    22 => exports.get("shutdown"),
+                    23 => exports.get("socket"),
                     111 => exports.get("WSAGetLastError"),
                     112 => exports.get("WSASetLastError"),
                     115 => exports.get("WSAStartup"),
                     116 => exports.get("WSACleanup"),
+                    151 => exports.get("__WSAFDIsSet"),
                     _ => None,
                 }
                 .copied()
@@ -279,13 +307,27 @@ fn link(
                 }
                 // Keep the existing DLL/name pointer ABI. Each unresolved
                 // ordinal adds at most seven bytes ("#65535" plus NUL).
-                if symbol == 0 {
-                    symbol = TEB + block.len() as u64;
-                    let label = alloc::format!("#{}\0", raw as u16);
-                    block.extend_from_slice(label.as_bytes());
+                let slot = MISSING + *missing * 8;
+                let library = info.image_base + name as u64;
+                if let Some(block) = block.as_deref_mut() {
+                    if symbol == 0 {
+                        symbol = TEB + block.len() as u64;
+                        let label = alloc::format!("#{}\0", raw as u16);
+                        block.extend_from_slice(label.as_bytes());
+                    }
+                    word(block, slot, library);
+                    word(block, slot + 4, symbol);
+                } else {
+                    // The initial TEB is live. Check the user mapping and never
+                    // append strings beyond its original allocation. A null
+                    // name is the runtime's existing unnamed ordinal fallback.
+                    let record = (library | (symbol << 32)).to_le_bytes();
+                    if !crate::syscall::handlers::helpers::copy_to_user_bytes(
+                        TEB + slot as u64, &record, 8,
+                    ) {
+                        return Err(BAD);
+                    }
                 }
-                word(block, MISSING + *missing * 8, info.image_base + name as u64);
-                word(block, MISSING + *missing * 8 + 4, symbol);
                 let target = *exports.get("Wxe32Missing").ok_or(BAD)? + 5 * *missing as u32;
                 *missing += 1;
                 target
@@ -423,6 +465,7 @@ pub(super) fn load(
     mut info: PeImageInfo,
     path: &str,
     args: &str,
+    environment: Option<Vec<String>>,
 ) -> Result<super::super::LoadResult, &'static str> {
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
@@ -455,7 +498,7 @@ pub(super) fn load(
         pd,
         &data,
         &info,
-        &mut block,
+        Some(&mut block),
         &symbols,
         &modules,
         &mut missing,
@@ -474,7 +517,7 @@ pub(super) fn load(
             pd,
             &dll.data,
             m,
-            &mut block,
+            Some(&mut block),
             &symbols,
             &modules,
             &mut missing,
@@ -507,7 +550,7 @@ pub(super) fn load(
     );
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
-    let env = default_environment_entries(true);
+    let env = environment.unwrap_or_else(|| default_environment_entries(true));
     crt_vectors(&mut block, &image, args, &env)?;
     if command.len() >= WXE_MAX_STRING_BYTES
         || command.encode_utf16().count() * 2 >= WXE_MAX_STRING_BYTES
@@ -576,6 +619,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
+        pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
         teb_base: TEB,
@@ -625,8 +669,58 @@ pub(super) fn load(
     );
     Ok(super::super::LoadResult {
         entry: RUNTIME + rt.entry_rva as u64,
-        brk: align_up(info.image_base + info.size_of_image as u64, PAGE_SIZE),
+        brk: align_up(info.image_base + info.size_of_image as u64, PAGE_SIZE)
+            .max(PROGRAM_LOAD_ADDR),
         user_pages: pages,
         stack_top: stack - 4,
     })
+}
+
+/// Map a runtime-linked PE32 plug-in. The caller serializes load operations
+/// and invokes the resulting entry point from the Windows thread in ring 3.
+pub(crate) fn load_plugin32(
+    path: &str,
+    end: u64,
+    imports: &mut crate::syscall::windows::Pe32Imports,
+) -> Result<(WxeProcessModuleInit, u64), &'static str> {
+    use crate::fs::{permissions, vfs};
+    let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
+    let stat = vfs::lstat(path).map_err(|_| "wxe: plugin missing")?;
+    if stat.is_symlink || stat.file_type != crate::fs::file::FileType::Regular
+        || stat.size > 128 << 20
+        || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
+    {
+        return Err("wxe: PE32 plugin access denied");
+    }
+    let mut data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
+    let mut info = inspect_pe(&data, true)?;
+    if !info.i386 || !info.is_dll || info.size_of_image > 128 << 20
+        || info.tls_rva != 0 || info.tls_size != 0
+    {
+        return Err("wxe: unsupported PE32 plugin or static TLS");
+    }
+    rebase_at(&mut data, &mut info, align_up(end.max(0x3000_0000), 65536))?;
+    let base = info.image_base;
+    if base + u64::from(info.size_of_image) > RUNTIME
+        || (info.entry_rva != 0
+            && !tls::section_contains(&data, &info, info.entry_rva, 1, IMAGE_SCN_MEM_EXECUTE))
+    {
+        return Err(INVALID_ENTRY);
+    }
+    let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
+    if let Err(error) = link(pd, &data, &info, None, &imports.0, &[], &mut imports.1)
+        .and_then(|_| protect_pe_image(pd, &data, &info))
+    {
+        let size = u64::from(pages) * PAGE_SIZE;
+        crate::syscall::handlers::discard_process_pages(base, base + size);
+        crate::memory::vma::free_region64(pd, base, size);
+        return Err(error);
+    }
+    crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    let entry = if info.entry_rva == 0 { 0 } else { base + u64::from(info.entry_rva) };
+    Ok((WxeProcessModuleInit {
+        name: native_to_windows_image_path(path),
+        base,
+        size: info.size_of_image,
+    }, entry))
 }

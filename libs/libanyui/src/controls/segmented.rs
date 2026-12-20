@@ -4,11 +4,12 @@ use crate::control::{
 
 pub struct SegmentedControl {
     pub(crate) text_base: TextControlBase,
+    hover: crate::motion::Tween,
 }
 
 impl SegmentedControl {
     pub fn new(text_base: TextControlBase) -> Self {
-        Self { text_base }
+        Self { text_base, hover: Default::default() }
     }
 
     fn segment_count(&self) -> usize {
@@ -56,6 +57,11 @@ impl Control for SegmentedControl {
         ControlKind::SegmentedControl
     }
 
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let b = &self.text_base.base;
+        self.hover.advance(now, b.hovered && !b.disabled, if b.disabled { 0 } else { 96 })
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = &self.text_base.base;
         let ctx = prepare_render(b, ax, ay);
@@ -67,7 +73,7 @@ impl Control for SegmentedControl {
             return;
         }
 
-        let shell = crate::controls::chrome::neutral_palette(ctx.hovered, false, ctx.disabled);
+        let shell = crate::controls::chrome::button_palette(0, self.hover.value(ctx.hovered), 0, ctx.disabled);
         if ctx.focused && !ctx.disabled {
             crate::controls::chrome::draw_focus(surface, x, y, w, h, h / 2, shell);
         }

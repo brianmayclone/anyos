@@ -8,7 +8,49 @@ API void SetLastError(uint32_t);
 API int lstrlenA(const char *);
 API int lstrlenW(const uint16_t *);
 API __declspec(noreturn) void ExitProcess(uint32_t);
+#ifdef _M_IX86
+typedef uint16_t W;
+API W *lstrcpynW(W *, const W *, int);
+API W *lstrcatW(W *, const W *);
+API uint32_t GetVersion(void);
+API uint32_t GetWindowsDirectoryW(W *, uint32_t);
+__declspec(dllimport) int __cdecl wsprintfA(char *, const char *, ...);
+__declspec(dllimport) int __cdecl wsprintfW(W *, const W *, ...);
+API int IsWindow(unsigned);
+API unsigned CallWindowProcW(unsigned (__stdcall *)(unsigned, unsigned, unsigned, unsigned),
+                             unsigned, unsigned, unsigned, unsigned);
+typedef struct { unsigned icon, index, attrs; W name[260], type[80]; } FileInfo;
+API unsigned SHGetFileInfoW(const W *, unsigned, FileInfo *, unsigned, unsigned);
+
+static unsigned __stdcall procedure(unsigned a, unsigned b, unsigned c, unsigned d) {
+    return a + 2 * b + 3 * c + 4 * d;
+}
+
+static void legacy(void) {
+    W s[32] = {0};
+    char t[32];
+    if ((GetVersion() & 65535) != 10 || GetWindowsDirectoryW(s, 1) != 11 ||
+        GetWindowsDirectoryW(s, 32) != 10 || lstrlenW(s) != 10 || s[9] != 's')
+        ExitProcess(10);
+    if (lstrcpynW(s, L"abcdef", 4) != s || s[3] || lstrcatW(s, L"42") != s || s[4] != '2')
+        ExitProcess(11);
+    if (wsprintfA(t, "%s:%04X", "xyz", 10) != 8 || t[7] != 'A' || t[8])
+        ExitProcess(12);
+    if (wsprintfW(s, L"%s:%04d", L"xy", 22) != 7 || s[1] != 'y' || s[6] != '2' || s[7])
+        ExitProcess(13);
+    if (IsWindow(0) || CallWindowProcW(procedure, 1, 2, 3, 4) != 30)
+        ExitProcess(14);
+    FileInfo info;
+    if (!SHGetFileInfoW(L"C:\\Temp\\foo", 16, &info, sizeof info, 0x610) ||
+        lstrlenW(info.name) != 3 || info.name[0] != 'f' || !info.type[0])
+        ExitProcess(15);
+}
+#endif
+
 void mainCRTStartup(void) {
+#ifdef _M_IX86
+    legacy();
+#endif
     static const uint16_t pair[] = { 'A', 0xd83d, 0xde00, 0, 'x' };
     if (lstrlenA(0) || lstrlenA("") || lstrlenA("a\0b") != 1 || lstrlenA("\xc3\xa4") != 2)
         ExitProcess(1);

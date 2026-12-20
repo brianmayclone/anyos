@@ -47,6 +47,8 @@ pub enum CursorShape {
     ResizeNESW,
     Move,
     Hidden,
+    /// A client paints its own pointer but still needs absolute mouse events.
+    Transparent,
     /// Cursor for drags negotiated as `Copy` — arrow + small `+` badge.
     DragCopy,
     /// Cursor for drags negotiated as `Link` — arrow + small chain badge.
@@ -324,6 +326,12 @@ impl Desktop {
             return;
         }
 
+        if matches!(self.current_cursor, CursorShape::Transparent | CursorShape::Hidden) {
+            self.cursor_drawn = false;
+            self.prev_cursor_x = self.mouse_x;
+            self.prev_cursor_y = self.mouse_y;
+            return;
+        }
         let mx = self.mouse_x;
         let my = self.mouse_y;
         let stride = self.compositor.width() as usize;
@@ -417,6 +425,7 @@ impl Desktop {
         }
         self.current_cursor = shape;
         if !self.compositor.has_hw_cursor() {
+            self.damage_cursor();
             return;
         }
         match shape {
@@ -501,7 +510,7 @@ impl Desktop {
                     &HW_DRAG_NODROP,
                 );
             }
-            CursorShape::Hidden => {
+            CursorShape::Hidden | CursorShape::Transparent => {
                 // Define a 1x1 fully transparent cursor instead of CURSOR_SHOW(0).
                 // VMware host cursor integration ignores CURSOR_ON=0 and keeps
                 // showing the host pointer.  A transparent cursor tricks the host

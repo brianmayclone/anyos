@@ -198,6 +198,12 @@ impl JsExecutionState {
             .tick_with_budget(&self.dom, delta_ms, callback_budget)
     }
 
+    /// Process up to six additional short HTTP completions on a detached
+    /// worker before handing the document back to layout.
+    pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
+        self.runtime.tick_with_http_burst(&self.dom, delta_ms, callback_budget, 6)
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
         self.runtime.has_pending_js_work()
     }
@@ -492,6 +498,9 @@ fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
     content_height.max(viewport_height.max(1) as i32)
 }
 
+#[path = "../../libanyui/src/controls/scroll_metrics.rs"]
+mod scroll_metrics;
+
 /// A WebView renders HTML content inside a ScrollView using libanyui controls.
 ///
 /// Uses viewport-based tile rendering: only the visible area (plus a buffer zone)
@@ -522,9 +531,13 @@ pub struct WebView {
     /// Avoids re-parsing the same style attribute on every relayout.
     inline_style_cache: Vec<Option<Vec<css::Declaration>>>,
     /// Prepared flattened CSS rule set plus selector index.
-    prepared_stylesheets: Option<style::PreparedStylesheets>,
+    prepared_stylesheets: Option<Arc<style::PreparedStylesheets>>,
     pub images: ImageCache,
     viewport_width: i32,
+    /// Available line width after the native vertical gutter.
+    page_width: i32,
+    /// Scroll surface width. Never feed overflow back into percentage layout.
+    paint_width: i32,
     /// Viewport height in pixels (visible ScrollView area).
     viewport_height: u32,
     total_height_val: i32,
@@ -665,6 +678,8 @@ impl WebView {
             prepared_stylesheets: None,
             images: ImageCache::new(),
             viewport_width: w as i32,
+            page_width: w as i32,
+            paint_width: w as i32,
             viewport_height: h,
             total_height_val: 0,
             link_cb: None,
@@ -860,23 +875,25 @@ impl WebView {
             .any(|(f, w, i, _)| f == &lower && *w == weight && *i == italic)
     }
 
-    /// Return all `@font-face` rules across all stylesheets (inline + external + default).
-    pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
-        let mut result = Vec::new();
-        for sheet in &self.external_sheets {
-            for ff in &sheet.font_faces {
-                result.push(ff);
-            }
-        }
+    // Keep storage in completion order for last_stylesheet_imports and
+    // last_stylesheet_font_faces. Only the cascade needs document order.
+    fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
+        let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
+        sheets.push(&self.default_sheet);
+        sheets.extend(self.external_sheets.iter());
         for (media, sheet) in &self.inline_sheets {
-            if !media.matches(self.viewport_width, self.viewport_height as i32) {
-                continue;
-            }
-            for ff in &sheet.font_faces {
-                result.push(ff);
+            if media.matches(vw, vh) {
+                sheets.push(sheet);
             }
         }
-        result
+        sheets[1..].sort_by(|a,b| a.source_order.cmp(&b.source_order));
+        sheets
+    }
+
+    /// Return author font faces in document order.
+    pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
+        self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
+            .into_iter().skip(1).flat_map(|sheet| sheet.font_faces.iter()).collect()
     }
 
     /// Clear all cached external and inline stylesheets.
@@ -959,7 +976,9 @@ impl WebView {
                 let css_text = dom.text_content(i);
                 if !css_text.is_empty() {
                     let media = css::MediaList::parse(dom.attr(i, "media").unwrap_or(""));
-                    self.inline_sheets.push((media, css::parse_stylesheet(&css_text)));
+                    let mut sheet = css::parse_stylesheet(&css_text);
+                    sheet.source_order.extend_from_slice(&[i, usize::MAX]);
+                    self.inline_sheets.push((media, sheet));
                     inline_count += 1;
                 }
             }
@@ -1093,6 +1112,9 @@ impl WebView {
         if self.image_usage_cache_valid {
             return self.image_usage_cache.get(src).is_some_and(|entry| entry.requires_layout_refresh);
         }
+        if Self::generated_image_sources(&self.resolved_pseudo_styles).any(|(_, url)| url == src) {
+            return true;
+        }
         let Some(dom) = self.dom_val.as_ref() else {
             return false;
         };
@@ -1134,6 +1156,18 @@ impl WebView {
         self.image_usage_cache_valid = false;
     }
 
+    /// URLs used as generated content and their originating element IDs.
+    /// Hosts should fetch these at intrinsic size before sizing backgrounds.
+    pub fn generated_image_urls(&self) -> impl Iterator<Item = (usize, &str)> {
+        Self::generated_image_sources(&self.resolved_pseudo_styles)
+    }
+
+    fn generated_image_sources(styles: &style::PseudoStyles) -> impl Iterator<Item = (usize, &str)> {
+        styles.before.iter().enumerate()
+            .chain(styles.after.iter().enumerate())
+            .filter_map(|(id, style)| Some((id, style.as_ref()?.content_url.as_deref()?)))
+    }
+
     fn ensure_image_usage_cache(&mut self) {
         if self.image_usage_cache_valid {
             return;
@@ -1170,6 +1204,13 @@ impl WebView {
             if is_lazy {
                 entry.lazy_node_ids.push(node_id);
             }
+        }
+        // A generated image initially uses a placeholder size. Decoding
+        // changes its intrinsic dimensions even inside a fixed-size clip.
+        for (node_id, url) in Self::generated_image_sources(&self.resolved_pseudo_styles) {
+            let entry = self.image_usage_cache.entry(String::from(url)).or_default();
+            entry.requires_layout_refresh = true;
+            entry.node_ids.push(node_id);
         }
         self.image_usage_cache_valid = true;
     }
@@ -1454,7 +1495,7 @@ impl WebView {
             changed = true;
         }
         for (id, src, requested, frame) in core::mem::take(&mut self.waiting_frames) {
-            self.attach_child_frame(id, &src, &requested, frame);
+            self.complete_frame_navigation(id, &src, &requested, frame);
         }
         self.update_child_pixels() || changed
     }
@@ -1715,7 +1756,7 @@ impl WebView {
             None => return false,
         };
         let scroll_y = self.scroll_state_y();
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during rendering.
@@ -1748,6 +1789,8 @@ impl WebView {
             return;
         }
         self.viewport_width = w as i32;
+        self.page_width = self.viewport_width;
+        self.paint_width = self.page_width;
         self.viewport_height = h;
         self.prepared_stylesheets = None;
         self.keyframes_dirty = true;
@@ -1927,7 +1970,7 @@ impl WebView {
             None => return,
         };
 
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let scroll_y = self.scroll_state_y();
         let bg_color = if self.bg_color_cached != 0 {
@@ -2112,7 +2155,7 @@ impl WebView {
             Some(ref root) => root as *const LayoutBox,
             None => return false,
         };
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during render_scroll().
@@ -2870,7 +2913,7 @@ impl WebView {
     /// Select the whole document.
     pub fn select_all(&mut self) {
         let h = self.total_height_val.max(1);
-        let w = self.viewport_width.max(1);
+        let w = self.paint_width.max(1);
         let sel = renderer::TextSelectionPoints { ax: 0, ay: 0, fx: w, fy: h };
         if self.renderer.set_selection_points(sel) {
             self.repaint_from_cached_layout();
@@ -2995,6 +3038,9 @@ impl WebView {
 
     fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
         let Some(id) = self.mouse_target(hit) else { return true };
+        if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
+            return false;
+        }
         self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false))
     }
 
@@ -3476,6 +3522,19 @@ impl WebView {
         doc_x: i32,
         doc_y: i32,
     ) -> Option<(usize, bool)> {
+        Self::hit_test_path(bx, offset_x, offset_y, doc_x, doc_y, None)
+    }
+
+    // Collect clipped ancestors on the winning paint path, inside out. Layout
+    // remains on the UI thread even while the worker has the entire DOM.
+    fn hit_test_path(
+        bx: &LayoutBox,
+        offset_x: i32,
+        offset_y: i32,
+        doc_x: i32,
+        doc_y: i32,
+        mut overflow: Option<&mut Vec<usize>>,
+    ) -> Option<(usize, bool)> {
         // A hidden overlay must not intercept clicks on visible siblings.
         // Opacity alone, unlike visibility, does not disable pointer events.
         if bx.visibility_hidden {
@@ -3492,16 +3551,22 @@ impl WebView {
             return None;
         }
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
-        for child in bx.paint_children().rev() {
-            if let Some((id, fixed)) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
-                return Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)));
+        let child_hit = bx.paint_children().rev().find_map(|child| {
+            Self::hit_test_path(child, cx, cy, doc_x, doc_y, overflow.as_deref_mut())
+        });
+        let (id, fixed) = if let Some(hit) = child_hit {
+            hit
+        } else if inside && !bx.pointer_events_none {
+            (bx.node_id?, false)
+        } else {
+            return None;
+        };
+        if bx.overflow_hidden {
+            if let (Some(path), Some(node)) = (overflow, bx.node_id) {
+                path.push(node);
             }
         }
-        if inside && !bx.pointer_events_none {
-            return bx.node_id.map(|id| (id, bx.is_fixed && bx.opacity > 0));
-        }
-
-        None
+        Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)))
     }
 
     /// Read the text content of a form control by its control_id.
@@ -3549,11 +3614,13 @@ impl WebView {
 
     fn find_form_for_node_in_dom(dom: &dom::Dom, node_id: usize) -> Option<usize> {
         if let Some(form_attr) = dom.attr(node_id, "form") {
-            for id in 0..dom.nodes.len() {
-                if dom.tag(id) == Some(dom::Tag::Form) && dom.attr(id, "id") == Some(form_attr) {
-                    return Some(id);
-                }
+            // An explicit association supersedes ancestry even if it is invalid.
+            if form_attr.is_empty() {
+                return None;
             }
+            return (0..dom.nodes.len())
+                .find(|&id| dom.attr(id, "id") == Some(form_attr))
+                .filter(|&id| dom.tag(id) == Some(dom::Tag::Form));
         }
 
         let mut cur = Some(node_id);
@@ -3579,17 +3646,62 @@ impl WebView {
             None => return Vec::new(),
         };
 
-        // Collect all form controls that are descendants of this form.
+        // A hidden input may have no layout box. Walk the document in tree
+        // order (including external form owners), consulting native widgets
+        // only for live edited values. Detached nodes are absent from this walk.
+        let controls: BTreeMap<_, _> = self
+            .renderer
+            .form_controls
+            .iter()
+            .map(|fc| (fc.node_id, fc))
+            .collect();
         let mut data = Vec::new();
-        for fc in &self.renderer.form_controls {
-            if Self::find_form_for_node_in_dom(dom, fc.node_id) != Some(form_id) {
+        let mut stack = alloc::vec![0];
+        while let Some(id) = stack.pop() {
+            let tag = dom.tag(id);
+            if matches!(tag, Some(dom::Tag::Template | dom::Tag::Datalist)) {
                 continue;
             }
-
-            let name = dom.attr(fc.node_id, "name").unwrap_or("");
-            if name.is_empty() {
+            let children = &dom.get(id).children;
+            if tag == Some(dom::Tag::Fieldset) && dom.attr(id, "disabled").is_some() {
+                // Only the first legend is exempt from a fieldset's disabled state.
+                if let Some(&legend) = children
+                    .iter()
+                    .find(|&&c| dom.tag(c) == Some(dom::Tag::Legend))
+                {
+                    stack.push(legend);
+                }
                 continue;
             }
+            stack.extend(children.iter().rev().copied());
+            if !matches!(
+                tag,
+                Some(dom::Tag::Input | dom::Tag::Button | dom::Tag::Textarea | dom::Tag::Select)
+            ) {
+                continue;
+            }
+            let name = dom.attr(id, "name").unwrap_or("");
+            if name.is_empty()
+                || dom.attr(id, "disabled").is_some()
+                || Self::find_form_for_node_in_dom(dom, id) != Some(form_id)
+            {
+                continue;
+            }
+            let kind = dom.attr(id, "type").unwrap_or("");
+            let is_hidden = tag == Some(dom::Tag::Input) && kind.eq_ignore_ascii_case("hidden");
+            let is_submitter = id == node_id
+                && (tag == Some(dom::Tag::Button)
+                    || (tag == Some(dom::Tag::Input) && kind.eq_ignore_ascii_case("submit")));
+            if is_hidden || is_submitter {
+                data.push((
+                    String::from(name),
+                    String::from(dom.attr(id, "value").unwrap_or("")),
+                ));
+                continue;
+            }
+            let Some(fc) = controls.get(&id) else {
+                continue;
+            };
 
             match fc.kind {
                 FormFieldKind::TextInput | FormFieldKind::Password | FormFieldKind::Number => {
@@ -3692,10 +3804,6 @@ impl WebView {
                         data.push((String::from(name), String::from(val)));
                     }
                 }
-                FormFieldKind::Hidden => {
-                    let val = dom.attr(fc.node_id, "value").unwrap_or("");
-                    data.push((String::from(name), String::from(val)));
-                }
                 FormFieldKind::Textarea => {
                     if fc.control_id == 0 {
                         continue;
@@ -3768,21 +3876,6 @@ impl WebView {
             }
         }
 
-        if matches!(
-            dom.tag(node_id),
-            Some(dom::Tag::Input) | Some(dom::Tag::Button)
-        ) {
-            if let Some(name) = dom.attr(node_id, "name") {
-                if !name.is_empty()
-                    && data
-                        .iter()
-                        .all(|(existing_name, _)| existing_name.as_str() != name)
-                {
-                    let value = dom.attr(node_id, "value").unwrap_or("");
-                    data.push((String::from(name), String::from(value)));
-                }
-            }
-        }
         data
     }
 
@@ -3824,10 +3917,16 @@ impl WebView {
     /// Scroll the innermost vertical overflow region on the hit path. Only
     /// the topmost element participates, so a dialog shields the page below.
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
-        let Some(mut id) = self.hit_test_node_document(x, y) else { return false };
-        let Some(dom) = self.dom_val.as_ref() else { return false };
         let Some(root) = self.layout_root.as_ref() else { return false };
-        loop {
+        let mut path = Vec::new();
+        let Some((hit, _)) = Self::hit_test_path(root, 0, 0, x, y, Some(&mut path)) else {
+            return false;
+        };
+        if self.dom_val.is_some() && self.dispatch_frame_scroll(hit, x, y, pixels) {
+            return true;
+        }
+        let Some(root) = self.layout_root.as_ref() else { return false };
+        for id in path {
             let scrollable = self.resolved_styles_cache.get(id).is_some_and(|s| {
                 matches!(s.overflow_y, style::OverflowVal::Auto | style::OverflowVal::Scroll)
             });
@@ -3837,7 +3936,11 @@ impl WebView {
                         let extent = if child.overflow_hidden { child.height } else { child.subtree_bottom };
                         child.y.saturating_add(extent)
                     }).max().unwrap_or(0);
-                    let limit = bottom.saturating_sub(bx.height).max(0);
+                    // Child coordinates already include the start padding.
+                    // Preserve the end padding when reaching the final line.
+                    let limit = bottom.saturating_add(bx.padding.bottom)
+                        .saturating_add(bx.border_bottom_width)
+                        .saturating_sub(bx.height).max(0);
                     let top = bx.scroll_top.saturating_add(pixels).clamp(0, limit);
                     if top != bx.scroll_top {
                         let left = bx.scroll_left;
@@ -3848,9 +3951,8 @@ impl WebView {
                     }
                 }
             }
-            let Some(parent) = dom.nodes.get(id).and_then(|n| n.parent) else { return false };
-            id = parent;
         }
+        false
     }
 
     // Child coordinates in the display list and control hit regions both
@@ -4786,7 +4888,7 @@ impl WebView {
             target_node,
             content_width,
             &self.images,
-            self.viewport_width,
+            self.page_width,
             parent_box.height,
         );
         if !self.scroll_offsets.is_empty() {
@@ -4912,7 +5014,7 @@ impl WebView {
             child_node,
             content_width,
             &self.images,
-            self.viewport_width,
+            self.page_width,
             parent_box.height,
         );
         if !self.scroll_offsets.is_empty() {
@@ -5099,8 +5201,14 @@ impl WebView {
         }
 
         layout::compute_subtree_bottom(&mut root);
-        self.total_height_val =
-            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
+        let height = document_height(dom, styles, &root, self.viewport_height);
+        if self.available_page_width(height) != self.page_width {
+            // A gutter change invalidates every line, not just this subtree.
+            self.layout_root = Some(root);
+            return false;
+        }
+        self.paint_width = document_paint_width(dom, styles, &root, self.page_width);
+        self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -5131,8 +5239,14 @@ impl WebView {
         }
 
         layout::compute_subtree_bottom(&mut root);
-        self.total_height_val =
-            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
+        let height = document_height(dom, styles, &root, self.viewport_height);
+        if self.available_page_width(height) != self.page_width {
+            // A gutter change invalidates every line, not just this subtree.
+            self.layout_root = Some(root);
+            return false;
+        }
+        self.paint_width = document_paint_width(dom, styles, &root, self.page_width);
+        self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -5148,7 +5262,7 @@ impl WebView {
             self.content_view.set_color(bg_color);
         }
         self.bg_color_cached = bg_color;
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
@@ -5159,7 +5273,7 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        self.js_runtime.update_geometry(root, dom.nodes.len());
+        self.js_runtime.update_geometry(root, dom.nodes.len(), styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -5174,7 +5288,7 @@ impl WebView {
 
     fn render_cached_geometry(&mut self) {
         let Some(root) = self.layout_root.as_ref() else { return };
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let bg_color = self.bg_color_cached;
         // Cached-style relayouts can change geometry, so a paint-only refresh
@@ -5223,6 +5337,12 @@ impl WebView {
         pseudo_styles: &style::PseudoStyles,
     ) {
         self.resolved_styles_cache = Arc::clone(styles);
+        if self.image_usage_cache_valid
+            && !Self::generated_image_sources(&self.resolved_pseudo_styles)
+                .eq(Self::generated_image_sources(pseudo_styles))
+        {
+            self.invalidate_image_usage_cache();
+        }
         self.resolved_pseudo_styles.clone_from(pseudo_styles);
         self.resolved_styles_viewport_width = self.viewport_width;
         self.resolved_styles_viewport_height = self.viewport_height;
@@ -5233,23 +5353,8 @@ impl WebView {
         if !self.keyframes_dirty {
             return;
         }
-        self.keyframes.clear();
-        for kf in &self.default_sheet.keyframes {
-            self.keyframes.push(kf.clone());
-        }
-        for sheet in &self.external_sheets {
-            for kf in &sheet.keyframes {
-                self.keyframes.push(kf.clone());
-            }
-        }
-        for (media, sheet) in &self.inline_sheets {
-            if !media.matches(self.viewport_width, self.viewport_height as i32) {
-                continue;
-            }
-            for kf in &sheet.keyframes {
-                self.keyframes.push(kf.clone());
-            }
-        }
+        self.keyframes = self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
+            .into_iter().flat_map(|sheet| sheet.keyframes.iter().cloned()).collect();
         self.keyframes_dirty = false;
     }
 
@@ -5409,15 +5514,8 @@ impl WebView {
         self.layout_root = None;
         let layout_budget = self.layout_budget_for_document(d);
         let style_budget = self.style_budget_for_document(d);
-        let mut root = layout::layout_with_budget(
-            d,
-            &styles,
-            &mut pseudo_styles,
-            self.viewport_width,
-            self.viewport_height as i32,
-            &self.images,
-            layout_budget,
-            style_budget,
+        let mut root = self.layout_page(
+            d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
@@ -5483,6 +5581,33 @@ impl WebView {
         }
     }
 
+    // A dialog inserted beyond the progressive style or layout budget may
+    // itself prevent scrolling. Complete the document before the next paint.
+    fn inserted_dialog(&self, dom: &dom::Dom, first_new: usize, changes: &[js::DomMutation]) -> bool {
+        let promoted = changes.iter().filter_map(|m| match m {
+            js::DomMutation::SetAttribute { node_id, name, .. } if name == "role" || name == "open" => {
+                self.js_runtime.resolve_style_node(*node_id).filter(|id| *id < first_new)
+            }
+            _ => None,
+        });
+        (first_new..dom.nodes.len()).chain(promoted).any(|id| {
+            let dialog = dom.attr(id, "role").is_some_and(|role| {
+                role.eq_ignore_ascii_case("dialog") || role.eq_ignore_ascii_case("alertdialog")
+            }) || (dom.tag(id) == Some(dom::Tag::Dialog) && dom.attr(id, "open").is_some());
+            if !dialog || dom.attr(id, "hidden").is_some() {
+                return false;
+            }
+            let mut current = id;
+            while let Some(parent) = dom.get(current).parent {
+                if dom.tag(parent) == Some(dom::Tag::Template) {
+                    return false;
+                }
+                current = parent;
+            }
+            current == 0
+        })
+    }
+
     fn flush_pending_mutations(&mut self, dom: &mut dom::Dom) -> MutationImpact {
         let impact = self.classify_pending_mutations();
         let mut pending_mutations = self.js_runtime.mutations.clone();
@@ -5497,7 +5622,14 @@ impl WebView {
             self.invalidate_image_usage_cache();
         }
         self.extract_scroll_offsets();
+        let first_new = dom.nodes.len();
         let id_map = self.js_runtime.apply_mutations(dom);
+        let impact = if self.deferred_full_layout_pending && self.inserted_dialog(dom, first_new, &pending_mutations) {
+            self.clear_deferred_layout_state();
+            MutationImpact::LayoutRestyle
+        } else {
+            impact
+        };
         for m in &mut pending_mutations {
             let style_id = match m {
                 js::DomMutation::SetStyleProperty { node_id, .. } => {
@@ -5549,6 +5681,12 @@ impl WebView {
                 if let Some(root) = self.layout_root.as_mut() {
                     Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
                     Self::apply_paint_only_mutations_to_layout(&pending_mutations, root);
+                    if pending_mutations.iter().any(|m| matches!(m,
+                        js::DomMutation::SetStyleProperty { property, .. }
+                            if property.eq_ignore_ascii_case("opacity")))
+                    {
+                        self.renderer.sync_control_opacity(root);
+                    }
                     Self::apply_form_state_mutations_to_layout(dom, &pending_mutations, root);
                 }
 
@@ -5675,6 +5813,42 @@ impl WebView {
 
     /// Synchronous geometry reads require current styles and layout. The
     /// child document may perform many such reads before the next composite.
+    fn available_page_width(&self, height: i32) -> i32 {
+        if !self.headless && self.viewport_height > 4 && height > self.viewport_height as i32 {
+            (self.viewport_width - scroll_metrics::BAR_EXTENT as i32).max(1)
+        } else {
+            self.viewport_width.max(1)
+        }
+    }
+
+    /// Keep window dimensions stable for resize checks and media queries.
+    /// Reuse the last gutter on long pages. Only a change in vertical
+    /// overflow requires a second layout, and neither pass paints here.
+    fn layout_page(
+        &mut self,
+        dom: &dom::Dom,
+        styles: &[style::ComputedStyle],
+        pseudo: &mut style::PseudoStyles,
+        layout_budget: Option<i32>,
+        style_budget: Option<usize>,
+    ) -> LayoutBox {
+        let layout = |width, pseudo: &mut style::PseudoStyles| {
+            layout::layout_with_budget(
+                dom, styles, pseudo, width, self.viewport_height as i32,
+                &self.images, layout_budget, style_budget,
+            )
+        };
+        let mut root = layout(self.page_width, pseudo);
+        let width = self.available_page_width(document_height(dom, styles, &root, self.viewport_height));
+        if width != self.page_width {
+            self.page_width = width;
+            drop(root);
+            root = layout(width, pseudo);
+        }
+        self.paint_width = document_paint_width(dom, styles, &root, width);
+        root
+    }
+
     fn layout_document(
         &mut self,
         d: &dom::Dom,
@@ -5734,19 +5908,9 @@ impl WebView {
         #[cfg(feature = "host")]
         let style_start = std::time::Instant::now();
         if self.prepared_stylesheets.is_none() {
-            let mut all_sheets: Vec<&css::Stylesheet> =
-                Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
-            all_sheets.push(&self.default_sheet);
-            for sheet in &self.external_sheets {
-                all_sheets.push(sheet);
-            }
-            for (media, sheet) in &self.inline_sheets {
-                if media.matches(vw, vh) {
-                    all_sheets.push(sheet);
-                }
-            }
+            let all_sheets = self.ordered_sheets(vw, vh);
             self.prepared_stylesheets =
-                Some(style::PreparedStylesheets::prepare(&all_sheets, vw, vh));
+                Some(Arc::new(style::PreparedStylesheets::prepare(&all_sheets, vw, vh)));
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         let style_budget = self.style_budget_for_document(d);
@@ -5857,15 +6021,8 @@ impl WebView {
         let layout_start_ms = anyos_std::sys::uptime_ms();
         #[cfg(feature = "host")]
         let layout_start = std::time::Instant::now();
-        let mut root = layout::layout_with_budget(
-            d,
-            &styles,
-            &mut pseudo_styles,
-            self.viewport_width,
-            self.viewport_height as i32,
-            &self.images,
-            layout_budget,
-            style_budget,
+        let mut root = self.layout_page(
+            d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.
         if !self.scroll_offsets.is_empty() {
@@ -5910,7 +6067,7 @@ impl WebView {
         if !paint {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles);
-            self.js_runtime.update_geometry(&root, d.nodes.len());
+            self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
         }
@@ -5926,7 +6083,7 @@ impl WebView {
         }
 
         // Set content view height to document height.
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
@@ -5986,7 +6143,7 @@ impl WebView {
             debug_heap_pos()
         );
 
-        self.js_runtime.update_geometry(&root, d.nodes.len());
+        self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }
@@ -6454,10 +6611,70 @@ fn overflow_box(root: &LayoutBox, node_id: usize) -> Option<&LayoutBox> {
     root.children.iter().find_map(|child| overflow_box(child, node_id))
 }
 
+/// Permit wide, in-flow desktop containers to extend the native scroll surface.
+/// Fixed overlays, off-canvas menus and overflow-clipped descendants do not
+/// determine the page width. Tiles span the full surface, so bound allocation.
+fn document_paint_width(
+    dom: &dom::Dom,
+    styles: &[style::ComputedStyle],
+    root: &LayoutBox,
+    available: i32,
+) -> i32 {
+    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_x, style::OverflowVal::Hidden)) {
+        return available.max(1);
+    }
+    fn visit(b: &LayoutBox, parent_x: i32, available: i32, right: &mut i32) {
+        if b.is_out_of_flow || b.is_fixed || b.visibility_hidden {
+            return;
+        }
+        let x = parent_x.saturating_add(b.x);
+        if b.node_id.is_some() && b.width > available && b.height > 0 && x >= 0 && x < available {
+            *right = (*right).max(x.saturating_add(b.width));
+        }
+        if !b.overflow_hidden {
+            for child in &b.children {
+                visit(child, x, available, right);
+            }
+        }
+    }
+    let mut right = available;
+    visit(root, 0, available, &mut right);
+    right.min(available.max(4096)).max(1)
+}
+
 /// The root overflow applies to the viewport. For HTML documents with
 /// visible root overflow the browser propagates the body's overflow instead.
 /// A clipped desktop or full-screen application must not grow scrollbars
 /// when an off-screen child moves beyond the viewport.
+fn viewport_style<'a>(dom: &dom::Dom, styles: &'a [style::ComputedStyle]) -> Option<&'a style::ComputedStyle> {
+    use style::OverflowVal;
+    let html = dom.find_html().and_then(|id| styles.get(id));
+    html.filter(|s| {
+        !matches!(s.overflow_x, OverflowVal::Visible) ||
+        !matches!(s.overflow_y, OverflowVal::Visible)
+    }).or_else(|| dom.find_body().and_then(|id| styles.get(id)))
+}
+
+// A full-viewport fixed modal owns wheel input. Keep the outer native
+// ScrollView stationary so it forwards wheel events to the modal canvas.
+// A smaller, hidden or non-modal overlay must not disable page scrolling.
+fn viewport_modal(dom: &dom::Dom, bx: &LayoutBox, width: i32, height: i32) -> bool {
+    if !bx.subtree_has_viewport_positioned || bx.opacity == 0 {
+        return false;
+    }
+    if bx.is_fixed && !bx.visibility_hidden && bx.x <= 0 && bx.y <= 0
+        && bx.x.saturating_add(bx.width) >= width && bx.y.saturating_add(bx.height) >= height
+        && bx.node_id.is_some_and(|id| {
+            dom.attr(id, "aria-modal").is_some_and(|s| s.eq_ignore_ascii_case("true"))
+                && (dom.tag(id) == Some(dom::Tag::Dialog)
+                    || matches!(dom.attr(id, "role"), Some("dialog" | "alertdialog")))
+        })
+    {
+        return true;
+    }
+    bx.children.iter().any(|child| viewport_modal(dom, child, width, height))
+}
+
 fn document_height(
     dom: &dom::Dom,
     styles: &[style::ComputedStyle],
@@ -6465,12 +6682,9 @@ fn document_height(
     viewport_height: u32,
 ) -> i32 {
     use style::OverflowVal;
-    let html = dom.find_html().and_then(|id| styles.get(id));
-    let source = html.filter(|s| {
-        !matches!(s.overflow_x, OverflowVal::Visible) ||
-        !matches!(s.overflow_y, OverflowVal::Visible)
-    }).or_else(|| dom.find_body().and_then(|id| styles.get(id)));
-    if source.is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden)) {
+    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden))
+        || viewport_modal(dom, root, root.width, viewport_height as i32)
+    {
         return viewport_height.max(1) as i32;
     }
     calc_total_height(root)
@@ -6497,6 +6711,11 @@ fn calc_total_height(root: &LayoutBox) -> i32 {
 fn child_total_height(bx: &LayoutBox, parent_y: i32) -> i32 {
     let abs_y = parent_y + bx.y;
     let bottom = abs_y + bx.height;
+    // Clipped descendants belong to the nested scroll area. Counting
+    // them again makes the outer document move at the inner boundary.
+    if bx.overflow_hidden {
+        return bottom;
+    }
     let mut max = bottom;
     for child in &bx.children {
         if child.is_fixed {
@@ -6993,6 +7212,34 @@ mod tests {
     }
 
     #[test]
+    fn hidden_controls_follow_tree_order_and_disabled_fieldsets() {
+        let mut wv = WebView::new(800, 600);
+        wv.set_html_no_js(
+            r#"<form id="lookup">
+                <fieldset disabled>
+                    <legend><input type="hidden" name="a" value="first"></legend>
+                    <legend><input type="hidden" name="skip" value="second"></legend>
+                    <input type="hidden" name="skip" value="disabled">
+                </fieldset>
+                <input type="hidden" name="skip" form="missing">
+                <input type="hidden" name="skip" disabled>
+                <template><input type="hidden" name="skip"></template>
+                <datalist><input type="hidden" name="skip"></datalist>
+                <button id="submit" name="a" value="go">Go</button>
+                <div style="display:none"><input type="HIDDEN" name="a" value="last"></div>
+            </form>
+            <input form="lookup" type="hidden" name="external">"#,
+        );
+        let submit = find_node_by_id(wv.dom().unwrap(), "submit");
+        let data = wv.collect_form_data_for_node(submit);
+        let pairs: Vec<_> = data.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            pairs,
+            [("a", "first"), ("a", "go"), ("a", "last"), ("external", "")]
+        );
+    }
+
+    #[test]
     fn controls_can_be_associated_with_form_attribute() {
         let mut wv = WebView::new(800, 600);
         wv.set_url("https://example.test/");
@@ -7066,6 +7313,31 @@ mod tests {
             let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
             assert!(matches!(bx.form_field, Some(FormFieldKind::TextInput)));
             assert_eq!(bx.styled_search_input(), id != "plain", "{id}");
+        }
+    }
+
+    #[test]
+    fn block_textarea_keeps_resolved_width() {
+        let mut view = WebView::new_headless(900, 547);
+        view.set_html_no_js(r#"<style>
+            section {width:420px}
+            textarea {display:block; box-sizing:border-box; padding:4px; border:2px solid teal}
+            #fill {width:100%}
+            #part {width:calc(50% - 10px)}
+            #bound {width:100%; max-width:320px}
+            #grow {flex:1; min-width:0}
+        </style><body><section>
+          <textarea id=fill name=q rows=1></textarea>
+          <textarea id=part></textarea>
+          <textarea id=bound></textarea>
+          <div style="display:flex"><textarea id=grow></textarea><div style="width:60px"></div></div>
+        </section></body>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let root = view.layout_root_ref().unwrap();
+        for (id, width) in [("fill", 420), ("part", 200), ("bound", 320), ("grow", 360)] {
+            let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
+            assert_eq!(bx.width, width, "{id}");
         }
     }
 
@@ -7154,6 +7426,27 @@ mod tests {
         assert_eq!(view.current_scroll_offsets_for_node(modal), (200, 0));
         assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
         assert!(!view.scroll_overflow_at(40, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, -600));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
+    }
+
+    #[test]
+    fn wheel_scrolls_retained_overflow_while_script_worker_owns_document() {
+        let mut view = WebView::new_headless(500, 300);
+        view.set_html_no_js(r#"<body>
+            <div style="position:fixed;top:0;left:0;width:400px;height:300px;overflow:auto">
+              <div id="first" style="height:450px"></div>
+              <div id="last" style="height:50px"></div>
+            </div></body>"#);
+        let first = find_node_by_id(view.dom().unwrap(), "first");
+        let last = find_node_by_id(view.dom().unwrap(), "last");
+        let worker = view.take_js_execution_state().unwrap();
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
+        assert!(!view.scroll_overflow_at(470, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, 600));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
+        view.finish_js_execution_state(worker);
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
         assert!(view.scroll_overflow_at(40, 280, -600));
         assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
     }
@@ -7249,3 +7542,29 @@ strong, b { font-weight: bold; }
 em, i { font-style: italic; }
 marquee { display: inline-block; overflow: hidden; white-space: nowrap; }
 ";
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn link_completion_order_does_not_change_style_precedence() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_dom_only(r#"<link id="a" rel="stylesheet" href="a.css">
+        <style>div {width:140px;height:40px}</style>
+        <link id="b" rel="stylesheet" href="b.css"><div id="target"></div>"#);
+    let node = |name| {
+        let d = view.dom().unwrap();
+        (0..d.nodes.len()).find(|&n| d.attr(n, "id") == Some(name)).unwrap()
+    };
+    let (a, b, target) = (node("a"), node("b"), node("target"));
+    for (path, rule) in [
+        (alloc::vec![b, usize::MAX], "div {width:180px}"),
+        (alloc::vec![a, usize::MAX], "div {width:90px;height:10px}"),
+        (alloc::vec![b, 0, usize::MAX], "div {width:160px}"),
+    ] {
+        let mut sheet = css::parse_stylesheet(rule);
+        sheet.source_order = path;
+        view.add_parsed_stylesheet(sheet);
+    }
+    view.relayout();
+    let (_, _, w, h) = view.node_bounds(target).unwrap();
+    assert_eq!((w, h), (180, 40));
+}

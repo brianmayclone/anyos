@@ -842,17 +842,39 @@ pub extern "C" fn anyui_create_control(kind: u32, text: *const u8, text_len: u32
 #[no_mangle]
 pub extern "C" fn anyui_add_child(parent: ControlId, child: ControlId) {
     let st = state();
-    // Set parent on child
-    if let Some(c) = st.controls.iter_mut().find(|c| c.id() == child) {
-        c.set_parent(parent);
+    let Some(index) = control::find_idx(&st.controls, child) else { return };
+    let Some(destination) = control::find_idx(&st.controls, parent) else { return };
+    let old = st.controls[index].parent_id();
+    if old == parent || child == parent {
+        return;
     }
-    // Add to parent's children list
-    if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
-        // A newly created control already starts dirty. Attaching it to a
-        // live window must schedule the scan even without a dirty transition.
-        st.needs_repaint = true;
-        p.add_child(child);
+    // A standalone leaf cannot already contain the destination. For a
+    // subtree, reject cycles before disconnecting it from the old parent.
+    if !st.controls[index].base().children.is_empty() {
+        let mut up = destination;
+        let mut remaining = st.controls.len();
+        loop {
+            if remaining == 0 { return; }
+            remaining -= 1;
+            let ancestor = st.controls[up].parent_id();
+            if ancestor == child {
+                return;
+            }
+            if ancestor == 0 {
+                break;
+            }
+            let Some(next) = control::find_idx(&st.controls, ancestor) else { return };
+            up = next;
+        }
     }
+    if let Some(previous) = control::find_idx(&st.controls, old) {
+        st.controls[previous].remove_child(child);
+        invalidate_removed_children(st, old);
+    }
+    st.controls[index].set_parent(parent);
+    st.controls[index].base_mut().dirty = true;
+    st.controls[destination].add_child(child);
+    st.needs_repaint = true;
     mark_needs_layout();
 }
 
@@ -4062,6 +4084,15 @@ pub extern "C" fn anyui_set_fullscreen_capable(win_id: ControlId, auto_enter: u3
     }
 }
 
+/// Ask the compositor to restore this window's saved bounds.
+#[no_mangle]
+pub extern "C" fn anyui_exit_fullscreen(win_id: ControlId) {
+    let st = state();
+    if let Some(wi) = st.windows.iter().position(|&w| w == win_id) {
+        compositor::exit_fullscreen(st.channel_id, st.comp_windows[wi].window_id);
+    }
+}
+
 /// Get fullscreen info from the last EVT_FULLSCREEN_ENTER event.
 /// Returns: out[0] = width, out[1] = height, out[2] = stride, out[3] = fb_ptr.
 /// Returns 1 if in fullscreen, 0 if not.
@@ -4093,11 +4124,13 @@ pub extern "C" fn anyui_set_cursor_visible(win_id: ControlId, visible: u32) {
     let st = state();
     if let Some(wi) = st.windows.iter().position(|&w| w == win_id) {
         let comp_win_id = st.comp_windows[wi].window_id;
-        // 0xFF = hidden cursor shape, 0 = default arrow
-        let shape = if visible != 0 { 0u32 } else { 0xFF };
+        // A software cursor keeps absolute input. Hidden requests pointer lock.
+        let shape = match visible { 0 => 0xFF, 2 => 0xFE, _ => 0 };
         let cmd: [u32; 5] = [0x1018, comp_win_id, shape, 0, 0];
         crate::syscall::evt_chan_emit(st.channel_id, &cmd);
-        st.current_cursor = shape;
+        // A custom canvas reports the standard arrow on mouse motion.
+        // Preserve the override while that same client area is hovered.
+        st.current_cursor = if shape == 0xFE { 0 } else { shape };
     }
 }
 

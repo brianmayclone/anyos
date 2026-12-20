@@ -13,12 +13,25 @@ Everyone on the allowed subnet can see published screenshots. The viewer
 has no login. Set `ANYOS_VM_PREVIEW=0` for tests with private screen content
 and for performance runs that must avoid capture overhead.
 
-Visible dashboards poll every 500 ms. Each guest captures at most twice
-per second across all viewers and skips busy monitor cycles. An unchanged
-desktop republishes every two seconds to keep the live indicator current.
-Hidden tabs stop polling. Capture pauses six seconds after the last viewer
-stops polling. Reload open tabs and start new test guests to pick up changes
-to the browser and publisher respectively.
+The overview refreshes every 500 ms. Open a desktop to request up to
+15 frames per second for that machine. On Linux hosts with Pillow, FFmpeg
+and NVIDIA NVENC, the publisher starts one H.264 encoder shared across
+viewers of that guest. The browser uses Media Source Extensions to play
+400 ms fragmented MP4 segments. The short rolling playlist lives in the
+private runtime directory. The web service never launches an encoder or
+opens a monitor connection.
+
+Set `ANYOS_VM_VIDEO=0` on a launcher to disable video encoding. When the
+encoder is unavailable, Pillow can publish JPEG snapshots at up to 8 Hz
+in the detail view. Without Pillow the publisher uses PNG snapshots.
+Capture skips busy monitor cycles and backs off on slow hosts. Actual
+rates depend on the guest, network and decoder. Use `ANYOS_VM_PREVIEW=0`
+for measurements that require zero capture work.
+
+Hidden tabs stop polling. A focus request expires after 1.5 seconds and
+capture pauses six seconds after the last visible viewer stops polling.
+An unchanged snapshot is republished every two seconds. Reload open tabs
+and start new test guests to pick up browser and publisher changes.
 
 The compatibility harness starts publishing at login. Standalone QEMU
 launchers can publish without changing their existing monitor or input
@@ -48,7 +61,8 @@ process only. Both the compatibility harness and standalone monitor use it.
 ANYOS_VM_PREVIEW_LABEL='AXE/Aegis' python3 tests/compat/axe_guest.py --aegis
 ```
 
-The label consists of a group and a run name separated by one slash. Each
+The label consists of a group and a run name separated by one slash.
+Spaces immediately around the slash are ignored (`Group / Test` and `Group/Test` are equivalent). Each
 part starts with an ASCII letter or digit and allows letters, digits,
 spaces, periods, underscores and hyphens up to 48 characters. Invalid
 labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.

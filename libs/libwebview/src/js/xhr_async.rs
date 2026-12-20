@@ -1,0 +1,298 @@
+//! XHR and fetch transport crosses the worker boundary. JS objects never do.
+use super::{
+    get_bridge,
+    http::{Prepared, Reply},
+};
+use alloc::{
+    boxed::Box,
+    rc::Rc,
+    sync::{Arc, Weak},
+    vec::Vec,
+};
+use core::{
+    cell::RefCell,
+    ptr,
+    sync::atomic::{AtomicBool, AtomicPtr, Ordering},
+};
+use libjs::{JsValue, Vm};
+
+const MAX_PENDING: usize = 256;
+
+/// Single producer, single consumer. A null result on completion is a
+/// transport failure. Aborting drops the receiver, even during a fetch.
+#[derive(Default)]
+struct Response {
+    ready: AtomicBool,
+    reply: AtomicPtr<Reply>,
+}
+
+impl Response {
+    fn take(&self) -> Option<Reply> {
+        let reply = self.reply.swap(ptr::null_mut(), Ordering::AcqRel);
+        if reply.is_null() {
+            return None;
+        }
+        // SAFETY: run publishes exactly one Box. swap transfers exclusive
+        // ownership to the first consumer, including cleanup after abort.
+        Some(*unsafe { Box::from_raw(reply) })
+    }
+}
+
+impl Drop for Response {
+    fn drop(&mut self) {
+        drop(self.take());
+    }
+}
+
+/// A validated transport operation. Dropping an unstarted job delivers
+/// an error if its owning request is still waiting for a result.
+pub struct XhrJob {
+    request: Option<Prepared>,
+    response: Weak<Response>,
+}
+
+impl XhrJob {
+    pub fn url(&self) -> &str {
+        self.request.as_ref().unwrap().url()
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.response.strong_count() != 0
+    }
+
+    pub fn run(mut self) {
+        if self.is_live() {
+            let reply = self.request.take().and_then(Prepared::run);
+            if let (Some(slot), Some(reply)) = (self.response.upgrade(), reply) {
+                slot.reply
+                    .store(Box::into_raw(Box::new(reply)), Ordering::Release);
+            }
+        }
+    }
+}
+
+impl Drop for XhrJob {
+    fn drop(&mut self) {
+        if let Some(slot) = self.response.upgrade() {
+            slot.ready.store(true, Ordering::Release);
+        }
+    }
+}
+
+// Only the document loop owns these JS references. The network worker
+// receives a validated request and a weak reference to its response slot.
+pub(super) enum Target {
+    Xhr(JsValue),
+    Fetch(JsValue),
+}
+
+impl Target {
+    pub(super) fn complete(self, vm: &mut Vm, reply: Option<Reply>) -> JsValue {
+        match self {
+            Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
+            Self::Fetch(promise) => super::fetch::complete(vm, promise, reply),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Queue {
+    pending: Rc<RefCell<Vec<(Target, Arc<Response>)>>>,
+    submit: fn(XhrJob),
+}
+
+impl Queue {
+    pub(super) fn new(submit: fn(XhrJob)) -> Self {
+        Self {
+            pending: Rc::new(RefCell::new(Vec::new())),
+            submit,
+        }
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        !self.pending.borrow().is_empty()
+    }
+
+    pub(super) fn submit(&self, target: Target, request: Option<Prepared>) -> bool {
+        if self.pending.borrow().len() >= MAX_PENDING {
+            return false;
+        }
+        let slot = Arc::new(Response::default());
+        let job = XhrJob {
+            request,
+            response: Arc::downgrade(&slot),
+        };
+        self.pending.borrow_mut().push((target, slot));
+        if job.request.is_some() {
+            (self.submit)(job);
+        }
+        true
+    }
+
+    pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
+        let mut pending = self.pending.borrow_mut();
+        let index = pending
+            .iter()
+            .position(|(_, slot)| slot.ready.load(Ordering::Acquire))?;
+        let (target, slot) = pending.remove(index);
+        Some((target, slot.take()))
+    }
+}
+
+pub(super) fn queue(vm: &mut Vm) -> Option<Queue> {
+    get_bridge(vm)?.http_get.as_ref()?.xhr.clone()
+}
+
+pub(super) fn cancel(vm: &mut Vm) {
+    if let Some(queue) = queue(vm) {
+        queue
+            .pending
+            .borrow_mut()
+            .retain(|(target, _)| !matches!(target, Target::Xhr(xhr) if xhr.strict_eq(&vm.current_this)));
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+    use crate::{
+        html,
+        js::{JsRuntime, ScriptResponse},
+    };
+
+    #[test]
+    fn short_transport_bursts_leave_room_for_due_timers() {
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |_| Some(ScriptResponse {
+            status: 204,
+            ..Default::default()
+        }));
+        rt.set_xhr_worker(XhrJob::run);
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            window.results = 0;
+            window.timers = 0;
+            for (let i=0; i<20; ++i) fetch('/ok').then(() => window.results++);
+            for (let i=0; i<5; ++i) setTimeout(() => window.timers++, 0);
+        "#)]);
+        assert_eq!(rt.tick_with_budget(&dom, 16, 1), 1);
+        assert_eq!(rt.tick_with_http_burst(&dom, 16, 4, 6), 10);
+        assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "9,2");
+        assert_eq!(rt.tick_with_budget(&dom, 16, 4), 4);
+        assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "11,4");
+    }
+
+    #[test]
+    fn fetch_runs_off_thread_and_settles_only_on_the_document_loop() {
+        std::thread_local! {
+            static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
+        }
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |req| {
+            assert!(!req.url.ends_with("/stale"));
+            Some(ScriptResponse {
+                status: 404,
+                body: b"missing".to_vec(),
+                ..Default::default()
+            })
+        });
+        rt.set_xhr_worker(|job| WORK.with(|q| q.borrow_mut().push(job)));
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "";
+            fetch("/missing").then(r => { window.log += r.status; return r.text(); })
+                .then(body => window.log += body);
+            fetch("https://other.test/denied").catch(() => window.log += "C");
+            fetch("/dropped").catch(() => window.log += "D");
+        "#)]);
+        let mut jobs = WORK.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(jobs.len(), 3);
+        drop(jobs.pop());
+        std::thread::spawn(move || {
+            for job in jobs {
+                job.run();
+            }
+        }).join().unwrap();
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "");
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "404missing");
+        rt.tick_with_budget(&dom, 16, 2);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "404missingCD");
+        rt.eval_with_dom("fetch('/stale')", &dom);
+        rt.reset();
+        WORK.with(|q| {
+            let job = q.borrow_mut().pop().unwrap();
+            assert!(!job.is_live());
+            job.run();
+        });
+        assert!(!rt.has_pending_js_work());
+    }
+
+    #[test]
+    fn xhr_delivers_only_to_the_live_request_on_its_document_loop() {
+        std::thread_local! {
+            static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
+        }
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |req| {
+            assert!(!req.url.ends_with("/stale"));
+            Some(ScriptResponse {
+                status: 200,
+                body: b"ok".to_vec(),
+                ..Default::default()
+            })
+        });
+        rt.set_xhr_worker(|job| WORK.with(|q| q.borrow_mut().push(job)));
+        rt.execute_script_sources(
+            &dom,
+            url,
+            &[String::from(
+                r#"
+            window.log = "";
+            function get(url, asyncFlag) {
+                const x = new XMLHttpRequest();
+                x.open("GET", url, asyncFlag);
+                x.onload = () => window.log += x.responseText;
+                x.onerror = () => window.log += "E";
+                x.send();
+                return x;
+            }
+            get("/sync", false);
+            var first = get("/stale", true);
+            first.abort();
+            var second = get("/stale", true);
+            second.open("GET", "/other");
+            get("/live", true);
+            get("https://other.test/denied", true);
+        "#,
+            )],
+        );
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "ok");
+        let jobs = WORK.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(jobs.len(), 4);
+        std::thread::spawn(move || {
+            for job in jobs {
+                job.run();
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "ok");
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "okok");
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "okokE");
+        rt.eval_with_dom("get('/stale', true)", &dom);
+        rt.reset();
+        WORK.with(|q| {
+            let job = q.borrow_mut().pop().unwrap();
+            assert!(!job.is_live());
+            job.run();
+        });
+        assert!(!rt.has_pending_js_work());
+    }
+}

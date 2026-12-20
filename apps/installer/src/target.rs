@@ -4,7 +4,7 @@
 extern crate alloc;
 use alloc::{format, string::String};
 
-const MIN_SECTORS: u64 = 256 * 1024 * 1024 / 512;
+const MIN_SECTORS: u64 = 2 * 1024 * 1024 * 1024 / 512;
 pub const RECORD_SIZE: usize = 64;
 pub const MAX_DEVICES: usize = 256;
 
@@ -17,7 +17,20 @@ pub struct DiskEntry {
     pub size_sectors: u64,
     pub label: String,
     pub upgrade_candidate: bool,
+    #[cfg(target_os = "none")]
+    pub efi: Option<libvolume::table::installer::Destination>,
     pub blank_header: bool,
+}
+
+fn disk_label() -> &'static str {
+    #[cfg(target_os = "none")]
+    {
+        anyos_std::i18n::t("Disk")
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        "Disk"
+    }
 }
 
 impl DiskEntry {
@@ -36,27 +49,43 @@ impl DiskEntry {
                 .filter(|c| !c.is_control())
                 .collect(),
             upgrade_candidate: false,
+            #[cfg(target_os = "none")]
+            efi: None,
             blank_header: false,
         }
     }
 
     pub fn name(&self) -> String {
         match self.partition_index {
-            Some(part) => format!("Disk {}  ·  Partition {}", self.disk_id, part as u16 + 1),
-            None => format!("Disk {}", self.disk_id),
+            Some(part) => format!(
+                "{} {}  ·  Partition {}",
+                disk_label(),
+                self.disk_id,
+                part as u16 + 1
+            ),
+            None => format!("{} {}", disk_label(), self.disk_id),
         }
     }
 
     pub fn size(&self) -> String {
-        if self.size_sectors >= 2 * 1024 * 1024 {
-            let tenths = self.size_sectors * 10 / (2 * 1024 * 1024);
+        let size = self.size_sectors;
+        #[cfg(target_os = "none")]
+        let size = self.efi.map_or(size, |e| {
+            e.sectors - libvolume::table::installer::ESP_SECTORS
+        });
+        if size >= 2 * 1024 * 1024 {
+            let tenths = size * 10 / (2 * 1024 * 1024);
             format!("{}.{} GiB", tenths / 10, tenths % 10)
         } else {
-            format!("{} MiB", self.size_sectors / 2048)
+            format!("{} MiB", size / 2048)
         }
     }
 
     pub fn supports_corefs(&self) -> bool {
+        #[cfg(target_os = "none")]
+        if self.efi.is_some() {
+            return false;
+        }
         !self.upgrade_candidate
             && self.partition_index.is_none()
             && self.size_sectors >= MIN_SECTORS + 128 * 2048

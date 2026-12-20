@@ -75,6 +75,43 @@ _Static_assert(sizeof(struct Startup) == 408 && offsetof(struct Startup, vendor)
 _Static_assert(sizeof(struct Info) == 48, "ADDRINFOW64");
 #endif
 static unsigned references;
+#ifndef WXE_HOST_TEST
+#include "win32/winsock32.h"
+#endif
+
+#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+// Winsock events are ordinary unnamed manual-reset events. Keep the handle
+// pointer-sized so socket and non-socket waiters can share the dispatcher.
+IMPORT uintptr_t CreateEventW(void *, int, int, const Unit *);
+IMPORT int ResetEvent(uintptr_t);
+IMPORT int CloseHandle(uintptr_t);
+IMPORT unsigned WaitForMultipleObjectsEx(unsigned, const uintptr_t *, int, unsigned, int);
+
+uintptr_t WSACreateEvent(void) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return 0;
+    }
+    return CreateEventW(NULL, 1, 0, NULL);
+}
+
+int WSASetEvent(uintptr_t event) { return SetEvent(event); }
+int WSAResetEvent(uintptr_t event) { return ResetEvent(event); }
+int WSACloseEvent(uintptr_t event) { return CloseHandle(event); }
+
+unsigned WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int all,
+                                  unsigned timeout, int alertable) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return UINT32_MAX;
+    }
+    if (!count || count > 64 || !events) {
+        SetLastError(WSAEINVAL);
+        return UINT32_MAX;
+    }
+    return WaitForMultipleObjectsEx(count, events, all, timeout, alertable);
+}
+#endif
 
 int API WSAGetLastError(void) { return (int)GetLastError(); }
 void API WSASetLastError(int error) { SetLastError(error); }
@@ -117,6 +154,9 @@ int API WSACleanup(void) {
         }
     } while (!__atomic_compare_exchange_n(&references, &n, n - 1, 0, __ATOMIC_RELAXED,
                                           __ATOMIC_RELAXED));
+#ifndef WXE_HOST_TEST
+    if (n == 1) close_endpoints();
+#endif
     return 0;
 }
 
@@ -438,4 +478,203 @@ int API GetAddrInfoW(const Unit *node, const Unit *service, const struct Info *h
     int status = resolve(node, service, hints, result);
     SetLastError(status);
     return status;
+}
+
+// The resolver accepts ASCII DNS labels, numeric addresses and service
+// names. ADDRINFOA and ADDRINFOW have identical pointer and size fields.
+static int widen_ascii(Unit *out, const char *input, size_t cap) {
+    for (size_t i = 0; i < cap; ++i) {
+        unsigned char c = input[i];
+        if (c > 127) return 0;
+        out[i] = c;
+        if (!c) return 1;
+    }
+    return 0;
+}
+
+int API getaddrinfo(const char *node, const char *service, const struct Info *hints,
+                    struct Info **result) {
+    Unit host[255], port[32];
+    int status;
+    if (!result) {
+        status = WSAEFAULT;
+    } else {
+        *result = NULL;
+        if (!__atomic_load_n(&references, __ATOMIC_RELAXED))
+            status = WSANOTINITIALISED;
+        else if (node && !widen_ascii(host, node, sizeof host / sizeof *host))
+            status = WSAHOST_NOT_FOUND;
+        else if (service && !widen_ascii(port, service, sizeof port / sizeof *port))
+            status = WSATYPE_NOT_FOUND;
+        else
+            status = resolve(node ? host : NULL, service ? port : NULL, hints, result);
+        // Each canonical name lives after its sockaddr in the same allocation.
+        // Narrow forward in place so the two variants can share cleanup.
+        for (struct Info *item = *result; item; item = item->next) {
+            if (!item->canon) continue;
+            char *name = (char *)item->canon;
+            size_t i = 0;
+            while (item->canon[i]) {
+                name[i] = (char)item->canon[i];
+                ++i;
+            }
+            name[i] = 0;
+        }
+    }
+    SetLastError(status);
+    return status;
+}
+
+void API freeaddrinfo(struct Info *info) {
+    FreeAddrInfoW(info);
+}
+
+#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+// Winsock owns this per-thread result until the next legacy lookup. Keep
+// aliases and addresses in the same allocation as the returned HOSTENT.
+IMPORT unsigned FlsAlloc(void (*)(void *));
+IMPORT int FlsFree(unsigned);
+IMPORT void *FlsGetValue(unsigned);
+IMPORT int FlsSetValue(unsigned, void *);
+IMPORT int GetComputerNameW(Unit *, unsigned *);
+struct HostEntry {
+    char *name, **aliases;
+    int16_t type, length;
+    uint8_t **addresses;
+};
+_Static_assert(offsetof(struct HostEntry, addresses) == 24, "HOSTENT64");
+
+struct HostBuffer {
+    struct HostEntry entry;
+    char *aliases[1];
+    uint8_t *addresses[2];
+    uint8_t ip[4];
+    char name[255];
+    char dotted[16];
+};
+
+static void free_host(void *buffer) {
+    if (buffer)
+        HeapFree(GetProcessHeap(), 0, buffer);
+}
+
+static struct HostBuffer *host_buffer(void) {
+    static unsigned key = UINT32_MAX;
+    unsigned slot = __atomic_load_n(&key, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX) {
+        unsigned fresh = FlsAlloc(free_host);
+        if (fresh == UINT32_MAX)
+            return NULL;
+        if (__atomic_compare_exchange_n(&key, &slot, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else
+            FlsFree(fresh);
+    }
+    struct HostBuffer *buffer = FlsGetValue(slot);
+    if (buffer)
+        return buffer;
+    buffer = HeapAlloc(GetProcessHeap(), 8, sizeof *buffer);
+    if (buffer && !FlsSetValue(slot, buffer)) {
+        free_host(buffer);
+        return NULL;
+    }
+    return buffer;
+}
+
+// The by-value in_addr already has its octets in network order in memory.
+// Keep the result independent of gethostbyname in the calling thread.
+char *API inet_ntoa(uint32_t address) {
+    struct HostBuffer *buffer = host_buffer();
+    if (!buffer) {
+        SetLastError(10055); // WSAENOBUFS
+        return NULL;
+    }
+    Unit value[16];
+    Unit *end = format4(value, (const uint8_t *)&address);
+    *end = 0;
+    for (Unit *p = value; p <= end; ++p)
+        buffer->dotted[p - value] = (char)*p;
+    return buffer->dotted;
+}
+
+struct HostEntry *gethostbyname(const char *node) {
+    struct Info hints = {.family = INET};
+    Unit host[255];
+    struct Info *list = NULL;
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return NULL;
+    }
+    if (!node || !*node) {
+        unsigned count = 255;
+        if (!GetComputerNameW(host, &count) || count >= 255) {
+            SetLastError(WSAHOST_NOT_FOUND);
+            return NULL;
+        }
+        host[count] = 0;
+    } else if (!widen_ascii(host, node, 255)) {
+        SetLastError(WSAHOST_NOT_FOUND);
+        return NULL;
+    }
+    if (GetAddrInfoW(host, NULL, &hints, &list))
+        return NULL;
+    struct HostBuffer *buffer = host_buffer();
+    if (!buffer) {
+        freeaddrinfo(list);
+        SetLastError(10055); // WSAENOBUFS
+        return NULL;
+    }
+    unsigned i = 0;
+    do {
+        buffer->name[i] = (char)host[i];
+    } while (buffer->name[i++]);
+    for (i = 0; i < 4; ++i)
+        buffer->ip[i] = list->addr[4 + i];
+    freeaddrinfo(list);
+    buffer->addresses[0] = buffer->ip;
+    buffer->addresses[1] = NULL;
+    buffer->aliases[0] = NULL;
+    buffer->entry = (struct HostEntry){buffer->name, buffer->aliases, INET, 4, buffer->addresses};
+    SetLastError(0);
+    return &buffer->entry;
+}
+#endif
+
+// Legacy numbers-and-dots syntax. Only the final field may occupy more
+// than one octet. Keep getaddrinfo's numeric-host parser independent.
+uint32_t API inet_addr(const char *text) {
+    if (!text || !*text) return UINT32_MAX;
+    if (*text == ' ' && !text[1]) return 0;
+    uint32_t address = 0;
+    for (unsigned index = 0; index < 4; ++index) {
+        unsigned base = 10;
+        if (*text == '0') {
+            base = 8;
+            if (text[1] == 'x' || text[1] == 'X') {
+                base = 16;
+                text += 2;
+            }
+        }
+        const char *start = text;
+        uint32_t value = 0;
+        for (;; ++text) {
+            unsigned c = (unsigned char)*text, digit;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if ((c | 32) >= 'a' && (c | 32) <= 'f') digit = (c | 32) - 'a' + 10;
+            else break;
+            if (digit >= base || value > (UINT32_MAX - digit) / base) return UINT32_MAX;
+            value = value * base + digit;
+        }
+        if (start == text) return UINT32_MAX;
+        if (*text == '.') {
+            if (value > 255) return UINT32_MAX;
+            address |= value << (24 - index * 8);
+            ++text;
+            continue;
+        }
+        if (*text && *text != ' ' && (*text < '\t' || *text > '\r')) return UINT32_MAX;
+        if (value > (UINT32_MAX >> (index * 8))) return UINT32_MAX;
+        return __builtin_bswap32(address | value);
+    }
+    return UINT32_MAX;
 }

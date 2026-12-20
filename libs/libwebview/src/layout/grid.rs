@@ -259,6 +259,26 @@ pub fn layout_grid(
             total_cols,
             available_width,
             col_gap,
+            |widths| {
+                // A row-spanning logo still contributes to its single column.
+                // Measure only intrinsic tracks, once per item, before fr sizing.
+                for item in &items {
+                    if item.span_cols != 1 || item.placed_col >= widths.len() {
+                        continue;
+                    }
+                    let col = item.placed_col;
+                    let id = item.node_id;
+                    let width = match col_templates.get(col).unwrap_or(auto_col) {
+                        GridTrackSize::Auto | GridTrackSize::MaxContent =>
+                            super::flex::measure_max_content(dom, styles, pseudo, id, images, viewport_w),
+                        GridTrackSize::MinContent =>
+                            super::measure_min_content(dom, styles, pseudo, id, images, viewport_w),
+                        _ => continue,
+                    };
+                    let (_, right, _, left) = super::resolve_margins(&styles[id], available_width);
+                    widths[col] = widths[col].max(width.saturating_add(left).saturating_add(right));
+                }
+            },
         )
     };
 
@@ -472,8 +492,10 @@ pub fn layout_grid(
             // Do NOT use translate_box (recursive) — flatten() accumulates
             // parent offsets naturally, so only the item's own x/y needs to
             // be set.  translate_box would shift descendants twice.
-            bx.x = x + x_offset;
-            bx.y = y + y_offset;
+            // Track coordinates are relative to the content box. LayoutBox
+            // coordinates are relative to the parent's outer border edge.
+            bx.x = parent.border_left_width + parent.padding.left + x + x_offset;
+            bx.y = parent.border_top_width + parent.padding.top + y + y_offset;
 
             parent.children.push(bx);
         }
@@ -547,7 +569,8 @@ fn relayout_subgrid_columns_if_needed(
         && style.height_calc.is_none()
         && style.aspect_ratio <= 0
     {
-        bx.height = content_h + bx.padding.bottom + bx.border_width;
+        bx.height = content_h + bx.padding.top + bx.padding.bottom
+            + bx.border_top_width + bx.border_bottom_width;
         let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
         if let Some(max_h) = style.max_height {
             let max_outer = if is_border_box {
@@ -639,7 +662,8 @@ fn relayout_subgrid_rows_if_needed(
         && style.height_calc.is_none()
         && style.aspect_ratio <= 0
     {
-        bx.height = content_h + bx.padding.bottom + bx.border_width;
+        bx.height = content_h + bx.padding.top + bx.padding.bottom
+            + bx.border_top_width + bx.border_bottom_width;
         let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
         if let Some(max_h) = style.max_height {
             let max_outer = if is_border_box {
@@ -1057,6 +1081,7 @@ fn resolve_col_widths(
     total_cols: usize,
     container_width: i32,
     col_gap: i32,
+    measure_intrinsic: impl FnOnce(&mut [i32]),
 ) -> Vec<i32> {
     let mut widths: Vec<i32> = Vec::with_capacity(total_cols);
 
@@ -1122,6 +1147,12 @@ fn resolve_col_widths(
     }
 
     // Distribute free space to fr tracks.
+    if fr_total > 0 && (0..total_cols).any(|i| matches!(track_for(i),
+        GridTrackSize::Auto | GridTrackSize::MinContent | GridTrackSize::MaxContent))
+    {
+        measure_intrinsic(&mut widths);
+        fixed_total = widths.iter().copied().fold(0i32, i32::saturating_add);
+    }
     let free = (available - fixed_total).max(0);
     if fr_total > 0 {
         for i in 0..total_cols {

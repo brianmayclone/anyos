@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 DXGI discovery and offscreen Direct3D resources. Explicit adapter
 // enumeration and presentation require additional DXGI interfaces.
+#include "graphics_stats.h"
 #include <stdint.h>
 #include <stddef.h>
 #include "dxgi_surface.h"
@@ -20,6 +21,24 @@ enum {
     POINTER = 0x80004003, NO_INTERFACE = 0x80004002, NO_MEMORY = 0x8007000e,
     INVALID_CALL = 0x887a0001, NOT_FOUND = 0x887a0002, UNSUPPORTED = 0x887a0004,
 };
+// All supported formats use four raw bytes per pixel. Only typed clears and
+// presentation interpret their channel order. D2D still requires BGRA8.
+enum {
+    DX_RGBA8 = 28, DX_RGBA8_SRGB = 29, DX_BGRA8 = 87, DX_BGRX8 = 88,
+    DX_BGRA8_SRGB = 91, DX_BGRX8_SRGB = 93,
+};
+static unsigned dx_linear_format(unsigned format) {
+    switch (format) {
+        case DX_RGBA8_SRGB: return DX_RGBA8;
+        case DX_BGRA8_SRGB: return DX_BGRA8;
+        case DX_BGRX8_SRGB: return DX_BGRX8;
+        default: return format;
+    }
+}
+static int dx_color_format(unsigned format) {
+    format = dx_linear_format(format);
+    return format == DX_RGBA8 || format == DX_BGRA8 || format == DX_BGRX8;
+}
 static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid object = {0xaec22fb8,0x76f3,0x4639,{0x9b,0xe0,0x28,0xeb,0x43,0xa6,0x7a,0x2e}};
 static const Guid factory = {0x7b7166ec,0x21c7,0x44ae,{0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69}};
@@ -144,7 +163,7 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
     *out = NULL;
     if (!desc || !desc->width || !desc->height || desc->width > 8192 || desc->height > 8192)
         return INVALID_CALL;
-    if (desc->format != 87 || desc->samples != 1 || desc->quality)
+    if (!dx_color_format(desc->format) || desc->samples != 1 || desc->quality)
         return UNSUPPORTED;
     unsigned pitch = (desc->width * 4 + 63) & ~63u;
     CpuSurface *s = HeapAlloc(GetProcessHeap(), 8, sizeof(*s) + (size_t)pitch * desc->height);

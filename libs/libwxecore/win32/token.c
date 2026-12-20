@@ -10,6 +10,7 @@ extern void free(void *);
 static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
 #else
 typedef uint8_t u8;
+DISPATCH_IMPORT u32 WxeCurrentProcessQuery(uintptr_t);
 DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
 DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
@@ -101,8 +102,8 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     if (process != UINTPTR_MAX && !wxe_call(0x2dd, process, 1, 0, 0))
         return 0;
 #else
-    if (process != UINTPTR_MAX)
-        return error(6);
+    if (process != UINTPTR_MAX && !WxeCurrentProcessQuery(process))
+        return 0;
 #endif
     if (!(rights & 10) || (rights & ~0x2000au))
         return error(5);
@@ -157,6 +158,46 @@ static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
     out[2] = kind;
     out[3] = number;
 }
+typedef struct {
+    u16 length, maximum;
+    u16 *buffer;
+} TokenString;
+
+u32 WIN(RtlFormatCurrentUserKeyPath, 4) RtlFormatCurrentUserKeyPath(TokenString *path) {
+    if (!path) return 0xc000000d;
+    *path = (TokenString){0};
+    u32 identity;
+    if (!wxe_rpc_thread_identity(&identity) && !WxeCurrentPrincipal(&identity))
+        return 0xc0000022;
+    // Match TokenUser's local S-1-22-1-uid identity, including UID zero.
+    static const u16 prefix[] = L"\\Registry\\User\\S-1-22-1-";
+    u16 reversed[5];
+    unsigned count = 0, uid = identity & 65535;
+    do {
+        reversed[count++] = '0' + uid % 10;
+        uid /= 10;
+    } while (uid);
+    u16 *buffer = sid_alloc(sizeof prefix + 2 * count);
+    if (!buffer) return 0xc0000017;
+    unsigned n = 0;
+    while (prefix[n]) {
+        buffer[n] = prefix[n];
+        ++n;
+    }
+    while (count) buffer[n++] = reversed[--count];
+    buffer[n] = 0;
+    path->length = 2 * n;
+    path->maximum = path->length + 2;
+    path->buffer = buffer;
+    return 0;
+}
+
+void WIN(RtlFreeUnicodeString, 4) RtlFreeUnicodeString(TokenString *path) {
+    if (!path) return;
+    if (path->buffer) sid_free(path->buffer);
+    *path = (TokenString){0};
+}
+
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);
@@ -874,6 +915,43 @@ static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, 
     return 1;
 }
 
+// A pseudo-handle names the current process with full query access.
+// Other handles require an object-specific READ_CONTROL check. Never
+// substitute the caller's ownership or a null ACL for those objects.
+u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 info,
+        void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
+    if (descriptor) *descriptor = NULL;
+    if (owner) *owner = NULL;
+    if (group) *group = NULL;
+    if (dacl) *dacl = NULL;
+    if (sacl) *sacl = NULL;
+    if (!object) return 6;
+    if (!descriptor || !info) return 87;
+    if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
+    u32 identity, caller;
+    if (!WxeCurrentPrincipal(&identity) ||
+        (wxe_rpc_thread_identity(&caller) && caller != identity)) return 5;
+
+    u32 *sd = sid_alloc(20 + (info == 3 ? 32 : 16));
+    if (!sd) return 8;
+    sd[0] = 0x80000001; // revision 1, self-relative
+    sd[1] = sd[2] = sd[3] = sd[4] = 0;
+    u32 *next = sd + 5;
+    if (info & 1) {
+        sd[1] = 20;
+        sid(next, 22, 1, identity & 65535);
+        if (owner) *owner = next;
+        next += 4;
+    }
+    if (info & 2) {
+        sd[2] = (u32)(next - sd) * 4;
+        sid(next, 22, 2, identity >> 16);
+        if (group) *group = next;
+    }
+    *descriptor = sd;
+    return 0;
+}
+
 int WIN(GetSecurityDescriptorOwner, 12)
 GetSecurityDescriptorOwner(WxeDescriptor *d, void **out, int *inferred) {
     return sd_query(d, 0, NULL, out, inferred);
@@ -1034,3 +1112,10 @@ int WIN(GetUserProfileDirectoryW, 12) GetUserProfileDirectoryW(uintptr_t handle,
     return 1;
 }
 #endif
+
+int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
+    u32 admins[4];
+    int member = 0;
+    sid(admins, 5, 32, 544);
+    return CheckTokenMembership(0, (const u8 *)admins, &member) && member;
+}

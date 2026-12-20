@@ -197,6 +197,49 @@ impl Plan {
     }
 }
 
+/// A signature alone does not establish that an extent is a data partition.
+/// For GPT the table decoder marks every non-basic GUID and every attributed
+/// entry protected. MBR types must match the filesystem being resized.
+pub fn resize_candidate(p: table::Part, gpt: bool, fs: &str) -> bool {
+    !p.active
+        && !p.protected
+        && match fs {
+            "exFAT" => {
+                if gpt {
+                    p.kind == 0xbd
+                } else {
+                    p.kind == 0x07
+                }
+            }
+            "CoreFS" => {
+                if gpt {
+                    p.kind == 0xbd
+                } else {
+                    p.kind == 0xcf
+                }
+            }
+            _ => false,
+        }
+}
+
+const NOT_DATA: &str = "Resize requires a matching, unprotected exFAT or CoreFS data partition.";
+
+fn data_is_exfat(d: &impl Disk, p: table::Part, gpt: bool) -> Result<bool> {
+    if p.sectors < 9 {
+        return Err(NOT_DATA);
+    }
+    let boot = read(d, p.start, 1)?;
+    let exfat = &boot[3..11] == b"EXFAT   ";
+    let corefs = &read(d, p.start + 8, 1)?[..8] == b"COREFSDF";
+    if exfat == corefs
+        || &boot[3..11] == b"NTFS    "
+        || !resize_candidate(p, gpt, if exfat { "exFAT" } else { "CoreFS" })
+    {
+        return Err(NOT_DATA);
+    }
+    Ok(exfat)
+}
+
 /// Resolve a partition-relative request to one transaction. Table::edit is
 /// internal so callers cannot accidentally resize the partition alone.
 pub fn prepare(d: &impl Disk, change: table::Edit) -> Result<Plan> {
@@ -213,12 +256,11 @@ pub fn prepare(d: &impl Disk, change: table::Edit) -> Result<Plan> {
         if p.sectors < 24 || n < 24 {
             return Err("Partition is too small.");
         }
-        if &read(d, p.start, 1)?[3..11] == b"EXFAT   " {
+        let exfat = data_is_exfat(d, p, table.is_gpt())?;
+        if exfat {
             exfat::resize(d, p, n, &mut plan)?;
-        } else if &read(d, p.start + 8, 1)?[..8] == b"COREFSDF" {
-            corefs::resize(d, p, n, &mut plan)?;
         } else {
-            return Err("Resize supports only exFAT and CoreFS.");
+            corefs::resize(d, p, n, &mut plan)?;
         }
     }
     table.edit(d, change, &mut plan)?;
@@ -262,7 +304,11 @@ pub fn size(s: &str) -> Result<u64> {
 /// old size must match the actual superblock. Both sizes must fit inside
 /// the partition, even when a larger sibling gap is available.
 pub fn prepare_corefs(d: &impl Disk, i: u8, old_bytes: u64, new_bytes: u64) -> Result<Plan> {
-    let mut p = table::Table::load(d)?.part(i)?;
+    let table = table::Table::load(d)?;
+    let mut p = table.part(i)?;
+    if data_is_exfat(d, p, table.is_gpt())? {
+        return Err(NOT_DATA);
+    }
     if new_bytes.max(old_bytes) > p.sectors * 512 || new_bytes % 4096 != 0 || old_bytes % 4096 != 0
     {
         return Err("Invalid capacity. Use fdisk resize to change partition bounds.");

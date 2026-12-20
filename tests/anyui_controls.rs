@@ -385,3 +385,45 @@ fn docked_content_respects_group_titles_and_expander_hit_bounds() {
         assert_ne!(control::hit_test(&controls,1,50,110,0,0),Some(2));
     }
 }
+
+#[path = "../libs/libanyui/src/controls/ring.rs"]
+mod ring;
+
+#[test]
+fn progress_ring_fills_clockwise_and_rotates_across_noon() {
+    use ring::Ring;
+    let quarter = Ring::new(44, 0, 250);
+    assert!(quarter.alpha(35, 8) > 200);
+    assert!(quarter.alpha(35, 35) < 60);
+    assert_eq!(quarter.alpha(22, 22), 0);
+    let wrapped = Ring::new(44, 750, 500);
+    assert!(wrapped.alpha(21, 2) > 200);
+    assert!(wrapped.alpha(21, 41) < 60);
+    for size in [8, 24, 44, 88] {
+        let mut last = 0;
+        for sweep in (0..=1000).step_by(10) {
+            let ring = Ring::new(size, 0, sweep);
+            let area: u32 = (0..size*size)
+                .map(|i| ring.alpha(i % size, i / size)).sum();
+            assert!(area >= last, "{size} at {sweep}");
+            last = area;
+        }
+    }
+}
+
+#[test]
+fn switch_press_releases_before_motion_goes_idle() {
+    let base = TextControlBase::new(ControlBase::new(1, 0, 0, 0, 44, 24));
+    let mut toggle = toggle::Toggle::new(base);
+    toggle.advance_motion(0);
+    toggle.handle_mouse_down(8, 8, 1);
+    toggle.advance_motion(10);
+    assert_eq!(toggle.state_val(), 0);
+    toggle.handle_mouse_up(8, 8, 1);
+    toggle.handle_click(8, 8, 1);
+    assert_eq!(toggle.state_val(), 1);
+    assert!(toggle.advance_motion(20).active);
+    assert!(toggle.advance_motion(88).changed);
+    assert!(!toggle.advance_motion(181).active);
+    assert!(!toggle.advance_motion(200).changed);
+}

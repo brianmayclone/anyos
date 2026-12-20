@@ -95,13 +95,13 @@ static Hr device_format(Object *dev, unsigned format, unsigned *out) {
     (void)dev;
     if (!out) return 0x80070057;
     // TEXTURE2D, RENDER_TARGET and CPU_LOCKABLE. No shaders or blending.
-    *out = format == 87 ? 0x24020 : 0;
+    *out = dx_color_format(format) ? 0x24020 : 0;
     return 0;
 }
 static Hr device_samples(Object *dev, unsigned format, unsigned samples, unsigned *out) {
     (void)dev;
     if (!out || !samples || samples > 32) return 0x80070057;
-    *out = format == 87 && samples == 1;
+    *out = dx_color_format(format) && samples == 1;
     return 0;
 }
 static unsigned device_level(Object *dev) { (void)dev; return 0x9100; }
@@ -150,6 +150,7 @@ int d3d_gpu_available(void) {
 __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
     unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
     void **device, unsigned *selected, void **context) {
+    GFX_COUNT(GS_D3D11_CREATE);
     if (device) *device = NULL;
     if (context) *context = NULL;
     if (selected) *selected = 0;
@@ -176,6 +177,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         clear_state(&d->immediate);
         d->flags = flags;
         d->gpu = driver == 1;
+        GFX_COUNT(d->gpu ? GS_D3D_DEVICE_GPU : GS_D3D_DEVICE_CPU);
         d->adapter = adapter ? adapter : &dx_backends[d->gpu].adapter;
         dx_adapter_retain(d->adapter);
         if (context) {

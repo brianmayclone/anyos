@@ -624,6 +624,17 @@ pub fn thread_create_with_priority(entry: fn(), stack_top: usize, name: &str, pr
     )
 }
 
+/// Allowed logical CPUs of this process (bit zero is CPU 0).
+pub fn cpu_affinity() -> Option<u64> {
+    let mut mask = 0u64;
+    (syscall2(SYS_CPU_AFFINITY, 0, &mut mask as *mut u64 as u64) == 0).then_some(mask)
+}
+
+/// Bind this process and its workers to a nonempty subset of online CPUs.
+pub fn set_cpu_affinity(mask: u64) -> bool {
+    syscall3(SYS_CPU_AFFINITY, 1, mask as u32 as u64, mask >> 32) == 0
+}
+
 /// Set the priority of a thread (1-255, higher = more CPU time).
 /// `tid` = 0 means the calling thread itself.
 /// Returns 0 on success.

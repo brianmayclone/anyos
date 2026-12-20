@@ -9,6 +9,7 @@ extern void free(void *);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 #else
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 typedef uint8_t u8;
@@ -212,12 +213,15 @@ static int string(Buffer *b, const void *src, int wide, int one, int precision, 
     return 1;
 }
 
-// Fixed-point formatting without x87/SSE state or a host CRT. A binary64
+// Decimal formatting without x87/SSE state or a host CRT. A binary64
 // value is an integer times 2^e. For negative e, multiply by 5^(-e) and
 // shift the decimal point. Even the smallest subnormal needs at most
 // 53 binary digits times 5^1074, under 770 decimal digits before rounding.
-static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width, int left,
-                 int zero, int plus, int space, int alt, int upper) {
+static int decimal(Buffer *b, uint64_t raw, u32 options, int precision, int width, int left,
+                 int zero, int plus, int space, int alt, int conversion) {
+    int upper = conversion >= 'A' && conversion <= 'Z';
+    int general = conversion == 'g' || conversion == 'G';
+    int scientific = conversion == 'e' || conversion == 'E';
     unsigned exponent = (raw >> 52) & 2047;
     uint64_t significand = raw & ((UINT64_C(1) << 52) - 1);
     char sign = raw >> 63 ? '-' : plus ? '+' : space ? ' ' : 0;
@@ -258,7 +262,13 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
     }
     if (precision < 0)
         precision = 6;
-    int cut = places - precision;
+    // General format counts significant digits, scientific format counts
+    // digits after the leading digit. Round before choosing the %g notation
+    // because carrying into a new decade can change that choice.
+    if (general && !precision)
+        precision = 1;
+    int cut = general ? count - precision
+                      : scientific ? count - 1 - precision : places - precision;
     if (cut > 0 && cut <= count) {
         int next = digits[cut - 1];
         // STANDARD_ROUNDING selects ties-to-even. Older UCRT callers
@@ -279,11 +289,31 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
                 ++digits[j];
         }
     }
+    int exp10 = count - places - 1;
+    if (general)
+        scientific = exp10 < -4 || exp10 >= precision;
+    if (scientific)
+        places = count - 1;
+    if (general) {
+        if (!alt) {
+            int first = cut > 0 ? cut : 0;
+            while (first < places && first < count && !digits[first])
+                ++first;
+            precision = places > first ? places - first : 0;
+        } else {
+            int64_t fraction = (int64_t)precision - (scientific ? 0 : exp10) - 1;
+            if (fraction >= INT32_MAX)
+                return 0;
+            precision = (int)fraction;
+        }
+    }
+    int magnitude = exp10 < 0 ? -exp10 : exp10;
+    int suffix = scientific ? (magnitude >= 100 || (options & 0x10) ? 5 : 4) : 0;
     int point = precision || alt;
     int whole = count > places ? count - places : 1;
-    if (precision >= INT32_MAX - whole - point - !!sign)
+    if (precision >= INT32_MAX - whole - point - !!sign - suffix)
         return 0;
-    int length = whole + point + !!sign + precision;
+    int length = whole + point + !!sign + precision + suffix;
     int padding = width > length ? width - length : 0;
     if (b->used >= (u32)(INT32_MAX - length - padding))
         return 0;
@@ -303,6 +333,14 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
     }
     if (precision > places)
         pad(b, '0', precision - places);
+    if (scientific) {
+        put(b, b->used++, upper ? 'E' : 'e');
+        put(b, b->used++, exp10 < 0 ? '-' : '+');
+        if (suffix == 5)
+            put(b, b->used++, '0' + magnitude / 100);
+        put(b, b->used++, '0' + magnitude / 10 % 10);
+        put(b, b->used++, '0' + magnitude % 10);
+    }
     if (left)
         pad(b, ' ', padding);
     return 1;
@@ -391,9 +429,9 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
         }
         ch = CUR;
         pos++;
-        if (ch == 'f' || ch == 'F') {
+        if (ch == 'f' || ch == 'F' || ch == 'g' || ch == 'G' || ch == 'e' || ch == 'E') {
             uint64_t raw = next64(&args);
-            if (!fixed(b, raw, options, precision, width, left, zero, plus, space, alt, ch == 'F'))
+            if (!decimal(b, raw, options, precision, width, left, zero, plus, space, alt, ch))
                 return 0;
             continue;
         }
@@ -498,6 +536,25 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
     return -1;
 }
 
+#ifdef _M_IX86
+#include <stdarg.h>
+// USER32 variadic functions use cdecl, unlike their va_list counterparts.
+CRT int wsprintfW(u16 *dst, const u16 *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = format(4, dst, 1024, 0, fmt, (const Arg *)ap, 1, 0);
+    va_end(ap);
+    return n;
+}
+CRT int wsprintfA(char *dst, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = format(0, dst, 1024, 0, fmt, (const Arg *)ap, 0, 0);
+    va_end(ap);
+    return n;
+}
+#endif
+
 #define FORMAT(name, type, wide)                                                                            \
     CRT int __stdio_common_v##name(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale,     \
                                    const Arg *args) {                                                       \
@@ -509,6 +566,22 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
         (void)locale;                                                                                       \
         return format(opts, dst, cap, cap, fmt, args, wide, 1);                                             \
     }
+#ifndef _M_IX86
+// Legacy Microsoft snprintf semantics allow an exact fit without a terminator.
+CRT int _vsnprintf(char *dst, size_t cap, const char *fmt, const Arg *args) {
+    return format(1, dst, cap, 0, fmt, args, 0, 0);
+}
+CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = _vsnprintf(dst, cap, fmt, (const Arg *)ap);
+    va_end(ap);
+    return n;
+}
+CRT int _vscprintf(const char *fmt, const Arg *args) {
+    return format(0, NULL, 0, 0, fmt, args, 0, 0);
+}
+#endif
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,
@@ -592,6 +665,8 @@ static const u16 *system_text(u32 id) {
     switch (id) {
     case 0:
         return L"The operation completed successfully.\r\n";
+    case 1:
+        return L"Incorrect function.\r\n";
     case 2:
         return L"The system cannot find the file specified.\r\n";
     case 3:
@@ -624,6 +699,8 @@ static const u16 *system_text(u32 id) {
         return L"The specified procedure could not be found.\r\n";
     case 259:
         return L"No more data is available.\r\n";
+    case 317:
+        return L"The system cannot find the message text.\r\n";
     case 995:
         return L"The I/O operation has been aborted.\r\n";
     case 1223:
@@ -868,6 +945,8 @@ static void scan_store(void *ptr, uint64_t value, int bytes) {
         value >>= 8;
     }
 }
+extern uint64_t wxe_scan_number(const void *, u32, int, int, u32 *);
+
 static int scan(uint64_t options, const void *src, size_t count, const void *fmt,
                 void *locale, const Arg *args, int wide) {
     int assignments = 0, matched = 0;
@@ -909,12 +988,15 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         }
         if (limited && !width)
             goto invalid;
+        int long_float = FMT == 'l' || FMT == 'L';
         int bytes = 4, text = -1;
         if (FMT == 'h') {
             ++at;
             text = 0;
             bytes = FMT == 'h' ? 1 : 2;
             at += bytes == 1;
+        } else if (FMT == 'L') {
+            ++at;
         } else if (FMT == 'l' || FMT == 'w') {
             ++at;
             text = 1;
@@ -1009,6 +1091,13 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
                 if (c != 'c')
                     put(&b, units, 0);
             }
+        } else if (c == 'f' || c == 'F' || c == 'e' || c == 'E' ||
+                   c == 'g' || c == 'G' || c == 'a' || c == 'A') {
+            uint64_t bits = wxe_scan_number(start, available, wide, !long_float, &n);
+            if (!n)
+                break;
+            if (dst)
+                scan_store(dst, bits, long_float ? 8 : 4);
         } else {
             int base;
             switch (c) {

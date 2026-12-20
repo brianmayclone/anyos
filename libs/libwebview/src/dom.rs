@@ -30,12 +30,14 @@ pub struct DomNode {
     pub children: Vec<NodeId>,
 }
 
+#[derive(Clone)]
 pub enum NodeType {
     Element { tag: Tag, attrs: Vec<Attr> },
     Comment(String),
     Text(String),
 }
 
+#[derive(Clone)]
 pub struct Attr {
     pub name: String,
     pub value: String,
@@ -939,20 +941,7 @@ impl Dom {
     /// under `parent_id`.
     fn deep_copy_node(&mut self, parent_id: NodeId, src: &Dom, src_id: NodeId) {
         let src_node = &src.nodes[src_id];
-        let new_type = match &src_node.node_type {
-            NodeType::Comment(t) => NodeType::Comment(t.clone()),
-            NodeType::Text(t) => NodeType::Text(t.clone()),
-            NodeType::Element { tag, attrs } => NodeType::Element {
-                tag: *tag,
-                attrs: attrs
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: a.value.clone(),
-                    })
-                    .collect(),
-            },
-        };
+        let new_type = src_node.node_type.clone();
         let new_id = self.add_node(new_type, Some(parent_id));
         // Recursively copy children.
         let children = src_node.children.clone();

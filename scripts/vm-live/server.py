@@ -18,31 +18,50 @@ ROOT = runtime()
 ID = r"[0-9a-f]{20}"
 
 
-def cards():
+def cards(selected=None):
     now = time.time()
     items = []
-    for path in ROOT.glob("*.json"):
+    for path in ROOT.glob((selected or "*") + ".json"):
         key = path.stem
         if not re.fullmatch(ID, key) or path.is_symlink():
             continue
         try:
             frame = ROOT / (key + ".png")
+            jpeg = path.with_suffix(".jpg")
             stamp = path.stat().st_mtime
             if now - stamp > 120:
                 path.unlink(missing_ok=True)
                 frame.unlink(missing_ok=True)
+                jpeg.unlink(missing_ok=True)
+                path.with_suffix(".focus").unlink(missing_ok=True)
                 continue
             data = json.loads(path.read_text())
-            mtime = frame.stat().st_mtime_ns if frame.is_file() and not frame.is_symlink() else None
+            mtime, frame = max(((f.stat().st_mtime_ns, f) for f in (frame, jpeg)
+                                if f.is_file() and not f.is_symlink()), default=(None, frame))
             age = max(0, now - mtime / 1e9) if mtime else None
             running = now - stamp < 6
             items.append(dict(id=key, name=data["name"], group=data["group"],
                               uptime=int(max(0, stamp - data["started"])), running=running,
                               age=age, live=running and age is not None and age < 4 and not data.get("snapshot"),
-                              frame=f"frame/{key}.png?v={mtime}" if mtime else None))
+                              frame=f"frame/{frame.name}?v={mtime}" if mtime else None))
         except (OSError, KeyError, ValueError, TypeError):
             continue
     return sorted(items, key=lambda x: (not x["running"], x["group"], x["name"], x["id"]))
+
+
+def stream_info(key):
+    for folder in ROOT.glob(key + "-????????"):
+        if folder.is_symlink() or not re.fullmatch(ID + "-[a-z0-9_]{8}", folder.name):
+            continue
+        try:
+            playlist = folder / "live.m3u8"
+            if playlist.is_symlink() or time.time() - playlist.stat().st_mtime > 2:
+                continue
+            parts = re.findall(r"^live([0-9]+)\.m4s$", playlist.read_text(), re.M)
+            if parts:
+                return dict(path="video/" + folder.name + "/", latest=int(parts[-1]))
+        except OSError:
+            continue
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,11 +83,32 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/vms":
                 (ROOT / "watching").touch()
                 payload, kind = json.dumps({"vms": cards()}).encode(), "application/json"
-            elif match := re.fullmatch(r"/frame/(" + ID + r")\.png", path):
-                frame = ROOT / (match[1] + ".png")
+            elif match := re.fullmatch(r"/api/focus/(" + ID + r")", path):
+                key = match[1]
+                items = cards(key)
+                if not items or not items[0]["running"]:
+                    return self.send_error(404)
+                # Only request a faster capture from an existing publisher.
+                # No guest or monitor commands cross this interface.
+                lease = ROOT / (key + ".focus")
+                if lease.is_symlink():
+                    return self.send_error(404)
+                lease.touch()
+                items[0]["video"] = stream_info(key)
+                payload, kind = json.dumps(items[0]).encode(), "application/json"
+            elif match := re.fullmatch(r"/video/((" + ID + r")-[a-z0-9_]{8})/(init\.mp4|live[0-9]{1,12}\.m4s)", path):
+                folder = ROOT / match[1]
+                part = folder / match[3]
+                status = ROOT / (match[2] + ".json")
+                if (folder.is_symlink() or part.is_symlink() or status.is_symlink()
+                        or time.time() - status.stat().st_mtime > 6):
+                    return self.send_error(404)
+                payload, kind = part.read_bytes(), "video/mp4"
+            elif match := re.fullmatch(r"/frame/(" + ID + r")\.(png|jpg)", path):
+                frame = ROOT / (match[1] + "." + match[2])
                 if frame.is_symlink() or time.time() - frame.with_suffix(".json").stat().st_mtime > 120:
                     return self.send_error(404)
-                payload, kind = frame.read_bytes(), "image/png"
+                payload, kind = frame.read_bytes(), "image/jpeg" if match[2] == "jpg" else "image/png"
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -77,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):

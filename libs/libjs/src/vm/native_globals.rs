@@ -596,6 +596,7 @@ pub fn ctor_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             object_proto: None,
             this_binding: None,
             bound_args: alloc::vec::Vec::new(),
+            bound_target: None,
             upvalues: alloc::vec::Vec::new(),
             with_scopes: alloc::vec::Vec::new(),
             prototype: None,

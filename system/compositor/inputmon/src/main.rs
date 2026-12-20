@@ -11,7 +11,7 @@ use libcompositor_client::{
     TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_STATUS_ICON_CLICK,
     EVT_WINDOW_CLOSE,
 };
-use libconf_schema::{default_int, manifest, RegistryScope, ServiceSchema};
+use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -34,7 +34,7 @@ const FONT_SIZE_LARGE: u16 = 16;
 const FONT_SIZE_NORMAL: u16 = 13;
 const INPUTMON_DIRS: &[&str] = &["config"];
 const INPUTMON_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
-    &[default_int("config/layout", 1)];
+    &[];
 const INPUTMON_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const INPUTMON_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "profile/input",
@@ -80,9 +80,10 @@ fn find_label(layouts: &[anyos_std::kbd::LayoutInfo], id: u32) -> &[u8] {
 // ── Config persistence ───────────────────────────────────────────────────────
 
 fn load_config() {
-    if let Some(id) = INPUTMON_SCHEMA.read_i64("config/layout") {
-        anyos_std::kbd::set_layout(id as u32);
-    }
+    let id = INPUTMON_SCHEMA.read_i64("config/layout")
+        .and_then(|id|u32::try_from(id).ok())
+        .unwrap_or_else(anyos_std::kbd::system_layout);
+    anyos_std::kbd::set_layout(id);
 }
 
 fn save_config(id: u32) {

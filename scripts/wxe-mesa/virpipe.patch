@@ -1,0 +1,332 @@
+--- a/src/gallium/drivers/virgl/meson.build
++++ b/src/gallium/drivers/virgl/meson.build
+@@ -26,6 +26,5 @@
+
+-virgl_deps = [libvirgl]
++virgl_deps = [libvirgl, libvirglvtest]
+ if not with_platform_windows
+   virgl_deps += libvirgldrm
+-  virgl_deps += libvirglvtest
+ endif
+--- a/src/gallium/frontends/wgl/stw_pixelformat.c
++++ b/src/gallium/frontends/wgl/stw_pixelformat.c
+@@ -278,2 +278,6 @@
+       for (cfmt = 0; cfmt < num_color_formats; cfmt++) {
++         /* WXE presents BGRA8 DIBs. Other formats remain usable offscreen. */
++         if (!extended && color_formats[cfmt].format != PIPE_FORMAT_B8G8R8A8_UNORM &&
++             color_formats[cfmt].format != PIPE_FORMAT_B8G8R8X8_UNORM)
++            continue;
+          if (!screen->is_format_supported(screen, color_formats[cfmt].format,
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -175,4 +175,4 @@
+     subdir('winsys/virgl/drm')
+-    subdir('winsys/virgl/vtest')
+-  endif
++  endif
++  subdir('winsys/virgl/vtest')
+   subdir('drivers/virgl')
+--- a/src/gallium/targets/wgl/meson.build
++++ b/src/gallium/targets/wgl/meson.build
+@@ -26,3 +26,3 @@
+     dep_ws2_32, idep_nir, idep_mesautil, driver_swrast,
+-    driver_d3d12, driver_zink, winsys_d3d12_wgl
++    driver_d3d12, driver_virgl, driver_zink, winsys_d3d12_wgl
+   ],
+--- a/src/gallium/targets/wgl/wgl.c
++++ b/src/gallium/targets/wgl/wgl.c
+@@ -37,2 +37,5 @@
+ #include <windows.h>
++#include "virgl/virgl_public.h"
++#include "virgl/vtest/virgl_vtest_public.h"
++static int use_virpipe;
+
+@@ -81,2 +84,8 @@
+    struct pipe_screen* screen = NULL;
++   if (!strcmp(driver, "virpipe")) {
++      struct virgl_winsys *vws = virgl_vtest_winsys_wrap(winsys);
++      if (vws)
++         screen = virgl_create_screen(vws, NULL);
++      use_virpipe = !!screen;
++   }
+
+@@ -124,2 +133,3 @@
+       debug_get_option("GALLIUM_DRIVER", ""),
++      sw_only ? "" : "virpipe",
+ #ifdef GALLIUM_D3D12
+@@ -162,2 +172,6 @@
+ {
++   if (use_virpipe) {
++      screen->flush_frontbuffer(screen, ctx, res, 0, 0, hDC, 0, NULL);
++      return;
++   }
+    /* This will fail if any interposing layer (trace, debug, etc) has
+--- a/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
++++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_socket.c
+@@ -23,7 +23,7 @@
+
+-#include <sys/socket.h>
++#include <windows.h>
+ #include <errno.h>
+ #include <stdio.h>
+-#include <netinet/in.h>
+-#include <sys/un.h>
++
++
+ #include <unistd.h>
+@@ -38,82 +38,4 @@
+
+-/* block read/write routines */
+-static int virgl_block_write(int fd, void *buf, int size)
+-{
+-   void *ptr = buf;
+-   int left;
+-   int ret;
+-   left = size;
+-   do {
+-      ret = write(fd, ptr, left);
+-      if (ret < 0)
+-         return -errno;
+-      left -= ret;
+-      ptr += ret;
+-   } while (left);
+-   return size;
+-}
+-
+-static int virgl_block_read(int fd, void *buf, int size)
+-{
+-   void *ptr = buf;
+-   int left;
+-   int ret;
+-   left = size;
+-   do {
+-      ret = read(fd, ptr, left);
+-      if (ret <= 0) {
+-         fprintf(stderr,
+-                 "lost connection to rendering server on %d read %d %d\n",
+-                 size, ret, errno);
+-         abort();
+-         return ret < 0 ? -errno : 0;
+-      }
+-      left -= ret;
+-      ptr += ret;
+-   } while (left);
+-   return size;
+-}
+-
+-static int virgl_vtest_receive_fd(int socket_fd)
+-{
+-    struct cmsghdr *cmsgh;
+-    struct msghdr msgh = { 0 };
+-    char buf[CMSG_SPACE(sizeof(int))], c;
+-    struct iovec iovec;
+-
+-    iovec.iov_base = &c;
+-    iovec.iov_len = sizeof(char);
+-
+-    msgh.msg_name = NULL;
+-    msgh.msg_namelen = 0;
+-    msgh.msg_iov = &iovec;
+-    msgh.msg_iovlen = 1;
+-    msgh.msg_control = buf;
+-    msgh.msg_controllen = sizeof(buf);
+-    msgh.msg_flags = 0;
+-
+-    int size = recvmsg(socket_fd, &msgh, 0);
+-    if (size < 0) {
+-      fprintf(stderr, "Failed with %s\n", strerror(errno));
+-      return -1;
+-    }
+-
+-    cmsgh = CMSG_FIRSTHDR(&msgh);
+-    if (!cmsgh) {
+-      fprintf(stderr, "No headers available\n");
+-      return -1;
+-    }
+-
+-    if (cmsgh->cmsg_level != SOL_SOCKET) {
+-      fprintf(stderr, "invalid cmsg_level %d\n", cmsgh->cmsg_level);
+-      return -1;
+-    }
+-
+-    if (cmsgh->cmsg_type != SCM_RIGHTS) {
+-      fprintf(stderr, "invalid cmsg_type %d\n", cmsgh->cmsg_type);
+-      return -1;
+-    }
+-
+-    return *((int *) CMSG_DATA(cmsgh));
+-}
++#include "wxe_pipe.h"
++static int virgl_vtest_receive_fd(int fd) { return -1; }
+
+@@ -147,84 +69,8 @@
+
+-static int virgl_vtest_negotiate_version(struct virgl_vtest_winsys *vws, int version)
+-{
+-   uint32_t vtest_hdr[VTEST_HDR_SIZE];
+-   uint32_t version_buf[VCMD_PROTOCOL_VERSION_SIZE];
+-   uint32_t busy_wait_buf[VCMD_BUSY_WAIT_SIZE];
+-   uint32_t busy_wait_result[1];
+-   ASSERTED int ret;
+-
+-   vtest_hdr[VTEST_CMD_LEN] = VCMD_PING_PROTOCOL_VERSION_SIZE;
+-   vtest_hdr[VTEST_CMD_ID] = VCMD_PING_PROTOCOL_VERSION;
+-   virgl_block_write(vws->sock_fd, &vtest_hdr, sizeof(vtest_hdr));
+-
+-   vtest_hdr[VTEST_CMD_LEN] = VCMD_BUSY_WAIT_SIZE;
+-   vtest_hdr[VTEST_CMD_ID] = VCMD_RESOURCE_BUSY_WAIT;
+-   busy_wait_buf[VCMD_BUSY_WAIT_HANDLE] = 0;
+-   busy_wait_buf[VCMD_BUSY_WAIT_FLAGS] = 0;
+-   virgl_block_write(vws->sock_fd, &vtest_hdr, sizeof(vtest_hdr));
+-   virgl_block_write(vws->sock_fd, &busy_wait_buf, sizeof(busy_wait_buf));
+-
+-   ret = virgl_block_read(vws->sock_fd, vtest_hdr, sizeof(vtest_hdr));
+-   assert(ret);
+-
+-   if (vtest_hdr[VTEST_CMD_ID] == VCMD_PING_PROTOCOL_VERSION) {
+-     /* Read dummy busy_wait response */
+-     ret = virgl_block_read(vws->sock_fd, vtest_hdr, sizeof(vtest_hdr));
+-     assert(ret);
+-     ret = virgl_block_read(vws->sock_fd, busy_wait_result, sizeof(busy_wait_result));
+-     assert(ret);
+-
+-     vtest_hdr[VTEST_CMD_LEN] = VCMD_PROTOCOL_VERSION_SIZE;
+-     vtest_hdr[VTEST_CMD_ID] = VCMD_PROTOCOL_VERSION;
+-     version_buf[VCMD_PROTOCOL_VERSION_VERSION] = version;
+-     virgl_block_write(vws->sock_fd, &vtest_hdr, sizeof(vtest_hdr));
+-     virgl_block_write(vws->sock_fd, &version_buf, sizeof(version_buf));
+-
+-     ret = virgl_block_read(vws->sock_fd, vtest_hdr, sizeof(vtest_hdr));
+-     assert(ret);
+-     ret = virgl_block_read(vws->sock_fd, version_buf, sizeof(version_buf));
+-     assert(ret);
+-     return version_buf[VCMD_PROTOCOL_VERSION_VERSION];
+-   }
+-
+-   /* Read dummy busy_wait response */
+-   assert(vtest_hdr[VTEST_CMD_ID] == VCMD_RESOURCE_BUSY_WAIT);
+-   ret = virgl_block_read(vws->sock_fd, busy_wait_result, sizeof(busy_wait_result));
+-   assert(ret);
+-
+-   /* Old server, return version 0 */
+-   return 0;
+-}
+-
+ int virgl_vtest_connect(struct virgl_vtest_winsys *vws)
+ {
+-   struct sockaddr_un un;
+-   int sock, ret;
+-   const char* socket_name = os_get_option("VTEST_SOCKET_NAME");
+-
+-   sock = socket(PF_UNIX, SOCK_STREAM, 0);
+-   if (sock < 0)
++   if (!wxe_pipe_open())
+       return -1;
+-
+-   memset(&un, 0, sizeof(un));
+-   un.sun_family = AF_UNIX;
+-   snprintf(un.sun_path, sizeof(un.sun_path), "%s", socket_name ?
+-      socket_name : VTEST_DEFAULT_SOCKET_NAME);
+-
+-   do {
+-      ret = 0;
+-      if (connect(sock, (struct sockaddr *)&un, sizeof(un)) < 0) {
+-         ret = -errno;
+-      }
+-   } while (ret == -EINTR);
+-
+-   vws->sock_fd = sock;
+-   virgl_vtest_send_init(vws);
+-   vws->protocol_version = virgl_vtest_negotiate_version(vws, VTEST_PROTOCOL_VERSION);
+-
+-   /* Version 1 is deprecated. */
+-   if (vws->protocol_version == 1)
+-      vws->protocol_version = 0;
+-
+-   return 0;
++   vws->protocol_version = 0;
++   return virgl_vtest_send_init(vws);
+ }
+@@ -276,9 +122,2 @@
+
+-   // Old virglrenderer versions can't handle the re-use of host-generated
+-   // resource IDs that are used with protocol version 3, so re-negotiate the
+-   // protocol version limiting to <= 2
+-   if (vws->protocol_version > 2 &&
+-       caps->caps.v2.host_feature_check_version < 23) {
+-      vws->protocol_version = virgl_vtest_negotiate_version(vws, 2);
+-   }
+
+@@ -530,2 +369,9 @@
+
++   /* Pack complete rows directly into the display target. Preserve the
++    * existing row staging for padded or partial rectangles. */
++   if (hblocks > 0 && stride == util_format_get_stride(format, box->width) &&
++       (uint64_t)hblocks * stride == data_size && data_size <= INT_MAX) {
++      virgl_block_read(vws->sock_fd, data, data_size);
++      return 0;
++   }
+    line = malloc(stride);
+--- a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
++++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
+@@ -30,3 +30,3 @@
+ #include "frontend/sw_winsys.h"
+-#include "util/os_mman.h"
++
+
+@@ -181,9 +181,3 @@
+       vtws->sws->displaytarget_destroy(vtws->sws, res->dt);
+-   if (vtws->protocol_version >= 2) {
+-      if (res->ptr)
+-         os_munmap(res->ptr, res->size);
+-   } else {
+-      align_free(res->ptr);
+-   }
+-
++   align_free(res->ptr);
+    FREE(res);
+@@ -312,4 +306,4 @@
+                  VIRGL_RESOURCE_FLAG_MAP_COHERENT))) {
+-      width = ALIGN(width, getpagesize());
+-      size = ALIGN(size, getpagesize());
++      width = ALIGN(width, 4096);
++      size = ALIGN(size, 4096);
+       handle = virgl_vtest_winsys_resource_create_blob(vws, target, format, bind,
+@@ -335,28 +329,2 @@
+    res->size = size;
+-
+-   if (vtws->protocol_version >= 2) {
+-      if (res->size == 0) {
+-         res->ptr = NULL;
+-         res->res_handle = handle;
+-         goto out;
+-      }
+-
+-      if (fd < 0) {
+-         FREE(res);
+-         fprintf(stderr, "Unable to get a valid fd\n");
+-         return NULL;
+-      }
+-
+-      res->ptr = os_mmap(NULL, res->size, PROT_WRITE | PROT_READ, MAP_SHARED,
+-                         fd, 0);
+-
+-      if (res->ptr == MAP_FAILED) {
+-         fprintf(stderr, "Client failed to map shared memory region\n");
+-         close(fd);
+-         FREE(res);
+-         return NULL;
+-      }
+-
+-      close(fd);
+-   }
+
+@@ -374,3 +342,2 @@
+
+-out:
+    virgl_resource_cache_entry_init(&res->cache_entry, params);
+@@ -749,3 +716,3 @@
+
+-   virgl_vtest_connect(vtws);
++   if (virgl_vtest_connect(vtws)) { FREE(vtws); return NULL; }
+    vtws->sws = sws;

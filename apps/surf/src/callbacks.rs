@@ -54,12 +54,10 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
     if _event_type == ui::EVENT_SCROLL {
         let st = crate::state();
         let tab = &mut st.tabs[st.active_tab];
-        if !tab.js_worker_busy {
-            if let Some((x, y, scroll)) = tab.webview.canvas_viewport_point(ctrl_id) {
-                let pixels = ui::Canvas::wheel_delta(ctrl_id).saturating_mul(-60);
-                if tab.webview.scroll_overflow_at(x, y + scroll, pixels) {
-                    crate::ensure_anim_timer();
-                }
+        if let Some((x, y, scroll)) = tab.webview.canvas_viewport_point(ctrl_id) {
+            let pixels = ui::Canvas::wheel_delta(ctrl_id).saturating_mul(-60);
+            if tab.webview.scroll_overflow_at(x, y + scroll, pixels) {
+                crate::ensure_anim_timer();
             }
         }
         return;
@@ -293,6 +291,28 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
 // Form submit callback
 // ═══════════════════════════════════════════════════════════
 
+pub(crate) struct PendingSubmit {
+    control: u32,
+    node: usize,
+    event_type: u32,
+}
+
+/// A native text field can receive Enter while a worker owns the document.
+/// Replay through the normal key and submit handlers, including cancellation.
+pub(crate) fn drain_submit(index: usize) {
+    let st = crate::state();
+    let Some(tab) = st.tabs.get_mut(index) else { return };
+    if tab.js_worker_busy {
+        return;
+    }
+    let Some(event) = tab.pending_submit.take() else { return };
+    if st.active_tab == index
+        && tab.webview.node_id_for_control(event.control) == Some(event.node)
+    {
+        on_form_submit(event.control, event.event_type, 0);
+    }
+}
+
 /// Called by libanyui when the user clicks a form submit button.
 ///
 /// Collects form fields, URL-encodes them, resolves the action URL, and
@@ -300,6 +320,20 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
 pub(crate) extern "C" fn on_form_submit(ctrl_id: u32, _event_type: u32, _userdata: u64) {
     let st = crate::state();
     let tab_index = st.active_tab;
+
+    let Some(tab) = st.tabs.get_mut(tab_index) else { return };
+    if tab.js_worker_busy {
+        // Coalesce repeated native activations. Navigation clears the slot
+        // before another document can reuse either control or node IDs.
+        if let Some(node) = tab.webview.node_id_for_control(ctrl_id) {
+            tab.pending_submit.get_or_insert(PendingSubmit {
+                control: ctrl_id,
+                node,
+                event_type: _event_type,
+            });
+        }
+        return;
+    }
 
     if _event_type == libanyui_client::EVENT_SUBMIT
         && !st.tabs[tab_index]
@@ -399,11 +433,7 @@ pub(crate) fn submit_form_data(
             encoded.push('=');
             url_encode_into(&mut encoded, value);
         }
-        let mut url = resolved_action;
-        if !encoded.is_empty() {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&encoded);
-        }
+        let url = crate::http::form_get_url(&resolved_action, &encoded);
         crate::tab::navigate(&url);
     }
 }

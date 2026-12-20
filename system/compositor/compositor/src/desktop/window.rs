@@ -38,6 +38,8 @@ pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 /// Deliver clicks without transferring keyboard focus (e.g. transient menus).
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
+/// The client supplies a title surface with system commands on the right.
+pub const WIN_FLAG_CLIENT_CAPTION: u32 = 0x10000;
 
 // ── Dimensions ─────────────────────────────────────────────────────────────
 
@@ -563,7 +565,8 @@ impl WindowInfo {
         // Resize zones extend outside the window bounds for easier targeting (DPI-scaled).
         // Check the outer margin first, before the normal bounds check.
         let outer = crate::desktop::theme::scale_i32(2);
-        if self.is_resizable() && !self.maximized && !self.is_borderless() {
+        let client_caption = self.flags & WIN_FLAG_CLIENT_CAPTION != 0;
+        if self.is_resizable() && !self.maximized && (!self.is_borderless() || client_caption) {
             if wx >= -outer && wy >= -outer && wx < fw + outer && wy < fh + outer {
                 let inner = crate::desktop::theme::scale_i32(6); // inner border from edge
                 let top = wy < inner;
@@ -623,6 +626,15 @@ impl WindowInfo {
         }
 
         if self.is_borderless() {
+            if client_caption && wy < title_bar_height() as i32 {
+                let slot = (fw - 1 - wx) / crate::desktop::theme::scale_i32(32).max(1);
+                match slot {
+                    0 if self.flags & WIN_FLAG_NO_CLOSE == 0 => return HitTest::CloseButton,
+                    1 if self.flags & WIN_FLAG_NO_MAXIMIZE == 0 => return HitTest::MaxButton,
+                    2 if self.flags & WIN_FLAG_NO_MINIMIZE == 0 => return HitTest::MinButton,
+                    _ => {}
+                }
+            }
             return if self.alpha_accepts_hit(wx, wy) {
                 HitTest::Content
             } else {
@@ -884,6 +896,12 @@ impl Desktop {
             self.exit_fullscreen();
         }
         self.cancel_title_action(id);
+        if self.btn_hover.is_some_and(|(wid, _)| wid == id) {
+            self.btn_hover = None;
+        }
+        for btn in 0..3 {
+            self.btn_anims.remove(button_anim_id(id, btn));
+        }
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
@@ -906,7 +924,7 @@ impl Desktop {
             if self.focused_window == Some(id) {
                 self.focused_window = None;
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
                 self.compositor.set_focused_layer(None);
@@ -1072,7 +1090,7 @@ impl Desktop {
                 }
                 // Drop the previous app's cursor override on focus change.
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
             }
@@ -1125,7 +1143,7 @@ impl Desktop {
                     self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
                 }
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
             }
@@ -1307,18 +1325,25 @@ impl Desktop {
                     continue;
                 }
                 let aid = button_anim_id(window_id, i as u8);
-                let color = if let Some(t) = self.btn_anims.value(aid, now) {
-                    let target = if self.btn_pressed == Some((window_id, i as u8)) {
-                        button_press_color(i as u8)
-                    } else {
-                        button_hover_color(i as u8)
-                    };
-                    anyos_std::anim::color_blend(base, target, t as u32)
+                let key = Some((window_id, i as u8));
+                let hovered = self.btn_hover == key;
+                let pressed = hovered && self.btn_pressed == key;
+                let settled = if hovered { 1000 } else { 0 };
+                let amount = if pressed || !self.frame_budget.controls_enabled() {
+                    settled
                 } else {
-                    base
+                    self.btn_anims.value_or(aid, now, settled)
+                } as u32;
+                let color = if pressed {
+                    button_press_color(i as u8)
+                } else {
+                    anyos_std::anim::color_blend(base, button_hover_color(i as u8), amount)
                 };
                 let left = btn_left + i as i32 * btn_sp as i32;
                 fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
+                if amount > 0 {
+                    caption_mark(pixels, stride, left as u32, btn_y_pos, btn_sz, i, amount);
+                }
             }
 
             // Shortcut button (F1..F12 badge)
@@ -1641,7 +1666,8 @@ impl Desktop {
     fn fit_window_to_area(&mut self, idx: usize, area: Rect) {
         let win = &mut self.windows[idx];
         let (id, layer) = (win.id, win.layer_id);
-        let height = area.height.saturating_sub(title_bar_height()).max(1);
+        let bar = if win.is_borderless() { 0 } else { title_bar_height() };
+        let height = area.height.saturating_sub(bar).max(1);
         let moved = (win.x, win.y) != (area.x, area.y);
         let resized = (win.content_width, win.content_height) != (area.width, height);
         if !moved && !resized {
@@ -3050,6 +3076,30 @@ fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
         row.fill(border);
     }
     corners::bottom(pixels, width, height, corners::radius(), Rect::new(0, 0, width, height));
+}
+
+// Pixel-centred, antialiased strokes in units of 1/100 of a pixel.
+fn caption_mark(pixels: &mut [u32], stride: u32, left: u32, top: u32, size: u32, kind: usize, amount: u32) {
+    let radius = size as i32 * 50;
+    for y in 0..size {
+        for x in 0..size {
+            if left + x >= stride { break; }
+            let dx = (x as i32 * 100 + 50 - radius).abs();
+            let dy = (y as i32 * 100 + 50 - radius).abs();
+            let edge = match kind {
+                0 => (dx - dy).abs() * 71 / 100,
+                1 => dy,
+                _ => dx.min(dy),
+            };
+            let coverage = (radius / 9 + 50 - edge)
+                .min(radius / 2 + 50 - dx.max(dy)).clamp(0, 100);
+            if coverage > 0 {
+                if let Some(pixel) = pixels.get_mut(((top + y) * stride + left + x) as usize) {
+                    *pixel = anyos_std::anim::color_blend(*pixel, 0xFF151515, amount * coverage as u32 / 115);
+                }
+            }
+        }
+    }
 }
 
 // Keep the initial frame and title-only repaints consistent with hit testing.

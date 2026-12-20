@@ -31,6 +31,8 @@ pub(crate) const RECV_BUF_INITIAL_CAP: usize = 64 * 1024;
 /// Maximum segment size (standard Ethernet MTU minus IP+TCP headers).
 pub(crate) const MSS: usize = 1460;
 pub(crate) const MSS_V6: usize = MSS - 20;
+/// Leave room for IPv4 and TCP headers within the 16-bit IP length.
+pub(crate) const LOOPBACK_PAYLOAD: usize = 60 * 1024;
 /// Base retransmission timeout in ticks (3 seconds at 100 Hz).
 pub(crate) const RETRANSMIT_TICKS: u32 = 300;
 /// Maximum retransmission attempts before giving up.
@@ -530,17 +532,27 @@ fn tcp_checksum_valid_v6(src: &[u8; 16], dst: &[u8; 16], data: &[u8]) -> bool {
     tcp_checksum_valid(sum, data)
 }
 
-fn tcp_checksum_valid(mut sum: u32, data: &[u8]) -> bool {
-    let mut i = 0usize;
-    while i + 1 < data.len() {
-        sum += ((data[i] as u32) << 8) | data[i + 1] as u32;
-        i += 2;
+fn tcp_checksum_valid(sum: u32, data: &[u8]) -> bool {
+    tcp_checksum(sum, data) == 0
+}
+
+/// Add adjacent network-order 16-bit words as one 32-bit value. Folding
+/// at the end adds both halves with end-around carry. A 64-bit accumulator
+/// covers the largest TCP segment and an unfolded pseudo-header sum.
+pub(super) fn tcp_checksum(pseudo: u32, data: &[u8]) -> u16 {
+    let mut sum = u64::from(pseudo);
+    let mut chunks = data.chunks_exact(4);
+    for chunk in &mut chunks {
+        sum += u64::from(u32::from_be_bytes(chunk.try_into().unwrap()));
     }
-    if i < data.len() {
-        sum += (data[i] as u32) << 8;
+    let tail = chunks.remainder();
+    if !tail.is_empty() {
+        let mut last = [0; 4];
+        last[..tail.len()].copy_from_slice(tail);
+        sum += u64::from(u32::from_be_bytes(last));
     }
     while sum >> 16 != 0 {
         sum = (sum & 0xFFFF) + (sum >> 16);
     }
-    sum as u16 == 0xFFFF
+    !(sum as u16)
 }

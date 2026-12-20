@@ -10,6 +10,47 @@ mod numeric;
 use super::{CallFrame, Vm};
 use crate::value::*;
 
+// A native callback may re-enter the VM and grow the operand stack.
+// Move arguments into independent storage, keeping short calls off the heap.
+enum CallArgs {
+    Empty,
+    One([JsValue; 1]),
+    Two([JsValue; 2]),
+    Three([JsValue; 3]),
+    Many(Vec<JsValue>),
+}
+
+impl CallArgs {
+    #[inline]
+    fn take(stack: &mut Vec<JsValue>, start: usize) -> Self {
+        match stack.len() - start {
+            0 => Self::Empty,
+            1 => Self::One([stack.pop().unwrap()]),
+            2 => {
+                let b = stack.pop().unwrap();
+                Self::Two([stack.pop().unwrap(), b])
+            }
+            3 => {
+                let c = stack.pop().unwrap();
+                let b = stack.pop().unwrap();
+                Self::Three([stack.pop().unwrap(), b, c])
+            }
+            _ => Self::Many(stack.drain(start..).collect()),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[JsValue] {
+        match self {
+            Self::Empty => &[],
+            Self::One(a) => a,
+            Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Many(a) => a,
+        }
+    }
+}
+
 impl Vm {
     fn materialize_prototype_object_from_value(
         &mut self,
@@ -210,6 +251,18 @@ impl Vm {
                 self.stack.push(JsValue::Undefined);
             }
             return true;
+        }
+        // A bound constructor ignores bound this, prepends its arguments
+        // and substitutes the original target only for an ordinary new call.
+        if let JsValue::Function(bound) = ctor {
+            let target = bound.borrow().bound_target.clone();
+            if let Some(target) = target {
+                let target = JsValue::Function(target);
+                let mut combined = bound.borrow().bound_args.clone();
+                combined.extend_from_slice(args);
+                let effective = if new_target.strict_eq(ctor) { &target } else { new_target };
+                return self.construct_with_receiver(&target, &combined, effective, receiver);
+            }
         }
         let mut ctor = ctor.clone();
         loop {
@@ -502,11 +555,11 @@ impl Vm {
                 stack_tail
             );
         }
-        let args: Vec<JsValue> = self.stack.drain(args_start..).collect();
+        let args = CallArgs::take(&mut self.stack, args_start);
         let callee = self.stack.pop().unwrap();
         self.last_exception = None;
         self.current_this = JsValue::Undefined;
-        self.invoke_function(&callee, &args, JsValue::Undefined);
+        self.invoke_function(&callee, args.as_slice(), JsValue::Undefined);
         // `control_flow_restored` is a one-shot signal that pertains to a
         // single call_value invocation. Bytecode-level Op::Call is not
         // consumed by call_value, so reset the flag here to prevent it from
@@ -535,7 +588,7 @@ impl Vm {
         // Method arguments and receiver are consumed by the call. Move
         // their strings out of the operand stack, including large parsers'
         // receiver strings that used to be cloned on every charCodeAt.
-        let args: Vec<JsValue> = self.stack.drain(args_start..).collect();
+        let args = CallArgs::take(&mut self.stack, args_start);
         let callee = self.stack.pop().unwrap();
         let this_val = self.stack.pop().unwrap();
         #[cfg(feature = "host")]
@@ -569,7 +622,7 @@ impl Vm {
         }
 
         self.last_exception = None;
-        self.invoke_function(&callee, &args, this_val);
+        self.invoke_function(&callee, args.as_slice(), this_val);
         self.control_flow_restored = false;
     }
 
@@ -1289,6 +1342,11 @@ impl Vm {
     /// `left instanceof right` — walks the left-hand prototype chain and
     /// compares it against `right.prototype`.
     pub fn instance_of(&self, left: &JsValue, right: &JsValue) -> bool {
+        if let JsValue::Function(bound) = right {
+            if let Some(target) = bound.borrow().bound_target.clone() {
+                return self.instance_of(left, &JsValue::Function(target));
+            }
+        }
         let target_proto = match right {
             JsValue::Function(func) => {
                 let f = func.borrow();

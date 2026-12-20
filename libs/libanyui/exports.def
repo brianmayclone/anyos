@@ -272,6 +272,7 @@ anyui_marshal_set_text
     anyui_update_menu_item
     anyui_on_menu_item
     anyui_set_fullscreen_capable
+    anyui_exit_fullscreen
     anyui_get_fullscreen_info
     anyui_set_cursor_visible
     anyui_flush_display

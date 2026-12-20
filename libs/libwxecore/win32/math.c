@@ -90,14 +90,29 @@ CRT double pow(double x, double y) {
     return odd ? -v : v;
 }
 
-CRT float powf(float x, float y) {
-    double value = pow(x, y);
+static float narrow_result(double value) {
     float narrow = (float)value;
     if (((Real){.x = value}.bits & ~SIGN) < INF && value != 0 &&
         (narrow == 0 || __builtin_isinf(narrow)))
         *_errno() = 34;
     return narrow;
 }
+
+CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
+#ifndef _M_IX86
+CRT float expf(float x) { return narrow_result(exp(x)); }
+
+CRT double ldexp(double x, int n) {
+    if (x == 0 || !__builtin_isfinite(x))
+        return x;
+    // FSCALE applies the exact integral power of two, including for
+    // subnormal inputs. Store once at double precision for rounding.
+    double out;
+    __asm__ volatile("fildl %2; fldl %1; fscale; fstp %%st(1); fstpl %0"
+                     : "=m"(out) : "m"(x), "m"(n) : "st", "st(1)");
+    return out == 0 || __builtin_isinf(out) ? range(out) : out;
+}
+#endif
 
 static double logarithm(double x, int decimal) {
     if (x < 0)
@@ -112,6 +127,9 @@ static double logarithm(double x, int decimal) {
     return out;
 }
 CRT double log(double x) { return logarithm(x, 0); }
+#ifndef _M_IX86
+CRT float logf(float x) { return (float)logarithm(x, 0); }
+#endif
 CRT double log10(double x) { return logarithm(x, 1); }
 
 // Keep the x87 control-word change local to the
@@ -154,6 +172,7 @@ CRT short _dclass(double x) {
         return -1;
     return magnitude == INF ? 1 : 2;
 }
+CRT short _dtest(const double *x) { return _dclass(*x); }
 CRT short _fdclass(float x) {
     u32 magnitude = (Single){.x = x}.bits & 0x7fffffffu;
     if (magnitude < 0x00800000u)
@@ -162,6 +181,11 @@ CRT short _fdclass(float x) {
         return -1; // normal
     return magnitude == 0x7f800000u ? 1 : 2; // infinity or NaN
 }
+#ifndef _M_IX86
+CRT int _dsign(double x) { return ((Real){.x = x}.bits >> 48) & 0x8000; }
+CRT double trunc(double x) { return integral(x, 0xc00); }
+#endif
+CRT short _fdtest(const float *x) { return _fdclass(*x); }
 CRT double round(double x) {
     double whole = integral(x, 0xc00);
     if (whole == x)
@@ -173,3 +197,119 @@ CRT double round(double x) {
         return whole - 1;
     return whole;
 }
+
+#ifndef _M_IX86
+CRT float roundf(float x) { return (float)round(x); }
+CRT long lround(double x) {
+    double value = round(x);
+    // Windows long remains 32 bits on Win64. Check before narrowing,
+    // including NaN and infinity, to avoid undefined C conversions.
+    if (!(value >= -2147483648.0 && value <= 2147483647.0)) {
+        *_errno() = 33;
+        return INT32_MIN;
+    }
+    return (long)value;
+}
+CRT long lroundf(float x) { return lround(x); }
+CRT float sqrtf(float x) { return (float)sqrt(x); }
+#endif
+
+// Reduce a positive argument to the nearest multiple of pi/2. FSIN's
+// internal constant only has 66 bits, and FSIN leaves |x| >= 2^63 alone.
+// Multiply the binary64 significand by floor((2/pi)*2^1216), least
+// significant word first. Even at DBL_MAX this leaves 192 guard bits.
+static unsigned reduce_angle(double *value) {
+    static const u32 reciprocal[38] = {
+        0xfc7b6bab, 0x56033046, 0x1f8d5d08, 0x6bfb5fb1, 0x8a5292ea, 0x3d0739f7,
+        0xebe5f17b, 0x7527bac7, 0x9e5fea2d, 0x4f463f66, 0x27cb09b7, 0x6d367ecf,
+        0x5a0a6d1f, 0xef2f118b, 0xde05980f, 0x1ff897ff, 0xbdf9283b, 0x9c845f8b,
+        0x835339f4, 0x3991d639, 0xb45f7e41, 0xe99c7026, 0x2ebb4484, 0xe88235f5,
+        0xb129a73e, 0xfe1deb1c, 0x09d1921c, 0x06492eea, 0x424dd2e0, 0xb7246e3a,
+        0xdebbc561, 0xfe5163ab, 0x3c439041, 0xdb629599, 0xf534ddc0, 0xfc2757d1,
+        0x4e441529, 0xa2f9836e,
+    };
+    Real input = {.x = *value};
+    unsigned point = 1216 + 52 + 1023 - (input.bits >> 52);
+    u32 product[40] = {0};
+    u32 mantissa[] = {(u32)input.bits, ((input.bits >> 32) & 0xfffff) | 0x100000};
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t carry = 0;
+        for (unsigned j = 0; j < 38; ++j) {
+            carry += (uint64_t)mantissa[i] * reciprocal[j] + product[i+j];
+            product[i+j] = (u32)carry;
+            carry >>= 32;
+        }
+        product[i+38] = (u32)carry;
+    }
+    unsigned quadrant = (product[point/32] >> (point%32)) & 1;
+    quadrant |= ((product[(point+1)/32] >> ((point+1)%32)) & 1) << 1;
+    unsigned up = (product[(point-1)/32] >> ((point-1)%32)) & 1;
+    // Complement before conversion to avoid cancellation near a multiple.
+    uint64_t fraction = 0;
+    int skipped = 0;
+    for (unsigned bit = point; bit && !(fraction >> 62);) {
+        --bit;
+        fraction = fraction * 2 + (((product[bit/32] >> (bit%32)) & 1) ^ up);
+        ++skipped;
+    }
+    Real scale = {.bits = (uint64_t)(1023 - skipped) << 52};
+    *value = (double)(int64_t)fraction * scale.x * (up ? -0x1.921fb54442d18p0 : 0x1.921fb54442d18p0);
+    return (quadrant + up) & 3;
+}
+
+static double trig(double x, int op) {
+    if (!_finite(x))
+        return _isnan(x) ? x : domain();
+    Real magnitude = {.bits = (Real){.x = x}.bits & ~SIGN};
+    unsigned q = magnitude.x > 0x1.921fb54442d18p-1 ? reduce_angle(&magnitude.x) : 0;
+    double s, c;
+    __asm__ volatile("fldl %2; fsincos; fstpl %1; fstpl %0"
+                     : "=m"(s), "=m"(c) : "m"(magnitude.x) : "st", "st(1)");
+    if (q & 1) {
+        double old = s;
+        s = c;
+        c = -old;
+    }
+    if (q & 2) { s = -s; c = -c; }
+    if ((Real){.x = x}.bits & SIGN) s = -s;
+    return op == 0 ? s : op == 1 ? c : s / c;
+}
+
+CRT double sin(double x) { return trig(x, 0); }
+CRT double cos(double x) { return trig(x, 1); }
+CRT double tan(double x) { return trig(x, 2); }
+CRT double atan2(double y, double x) {
+    double out;
+    __asm__ volatile("fldl %1; fldl %2; fpatan; fstpl %0"
+                     : "=m"(out) : "m"(y), "m"(x) : "st", "st(1)");
+    return out;
+}
+CRT double atan(double x) { return atan2(x, 1); }
+CRT double asin(double x) {
+    if (x < -1 || x > 1) return domain();
+    return atan2(x, sqrt((1 - x) * (1 + x)));
+}
+CRT double acos(double x) {
+    if (x < -1 || x > 1) return domain();
+    return atan2(sqrt((1 - x) * (1 + x)), x);
+}
+
+CRT double fmod(double x, double y) {
+    if (_isnan(x) || _isnan(y)) return x + y;
+    if (!_finite(x) || y == 0) return domain();
+    if (!_finite(y)) return x;
+    double out;
+    __asm__ volatile("fldl %2; fldl %1; 1: fprem; fnstsw %%ax; testw $0x400, %%ax;"
+                     "jnz 1b; fstpl %0; fstp %%st(0)"
+                     : "=m"(out) : "m"(x), "m"(y) : "ax", "cc", "st", "st(1)");
+    return out;
+}
+
+CRT float sinf(float x) { return (float)sin(x); }
+CRT float cosf(float x) { return (float)cos(x); }
+CRT float tanf(float x) { return (float)tan(x); }
+CRT float atanf(float x) { return (float)atan(x); }
+CRT float asinf(float x) { return (float)asin(x); }
+CRT float acosf(float x) { return (float)acos(x); }
+CRT float atan2f(float y, float x) { return (float)atan2(y, x); }
+CRT float fmodf(float x, float y) { return (float)fmod(x, y); }

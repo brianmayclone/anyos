@@ -32,6 +32,12 @@ fn install_accessors(obj: &mut JsObject, names: &[&str]) {
 
 fn install_queries(obj: &mut JsObject) {
     obj.set(
+        "getElementsByTagName".into(),
+        native_fn("getElementsByTagName", |vm, args| {
+            by_tag(vm, &arg_string(args, 0)).unwrap_or_else(|| make_array(Vec::new()))
+        }),
+    );
+    obj.set(
         "querySelector".into(),
         native_fn("querySelector", |vm, args| query(vm, args, false, false)),
     );
@@ -79,6 +85,14 @@ pub(super) fn parse(vm: &mut Vm, source: &str) -> JsValue {
     let mut doc = JsObject::new();
     doc.set("nodeType".into(), JsValue::Number(9.));
     doc.set("defaultView".into(), JsValue::Null);
+    doc.set(
+        "hasChildNodes".into(),
+        native_fn("hasChildNodes", super::has_child_nodes),
+    );
+    doc.set(
+        "createNodeIterator".into(),
+        native_fn("createNodeIterator", super::super::node_iterator::create),
+    );
     doc.set(
         "createElement".into(),
         native_fn("createElement", create_element),
@@ -134,6 +148,11 @@ impl ParsedDocument {
             return JsValue::Null;
         };
         let mut obj = JsObject::new();
+        obj.set(
+            "hasChildNodes".into(),
+            native_fn("hasChildNodes", super::has_child_nodes),
+        );
+        obj.set("remove".into(), native_fn("remove", remove));
         obj.set_hidden("__parsedIndex".into(), JsValue::Number(id as f64));
         obj.set("ownerDocument".into(), JsValue::Object(owner));
         install_accessors(
@@ -165,7 +184,12 @@ impl ParsedDocument {
                 }
                 install_accessors(
                     &mut obj,
-                    &["children", "firstElementChild", "lastElementChild"],
+                    &[
+                        "children",
+                        "firstElementChild",
+                        "lastElementChild",
+                        "attributes",
+                    ],
                 );
                 obj.properties.insert(
                     "innerHTML".into(),
@@ -177,6 +201,25 @@ impl ParsedDocument {
                 obj.set("appendChild".into(), native_fn("appendChild", append_child));
                 install_queries(&mut obj);
                 obj.set("getAttribute".into(), native_fn("getAttribute", get_attr));
+                obj.set(
+                    "getAttributeNode".into(),
+                    native_fn("getAttributeNode", get_attr_node),
+                );
+                obj.set(
+                    "hasAttribute".into(),
+                    native_fn("hasAttribute", |vm, args| {
+                        JsValue::Bool(!get_attr(vm, args).is_null())
+                    }),
+                );
+                obj.set(
+                    "removeAttribute".into(),
+                    native_fn("removeAttribute", |vm, args| modify_attr(vm, args, false)),
+                );
+                obj.set(
+                    "setAttribute".into(),
+                    native_fn("setAttribute", |vm, args| modify_attr(vm, args, true)),
+                );
+                obj.set("removeChild".into(), native_fn("removeChild", remove_child));
             }
             NodeType::Comment(text) => {
                 obj.set("nodeType".into(), JsValue::Number(8.));
@@ -254,6 +297,82 @@ fn set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+fn modify_attr(vm: &mut Vm, args: &[JsValue], set: bool) -> JsValue {
+    if let Some((key, Some(id))) = lookup(&vm.current_this) {
+        if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
+            let name = arg_string(args, 0);
+            if set {
+                doc.dom.set_attr(id, &name, &arg_string(args, 1));
+            } else {
+                doc.dom.remove_attr(id, &name);
+            }
+        }
+    }
+    JsValue::Undefined
+}
+
+fn remove(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    if let Some((key, Some(id))) = lookup(&vm.current_this) {
+        if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
+            if let Some(parent) = doc.dom.nodes[id].parent {
+                doc.dom.remove_child(parent, id);
+            }
+        }
+    }
+    JsValue::Undefined
+}
+
+fn remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(child) = args.first() else {
+        return JsValue::Null;
+    };
+    if let (Some((key, Some(parent))), Some((other, Some(id)))) =
+        (lookup(&vm.current_this), lookup(child))
+    {
+        if key == other {
+            if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
+                if doc.dom.nodes[id].parent == Some(parent) {
+                    doc.dom.remove_child(parent, id);
+                    return child.clone();
+                }
+            }
+        }
+    }
+    JsValue::Null
+}
+
+fn attr_node(a: &crate::dom::Attr, owner: &JsValue) -> JsValue {
+    let attr = JsValue::new_object();
+    for name in ["name", "nodeName", "localName"] {
+        attr.set_property(name.into(), JsValue::String(a.name.clone()));
+    }
+    for name in ["value", "nodeValue", "textContent"] {
+        attr.set_property(name.into(), JsValue::String(a.value.clone()));
+    }
+    attr.set_property("nodeType".into(), JsValue::Number(2.));
+    attr.set_property("namespaceURI".into(), JsValue::Null);
+    attr.set_property("ownerElement".into(), owner.clone());
+    attr
+}
+
+fn get_attr_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let owner = vm.current_this.clone();
+    let Some((key, Some(id))) = lookup(&owner) else {
+        return JsValue::Null;
+    };
+    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get(&key)) else {
+        return JsValue::Null;
+    };
+    let NodeType::Element { attrs, .. } = &doc.dom.nodes[id].node_type else {
+        return JsValue::Null;
+    };
+    let name = arg_string(args, 0);
+    attrs
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(&name))
+        .map_or(JsValue::Null, |a| attr_node(a, &owner))
+}
+
 fn get_attr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((key, Some(id))) = lookup(&vm.current_this) else {
         return JsValue::Null;
@@ -268,6 +387,7 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let Some((key, id)) = lookup(&vm.current_this) else {
         return JsValue::Null;
     };
+    let owner = vm.current_this.clone();
     let name = vm.current_property_name.clone();
     let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
         return JsValue::Null;
@@ -290,6 +410,12 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     match name.as_str() {
         "parentNode" | "parentElement" => node.parent.map_or(JsValue::Null, |p| doc.node(p)),
         "textContent" => JsValue::String(doc.dom.text_content(id)),
+        "attributes" => {
+            let NodeType::Element { attrs, .. } = &node.node_type else {
+                return JsValue::Null;
+            };
+            make_array(attrs.iter().map(|a| attr_node(a, &owner)).collect())
+        }
         "innerHTML" => {
             let mut html = String::new();
             for &child in &node.children {
@@ -311,6 +437,27 @@ fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             }
         }
     }
+}
+
+/// A saved Document method may be applied to another document. Resolve
+/// the traversal root from the receiver rather than the running script.
+pub(in crate::js) fn by_tag(vm: &mut Vm, name: &str) -> Option<JsValue> {
+    let (key, root) = lookup(&vm.current_this)?;
+    let doc = get_bridge(vm)?.parsed_docs.get_mut(&key)?;
+    let ids: Vec<_> = selector::tree_order(&doc.dom, root.unwrap_or(0), false)
+        .skip(usize::from(root.is_some()))
+        .filter(|&id| {
+            doc.dom.tag(id).is_some_and(|tag| {
+                name == "*"
+                    || doc
+                        .dom
+                        .raw_tag_name(id)
+                        .unwrap_or(tag.tag_name())
+                        .eq_ignore_ascii_case(name)
+            })
+        })
+        .collect();
+    Some(make_array(ids.into_iter().map(|id| doc.node(id)).collect()))
 }
 
 fn query(vm: &mut Vm, args: &[JsValue], all: bool, by_id: bool) -> JsValue {
@@ -393,4 +540,17 @@ pub(super) fn adopt(bridge: &mut DomBridge, arg: &JsValue, owner: &JsValue) -> b
     }
     bridge.parsed_docs.insert(key, doc);
     true
+}
+
+#[test]
+fn borrowed_tag_lookup_uses_the_receiving_document() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<body></body>");
+    page.execute_js(&[alloc::string::String::from(r#"
+        const doc=new DOMParser().parseFromString('<body><strong>hello</strong></body>', 'text/html');
+        const get=document.getElementsByTagName;
+        globalThis.pass=get.call(doc,'body')[0]===doc.body &&
+            doc.getElementsByTagName('strong').length===1 && get.call(document,'strong').length===0;
+    "#)]);
+    assert!(page.js_runtime.engine.vm().get_global("pass").to_boolean());
 }

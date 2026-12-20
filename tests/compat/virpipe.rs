@@ -2,12 +2,59 @@
 //! Host-only vtest stream framing and per-launch VirGL resource relocation.
 extern crate alloc;
 type Result<T> = core::result::Result<T, &'static str>;
-#[path = "../../bin/lxegui/src/virpipe/wire.rs"]
+#[path = "../../libs/libvirpipe/src/wire.rs"]
 mod wire;
 use wire::*;
 
 fn bytes(data: &[u32]) -> Vec<u8> {
     data.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+#[test]
+fn display_download_waits_for_fence_and_preserves_partial_writes() {
+    let mut reply = DisplayReply::default();
+    assert!(!reply.waiting() && reply.remaining().is_empty());
+    reply.prepare(6, true).copy_from_slice(b"pixels");
+    assert!(reply.waiting() && reply.remaining().is_empty());
+    reply.release();
+    assert_eq!(reply.remaining(), b"pixels");
+    reply.advance(2);
+    assert_eq!(reply.remaining(), b"xels");
+    reply.advance(4);
+    assert!(reply.remaining().is_empty());
+    // A non-display wait must not resend a previous frame.
+    reply.release();
+    assert!(reply.remaining().is_empty());
+    let cropped = reply.prepare(5, false);
+    cropped[..3].copy_from_slice(b"RGB");
+    reply.release();
+    assert_eq!(reply.remaining(), b"RGB\0\0");
+}
+
+#[test]
+fn blocking_fence_before_readback_only_applies_once_to_the_same_resource() {
+    let mut reply = DisplayReply::default();
+    reply.request(WAIT, &[1, 1]);
+    reply.request(GET, &[1]);
+    reply.prepare(3, true).copy_from_slice(b"RGB");
+    assert_eq!(reply.remaining(), b"RGB");
+    reply.advance(3);
+    for cmd in [None, Some([1, 0]), Some([2, 1])] {
+        if let Some(wait) = cmd {
+            reply.request(WAIT, &wait);
+        }
+        reply.request(GET, &[1]);
+        reply.prepare(3, true);
+        assert!(reply.waiting());
+        reply.request(WAIT, &[1, 1]);
+        reply.release();
+        reply.advance(3);
+    }
+    reply.request(WAIT, &[1, 1]);
+    reply.request(PUT, &[1]);
+    reply.request(GET, &[1]);
+    reply.prepare(3, true);
+    assert!(reply.waiting());
 }
 
 #[test]
@@ -129,7 +176,7 @@ fn inline_upload_preserves_mip_slice_offsets_and_ignores_row_padding() {
         let src: Vec<_> = (0..h * pitch).map(|p| (p % 251) as u8).collect();
         let mut received = vec![0; (w * h * texel) as usize];
         let mut total = 0;
-        upload_region(42, 3, [11, 23, 4], [w, h], pitch, texel, &src, |cmd| {
+        InlineUpload::new(12288 + 12).upload_blocks(42, 3, [11, 23, 4], [w, h], pitch, texel, 1, &src, |cmd| {
             assert_eq!(&cmd[1..4], &[42, 3, 0]);
             assert_eq!((cmd[0] >> 16) as usize + 1, cmd.len());
             assert_eq!(cmd[8], 4);
@@ -168,9 +215,9 @@ fn inline_upload_checks_sizes_and_propagates_submission_errors() {
         (1, 2, 4, 4),
         (u32::MAX, 1, 4, 4),
     ] {
-        assert!(upload_region(2, 0, [0; 3], [w, h], pitch, texel, &[0; 4], |_| panic!()).is_err());
+        assert!(InlineUpload::new(12288 + 12).upload_blocks(2, 0, [0; 3], [w, h], pitch, texel, 1, &[0; 4], |_| panic!()).is_err());
     }
-    assert!(upload_region(2, 0, [0; 3], [1, 1], 4, 4, &[0; 4], |_| false).is_err());
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(2, 0, [0; 3], [1, 1], 4, 4, 1, &[0; 4], |_| false).is_err());
 }
 
 #[test]
@@ -346,12 +393,12 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
     let mut batch = vec![1 << 16 | 29, 1, 1 << 16 | 28, 1];
     batch.resize(16375, 0);
     batch.extend_from_slice(&[1 << 16 | 28, 1]);
-    batch.resize(65536, 0);
+    batch.resize(65562, 0);
     let mut stream = bytes(&[batch.len() as u32, SUBMIT]);
     stream.extend(bytes(&batch));
     assert_eq!(frame(&stream[..stream.len() - 1]), Ok(None));
     assert_eq!(frame(&stream), Ok(Some((SUBMIT, stream.len()))));
-    assert!(frame(&bytes(&[65537, SUBMIT])).is_err());
+    assert!(frame(&bytes(&[131073, SUBMIT])).is_err());
     relocate(&mut batch, LEGACY_WORDS, Some).unwrap();
     scope_contexts(&mut batch, 3, &mut Default::default()).unwrap();
     let mut sizes = Vec::new();
@@ -362,7 +409,7 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
         true
     })
     .unwrap();
-    assert_eq!(sizes, [16375, 16376, 16376, 16376, 33]);
+    assert_eq!(sizes, [16375, 16376, 16376, 16376, 59]);
     assert_eq!(result, batch);
     let mut calls = 0;
     assert!(submit_batch(&batch, LEGACY_WORDS, |_| {
@@ -449,4 +496,117 @@ fn shared_display_reads_use_the_packed_mapping_stride() {
     assert_eq!(display_read_size(1345, 4, [0, 0], 760, 1, 4134400), None);
     assert_eq!(display_read_size(1345, 4, [0, 0], 760, 0, 4134401), None);
     assert_eq!(display_read_size(u32::MAX, 4, [0, 0], 760, 0, 0), None);
+}
+
+#[test]
+fn bc_upload_keeps_pixel_boxes_and_block_row_pitch() {
+    assert_eq!(bc_bytes(0, 105), None);
+    assert_eq!(bc_bytes(2, 104), None);
+    for (format, w, h, block_bytes) in [
+        (105, 2048u32, 1024u32, 8),
+        (108, 16383, 9, 16),
+        (109, 2, 1, 8),
+        (115, 1, 1, 16),
+    ] {
+        assert_eq!(bc_bytes(2, format), Some(block_bytes));
+        let stride = w.div_ceil(4) * block_bytes;
+        let size = stride * h.div_ceil(4);
+        let src: Vec<_> = (0..size).map(|p| (p % 251) as u8).collect();
+        let mut got = vec![0; src.len()];
+        let mut total = 0;
+        InlineUpload::new(12288 + 12).upload_blocks(23, 1, [4, 8, 0], [w, h], stride, block_bytes, 4, &src, |cmd| {
+            assert_eq!(cmd[6] % 4, 0);
+            assert_eq!(cmd[7] % 4, 0);
+            assert!(cmd[6] + cmd[9] <= w + 4 && cmd[7] + cmd[10] <= h + 8);
+            assert_eq!(cmd[4], cmd[9].div_ceil(4) * block_bytes);
+            assert_eq!(cmd[5], cmd[4] * cmd[10].div_ceil(4));
+            assert!(cmd[5] <= 48 * 1024);
+            for (row, line) in bytes(&cmd[12..]).chunks_exact(cmd[4] as usize).enumerate() {
+                let pos = (((cmd[7] - 8) / 4 + row as u32) * stride
+                    + (cmd[6] - 4) / 4 * block_bytes) as usize;
+                got[pos..pos + line.len()].copy_from_slice(line);
+            }
+            total += cmd[5];
+            true
+        }).unwrap();
+        assert_eq!(total, size);
+        assert_eq!(src, got);
+    }
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(1, 0, [1, 0, 0], [4, 4], 8, 8, 4, &[0; 8], |_| panic!()).is_err());
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(1, 0, [0; 3], [4, 4], 8, 8, 4, &[0; 7], |_| panic!()).is_err());
+}
+
+#[test]
+fn inline_upload_obeys_device_limit_and_clears_reused_tail() {
+    let n = (65_536 - 12) * 4;
+    let src = vec![0xabu8; n];
+    for (limit, expected) in [(65_536, 1), (usize::MAX, 1), (LEGACY_WORDS, 5)] {
+        let mut upload = InlineUpload::new(limit);
+        let mut packets = 0;
+        let mut offset = 0;
+        upload.upload_blocks(7, 0, [0; 3], [n as u32, 1], n as u32, 1, 1, &src, |cmd| {
+            assert!(cmd.len() <= limit);
+            assert_eq!(cmd.len(), (cmd[0] >> 16) as usize + 1);
+            assert_eq!(cmd[6], offset);
+            offset += cmd[9];
+            packets += 1;
+            true
+        }).unwrap();
+        assert_eq!(offset, n as u32);
+        assert_eq!(packets, expected);
+        upload.upload_blocks(8, 0, [0; 3], [1, 1], 1, 1, 1, &[5], |cmd| {
+            assert_eq!(cmd[12], 5);
+            true
+        }).unwrap();
+    }
+    assert!(InlineUpload::new(12)
+        .upload_blocks(1, 0, [0; 3], [1, 1], 1, 1, 1, &[0], |_| panic!()).is_err());
+}
+
+#[test]
+fn volume_put_preserves_depth_and_skips_layer_padding() {
+    let mut upload = InlineUpload::new(12288 + 12);
+    for layer in [4096, 4128] {
+        let mut data = vec![0xfe; 32 * layer];
+        for (z, slice) in data.chunks_exact_mut(layer).enumerate() {
+            slice[..4096].fill(z as u8);
+        }
+        let mut count = 0;
+        upload.upload_volume(17, 0, [0, 0, 3], [32; 3], 128, layer as u32, 4, &data, |cmd| {
+            assert_eq!(&cmd[1..12], &[17, 0, 0, 128, 4096, 0, 0, count + 3, 32, 32, 1]);
+            assert_eq!(cmd.len(), 12 + 1024);
+            assert!(cmd[12..].iter().all(|v| *v == count * 0x01010101));
+            count += 1;
+            true
+        }).unwrap();
+        assert_eq!(count, 32);
+    }
+}
+
+#[test]
+fn volume_put_validates_all_layers_before_submission() {
+    let mut upload = InlineUpload::new(4096);
+    for (depth, pitch, layer, len) in [(0, 4, 8, 0), (2, 4, 7, 14), (2, 4, 8, 15),
+        (2, u32::MAX, 0, 1), (2, 4, u32::MAX, 16), (u32::MAX, 4, 8, 16)] {
+        assert!(upload.upload_volume(1, 0, [0, 0, 1], [1, 2, depth], pitch, layer, 4,
+            &vec![0; len], |_| panic!()).is_err());
+    }
+}
+
+#[test]
+fn small_texture_budget_preserves_large_allocation_limit() {
+    let image = [2, 108, 8, 64, 64, 1, 1, 6, 0];
+    assert_eq!(RESOURCE_BUDGET / resource_charge(false, &image), 4096);
+    assert_eq!(RESOURCE_BUDGET / resource_charge(true, &image), 512);
+    let mut buffer = [0, 64, 32, 1_048_576, 1, 1, 1, 0, 0];
+    assert_eq!(resource_charge(false, &buffer), 1);
+    assert_eq!(resource_charge(true, &buffer), FULL_CHARGE);
+    buffer[3] += 1;
+    assert_eq!(resource_charge(false, &buffer), FULL_CHARGE);
+    for (field, value) in [(0, 3), (3, 1025), (4, 1025), (5, 2), (6, 6), (8, 4)] {
+        let mut other = image;
+        other[field] = value;
+        assert_eq!(RESOURCE_BUDGET / resource_charge(false, &other), 512);
+    }
+    assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &image), RESOURCE_BUDGET);
 }

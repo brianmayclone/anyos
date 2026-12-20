@@ -1,0 +1,97 @@
+# DirectX on anyOS
+
+WXE implements Windows APIs in guest PE DLLs. The [Win64 export list](../../libs/libwxecore/src/rootfs.rs)
+and [i386 build](../../libs/libwxecore/win32/build.rs) are separate. A 32-bit process
+cannot use a Win64 COM vtable. Here “missing” refers to the listed interface,
+including its connection to WXE. A native building block can exist independently.
+
+| Windows API | PE32 | PE32+ | Native anyOS path | Remaining work | Probe |
+|---|---|---|---|---|---|
+| DirectDraw | Missing | Missing | GDI bitmap storage and window DC | Surface ownership, lock, palette, blit and flip semantics in WXE | Need palette and color-key pixels |
+| D3D9 / 9Ex | Missing | D3D9 windowed fixed-function subset | System32 WGL provider through GDI, optional VirGL | 9Ex, shaders, device loss, multiple devices and texture stages | windows_d3d9.c |
+| D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
+| D3D11 | Missing | Single-sample BGRA8, BGRX8 and RGBA8 UNORM and sRGB textures, RTV, SRV descriptors, clear, update, copy and staging map | Process memory, optional GPU_FILL for clears | Draw, shader execution, depth, resource arrays and mip chains | windows_d3d11.h |
+| D3D12 | Missing | Missing | libgpu offers driver operations | Need explicit queue, barrier, fence and descriptor lifetime contracts across WXE and the driver | Need queue, copy and fence test |
+| DXGI | Missing | Factory, adapters, surfaces, windowed single-buffer discard and sequential swap chains | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, multi-buffer ownership and display synchronization | windows_dxgi_surface.h and windows_swap.h |
+| Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets and wider effect support | windows_d2d.h |
+| Shader compilation and execution | Missing | Missing | libgpu exposes driver shader and draw hooks | No HLSL compiler, DXBC/DXIL translator or binding of shader stages to D3D resource views in WXE | Need bytecode validation and rendered reference pixels |
+| DirectInput and XInput | Missing | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_raw_input.h covers adjacent USER APIs only |
+| DirectSound and XAudio2 | Missing | Missing | Win64 WinMM waveOut streams PCM into the kernel mixer | Need sound buffers, voices, routing and timing callbacks | tests/audio/winmm.c covers the underlying path only |
+
+## Direct3D 9 fixed-function rendering
+
+The [Win64 runtime](../../libs/libwxecore/d3d9.c) uses a single WGL device
+on its owning thread. It accepts XYZ vertices with diffuse color and an
+optional UV pair, 16-bit indices, and A8R8G8B8 mipmaps. It draws line lists
+and triangle lists, applies view and projection matrices, and supports depth,
+alpha, blend, culling, scissor and fog controls. It can read back a complete
+backbuffer before presentation. The texture memory query estimates available
+shared memory from the guest. It cannot measure dedicated host video memory.
+
+Build the [optional WGL provider](ui.md#native-virgl) and install its DLLs
+in the private guest's `C:\Windows\System32`. The loader requests that
+specific provider location. No provider DLL is bundled with WXE.
+Build the PE probe with the following command.
+
+```sh
+bash tests/compat/build-pe-wgl.sh build/d3d9.exe windows_d3d9.c
+```
+
+Install the probe at `/System/bin/d3d9.exe`. Run `wxe setup` followed by
+`wxe run /system/bin/d3d9.exe`. Expect exit 0. The probe checks synchronous
+initial sizing, buffer boundaries, the interior and exterior pixels of a
+textured triangle before swap, presentation and resource cleanup. Only
+report acceleration after checking the actual renderer string and the
+native VirGL context on the test machine.
+
+## Input device identity
+
+On Win64, [HidD_GetHidGuid](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_gethidguid)
+returns the [HID interface class](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/guid-devinterface-hid).
+This value is independent of which devices are attached. The Win64 probe
+checks all 16 bytes and a guard word in `windows_process.h`. DirectInput
+would still need native per-device enumeration and report descriptors.
+Window key events alone cannot identify multiple keyboards or gamepads.
+
+## How to interpret acceleration
+
+[GpuDrv](../../libs/libgpu/src/lib.rs) has array and indexed drawing, shader
+and sampler hooks. [WXE GPU_FILL](../../kernel/src/syscall/windows/ui.rs)
+uses a narrower packed-u32 grid operation. It does not expose a persistent
+D3D texture handle, cross-process synchronization or draw command interface.
+A useful next native API is an owned render surface with explicit upload,
+readback, completion and compositor handoff. A WXE draw implementation also
+needs state validation and shader translation even if those hooks exist.
+
+The hardware selector requires a successful native grid submission and
+checked readback. WARP selects the anyOS CPU loop. Both paths pack clears
+in the declared texture order. Formats 29, 91 and 93 encode linear RGB to
+[sRGB](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage)
+before the fill. Alpha remains linear and BGRX clears set X to 255.
+Map, UpdateSubresource and copies preserve the raw bytes, including copies
+between UNORM and sRGB within one channel family. Copies across distinct
+families are rejected. Present converts RGBA to opaque
+BGRA in the window DC and scales on the CPU. Sync intervals above zero
+are unsupported. The device profile is incomplete even at 9_1.
+
+## Regression checks
+
+Use a private overlay on the [shared guest](../compat-vms.md) with a matched
+WXE, wxeui, kernel and the two probes built by tests/compat/build-pe.sh and
+build-pe32.sh as /System/bin/hello.exe and /System/bin/i386.exe. Also stage
+child64.exe from the first build alongside hello.exe.
+
+1. With standard VGA, run `wxe setup` and `gpuinfo`. Confirm grid-u32 is false.
+   Run `wxe run /system/bin/hello.exe`. Expect D3D_CPU_OK, no D3D_GPU_OK and
+   exit 37 for the entire runtime suite.
+2. Run `wxe run /system/bin/hello.exe swap`. Expect exit 38. The probe reads
+   red BGRA, blue RGBA and sRGB midtones via GDI, checks the frame count and verifies
+   that a zero format on resize preserves the previous format.
+3. In a separate VirGL guest, run `gpuinfo --grid`. Require the guard check,
+   both D3D markers, a kernel GPU_FILL readback and exit 38 for
+   `wxe run /system/bin/hello.exe swapgpu`. A VirGL result covers that guest
+   driver only. Physical boot needs separate testing.
+
+The Steam installer exercises PE32 startup and window creation. Reaching an
+installer dialog alone gives no evidence of D3D draws, shader execution or a
+usable client login window.

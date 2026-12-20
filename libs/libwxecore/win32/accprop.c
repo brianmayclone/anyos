@@ -11,6 +11,12 @@ void *__stdcall CoTaskMemAlloc(size_t);
 u32 __stdcall GetCurrentProcessId(void);
 #ifdef _M_X64
 #define WIN(name, bytes) __declspec(dllexport)
+
+// WXE exposes process-local MSAA properties but does not yet support UIA
+// event subscriptions. An MSAA property reader is not a UIA listener.
+int WIN(UiaClientsAreListening, 0) UiaClientsAreListening(void) {
+    return 0;
+}
 #endif
 
 enum {

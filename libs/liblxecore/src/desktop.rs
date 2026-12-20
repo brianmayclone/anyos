@@ -43,6 +43,13 @@ pub(crate) fn executable(root: &str, name: &str) -> Option<String> {
         .find(|path| guest_file(root, path, u32::MAX).is_some())
 }
 
+/// Read the installed desktop name only when its executable matches this launch.
+pub fn application_name(config: &LxeConfig, program: &str) -> Option<String> {
+    let binary = program.rsplit('/').next()?;
+    let app = lookup(config, &format!("{binary}.desktop"))?;
+    (app.argv.first()?.as_str() == program).then_some(app.name)
+}
+
 pub(crate) fn lookup(config: &LxeConfig, id: &str) -> Option<Entry> {
     if !entry::valid_id(id) {
         return None;

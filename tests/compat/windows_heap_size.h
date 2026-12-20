@@ -13,8 +13,86 @@ __declspec(dllimport) void *__stdcall HeapReAlloc(uintptr_t, unsigned, void *, s
 __declspec(dllimport) size_t __stdcall HeapSize(uintptr_t, unsigned, const void *);
 __declspec(dllimport) int __stdcall HeapFree(uintptr_t, unsigned, void *);
 
+#ifdef _WIN64
+// Free allocations from another thread and mix the CRT and Win32 routes.
+static unsigned release_slots(void *data) {
+    unsigned char **blocks = data;
+    for (unsigned i = 0; i < 2048; ++i) {
+        size_t size = 1 + i;
+        if (_msize(blocks[i]) != size || blocks[i][size - 1] != (unsigned char)i)
+            return 1;
+        if (i & 1)
+            free(blocks[i]);
+        else if (!HeapFree(GetProcessHeap(), 0, blocks[i]))
+            return 2;
+    }
+    return 0;
+}
+
+static int test_process_heap(uintptr_t heap) {
+    static unsigned char *blocks[2048];
+    for (unsigned i = 0; i < 2048; ++i) {
+        size_t size = 1 + i;
+        blocks[i] = i & 1 ? HeapAlloc(heap, 8, size) : malloc(size);
+        if (!blocks[i] || ((uintptr_t)blocks[i] & 15) ||
+            HeapSize(heap, 0, blocks[i]) != size || blocks[i][size - 1])
+            return 2941;
+        blocks[i][size - 1] = (unsigned char)i;
+    }
+    unsigned id, code;
+    uintptr_t thread = CreateThread(NULL, 0, release_slots, blocks, 0, &id);
+    if (!thread || WaitForSingleObject(thread, 5000) ||
+        !GetExitCodeThread(thread, &code) || code || !CloseHandle(thread))
+        return 2942;
+    uintptr_t nt = (uintptr_t)LoadLibraryA("ntdll.dll");
+    void *(*alloc)(uintptr_t, unsigned, size_t) = GetProcAddress(nt, "RtlAllocateHeap");
+    int (*release)(uintptr_t, unsigned, void *) = GetProcAddress(nt, "RtlFreeHeap");
+    if (!alloc || !release)
+        return 2943;
+    unsigned char *p = alloc(heap, 8, 63);
+    if (!p || p[62] || HeapSize(heap, 0, p + 16) != SIZE_MAX)
+        return 2944;
+    p[62] = 123;
+    if (realloc(p, SIZE_MAX) || _msize(p) != 63 || p[62] != 123)
+        return 2945;
+    p = HeapReAlloc(heap, 8, p, 2049);
+    if (!p || p[62] != 123 || p[2048] || _msize(p) != 2049)
+        return 2946;
+    if (!release(heap, 0, p))
+        return 2947;
+    p = malloc(35);
+    if (!p || !release(heap, 0, p) || HeapSize(heap, 0, p) != SIZE_MAX)
+        return 2948;
+    return 0;
+}
+#endif
+
 static int test_heap_size(void) {
     uintptr_t heap = GetProcessHeap();
+#ifdef _WIN64
+    int rc = test_process_heap(heap);
+    if (rc) return rc;
+    static const char *const routes[] = {
+        "kernel32.dll", "kernelbase.dll", "api-ms-win-core-heap-l1-1-0.dll"
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        int (*policy)(uintptr_t, unsigned, const unsigned *, size_t) =
+            GetProcAddress(LoadLibraryA(routes[i]), "HeapSetInformation");
+        unsigned mode = 2;
+        if (!policy || !policy(heap, 0, &mode, sizeof mode))
+            return 2411;
+        if (policy(heap, 0, &mode, 1) || GetLastError() != 87 ||
+            policy(heap, 0, &mode, (1ull << 32) + 4) || GetLastError() != 87 ||
+            policy(heap, 0, NULL, 4) || GetLastError() != 87)
+            return 2412;
+        if (policy(heap | (1ull << 32), 0, &mode, 4) || GetLastError() != 6 ||
+            policy(0, 1, NULL, 0) || GetLastError() != 50)
+            return 2413;
+        mode = 1;
+        if (policy(heap, 0, &mode, 4) || GetLastError() != 87)
+            return 2414;
+    }
+#endif
     unsigned char *block = malloc(4081);
     if (!block || _msize(block) != 4081 || HeapSize(heap, 1, block) != 4081)
         return 2331;
@@ -28,6 +106,13 @@ static int test_heap_size(void) {
         HeapSize(0, 0, block) != SIZE_MAX || HeapSize(heap, 2, block) != SIZE_MAX ||
         HeapSize(heap, 0, NULL) != SIZE_MAX || HeapSize(heap, 0, block + 1) != SIZE_MAX)
         return 2333;
+#ifdef _WIN64
+    unsigned (*disown)(uintptr_t, void *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlDisownModuleHeapAllocation");
+    block[26] = 51;
+    if (!disown || disown(heap, block) || HeapSize(heap, 0, block) != 27 || block[26] != 51)
+        return 2415;
+#endif
     block = HeapReAlloc(heap, 0, block, 8195);
     if (!block || HeapSize(heap, 0, block) != 8195 || _msize(block) != 8195 ||
         !HeapFree(heap, 0, block))

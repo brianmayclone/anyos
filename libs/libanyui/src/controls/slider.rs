@@ -2,6 +2,7 @@ use crate::control::{prepare_render, Control, ControlBase, ControlKind, EventRes
 
 pub struct Slider {
     pub(crate) base: ControlBase,
+    motion: crate::motion::Interaction,
     dragging: bool,
 }
 
@@ -9,6 +10,7 @@ impl Slider {
     pub fn new(base: ControlBase) -> Self {
         Self {
             base,
+            motion: Default::default(),
             dragging: false,
         }
     }
@@ -32,6 +34,10 @@ impl Control for Slider {
     }
     fn kind(&self) -> ControlKind {
         ControlKind::Slider
+    }
+
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        self.motion.advance(now, self.base.hovered || self.dragging, self.dragging, self.base.disabled)
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
@@ -78,9 +84,10 @@ impl Control for Slider {
         let usable = w.saturating_sub(thumb_w);
         let thumb_x = x + (usable as u64 * val as u64 / 100) as i32;
         let thumb_y = y + (h as i32 - thumb_h as i32) / 2;
-        let thumb_palette = crate::controls::chrome::neutral_palette(
-            ctx.hovered || self.dragging,
-            self.dragging,
+        let thumb_palette = crate::controls::chrome::button_palette(
+            0,
+            self.motion.hover.value(ctx.hovered || self.dragging),
+            self.motion.press.value(self.dragging),
             ctx.disabled,
         );
 

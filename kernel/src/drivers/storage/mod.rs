@@ -1208,6 +1208,9 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         return crate::drivers::usb::storage::flush(disk_id)
             .unwrap_or_else(|| has_io_override(disk_id));
     }
+    if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
+        return ata::flush();
+    }
     if !matches!(unsafe { BACKEND }, StorageBackend::Ahci) {
         return true;
     }

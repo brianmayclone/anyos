@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT
+// The PE32 loader uses the win10_19041 compatibility profile for the PEB.
+1 VERSIONINFO
+FILEVERSION 10,0,19041,0
+PRODUCTVERSION 10,0,19041,0
+FILEOS 0x40004
+FILETYPE 2
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "ProductName", "anyOS WXE\0"
+            VALUE "FileDescription", "WXE PE32 compatibility runtime\0"
+            VALUE "FileVersion", "10.0.19041.0\0"
+            VALUE "ProductVersion", "10.0.19041.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

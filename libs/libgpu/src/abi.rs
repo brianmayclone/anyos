@@ -18,6 +18,10 @@ pub const MODE_PREMULTIPLIED: u32 = 2;
 /// Source-over with straight alpha. UV is the pixel offset from the center
 /// and the texture is a one-row color ramp indexed by integer distance.
 pub const MODE_RADIAL: u32 = 3;
+/// Clamp-to-edge, bilinear filtering of premultiplied ARGB before source-over.
+pub const MODE_FILTERED: u32 = 4;
+/// Optional bit in the result of drv_enable_paints_2d (bit 0 = base paints).
+pub const PAINT_FILTERED: u32 = 2;
 pub const RAMP_SIZE: usize = 4096;
 
 pub type Vertex = [f32; 4]; // x, y, u, v

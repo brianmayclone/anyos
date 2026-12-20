@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include <stdint.h>
+int _fltused;
 #define API __declspec(dllimport)
 API int GdiplusStartup(uintptr_t *, uint32_t *, void *);
 API void GdiplusShutdown(uintptr_t);
 API int GdipCreateBitmapFromScan0(int, int, int, int, uint32_t *, void **);
 API int GdipCreateBitmapFromHBITMAP(uintptr_t, uintptr_t, void **);
+API int GdipCreateHBITMAPFromBitmap(void *, uintptr_t *, uint32_t);
 API int GdipBitmapGetPixel(void *, int, int, uint32_t *);
 API uintptr_t CreateDIBSection(uintptr_t, const uint32_t *, unsigned, uint32_t **, uintptr_t, unsigned);
 API int DeleteObject(uintptr_t);
@@ -34,6 +36,110 @@ API int GdipDeleteGraphics(void *);
 API int GdipDisposeImage(void *);
 API __declspec(noreturn) void ExitProcess(unsigned);
 
+typedef struct {
+    unsigned width, height;
+    int stride, format;
+    uint32_t *pixels;
+    uintptr_t reserved;
+} BitmapData;
+API int GdipBitmapLockBits(void *, const int *, unsigned, int, BitmapData *);
+API int GdipBitmapUnlockBits(void *, BitmapData *);
+API int GdipBitmapSetPixel(void *, int, int, uint32_t);
+API int GdipGetImagePixelFormat(void *, int *);
+API int GdipGetImageDimension(void *, float *, float *);
+API int GdipGetImageType(void *, int *);
+API int GdipDrawImageI(void *, void *, int, int);
+API int GdipDrawImageRectRectI(void *, void *, int, int, int, int, int, int, int, int,
+                              int, void *, void *, void *);
+
+API int GdipCreateImageAttributes(void **);
+API int GdipDisposeImageAttributes(void *);
+API int GdipSetImageAttributesColorMatrix(void *,int,int,const float *,const float *,int);
+API int GdipSetImageAttributesColorKeys(void *,int,int,uint32_t,uint32_t);
+API int GdipDrawImageRectRect(void *,void *,float,float,float,float,float,float,float,float,
+                             int,void *,void *,void *);
+API int GdipDrawImageRect(void *,void *,float,float,float,float);
+static void bitmap_region(void) {
+    enum { argb = 0x26200a };
+    uint32_t pixels[] = {0,0xff123456,0,0,0xff789abc,0};
+    void *src, *dst, *g;
+    int kind = 0, format = 0;
+    float w, h;
+    if (GdipCreateBitmapFromScan0(2,2,12,argb,pixels,&src) ||
+        GdipGetImagePixelFormat(src,&format) || format != argb ||
+        GdipGetImageType(src,&kind) || kind != 1 ||
+        GdipGetImageDimension(src,&w,&h) || w != 2 || h != 2) ExitProcess(30);
+    int area[] = {1,0,1,2};
+    BitmapData data, other;
+    if (GdipBitmapLockBits(src,area,3,argb,&data) ||
+        data.width != 1 || data.height != 2 || data.format != argb ||
+        data.stride != 12 || data.pixels[0] != pixels[1] || data.pixels[3] != pixels[4] ||
+        GdipBitmapLockBits(src,area,1,argb,&other) != 4 ||
+        GdipBitmapUnlockBits(src,&other) != 2 || GdipDisposeImage(src) != 4) ExitProcess(31);
+    data.pixels[0] = 0xff224466;
+    if (GdipBitmapUnlockBits(src,&data) || GdipBitmapUnlockBits(src,&data) != 2 ||
+        GdipBitmapSetPixel(src,1,1,0xffabcdef) || pixels[1] != 0xff224466 ||
+        GdipBitmapSetPixel(src,2,1,0) != 2) ExitProcess(32);
+    uint32_t out[4];
+    if (GdipCreateBitmapFromScan0(2,2,8,argb,out,&dst) || GdipGetImageGraphicsContext(dst,&g) ||
+        GdipSetCompositingMode(g,1) || GdipDrawImageI(g,src,0,0) || out[3] != 0xffabcdef ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,0,0,0) ||
+        out[0] != 0xff224466 || out[2] != 0xffabcdef ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,2,2,2,0,0,0) != 2 ||
+        GdipDrawImageRect(g,src,0,0,2,2) || out[1] != 0xff224466) ExitProcess(33);
+    // Exchange R/B, halve alpha, then override the default adjustment
+    // with an inclusive bitmap color key.
+    static const float swap[25] = {0,0,1,0,0, 0,1,0,0,0, 1,0,0,0,0,
+                                   0,0,0,.5f,0, 0,0,0,0,1};
+    void *attrs;
+    if (GdipCreateImageAttributes(&attrs) ||
+        GdipSetImageAttributesColorMatrix(attrs,0,1,swap,0,0) ||
+        GdipDrawImageRectRect(g,src,-1,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] != 0x80664422 || out[2] != 0x80efcdab || out[1] != 0xff224466 ||
+        GdipSetImageAttributesColorKeys(attrs,1,1,0x214365,0x234567) ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] || out[2] != 0xffabcdef || pixels[1] != 0xff224466 ||
+        GdipSetImageAttributesColorKeys(attrs,1,0,0,0) ||
+        GdipSetImageAttributesColorMatrix(attrs,0,0,0,0,0) ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] != 0xff224466 || GdipDisposeImageAttributes(attrs) ||
+        GdipDeleteGraphics(g) || GdipDisposeImage(dst) || GdipDisposeImage(src)) ExitProcess(34);
+}
+
+API int GdipGetDC(void *, uintptr_t *);
+API int GdipReleaseDC(void *, uintptr_t);
+API int GdipCreateFromHDC(uintptr_t, void **);
+API uintptr_t CreateCompatibleDC(uintptr_t);
+API int DeleteDC(uintptr_t);
+API uintptr_t SelectObject(uintptr_t, uintptr_t);
+API uint32_t SetPixel(uintptr_t, int, int, uint32_t);
+API uint32_t GetPixel(uintptr_t, int, int);
+API uint32_t SetTextColor(uintptr_t, uint32_t);
+API uint32_t GetTextColor(uintptr_t);
+
+static void test_dc(void) {
+    uintptr_t dc = 0, other = 0;
+    void *g, *image;
+    uint32_t pixels[] = {0x40404040, 0x80112233, 0, 0};
+    if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) ||
+        GdipGetImageGraphicsContext(image, &g) || GdipGetDC(g, &dc) || !dc ||
+        GdipGetDC(g, &other) != 4 || other || GdipDeleteGraphics(g) != 4 ||
+        GdipSetSmoothingMode(g, 3) != 4 || GdipReleaseDC(g, dc + 1) != 2 ||
+        GetPixel(dc, 1, 0) != 0x332211 || SetPixel(dc, 1, 1, 0x123456) != 0x123456 ||
+        GdipReleaseDC(g, dc) || pixels[1] != 0x80112233 || pixels[3] != 0xff563412 ||
+        GdipReleaseDC(g, dc) != 2 || GdipDeleteGraphics(g) || GdipDisposeImage(image))
+        ExitProcess(35);
+    dc = CreateCompatibleDC(0);
+    uint32_t header[10] = {40, 2, (uint32_t)-2, 0x200001};
+    uint32_t *bits;
+    uintptr_t bmp = CreateDIBSection(dc, header, 0, &bits, 0, 0);
+    if (!dc || !bmp || !SelectObject(dc, bmp) || SetTextColor(dc, 0x123456) == 0xffffffff ||
+        GdipCreateFromHDC(dc, &g) || GdipGetDC(g, &other) || other != dc ||
+        SetTextColor(other, 0xabcdef) != 0x123456 || GdipReleaseDC(g, other) ||
+        GetTextColor(dc) != 0x123456 || GdipDeleteGraphics(g) || !DeleteDC(dc) || !DeleteObject(bmp))
+        ExitProcess(36);
+}
+
 void mainCRTStartup(void) {
     uint32_t input[6] = {1};
     uintptr_t token;
@@ -45,6 +151,22 @@ void mainCRTStartup(void) {
         GdipGetImageGraphicsContext(image, &graphics) ||
         GdipCreateSolidFill(0x80ffffff, &brush))
         ExitProcess(1);
+    test_dc();
+    {
+        uint32_t src[] = {0x00112233, 0x80ff0000, 0xff123456}, color;
+        uintptr_t bitmap = 1;
+        void *copy, *original;
+        if (GdipCreateHBITMAPFromBitmap(0, &bitmap, 0) != 2 || bitmap ||
+            GdipCreateBitmapFromScan0(1, 3, -4, 0x26200a, src + 2, &original) ||
+            GdipCreateHBITMAPFromBitmap(original, &bitmap, 0xff0000ff) || !bitmap ||
+            GdipDisposeImage(original)) ExitProcess(71);
+        src[2] = 0;
+        if (GdipCreateBitmapFromHBITMAP(bitmap, 0, &copy) || !DeleteObject(bitmap) ||
+            GdipBitmapGetPixel(copy, 0, 0, &color) || color != 0xff123456 ||
+            GdipBitmapGetPixel(copy, 0, 1, &color) || color != 0xff80007f ||
+            GdipBitmapGetPixel(copy, 0, 2, &color) || color != 0xff0000ff ||
+            GdipDisposeImage(copy)) ExitProcess(72);
+    }
     for (int h = -2; h <= 2; h += 4) {
         uint32_t header[10] = {40, 1, (uint32_t)h, 0x200001};
         uint32_t *bits, color;
@@ -117,6 +239,7 @@ void mainCRTStartup(void) {
         ExitProcess(27);
     if (GdipDisposeImage(decoded))
         ExitProcess(26);
+    bitmap_region();
     GdiplusShutdown(token);
     ExitProcess(0);
 }

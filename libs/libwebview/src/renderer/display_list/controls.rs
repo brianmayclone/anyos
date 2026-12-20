@@ -66,51 +66,7 @@ impl DisplayList {
     fn emit_text_input(&mut self, x: i32, y: i32, bx: &LayoutBox) {
         let bg = self.default_control_bg(bx);
         let border_color = self.default_control_border(bx);
-        let radii = [
-            bx.border_top_left_radius,
-            bx.border_top_right_radius,
-            bx.border_bottom_right_radius,
-            bx.border_bottom_left_radius,
-        ];
-        let has_radius = radii.iter().any(|&r| r > 0);
-        let has_css_visuals = bx.bg_color != 0
-            || bx.border_top_width > 0
-            || bx.border_right_width > 0
-            || bx.border_bottom_width > 0
-            || bx.border_left_width > 0
-            || has_radius
-            || !bx.box_shadows.is_empty()
-            || !matches!(bx.background_image, crate::style::BackgroundImageVal::None);
-        let paint_default_chrome = !bx.appearance_none && !has_css_visuals;
-        if !paint_default_chrome {
-            // Author CSS already painted the control box during normal box
-            // rendering.  Keep the form text/cursor layer transparent so
-            // modern rounded search bars and button containers remain intact.
-        } else if has_radius {
-            self.push(
-                x,
-                y,
-                bx.width,
-                bx.height,
-                DrawKind::RoundedRect { color: bg, radii },
-            );
-            self.push(
-                x,
-                y,
-                bx.width,
-                bx.height,
-                DrawKind::RoundedBorder {
-                    color: border_color,
-                    radii,
-                    widths: [
-                        bx.border_top_width.max(1),
-                        bx.border_right_width.max(1),
-                        bx.border_bottom_width.max(1),
-                        bx.border_left_width.max(1),
-                    ],
-                },
-            );
-        } else {
+        if !bx.author_text_surface() {
             self.push(x, y, bx.width, bx.height, DrawKind::Rect { color: bg });
             self.push(
                 x,

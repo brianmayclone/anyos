@@ -146,6 +146,7 @@ const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
 const GENERIC_WRITE: u64 = 0x4000_0000;
 const FILE_WRITE_DATA: u64 = 0x0000_0002;
+const FILE_APPEND_DATA: u64 = 0x0000_0004;
 const CREATE_NEW: u64 = 1;
 const CREATE_ALWAYS: u64 = 2;
 const OPEN_EXISTING: u64 = 3;
@@ -168,7 +169,12 @@ pub struct WxeProcessModuleInit {
     pub size: u32,
 }
 
+// Keep the exact export addresses of the PE32 runtime mapped at launch.
+// The count tracks occupied missing-import slots in its shared process block.
+pub(crate) type Pe32Imports = (alloc::sync::Arc<alloc::collections::BTreeMap<String, u32>>, usize);
+
 pub struct WxeProcessInit {
+    pub(crate) pe32_imports: Option<Pe32Imports>,
     pub pd: u64,
     pub peb_base: u64,
     pub teb_base: u64,
@@ -196,6 +202,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     created_filetime: u64,
     pd: u64,
@@ -252,6 +259,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        pe32_imports: init.pe32_imports,
         identity: None,
         created_filetime,
         pd: init.pd,
@@ -298,52 +306,46 @@ pub fn cleanup_process(pd: u64) {
 
 // Keep the first requests and periodic samples for each hot service.
 // Synchronous serial output for every file probe can dominate deployment.
-fn trace_service(nr: u32) -> bool {
+fn trace_service(nr: u32, op: u64) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
-    static COUNTS: [AtomicU32; 36] = [const { AtomicU32::new(0) }; 36];
-    let index = match nr {
-        WXE_PRIV_MULTIBYTE_TO_WIDE => 0,
-        WXE_PRIV_WIDE_TO_MULTIBYTE => 1,
-        WXE_PRIV_GET_FILE_ATTRIBUTES_W => 2,
-        0x0292 => 3, // GetFileAttributesExW
-        sharing::ranges::LOCK_EX => 4,
-        sharing::ranges::UNLOCK_EX => 5,
-        overlapped::READ => 6,
-        overlapped::WRITE => 7,
-        WXE_PRIV_GET_FILE_SIZE => 8,
-        WXE_PRIV_GET_FILE_SIZE_EX => 9,
-        WXE_PRIV_SET_FILE_POINTER => 10,
-        WXE_PRIV_SET_FILE_POINTER_EX => 11,
-        WXE_NT_READ_FILE => 12,
-        WXE_NT_WRITE_FILE => 13,
-        handles::WAIT => 14,
-        WXE_PRIV_GET_MODULE_HANDLE_EX_A => 15,
-        // Large deployments perform these calls for each file or chunk.
-        // Preserve the first four and periodic samples for each operation.
-        handles::QUEUE_CONDITION => 16,
-        handles::WAIT_CONDITION => 17,
-        handles::WAKE_CONDITION => 18,
-        handles::WAKE_ALL => 19,
-        WXE_PRIV_CREATE_FILE_W => 20,
-        WXE_NT_CLOSE => 21,
-        0x02aa => 22, // effective uid/gid
-        0x0297 => 23, // CreateDirectoryW
-        0x02d2 => 24, // GetFileInformationByHandleEx
-        0x0295 => 25, // FindNextFileW
-        WXE_PRIV_FIND_FIRST_W => 26,
-        WXE_PRIV_FIND_CLOSE => 27,
-        0x0293 => 28, // GetFullPathNameW
-        0x0299 => 29, // GetTempFileNameW
-        0x02a8 => 30, // MoveFileExW
-        WXE_PRIV_GET_PROC_ADDRESS => 31,
-        0x029a => 32, // DeleteFileW
-        0x02b4 => 33, // RemoveDirectoryW
-        0x02d3 => 34, // CreateHardLinkW
-        handles::TLS_GET => 35, // TlsGetValue in CRT hot paths
+    // Keep service counters independent. One message pump can poll TlsGetValue
+    // millions of times while another thread creates its first window.
+    static COUNTS: [AtomicU32; 0x310] = [const { AtomicU32::new(0) }; 0x310];
+    match nr {
+        // Preserve lifecycle and readiness signals, including integration
+        // tests waiting for an application's first blocking message loop.
+        libwxeui::REGISTER | libwxeui::REGISTER_W | libwxeui::CREATE_A
+        | libwxeui::CREATE_W | libwxeui::CREATE_PROC | libwxeui::DESTROY
+        | libwxeui::GET_MESSAGE | libwxeui::TRANSLATE_ACCEL
+        | WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => return true,
+        libwxeui::REGISTER..=libwxeui::LAST_SERVICE
+        | WXE_PRIV_GET_MODULE_HANDLE_W | WXE_PRIV_GET_MODULE_HANDLE_EX_A
+        | WXE_NT_ALLOCATE_VIRTUAL_MEMORY | WXE_NT_PROTECT_VIRTUAL_MEMORY
+        | 0x0309 | WXE_PRIV_VIRTUAL_QUERY | WXE_NT_READ_FILE | WXE_NT_WRITE_FILE
+        | WXE_NT_CLOSE | WXE_PRIV_GET_PROC_ADDRESS
+        | WXE_PRIV_MULTIBYTE_TO_WIDE | WXE_PRIV_WIDE_TO_MULTIBYTE
+        | WXE_PRIV_GET_FILE_ATTRIBUTES_A | WXE_PRIV_CREATE_FILE_A
+        | WXE_PRIV_GET_FILE_ATTRIBUTES_W | WXE_PRIV_CREATE_FILE_W
+        | handles::DUPLICATE | files::CRT_CLOSE
+        | WXE_PRIV_GET_FILE_SIZE | WXE_PRIV_GET_FILE_SIZE_EX | WXE_PRIV_SET_FILE_POINTER
+        | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
+        | WXE_PRIV_EXPAND_ENV_W | sharing::ranges::LOCK_EX | sharing::ranges::UNLOCK_EX
+        | overlapped::READ | overlapped::WRITE | handles::WAIT | handles::WAIT_ALL
+        | handles::QUEUE_CONDITION | handles::WAIT_CONDITION | handles::WAKE_CONDITION
+        | handles::WAKE_ALL | handles::SET_EVENT | handles::RESET_EVENT
+        | handles::RELEASE_MUTEX | handles::RELEASE_SEMAPHORE
+        | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
+        | 0x0292 | 0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
+        | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
+        // Polling recvfrom on every frame is common. Keep other socket
+        // operations visible, including setup and connection failures.
+        0x0306 if op == 17 => {}
         _ => return true,
-    };
-    let count = COUNTS[index].fetch_add(1, Ordering::Relaxed);
-    count < 4 || count & 4095 == 0
+    }
+    let Some(counter) = COUNTS.get(nr as usize) else { return true };
+    let count = counter.fetch_add(1, Ordering::Relaxed);
+    let mask = if nr == handles::TLS_GET { 0x3ffff } else { 4095 };
+    count < 4 || count & mask == 0
 }
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
@@ -371,7 +373,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,
@@ -392,6 +394,13 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02ca => return overlapped::flush(a1),
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x02a1 => return net::lookup(a1, a2, a3),
+        0x0306 => return net::inet(a1, a2, a3),
+        0x030a => return files::final_path(a1, a2, a3 as u32, a4 as u32).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
+        0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
+        0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
         #[cfg(target_arch = "x86_64")]
@@ -497,6 +506,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a3 if super::syscall_capability_allowed(super::SYS_PIPE2) => {
             return super::handlers::sys_pipe2(a1, a2 as u32 & 0x10) as u64;
         }
+        0x02a4 if matches!(a2, 3..=5) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
+            return sharing::completion(a1, a2, a3).err().unwrap_or(0) as u64;
+        }
         0x02a4 if matches!(a2, 1 | 2) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
             #[cfg(target_arch = "x86_64")]
             if let Some(value) = handles::inheritance_flags(a1, a2, a3) {
@@ -515,9 +527,18 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_MODULE_HANDLE_W => return wxe_get_module_handle(a1, true),
         WXE_PRIV_GET_PROC_ADDRESS => return wxe_get_proc_address(a1, a2),
         WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => {
-            return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
+            return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a3, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        0x02ef => {
+            use crate::task::scheduler::affinity::{access, Target};
+            return match a1 {
+                0 => access(Target::Process, None),
+                1 => access(Target::Process, Some(a2)),
+                2 => access(Target::Thread, Some(a2)),
+                _ => return 0,
+            }.unwrap_or(0);
+        }
         // WinMM playback shares the native per-process queue. Expose only
         // playback, never master gain or another application's stream.
         0x02e4 => {
@@ -801,6 +822,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
         #[cfg(target_arch = "x86_64")]
+        threads::GET_INFORMATION | threads::SET_INFORMATION => {
+            return threads::power_information(nr, a1, a2 as u32, a3, a4 as u32)
+        }
+        #[cfg(target_arch = "x86_64")]
         threads::GET_PRIORITY | threads::SET_PRIORITY => {
             return threads::priority(nr, a1, a2 as i32)
         }
@@ -830,7 +855,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_MEMSET => return crt::wxe_memset(a1, a2, a3),
         WXE_PRIV_MEMCMP => return crt::wxe_memcmp(a1, a2, a3),
         WXE_PRIV_UNRESOLVED_STUB => {
-            crate::serial_verbose_println!("wxe unresolved-stub CALLED, caller_rip={:#x}", a1);
+            crate::serial_verbose_println!(
+                "wxe unresolved-stub CALLED, caller_rip={:#x} slot={} tid={}",
+                a1, a2, crate::task::scheduler::current_tid()
+            );
             return 0;
         }
         _ => {}
@@ -994,6 +1022,11 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
         return STATUS_ACCESS_VIOLATION;
     };
 
+    // Sleep(0) requests a scheduling opportunity, without a timer wait.
+    if interval == 0 {
+        crate::syscall::handlers::sys_yield();
+        return STATUS_SUCCESS;
+    }
     if interval < 0 {
         let ticks_100ns = interval.wrapping_neg() as u64;
         let mut ms = ticks_100ns / 10_000;
@@ -1090,8 +1123,19 @@ fn nt_allocate_virtual_memory(
         !matches!(protect, 1 | 2 | 4)) {
         return STATUS_INVALID_PARAMETER;
     }
+    if kind == 0x80000 { // MEM_RESET is mutually exclusive with allocation flags.
+        if !matches!(protect, 1 | 2 | 4 | 8 | 0x10 | 0x20 | 0x40 | 0x80) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        let Some((start, length)) = reservation::reset(pd, base, size) else {
+            return STATUS_INVALID_PARAMETER;
+        };
+        return if write_user_u64(base_address_ptr, start) && write_user_u64(region_size_ptr, length) {
+            STATUS_SUCCESS
+        } else { STATUS_ACCESS_VIOLATION };
+    }
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
-        (kind & 0x1000 != 0 && protect != 4 && !(kind == 0x3000 && protect == 0x40)) ||
+        (kind & 0x1000 != 0 && !matches!(protect, 4 | 0x20) && !(kind == 0x3000 && protect == 0x40)) ||
         (kind == 0x2000 && protect == 0x40) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1115,7 +1159,7 @@ fn nt_allocate_virtual_memory(
             return STATUS_NO_MEMORY;
         };
         addr
-    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned) {
+    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned, protect) {
         start
     } else {
         return STATUS_INVALID_PARAMETER;
@@ -1140,10 +1184,16 @@ fn nt_free_virtual_memory(
         return STATUS_ACCESS_VIOLATION;
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
-    if free_type as u32 != 0x8000 || size != 0 || !crate::memory::vma::reservation::release(pd, base) {
-        return STATUS_INVALID_PARAMETER;
-    }
-    if !write_user_u64(base_address_ptr, 0) || !write_user_u64(region_size_ptr, 0) {
+    use crate::memory::vma::reservation;
+    let (address, length) = match free_type as u32 {
+        0x8000 if size == 0 && reservation::release(pd, base) => (0, 0),
+        0x4000 => match reservation::decommit(pd, base, size) {
+            Some(range) => range,
+            None => return STATUS_INVALID_PARAMETER,
+        },
+        _ => return STATUS_INVALID_PARAMETER,
+    };
+    if !write_user_u64(base_address_ptr, address) || !write_user_u64(region_size_ptr, length) {
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
@@ -1237,7 +1287,7 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
     let page = address & !(PAGE_SIZE - 1);
-    if let Some((allocation, end, initial, committed, mapped)) = crate::task::scheduler::current_thread_page_directory()
+    if let Some((allocation, end, initial, protection, mapped)) = crate::task::scheduler::current_thread_page_directory()
         .and_then(|pd| crate::memory::vma::reservation::query(pd, page)) {
         if len < 48 { return 0; }
         let mut info = [0; 48];
@@ -1245,8 +1295,8 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[8..16].copy_from_slice(&allocation.to_le_bytes());
         info[16..20].copy_from_slice(&initial.to_le_bytes());
         info[24..32].copy_from_slice(&(end - page).to_le_bytes());
-        info[32..36].copy_from_slice(&(if committed { 0x1000u32 } else { 0x2000 }).to_le_bytes());
-        if committed { info[36] = if mapped || initial == 0x40 { initial as u8 } else { 4 }; }
+        info[32..36].copy_from_slice(&(if protection != 0 { 0x1000u32 } else { 0x2000 }).to_le_bytes());
+        info[36..40].copy_from_slice(&protection.to_le_bytes());
         info[40..44].copy_from_slice(&(if mapped { 0x40000u32 } else { 0x20000 }).to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
@@ -1331,6 +1381,31 @@ fn nt_protect_virtual_memory(
         }
         if !crate::memory::virtual_mem::protect_user_pages(start, end, prot) {
             return STATUS_ACCESS_DENIED;
+        }
+    } else if crate::task::scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386 {
+        use crate::memory::vma::reservation;
+        let start = addr & !(PAGE_SIZE - 1);
+        let Some(end) = addr.checked_add(size).filter(|&v| v <= 1 << 47) else {
+            return STATUS_INVALID_PARAMETER;
+        };
+        let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+            return STATUS_INVALID_HANDLE;
+        };
+        if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
+            if size == 0 || !matches!(new_protect, 2 | 4 | 0x20 | 0x40) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if bad_pointer(old_protect_ptr, 4, true) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            let Some(old) = reservation::protect(pd, start, align_up(end, PAGE_SIZE), new_protect as u32) else {
+                return STATUS_ACCESS_DENIED;
+            };
+            if !write_user_u32(old_protect_ptr, old) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+        } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
+            return STATUS_ACCESS_VIOLATION;
         }
     } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
         return STATUS_ACCESS_VIOLATION;
@@ -1427,7 +1502,7 @@ fn release_module(base: u64) -> u64 {
     0
 }
 
-fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
+fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64 {
     let base = wxe_get_module_handle(name_ptr, wide);
     if base != 0 && retain_module(base, false) {
         return base;
@@ -1441,7 +1516,8 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
         if base != 0 && retain_module(base, false) {
             return base;
         }
-        if let Some(base) = load_plugin(&name, callback) {
+        let search_parent = wide && flags as u32 == 0xb00;
+        if let Some(base) = load_plugin(&name, callback, search_parent) {
             return base;
         }
     }
@@ -1459,7 +1535,7 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64) -> Option<u64> {
+fn load_plugin(name: &str, callback: u64, search_parent: bool) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
     }
@@ -1485,8 +1561,47 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
             return None;
         }
     };
+    let pe32 = {
+        let table = WXE_PROCESSES.lock();
+        let process = table.iter().find(|p| p.pd == pd)?;
+        if process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
+            return None;
+        }
+        process.pe32_imports.clone().map(|imports| {
+            let end = process.modules.iter().filter(|m| m.base < 0x6100_0000)
+                .map(|m| m.base + u64::from(m.size)).max().unwrap_or(0);
+            (imports, end)
+        })
+    };
+    if let Some((mut imports, end)) = pe32 {
+        // PE32 system imports are supplied by the already mapped runtime.
+        // Dynamic plug-ins must name an explicit application file on drive C.
+        if !path.starts_with("/System/var/wxe/drive_c/") || !dll.ends_with(".dll")
+            || !name.contains(['/', '\\']) {
+            return None;
+        }
+        let (module, entry) = crate::task::loader::load_windows_plugin32(&path, end, &mut imports)
+            .map_err(|err| crate::serial_verbose_println!("wxe pe32: LoadLibrary failed ({})", err))
+            .ok()?;
+        let base = module.base;
+        let mut table = WXE_PROCESSES.lock();
+        let process = table.iter_mut().find(|p| p.pd == pd)?;
+        process.pe32_imports = Some(imports);
+        process.modules.push(WxeProcessModule {
+            explicit_refs: 1, pinned: false, name: dll, path: module.name, size: module.size, base,
+        });
+        drop(table);
+        return write_user_u64(callback, entry).then_some(base);
+    }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
+    // Preserve the application and System32 search order. Only an explicit
+    // absolute provider on drive C can add a dependency search directory.
+    let extra = if search_parent && matches!(name.as_bytes(), [b'C' | b'c', b':', b'/' | b'\\', ..]) {
+        Some(path.rsplit_once('/')?.0.to_string())
+    } else {
+        None
+    };
     let mut pending = alloc::vec![(dll, path)];
     while let Some((dll, path)) = pending.last() {
         let index = {
@@ -1511,7 +1626,12 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
                 let child = if crate::fs::vfs::stat(&system).is_ok() {
                     system
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
-                    package_or_local(pd, &app_dir, &dep)
+                    let local = package_or_local(pd, &app_dir, &dep);
+                    match extra.as_deref() {
+                        Some(dir) if matches!(crate::fs::vfs::lstat(&local), Err(crate::fs::vfs::FsError::NotFound)) =>
+                            alloc::format!("{dir}/{dep}"),
+                        _ => local,
+                    }
                 } else {
                     return None;
                 };
@@ -1767,6 +1887,7 @@ fn open_wxe_file_handle(
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
     let wants_write = (desired_access & (GENERIC_WRITE | FILE_WRITE_DATA)) != 0;
+    let append_only = !wants_write && (desired_access & FILE_APPEND_DATA) != 0;
     let create = matches!(creation, CREATE_NEW | CREATE_ALWAYS | OPEN_ALWAYS);
     let truncate = matches!(creation, CREATE_ALWAYS | TRUNCATE_EXISTING);
     if truncate && !wants_write {
@@ -1781,8 +1902,8 @@ fn open_wxe_file_handle(
     }
     let flags = crate::fs::file::FileFlags {
         read: true,
-        write: wants_write,
-        append: false,
+        write: wants_write || append_only,
+        append: append_only,
         create,
         truncate,
         sync: false,
@@ -1925,11 +2046,13 @@ fn write_process_basic_info(ptr: u64, len: u64) -> u32 {
     }
     let tid = crate::task::scheduler::current_tid() as u64;
     let parent = crate::task::scheduler::current_parent_tid() as u64;
+    use crate::task::scheduler::affinity::{access, Target};
+    let mask = access(Target::Process, None).unwrap_or(0);
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
         write_u64_raw(ptr, 8, current_process_peb_base());
-        write_u64_raw(ptr, 16, 1); // Affinity mask
+        write_u64_raw(ptr, 16, mask);
         write_i32_raw(ptr, 24, 8); // Base priority
         write_u32_raw(ptr, 28, 0);
         write_u64_raw(ptr, 32, tid);
@@ -1943,16 +2066,17 @@ fn write_thread_basic_info(ptr: u64, len: u64) -> u32 {
         return STATUS_ACCESS_VIOLATION;
     }
     let tid = crate::task::scheduler::current_tid() as u64;
+    use crate::task::scheduler::affinity::{access, Target};
+    let mask = access(Target::Thread, None).unwrap_or(0);
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
         write_u64_raw(ptr, 8, current_process_teb_base());
         write_u64_raw(ptr, 16, tid);
-        write_u64_raw(ptr, 24, 0);
-        write_i32_raw(ptr, 32, 8);
-        write_i32_raw(ptr, 36, 8);
-        write_u32_raw(ptr, 40, 0);
-        write_u32_raw(ptr, 44, 0);
+        write_u64_raw(ptr, 24, tid);
+        write_u64_raw(ptr, 32, mask);
+        write_i32_raw(ptr, 40, 8);
+        write_i32_raw(ptr, 44, 8);
     }
     STATUS_SUCCESS
 }
@@ -2109,20 +2233,63 @@ fn scheduled_task_command(tail: u64) -> u64 {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+// The process block has a page each for UTF-16 and UTF-8, and room
+// for 63 environment pointers plus the null terminator on both ABIs.
+fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
+    let mut entries = Vec::new();
+    let mut wide_bytes = 4096;
+    let mut ansi_bytes = 4096usize;
+    loop {
+        let data = files::terminated(ptr, wide_bytes, true)?;
+        if data.len() == 2 {
+            if entries.is_empty() && read_user_u16(ptr.checked_add(2)?)? != 0 {
+                return None;
+            }
+            return Some(entries);
+        }
+        let units = data[..data.len() - 2].chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        let entry: String = core::char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
+        // A per-drive current directory starts with an additional '='.
+        if entries.len() >= 63 || !entry.trim_start_matches('=').contains('=') {
+            return None;
+        }
+        ansi_bytes = ansi_bytes.checked_sub(entry.len() + 1)?;
+        if ansi_bytes == 0 {
+            return None;
+        }
+        entries.push(entry);
+        wide_bytes -= data.len();
+        ptr = ptr.checked_add(data.len() as u64)?;
+    }
+}
+
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
 #[cfg(target_arch = "x86_64")]
 fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     use crate::task::{loader, scheduler};
-    // Bit 0 selects UTF-16. With bit 1 set, the last argument is a
-    // fixed-width pair of user pointers (streams, directory) on both ABIs.
-    // Older WXE binaries still pass their stream table directly.
-    if mode & !3 != 0 {
+    // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
+    // and a Unicode environment in a fixed-width options array.
+    if mode & !7 != 0 {
         return 0;
     }
     let wide = mode & 1 != 0;
-    let (streams, directory) = if mode & 2 != 0 {
+    let streams = if mode & 6 != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
+        streams
+    } else {
+        options
+    };
+    let environment = if mode & 4 != 0 {
+        let Some(entries) = options.checked_add(16).and_then(read_user_u64).and_then(child_environment)
+            else { return 0 };
+        Some(entries)
+    } else {
+        None
+    };
+    let directory = if mode & 2 != 0 {
         let Some(dir) = options.checked_add(8).and_then(read_user_u64) else { return 0 };
         let Some(native) = read_wxe_string(dir, wide).and_then(|s| dos_path_to_native(&s)) else {
             return 0;
@@ -2132,9 +2299,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
         {
             return 0;
         }
-        (streams, Some(native))
+        Some(native)
     } else {
-        (options, None)
+        None
     };
     let Some(path) = read_wxe_string(image, wide).and_then(|s| dos_path_to_native(&s)) else {
         return 0;
@@ -2169,7 +2336,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
             };
             Some(files)
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref())
+        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
@@ -2206,10 +2373,19 @@ fn dos_path_to_native(path: &str) -> Option<String> {
         if bytes[0].to_ascii_uppercase() != b'C' {
             return None;
         }
-        native.push_str(WXE_DRIVE_C_ROOT);
         raw = &raw[2..];
         if raw.starts_with('\\') || raw.starts_with('/') {
+            native.push_str(WXE_DRIVE_C_ROOT);
             raw = &raw[1..];
+        } else {
+            // C: and C:name use the working directory on that drive.
+            // A native directory outside drive C has no DOS equivalent.
+            let mut buf = [0u8; 512];
+            let n = crate::task::scheduler::current_thread_cwd(&mut buf);
+            let dir = core::str::from_utf8(&buf[..n]).ok()?;
+            let on_drive = dir.strip_prefix(WXE_DRIVE_C_ROOT)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'));
+            native.push_str(if on_drive { dir } else { WXE_DRIVE_C_ROOT });
         }
     } else if raw.starts_with('\\') {
         native.push_str(WXE_DRIVE_C_ROOT);

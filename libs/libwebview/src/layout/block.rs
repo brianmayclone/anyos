@@ -33,7 +33,7 @@ fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::
     )
 }
 
-fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Option<i32> {
+pub(super) fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Option<i32> {
     let (px100, pct100) = calc;
     if pct100 != 0 && containing_height <= 0 {
         return None;
@@ -279,6 +279,7 @@ pub(super) fn build_block_internal(
 
     let mut bx = LayoutBox::new(Some(node_id), BoxType::Block);
     bx.color = style.color;
+    bx.background_color_specified = style.background_color_specified;
     bx.bg_color = if style.background_color_is_current {
         style.color
     } else {
@@ -487,6 +488,24 @@ pub(super) fn build_block_internal(
         None
     };
 
+    // A textarea's column count supplies only its intrinsic auto width.
+    // Resolve it before min/max constraints and flex sizing, just like CSS widths.
+    let explicit_w = explicit_w.or_else(|| {
+        if tag != Some(Tag::Textarea) {
+            return None;
+        }
+        let cols = dom.attr(node_id, "cols")
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(20);
+        let edges = if is_border_box {
+            bx.padding.left + bx.padding.right + horizontal_border
+        } else {
+            0
+        };
+        Some((cols.min(65535) * 8).max(80) + edges)
+    });
+
     // Compute outer-box width.
     if let Some(w) = explicit_w {
         // Intrinsic widths are already full outer widths (content + padding + border).
@@ -646,9 +665,14 @@ pub(super) fn build_block_internal(
             .height
             .map(resolve_specified_height)
             .or_else(|| {
-                style
-                    .height_calc
-                    .map(|(px100, _)| resolve_specified_height(px100 / 100))
+                style.height_pct.and_then(|pct| {
+                    resolve_definite_block_calc((0, pct), parent_height)
+                }).map(resolve_specified_height)
+            })
+            .or_else(|| {
+                style.height_calc.and_then(|calc| {
+                    resolve_definite_block_calc(calc, parent_height)
+                }).map(resolve_specified_height)
             })
             .or_else(|| {
                 dom.attr(node_id, "height")
@@ -1055,7 +1079,7 @@ pub(super) fn build_block_internal(
         }
         return bx;
     }
-    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id) {
+    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id, &styles[node_id]) {
         let btn_h = if let Some(h) = style.height { h } else { 45 };
         bx.height = btn_h + bx.padding.top + bx.padding.bottom + vertical_border;
         // Extract button text from children.
@@ -1073,25 +1097,15 @@ pub(super) fn build_block_internal(
         return bx;
     }
     if tag == Some(Tag::Textarea) {
-        let cols = dom
-            .attr(node_id, "cols")
-            .and_then(|s| s.parse::<i32>().ok())
-            .unwrap_or(20);
         let rows = dom
             .attr(node_id, "rows")
             .and_then(|s| s.parse::<i32>().ok())
             .unwrap_or(2);
-        let ta_w = if let Some(w) = style.width {
-            w
-        } else {
-            (cols * 8).max(80)
-        };
         let ta_h = if let Some(h) = style.height {
             h
         } else {
             (rows * 18).max(28)
         };
-        bx.width = ta_w + bx.padding.left + bx.padding.right + horizontal_border;
         bx.height = ta_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.form_placeholder = dom.attr(node_id, "placeholder").map(String::from);
         bx.form_value = dom.attr(node_id, "value").map(String::from).or_else(|| {
@@ -1386,6 +1400,9 @@ pub(super) fn build_block_internal(
         let content_w = bx.width - bx.padding.left - bx.padding.right - horizontal_border;
         let ar_h = content_w * 100 / style.aspect_ratio;
         bx.height = ar_h + bx.padding.top + bx.padding.bottom + vertical_border;
+    } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
+        // layout_grid returns only the track extent, excluding both insets.
+        bx.height = content_h + vertical_non_content;
     } else {
         // content_h from layout_children already includes border_width (top) + padding.top.
         // Add padding.bottom + border_width (bottom) to get the full outer height.
@@ -1729,9 +1746,16 @@ pub(super) fn build_pseudo_element_box(
                 .peek(url.as_str())
                 .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32))
                 .unwrap_or((16, 16));
-            ib.width = sz.0.min(available_w);
+            // The generated image keeps its intrinsic size, even if its
+            // parent is a small overflow clip exposing a scaled sprite.
+            ib.width = sz.0;
             ib.height = sz.1;
             ib.bg_color = ps.background_color;
+            if !matches!(ps.display, Display::Inline) {
+                super::apply_transform_rotation(&mut ib, ps);
+                ib.transform_sx = ps.transform_sx;
+                ib.transform_sy = ps.transform_sy;
+            }
             return Some(ib);
         }
     }

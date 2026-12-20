@@ -68,7 +68,71 @@ static void test_file_dispositions(Unit *path) {
     }
 }
 
+IMPORT int CancelIo(uintptr_t);
+IMPORT int CancelIoEx(uintptr_t, void *);
+IMPORT int ReadDirectoryChangesW(uintptr_t, void *, unsigned, int, unsigned, unsigned *, void *, void *);
+
+static void test_directory_completion(void) {
+    Unit *dir = L"wxe-watch.tmp", *file = L"wxe-watch.tmp\\test";
+    if (!CreateDirectoryW(dir, NULL))
+        ExitProcess(222);
+    uintptr_t h = CreateFileW(dir, 1, 7, NULL, 3, 0x42000000, 0);
+    uintptr_t port = CreateIoCompletionPort(UINTPTR_MAX, 0, 0, 0), key, address;
+    static TestOverlapped op;
+    unsigned bytes, buf[128];
+    op.event = CreateEventExW(NULL, NULL, 3, 0x1f0003);
+    if (h == UINTPTR_MAX || !port || !op.event || CreateIoCompletionPort(h, port, test_key, 0) != port ||
+        !ReadDirectoryChangesW(h, buf, sizeof buf, 1, 0x5b, NULL, &op, NULL) ||
+        op.status != 0x103 || WaitForSingleObject(op.event, 0) != 258 ||
+        GetQueuedCompletionStatus(port, &bytes, &key, &address, 0))
+        ExitProcess(223);
+    uintptr_t f = CreateFileW(file, 0x40000000, 1, NULL, 1, 0, 0);
+    if (f == UINTPTR_MAX || !CloseHandle(f) ||
+        !GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+        bytes != 20 || address != (uintptr_t)&op || key != test_key || op.transferred != bytes ||
+        op.status || WaitForSingleObject(op.event, 0) || buf[0] || buf[1] != 1 || buf[2] != 8 || buf[3] != 0x650074 || buf[4] != 0x740073)
+        ExitProcess(224);
+    if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+        !DeleteFileW(file) || !GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+        bytes != 20 || buf[1] != 2 || address != (uintptr_t)&op || key != test_key)
+        ExitProcess(225);
+    unsigned (*nt_cancel)(uintptr_t, void *, uintptr_t *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCancelIoFileEx");
+    uintptr_t result[2] = {77, 42};
+    if (!nt_cancel || nt_cancel(UINTPTR_MAX, NULL, result) != 0xc0000008u ||
+        result[0] != 0xc0000008u || result[1] ||
+        nt_cancel(h, NULL, NULL) != 0xc000000du)
+        ExitProcess(640);
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+            nt_cancel(h, result, result) != 0xc0000225u || op.status != 0x103)
+            ExitProcess(641);
+        SetLastError(123);
+        if (nt_cancel(h, i ? NULL : &op, result) || GetLastError() != 123 ||
+            result[0] || result[1] || op.status != 0xc0000120u ||
+            WaitForSingleObject(op.event, 0) ||
+            GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+            GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
+            nt_cancel(h, &op, result) != 0xc0000225u)
+            ExitProcess(642);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+            !(i ? CancelIo(h) : CancelIoEx(h, &op)) || WaitForSingleObject(op.event, 0) ||
+            GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+            GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
+            CancelIoEx(h, &op) || GetLastError() != 1168 || !CancelIo(h))
+            ExitProcess(227);
+    }
+    if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+        !CloseHandle(h) || GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+        GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
+        !CloseHandle(op.event) || !CloseHandle(port) || !RemoveDirectoryW(dir))
+        ExitProcess(226);
+}
+
 static void test_disk_completion(void) {
+    test_directory_completion();
     Unit dir[260], path[260];
     unsigned n = 123;
     if (!GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"OVL", 0, path))
@@ -78,6 +142,9 @@ static void test_disk_completion(void) {
     uintptr_t h = CreateFileW(path, 0xc0000000, 1, NULL, 2, 0x40100000, 0);
     uintptr_t event = CreateEventExW(NULL, NULL, 0, 0x1f0003);
     TestOverlapped op = {0x103, 55, 0, event};
+    uintptr_t port = CreateIoCompletionPort(h, 0, test_key, 0), key, address;
+    if (!port || CreateIoCompletionPort(h, port, 12, 0) || GetLastError() != 87)
+        ExitProcess(219);
     if (h == UINTPTR_MAX || !event ||
         GetOverlappedResult(h, &op, &n, 0) || GetLastError() != 996 ||
         !WriteFile(h, "AB", 2, NULL, &op) || !FlushFileBuffers(h) || op.status || op.transferred != 2 ||
@@ -102,12 +169,24 @@ static void test_disk_completion(void) {
         !GetOverlappedResult(h, &op, &n, 0) || n != 5 || data[0] != 'A' || data[1] != 'x' ||
         data[2] != 'C' || data[3] != 'D' || data[4] != '!' || op.offset)
         ExitProcess(206);
+    const unsigned expected[] = {2, 2, 1, 1, 5};
+    for (unsigned i = 0; i < 5; ++i) {
+        if (!GetQueuedCompletionStatus(port, &n, &key, &address, 0) || n != expected[i] ||
+            key != test_key || address != (uintptr_t)&op)
+            ExitProcess(220);
+    }
     op.offset = 5;
     if (ReadFile(h, data, 1, &n, &op) || n || GetLastError() != 38 ||
         WaitForSingleObject(event, 0) || GetOverlappedResult(h, &op, &n, 0) ||
         GetLastError() != 38 || !CloseHandle(event))
         ExitProcess(207);
     if (WriteFile(h, "bad", 3, &n, &op) || n || GetLastError() != 6 ||
-        !CloseHandle(h) || !DeleteFileW(path))
+        !CloseHandle(h))
         ExitProcess(208);
+    h = CreateFileW(path, 0x80000000, 1, NULL, 3, 0x40000000, 0);
+    op.event = op.offset = 0;
+    if (h == UINTPTR_MAX || !ReadFile(h, data, 1, &n, &op) || n != 1 ||
+        GetQueuedCompletionStatus(port, &n, &key, &address, 0) || GetLastError() != 258 ||
+        !CloseHandle(h) || !CloseHandle(port) || !DeleteFileW(path))
+        ExitProcess(221);
 }

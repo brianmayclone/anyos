@@ -902,6 +902,7 @@ impl Vm {
                 native_fn("[Symbol.iterator]", native_map::map_entries),
             );
             if let JsValue::Object(proto_obj) = &proto {
+                proto_obj.borrow_mut().set_hidden("constructor".into(), ctor.clone());
                 proto_obj.borrow_mut().properties.insert(
                     String::from("size"),
                     Property::accessor(Some(native_fn("get size", native_map::map_size_get)), None),
@@ -979,6 +980,7 @@ impl Vm {
                 native_fn("isDisjointFrom", native_map::set_is_disjoint_from),
             );
             if let JsValue::Object(proto_obj) = &proto {
+                proto_obj.borrow_mut().set_hidden("constructor".into(), ctor.clone());
                 proto_obj.borrow_mut().properties.insert(
                     String::from("size"),
                     Property::accessor(Some(native_fn("get size", native_map::set_size_get)), None),
@@ -1862,6 +1864,7 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
                 object_proto: None,
                 this_binding: None,
                 bound_args: alloc::vec::Vec::new(),
+                bound_target: None,
                 upvalues: alloc::vec::Vec::new(),
                 with_scopes: alloc::vec::Vec::new(),
                 prototype: None,
@@ -2088,6 +2091,7 @@ fn resolve_module_namespace(vm: &mut Vm, specifier: &str) -> Result<JsValue, JsV
                 object_proto: None,
                 this_binding: None,
                 bound_args: alloc::vec::Vec::new(),
+                bound_target: None,
                 upvalues: alloc::vec::Vec::new(),
                 with_scopes: alloc::vec::Vec::new(),
                 prototype: None,

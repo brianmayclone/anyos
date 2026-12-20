@@ -169,12 +169,17 @@ fn glassy_state() -> u32 {
 
 /// The compositor verified a physical shader and read back correct pixels.
 pub fn glassy_available() -> bool {
-    matches!(glassy_state(), 1 | 3)
+    matches!(glassy_state() & 3, 1 | 3)
 }
 
 /// Display the translucent material only while the verified pass is active.
 pub fn glassy_active() -> bool {
-    glassy_state() == 3
+    glassy_state() & 3 == 3
+}
+
+/// Effective per-user preference after compositor frame-cost checks.
+pub fn animations_enabled() -> bool {
+    glassy_state() & 4 == 0
 }
 
 // ── Color utility functions ──────────────────────────────────────────

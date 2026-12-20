@@ -1004,3 +1004,486 @@ fn fixed_dialog_covers_only_the_background_editor_until_dismissed() {
     view.execute_js(&[String::from("document.getElementById('overlay').style.display='none';")]);
     assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), Some(original));
 }
+
+#[test]
+fn explicit_transparent_fields_leave_parent_visible() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}form{background:#467812}
+        textarea,input {display:block;width:220px;height:40px}
+        #line,#search { background:transparent; border:none }
+        </style><body><form><textarea id=line name=q rows=1></textarea>
+        <input id=search type=search><input id=plain></form></body>"#);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    for id in ["line", "search", "plain"] {
+        let (x, y, w, h) = rect(&view, id);
+        let pixel = pixels[((y + h / 2) * 300 + x + w / 2) as usize];
+        assert_eq!(pixel == 0xff467812, id != "plain", "{id}: {pixel:x}");
+    }
+}
+
+#[test]
+fn narrow_flex_labels_keep_their_anonymous_text_runs() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(
+        "<style>nav{display:flex;width:48px;height:40px;align-items:center;white-space:nowrap}
+         section{display:flex;flex-direction:column;height:10px}</style>
+         <body><nav>Navigation</nav><section>Label</section></body>",
+    );
+    let root = view.layout_root_ref().unwrap();
+    for label in ["Navigation", "Label"] {
+        let (_, _, w, h) = text_rect(root, label).expect("flex text missing");
+        assert!(w > 0 && h > 0);
+    }
+}
+
+#[test]
+fn intrinsic_grid_column_reserves_space_before_flexible_navigation() {
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        header{display:grid;width:992px;padding:0 16px;column-gap:16px;
+               grid-template-columns:auto minmax(0,1fr);
+               grid-template-areas:"logo tools" "logo menu"}
+        #logo{grid-area:logo;display:flex;flex-direction:column;margin:auto}
+        #logo div{width:148px;height:120px}
+        #tools{grid-area:tools;height:72px}
+        #menu{grid-area:menu;height:48px;width:100%}
+        </style><body><header><section id=logo><div></div></section>
+        <div id=tools></div><nav id=menu></nav></header></body>"#);
+    assert_eq!(rect(&view, "tools"), (180, 0, 828, 72));
+    assert_eq!(rect(&view, "menu"), (180, 72, 828, 48));
+}
+
+#[test]
+fn grid_tracks_start_inside_padding_and_border() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        section{display:grid;justify-items:center;padding:0 96px}
+        #logo{width:272px;height:92px}
+        #grid{display:grid;border:3px solid green;padding:14px 24px 6px 12px}
+        #nested{display:grid;padding:4px 5px 8px 7px}
+        #tile{width:32px;height:27px}
+        </style><body><section><div id=logo></div></section>
+        <div id=grid><div id=nested><div id=tile></div></div></div>"#);
+    assert_eq!(rect(&view, "logo"), (314, 0, 272, 92));
+    assert_eq!(rect(&view, "grid"), (0, 92, 900, 65));
+    assert_eq!(rect(&view, "nested"), (15, 109, 858, 39));
+    assert_eq!(rect(&view, "tile"), (22, 113, 32, 27));
+}
+
+#[test]
+fn has_relative_selectors_match_the_complete_chain() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        section{display:flex;min-height:50px;border:1px solid black}
+        .tray{display:none;height:106px}
+        .tray:has(.items :first-child){display:block}
+        article{height:10px}
+        article:has(> .direct, > .box > .child){height:20px}
+        aside{height:11px}
+        aside:has(+ .next){height:23px}
+        aside:has(~ .last){width:50px}
+        </style><body>
+        <section id=empty><div class=tray><div class=items></div></div></section>
+        <section id=full><div class=tray><div class=items><span>X</span></div></div></section>
+        <article id=one><div class=direct></div></article>
+        <article id=two><div class=box><div class=child></div></div></article>
+        <article id=deep><div><div class=direct></div></div></article>
+        <aside id=before></aside> <div class=next></div>
+        <aside id=middle></aside><div></div><div class=last></div>
+        <aside id=after></aside></body>"#);
+    for (id, h) in [("empty", 52), ("full", 108), ("one", 20), ("two", 20), ("deep", 10),
+                    ("before", 23), ("middle", 11), ("after", 11)] {
+        assert_eq!(rect(&view, id).3, h, "height of {id}");
+    }
+    assert_eq!(rect(&view, "before").2, 50);
+    assert_eq!(rect(&view, "middle").2, 50);
+    assert_eq!(rect(&view, "after").2, 900);
+}
+
+#[test]
+fn explicit_radius_inheritance_preserves_corners() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0;background:#123456}
+        section{border-radius:26px 18px 15px 11px;background:white;width:220px}
+        #inner{height:52px;background:inherit;border-radius:inherit}
+        #top{height:40px;border-top-right-radius:inherit}
+        #plain{height:24px}
+        </style><body><section><div id=inner></div><div id=top></div><div id=plain></div></section>"#);
+    let dom = view.dom().unwrap();
+    let radii = |id| {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        [style.border_top_left_radius, style.border_top_right_radius,
+         style.border_bottom_right_radius, style.border_bottom_left_radius]
+    };
+    assert_eq!(radii("inner"), [26, 18, 15, 11]);
+    assert_eq!(radii("top"), [0, 18, 0, 0]);
+    assert_eq!(radii("plain"), [0; 4]);
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    assert_eq!(pixels[0], 0xff123456);
+    assert_eq!(pixels[26 * 900 + 110], 0xffffffff);
+}
+
+#[test]
+fn integer_zero_resets_flex_order_and_establishes_stacking_level() {
+    let html = r#"<style>body{margin:0}footer{display:flex}
+        footer div{width:80px;height:20px}
+        #left{order:1}#center{order:2;position:relative;z-index:5}#right{order:3}
+        @media only screen and (max-width:1210px){#center{order:0;z-index:0}}
+        </style><body><footer><div id=left></div><div id=center></div><div id=right></div></footer>"#;
+    for (width, x, z) in [(900, 0, 0), (1300, 80, 5)] {
+        let mut view = WebView::new_headless(width, 547);
+        view.set_html_no_js(html);
+        assert_eq!(rect(&view, "center").0, x);
+        let dom = view.dom().unwrap();
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("center")).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        assert_eq!(style.z_index, z);
+        assert!(!style.z_index_auto);
+    }
+}
+
+#[test]
+fn block_inside_inline_uses_its_margin_box_instead_of_line_height() {
+    let html = r#"<!doctype html><style>
+        body{margin:0;padding:41px 0 0 18px;font:14px/16px Arial}
+        main{display:inline}#count{height:30px;margin-top:-28px}
+        #results{display:inline-block;width:648px;height:60px;vertical-align:top}
+        #thin{height:3px;width:50px}
+        #tail{display:inline-block;vertical-align:top;width:22px;height:30px}
+        </style><body><main><div id=count></div><div id=results></div><div id=thin></div><div id=tail></div></main></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "count").1, 13);
+    assert_eq!(rect(&view, "results"), (18, 43, 648, 60));
+    assert_eq!(rect(&view, "thin"), (18, 103, 50, 3));
+    assert_eq!(rect(&view, "tail"), (18, 106, 22, 30));
+}
+
+#[test]
+fn single_line_flex_centers_items_within_minimum_height() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}a{display:inline-flex;align-items:center;min-height:44px;vertical-align:top}
+        span{width:24px;height:18px}#pad,#border{padding:4px;border:2px solid}
+        #border{box-sizing:border-box}#tall{height:60px}</style>
+        <body><a id=plain><span id=label></span></a><a id=pad><span id=padded></span></a><a id=border><span id=bounded></span></a><a id=large><span id=tall></span></a></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    for (container, label, height, y) in [
+        ("plain", "label", 44, 13),
+        ("pad", "padded", 56, 19),
+        ("border", "bounded", 44, 13),
+        ("large", "tall", 60, 0),
+    ] {
+        assert_eq!(rect(&view, container).3, height, "{container}");
+        assert_eq!(rect(&view, label).1, y, "{label}");
+    }
+}
+
+#[test]
+fn legacy_clip_rect_applies_to_positioned_paint_and_hits() {
+    let html = r#"<!doctype html><style>
+        body{margin:0;background:white}
+        section,article{width:80px;height:60px;background:#ff0000}
+        #plain,#skip:not(:focus){clip:rect(1px,1px,1px,1px)}
+        #plain{background:#0000ff}
+        #skip{position:absolute;top:0;left:0}
+        #box{position:absolute;top:70px;left:10px;clip:rect(5px,auto,auto,10px)}
+        #child{background:#00ff00}
+        </style><body><section id=plain></section><section id=skip></section><section id=box><article id=child></article></section></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    for (x, y, id, color) in [
+        (20, 20, Some("plain"), 0xff0000ff),
+        (19, 75, None, 0xffffffff),
+        (20, 74, None, 0xffffffff),
+        (20, 75, Some("child"), 0xff00ff00),
+        (89, 129, Some("child"), 0xff00ff00),
+        (90, 130, None, 0xffffffff),
+    ] {
+        assert_eq!(pixels[y * 900 + x], color, "pixel ({x},{y})");
+        let hit = view.hit_test_node_viewport(x as i32, y as i32, 0);
+        assert_eq!(hit.and_then(|n| view.dom().unwrap().attr(n, "id")), id, "hit ({x},{y})");
+    }
+}
+
+#[test]
+fn generated_sprite_keeps_intrinsic_size_before_scale_and_clip() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<!doctype html><style>
+        body{margin:0}
+        #frame{width:18px;height:18px;overflow:hidden}
+        #frame::after{display:inline-block;position:relative;content:url(generated.svg);
+            transform-origin:-48px 0;transform:scale(.5)}
+        </style><body><div id=frame></div></body>"#);
+    let mut sprite = vec![0xffff0000; 128 * 36];
+    for row in sprite.chunks_mut(128) {
+        row[48..84].fill(0xff0000ff);
+    }
+    let id = view.generated_image_urls().find(|(_, url)| *url == "generated.svg").unwrap().0;
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("frame"));
+    assert!(view.image_requires_layout_refresh("generated.svg"));
+    assert!(view.add_image_and_get_layout_effect("generated.svg", sprite, 128, 36));
+    view.relayout();
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    assert_eq!(pixels[2 * 900 + 2], 0xff0000ff);
+    assert_eq!(pixels[15 * 900 + 15], 0xff0000ff);
+    assert_eq!(pixels[19 * 900 + 19], 0xffffffff);
+}
+
+#[test]
+fn svg_icon_and_label_share_a_line_unless_explicitly_block() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body { margin:0 }
+        a { display:inline-block; padding:0 8px; font:14px/30px Arial }
+        svg { vertical-align:middle; margin-right:6px }
+        #block { display:block }
+        </style><a id="link"><svg width="16" height="16" id="pic"></svg>Search</a><a
+        id="second"><svg width="16" height="16" id="block"></svg>Text</a>"#,
+    );
+    let (x, _, w, _) = rect(&view, "pic");
+    let (text_x, _, _, _) = text_rect(view.layout_root_ref().unwrap(), "Search").unwrap();
+    assert_eq!(rect(&view, "link").3, 30);
+    assert_eq!(text_x, x + w + 6);
+    assert_eq!(rect(&view, "second").3, 46);
+}
+
+#[test]
+fn shrink_to_fit_uses_widest_inline_run_between_blocks() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}form{display:inline-block}
+        span{display:inline-block;width:36px;height:20px;vertical-align:top}
+        #q{width:205px;margin:0 6px}#row{display:block;width:40px;height:4px}#wide{width:110px}
+        </style><form id="link"><span></span><span id="q"></span><span id="three"></span><div id="row"></div><span id="wide"></span></form>"#);
+    assert_eq!(rect(&view, "link"), (0, 0, 289, 44));
+    assert_eq!(rect(&view, "q"), (42, 0, 205, 20));
+    assert_eq!(rect(&view, "three"), (253, 0, 36, 20));
+    assert_eq!(rect(&view, "row"), (0, 20, 40, 4));
+    assert_eq!(rect(&view, "wide"), (0, 24, 110, 20));
+}
+
+#[test]
+fn dynamic_dialog_cannot_wait_for_scrolling_to_the_end_of_the_document() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}[role=dialog]{{position:fixed;top:15px;left:8px;width:210px;height:110px}}</style><body>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from("document.body.appendChild(document.createElement('span'));")]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        const panel = document.createElement('div');
+        panel.id = 'panel';
+        panel.setAttribute('role','dialog');
+        document.body.appendChild(panel);
+    "#)]);
+    assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
+}
+
+
+#[test]
+fn promoting_existing_container_to_dialog_finishes_deferred_layout() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}[role=dialog]{{position:fixed;top:15px;left:8px;width:210px;height:110px}}</style><body>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from("document.body.appendChild(document.createElement('span'));")]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        const panel = document.createElement('div');
+        panel.id = 'panel';
+        document.body.appendChild(panel);
+    "#)]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        panel.setAttribute('role','dialog');
+    "#)]);
+    assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
+}
+
+#[test]
+fn nested_float_extends_nearest_formatting_context_only() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}section{display:flow-root}
+        .item{float:left;width:100%;height:35px;margin-bottom:5px}
+        #bounded{height:12px;overflow:hidden}
+        </style><section id="outer"><div><div><div class="item"></div></div></div></section><section id="next"><div id="bounded"><div class="item"></div></div></section>"#);
+    assert_eq!(rect(&view, "outer"), (0, 0, 400, 40));
+    assert_eq!(rect(&view, "next"), (0, 40, 400, 12));
+}
+
+#[test]
+fn stylesheet_sized_text_buttons_use_their_css_boxes() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}section{width:270px}
+        section button{display:inline-block;width:50%;height:42px;padding:12px 10px}
+        #block{display:block;width:140px;height:40px;padding:2px}
+        </style><section><button id="inline">Details</button></section><button id="block">Next</button><button id="plain">OK</button>"#);
+    let (_, _, w, h) = rect(&view, "inline");
+    assert_eq!((w, h), (135, 42));
+    let (_, _, w, h) = rect(&view, "block");
+    assert_eq!((w, h), (140, 40));
+    assert_eq!(rect(&view, "plain").3, 28);
+}
+
+#[test]
+fn computed_display_uses_committed_styles_for_dynamic_nodes() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>.hidden{display:none}section{display:flex}</style><main></main>");
+    page.execute_js(&[String::from(r#"
+        const panel = document.createElement('section');
+        panel.setAttribute('class','hidden');
+        document.body.appendChild(panel);
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        console.log(getComputedStyle(panel).getPropertyValue('display'));
+        panel.removeAttribute('class');
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        console.log(getComputedStyle(panel).display);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "none flex");
+}
+
+#[test]
+fn column_flex_zero_shrink_preserves_fixed_header_and_footer() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;height:240px}
+        header,footer{flex:0 0 auto;height:50px}
+        main{flex:1 1 auto;min-height:0;overflow:auto}article{height:560px}
+        #number{flex:0}#length{flex:0px}#pair{flex:2 0.0}
+        </style><body><section><header id=h></header><main id=m><article></article></main><footer id=f></footer></section>
+        <div id=number></div><div id=length></div><div id=pair></div></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "h").3, 50);
+    assert_eq!(rect(&view, "m").3, 140);
+    assert_eq!(rect(&view, "f").1, 190);
+    assert_eq!(rect(&view, "f").3, 50);
+    let dom = view.dom().unwrap();
+    for (id, grow, shrink) in [("number", 0, 100), ("length", 100, 100), ("pair", 200, 0)] {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        assert_eq!((style.flex_grow, style.flex_shrink), (grow, shrink), "{id}");
+    }
+}
+
+#[test]
+fn float_shares_the_preceding_line_where_it_fits() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flow-root;width:540px;text-align:right}
+        span{display:inline-block;width:135px;margin-right:11px;height:42px;vertical-align:top}
+        aside{float:right;width:270px;height:58px}#narrow{width:400px}
+        #left{text-align:center}#left aside{float:left}
+        </style><body><section><span id=a></span><aside id=b></aside></section>
+        <section id=narrow><span id=c></span><aside id=d></aside></section>
+        <section id=left><span id=e></span><aside id=f></aside></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    for (id, x, y) in [("a", 124, 0), ("b", 270, 0), ("c", 254, 58),
+                       ("d", 130, 100), ("e", 332, 158), ("f", 0, 158)] {
+        let bounds = rect(&view, id);
+        assert_eq!((bounds.0, bounds.1), (x, y), "{id}");
+    }
+}
+
+#[test]
+fn fractional_font_sizes_round_at_the_final_pixel() {
+    let html = r#"<!doctype html><style>
+        html{font-size:16px}body{font-size:14px}
+        #root{font-size:.625rem}#local{font-size:.812em}
+        #pct{font-size:83%}#other{font-size:.812rem}
+        </style><body><span id=root>a</span><span id=local>b</span>
+        <span id=pct>c</span><span id=other>d</span></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    let dom = view.dom().unwrap();
+    for (id, expected) in [("root", 10), ("local", 11), ("pct", 12), ("other", 13)] {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        assert_eq!(view.resolved_style_ref(n).unwrap().font_size, expected, "{id}");
+    }
+}
+
+#[test]
+fn floated_calc_width_uses_parent_before_padding() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flow-root;width:600px}
+        div{float:left;clear:both;width:calc(100% - 90px);padding-left:45px;text-align:center}
+        #border{box-sizing:border-box}span{display:inline-block;width:100px;height:20px}
+        </style><body><section><div id=content><span id=a></span></div>
+        <div id=border><span id=b></span></div></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "content").2, 555);
+    assert_eq!(rect(&view, "a").0, 250);
+    assert_eq!(rect(&view, "border").2, 510);
+    assert_eq!(rect(&view, "b").0, 227);
+}
+
+#[test]
+fn invisible_native_helpers_retain_identity_without_covering_the_canvas() {
+    let mut view = WebView::new(500, 300);
+    view.set_html_dom_only(r#"<body style="margin:0">
+        <textarea id="helper" style="position:absolute;top:0;left:0;width:150px;height:40px;opacity:0"></textarea>
+        <div id="panel" style="opacity:0;position:absolute;top:80px;left:0">
+          <input style="width:150px;height:40px">
+        </div></body>"#);
+    view.relayout();
+    let controls = |view: &WebView| view.form_controls().iter().map(|fc| fc.control_id).collect::<Vec<_>>();
+    let ids = controls(&view);
+    assert_eq!(ids.len(), 2);
+    for y in [20, 100] {
+        assert_eq!(view.hit_test_form_control_viewport(50, y, 0), None);
+    }
+    view.execute_js(&[String::from("document.getElementById('helper').style.opacity='1';document.getElementById('panel').style.opacity='1';")]);
+    assert_eq!(controls(&view), ids);
+    for y in [20, 100] {
+        assert!(view.hit_test_form_control_viewport(50, y, 0).is_some());
+    }
+}
+
+#[test]
+fn max_height_constrains_only_overflowing_flex_columns() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;max-height:240px}
+        header{flex:0 0 auto;height:50px}
+        main{flex:1 1 auto;overflow:auto}article{height:560px}#short{height:70px}
+        </style><body><section><header></header><main id=m><article></article></main></section>
+        <section><header></header><main id=n><article id=short></article></main></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "m").3, 190);
+    assert_eq!(rect(&view, "n").3, 70);
+    assert!(view.scroll_overflow_at(160, 110, 120));
+    assert!(!view.scroll_overflow_at(160, 310, 120));
+}
+
+#[test]
+fn intrinsic_header_does_not_consume_scroll_body_shrinkage() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;max-height:240px;padding:8px;box-sizing:border-box}
+        header div{height:50px}main{overflow:auto;padding:12px}article{height:560px}
+        </style><body><section><header id=h><div></div></header>
+        <main id=m><article id=item></article></main></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "h").3, 50);
+    assert_eq!(rect(&view, "m").3, 174);
+    let id = (0..view.dom().unwrap().nodes.len())
+        .find(|&n| view.dom().unwrap().attr(n, "id") == Some("m")).unwrap();
+    assert!(view.scroll_overflow_at(160, 110, 900));
+    assert_eq!(view.current_scroll_offsets_for_node(id).0, 410);
+}

@@ -6,10 +6,15 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/kernel32.def" <<'DEF'
 LIBRARY KERNEL32.dll
 EXPORTS
+ GetConsoleCP@0
+ GetConsoleOutputCP@0
  Sleep@4
  GetCurrentThreadId@0
  GetCurrentProcessId@0
  GetCurrentDirectoryW@8
+ SetCurrentDirectoryW@4
+ SetFilePointer@16
+ SetEndOfFile@4
  OutputDebugStringA@4
  OutputDebugStringW@4
  ProcessIdToSessionId@8
@@ -59,6 +64,7 @@ EXPORTS
  CreateDirectoryW@8
  RemoveDirectoryW@4
  MoveFileExW@12
+ ReplaceFileW@24
  CreateFileW@28
  GetFileSizeEx@8
  GetFileType@4
@@ -66,7 +72,11 @@ EXPORTS
  PeekNamedPipe@24
  SetHandleInformation@12
  GetHandleInformation@8
+ DuplicateHandle@28
  RaiseException@16
+ AddVectoredExceptionHandler@8
+ RemoveVectoredExceptionHandler@4
+ SetThreadStackGuarantee@4
  RtlUnwind@16
  InitializeSListHead@4
  InterlockedPushEntrySList@8
@@ -103,6 +113,9 @@ EXPORTS
  VerifyVersionInfoW@16
  CreateProcessW@40
  WaitForSingleObject@8
+ WaitOnAddress@16
+ WakeByAddressSingle@4
+ WakeByAddressAll@4
  WaitForMultipleObjects@16
  CreateEventExW@16
  CreateEventExA@16
@@ -139,6 +152,9 @@ EXPORTS
  GetQueuedCompletionStatus@20
  PostQueuedCompletionStatus@16
  GetProcessAffinityMask@12
+ GetLogicalProcessorInformation@8
+ SetProcessAffinityMask@8
+ SetThreadAffinityMask@8
  GetSystemInfo@4
  GetPhysicallyInstalledSystemMemory@4
  K32GetModuleFileNameExW@16
@@ -175,9 +191,9 @@ EXPORTS
  SetEnvironmentVariableW@8
  CopyFileW@12
 DEF
-printf 'LIBRARY USER32.dll\nEXPORTS\n CharNextA@4\n CharNextW@4\n CharNextExA@12\n CharPrevA@8\n CharPrevW@8\n CharPrevExA@16\n LoadCursorW@8\n SetCursor@4\n GetCursor@0\n LoadIconW@8\n LoadIconA@8\n LoadImageW@24\n DestroyIcon@4\n CopyIcon@4\n GetWindowThreadProcessId@8\n RegisterRawInputDevices@12\n GetRegisteredRawInputDevices@12\n GetRawInputData@20\n DrawTextW@20\n SetBkMode@8\n GetClientRect@8\n SetWindowPos@28\n MoveWindow@24\n GetWindowLongW@8\n GetWindowLongA@8\n IsDialogMessageA@8\n IsDialogMessageW@8\n GetNextDlgTabItem@12\n SetFocus@4\n SetWindowLongW@12\n SetWindowLongA@12\n InvalidateRect@12\n UpdateWindow@4\n GetSystemMetrics@4\n RegisterWindowMessageW@4\n RegisterWindowMessageA@4\n UnregisterClassW@8\n PeekMessageW@20\n PostMessageW@16\n MsgWaitForMultipleObjectsEx@20\n GetMessageW@16\n DispatchMessageW@4\n RegisterClassExW@4\n CreateWindowExW@48\n DefWindowProcW@16\n SendMessageW@16\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n BeginPaint@8\n EndPaint@8\n BringWindowToTop@4\n SetForegroundWindow@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
+printf 'LIBRARY USER32.dll\nEXPORTS\n CharNextA@4\n CharNextW@4\n CharNextExA@12\n CharPrevA@8\n CharPrevW@8\n CharPrevExA@16\n LoadCursorW@8\n SetCursor@4\n GetCursor@0\n LoadIconW@8\n LoadIconA@8\n LoadImageW@24\n DestroyIcon@4\n CopyIcon@4\n GetWindowThreadProcessId@8\n RegisterRawInputDevices@12\n GetRegisteredRawInputDevices@12\n GetRawInputData@20\n DrawTextW@20\n SetBkMode@8\n GetClientRect@8\n SetWindowPos@28\n MoveWindow@24\n GetWindowLongW@8\n GetWindowLongA@8\n IsDialogMessageA@8\n IsDialogMessageW@8\n GetNextDlgTabItem@12\n SetFocus@4\n SetWindowLongW@12\n SetWindowLongA@12\n InvalidateRect@12\n RedrawWindow@16\n UpdateWindow@4\n GetSystemMetrics@4\n RegisterWindowMessageW@4\n RegisterWindowMessageA@4\n UnregisterClassW@8\n PeekMessageW@20\n PostMessageW@16\n MsgWaitForMultipleObjectsEx@20\n GetMessageW@16\n DispatchMessageW@4\n RegisterClassExW@4\n CreateWindowExW@48\n DefWindowProcW@16\n SendMessageW@16\n MessageBoxW@16\n DialogBoxParamW@20\n CreateDialogParamW@20\n DestroyWindow@4\n EndDialog@8\n GetDlgItem@8\n SetDlgItemTextW@12\n GetDlgItemTextW@16\n EnableWindow@8\n IsWindowEnabled@4\n CheckDlgButton@12\n IsDlgButtonChecked@8\n SendDlgItemMessageW@20\n GetDC@4\n BeginPaint@8\n EndPaint@8\n BringWindowToTop@4\n SetForegroundWindow@4\n ReleaseDC@8\n GetDpiForSystem@0\n SetProcessDPIAware@0\n IsProcessDPIAware@0\n' > "$work/gui.def"
 llvm-dlltool -m i386 -k -d "$work/gui.def" -l "$work/gui.lib"
-printf 'LIBRARY SHELL32.dll\nEXPORTS\n ShellExecuteExW@4\n ShellExecuteExA@4\n SHCreateDirectory@8 @165 NONAME\n SHGetKnownFolderPath@16\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
+printf 'LIBRARY SHELL32.dll\nEXPORTS\n IsUserAnAdmin@0 @680 NONAME\n ShellExecuteW@24\n ShellExecuteA@24\n ShellExecuteExW@4\n ShellExecuteExA@4\n SHCreateDirectory@8 @165 NONAME\n SHGetKnownFolderPath@16\n SHGetFolderPathW@20\n CommandLineToArgvW@8\n' > "$work/shell.def"
 llvm-dlltool -m i386 -k -d "$work/shell.def" -l "$work/shell.lib"
 cat > "$work/shlwapi.def" <<'DEF'
 LIBRARY SHLWAPI.dll
@@ -411,6 +427,7 @@ EXPORTS
  _strnicmp
  wmemcpy_s
  strcpy_s
+ wcscspn
  strcspn
  strspn
  _wmakepath_s

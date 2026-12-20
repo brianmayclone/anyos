@@ -86,6 +86,122 @@ static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
     return index;
 }
 
+#ifdef _WIN64
+// IMessageFilter belongs to one STA. Direct calls within that apartment
+// do not need dispatch arbitration. WXE has no remote COM transport.
+typedef struct {
+    void *query;
+    uint32_t (*add_ref)(void *);
+    uint32_t (*release)(void *);
+} FilterMethods;
+typedef struct { const FilterMethods *methods; } ApartmentUnknown;
+static uint32_t filter_slot = UINT32_MAX;
+
+static void drop_filter(void *value) {
+    ApartmentUnknown *filter = value;
+    if (filter)
+        filter->methods->release(filter);
+}
+
+// A local drop target belongs to the window owner's OLE apartment.
+// Never invoke an IDropTarget under a window/queue lock. These registrations
+// do not provide cross-process marshalling or external drag delivery.
+typedef struct DropRegistration {
+    uintptr_t hwnd;
+    ApartmentUnknown *target; // Only the three IUnknown slots are used here.
+    struct DropRegistration *next;
+} DropRegistration;
+static uint32_t drop_slot = UINT32_MAX;
+extern void *calloc(size_t, size_t);
+extern void free(void *);
+uint32_t GetWindowThreadProcessId(uintptr_t, uint32_t *);
+
+static void release_targets(void *list) {
+    DropRegistration *entry = list;
+    while (entry) {
+        DropRegistration *next = entry->next;
+        entry->target->methods->release(entry->target);
+        free(entry);
+        entry = next;
+    }
+}
+
+static void clear_targets(void) {
+    uint32_t index = __atomic_load_n(&drop_slot, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX) return;
+    DropRegistration *list = FlsGetValue(index);
+    if (list && FlsSetValue(index, NULL)) release_targets(list);
+}
+
+uint32_t WIN(RegisterDragDrop, 8) RegisterDragDrop(uintptr_t h, ApartmentUnknown *target) {
+    uint32_t ole = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
+    if (ole == UINT32_MAX || !FlsGetValue(ole)) return 0x8007000e;
+    if (!target) return 0x80070057;
+    if (!h || GetWindowThreadProcessId(h, NULL) != GetCurrentThreadId()) return 0x80040102;
+    uint32_t index = reserve_slot(&drop_slot, release_targets);
+    if (index == UINT32_MAX) return 0x8007000e;
+    DropRegistration *entry = calloc(1, sizeof *entry);
+    if (!entry) return 0x8007000e;
+    target->methods->add_ref(target);
+    entry->target = target;
+    entry->hwnd = h;
+    DropRegistration *head = FlsGetValue(index);
+    for (DropRegistration *it = head; it; it = it->next) {
+        if (it->hwnd == h) {
+            release_targets(entry);
+            return 0x80040101;
+        }
+    }
+    entry->next = head;
+    if (FlsSetValue(index, entry)) return 0;
+    entry->next = NULL;
+    release_targets(entry);
+    return 0x8007000e;
+}
+
+uint32_t WIN(RevokeDragDrop, 4) RevokeDragDrop(uintptr_t h) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != GetCurrentThreadId()) return 0x80040102;
+    uint32_t index = __atomic_load_n(&drop_slot, __ATOMIC_ACQUIRE);
+    if (index == UINT32_MAX) return 0x80040100;
+    DropRegistration *prev = NULL, *it = FlsGetValue(index);
+    while (it && it->hwnd != h) { prev = it; it = it->next; }
+    if (!it) return 0x80040100;
+    if (prev) prev->next = it->next;
+    else if (!FlsSetValue(index, it->next)) return 0x8007000e;
+    it->next = NULL;
+    release_targets(it);
+    return 0;
+}
+
+uint32_t WIN(CoRegisterMessageFilter, 8)
+CoRegisterMessageFilter(ApartmentUnknown *filter, ApartmentUnknown **previous) {
+    if (previous)
+        *previous = NULL;
+    uint32_t apartment = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+    if (apartment == UINT32_MAX)
+        return 1;
+    uintptr_t state = (uintptr_t)FlsGetValue(apartment);
+    if (!state || (state & 3) == MTA)
+        return 1;
+    uint32_t index = reserve_slot(&filter_slot, drop_filter);
+    if (index == UINT32_MAX)
+        return 1;
+    if (filter)
+        filter->methods->add_ref(filter);
+    ApartmentUnknown *old = FlsGetValue(index);
+    if (!FlsSetValue(index, filter)) {
+        drop_filter(filter);
+        return 1;
+    }
+    // Transfer the old registration reference to the caller, if requested.
+    if (previous)
+        *previous = old;
+    else
+        drop_filter(old);
+    return 0;
+}
+#endif
+
 // Only the owning thread changes its nesting depth. Other threads may
 // inspect the ID to distinguish disabled cancellation from an idle caller.
 typedef struct {
@@ -257,9 +373,20 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
     if (state >= 2 * REF) {
         FlsSetValue(index, (void *)(state - REF));
     } else if (FlsSetValue(index, NULL)) {
+#ifdef _WIN64
+        uint32_t filters = __atomic_load_n(&filter_slot, __ATOMIC_ACQUIRE);
+        if (filters != UINT32_MAX) {
+            ApartmentUnknown *filter = FlsGetValue(filters);
+            if (filter && FlsSetValue(filters, NULL))
+                drop_filter(filter);
+        }
+#endif
         uint32_t ole = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
         if (ole != UINT32_MAX)
             FlsSetValue(ole, NULL);
+#ifdef _WIN64
+        clear_targets();
+#endif
         reset_caller();
         release((void *)state);
     }
@@ -287,8 +414,12 @@ void WIN(OleUninitialize, 0) OleUninitialize(void) {
     if (index == UINT32_MAX)
         return;
     uintptr_t depth = (uintptr_t)FlsGetValue(index);
-    if (depth && FlsSetValue(index, (void *)(depth - 1)))
+    if (depth && FlsSetValue(index, (void *)(depth - 1))) {
+#ifdef _WIN64
+        if (depth == 1) clear_targets();
+#endif
         CoUninitialize();
+    }
 }
 
 uint32_t WIN(CoGetApartmentType, 8) CoGetApartmentType(int *type, int *qualifier) {

@@ -81,6 +81,17 @@ struct Name {
     char text[];
 };
 
+// MSVC Win64 uses FNV-1a on the decorated spelling after its leading
+// marker. The cached display name and its allocation address are unrelated.
+EXPORT size_t __std_type_info_hash(const struct TypeData *type) {
+    const unsigned char *p = (const unsigned char *)type->decorated;
+    uint64_t value = UINT64_C(14695981039346656037);
+    if (*p) ++p;
+    while (*p)
+        value = (value ^ *p++) * UINT64_C(1099511628211);
+    return value ^ (value >> 32);
+}
+
 EXPORT int __std_type_info_compare(const struct TypeData *a, const struct TypeData *b) {
     if (a == b) return 0;
     const unsigned char *x = (const unsigned char *)a->decorated;

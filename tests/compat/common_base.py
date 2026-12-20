@@ -26,6 +26,11 @@ def refresh(root, args):
         fcntl.flock(lock, fcntl.LOCK_EX)
         subprocess.run(["git", "fetch", "origin", "main"], cwd=repo, check=True)
         commit = subprocess.check_output(["git", "rev-parse", "origin/main"], cwd=repo, text=True).strip()
+        if args.integrated:
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            if subprocess.run(["git", "merge-base", "--is-ancestor", commit, head], cwd=repo).returncode:
+                raise SystemExit("Integrate origin/main before publishing the local test build")
+            commit = head
         current = (root / "current").resolve()
         flavor = "clean" if args.clean else "lxe"
         if current.exists():
@@ -144,6 +149,23 @@ def publish(root, source, build, staged, current=True):
     print(dest)
 
 
+def check_baseline(disk, disk_format, root=ROOT):
+    """Reject superseded shared images, including indirect qcow2 backing files."""
+    base = disk
+    if disk_format == "qcow2":
+        chain = json.loads(subprocess.check_output(
+            ["qemu-img", "info", "--output=json", "--backing-chain", "-f", "qcow2", disk]))
+        base = Path(chain[-1]["filename"]).resolve(strict=True)
+    if base.name != DISK or base.parent.parent != (root / "versions").resolve():
+        return  # Standalone installer and custom disk tests.
+    meta = json.loads((base.parent / "manifest.json").read_text())
+    variant = "clean" if meta["flavor"] == "clean" else "current"
+    expected = (root / variant).resolve(strict=True)
+    if base.parent != expected:
+        raise ValueError(f"Stale VM base {base.parent.name}, recreate overlay on {expected.name}")
+    print(f"VM baseline {meta['commit']} ({meta['flavor']})", flush=True)
+
+
 def overlay(base, output, files):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -167,6 +189,8 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=ROOT)
     commands = parser.add_subparsers(dest="command", required=True)
     pub = commands.add_parser("refresh")
+    pub.add_argument("--integrated", action="store_true",
+                     help="build committed HEAD after verifying it includes origin/main")
     pub.add_argument("--clean", action="store_true", help="publish only the minimal system")
     pub.add_argument("--force", action="store_true", help="rebuild even at the same commit")
     pub.add_argument("--jobs", type=int, default=6)

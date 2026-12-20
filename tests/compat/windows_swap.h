@@ -35,8 +35,8 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(s,13,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
     if (resize(s,0,64,32,0,0)!=0x887a0001) return 148;
     D2_DROP(view);
-    if (resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
-        desc.w!=64 || desc.h!=32) return 149;
+    if (resize(s,0,64,32,28,0) || resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
+        desc.w!=64 || desc.h!=32 || desc.format!=28) return 149;
     // The replacement buffer must still target the original device and DC.
     // TEST leaves the previously displayed red frame and frame count intact.
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
@@ -58,6 +58,18 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         return 154;
     D2_DROP(view);
     D2_DROP(tex);
+    // Present preserves the encoded RGB bytes. No second sRGB conversion.
+    if (resize(s,0,64,32,29,0) ||
+        D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,0,tex_id,&tex) ||
+        !tex || D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view) || !view)
+        return 162;
+    const float mid[] = {.5f, .003f, .25f, .5f};
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,mid);
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
+        pixel(dc(hwnd),4,4) != 0x890abc || pixel(dc(hwnd),173,93) != 0x890abc)
+        return 163;
+    D2_DROP(view);
+    D2_DROP(tex);
     // A caller can pass the IDXGIDevice tear-off to IDXGIFactory. The
     // sequential shader-input surface retains its contents after Present.
     static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
@@ -66,7 +78,7 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
     if (D2_QUERY(d, dxgi, &dx) ||
         D2_FN(s,6,unsigned,const void *,D2Object **)(s,factory,&f)) return 155;
     D2_DROP(s);
-    desc.effect=1; desc.usage=0x30;
+    desc.effect=1; desc.usage=0x30; desc.format=88;
     if (D2_FN(f,10,unsigned,D2Object *,Desc *,D2Object **)(f,dx,&desc,&s)) return 156;
     D2_DROP(dx); D2_DROP(f);
     if (D2_FN(s,7,unsigned,const void *,D2Object **)(s,device_id,&owner) || owner != d ||
@@ -74,7 +86,8 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(d,7,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&shader) ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view))
         return 157;
-    D2_FN(c,50,void,D2Object *,const float *)(c,view,color);
+    const float opaque_red[] = {1,0,0,0}; // BGRX ignores the alpha component.
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,opaque_red);
     if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
         D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
         pixel(dc(hwnd),173,93)!=255) return 158;

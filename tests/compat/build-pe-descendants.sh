@@ -20,6 +20,9 @@ build_descendants() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetModuleHandleA@4 ExitProcess@4
     make_imports user32 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4 IsChild@8
+    if [[ $machine == x64 ]]; then
+        make_imports ole32 OleInitialize OleUninitialize RegisterDragDrop RevokeDragDrop
+    fi
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_descendants.c" -o "$work/descendants.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

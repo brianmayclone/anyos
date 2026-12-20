@@ -12,9 +12,14 @@ imports() {
     } > "$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA ExitProcess
+options=()
+if [[ ${2:-} == --open ]]; then
+    options+=(-DTEST_OPEN)
+    imports ole32 CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree
+fi
+imports kernel32 GetModuleHandleA ExitProcess CreateFileW ReadFile CloseHandle
 imports user32 GetWindowPlacement SetWindowPlacement CreateDialogIndirectParamW DestroyWindow
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
-    -Wall -Wextra -Werror -c "$(dirname "$0")/windows_placement.c" -o "$work/test.obj"
+    -Wall -Wextra -Werror "${options[@]}" -c "$(dirname "$0")/windows_placement.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
     "$work/test.obj" "$work"/*.lib

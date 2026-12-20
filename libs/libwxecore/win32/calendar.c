@@ -135,6 +135,68 @@ __declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     *out = (CrtTime){t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900, t.weekday, yday, 0};
     return 0;
 }
+#ifndef _M_IX86
+// The two CRT conversions share one result per thread. WXE reserves
+// bytes 0xf80..0xfa3 of the Win64 TEB page for this scratch buffer.
+__declspec(dllexport) CrtTime *_gmtime64(const int64_t *seconds) {
+    uintptr_t teb;
+    __asm__("movq %%gs:0x30, %0" : "=r"(teb));
+    CrtTime *result = (CrtTime *)(teb + 0xf80);
+    return _gmtime64_s(result, seconds) ? NULL : result;
+}
+
+__declspec(dllexport) CrtTime *_localtime64(const int64_t *seconds) {
+    return _gmtime64(seconds);
+}
+
+// WXE local time follows UTC, without daylight saving transitions.
+static long zone_offset;
+static int zone_daylight;
+static char standard_name[] = "UTC", daylight_name[] = "UTC";
+static char *zone_names[] = {standard_name, daylight_name};
+
+__declspec(dllexport) long *__timezone(void) { return &zone_offset; }
+__declspec(dllexport) int *__daylight(void) { return &zone_daylight; }
+__declspec(dllexport) char **__tzname(void) { return zone_names; }
+__declspec(dllexport) void _tzset(void) {
+    zone_offset = 0;
+    zone_daylight = 0;
+    zone_names[0] = standard_name;
+    zone_names[1] = daylight_name;
+}
+
+__declspec(dllexport) double _difftime64(int64_t end, int64_t start) {
+    if (end < 0 || start < 0) {
+        *_errno() = 22;
+        return 0;
+    }
+    return (double)(end - start);
+}
+
+// Normalize the month before counting days. The other fields can spill
+// into adjacent days, so work in signed seconds until the final bounds check.
+__declspec(dllexport) int64_t _mktime64(CrtTime *t) {
+    if (t) {
+        int64_t year = (int64_t)t->year + 1900 + t->mon / 12;
+        int month = t->mon % 12;
+        if (month < 0) {
+            month += 12;
+            year--;
+        }
+        if (year >= 1969 && year <= 3001) {
+            int64_t days = (int64_t)days_before(year) - days_before(1970) + t->mday - 1;
+            for (int i = 1; i <= month; i++)
+                days += length(year, i);
+            int64_t seconds = ((days * 24 + t->hour) * 60 + t->min) * 60 + t->sec;
+            if (seconds >= 0 && seconds <= 32535215999LL && !_gmtime64_s(t, &seconds))
+                return seconds;
+        }
+    }
+    *_errno() = 22;
+    return -1;
+}
+#endif
+
 __declspec(dllexport) int _localtime64_s(CrtTime *out, const int64_t *seconds) {
     // Same UTC zone as GetLocalTime and GetTimeZoneInformation below.
     return _gmtime64_s(out, seconds);
@@ -156,6 +218,24 @@ u32 WIN(GetTimeZoneInformation, 4) GetTimeZoneInformation(Zone *out) {
     *out = (Zone){.standard = L"UTC", .daylight = L"UTC"};
     return 0; // TIME_ZONE_ID_UNKNOWN, no daylight adjustment
 }
+#ifndef _M_IX86
+typedef struct {
+    Zone zone;
+    u16 key[128];
+    uint8_t disabled;
+} DynamicZone;
+_Static_assert(sizeof(DynamicZone) == 432, "DYNAMIC_TIME_ZONE_INFORMATION");
+
+__declspec(dllexport) u32 GetDynamicTimeZoneInformation(DynamicZone *out) {
+    if (!out) {
+        invalid();
+        return UINT32_MAX;
+    }
+    *out = (DynamicZone){.zone = {.standard = L"UTC", .daylight = L"UTC"},
+                         .key = L"UTC", .disabled = 1};
+    return 0;
+}
+#endif
 static int adjust(const Zone *zone, const Calendar *in, Calendar *out, int direction) {
     int64_t ticks;
     if (!SystemTimeToFileTime(in, &ticks))
@@ -369,3 +449,13 @@ __declspec(dllexport) size_t wcsftime(u16 *dst, size_t count, const u16 *fmt, co
         dst[result == 1 ? text.pos : 0] = 0;
     return result == 1 ? text.pos : 0;
 }
+
+#ifdef _WIN64
+// MSVC's time_put facet passes a fifth locale snapshot. WXE has one
+// immutable C time locale, so both calls use the same bounded formatter.
+__declspec(dllexport) size_t _Wcsftime(u16 *dst, size_t count, const u16 *fmt,
+                                       const CrtTime *t, const void *names) {
+    (void)names;
+    return wcsftime(dst, count, fmt, t);
+}
+#endif

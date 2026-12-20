@@ -423,6 +423,40 @@ impl Desktop {
                 }
                 None
             }
+            proto::CMD_SET_TASK_FRAME => {
+                let [_, tid, frame, show, _] = *cmd;
+                if tid == 0 || frame > 3 || show > 4 { return None; }
+                let mut owned = self.windows.iter().enumerate().filter(|(_, w)| w.owner_tid == tid);
+                let (index, window) = owned.next()?;
+                if owned.next().is_some() || window.fullscreen { return None; }
+                let id = window.id;
+                if frame != 0 {
+                    let win = &mut self.windows[index];
+                    win.flags &= !WIN_FLAG_CLIENT_CAPTION;
+                    if frame == 3 { win.flags |= WIN_FLAG_CLIENT_CAPTION; }
+                    if frame >= 2 { win.flags |= WIN_FLAG_BORDERLESS; }
+                    else { win.flags &= !WIN_FLAG_BORDERLESS; }
+                    self.compositor.resize_layer(win.layer_id, win.content_width, win.full_height());
+                    self.render_window(id);
+                }
+                let win = &self.windows[index];
+                if show == 3 {
+                    if self.mouse_buttons & 1 != 0 && self.dragging.is_none() && self.resizing.is_none()
+                        && win.flags & WIN_FLAG_NO_MOVE == 0 && !win.maximized
+                        && self.topmost_window_hit(self.mouse_x,self.mouse_y,true).is_some_and(|(w,_)| w == id)
+                    {
+                        self.dragging = Some(DragState {
+                            window_id: id, offset_x: self.mouse_x - win.x,
+                            offset_y: self.mouse_y - win.y, moved: false,
+                        });
+                    }
+                } else if (show == 4 || (show != 0 && win.maximized != (show == 2)))
+                    && (show == 1 || (win.is_resizable() && win.flags & WIN_FLAG_NO_MAXIMIZE == 0))
+                {
+                    self.toggle_maximize(id);
+                }
+                None
+            }
             proto::CMD_SET_TASK_VISIBILITY => {
                 let tid = cmd[1];
                 if tid == 0 || cmd[2] > 1 {
@@ -612,6 +646,7 @@ impl Desktop {
                     6 => super::cursors::CursorShape::DragCopy,
                     7 => super::cursors::CursorShape::DragLink,
                     8 => super::cursors::CursorShape::DragNoDrop,
+                    0xFE => super::cursors::CursorShape::Transparent,
                     0xFF => super::cursors::CursorShape::Hidden,
                     _ => super::cursors::CursorShape::Arrow,
                 };

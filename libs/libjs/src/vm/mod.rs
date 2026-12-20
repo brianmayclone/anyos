@@ -115,6 +115,19 @@ impl LocalSlot {
         }
     }
 
+    /// Promote only long scanner inputs. Subsequent writes invalidate the
+    /// cached receiver through the same cell as a captured binding.
+    fn scan_receiver(&mut self) -> Option<JsValue> {
+        if let LocalSlot::Direct(value) = self {
+            if !matches!(value, JsValue::String(s) if s.len() >= 1024) || is_symbol_value(value) {
+                return None;
+            }
+            let text = core::mem::replace(value, JsValue::Undefined);
+            *self = Self::Cell(Rc::new(CapturedCell::new(text)));
+        }
+        self.as_cell().string_receiver()
+    }
+
     /// Get the shared cell (panics if Direct — caller must know this is captured).
     #[inline(always)]
     pub fn as_cell(&self) -> &Rc<CapturedCell> {
@@ -419,6 +432,7 @@ impl Vm {
             object_proto: None,
             this_binding: None,
             bound_args,
+            bound_target: None,
             upvalues: Vec::new(),
             with_scopes: Vec::new(),
             prototype: None,
@@ -1174,6 +1188,7 @@ impl Vm {
             object_proto: None,
             this_binding: None,
             bound_args: Vec::new(),
+            bound_target: None,
             upvalues: Vec::new(),
             with_scopes: Vec::new(),
             prototype: None,
@@ -1402,13 +1417,46 @@ impl Vm {
                 }
 
                 // ── Variables ──
-                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. } => {
+                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. }
+                | Op::LoadMethodLocal { slot, .. } => {
+                    if let Op::LoadMethodLocal { name, .. } = op {
+                        let frame = &self.frames[frame_idx];
+                        if let Some(Constant::String(key)) = frame.chunk.constants.get(name as usize) {
+                            if let Some(method) = native_string::scanner_method(self, key) {
+                                let frame = &mut self.frames[frame_idx];
+                                if let Some(receiver) = frame.locals.get_mut(slot as usize)
+                                    .and_then(LocalSlot::scan_receiver)
+                                {
+                                    self.stack.push(receiver);
+                                    self.stack.push(method);
+                                    frame.ip += 2;
+                                    self.steps += 2;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     if let Op::LoadUpdateLocal { increment, postfix, .. } = op {
                         if self.update_local_number(frame_idx, slot as usize, increment, postfix) {
                             continue;
                         }
                     }
-                    let local = self.frames[frame_idx].locals.get(slot as usize);
+                    let frame = &self.frames[frame_idx];
+                    let local = frame.locals.get(slot as usize);
+                    if let Some(LocalSlot::Cell(cell)) = local {
+                        if let Some(Op::GetPropNamed(index)) = frame.chunk.code.get(frame.ip) {
+                            if matches!(frame.chunk.constants.get(*index as usize),
+                                Some(Constant::String(key)) if key == "length")
+                            {
+                                if let Some(len) = cell.scanned_length() {
+                                    self.stack.push(JsValue::Number(len as f64));
+                                    self.frames[frame_idx].ip += 1;
+                                    self.steps += 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     let val = match local {
                         Some(LocalSlot::Direct(receiver @ (JsValue::Object(_) | JsValue::Array(_)))) => {
                             if let Some((value, count)) = self.read_local_member(frame_idx, receiver) {
@@ -1701,6 +1749,7 @@ impl Vm {
                         // stored in with-scope
                     } else if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
@@ -1733,6 +1782,7 @@ impl Vm {
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
@@ -1849,6 +1899,7 @@ impl Vm {
                         // stored in captured with-scope
                     } else if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
@@ -2388,6 +2439,7 @@ impl Vm {
                         object_proto: None,
                         this_binding,
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: upvalue_cells,
                         with_scopes: self.frames[frame_idx].with_scopes.clone(),
                         prototype: None,
@@ -4478,6 +4530,7 @@ impl Vm {
                     object_proto: None,
                     this_binding: None,
                     bound_args: Vec::new(),
+                    bound_target: None,
                     upvalues: Vec::new(),
                     with_scopes: Vec::new(),
                     prototype: None,
@@ -4822,7 +4875,7 @@ impl Vm {
                 }
                 return None; // data property found, no getter
             }
-            if o.internal_tag.as_deref() == Some(crate::value::HTML_DDA_TAG)
+            if matches!(o.internal_tag.as_deref(), Some(crate::value::HTML_DDA_TAG | "StyleSheetList"))
                 && try_parse_index(key).is_some()
             {
                 return o.properties.get("\0index").map(|p| p.value.clone());
@@ -5080,7 +5133,7 @@ impl Vm {
                     return native_symbol::symbol_description_from_raw(s);
                 }
                 if key == "length" {
-                    return JsValue::Number(s.chars().count() as f64);
+                    return JsValue::Number(s.encode_utf16().count() as f64);
                 }
                 if let Some(idx) = try_parse_index(key) {
                     if let Some(ch) = s.chars().nth(idx) {
@@ -5770,6 +5823,7 @@ pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
         object_proto: None,
         this_binding: None,
         bound_args: Vec::new(),
+        bound_target: None,
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,
@@ -5807,6 +5861,7 @@ pub fn native_fn_with_length(
         object_proto: None,
         this_binding: None,
         bound_args: Vec::new(),
+        bound_target: None,
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,

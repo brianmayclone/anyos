@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 Direct2D software targets. GDI owns the backing bitmap and delivers
 // EndDraw to the same anyOS surface as the application's ordinary GDI calls.
+#include "graphics_stats.h"
 #include <stddef.h>
 #include "dxgi_surface.h"
 #include <stdint.h>
@@ -82,7 +83,14 @@ typedef struct {
     Object base;
     Surface *dxgi;
     uint64_t cache_limit;
+    int surface_domain, wic_domain;
 } Device;
+// Explicit ID2D1Device instances each own a domain. Legacy DXGI render
+// targets instead share resources on the same underlying Direct3D device.
+static int shared_device(Device *a, Device *b) {
+    return a && b && (a == b || (a->base.owner == b->base.owner && a->dxgi == b->dxgi &&
+            ((a->surface_domain && b->surface_domain) || (a->wic_domain && b->wic_domain))));
+}
 static const void *const device_methods[9];
 typedef struct Registration Registration;
 struct Factory {
@@ -91,6 +99,7 @@ struct Factory {
     uint64_t lock[5];
     int multi;
     Registration *registry;
+    Surface *wic_owner;
 };
 static const void *const context_methods[92], *const bitmap_methods[16];
 typedef struct { Table methods; } WicObject;
@@ -111,7 +120,7 @@ typedef struct Target {
     Format format;
     Point dpi;
     Matrix matrix;
-    unsigned depth, aa, text_aa;
+    unsigned depth, aa, text_aa, units;
     int drawing;
     Hr error;
     uint64_t tags[2], error_tags[2];
@@ -202,6 +211,8 @@ static unsigned release(Object *o) {
         if (params) ((unsigned (*)(Object *))params->methods[2])(params);
     }
     if (o->methods == factory_methods) {
+        Surface *owner = ((Factory *)o)->wic_owner;
+        if (owner) SURFACE_FN(owner, 2)(owner);
         release_registry((Factory *)o);
     } else if (o->methods == device_methods) {
         Device *d = (Device *)o;
@@ -271,6 +282,7 @@ static int mt_protected(Threading *m) { return m->owner->multi; }
 static const void *const threading_methods[] = {mt_query, mt_add, mt_release, mt_protected, enter, leave};
 
 __declspec(dllexport) Hr D2D1CreateFactory(unsigned type, const Guid *iid, const unsigned *options, void **out) {
+    GFX_COUNT(GS_D2D_FACTORY);
     if (!out) return POINTER;
     *out = NULL;
     if (type > 1 || !iid || (options && *options > 3)) return BAD_ARG;
@@ -400,16 +412,10 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
 Hr D3D11CreateDevice(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
                      unsigned, void **, unsigned *, void **);
 static Hr bind_context_image(Factory *, Surface *, Target *, Target **);
-static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
-    if (!out) return POINTER;
-    *out = NULL;
-    if (!bitmap) return BAD_ARG;
-    Hr hr = check_properties(p, 0, 0);
-    if (hr) return hr;
-    if (p->usage) return UNSUPPORTED;
+static Hr wic_description(WicObject *bitmap, Size *dimensions, unsigned *mode) {
     Size size = {0};
     Guid format = {0};
-    hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
+    Hr hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
     if (hr) return hr;
     if (!size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE) return BAD_ARG;
     hr = WIC_CALL(bitmap, 4, Guid *)(bitmap, &format);
@@ -417,7 +423,23 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     static const Guid pbgra = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,16}};
     static const Guid bgr = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,14}};
     unsigned alpha = same(&format, &pbgra) ? PREMULTIPLIED : same(&format, &bgr) ? IGNORE_ALPHA : 0;
-    if (!alpha || (p->format.alpha && p->format.alpha != alpha)) return BAD_FORMAT;
+    if (!alpha) return BAD_FORMAT;
+    *dimensions = size;
+    *mode = alpha;
+    return 0;
+}
+static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!bitmap) return BAD_ARG;
+    Hr hr = check_properties(p, 0, 0);
+    if (hr) return hr;
+    if (p->usage) return UNSUPPORTED;
+    Size size;
+    unsigned alpha;
+    hr = wic_description(bitmap, &size, &alpha);
+    if (hr) return hr;
+    if (p->format.alpha && p->format.alpha != alpha) return BAD_FORMAT;
     Target *t = create(f, wic_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     WIC_CALL(bitmap, 1)(bitmap);
@@ -429,12 +451,23 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
     // A WIC target uses a software device. Keep the original IWICBitmap
     // and lock it only between BeginDraw and EndDraw, without a pixel copy.
-    void *owner = NULL;
-    hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &owner, NULL, NULL);
-    if (hr) { release(&t->base); return hr; }
+    // WIC targets in one factory share the same software adapter and
+    // bitmap domain. Keep a single factory reference, independent of the
+    // individual context lifetimes. D3D owns no reference to this factory.
+    Surface *owner;
+    {
+        LOCK(f);
+        if (!f->wic_owner) {
+            void *device = NULL;
+            hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &device, NULL, NULL);
+            if (hr) { release(&t->base); return hr; }
+            f->wic_owner = device;
+        }
+        owner = f->wic_owner;
+        SURFACE_FN(owner, 1)(owner);
+    }
     return bind_context_image(f, owner, t, out);
 }
-#undef WIC_CALL
 static Hr create_device(Factory *, Surface *, Device **);
 static Hr create_context(Device *, unsigned, Target **);
 static void set_target(Target *, Target *);
@@ -461,6 +494,8 @@ static Hr bind_context_image(Factory *f, Surface *owner, Target *image, Target *
     SURFACE_FN(owner, 2)(owner);
     if (!hr) {
         image->base.methods = bitmap_methods;
+        device->surface_domain = image->surface != NULL;
+        device->wic_domain = image->wic != NULL;
         image->options = 3; // TARGET | CANNOT_DRAW
         image->device = device;
         hr = create_context(device, 0, out);
@@ -497,12 +532,17 @@ static Hr resize(Target *t, const Size *size) {
 
 static void fail(Target *t, Hr error) {
     if (!t->error) {
+        GFX_COUNT(GS_D2D_FAILURE);
+        GFX_COUNT(error == WRONG_STATE ? GS_BAD_STATE : error == UNBOUND ? GS_UNBOUND :
+                  error == WRONG_DOMAIN ? GS_DOMAIN : error == UNSUPPORTED ? GS_UNSUPPORTED :
+                  error == BAD_ARG ? GS_INVALID : GS_OTHER);
         t->error = error;
         t->error_tags[0] = t->tags[0];
         t->error_tags[1] = t->tags[1];
     }
 }
 static void begin(Target *t) {
+    GFX_COUNT(GS_D2D_BEGIN);
     LOCK(t->base.owner);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     t->drawing = 1;
@@ -572,6 +612,22 @@ static Hr end_draw(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b
 static Hr flush(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b, 0); }
 
 static float unit(float x) { return x > 0 ? (x < 1 ? x : 1) : 0; }
+#ifdef WXE_GRAPHICS_STATS
+static void report_resource_domain(Target *t, Target *source) {
+    if (t->base.owner != source->base.owner) GFX_COUNT(GS_OTHER_FACTORY);
+    Device *a = t->device, *b = source->device;
+    if (!a || !b) GFX_COUNT(GS_DOMAIN_DC);
+    else if (a->wic_domain || b->wic_domain) GFX_COUNT(GS_DOMAIN_WIC);
+    else if (a->surface_domain || b->surface_domain) GFX_COUNT(GS_DOMAIN_SURFACE);
+    else GFX_COUNT(GS_DOMAIN_EXPLICIT);
+}
+#else
+#define report_resource_domain(t, source) ((void)0)
+#endif
+static int valid_brush(Target *t, Brush *b) {
+    return b && b->base.methods == brush_methods &&
+           (b->target == t || shared_device(b->target->device, t->device));
+}
 static Hr create_brush(Target *t, const Color *color, const BrushProperties *p, Brush **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -619,9 +675,14 @@ static void get_dpi(Target *t, float *x, float *y) {
     if (x) *x = t->dpi.x;
     if (y) *y = t->dpi.y;
 }
+// Pixel units affect the coordinate conversion, never the configured DPI.
+static Point drawing_dpi(const Target *t) {
+    return t->units ? (Point){96,96} : t->dpi;
+}
 static Point *get_size(Target *t, Point *p) {
     LOCK(t->base.owner);
-    *p = (Point){t->size.w * 96.f / t->dpi.x, t->size.h * 96.f / t->dpi.y};
+    Point dpi = drawing_dpi(t);
+    *p = (Point){t->size.w * 96.f / dpi.x, t->size.h * 96.f / dpi.y};
     return p;
 }
 static Size *get_pixels(Target *t, Size *s) { LOCK(t->base.owner); *s = t->size; return s; }
@@ -667,7 +728,8 @@ static Rect bounds(Target *t, Box box) {
     Matrix m = t->matrix;
     Point a = transform(m, box.l, box.t), b = transform(m, box.r, box.t);
     Point c = transform(m, box.l, box.b), d = transform(m, box.r, box.b);
-    float x = t->dpi.x / 96, y = t->dpi.y / 96;
+    Point dpi = drawing_dpi(t);
+    float x = dpi.x / 96, y = dpi.y / 96;
     float l = lower(lower(a.x,b.x),lower(c.x,d.x))*x;
     float r = upper(upper(a.x,b.x),upper(c.x,d.x))*x;
     float top = lower(lower(a.y,b.y),lower(c.y,d.y))*y;
@@ -715,25 +777,32 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
 // through EndDraw. Default targets can fall back to a complete CPU fill.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
-    if (t->require_gpu) {
-        // The compute ABI bounds each submission. Rebase the rectangle
-        // onto each strip and keep the original padded row stride.
+    int eligible = (!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 &&
+                   (r.r - r.l) * (r.b - r.t) >= 16384;
+    if (t->require_gpu || eligible) {
+        // Validate and transfer only the touched rows. Preserve the actual
+        // surface stride, including padding. Split tall targets at the grid
+        // byte limit and repaint the entire rectangle on software fallback.
         unsigned stride = (unsigned)t->pitch * 4;
-        int rows = (4u << 20) / stride;
-        for (int y = r.t; y < r.b; y += rows) {
+        int rows = stride ? (16u << 20) / stride : 0;
+        int y = r.t;
+        while (rows && y < r.b) {
             int height = r.b - y < rows ? r.b - y : rows;
-            Rect strip = {r.l, 0, r.r, height};
-            if (WxeGpuFill(t->pixels + y * t->pitch, stride, height, &strip, p) != 1) {
-                fail(t, LOST);
-                return;
-            }
+            Rect strip = {r.l,0,r.r,height};
+            if (WxeGpuFill(t->pixels + (size_t)y * t->pitch,stride,height,&strip,p) != 1)
+                break;
+            y += height;
         }
-        return;
+        if (y == r.b) {
+            GFX_COUNT(GS_D2D_GPU);
+            return;
+        }
+        if (t->require_gpu) {
+            fail(t, LOST);
+            return;
+        }
     }
-    if ((!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
-        (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
-        WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
-        return;
+    GFX_COUNT(GS_D2D_CPU);
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y*t->pitch;
         for (int x = r.l; x < r.r; ++x) row[x] = p;
@@ -770,7 +839,11 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
                    enum Shape kind) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
+    if (!valid_brush(t, b)) {
+        GFX_COUNT(GS_BAD_BRUSH);
+        fail(t, WRONG_DOMAIN);
+        return;
+    }
     if (style) { fail(t, UNSUPPORTED); return; }
     if (width < 0 || !__builtin_isfinite(width)) { fail(t, BAD_ARG); return; }
     float half = stroke ? width*.5f : 0;
@@ -780,10 +853,11 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     Matrix m = t->matrix;
     float det = m.a*m.d - m.b*m.c;
     if (t->error || det == 0 || !__builtin_isfinite(det)) return;
+    Point dpi = drawing_dpi(t);
     // A fully covered, opaque rectangle needs no sampling or blending.
     // Avoid changing edge coverage for scaled or fractional geometry.
     if (!stroke && kind == RECTANGLE && unit(b->color.a) == 1 && b->props.opacity == 1 &&
-        t->dpi.x == 96 && t->dpi.y == 96 &&
+        dpi.x == 96 && dpi.y == 96 &&
         m.a == 1 && !m.b && !m.c && m.d == 1 && !m.x && !m.y &&
         box.l <= r.l && box.t <= r.t && box.r >= r.r && box.b >= r.b) {
         solid_fill(t, r, pack(b->color, 1, 0));
@@ -800,9 +874,9 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
         for (int x = r.l; x < r.r; ++x) {
             unsigned samples = 0;
             for (unsigned j = 0; j < steps; ++j) {
-                float v = (y+(j+.5f)/steps)*96/t->dpi.y - m.y;
+                float v = (y+(j+.5f)/steps)*96/dpi.y - m.y;
                 for (unsigned i = 0; i < steps; ++i) {
-                    float u = (x+(i+.5f)/steps)*96/t->dpi.x - m.x;
+                    float u = (x+(i+.5f)/steps)*96/dpi.x - m.x;
                     Point p = {(m.d*u-m.c*v)/det, (m.a*v-m.b*u)/det};
                     samples += kind == LINE ? on_line(box, p, half)
                                : inside(shape, p, half) && (!stroke || !inside(shape, p, -half));
@@ -841,6 +915,7 @@ static void fill_ellipse(Target *t, const Ellipse *e, Brush *p) {
 // Unsupported creation methods must clear the actual output for each ABI
 // slot. Unsupported void drawing methods report failure at Flush/EndDraw.
 static Hr absent(void *self, void **out) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_CREATE);
     (void)self;
     if (!out) return POINTER;
     *out = NULL;
@@ -858,14 +933,58 @@ static Hr absent3(void *self, uintptr_t a, uintptr_t b, uintptr_t c, void **out)
 static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out) {
     (void)d; return absent3(self, a, b, c, out);
 }
+// Count unsupported creation by resource kind only in profiling builds.
+#ifdef WXE_GRAPHICS_STATS
+#define MISSING(name, fallback) name
+#define COUNT_MISSING(name, counter, fallback, args, ...) \
+    static Hr name args { GFX_COUNT(counter); return fallback(__VA_ARGS__); }
+#define ONE(name, counter) COUNT_MISSING(name, counter, absent1, \
+    (void *s, uintptr_t a, void **out), s, a, out)
+#define THREE(name, counter) COUNT_MISSING(name, counter, absent3, \
+    (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
+#define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
+    (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
+ONE(no_rect, GS_GEOMETRY_RECT)
+ONE(no_round, GS_GEOMETRY_ROUNDED)
+ONE(no_ellipse, GS_GEOMETRY_ELLIPSE)
+THREE(no_stroke, GS_STROKE)
+THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
+THREE(no_image_brush, GS_BRUSH_IMAGE)
+THREE(no_gradient, GS_GRADIENT)
+FOUR(no_stops, GS_GRADIENT)
+FOUR(no_compatible, GS_COMPATIBLE)
+ONE(no_layer, GS_LAYER)
+COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
+ONE(no_color_source, GS_COLOR_CONTEXT)
+THREE(no_color_space, GS_COLOR_CONTEXT)
+ONE(no_subproperties, GS_SUBPROPERTIES)
+ONE(no_gdi_metafile, GS_METAFILE)
+THREE(no_group, GS_GEOMETRY)
+COUNT_MISSING(no_transformed_shape, GS_GEOMETRY, absent2,
+    (void *s, uintptr_t a, uintptr_t b, void **out), s, a, b, out)
+#undef ONE
+#undef THREE
+#undef FOUR
+#undef COUNT_MISSING
+#else
+#define MISSING(name, fallback) fallback
+#endif
 static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
+static Hr unsupported_bitmap(void *self) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_BITMAP);
+    return no_effect(self);
+}
 #include "d2d_effects.h"
 #include "d2d_graph.h"
 static void unsupported_draw(Target *t) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
     LOCK(t->base.owner);
     fail(t, UNSUPPORTED);
 }
 #include "d2d_bitmap.h"
+#include "d2d_mesh.h"
+#include "d2d_path.h"
+#undef WIC_CALL
 static void text_params(Target *t, Object *p) {
     LOCK(t->base.owner);
     if (p) ((unsigned (*)(Object *))p->methods[1])(p);
@@ -932,10 +1051,11 @@ static const void *const device_methods[] = {
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    absent1, absent1, absent1, absent3, absent2, absent, absent3, create_state,
+    MISSING(no_rect, absent1), MISSING(no_round, absent1), MISSING(no_ellipse, absent1),
+    MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), path_create, MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, absent3, absent, create_state1, absent1,
+    create_device, MISSING(no_stroke, absent3), path_create, create_state1, MISSING(no_gdi_metafile, absent1),
     register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
@@ -944,14 +1064,17 @@ static const void *const brush_methods[] = {
 };
 #include "dwrite.h"
 #include "uniscribe.h"
+static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Target **);
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, absent2, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
+    bitmap_from_memory, bitmap_from_wic, shared_bitmap, MISSING(no_bitmap_brush, absent3), create_brush, \
+    MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
+    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), mesh_create, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
-    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
-    draw_bitmap, dw_draw_text, dw_draw_layout, unsupported_draw, \
+    draw_geometry, fill_geometry, fill_mesh, unsupported_draw, \
+    draw_bitmap, dw_draw_text, dw_draw_layout, dw_draw_run, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
     set_tags, get_tags, unsupported_draw, unsupported_draw, flush, save_state, restore_state, \
@@ -974,6 +1097,27 @@ typedef struct {
 } BitmapProperties;
 _Static_assert(sizeof(BitmapProperties) == 32, "D2D1_BITMAP_PROPERTIES1 ABI");
 
+static Hr context_memory(Target *t, Size size, const uint8_t *data, unsigned pitch,
+                         const BitmapProperties *props, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!props) return BAD_ARG;
+    if ((props->options & ~3u) || props->color_context) return UNSUPPORTED;
+    BitmapDesc desc = {props->format, props->dpi};
+    Hr hr = bitmap_from_memory(t, size, data, pitch, &desc, out);
+    if (!hr) (*out)->options = props->options;
+    return hr;
+}
+static Hr context_wic(Target *t, WicObject *source, const BitmapProperties *props, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!props) return bitmap_from_wic(t, source, NULL, out);
+    if ((props->options & ~3u) || props->color_context) return UNSUPPORTED;
+    BitmapDesc desc = {props->format, props->dpi};
+    Hr hr = bitmap_from_wic(t, source, &desc, out);
+    if (!hr) (*out)->options = props->options;
+    return hr;
+}
 static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properties, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -1001,6 +1145,49 @@ static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properti
     retain(&image->device->base);
     return 0;
 }
+// Shared bitmaps keep the backing surface alive and reinterpret its metadata.
+// A memory bitmap has a private software surface with no DXGI device of its
+// own, so use the originating D2D device to validate its sharing domain.
+static Hr shared_bitmap(Target *t, const Guid *iid, void *data, const BitmapDesc *desc,
+                        Target **out) {
+    static const Guid surface_id = {0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec}};
+    GFX_COUNT(GS_SHARED_BITMAP);
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid || !data) return BAD_ARG;
+    LOCK(t->base.owner);
+    if (!t->device) return absent(t,(void **)out);
+    if (same(iid,&surface_id)) {
+        BitmapProperties props = {0};
+        if (desc) {
+            props.format = desc->format;
+            props.dpi = desc->dpi;
+        }
+        Hr hr = context_bitmap(t,data,&props,out);
+        if (!hr) GFX_COUNT(GS_SHARED_CREATED);
+        return hr;
+    }
+    if (!same(iid,&bitmap_id) && !same(iid,&bitmap1_id)) return absent(t,(void **)out);
+    Target *src = data;
+    if (src->base.methods != bitmap_methods) return BAD_ARG;
+    if (!shared_device(src->device,t->device)) return WRONG_DOMAIN;
+    if (!src->surface) return absent(t,(void **)out);
+    Properties props = {.format = src->format, .dpi = src->dpi};
+    if (desc) {
+        if (desc->format.dxgi) props.format.dxgi = desc->format.dxgi;
+        if (desc->format.alpha) props.format.alpha = desc->format.alpha;
+        props.dpi = desc->dpi;
+    }
+    Hr hr = surface_target(t->base.owner,src->surface,&props,src->options,out);
+    if (hr) return hr;
+    Target *image = *out;
+    image->base.methods = bitmap_methods;
+    image->options = src->options;
+    image->device = t->device;
+    retain(&image->device->base);
+    GFX_COUNT(GS_SHARED_CREATED);
+    return 0;
+}
 static void context_device(Target *t, Device **out) {
     if (!out) return;
     retain(&t->device->base);
@@ -1014,7 +1201,8 @@ static void get_target(Target *t, Target **out) {
 }
 static void set_target(Target *t, Target *image) {
     LOCK(t->base.owner);
-    if (image && (image->base.methods != bitmap_methods || image->device != t->device)) {
+    if (image && (image->base.methods != bitmap_methods || !shared_device(image->device, t->device))) {
+        GFX_COUNT(GS_BAD_TARGET);
         fail(t, WRONG_DOMAIN);
         return;
     }
@@ -1023,6 +1211,7 @@ static void set_target(Target *t, Target *image) {
         return;
     }
     if (image == t->bound) return;
+    if (t->drawing) GFX_COUNT(GS_REBIND);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     if (image) retain(&image->base);
     if (t->bound) release(&t->bound->base);
@@ -1058,28 +1247,36 @@ static void get_render_controls(Target *t, unsigned *out) {
 }
 static void set_primitive(Target *t, unsigned blend) {
     LOCK(t->base.owner);
-    if (blend) fail(t, UNSUPPORTED);
+    if (blend) { GFX_COUNT(GS_PRIMITIVE); fail(t, UNSUPPORTED); }
 }
 static unsigned get_default(Target *t) { (void)t; return 0; }
 static void set_units(Target *t, unsigned units) {
     LOCK(t->base.owner);
-    if (units) fail(t, UNSUPPORTED);
+    if (units > 1) { fail(t, BAD_ARG); return; }
+    if (units) GFX_COUNT(GS_PIXEL_UNITS);
+    t->units = units;
+}
+static unsigned get_units(Target *t) {
+    LOCK(t->base.owner);
+    return t->units;
 }
 static const void *const bitmap_methods[] = {
     query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,
-    no_effect, no_effect, no_effect, no_color_context, image_options, image_surface,
-    no_effect, no_effect
+    unsupported_bitmap, unsupported_bitmap, bitmap_upload, no_color_context, image_options, image_surface,
+    unsupported_bitmap, unsupported_bitmap
 };
 static const void *const context_methods[] = {
     TARGET_METHODS,
     // Creation (57..67), queries (68..72).
-    absent4, absent2, absent3, absent1, absent1, context_bitmap, create_effect,
-    no_effect, absent3, absent3, absent, context_format, context_precision,
-    no_effect, no_effect, no_effect,
+    context_memory, context_wic, MISSING(no_color_space, absent3),
+    MISSING(no_color_source, absent1), MISSING(no_color_source, absent1), context_bitmap, create_effect,
+    no_effect, MISSING(no_image_brush, absent3), MISSING(no_bitmap_brush, absent3),
+    MISSING(no_command_list, absent), context_format, context_precision,
+    local_image_bounds, world_image_bounds, no_effect,
     // Device, target and rendering state (73..81).
     context_device, set_target, get_target, set_render_controls, get_render_controls,
-    set_primitive, get_default, set_units, get_default,
+    set_primitive, get_default, set_units, get_units,
     // Draw and invalidation (82..91).
-    unsupported_draw, unsupported_draw, unsupported_draw, context_draw_bitmap, unsupported_draw,
+    dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };

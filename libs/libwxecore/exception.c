@@ -49,6 +49,10 @@ EXPORT void *RtlPcToFileHeader(const void *pc, void **base) {
     return image;
 }
 
+#define WIN(name, bytes) EXPORT
+#include "win32/vectored.h"
+#undef WIN
+
 static Filter top_filter;
 
 EXPORT Filter SetUnhandledExceptionFilter(Filter next) {
@@ -130,10 +134,9 @@ static __declspec(noreturn) void fatal_record(U32 status, const Record *record, 
     duplicate(text, prefix, n);
     for (unsigned i = 0; i < 8; ++i)
         text[n++] = "0123456789abcdef"[(status >> (28 - i * 4)) & 15];
-    if (status == CXX && stage) {
-        static const char tag[] = " C++ stage ";
-        duplicate(text + n, tag, sizeof tag - 1);
-        n += sizeof tag - 1;
+    if (stage && (status == CXX || status == 0x21474343u)) {
+        const char *tag = status == CXX ? " C++ stage " : " GCC stage ";
+        while (*tag) text[n++] = *tag++;
         for (unsigned i = 0; i < 24 && stage[i]; ++i)
             text[n++] = stage[i];
     }
@@ -657,7 +660,9 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
         fatal(0xc0000017u);
     Dispatch *crossed = NULL;
     const char *stage = "dispatch";
-    int resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
+    int resume = dispatch_vectors(&info);
+    if (!resume)
+        resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
     HeapFree(GetProcessHeap(), 0, frames);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;

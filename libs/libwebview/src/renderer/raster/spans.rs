@@ -36,35 +36,66 @@ impl RoundedBox {
         })
     }
 
-    fn span(&self, row: i32) -> (i32, i32) {
+    // Scan at eight subpixel heights. Each interval describes all covered
+    // horizontal sample centers, so even a nearly horizontal arc is smooth.
+    fn span(&self, row: i32) -> Span {
         let (x, y, w, h) = self.rect;
         let top = row - y;
         let bottom = h - 1 - top;
         let [tl, tr, br, bl] = self.radii;
-        let left = if top < tl {
-            inset(tl, top)
-        } else {
-            inset(bl, bottom)
-        };
-        let right = if top < tr {
-            inset(tr, top)
-        } else {
-            inset(br, bottom)
-        };
-        (x.saturating_add(left), x.saturating_add(w - right))
+        let mut lines = [(i64::from(x) * 8, (i64::from(x) + i64::from(w)) * 8); 8];
+        if top < tl.max(tr) || bottom < bl.max(br) {
+            for (i, (l, r)) in lines.iter_mut().enumerate() {
+                let t = i64::from(top) * 8 + i as i64;
+                let b = i64::from(bottom) * 8 + 7 - i as i64;
+                *l += if top < tl { inset(tl, t) } else { inset(bl, b) };
+                *r -= if top < tr { inset(tr, t) } else { inset(br, b) };
+            }
+        }
+        Span { lines }
     }
 }
 
-/// Solve dx² + dy² <= r² with the same integer edge positions on both
-/// sides. Use the existing exact square root and wide products for big boxes.
-#[inline]
-fn inset(radius: i32, edge: i32) -> i32 {
-    if edge >= radius {
+struct Span {
+    lines: [(i64, i64); 8],
+}
+
+impl Span {
+    // At either side one of the extreme scanlines always reaches farthest.
+    fn limits(&self) -> [i32; 4] {
+        let (a, b) = self.lines[0];
+        let (c, d) = self.lines[7];
+        let px = |n: i64| (n >> 3).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        [
+            px(a.min(c)),
+            px(a.max(c) + 7),
+            px(b.min(d)),
+            px(b.max(d) + 7),
+        ]
+    }
+
+    fn coverage(&self, x: i32) -> u32 {
+        let x = i64::from(x) * 8;
+        self.lines
+            .iter()
+            .map(|&(l, r)| (r.min(x + 8) - l.max(x)).max(0) as u32)
+            .sum()
+    }
+}
+
+fn inset(radius: i32, edge: i64) -> i64 {
+    let r = i64::from(radius) * 16;
+    let dy = r - edge * 2 - 1;
+    if dy <= 0 {
         return 0;
     }
-    let r = i64::from(radius);
-    let dy = r - i64::from(edge);
-    radius - isqrt_i64(r * r - dy * dy) as i32
+    // Twice the subpixel resolution puts sample centers at odd coordinates.
+    let extent = if r <= 3_037_000_499 {
+        isqrt_i64(r * r - dy * dy)
+    } else {
+        ((r as i128 * r as i128 - dy as i128 * dy as i128) as u128).isqrt() as i64
+    };
+    (r - extent) / 2
 }
 
 /// Two 16-bit lanes hold weighted red/blue and alpha/green pairs.
@@ -162,32 +193,48 @@ pub(super) fn paint_solid(
     };
     let inner = border.and_then(|widths| outer.inner(widths));
     for row in y0..y1 {
-        let (start, end) = outer.span(row);
-        let (left, right) = (start.max(x0), end.min(x1));
+        let shape = outer.span(row);
+        let [start, full_start, full_end, end] = shape.limits();
+        let left = start.max(x0);
+        let right = end.min(x1);
         if left >= right {
             continue;
         }
-        // Both limits are clipped to the buffer above. Borrow exactly the
-        // visible part of this row, including when the tile starts mid-box.
-        let dst = unsafe {
-            core::slice::from_raw_parts_mut(
-                buf.add(row as usize * stride as usize + left as usize),
-                (right - left) as usize,
-            )
-        };
-        if let Some(inner) = &inner {
-            let (_, top, _, height) = inner.rect;
-            if row >= top && row < top.saturating_add(height) {
-                let (l, r) = inner.span(row);
-                let (l, r) = (l.max(left), r.min(right));
-                if l < r {
-                    paint.fill(&mut dst[..(l - left) as usize]);
-                    paint.fill(&mut dst[(r - left) as usize..]);
-                    continue;
-                }
+        let hole = inner
+            .as_ref()
+            .filter(|b| row >= b.rect.1 && row < b.rect.1.saturating_add(b.rect.3))
+            .map(|b| b.span(row));
+        let [a, b, c, d] = hole.as_ref().map(Span::limits).unwrap_or([right; 4]);
+        // Only boundary pixels need fractional alpha. Never blend the outer
+        // and inner arcs separately: a thin border can cross a pixel twice.
+        let mut x = left;
+        while x < right {
+            if x >= b && x < c {
+                x = c;
+                continue;
             }
+            if x >= full_start && x < full_end && (x < a || x >= d) {
+                let stop = right.min(full_end).min(if x < a { a } else { right });
+                let line = unsafe {
+                    core::slice::from_raw_parts_mut(
+                        buf.add(row as usize * stride as usize + x as usize),
+                        (stop - x) as usize,
+                    )
+                };
+                paint.fill(line);
+                x = stop;
+                continue;
+            }
+            let n = shape
+                .coverage(x)
+                .saturating_sub(hole.as_ref().map_or(0, |h| h.coverage(x)));
+            if n > 0 {
+                let edge = (color & 0x00ffffff) | ((((color >> 24) * n + 32) / 64) << 24);
+                let pixel = unsafe { &mut *buf.add(row as usize * stride as usize + x as usize) };
+                SolidColor::new(edge, opacity).fill(core::slice::from_mut(pixel));
+            }
+            x += 1;
         }
-        paint.fill(dst);
     }
     true
 }

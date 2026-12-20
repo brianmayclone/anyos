@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "scripts/lxe-bookworm-amd64.lock.json"
@@ -193,26 +194,31 @@ def stage_package(deb, name, item, root, database):
 
 def stage(args, lock):
     output = args.output.resolve()
-    require(not output.exists(), "use a new output directory")
+    require(args.command == "installer" or not output.exists(), "use a new output directory")
     for item in lock["packages"].values():
         verify(args.cache / (item["sha256"] + ".deb"), item)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         tree = Path(tmp) / "sysroot"
-        original = args.sysroot.resolve(strict=True)
-        require(not tree.is_relative_to(original), "output inside sysroot")
-        # Only the native LXE bridge files belong in a fresh staging tree.
-        allowed = {"etc/alsa/conf.d/99-anyos.conf", "usr/local/bin/lxe-grid",
-                   "usr/local/bin/lxe-user", "usr/local/lib/libasound_module_pcm_anyos.so",
-                   "usr/local/lib/anyos.json", "usr/local/lib/libanyos_vk.so",
-                   "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}
-        base = original / GUEST[1:]
-        require((base / "usr/local/bin/lxe-user").is_file(), "missing LXE user launcher")
-        for path in base.parent.rglob("*"):
-            require(not path.is_symlink() and (path.is_dir() or
-                    (path.is_relative_to(base) and str(path.relative_to(base)) in allowed)),
-                    f"not a clean LXE sysroot: {path.name}")
-        shutil.copytree(original, tree, symlinks=True)
+        if args.command == "installer":
+            # Never include live accounts, caches or developer files. Native
+            # bridges are already installed by the normal System copy.
+            (tree / GUEST[1:]).mkdir(parents=True)
+        else:
+            original = args.sysroot.resolve(strict=True)
+            require(not tree.is_relative_to(original), "output inside sysroot")
+            # Only the native LXE bridge files belong in a fresh staging tree.
+            allowed = {"etc/alsa/conf.d/99-anyos.conf", "usr/local/bin/lxe-grid",
+                       "usr/local/bin/lxe-user", "usr/local/lib/libasound_module_pcm_anyos.so",
+                       "usr/local/lib/anyos.json", "usr/local/lib/libanyos_vk.so",
+                       "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}
+            base = original / GUEST[1:]
+            require((base / "usr/local/bin/lxe-user").is_file(), "missing LXE user launcher")
+            for path in base.parent.rglob("*"):
+                require(not path.is_symlink() and (path.is_dir() or
+                        (path.is_relative_to(base) and str(path.relative_to(base)) in allowed)),
+                        f"not a clean LXE sysroot: {path.name}")
+            shutil.copytree(original, tree, symlinks=True)
         root = tree / GUEST[1:]
         db = root.parent / "db/bookworm"
         status = []
@@ -244,12 +250,35 @@ def stage(args, lock):
                 archive.chmod(0o644)
                 verify(archive, item)
         write(db / "base.sha256", digest(args.lock) + "\n")
-        tree.rename(output)
+        if args.command == "installer":
+            # ISO9660 folds case and loses symlinks. Emit a bounded USTAR
+            # subset in dependency order, with all symlinks last.
+            archive = Path(tmp) / "lxe.tar"
+            entries = sorted(tree.rglob("*"), key=lambda p: (p.is_symlink(), str(p)))
+            with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as tar:
+                for path in entries:
+                    rel = str(path.relative_to(tree))
+                    if rel in ("System", "System/var", "System/share"):
+                        continue
+                    # Store hard links as ordinary files on both target filesystems.
+                    tar.inodes.clear()
+                    info = tar.gettarinfo(str(path), arcname=rel)
+                    require(info.isfile() or info.isdir() or info.issym(), rel)
+                    info.uid = info.gid = info.mtime = 0
+                    info.uname = info.gname = ""
+                    if info.isfile():
+                        with path.open("rb") as data:
+                            tar.addfile(info, data)
+                    else:
+                        tar.addfile(info)
+            archive.replace(output)
+        else:
+            tree.rename(output)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["resolve", "fetch", "stage", "sources"])
+    parser.add_argument("command", choices=["resolve", "fetch", "stage", "installer", "sources"])
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--lock", type=Path, default=LOCK)
     parser.add_argument("--keyring", type=Path,
@@ -276,7 +305,7 @@ def main():
         for files in lock["sources"].values():
             for item in files:
                 download(item, args.cache / item["file"])
-    elif args.output and args.sysroot:
+    elif args.output and (args.sysroot or args.command == "installer"):
         stage(args, lock)
     else:
         parser.error("stage needs --sysroot and --output")

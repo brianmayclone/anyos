@@ -466,8 +466,9 @@ fn pseudo_class_matches(
         PseudoClass::Is(selectors) | PseudoClass::Where(selectors) => selectors
             .iter()
             .any(|sel| simple_matches(sel, dom, node_id, selector_state)),
-        // :has() — matches if any descendant matches the inner selector.
-        PseudoClass::Has(sel) => subtree_has_match(dom, node_id, sel, selector_state),
+        PseudoClass::Has(list) => list.iter().any(|chain| {
+            relative_matches(dom, node_id, chain, selector_state)
+        }),
         PseudoClass::FocusVisible => selector_state.state.focus_visible_node == Some(node_id),
         PseudoClass::FocusWithin => {
             selector_state.state.focused_node == Some(node_id)
@@ -711,21 +712,61 @@ fn radio_group_has_checked(dom: &Dom, radio_node: NodeId, name: &str) -> bool {
     false
 }
 
-fn subtree_has_match(
+/// Walk forward from the subject. Matching an ordinary selector against
+/// arbitrary descendants would also admit ancestors outside the subject.
+fn relative_matches(
     dom: &Dom,
-    root_id: NodeId,
-    sel: &SimpleSelector,
-    selector_state: &SelectorContext,
+    anchor: NodeId,
+    steps: &[(crate::css::Combinator, SimpleSelector)],
+    state: &SelectorContext,
 ) -> bool {
-    let children = &dom.nodes[root_id].children;
-    for &child in children {
-        if matches!(dom.nodes[child].node_type, NodeType::Element { .. })
-            && simple_matches(sel, dom, child, selector_state)
-        {
-            return true;
+    use crate::css::Combinator::*;
+    if steps.is_empty() {
+        return false;
+    }
+    let mut pending = vec![(anchor, 0usize)];
+    // Overlapping ancestor and sibling chains can reach the same suffix
+    // many times. Visit each (anchor, step) just once for complex arguments.
+    let mut visited = BTreeSet::new();
+    while let Some((node, index)) = pending.pop() {
+        if steps.len() > 1 && !visited.insert((node, index)) {
+            continue;
         }
-        if subtree_has_match(dom, child, sel, selector_state) {
-            return true;
+        let (axis, selector) = &steps[index];
+        let mut candidate = |child| {
+            if simple_matches(selector, dom, child, state) {
+                if index + 1 == steps.len() {
+                    return true;
+                }
+                pending.push((child, index + 1));
+            }
+            if *axis == Descendant && !dom.nodes[child].children.is_empty() {
+                pending.push((child, index));
+            }
+            false
+        };
+        match axis {
+            Child | Descendant => {
+                for &child in &dom.nodes[node].children {
+                    if dom.tag(child).is_some() && candidate(child) {
+                        return true;
+                    }
+                }
+            }
+            AdjacentSibling | GeneralSibling => {
+                let Some(parent) = dom.nodes[node].parent else { continue };
+                for &sibling in dom.nodes[parent].children.iter().skip_while(|&&n| n != node).skip(1) {
+                    if dom.tag(sibling).is_none() {
+                        continue;
+                    }
+                    if candidate(sibling) {
+                        return true;
+                    }
+                    if *axis == AdjacentSibling {
+                        break;
+                    }
+                }
+            }
         }
     }
     false

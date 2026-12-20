@@ -128,8 +128,26 @@ int WIN(GetPackagesByPackageFamily, 20)
     }
     return err;
 }
+#ifndef _M_IX86
+#include "msix_catalog.h"
+#endif
+#ifdef WXE_DESKTOP_PACKAGE
+#include "desktop_package.h"
 int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
-    // All current WXE launches are unpackaged. A registered package
+    return current_app_id(len, buffer);
+}
+int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_family, sizeof msix_family / 2);
+}
+int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_full, sizeof msix_full / 2);
+}
+int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_aumid, sizeof msix_aumid / 2);
+}
+#else
+int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
+    // Without offline provisioning, a registered package
     // or an App-V manifest does not give a process an MSIX identity.
     (void)buffer;
     return len ? NO_PACKAGE : INVALID;
@@ -143,6 +161,8 @@ int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *n
 int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
     return !len || (*len && !name) ? INVALID : NO_PACKAGE;
 }
+
+#endif
 
 // Windows.Management.Deployment.PackageManager. This projection exposes
 // read-only snapshots, with one cursor per iterator. No deployment method
@@ -159,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -174,9 +194,34 @@ static const Guid iid[] = {
     {0x163c792f, 0xbd75, 0x413c, {0xbf, 0x23, 0xb1, 0xfe, 0x7b, 0x95, 0xd8, 0x25}},
     {0x1adb665e, 0x37c7, 0x4790, {0x99, 0x80, 0xdd, 0x7a, 0xe7, 0x4e, 0x8b, 0xb2}},
     {0xb68f9a8c, 0x39e0, 0x4649, {0xb2, 0xe4, 0x07, 0x0a, 0xb8, 0xa5, 0x79, 0xb3}},
+    {0x1d5ee066, 0x188d, 0x5ba9, {0x43, 0x87, 0xac, 0xae, 0xb0, 0xe7, 0xe3, 0x05}},
+    {0x926130b8, 0x9955, 0x4c74, {0xbd, 0xc1, 0x7c, 0xd0, 0xde, 0xcf, 0x9b, 0x03}},
+    {0x44a9796f, 0x723e, 0x4fdf, {0xa2, 0x18, 0x03, 0x3e, 0x75, 0xb0, 0xc0, 0x84}},
+    {0x9e365e57, 0x48b2, 0x4160, {0x95, 0x6f, 0xc7, 0x38, 0x51, 0x20, 0xbb, 0xfc}},
+    {0x35, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
+    {0x0b110c9c, 0xb95d, 0x4c56, {0xbd, 0x36, 0x6d, 0x65, 0x68, 0x00, 0xd0, 0x6b}},
+    {0x8be612d4, 0x302b, 0x5fbf, {0xa6, 0x32, 0x1a, 0x99, 0xe4, 0x3e, 0x89, 0x25}},
+    {0xd45156a6, 0x1e24, 0x5ddd, {0xab, 0xb4, 0x61, 0x88, 0xab, 0xa4, 0xd5, 0xbf}},
+    {0x629bdbc8, 0xd932, 0x4ff4, {0x96, 0xb9, 0x8d, 0x96, 0xc5, 0xc1, 0xe8, 0x58}},
+    {0x4bd682dd, 0x7554, 0x40e9, {0x9a, 0x9b, 0x82, 0x65, 0x4e, 0xde, 0x7e, 0x62}},
+    {0x5612147b, 0xe843, 0x45e3, {0x94, 0xd8, 0x06, 0x16, 0x9e, 0x3c, 0x8e, 0x17}},
+    {0xc3da6fb7, 0xb744, 0x4b45, {0xb0, 0xb8, 0x22, 0x3a, 0x09, 0x38, 0xd0, 0xdc}},
+    {0xc5aefd1e, 0xf467, 0x40ba, {0x85, 0x66, 0xab, 0x64, 0x0a, 0x44, 0x1e, 0x1d}},
+    {0x8a43ed9f, 0xf4e6, 0x4421, {0xac, 0xf9, 0x1d, 0xab, 0x29, 0x86, 0x82, 0x0c}},
+    {0x1b0d3570, 0x0877, 0x5ec2, {0x8a, 0x2c, 0x3b, 0x95, 0x39, 0x50, 0x6a, 0xca}},
+    {0x9e65cd69, 0x0ba3, 0x4e32, {0xbe, 0x29, 0xb0, 0x2d, 0xe6, 0x60, 0x76, 0x38}},
+    {0x72d1cb78, 0xb3ef, 0x4f75, {0xa8, 0x0b, 0x6f, 0xd9, 0xda, 0xe2, 0x94, 0x4b}},
+    {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}},
+    {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 app_data_name[] = L"Windows.Storage.ApplicationData";
+static const u16 property_name[] = L"Windows.Foundation.PropertyValue";
+static const u16 limited_name[] = L"Windows.ApplicationModel.LimitedAccessFeatures";
+static const u16 stage_name[] = L"Windows.Management.Deployment.StagePackageOptions";
+static const u16 uri_name[] = L"Windows.Foundation.Uri";
+static const u16 analytics_name[] = L"Windows.System.Profile.AnalyticsInfo";
 static const u16 class_name[] = L"Windows.Management.Deployment.PackageManager";
 static const u16 policy_name[] = L"Windows.Security.EnterpriseData.ProtectionPolicyManager";
 typedef struct Object Object;
@@ -186,7 +231,14 @@ struct Object {
     Object *snapshot;
     Match *item;
 };
+typedef struct { Object base; void *id; } FeatureResult;
+u32 __stdcall WindowsDuplicateString(void *, void **);
+u32 __stdcall WindowsDeleteString(void *);
 static void *const *methods(u32 kind);
+#include "property_value.h"
+static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
+#include "app_settings.h"
+#include "app_folders.h"
 static void free_matches(Match *head) {
     while (head) {
         Match *next = head->next;
@@ -198,6 +250,12 @@ static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, 
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
+        if (o->kind == APP_DATA)
+            RegCloseKey(((Settings *)o)->key);
+        if (o->kind == BOXED_VALUE)
+            clear_box(o);
+        if (o->kind == FEATURE_RESULT)
+            WindowsDeleteString(((FeatureResult *)o)->id);
         if (o->kind == SEQUENCE)
             free_matches(o->item);
         if (o->snapshot)
@@ -227,12 +285,25 @@ static int same_guid(const void *p, u32 kind) {
     return 1;
 }
 static int supports(u32 kind, const void *which) {
+    // These stateless factories have atomic reference counts. Objects
+    // created through them have independent threading contracts.
+    if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS) &&
+        same_guid(which, AGILE))
+        return 1;
+    if (kind == LOCAL_VALUES && same_guid(which, VALUE_MAP)) return 1;
     return same_guid(which, UNKNOWN) || same_guid(which, INSPECTABLE) || same_guid(which, kind);
 }
 static u32 __stdcall query(Object *o, const void *which, void **out) {
     if (!out || !which)
         return POINTER;
     *out = NULL;
+    // Secondary interfaces share IUnknown with the owning object.
+    if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM) && !same_guid(which, o->kind))
+        return query(o->snapshot, which, out);
+    if (o->kind == APP_DATA && same_guid(which, APP_DATA2))
+        return make(APP_DATA2, o, NULL, out);
+    if (o->kind == STORAGE_FOLDER && same_guid(which, STORAGE_ITEM))
+        return make(STORAGE_ITEM, o, NULL, out);
     if (!supports(o->kind, which))
         return NO_INTERFACE;
     retain(o);
@@ -255,6 +326,17 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
+                   : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
+                   : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
+                   : o->kind == LOCAL_VALUES ? L"Windows.Foundation.Collections.PropertySet"
+                   : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
+                   : o->kind == LIMITED ? limited_name
+                   : o->kind == FEATURE_RESULT ? L"Windows.ApplicationModel.LimitedAccessFeatureRequestResult"
+                   : o->kind == STAGE_FACTORY || o->kind == STAGE_OPTIONS ? stage_name
+                   : o->kind == URI_FACTORY || o->kind == URI ? uri_name
+                   : o->kind == ANALYTICS ? analytics_name
+                   : o->kind == VERSION_INFO ? L"Windows.System.Profile.AnalyticsVersionInfo"
                    : o->kind == POLICY_STATICS2 ? policy_name
                    : o->kind <= MANAGER  ? class_name
                                          : L"";
@@ -270,7 +352,47 @@ static u32 __stdcall trust(Object *o, u32 *out) {
     *out = 0;
     return 0;
 }
+#include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof app_data_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != app_data_name[j]) return UNREGISTERED;
+        if (!which || !supports(APP_STATICS, which)) return NO_INTERFACE;
+        return make(APP_STATICS, NULL, NULL, out);
+    }
+    if (length == sizeof property_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != property_name[j]) return UNREGISTERED;
+        if (!which || !supports(PROPERTY_STATICS, which)) return NO_INTERFACE;
+        return make(PROPERTY_STATICS, NULL, NULL, out);
+    }
+    if (length == sizeof limited_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != limited_name[j]) return UNREGISTERED;
+        if (!which || !supports(LIMITED, which)) return NO_INTERFACE;
+        return make(LIMITED, NULL, NULL, out);
+    }
+    if (length == sizeof stage_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != stage_name[j]) return UNREGISTERED;
+        if (!which) return create_stage(NULL, out);
+        if (!supports(STAGE_FACTORY, which)) return NO_INTERFACE;
+        return make(STAGE_FACTORY, NULL, NULL, out);
+    }
+    if (length == sizeof uri_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != uri_name[j]) return UNREGISTERED;
+        if (!which || !supports(URI_FACTORY, which)) return NO_INTERFACE;
+        return make(URI_FACTORY, NULL, NULL, out);
+    }
+    if (length == sizeof analytics_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != analytics_name[j])
+                return UNREGISTERED;
+        if (!which || !supports(ANALYTICS, which))
+            return NO_INTERFACE;
+        return make(ANALYTICS, NULL, NULL, out);
+    }
     if (length == sizeof policy_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != policy_name[j])
@@ -503,6 +625,80 @@ static u32 __stdcall remove_changed(Object *o, int64_t token) {
     (void)o; (void)token;
     return NOT_IMPL;
 }
+// Use the same Windows desktop compatibility profile as GetVersionExW.
+// DeviceFamilyVersion packs major, minor, build and revision into a
+// decimal string. WXE has no separate update revision.
+extern int __stdcall GetVersionExW(u32 *);
+static u32 __stdcall version_info(Object *o, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    return make(VERSION_INFO, NULL, NULL, out);
+}
+static u32 __stdcall device_form(Object *o, void **out) {
+    (void)o;
+    return WindowsCreateString(L"Desktop", 7, out);
+}
+static u32 __stdcall device_family(Object *o, void **out) {
+    (void)o;
+    return WindowsCreateString(L"Windows.Desktop", 15, out);
+}
+static u32 __stdcall family_version(Object *o, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = NULL;
+    u32 profile[69];
+    profile[0] = sizeof profile;
+    if (!GetVersionExW(profile)) return 0x80004005;
+    // Convert by 16-bit limbs so PE32 needs no 64-bit division helper.
+    u16 digits[20];
+    u32 start = 19;
+    digits[start] = '0';
+    for (unsigned part = 1; part <= 4; ++part) {
+        u32 carry = part == 4 ? 0 : profile[part] & 65535;
+        for (u32 i = 20; i > start;) {
+            --i;
+            carry += (u32)(digits[i] - '0') << 16;
+            digits[i] = '0' + carry % 10;
+            carry /= 10;
+        }
+        while (carry) {
+            digits[--start] = '0' + carry % 10;
+            carry /= 10;
+        }
+    }
+    return WindowsCreateString(digits + start, 20 - start, out);
+}
+#include "file_uri.h"
+// WXE has no catalog of limited-access features. Preserve the requested
+// ID for the caller, but never inspect or store tokens or attestations.
+static u32 __stdcall request_feature(Object *o, void *id, void *token, void *attestation, void **out) {
+    (void)o; (void)token; (void)attestation;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!id) return BAD_ARG;
+    FeatureResult *r = malloc(sizeof *r);
+    if (!r) return NOMEM;
+    r->base = (Object){methods(FEATURE_RESULT), 1, FEATURE_RESULT, NULL, NULL};
+    u32 hr = WindowsDuplicateString(id, &r->id);
+    if (hr) { free(r); return hr; }
+    *out = r;
+    return 0;
+}
+static u32 __stdcall feature_id(FeatureResult *r, void **out) {
+    return out ? WindowsDuplicateString(r->id, out) : POINTER;
+}
+static u32 __stdcall feature_status(FeatureResult *r, u32 *out) {
+    (void)r;
+    if (!out) return POINTER;
+    *out = 3; // LimitedAccessFeatureStatus.Unknown
+    return 0;
+}
+static u32 __stdcall feature_removal(FeatureResult *r, void **out) {
+    (void)r;
+    if (!out) return POINTER;
+    *out = NULL;
+    return 0;
+}
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -518,7 +714,49 @@ static void *const *methods(u32 kind) {
     static void *const policy[] = {INSPECT, revoked_since, policy_access, unsupported4,
                                    policy_query, policy_query, policy_query, policy_query,
                                    remove_changed, protection_enabled};
-    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy};
+    static void *const analytics[] = {INSPECT, version_info, device_form};
+    static void *const version[] = {INSPECT, device_family, family_version};
+    static void *const uri_factory[] = {INSPECT, create_uri, unsupported4};
+    static void *const uri[] = {INSPECT, uri_absolute, uri_absolute, uri_empty, uri_extension,
+                                uri_empty, uri_empty, uri_empty, uri_path, uri_empty, unavailable,
+                                uri_raw, uri_scheme, uri_empty, uri_port, uri_suspicious,
+                                uri_equal, unsupported3};
+    static void *const stage_factory[] = {INSPECT, create_stage};
+    static void *const stage[] = {
+        INSPECT, unavailable, stage_null, stage_set_null, unavailable, unavailable, unavailable,
+        stage_null, stage_set_null, stage_stub, stage_set_stub, stage_dev, stage_set_dev,
+        stage_force, stage_set_force, stage_all, stage_set_all, stage_required, stage_set_required,
+        stage_inplace, stage_set_inplace, stage_unsigned, stage_set_unsigned
+    };
+    static void *const limited[] = {INSPECT, request_feature};
+    static void *const result[] = {INSPECT, feature_id, feature_status, feature_removal};
+#define ARRAYS(f) f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f, f
+    static void *const property_statics[] = {
+        INSPECT, box_empty, box_byte, box_short, box_ushort, box_int, box_uint, box_long, box_ulong,
+        box_float, box_double, box_char, box_bool, box_string, unsupported3, box_guid, box_date,
+        box_span, box_point, box_size, box_rect, ARRAYS(box_array)};
+    static void *const boxed[] = {
+        INSPECT, box_type, box_numeric, unbox_byte, unbox_short, unbox_ushort, unbox_int, unbox_uint,
+        unbox_long, unbox_ulong, unbox_float, unbox_double, unbox_char, unbox_bool, unbox_string,
+        unbox_guid, unbox_date, unbox_span, unbox_point, unbox_size, unbox_rect, ARRAYS(unbox_array)};
+#undef ARRAYS
+    static void *const app_statics[] = {INSPECT, app_current};
+    static void *const app_data[] = {
+        INSPECT, local_zero, unsupported4, unavailable, unsupported3, local_settings, unavailable,
+        local_folder, unavailable, temp_folder, unsupported3, remove_changed, settings_unsupported, unsupported_quota};
+    static void *const data2[] = {INSPECT, cache_folder};
+    static void *const folder[] = {INSPECT, unsupported3, unsupported4, unsupported3, unsupported4,
+                                   unsupported3, unsupported3, unsupported3, unavailable, unavailable, unavailable};
+    static void *const item[] = {INSPECT, unsupported3, unsupported4, unavailable, unsupported3, unavailable,
+                                 item_name, item_path, item_attributes, item_date, item_type};
+    static void *const local[] = {INSPECT, settings_name, local_zero, settings_values,
+                                  unavailable, unsupported4, unsupported_delete};
+    static void *const values[] = {INSPECT, settings_lookup, settings_count, settings_has, unavailable,
+                                   settings_insert, settings_remove, settings_unsupported};
+    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
+                                         analytics, version, uri_factory, uri, stage_factory, stage,
+                                         limited, result, property_statics, boxed, app_statics, app_data, local, values,
+                                         values, data2, folder, item};
 #undef INSPECT
     return tables[kind];
 }

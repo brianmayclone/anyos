@@ -158,6 +158,7 @@ pub struct Desktop {
     action_hover: Option<(u32, u32)>,
     action_press: Option<(u32, u32)>,
     pub(crate) btn_hover: Option<(u32, u8)>,
+    last_motion_window: Option<u32>,
     pub(crate) btn_pressed: Option<(u32, u8)>,
     pub(crate) btn_anims: anyos_std::anim::AnimSet,
 
@@ -303,6 +304,7 @@ impl Desktop {
             action_hover: None,
             action_press: None,
             btn_hover: None,
+            last_motion_window: None,
             btn_pressed: None,
             frame_budget: motion::FrameBudget::default(),
             transition: None,

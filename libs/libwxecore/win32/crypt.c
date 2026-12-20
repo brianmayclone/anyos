@@ -67,7 +67,9 @@ static int error(u32 code) {
 // A message and a store can refer to the same immutable certificate set.
 // Handles are process-local IDs, never pointers supplied by the caller.
 typedef struct {
-    u32 refs, message, store, ready;
+    u32 refs, message, store, ready, provider;
+    u32 count;
+    Blob entries[32];
     SignedData parsed;
     u8 *bytes;
 } Object;
@@ -82,12 +84,13 @@ static void unlock(void) { __atomic_clear(&busy, __ATOMIC_RELEASE); }
 
 static void drop(Object *obj) {
     if (!__atomic_sub_fetch(&obj->refs, 1, __ATOMIC_ACQ_REL)) {
+        for (u32 i = 0; i < obj->count; ++i) free(obj->entries[i].data);
         free(obj->bytes);
         free(obj);
     }
 }
 
-static int publish(Object *obj, uintptr_t *store, uintptr_t *message) {
+static int publish(Object *obj, uintptr_t *store, uintptr_t *message, u32 provider) {
     lock();
     for (u32 i = 0; i < 64; i++) {
         if (objects[i])
@@ -97,6 +100,8 @@ static int publish(Object *obj, uintptr_t *store, uintptr_t *message) {
         obj->store = store ? token | 64u : 0;
         obj->refs = !!message + !!store;
         obj->ready = obj->bytes ? 1 : 0;
+        obj->provider = provider;
+        obj->count = 0;
         objects[i] = obj;
         unlock();
         if (store)
@@ -253,7 +258,7 @@ int WIN(CryptQueryObject, 44) CryptQueryObject(u32 object_type, const void *inpu
     free(file.data);
     if (!kind)
         return error(NO_MATCH);
-    if (obj && !publish(obj, store, message))
+    if (obj && !publish(obj, store, message, 0))
         return 0;
     if (encoding)
         *encoding = ENCODING;
@@ -394,8 +399,8 @@ typedef struct {
 } CertInfo;
 _Static_assert(sizeof(CertInfo) == (sizeof(void *) == 4 ? 112 : 208), "CERT_INFO");
 
-// Marshal only the v3 certificates already checked by the signature
-// verifier. Put every referenced buffer inside the provider allocation.
+// Marshal v3 metadata for verified signatures and read-only store contexts.
+// Put every referenced buffer inside the provider allocation.
 static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertificate *cert) {
     Bytes key = cert->public_key, alg, bits;
     if (!algorithm(&key, &alg) || !der(&key, 3, &bits, NULL) || key.n || bits.n < 2 || *bits.p)
@@ -438,6 +443,8 @@ static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertifi
     }
     return !extensions.n;
 }
+
+#include "cert_store.h"
 
 u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
                      WxeCertContext *contexts, u8 *buffer) {
@@ -550,7 +557,7 @@ uintptr_t WIN(CryptMsgOpenToDecode, 24)
         return error(NO_MEMORY);
     obj->bytes = NULL;
     uintptr_t handle;
-    return publish(obj, NULL, &handle) ? handle : 0;
+    return publish(obj, NULL, &handle, 0) ? handle : 0;
 }
 
 int WIN(CryptMsgUpdate, 16) CryptMsgUpdate(uintptr_t handle, const u8 *data, u32 length, int final) {

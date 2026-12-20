@@ -109,13 +109,268 @@ client area. BeginPaint, EndPaint and ReleaseDC share one window
 buffer. GdiFlush submits dirty window pixels through SetDIBitsToDevice.
 For oversized resizable windows using default placement, WXE caps
 the initial canvas to the screen width and reserves 144 logical
-pixels for native chrome. The host still uses a fixed-size canvas.
-The native host synchronizes the window origin with the compositor.
+pixels for native chrome. Framed overlapped windows reserve space for
+the frame, title and optional menu at the client DPI. The host uses
+client dimensions for its canvas and synchronizes the window origin
+with the compositor.
 
 Import resolution alone does not demonstrate a working API. General
-control coverage, full GDI raster operations,
-OpenGL and complex application frameworks remain outside this tested
+control coverage, full GDI raster operations and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
+
+## Win64 OpenGL and WGL
+
+An application can load its own Win64 OpenGL provider. GDI forwards pixel
+format selection and buffer swaps to the loaded `opengl32.dll`. The WXE
+window host presents the resulting DIB surface on a successful swap.
+WXE does not install a provider or search the working directory on behalf
+of GDI.
+
+### Native VirGL
+
+Build the optional [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
+a Linux host with Meson, Ninja, MinGW-w64 x86-64 POSIX GCC and G++, Python
+Mako, Bison, Flex, m4, curl, tar, xz and patch. The script downloads the
+pinned Mesa 25.0.7 source archive, verifies its SHA-256 digest and builds
+the two DLLs in a private directory. Use a new directory when changing the
+patch. No third-party binaries are part of the system image.
+
+```sh
+bash scripts/wxe-mesa/build.sh build/wxe-mesa
+bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.exe
+```
+
+Place the files in `build/wxe-mesa/provider` together in an application
+directory on a private overlay. Run `wxe setup` with the matching kernel,
+wxe and wxeui binaries. With an accelerated VirtIO GPU, WGL uses Mesa's
+virgl Gallium driver. Each PE can open one screen through
+`user32!WxeVirglOpen`. Two 1 MiB queues carry vtest v0 requests and replies.
+The native windowless host owns an isolated context and passes the stream
+through [the common VirGL decoder](../../libs/libvirpipe/src/lib.rs).
+It validates framing, relocates resource handles and submits through the
+native anyOS 3D API. Shared file descriptors and persistent mappings are
+disabled on this transport. Window formats are limited to BGRA/BGRX8.
+Presentation reads pixels into a reusable native buffer. The vtest fence
+reply precedes the pixels even on partial writes. The producer and consumer
+publish progress in chunks of up to 64 KiB so they can work concurrently.
+Packed rows go directly to the Mesa display target. GDI copies unscaled
+32-bit rows to the clipped destination and retains their coverage bytes.
+Padded transfers and format conversion still use the corresponding row or
+pixel paths. A lost connection after context creation is fatal to the provider.
+
+Check the renderer printed by the WGL probe. Expect `virgl` and the physical
+GPU name on a hardware-backed host. Without an isolated context the provider
+can choose `softpipe`. A successful pixel test alone cannot identify the
+renderer. For separate Direct3D 11 and DXGI coverage see [DirectX](directx.md).
+
+### Software provider
+
+This configuration uses software rendering.
+
+The software comparison used the MSVC x64 build of
+[Mesa-dist-win 26.3.2](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2)
+and the [Microsoft VC x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+In a private test overlay, place `opengl32.dll`, `libgallium_wgl.dll` and
+`vcruntime140_1.dll` beside the executable. Keep third-party binaries out
+of the source tree and system directories.
+
+### Verification
+
+Build the standalone probe with `bash tests/compat/build-pe-wgl.sh build/wgl.exe`.
+Run it in the guest with `wxe run /path/to/wgl.exe`. The probe clears a
+window to blue and verifies both GL readback and the displayed GDI pixel.
+It also checks decorated creation, resizing, screen coordinates and the
+transition between an overlapped window and a monitor-sized popup.
+Success returns 0.
+
+The Windows release of 0 A.D. 0.28.0 ran in desktop fullscreen on a
+1600×1200 display. Use the complete installed game and substitute its
+actual executable path in the guest.
+
+```sh
+wxe run /zero/binaries/system/pyrogenesis.exe
+```
+
+Choose **Single-player → Matches → Start Game**. Select the civic centre,
+queue a worker and check the population and resource counters. Press
+**Alt+F** to toggle the frame counter. **Alt+Enter** switches between
+fullscreen and a window. The host scales the desktop-mode image to the
+available area and translates pointer coordinates back to game pixels.
+
+For a repeatable scene use the following arguments on both providers.
+The Windows client also needs the separate VC runtime dependency described
+above. Keep the desktop resolution, VM configuration and WXE build fixed.
+
+```text
+-autostart=skirmishes/acropolis_bay_2p -autostart-seed=42 -autostart-aiseed=42 -autostart-civ=1:athen -autostart-civ=2:spart -autostart-ai=2:petra -conf=overlay.fps:true
+```
+
+On the 06f15fd3c489 overlay with the WXE updates, AC97 and a 1600×1200
+desktop, selecting the Athenian civic centre gave the following in-game
+counter readings. Each run sampled 11 values two seconds apart. The runs
+share the initial game state, with slightly different simulation times.
+
+| Win64 renderer | Mean FPS | Range |
+| --- | ---: | ---: |
+| VirGL on GeForce RTX 5090 | 39.91 | 34–48 |
+| llvmpipe with LLVM 23.1.7 | 4.00 | 4–4 |
+
+A subsequent independent run with the rebuilt provider and MSVCRT binary
+search support averaged 29.18 FPS (20–34). The counter samples describe
+the observed runs and vary with the build and host load.
+
+To test a decorated 1280×800 client area instead, append
+`-conf=windowed:true -conf=xres:1280 -conf=yres:800` to the launch command.
+With AC97, OpenAL Soft plays stereo audio via WinMM in the menu and
+during gameplay. See [the audio test](../../tests/audio/README.md)
+for WAV capture checks.
+
+### Querying the Venus protocol
+
+The private Win64 extension `unsigned WxeVenusCaps(unsigned *dst, unsigned bytes)`
+in user32 reads the same cached capset as native GPU query 6. Pass a writable
+256-byte buffer. The result is the number of bytes written, or zero if the
+request is invalid or the device has no usable protocol description. The
+first words describe the wire format and Vulkan XML version. These values
+do not establish device availability, Vulkan API support or an installed ICD.
+
+`unsigned WxeVenusOpen(void)` requests a protocol context through GPU syscall
+523. It returns one only if the device accepts creation for the caller or
+the caller already owns one. Contexts are separate from VirGL and automatically
+released at process teardown. No raw submissions or host pointers are exposed.
+
+`unsigned WxeVenusInstanceVersion(void)` reads GPU operation 1. This is the
+cached result of a fixed `vkEnumerateInstanceVersion` request over a temporary
+4 KiB HOST3D blob. The probe checks the response and releases the mapping and
+context. A missing render server can still yield a valid protocol capset and a
+context acknowledgement. In that case the version and context open both return
+zero. A Vulkan instance version does not identify a physical device.
+
+`unsigned WxeVenusDevices(unsigned *dst, unsigned bytes)` reads GPU query 7
+with a 256-byte buffer. The return value counts bytes initialized. Each
+16-byte record holds the API version, vendor ID, device ID and device type
+from `vkGetPhysicalDeviceProperties`, as four little-endian 32-bit integers.
+The fixed probe enumerates at most 16 devices. A missing or incomplete result
+returns zero bytes. Software devices keep type 4 (CPU). To verify the
+distinction, start QEMU once with `VK_DRIVER_FILES` pointing to the host GPU
+ICD manifest and once with the lavapipe manifest. Compare returned IDs and
+types. The probe does not register a Windows ICD or enable presentation.
+
+`unsigned WxeVenusTestQueue(unsigned index)` and native `gpuinfo --venus`
+use GPU operation 2. Once per adapter per boot, the kernel creates a temporary
+device and graphics queue. It submits a command buffer with two timestamp
+writes, verifies the fence changes from not ready to signaled and checks both
+query results for availability. Later calls return the cached boolean. This
+requires a graphics queue with timestamp support. The test can also pass on
+a CPU renderer. Check the adapter type and ID separately. The timestamps
+are diagnostic values in device ticks, unrelated to displayed frame rates.
+
+After `WxeVenusOpen`, a Win64 ICD can request HOST3D command and reply
+storage with `void *WxeVenusMap(unsigned bytes, unsigned *resource)`.
+The call returns a process-local non-executable pointer and a resource ID.
+Failure returns null. A mapping requires 1 byte to 4 MiB. Sizes round up to
+4 KiB. Each process can own at most 256 resources in up to sixteen
+16 MiB slots. The driver packs smaller allocations into unused tails and
+requires a contiguous run for larger ones. The first slot is reserved
+for kernel diagnostics. A fragmented or smaller aperture can reject a
+request before the process limit. The
+kernel retains these mappings until process teardown to prevent a live
+pointer from referring to a different process's allocation.
+
+`unsigned WxeVenusControl(const unsigned *words, unsigned bytes)` accepts
+the Venus ring create, destroy, notify and submit-sequence-number packet
+layouts. The kernel checks the caller's context, exact packet size, ring
+layout and resource ownership before submitting to the renderer. The
+return value is one for an accepted submission and zero on failure.
+Vulkan commands in shared ring storage run in the context's separate
+renderer process. This transport requires the Venus render server and
+does not install a guest ICD or provide a swapchain by itself.
+
+For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
+run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
+positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
+Venus-capable host with a matching virglrenderer render server. Set
+`RENDER_SERVER_EXEC_PATH` for QEMU if that server is in a private location.
+Build `bash tests/compat/build-pe-venus.sh positive.exe
+-DEXPECT_VENUS=1`. Both tests check bounds, repeated reads and the expected
+presence of protocol data and four repeated context requests. Success is exit
+code zero. Run the positive test twice and check for two distinct context IDs,
+each followed by a successful destroy in the verbose serial log. For a third
+control without the render server but with Venus enabled use
+`-DEXPECT_VENUS=1 -DEXPECT_RENDERER=0`.
+
+### Optional Win64 Vulkan provider
+
+`void *WxeVenusMemory(unsigned bytes, unsigned *resource, uint64_t memory)`
+requests a HOST3D mapping for a nonzero Venus device-memory object ID in
+the caller's renderer context. A device-memory allocation can use up to
+64 MiB. The separate 4 MiB limit still applies to command storage. A
+device-memory mapping cannot serve as command ring storage. The Mesa
+backend maps only host-coherent allocations and disables asynchronous
+allocation so the renderer has created the object before the mapping.
+
+Build the experimental provider separately with
+`bash scripts/wxe-mesa/build-venus.sh`. Use a MinGW-w64 POSIX cross-compiler,
+Meson, Ninja, Python Mako and PyYAML, patch, curl and DirectX-Headers
+(tested with 1.619.1, set `DIRECTX_INCLUDE` to the directory containing
+`directx` and `dxguids`). The script checks the Mesa 25.0.7 archive and
+builds the driver and probe in `build/wxe-venus/provider/`. Use a separate
+build directory for each patch revision. This does not install a system
+driver. Use the Venus QEMU configuration above and a private overlay.
+
+Place the official x64 Vulkan runtime loader `vulkan-1.dll` and accompanying
+license alongside the output files in a private guest directory,
+for example `C:\game`. The loader was tested with LunarG 1.4.370.0.
+Run `wxe run c:/game/present.exe` after WXE setup. The probe selects the
+sibling manifest via process-local `VK_DRIVER_FILES`. Check the adapter ID
+and device type separately, then look for `PROBE verified 00800000` and
+eight successful queue presentations followed by exit zero. The test
+compares 8,388,608 mapped words after a GPU buffer fill and alternates orange
+and blue window clears at two-second intervals. Capture two successive
+desktop frames to verify the colors actually change.
+
+When both the renderer and Venus transport support `VK_EXT_memory_budget`,
+the probe enables it and verifies each dynamic heap budget is nonzero and
+no larger than the corresponding heap. The driver queries the renderer for
+current usage and budget. These values describe Vulkan heaps on the host
+adapter. The separate guest mapping limit still applies.
+
+Run `wxe run c:/game/sharing.exe` to test `VK_KHR_external_memory_win32`
+on a renderer with DMA-BUF import and export. Two logical devices in one
+instance exchange an unnamed `OPAQUE_WIN32` allocation. The Windows handle
+is duplicated, the original is closed, and the receiving device imports
+the duplicate. The test closes that handle before submitting a GPU fill
+through the receiving device and checking all 8,388,608 words through the
+exporter's mapping. It also checks size, handle type and closed handles.
+
+`WxeVenusExport(memory, bytes, mapped)` creates a process-local,
+non-inheritable memory handle. `WxeVenusImport(handle, bytes, address)`
+returns its resource ID and writes the original user address, or a null
+address for device-local storage. The driver imports the resource into a
+distinct Vulkan allocation through the Venus protocol. A device-local
+export needs no CPU mapping. The only supported handle duplication uses
+the same access rights in the same process. Named handles, custom access
+and security attributes are unsupported.
+
+With Windows binary semaphore support, `sharing.exe` also sends a signal
+from the exporting queue to the importing queue and then in reverse after
+the GPU fill. The test verifies both waits, checks the original count and
+rejects handles with the wrong type or insufficient rights.
+
+`WxeVenusSemaphore(handle)` takes an independent reference to a binary
+semaphore with wait and signal access. The ICD supports unnamed process-local
+`OPAQUE_WIN32` binary payloads. Queue submissions with shared signals
+synchronously drain the corresponding GPU semaphore and wait for completion
+before releasing the Windows semaphore. This can stall the submitting
+thread. Ordinary submissions retain the asynchronous renderer path.
+Timeline semaphores cannot be exported or imported.
+
+Vulkan renders on the host adapter. Mesa copies each completed image
+through a host-visible staging buffer to a Win32 DIB and flushes GDI.
+One simultaneous instance per process is supported. Long runs, large
+swapchains and repeated allocations can exhaust the process mapping
+budget. No cross-process memory or synchronization handle import is
+provided. This probe does not establish Vulkan profile conformance.
 
 ## Planned handle model
 
@@ -185,5 +440,5 @@ GDI starts with a software-backed subset:
 - `Rectangle`, `PatBlt` and initial `BitBlt` through libanyui Canvas operations
 - invalidation from GDI writes via `anyui_flush_display`
 
-Advanced GDI, DWM composition, OpenGL/WGL, printer DCs and device-dependent
+Advanced GDI, DWM composition, hardware OpenGL, printer DCs and device-dependent
 bitmap formats are later milestones.

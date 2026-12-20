@@ -479,7 +479,9 @@ Each DOM element object provides:
 
 ### XMLHttpRequest
 
-The [XHR binding](../libs/libwebview/src/js/xhr.rs) uses the same text bridge as Fetch. `send()` invokes the transport synchronously, including when `open` receives an async flag. Handlers should allow for callbacks during that call.
+The [XHR binding](../libs/libwebview/src/js/xhr.rs) uses the same request validation and response filtering as Fetch. Surf installs a bounded worker pool for top-level documents through `JsRuntime::set_xhr_worker`. The default asynchronous `send()` queues network work and returns. The document's JS loop dispatches completion events on a later tick. Calling `abort()`, reopening the request or resetting the runtime discards pending delivery. A request already in flight can finish on the worker.
+
+Explicit synchronous requests (`open(method, url, false)`) and embedders without a worker callback retain synchronous transport. Surf queues up to 256 outstanding XHRs per document. A full document queue reports an error during `send()`.
 
 ```javascript
 var xhr = new XMLHttpRequest();

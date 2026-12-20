@@ -64,7 +64,7 @@ pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
             // may subsequently provide a distinct CLONE_NEWNET binding.
             let network = sched.find_idx(caller_tid)
                 .and_then(|i| sched.threads[i].linux_identity.network.clone());
-            if let Some(t) = sched.threads.iter_mut().find(|t| t.tid == new_tid) {
+            if let Some(t) = sched.thread_by_tid_mut(new_tid) {
                 t.parent_tid = caller_tid;
                 t.linux_identity.network = network;
             }
@@ -209,7 +209,15 @@ pub(crate) fn prepare_thread_in_current_process(
             Some(s) => s,
             None => return 0,
         };
-        if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+        // The process mask may have changed while the new worker was
+        // blocked without an address space. Join it under the same lock.
+        let mask = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].process_mask);
+        if let Some(thread) = sched.thread_by_tid_mut(tid) {
+            if let Some(mask) = mask {
+                thread.process_mask = mask;
+                if !parent_abi.is_linux() || thread.cpu_mask & mask == 0 { thread.cpu_mask = mask; }
+                thread.cpu_mask &= mask;
+            }
             thread.page_directory = Some(pd);
             thread.pcid = parent_pcid; // Same address space = same PCID
             #[cfg(target_arch = "x86_64")]

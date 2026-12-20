@@ -99,12 +99,3 @@ u32 WIN(StrRetToBufW, 16) StrRetToBufW(StrRet *value, const u16 *item, u16 *out,
         return 0x8007007a;
     return MultiByteToWideChar(0, 0, src, n + 1, out, need) ? 0 : 0x80070459;
 }
-
-extern u32 __stdcall GetFileAttributesW(const u16 *);
-int WIN(PathFileExistsW, 4) PathFileExistsW(const u16 *path) {
-    return path && *path && GetFileAttributesW(path) != UINT32_MAX;
-}
-int WIN(PathIsDirectoryW, 4) PathIsDirectoryW(const u16 *path) {
-    u32 attrs = path && *path ? GetFileAttributesW(path) : UINT32_MAX;
-    return attrs != UINT32_MAX && (attrs & 0x10);
-}

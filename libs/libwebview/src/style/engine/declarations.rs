@@ -125,19 +125,23 @@ pub fn apply_declaration(
         },
         Property::BackgroundColor | Property::Background => match decl.value {
             CssValue::Color(c) => {
+                style.background_color_specified = true;
                 style.background_color = c;
                 style.background_color_is_current = false;
             }
             CssValue::None => {
+                style.background_color_specified = true;
                 style.background_color = 0x00000000;
                 style.background_color_is_current = false;
             }
             CssValue::CurrentColor => {
+                style.background_color_specified = true;
                 style.background_color_is_current = true;
                 style.background_color = style.color;
             }
             CssValue::Inherit => {
                 if let Some(parent) = parent_style {
+                    style.background_color_specified = true;
                     style.background_color = parent.background_color;
                     style.background_color_is_current = parent.background_color_is_current;
                 }
@@ -157,15 +161,19 @@ pub fn apply_declaration(
             _ => {}
         },
         Property::FontSize => {
-            if let CssValue::Percentage(v) = decl.value {
-                let px = (parent_fs as i64 * v as i64 / 10000) as i32;
-                if px > 0 {
-                    style.font_size = px;
-                }
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                if px > 0 {
-                    style.font_size = px;
-                }
+            // The font backend uses integer pixels. Round after scaling to
+            // avoid losing a pixel on each level of inherited relative sizes.
+            let px = match decl.value {
+                CssValue::Percentage(v) | CssValue::Length(v, Unit::Percent) =>
+                    Some(((parent_fs as i64 * v as i64 + 5000) / 10000) as i32),
+                CssValue::Length(v, Unit::Em) =>
+                    Some(((parent_fs as i64 * v as i64 + 50) / 100) as i32),
+                CssValue::Length(v, Unit::Rem) =>
+                    Some(((root_fs as i64 * v as i64 + 50) / 100) as i32),
+                _ => resolve_length(&decl.value, parent_fs, root_fs),
+            };
+            if let Some(size) = px.filter(|&size| size > 0) {
+                style.font_size = size;
             }
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.font_size = match kw.as_str() {
@@ -717,7 +725,13 @@ pub fn apply_declaration(
             style.border_left.style = sv;
         }
         Property::BorderRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_radius = parent_style.map_or(0, |p| p.border_radius);
+                style.border_top_left_radius = parent_style.map_or(0, |p| p.border_top_left_radius);
+                style.border_top_right_radius = parent_style.map_or(0, |p| p.border_top_right_radius);
+                style.border_bottom_right_radius = parent_style.map_or(0, |p| p.border_bottom_right_radius);
+                style.border_bottom_left_radius = parent_style.map_or(0, |p| p.border_bottom_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_radius = px;
                 style.border_top_left_radius = px;
                 style.border_top_right_radius = px;
@@ -1031,7 +1045,9 @@ pub fn apply_declaration(
             }
         }
         Property::BoxSizing => {
-            if let CssValue::Keyword(ref kw) = decl.value {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.box_sizing = parent_style.map_or(BoxSizing::ContentBox, |p| p.box_sizing);
+            } else if let CssValue::Keyword(ref kw) = decl.value {
                 style.box_sizing = match kw.as_str() {
                     "border-box" => BoxSizing::BorderBox,
                     "content-box" => BoxSizing::ContentBox,
@@ -1437,22 +1453,30 @@ pub fn apply_declaration(
         }
         // Per-corner border radius
         Property::BorderTopLeftRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_top_left_radius = parent_style.map_or(0, |p| p.border_top_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_top_left_radius = px;
             }
         }
         Property::BorderTopRightRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_top_right_radius = parent_style.map_or(0, |p| p.border_top_right_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_top_right_radius = px;
             }
         }
         Property::BorderBottomRightRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_bottom_right_radius = parent_style.map_or(0, |p| p.border_bottom_right_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_bottom_right_radius = px;
             }
         }
         Property::BorderBottomLeftRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_bottom_left_radius = parent_style.map_or(0, |p| p.border_bottom_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_bottom_left_radius = px;
             }
         }

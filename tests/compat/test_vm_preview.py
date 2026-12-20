@@ -27,13 +27,91 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.details(path, ANYOS_VM_PREVIEW_LABEL="Surf/YouTube Watch"),
                          {"group": "Surf", "name": "YouTube Watch"})
 
+    def test_spaced_separator(self):
+        self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL="Agent 3 / Steam WXE s6"),
+                         {"group": "Agent 3", "name": "Steam WXE s6"})
+
+    def test_middle_dot_in_explicit_label(self):
+        label = "0 A.D./Windows · Acropolis Bay · gpu78"
+        self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL=label),
+                         {"group": "0 A.D.", "name": "Windows - Acropolis Bay - gpu78"})
+
     def test_disabled_wins(self):
         self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW="0", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis"))
 
     def test_invalid_labels_fail_closed(self):
-        for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49):
+        for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49,
+                      "A /  ", " / Test", "A / ../secret", "A /\nTest", "A / B / C"):
             with self.subTest(label=label):
                 self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW_LABEL=label))
+
+    def test_focus_is_scoped_and_expires(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            key = "a" * 20
+            (root / "enabled").touch()
+            (root / "watching").touch()
+            (root / ("b" * 20 + ".focus")).touch()
+            lease = root / (key + ".focus")
+            clock = SimpleNamespace(time=time.time, monotonic=lambda: 0)
+            delays = []
+            def sleep(delay):
+                delays.append(delay)
+                if len(delays) == 1:
+                    lease.touch()
+                if len(delays) == 2:
+                    os.utime(lease, (0, 0))
+
+            clock.sleep = sleep
+            process = SimpleNamespace(poll=lambda: None if len(delays) < 3 else 0)
+            lock = threading.Lock()
+            with lock:
+                guest = SimpleNamespace(process=process, monitor_lock=lock)
+                with patch.object(vm_preview, "time", clock), patch.object(
+                        vm_preview.secrets, "token_hex", return_value=key):
+                    vm_preview.publish(guest, root, {})
+            self.assertEqual(delays, [.5, 1 / 15, .5])
+            self.assertFalse(lease.exists())
+
+    def test_shared_video_encoder_and_monitor_lock(self):
+        try:
+            import PIL.Image
+        except ImportError:
+            self.skipTest("Pillow unavailable")
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            key = "a" * 20
+            for name in ("enabled", "watching", key + ".focus"):
+                (root / name).touch()
+            lock = threading.Lock()
+            samples = []
+            def send(command):
+                self.assertTrue(lock.locked())
+                target = Path(command.split('"')[1])
+                samples.append(target.suffix)
+                target.write_bytes(b"P6\n2 2\n255\n" + bytes(12))
+
+            def encode(raw):
+                self.assertFalse(lock.locked())
+                self.assertTrue(raw.is_file())
+
+            def sleep(_):
+                if len(samples) == 2:
+                    (root / (key + ".focus")).unlink()
+
+            process = SimpleNamespace(poll=lambda: None if len(samples) < 3 else 0)
+            guest = SimpleNamespace(process=process, monitor_lock=lock, send=send)
+            with patch.object(vm_preview, "Video") as video, patch.object(
+                    vm_preview, "video_available", return_value=True), patch.object(
+                    vm_preview.time, "sleep", sleep), patch.object(
+                    vm_preview.secrets, "token_hex", return_value=key):
+                video.return_value.write.side_effect = encode
+                vm_preview.publish(guest, root, {})
+                video.assert_called_once_with(root, key)
+                self.assertEqual(video.return_value.write.call_count, 2)
+                video.return_value.close.assert_called_once()
+            self.assertEqual(samples, [".ppm", ".ppm", ".png"])
+            self.assertEqual(sorted(f.name for f in root.iterdir()), ["enabled", "watching"])
 
     def test_capture_cadence_and_static_frames(self):
         with tempfile.TemporaryDirectory() as work:

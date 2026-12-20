@@ -1,0 +1,7 @@
+LIBRARY WLDAP32.dll
+EXPORTS
+    ldap_err2string=ldap_err2stringA @22
+    LdapUTF8ToUnicode @29
+    LdapUnicodeToUTF8 @53
+    ldap_err2stringA @117
+    ldap_err2stringW @118

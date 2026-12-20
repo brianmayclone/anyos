@@ -13,9 +13,17 @@ API int CloseHandle(U);
 API __declspec(noreturn) void ExitProcess(U);
 API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
 API int EndDialog(U, int);
+API U CreateDialogParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
+API int MapDialogRect(U, int *);
+API U GetParent(U);
+API int DestroyWindow(U);
+API int IsWindowVisible(U);
+API U MapWindowPoints(U, U, int *, U);
+API int ClientToScreen(U, int *);
 API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
+API int PostMessageW(U, U, U, U);
 API int SendMessageW(U, U, U, U);
 API int SendMessageA(U, U, U, U);
 
@@ -33,17 +41,57 @@ static U __stdcall send(void *arg) {
     return 0;
 }
 
+static int page_init, page_destroy;
+static int __stdcall page(U hwnd, U msg, U w, U l) {
+    if (msg == 0x110) {
+        if (GetParent(hwnd) != l || !GetDlgItem(hwnd, 2001)) ExitProcess(14);
+        ++page_init;
+    }
+    if (msg == 2) ++page_destroy;
+    return msg == 0x420 ? (int)w + 1 : 0;
+}
+
 static int __stdcall callback(U dialog, U msg, U w, U l) {
     (void)l;
     if (msg == 0x110) {
+        int rect[4] = {0, 0, 2, 3};
+        if (!MapDialogRect(dialog, rect) || rect[2] <= 0 || rect[3] * 2 != rect[2] * 3)
+            ExitProcess(15);
+        U child = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)102, dialog, page, dialog);
+        if (!child || page_init != 1 || SendMessageW(child, 0x420, 42, 0) != 43 ||
+            !DestroyWindow(child) || page_destroy != 1 || MapDialogRect(child, rect))
+            ExitProcess(16);
+        // A stale request to destroy the previous page must not destroy
+        // the page that was just created in the same modal dialog.
+        U next = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)102, dialog, page, dialog);
+        if (!next || next == child || DestroyWindow(child) || !GetDlgItem(next, 2001) ||
+            !DestroyWindow(next) || page_init != 2 || page_destroy != 2)
+            ExitProcess(18);
+        // An installer starts a worker from IDOK and returns FALSE.
+        // Its modal session must stay alive until explicit EndDialog.
+        if (!PostMessageW(dialog, 0x111, 1, 0)) ExitProcess(17);
+        return 1;
+    }
+    if (msg == 0x111 && w == 1) {
         thread = CreateThread(0, 0, send, (void *)dialog, 0, &worker);
         if (!thread)
             ExitProcess(1);
-        return 1;
+        return 0;
     }
     if (msg == 0x401 || msg == 0x402) {
+        // The modal template lacks WS_VISIBLE. DialogBox must show it after initialization.
+        if (!IsWindowVisible(dialog)) ExitProcess(11);
         U bar = GetDlgItem(dialog, 1000);
         U label = GetDlgItem(dialog, 1001);
+        int origin[2] = {0, 0}, rect[4] = {-1, 2, 19, 53};
+        if (!ClientToScreen(label, origin) ||
+            MapWindowPoints(label, 0, rect, 2) != (((U)origin[0] & 65535) | ((U)origin[1] << 16)) ||
+            rect[0] != origin[0] - 1 || rect[1] != origin[1] + 2 ||
+            rect[2] != origin[0] + 19 || rect[3] != origin[1] + 53)
+            ExitProcess(12);
+        MapWindowPoints(1, label, rect, 2);
+        if (rect[0] != -1 || rect[1] != 2 || rect[2] != 19 || rect[3] != 53)
+            ExitProcess(13);
         if (!label || GetWindow(dialog, 5) != bar || GetWindow(bar, 2) != label ||
             GetWindow(label, 3) != bar || GetWindow(label, 2) || GetWindow(bar, 3) ||
             GetWindow(label, 0) != bar || GetWindow(bar, 1) != label ||

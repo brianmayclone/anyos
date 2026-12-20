@@ -386,11 +386,13 @@ pub fn discover(
             }
             continue;
         }
+        let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let version = prop("version=").unwrap_or("");
         if let Some(pkg) = entries
             .iter_mut()
             .find(|e| e.linux.is_none() && e.name.eq_ignore_ascii_case(name))
         {
+            if !description.is_empty() { pkg.description = description.into(); }
             pkg.bundle = Some(path);
             pkg.present = true;
             continue;
@@ -409,7 +411,7 @@ pub fn discover(
             name: name.into(),
             version: version.into(),
             category: kind.into(),
-            description: String::new(),
+            description: description.into(),
             pkg_type: "anyOS".into(),
             size: 0,
             size_installed: 0,

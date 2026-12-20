@@ -2,6 +2,7 @@
 // Software GDI for WXE windows. Runs entirely inside
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
+#include "graphics_stats.h"
 #include "font.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -47,11 +48,12 @@ IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
                              unsigned, unsigned, const void *, const Header *,
                              unsigned);
 
-enum { NONE, PEN, BRUSH, BITMAP, FONT, REGION };
+enum { NONE, PEN, BRUSH, BITMAP, FONT, PALETTE, REGION };
 enum {
   BLACK_PEN = 7,
   WHITE_BRUSH = 0,
   DEFAULT_FONT = 13,
+  DEFAULT_PALETTE = 15,
   DEFAULT_BITMAP = 21,
   STOCK = 22,
   OBJECTS = 1024,
@@ -74,18 +76,23 @@ typedef struct {
   unsigned offset;
   void *view;
   int monochrome;
+  Point dimensions;
   Handle pattern_source;
   Rect bounds;
   Rect *parts;
   unsigned part_count;
+  Color *entries;
+  uint16_t entry_count;
   Image image;
 } Object;
+typedef struct { float xx, xy, yx, yy, dx, dy; } World;
 typedef struct {
   Handle id, target;
-  Object *selected[5];
+  Object *selected[REGION];
   Point pos, brush_origin;
   Point window_org, viewport_org, window_ext, viewport_ext;
-  int mode;
+  int mode, graphics;
+  World world;
   Rect window_bounds, app_clip;
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
@@ -100,7 +107,7 @@ typedef struct SavedDC {
 } SavedDC;
 
 static void release_selection(Context *d) {
-  for (unsigned i = PEN; i <= FONT; ++i)
+  for (unsigned i = PEN; i <= PALETTE; ++i)
     __atomic_sub_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
 }
 
@@ -149,15 +156,25 @@ static Object *make(unsigned kind) {
 static Object *stock(unsigned n) {
   static const Color shades[] = {0xffffff, 0xc0c0c0, 0x808080, 0x404040, 0,
                                  0,        0xffffff, 0,        0};
-  if (n >= STOCK || n == 9 || n == 15)
+  if (n >= STOCK || n == 9)
     return NULL;
   Object *o = &objects[n];
   if (!o->kind) {
     o->id = 0x10000000u + n;
     o->kind = n <= 5 || n == 18     ? BRUSH
               : n <= 8 || n == 19   ? PEN
+              : n == DEFAULT_PALETTE ? PALETTE
               : n == DEFAULT_BITMAP ? BITMAP
                                     : FONT;
+    if (n == DEFAULT_PALETTE) {
+      // The 20 static colors of the Windows default logical palette, BGR.
+      static Color colors[] = {
+          0, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000,
+          0xc0c0c0, 0xc0dcc0, 0xf0caa6, 0xf0fbff, 0xa4a0a0, 0x808080,
+          0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff};
+      o->entries = colors;
+      o->entry_count = sizeof(colors) / sizeof(*colors);
+    }
     o->color = n <= 8 ? shades[n] : 0;
     o->style = (n == 5 || n == 8) ? 5 : 0;
     o->width = 1;
@@ -206,11 +223,13 @@ static void select_into(Context *d, Object *o) {
 }
 static void initialize(Context *d, Handle id, Object *bm) {
   *d = (Context){
+      .graphics = 1, .world = {1, 0, 0, 1, 0, 0},
       .mode = 1, .window_ext = {1, 1}, .viewport_ext = {1, 1},
       .id = id, .bk_mode = 2, .rop = 13, .stretch = 3, .background = 0xffffff, .dc_brush = 0xffffff};
   select_into(d, stock(WHITE_BRUSH));
   select_into(d, stock(BLACK_PEN));
   select_into(d, stock(DEFAULT_FONT));
+  select_into(d, stock(DEFAULT_PALETTE));
   select_into(d, bm);
 }
 Handle wxe_class_background(Handle);
@@ -379,7 +398,28 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
+#if defined(WXE_GRAPHICS_STATS) && !defined(WXE_HOST_TEST)
+unsigned wxe_graphics_totals[GS_COUNT];
+IMPORT void OutputDebugStringA(const char *);
+void wxe_graphics_report(void) {
+  char line[16 + GS_COUNT * 11] = "[wxe-gfx]";
+  unsigned n = 9;
+  for (unsigned i = 0; i < GS_COUNT; ++i) {
+    unsigned v = __atomic_load_n(wxe_graphics_totals + i, __ATOMIC_RELAXED);
+    char digits[10];
+    unsigned used = 0;
+    do { digits[used++] = '0' + v % 10; v /= 10; } while (v);
+    line[n++] = ' ';
+    while (used) line[n++] = digits[--used];
+  }
+  line[n++] = '\n';
+  line[n] = 0;
+  OutputDebugStringA(line);
+}
+#endif
 static int present_surface(Surface *slot, Handle id) {
+  GFX_COUNT(GS_GDI_PRESENT);
+  wxe_graphics_report();
   Image *im = &slot->bitmap.image;
   if (child_dc(id)) {
     if (!im->bits || !WxeControlPixels(id, im->w, im->h, im->bits))
@@ -438,6 +478,29 @@ EXPORT int GdiFlush(void) {
 IMPORT int WxeUpdateRegion(Handle, void *, unsigned);
 int ValidateRect(Handle, const int *);
 EXPORT int GetUpdateRect(Handle, Rect *, int);
+// A retained display DC can outlive a change of window dimensions.
+// Keep the DC and its selected objects, replacing only the backing image.
+static int resize_display_dc(Handle id, Rect bounds) {
+  Surface *slot = lock_surface(id);
+  if (!slot)
+    return 0;
+  Image *im = &slot->bitmap.image;
+  if (im->w != bounds.right || im->h != bounds.bottom) {
+    Image next = {0};
+    if (bounds.right && bounds.bottom) {
+      if (!allocate(&next, bounds.right, bounds.bottom, 0)) {
+        unlock_surface(slot);
+        return 0;
+      }
+      fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
+    }
+    release(im);
+    *im = next;
+    slot->dc.dirty = 0;
+  }
+  unlock_surface(slot);
+  return 1;
+}
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -445,26 +508,8 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   Handle id = WxeGetSurface(window);
   if (!id || !context(id) || !GetClientRect(window, &ps->rect))
     return 0;
-  if (child_dc(id)) {
-    Surface *slot = lock_surface(id);
-    if (!slot)
-      return 0;
-    Image *im = &slot->bitmap.image;
-    if (im->w != ps->rect.right || im->h != ps->rect.bottom) {
-      Image next = {0};
-      if (ps->rect.right && ps->rect.bottom) {
-        if (!allocate(&next, ps->rect.right, ps->rect.bottom, 0)) {
-          unlock_surface(slot);
-          return 0;
-        }
-        fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
-      }
-      release(im);
-      *im = next;
-      slot->dc.dirty = 0;
-    }
-    unlock_surface(slot);
-  }
+  if (!resize_display_dc(id, ps->rect))
+    return 0;
   GetUpdateRect(window, &ps->rect, 0);
   ValidateRect(window, NULL);
   return ps->dc = id;
@@ -490,6 +535,12 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
   if (!id || (!is_display_dc(id) && contexts[id % DCS].id != id))
     return 0;
   return WxeGetDisplayCaps(index);
+}
+
+EXPORT unsigned GetSystemPaletteUse(Handle id) {
+  // TrueColor displays have no physical palette. SYSPAL_ERROR applies
+  // both to invalid contexts and to raster devices without RC_PALETTE.
+  return (GetDeviceCaps(id, 38) & 0x100) ? 1u : 0u;
 }
 
 #include "gdi_mapping.h"
@@ -518,6 +569,7 @@ EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback
   return callback(1, dc, &r, data);
 }
 #include "monitor.h"
+#include "gdi_wgl.h"
 EXPORT Handle MonitorFromPoint(Point pt, unsigned flags) {
   Rect r = screen_rect();
   return (pt.x >= 0 && pt.y >= 0 && pt.x < r.right && pt.y < r.bottom)
@@ -612,6 +664,8 @@ EXPORT int DeleteObject(Handle id) {
   } else {
     release(&o->image);
   }
+  if (o->entries)
+    HeapFree(GetProcessHeap(), 0, o->entries);
   if (o->parts)
     HeapFree(GetProcessHeap(), 0, o->parts);
   o->kind = NONE;
@@ -627,6 +681,7 @@ EXPORT unsigned GetObjectType(Handle id) {
     switch (o->kind) {
     case PEN: return 1;
     case BRUSH: return 2;
+    case PALETTE: return 5;
     case FONT: return 6;
     case BITMAP: return 7;
     case REGION: return 8;
@@ -647,6 +702,7 @@ EXPORT Handle GetCurrentObject(Handle id, unsigned type) {
   switch (type) {
   case 1: return d->selected[PEN]->id;
   case 2: return d->selected[BRUSH]->id;
+  case 5: return d->selected[PALETTE]->id;
   case 6: return d->selected[FONT]->id;
   case 7: return d->screen || d->window ? 0 : d->selected[BITMAP]->id;
   default: return 0;
@@ -655,7 +711,7 @@ EXPORT Handle GetCurrentObject(Handle id, unsigned type) {
 EXPORT Handle SelectObject(Handle id, Handle obj) {
   Context *d = context(id);
   Object *o = object(obj);
-  if (!o || !d || o->kind == REGION)
+  if (!o || !d || o->kind == REGION || o->kind == PALETTE)
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
@@ -663,6 +719,55 @@ EXPORT Handle SelectObject(Handle id, Handle obj) {
     return 0;
   select_into(d, o);
   return old->id;
+}
+typedef struct {
+  uint16_t version, count;
+  Color entries[];
+} LogicalPalette;
+EXPORT Handle CreatePalette(const LogicalPalette *source) {
+  if (!source || source->version != 0x300)
+    return 0;
+  unsigned count = source->count;
+  if (!count || count > 256)
+    return 0;
+  Object *o = make(PALETTE);
+  if (!o)
+    return 0;
+  o->entries = HeapAlloc(GetProcessHeap(), 0, count * sizeof(Color));
+  if (!o->entries) {
+    o->kind = NONE;
+    return 0;
+  }
+  __builtin_memcpy(o->entries, source->entries, count * sizeof(Color));
+  o->entry_count = count;
+  return o->id;
+}
+EXPORT unsigned GetPaletteEntries(Handle id, unsigned start, unsigned count, Color *out) {
+  Object *o = object(id);
+  if (!o || o->kind != PALETTE)
+    return 0;
+  if (!out)
+    return o->entry_count;
+  if (start >= o->entry_count)
+    return 0;
+  if (count > o->entry_count - start)
+    count = o->entry_count - start;
+  __builtin_memcpy(out, o->entries + start, count * sizeof(Color));
+  return count;
+}
+EXPORT Handle SelectPalette(Handle id, Handle palette, int background) {
+  (void)background; // No foreground/background distinction on a true-color DC.
+  Context *d = context(id);
+  Object *o = object(palette);
+  if (!d || !o || o->kind != PALETTE)
+    return 0;
+  Handle previous = d->selected[PALETTE]->id;
+  select_into(d, o);
+  return previous;
+}
+EXPORT unsigned RealizePalette(Handle id) {
+  // True-color displays have no mutable system palette entries.
+  return context(id) ? 0 : ~0u;
 }
 static Handle bitmap(int w, int h, int bottom_up) {
   Object *o = make(BITMAP);
@@ -743,12 +848,33 @@ static int valid_dib(const Header *h) {
          h->planes == 1 && (h->depth == 32 || h->depth == 24) &&
          h->compression == 0;
 }
+// BITMAPV4HEADER stores the channel masks at the same offset as the
+// three DWORDs following a 40-byte BITMAPINFOHEADER. Only accept layouts
+// matching the native pixel representation, without reinterpreting colors.
+static const unsigned dib_rgb_masks[3] = {0xff0000, 0x00ff00, 0x0000ff};
+static int valid_section(const Header *h) {
+  if (!h || h->depth != 32)
+    return 0;
+  if (h->compression != 3) // BI_BITFIELDS
+    return valid_dib(h);
+  if (h->size != 40 && h->size != 52 && h->size != 56 && h->size != 108 && h->size != 124)
+    return 0;
+  Header check = *h;
+  check.compression = 0;
+  if (!valid_dib(&check))
+    return 0;
+  const unsigned *masks = (const unsigned *)(h + 1);
+  for (int i = 0; i < 3; ++i)
+    if (masks[i] != dib_rgb_masks[i])
+      return 0;
+  return h->size < 56 || masks[3] == 0 || masks[3] == 0xff000000;
+}
 EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
                                void **out, Handle mapping, unsigned offset) {
   if (!out)
     return 0;
   *out = NULL;
-  if ((id && !context(id)) || !valid_dib(h) || h->depth != 32 || usage ||
+  if ((id && !context(id)) || !valid_section(h) || usage ||
       (mapping && (offset & 3)))
     return 0;
   int height = h->height < 0 ? -h->height : h->height;
@@ -911,7 +1037,71 @@ EXPORT int SetDIBits(Handle dc, Handle bm, unsigned start, unsigned count,
              : 0;
 }
 
+EXPORT Handle CreateDIBitmap(Handle dc, const Header *h, unsigned init,
+                             const void *bits, const Header *info, unsigned usage) {
+  if (!context(dc) || !valid_dib(h) || usage || (init && init != 4))
+    return 0;
+  int height = h->height < 0 ? -h->height : h->height;
+  Handle bm = bitmap(h->width, height, 0);
+  // CBM_INIT converts the source rows into a device-dependent bitmap.
+  if (bm && init && SetDIBits(dc, bm, 0, height, bits, info, usage) != height) {
+    DeleteObject(bm);
+    return 0;
+  }
+  return bm;
+}
+
 enum { SRCCOPY = 0x00CC0020 };
+EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
+                         int sx, int sy, int sw, int sh, const void *bits,
+                         const Header *h, unsigned usage, unsigned op) {
+  Context *d = context(dc);
+  Image *target = image(d);
+  if (!target || !bits || usage || op != SRCCOPY || !valid_dib(h) ||
+      sx < 0 || sy < 0 || sw <= 0 || sh <= 0 ||
+      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
+      dw <= 0 || dh <= 0)
+    return 0;
+  int height = h->height < 0 ? -h->height : h->height;
+  if (sw > h->width - sx || sh > height - sy ||
+      !map_xy(d, &dx, &dy, 0) ||
+      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
+      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
+      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
+      dw <= 0 || dh <= 0)
+    return 0;
+  Rect clip = dc_bounds(d, image_bounds(target));
+  int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
+  int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
+  if (x1 <= x0 || y1 <= y0)
+    return 0;
+  // Sample padded rows directly, without allocating a temporary DC or image.
+  int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
+  // Packed BGRA already matches the color DC. Preserve the high byte
+  // and use the clipped source origin for unscaled presentation.
+  int direct = n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
+  for (int y = y0; y < y1; y++) {
+    int v = direct ? y - dy : (int)((int64_t)(y - dy) * sh / dh);
+    int src_y = sy + (h->height < 0 ? v : sh - 1 - v);
+    const uint8_t *line = (const uint8_t *)bits + src_y * stride;
+    Color *out = row(target, y);
+    if (direct) {
+      __builtin_memmove(out + x0, line + (sx + x0 - dx) * 4, (x1 - x0) * 4);
+      continue;
+    }
+    for (int x = x0; x < x1; x++) {
+      int u = sx + (int)((int64_t)(x - dx) * sw / dw);
+      const uint8_t *p = line + u * n;
+      Color sample = p[0] | p[1] << 8 | p[2] << 16 | (n == 4 ? (Color)p[3] << 24 : 0);
+      if (d->selected[BITMAP]->monochrome)
+        sample = (sample & 0xffffff) == 0xffffff ? 0xffffff : 0;
+      out[x] = sample;
+    }
+  }
+  changed(d);
+  return sh;
+}
+
 static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
   unsigned coverage = premult ? ((source >> 24) * alpha + 127) / 255 : alpha;
   unsigned result = 0;
@@ -926,6 +1116,7 @@ static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
 // visible stretch has exactly the same sampling origin as an unclipped one.
 static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
                 int sy, int sw, int sh, int alpha, int premult) {
+    GFX_COUNT(GS_GDI_COPY);
   Context *d = context(id);
   Context *s = context(src);
   Image *target = image(d), *source = image(s);
@@ -934,10 +1125,10 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
     return 0;
   if (!map_xy(d, &dx, &dy, 0) || !map_xy(s, &sx, &sy, 0) ||
-      !map_axis(&dw, 0, 0, d->window_ext.x, d->viewport_ext.x) ||
-      !map_axis(&dh, 0, 0, d->window_ext.y, d->viewport_ext.y) ||
-      !map_axis(&sw, 0, 0, s->window_ext.x, s->viewport_ext.x) ||
-      !map_axis(&sh, 0, 0, s->window_ext.y, s->viewport_ext.y) ||
+      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
+      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
+      !map_length(&sw, s->world.xx, s->window_ext.x, s->viewport_ext.x) ||
+      !map_length(&sh, s->world.yy, s->window_ext.y, s->viewport_ext.y) ||
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh) ||
       dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
@@ -1000,6 +1191,10 @@ EXPORT int AlphaBlend(Handle d, int x, int y, int w, int h, Handle s, int sx,
   return !(flags & 0xfe00ffffu) && copy(d, x, y, w, h, s, sx, sy, sw, sh,
                                         (flags >> 16) & 255, flags >> 24);
 }
+EXPORT int GetStretchBltMode(Handle id) {
+  Context *d = context(id);
+  return d ? d->stretch : 0;
+}
 EXPORT int SetStretchBltMode(Handle id, int mode) {
   Context *d = context(id);
   if (!d || mode < 1 || mode > 4)
@@ -1007,15 +1202,6 @@ EXPORT int SetStretchBltMode(Handle id, int mode) {
   int old = d->stretch;
   d->stretch = mode;
   return old;
-}
-EXPORT int SetBrushOrgEx(Handle id, int x, int y, Point *old) {
-  Context *d = context(id);
-  if (!d)
-    return 0;
-  if (old)
-    *old = d->brush_origin;
-  d->brush_origin = (Point){x, y};
-  return 1;
 }
 // Only retain the source handle for GetObject. Raster storage belongs
 // to the brush, independent of subsequent bitmap changes and deletion.
@@ -1058,6 +1244,14 @@ EXPORT Handle CreatePen(int style, int width, Color value) {
 }
 static Color dc_color(Context *d, Object *obj) {
   return obj == &objects[18] ? d->dc_brush : obj == &objects[19] ? d->dc_pen : obj->color;
+}
+EXPORT Color GetDCBrushColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->dc_brush) : UINT32_MAX;
+}
+EXPORT Color GetDCPenColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->dc_pen) : UINT32_MAX;
 }
 EXPORT Color SetDCBrushColor(Handle id, Color value) {
   Context *d = context(id);
@@ -1117,6 +1311,44 @@ static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, i
     if (++v == tile->h)
       v = 0;
   }
+}
+
+// USER32 icons carry straight ARGB pixels. Clip in device coordinates
+// without shifting the original sampling origin, as for StretchBlt.
+int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
+                  unsigned planes, const Color *pixels, unsigned sw, unsigned sh) {
+  Context *d = context(id);
+  Image *im = image(d);
+  Object *b = brush ? object(brush) : NULL;
+  if (!im || !pixels || !sw || !sh || (brush && (!b || b->kind != BRUSH)) ||
+      width <= 0 || height <= 0 || !limited(x) || !limited(y) ||
+      !limited(width) || !limited(height))
+    return 0;
+  Rect r = {x, y, x + width, y + height};
+  if (!map_bounds(d, &r, 0) || r.left >= r.right || r.top >= r.bottom)
+    return 0;
+  Rect clip = restrict_bounds(r, dc_bounds(d, image_bounds(im)));
+  if (clip.left >= clip.right || clip.top >= clip.bottom)
+    return 1;
+  if (b && b->style != 5)
+    brush_fill(d, im, b, clip, r.left, r.top, r.right, r.bottom);
+  for (int j = clip.top; j < clip.bottom; ++j) {
+    Color *dst = row(im, j);
+    unsigned sy = ((int64_t)j - r.top) * sh / ((int64_t)r.bottom - r.top);
+    for (int i = clip.left; i < clip.right; ++i) {
+      unsigned sx = ((int64_t)i - r.left) * sw / ((int64_t)r.right - r.left);
+      Color src = pixels[sy * sw + sx];
+      unsigned alpha = src >> 24;
+      if (planes == 1) dst[i] = alpha ? 0 : 0xffffff;
+      else if (planes == 2) dst[i] = src;
+      else if (alpha) {
+        unsigned a = alpha + ((dst[i] >> 24) * (255 - alpha) + 127) / 255;
+        dst[i] = (a << 24) | blend(src, dst[i], alpha, 0);
+      }
+    }
+  }
+  changed(d);
+  return 1;
 }
 
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
@@ -1253,7 +1485,7 @@ EXPORT int SaveDC(Handle id) {
   }
   frame->state = *d;
   frame->level = level;
-  for (unsigned i = PEN; i <= FONT; ++i)
+  for (unsigned i = PEN; i <= PALETTE; ++i)
     __atomic_add_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
   d->saved = frame;
   return level;
@@ -1543,9 +1775,9 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   int descent = (h * 3 + 8) / 16;
   *m = (TextMetrics){.height = h, .ascent = h - descent, .descent = descent,
                      .average = w, .maximum = w, .weight = o->weight ? o->weight : 400,
-                     .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = '~', .fallback = '?',
+                     .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd, .fallback = '?',
                      .space = ' ', .italic = o->italic, .underlined = o->underline,
-                     .struck = o->strikeout, .family = 0x30, .charset = o->charset};
+                     .struck = o->strikeout, .family = 0x27, .charset = o->charset};
   return 1;
 }
 #include "textmetrics.h"
@@ -2105,6 +2337,52 @@ typedef struct {
   uint16_t planes, depth;
   void *bits;
 } LogicalBitmap;
+EXPORT Handle CreateBitmapIndirect(const LogicalBitmap *b) {
+  if (!b || b->type || b->width < 0 || b->width > MAX_EDGE ||
+      (b->bits && b->stride != ((b->width * b->depth + 15) / 16) * 2))
+    return 0;
+  return CreateBitmap(b->width, b->height, b->planes, b->depth, b->bits);
+}
+EXPORT int GetBitmapDimensionEx(Handle id, Point *size) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP || !size) return 0;
+  *size = o->dimensions;
+  return 1;
+}
+EXPORT int SetBitmapDimensionEx(Handle id, int x, int y, Point *old) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP) return 0;
+  if (old) *old = o->dimensions;
+  o->dimensions = (Point){x, y};
+  return 1;
+}
+EXPORT int GetBitmapBits(Handle id, int count, void *out) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP || !o->image.bits || count < 0) return 0;
+  Image *im = &o->image;
+  int stride = o->monochrome ? ((im->w + 15) / 16) * 2 : im->w * 4;
+  int length = stride * im->h;
+  if (!out) return length;
+  if (count > length) count = length;
+  uint8_t *dst = out;
+  for (int offset = 0; offset < count; offset += stride) {
+    Color *pixels = row(im, offset / stride);
+    int bytes = min_i(stride, count - offset);
+    if (!o->monochrome) {
+      __builtin_memcpy(dst + offset, pixels, bytes);
+      continue;
+    }
+    // Monochrome device bitmaps pack leftmost pixels in the high bits
+    // and pad each row to a WORD. Never copy past a partial final row.
+    for (int i = 0; i < bytes; ++i) {
+      unsigned value = 0;
+      for (int bit = 0; bit < 8 && i * 8 + bit < im->w; ++bit)
+        if (pixels[i * 8 + bit]) value |= 0x80 >> bit;
+      dst[offset + i] = value;
+    }
+  }
+  return count;
+}
 typedef struct {
   LogicalBitmap bitmap;
   Header info;
@@ -2119,6 +2397,59 @@ typedef struct {
 } LogicalFont;
 _Static_assert(sizeof(LogicalFont) == 92 && sizeof(LogicalBitmap) == 32 &&
                sizeof(DibInfo) == 104, "Win64 GDI object ABI");
+
+typedef struct {
+  LogicalFont font;
+  uint16_t full[64], style[32], script[32];
+} FamilyInfo;
+typedef struct {
+  TextMetrics metrics;
+  uint32_t flags, em, height, average, signature[6];
+} FamilyMetrics;
+_Static_assert(sizeof(FamilyInfo) == 348 && sizeof(FamilyMetrics) == 100, "Win64 font enumeration ABI");
+typedef int (*FamilyVisitor)(const FamilyInfo *, const FamilyMetrics *, unsigned, intptr_t);
+
+// Enumerate the same physical family exposed by DirectWrite. No selected
+// logical font is changed, and callbacks may re-enter font enumeration.
+EXPORT int EnumFontFamiliesExW(Handle dc, const LogicalFont *query,
+                              FamilyVisitor visit, intptr_t data, unsigned flags) {
+  if (!query || !visit || flags || !context(dc)) return 0;
+  FamilyInfo info = {
+    .font = {.height = 16, .weight = 400, .pitch = 0x22, .face = L"SF Pro"},
+    .full = L"SF Pro", .style = L"Regular"
+  };
+  int named = query->face[0] != 0;
+  if (named) {
+    for (unsigned i = 0; i < 32; ++i) {
+      uint16_t c = query->face[i], d = info.font.face[i];
+      if (c >= 'A' && c <= 'Z') c += 32;
+      if (d >= 'A' && d <= 'Z') d += 32;
+      if (c != d) return 0;
+      if (!c) break;
+    }
+  }
+  FamilyMetrics m = {
+    .metrics = {.height = 16, .ascent = 13, .descent = 3, .average = 14, .maximum = 37,
+                .weight = 400, .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd,
+                .fallback = '?', .space = ' ', .family = 0x27},
+    .flags = 0x40, .em = 2048, .height = 2444, .average = 2143
+  };
+  GetTextCharsetInfo(dc, m.signature, 0);
+  static const struct { uint8_t charset; uint16_t script[32]; } scripts[] = {
+    {0,L"Western"}, {238,L"Central European"}, {204,L"Cyrillic"}, {161,L"Greek"},
+    {162,L"Turkish"}, {186,L"Baltic"}, {163,L"Vietnamese"}
+  };
+  int result = 0;
+  unsigned filter = query->charset;
+  for (unsigned i = 0; i < sizeof scripts / sizeof scripts[0]; ++i) {
+    if (filter != 1 && filter != scripts[i].charset) continue;
+    m.metrics.charset = info.font.charset = scripts[i].charset;
+    __builtin_memcpy(info.script, scripts[i].script, sizeof info.script);
+    result = visit(&info, &m, 4, data);
+    if (!result || !named) break;
+  }
+  return result;
+}
 
 IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, uint16_t *, int);
 
@@ -2157,6 +2488,7 @@ static int get_object(Handle id, int size, void *out, int wide) {
   }
   union {
     LogicalFont font;
+    uint16_t entries;
     struct { unsigned style, color; Handle hatch; } brush;
     struct { unsigned style; int x, y; unsigned color; } pen;
     DibInfo dib;
@@ -2164,6 +2496,10 @@ static int get_object(Handle id, int size, void *out, int wide) {
   __builtin_memset(&result, 0, sizeof(result));
   int bytes;
   switch (o->kind) {
+  case PALETTE:
+    bytes = sizeof(result.entries);
+    result.entries = o->entry_count;
+    break;
   case PEN:
     bytes = sizeof(result.pen);
     result.pen.style = o->style;
@@ -2189,6 +2525,8 @@ static int get_object(Handle id, int size, void *out, int wide) {
       b->bits = o->image.bits;
       if (out && size >= (int)sizeof(DibInfo)) {
         result.dib.info = o->dib;
+        if (o->dib.compression == 3)
+          __builtin_memcpy(result.dib.masks, dib_rgb_masks, sizeof dib_rgb_masks);
         result.dib.section = o->section;
         result.dib.offset = o->offset;
         bytes = sizeof(DibInfo);
@@ -2251,19 +2589,91 @@ static int get_object(Handle id, int size, void *out, int wide) {
 }
 EXPORT int GetObjectW(Handle id, int size, void *out) { return get_object(id, size, out, 1); }
 EXPORT int GetObjectA(Handle id, int size, void *out) { return get_object(id, size, out, 0); }
-#ifndef WXE_HOST_TEST
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
+// The native mask service uses a fixed typeface. Match every request field
+// and the counted UTF-16 input, keeping short masks separate from extents.
+// Never hold a slot across a host request or retain caller-owned pointers.
+typedef struct {
+  Handle surface;
+  unsigned count, args[6], result[3];
+  uint16_t text[64];
+} ExtentEntry;
+// Keep a small set of colliding requests in each bucket. Round-robin
+// replacement bounds lookup cost without aging entries on every hit.
+enum { TEXT_WAYS = 4, MASK_SETS = 64, EXTENT_SETS = 128 };
+typedef struct {
+  uint8_t busy, next;
+  ExtentEntry entries[TEXT_WAYS];
+} TextBucket;
+static TextBucket extent_cache[EXTENT_SETS];
+static struct {
+  TextBucket keys;
+  uint8_t bytes[TEXT_WAYS][2048];
+} mask_cache[MASK_SETS];
+
+int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
+  GFX_COUNT(GS_GDI_MASK);
+  unsigned args[6];
+  __builtin_memcpy(args, data, sizeof args);
+  if (n < 1 || n > 64 || args[4])
+    return WxeDrawTextMask(surface, s, n, data);
+  size_t bytes = (size_t)args[2] * args[5];
+  uintptr_t dst;
+  __builtin_memcpy(&dst, (uint8_t *)data + sizeof args, sizeof dst);
+  if ((args[0] & 0x400) ? args[5] != 0
+                        : !bytes || !dst || bytes > sizeof mask_cache[0].bytes[0])
+    return WxeDrawTextMask(surface, s, n, data);
+  uint16_t text[64];
+  unsigned hash = (unsigned)surface;
+  for (int i = 0; i < 6; ++i) hash = hash * 31 + args[i];
+  for (int i = 0; i < n; ++i) hash = hash * 31 + (text[i] = s[i]);
+  hash ^= hash >> 16;
+  unsigned index = hash % MASK_SETS;
+  TextBucket *bucket = bytes ? &mask_cache[index].keys : &extent_cache[hash % EXTENT_SETS];
+  uint8_t *reply = (uint8_t *)data + sizeof args + sizeof(uintptr_t);
+  if (!__atomic_test_and_set(&bucket->busy, __ATOMIC_ACQUIRE)) {
+    for (unsigned way = 0; way < TEXT_WAYS; ++way) {
+      ExtentEntry *entry = &bucket->entries[way];
+      int match = entry->surface == surface && entry->count == (unsigned)n;
+      for (int i = 0; match && i < 6; ++i) match = args[i] == entry->args[i];
+      for (int i = 0; match && i < n; ++i) match = text[i] == entry->text[i];
+      if (!match) continue;
+      __builtin_memcpy(reply, entry->result, sizeof entry->result);
+      if (bytes) __builtin_memcpy((void *)dst, mask_cache[index].bytes[way], bytes);
+      __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
+      GFX_COUNT(GS_MASK_HIT);
+      return 1;
+    }
+    __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
+  }
+  if (!WxeDrawTextMask(surface, text, n, data)) return 0;
+  if (!__atomic_test_and_set(&bucket->busy, __ATOMIC_ACQUIRE)) {
+    unsigned way = bucket->next;
+    bucket->next = (way + 1) % TEXT_WAYS;
+    ExtentEntry *entry = &bucket->entries[way];
+    entry->surface = surface;
+    entry->count = n;
+    __builtin_memcpy(entry->args, args, sizeof args);
+    __builtin_memcpy(entry->text, text, n * sizeof *text);
+    __builtin_memcpy(entry->result, reply, sizeof entry->result);
+    if (bytes) __builtin_memcpy(mask_cache[index].bytes[way], (void *)dst, bytes);
+    __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
+  }
+  return 1;
+}
+#ifndef WXE_HOST_TEST
 IMPORT void *malloc(size_t);
 IMPORT void free(void *);
-#define request_text WxeDrawTextMask
+#define request_text wxe_text_request
 #include "gdi_text.h"
 #undef request_text
 #endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
+    GFX_COUNT(GS_GDI_TEXT);
 #ifndef WXE_HOST_TEST
   Handle surface = WxeGetSurface(0);
   Context *d = context(id);
@@ -2290,8 +2700,28 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 }
 #define DRAW_EX EXPORT int
 #include "gdi_draw_ex.h"
+// Decode the process ACP before measuring or drawing, so all three ANSI
+// entry points use the same font and advances as their wide counterparts.
+static uint16_t *ansi_run(const char *s, int *n, uint16_t local[128]) {
+  if (!s || *n < 0 || *n > 65535) return NULL;
+  uint16_t *text = *n <= 128 ? local : malloc((size_t)*n * sizeof *text);
+  if (!text) return NULL;
+  if (!*n) { text[0] = 0; return text; }
+  *n = MultiByteToWideChar(0, 0, s, *n, text, *n);
+  if (*n) return text;
+  if (text != local) free(text);
+  return NULL;
+}
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
-  return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
+  if (n == -1 && s) {
+    for (n = 0; n <= 4096 && s[n]; ++n) {}
+  }
+  if (!r || n > 4096) return 0;
+  uint16_t local[128], *text = ansi_run(s, &n, local);
+  if (!text) return 0;
+  int result = DrawTextW(id, text, n, r, flags);
+  if (text != local) free(text);
+  return result;
 }
 // Apply the reference-point convention in logical coordinates before
 // mapping the glyphs. DrawText has its own independent formatting flags.
@@ -2334,8 +2764,15 @@ EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
   return aligned_text(id, x, y, s, n, 1);
 }
 EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
-  return aligned_text(id, x, y, s, n, 0);
+  uint16_t local[128], *text = ansi_run(s, &n, local);
+  if (!text) return 0;
+  int result = TextOutW(id, x, y, text, n);
+  if (text != local) free(text);
+  return result;
 }
+#ifndef WXE_HOST_TEST
+#include "gdi_ext_text.h"
+#endif
 EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   if (!context(id) || !p || len < 0 || len > 65535 || !s)
     return 0;
@@ -2352,10 +2789,11 @@ EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   return 1;
 }
 EXPORT int GetTextExtentPoint32A(Handle id, const void *s, int len, Point *p) {
-  if (!context(id) || !p || len < 0 || len > 65535 || !s)
-    return 0;
-  *p = (Point){len * 8, 16};
-  return 1;
+  uint16_t local[128], *text = ansi_run(s, &len, local);
+  if (!text) return 0;
+  int result = GetTextExtentPoint32W(id, text, len, p);
+  if (text != local) free(text);
+  return result;
 }
 
 // Use the same single-code-unit advances as TextOut and the corresponding

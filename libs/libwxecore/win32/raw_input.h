@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Included by messages.c on both ABIs. Only native foreground events
 // enter this path. Posted messages are never interpreted as device data.
+#ifndef _M_IX86
+// GUID_DEVINTERFACE_HID identifies the interface class independently of
+// attached devices. Report descriptors and device handles need a native API.
+void WIN(HidD_GetHidGuid, 4) HidD_GetHidGuid(void *guid) {
+    static const unsigned char hid_class[16] = {
+        0xb2, 0x55, 0x1e, 0x4d, 0x6f, 0xf1, 0xcf, 0x11,
+        0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30
+    };
+    if (guid) __builtin_memcpy(guid, hid_class, sizeof hid_class);
+}
+#endif
+
 typedef struct {
     u16 page, usage;
     u32 flags;
@@ -218,21 +230,33 @@ static void raw_release_thread(u32 tid) {
 // Never run an application callback under the message queue lock.
 void wxe_gdi_destroy(uintptr_t);
 DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
-int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
-    if (!WxeDestroyWindow(h))
-        return 0;
-    wxe_gdi_destroy(h);
-    enter();
-    raw_destroy(h);
-    release_children(h);
-    leave();
-    return 1;
-}
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static void child_placed(uintptr_t, uintptr_t);
+DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
+DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
+DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
+DISPATCH_IMPORT int WxeClientFrame(uintptr_t, int, uint64_t, u32);
+static int caption_hit(uintptr_t h, uintptr_t point);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
+    if (msg == 0x83 && l) { // WM_NCCALCSIZE
+        int outer[4], client[4], origin[2] = {0, 0};
+        if (GetWindowRect(h, outer) && GetClientRect(h, client) && ClientToScreen(h, origin)) {
+            u32 *r = (u32 *)l;
+            r[0] += (u32)origin[0] - outer[0];
+            r[1] += (u32)origin[1] - outer[1];
+            r[2] -= (u32)outer[2] - origin[0] - client[2];
+            r[3] -= (u32)outer[3] - origin[1] - client[3];
+        }
+        return 0;
+    }
     if (msg == 0x47)
         child_placed(h, l);
+    if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
+        WxeClientFrame(h,msg == 0xa1 ? 2 : 3,0,0);
+        return 0;
+    }
+    if (msg == 0x84 && caption_hit(h,l)) return 2;
     if (msg == 0x81 || msg == 0x84)
         return 1; // WM_NCCREATE, HTCLIENT
     if (msg == 0xff)

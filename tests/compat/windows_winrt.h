@@ -5,6 +5,27 @@
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
 
+typedef struct {
+    void *factory;
+    unsigned (*initialize)(unsigned);
+    void (*uninitialize)(void);
+} AgileProbe;
+
+static unsigned call_from_sta(void *context) {
+    AgileProbe *probe = context;
+    typedef unsigned (*Create)(void *, unsigned, void **);
+    typedef unsigned (*Read)(void *, unsigned *);
+    typedef unsigned (*Release)(void *);
+    if (probe->initialize(0)) return 1;
+    void *box;
+    unsigned value = 0;
+    int failed = (*(Create **)probe->factory)[11](probe->factory, 73, &box) ||
+                 (*(Read **)box)[12](box, &value) || value != 73 ||
+                 (*(Release **)box)[2](box);
+    probe->uninitialize();
+    return failed;
+}
+
 static int test_winrt(void) {
     typedef struct {
         unsigned flags, length, opaque[2];
@@ -69,6 +90,14 @@ static int test_winrt(void) {
     typedef unsigned (*Release)(void *);
     if ((*(Release **)factory)[2](factory) || (*(Release **)manager)[2](manager))
         return 242;
+    Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
+    static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
+    typedef unsigned (*Property)(void *, void **);
+    void *info, *family;
+    if (RoGetActivationFactory(&desktop, profile_id, &factory) || !factory ||
+        (*(Property **)factory)[6](factory, &info) || (*(Release **)factory)[2](factory) ||
+        (*(Property **)info)[6](info, &family) || (*(Release **)info)[2](info) ||
+        WindowsGetStringLen(family) != 15 || WindowsDeleteString(family)) return 244;
     Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
     static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};
     typedef unsigned (*Enabled)(void *, uint8_t *);
@@ -81,6 +110,59 @@ static int test_winrt(void) {
         (*(Check **)factory)[7](factory, NULL, NULL, &result) != 0x80004001 ||
         result != 5 || (*(Release **)factory)[2](factory))
         return 243;
+    Header limited = {1, 46, {0, 0}, L"Windows.ApplicationModel.LimitedAccessFeatures"};
+    static const unsigned limited_id[] = {0x8be612d4, 0x5fbf302b, 0x991a32a6, 0x25893ee4};
+    typedef unsigned (*Request)(void *, void *, void *, void *, void **);
+    typedef unsigned (*Status)(void *, unsigned *);
+    void *feature, *response, *name, *date = &limited;
+    result = 0;
+    if (RoGetActivationFactory(&limited, limited_id, &factory) || !factory ||
+        WindowsCreateString(L"WXE.Test", 8, &feature) ||
+        (*(Request **)factory)[6](factory, NULL, NULL, NULL, &response) != 0x80070057 ||
+        response || (*(Request **)factory)[6](factory, feature, NULL, NULL, &response) ||
+        !response || WindowsDeleteString(feature) || (*(Release **)factory)[2](factory) ||
+        (*(Property **)response)[6](response, &name) ||
+        (*(Status **)response)[7](response, &result) || result != 3 ||
+        (*(Property **)response)[8](response, &date) || date ||
+        (*(Release **)response)[2](response) || WindowsGetStringLen(name) != 8 ||
+        WindowsGetStringRawBuffer(name, NULL)[7] != 't' || WindowsDeleteString(name))
+        return 246;
+    static const Unit property_name[] = L"Windows.Foundation.PropertyValue";
+    Header property = {1, sizeof property_name / 2 - 1, {0, 0}, property_name};
+    static const unsigned property_id[] = {0x629bdbc8, 0x4ff4d932, 0x968db996, 0x58e8c1c5};
+    static const unsigned boxed_id[] = {0x4bd682dd, 0x40e97554, 0x65829b9a, 0x627ede4e};
+    typedef unsigned (*CreateScalar)(void *, unsigned, void **);
+    typedef unsigned (*CreateString)(void *, void *, void **);
+    typedef unsigned (*IsNumeric)(void *, uint8_t *);
+    typedef unsigned (*Query)(void *, const void *, void **);
+    void *box, *as_property;
+    uint8_t numeric = 0;
+    if (RoGetActivationFactory(&property, property_id, &factory) || !factory ||
+        (*(CreateScalar **)factory)[11](factory, 0x81234567, &box) ||
+        (*(Query **)box)[0](box, boxed_id, &as_property) || as_property != box ||
+        (*(Release **)as_property)[2](as_property) != 1 ||
+        (*(Status **)box)[6](box, &result) || result != 5 ||
+        (*(IsNumeric **)box)[7](box, &numeric) || numeric != 1 ||
+        (*(Status **)box)[12](box, &result) || result != 0x81234567 ||
+        (*(Property **)box)[19](box, &name) != 0x80028ca0 ||
+        (*(Release **)box)[2](box))
+        return 247;
+    static const unsigned agile_id[] = {0x94ea2b94, 0x49e0e9cc, 0x64eeffc0, 0x905b8fca};
+    AgileProbe probe = {NULL, RoInitialize, RoUninitialize};
+    if ((*(Query **)factory)[0](factory, agile_id, &probe.factory) || probe.factory != factory)
+        return 249;
+    unsigned tid, code;
+    uintptr_t worker = CreateThread(NULL, 0, call_from_sta, &probe, 0, &tid);
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &code) ||
+        code || !CloseHandle(worker) || (*(Release **)probe.factory)[2](probe.factory) != 1)
+        return 250;
+    if (WindowsCreateString(L"Test", 4, &feature) ||
+        (*(CreateString **)factory)[18](factory, feature, &box) || WindowsDeleteString(feature) ||
+        (*(Release **)factory)[2](factory) || (*(Status **)box)[6](box, &result) || result != 12 ||
+        (*(Property **)box)[19](box, &name) || (*(Release **)box)[2](box) ||
+        WindowsGetStringLen(name) != 4 || WindowsGetStringRawBuffer(name, NULL)[1] != 'e' ||
+        WindowsDeleteString(name))
+        return 248;
     RoUninitialize();
     return 0;
 }

@@ -6,23 +6,24 @@
 fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
     let s = s.trim();
     // Must start with "rect("
-    let inner = s.strip_prefix("rect(")?.trim_end_matches(')').trim();
+    let inner = s.strip_prefix("rect(")?.strip_suffix(')')?.trim();
     // Values can be comma- or space-separated.
     let parts: Vec<&str> = if inner.contains(',') {
         inner.split(',').map(|p| p.trim()).collect()
     } else {
         inner.split_whitespace().collect()
     };
-    if parts.len() < 4 {
+    if parts.len() != 4 {
         return None;
     }
     let mut vals = [0i32; 4];
     for (i, p) in parts[..4].iter().enumerate() {
-        vals[i] = if *p == "auto" {
-            0
+        vals[i] = if p.eq_ignore_ascii_case("auto") {
+            // Right and bottom depend on the used dimensions after layout.
+            if i == 1 || i == 2 { i32::MIN } else { 0 }
         } else {
             let cv = crate::css::parse_value(&crate::css::Property::Top, p);
-            resolve_length(&cv, parent_fs, root_fs).unwrap_or(0)
+            resolve_length(&cv, parent_fs, root_fs)?
         };
     }
     Some(vals)
@@ -181,68 +182,42 @@ pub(crate) fn parse_content_value(raw: &str) -> (Option<String>, Option<String>)
     (text, url_found)
 }
 
-/// Unescape CSS string escapes: `\e900` → U+E900, `\n` → newline, etc.
+/// Decode CSS escapes after tokenization. A backslash followed by a non-hex
+/// character quotes that character, unlike the escapes in a JavaScript string.
 fn unescape_css_string(s: &str) -> String {
+    if !s.as_bytes().contains(&b'\\') {
+        return String::from(s);
+    }
     let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            i += 1;
-            // Hex escape: up to 6 hex digits
-            if bytes[i].is_ascii_hexdigit() {
-                let start = i;
-                let mut hex_end = i;
-                while hex_end < bytes.len()
-                    && hex_end - start < 6
-                    && bytes[hex_end].is_ascii_hexdigit()
-                {
-                    hex_end += 1;
-                }
-                let hex_str = core::str::from_utf8(&bytes[start..hex_end]).unwrap_or("0");
-                if let Ok(code) = u32::from_str_radix(hex_str, 16) {
-                    if let Some(c) = char::from_u32(code) {
-                        out.push(c);
-                    }
-                }
-                i = hex_end;
-                // Skip optional single whitespace after hex escape
-                if i < bytes.len()
-                    && (bytes[i] == b' '
-                        || bytes[i] == b'\n'
-                        || bytes[i] == b'\r'
-                        || bytes[i] == b'\t')
-                {
-                    i += 1;
-                }
-            } else {
-                // Simple escape: \n, \t, \", \\, etc.
-                let c = match bytes[i] {
-                    b'n' => '\n',
-                    b't' => '\t',
-                    b'r' => '\r',
-                    b => b as char,
-                };
-                out.push(c);
-                i += 1;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(next) = chars.next() else {
+            out.push(char::REPLACEMENT_CHARACTER);
+            break;
+        };
+        if let Some(mut value) = next.to_digit(16) {
+            for _ in 1..6 {
+                let Some(d) = chars.peek().and_then(|c| c.to_digit(16)) else { break };
+                value = value * 16 + d;
+                chars.next();
             }
-        } else {
-            // Pass through non-escape bytes as UTF-8.
-            // Collect a run of non-backslash bytes and decode them.
-            let start = i;
-            while i < bytes.len() && bytes[i] != b'\\' {
-                i += 1;
-            }
-            if let Ok(s) = core::str::from_utf8(&bytes[start..i]) {
-                out.push_str(s);
-            } else {
-                // Fallback: push individual ASCII chars
-                for b in &bytes[start..i] {
-                    if *b < 128 {
-                        out.push(*b as char);
-                    }
+            if matches!(chars.peek(), Some(' ' | '\t' | '\r' | '\n' | '\x0c')) {
+                if chars.next() == Some('\r') && chars.peek() == Some(&'\n') {
+                    chars.next();
                 }
             }
+            let decoded = char::from_u32(value).filter(|&ch| ch != '\0');
+            out.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));
+        } else if next == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+        } else if !matches!(next, '\n' | '\x0c') {
+            out.push(next);
         }
     }
     out

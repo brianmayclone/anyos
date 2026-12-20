@@ -2,17 +2,17 @@ anyos-store-v1	bookworm	amd64
 tested	blender	Blender	graphics	3D modeling and rendering with Cycles.	blender-data,org.blender.Blender
 tested	gimp	GIMP	graphics	Image editor with layers, brushes and filters.	gimp-2.10,gimp-data,org.gimp.GIMP,GNU Image Manipulation Program
 tested	inkscape	Inkscape	graphics	Edit SVG illustrations and export PNG images.	org.inkscape.Inkscape
-limited	kdenlive	Kdenlive	media	Import video, edit the timeline and render MP4 with H.264 video and AAC audio.	org.kde.kdenlive,kdenlive-data
-limited	kicad	KiCad	education	Create projects, edit and save PCB layouts, and inspect boards in 3D.	org.kicad.KiCad
-tested	sqlitebrowser	DB Browser for SQLite	dev	Create databases, run SQL queries and import CSV files.	DB Browser for SQLite
+limited	kdenlive	Kdenlive	media	Video editing and effects. Import video, edit the timeline and render MP4 with H.264 video and AAC audio.	org.kde.kdenlive,kdenlive-data
+limited	kicad	KiCad	education	Circuit and PCB design. Create projects, edit and save PCB layouts, and inspect boards in 3D.	org.kicad.KiCad
+tested	sqlitebrowser	DB Browser for SQLite	dev	SQLite database editor. Create databases, run SQL queries and import CSV files.	DB Browser for SQLite
 tested	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
-limited	audacity	Audacity	audio	WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
-limited	google-chrome-stable	Google Chrome	web	Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
-limited	firefox-esr	Firefox ESR	web	Local pages and keyboard input tested. Firefox reports reduced protection.	firefox,mozilla-firefox,org.mozilla.firefox,org.mozilla.firefox-esr
-limited	thunderbird	Thunderbird	office	Account setup opens. Sending and receiving mail are untested.	mozilla-thunderbird,org.mozilla.Thunderbird
+limited	audacity	Audacity	audio	Multitrack audio editor. WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
+limited	google-chrome-stable	Google Chrome	web	Web browser by Google. Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
+limited	firefox-esr	Firefox ESR	web	Mozilla web browser. Local pages and keyboard input tested. Firefox reports reduced protection.	firefox,mozilla-firefox,org.mozilla.firefox,org.mozilla.firefox-esr
+limited	thunderbird	Thunderbird	office	Email and calendar. Account setup opens. Sending and receiving mail are untested.	mozilla-thunderbird,org.mozilla.Thunderbird
 tested	vulkan-tools	Vulkan Tools	graphics	Vulkan device information and rotating cube demo.	vkcube,vulkaninfo,vulkan
 limited	geekbench	Geekbench 7	utils	CLI benchmark. CPU tested. GPU support varies.	geekbench7,geekbench-7.1.2
-tested	mosaic	Mosaic Studio	graphics	Import the Linux build of the anyOS pixel editor.	mosaic-studio
+tested	mosaic	Mosaic Studio	graphics	Pixel art editor. Import the Linux build of the anyOS pixel editor.	mosaic-studio
 limited	code	Visual Studio Code	dev	Microsoft code editor. Editing and saving tested. Startup can be slow. Extensions are unverified.	vscode,vs-code,visual-studio-code,com.microsoft.VSCode
 limited	nodejs	Node.js	dev	JavaScript runtime. Command-line smoke test.	node
 limited	gh	GitHub CLI	dev	GitHub command-line client. Smoke test.	github-cli
@@ -20,11 +20,11 @@ limited	rustc	Rust compiler	dev	Command-line Rust compiler. Smoke test.	rust
 limited	cargo	Cargo	dev	Rust package manager. Command-line smoke test.	rust-cargo
 tested	feh	feh	graphics	Image viewer with keyboard navigation.	feh-viewer
 tested	xloadimage	xloadimage	graphics	X11 image viewer.	xview,xsetbg
-limited	minecraft-launcher	Minecraft Launcher	games	Launcher update and sign-in screen tested. Gameplay unverified.	minecraft,minecraft-java,minecraft-java-edition,com.mojang.Minecraft,Minecraft.deb
+limited	minecraft-launcher	Minecraft Launcher	games	Minecraft game launcher. Launcher update and sign-in screen tested. Gameplay unverified.	minecraft,minecraft-java,minecraft-java-edition,com.mojang.Minecraft,Minecraft.deb
 limited	default-jre	OpenJDK 17	dev	Java runtime. Command-line smoke test.	java,openjdk-17-jre,openjdk17,default-jre-headless,openjdk-17-jre-headless
 limited	chatgpt	ChatGPT	office	OpenAI desktop app. Installation tested. No window observed in the startup test.	chatgpt-desktop,openai-chatgpt
 limited	claude-desktop	Claude	office	Anthropic desktop app. Installation tested. Exits before opening a window.	claude,anthropic-claude,com.anthropic.Claude
 limited	podman	Podman	dev	Debian container CLI. VFS image pulls work. Local containers fail during startup.	libpod
 limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
-limited	slack-desktop	Slack	office	Official Linux package installs. Slack exits before sign-in.	slack,Slack Desktop
-limited	teams-web	Microsoft Teams (Web)	office	Firefox ESR shortcut. The page can stay blank or close before sign-in. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams
+limited	slack-desktop	Slack	office	Team chat and channels. Official Linux package installs. Slack exits before sign-in.	slack,Slack Desktop
+limited	teams-web	Microsoft Teams (Web)	office	Team chat and meetings. Firefox ESR shortcut. The page can stay blank or close before sign-in. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams

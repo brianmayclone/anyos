@@ -10,6 +10,7 @@ static uintptr_t WxeFindResource(uintptr_t module, uintptr_t kind, uintptr_t key
 }
 #else
 DISPATCH_IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *);
+#include "imagehlp.h"
 #endif
 
 typedef void *ResourceData;

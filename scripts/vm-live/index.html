@@ -64,7 +64,7 @@ body:has(dialog[open]){overflow:hidden}
 #close{background:var(--line);margin-left:10px}
 #viewport{flex:1;overflow:auto;background:#07080b;display:flex}
 #zoomed{flex:none;margin:auto;width:100%;height:100%;display:grid;place-items:center}
-#zoomed canvas{width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
+#zoomed video,#zoomed canvas{grid-area:1 / 1;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain}
 [hidden]{display:none!important}
 @container (max-width:390px){
  .caption{display:grid;grid-template-columns:1fr auto;gap:6px;padding:12px 14px}
@@ -165,6 +165,7 @@ function setZoom(value) {
 // no-store snapshots on every tick and could show a different frame.
 function preview(item) {
   const img = item.screen.firstElementChild;
+  if (player) return;
   if (!item.shown) {
     zoomed.replaceChildren(img.cloneNode(true));
     return;
@@ -183,11 +184,126 @@ function preview(item) {
 function show(id) {
   const item = machines.get(id);
   if (!item) return;
+  stopVideo();
   selected = id;
   caption(dialog,item);
   preview(item);
   if (!dialog.open) dialog.showModal();
   setZoom(1);
+  restartFocus();
+}
+const codec = 'video/mp4; codecs="avc1.4d4028"';
+let player;
+function stopVideo() {
+  if (!player) return;
+  const {video,url,abort} = player;
+  player = null;
+  abort.abort();
+  video.remove();
+  video.removeAttribute('src');
+  video.load();
+  URL.revokeObjectURL(url);
+}
+function playParts(info) {
+  if (!info || !window.MediaSource || !MediaSource.isTypeSupported(codec)) {
+    stopVideo();
+    return;
+  }
+  if (player && player.path !== info.path) stopVideo();
+  if (player) {
+    player.latest = info.latest;
+    player.pump();
+    return;
+  }
+  const video = document.createElement('video');
+  video.muted = video.playsInline = video.autoplay = true;
+  video.style.opacity = '0';
+  const media = new MediaSource();
+  const url = URL.createObjectURL(media);
+  const abort = new AbortController();
+  const state = player = {...info,video,url,abort,pump};
+  let source, pending = false, next = null;
+  function failed() {
+    if (player === state) stopVideo();
+  }
+  async function pump() {
+    if (!source || pending || source.updating || player !== state) return;
+    pending = true;
+    try {
+      if (source.buffered.length && video.currentTime - source.buffered.start(0) > 10) {
+        source.remove(0,video.currentTime-3);
+        return;
+      }
+      if (next !== null && next > state.latest) return;
+      // Every segment starts with a keyframe. Skip missed segments on slow links.
+      const number = state.latest;
+      const name = next === null ? 'init.mp4' : 'live'+number+'.m4s';
+      const response = await fetch(state.path+name,{signal:abort.signal,cache:'no-store'});
+      if (!response.ok) throw Error();
+      const bytes = await response.arrayBuffer();
+      if (player !== state) return;
+      next = next === null ? number : number+1;
+      source.appendBuffer(bytes);
+    } catch { failed(); }
+    finally { pending = false; }
+  }
+  media.onsourceopen = () => {
+    if (player !== state) return;
+    try {
+      source = media.addSourceBuffer(codec);
+      source.mode = 'sequence';
+      source.onupdateend = () => {
+        if (player !== state) return;
+        if (source.buffered.length) {
+          const end = source.buffered.end(source.buffered.length-1);
+          if (end-video.currentTime > 1.4) video.currentTime = end-.55;
+        }
+        pump();
+      };
+      source.onerror = failed;
+      pump();
+    } catch { failed(); }
+  };
+  video.onplaying = () => { video.style.opacity = '1'; };
+  video.onerror = failed;
+  video.src = url;
+  zoomed.append(video);
+  video.play().catch(failed);
+}
+let focusTimer, focusController;
+function restartFocus() {
+  stopVideo();
+  clearTimeout(focusTimer);
+  focusController?.abort();
+  if (!selected || document.hidden || !dialog.open) return;
+  const id = selected;
+  const controller = focusController = new AbortController();
+  async function tick() {
+    const item = machines.get(id);
+    if (!item || controller.signal.aborted) return;
+    const start = performance.now();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    let delay = 500;
+    try {
+      if (!item.vm.running) { stopVideo(); return; }
+      const response = await fetch('api/focus/'+id,{cache:'no-store',signal:controller.signal});
+      if (!response.ok) { stopVideo(); return; }
+      const vm = await response.json();
+      if (controller.signal.aborted || vm.id !== id || machines.get(id) !== item) return;
+      acceptFrame(item, vm, start);
+      playParts(vm.video);
+      delay = vm.video ? 150 : 125;
+    } catch {
+      if (focusController === controller) stopVideo();
+      // The overview continues to update the dialog during a network stall.
+    } finally {
+      clearTimeout(timeout);
+      if (focusController === controller)
+        focusTimer = setTimeout(controller.signal.aborted ? restartFocus : tick,
+                                Math.max(20,delay-(performance.now()-start)));
+    }
+  }
+  tick();
 }
 function step(n) {
   const ids = [...machines.keys()];
@@ -199,7 +315,7 @@ $('#plus').onclick = () => setZoom(zoom+.5);
 $('#minus').onclick = () => setZoom(zoom-.5);
 $('#fit').onclick = () => setZoom(1);
 $('#close').onclick = () => dialog.close();
-dialog.onclose = () => { selected = null; zoomed.replaceChildren(); };
+dialog.onclose = () => { selected = null; restartFocus(); zoomed.replaceChildren(); };
 dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
 dialog.onkeydown = e => {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -249,7 +365,14 @@ function updateFrame(item, now) {
   };
   image.src = url.href;
 }
-function render(vms) {
+function acceptFrame(item, vm, requested) {
+  // Detail and overview responses can arrive out of order.
+  if (requested < item.requested) return;
+  item.requested = requested;
+  item.vm = vm;
+  updateFrame(item,performance.now());
+}
+function render(vms, requested) {
   const ids = new Set(vms.map(vm => vm.id));
   for (const [id,item] of machines) {
     if (ids.has(id)) continue;
@@ -257,7 +380,6 @@ function render(vms) {
     item.card.remove();
     machines.delete(id);
   }
-  const now = performance.now();
   for (const vm of vms) {
     if (!machines.has(vm.id)) {
       const card = $('#tile').content.firstElementChild.cloneNode(true);
@@ -266,9 +388,7 @@ function render(vms) {
       machines.set(vm.id,{card,screen,placeholder:screen.firstElementChild});
       grid.append(card);
     }
-    const item = machines.get(vm.id);
-    item.vm = vm;
-    updateFrame(item,now);
+    acceptFrame(machines.get(vm.id),vm,requested);
   }
   $('#next').disabled = $('#prev').disabled = machines.size < 2;
   grid.style.setProperty('--width',machines.size <= 2 ? '510px' : machines.size <= 6 ? '390px' : '300px');
@@ -290,7 +410,7 @@ async function poll() {
     if (!response.ok) throw Error();
     const data = await response.json();
     if (!Array.isArray(data.vms)) throw Error();
-    render(data.vms);
+    render(data.vms,start);
     connected = true;
     lastUpdate = Date.now();
     $('#notice').hidden = true;
@@ -316,6 +436,7 @@ async function poll() {
 }
 document.addEventListener('visibilitychange', () => {
   clearTimeout(pollTimer);
+  restartFocus();
   if (!document.hidden) poll();
 });
 poll();

@@ -37,13 +37,27 @@ pub fn run_cli(raw: &str) {
         crate::http::run();
         return;
     }
-    if raw == "--prepare-system" {
+    if matches!(raw, "--prepare-system" | "--prepare-install") {
         // Never consult user-controlled arguments or prompt during boot.
         // This path cannot launch a PE or download optional components.
         if process::getuid() != 0 || !anyos_std::authorization::Action::WindowsRuntime.allowed() {
             process::exit(1);
         }
-        let stock = WxeConfig::defaults();
+        let mut stock = WxeConfig::defaults();
+        if raw == "--prepare-install" {
+            // Write only to the installer mount. Guest paths in drive-map
+            // must still point at the final booted system.
+            let drive = stock.drive_c.clone();
+            for path in [&mut stock.root, &mut stock.drive_c, &mut stock.cache, &mut stock.db] {
+                path.insert_str(0, "/mnt/target");
+            }
+            if !crate::rootfs::ensure_layout_for_drive(&stock, &drive)
+                || !crate::rootfs::runtime_ready(&stock)
+            {
+                process::exit(1);
+            }
+            return;
+        }
         if !crate::rootfs::runtime_ready(&stock) && !crate::rootfs::ensure_rootfs_layout(&stock) {
             log_warn!("wxe: automatic setup deferred to first launch");
             process::exit(1);

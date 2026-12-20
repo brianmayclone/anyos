@@ -7,6 +7,7 @@ pub(super) enum Query<'a> {
     Classes(&'a str),
     Tag(&'a str),
     Name(&'a str),
+    Css(selector::Selector<'a>),
 }
 
 impl<'a> Query<'a> {
@@ -33,7 +34,7 @@ impl<'a> Query<'a> {
             Self::Id(_) => Some("id"),
             Self::Classes(_) => Some("class"),
             Self::Name(_) => Some("name"),
-            Self::Tag(_) => None,
+            Self::Tag(_) | Self::Css(_) => None,
         }
     }
 
@@ -47,12 +48,14 @@ impl<'a> Query<'a> {
                     && tokens.all(|c| value.split_ascii_whitespace().any(|v| v == c))
             }
             Self::Tag(tag) => *tag == "*" || value.eq_ignore_ascii_case(tag),
+            Self::Css(_) => false,
         }
     }
 
-    fn matches(&self, dom: &Dom, node: usize) -> bool {
+    fn matches(&self, dom: &Dom, node: usize, scratch: &mut selector::Query) -> bool {
         match self {
             Self::Tag("*") => dom.tag(node).is_some(),
+            Self::Css(css) => css.matches(dom, node, scratch),
             Self::Tag(tag) => dom.has_tag_name(node, tag),
             _ => self
                 .attribute()
@@ -106,13 +109,14 @@ impl<'a> Query<'a> {
     /// The JS thread does not own the layout DOM. Its live child collections
     /// already reflect inserts and moves. Overlay pending attribute writes and
     /// parent links, without cloning untouched subtrees or creating wrappers.
-    fn visit(
+    pub(super) fn visit(
         &self,
         bridge: &super::super::DomBridge,
         roots: Option<Vec<(i64, Option<i64>)>>,
         mut emit: impl FnMut(i64) -> bool,
     ) {
         let dom = bridge.dom();
+        let mut scratch = selector::Query::default();
         let mut matches = BTreeMap::new();
         let mut parents = BTreeMap::new();
         let mut cleared = BTreeMap::new();
@@ -166,7 +170,7 @@ impl<'a> Query<'a> {
         }
         if roots.is_none() && matches.is_empty() && parents.is_empty() && cleared.is_empty() {
             for node in selector::document_order(dom) {
-                if self.matches(dom, node) && !emit(node as i64) {
+                if self.matches(dom, node, &mut scratch) && !emit(node as i64) {
                     break;
                 }
             }
@@ -196,7 +200,7 @@ impl<'a> Query<'a> {
                     continue;
                 }
                 (
-                    self.matches(dom, real),
+                    self.matches(dom, real, &mut scratch),
                     dom.tag(real) == Some(Tag::Template),
                 )
             } else if let Some(v) = bridge.get_virtual(node) {
@@ -211,7 +215,10 @@ impl<'a> Query<'a> {
                     Some(a) => v.attrs.iter().any(|(name, value)| {
                         name.eq_ignore_ascii_case(a) && self.matches_value(value)
                     }),
-                    None => self.matches_value(&v.tag),
+                    None => match self {
+                        Self::Css(css) => css.matches_live(bridge, node),
+                        _ => self.matches_value(&v.tag),
+                    },
                 };
                 (found, v.tag.eq_ignore_ascii_case("template"))
             } else {
@@ -339,4 +346,24 @@ fn legacy_collection_is_falsy_but_distinct_from_missing_values() {
                     all[count] === el, all.namedItem("results") === el.parentNode);
     "#)]);
     assert_eq!(page.js_console().join(" "), "undefined true true true true true true true true true true");
+}
+
+#[test]
+fn document_selector_chains_observe_subtree_insertion_and_removal() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const root = document.querySelector('main');
+        const list = document.createElement('ul');
+        list.id = 'list';
+        list.innerHTML = '<li>First</li><li>Second</li>';
+        console.log(document.querySelectorAll('#list li').length);
+        root.appendChild(list);
+        const items = document.querySelectorAll('#list li');
+        console.log(items.length, document.querySelector('#list > li') === list.firstChild,
+                    items.length && items[1].textContent);
+        root.removeChild(list);
+        console.log(items.length, document.querySelector('#list li') === null);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 2 true Second 2 true");
 }

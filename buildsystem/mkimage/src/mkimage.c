@@ -851,7 +851,7 @@ static void usage(void) {
         "          [--image-size SIZE] [--reset]\n"
         "\n"
         "ISO mode:\n"
-        "  mkimage --iso --stage1 FILE --stage2 FILE --kernel FILE\n"
+        "  mkimage --iso --iso-users DIR [--iso-lxe TAR] --bootloader FILE --stage1 FILE --stage2 FILE --kernel FILE\n"
         "          --output FILE [--sysroot DIR]\n"
         "\n"
         "Options:\n"
@@ -920,6 +920,10 @@ static int parse_args(int argc, char **argv, Args *args) {
     while (i < argc) {
         if (strcmp(argv[i], "--uefi") == 0) {
             args->mode = 1;
+        } else if (strcmp(argv[i], "--iso-users") == 0 && i + 1 < argc) {
+            args->iso_users = argv[++i];
+        } else if (strcmp(argv[i], "--iso-lxe") == 0 && i + 1 < argc) {
+            args->iso_lxe = argv[++i];
         } else if (strcmp(argv[i], "--iso") == 0) {
             args->mode = 2;
         } else if (strcmp(argv[i], "--arm64") == 0) {

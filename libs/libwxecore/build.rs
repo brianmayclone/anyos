@@ -10,10 +10,16 @@ use std::{env, path::PathBuf, process::Command};
 #[path = "win32/build.rs"]
 mod win32;
 mod keyboard_tables;
+mod msix_catalog;
+mod root_certificates;
+#[path = "../libhttps/anchors.rs"]
+mod anchors;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=registry_notify.h");
+    println!("cargo:rerun-if-changed=win32/nt_registry.h");
+    println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");
     println!("cargo:rerun-if-changed=bind_context.h");
     println!("cargo:rerun-if-changed=keyboard.h");
@@ -27,12 +33,17 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_mapping.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
+    println!("cargo:rerun-if-changed=gdi_wgl.h");
     println!("cargo:rerun-if-changed=d2d_effects.h");
     println!("cargo:rerun-if-changed=d2d_graph.h");
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
+    println!("cargo:rerun-if-changed=d2d_mesh.h");
+    println!("cargo:rerun-if-changed=d2d_path.h");
+    println!("cargo:rerun-if-changed=wic_stream.h");
     println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
+    println!("cargo:rerun-if-changed=dwrite_inline.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=dwrite_face.h");
@@ -47,8 +58,11 @@ fn main() {
     println!("cargo:rerun-if-changed=d3d_blend.h");
     println!("cargo:rerun-if-changed=d3d_swap.h");
     println!("cargo:rerun-if-changed=d3d_adapter.h");
+    println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
+    println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
+    println!("cargo:rerun-if-changed=gdi_ext_text.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=folder_paths.h");
     println!("cargo:rerun-if-changed=known_folder_data.h");
@@ -56,6 +70,9 @@ fn main() {
     println!("cargo:rerun-if-changed=moniker.h");
     println!("cargo:rerun-if-changed=textmetrics.h");
     println!("cargo:rerun-if-changed=shell_items.h");
+    println!("cargo:rerun-if-changed=shell_properties.h");
+    println!("cargo:rerun-if-changed=storage_probe.h");
+    println!("cargo:rerun-if-changed=open_dialog.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("msvcrt.bin");
@@ -76,11 +93,22 @@ fn main() {
 // exports. Neither a Windows SDK nor any Microsoft DLLs are involved.
 fn build_graphics() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    msix_catalog::generate(&dir);
+    println!("cargo:rerun-if-changed=msix_catalog.rs");
+    println!("cargo:rerun-if-changed=win32/desktop_package.h");
+    println!("cargo:rerun-if-changed=win32/property_value.h");
+    println!("cargo:rerun-if-changed=win32/app_settings.h");
+    println!("cargo:rerun-if-changed=win32/app_folders.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");
     build_msi_host(&dir);
     font_tables::generate(&dir);
+    root_certificates::generate(&dir);
+    anchors::generate(&dir);
+    println!("cargo:rerun-if-changed=win32/tls_chain.h");
+    println!("cargo:rerun-if-changed=win32/tls_revocation.h");
+    println!("cargo:rerun-if-changed=win32/cert_store.h");
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");
     let nls = Command::new("python3")
@@ -135,14 +163,16 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "DuplicateHandle GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "DuplicateHandle VirtualAlloc PostQueuedCompletionStatus WaitForMultipleObjectsEx GetLogicalDrives GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetTempPathW GetCurrentDirectoryW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRawAlloc WxeRawFree WxeRawSize WxeRawRealloc WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeCurrentProcessQuery WxeExpandProfileEnvironment WxeRandomStrong WxeCpuAffinity WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxeLoadLibraryA WxeLoadLibraryW WxeFreeLibrary WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow ShowWindow WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
-        ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
+        ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeNativeCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow WxeShowWindow WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets WxeClientFrame IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
+        ("ntdll", "RtlGetVersion RtlGetCurrentPeb WxeNtClose"),
+        ("comdlg32", "GetOpenFileNameW CommDlgExtendedError"),
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
-        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),
+        ("api-ms-win-crt-locale-l1-1-0", "___mb_cur_max_func"),
+        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free calloc __acrt_iob_func"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -175,6 +205,8 @@ fn build_graphics() {
         .args(["/nodefaultlib", "/entry:start", "/subsystem:console", "/timestamp:0",
                "/out:schtasks.exe", "schtasks.obj", "kernel32.lib"])
         .status().expect("linking schtasks").success());
+    println!("cargo:rerun-if-changed=win32/stdio_files.h");
+    println!("cargo:rerun-if-changed=win32/directory_watch.h");
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");
     println!("cargo:rerun-if-changed=cxxframe.h");
@@ -246,13 +278,16 @@ fn build_graphics() {
         "d2d",
         "wic",
         "dxgi",
+        "d3d9",
         "profile",
         "crt_exit",
         "strings",
         "services",
         "registry",
+        "cfgmgr32",
         "once",
         "aligned",
+        "stdio64",
         "typeinfo",
         "apartment",
         "winrt",
@@ -267,6 +302,7 @@ fn build_graphics() {
         "secur32",
         "locale",
         "ws2_32",
+        "wldap32",
         "winmm",
         "msi",
     ] {
@@ -284,12 +320,13 @@ fn build_graphics() {
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args(env::var_os("WXE_GRAPHICS_STATS").filter(|v| v == "1").map(|_| "-DWXE_GRAPHICS_STATS"))
             .args(match source {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "exception" => &["-funwind-tables"],
-                "wintrust" | "authenticode" | "bcrypt" => &[
+                "wintrust" | "authenticode" | "bcrypt" | "packages" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],
@@ -316,6 +353,7 @@ fn build_graphics() {
             "secur32" => "/base:0x231000000",
             "locale" => "/base:0x232000000",
             "ws2_32" => "/base:0x233000000",
+            "wldap32" => "/base:0x237000000",
             "winmm" => "/base:0x236000000",
             "msi" => "/base:0x234000000",
             "automation" => "/base:0x235000000",
@@ -336,10 +374,14 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
+        if source == "winmm" {
+            // Both APIs expose the low 32 bits of monotonic milliseconds.
+            dll.arg("/export:timeGetTime=kernel32.GetTickCount");
+        }
         if matches!(source, "secur32" | "locale" | "winmm") {
             dll.arg("kernel32.lib");
         }
-        if matches!(source, "ws2_32" | "msi" | "oleaut32") {
+        if matches!(source, "ws2_32" | "wldap32" | "msi" | "oleaut32") {
             if source == "msi" {
                 dll.arg("advapi32.lib");
                 println!("cargo:rerun-if-changed=msi_database.h");
@@ -362,6 +404,21 @@ fn build_graphics() {
         }
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
+    // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
+    // socket table when an application mixes both generations of Winsock.
+    println!("cargo:rerun-if-changed=win32/winsock32.h");
+    println!("cargo:rerun-if-changed=wsock32.def");
+    let def = std::fs::canonicalize("wsock32.def").unwrap();
+    let status = Command::new(&linker)
+        .current_dir(&dir)
+        .args([
+            "/dll", "/noentry", "/nodefaultlib", "/machine:x64", "/timestamp:0",
+            "/base:0x238000000", "/out:wsock32.dll", "ws2_32.lib",
+            &format!("/def:{}", def.display()),
+        ])
+        .status()
+        .expect("linking wsock32.dll");
+    assert!(status.success());
     assert!(link.status().expect("linking wxegdi.dll").success());
 }
 

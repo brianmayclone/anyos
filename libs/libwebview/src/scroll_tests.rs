@@ -26,7 +26,10 @@ fn finish_layout(view: &mut WebView) {
 }
 
 fn verify(view: &WebView, y: i32, pixels: &mut [u32]) {
-    let width = view.viewport_width as usize;
+    let width = view.page_width as usize;
+    let gutter = if view.headless { 0 } else { crate::scroll_metrics::BAR_EXTENT as usize };
+    assert_eq!(width + gutter, view.viewport_width as usize);
+    let pixels = &mut pixels[..width * view.viewport_height as usize];
     view.snapshot_viewport_pixels(pixels, width, view.viewport_height as usize, y);
     for (dy, row) in pixels.chunks_exact(width).enumerate() {
         let doc_y = y as usize + dy;
@@ -200,6 +203,28 @@ fn nested_flex_rows_have_no_trailing_gap() {
     let root = view.layout_root_ref().unwrap();
     assert_eq!(root.children[0].height, 12);
     assert_eq!(root.children[0].children[0].height, 12);
+}
+
+#[test]
+fn background_radius_clips_the_box_independently_of_the_bitmap_size() {
+    let mut view = WebView::new(96, 64);
+    view.set_html_no_js(
+        "<style>body{margin:0;background:#204080}
+         div{width:32px;height:32px;border-radius:16px;background-image:url(icon);
+             background-repeat:no-repeat;background-position:center}
+         </style><body><div></div></body>",
+    );
+    for size in [50, 12, 32] {
+        view.add_image("icon", vec![0xffff0000; (size * size) as usize], size, size);
+        view.relayout();
+        let mut pixels = vec![0; 96 * 64];
+        view.snapshot_viewport_pixels(&mut pixels, 96, 64, 0);
+        for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert_eq!(pixels[y * 96 + x], 0xff204080, "size {size}, corner {x},{y}");
+        }
+        assert_eq!(pixels[16 * 96 + 16], 0xffff0000);
+        assert_eq!(pixels[10 * 96 + 10], 0xffff0000, "inner corner of size {size}");
+    }
 }
 
 #[test]
@@ -396,5 +421,96 @@ fn pre_wrap_has_soft_breaks_and_pre_preserves_unbroken_lines() {
         let id = (0..dom.nodes.len()).find(|&id| dom.attr(id,"id") == Some("text")).unwrap();
         let height = view.node_bounds(id).unwrap().3;
         assert_eq!(height >= 40, wrapped, "{mode} height={height}");
+    }
+}
+
+#[test]
+fn vertical_gutter_reflows_the_page_and_releases_on_navigation() {
+    let mut view = WebView::new(900, 547);
+    let long = "<style>body{margin:0}div{width:100%;height:900px}</style><div id='wide'></div>";
+    view.set_html_no_js(long);
+    let check = |v: &WebView, width| {
+        let dom = v.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("wide")).unwrap();
+        assert_eq!(v.node_bounds(id).unwrap().2, width);
+        assert_eq!(v.page_width, width);
+    };
+    check(&view, 886);
+    assert_eq!(view.viewport_width(), 900);
+    view.resize(600, 547);
+    check(&view, 586);
+    view.resize(600, 901);
+    check(&view, 600);
+    view.resize(900, 547);
+    check(&view, 886);
+    view.set_html_no_js("<body style='margin:0'><div id='wide' style='height:20px'></div></body>");
+    check(&view, 900);
+    let mut offscreen = WebView::new_headless(900, 547);
+    offscreen.set_html_no_js(long);
+    check(&offscreen, 900);
+}
+
+#[test]
+fn desktop_overflow_is_painted_without_reflowing_normal_content() {
+    let mut view = WebView::new_headless(360, 240);
+    view.set_html_no_js(
+        "<style>body{margin:0}header{width:600px;height:60px;background:#1280aa}
+         main{width:100%;height:40px;background:#ffaa33}</style><body><header></header><main></main></body>",
+    );
+    assert_eq!((view.page_width, view.paint_width), (360, 600));
+    let mut pixels = vec![0; 600 * 240];
+    view.snapshot_viewport_pixels(&mut pixels, 600, 240, 0);
+    assert_eq!(pixels[599], 0xff1280aa);
+    assert_eq!(pixels[80 * 600 + 359], 0xffffaa33);
+    assert_ne!(pixels[80 * 600 + 360], 0xffffaa33);
+    for rule in ["main{overflow:hidden}", "div{position:fixed}", "div{position:absolute}",
+                 "div{visibility:hidden}", "body{overflow-x:hidden}"] {
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}}div{{width:600px;height:60px}}{rule}</style>
+             <body><main><div></div></main></body>"));
+        assert_eq!(view.paint_width, 360, "{rule}");
+    }
+}
+
+#[test]
+fn fixed_panel_sizes_inline_and_block_frames_against_its_height() {
+    for display in ["inline", "block"] {
+        let mut view = WebView::new_headless(886, 547);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0}}div{{position:fixed;inset:0;width:100%;height:100%}}iframe{{display:{display};width:100%;height:100%;border:0}}</style><body><div><iframe id='choice'></iframe></div></body>"
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&i| dom.attr(i,"id") == Some("choice")).unwrap();
+        assert_eq!(view.node_bounds(id).unwrap().3, 547, "{display}");
+        view.resize(600, 375);
+        assert_eq!(view.node_bounds(id).unwrap().3, 375, "{display}");
+    }
+}
+
+#[test]
+fn later_nested_dialog_paints_and_hits_above_equal_backdrop() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0}
+          .layer {position:absolute;left:0;top:0;width:180px;height:80px;z-index:5}
+        </style>
+        <body><div class="layer" id="shade"></div><div><div style="position:relative">
+        <div class="layer" id="panel"></div></div></div></body>
+    "#);
+    let id = view.hit_test_node_viewport(30, 30, 0).unwrap();
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("panel"));
+}
+
+#[test]
+fn only_visible_full_viewport_modal_owns_the_outer_scroll_area() {
+    for (extra, locked) in [("", true), ("opacity:0", false), ("width:100px", false),
+        ("visibility:hidden", false), ("position:absolute", false)] {
+        let mut view = WebView::new(480, 240);
+        view.set_html_no_js(&alloc::format!(r#"<body style="margin:0">
+            <div style="height:1500px"></div>
+            <div role="dialog" aria-modal="true" style="position:fixed;top:0;left:0;width:100%;height:100%;{extra}">
+              <iframe></iframe></div></body>"#));
+        assert_eq!(view.total_height() <= 240, locked, "{extra}");
     }
 }

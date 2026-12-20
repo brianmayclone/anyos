@@ -540,6 +540,7 @@ impl Desktop {
             let my = self.mouse_y;
             let hit = self.topmost_window_hit(mx, my, false);
             self.hover_action(hit);
+            self.hover_caption(Self::caption_hit(hit));
             // Honour an app-requested cursor override while the pointer is
             // still on the focused window's content area. This lets an app
             // keep e.g. the Move cursor during its own drag operation
@@ -558,25 +559,9 @@ impl Desktop {
             self.set_cursor_shape(shape);
         }
 
-        // Track button hover for animated colour transitions
-        if self.has_gpu_accel && self.dragging.is_none() && self.resizing.is_none() {
-            let new_hover = self.get_button_under_cursor();
-            if new_hover != self.btn_hover {
-                let now = anyos_std::sys::uptime();
-                if let Some((old_wid, old_btn)) = self.btn_hover {
-                    let aid = button_anim_id(old_wid, old_btn);
-                    self.btn_anims
-                        .start(aid, 1000, 0, 150, anyos_std::anim::Easing::EaseOut);
-                    self.render_window(old_wid);
-                }
-                if let Some((new_wid, new_btn)) = new_hover {
-                    let aid = button_anim_id(new_wid, new_btn);
-                    self.btn_anims
-                        .start(aid, 0, 1000, 150, anyos_std::anim::Easing::EaseOut);
-                    self.render_window(new_wid);
-                }
-                self.btn_hover = new_hover;
-            }
+        // A system caption press owns the pointer through release.
+        if self.btn_pressed.is_some() {
+            return;
         }
 
         // Cross-window drag: route DRAG_OVER / DRAG_ENTER / DRAG_LEAVE.
@@ -590,7 +575,15 @@ impl Desktop {
 
         // Forward mouse move to topmost IPC window under cursor
         if self.dragging.is_none() && self.resizing.is_none() {
-            if let Some((win_id, _)) = self.topmost_window_hit(self.mouse_x, self.mouse_y, true) {
+            let next = self.topmost_window_hit(self.mouse_x, self.mouse_y, true).map(|(id,_)| id);
+            if next != self.last_motion_window {
+                // Disarm hover without disclosing pointer positions in other windows.
+                if let Some(old) = self.last_motion_window {
+                    self.push_event(old, [EVENT_MOUSE_MOVE, u32::MAX, u32::MAX, 0, 0]);
+                }
+                self.last_motion_window = next;
+            }
+            if let Some(win_id) = next {
                 if let Some(win) = self.windows.iter().find(|w| w.id == win_id) {
                     let lx = self.mouse_x - win.x;
                     let mut ly = self.mouse_y - win.y;
@@ -701,19 +694,34 @@ impl Desktop {
         self.apply_mouse_move(dx, dy);
     }
 
-    /// Returns (window_id, btn_index) of the button under the cursor, if any.
-    fn get_button_under_cursor(&self) -> Option<(u32, u8)> {
-        let mx = self.mouse_x;
-        let my = self.mouse_y;
-        if let Some((win_id, ht)) = self.topmost_window_hit(mx, my, false) {
-            match ht {
-                HitTest::CloseButton => return Some((win_id, 0)),
-                HitTest::MinButton => return Some((win_id, 1)),
-                HitTest::MaxButton => return Some((win_id, 2)),
-                _ => return None,
+    fn caption_hit(hit: Option<(u32, HitTest)>) -> Option<(u32, u8)> {
+        let (id, part) = hit?;
+        Some((id, match part {
+            HitTest::CloseButton => 0,
+            HitTest::MinButton => 1,
+            HitTest::MaxButton => 2,
+            _ => return None,
+        }))
+    }
+
+    fn hover_caption(&mut self, next: Option<(u32, u8)>) {
+        let old = self.btn_hover;
+        if old == next { return; }
+        self.btn_hover = next;
+        let now = anyos_std::sys::uptime();
+        for (wid, btn) in [old, next].into_iter().flatten() {
+            let aid = button_anim_id(wid, btn);
+            let entering = next == Some((wid, btn));
+            if self.frame_budget.controls_enabled() && self.btn_pressed.is_none() {
+                let to = if entering { 1000 } else { 0 };
+                let from = self.btn_anims.value_or(aid, now, 1000 - to);
+                self.btn_anims.start(aid, from, to, if entering { 84 } else { 112 },
+                    anyos_std::anim::Easing::EaseOut);
+            } else {
+                self.btn_anims.remove(aid);
             }
+            self.render_titlebar(wid);
         }
-        None
     }
 
     /// Tick active animations. Returns true if any animation was active.
@@ -723,33 +731,18 @@ impl Desktop {
         // Always tick overlays (independent of button animations)
         let hud_active = self.volume_hud.tick(&mut self.compositor);
 
-        if !self.btn_anims.has_active(now) {
+        if self.btn_anims.len() == 0 {
             return hud_active;
         }
-        let mut wids = [0u32; 16];
-        let mut wid_count = 0usize;
-        for win in &self.windows {
-            if win.focused {
-                let w = win.id;
-                for btn in 0u8..3 {
-                    let aid = button_anim_id(w, btn);
-                    if self.btn_anims.is_active(aid, now) {
-                        let already = wids[..wid_count].contains(&w);
-                        if !already && wid_count < 16 {
-                            wids[wid_count] = w;
-                            wid_count += 1;
-                        }
-                        break;
-                    }
-                }
+        // Paint the final sample too, including unfocused windows.
+        for idx in 0..self.windows.len() {
+            let wid = self.windows[idx].id;
+            if (0..3).any(|btn| self.btn_anims.value(button_anim_id(wid, btn), now).is_some()) {
+                self.render_titlebar(wid);
             }
         }
-        for i in 0..wid_count {
-            self.render_window(wids[i]);
-        }
         self.btn_anims.remove_done(now);
-
-        wid_count > 0 || hud_active
+        true
     }
 
     pub(crate) fn handle_mouse_button(&mut self, buttons: u32, down: bool) {
@@ -943,27 +936,11 @@ impl Desktop {
                 }
 
                 match hit_test {
-                    HitTest::CloseButton => {
-                        let no_close = self
-                            .windows
-                            .iter()
-                            .find(|w| w.id == win_id)
-                            .map(|w| w.flags & WIN_FLAG_NO_CLOSE != 0)
-                            .unwrap_or(false);
-                        if !no_close {
-                            if self.has_gpu_accel {
-                                self.btn_pressed = Some((win_id, 0));
-                                let aid = button_anim_id(win_id, 0);
-                                self.btn_anims.start(
-                                    aid,
-                                    0,
-                                    1000,
-                                    100,
-                                    anyos_std::anim::Easing::EaseOut,
-                                );
-                                self.render_window(win_id);
-                            }
-                            self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
+                    HitTest::CloseButton | HitTest::MinButton | HitTest::MaxButton => {
+                        if previous_buttons == 0 && buttons == 1 {
+                            self.btn_pressed = Self::caption_hit(Some((win_id, hit_test)));
+                            self.hover_caption(self.btn_pressed);
+                            self.render_titlebar(win_id);
                         }
                     }
                     HitTest::TitleBar => {
@@ -995,52 +972,6 @@ impl Desktop {
                                     self.compositor.add_damage(sb);
                                 }
                             }
-                        }
-                    }
-                    HitTest::MinButton => {
-                        let no_min = self
-                            .windows
-                            .iter()
-                            .find(|w| w.id == win_id)
-                            .map(|w| w.flags & WIN_FLAG_NO_MINIMIZE != 0)
-                            .unwrap_or(false);
-                        if !no_min {
-                            if self.has_gpu_accel {
-                                self.btn_pressed = Some((win_id, 1));
-                                let aid = button_anim_id(win_id, 1);
-                                self.btn_anims.start(
-                                    aid,
-                                    0,
-                                    1000,
-                                    100,
-                                    anyos_std::anim::Easing::EaseOut,
-                                );
-                                self.render_window(win_id);
-                            }
-                            self.minimize_window(win_id);
-                        }
-                    }
-                    HitTest::MaxButton => {
-                        let no_max = self
-                            .windows
-                            .iter()
-                            .find(|w| w.id == win_id)
-                            .map(|w| w.flags & WIN_FLAG_NO_MAXIMIZE != 0)
-                            .unwrap_or(false);
-                        if !no_max {
-                            if self.has_gpu_accel {
-                                self.btn_pressed = Some((win_id, 2));
-                                let aid = button_anim_id(win_id, 2);
-                                self.btn_anims.start(
-                                    aid,
-                                    0,
-                                    1000,
-                                    100,
-                                    anyos_std::anim::Easing::EaseOut,
-                                );
-                                self.render_window(win_id);
-                            }
-                            self.toggle_maximize(win_id);
                         }
                     }
                     HitTest::TitleAction(command) => {
@@ -1150,12 +1081,22 @@ impl Desktop {
                 }
             }
 
-            if let Some((wid, btn)) = self.btn_pressed.take() {
-                if self.has_gpu_accel {
-                    let aid = button_anim_id(wid, btn);
-                    self.btn_anims
-                        .start(aid, 1000, 0, 150, anyos_std::anim::Easing::EaseOut);
-                    self.render_window(wid);
+            if released_buttons & 1 != 0 {
+                if let Some((wid, btn)) = self.btn_pressed.take() {
+                    let hit = self.topmost_window_hit(self.mouse_x, self.mouse_y, false);
+                    self.hover_caption(Self::caption_hit(hit));
+                    self.render_titlebar(wid);
+                    if self.btn_hover == Some((wid, btn))
+                        && !self.windows.iter().any(|w| w.modal_owner == wid)
+                    {
+                        self.hover_caption(None);
+                        match btn {
+                            0 => self.push_event(wid, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]),
+                            1 => self.minimize_window(wid),
+                            _ => self.toggle_maximize(wid),
+                        }
+                    }
+                    return;
                 }
             }
 
@@ -1348,6 +1289,12 @@ impl Desktop {
             && down
             && (self.dragging.is_some() || self.resizing.is_some() || self.mouse_buttons != 0)
         {
+            if let Some((id, _)) = self.btn_pressed.take() {
+                // Consume Escape here so the app cannot also treat it as Close.
+                self.mouse_buttons &= !1;
+                self.render_titlebar(id);
+                return;
+            }
             // End drag/resize cleanly, restoring shadows and fixing focus.
             if self.dragging.is_some() {
                 self.dragging = None;

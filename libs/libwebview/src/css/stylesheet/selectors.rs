@@ -201,10 +201,10 @@ fn lower_selector_ast(ast: &CssSelectorAst) -> Option<Selector> {
     for (comb, simple) in &ast.rest {
         let next = lower_simple_selector_ast(simple)?;
         result = match comb {
-            CssCombinatorAst::Descendant => Selector::Descendant(Box::new(result), next),
-            CssCombinatorAst::Child => Selector::Child(Box::new(result), next),
-            CssCombinatorAst::AdjacentSibling => Selector::AdjacentSibling(Box::new(result), next),
-            CssCombinatorAst::GeneralSibling => Selector::GeneralSibling(Box::new(result), next),
+            Combinator::Descendant => Selector::Descendant(Box::new(result), next),
+            Combinator::Child => Selector::Child(Box::new(result), next),
+            Combinator::AdjacentSibling => Selector::AdjacentSibling(Box::new(result), next),
+            Combinator::GeneralSibling => Selector::GeneralSibling(Box::new(result), next),
         };
     }
     Some(result)
@@ -281,8 +281,23 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Where(selectors) => {
             PseudoClass::Where(lower_simple_selector_list_ast(selectors)?)
         }
-        CssPseudoClassAst::Has(selector) => {
-            PseudoClass::Has(Box::new(lower_simple_selector_ast(selector)?))
+        CssPseudoClassAst::Has(list) => {
+            let mut relative = Vec::with_capacity(list.len());
+            for (axis, selector) in list {
+                let mut steps = Vec::with_capacity(1 + selector.rest.len());
+                for (axis, part) in core::iter::once((axis, &selector.first))
+                    .chain(selector.rest.iter().map(|(axis, part)| (axis, part)))
+                {
+                    if part.pseudo_element.is_some() || part.pseudo_classes.iter()
+                        .any(|p| matches!(p, CssPseudoClassAst::Has(_)))
+                    {
+                        return Some(PseudoClass::Unsupported);
+                    }
+                    steps.push((*axis, lower_simple_selector_ast(part)?));
+                }
+                relative.push(steps);
+            }
+            PseudoClass::Has(relative)
         }
         CssPseudoClassAst::Empty => PseudoClass::Empty,
         CssPseudoClassAst::Checked => PseudoClass::Checked,

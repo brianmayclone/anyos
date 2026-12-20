@@ -40,6 +40,56 @@ DISPATCH_IMPORT uintptr_t FindFirstFileW(const u16 *, void *);
 DISPATCH_IMPORT int GetFileInformationByHandle(uintptr_t, void *);
 #endif
 
+#ifndef _M_IX86
+DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
+DISPATCH_IMPORT int FindClose(uintptr_t);
+DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+DISPATCH_IMPORT u32 GetLastError(void);
+
+typedef struct { u32 fields[11]; u16 name[260], alternate[14]; } FindDataW;
+typedef struct { u32 fields[11]; char name[260], alternate[14]; } FindDataA;
+_Static_assert(sizeof(FindDataW) == 592 && sizeof(FindDataA) == 320, "WIN32_FIND_DATA");
+
+static int narrow_record(const FindDataW *src, FindDataA *dst) {
+    FindDataA result = {0};
+    __builtin_memcpy(result.fields, src->fields, sizeof result.fields);
+    if (!WideCharToMultiByte(0, 0, src->name, -1, result.name, sizeof result.name, NULL, NULL) ||
+        !WideCharToMultiByte(0, 0, src->alternate, -1, result.alternate, sizeof result.alternate, NULL, NULL))
+        return 0;
+    *dst = result;
+    return 1;
+}
+
+uintptr_t WIN(FindFirstFileA, 8) FindFirstFileA(const char *pattern, FindDataA *data) {
+    if (!pattern || !data) {
+        SetLastError(87);
+        return UINTPTR_MAX;
+    }
+    u16 name[1024];
+    if (!MultiByteToWideChar(0, 0, pattern, -1, name, 1024))
+        return UINTPTR_MAX;
+    FindDataW wide;
+    uintptr_t h = FindFirstFileW(name, &wide);
+    if (h != UINTPTR_MAX && !narrow_record(&wide, data)) {
+        u32 error = GetLastError();
+        FindClose(h);
+        SetLastError(error);
+        return UINTPTR_MAX;
+    }
+    return h;
+}
+
+int WIN(FindNextFileA, 8) FindNextFileA(uintptr_t h, FindDataA *data) {
+    if (!data) {
+        SetLastError(87);
+        return 0;
+    }
+    FindDataW wide;
+    return FindNextFileW(h, &wide) && narrow_record(&wide, data);
+}
+#endif
+
 // FILETIME has DWORD alignment, even in a 64-bit process. Read all three
 // values from the same BY_HANDLE_FILE_INFORMATION snapshot.
 typedef struct { u32 lo, hi; } FileTicks;
@@ -104,6 +154,14 @@ extern u16 wxe_uppercase(u16);
 enum { PATH_CAP = 4096, BLOCK = 65536 };
 DISPATCH_IMPORT u32 __stdcall GetModuleFileNameW(uintptr_t, u16 *, u32);
 DISPATCH_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+
+int WIN(PathFileExistsW, 4) PathFileExistsW(const u16 *path) {
+    return path && *path && GetFileAttributesW(path) != UINT32_MAX;
+}
+int WIN(PathIsDirectoryW, 4) PathIsDirectoryW(const u16 *path) {
+    u32 attrs = path && *path ? GetFileAttributesW(path) : UINT32_MAX;
+    return attrs != UINT32_MAX && (attrs & 0x10);
+}
 
 typedef struct {
     u16 directory[PATH_CAP], candidate[PATH_CAP], full[PATH_CAP];
@@ -463,5 +521,43 @@ long WIN(PathCchCanonicalize, 12) PathCchCanonicalize(u16 *out, size_t capacity,
 too_long:
     out[0] = 0;
     return 0x800700ceu;
+}
+#endif
+
+#include "profile_write.h"
+
+#ifndef _M_IX86
+DISPATCH_IMPORT int *_errno(void);
+
+int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags) {
+    if (!from) {
+        SetLastError(87);
+        return 0;
+    }
+    u16 *paths = HeapAlloc(GetProcessHeap(), 0, 2 * PATH_CAP * sizeof(u16));
+    if (!paths) {
+        SetLastError(8);
+        return 0;
+    }
+    u16 *dest = to ? paths + PATH_CAP : NULL;
+    int ok = MultiByteToWideChar(0, 0, from, -1, paths, PATH_CAP) &&
+             (!to || MultiByteToWideChar(0, 0, to, -1, dest, PATH_CAP)) &&
+             MoveFileExW(paths, dest, flags);
+    u32 error = GetLastError();
+    HeapFree(GetProcessHeap(), 0, paths);
+    SetLastError(error);
+    return ok;
+}
+
+__declspec(dllexport) int remove(const char *path) {
+    u16 name[1024];
+    if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {
+        *_errno() = 22;
+        return -1;
+    }
+    if (DeleteFileW(name)) return 0;
+    u32 error = GetLastError();
+    *_errno() = error == 2 || error == 3 ? 2 : error == 87 ? 22 : 13;
+    return -1;
 }
 #endif

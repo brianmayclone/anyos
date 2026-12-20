@@ -45,6 +45,14 @@ fn valid_path(name: &str) -> Option<&str> {
 /// contain directories and regular files only, plus GNU long-name records.
 pub(crate) fn visit(
     deb: &[u8],
+    entry: impl FnMut(&str, &TarEntry, &mut XzReader<'_>) -> Option<()>,
+) -> Option<()> {
+    visit_data(deb, true, entry)
+}
+
+pub(crate) fn visit_data(
+    deb: &[u8],
+    vendor: bool,
     mut entry: impl FnMut(&str, &TarEntry, &mut XzReader<'_>) -> Option<()>,
 ) -> Option<()> {
     let mut input = XzReader::new(ar_entry(deb, "data.tar.xz")?, 64 * 1024 * 1024)?;
@@ -84,18 +92,18 @@ pub(crate) fn visit(
             b'5' if size == 0 && file.name == "./" && long_name.is_none() => {}
             // Never install updater scripts. The CLI link is created and
             // verified independently from the pinned package metadata.
-            b'5' if size == 0
+            b'5' if vendor && size == 0
                 && long_name.is_none()
                 && matches!(file.name.as_str(), "./etc/" | "./etc/cron.daily/") => {}
             b'0' | 0
-                if long_name.is_none()
+                if vendor && long_name.is_none()
                     && file.name == "./etc/cron.daily/slack"
                     && size <= 65536 =>
             {
                 let mut skip = alloc::vec![0; size];
                 input.read_exact(&mut skip)?;
             }
-            b'2' if size == 0 && long_name.is_none() && file.name == "./usr/bin/slack" => {}
+            b'2' if vendor && size == 0 && long_name.is_none() && file.name == "./usr/bin/slack" => {}
             b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
                 let name = long_name.take().unwrap_or_else(|| file.name.clone());
                 entry(valid_path(&name)?, &file, &mut input)?;

@@ -191,9 +191,14 @@ der Zeilennummer. Nach dem Beenden der VM mit
 `python3 tests/audio/playback.py --wxe-result build/pcm.wav` beide
 Kanäle auf Frequenz, Dauer, Aussetzer und Übersteuerung prüfen.
 
-Unterstützt werden ein waveOut-Gerät pro Prozess, Stereo-PCM mit 16 Bit
-bei 48 kHz, Polling und CALLBACK_EVENT. Das Programm prüft Polling,
-zwei aufeinanderfolgende Puffer, Formatabfrage, Fehlercodes und Freigabe.
+WXE mischt bis zu 16 waveOut-Streams pro Prozess. Der Mixer nimmt
+16-Bit-PCM mit einem oder zwei Kanälen von 8 bis 48 kHz entgegen und
+gibt Stereo mit 48 kHz aus. Eine zweite, stumme Monospur mit 22.050 Hz
+prüft die parallele Wiedergabe und die Freigabe des zweiten Handles.
+WXE unterstützt Polling, CALLBACK_EVENT und CALLBACK_FUNCTION. Das Programm
+prüft die Gerätebeschreibung, die Formatabfrage, Fehlercodes und Freigabe.
+Es prüft außerdem die Reihenfolge der Rückrufe beim Öffnen, nach jedem
+der beiden Puffer und beim Schließen sowie den Status der Puffer.
 
 ## Parallele Wiedergabe mit LXE und WXE
 

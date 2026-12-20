@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 
 use crate::theme::COLOR_TRANSPARENT;
 use crate::types::Icon;
+use crate::sampling::{sample, Span};
 use crate::raster::{alpha_blend, coverage};
 
 pub struct Framebuffer {
@@ -151,14 +152,16 @@ impl Framebuffer {
         let x1 = w.min((self.stride as i32 - x).max(0) as u32);
         let y0 = (-y).max(0) as u32;
         let y1 = h.min((self.rows as i32 - y).max(0) as u32);
-        let sx = (icon.width << 16) / w;
-        let sy = (icon.height << 16) / h;
+        let exact = w == icon.width && h == icon.height;
         for dy in y0..y1 {
-            let from = ((dy * sy + sy / 2) >> 16) * icon.width;
+            let row = Span::new(dy, icon.height, h);
             let to = (y + dy as i32) as u32 * self.stride;
             for dx in x0..x1 {
-                let col = (dx * sx + sx / 2) >> 16;
-                let mut pixel = icon.pixels[(from + col) as usize];
+                let mut pixel = if exact {
+                    icon.pixels[(dy * w + dx) as usize]
+                } else {
+                    sample(&icon.pixels, icon.width, Span::new(dx, icon.width, w), row)
+                };
                 if ghost { pixel = (pixel & 0xFFFFFF) | ((pixel >> 25) << 24); }
                 let dest = &mut self.pixels[(to + (x + dx as i32) as u32) as usize];
                 *dest = alpha_blend(pixel, *dest);

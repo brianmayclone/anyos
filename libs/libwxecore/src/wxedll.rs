@@ -175,6 +175,24 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         return ExportKind::Code(nt_syscall_stub(id));
     }
 
+    // Keep CRT aliases, COM and both Win32 heap entry points interoperable.
+    // cmd routes also reach this function without a rootfs manifest.
+    let pool = match route {
+        "win32:heap:alloc" | "rtl:heap:alloc" => Some("PoolHeapAlloc"),
+        "win32:heap:free" | "rtl:heap:free" => Some("PoolHeapFree"),
+        "win32:heap:realloc" | "rtl:heap:realloc" => Some("PoolHeapRealloc"),
+        "win32:heap:block-size" => Some("PoolSize"),
+        "win32:local-free" => Some("PoolLocalFree"),
+        "ucrt:malloc" => Some("PoolAlloc"),
+        "ucrt:realloc" => Some("PoolRealloc"),
+        "ucrt:free" => Some("PoolFree"),
+        "ucrt:calloc" => Some("PoolCalloc"),
+        _ => None,
+    };
+    if let Some(function) = pool {
+        return ExportKind::Forward(format!("wxegdi.{}", function));
+    }
+
     let code = match route {
         "win32:unsupported" => return_u32(0x80004001),
         "win32:file:move-ex" => priv_syscall_stub(0x02a8),
@@ -182,6 +200,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:pseudo:process" => return_i64(-1),
         "win32:pseudo:thread" => return_i64(-2),
         "win32:process:open" => priv_syscall_stub(0x02dc),
+        "win32:process:self-query" => {
+            let mut code = vec![0xba, 1, 0, 0, 0]; // mov edx, 1 (current identity only)
+            code.extend(priv_syscall_stub(0x02dd));
+            code
+        }
         "win32:process:id" => {
             // GetProcessId has one argument. Select PID mode regardless of
             // the caller's volatile RDX value.
@@ -258,6 +281,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:pointer" => raw_syscall_stub(0x0267),
         "win32:file:size-ex" => raw_syscall_stub(0x0109),
         "win32:file:pointer-ex" => raw_syscall_stub(0x010a),
+        "win32:file:final-path-w" => priv_syscall_stub(0x030a),
+        "win32:file:logical-drives" => priv_syscall_stub(0x030b),
         "win32:file:type" => priv_syscall_stub(0x0290),
         "win32:file:symbolic-link-w" => priv_syscall_stub(0x02da),
         "win32:file:hard-link-w" => priv_syscall_stub(0x02d3),
@@ -317,9 +342,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:fls:get" => priv_syscall_stub(0x0285),
         "win32:fls:set" => priv_syscall_stub(0x0286),
         "win32:tls:alloc" => priv_syscall_stub(0x0275),
-        "win32:tls:free" => priv_syscall_stub(0x0276),
-        "win32:tls:get" => priv_syscall_stub(0x0277),
-        "win32:tls:set" => priv_syscall_stub(0x0278),
+        "win32:tls:free" => crt_leaf(name),
+        "win32:tls:get" => crt_leaf(name),
+        "win32:tls:set" => crt_leaf(name),
         "win32:thread:disable-calls" => priv_syscall_stub(0x028d),
         "win32:thread:create" => crt_leaf("CreateThread"),
         "win32:module:free" => raw_syscall_stub(0x02fe),
@@ -327,6 +352,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:thread:exit" => crt_leaf("ExitThread"),
         "win32:thread:open" => priv_syscall_stub(0x02c5),
         "win32:thread:resume" => priv_syscall_stub(0x027b),
+        "win32:thread:get-information" => priv_syscall_stub(0x0307),
+        "win32:thread:set-information" => priv_syscall_stub(0x0308),
+        "win32:thread:yield" => priv_syscall_stub(0x0309),
         "win32:thread:get-priority" => priv_syscall_stub(0x027d),
         "win32:thread:set-priority" => priv_syscall_stub(0x027e),
         "win32:cv:init" => crt_leaf("InitializeSRWLock"),
@@ -342,12 +370,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:rmdir" => raw_syscall_stub(0x02b4),
         "win32:file:delete-w" => raw_syscall_stub(0x029a),
         "win32:file:replace-w" => raw_syscall_stub(0x029b),
-        "win32:local-free" => {
-            let mut code = Vec::new();
-            append_syscall(&mut code, 0x0201);
-            code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // LocalFree returns NULL on success
-            code
-        }
         "crt:find-first" => priv_syscall_stub(0x0268),
         "crt:find-first-w" => priv_syscall_stub(0x0269),
         "crt:find-next" => priv_syscall_stub(0x026a),
@@ -362,44 +384,39 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:memory:protect" => virtual_protect_stub(),
         "win32:heap:create" | "win32:heap:process" => return_u32(1),
         "win32:heap:destroy" => return_u32(1),
-        // HeapAlloc(heap, flags, size): size is the 3rd Win64 arg (r8).
-        "win32:heap:alloc" => priv_syscall_from_r8(0x0200),
-        // HeapReAlloc(heap, flags, ptr, size): ptr=r8 -> a1, size=r9 -> a2.
-        "win32:heap:realloc" => heap_realloc_win_stub(),
-        // HeapFree(heap, flags, ptr): ptr=r8.
-        "win32:heap:free" => priv_syscall_from_r8(0x0201),
-        // HeapSize and _msize translate errors separately in wxegdi.
-        "win32:heap:block-size" => priv_syscall_stub(0x0203),
+        // The small-block arena lives in wxegdi. Its overflow and large
+        // allocations call these non-forwarded kernel heap services.
+        "raw:alloc" => priv_syscall_stub(0x0200),
+        "raw:free" => priv_syscall_stub(0x0201),
+        "raw:realloc" => priv_syscall_stub(0x0202),
+        "raw:size" => priv_syscall_stub(0x0203),
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
         "win32:global-atom" => priv_syscall_stub(0x02c3),
         "win32:restart-list" => priv_syscall_stub(0x02c4),
-        // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
         "crt:leaf" | "rtl:version" => crt_leaf(name),
         "crt:wgetmainargs" => getmainargs(true),
         "crt:getmainargs" => getmainargs(false),
         "crt:vfprintf" => priv_syscall_stub(0x0234),
         "crt:ftime64" => priv_syscall_stub(0x0296),
         "win32:guid:create" => priv_syscall_stub(0x029d),
+        "win32:net:inet" => priv_syscall_stub(0x0306),
         "win32:net:lookup" => priv_syscall_stub(0x02a1),
         "win32:net:info" => priv_syscall_stub(0x02ae),
         "win32:resource:find" => priv_syscall_stub(0x02a2),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
         "win32:security:principal" => priv_syscall_stub(0x02aa),
         "win32:security:random" => priv_syscall_stub(0x02af),
+        "win32:system:affinity" => priv_syscall_stub(0x02ef),
         "win32:system:memory" => priv_syscall_stub(0x02b0),
         "win32:audio:playback" => priv_syscall_stub(0x02e4),
         "win32:security:local-user" => priv_syscall_stub(0x02ab),
         "win32:security:local-host" => priv_syscall_stub(0x02ac),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
-        "ucrt:malloc" => priv_syscall_stub(0x0200),
-        "ucrt:free" => priv_syscall_stub(0x0201),
-        "ucrt:realloc" => priv_syscall_stub(0x0202),
-        "ucrt:calloc" => calloc_stub(),
-        "ucrt:memcpy" => priv_syscall_stub(0x0250),
-        "ucrt:memmove" => priv_syscall_stub(0x0251),
-        "ucrt:memset" => priv_syscall_stub(0x0252),
-        "ucrt:memcmp" => priv_syscall_stub(0x0253),
+        "ucrt:memcpy" => crt_leaf("memcpy"),
+        "ucrt:memmove" => crt_leaf("memmove"),
+        "ucrt:memset" => crt_leaf("memset"),
+        "ucrt:memcmp" => crt_leaf("memcmp"),
         "ucrt:initterm" => initterm_stub(false),
         "ucrt:initterm-e" => initterm_stub(true),
         "ucrt:errno-ptr" => return_u64(WXE_ERRNO_ADDR),
@@ -441,6 +458,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:class:atom" => raw_syscall_stub(libwxeui::WINDOW_CLASS_ATOM),
         "wxe-ui:tray:notify" => raw_syscall_stub(libwxeui::NOTIFY_ICON),
         "wxe-ui:control:pixels" => raw_syscall_stub(libwxeui::CONTROL_PIXELS),
+        "wxe-ui:control:reparent" => raw_syscall_stub(libwxeui::REPARENT_CHILD),
         "wxe-ui:control:font" => raw_syscall_stub(libwxeui::FONT_SIZE),
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
         "wxe-ui:window:progress" => raw_syscall_stub(libwxeui::WINDOW_PROGRESS),
@@ -473,6 +491,18 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:pointer:devices" => raw_syscall_stub(libwxeui::POINTER_DEVICES),
         "anyui:pointer:register" => raw_syscall_stub(libwxeui::POINTER_REGISTER),
         "anyui:gpu:fill" => raw_syscall_stub(libwxeui::GPU_FILL),
+        "anyui:gpu:venus-caps" => raw_syscall_stub(libwxeui::VENUS_CAPS),
+        "anyui:gpu:venus-open" => raw_syscall_stub(libwxeui::VENUS_OPEN),
+        "anyui:gpu:venus-version" => raw_syscall_stub(libwxeui::VENUS_VERSION),
+        "anyui:gpu:venus-devices" => raw_syscall_stub(libwxeui::VENUS_DEVICES),
+        "anyui:gpu:venus-test-queue" => raw_syscall_stub(libwxeui::VENUS_TEST_QUEUE),
+        "anyui:gpu:venus-map" => raw_syscall_stub(libwxeui::VENUS_MAP),
+        "anyui:gpu:venus-memory" => raw_syscall_stub(libwxeui::VENUS_MEMORY),
+        "anyui:gpu:venus-export" => raw_syscall_stub(libwxeui::VENUS_EXPORT),
+        "anyui:gpu:venus-import" => raw_syscall_stub(libwxeui::VENUS_IMPORT),
+        "anyui:gpu:venus-semaphore" => raw_syscall_stub(libwxeui::VENUS_SEMAPHORE),
+        "anyui:gpu:venus-control" => raw_syscall_stub(libwxeui::VENUS_CONTROL),
+        "anyui:gpu:virgl" => raw_syscall_stub(libwxeui::VIRGL_OPEN),
         "anyui:session:register" => raw_syscall_stub(libwxeui::SESSION_REGISTER),
         "anyui:session:unregister" => raw_syscall_stub(libwxeui::SESSION_UNREGISTER),
         "anyui:session:register-ex" => raw_syscall_stub(libwxeui::SESSION_REGISTER_EX),
@@ -498,6 +528,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
         "wxe-ui:display:insets" => raw_syscall_stub(libwxeui::PRIMARY_INSETS),
+        "wxe-ui:window:client-frame" => raw_syscall_stub(libwxeui::CLIENT_FRAME),
         "wxe-ui:display:color" => raw_syscall_stub(libwxeui::SYSTEM_COLOR),
         // Match the effective DOUBLE_CLICK_MS in libanyui's event loop.
         "anyui:profile:double-click-time" => return_u32(400),
@@ -519,6 +550,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:update-region" => raw_syscall_stub(libwxeui::UPDATE_REGION),
         "anyui:window:validate" => raw_syscall_stub(libwxeui::VALIDATE_RECT),
         "anyui:window:async-key-state" => raw_syscall_stub(libwxeui::ASYNC_KEY_STATE),
+        "anyui:window:map-key" => raw_syscall_stub(libwxeui::MAP_VIRTUAL_KEY),
         "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
         "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),
         "wxe-ui:window:cursor-visible" => raw_syscall_stub(libwxeui::WINDOW_CURSOR),
@@ -537,16 +569,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:pseudo:desktop-window" => return_u32(1),
         _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlGetCurrentPeb" => {
             return_u64(WXE_PEB_BASE)
-        }
-        // RtlAllocateHeap(heap, flags, size): size is the 3rd arg (r8).
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlAllocateHeap" => {
-            priv_syscall_from_r8(0x0200)
-        }
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlReAllocateHeap" => {
-            heap_realloc_win_stub()
-        }
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlFreeHeap" => {
-            priv_syscall_from_r8(0x0201)
         }
         _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name.starts_with("Rtl") => return_u32(0),
         _ => return_u32(0),
@@ -692,8 +714,11 @@ fn load_library_stub(id: u32) -> Vec<u8> {
         0x48, 0x83, 0xec, 0x38, // sub rsp, 56
         0x48, 0x89, 0x4c, 0x24, 0x28, // preserve name across dependency callbacks
     ];
+    // A dependency initializer may clobber volatile R8 (LoadLibraryExW flags).
+    code.extend_from_slice(&[0x4c, 0x89, 0x44, 0x24, 0x30]); // mov [rsp+48], r8
     let retry = code.len();
     code.extend_from_slice(&[
+        0x4c, 0x8b, 0x44, 0x24, 0x30, // mov r8, [rsp + 48]
         0x48, 0x8b, 0x4c, 0x24, 0x28, // mov rcx, [rsp + 40]
         0x4c, 0x8d, 0x4c, 0x24, 0x20, // lea r9, [rsp + 32]
         0x49, 0xc7, 0x01, 0, 0, 0, 0, // mov qword [r9], 0
@@ -730,40 +755,6 @@ fn raw_syscall_stub(id: u32) -> Vec<u8> {
 /// a2/a3/a4, and stack args are read by the kernel via `stack_arg`.
 fn priv_syscall_stub(id: u32) -> Vec<u8> {
     raw_syscall_stub(id)
-}
-
-/// `mov r10, r8; mov eax, id; syscall; ret` — for Win32 calls whose meaningful
-/// argument is the 3rd one (e.g. HeapAlloc/HeapFree/HeapSize: the pointer/size).
-fn priv_syscall_from_r8(id: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4D, 0x89, 0xC2]); // mov r10, r8
-    out.push(0xB8);
-    out.extend_from_slice(&id.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]); // syscall; ret
-    out
-}
-
-/// HeapReAlloc(heap, flags, ptr=r8, size=r9): a1=ptr, a2=size.
-fn heap_realloc_win_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4D, 0x89, 0xC2]); // mov r10, r8  (ptr)
-    out.extend_from_slice(&[0x4C, 0x89, 0xCA]); // mov rdx, r9  (size)
-    out.push(0xB8);
-    out.extend_from_slice(&0x0202u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
-}
-
-/// calloc(n=rcx, size=rdx): pass the product as a1 (mmap zeroes the block).
-fn calloc_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x48, 0x89, 0xC8]); // mov rax, rcx
-    out.extend_from_slice(&[0x48, 0x0F, 0xAF, 0xC2]); // imul rax, rdx
-    out.extend_from_slice(&[0x49, 0x89, 0xC2]); // mov r10, rax
-    out.push(0xB8);
-    out.extend_from_slice(&0x0200u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
 }
 
 /// _initterm(first=rcx, last=rdx) / _initterm_e: call each non-null function
@@ -1050,14 +1041,36 @@ fn build_export_section(
     let eat_off = 40usize;
     // Keep names sorted while reserving the documented import ordinals.
     // The PE ordinal base is one, so the EAT slot is ordinal minus one.
-    let reserved = [("shell32.dll", "SHCreateDirectory", 164usize),
-                    ("comctl32.dll", "LoadIconWithScaleDown", 380usize)]
-        .iter()
-        .find(|(dll, _, _)| dll_name.eq_ignore_ascii_case(dll))
-        .and_then(|(_, name, slot)| {
-            exports.iter().position(|e| e.name == *name).map(|original| (original, *slot))
-        });
-    let functions = reserved.map_or(n, |(_, slot)| n.max(slot + 1));
+    // SHELL32 callers also import private helpers by ordinal. Never let a
+    // missing helper resolve to a sorted name with a different signature.
+    let shell = dll_name.eq_ignore_ascii_case("shell32.dll");
+    let mut slots: Vec<usize> = (0..n).collect();
+    if shell {
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "ILFindLastID" => 16,
+                "ILRemoveLastID" => 17,
+                "ILClone" => 18,
+                "ILCloneFirst" => 19,
+                "ILCombine" => 25,
+                "ILGetSize" => 152,
+                "ILGetNext" => 153,
+                "ILFree" => 155,
+                "SHCreateDirectory" => 165,
+                "IsUserAnAdmin" => 680,
+                _ => 4096 + idx,
+            } - 1;
+        }
+    } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
+        if let Some(idx) = exports.iter().position(|e| e.name == "LoadIconWithScaleDown") {
+            if n > 380 {
+                slots.swap(idx, 380);
+            } else {
+                slots[idx] = 380;
+            }
+        }
+    }
+    let functions = slots.iter().max().map_or(0, |slot| *slot + 1);
     let name_ptrs_off = eat_off + functions * 4;
     let ordinals_off = name_ptrs_off + n * 4;
     let mut edata = vec![0u8; ordinals_off + n * 2];
@@ -1083,11 +1096,7 @@ fn build_export_section(
     put_u32(&mut edata, 36, edata_rva + ordinals_off as u32);
 
     for (idx, rva) in function_rvas.iter().enumerate() {
-        let slot = match reserved {
-            Some((original, slot)) if idx == original => slot,
-            Some((original, slot)) if idx == slot => original,
-            _ => idx,
-        };
+        let slot = slots[idx];
         put_u32(&mut edata, eat_off + slot * 4, *rva);
         put_u32(
             &mut edata,

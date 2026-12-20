@@ -188,4 +188,80 @@ USP_EXPORT ScriptGetFontFeatureTags(Handle dc, Object **cache, const UspAnalysis
                                     uint32_t *tags, int *count) {
     return usp_get_tags(dc, cache, a, script, lang, 2, capacity, tags, count);
 }
+
+// Simple horizontal scripts using the same installed face and advances as
+// GetGlyphIndicesW and GetCharABCWidthsI. Each cluster starts at a UTF-16
+// code point and shares its index with following combining marks.
+typedef struct { uint16_t visual, reserved; } UspGlyph;
+typedef struct { int x,y; } UspOffset;
+static Hr usp_run(Handle dc, Object **cache, const UspAnalysis *a,
+                  const int *lengths, int ranges, int chars) {
+    if (!a || ranges < 0 || chars < 1 || chars > 65535 ||
+        (ranges && !lengths) || ranges > chars) return BAD_ARG;
+    int left = chars;
+    for (int i = 0; i < ranges; ++i) {
+        if (lengths[i] < 0 || lengths[i] > left) return BAD_ARG;
+        left -= lengths[i];
+    }
+    if (ranges && left) return BAD_ARG;
+    if ((a->flags & 0x400) || (a->flags & 1023) >= sizeof usp_tags / sizeof *usp_tags)
+        return USP_NO_FONT;
+    return usp_cache(dc, cache);
+}
+USP_EXPORT ScriptShapeOpenType(Handle dc, Object **cache, UspAnalysis *a, unsigned script,
+        unsigned lang, const int *lengths, const void *properties, int ranges,
+        const uint16_t *text, int chars, int capacity, uint16_t *clusters, uint16_t *props,
+        uint16_t *glyphs, UspGlyph *attrs, int *count) {
+    (void)script; (void)lang; (void)properties;
+    if (!text || !count || capacity < 0 || !clusters || !props || !glyphs || !attrs) return BAD_ARG;
+    *count = 0;
+    Hr hr = usp_run(dc, cache, a, lengths, ranges, chars);
+    if (hr) return hr;
+    int n = 0;
+    for (int i = 0; i < chars;) {
+        if (n == capacity) return NO_MEMORY;
+        uint16_t c = text[i];
+        unsigned cp = c;
+        int pair = c >= 0xd800 && c <= 0xdbff && i + 1 < chars &&
+                   text[i+1] >= 0xdc00 && text[i+1] <= 0xdfff;
+        if (pair) cp = 0x10000 + (c - 0xd800) * 1024 + text[i+1] - 0xdc00;
+        int mark = i && usp_mark(c);
+        clusters[i] = mark ? clusters[i-1] : n;
+        props[i] = !pair && !mark;
+        if (pair) { clusters[i+1] = n; props[i+1] = 0; }
+        glyphs[n] = dw_glyph_index(cp);
+        attrs[n] = (UspGlyph){(mark ? 0x60 : 0x10) | (usp_space(c) ? 4 : 2), 0};
+        ++n;
+        i += 1 + pair;
+    }
+    *count = n;
+    return 0;
+}
+USP_EXPORT ScriptPlaceOpenType(Handle dc, Object **cache, UspAnalysis *a, unsigned script,
+        unsigned lang, const int *lengths, const void *properties, int ranges,
+        const uint16_t *text, const uint16_t *clusters, const uint16_t *props, int chars,
+        const uint16_t *glyphs, const UspGlyph *attrs, int n, int *advance,
+        UspOffset *offset, GdiABC *abc) {
+    (void)script; (void)lang; (void)properties;
+    if (!text || !clusters || !props || !glyphs || !attrs || !advance || !offset ||
+        n <= 0 || n > 65535) return BAD_ARG;
+    Hr hr = usp_run(dc, cache, a, lengths, ranges, chars);
+    if (hr) return hr;
+    if (!dc) return USP_PENDING;
+    int em = wxe_font_height(GetCurrentObject(dc, 6));
+    if (em <= 0) return BAD_ARG;
+    int64_t total = 0;
+    int first = 0, last = 0;
+    for (int i = 0; i < n; ++i) {
+        if (glyphs[i] >= dw_glyph_count(NULL)) return BAD_ARG;
+        const DwGlyph *g = dw_glyphs + glyphs[i];
+        advance[i] = attrs[i].visual & 0x40 ? 0 : glyph_pixels(g->width, em);
+        offset[i] = (UspOffset){0,0};
+        if (!i) first = glyph_pixels(g->left, em);
+        last = advance[i] - glyph_pixels(g->left, em) - glyph_pixels(g->xmax - g->xmin, em);
+        total += advance[i];
+    }
+    if (abc) *abc = (GdiABC){first, total > first + last ? total - first - last : 0, last};
+    return 0;
+}
 #undef USP_EXPORT

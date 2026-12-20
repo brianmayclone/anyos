@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+#include <stddef.h>
+#include <stdint.h>
+typedef uint32_t U;
+typedef uintptr_t H;
+typedef uint16_t W;
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API H GetModuleHandleA(const char *);
+API W RegisterClassExW(const void *);
+API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
+API H DefWindowProcW(H, U, H, H);
+API H SendMessageW(H, U, H, H);
+API int DestroyWindow(H);
+API int ShowWindow(H, int);
+API int GetClientRect(H, int *);
+API int GetWindowRect(H, int *);
+API int AdjustWindowRectEx(int *, U, int, U);
+API int SetWindowPos(H, H, int, int, int, int, U);
+API int SetWindowLongW(H, int, int);
+API int GetWindowLongW(H, int);
+API int GetSystemMetrics(int);
+API int ClientToScreen(H, int *);
+API int ScreenToClient(H, int *);
+API int GetMessageW(void *, H, U, U);
+API H GetDC(H);
+API int ReleaseDC(H, H);
+
+static H __stdcall proc(H hwnd, U message, H w, H l) {
+    return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
+}
+API H LoadLibraryA(const char *);
+API void *GetProcAddress(H, const char *);
+API H WindowFromDC(H);
+API int ChoosePixelFormat(H, const void *);
+API int DescribePixelFormat(H, int, U, void *);
+API int SetPixelFormat(H, int, const void *);
+API int GetPixelFormat(H);
+API int SwapBuffers(H);
+API U GetPixel(H, int, int);
+API void Sleep(U);
+API void OutputDebugStringA(const char *);
+int _fltused;
+
+static void check_size(H h, int *frame, int width, int height) {
+    int r[4], p[2] = {6, 9};
+    if (!GetClientRect(h, r) || r[0] || r[1] || r[2] != width || r[3] != height)
+        ExitProcess(15);
+    if (!GetWindowRect(h, r) || r[0] != 50 || r[1] != 60 ||
+        r[2] != 50 + width + frame[2] - frame[0] ||
+        r[3] != 60 + height + frame[3] - frame[1])
+        ExitProcess(16);
+    if (!ClientToScreen(h, p) || p[0] != 56 - frame[0] || p[1] != 69 - frame[1] ||
+        !ScreenToClient(h, p) || p[0] != 6 || p[1] != 9)
+        ExitProcess(17);
+    H msg[8];
+    do {
+        if (GetMessageW(msg, h, 0, 0) <= 0) ExitProcess(18);
+    } while ((U)msg[1] != 5); // WM_SIZE
+    if ((U)msg[3] != ((U)width | (U)height << 16)) ExitProcess(19);
+}
+
+void mainCRTStartup(void) {
+    H module = GetModuleHandleA(NULL);
+    H driver = LoadLibraryA("opengl32.dll");
+    if (!driver)
+        ExitProcess(1);
+    H (*create)(H) = GetProcAddress(driver, "wglCreateContext");
+    int (*current)(H, H) = GetProcAddress(driver, "wglMakeCurrent");
+    int (*release)(H) = GetProcAddress(driver, "wglDeleteContext");
+    void (*color)(float, float, float, float) = GetProcAddress(driver, "glClearColor");
+    void (*clear)(U) = GetProcAddress(driver, "glClear");
+    void (*readback)(int, int, int, int, U, U, void *) = GetProcAddress(driver, "glReadPixels");
+    if (!create || !current || !release || !color || !clear || !readback)
+        ExitProcess(2);
+    H wc[10] = {80 | ((H)0x20 << 32), (H)proc, 0, module, 0, 0, 0, 0, (H)L"WXEGL", 0};
+    W atom = RegisterClassExW(wc);
+    const U style = 0x10cf0000;
+    int frame[4] = {0, 0, 0, 0};
+    if (!AdjustWindowRectEx(frame, style, 0, 0)) ExitProcess(14);
+    int w = 320 + frame[2] - frame[0], height = 200 + frame[3] - frame[1];
+    H h = CreateWindowExW(0, atom, L"WXE OpenGL", style, 50, 60, w + 40, height + 40, 0, 0, module, 0);
+    check_size(h, frame, 360, 240);
+    if (!SetWindowPos(h, 0, 0, 0, w, height, 6)) ExitProcess(20);
+    check_size(h, frame, 320, 200);
+    H dc = GetDC(h);
+    if (!atom || !h || !dc || WindowFromDC(dc) != h)
+        ExitProcess(3);
+    static unsigned char pfd[40] = {40, 0, 1, 0, 0x25, 0, 0, 0, 0, 24};
+    int format = ChoosePixelFormat(dc, pfd);
+    if (format <= 0) ExitProcess(4);
+    if (DescribePixelFormat(dc, format, sizeof pfd, pfd) < format)
+        ExitProcess(5);
+    if (!SetPixelFormat(dc, format, pfd)) ExitProcess(6);
+    if (GetPixelFormat(dc) != format) ExitProcess(7);
+    H rc = create(dc);
+    if (!rc) ExitProcess(8);
+    if (!current(dc, rc)) ExitProcess(9);
+    const char *(*get_string)(U) = GetProcAddress(driver, "glGetString");
+    const char *renderer = get_string ? get_string(0x1f01) : NULL;
+    if (!renderer || !*renderer) ExitProcess(26);
+    OutputDebugStringA(renderer);
+    color(0.0f, 0.5f, 1.0f, 1.0f);
+    clear(0x4000);
+    unsigned char rgba[4] = {0};
+    readback(8, 8, 1, 1, 0x1908, 0x1401, rgba);
+    if (rgba[0] || rgba[1] < 127 || rgba[1] > 128 || rgba[2] != 255) ExitProcess(10);
+    if (!SwapBuffers(dc)) ExitProcess(11);
+    U pixel = GetPixel(dc, 8, 8);
+    if (pixel != 0xff8000 && pixel != 0xff7f00) ExitProcess(13);
+    Sleep(4000);
+
+    // SDL enters desktop fullscreen by replacing its top-level frame,
+    // then placing the popup at the complete monitor rectangle.
+    int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+    const U popup = 0x90000000;
+    if ((U)SetWindowLongW(h, -16, popup) != style || (U)GetWindowLongW(h, -16) != popup ||
+        !SetWindowPos(h, 0, 0, 0, sw, sh, 0x114))
+        ExitProcess(21);
+    int r[4], p[2] = {0, 0};
+    if (!GetClientRect(h, r) || r[2] != sw || r[3] != sh ||
+        !GetWindowRect(h, r) || r[0] || r[1] || r[2] != sw || r[3] != sh ||
+        !ClientToScreen(h, p) || p[0] || p[1])
+        ExitProcess(22);
+    Sleep(500);
+    // Keep the DC and GL context current throughout both transitions.
+    // A window can resize without a BeginPaint call between swaps.
+    color(1.0f, 0.0f, 0.0f, 1.0f);
+    clear(0x4000);
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff)
+        ExitProcess(27);
+    if ((U)SetWindowLongW(h, -16, style) != popup ||
+        !SetWindowPos(h, 0, 50, 60, w, height, 0x114))
+        ExitProcess(23);
+    Sleep(500);
+    if (!GetClientRect(h, r) || r[2] != 320 || r[3] != 200 ||
+        !ClientToScreen(h, p) || p[0] != 50 - frame[0] || p[1] != 60 - frame[1])
+        ExitProcess(24);
+    color(0.0f, 1.0f, 0.0f, 1.0f);
+    clear(0x4000);
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00)
+        ExitProcess(28);
+    // A clipped popup can also request monitor coverage by maximizing.
+    const U clipped = popup | 0x06000000;
+    if ((U)SetWindowLongW(h, -16, clipped) != style ||
+        !SetWindowPos(h, 0, 0, 0, 0, 0, 0x27) || !ShowWindow(h, 3) ||
+        ((U)GetWindowLongW(h, -16) & 0x81000000) != 0x81000000 ||
+        !GetClientRect(h, r) || r[2] != sw || r[3] != sh)
+        ExitProcess(29);
+    Sleep(500);
+    if (!ShowWindow(h, 9) || (U)SetWindowLongW(h, -16, style) != clipped ||
+        !SetWindowPos(h, 0, 0, 0, 0, 0, 0x27) ||
+        !GetClientRect(h, r) || r[2] != 320 || r[3] != 200)
+        ExitProcess(30);
+    if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc))
+        ExitProcess(12);
+    if (!DestroyWindow(h)) ExitProcess(25);
+    ExitProcess(0);
+}

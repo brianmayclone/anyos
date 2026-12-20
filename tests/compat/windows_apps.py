@@ -2,16 +2,18 @@
 """Exercise externally supplied GUI PE32+ programs in offline anyOS snapshots."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
-import shutil
 import socket
 import struct
 import subprocess
 import tempfile
 import time
+import zipfile
 
 from PIL import Image, ImageChops
+from common_base import overlay
 from run import Guest, check
 
 APPS = ("notepad", "wordpad", "calculator", "minipaint")
@@ -38,7 +40,7 @@ def build_probe(work, dest):
     imports = {
         "kernel32": ("GetCommandLineW GetStdHandle WriteFile ReadFile CreateFileW "
                      "GetFileSize CloseHandle SetEndOfFile WideCharToMultiByte MultiByteToWideChar "
-                     "ExitProcess"),
+                     "LoadLibraryA GetProcAddress ExitProcess"),
         "ucrtbase": "__p___argc __p___argv __p___wargv",
         "ntdll": "NtCreateFile",
     }
@@ -58,50 +60,66 @@ def build_probe(work, dest):
                     f"/out:{dest}", obj, *libraries], check=True)
 
 
+DRIVE_C = "System/var/wxe/drive_c"
+PROBE_PATH = f"{DRIVE_C}/Program Files/Document Test/input/probe.exe"
+
+
+def stage_document_paths(root, work):
+    dest = root / PROBE_PATH
+    dest.parent.mkdir(parents=True)
+    build_probe(work, dest)
+    drive = root / DRIVE_C
+    (drive / "sample.rtf").write_bytes(br"{\rtf1\ansi Document path test}")
+    with zipfile.ZipFile(drive / "sample.docx", "w") as archive:
+        archive.writestr("[Content_Types].xml",
+                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                         '</Types>')
+        archive.writestr("_rels/.rels",
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                         '</Relationships>')
+        archive.writestr("word/document.xml",
+                         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Document path test</w:t></w:r></w:p></w:body></w:document>')
+
+
 def image(args, work, apps):
-    build = args.build
+    base = (args.base or args.build / "common-base/current").resolve(strict=True)
+    print("Shared baseline", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
-        root = Path(tmp) / "sysroot"
-        shutil.copytree(build / "sysroot", root, symlinks=True)
-        check(not (root / "System").is_symlink() and not (root / "System/bin").is_symlink(),
-              "expected regular directories for System/bin in the copied sysroot")
+        root = Path(tmp) / "fixtures"
+        (root / "System/bin").mkdir(parents=True)
         for app in apps:
-            stage(getattr(args, app), root / f"System/bin/{app}.exe")
-        if "minipaint" in apps:
-            (root / "zzz.bmp").unlink(missing_ok=True)
+            dest = root / f"System/bin/{app}.exe"
+            if app == "pathprobe":
+                stage_document_paths(root, Path(tmp))
+            elif app == "openprobe":
+                subprocess.run(["bash", Path(__file__).with_name("build-pe-placement.sh"),
+                                dest, "--open"], check=True)
+            else:
+                stage(getattr(args, app), dest)
         if args.documents or args.file_dialogs:
-            # Work only in the throwaway copy. Unlink a pre-existing symlink
-            # before writing the fixture so a host path can never be followed.
-            fixture = root / "wxe.txt"
-            fixture.unlink(missing_ok=True)
-            fixture.write_bytes(b"original text")
-        if args.file_dialogs:
-            # Last file in the root picker's name order. Keep the argv test's
-            # /wxe.txt separate so both scenarios can run on one snapshot.
-            fixture = root / "zzx.txt"
-            fixture.unlink(missing_ok=True)
-            fixture.write_bytes(b"original text")
-            (root / "picked.txt").unlink(missing_ok=True)
+            (root / "wxe.txt").write_bytes(b"original text")
+        if args.file_dialogs or args.open_dialog:
+            # Both editors start in the native picker's Desktop folder.
+            (root / "Desktop").mkdir()
+            (root / "Desktop/zzx.txt").write_bytes(b"original text")
         if args.wide_documents:
             fixture = root / "big.txt"
-            fixture.unlink(missing_ok=True)
             fixture.write_bytes(b"\xff\xfe" + ("Grüße Welt\r\n" * 600).encode("utf-16le"))
         if args.guard_documents:
             fixture = root / "long.txt"
-            fixture.unlink(missing_ok=True)
             fixture.write_bytes(bytes(97 + i % 26 for i in range(65537)))
             fixture = root / "rich.rtf"
-            fixture.unlink(missing_ok=True)
             fixture.write_bytes(br"{\rtf1\ansi Protected \b content\b0.}")
         if args.guard_documents or args.wide_documents:
             build_probe(Path(tmp), root / "System/bin/wxetest.exe")
-        disk = work / "windows.img"
-        with (work / "mkimage.log").open("w") as log:
-            subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
-                            build / "bootx64.efi", "--kernel",
-                            build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                            "--output", disk, "--image-size", "4096", "--sysroot", root],
-                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        disk = work / "windows.qcow2"
+        files = [(Path(src), dst) for src, dst in args.put]
+        files.extend((f, "/" + f.relative_to(root).as_posix()) for f in root.rglob("*") if f.is_file())
+        overlay(base, disk, files)
     return disk
 
 
@@ -115,17 +133,20 @@ def launch(guest, app, args=""):
     record = rb"(?:\[\d+\] wxe [^\n]*\n)*"
     pattern = (rb"first_present tid=" + record + host[1] + rb" win=" + record
                + rb"\d+ size=" + record + rb"(\d+)x(\d+)")
-    shown = re.search(pattern, guest.wait(pattern + b"|" + FINISHED, 40))
+    frame = guest.wait(pattern + b"|" + FINISHED, 40)
+    shown = re.search(pattern, frame)
     check(shown, f"{app} did not present a window")
     width, height = map(int, shown.groups())
     x, y = (1024 - width) // 2, (768 - height) // 2 + 26
+    if app in ("notepad", "wordpad"):
+        # Explicit origin, below the menu bar and native title bar.
+        x, y = 0, 24 + 26
     check(x >= 0 and y >= 0 and width > 64 and height > 64,
           f"window outside expected desktop geometry {width}x{height}")
-    # The host can present an empty canvas before WM_CREATE has finished
-    # streaming the document and focusing its edit control. Wait for the
-    # PE's GetMessage loop before issuing the first key.
-    ready = rb"wxe svc 0x0113\b"
-    check(re.search(ready, guest.wait(ready + b"|" + FINISHED, 40)),
+    # WordPad sets focus before streaming its document. Wait until the
+    # editor has entered GetMessage or started translating accelerators.
+    ready = rb"wxe svc (?:0x0132|0x0113)\b" if app in ("notepad", "wordpad") else rb"wxe svc 0x0113\b"
+    check(re.search(ready, frame) or re.search(ready, guest.wait(ready + b"|" + FINISHED, 40)),
           f"{app} did not enter its message loop")
     time.sleep(.8)
 
@@ -183,7 +204,7 @@ def check_window(guest, app):
 def verify_text(guest, app, path, expected):
     # A separate native process reads the file. Verify actual data and
     # exact length so a stale suffix after shortening cannot go unnoticed.
-    output = guest.command(f"hexdump {path}")
+    output = guest.command(f"hexdump {path.lower()}")
     check(b"|" + expected + b"|" in output
           and f"{len(expected):08X}\n".encode() in output.replace(b"\r", b""),
           f"unexpected {path} bytes after {app} save")
@@ -236,12 +257,12 @@ def check_file_dialogs(guest, app):
     # regardless of how many optional Unicode fixtures are installed.
     capture("picker-selection", ["end"])
     capture("picker-loaded", ["ret"])
-    check(b"[exfat-commit] path=/zzx.txt " not in guest.log.read_bytes()[start:],
+    check(b"[exfat-commit] path=/Desktop/zzx.txt " not in guest.log.read_bytes()[start:],
           f"{app} replaced the existing file despite default No")
     capture("picker-edited", ["end", "3", "ctrl-s"])
     close_window(guest)
-    verify_text(guest, app, "/picked.txt", b"probe")
-    verify_text(guest, app, "/zzx.txt", b"original text3")
+    verify_text(guest, app, "/Desktop/picked.txt", b"probe")
+    verify_text(guest, app, "/Desktop/zzx.txt", b"original text3")
     verify_text(guest, app, "/wxe.txt", b"original text")
     print(f"PASS {app} decline overwrite/save as/cancel open/open/edit/save", flush=True)
 
@@ -338,6 +359,35 @@ def check_rejected_document(guest, app, path, mode):
     print(f"PASS {app} rejected {path} remains intact", flush=True)
 
 
+def check_open_dialog(guest):
+    """Cancel, select the only Desktop file, then verify its bytes in the PE."""
+    guest.enter("wxe run /system/bin/openprobe.exe")
+    pattern = rb"first_present tid=\d+ win=\d+ size=784x494\b"
+    for tag in ("cancel", "select"):
+        check(re.search(pattern, guest.wait(pattern + b"|" + FINISHED, 30)),
+              f"missing FileOpenDialog for {tag}")
+        if tag == "select":
+            guest.key("end")
+        guest.screenshot(tag)
+        guest.key("esc" if tag == "cancel" else "ret")
+    wait_for_exit(guest)
+
+
+def check_document_paths(guest):
+    keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
+            "y": "z", "z": "y", ":": "shift-dot", "\\": "alt_r-minus"}
+    for extension in ("rtf", "docx"):
+        # anysh consumes one backslash before passing the tail to wxe.
+        for char in rf"wxe run -- /{PROBE_PATH} -- C:\\sample.{extension}":
+            guest.key(("shift-" if char.isupper() else "") + keys.get(char.lower(), char.lower()))
+        guest.key("ret")
+        expected = rf"C:\sample.{extension}".encode()
+        check(expected in guest.wait(re.escape(expected) + b"|" + FINISHED, 30),
+              f"PE did not open {extension} by its absolute path")
+        wait_for_exit(guest)
+        print(f"PASS absolute Windows document path ({extension})", flush=True)
+
+
 def run_app(args, disk, app):
     log = disk.with_name(f"{app}.log")
     with tempfile.TemporaryDirectory() as tmp:
@@ -347,7 +397,7 @@ def run_app(args, disk, app):
         cmd = [args.qemu, *cpu, "-m", f"{args.memory_mib}M", "-smp", "4", "-display", "none",
                "-vga", "std", "-no-reboot", "-nic", "none", "-serial", f"file:{log}",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"id=disk0,if=none,snapshot=on,format=raw,file={disk}",
+               "-drive", f"id=disk0,if=none,snapshot=on,format=qcow2,file={disk}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
                "-monitor", f"unix:{path},server=on,wait=off"]
         if app == "minipaint":
@@ -362,7 +412,7 @@ def run_app(args, disk, app):
                 sock.connect(path)
                 guest = Guest(proc, sock, log, args.tcg)
                 guest.login(False)
-                check(b"generated WXE PE DLL" in guest.command("wxe init"), "wxe init failed")
+                check(b"wxe: ready at" in guest.command("wxe setup"), "wxe setup failed")
                 editor = app in ("notepad", "wordpad")
                 if args.guard_documents and editor:
                     check_rejected_document(guest, app, "long.txt", 8)
@@ -370,7 +420,11 @@ def run_app(args, disk, app):
                         check_rejected_document(guest, app, "rich.rtf", 9)
                 if args.wide_documents and editor:
                     check_wide_document(guest, app)
-                if app == "minipaint":
+                if app == "pathprobe":
+                    check_document_paths(guest)
+                elif app == "openprobe":
+                    check_open_dialog(guest)
+                elif app == "minipaint":
                     from windows_paint import exercise
                     exercise(guest, path + ".qmp", launch, close_window)
                 else:
@@ -392,10 +446,17 @@ def run_app(args, disk, app):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=Path(__file__).resolve().parents[2] / "build")
+    parser.add_argument("--base", type=Path, help="published common-base version directory")
+    parser.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"),
+                        help="also stage a changed runtime file in the overlay")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--memory-mib", type=int, default=1536, help="RAM for each VM in MiB")
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--open-dialog", action="store_true",
+                        help="test Win64 IFileOpenDialog with a standalone PE probe")
+    parser.add_argument("--document-paths", action="store_true",
+                        help="read RTF and DOCX headers through absolute Windows path arguments")
     parser.add_argument("--documents", action="store_true",
                         help="also save and reopen a disposable text file in each editor")
     parser.add_argument("--file-dialogs", action="store_true",
@@ -408,8 +469,12 @@ def main():
         parser.add_argument("--" + app, type=Path, metavar="PROGRAM.EXE")
     args = parser.parse_args()
     apps = [name for name in APPS if getattr(args, name)]
+    if args.open_dialog:
+        apps.append("openprobe")
+    if args.document_paths:
+        apps.append("pathprobe")
     if not apps:
-        parser.error("supply at least one external x86-64 executable")
+        parser.error("supply an external x86-64 executable, --open-dialog or --document-paths")
     edit_tests = args.documents or args.file_dialogs or args.wide_documents or args.guard_documents
     if edit_tests and not (args.notepad or args.wordpad):
         parser.error("document checks require --notepad or --wordpad")
@@ -427,7 +492,7 @@ def main():
                 print(f"FAIL {app} {exc}", flush=True)
                 failed.append(app)
     finally:
-        (work / "windows.img").unlink(missing_ok=True)
+        (work / "windows.qcow2").unlink(missing_ok=True)
     return int(bool(failed))
 
 
