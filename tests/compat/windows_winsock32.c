@@ -183,6 +183,43 @@ API Handle CreateIoCompletionPort(Handle, Handle, Handle, U);
 API int GetQueuedCompletionStatus(Handle, U *, Handle *, Handle **, U);
 API int AcceptEx(Handle, Handle, void *, U, U, U, U *, Handle *);
 API void GetAcceptExSockaddrs(void *, U, U, U, Address **, int *, Address **, int *);
+static void pending_accept(void) {
+    Handle listener = socket(2, 1, 0), client = socket(2, 1, 0);
+    Address addr = {2, 0, 0x0100007f, {0}};
+    int len = sizeof addr;
+    Handle event = CreateEventW(0, 0, 0, 0);
+    Handle port = CreateIoCompletionPort(listener, 0, 43, 0);
+    if (!port || !event || !SetFileCompletionNotificationModes(listener, 3) ||
+        bind(listener, &addr, len) || listen(listener, 2) ||
+        getsockname(listener, &addr, &len)) ExitProcess(102);
+    for (U i = 0; i != 3; i++) {
+        Handle peer = socket(2, 1, 0), key, *result, ov[4] = {0, 0, 0, event};
+        uint8_t out[64];
+        U bytes = 9;
+        if (AcceptEx(listener, peer, out, 0, 32, 32, &bytes, ov) ||
+            WSAGetLastError() != 997 || ov[0] != 0x103 || WaitForSingleObject(event, 0) != 258)
+            ExitProcess(103);
+        if (!i) {
+            if (connect(client, &addr, len) || WaitForSingleObject(event, 3000) ||
+                !GetQueuedCompletionStatus(port, &bytes, &key, &result, 1000) ||
+                result != ov || key != 43 || ov[0] || ov[1] || bytes) ExitProcess(104);
+            Address *local, *remote;
+            int a, b;
+            GetAcceptExSockaddrs(out, 0, 32, 32, &local, &a, &remote, &b);
+            if (a != 16 || b != 16 || local->port != addr.port || !remote->port ||
+                send(client, "X", 1, 0) != 1 || recv(peer, out, 1, 0) != 1 || out[0] != 'X' ||
+                closesocket(peer) || closesocket(client)) ExitProcess(105);
+        } else {
+            if (closesocket(i == 1 ? peer : listener) || WaitForSingleObject(event, 3000) ||
+                GetQueuedCompletionStatus(port, &bytes, &key, &result, 1000) ||
+                WSAGetLastError() != 995 || result != ov || key != 43 ||
+                ov[0] != 0xc0000120u || ov[1] || bytes) ExitProcess(106);
+            if (i == 2 && closesocket(peer)) ExitProcess(107);
+        }
+    }
+    if (!CloseHandle(port) || !CloseHandle(event)) ExitProcess(108);
+}
+
 static Handle accept_into(Handle server, Handle client, Handle event, Handle *ov, Address *addr) {
     Handle peer = socket(2, 1, 0);
     uint8_t buffer[80];
@@ -298,6 +335,7 @@ void mainCRTStartup(void) {
     test_ansi_lookup();
 #else
     adapters();
+    pending_accept();
 #endif
     tcp_buffers();
     exchange(2);

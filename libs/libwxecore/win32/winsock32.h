@@ -101,7 +101,23 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
     return status;
 }
 
+#ifndef _M_IX86
+IMPORT void Sleep(unsigned);
+static uint8_t accept_lock;
+static void discard_accepts(void);
+static void enter_accept(void) {
+    while (__atomic_test_and_set(&accept_lock, __ATOMIC_ACQUIRE)) Sleep(0);
+}
+static void leave_accept(void) { __atomic_clear(&accept_lock, __ATOMIC_RELEASE); }
+#else
+static void discard_accepts(void) {}
+static void enter_accept(void) {}
+static void leave_accept(void) {}
+#endif
+
 static void close_endpoints(void) {
+    enter_accept();
+    discard_accepts();
     unsigned pending[SOCKET_COUNT], n = 0;
     enter_endpoints();
     for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
@@ -110,6 +126,7 @@ static void close_endpoints(void) {
         endpoints[i].handle = 0;
     }
     leave_endpoints();
+    leave_accept();
     while (n) inet_call(3, pending[--n], 0, 0, 0, 0);
 }
 
@@ -136,7 +153,12 @@ Socket API WSASocketW(int family, int kind, int protocol, const void *info, unsi
     return WSASocketA(family, kind, protocol, info, group, flags);
 }
 
-int API closesocket(Socket h) { return socket_op(h, 3, 0, 0, 0, 0); }
+int API closesocket(Socket h) {
+    enter_accept();
+    int result = socket_op(h, 3, 0, 0, 0, 0);
+    leave_accept();
+    return result;
+}
 int API bind(Socket h, const void *addr, int len) {
     return socket_op(h, 2, (uintptr_t)addr, len, 0, 0);
 }
@@ -305,7 +327,8 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
 }
 
 #ifndef _M_IX86
-// Inline IPv4 accepts with no initial read. The first 16 bytes of each
+#include "winsock_accept.h"
+// IPv4 accepts with no initial read. The first 16 bytes of each
 // provider-owned address slot are reserved, followed by a sockaddr_in.
 static int accept_buffer(void *out, unsigned local, unsigned remote) {
     return out && local >= 32 && remote >= 32 &&
@@ -327,11 +350,10 @@ int API WxeAcceptEx(Socket listener, Socket accepted, void *out, unsigned read,
         return !socket_error(10038);
     if (server.kind != STREAM || client.kind != STREAM || accepted == listener)
         return !socket_error(WSAEINVAL);
-    if (inet_call(25, server.fd, client.fd, 0, 0, 0) < 0) return 0;
-    int size = 16;
-    uint8_t *p = out;
-    if (getsockname(accepted, p + 16, &size) || getpeername(accepted, p + local + 16, &size))
-        return 0;
+    enter_accept();
+    unsigned error = begin_accept((PendingAccept){listener, accepted, server.port, server.key, out, local, ov});
+    leave_accept();
+    if (error) return !socket_error(error);
     *received = 0;
     return complete_io(listener, ov, 0);
 }

@@ -99,3 +99,25 @@ runtime. This configuration uses guest software rendering.
    encoding, including terminators.
 4. Verify the sign-in form, focus traversal, text rendering and images
    before declaring the client ready. Leave all account fields empty.
+
+## WebUI transport checks
+
+Use a fresh guest for each runtime. Stop the run on the first repeated
+helper launch, known fatal error or unchanged empty window after a few
+seconds. Capture the window and record which startup stage was reached.
+Opening a local TCP listener alone does not establish a working WebUI.
+
+- Build the CNG probes with `bash tests/compat/build-pe-bcrypt.sh` and an
+  output directory. Both widths must exit zero for the standard RNG handle.
+- Run `bash tests/compat/build-pe-named-sections.sh` with an output directory.
+  Both named-section probes must exit zero. The tests cover shared data,
+  event and section integrity labels, denied operations and malformed ACLs.
+- Run the two Winsock probes above. Win64 checks a real loopback peer,
+  immediate and pending AcceptEx operations, completion key and byte count,
+  explicit events, suppression of inline success packets and cancellation
+  by closing either socket. Both widths check limited send capacity and
+  rejection of overlapping live TCP listeners.
+- Pending acceptance currently requires a Win64 listener associated with
+  a completion port, an IPv4 destination socket and zero initial receive
+  bytes. One provider worker services the bounded queue and exits when
+  there are no outstanding requests.

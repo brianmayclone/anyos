@@ -149,6 +149,9 @@ int WIN(PostQueuedCompletionStatus, 16)
 }
 
 #ifndef _M_IX86
+__declspec(dllexport) int WxeCancelledSocket(DispatchHandle port, uintptr_t key, uintptr_t ov) {
+    return post_packet(port, 0, key, ov, 995);
+}
 #include "directory_watch.h"
 #endif
 
