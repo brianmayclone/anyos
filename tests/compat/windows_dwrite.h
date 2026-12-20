@@ -207,6 +207,17 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
         D2_FN(interop,6,unsigned,uintptr_t,D2Object **)(interop,dc,&face) ||
         D2_FN(face,11,unsigned,unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
         !ids[0] || ids[0] != ids[1] || !test_gdi_outline(dc, ids[0])) return 0;
+    int16_t face_metrics[10];
+    int glyph[2][7];
+    const float twice[] = {2,0,0,2,6,-5};
+    if (D2_FN(face,16,unsigned,float,float,const float *,void *)(face,0,1,NULL,face_metrics) != 0x80070057 ||
+        D2_FN(face,16,unsigned,float,float,const float *,void *)(face,16,1,NULL,face_metrics) ||
+        face_metrics[0] != 2048 || face_metrics[1] != 1920 || face_metrics[2] != 512 ||
+        D2_FN(face,16,unsigned,float,float,const float *,void *)(face,16,1,twice,face_metrics) ||
+        face_metrics[1] != 1920 || face_metrics[2] != 512 ||
+        D2_FN(face,17,unsigned,float,float,const float *,int,uint16_t *,unsigned,void *,int)
+            (face,16,1,NULL,0,ids,2,glyph,0) ||
+        glyph[0][1] <= 0 || glyph[0][1] % 128 || glyph[0][1] != glyph[1][1]) return 0;
     D2_DROP(interop);
     static const unsigned params_id[] = {0x2f0da53a,0x47cd2add,0xecd9ee82,0x758e6834};
     D2Object *params, *same;

@@ -47,6 +47,30 @@ static int test_uniscribe(uintptr_t dc) {
     int kern = 0;
     for (int i = 0; i < count; ++i) if (ot[i] == 0x6e72656b) kern = 1;
     if (!kern) return 0;
+    unsigned (*shape)(uintptr_t,void **,void *,unsigned,unsigned,int *,void *,int,
+        const uint16_t *,int,int,uint16_t *,uint16_t *,uint16_t *,unsigned *,int *) =
+        GetProcAddress(dll,"ScriptShapeOpenType");
+    unsigned (*place)(uintptr_t,void **,void *,unsigned,unsigned,int *,void *,int,
+        const uint16_t *,uint16_t *,uint16_t *,int,uint16_t *,unsigned *,int,int *,void *,int *) =
+        GetProcAddress(dll,"ScriptPlaceOpenType");
+    uint16_t clusters[9], props[9], shaped[9], expected[5];
+    const uint16_t sample[] = {0xe4,0xf6,0xfc,0xdf,0x20ac,'A',0x301,0xd83d,0xde00};
+    unsigned attributes[9];
+    int advance[9], offsets[18], abc[3], length = 9;
+    if (!shape || !place ||
+        shape(dc,&cache,&items[0].flags,tags[0],0,&length,NULL,1,sample,9,2,clusters,props,
+              shaped,attributes,&count) != 0x8007000e ||
+        shape(dc,&cache,&items[0].flags,tags[0],0,&length,NULL,1,sample,9,9,clusters,props,
+              shaped,attributes,&count) || count != 8 || clusters[5] != clusters[6] ||
+        clusters[7] != clusters[8] || cmap(dc,&cache,sample,5,0,expected) ||
+        place(dc,&cache,&items[0].flags,tags[0],0,&length,NULL,1,sample,clusters,props,9,
+              shaped,attributes,count,advance,offsets,abc) || advance[6]) return 0;
+    int total = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i < 5 && (shaped[i] != expected[i] || advance[i] <= 0)) return 0;
+        total += advance[i];
+    }
+    if (total != abc[0] + abc[1] + abc[2] || release(&cache)) return 0;
     uint16_t ids[3], again;
     struct { int bytes; uint16_t blank, missing, invalid, kashida; int width; } font = {16};
     return cmap(0,&cache,L"A",1,0,ids) == 0x8000000a && !cache &&
