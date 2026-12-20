@@ -612,6 +612,7 @@ impl Desktop {
                     6 => super::cursors::CursorShape::DragCopy,
                     7 => super::cursors::CursorShape::DragLink,
                     8 => super::cursors::CursorShape::DragNoDrop,
+                    0xFE => super::cursors::CursorShape::Transparent,
                     0xFF => super::cursors::CursorShape::Hidden,
                     _ => super::cursors::CursorShape::Arrow,
                 };

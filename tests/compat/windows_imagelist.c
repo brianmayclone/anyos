@@ -35,6 +35,25 @@ static void check_icon_info(H module) {
         bitmap[1] != 2 || bitmap[2] != 2 || (bitmap[4] >> 16) != 32 ||
         !DeleteObject(info.mask) || !DeleteObject(info.color))
         ExitProcess(26);
+    H user = LoadLibraryA("user32.dll");
+    H (*indirect)(const struct Info *) = GetProcAddress(user, "CreateIconIndirect");
+    H (*resize)(H, unsigned, int, int, unsigned) = GetProcAddress(user, "CopyImage");
+    int (*destroy)(H) = GetProcAddress(user, "DestroyCursor");
+    icon = LoadImageW(module, L"APPICON", 1, 2, 2, 0);
+    if (!indirect || !resize || !destroy || !query(icon, &info) || !DestroyIcon(icon))
+        ExitProcess(27);
+    info.icon = 0;
+    info.x = 2;
+    if (indirect(&info))
+        ExitProcess(28);
+    info.x = 0;
+    H cursor = indirect(&info);
+    H copy = resize(cursor, 2, 4, 4, 0);
+    if (!cursor || !copy || !DeleteObject(info.mask) || !DeleteObject(info.color) ||
+        !destroy(cursor) || destroy(cursor) || !query(copy, &info) ||
+        info.icon || info.x || info.y != 2 || !DeleteObject(info.mask) ||
+        !DeleteObject(info.color) || !destroy(copy))
+        ExitProcess(29);
 }
 static void check_fonts(void) {
     H gdi = LoadLibraryA("gdi32.dll");

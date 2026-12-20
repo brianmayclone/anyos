@@ -4124,11 +4124,13 @@ pub extern "C" fn anyui_set_cursor_visible(win_id: ControlId, visible: u32) {
     let st = state();
     if let Some(wi) = st.windows.iter().position(|&w| w == win_id) {
         let comp_win_id = st.comp_windows[wi].window_id;
-        // 0xFF = hidden cursor shape, 0 = default arrow
-        let shape = if visible != 0 { 0u32 } else { 0xFF };
+        // A software cursor keeps absolute input. Hidden requests pointer lock.
+        let shape = match visible { 0 => 0xFF, 2 => 0xFE, _ => 0 };
         let cmd: [u32; 5] = [0x1018, comp_win_id, shape, 0, 0];
         crate::syscall::evt_chan_emit(st.channel_id, &cmd);
-        st.current_cursor = shape;
+        // A custom canvas reports the standard arrow on mouse motion.
+        // Preserve the override while that same client area is hovered.
+        st.current_cursor = if shape == 0xFE { 0 } else { shape };
     }
 }
 

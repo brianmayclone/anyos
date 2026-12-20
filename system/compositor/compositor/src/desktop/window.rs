@@ -906,7 +906,7 @@ impl Desktop {
             if self.focused_window == Some(id) {
                 self.focused_window = None;
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
                 self.compositor.set_focused_layer(None);
@@ -1072,7 +1072,7 @@ impl Desktop {
                 }
                 // Drop the previous app's cursor override on focus change.
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
             }
@@ -1125,7 +1125,7 @@ impl Desktop {
                     self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
                 }
                 self.app_cursor = None;
-                if self.current_cursor == super::cursors::CursorShape::Hidden {
+                if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
             }

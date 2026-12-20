@@ -113,7 +113,12 @@ pub fn run(args: &str) {
         };
         surface.push(message, 0, xy(x, y));
     });
+    let pointer = Rc::new(core::cell::Cell::new(None));
+    let leave = pointer.clone();
+    canvas.on_mouse_leave(move |_| leave.set(None));
+    let motion = pointer.clone();
     canvas.on_mouse_move(move |x, y| {
+        motion.set(Some(xy(x, y)));
         surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
     });
     let key_event = move |k: &ui::KeyEvent, down: bool, target: u32| {
@@ -322,6 +327,7 @@ pub fn run(args: &str) {
         if frame != FRAME_ROOT {
             // A PE may create or move a STATIC after presenting its last frame.
             controls.match_label_contrast(&pixels, dimensions.0, false);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), false);
             return;
         }
         let size = surface.frame_size.load(Ordering::Relaxed);
@@ -336,7 +342,7 @@ pub fn run(args: &str) {
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
             controls.match_label_contrast(&pixels, dimensions.0, true);
-            canvas.copy_pixels_from(&pixels);
+            controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
         }
     };
     surface.push(WM_SIZE, 0, width | (height << 16));

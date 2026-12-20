@@ -2286,6 +2286,17 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
     }
     match nr {
+        WINDOW_CURSOR if arg == 2 => {
+            // Packed ARGB cursor metadata. Copy the caller's image into the
+            // existing bounded window command, never expose a user pointer.
+            let [w, h, x, y] = (regs.rdx as u32).to_le_bytes();
+            if x >= w || y >= h || w > 128 || h > 128 {
+                return 0;
+            }
+            let len = w as usize * h as usize * 4;
+            let Some(data) = helpers::copy_user_bytes(regs.r8, len, TEXT_CAP) else { return 0 };
+            request_bytes(surface, s.shm, nr, &[2, regs.rdx as u32], &data).unwrap_or(0) as u64
+        }
         WINDOW_CURSOR if arg <= 1 => {
             request(surface, s.shm, nr, &[arg as u32], "").unwrap_or(0) as u64
         }

@@ -110,6 +110,7 @@ fn button_color(style: u32, pushed: bool) -> u32 {
 }
 
 pub struct Controls {
+    pub pointer: crate::pointer::Pointer,
     scale: u32,
     children: Vec<Child>,
     tools: Vec<Tool>,
@@ -161,6 +162,7 @@ impl Controls {
             control_pixels: Vec::new(),
             fonts_ready: false,
             labels_changed: false,
+            pointer: Default::default(),
             progress: anyos_std::dock::Progress::Hidden,
             icon: crate::artwork::fallback(),
         }
@@ -379,8 +381,13 @@ impl Controls {
             }
             return Some(1);
         }
-        if op == WINDOW_CURSOR && target == self.parent && a <= 1 {
-            win.set_cursor_visible(a != 0);
+        if op == WINDOW_CURSOR && target == self.parent && a <= 2 {
+            if a == 2 {
+                self.pointer.replace(b, cmd.read_bytes(&mut self.buf)?)?;
+            } else {
+                self.pointer.replace(0, &[])?;
+            }
+            if a == 1 { win.set_cursor_visible(true); } else { win.use_software_cursor(); }
             return Some(1);
         }
         if op == DRAW_TEXT && target == self.parent {

@@ -9,6 +9,7 @@ mod draw_text;
 mod dock_icon;
 mod controls;
 mod palette;
+mod pointer;
 mod syslink;
 mod tray;
 mod window;
