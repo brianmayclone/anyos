@@ -8,6 +8,73 @@ extern uint8_t __stdcall SystemFunction036(void *, u32);
 extern void *memcpy(void *, const void *, size_t);
 extern void *memset(void *, int, size_t);
 
+#ifndef _M_IX86
+// WXE has no registered key storage providers. BCrypt algorithm handles
+// and verification-only CryptoAPI providers are not persisted key stores.
+enum {
+    NTE_BAD_FLAGS = 0x80090009u,
+    NTE_BAD_PROVIDER = 0x80090013u,
+    NTE_INVALID_HANDLE = 0x80090026u,
+    NTE_INVALID_PARAMETER = 0x80090027u,
+};
+
+u32 WIN(NCryptEnumStorageProviders, 12)
+NCryptEnumStorageProviders(u32 *count, void **providers, u32 flags) {
+    if (!count || !providers) return NTE_INVALID_PARAMETER;
+    *count = 0;
+    *providers = NULL;
+    return (flags & ~0x40u) ? NTE_BAD_FLAGS : 0; // NCRYPT_SILENT_FLAG
+}
+
+u32 WIN(NCryptOpenStorageProvider, 12)
+NCryptOpenStorageProvider(uintptr_t *provider, const u16 *name, u32 flags) {
+    (void)name;
+    if (!provider) return NTE_INVALID_PARAMETER;
+    *provider = 0;
+    return flags ? NTE_BAD_FLAGS : NTE_BAD_PROVIDER;
+}
+
+// Every operation below requires a provider-issued handle. Reject all
+// handles before touching caller data until storage registration exists.
+// In particular, never accept a BCrypt handle here or claim a key was saved.
+u32 WIN(NCryptCreatePersistedKey, 24)
+NCryptCreatePersistedKey(uintptr_t provider, uintptr_t *key, const u16 *alg,
+                         const u16 *name, u32 spec, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptImportKey, 32)
+NCryptImportKey(uintptr_t provider, uintptr_t wrapping_key, const u16 *type, void *params,
+                uintptr_t *key, const void *input, u32 length, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptExportKey, 32)
+NCryptExportKey(uintptr_t key, uintptr_t wrapping_key, const u16 *type, void *params,
+                void *output, u32 capacity, u32 *written, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptSetProperty, 20)
+NCryptSetProperty(uintptr_t object, const u16 *property, const void *input, u32 length, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptFinalizeKey, 8) NCryptFinalizeKey(uintptr_t key, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptDeleteKey, 8) NCryptDeleteKey(uintptr_t key, u32 flags) {
+    return NTE_INVALID_HANDLE;
+}
+
+// Until a provider can issue an object or allocate a result buffer there
+// are no valid NCrypt objects or allocations to release.
+u32 WIN(NCryptFreeObject, 4) NCryptFreeObject(uintptr_t object) {
+    (void)object;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptFreeBuffer, 4) NCryptFreeBuffer(void *buffer) {
+    (void)buffer;
+    return NTE_INVALID_PARAMETER;
+}
+#endif
+
 enum {
     INVALID_HANDLE = 0xc0000008u,
     INVALID_PARAMETER = 0xc000000du,

@@ -106,6 +106,7 @@ api-ms-win-shcore-scaling-l1-1-1.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
+ncrypt.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -1536,6 +1537,16 @@ kernel32.dll!GetSystemWindowsDirectoryA=forward:wxegdi.dll!GetWindowsDirectoryA
 kernel32.dll!GetSystemWindowsDirectoryW=forward:wxegdi.dll!GetWindowsDirectoryW
 kernel32.dll!GetSystemWow64DirectoryA=forward:wxegdi.dll!GetSystemWow64DirectoryA
 kernel32.dll!GetSystemWow64DirectoryW=forward:wxegdi.dll!GetSystemWow64DirectoryW
+ncrypt.dll!NCryptEnumStorageProviders=forward:wxegdi.dll!NCryptEnumStorageProviders
+ncrypt.dll!NCryptOpenStorageProvider=forward:wxegdi.dll!NCryptOpenStorageProvider
+ncrypt.dll!NCryptCreatePersistedKey=forward:wxegdi.dll!NCryptCreatePersistedKey
+ncrypt.dll!NCryptImportKey=forward:wxegdi.dll!NCryptImportKey
+ncrypt.dll!NCryptExportKey=forward:wxegdi.dll!NCryptExportKey
+ncrypt.dll!NCryptSetProperty=forward:wxegdi.dll!NCryptSetProperty
+ncrypt.dll!NCryptFinalizeKey=forward:wxegdi.dll!NCryptFinalizeKey
+ncrypt.dll!NCryptDeleteKey=forward:wxegdi.dll!NCryptDeleteKey
+ncrypt.dll!NCryptFreeObject=forward:wxegdi.dll!NCryptFreeObject
+ncrypt.dll!NCryptFreeBuffer=forward:wxegdi.dll!NCryptFreeBuffer
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
 psapi.dll!GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA
 psapi.dll!GetModuleFileNameExW=forward:kernel32.dll!K32GetModuleFileNameExW
@@ -2872,6 +2883,7 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-core-util-l1-1-0.dll",
     "psapi.dll",
     "hid.dll",
+    "ncrypt.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

@@ -1320,6 +1320,10 @@ fn resolve_imports_for_image(
                 })?;
             Some(ImportSource::Resident(base))
         };
+        // The generic fallback returns zero, which would mean success for
+        // NCrypt SECURITY_STATUS results. Never publish such an import.
+        let key_storage = normalize_dll_name(&dll_name) == "ncrypt.dll";
+        let mut missing_key_api = key_storage && source.is_none();
         let mut source = source;
         let lookup_rva = if original_first_thunk != 0 {
             original_first_thunk
@@ -1372,6 +1376,11 @@ fn resolve_imports_for_image(
                     };
                     (symbol, addr)
                 };
+                if key_storage && addr.is_none() {
+                    crate::serial_verbose_println!("wxe loader: missing key storage API {}", symbol);
+                    missing_key_api = true;
+                    continue;
+                }
                 addr.unwrap_or_else(|| {
                     let (slot, target) = match source {
                         ImportSource::Startup(loader, _) if loader.unresolved_slots < LAST_IMPORT_SLOT => {
@@ -1401,6 +1410,9 @@ fn resolve_imports_for_image(
                 .checked_add(iat_rva as u64)
                 .ok_or("wxe: IAT address overflow")?;
             copy_to_user_pd(pd_phys, iat_addr, &target.to_le_bytes());
+        }
+        if missing_key_api {
+            return Err("wxe: unresolved key storage import");
         }
     }
 

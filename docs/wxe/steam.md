@@ -61,3 +61,17 @@ For local TCP and UDP coverage build both widths with
 with zero in the guest. The standard Win64 compatibility probe built by
 `tests/compat/build-pe.sh` exercises provider lifetime and random output.
 Its expected success exit is 37.
+
+## Key storage boundary
+
+Win64 WXE has no registered key storage provider. Provider enumeration
+returns an empty list. Opening a provider fails and no key creation,
+import, export or persistence is available. The [NCrypt APIs](https://learn.microsoft.com/en-us/windows/win32/api/ncrypt/nf-ncrypt-ncryptenumstorageproviders)
+use a zero success status. The PE loader therefore rejects missing NCrypt
+imports instead of binding a generic zero-returning fallback.
+
+Run `bash tests/compat/build-pe-ncrypt.sh <output-directory>` and install
+both generated files in the same guest directory. Running `keycheck.exe`
+must return zero. The test verifies that the fixture DLL is present before
+checking its rejection. The regular Win64 test also checks the provider
+list, invalid parameters and untouched output buffers on invalid handles.
