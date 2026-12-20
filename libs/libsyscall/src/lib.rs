@@ -844,6 +844,14 @@ pub fn gpu_3d_virgl_caps2(caps: &mut [u32; 512]) -> usize {
     if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
 }
 
+/// Venus protocol words reported by virtio-gpu. This metadata alone does
+/// not imply that a usable Vulkan device or ICD is present.
+pub fn gpu_3d_venus_caps(caps: &mut [u32; 64]) -> usize {
+    let size = core::mem::size_of_val(caps) as u64;
+    let n = syscall3(SYS_GPU_3D_QUERY, 6, caps.as_mut_ptr() as u64, size);
+    if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
+}
+
 /// Maximum VirGL payload in words, or zero on older kernels.
 pub fn gpu_3d_virgl_submit_words() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 5) as u32

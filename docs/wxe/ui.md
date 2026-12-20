@@ -225,6 +225,22 @@ With AC97, OpenAL Soft plays stereo audio via WinMM in the menu and
 during gameplay. See [the audio test](../../tests/audio/README.md)
 for WAV capture checks.
 
+### Querying the Venus protocol
+
+The private Win64 extension `unsigned WxeVenusCaps(unsigned *dst, unsigned bytes)`
+in user32 reads the same cached capset as native GPU query 6. Pass a writable
+256-byte buffer. The result is the number of bytes written, or zero if the
+request is invalid or the device has no usable protocol description. The
+first words describe the wire format and Vulkan XML version. These values
+do not establish device availability, Vulkan API support or an installed ICD.
+
+For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
+run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
+positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
+Venus-capable host and build `bash tests/compat/build-pe-venus.sh positive.exe
+-DEXPECT_VENUS=1`. Both tests check bounds, repeated reads and the expected
+presence of protocol data. Success is exit code zero.
+
 ## Planned handle model
 
 The UI backend needs a WXE handle table separate from POSIX fds and LXE state.

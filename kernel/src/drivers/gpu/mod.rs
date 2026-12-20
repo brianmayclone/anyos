@@ -414,6 +414,11 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Device-reported Venus protocol data, independent of context support.
+    fn venus_caps(&self) -> &[u8] {
+        &[]
+    }
+
     /// Variable-size VIRGL2, length in bytes. Zero means unavailable.
     fn virgl_caps_v2(&mut self, _out: &mut [u8; 2048]) -> usize {
         0

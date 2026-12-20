@@ -44,6 +44,7 @@ const VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D: u32 = 0x0205;
 const VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D: u32 = 0x0206;
 const VIRTIO_GPU_CMD_SUBMIT_3D: u32 = 0x0207;
 
+const VIRTIO_GPU_CMD_GET_CAPSET_INFO: u32 = 0x0108;
 const VIRTIO_GPU_CMD_GET_CAPSET: u32 = 0x0109;
 
 // EDID query (QEMU 3.1+, requires edid=on in device config)
@@ -62,6 +63,7 @@ const VIRTIO_GPU_F_EDID: u64 = 1 << 1;
 
 const VIRTIO_GPU_RESP_OK_NODATA: u32 = 0x1100;
 const VIRTIO_GPU_RESP_OK_DISPLAY_INFO: u32 = 0x1101;
+const VIRTIO_GPU_RESP_OK_CAPSET_INFO: u32 = 0x1102;
 const VIRTIO_GPU_RESP_OK_CAPSET: u32 = 0x1103;
 const VIRTIO_GPU_RESP_OK_EDID: u32 = 0x1104;
 
@@ -494,6 +496,7 @@ pub struct VirtioGpu {
 
     // 3D (virgl) state
     virgl_capable: bool,
+    venus_caps: Vec<u8>,
     grid_capable: bool,
     grid_cache: Option<grid::CachedGrid>,
     contexts: super::contexts::Contexts,
@@ -506,6 +509,43 @@ pub struct VirtioGpu {
 unsafe impl Send for VirtioGpu {}
 
 impl VirtioGpu {
+    /// Read only the protocol description, once at initialization. This does
+    /// not establish a Venus context or indicate Vulkan hardware readiness.
+    fn read_venus_caps(&mut self) -> Option<Vec<u8>> {
+        if self.device.device_cfg == 0 {
+            return None;
+        }
+        let count = unsafe { core::ptr::read_volatile((self.device.device_cfg + 12) as *const u32) };
+        let payload = unsafe { self.resp_buf_ptr().add(24) };
+        // Limit initialization time even if a device reports an invalid count.
+        for index in 0..count.min(64) {
+            let req = [VIRTIO_GPU_CMD_GET_CAPSET_INFO as u64, 0, 0, index as u64];
+            let bytes = unsafe { core::slice::from_raw_parts(req.as_ptr().cast(), 32) };
+            unsafe { core::ptr::write_bytes(payload, 0, 16) };
+            if self.ctrl_reply(bytes) != (VIRTIO_GPU_RESP_OK_CAPSET_INFO, 40) {
+                return None;
+            }
+            let info = unsafe { payload.cast::<[u32; 4]>().read_volatile() };
+            // VIRTIO_GPU_CAPSET_VENUS is ID 4, not necessarily index 4.
+            if info[0] != 4 {
+                continue;
+            }
+            let len = info[2] as usize;
+            if !(16..=256).contains(&len) || len % 4 != 0 {
+                return None;
+            }
+            let req = [VIRTIO_GPU_CMD_GET_CAPSET as u64, 0, 0, 4 | ((info[1] as u64) << 32)];
+            let bytes = unsafe { core::slice::from_raw_parts(req.as_ptr().cast(), 32) };
+            unsafe { core::ptr::write_bytes(payload, 0, len) };
+            if self.ctrl_reply(bytes) != (VIRTIO_GPU_RESP_OK_CAPSET, 24 + info[2]) {
+                return None;
+            }
+            let caps = unsafe { core::slice::from_raw_parts(payload, len) };
+            return Some(caps.to_vec());
+        }
+        None
+    }
+
     #[inline]
     fn dma_ptr(phys: u64) -> *mut u8 {
         physmap::phys_to_virt_or_identity(PhysAddr::new(phys))
@@ -1529,6 +1569,10 @@ impl GpuDriver for VirtioGpu {
         let bytes = self.staging_pages * 4096;
         let payload = bytes.saturating_sub(core::mem::size_of::<Submit3d>());
         (payload / 4).min(65_536) as u32
+    }
+
+    fn venus_caps(&self) -> &[u8] {
+        &self.venus_caps
     }
 
     fn virgl_caps_v1(&mut self, out: &mut [u8; 308]) -> bool {
@@ -2923,6 +2967,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         supported: Vec::new(),
         edid_capable,
         virgl_capable,
+        venus_caps: Vec::new(),
         grid_capable: false,
         grid_cache: None,
         contexts: super::contexts::Contexts::default(),
@@ -2933,6 +2978,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     };
 
     if virgl_capable {
+        gpu.venus_caps = gpu.read_venus_caps().unwrap_or_default();
+        crate::serial_verbose_println!("  VirtIO GPU: Venus protocol capset bytes={}", gpu.venus_caps.len());
         gpu.grid_capable = gpu.probe_grid();
         crate::serial_println!("  VirtIO GPU: compute grid verified={}", gpu.grid_capable);
     }

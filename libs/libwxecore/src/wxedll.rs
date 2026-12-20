@@ -491,6 +491,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:pointer:devices" => raw_syscall_stub(libwxeui::POINTER_DEVICES),
         "anyui:pointer:register" => raw_syscall_stub(libwxeui::POINTER_REGISTER),
         "anyui:gpu:fill" => raw_syscall_stub(libwxeui::GPU_FILL),
+        "anyui:gpu:venus-caps" => raw_syscall_stub(libwxeui::VENUS_CAPS),
         "anyui:gpu:virgl" => raw_syscall_stub(libwxeui::VIRGL_OPEN),
         "anyui:session:register" => raw_syscall_stub(libwxeui::SESSION_REGISTER),
         "anyui:session:unregister" => raw_syscall_stub(libwxeui::SESSION_UNREGISTER),
