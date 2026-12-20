@@ -527,7 +527,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_GET_MODULE_HANDLE_W => return wxe_get_module_handle(a1, true),
         WXE_PRIV_GET_PROC_ADDRESS => return wxe_get_proc_address(a1, a2),
         WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => {
-            return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
+            return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a3, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
         0x02ef => {
@@ -1502,7 +1502,7 @@ fn release_module(base: u64) -> u64 {
     0
 }
 
-fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
+fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64 {
     let base = wxe_get_module_handle(name_ptr, wide);
     if base != 0 && retain_module(base, false) {
         return base;
@@ -1516,7 +1516,8 @@ fn wxe_load_library(name_ptr: u64, wide: bool, callback: u64) -> u64 {
         if base != 0 && retain_module(base, false) {
             return base;
         }
-        if let Some(base) = load_plugin(&name, callback) {
+        let search_parent = wide && flags as u32 == 0xb00;
+        if let Some(base) = load_plugin(&name, callback, search_parent) {
             return base;
         }
     }
@@ -1534,7 +1535,7 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64) -> Option<u64> {
+fn load_plugin(name: &str, callback: u64, search_parent: bool) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
     }
@@ -1594,6 +1595,13 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
     }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
+    // Preserve the application and System32 search order. Only an explicit
+    // absolute provider on drive C can add a dependency search directory.
+    let extra = if search_parent && matches!(name.as_bytes(), [b'C' | b'c', b':', b'/' | b'\\', ..]) {
+        Some(path.rsplit_once('/')?.0.to_string())
+    } else {
+        None
+    };
     let mut pending = alloc::vec![(dll, path)];
     while let Some((dll, path)) = pending.last() {
         let index = {
@@ -1618,7 +1626,12 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
                 let child = if crate::fs::vfs::stat(&system).is_ok() {
                     system
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
-                    package_or_local(pd, &app_dir, &dep)
+                    let local = package_or_local(pd, &app_dir, &dep);
+                    match extra.as_deref() {
+                        Some(dir) if matches!(crate::fs::vfs::lstat(&local), Err(crate::fs::vfs::FsError::NotFound)) =>
+                            alloc::format!("{dir}/{dep}"),
+                        _ => local,
+                    }
                 } else {
                     return None;
                 };

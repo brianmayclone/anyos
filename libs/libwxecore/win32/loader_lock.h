@@ -101,7 +101,9 @@ static uintptr_t directory_load(unsigned op, const void *name) {
     if (!full[n]) return 0;
     for (u32 i = n; full[i]; ++i)
         if (full[i] == ':' || full[i] == '/' || full[i] == '\\') return 0;
-    return WxeLoadLibraryW(full, 0, 0);
+    // Also supply the selected directory for imports of this provider.
+    // DLL_LOAD_DIR | APPLICATION_DIR | SYSTEM32. The path is absolute.
+    return WxeLoadLibraryW(full, 0, 0xb00);
 }
 
 static uintptr_t library_operation(unsigned op, const void *name, uintptr_t file, u32 flags) {

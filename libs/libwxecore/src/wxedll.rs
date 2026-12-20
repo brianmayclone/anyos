@@ -703,8 +703,11 @@ fn load_library_stub(id: u32) -> Vec<u8> {
         0x48, 0x83, 0xec, 0x38, // sub rsp, 56
         0x48, 0x89, 0x4c, 0x24, 0x28, // preserve name across dependency callbacks
     ];
+    // A dependency initializer may clobber volatile R8 (LoadLibraryExW flags).
+    code.extend_from_slice(&[0x4c, 0x89, 0x44, 0x24, 0x30]); // mov [rsp+48], r8
     let retry = code.len();
     code.extend_from_slice(&[
+        0x4c, 0x8b, 0x44, 0x24, 0x30, // mov r8, [rsp + 48]
         0x48, 0x8b, 0x4c, 0x24, 0x28, // mov rcx, [rsp + 40]
         0x4c, 0x8d, 0x4c, 0x24, 0x20, // lea r9, [rsp + 32]
         0x49, 0xc7, 0x01, 0, 0, 0, 0, // mov qword [r9], 0
