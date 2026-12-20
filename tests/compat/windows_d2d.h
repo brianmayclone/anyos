@@ -300,6 +300,36 @@ int test_d2d(int visible) {
         hwnd = CreateWindowExW(0, atom, L"Direct2D", 0x90000000, 0, 0, 256, 160, 0, 0, 0, NULL);
         if (!atom || !hwnd || !(dc = get_dc(hwnd))) return 106;
         if (!test_dwm(hwnd)) return 162;
+        // The configured Western ACP must draw the same accented letters,
+        // Euro sign and punctuation as the equivalent counted UTF-16 run.
+        static const unsigned char ansi[] = {0xe4,0xf6,0xfc,0xdf,0x80,0x84,0x93,0x96,0x85,0};
+        static const uint16_t wide[] = {0xe4,0xf6,0xfc,0xdf,0x20ac,0x201e,0x201c,0x2013,0x2026,0};
+        uintptr_t canvas = new_dc(dc), sheet = bitmap(dc, 160, 128), prior = select(canvas, sheet);
+        if (!canvas || !sheet || !prior) return 2460;
+        uintptr_t user = LoadLibraryA("user32.dll");
+        int (*size_a)(uintptr_t,const void *,int,int *) = GetProcAddress(gdi,"GetTextExtentPoint32A");
+        int (*size_w)(uintptr_t,const void *,int,int *) = GetProcAddress(gdi,"GetTextExtentPoint32W");
+        int (*text_a)(uintptr_t,int,int,const void *,int) = GetProcAddress(gdi,"TextOutA");
+        int (*text_w)(uintptr_t,int,int,const void *,int) = GetProcAddress(gdi,"TextOutW");
+        int (*draw_a)(uintptr_t,const void *,int,int *,unsigned) = GetProcAddress(user,"DrawTextA");
+        int (*draw_w)(uintptr_t,const void *,int,int *,unsigned) = GetProcAddress(user,"DrawTextW");
+        int a[2], wide_size[2], ra[4] = {0,64,160,96}, rw[4] = {0,96,160,128};
+        if (!size_a || !size_w || !text_a || !text_w || !draw_a || !draw_w ||
+            !size_a(canvas,ansi,9,a) || !size_w(canvas,wide,9,wide_size) || a[0] != wide_size[0] || a[1] != wide_size[1])
+            return 2461;
+        if (!text_a(canvas,0,0,ansi,9) || !text_w(canvas,0,32,wide,9) ||
+            !draw_a(canvas,ansi,-1,ra,0x820) || !draw_w(canvas,wide,-1,rw,0x820)) return 2462;
+        for (int band = 0; band < 128; band += 64) {
+            unsigned ink = 0;
+            for (int y = band; y < band + 32; ++y)
+                for (int x = 0; x < 160; ++x) {
+                    unsigned c = pixel(canvas,x,y);
+                    if (c != pixel(canvas,x,y+32)) return 2463;
+                    ink += c != 0 && c != 0xffffff;
+                }
+            if (!ink) return 2464;
+        }
+        if (select(canvas, prior) != sheet || !del(sheet) || !del_dc(canvas)) return 2465;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};
         if (D2_FN(f, 14, unsigned, D2Props *, D2Window *, D2Object **)(f, &props, &w, &t) ||

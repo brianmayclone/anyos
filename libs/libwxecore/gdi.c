@@ -2426,8 +2426,28 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 }
 #define DRAW_EX EXPORT int
 #include "gdi_draw_ex.h"
+// Decode the process ACP before measuring or drawing, so all three ANSI
+// entry points use the same font and advances as their wide counterparts.
+static uint16_t *ansi_run(const char *s, int *n, uint16_t local[128]) {
+  if (!s || *n < 0 || *n > 65535) return NULL;
+  uint16_t *text = *n <= 128 ? local : malloc((size_t)*n * sizeof *text);
+  if (!text) return NULL;
+  if (!*n) { text[0] = 0; return text; }
+  *n = MultiByteToWideChar(0, 0, s, *n, text, *n);
+  if (*n) return text;
+  if (text != local) free(text);
+  return NULL;
+}
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
-  return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
+  if (n == -1 && s) {
+    for (n = 0; n <= 4096 && s[n]; ++n) {}
+  }
+  if (!r || n > 4096) return 0;
+  uint16_t local[128], *text = ansi_run(s, &n, local);
+  if (!text) return 0;
+  int result = DrawTextW(id, text, n, r, flags);
+  if (text != local) free(text);
+  return result;
 }
 // Apply the reference-point convention in logical coordinates before
 // mapping the glyphs. DrawText has its own independent formatting flags.
@@ -2470,7 +2490,11 @@ EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
   return aligned_text(id, x, y, s, n, 1);
 }
 EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
-  return aligned_text(id, x, y, s, n, 0);
+  uint16_t local[128], *text = ansi_run(s, &n, local);
+  if (!text) return 0;
+  int result = TextOutW(id, x, y, text, n);
+  if (text != local) free(text);
+  return result;
 }
 EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   if (!context(id) || !p || len < 0 || len > 65535 || !s)
@@ -2488,10 +2512,11 @@ EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   return 1;
 }
 EXPORT int GetTextExtentPoint32A(Handle id, const void *s, int len, Point *p) {
-  if (!context(id) || !p || len < 0 || len > 65535 || !s)
-    return 0;
-  *p = (Point){len * 8, 16};
-  return 1;
+  uint16_t local[128], *text = ansi_run(s, &len, local);
+  if (!text) return 0;
+  int result = GetTextExtentPoint32W(id, text, len, p);
+  if (text != local) free(text);
+  return result;
 }
 
 // Use the same single-code-unit advances as TextOut and the corresponding
