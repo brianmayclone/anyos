@@ -89,7 +89,7 @@ pub(super) struct Handles {
     // The port belongs to the calling runtime. Duplicates share its
     // association, but children inheriting the pipe have their own ports.
     pipe_ports: Vec<(Weak<named_pipe::End>, [u64; 2])>,
-    status: Arc<AtomicU64>,
+    pub(super) status: Arc<AtomicU64>,
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
@@ -303,7 +303,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
-/// Copy only an existing section, with the exact source access mask, to
+/// Copy an existing section or read-only file, with the original access, to
 /// a direct Win64 child. No remote handle lookup or arbitrary PID access.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
@@ -311,9 +311,7 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
     if base() != BASE64 || !matches!(flags, 2 | 3) {
         return fail(50);
     }
-    let Some(index) = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64) else {
-        return fail(6);
-    };
+    let file = u32::try_from(handle).ok().filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
     let Some(pd) = current_process_pd() else { return fail(6) };
     let uid = crate::task::scheduler::current_thread_uid();
     let identity = Some((pid, uid));
@@ -323,9 +321,18 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
             .map(|p| (p.pd, p.handles.status.clone()))
     };
     let Some((child_pd, token)) = child else { return fail(5) };
-    if !crate::task::scheduler::owns_windows64_child(pid, child_pd) {
+    let Some(files) = crate::task::scheduler::windows64_child_files(pid, child_pd, file.is_some()) else {
         return fail(5);
+    };
+    if let Some(fd) = file {
+        return match sharing::send_file(fd, flags & 1 != 0, child_pd, &token, &files) {
+            Ok(copy) => copy as u64,
+            Err(error) => fail(error),
+        };
     }
+    let Some(index) = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64) else {
+        return fail(6);
+    };
     // Never call into the scheduler, copy to userspace, or release a
     // file-backed section's last reference under WXE_PROCESSES.
     let transfer = || -> Result<_, u32> {

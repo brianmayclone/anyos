@@ -11,7 +11,7 @@ pub(super) mod ranges;
 /// Serialize position changes on a Windows open file description.
 /// This is a sleeping lock, acquired only after releasing WXE_PROCESSES.
 pub(super) struct FileIo {
-    pub(super) position: Mutex<()>,
+    pub(super) position: Arc<Mutex<()>>,
     pub(super) overlapped: bool,
     completion: Mutex<Option<[u64; 2]>>,
     list_directory: bool,
@@ -204,7 +204,7 @@ impl Reservation {
             .ok_or(STATUS_INVALID_HANDLE)?;
         file.fd = Some(fd);
         file.io = Some(Arc::new(FileIo {
-            position: Mutex::new(()),
+            position: Arc::new(Mutex::new(())),
             completion: Mutex::new(None),
             list_directory: file.access & READ != 0,
             overlapped,
@@ -280,6 +280,91 @@ pub(super) fn duplicate_file(fd: u32) -> Result<u32, u32> {
     }
     crate::syscall::handlers::sys_close(copy);
     Err(6)
+}
+
+/// Publish a synchronous, read-only regular file to a verified Win64 child.
+/// Pin the existing VFS description rather than reopening by path. Serialize
+/// its shared offset across processes, but keep lock ownership process-local.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn send_file(
+    fd: u32,
+    move_source: bool,
+    child_pd: u64,
+    token: &Arc<core::sync::atomic::AtomicU64>,
+    files: &crate::sync::spinlock::Spinlock<crate::fs::fd_table::FdTable>,
+) -> Result<u32, u32> {
+    use crate::fs::{fd_table::FdKind, file::FileType, vfs};
+    let pd = current_process_pd().ok_or(6u32)?;
+    let io = io(fd).ok_or(6u32)?;
+    if io.overlapped || io.can_write || io.write_attributes {
+        return Err(50);
+    }
+    let _position = io.position.lock();
+    let id = files::regular_file(fd).ok_or(6u32)?;
+    if !vfs::try_incref(id) {
+        return Err(6);
+    }
+    let install = || -> Result<u32, u32> {
+        if files::regular_file(fd) != Some(id)
+            || !matches!(vfs::fstat(id), Ok((FileType::Regular, ..)))
+            || !vfs::get_fd_flags(id).is_ok_and(|flags| flags.read && !flags.write)
+        {
+            return Err(5);
+        }
+        let mut table = WXE_PROCESSES.lock();
+        let src = table.iter().find(|p| p.pd == pd)
+            .and_then(|p| p.open_files.iter().flatten().find(|f|
+                (f.fd == Some(fd) || f.aliases.contains(&fd))
+                && f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, &io)))).ok_or(6u32)?;
+        if src.access != READ {
+            return Err(5);
+        }
+        let mut entry = Open {
+            path: src.path.clone(),
+            access: READ,
+            write_attributes: false,
+            share: src.share,
+            fd: None,
+            aliases: Vec::new(),
+            io: Some(Arc::new(FileIo {
+                position: io.position.clone(),
+                completion: Mutex::new(None),
+                list_directory: false,
+                overlapped: false,
+                can_write: false,
+                write_attributes: false,
+                range_count: src.range_count.clone(),
+            })),
+            ranges: Vec::new(),
+            range_count: src.range_count.clone(),
+        };
+        let dst = table.iter_mut().find(|p| p.pd == child_pd
+            && Arc::ptr_eq(&p.handles.status, token)).ok_or(5u32)?;
+        let slot = dst.open_files.iter().position(Option::is_none).unwrap_or(dst.open_files.len());
+        if slot == dst.open_files.len() {
+            dst.open_files.try_reserve(1).map_err(|_| 8u32)?;
+            dst.open_files.push(None);
+        }
+        // The child's exit path drains the descriptor array. Never regrow
+        // a detached table and never expose an fd without its sharing grant.
+        let mut fds = files.lock();
+        if fds.entries.is_empty() {
+            return Err(5);
+        }
+        let copy = fds.alloc_above(3, FdKind::File { global_id: id }).ok_or(4u32)?;
+        fds.set_cloexec(copy, true);
+        entry.fd = Some(copy);
+        dst.open_files[slot] = Some(entry);
+        Ok(copy)
+    };
+    let result = install();
+    if result.is_err() {
+        vfs::decref(id);
+    } else if move_source {
+        let _reservation = Reservation::closing(fd);
+        crate::syscall::handlers::sys_close(fd);
+    }
+    result
 }
 
 pub(super) fn close(fd: u32) -> u32 {

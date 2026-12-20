@@ -14,7 +14,7 @@ for bits in 32 64; do
         target=i686; machine=x86; arch=i386
     else
         target=x86_64; machine=x64; arch=i386:x86-64
-        exports=("${exports[@]%@*}" DuplicateHandle)
+        exports=("${exports[@]%@*}" DuplicateHandle CreateFileW ReadFile)
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${exports[@]}" >"$work/kernel32.def"
     llvm-dlltool -m "$arch" -k -d "$work/kernel32.def" -l "$work/kernel32.lib"

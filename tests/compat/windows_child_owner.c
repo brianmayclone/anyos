@@ -24,6 +24,8 @@ API H CreateFileMappingW(H, void *, U, U, U, const W *);
 API H OpenFileMappingW(U, int, const W *);
 API volatile H *MapViewOfFile(H, U, U, U, size_t);
 API int UnmapViewOfFile(const volatile void *);
+API H CreateFileW(const W *, U, U, void *, U, U, H);
+API int ReadFile(H, void *, U, U *, void *);
 API int DuplicateHandle(H, H, H, H *, U, int, U);
 static const W exchange[] = L"Local\\WXEChildHandleExchange";
 static void check_received(void) {
@@ -31,12 +33,17 @@ static void check_received(void) {
     volatile H *box = MapViewOfFile(channel, 4, 0, 0, 0);
     if (!box || !CloseHandle(channel)) ExitProcess(10);
     H h = *box;
+    H file = box[1];
+    char byte;
+    U size;
+    if (!CloseHandle(box[2]) || !ReadFile(file, &byte, 1, &size, NULL) || size != 1 || byte != 'Z' ||
+        CreateFileMappingW(file, NULL, 4, 0, 0, NULL) || !CloseHandle(file)) ExitProcess(17);
     if (!UnmapViewOfFile(box) || !h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(11);
     volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
     if (!data || !CloseHandle(h) || *data != 0x1234abcd || !UnmapViewOfFile(data)) ExitProcess(12);
 }
-static H send_readonly(H child, H event) {
+static H send_readonly(H child, H event, const W *file_path) {
     H channel = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, exchange);
     H full = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, NULL);
     volatile H *box = MapViewOfFile(channel, 2, 0, 0, 0);
@@ -51,6 +58,20 @@ static H send_readonly(H child, H event) {
         !DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 0, 0, 3) || CloseHandle(reduced))
         ExitProcess(14);
     *box = target;
+    H file = CreateFileW(file_path, 0x80000000u, 1, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2))
+        ExitProcess(19);
+    box[1] = target;
+    char byte;
+    U size;
+    if (!ReadFile(file, &byte, 1, &size, NULL) || size != 1 || byte != 'M' ||
+        DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 1, 2) ||
+        DuplicateHandle(UINTPTR_MAX, file, child, &target, 2, 0, 0) ||
+        !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 3) || CloseHandle(file))
+        ExitProcess(18);
+    box[2] = target;
+    if (CreateFileW(file_path, 0x80000000u, 0, NULL, 3, 0, 0) != UINTPTR_MAX ||
+        GetLastError() != 32) ExitProcess(20);
     if (!UnmapViewOfFile(box)) ExitProcess(15);
     return channel;
 }
@@ -111,7 +132,7 @@ void mainCRTStartup(void) {
         !GetExitCodeProcess(sibling[0], &status) || status != 44 ||
         !CloseHandle(sibling[0]) || !CloseHandle(sibling[1])) ExitProcess(6);
 #ifdef _WIN64
-    H channel = send_readonly(process[0], ev);
+    H channel = send_readonly(process[0], ev, path);
 #endif
     if (!SetEvent(ev)) ExitProcess(7);
     worker(wait_child);
