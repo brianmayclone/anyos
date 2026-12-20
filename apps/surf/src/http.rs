@@ -1208,15 +1208,20 @@ fn fetch_inner(
             matches!(status, 204 | 304) || method == "HEAD", &mut timing,
         ) else {
             close_conn(sock, tls_handle);
-            // Retry only top-level GETs, once per navigation, on a fresh socket.
+            // Recover truncated dependencies on a fresh socket too. Only
+            // retry a full GET once. A POST may already have taken effect.
+            let range = script.is_some_and(|s| s.headers.iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("range")));
             if !retry_body && method == "GET" && status == 200
-                && destination == FetchDestination::Document && script.is_none()
+                && !range && matches!(destination, FetchDestination::Document
+                    | FetchDestination::Script | FetchDestination::Style
+                    | FetchDestination::SameOriginGet)
             {
                 retry_body = true;
-                anyos_std::println!("[http] incomplete document, retrying without compression");
+                anyos_std::println!("[http] incomplete GET, retrying without compression");
                 continue;
             }
-            anyos_std::println!("[http] rejecting incomplete response");
+            anyos_std::println!("[http] rejecting incomplete {} response (status {})", method, status);
             return Err(FetchError::NoResponse);
         };
         if reusable {
@@ -1436,7 +1441,10 @@ fn read_response_body(
     };
     let decode_start = anyos_std::sys::uptime_ms();
     timing.body_ms = timing.body_ms.wrapping_add(decode_start.wrapping_sub(start));
-    let raw = raw?;
+    let raw = raw.or_else(|| {
+        anyos_std::println!("[http] incomplete body: chunked={} declared={:?}", chunked, length);
+        None
+    })?;
     if should_log_body_details(url) {
         anyos_std::println!("[http] body read done: raw={}B", raw.len());
     }
