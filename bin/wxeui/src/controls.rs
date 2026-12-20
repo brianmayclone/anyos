@@ -333,7 +333,46 @@ impl Controls {
         }
     }
 
-    fn layout_bands(&self, idx: usize) {
+    // A reparented child may be older than its parent.
+    fn subtree(&self, hwnd: u32) -> [bool; CONTROL_LIMIT as usize] {
+        let mut affected = [false; CONTROL_LIMIT as usize];
+        let Some(slot) = affected.get_mut(hwnd.wrapping_sub(self.control_base) as usize) else {
+            return affected;
+        };
+        *slot = true;
+        loop {
+            let mut changed = false;
+            for child in &self.children {
+                let slot = (child.hwnd - self.control_base) as usize;
+                let parent = child.parent.wrapping_sub(self.control_base) as usize;
+                if !affected[slot] && affected.get(parent) == Some(&true) {
+                    affected[slot] = true;
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+        affected
+    }
+
+    // Custom child windows have explicit positions. Only publish their
+    // root-relative rectangles after anyUI has applied the move. A moved
+    // parent changes every nested client origin, even without WM_SIZE.
+    fn publish_geometry(&self, surface: &Surface, hwnd: u32) {
+        let affected = self.subtree(hwnd);
+        for child in &self.children {
+            if child.kind != CUSTOM_CHILD || !affected[(child.hwnd - self.control_base) as usize] {
+                continue;
+            }
+            let (x, y) = child.ctrl.get_abs_position();
+            let (w, h) = child.ctrl.get_size();
+            let (x, w) = dpi::span(x, w, self.scale);
+            let (y, h) = dpi::span(y, h, self.scale);
+            surface.publish_child_rect(child.hwnd, x, y, w, h);
+        }
+    }
+
+    fn layout_bands(&self, idx: usize, surface: &Surface) {
         let bar = &self.children[idx];
         let width = bar.ctrl.get_size().0;
         let (mut x, mut y, mut height) = (0u32, 0u32, 0u32);
@@ -356,6 +395,7 @@ impl Controls {
             height = height.max(band.height);
         }
         bar.ctrl.set_size(width, (y + height).min(4096));
+        self.publish_geometry(surface, bar.hwnd);
     }
 
     fn execute(&mut self, win: &ui::Window, surface: &'static Surface, op: u32) -> Option<u32> {
@@ -670,6 +710,7 @@ impl Controls {
             });
             self.children.last()?.reflow();
             surface.publish_visibility(hwnd, Some(visible));
+            if kind == CUSTOM_CHILD { self.publish_geometry(surface, hwnd); }
             return Some(hwnd);
         }
         if target == self.parent {
@@ -723,6 +764,7 @@ impl Controls {
             };
             ctrl.set_position(x.saturating_sub(px), y.saturating_sub(py));
             self.children[idx].parent = a;
+            self.publish_geometry(surface, target);
             self.children[idx].z_order = self.children.iter().map(|c| c.z_order).max().unwrap_or(0) + 1;
             return Some(1);
         }
@@ -785,7 +827,7 @@ impl Controls {
                 width: size(d).max(w),
                 height: size(e).max(h),
             });
-            self.layout_bands(idx);
+            self.layout_bands(idx, surface);
             return Some(1);
         }
         if op == SEND_W && self.children[idx].kind == REBAR {
@@ -804,7 +846,7 @@ impl Controls {
                     child.visible = c != 0;
                     child.ctrl.set_visible(child.visible);
                     surface.publish_visibility(hwnd, Some(child.visible));
-                    self.layout_bands(idx);
+                    self.layout_bands(idx, surface);
                     Some(1)
                 }
                 _ => None,
@@ -1073,7 +1115,7 @@ impl Controls {
                 ctrl.set_state(ratio as u32);
                 return Some(old);
             }
-            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx),
+            REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
             COMBO_INSERT => {
                 let combo = child.combo?;
                 let text = cmd.read_text(&mut self.buf)?;
@@ -1163,6 +1205,9 @@ impl Controls {
                         links.render(ctrl, target, surface);
                     }
                 }
+                if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
+                    self.publish_geometry(surface, target);
+                }
             }
             SHOW => {
                 if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
@@ -1172,22 +1217,8 @@ impl Controls {
             }
             DESTROY => {
                 ctrl.remove();
-                // A reparented child may be older than its parent.
                 let base = self.control_base;
-                let mut removed = [false; CONTROL_LIMIT as usize];
-                removed[(target - base) as usize] = true;
-                loop {
-                    let mut changed = false;
-                    for ch in &self.children {
-                        let slot = (ch.hwnd - base) as usize;
-                        let parent = ch.parent.wrapping_sub(base) as usize;
-                        if !removed[slot] && removed.get(parent) == Some(&true) {
-                            removed[slot] = true;
-                            changed = true;
-                        }
-                    }
-                    if !changed { break; }
-                }
+                let removed = self.subtree(target);
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
                 for ch in &self.children {
                     if gone(ch.hwnd) { surface.publish_visibility(ch.hwnd, None); }

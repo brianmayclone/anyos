@@ -641,6 +641,17 @@ fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
     }
 }
 
+fn child_bounds(surface: &Surface, target: u32, nr: u32) -> Option<[u32; 4]> {
+    if nr == GET_WINDOW_RECT {
+        if let Some(rect) = surface.child_rect(target) {
+            return Some(rect);
+        }
+    }
+    if request(surface, target, nr, &[], "")? == 0 { return None; }
+    let [x, y, w, h, ..] = surface.command.args();
+    Some([x, y, w, h])
+}
+
 fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     let target: u32 = regs.r10.try_into().ok()?;
     if target == 0 {
@@ -696,10 +707,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
         }
         GET_RECT | GET_WINDOW_RECT => {
             // The native child coordinates are relative to its root's client area.
-            if send(nr, &[], "")? == 0 {
-                return None;
-            }
-            let [x, y, w, h, ..] = surface.command.args();
+            let [x, y, w, h] = child_bounds(surface, target, nr)?;
             let origin = if nr == GET_RECT { 0 } else { s.client_origin(surface) };
             Some(copy_rect(a, x.wrapping_add(origin as u32), y.wrapping_add((origin >> 32) as u32), w, h))
         }
@@ -1954,10 +1962,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 if !child {
                     return Some(w.client_origin(surface));
                 }
-                if request(surface, handle as u32, GET_WINDOW_RECT, &[], "")? == 0 {
-                    return None;
-                }
-                let [x, y, ..] = surface.command.args();
+                let [x, y, ..] = child_bounds(surface, handle as u32, GET_WINDOW_RECT)?;
                 let base = w.client_origin(surface);
                 Some(x.wrapping_add(base as u32) as u64
                     | ((y.wrapping_add((base >> 32) as u32) as u64) << 32))

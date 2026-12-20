@@ -38,6 +38,7 @@ API int SetWindowPos(H, H, int, int, int, int, U);
 API int ShowWindow(H, int);
 API int IsWindowVisible(H);
 API int GetClientRect(H, int *);
+API int GetWindowRect(H, int *);
 API H GetDC(H);
 API int GetScrollRange(H, U, int *, int *);
 API int SetScrollRange(H, U, int, int, int);
@@ -303,6 +304,20 @@ void mainCRTStartup(void) {
         SetParent(panel, replacement) || GetParent(panel) != root ||
         !DestroyWindow(host) || GetFocus() != replacement ||
         !MoveWindow(replacement, 4, 5, 70, 32, 1)) ExitProcess(26);
+    // Moving an ancestor must change the root-relative position of a
+    // reparented child, even when the child receives no direct resize.
+    int origin[2] = {0, 0};
+    if (!ClientToScreen(root, origin) || !GetWindowRect(replacement, bounds) ||
+        bounds[0] != origin[0]+224 || bounds[1] != origin[1]+15 ||
+        bounds[2]-bounds[0] != 70 || bounds[3]-bounds[1] != 32 ||
+        !MoveWindow(panel, 210, 8, 90, 75, 1)) ExitProcess(41);
+    for (int i = 0; i < 32; ++i) {
+        int p[2] = {1, 2};
+        if (!ClientToScreen(replacement, p) || !GetWindowRect(replacement, bounds) ||
+            bounds[0] != origin[0]+214 || bounds[1] != origin[1]+13 ||
+            p[0] != bounds[0]+1 || p[1] != bounds[1]+2) ExitProcess(42);
+    }
+    if (!MoveWindow(panel, 220, 10, 90, 75, 1)) ExitProcess(43);
     dc = GetDC(replacement);
     H green = CreateSolidBrush(0xff00);
     if (!dc || !green || !FillRect(dc, parent_rect, green) || !DeleteObject(green) ||

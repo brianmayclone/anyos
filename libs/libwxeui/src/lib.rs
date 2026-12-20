@@ -323,6 +323,10 @@ pub struct Surface {
     // Zero for an older host or an unused slot. The native host is the
     // only writer, including rebar-driven visibility changes.
     visibility: [AtomicU8; CONTROL_LIMIT as usize],
+    // Root-relative coordinates. Zero means the host must resolve the
+    // geometry again (including on older hosts). Publish all four values
+    // as one snapshot so a concurrent resize cannot tear a rectangle.
+    child_rects: [AtomicU64; CONTROL_LIMIT as usize],
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -431,9 +435,50 @@ fn asynchronous_state_consumes_only_press_edges() {
     assert_eq!(keys.take(256), 0);
 }
 
+#[test]
+fn child_bounds_preserve_signed_coordinates_and_fall_back_on_overflow() {
+    // Surface is a zero-initialized shared-memory layout of integer fields.
+    let s: Surface = unsafe { core::mem::zeroed() };
+    s.control_base.store(512, Ordering::Release);
+    assert_eq!(s.child_rect(512), None);
+    s.publish_child_rect(512, -32768, 32767, 65535, 32767);
+    assert_eq!(s.child_rect(512), Some([(-32768i32) as u32, 32767, 65535, 32767]));
+    s.publish_child_rect(512, 32768, 0, 0, 0);
+    assert_eq!(s.child_rect(512), None);
+    s.publish_child_rect(512, 0, 0, 0, 0);
+    assert_eq!(s.child_rect(512), Some([0; 4]));
+    s.publish_visibility(512, None);
+    assert_eq!(s.child_rect(512), None);
+    assert_eq!(s.child_rect(511), None);
+}
+
 impl Surface {
+    pub fn publish_child_rect(&self, hwnd: u32, x: i32, y: i32, w: u32, h: u32) {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        let Some(rect) = self.child_rects.get(slot) else { return };
+        let value = if i16::try_from(x).is_ok() && i16::try_from(y).is_ok() && w <= 65535 && h <= 32767 {
+            (1 << 63) | ((h as u64) << 48) | ((w as u64) << 32)
+                | ((y as u16 as u64) << 16) | x as u16 as u64
+        } else { 0 };
+        rect.store(value, Ordering::Release);
+    }
+
+    pub fn child_rect(&self, hwnd: u32) -> Option<[u32; 4]> {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        let value = self.child_rects.get(slot)?.load(Ordering::Acquire);
+        (value >> 63 != 0).then_some([
+            value as i16 as u32, (value >> 16) as i16 as u32,
+            (value >> 32) as u16 as u32, (value >> 48) as u32 & 0x7fff,
+        ])
+    }
+
     pub fn publish_visibility(&self, hwnd: u32, visible: Option<bool>) {
         let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        if visible.is_none() {
+            if let Some(rect) = self.child_rects.get(slot) {
+                rect.store(0, Ordering::Release);
+            }
+        }
         if let Some(value) = self.visibility.get(slot) {
             value.store(visible.map_or(0, |v| 1 + v as u8), Ordering::Release);
         }
