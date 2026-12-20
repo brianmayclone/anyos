@@ -854,7 +854,7 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
         if replace { "replace" } else { "navigate" },
         target
     );
-    tab::navigate(&target);
+    tab::navigate_with_history(&target, replace);
     state().tabs[tab_index].script_navigation = Some((target, now, count));
     true
 }
@@ -2419,15 +2419,24 @@ fn handle_nav_done(
         generation
     );
 
-    // HTTP error check.
+    // A server error page is a document at the response URL. Dropping
+    // it leaves the previous page visible with the wrong address.
+    let mut status_text = String::from("Done");
     if response.status < 200 || response.status >= 400 {
-        let mut msg = String::from("HTTP error ");
-        ui::push_u32(&mut msg, response.status as u32);
-        st.tabs[tab_idx].is_loading = false;
-        st.tabs[tab_idx].status_text = msg;
-        ui::update_status();
-        ui::update_tab_labels();
-        return;
+        status_text = String::from("HTTP error ");
+        ui::push_u32(&mut status_text, response.status as u32);
+        let html_error = (400..600).contains(&response.status)
+            && !response.body.is_empty()
+            && http::find_header_value(&response.headers, "content-type")
+                .and_then(|value| value.split(';').next())
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"));
+        if !html_error {
+            st.tabs[tab_idx].is_loading = false;
+            st.tabs[tab_idx].status_text = status_text;
+            ui::update_status();
+            ui::update_tab_labels();
+            return;
+        }
     }
 
     st.tabs[tab_idx].status_text = String::from("Rendering...");
@@ -2522,29 +2531,14 @@ fn handle_nav_done(
         .get_title()
         .unwrap_or_else(String::new);
 
-    // Update navigation history — only push if URL differs from current position.
-    let at_same = if !st.tabs[tab_idx].history.is_empty()
-        && st.tabs[tab_idx].history_pos < st.tabs[tab_idx].history.len()
-    {
-        st.tabs[tab_idx].history[st.tabs[tab_idx].history_pos] == url_str
-    } else {
-        false
-    };
-
-    if !at_same && !libwebview::url_privacy::sign_in(&url_str) {
-        // Truncate any forward history.
-        if !st.tabs[tab_idx].history.is_empty() {
-            let pos = st.tabs[tab_idx].history_pos;
-            st.tabs[tab_idx].history.truncate(pos + 1);
-        }
-        st.tabs[tab_idx].history.push(url_str.clone());
-        st.tabs[tab_idx].history_pos = st.tabs[tab_idx].history.len() - 1;
+    if !libwebview::url_privacy::sign_in(&url_str) {
+        st.tabs[tab_idx].record_history(&url_str);
     }
 
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
-    st.tabs[tab_idx].status_text = String::from("Done");
+    st.tabs[tab_idx].status_text = status_text;
     st.tabs[tab_idx].is_loading = false;
 
     // Update chrome UI.

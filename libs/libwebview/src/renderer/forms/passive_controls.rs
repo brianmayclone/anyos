@@ -113,6 +113,7 @@ impl Renderer {
             kind,
             name: String::new(),
             seen: true,
+            covered: false,
             doc_x: x,
             doc_y: y,
             doc_w: w,

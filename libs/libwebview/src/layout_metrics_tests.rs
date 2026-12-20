@@ -943,3 +943,64 @@ fn loaded_images_can_restore_inherited_visibility() {
     assert!(visibility(&view, "photo") == Visibility::Visible);
     assert!(visibility(&view, "other") == Visibility::Hidden);
 }
+
+#[test]
+fn body_load_handler_runs_once_on_window_and_can_be_replaced() {
+    for (script, expected) in [
+        ("function openPage(e){ location.replace('/' + e.type); }", Some("/load")),
+        ("window.onload = () => location.replace('/other');", Some("/other")),
+        ("window.onload = null;", None),
+    ] {
+        let mut view = WebView::new_headless(300, 180);
+        view.set_html_dom_only(r#"<body onload="if (this===window) openPage(event)"></body>"#);
+        assert_eq!(view.script_entries().len(), 1);
+        view.execute_js(&[String::from(script)]);
+        assert!(view.take_pending_navigation_requests().is_empty());
+        view.js_runtime().queue_window_load();
+        let mut worker = view.take_js_execution_state().unwrap();
+        assert_eq!(worker.run_timers_with_budget(1, 1), 1);
+        view.finish_js_execution_state(worker);
+        let requests = view.take_pending_navigation_requests();
+        assert_eq!(requests.first().map(|r| r.url.as_str()), expected);
+        view.js_runtime().queue_window_load();
+        assert!(!view.has_pending_js_work());
+    }
+}
+
+#[test]
+fn scripted_visibility_restores_descendants_and_keeps_hidden_siblings() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_dom_only(r#"<body style="margin:0;background:white">
+        <div id="results" style="visibility:hidden">
+            <div style="background:#16745c;height:60px"></div>
+            <div style="visibility:hidden;background:red;height:60px"></div>
+        </div></body>"#);
+    view.relayout();
+    view.execute_js(&[String::from("document.getElementById('results').style.visibility='visible';")]);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    assert_eq!(pixels[30 * 300 + 50], 0xff16745c);
+    assert_eq!(pixels[90 * 300 + 50], 0xffffffff);
+}
+
+#[test]
+fn fixed_dialog_covers_only_the_background_editor_until_dismissed() {
+    let mut view = WebView::new(500, 300);
+    view.set_html_dom_only(r#"<body style="margin:0;overflow:hidden">
+        <input id="background" style="width:250px;height:40px">
+        <div id="overlay" style="position:fixed;top:0;left:0;width:500px;height:300px;background:white">
+          <div style="height:120px"></div>
+          <input id="foreground" style="width:250px;height:40px">
+        </div></body>"#);
+    view.relayout();
+    let control = |view: &WebView, id: &str| {
+        let dom = view.dom().unwrap();
+        view.form_controls().iter().find(|fc| dom.attr(fc.node_id, "id") == Some(id))
+            .map(|fc| fc.control_id).unwrap()
+    };
+    let original = control(&view, "background");
+    assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), None);
+    assert_eq!(view.hit_test_form_control_viewport(50, 140, 0), Some(control(&view, "foreground")));
+    view.execute_js(&[String::from("document.getElementById('overlay').style.display='none';")]);
+    assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), Some(original));
+}

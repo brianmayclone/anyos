@@ -3464,16 +3464,18 @@ impl WebView {
 
     fn hit_test_node_document(&self, doc_x: i32, doc_y: i32) -> Option<usize> {
         let root = self.layout_root.as_ref()?;
-        Self::hit_test_layout_box(root, 0, 0, doc_x, doc_y)
+        Self::hit_test_layout_box(root, 0, 0, doc_x, doc_y).map(|(node, _)| node)
     }
 
+    // The second result identifies content in a visible fixed layer. Native
+    // controls sit above the document tiles and need this information too.
     fn hit_test_layout_box(
         bx: &LayoutBox,
         offset_x: i32,
         offset_y: i32,
         doc_x: i32,
         doc_y: i32,
-    ) -> Option<usize> {
+    ) -> Option<(usize, bool)> {
         // A hidden overlay must not intercept clicks on visible siblings.
         // Opacity alone, unlike visibility, does not disable pointer events.
         if bx.visibility_hidden {
@@ -3491,12 +3493,12 @@ impl WebView {
         }
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
         for child in bx.paint_children().rev() {
-            if let Some(node_id) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
-                return Some(node_id);
+            if let Some((id, fixed)) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
+                return Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)));
             }
         }
         if inside && !bx.pointer_events_none {
-            return bx.node_id;
+            return bx.node_id.map(|id| (id, bx.is_fixed && bx.opacity > 0));
         }
 
         None
@@ -4263,13 +4265,14 @@ impl WebView {
     }
 
     fn style_property_is_paint_only(property: &str) -> bool {
+        // Visibility is inherited. Restyle the subtree so descendants and
+        // their hit regions follow the parent while explicit overrides survive.
         matches!(
             property.trim().to_ascii_lowercase().as_str(),
             "color"
                 | "background"
                 | "background-color"
                 | "opacity"
-                | "visibility"
                 | "border-color"
                 | "border-top-color"
                 | "border-right-color"
@@ -4321,12 +4324,6 @@ impl WebView {
                     if let Some(opacity) = Self::parse_opacity_value(value) {
                         bx.opacity = opacity;
                     }
-                }
-                "visibility" => {
-                    bx.visibility_hidden = matches!(
-                        value.trim().to_ascii_lowercase().as_str(),
-                        "hidden" | "collapse"
-                    );
                 }
                 "border-color" => {
                     if let Some(c) = crate::css::try_parse_color_pub(value) {

@@ -65,9 +65,14 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize) -> Option<P
                     w_index: iface.number as u16,
                     w_length: 2,
                 };
-                if dev.controller != ControllerType::Xhci
-                    || super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]).is_err()
-                {
+                let result = match dev.controller {
+                    ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
+                    ControllerType::Ohci => super::ohci::class_control_out(
+                        dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
+                    ),
+                    _ => Err("class control OUT unavailable"),
+                };
+                if result.is_err() {
                     return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
                 }
             }
@@ -107,7 +112,7 @@ pub(crate) fn touchpad_mask() -> u32 {
 
 /// Called when a HID interface is detected during USB enumeration.
 /// Accepts boot protocol keyboards/mice (subclass=1) and tablets (subclass=0).
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     // Find interrupt IN endpoint — required for all HID devices
     let int_ep = match iface
         .endpoints
@@ -117,12 +122,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         Some(ep) => ep,
         None => {
             crate::serial_verbose_println!("  USB HID: no interrupt IN endpoint, skipping");
-            return;
+            return false;
         }
     };
 
     if iface.alternate != 0 || !matches!(int_ep.max_packet_size, 1..=1024) {
-        return;
+        return false;
     }
     let mut pointer = None;
     // Determine device type
@@ -141,10 +146,10 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
         (0, 0) => {
             let Some(layout) = report_pointer(dev, iface, int_ep.max_packet_size as usize) else {
-                return;
+                return false;
             };
             if layout.bytes() > usize::from(int_ep.max_packet_size) {
-                return;
+                return false;
             }
             pointer = Some(layout);
             HidType::Pointer
@@ -155,7 +160,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
                 iface.subclass,
                 iface.protocol
             );
-            return;
+            return false;
         }
     };
 
@@ -240,6 +245,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         int_ep.address,
         dev.controller,
     );
+    true
 }
 
 pub(super) fn disconnect(dev: &UsbDevice) {

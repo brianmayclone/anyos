@@ -68,6 +68,7 @@ pub enum SmBusVendor {
 
 /// SMBus host controller state.
 pub struct SmBusController {
+    address: (u8, u8, u8),
     /// I/O base port for the SMBus registers.
     pub base_port: u16,
     /// Controller vendor (affects which config register to read the base from).
@@ -79,11 +80,16 @@ static SMBUS: Spinlock<Option<SmBusController>> = Spinlock::new(None);
 
 // ── Initialization ────────────────────────────────────────────────────────────
 
+pub fn owns(pci: &PciDevice) -> bool {
+    SMBUS.lock().as_ref().is_some_and(|bus| bus.address == (pci.bus, pci.device, pci.function))
+}
+
 /// Find an SMBus controller in the PCI device list (class 0x0C / subclass 0x05)
 /// and record its I/O base port.
 ///
 /// Must be called after `drivers::pci::scan_all()`.
 pub fn init(pci_devices: &[PciDevice]) {
+    if SMBUS.lock().is_some() { return; }
     for dev in pci_devices {
         if dev.class_code != 0x0C || dev.subclass != 0x05 {
             continue;
@@ -95,6 +101,7 @@ pub fn init(pci_devices: &[PciDevice]) {
         let (base_port, vendor) = if dev.vendor_id == 0x8086 {
             // Intel: BAR4 (bars[4]) holds the I/O base; mask off lower 4 bits (I/O BAR flags)
             let raw_bar = dev.bars[4];
+            if raw_bar & 1 == 0 || raw_bar > 0xffff { continue; }
             let port = (raw_bar & 0xFFFC) as u16;
             crate::serial_verbose_println!(
                 "  SMBus: Intel ICH/PCH at {:02x}:{:02x}.{} I/O={:#06x}",
@@ -110,9 +117,10 @@ pub fn init(pci_devices: &[PciDevice]) {
                 crate::drivers::pci::pci_config_read32(dev.bus, dev.device, dev.function, 0x90);
             let port_cfg = (cfg90 & 0xFFFC) as u16;
             // If config 0x90 looks like a valid I/O port, use it; otherwise fall back to BAR0
-            let port = if port_cfg > 0x100 {
+            let port = if cfg90 != u32::MAX && port_cfg > 0x100 {
                 port_cfg
             } else {
+                if dev.bars[0] & 1 == 0 || dev.bars[0] > 0xffff { continue; }
                 (dev.bars[0] & 0xFFFC) as u16
             };
             crate::serial_verbose_println!(
@@ -124,17 +132,8 @@ pub fn init(pci_devices: &[PciDevice]) {
             );
             (port, SmBusVendor::Amd)
         } else {
-            // Unknown vendor: try BAR4 as a best effort (same as Intel layout)
-            let port = (dev.bars[4] & 0xFFFC) as u16;
-            crate::serial_verbose_println!(
-                "  SMBus: Unknown vendor {:04x} at {:02x}:{:02x}.{} I/O={:#06x}",
-                dev.vendor_id,
-                dev.bus,
-                dev.device,
-                dev.function,
-                port
-            );
-            (port, SmBusVendor::Intel)
+            // The PCI class alone does not specify a register layout.
+            continue;
         };
 
         if base_port == 0 {
@@ -146,7 +145,7 @@ pub fn init(pci_devices: &[PciDevice]) {
         clear_status(base_port);
 
         let mut guard = SMBUS.lock();
-        *guard = Some(SmBusController { base_port, vendor });
+        *guard = Some(SmBusController { base_port, vendor, address: (dev.bus, dev.device, dev.function) });
         crate::serial_verbose_println!(
             "[OK] SMBus host controller initialized at {:#06x}",
             base_port

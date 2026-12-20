@@ -13,27 +13,31 @@ struct Playback {
     volume: u8,
 }
 
-pub fn probe(dev: &UsbDevice) {
+/// The chosen playback interface and whether its stream initialized.
+/// Other audio interfaces (including capture) remain independently discoverable.
+pub fn probe(dev: &UsbDevice) -> Option<(u8, bool)> {
     if dev.controller != ControllerType::Xhci
         || !matches!(dev.speed, UsbSpeed::Full | UsbSpeed::High)
         || audio::is_available()
     {
-        return;
+        return None;
     }
     let high = dev.speed == UsbSpeed::High;
-    let Some(mode) = format::select(&dev.config_raw, high) else {
-        return;
-    };
+    let mode = format::select(&dev.config_raw, high)?;
     match iso::open(dev.address, high, mode) {
         Ok(stream) => {
-            audio::register_if_empty(Box::new(Playback {
+            let registered = audio::register_if_empty(Box::new(Playback {
                 port: dev.port,
                 uac2: mode.clock.is_some(),
                 stream,
                 volume: 80,
             }));
+            registered.then_some((mode.interface, true))
         }
-        Err(e) => crate::serial_verbose_println!("  USB Audio: output unavailable ({})", e),
+        Err(e) => {
+            crate::serial_verbose_println!("  USB Audio: output unavailable ({})", e);
+            Some((mode.interface, false))
+        }
     }
 }
 

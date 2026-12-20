@@ -1114,6 +1114,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "devicemanager"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libsvg_client",
+]
+
+[[package]]
 name = "devlist"
 version = "0.1.0"
 dependencies = [

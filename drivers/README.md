@@ -4,6 +4,7 @@ Place new device and class drivers here, grouped by bus or subsystem.
 Keep hardware-specific code, descriptor parsers and transport helpers together.
 The kernel owns driver loading, the HAL, resource management and system calls.
 
+* [Device Manager and class coverage](../docs/device-manager.md) lists supported paths, test evidence and known gaps.
 * [USB](usb/mod.rs) contains the host controllers and class drivers. The kernel
   imports the module once so boot devices work before the filesystem is mounted.
 * [PCI Ethernet](network/README.md) covers Intel and Realtek adapters and the isolated guest tests.

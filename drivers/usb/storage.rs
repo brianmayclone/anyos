@@ -383,6 +383,7 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
         let packet = dev.max_packet_in as usize;
         let chunk = remaining.min(match dev.controller {
             ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ohci => 4096,
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });
@@ -437,6 +438,7 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
         let packet = dev.max_packet_out as usize;
         let chunk = remaining.min(match dev.controller {
             ControllerType::Xhci => BOUNCE_SIZE,
+            ControllerType::Ohci => 4096,
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });
@@ -735,7 +737,7 @@ pub fn usb_storage_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool 
 // ── Probe + Initialization ───────────────────────
 
 /// Called when a mass storage interface is detected during USB enumeration.
-pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let subclass_desc = match iface.subclass {
         0x01 => "RBC",
         0x02 => "ATAPI",
@@ -787,20 +789,20 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
         _ => {
             crate::serial_verbose_println!("  USB Storage: missing bulk endpoints");
-            return;
+            return false;
         }
     };
 
     // Support SCSI transparent (0x06) and ATAPI (0x02) with Bulk-Only (0x50)
     if (iface.subclass != 0x06 && iface.subclass != 0x02) || iface.protocol != 0x50 {
         crate::serial_verbose_println!("  USB Storage: unsupported subclass/protocol combination");
-        return;
+        return false;
     }
 
     if [ep_in, ep_out].iter().any(|ep| {
         !(1..=1024).contains(&ep.max_packet_size) || ep.address & 15 == 0 || ep.address & 0x70 != 0
     }) {
-        return;
+        return false;
     }
     let is_atapi_subclass = iface.subclass == 0x02;
 
@@ -809,7 +811,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  USB Storage: failed to allocate CBW/CSW page");
-            return;
+            return false;
         }
     };
     // Zero the page
@@ -823,7 +825,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         None => {
             physical::free_frame(PhysAddr::new(cbw_csw_phys));
             crate::serial_verbose_println!("  USB Storage: failed to allocate bounce buffer");
-            return;
+            return false;
         }
     };
     unsafe {
@@ -873,7 +875,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
                     );
                 } else if asc == 0x3A {
                     crate::serial_verbose_println!("  USB Storage: no medium in CDROM drive");
-                    return;
+                    return false;
                 }
             }
         } else {
@@ -886,7 +888,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
     }
     if !ready {
         crate::serial_verbose_println!("  USB Storage: device not ready after retries");
-        return;
+        return false;
     }
 
     // INQUIRY — detect device type (disk vs CDROM)
@@ -930,7 +932,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
         }
         Err(e) => {
             crate::serial_verbose_println!("  USB Storage: READ_CAPACITY failed: {}", e);
-            return;
+            return false;
         }
     }
 
@@ -940,11 +942,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             "  USB Storage: unsupported sector size {}",
             stor_dev.block_size
         );
-        return;
+        return false;
     }
     let Some(disk_id) = alloc_disk_id() else {
         crate::serial_println!("  USB Storage: no free disk ID");
-        return;
+        return false;
     };
     blockdev::mark_removable(disk_id);
     stor_dev.disk_id = disk_id;
@@ -1010,6 +1012,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) {
             disk_id
         );
     }
+    true
 }
 
 /// Return the disk_id of the first USB CDROM device (for ISO 9660 integration).

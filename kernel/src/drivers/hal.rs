@@ -125,6 +125,8 @@ struct HalDevice {
     driver: Box<dyn Driver>,
     #[cfg(target_arch = "x86_64")]
     pci: Option<PciDevice>,
+    #[cfg(target_arch = "x86_64")]
+    init_failed: bool,
 }
 
 struct HalRegistry {
@@ -145,6 +147,11 @@ pub fn init() {
 /// Register a device with the HAL (x86 variant with PCI info).
 #[cfg(target_arch = "x86_64")]
 pub fn register_device(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>) {
+    register_with_status(path, driver, pci, false);
+}
+
+#[cfg(target_arch = "x86_64")]
+fn register_with_status(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevice>, init_failed: bool) {
     let driver_type = driver.driver_type() as u32;
     let mut hal = HAL.lock();
     if let Some(registry) = hal.as_mut() {
@@ -153,6 +160,7 @@ pub fn register_device(path: &str, driver: Box<dyn Driver>, pci: Option<PciDevic
             path: String::from(path),
             driver,
             pci,
+            init_failed,
         });
     }
     drop(hal);
@@ -267,6 +275,44 @@ pub fn count_by_type(dtype: DriverType) -> usize {
     }
 }
 
+/// One sanitized row per enumerated function. Match HAL registrations by
+/// bus address, never by product ID. Do not copy BARs, pointers or DMA data.
+#[cfg(target_arch = "x86_64")]
+pub fn pci_inventory(devices: &[PciDevice]) -> Vec<u8> {
+    let mut out = alloc::vec![0; devices.len() * 80];
+    for (dev, row) in devices.iter().zip(out.chunks_exact_mut(80)) {
+        row[..3].copy_from_slice(&[dev.bus, dev.device, dev.function]);
+        // Bridges are managed by PCI enumeration and skipped by the binder.
+        row[3] = if dev.class_code == 6 { 0 } else { 2 };
+        row[4..6].copy_from_slice(&dev.vendor_id.to_le_bytes());
+        row[6..8].copy_from_slice(&dev.device_id.to_le_bytes());
+        row[8..12].copy_from_slice(&[dev.class_code, dev.subclass, dev.prog_if, dev.revision_id]);
+    }
+    let hal = HAL.lock();
+    if let Some(registry) = hal.as_ref() {
+        for entry in &registry.devices {
+            let Some(pci) = &entry.pci else { continue };
+            // scan_all enumerates buses, slots and functions in ascending order.
+            let key = (pci.bus, pci.device, pci.function);
+            let Ok(i) = devices.binary_search_by_key(&key, |d| (d.bus, d.device, d.function))
+                else { continue };
+            if (devices[i].vendor_id, devices[i].device_id) != (pci.vendor_id, pci.device_id) {
+                continue;
+            }
+            let row = &mut out[i * 80..][..80];
+            row[3] = if entry.init_failed { 3 } else { 1 };
+            row[12..].fill(0);
+            let name = entry.driver.name().as_bytes();
+            let n = name.len().min(35);
+            row[12..12 + n].copy_from_slice(&name[..n]);
+            let path = entry.path.as_bytes();
+            let n = path.len().min(31);
+            row[48..48 + n].copy_from_slice(&path[..n]);
+        }
+    }
+    out
+}
+
 /// Return all PCI devices that already have bound drivers.
 #[cfg(target_arch = "x86_64")]
 pub fn bound_pci_devices() -> Vec<PciDevice> {
@@ -369,7 +415,8 @@ pub fn probe_and_bind_all() {
                 let path = make_device_path(dtype, dev_index);
 
                 // Initialize the driver
-                if let Err(e) = driver.init() {
+                let init = driver.init();
+                if let Err(e) = init {
                     crate::serial_verbose_println!(
                         "  HAL: WARN - driver '{}' init failed: {:?}",
                         driver.name(),
@@ -377,7 +424,7 @@ pub fn probe_and_bind_all() {
                     );
                 }
 
-                register_device(&path, driver, Some(pci_dev.clone()));
+                register_with_status(&path, driver, Some(pci_dev.clone()), init.is_err());
                 bound += 1;
             }
         } else {

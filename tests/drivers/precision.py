@@ -141,7 +141,7 @@ def run(args, work, send_motion):
         '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
         '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
         '-device', 'ahci,id=ahci0', '-device', 'ide-hd,drive=os,bus=ahci0.0',
-        '-device', 'qemu-xhci,id=usb', '-chardev', f'socket,id=fixture,path={work / "device"}',
+        '-device', f'{args.controller},id=usb', '-chardev', f'socket,id=fixture,path={work / "device"}',
         '-device', 'usb-redir,id=pad,bus=usb.0,chardev=fixture',
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
@@ -191,6 +191,7 @@ if __name__ == '__main__':
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
+    parser.add_argument('--controller', choices=('qemu-xhci', 'pci-ohci'), default='qemu-xhci')
     parser.add_argument('--qemu', default='qemu-system-x86_64')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:

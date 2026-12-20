@@ -887,6 +887,8 @@ pub struct UsbInterfaceInfo {
     pub interface: u8,
     pub class: [u8; 3],
     pub controller: u8,
+    /// 0 unknown or on demand, 1 bound, 2 unbound, 3 probe failed.
+    pub binding: u8,
     pub name: alloc::string::String,
 }
 
@@ -904,9 +906,65 @@ pub fn usb_interfaces() -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
             port: row[5],
             interface: row[6],
             class: [row[7], row[8], row[9]],
-            controller: row[10],
+            controller: row[10], binding: row[11],
             name: core::str::from_utf8(name).ok()?.into(),
         });
     }
     Some(entries)
+}
+
+/// One enumerated PCI function. Binding is independent of the PCI class:
+/// 0 platform-managed, 1 registered, 2 unbound, 3 initialization failed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PciDeviceInfo {
+    pub bus: u8,
+    pub device: u8,
+    pub function: u8,
+    pub vendor: u16,
+    pub product: u16,
+    pub revision: u8,
+    pub class: [u8; 3],
+    pub binding: u8,
+    pub driver: alloc::string::String,
+    pub path: alloc::string::String,
+}
+
+/// Query the kernel snapshot without touching PCI configuration space.
+pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
+    const ROW: usize = 80;
+    let count = sysinfo(14, &mut []) as usize;
+    if count > 65536 { return None; }
+    let mut buf = alloc::vec![0; count * ROW];
+    if count != 0 && sysinfo(14, &mut buf) as usize != count { return None; }
+    let mut devices = alloc::vec::Vec::with_capacity(count);
+    for row in buf.chunks_exact(ROW) {
+        let field = |s: &[u8]| {
+            alloc::string::String::from_utf8_lossy(s.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()
+        };
+        devices.push(PciDeviceInfo {
+            bus: row[0], device: row[1], function: row[2], binding: row[3],
+            vendor: u16::from_le_bytes([row[4], row[5]]),
+            product: u16::from_le_bytes([row[6], row[7]]),
+            class: [row[8], row[9], row[10]], revision: row[11],
+            driver: field(&row[12..48]), path: field(&row[48..80]),
+        });
+    }
+    Some(devices)
+}
+
+/// Firmware-reported TPM2 start method. Presence does not imply a bound driver.
+pub fn tpm2_start_method() -> Option<u32> {
+    let mut data = [0; 4];
+    (sysinfo(15, &mut data) == 4).then(|| u32::from_le_bytes(data))
+}
+
+/// Present ACPI fans. An unreadable speed is distinct from a stopped fan.
+pub fn acpi_fans() -> Option<alloc::vec::Vec<Option<u32>>> {
+    let mut data = [0; 16 * 4];
+    let count = sysinfo(16, &mut data) as usize;
+    if count > 16 { return None; }
+    Some(data.chunks_exact(4).take(count).map(|row| {
+        let rpm = u32::from_le_bytes([row[0], row[1], row[2], row[3]]);
+        (rpm != u32::MAX).then_some(rpm)
+    }).collect())
 }

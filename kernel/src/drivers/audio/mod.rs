@@ -51,12 +51,14 @@ pub fn register(driver: Box<dyn AudioDriver>) {
 }
 
 /// Hotplug never displaces a working PCI device or another USB output.
-pub(crate) fn register_if_empty(driver: Box<dyn AudioDriver>) {
+pub(crate) fn register_if_empty(driver: Box<dyn AudioDriver>) -> bool {
     let mut audio = AUDIO.lock();
     if audio.is_none() {
         crate::serial_verbose_println!("  Audio: registered '{}'", driver.name());
         *audio = Some(driver);
+        return true;
     }
+    false
 }
 
 /// Access the registered audio driver within a closure.

@@ -185,7 +185,11 @@ fn reset_hub_port(hub: &HubDevice, port: u8) -> Result<UsbSpeed, &'static str> {
 /// Enumerate a device behind a hub port using the public control transfer API.
 /// This mirrors the UHCI/EHCI enumerate_device() flow but is controller-agnostic.
 fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
-    let controller = hub.controller;
+    enumerate_port(hub.controller, hub.usb_addr, hub_port, speed);
+}
+
+/// An address of zero identifies a host controller's root hub.
+pub(super) fn enumerate_port(controller: ControllerType, hub_addr: u8, hub_port: u8, speed: UsbSpeed) {
 
     // Step 1: GET_DESCRIPTOR to address 0 (first 8 bytes for max packet size)
     let setup_dev8 = SetupPacket {
@@ -206,8 +210,8 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
         }
     };
     let max_packet = data8[7] as u16;
-    if max_packet == 0 {
-        crate::serial_verbose_println!("  Hub: downstream port {} — max_packet=0", hub_port);
+    if !matches!(max_packet, 8 | 16 | 32 | 64) {
+        crate::serial_verbose_println!("  Hub: downstream port {} — invalid EP0 max packet", hub_port);
         return;
     }
 
@@ -283,7 +287,9 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
             return;
         }
     };
-    let total_len = u16::from_le_bytes([cfg_header[2], cfg_header[3]]).min(256);
+    let total_len = u16::from_le_bytes([cfg_header[2], cfg_header[3]]);
+    if total_len < 9 { return; }
+    let total_len = total_len.min(if controller == ControllerType::Ohci { 4096 } else { 256 });
 
     // Step 5: GET_DESCRIPTOR full config
     let setup_cfg_full = SetupPacket {
@@ -302,7 +308,7 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
         true,
         total_len,
     ) {
-        Ok(d) if d.len() >= 9 => d,
+        Ok(d) if d.len() == total_len as usize => d,
         _ => {
             crate::serial_verbose_println!("  Hub: device {} — full config failed", new_addr);
             return;
@@ -357,7 +363,7 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
     };
 
     // Encode port as (hub_addr << 4) | hub_port to distinguish from root ports
-    let encoded_port = (hub.usb_addr << 4) | (hub_port & 0x0F);
+    let encoded_port = (hub_addr << 4) | (hub_port & 0x0F);
 
     let usb_dev = UsbDevice {
         address: new_addr,
@@ -378,7 +384,7 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
     crate::serial_verbose_println!(
         "  Hub: enumerated device {} on hub {} port {} ({:04x}:{:04x})",
         new_addr,
-        hub.usb_addr,
+        hub_addr,
         hub_port,
         vendor_id,
         product_id
@@ -390,7 +396,7 @@ fn enumerate_downstream(hub: &HubDevice, hub_port: u8, speed: UsbSpeed) {
 // ── Probe ────────────────────────────────────────
 
 /// Called when a Hub interface (class 0x09) is detected.
-pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
+pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!("  Hub: probing hub at address {}", dev.address);
 
     // Allocate DMA buffer
@@ -398,7 +404,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
         Some(f) => f.as_u64(),
         None => {
             crate::serial_verbose_println!("  Hub: failed to allocate DMA page");
-            return;
+            return false;
         }
     };
     unsafe {
@@ -421,7 +427,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
         Ok(v) => v,
         Err(e) => {
             crate::serial_verbose_println!("  Hub: GET_HUB_DESCRIPTOR failed: {}", e);
-            return;
+            return false;
         }
     };
     hub.num_ports = num_ports;
@@ -466,6 +472,7 @@ pub fn probe(dev: &UsbDevice, _iface: &UsbInterface) {
     }
 
     HUB_DEVICES.lock().push(hub);
+    true
 }
 
 // ── Polling ──────────────────────────────────────

@@ -1,0 +1,334 @@
+use crate::{
+    model::{self, Binding, Class},
+    t,
+};
+use alloc::{format, string::String, vec, vec::Vec};
+use anyos_std::{display, sys};
+
+pub struct Device {
+    pub key: String,
+    pub class: Class,
+    pub name: String,
+    pub binding: Binding,
+    pub properties: Vec<(&'static str, String)>,
+}
+
+impl Device {
+    fn new(
+        key: impl Into<String>,
+        class: Class,
+        name: impl Into<String>,
+        binding: Binding,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            class,
+            name: name.into(),
+            binding,
+            properties: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, field: &'static str, value: impl Into<String>) {
+        let value = value.into();
+        if !value.is_empty() {
+            self.properties.push((field, value));
+        }
+    }
+
+    fn ids(&mut self, vendor: u16, product: u16, [a, b, c]: [u8; 3]) {
+        self.add(
+            t("Hardware ID", "Hardware-ID"),
+            format!("{vendor:04X}:{product:04X}"),
+        );
+        self.add(
+            t("Class code", "Klassencode"),
+            format!("{a:02X}:{b:02X}:{c:02X}"),
+        );
+    }
+}
+
+fn pci_name([class, sub, interface]: [u8; 3]) -> &'static str {
+    match (class, sub, interface) {
+        (1, 0, _) => "SCSI",
+        (1, 1, _) => "IDE",
+        (1, 6, 1) => "SATA AHCI",
+        (1, 6, _) => "SATA",
+        (1, 8, 2) => "NVMe",
+        (2, 0, _) => "Ethernet",
+        (3, 0, _) => "VGA",
+        (4, 3, _) => "HD Audio",
+        (6, 0, _) => t("Host bridge", "Hostbrücke"),
+        (6, 1, _) => t("ISA bridge", "ISA-Brücke"),
+        (6, 4, _) => t("PCI bridge", "PCI-Brücke"),
+        (12, 3, 0) => "USB UHCI",
+        (12, 3, 0x10) => "USB OHCI",
+        (12, 3, 0x20) => "USB EHCI",
+        (12, 3, 0x30) => "USB xHCI",
+        (12, 5, _) => "SMBus",
+        _ => "PCI",
+    }
+}
+
+fn text(field: &[u8]) -> String {
+    String::from_utf8_lossy(field.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
+}
+
+fn hardware(devices: &mut Vec<Device>) {
+    let pci = sys::pci_devices().unwrap_or_default();
+    for p in &pci {
+        let address = format!("{:02x}:{:02x}.{}", p.bus, p.device, p.function);
+        let role = pci_name(p.class);
+        let name = if p.driver.is_empty() {
+            format!("{role} · {:04X}:{:04X}", p.vendor, p.product)
+        } else {
+            p.driver.clone()
+        };
+        let mut d = Device::new(
+            format!("pci-{address}"),
+            model::pci(p.class),
+            name,
+            p.binding.into(),
+        );
+        d.add(t("Driver", "Treiber"), p.driver.clone());
+        d.add(t("Device path", "Gerätepfad"), p.path.clone());
+        d.add(t("PCI address", "PCI-Adresse"), address);
+        d.ids(p.vendor, p.product, p.class);
+        d.add("Revision", format!("{:02X}", p.revision));
+        devices.push(d);
+    }
+    let count = sys::devlist(&mut []) as usize;
+    if count > 0 && count <= 4096 {
+        let mut buf = vec![0; count * 64];
+        let n = sys::devlist(&mut buf) as usize;
+        for row in buf.chunks_exact(64).take(n) {
+            let path = text(&row[..32]);
+            if path.is_empty() || pci.iter().any(|p| p.path == path) {
+                continue;
+            }
+            let driver = text(&row[32..56]);
+            let class = model::hal(&path, &driver, row[56]);
+            let name = match path.as_str() {
+                "/dev/kbd" => t("PS/2 keyboard", "PS/2-Tastatur").into(),
+                "/dev/mouse" => t("PS/2 mouse", "PS/2-Maus").into(),
+                _ if driver.is_empty() => path.clone(),
+                _ => driver.clone(),
+            };
+            let mut d = Device::new(path.clone(), class, name, Binding::Bound);
+            d.add(t("Driver", "Treiber"), driver);
+            d.add(t("Device path", "Gerätepfad"), path);
+            d.add(t("Source", "Quelle"), "anyOS HAL");
+            devices.push(d);
+        }
+    }
+
+    for u in sys::usb_interfaces().unwrap_or_default() {
+        let ctrl = match u.controller {
+            1 => "UHCI",
+            2 => "EHCI",
+            3 => "xHCI",
+            4 => "OHCI",
+            _ => "USB",
+        };
+        let name = if u.name.is_empty() {
+            format!("USB {:04X}:{:04X}", u.vendor, u.product)
+        } else {
+            u.name
+        };
+        let key = format!("usb-{ctrl}-{}-{}-{}", u.port, u.address, u.interface);
+        let mut d = Device::new(key, model::usb(u.class), name, u.binding.into());
+        d.add("Controller", ctrl);
+        d.add("Port", format!("{}", u.port));
+        d.add(t("USB address", "USB-Adresse"), format!("{}", u.address));
+        d.add(t("Interface", "Schnittstelle"), format!("{}", u.interface));
+        d.ids(u.vendor, u.product, u.class);
+        devices.push(d);
+    }
+
+    let count = sys::disk_list(&mut []) as usize;
+    if count > 0 && count <= 256 {
+        let mut buf = vec![0; count * 64];
+        // A shorter buffer selects a different ABI stride if a disk arrived.
+        if sys::disk_list(&mut buf) as usize == count {
+            for row in buf.chunks_exact(64).filter(|r| r[2] == 0xff) {
+                let name = text(&row[24..]);
+                let name = if name.is_empty() {
+                    format!("{} {}", t("Disk", "Datenträger"), row[1])
+                } else {
+                    name
+                };
+                let mut d = Device::new(
+                    format!("disk-{}", row[0]),
+                    Class::Drive,
+                    name,
+                    Binding::Detected,
+                );
+                let sectors = u64::from_le_bytes(row[16..24].try_into().unwrap());
+                d.add(t("Disk number", "Datenträger"), format!("{}", row[1]));
+                d.add(
+                    t("Capacity", "Kapazität"),
+                    format!("{} MiB", sectors / 2048),
+                );
+                d.add(t("Sectors", "Sektoren"), format!("{sectors}"));
+                d.add(
+                    t("Transport", "Anbindung"),
+                    match row[4] {
+                        1 => "ATA",
+                        2 => "SATA",
+                        3 => "USB",
+                        4 => "SD",
+                        _ => "",
+                    },
+                );
+                devices.push(d);
+            }
+        }
+    }
+}
+
+fn platform(devices: &mut Vec<Device>) {
+    let cpus = sys::sysinfo(2, &mut []);
+    if cpus > 0 && cpus != u32::MAX {
+        let mut d = Device::new(
+            "cpu",
+            Class::Processor,
+            t("System processor", "Systemprozessor"),
+            Binding::Detected,
+        );
+        d.add(t("Logical CPUs", "Logische CPUs"), format!("{cpus}"));
+        if let Some(info) = sys::cpu_frequency_info() {
+            if info.average_mhz > 0 {
+                d.add(
+                    t("Average clock", "Mittlerer Takt"),
+                    format!("{} MHz", info.average_mhz),
+                );
+            }
+        }
+        devices.push(d);
+    }
+    let mut memory = [0; 8];
+    if sys::sysinfo(0, &mut memory) == 0 {
+        let pages = u32::from_le_bytes(memory[..4].try_into().unwrap());
+        if pages > 0 {
+            let mut d = Device::new(
+                "memory",
+                Class::Memory,
+                t("System memory", "Systemspeicher"),
+                Binding::Detected,
+            );
+            d.add(t("Total", "Gesamt"), format!("{} MiB", pages / 256));
+            d.add(
+                t("Free", "Frei"),
+                format!(
+                    "{} MiB",
+                    u32::from_le_bytes(memory[4..].try_into().unwrap()) / 256
+                ),
+            );
+            devices.push(d);
+        }
+    }
+    if let Some(method) = sys::tpm2_start_method() {
+        if !devices.iter().any(|d| d.key.starts_with("/dev/tpm")) {
+            let mut d = Device::new(
+                "tpm2",
+                Class::Security,
+                "Trusted Platform Module 2.0",
+                Binding::Missing,
+            );
+            d.add(t("Source", "Quelle"), "ACPI TPM2");
+            d.add(t("Start method", "Startmethode"), format!("{method}"));
+            devices.push(d);
+        }
+    }
+    if let Some(power) = sys::power_sources() {
+        if let Some(n) = power.present.filter(|&n| n > 0) {
+            let mut d = Device::new(
+                "battery",
+                Class::Power,
+                t("Battery", "Akku"),
+                Binding::Detected,
+            );
+            d.add(t("Present", "Vorhanden"), format!("{n}"));
+            if let Some(p) = power.percent {
+                d.add(t("Charge", "Ladestand"), format!("{p} %"));
+            }
+            devices.push(d);
+        }
+    }
+    for (i, speed) in sys::acpi_fans().unwrap_or_default().into_iter().enumerate() {
+        let mut d = Device::new(
+            format!("fan-{i}"),
+            Class::Fans,
+            format!("{} {}", t("Fan", "Lüfter"), i + 1),
+            Binding::Bound,
+        );
+        d.add(t("Driver", "Treiber"), "ACPI Fan");
+        d.add(
+            t("Speed", "Drehzahl"),
+            speed
+                .map(|v| format!("{v} rpm"))
+                .unwrap_or_else(|| t("Unavailable", "Nicht verfügbar").into()),
+        );
+        devices.push(d);
+    }
+    for sensor in sys::thermal_read(64) {
+        let source = match sensor.src_type {
+            0 => "Intel CPU",
+            1 => "AMD CPU",
+            2 => "LM75",
+            3 => "SMBus",
+            _ => continue,
+        };
+        let name = format!("{} {}", source, sensor.src_id);
+        let mut d = Device::new(name.clone(), Class::Sensors, name, Binding::Detected);
+        let v = sensor.temp_x10.unsigned_abs();
+        d.add(
+            t("Temperature", "Temperatur"),
+            format!(
+                "{}{}.{:01} °C",
+                if sensor.temp_x10 < 0 { "−" } else { "" },
+                v / 10,
+                v % 10
+            ),
+        );
+        devices.push(d);
+    }
+    for output in display::list(32).iter().filter(|o| o.is_connected()) {
+        let path = format!("/dev/monitor{}", output.id);
+        let index = devices
+            .iter()
+            .position(|d| d.key == path)
+            .unwrap_or_else(|| {
+                devices.push(Device::new(
+                    path,
+                    Class::Monitor,
+                    format!("Monitor {}", output.id + 1),
+                    Binding::Detected,
+                ));
+                devices.len() - 1
+            });
+        let d = &mut devices[index];
+        d.add(
+            t("Resolution", "Auflösung"),
+            format!("{} × {}", output.current_w, output.current_h),
+        );
+        if output.refresh_mhz > 0 {
+            d.add(
+                t("Refresh rate", "Bildfrequenz"),
+                format!("{} Hz", output.refresh_mhz / 1000),
+            );
+        }
+        d.add(
+            t("Manufacturer", "Hersteller"),
+            text(&output.manufacturer_str()),
+        );
+    }
+}
+
+pub fn scan() -> Vec<Device> {
+    let mut devices = Vec::new();
+    hardware(&mut devices);
+    platform(&mut devices);
+    devices.sort_by_key(|d| d.class);
+    devices
+}

@@ -191,22 +191,12 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
             view.dispatch_click_for_control(ctrl_id),
         ),
     };
-    if !allowed {
-        process_dom_event_side_effects(tab_index);
-        crate::queue_iframe_snapshots_for_tab(tab_index);
-        crate::schedule_js_runtime_timer();
-        crate::ensure_anim_timer();
-        return;
-    }
-    if process_dom_event_side_effects(tab_index) {
-        crate::queue_iframe_snapshots_for_tab(tab_index);
-        crate::schedule_js_runtime_timer();
-        crate::ensure_anim_timer();
-        return;
-    }
+    let navigated = process_dom_event_side_effects(tab_index);
     crate::queue_iframe_snapshots_for_tab(tab_index);
-    crate::schedule_js_runtime_timer();
     crate::ensure_anim_timer();
+    if !allowed || navigated {
+        return;
+    }
     let tab = &mut st.tabs[tab_index];
 
     let hit = match point {
@@ -421,7 +411,11 @@ pub(crate) fn submit_form_data(
 pub(crate) fn process_dom_event_side_effects(tab_index: usize) -> bool {
     crate::apply_js_host_mutations(tab_index);
     crate::connect_pending_ws(tab_index);
-    crate::drain_js_navigation_for_tab(tab_index)
+    let navigated = crate::drain_js_navigation_for_tab(tab_index);
+    // Event handlers may cancel the default action and schedule their own
+    // submit or navigation after the page timer has already gone idle.
+    crate::schedule_js_runtime_timer();
+    navigated
 }
 
 // ═══════════════════════════════════════════════════════════

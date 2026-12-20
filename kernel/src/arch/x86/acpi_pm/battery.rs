@@ -2,6 +2,9 @@
 //! Read-only subset of the ACPI 6.6 control-method battery interface.
 //! Walk AML object boundaries, never search arbitrary buffers for devices.
 //! Unsupported methods stay unknown. No firmware bytecode is executed.
+#[path = "../../../../../drivers/platform/acpi_fan.rs"]
+mod fan;
+
 const UNKNOWN: u32 = u32::MAX;
 type Bytes<'a> = &'a [u8];
 fn take<'a>(b: &mut Bytes<'a>, n: usize) -> Option<Bytes<'a>> {
@@ -309,12 +312,14 @@ struct Battery {
     unit: Value,
 }
 pub struct Sources {
+    fans: [Option<fan::Fan>; 16],
     batteries: [Option<Battery>; 8],
     adapter: Option<Value>,
 }
 impl Sources {
     pub const fn new() -> Self {
         Self {
+            fans: [None; 16],
             batteries: [None; 8],
             adapter: None,
         }
@@ -343,6 +348,11 @@ impl Sources {
             }
             let mut parent = &[][..];
             match lookup(body, b"_HID").flatten() {
+                Some(b"\x0dPNP0C0B\0" | b"\x0c\x41\xd0\x0c\x0b") => {
+                    if let Some(slot) = self.fans.iter_mut().find(|f| f.is_none()) {
+                        *slot = Some(fan::Fan::discover(body, ec));
+                    }
+                }
                 Some(b"\x0dPNP0C0A\0" | b"\x0c\x41\xd0\x0c\x0a") => {
                     let status = match lookup(body, b"_STA") {
                         Some(None) => Value::Number(0x1f),
@@ -382,6 +392,16 @@ impl Sources {
             }
             self.walk(body, parent, depth + 1);
         }
+    }
+    pub fn fans(&self, out: &mut [u32; 16], mut read: impl FnMut(u8) -> Option<u8>) -> usize {
+        let mut count = 0;
+        for fan in self.fans.iter().flatten() {
+            if let Some(speed) = fan.sample(&mut read) {
+                out[count] = speed;
+                count += 1;
+            }
+        }
+        count
     }
     pub fn sample(&self, mut read: impl FnMut(u8) -> Option<u8>) -> Option<[u32; 5]> {
         let mut count = 0;
