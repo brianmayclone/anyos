@@ -335,6 +335,7 @@ fn trace_service(nr: u32, op: u64) -> bool {
         | WXE_PRIV_MULTIBYTE_TO_WIDE | WXE_PRIV_WIDE_TO_MULTIBYTE
         | WXE_PRIV_GET_FILE_ATTRIBUTES_A | WXE_PRIV_CREATE_FILE_A
         | WXE_PRIV_GET_FILE_ATTRIBUTES_W | WXE_PRIV_CREATE_FILE_W
+        | sections::CREATE | sections::CREATE_A | sections::MAP | sections::UNMAP
         | handles::DUPLICATE | files::CRT_CLOSE
         | WXE_PRIV_GET_FILE_SIZE | WXE_PRIV_GET_FILE_SIZE_EX | WXE_PRIV_SET_FILE_POINTER
         | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
@@ -354,7 +355,9 @@ fn trace_service(nr: u32, op: u64) -> bool {
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
     let count = counter.fetch_add(1, Ordering::Relaxed);
-    let mask = if nr == handles::TLS_GET { 0x3ffff } else { 4095 };
+    // Busy SwitchToThread loops can exceed a million calls per second,
+    // comparable to TLS lookups. Keep the initial four calls for both.
+    let mask = if matches!(nr, handles::TLS_GET | 0x0309) { 0x3ffff } else { 4095 };
     count < 4 || count & mask == 0
 }
 
