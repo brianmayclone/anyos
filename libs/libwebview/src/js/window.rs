@@ -261,32 +261,8 @@ pub fn make_window(
             navigator_request_media_key_system_access,
         ),
     );
-    let service_worker = JsValue::new_object();
-    service_worker.set_property(String::from("controller"), JsValue::Null);
-    service_worker.set_property(
-        String::from("register"),
-        native_fn("register", navigator_service_worker_register),
-    );
-    service_worker.set_property(
-        String::from("getRegistration"),
-        native_fn("getRegistration", navigator_service_worker_get_registration),
-    );
-    service_worker.set_property(
-        String::from("getRegistrations"),
-        native_fn(
-            "getRegistrations",
-            navigator_service_worker_get_registrations,
-        ),
-    );
-    service_worker.set_property(
-        String::from("addEventListener"),
-        native_fn("addEventListener", win_noop),
-    );
-    service_worker.set_property(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", win_noop),
-    );
-    nav.set_property(String::from("serviceWorker"), service_worker);
+    // Leave navigator.serviceWorker absent until registration and worker
+    // execution are available. Sites use its presence to select this path.
     // Surf has no embedded PDF viewer or registered browser plug-ins.
     nav.set_property("pdfViewerEnabled".into(), JsValue::Bool(false));
     for (name, attribute) in [("PluginArray", "plugins"), ("MimeTypeArray", "mimeTypes")] {
@@ -2249,18 +2225,6 @@ fn media_capability_result(vm: &mut Vm, supported: bool) -> JsValue {
 fn navigator_request_media_key_system_access(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let err = vm.make_error("Encrypted Media Extensions are not available");
     promise_reject_value(vm, err)
-}
-
-fn navigator_service_worker_register(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::Undefined)
-}
-
-fn navigator_service_worker_get_registration(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::Undefined)
-}
-
-fn navigator_service_worker_get_registrations(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, make_array(Vec::new()))
 }
 
 /// Events delivered by the browser must use the original interface even

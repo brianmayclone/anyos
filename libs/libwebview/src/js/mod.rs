@@ -6360,6 +6360,26 @@ mod tests {
     }
 
     #[test]
+    fn navigator_does_not_advertise_unavailable_service_workers() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(
+                r#"
+                globalThis.observed = "serviceWorker" in navigator
+                    ? "registration" : typeof navigator.serviceWorker;
+                "#,
+            )],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "undefined"
+        );
+    }
+
+    #[test]
     fn navigator_interface_exposes_readonly_web_idl_attributes() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
