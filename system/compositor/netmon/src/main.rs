@@ -81,6 +81,8 @@ fn mac(a: [u8; 6]) -> String {
 enum Action {
     None,
     Lan,
+    Sonar,
+    Gear,
     LanToggle,
     WifiToggle,
     Refresh,
@@ -149,6 +151,8 @@ impl Menu {
             };
         }
         match y {
+            10..=38 if (100..=158).contains(&x) => Sonar,
+            10..=38 if (162..=190).contains(&x) => Gear,
             46..=110 if self.lan.nic_available && x >= 246 => LanToggle,
             46..=110 if self.lan.nic_available => Lan,
             119..=157 if w.available && x > 246 => WifiToggle,
@@ -186,6 +190,12 @@ impl Menu {
             Refresh => self.wifi.scan(now),
             Select(index) => self.wifi.select(index),
             Back => self.home(),
+            Gear => {
+                process::launch_app_quiet_args("/Applications/Settings.app", "settings --network");
+            }
+            Sonar => {
+                process::launch_app_quiet("/Applications/anysonar.app");
+            }
             Renew => {
                 let child = process::spawn("/System/bin/dhcp", "");
                 if child > 0 && child < u32::MAX {
