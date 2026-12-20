@@ -91,6 +91,28 @@ static u32 adapter_info(Adapter *out, u32 *bytes, unsigned char live[24]) {
     return 0;
 }
 
+// WinRT uses the same capability-checked interface inventory as IP Helper.
+// Changes in link, IPv4 address or gateway are observable without probing
+// external hosts. A configured route does not establish Internet access.
+u32 wxe_network_state(u32 values[3], uint16_t *name) {
+    unsigned char live[24];
+    values[0] = values[1] = values[2] = 0;
+    if (name) {
+        Adapter info;
+        u32 bytes = sizeof info;
+        u32 error = adapter_info(&info, &bytes, live);
+        if (error == 232) return 0;
+        if (error) return error;
+        for (unsigned i = 0; i <= 16; ++i) name[i] = (uint8_t)info.name[i];
+    } else if (WxeNetworkInfo(0, live)) return 5;
+    for (unsigned i = 0; i < 4; ++i) {
+        values[0] |= (u32)live[i] << (8 * i);
+        values[1] |= (u32)live[i + 8] << (8 * i);
+    }
+    values[2] = live[22];
+    return 0;
+}
+
 u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
     unsigned char live[24];
     return adapter_info(out, bytes, live);

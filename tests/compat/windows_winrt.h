@@ -60,6 +60,12 @@ static int test_view_notifications(void *settings, void *scaling, TestKey key, c
     return ok && handler.refs == 1 && handler.calls == 1;
 }
 
+static unsigned network_changed(ViewHandler *handler, void *sender) {
+    (void)sender;
+    handler->calls++;
+    return 0;
+}
+
 static int test_winrt(void) {
     typedef struct {
         unsigned flags, length, opaque[2];
@@ -190,6 +196,33 @@ static int test_winrt(void) {
         if ((*(ViewQuery **)weak)[3](weak, colors_id, &resolved) || resolved ||
             (*(Release **)weak)[2](weak))
             return 3301;
+    }
+    {
+        Header net = {1, 50, {0, 0}, L"Windows.Networking.Connectivity.NetworkInformation"};
+        static const unsigned network_id[] = {0x5074f851, 0x4165950d, 0x5636159c, 0xea1e4819};
+        static void *const events[] = {NULL, view_addref, view_release, network_changed};
+        ViewHandler handler = {events, 1, 0, NULL};
+        typedef unsigned (*Listen)(void *, void *, int64_t *);
+        typedef unsigned (*Cancel)(void *, int64_t);
+        typedef unsigned (*Level)(void *, unsigned *);
+        void *profile, *name;
+        int64_t token;
+        if (RoGetActivationFactory(&net, network_id, &factory) ||
+            (*(Property **)factory)[7](factory, NULL) != 0x80004003 ||
+            (*(Property **)factory)[7](factory, &profile)) return 3330;
+        if (profile) {
+            unsigned level;
+            if ((*(Property **)profile)[6](profile, &name) || !WindowsGetStringLen(name) ||
+                WindowsDeleteString(name) || (*(Level **)profile)[7](profile, &level) || level > 3 ||
+                (*(Release **)profile)[2](profile)) return 3331;
+        }
+        if ((*(Listen **)factory)[12](factory, &handler, &token) || !token || handler.refs != 2)
+            return 3332;
+        (*(Release **)factory)[2](factory);
+        if (RoGetActivationFactory(&net, network_id, &factory) ||
+            (*(Cancel **)factory)[13](factory, token) || handler.refs != 1 || handler.calls)
+            return 3333;
+        (*(Release **)factory)[2](factory);
     }
     Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
     static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};

@@ -83,6 +83,7 @@ __declspec(dllimport)
 #endif
 u32 __stdcall GetCurrentThreadId(void);
 typedef u32 (__stdcall *ViewRef)(void *);
+typedef u32 (__stdcall *NetworkInvoke)(void *, void *);
 typedef u32 (__stdcall *ViewInvoke)(void *, Object *, void *);
 typedef struct ViewObserver {
     struct ViewObserver *next;
@@ -158,7 +159,9 @@ static void view_drop(ViewObserver *v) {
     }
 }
 static void view_value(u32 kind, u32 *values) {
-    if (kind == UI_SCALING) {
+    if (kind == NETWORK_INFO) {
+        wxe_network_state(values, NULL);
+    } else if (kind == UI_SCALING) {
         double scale;
         ui_text_scale(NULL, &scale);
         values[0] = (u32)(scale * 100 + 0.5);
@@ -220,7 +223,8 @@ void wxe_view_poll(u32 thread, u32 ticks) {
     for (ViewObserver *v = view_head; v; v = v->next) {
         if (v->thread != thread || v->polling || ticks - v->last < 250) continue;
         Object *sender = v->sender;
-        if (!view_pin(sender)) continue;
+        // Static NetworkInformation subscriptions outlive factory wrappers.
+        if (sender && !view_pin(sender)) continue;
         __atomic_add_fetch(&v->refs, 1, __ATOMIC_RELAXED);
         v->last = ticks;
         v->polling = 1;
@@ -232,12 +236,15 @@ void wxe_view_poll(u32 thread, u32 ticks) {
             changed |= v->value[i] != values[i];
             v->value[i] = values[i];
         }
-        if (changed) (*(ViewInvoke **)v->handler)[3](v->handler, sender, NULL);
+        if (changed && v->kind == NETWORK_INFO)
+            (*(NetworkInvoke **)v->handler)[3](v->handler, NULL);
+        else if (changed)
+            (*(ViewInvoke **)v->handler)[3](v->handler, sender, NULL);
         view_enter();
         v->polling = 0;
         view_leave();
         view_drop(v);
-        release(sender);
+        if (sender) release(sender);
         return;
     }
     view_leave();
