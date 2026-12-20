@@ -10,6 +10,9 @@ void free(void *);
 #define packet_alloc malloc
 #define packet_free free
 #else
+DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
+DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
+typedef u32 (*BindSocket)(uintptr_t, uintptr_t, uintptr_t);
 DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, uintptr_t);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
@@ -59,8 +62,20 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
         if (!h)
             return 0;
         uintptr_t binding[2] = {h, key};
+        // Resolve the Winsock provider only for its tagged sockets. Other
+        // dispatcher users need not load WS2_32 or create any endpoints.
+        int socket = (file >> 24) == 0x4e;
+        BindSocket bind = NULL;
+        if (socket) {
+            uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
+            if (module) bind = (BindSocket)GetProcAddress(module, "WxeBindCompletionPort");
+        }
         enter();
-        u32 error = ports[h % COUNT].handle == h ? WxeDescriptor(file, 3, (uintptr_t)binding) : 6;
+        u32 error = 6;
+        if (ports[h % COUNT].handle == h) {
+            if (bind) error = bind(file, h, key);
+            else if (!socket) error = WxeDescriptor(file, 3, (uintptr_t)binding);
+        }
         leave();
         if (error) {
             if (!existing)

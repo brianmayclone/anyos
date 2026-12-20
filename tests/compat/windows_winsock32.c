@@ -148,6 +148,8 @@ static void adapters(void) {
         buffer[3] || buffer[6] || buffer[9] || buffer[22] || buffer[26])
         ExitProcess(91);
 }
+API Handle CreateIoCompletionPort(Handle, Handle, Handle, U);
+API int GetQueuedCompletionStatus(Handle, U *, Handle *, Handle **, U);
 API int AcceptEx(Handle, Handle, void *, U, U, U, U *, Handle *);
 API void GetAcceptExSockaddrs(void *, U, U, U, Address **, int *, Address **, int *);
 static Handle accept_into(Handle server, Handle client, Handle event, Handle *ov, Address *addr) {
@@ -202,6 +204,9 @@ static void extensions(void) {
     ov[2 + 8 / sizeof(Handle)] = event;
     if (!event || open_ex(client, &addr, len, 0, 0, &bytes, ov)) ExitProcess(53);
 #ifndef _M_IX86
+    Handle expected = UINT64_C(0x1234567887654321), key, *result;
+    Handle port = CreateIoCompletionPort(client, 0, expected, 0);
+    if (!port || CreateIoCompletionPort(client, port, 2, 0)) ExitProcess(90);
     Handle empty = socket(2, 1, 0);
     uint8_t pending[64];
     if (empty == UINTPTR_MAX || AcceptEx(server, empty, pending, 0, 32, 32, &bytes, ov) ||
@@ -210,20 +215,39 @@ static void extensions(void) {
         ExitProcess(84);
 #endif
     for (U i = 1; i <= 2; ++i) {
+#ifndef _M_IX86
+        ov[3] = event;
+#endif
         if (bind(client, &any, sizeof(any)) || !open_ex(client, &addr, len, &i, 4, &bytes, ov) ||
             bytes != 4 || ov[0] || ov[1] != 4 || WaitForSingleObject(event, 1000))
             ExitProcess(54);
 #ifdef _M_IX86
         Handle peer = accept(server, 0, 0);
 #else
+        if (!GetQueuedCompletionStatus(port, &bytes, &key, &result, 1000) ||
+            bytes != 4 || key != expected || result != ov) ExitProcess(91);
         Handle peer = accept_into(server, client, event, ov, &addr);
 #endif
         U got = 0;
         if (peer == UINTPTR_MAX || recv(peer, &got, 4, 0) != 4 || got != i) ExitProcess(55);
+#ifndef _M_IX86
+        if (i == 2) ov[3] |= 1;
+#endif
         if (!close_ex(client, ov, i == 1 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||
             ov[0] || ov[1] || closesocket(peer)) ExitProcess(56);
+#ifndef _M_IX86
+        int posted = GetQueuedCompletionStatus(port, &bytes, &key, &result, 0);
+        if (i == 1 ? (!posted || bytes || key != expected || result != ov) : posted)
+            ExitProcess(92);
+#endif
     }
     if (closesocket(server) || closesocket(client) || !CloseHandle(event)) ExitProcess(57);
+#ifndef _M_IX86
+    Handle next = socket(2, 1, 0);
+    if (CreateIoCompletionPort(client, port, 3, 0) ||
+        CreateIoCompletionPort(next, port, 4, 0) != port || closesocket(next) ||
+        !CloseHandle(port)) ExitProcess(93);
+#endif
 }
 
 #ifdef _M_IX86

@@ -8,7 +8,7 @@ IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
 #endif
 typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
-typedef struct { Socket handle; unsigned fd; int kind, nonblock; } Endpoint;
+typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
 static uint8_t endpoint_lock;
@@ -68,7 +68,7 @@ static Socket publish_socket(int fd, int kind) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
             if (endpoints[i].handle) continue;
             Socket h = 0x4e000000 | ((++endpoint_serial & 0x1ffff) << 7) | i;
-            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0};
+            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0};
             leave_endpoints();
             return h;
         }
@@ -203,12 +203,39 @@ int API ioctlsocket(Socket h, unsigned cmd, unsigned *value) {
 // byte count and publishes it before waking the OVERLAPPED event.
 int API send(Socket, const void *, int, int);
 IMPORT int API SetEvent(uintptr_t);
-static int complete_io(uintptr_t *overlap, unsigned bytes) {
+#ifndef _M_IX86
+IMPORT int PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);
+// Called by the process dispatcher while its port lock is held. Never
+// call back into the dispatcher under the endpoint lock.
+unsigned WxeBindCompletionPort(Socket h, Socket port, uintptr_t key) {
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    unsigned error = !h || h != s->handle ? 6 : s->port ? 87 : 0;
+    if (!error) {
+        s->port = port;
+        s->key = key;
+    }
+    leave_endpoints();
+    return error;
+}
+#endif
+static int complete_io(Socket h, uintptr_t *overlap, unsigned bytes) {
+    (void)h;
     if (overlap) {
+        uintptr_t tag = overlap[2 + 8 / sizeof(uintptr_t)];
+#ifndef _M_IX86
+        enter_endpoints();
+        Endpoint endpoint = endpoints[h & (SOCKET_COUNT - 1)];
+        leave_endpoints();
+#endif
         overlap[1] = bytes;
         __atomic_store_n(overlap, 0, __ATOMIC_RELEASE);
-        uintptr_t event = overlap[2 + 8 / sizeof(uintptr_t)] & ~(uintptr_t)1;
-        if (event) return SetEvent(event);
+        uintptr_t event = tag & ~(uintptr_t)1;
+        if (event && !SetEvent(event)) return 0;
+#ifndef _M_IX86
+        if (!(tag & 1) && endpoint.handle == h && endpoint.port)
+            return PostQueuedCompletionStatus(endpoint.port, bytes, endpoint.key, (uintptr_t)overlap);
+#endif
     }
     return 1;
 }
@@ -238,7 +265,7 @@ static int API connect_ex(Socket h, const void *addr, int size, const void *data
         done += n;
     }
     if (sent) *sent = done;
-    return complete_io(overlap, done);
+    return complete_io(h, overlap, done);
 }
 
 static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsigned reserved) {
@@ -262,7 +289,7 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
         return !socket_error(10038);
     }
     if (inet_call(3, old, 0, 0, 0, 0)) return 0;
-    return complete_io(overlap, 0);
+    return complete_io(h, overlap, 0);
 }
 
 #ifndef _M_IX86
@@ -294,7 +321,7 @@ int API WxeAcceptEx(Socket listener, Socket accepted, void *out, unsigned read,
     if (getsockname(accepted, p + 16, &size) || getpeername(accepted, p + local + 16, &size))
         return 0;
     *received = 0;
-    return complete_io(ov, 0);
+    return complete_io(listener, ov, 0);
 }
 
 void API WxeGetAcceptExSockaddrs(void *out, unsigned read, unsigned local, unsigned remote,
