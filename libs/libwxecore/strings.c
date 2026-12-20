@@ -919,3 +919,49 @@ EXPORT size_t wcstombs(char *out, const Unit *text, size_t limit) {
     return n;
 }
 #endif
+
+#ifndef _M_IX86
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int, const char *, int *);
+
+EXPORT char *_fullpath(char *out, const char *path, size_t capacity) {
+    // Use the same DOS drive and current-directory rules as CreateFileW.
+    if (!path || !*path) path = ".";
+    if (out && !capacity) {
+        *_errno() = 22;
+        return NULL;
+    }
+    int units = MultiByteToWideChar(0, 0, path, -1, NULL, 0);
+    if (!units || units > 4096) {
+        *_errno() = units ? 34 : 22;
+        return NULL;
+    }
+    Unit *input = malloc((units + 4096) * sizeof(Unit));
+    if (!input) {
+        *_errno() = 12;
+        return NULL;
+    }
+    Unit *full = input + units;
+    unsigned n = MultiByteToWideChar(0, 0, path, -1, input, units)
+        ? GetFullPathNameW(input, 4096, full, NULL) : 0;
+    int bytes = n && n < 4096 ? WideCharToMultiByte(0, 0, full, -1, NULL, 0, NULL, NULL) : 0;
+    int error = 0;
+    char *result = out;
+    if (n >= 4096 || (out && (size_t)bytes > capacity))
+        error = 34;
+    else if (!bytes)
+        error = 22;
+    else if (!out && !(result = malloc(bytes)))
+        error = 12;
+    else if (!WideCharToMultiByte(0, 0, full, -1, result, bytes, NULL, NULL)) {
+        if (!out) free(result);
+        error = 42;
+    }
+    free(input);
+    if (error) {
+        *_errno() = error;
+        return NULL;
+    }
+    return result;
+}
+#endif

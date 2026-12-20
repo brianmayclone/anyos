@@ -21,6 +21,20 @@ static void test_msvcrt_files(void) {
     if (!temp || !create || !remove || !open || !wide_open || !close || !flush || !write ||
         !read || !getpos || !setpos || !fd || !tell || !get || !push)
         ExitProcess(2801);
+    char *(*resolve)(char *, const char *, size_t) = GetProcAddress(crt, "_fullpath");
+    void (*release)(void *) = GetProcAddress(crt, "free");
+    char full[260];
+    static const char expected[] = "C:\\fonts\\a.ttf";
+    if (!resolve || !release || resolve(full, "C:\\bin\\..\\fonts\\a.ttf", sizeof full) != full)
+        ExitProcess(2806);
+    for (unsigned i = 0; i < sizeof expected; ++i)
+        if (full[i] != expected[i]) ExitProcess(2807);
+    if (resolve(full, expected, sizeof expected - 1) || resolve(full, expected, sizeof expected) != full)
+        ExitProcess(2808);
+    char *cwd = resolve(NULL, ".\\child\\..", 0);
+    if (!cwd || !cwd[0] || cwd[1] != ':' || cwd[2] != '\\')
+        ExitProcess(2809);
+    release(cwd);
     char dir[260], name[260], data[4];
     Unit path[260];
     unsigned n = temp(sizeof dir, dir);

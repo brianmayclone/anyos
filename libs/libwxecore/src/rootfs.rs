@@ -976,6 +976,7 @@ ucrtbase.dll!_access=forward:wxegdi.dll!_access
 ucrtbase.dll!_wstat64=forward:wxegdi.dll!_wstat64
 ucrtbase.dll!_waccess=forward:wxegdi.dll!_waccess
 msvcrt.dll!_access=forward:wxegdi.dll!_access
+msvcrt.dll!_fullpath=forward:wxegdi.dll!_fullpath
 msvcrt.dll!_wstat64=forward:wxegdi.dll!_wstat64
 msvcrt.dll!_waccess=forward:wxegdi.dll!_waccess
 ucrtbase.dll!_wmakepath_s=forward:wxegdi.dll!_wmakepath_s
