@@ -137,6 +137,9 @@ fn normalize_path(input: &str) -> String {
 }
 
 pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
+    // Strip surrounding ASCII spaces before resolving a URL reference.
+    // Escaped spaces in the path remain part of the request target.
+    let url = url.trim_matches(' ');
     if has_url_scheme(url) {
         return String::from(url);
     }

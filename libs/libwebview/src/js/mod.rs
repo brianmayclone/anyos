@@ -5696,7 +5696,7 @@ mod tests {
             xhr.open("GET", "../data.json");
             xhr.send();
             window.xhrOK = xhr.status === 200 && JSON.parse(xhr.responseText).ok;
-            fetch("/data.json").then(r => r.json()).then(data => window.fetchOK = data.ok);
+            fetch(" /data.json ").then(r => r.json()).then(data => window.fetchOK = data.ok);
             window.rejected = 0;
             for (const address of ["https://another.test/", "http://example.test/",
                                     "https://example.test:444/", "https://user@example.test/"]) {
