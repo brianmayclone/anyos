@@ -27,7 +27,7 @@ typedef struct {
     int count, error;
     char *base;
     uintptr_t fd;
-    u8 readable, writable, text, append, eof;
+    u8 readable, writable, text, append, eof, pushed, pending;
     u32 owner, depth;
 } Stream;
 _Static_assert(sizeof(Stream) == 48 && offsetof(Stream, base) == 16, "FILE ABI");
@@ -64,6 +64,25 @@ CRT int _wfopen_s(Stream **out, const u16 *path, const u16 *mode) {
 }
 CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
 CRT int ferror(Stream *s) { return s ? s->error : 1; }
+CRT int fgetc(Stream *s) {
+    u8 byte;
+    return fread(&byte, 1, 1, s) ? byte : -1;
+}
+
+CRT int ungetc(int c, Stream *s) {
+    if (!s || c == -1)
+        return -1;
+    _lock_file(s);
+    int result = -1;
+    if (s->readable && !s->pending) {
+        s->pending = 1;
+        s->eof = 0;
+        result = s->pushed = (u8)c;
+    }
+    _unlock_file(s);
+    return result;
+}
+
 CRT int fputc(int c, Stream *s) {
     u8 ch = c;
     return fwrite(&ch, 1, 1, s) ? ch : -1;

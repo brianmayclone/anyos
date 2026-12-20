@@ -23,6 +23,11 @@ IMPORT int _read(int, void *, unsigned);
 IMPORT int _write(int, const void *, unsigned);
 IMPORT int _close(int);
 IMPORT int64_t _lseeki64(int, int64_t, int);
+IMPORT int fgetc(void *);
+IMPORT int ungetc(int, void *);
+IMPORT int ftell(void *);
+IMPORT int fseek(void *, int, int);
+IMPORT int feof(void *);
 IMPORT int _wfopen_s(void **, const Unit *, const Unit *);
 IMPORT int fclose(void *);
 IMPORT int fflush(void *);
@@ -43,7 +48,10 @@ static int test_ucrt_format(void) {
         fflush(stream) || fclose(stream))
         return 250;
     if (_wfopen_s(&stream, file, L"rb") || !stream ||
-        fread(bytes, 1, sizeof bytes, stream) != 6 || fclose(stream) ||
+        fgetc(stream) != 'x' || ungetc('Q', stream) != 'Q' || ftell(stream) != 0 ||
+        fgetc(stream) != 'Q' || fseek(stream, 0, 0) ||
+        fread(bytes, 1, sizeof bytes, stream) != 6 || fgetc(stream) != -1 || !feof(stream) ||
+        ungetc('!', stream) != '!' || feof(stream) || fgetc(stream) != '!' || fclose(stream) ||
         bytes[0] != 'x' || bytes[1] != 'y' || bytes[2] != '4' ||
         bytes[3] != '2' || bytes[4] != '\r' || bytes[5] != '\n' ||
         !DeleteFileW(file))

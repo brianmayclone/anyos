@@ -136,9 +136,17 @@ CRT int _fseeki64(Stream *s, int64_t offset, int method) {
         return -1;
     }
     _lock_file(s);
+#ifndef _M_IX86
+    if (method == 1 && s->pending && offset != INT64_MIN)
+        offset--;
+#endif
     int ok = seek_stream(s, offset, method) >= 0;
-    if (ok)
+    if (ok) {
         s->eof = 0;
+#ifndef _M_IX86
+        s->pending = 0;
+#endif
+    }
     _unlock_file(s);
     return ok ? 0 : -1;
 }
@@ -150,6 +158,10 @@ CRT int64_t _ftelli64(Stream *s) {
     }
     _lock_file(s);
     int64_t pos = seek_stream(s, 0, 1);
+#ifndef _M_IX86
+    if (pos > 0 && s->pending)
+        pos--;
+#endif
     _unlock_file(s);
     return pos;
 }
@@ -192,6 +204,12 @@ CRT size_t fread(void *dest, size_t width, size_t count, Stream *s) {
     u8 *out = dest;
     if (!s->readable)
         io_failure(s, 9);
+#ifndef _M_IX86
+    if (s->pending && s->readable) {
+        s->pending = 0;
+        out[used++] = s->pushed;
+    }
+#endif
     while (s->readable && !s->eof && used < bytes) {
         u32 n = bytes - used, got;
         if (!stream_read(s, out + used, n > 65536 ? 65536 : n, &got))

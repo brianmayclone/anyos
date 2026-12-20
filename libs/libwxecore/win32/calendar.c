@@ -135,6 +135,31 @@ __declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     *out = (CrtTime){t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900, t.weekday, yday, 0};
     return 0;
 }
+#ifndef _M_IX86
+// Normalize the month before counting days. The other fields can spill
+// into adjacent days, so work in signed seconds until the final bounds check.
+__declspec(dllexport) int64_t _mktime64(CrtTime *t) {
+    if (t) {
+        int64_t year = (int64_t)t->year + 1900 + t->mon / 12;
+        int month = t->mon % 12;
+        if (month < 0) {
+            month += 12;
+            year--;
+        }
+        if (year >= 1969 && year <= 3001) {
+            int64_t days = (int64_t)days_before(year) - days_before(1970) + t->mday - 1;
+            for (int i = 1; i <= month; i++)
+                days += length(year, i);
+            int64_t seconds = ((days * 24 + t->hour) * 60 + t->min) * 60 + t->sec;
+            if (seconds >= 0 && seconds <= 32535215999LL && !_gmtime64_s(t, &seconds))
+                return seconds;
+        }
+    }
+    *_errno() = 22;
+    return -1;
+}
+#endif
+
 __declspec(dllexport) int _localtime64_s(CrtTime *out, const int64_t *seconds) {
     // Same UTC zone as GetLocalTime and GetTimeZoneInformation below.
     return _gmtime64_s(out, seconds);
