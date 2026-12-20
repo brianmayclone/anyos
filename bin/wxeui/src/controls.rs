@@ -117,6 +117,7 @@ pub struct Controls {
     title: String,
     control_base: u32,
     next_child: u32,
+    radio_click: Rc<Cell<u32>>,
     focus: u32,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
@@ -154,6 +155,7 @@ impl Controls {
             title: String::from(title),
             control_base,
             next_child: 0,
+            radio_click: Rc::new(Cell::new(0)),
             focus: 0,
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
@@ -215,6 +217,19 @@ impl Controls {
         }
     }
 
+    fn check_radio(&self, index: usize) {
+        let parent = self.children[index].parent;
+        let first = self.children[..=index].iter()
+            .rposition(|c| c.parent == parent && c.group).unwrap_or(0);
+        for (i, ch) in self.children.iter().enumerate().skip(first) {
+            if ch.parent != parent { continue; }
+            if i != first && ch.group { break; }
+            if ch.kind == BUTTON && ch.button_type == 9 {
+                ch.ctrl.set_state((i == index) as u32);
+            }
+        }
+    }
+
     // Handle a physical Alt chord in the window that owns these controls.
     // Ctrl+Alt and AltGr stay available for keyboard layout input.
     pub fn access_key(&mut self, surface: &Surface, key: char) -> bool {
@@ -246,16 +261,7 @@ impl Controls {
         }
         match child.button_type {
             3 => child.ctrl.set_state((child.ctrl.get_state() == 0) as u32),
-            9 => {
-                // A WS_GROUP starts a group and the following one ends it.
-                let first = self.children[..=target].iter().rposition(|c| c.group).unwrap_or(0);
-                for (i, ch) in self.children.iter().enumerate().skip(first) {
-                    if i != first && ch.group { break; }
-                    if ch.parent == child.parent && ch.kind == BUTTON && ch.button_type == 9 {
-                        ch.ctrl.set_state((i == target) as u32);
-                    }
-                }
-            }
+            9 => self.check_radio(target),
             _ => {}
         }
         surface.push(WM_COMMAND, child.id & 0xffff, child.hwnd);
@@ -268,6 +274,14 @@ impl Controls {
         surface: &'static Surface,
         position: impl FnOnce([u32; 6]) -> bool,
     ) {
+        // Native radio widgets are siblings in the dialog's existing view.
+        // Settle WS_GROUP selection before the parent can query BM_GETCHECK.
+        let clicked = self.radio_click.replace(0);
+        if clicked != 0 {
+            if let Some(i) = self.children.iter().position(|ch| ch.hwnd == clicked) {
+                self.check_radio(i);
+            }
+        }
         let cmd = &surface.command;
         let op = cmd.op.load(Ordering::Acquire);
         if matches!(op, OPEN_FILE_W | SAVE_FILE_W) {
@@ -544,7 +558,13 @@ impl Controls {
                 BUTTON if button_type == 7 => **ui::GroupBox::new(text),
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
-                    radio.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
+                    let clicked = self.radio_click.clone();
+                    radio.on_checked_changed(move |e| {
+                        if e.checked {
+                            clicked.set(hwnd);
+                            surface.push(WM_COMMAND, b & 0xffff, hwnd);
+                        }
+                    });
                     *radio
                 }
                 BUTTON if button_type == 3 => {
