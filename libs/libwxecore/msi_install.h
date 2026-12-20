@@ -384,6 +384,12 @@ int API MsiUseFeatureExW(const Unit *product, const Unit *feature, unsigned mode
     return MsiQueryFeatureStateW(product, feature);
 }
 
+// The WXE installer inventory records feature states, not usage counters.
+// As for MsiUseFeatureExW, leave advertised features unmodified.
+int API MsiUseFeatureW(const Unit *product, const Unit *feature) {
+    return MsiQueryFeatureStateW(product, feature);
+}
+
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,
                                 unsigned *size) {
     if (!guid(product) || !property || (out && !size))

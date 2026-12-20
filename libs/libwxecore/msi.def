@@ -34,6 +34,7 @@ EXPORTS
     MsiSetExternalUIW @137
     MsiSetInternalUI @141
     MsiSetPropertyW @145
+    MsiUseFeatureW @155
     MsiViewExecute @159
     MsiViewFetch @160
     MsiDatabaseIsTablePersistentW @165

@@ -7,6 +7,7 @@ IMPORT unsigned MsiInstallProductW(const Unit *, const Unit *);
 IMPORT unsigned MsiConfigureProductExW(const Unit *, int, int, const Unit *);
 IMPORT int MsiQueryFeatureStateW(const Unit *, const Unit *);
 IMPORT int MsiGetUserInfoW(const Unit *, Unit *, unsigned *, Unit *, unsigned *, Unit *, unsigned *);
+IMPORT int MsiUseFeatureW(const Unit *, const Unit *);
 IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -67,9 +68,11 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
         ExitProcess(stage + 3);
     if (MsiQueryFeatureStateW(PRODUCT, L"Main") != (main ? 3 : 2) ||
         MsiUseFeatureExW(PRODUCT, L"Main", -2, 0) != (main ? 3 : 2) ||
+        MsiUseFeatureW(PRODUCT, L"Main") != (main ? 3 : 2) ||
         MsiUseFeatureExW(PRODUCT, L"Main", -2, 1) != -2)
         ExitProcess(stage + 4);
-    if (MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2))
+    if (MsiUseFeatureW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2) ||
+        MsiQueryFeatureStateW(PRODUCT, L"Extra") != (extra < 0 ? 1 : extra ? 3 : 2))
         ExitProcess(stage + 5);
 #ifdef WXE_ASSEMBLY
     if (!assembly(0, main ? MAIN_FILE : 0) ||
@@ -130,6 +133,8 @@ static void prepare(unsigned view, unsigned value) {
 }
 #endif
 void mainCRTStartup(void) {
+    if (MsiUseFeatureW(L"invalid", L"Main") != -2 || MsiUseFeatureW(PRODUCT, 0) != -2 ||
+        MsiUseFeatureW(PRODUCT, L"Main") != -1) ExitProcess(201);
     if (MsiGetUserInfoW(L"invalid", 0, 0, 0, 0, 0, 0) != -2 ||
         MsiGetUserInfoW(PRODUCT, 0, 0, 0, 0, 0, 0) != -1)
         ExitProcess(200);

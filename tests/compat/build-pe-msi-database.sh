@@ -18,7 +18,7 @@ printf '%s\n' 'MsiFormatRecordW @171 NONAME' 'MsiProcessMessage @103 NONAME' \
     'MsiSetExternalUIW @137 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiInstallProductW @88 NONAME' 'MsiConfigureProductExW @190 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
-    'MsiGetUserInfoW @82 NONAME' 'MsiUseFeatureExW @193 NONAME' 'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
+    'MsiGetUserInfoW @82 NONAME' 'MsiUseFeatureW @155 NONAME' 'MsiUseFeatureExW @193 NONAME' 'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
     'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiApplyPatchW @175 NONAME' 'MsiProvideAssemblyW @226 NONAME' >>"$work/msi.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegOpenKeyExW RegCreateKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegCloseKey >"$work/advapi32.def"
