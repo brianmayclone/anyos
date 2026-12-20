@@ -590,7 +590,15 @@ impl Desktop {
 
         // Forward mouse move to topmost IPC window under cursor
         if self.dragging.is_none() && self.resizing.is_none() {
-            if let Some((win_id, _)) = self.topmost_window_hit(self.mouse_x, self.mouse_y, true) {
+            let next = self.topmost_window_hit(self.mouse_x, self.mouse_y, true).map(|(id,_)| id);
+            if next != self.last_motion_window {
+                // Disarm hover without disclosing pointer positions in other windows.
+                if let Some(old) = self.last_motion_window {
+                    self.push_event(old, [EVENT_MOUSE_MOVE, u32::MAX, u32::MAX, 0, 0]);
+                }
+                self.last_motion_window = next;
+            }
+            if let Some(win_id) = next {
                 if let Some(win) = self.windows.iter().find(|w| w.id == win_id) {
                     let lx = self.mouse_x - win.x;
                     let mut ly = self.mouse_y - win.y;

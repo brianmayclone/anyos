@@ -38,6 +38,8 @@ pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 /// Deliver clicks without transferring keyboard focus (e.g. transient menus).
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
+/// The client supplies a title surface with system commands on the right.
+pub const WIN_FLAG_CLIENT_CAPTION: u32 = 0x10000;
 
 // ── Dimensions ─────────────────────────────────────────────────────────────
 
@@ -563,7 +565,8 @@ impl WindowInfo {
         // Resize zones extend outside the window bounds for easier targeting (DPI-scaled).
         // Check the outer margin first, before the normal bounds check.
         let outer = crate::desktop::theme::scale_i32(2);
-        if self.is_resizable() && !self.maximized && !self.is_borderless() {
+        let client_caption = self.flags & WIN_FLAG_CLIENT_CAPTION != 0;
+        if self.is_resizable() && !self.maximized && (!self.is_borderless() || client_caption) {
             if wx >= -outer && wy >= -outer && wx < fw + outer && wy < fh + outer {
                 let inner = crate::desktop::theme::scale_i32(6); // inner border from edge
                 let top = wy < inner;
@@ -623,6 +626,15 @@ impl WindowInfo {
         }
 
         if self.is_borderless() {
+            if client_caption && wy < title_bar_height() as i32 {
+                let slot = (fw - 1 - wx) / crate::desktop::theme::scale_i32(32).max(1);
+                match slot {
+                    0 if self.flags & WIN_FLAG_NO_CLOSE == 0 => return HitTest::CloseButton,
+                    1 if self.flags & WIN_FLAG_NO_MAXIMIZE == 0 => return HitTest::MaxButton,
+                    2 if self.flags & WIN_FLAG_NO_MINIMIZE == 0 => return HitTest::MinButton,
+                    _ => {}
+                }
+            }
             return if self.alpha_accepts_hit(wx, wy) {
                 HitTest::Content
             } else {
@@ -1641,7 +1653,8 @@ impl Desktop {
     fn fit_window_to_area(&mut self, idx: usize, area: Rect) {
         let win = &mut self.windows[idx];
         let (id, layer) = (win.id, win.layer_id);
-        let height = area.height.saturating_sub(title_bar_height()).max(1);
+        let bar = if win.is_borderless() { 0 } else { title_bar_height() };
+        let height = area.height.saturating_sub(bar).max(1);
         let moved = (win.x, win.y) != (area.x, area.y);
         let resized = (win.content_width, win.content_height) != (area.width, height);
         if !moved && !resized {
