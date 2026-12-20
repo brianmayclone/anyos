@@ -5,6 +5,27 @@
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
 
+typedef struct {
+    void *factory;
+    unsigned (*initialize)(unsigned);
+    void (*uninitialize)(void);
+} AgileProbe;
+
+static unsigned call_from_sta(void *context) {
+    AgileProbe *probe = context;
+    typedef unsigned (*Create)(void *, unsigned, void **);
+    typedef unsigned (*Read)(void *, unsigned *);
+    typedef unsigned (*Release)(void *);
+    if (probe->initialize(0)) return 1;
+    void *box;
+    unsigned value = 0;
+    int failed = (*(Create **)probe->factory)[11](probe->factory, 73, &box) ||
+                 (*(Read **)box)[12](box, &value) || value != 73 ||
+                 (*(Release **)box)[2](box);
+    probe->uninitialize();
+    return failed;
+}
+
 static int test_winrt(void) {
     typedef struct {
         unsigned flags, length, opaque[2];
@@ -126,6 +147,15 @@ static int test_winrt(void) {
         (*(Property **)box)[19](box, &name) != 0x80028ca0 ||
         (*(Release **)box)[2](box))
         return 247;
+    static const unsigned agile_id[] = {0x94ea2b94, 0x49e0e9cc, 0x64eeffc0, 0x905b8fca};
+    AgileProbe probe = {NULL, RoInitialize, RoUninitialize};
+    if ((*(Query **)factory)[0](factory, agile_id, &probe.factory) || probe.factory != factory)
+        return 249;
+    unsigned tid, code;
+    uintptr_t worker = CreateThread(NULL, 0, call_from_sta, &probe, 0, &tid);
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &code) ||
+        code || !CloseHandle(worker) || (*(Release **)probe.factory)[2](probe.factory) != 1)
+        return 250;
     if (WindowsCreateString(L"Test", 4, &feature) ||
         (*(CreateString **)factory)[18](factory, feature, &box) || WindowsDeleteString(feature) ||
         (*(Release **)factory)[2](factory) || (*(Status **)box)[6](box, &result) || result != 12 ||
