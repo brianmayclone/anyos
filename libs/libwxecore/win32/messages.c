@@ -396,6 +396,15 @@ enum {
     DWL_DLGPROC = 4,
     DWL_USER = 8
 };
+// Copy the current procedure under the queue lock, then invoke it with
+// the lock released. The kernel knows only the original class procedure.
+u32 wxe_window_proc(u32 h) {
+    enter();
+    Owner *owner = find_window(h);
+    u32 proc = owner ? owner->info.proc : 0;
+    leave();
+    return proc;
+}
 static u32 window_long(u32 h, int index, int write, u32 value) {
     enter();
     Owner *owner = find_window(h);
@@ -455,7 +464,8 @@ static u32 window_long(u32 h, int index, int write, u32 value) {
             field = &owner->dialog_user;
         break;
     }
-    if (!field || (write && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
+    int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && owner->tid == me() && value;
+    if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
         leave();
         return fail(field ? 50 : 1413); // unsupported mutation or invalid index
     }

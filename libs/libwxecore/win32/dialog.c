@@ -9,7 +9,8 @@ typedef struct {
     u32 hwnd, done;
     int result;
     DialogProc proc;
-    u32 default_id, focus;
+    u32 default_id, focus, parent;
+    int unit;
 } Session;
 
 extern void *malloc(size_t);
@@ -21,6 +22,27 @@ int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 static Session *active;
 static Session modeless;
+// A modal wizard can own several modeless pages. Each child has its own
+// dialog procedure, keyboard state and resource metrics.
+static Session pages[16];
+static Session *dialog_for(u32 hwnd) {
+    if (!hwnd) return NULL;
+    if (active && active->hwnd == hwnd) return active;
+    for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
+        if (pages[i].hwnd == hwnd) return &pages[i];
+    return NULL;
+}
+
+int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
+    Session *s = dialog_for(hwnd);
+    if (!s || !rect) {
+        SetLastError(s ? 87 : 1400);
+        return 0;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        rect[i] = MulDiv(rect[i], s->unit, 8);
+    return 1;
+}
 static u32 class_atom;
 #include "class_storage.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
@@ -32,8 +54,11 @@ static u16 WxeLookupClassW(const u16 *key, Handle instance) {
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
+u32 __stdcall GetWindowLongW(u32, int);
 static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
-    return active && active->hwnd == hwnd ? active->proc(hwnd, message, w, l) : 0;
+    if (!dialog_for(hwnd)) return 0;
+    DialogProc proc = PTR(GetWindowLongW(hwnd, 4));
+    return proc ? proc(hwnd, message, w, l) : 0;
 }
 // Marshal WNDCLASS[A/W] and WNDCLASSEX[A/W] into the existing WXE
 // class service. The procedure always runs on the PE32 owner's stack.
@@ -85,7 +110,8 @@ u16 WIN(RegisterClassExA, 4) RegisterClassExA(const u32 *wc) { return register_c
 u16 WIN(RegisterClassW, 4) RegisterClassW(const u32 *wc) { return register_class(wc, 0, 1); }
 u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class(wc, 0, 0); }
 
-static DialogProc window_proc(u32 h) { return PTR(wxe_call(0x12d, h, 0, 0, 0)); }
+extern u32 wxe_window_proc(u32 h);
+static DialogProc window_proc(u32 h) { return PTR(wxe_window_proc(h)); }
 #include "button.h"
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
@@ -272,10 +298,8 @@ int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
         return icon_message(hwnd, msg, w, l);
     if (msg == 0x30 || msg == 0x31)
         return wxe_font_message(hwnd, msg, w);
-    if (active && active->hwnd == hwnd && msg >= 0x400)
-        return forward(hwnd, msg, w, l);
     DialogProc proc = window_proc(hwnd);
-    if (proc && proc != forward)
+    if (proc && (proc != forward || msg >= 0x400))
         return proc(hwnd, msg, w, l);
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
@@ -319,7 +343,7 @@ static int dialog_key(u32 window, const u32 *msg) {
     u32 key = msg[2], target = msg[0];
     if (key != 9 && key != 13 && key != 27)
         return 0;
-    Session *s = active && active->hwnd == window ? active : NULL;
+    Session *s = dialog_for(window);
     if (s && target == window && s->focus && wxe_dialog_target(window, s->focus))
         target = s->focus;
     DialogProc proc = window_proc(target);
@@ -375,6 +399,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     // of an 8pt system font. Scale once at the process's effective DPI.
     int dpi = GetDpiForSystem();
     int unit = MulDiv(t->font * 2, dpi ? dpi : 96, 96);
+    s->unit = unit;
     Item *f = &t->frame;
     int width = MulDiv(f->w, unit, 8), height = MulDiv(f->h, unit, 8);
     if (width < 1 || height < 1 || width > 4096 || height > 4096)
@@ -388,12 +413,14 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         if (!class_atom)
             return -1;
     }
-    u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, 0x80000000, 0x80000000,
-                            width, height, 0, 0, instance, 0);
+    u32 x = s->parent ? MulDiv(f->x, unit, 8) : 0x80000000u;
+    u32 y = s->parent ? MulDiv(f->y, unit, 8) : 0x80000000u;
+    u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
+                            width, height, s->parent, 0, instance, 0);
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, 0, 0, f->style, f->extended, U(s->proc), 0};
+    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
@@ -411,11 +438,11 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             def = i->id;
     }
     s->default_id = def;
-    active = s;
+    if (!s->parent) active = s;
     if (forward(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
-    if (s == &modeless)
-        return (int)window;
+    if (s == &modeless || s->parent)
+        return s->hwnd == window ? (int)window : -1;
     // DialogBox displays the initialized modal window even when the
     // resource omits WS_VISIBLE. A modeless dialog keeps its template style.
     if (!s->done && !IsWindowVisible(window))
@@ -430,7 +457,14 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
         if (dialog_key(window, msg))
             continue;
-        int handled = forward(window, event, w, l);
+        u32 dest = event == 0x111 && l ? GetParent(l) : msg[0];
+        Session *page = dialog_for(dest);
+        if (page && page->parent) {
+            forward(dest, event, w, l);
+            continue;
+        }
+        DialogProc current = window_proc(window);
+        int handled = current ? current(window, event, w, l) : 0;
         if (event == 15 && !s->done)
             wxe_draw_buttons(window, 0);
         if (!handled && !s->done) {
@@ -445,15 +479,19 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
 }
 
 static void close_session(Session *s) {
-    if (active == s) {
+    if (s->hwnd && dialog_for(s->hwnd) == s) {
+        s->done = 1;
+        for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
+            if (pages[i].parent == s->hwnd && !pages[i].done)
+                close_session(&pages[i]);
         forward(s->hwnd, 2, 0, 0);
         forward(s->hwnd, 0x82, 0, 0);
-        active = NULL;
+        if (active == s) active = NULL;
     }
     if (s->hwnd) {
         unbind_window(s->hwnd);
         wxe_call(0x119, s->hwnd, 0, 0, 0);
-        wxe_call(0x116, 0, 0, 0, 0);
+        if (!s->parent) wxe_call(0x116, 0, 0, 0, 0);
         s->hwnd = 0;
     }
 }
@@ -463,7 +501,7 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         SetLastError(87);
         return -1;
     }
-    if (active || parent) {
+    if (parent ? (blocking || !dialog_for(parent)) : active != NULL) {
         SetLastError(50);
         return -1;
     }
@@ -485,7 +523,18 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         return -1;
     }
     Session local, *session = blocking ? &local : &modeless;
-    *session = (Session){.result = -1, .proc = proc};
+    if (parent) {
+        session = NULL;
+        if (t->frame.style & 0x40000000)
+            for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
+                if (!pages[i].hwnd) { session = &pages[i]; break; }
+        if (!session) {
+            free(t);
+            SetLastError(50);
+            return -1;
+        }
+    }
+    *session = (Session){.result = -1, .proc = proc, .parent = parent};
     int result = modal(t, session, instance, param);
     if (blocking || result == -1 || session->done)
         close_session(session);
@@ -500,12 +549,13 @@ int WIN(DialogBoxParamW, 20)
 u32 WIN(CreateDialogParamW, 20)
     CreateDialogParamW(u32 instance, const u16 *key, u32 parent, DialogProc proc, u32 param) {
     int result = open_dialog(instance, key, parent, proc, param, 0);
-    return result == -1 ? 0 : modeless.hwnd;
+    return result == -1 ? 0 : (u32)result;
 }
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
-    if (active == &modeless && modeless.hwnd == hwnd && !modeless.done) {
-        modeless.done = 1;
-        close_session(&modeless);
+    Session *s = dialog_for(hwnd);
+    if (s && (s == &modeless || s->parent)) {
+        if (s->done) return 0;
+        close_session(s);
         return 1;
     }
     if (active && active->hwnd == hwnd)
