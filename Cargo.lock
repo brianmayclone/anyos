@@ -258,6 +258,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "anysonar"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libtls",
+]
+
+[[package]]
 name = "anytrace"
 version = "0.1.0"
 dependencies = [
