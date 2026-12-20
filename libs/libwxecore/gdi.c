@@ -2256,9 +2256,50 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
+// The native mask service measures a single fixed typeface. Cache only
+// completed CALCRECT replies and match the full request, including the
+// counted UTF-16 input. Never hold the slot across a host request.
+typedef struct {
+  uint8_t busy;
+  Handle surface;
+  unsigned count, args[6], result[3];
+  uint16_t text[64];
+} ExtentEntry;
+static ExtentEntry extent_cache[512];
+
+int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
+  unsigned args[6];
+  __builtin_memcpy(args, data, sizeof args);
+  if (!(args[0] & 0x400) || n < 1 || n > 64 || args[4] || args[5])
+    return WxeDrawTextMask(surface, s, n, data);
+  uint16_t text[64];
+  unsigned hash = (unsigned)surface;
+  for (int i = 0; i < 6; ++i) hash = hash * 31 + args[i];
+  for (int i = 0; i < n; ++i) hash = hash * 31 + (text[i] = s[i]);
+  ExtentEntry *entry = &extent_cache[(hash ^ (hash >> 16)) & 511];
+  uint8_t *reply = (uint8_t *)data + sizeof args + sizeof(uintptr_t);
+  if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
+    int match = entry->surface == surface && entry->count == (unsigned)n;
+    for (int i = 0; match && i < 6; ++i) match = args[i] == entry->args[i];
+    for (int i = 0; match && i < n; ++i) match = text[i] == entry->text[i];
+    if (match) __builtin_memcpy(reply, entry->result, sizeof entry->result);
+    __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
+    if (match) return 1;
+  }
+  if (!WxeDrawTextMask(surface, text, n, data)) return 0;
+  if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
+    entry->surface = surface;
+    entry->count = n;
+    __builtin_memcpy(entry->args, args, sizeof args);
+    __builtin_memcpy(entry->text, text, n * sizeof *text);
+    __builtin_memcpy(entry->result, reply, sizeof entry->result);
+    __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
+  }
+  return 1;
+}
 IMPORT void *malloc(size_t);
 IMPORT void free(void *);
-#define request_text WxeDrawTextMask
+#define request_text wxe_text_request
 #include "gdi_text.h"
 #undef request_text
 #endif

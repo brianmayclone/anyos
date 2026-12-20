@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Map UTF-16 line measurement to the same native font service as DrawTextW.
-IMPORT int WxeDrawTextMask(Handle, const uint16_t *, int, void *);
+int wxe_text_request(Handle, const uint16_t *, int, void *);
 typedef struct {
     unsigned flags, size, width, height, top, rows;
     uintptr_t mask;
@@ -62,7 +62,7 @@ static Hr dw_measure(DwFormat *l, const uint16_t *s, unsigned n, unsigned width,
     DwRequest r = { .flags = 0xc00 | (width ? 0x10 : 0x20), .size = dw_size(l->size * l->scale),
                     .width = width, .height = 8192 };
     Handle dc = WxeGetSurface(0);
-    if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, n ? s : &space, n ? n : 1, &r))
+    if (!dc || dc == UINT32_MAX || !wxe_text_request(dc, n ? s : &space, n ? n : 1, &r))
         return 0x80004005;
     if (!n) r.measured = 0;
     *out = r;
@@ -129,7 +129,7 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         DwRequest r = { .flags = 0x40000810u, .size = dw_size(l->size * l->scale),
                         .width = width, .height = rows, .rows = rows, .mask = (uintptr_t)starts };
         Handle dc = WxeGetSurface(0);
-        if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, dw_string(l), l->length, &r) ||
+        if (!dc || dc == UINT32_MAX || !wxe_text_request(dc, dw_string(l), l->length, &r) ||
             r.bottom != 0x574c || r.measured != m.lines || starts[0]) {
             HeapFree(GetProcessHeap(), 0, starts);
             return 0x80004005;
@@ -204,7 +204,7 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
         unsigned count = h-top < rows ? h-top : rows;
         r.top = top;
         r.rows = count;
-        if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, dw_string(l), l->length, &r)) {
+        if (!dc || dc == UINT32_MAX || !wxe_text_request(dc, dw_string(l), l->length, &r)) {
             fail(t, 0x80004005);
             break;
         }
