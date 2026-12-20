@@ -140,6 +140,11 @@ pub fn run(args: &str) {
             ui::KEY_UP => 38,
             ui::KEY_RIGHT => 39,
             ui::KEY_DOWN => 40,
+            // Modifier-only events carry a raw set-1 code and no text.
+            // A standalone Alt must reach SDL before its shortcut key.
+            0x2a | 0x36 if k.char_code == 0 => 0x10,
+            0x1d if k.char_code == 0 => 0x11,
+            0x38 if k.char_code == 0 => 0x12,
             _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
             _ if k.char_code == b'-' as u32 => 0xbd,
             _ if k.char_code == b'.' as u32 => 0xbe,

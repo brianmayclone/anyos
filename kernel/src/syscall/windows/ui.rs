@@ -12,6 +12,7 @@ mod filename;
 mod find;
 mod file_dialog;
 mod formats;
+mod keys;
 mod palette;
 mod paint;
 mod tray;
@@ -1477,7 +1478,10 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     s.key = Some((w & 0xffff, l, flags, target));
                     s.modifiers = flags;
                 });
-                break (message, w & 0xffff, 1);
+                break (message, vk, keys::message(vk));
+            }
+            if message == WM_KEYUP {
+                break (message, w, keys::message(w) | 0xc0000000);
             }
             if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
                 state(pd, s.shm, |s| {
@@ -1748,6 +1752,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     let Some(pd) = current_process_pd() else {
         return 0;
     };
+    if nr == MAP_VIRTUAL_KEY {
+        return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
+    }
     if nr == GPU_FILL {
         static FIRST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
         let done = gpu_fill(regs).unwrap_or(false);

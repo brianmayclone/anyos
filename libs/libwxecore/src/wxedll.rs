@@ -527,6 +527,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:update-region" => raw_syscall_stub(libwxeui::UPDATE_REGION),
         "anyui:window:validate" => raw_syscall_stub(libwxeui::VALIDATE_RECT),
         "anyui:window:async-key-state" => raw_syscall_stub(libwxeui::ASYNC_KEY_STATE),
+        "anyui:window:map-key" => raw_syscall_stub(libwxeui::MAP_VIRTUAL_KEY),
         "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
         "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),
         "wxe-ui:window:cursor-visible" => raw_syscall_stub(libwxeui::WINDOW_CURSOR),

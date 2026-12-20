@@ -437,6 +437,12 @@ void mainCRTStartup(void) {
       bounded[2] != '!' || setcp(0))
     ExitProcess(606);
   HANDLE display_user = LoadLibraryA("user32.dll");
+  DWORD (*map_key)(DWORD, DWORD) = GetProcAddress(display_user, "MapVirtualKeyW");
+  if (!map_key || map_key(27, 0) != 1 || map_key(1, 1) != 27 ||
+      map_key(0x25, 4) != 0xe04b || map_key(0xe04b, 3) != 0x25 ||
+      map_key(0x36, 1) != 0x10 || map_key(0x36, 3) != 0xa1 ||
+      map_key(0xa3, 4) != 0xe01d || map_key('F', 2) != 'F' || map_key('A', 5))
+    ExitProcess(629);
   int (*display_mode)(const Unit *, DWORD, void *) = GetProcAddress(display_user, "EnumDisplaySettingsW");
   int (*metric)(int) = GetProcAddress(display_user, "GetSystemMetrics");
   static DWORD devmode[56];
