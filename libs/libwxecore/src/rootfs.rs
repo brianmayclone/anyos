@@ -2716,6 +2716,7 @@ user32.dll!ChangeWindowMessageFilterEx=forward:wxegdi.dll!ChangeWindowMessageFil
 user32.dll!WxeWindowRegion=anyui:window:region
 user32.dll!WxeChildLayer=anyui:window:child-layer
 user32.dll!WxeChildSprites=anyui:window:child-sprites
+user32.dll!WxeSvgRender=anyui:window:svg-render
 user32.dll!SetLayeredWindowAttributes=forward:wxegdi.dll!SetLayeredWindowAttributes
 user32.dll!GetLayeredWindowAttributes=forward:wxegdi.dll!GetLayeredWindowAttributes
 user32.dll!SetWindowRgn=forward:wxegdi.dll!SetWindowRgn

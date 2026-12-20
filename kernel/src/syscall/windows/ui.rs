@@ -2441,6 +2441,27 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     let surface = unsafe { &*(s.address as *const Surface) };
+    if nr == SVG_RENDER {
+        // The input and result travel in the same bounded command mailbox.
+        // Never trust the host to report the caller's expected output length.
+        let width = regs.r8 as u32;
+        let height = (regs.r8 >> 32) as u32;
+        let bytes = u64::from(width) * u64::from(height);
+        if bytes == 0 || bytes > (TEXT_CAP / 4) as u64 || regs.rdx > TEXT_CAP as u64 {
+            return 0;
+        }
+        let length = bytes as usize * 4;
+        let Some(mut xml) = helpers::copy_user_bytes(regs.r10, regs.rdx as usize, TEXT_CAP) else {
+            return 0;
+        };
+        if !helpers::is_user_range_writable(regs.r9, length as u64)
+            || request_bytes(surface, s.shm, nr, &[width, height], &xml) != Some(1) {
+            return 0;
+        }
+        xml.resize(length, 0);
+        let Some(result) = surface.command.read_bytes(&mut xml) else { return 0 };
+        return (result.len() == length && helpers::copy_to_user_bytes(regs.r9, result, TEXT_CAP)) as u64;
+    }
     if nr == REPARENT_CHILD {
         // A registered child belongs to one native host. Keep both HWNDs
         // in that host and validate ancestry independently of the PE.

@@ -132,7 +132,9 @@ pub const VENUS_IMPORT: u32 = 0x0182;
 pub const VENUS_SEMAPHORE: u32 = 0x0183;
 pub const CHILD_LAYER: u32 = 0x0184;
 pub const CHILD_SPRITES: u32 = 0x0185;
-pub const LAST_SERVICE: u32 = CHILD_SPRITES;
+/// Synchronous SVG rasterization on the calling thread's UI host.
+pub const SVG_RENDER: u32 = 0x0186;
+pub const LAST_SERVICE: u32 = SVG_RENDER;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;

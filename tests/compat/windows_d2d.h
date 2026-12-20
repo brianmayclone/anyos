@@ -279,6 +279,34 @@ static unsigned d2_listener_event(D2Listener *o, D2Object *sender, D2Object *arg
     return 0;
 }
 
+static __declspec(noinline) int test_composition_svg(D2Object *ctx) {
+    typedef struct { float w,h; } Viewport;
+    static const unsigned context5[] = {0x7836d248,0x4df668cc,0x99dee8b9,0xb72ef61b};
+    static const unsigned document[] = {0x86b88e4d,0x4d7bafa4,0xa568e488,0xec0a4a1c};
+    static const char xml[] = "<svg width='3' height='2' xmlns='http://www.w3.org/2000/svg'>"
+                              "<rect width='1' height='2' fill='#ff0000'/></svg>";
+    static const uintptr_t wc[10] = {80,(uintptr_t)window_proc,0,0,0,0,0,0,(uintptr_t)L"WXE64Svg",0};
+    D2Object *context, *svg, *copy;
+    if (D2_QUERY(ctx,context5,&context)) return 0;
+    uint16_t atom = RegisterClassExW(wc);
+    uintptr_t hwnd = CreateWindowExW(0,atom,L"SVG",0x80000000,0,0,40,40,0,0,0,NULL);
+    if (!atom || !hwnd) return 0;
+    MemoryStream *stream;
+    unsigned (*load)(D2Object *,MemoryStream *,Viewport,D2Object **) =
+        D2_FN(context,115,unsigned,MemoryStream *,Viewport,D2Object **);
+    if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,"invalid",7,NULL) ||
+        stream->v->seek(stream,0,0,NULL) || !load(context,stream,(Viewport){3,2},&svg) || svg ||
+        stream->v->release(stream)) return 0;
+    if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,xml,sizeof xml-1,NULL) ||
+        stream->v->seek(stream,0,0,NULL) || load(context,stream,(Viewport){3,2},&svg) ||
+        stream->v->release(stream) || D2_QUERY(svg,document,&copy) || copy != svg) return 0;
+    D2_DROP(copy);
+    D2_FN(context,116,void,D2Object *)(context,svg);
+    D2_DROP(svg);
+    D2_DROP(context);
+    return DestroyWindow(hwnd) != 0;
+}
+
 static __declspec(noinline) int test_drawing_surface(D2Object *device) {
     typedef struct { float w, h; } Dimensions;
     static const unsigned surface_id[] = {0x1527540d,0x47a642c7,0x8f6608a4,0xfb0da979};
@@ -300,12 +328,13 @@ static __declspec(noinline) int test_drawing_surface(D2Object *device) {
         begin(link,NULL,context_id,&ctx,&offset) || offset.width || offset.height ||
         !begin(link,NULL,context_id,&target,&offset) || target) return 0;
     D2_FN(ctx,47,void,const float *)(ctx,(const float[]){0,1,0,1});
+    if (!test_composition_svg(ctx)) return 0;
     D2_FN(ctx,75,void,D2Object **)(ctx,&target);
     if (!target || D2_FN(link,4,unsigned)(link) ||
         D2_FN(target,13,unsigned,D2Object **)(target,&pixels)) return 0;
     struct { int pitch; unsigned char *data; } map;
     if (D2_FN(pixels,9,unsigned,void *,unsigned)(pixels,&map,1) || map.pitch < 12 ||
-        *(unsigned *)(map.data + map.pitch + 8) != 0xff00ff00 ||
+        *(unsigned *)map.data != 0xffff0000 || *(unsigned *)(map.data + map.pitch + 8) != 0xff00ff00 ||
         D2_FN(pixels,10,unsigned)(pixels)) return 0;
     D2_DROP(pixels);
     D2_DROP(target);

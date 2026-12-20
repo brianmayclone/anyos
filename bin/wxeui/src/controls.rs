@@ -736,6 +736,23 @@ impl Controls {
         }
         if target == self.parent {
             match op {
+                SVG_RENDER => {
+                    let count = a.checked_mul(b)? as usize;
+                    if count == 0 || count > TEXT_CAP / 4 || !libsvg_client::init() {
+                        return None;
+                    }
+                    let data = cmd.read_bytes(&mut self.buf)?;
+                    let mut pixels = Vec::new();
+                    pixels.try_reserve_exact(count).ok()?;
+                    pixels.resize(count, 0u32);
+                    if !libsvg_client::render(data, &mut pixels, a, b) {
+                        return None;
+                    }
+                    for (dst, pixel) in self.buf.chunks_exact_mut(4).zip(pixels) {
+                        dst.copy_from_slice(&pixel.to_le_bytes());
+                    }
+                    return Some(cmd.set_bytes(&self.buf[..count * 4]) as u32);
+                }
                 SHOW_DIALOG => {
                     let data = cmd.read_text(&mut self.buf)?;
                     let (caption, text) = data.split_at_checked(b as usize)?;

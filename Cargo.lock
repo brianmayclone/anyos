@@ -3823,6 +3823,7 @@ dependencies = [
  "libanyui_client",
  "libcompositor_client",
  "libfont_client",
+ "libsvg_client",
  "libvirpipe",
  "libwxeui",
 ]

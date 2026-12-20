@@ -105,7 +105,21 @@ struct Factory {
     Registration *registry;
     Surface *wic_owner;
 };
-static const void *const context_methods[95], *const bitmap_methods[16];
+static const void *const context_methods[119], *const bitmap_methods[16];
+static const Guid context2_id = {0x394ea6a3,0x0c34,0x4321,{0x95,0x0b,0x6c,0xa2,0x0f,0x0b,0xe6,0xc7}};
+static const Guid context3_id = {0x235a7496,0x8351,0x414c,{0xbc,0xd4,0x66,0x72,0xab,0x2d,0x8e,0x00}};
+static const Guid context4_id = {0x8c427831,0x3d90,0x4476,{0xb6,0x47,0xc4,0xfa,0xe3,0x49,0xe4,0xdb}};
+static const Guid context5_id = {0x7836d248,0x68cc,0x4df6,{0xb9,0xe8,0xde,0x99,0x1b,0xf6,0x2e,0xb7}};
+static const Guid svg_id = {0x86b88e4d,0xafa4,0x4d7b,{0x88,0xe4,0x68,0xa5,0x1c,0x4a,0x0a,0xec}};
+static const void *const svg_methods[15];
+typedef struct {
+    Object base;
+    Point viewport;
+    Size size;
+    Pixel *pixels;
+    unsigned length;
+    uint8_t xml[];
+} SvgDocument;
 typedef struct { Table methods; } WicObject;
 typedef struct Target {
     Object base;
@@ -221,6 +235,9 @@ static unsigned release(Object *o) {
     } else if (o->methods == device_methods) {
         Device *d = (Device *)o;
         SURFACE_FN(d->dxgi, 2)(d->dxgi);
+    } else if (o->methods == svg_methods) {
+        Pixel *pixels = ((SvgDocument *)o)->pixels;
+        if (pixels) HeapFree(GetProcessHeap(), 0, pixels);
     } else if (o->methods == brush_methods) {
         release(&((Brush *)o)->target->base);
     } else if (o->methods == context_methods || o->methods == bitmap_methods) {
@@ -264,7 +281,11 @@ static Hr query(Object *o, const Guid *iid, void **out) {
         if (o->methods == device_methods)
             ok |= same(iid, &device_id) || same(iid, &device1_id);
         else if (o->methods == context_methods)
-            ok |= same(iid, &context_id) || same(iid, &context1_id) || same(iid, &render);
+            ok |= same(iid, &context_id) || same(iid, &context1_id) || same(iid, &render) ||
+                  same(iid, &context2_id) || same(iid, &context3_id) ||
+                  same(iid, &context4_id) || same(iid, &context5_id);
+        else if (o->methods == svg_methods)
+            ok |= same(iid, &svg_id);
         else if (o->methods == bitmap_methods)
             ok |= same(iid, &bitmap_id) || same(iid, &bitmap1_id) || same(iid, &image_id);
         else if (o->methods == brush_methods)
@@ -1278,6 +1299,7 @@ static const void *const bitmap_methods[] = {
     unsupported_bitmap, unsupported_bitmap, bitmap_upload, no_color_context, image_options, image_surface,
     unsupported_bitmap, unsupported_bitmap
 };
+#include "d2d_svg.h"
 static const void *const context_methods[] = {
     TARGET_METHODS,
     // Creation (57..67), queries (68..72).
@@ -1292,5 +1314,13 @@ static const void *const context_methods[] = {
     // Draw and invalidation (82..91).
     dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw,
-    realize_fill, realize_stroke, draw_realization
+    realize_fill, realize_stroke, draw_realization,
+    // Context2: ink, gradient mesh and image sources (95..105).
+    no_effect, no_effect, no_effect, no_effect, no_effect, no_effect, no_effect,
+    unsupported_draw, unsupported_draw, unsupported_draw, no_effect,
+    // Context3 and 4: sprite batches and color glyphs (106..114).
+    absent, unsupported_draw, absent, unsupported_draw, unsupported_draw,
+    unsupported_draw, unsupported_draw, no_effect, no_effect,
+    // Context5 (115..118).
+    svg_create, svg_draw, no_effect, no_effect
 };
