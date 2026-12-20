@@ -47,6 +47,7 @@ def _build_disk(root, disk, args, prepare, shared=False):
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
                           ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
+                          ("linux_clone_detached", "checkdetached"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
                           ("linux_proc_exe", "exetest"), ("linux_execveat", "execat"),
                           ("linux_seccomp_tsync", "tsync"), ("linux_devices", "devtest")]:
@@ -361,6 +362,8 @@ def main():
                   "LXE path invalidation test failed")
             check(b"clone3 and 64 pthread joins passed" in guest.command("lxe run /opt/checkclone"),
                   "LXE clone3 and pthread test failed")
+            check(b"legacy clone and clone3 detached checks passed" in guest.command("lxe run /opt/checkdetached"),
+                  "LXE legacy detached thread test failed")
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")

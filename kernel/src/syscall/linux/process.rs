@@ -122,6 +122,10 @@ fn fork_failure() -> u64 {
     else { linux_err(ENOMEM) }
 }
 
+// Legacy clone ignores this obsolete bit used by musl pthread_create.
+// clone3 explicitly rejects it, even when creating a thread.
+const CLONE_DETACHED: u64 = 0x0040_0000;
+
 pub(super) fn linux_clone(
     regs: &SyscallRegs,
     flags: u64,
@@ -153,6 +157,7 @@ pub(super) fn linux_clone(
         | CLONE_SETTLS
         | CLONE_PARENT_SETTID
         | CLONE_CHILD_CLEARTID
+        | CLONE_DETACHED
         | CLONE_CHILD_SETTID;
 
     // A regular fork cannot substitute for isolation. Like Linux without
@@ -455,6 +460,9 @@ pub(super) fn linux_clone3(regs: &SyscallRegs, args_ptr: u64, size: u64) -> u64 
     };
 
     let flags = read_arg(0);
+    if flags & CLONE_DETACHED != 0 {
+        return linux_err(EINVAL);
+    }
     // glibc pthread_create populates pidfd with the same address as
     // parent_tid even when no descriptor was requested. Only the flag
     // activates the output field; otherwise leave the pointer untouched.
