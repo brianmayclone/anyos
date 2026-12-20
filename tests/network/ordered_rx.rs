@@ -1,10 +1,13 @@
 //! Run the kernel dispatcher with a synchronous recursive poll and a competing CPU.
 extern crate alloc;
 
-use std::sync::Mutex;
+use std::sync::{Barrier, Mutex, OnceLock};
 
 static IN: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 static SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static DISPATCH_STARTED: OnceLock<Barrier> = OnceLock::new();
+static CONTROL_STARTED: OnceLock<Barrier> = OnceLock::new();
+static CONTROL_RELEASE: OnceLock<Barrier> = OnceLock::new();
 
 mod sync {
     pub mod spinlock {
@@ -23,6 +26,7 @@ mod sync {
 
 mod drivers {
     pub mod network {
+        pub fn refresh_primary_identity() {}
         pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             out.append(&mut crate::IN.lock().unwrap());
         }
@@ -38,6 +42,7 @@ mod ethernet {
     pub fn handle_frame(frame: &[u8]) {
         SEEN.lock().unwrap().push(frame[0]);
         if frame[0] == 1 {
+            assert!(!super::primary_rx::switch_idle(|| true));
             IN.lock().unwrap().push(vec![3]);
             std::thread::spawn(poll_primary_rx).join().unwrap();
             assert_eq!(*SEEN.lock().unwrap(), [1]);
@@ -48,6 +53,12 @@ mod ethernet {
             IN.lock().unwrap().extend([arp, vec![5]]);
             poll_primary_rx();
             assert_eq!(*SEEN.lock().unwrap(), [1, 4]);
+        } else if frame[0] == 7 {
+            super::DISPATCH_STARTED.get().unwrap().wait();
+            super::CONTROL_STARTED.get().unwrap().wait();
+        } else if frame[0] == 8 {
+            super::CONTROL_STARTED.get().unwrap().wait();
+            super::CONTROL_RELEASE.get().unwrap().wait();
         }
     }
 }
@@ -60,4 +71,24 @@ fn polling_reentry_and_concurrent_handoff() {
     IN.lock().unwrap().push(vec![6]);
     primary_rx::poll_primary_rx();
     assert_eq!(*SEEN.lock().unwrap(), [1, 4, 2, 3, 5, 6]);
+    assert!(primary_rx::switch_idle(|| true));
+
+    // A second CPU may still be handling a nested ARP after the main
+    // dispatcher has drained its queue. It must finish before link selection.
+    DISPATCH_STARTED.set(Barrier::new(2)).unwrap();
+    CONTROL_STARTED.set(Barrier::new(2)).unwrap();
+    CONTROL_RELEASE.set(Barrier::new(2)).unwrap();
+    IN.lock().unwrap().push(vec![7]);
+    let main = std::thread::spawn(primary_rx::poll_primary_rx);
+    DISPATCH_STARTED.get().unwrap().wait();
+    let mut arp = vec![0; 14];
+    arp[0] = 8;
+    arp[12..].copy_from_slice(&[0x08, 0x06]);
+    IN.lock().unwrap().push(arp);
+    let nested = std::thread::spawn(primary_rx::poll_primary_rx);
+    main.join().unwrap();
+    assert!(!primary_rx::switch_idle(|| true));
+    CONTROL_RELEASE.get().unwrap().wait();
+    nested.join().unwrap();
+    assert!(primary_rx::switch_idle(|| true));
 }

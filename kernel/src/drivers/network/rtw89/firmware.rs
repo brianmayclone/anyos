@@ -142,7 +142,7 @@ fn update(t: &mut Transport, register: u32, clear: u32, set: u32) {
     t.write32(register, (value & !clear) | set);
 }
 
-fn disable_cpu(t: &mut Transport) {
+pub(super) fn stop(t: &mut Transport) {
     update(t, PLATFORM_ENABLE, 2, 0);
     update(t, FW_CONTROL, 7, 0);
     update(t, SYS_CLK_CTRL, 1 << 14, 0);
@@ -189,7 +189,7 @@ fn wait(t: &Transport, ready: impl Fn(u8) -> bool) -> Result<(), FirmwareError> 
 /// and its packet buffers initialized before starting the WCPU.
 pub fn download(t: &mut Transport, firmware: &[u8], cut: u8) -> Result<(), FirmwareError> {
     let image = parse(firmware, cut)?;
-    disable_cpu(t);
+    stop(t);
     enable_cpu(t);
     let result = (|| {
         wait(t, |v| v & 2 != 0)?;
@@ -216,7 +216,140 @@ pub fn download(t: &mut Transport, firmware: &[u8], cut: u8) -> Result<(), Firmw
         wait(t, |v| v >> 5 == 7)
     })();
     if result.is_err() {
-        disable_cpu(t);
+        stop(t);
     }
     result
+}
+
+/// Synchronous MAC command with firmware completion acknowledgement. A
+/// timeout terminates the station session so a late completion cannot
+/// accidentally match a later command after sequence-number wraparound.
+pub(super) fn mac_command(
+    t: &mut Transport,
+    seq: &mut u8,
+    class: u8,
+    function: u8,
+    payload: &[u8],
+) -> bool {
+    let id = *seq;
+    *seq = seq.wrapping_add(1);
+    let tag = 1 | (u32::from(class) << 2) | (u32::from(function) << 8);
+    let mut packet = Vec::with_capacity(8 + payload.len());
+    packet.extend_from_slice(&(tag | (u32::from(id) << 24)).to_le_bytes());
+    packet.extend_from_slice(&((8 + payload.len()) as u32 | 0xc000).to_le_bytes());
+    packet.extend_from_slice(payload);
+    if !t.tx_firmware(&packet, false) {
+        return false;
+    }
+    let start = crate::arch::x86::pit::elapsed_100ns();
+    for _ in 0..20_000 {
+        if let Some(packet) = t.rx_frame() {
+            if packet.packet_type == 10 {
+                if let Some(success) = completion(&packet.bytes, tag, id) {
+                    return success;
+                }
+            }
+        }
+        if crate::arch::x86::pit::elapsed_100ns().wrapping_sub(start) >= 2_000_000 {
+            break;
+        }
+        delay_us(10);
+    }
+    false
+}
+
+fn completion(packet: &[u8], tag: u32, id: u8) -> Option<bool> {
+    // MAC category, INFO class, DONE_ACK function.
+    if word(packet, 0)? & 0xffff != 0x0101 || word(packet, 4)? & 0x3fff != 12 {
+        return None;
+    }
+    let ack = word(packet, 8)?;
+    if ack & 0xffff != tag || (ack >> 24) as u8 != id {
+        return None;
+    }
+    Some((ack >> 16) as u8 == 0)
+}
+
+/// Create/delete MAC ID zero as an infrastructure client.
+pub(super) fn station_role(t: &mut Transport, seq: &mut u8, create: bool) -> bool {
+    let mode = if create { 0u32 } else { 1 };
+    mac_command(t, seq, 8, 4, &((1 << 13) | (mode << 10)).to_le_bytes())
+}
+
+/// Configure CCTL for MAC ID zero with RF path B and firmware fallback.
+pub(super) fn station_cctl(t: &mut Transport, seq: &mut u8) -> bool {
+    let mut words = [0u32; 17];
+    words[0] = 1 << 7;
+    words[6] = 2 << 16;
+    words[13] = 7 << 9;
+    words[14] = 0xffff << 16;
+    words[15] = (3 << 18) | (0xf << 24);
+    let mut payload = [0u8; 68];
+    for (dst, word) in payload.chunks_exact_mut(4).zip(words) {
+        dst.copy_from_slice(&word.to_le_bytes());
+    }
+    mac_command(t, seq, 5, 2, &payload)
+}
+
+/// Address/BSSID CAM entry 0. Open client, no installed security keys,
+/// port zero and PHY zero. AID zero is used before association.
+fn station_cam_payload(mac: [u8; 6], peer: [u8; 6], aid: Option<u16>, valid: bool) -> [u8; 60] {
+    let mut payload = [0; 60];
+    payload[6] = 0x40;
+    payload[8] = u8::from(valid) | (2 << 1);
+    payload[10] = mac.iter().fold(0, |hash, byte| hash ^ byte);
+    payload[11] = peer.iter().fold(0, |hash, byte| hash ^ byte);
+    payload[16..22].copy_from_slice(&mac);
+    payload[22..28].copy_from_slice(&peer);
+    payload[36..38].copy_from_slice(&aid.unwrap_or(0).to_le_bytes());
+    payload[50] = 8;
+    payload[52] = u8::from(valid) | (0x3f << 2);
+    payload[54..60].copy_from_slice(&peer);
+    payload
+}
+
+pub(super) fn station_cam(
+    t: &mut Transport,
+    seq: &mut u8,
+    mac: [u8; 6],
+    peer: [u8; 6],
+    aid: Option<u16>,
+    valid: bool,
+) -> bool {
+    mac_command(t, seq, 6, 0, &station_cam_payload(mac, peer, aid, valid))
+}
+
+pub(super) fn station_join(t: &mut Transport, seq: &mut u8, connected: bool) -> bool {
+    let value = (1u32 << 26) | (2 << 24) | (u32::from(!connected) << 8);
+    mac_command(t, seq, 8, 0, &value.to_le_bytes())
+}
+
+#[cfg(test)]
+mod station_tests {
+    use super::*;
+    #[test]
+    fn firmware_completion_requires_matching_command() {
+        let mut packet = [0u8; 12];
+        packet[..4].copy_from_slice(&0x101u32.to_le_bytes());
+        packet[4..8].copy_from_slice(&12u32.to_le_bytes());
+        let tag = 1 | (8 << 2) | (4 << 8);
+        packet[8..12].copy_from_slice(&(tag | (5u32 << 24)).to_le_bytes());
+        assert_eq!(completion(&packet, tag, 5), Some(true));
+        assert_eq!(completion(&packet, tag, 6), None);
+        packet[10] = 1;
+        assert_eq!(completion(&packet, tag, 5), Some(false));
+        assert_eq!(completion(&packet[..11], tag, 5), None);
+    }
+    #[test]
+    fn cam_payload_has_addresses_and_aid() {
+        let mac = [2, 1, 2, 3, 4, 5];
+        let peer = [4, 5, 6, 7, 8, 9];
+        let cam = station_cam_payload(mac, peer, Some(42), true);
+        assert_eq!(&cam[16..22], &mac);
+        assert_eq!(&cam[22..28], &peer);
+        assert_eq!(&cam[54..60], &peer);
+        assert_eq!(&cam[36..38], &42u16.to_le_bytes());
+        assert_eq!(cam[8] & 1, 1);
+        assert_eq!(cam[52] & 1, 1);
+    }
 }

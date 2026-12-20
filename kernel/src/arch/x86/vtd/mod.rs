@@ -3,7 +3,7 @@
 //! the remapping hardware through DMAR. No device assignment to guests here.
 
 mod layout;
-pub(crate) use layout::{parse, Access, Result, Unit};
+pub(crate) use layout::{all_units_idle, enumerate_registers, parse, Access, Result, Unit};
 use layout::{Capabilities, Tables, BASE, PAGES};
 
 use super::{acpi::AcpiInfo, cpuid::cpuid, pit};

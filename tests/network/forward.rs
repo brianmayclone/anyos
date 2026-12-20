@@ -4,7 +4,7 @@
 extern crate alloc;
 extern crate self as net;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     Mutex,
 };
 #[path = "../../kernel/src/net/arp.rs"]
@@ -17,9 +17,11 @@ mod ethernet;
 mod forward;
 #[path = "../../kernel/src/net/ipv4.rs"]
 mod ipv4;
+#[path = "../../kernel/src/net/ndp.rs"]
+mod ndp;
 #[path = "../../kernel/src/net/types.rs"]
 mod types;
-use types::{Ipv4Addr, MacAddr, NetConfig};
+use types::{Ipv4Addr, Ipv6Addr, MacAddr, NetConfig};
 
 #[macro_export]
 macro_rules! serial_verbose_println {
@@ -43,7 +45,7 @@ mod arch {
         pub fn timer_current_ticks() -> u32 {
             crate::TICKS.load(std::sync::atomic::Ordering::Relaxed)
         }
-        pub fn timer_frequency_hz() -> u32 {
+        pub fn timer_frequency_hz() -> u64 {
             100
         }
     }
@@ -54,6 +56,9 @@ mod drivers {
             crate::SENT.lock().unwrap().push(bytes.to_vec());
             true
         }
+        pub fn transmit_generation(bytes: &[u8], generation: u64) -> bool {
+            generation == crate::physical_generation() && transmit(bytes)
+        }
     }
 }
 mod trace {
@@ -62,7 +67,22 @@ mod trace {
     pub fn record_frame(_: u8, _: &[u8]) {}
 }
 mod ipv6 {
+    use crate::types::Ipv6Addr;
+    pub struct Ipv6Packet<'a> {
+        pub src: Ipv6Addr,
+        pub payload: &'a [u8],
+    }
     pub fn handle_ipv6(_: &[u8]) {}
+    pub fn send_ndp_from(_: Ipv6Addr, _: Ipv6Addr, _: &[u8], generation: u64) -> bool {
+        generation == crate::physical_generation()
+    }
+}
+mod icmpv6 {
+    use crate::types::Ipv6Addr;
+    pub const ICMPV6_ROUTER_SOLICITATION: u8 = 133;
+    pub const ICMPV6_NEIGHBOR_SOLICITATION: u8 = 135;
+    pub const ICMPV6_NEIGHBOR_ADVERTISEMENT: u8 = 136;
+    pub fn compute_icmpv6_checksum(_: &mut [u8], _: &Ipv6Addr, _: &Ipv6Addr) {}
 }
 mod namespace {
     use super::*;
@@ -77,6 +97,9 @@ mod namespace {
         }
         pub fn ipv4_forwarding(&self) -> bool {
             ENABLED.load(Ordering::Acquire)
+        }
+        pub fn loopback_up(&self) -> bool {
+            true
         }
     }
 }
@@ -97,8 +120,20 @@ mod icmp {
 }
 fn record_rx_frame(_: usize) {}
 fn record_tx_frame(_: usize) {}
+fn physical_generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+fn physical_config_identity() -> (NetConfig, bool, u64) {
+    (config(), false, physical_generation())
+}
 fn poll_rx() {
-    panic!("blocking ARP resolution")
+    assert!(
+        SWITCH_ON_POLL.swap(false, Ordering::AcqRel),
+        "unexpected blocking neighbor resolution"
+    );
+    GENERATION.fetch_add(1, Ordering::Release);
+    arp::insert(ip(8), DST);
+    ndp::insert(NDP_TARGET, DST);
 }
 fn wait_for_poll_progress() {
     unreachable!()
@@ -108,6 +143,11 @@ static SENT: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static LOCAL: AtomicU32 = AtomicU32::new(0);
 static TICKS: AtomicU32 = AtomicU32::new(0);
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+static SWITCH_ON_POLL: AtomicBool = AtomicBool::new(false);
+static NET_CONFIG: sync::spinlock::Spinlock<NetConfig> =
+    sync::spinlock::Spinlock::new(NetConfig::new());
+const NDP_TARGET: Ipv6Addr = Ipv6Addr([0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9]);
 
 const OUR: MacAddr = MacAddr([2, 0, 0, 0, 0, 1]);
 const SRC: MacAddr = MacAddr([2, 0, 0, 0, 0, 2]);
@@ -120,6 +160,7 @@ fn config() -> NetConfig {
     cfg.ip = ip(1);
     cfg.mask = Ipv4Addr([255, 255, 255, 0]);
     cfg.mac = OUR;
+    cfg.ipv6_link_local = Ipv6Addr::from_mac_link_local(&OUR);
     cfg.gateway = ip(254);
     cfg
 }
@@ -197,4 +238,19 @@ fn transit() {
     TICKS.store(500, Ordering::Relaxed);
     arp::insert(ip(4), DST);
     assert!(take().is_empty());
+
+    // A reply learned after a link change must not satisfy the old request.
+    let old = physical_generation();
+    SWITCH_ON_POLL.store(true, Ordering::Release);
+    assert!(arp::resolve(ip(8), 100, old).is_none());
+    assert_eq!(arp::resolve(ip(8), 100, physical_generation()), Some(DST));
+    assert_eq!(take().len(), 1);
+    ndp::clear();
+    let old = physical_generation();
+    SWITCH_ON_POLL.store(true, Ordering::Release);
+    assert!(ndp::resolve(NDP_TARGET, 100, old).is_none());
+    assert_eq!(
+        ndp::resolve(NDP_TARGET, 100, physical_generation()),
+        Some(DST)
+    );
 }

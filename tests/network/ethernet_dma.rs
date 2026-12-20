@@ -131,6 +131,7 @@ mod drivers {
         pub fn pci_config_write32(_: u8, _: u8, _: u8, _: u8, _: u32) {}
     }
     pub mod network {
+        pub fn refresh_primary_identity() {}
         pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             crate::driver().as_mut().unwrap().poll_rx_into(out)
         }

@@ -4,6 +4,14 @@
 use super::types::{Ipv4Addr, MacAddr};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+static NEXT_XID: AtomicU32 = AtomicU32::new(1);
+struct Exchange {
+    mac: MacAddr,
+    generation: u64,
+    xid: u32,
+}
 
 const DHCP_SERVER_PORT: u16 = 67;
 const DHCP_CLIENT_PORT: u16 = 68;
@@ -17,6 +25,7 @@ const DHCP_MAGIC: [u8; 4] = [99, 130, 83, 99];
 
 /// The network configuration obtained from a successful DHCP exchange.
 pub struct DhcpResult {
+    pub generation: u64,
     pub ip: Ipv4Addr,
     pub mask: Ipv4Addr,
     pub gateway: Ipv4Addr,
@@ -25,14 +34,26 @@ pub struct DhcpResult {
 }
 
 /// Run DHCP discovery and return the assigned configuration.
-pub fn discover() -> Result<DhcpResult, &'static str> {
-    let mac = super::config().mac;
+pub fn discover(expected_generation: Option<u64>) -> Result<DhcpResult, &'static str> {
+    let (mac, generation) = super::physical_snapshot();
+    if expected_generation.is_some_and(|expected| expected != generation) {
+        return Err("physical link changed");
+    }
+    let exchange = Exchange {
+        mac,
+        generation,
+        xid: NEXT_XID
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(crate::arch::hal::timer_current_ticks()),
+    };
 
     // Bind to DHCP client port
-    super::udp::bind(DHCP_CLIENT_PORT);
+    if !super::udp::bind(DHCP_CLIENT_PORT) {
+        return Err("DHCP busy");
+    }
 
     // --- Send DISCOVER ---
-    let discover = build_dhcp_packet(DHCP_DISCOVER, mac, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
+    let discover = build_dhcp_packet(DHCP_DISCOVER, &exchange, Ipv4Addr::ZERO, Ipv4Addr::ZERO);
     super::udp::send_raw(
         Ipv4Addr::ZERO,
         Ipv4Addr::BROADCAST,
@@ -40,12 +61,13 @@ pub fn discover() -> Result<DhcpResult, &'static str> {
         DHCP_CLIENT_PORT,
         DHCP_SERVER_PORT,
         &discover,
+        generation,
     );
 
     crate::serial_verbose_println!("  DHCP: DISCOVER sent");
 
     // --- Wait for OFFER ---
-    let offer = match wait_dhcp_response(DHCP_OFFER, 500) {
+    let offer = match wait_dhcp_response(DHCP_OFFER, 500, &exchange) {
         Ok(offer) => offer,
         Err(_) => {
             super::udp::unbind(DHCP_CLIENT_PORT);
@@ -54,8 +76,12 @@ pub fn discover() -> Result<DhcpResult, &'static str> {
     };
     crate::serial_verbose_println!("  DHCP: OFFER received - IP {}", offer.ip);
 
+    if super::physical_generation() != generation {
+        super::udp::unbind(DHCP_CLIENT_PORT);
+        return Err("link changed");
+    }
     // --- Send REQUEST ---
-    let request = build_dhcp_packet(DHCP_REQUEST, mac, offer.ip, offer.server_ip);
+    let request = build_dhcp_packet(DHCP_REQUEST, &exchange, offer.ip, offer.server_ip);
     super::udp::send_raw(
         Ipv4Addr::ZERO,
         Ipv4Addr::BROADCAST,
@@ -63,12 +89,13 @@ pub fn discover() -> Result<DhcpResult, &'static str> {
         DHCP_CLIENT_PORT,
         DHCP_SERVER_PORT,
         &request,
+        generation,
     );
 
     crate::serial_verbose_println!("  DHCP: REQUEST sent for {}", offer.ip);
 
     // --- Wait for ACK ---
-    let ack = match wait_dhcp_response(DHCP_ACK, 500) {
+    let ack = match wait_dhcp_response(DHCP_ACK, 500, &exchange) {
         Ok(ack) => ack,
         Err(_) => {
             super::udp::unbind(DHCP_CLIENT_PORT);
@@ -82,15 +109,24 @@ pub fn discover() -> Result<DhcpResult, &'static str> {
     Ok(ack)
 }
 
-fn wait_dhcp_response(expected_type: u8, timeout_ticks: u32) -> Result<DhcpResult, &'static str> {
+fn wait_dhcp_response(
+    expected_type: u8,
+    timeout_ticks: u32,
+    exchange: &Exchange,
+) -> Result<DhcpResult, &'static str> {
     let start = crate::arch::hal::timer_current_ticks();
 
     loop {
+        if super::physical_generation() != exchange.generation {
+            return Err("link changed");
+        }
         super::poll();
 
         if let Some(dgram) = super::udp::recv(DHCP_CLIENT_PORT) {
-            if let Some(result) = parse_dhcp_response(&dgram.data, expected_type) {
-                return Ok(result);
+            if dgram.src_port == DHCP_SERVER_PORT {
+                if let Some(result) = parse_dhcp_response(&dgram.data, expected_type, exchange) {
+                    return Ok(result);
+                }
             }
         }
 
@@ -105,7 +141,7 @@ fn wait_dhcp_response(expected_type: u8, timeout_ticks: u32) -> Result<DhcpResul
 
 fn build_dhcp_packet(
     msg_type: u8,
-    mac: MacAddr,
+    exchange: &Exchange,
     requested_ip: Ipv4Addr,
     server_ip: Ipv4Addr,
 ) -> Vec<u8> {
@@ -116,11 +152,7 @@ fn build_dhcp_packet(
     pkt[2] = 6; // HLen: MAC length
     pkt[3] = 0; // Hops
 
-    // XID (transaction ID) - use a simple constant
-    pkt[4] = 0x39;
-    pkt[5] = 0x03;
-    pkt[6] = 0xF3;
-    pkt[7] = 0x26;
+    pkt[4..8].copy_from_slice(&exchange.xid.to_be_bytes());
 
     // Secs
     pkt[8] = 0;
@@ -130,7 +162,7 @@ fn build_dhcp_packet(
     pkt[11] = 0x00;
 
     // Client MAC
-    pkt[28..34].copy_from_slice(&mac.0);
+    pkt[28..34].copy_from_slice(&exchange.mac.0);
 
     // Magic cookie
     pkt[236..240].copy_from_slice(&DHCP_MAGIC);
@@ -173,7 +205,7 @@ fn build_dhcp_packet(
     pkt
 }
 
-fn parse_dhcp_response(data: &[u8], expected_type: u8) -> Option<DhcpResult> {
+fn parse_dhcp_response(data: &[u8], expected_type: u8, exchange: &Exchange) -> Option<DhcpResult> {
     if data.len() < 240 {
         return None;
     }
@@ -184,7 +216,10 @@ fn parse_dhcp_response(data: &[u8], expected_type: u8) -> Option<DhcpResult> {
     }
 
     // Check op is BOOTREPLY
-    if data[0] != 2 {
+    if data[0..3] != [2, 1, 6]
+        || data[4..8] != exchange.xid.to_be_bytes()
+        || data[28..34] != exchange.mac.0
+    {
         return None;
     }
 
@@ -243,10 +278,41 @@ fn parse_dhcp_response(data: &[u8], expected_type: u8) -> Option<DhcpResult> {
     }
 
     Some(DhcpResult {
+        generation: exchange.generation,
         ip,
         mask,
         gateway,
         dns,
         server_ip,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reply_must_match_link_exchange() {
+        let exchange = Exchange {
+            mac: MacAddr([2, 1, 2, 3, 4, 5]),
+            generation: 7,
+            xid: 0x12345678,
+        };
+        let mut reply = vec![0u8; 244];
+        reply[0..3].copy_from_slice(&[2, 1, 6]);
+        reply[4..8].copy_from_slice(&exchange.xid.to_be_bytes());
+        reply[28..34].copy_from_slice(&exchange.mac.0);
+        reply[236..240].copy_from_slice(&DHCP_MAGIC);
+        reply[240..244].copy_from_slice(&[53, 1, DHCP_ACK, 255]);
+        assert_eq!(
+            parse_dhcp_response(&reply, DHCP_ACK, &exchange)
+                .unwrap()
+                .generation,
+            7
+        );
+        reply[4] ^= 1;
+        assert!(parse_dhcp_response(&reply, DHCP_ACK, &exchange).is_none());
+        reply[4] ^= 1;
+        reply[28] ^= 1;
+        assert!(parse_dhcp_response(&reply, DHCP_ACK, &exchange).is_none());
+    }
 }

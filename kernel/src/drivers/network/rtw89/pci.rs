@@ -2,13 +2,13 @@
 //! 8852BE PCI host interface. Register and descriptor layouts follow
 //! Linux rtw89 pci.c/pci.h and rtw8852be.c (GPL-2.0 OR BSD-3-Clause).
 use super::super::dma::Ring;
-use crate::arch::x86::{pad_host::DeviceMapping, pit};
+use crate::arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit};
 use crate::drivers::pci::PciDevice;
 use crate::drivers::{pci, pci_msi};
 use crate::memory::physical::FrameAllocPolicy;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
-use core::sync::atomic::{fence, Ordering};
+use core::sync::atomic::{fence, AtomicBool, Ordering};
 
 const SLOTS: usize = 32;
 const BUFFER: usize = 4096;
@@ -206,6 +206,9 @@ fn decode_rx(bytes: &[u8], report_queue: bool) -> Option<RxPacket> {
 // Synchronize teardown and IRQ acknowledgement. Handler never borrows ring
 // state, so the caller may poll/submit while it clears interrupt status.
 static IRQ_MAPPING: Spinlock<Option<(u64, u8)>> = Spinlock::new(None);
+// The RTL8852BE driver owns one adapter. Refuse later probes after an
+// unconfirmed shutdown, even if its Transport was subsequently dropped.
+static QUARANTINED: AtomicBool = AtomicBool::new(false);
 fn irq(vector: u8) {
     let guard = IRQ_MAPPING.lock();
     if let Some((base, expected)) = *guard {
@@ -222,19 +225,60 @@ fn irq(vector: u8) {
     }
 }
 
+// During boot the platform may have left DMA remapping enabled. LowIdentity
+// describes physical allocation, not the requester translation policy.
+// Inspect every remapping unit advertised by the validated DMAR table.
+// Reject unfamiliar topology or live translation rather than submitting raw
+// physical addresses to an unknown domain. No remapper registers are written.
+fn identity_dma_available(acpi: Option<&AcpiInfo>) -> bool {
+    let Some(acpi) = acpi else { return false };
+    if !acpi.dma_tables_complete {
+        return false;
+    }
+    if let Some(result) = &acpi.dmar_registers {
+        let Ok(registers) = result else { return false };
+        if !crate::arch::x86::vtd::all_units_idle(registers, |base| {
+            let mapping = DeviceMapping::new(base, 4096)?;
+            Some(unsafe { ((mapping.base() + 0x1c) as *const u32).read_volatile() })
+        }) {
+            return false;
+        }
+    }
+    if let Some(result) = &acpi.ivrs {
+        let Ok(scope) = result else { return false };
+        let Some(mapping) = DeviceMapping::new(scope.unit.registers, 4096) else {
+            return false;
+        };
+        // AMD-Vi control: IommuEn.
+        let control = unsafe { ((mapping.base() + 0x18) as *const u64).read_volatile() };
+        if control == u64::MAX || control & 1 != 0 {
+            return false;
+        }
+    }
+    true
+}
+
 pub struct Transport {
     dev: PciDevice,
+    original_command: u16,
     mmio: DeviceMapping,
     tx: Vec<Queue>,
     rx: Vec<Queue>,
     powered: bool,
+    power_attempted: bool,
     running: bool,
     data_enabled: bool,
     vector: Option<u8>,
+    shutdown_result: Option<bool>,
 }
 impl Transport {
-    pub fn probe(dev: &PciDevice) -> Option<Self> {
-        if dev.vendor_id != 0x10ec || dev.device_id != 0xb852 {
+    pub fn probe(dev: &PciDevice, acpi: Option<&AcpiInfo>) -> Option<Self> {
+        if dev.vendor_id != 0x10ec || dev.device_id != 0xb852 || QUARANTINED.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        if !identity_dma_available(acpi) {
+            crate::serial_println!("RTL8852BE: cannot establish untranslated DMA");
             return None;
         }
         // BAR2 must be a complete register BAR (not the high half of BAR1).
@@ -255,24 +299,72 @@ impl Transport {
             return None;
         }
         let command = pci::pci_config_read16(dev.bus, dev.device, dev.function, 4);
-        if command & 2 == 0 {
+        if command == u16::MAX {
             return None;
         }
+        let original_command = command;
         let mmio = DeviceMapping::new(bar, APERTURE)?;
+        // Enable memory decoding and disable legacy INTx and bus mastering.
+        // Use a 16-bit write to avoid clearing PCI status W1C bits.
+        pci::config_access(
+            dev.bus,
+            dev.device,
+            dev.function,
+            4,
+            2,
+            Some(u32::from((command | 2 | (1 << 10)) & !4)),
+        )?;
+        let command = pci::pci_config_read16(dev.bus, dev.device, dev.function, 4);
+        if command == u16::MAX || command & 6 != 2 {
+            return None;
+        }
         let mut transport = Self {
             dev: dev.clone(),
+            original_command,
             mmio,
             tx: Vec::new(),
             rx: Vec::new(),
             powered: false,
+            power_attempted: false,
             running: false,
             data_enabled: false,
             vector: None,
+            shutdown_result: None,
         };
-        if transport.read32(INIT) == u32::MAX || !transport.stop_dma() {
+        if transport.read32(INIT) == u32::MAX {
             return None;
         }
+        // Contain a transmitter potentially inherited from firmware as soon
+        // as registers are accessible, before waiting on the DMA engines.
+        let bb = transport.read8(0x0002);
+        let platform = transport.read8(0x0088);
+        if bb == u8::MAX || platform == u8::MAX {
+            return None;
+        }
+        let warm = bb & 3 != 0 || platform & 2 != 0;
+        transport.power_attempted = warm;
+        if !transport.contain_tx_before_power() || !transport.stop_dma() {
+            transport.power_attempted = true;
+            return None;
+        }
+        if warm {
+            // Return the inherited WLAN power state to reset before normal
+            // initialization. A failed shutdown leaves the probe quarantined.
+            if !transport.power_off() {
+                return None;
+            }
+            transport.power_attempted = false;
+        }
         Some(transport)
+    }
+
+    pub(super) fn is_shutdown(&self) -> bool {
+        self.shutdown_result.is_some()
+    }
+
+    pub fn chip_cut(&self) -> Option<u8> {
+        let value = self.read32(0xf0);
+        (value != u32::MAX).then_some(((value >> 12) & 15) as u8)
     }
 
     fn ptr<T>(&self, offset: u32) -> *mut T {
@@ -330,10 +422,51 @@ impl Transport {
         self.wait(0x270, 1 << 31, 0, 20_000)
     }
 
+    // Keep normal MAC transmit unavailable before and during calibration.
+    // PMAC is independently controlled by the RF calibration sequence.
+    fn close_mac_tx(&mut self) -> bool {
+        const TX_FUNCTIONS: u32 = (1 << 29) | (1 << 1);
+        if self.read32(0xc000) == u32::MAX {
+            return false;
+        }
+        self.write16(0xc348, 0); // scheduler contention TX enables
+        self.update32(0xc000, TX_FUNCTIONS, 0);
+        let functions = self.read32(0xc000);
+        functions != u32::MAX && functions & TX_FUNCTIONS == 0 && self.read16(0xc348) == 0
+    }
+
+    fn contain_tx_before_power(&mut self) -> bool {
+        // Warm handoff can leave the firmware or BB transmitting. Reset both
+        // before changing WLAN power, and close CMAC TX when accessible.
+        let bb = self.read8(0x0002);
+        let platform = self.read8(0x0088);
+        if bb == u8::MAX || platform == u8::MAX {
+            return false;
+        }
+        self.write8(0x0002, bb & !3);
+        self.write8(0x0088, platform & !(1 << 1));
+        if self.read8(0x0002) & 3 != 0 || self.read8(0x0088) & 2 != 0 {
+            return false;
+        }
+        if self.read32(0xc000) != u32::MAX && !self.close_mac_tx() {
+            return false;
+        }
+        if (bb & 3 != 0 || platform & 2 != 0)
+            && (!self.xtal_write(0x80, 0, 7) || !self.xtal_write(0x81, 0, 7))
+        {
+            return false;
+        }
+        true
+    }
+
     /// Initial 8852B MAC power-on, before OTP has been decoded. Voltage
     /// trims and board-specific RF initialization follow the OTP stage.
     pub fn power_on(&mut self) -> bool {
-        if self.running || self.powered {
+        if self.running || self.power_attempted || self.shutdown_result.is_some() {
+            return false;
+        }
+        self.power_attempted = true;
+        if !self.contain_tx_before_power() {
             return false;
         }
         self.update32(
@@ -380,20 +513,28 @@ impl Transport {
                 return false;
             }
         }
+        // Both RF paths remain disabled at the crystal interface; later RF
+        // initialization may release them only after BB tables are safe.
+        if !self.xtal_write(0x80, 0, 7) || !self.xtal_write(0x81, 0, 7) {
+            return false;
+        }
         self.update32(0x00cc, 0, 1 << 2);
         self.update32(0x0000, 1 << 15, 1 << 8);
         super::firmware::delay_us(1000);
         self.update32(0x0000, 1 << 14, 0);
         self.update32(0x00cc, 1 << 2, 0);
         self.update32(0x8400, 0, 0x7fff_8000);
-        self.update32(0xc000, 0, 0x7000_803f);
+        self.update32(0xc000, (1 << 29) | (1 << 1), 0x5000_803d);
+        if !self.close_mac_tx() {
+            return false;
+        }
         self.update32(0x02d8, 0xf0, 0x10);
         let dmac = self.read32(0x8400);
         let cmac = self.read32(0xc000);
         self.powered = dmac != u32::MAX
             && cmac != u32::MAX
             && dmac & 0x7fff_8000 == 0x7fff_8000
-            && cmac & 0x7000_803f == 0x7000_803f;
+            && cmac & 0x7000_803f == 0x5000_803d;
         self.powered
     }
 
@@ -566,25 +707,36 @@ impl Transport {
     }
 
     fn stop_dma(&mut self) -> bool {
-        self.write32(IRQ_MASK, 0);
-        self.write32(0x13b0, 0);
-        self.update32(STOP, 0, STOP_IO | STOP_WP | STOP_ALL_TX | STOP_RX);
-        self.update32(INIT, TX_HCI | RX_HCI, 0);
-        let stopped = self.wait(BUSY, DMA_HALT, 0, 100_000);
+        // Disable device IRQs before stopping the engine. If the function
+        // is gone, avoid RMW of an inaccessible register aperture.
+        let accessible = self.read32(INIT) != u32::MAX;
+        if accessible {
+            self.write32(IRQ_MASK, 0);
+            self.write32(0x13b0, 0);
+            self.update32(STOP, 0, STOP_IO | STOP_WP | STOP_ALL_TX | STOP_RX);
+            self.update32(INIT, TX_HCI | RX_HCI, 0);
+        }
+        let stopped = accessible && self.wait(BUSY, DMA_HALT, 0, 100_000);
         let old = pci::pci_config_read16(self.dev.bus, self.dev.device, self.dev.function, 4);
-        pci::pci_config_write32(
-            self.dev.bus,
-            self.dev.device,
-            self.dev.function,
-            4,
-            u32::from(old & !4),
-        );
+        if old == u16::MAX
+            || pci::config_access(
+                self.dev.bus,
+                self.dev.device,
+                self.dev.function,
+                4,
+                2,
+                Some(u32::from(old & !4)),
+            )
+            .is_none()
+        {
+            return false;
+        }
         stopped
             && pci::pci_config_read16(self.dev.bus, self.dev.device, self.dev.function, 4) & 4 == 0
     }
 
     pub fn setup_rings(&mut self) -> bool {
-        if self.running || !self.powered {
+        if self.running || !self.powered || self.shutdown_result.is_some() {
             return false;
         }
         if !self.stop_dma() || !self.configure_queues(true) || !self.prepare_link() {
@@ -637,10 +789,64 @@ impl Transport {
         self.tx = tx;
         self.rx = rx;
         fence(Ordering::SeqCst);
-        pci::enable_bus_master(&self.dev);
+        // Own all ring pages before attempting bus mastering. If the
+        // command write/readback fails, Drop still drains or quarantines.
         self.running = true;
+        let command = pci::pci_config_read16(self.dev.bus, self.dev.device, self.dev.function, 4);
+        if command == u16::MAX
+            || pci::config_access(
+                self.dev.bus,
+                self.dev.device,
+                self.dev.function,
+                4,
+                2,
+                Some(u32::from(command | 4)),
+            )
+            .is_none()
+        {
+            return false;
+        }
+        let command = pci::pci_config_read16(self.dev.bus, self.dev.device, self.dev.function, 4);
+        if command == u16::MAX || command & 6 != 6 {
+            return false;
+        }
         self.update32(STOP, STOP_IO | STOP_FW | STOP_RX, 0);
         self.update32(INIT, 0, TX_HCI | RX_HCI);
+        true
+    }
+
+    // Firmware download enables only the dispatcher and packet buffer. The
+    // normal AX MAC needs station scheduling, packet processing, security,
+    // and their clocks before the DLE and data scheduler are initialized.
+    // Linux rtw89/mac.c: dmac_func_en_ax, cmac_func_en_ax, chip_func_en_ax.
+    fn enable_mac_functions(&mut self) -> bool {
+        // DLE packet-buffer engines are enabled by configure_queues after
+        // their normal page quotas are installed.
+        const DMAC_FUNCTIONS: u32 = 0xfb7d_0000;
+        const DMAC_CLOCKS: u32 = 0x0b1f_0000;
+        const CMAC_FUNCTIONS: u32 = 0xd000_003d;
+        const CMAC_CLOCKS: u32 = 0x4000_003f;
+        const SPS_OCP_L1: u32 = 7 << 13;
+        self.write32(0x8400, DMAC_FUNCTIONS);
+        self.write32(0x8404, DMAC_CLOCKS);
+        self.update32(0xc004, 0, CMAC_CLOCKS);
+        self.update32(0xc000, (1 << 29) | (1 << 1), CMAC_FUNCTIONS);
+        if !self.close_mac_tx() {
+            return false;
+        }
+        self.update32(0x0200, 0, SPS_OCP_L1);
+        for (reg, mask) in [
+            (0x8400, DMAC_FUNCTIONS),
+            (0x8404, DMAC_CLOCKS),
+            (0xc004, CMAC_CLOCKS),
+            (0xc000, CMAC_FUNCTIONS),
+            (0x0200, SPS_OCP_L1),
+        ] {
+            let value = self.read32(reg);
+            if value == u32::MAX || value & mask != mask {
+                return false;
+            }
+        }
         true
     }
 
@@ -694,8 +900,10 @@ impl Transport {
         if self.hardware_index(TX_REGS[6].index) != Some(self.tx[6].next) {
             return false;
         }
-        self.update32(0x8400, 0, 0x7fff_8000);
-        if !self.configure_queues(false) || !self.configure_data_dma() {
+        if !self.enable_mac_functions()
+            || !self.configure_queues(false)
+            || !self.configure_data_dma()
+        {
             return false;
         }
         // Eight byte address entries for the 8852B TX descriptor format.
@@ -912,18 +1120,125 @@ impl Transport {
     }
 }
 
-impl Drop for Transport {
-    fn drop(&mut self) {
-        let stopped = self.stop_dma();
-        if let Some(vector) = self.vector.take() {
-            *IRQ_MAPPING.lock() = None;
-            pci_msi::disable_msi(&self.dev, vector);
+impl Transport {
+    // The 8852B WLAN-only power-off sequence (rtw8852b_pwr_off_func).
+    // Best-effort containment also resets the CPU and BB when a preceding
+    // power-on failed. Do not short-circuit remaining steps on XTAL failure.
+    fn power_off(&mut self) -> bool {
+        if !self.power_attempted || self.read32(INIT) == u32::MAX {
+            return !self.power_attempted;
         }
-        if !stopped && self.running {
+        self.update32(0x0088, 1 << 1, 0); // WCPU enable
+        self.update32(0x0008, 1 << 14, 0); // CPU clock
+        let mut ok = true;
+        for (reg, value, mask) in [
+            (0x90, 0x10, 0x10),
+            (0x90, 0, 8),
+            (0x90, 0, 4),
+            (0x80, 0, 1),
+            (0x81, 0, 1),
+            (0x90, 0x80, 0x80),
+            (0x90, 0, 2),
+            (0x90, 0, 1),
+        ] {
+            ok &= self.xtal_write(reg, value, mask);
+        }
+        self.update32(0x0004, 0, 1 << 16); // WLAN on request
+        self.write8(0x0002, self.read8(0x0002) & !3); // SYS_FUNC_EN: BB resets
+        self.update32(0x0018, 1 << 5, 0);
+        ok &= self.xtal_write(0x90, 0, 1 << 5);
+        self.update32(0x0018, 1 << 6, 0);
+        ok &= self.xtal_write(0x90, 0, 1 << 6);
+        self.update32(0x0004, 0, 1 << 9); // APFM_OFFMAC
+        if !self.wait(0x0004, 1 << 9, 0, 20_000) {
+            return false;
+        }
+        self.write32(0x0090, 0x0001a0b2);
+        self.update32(0x0010, 0, 1 << 10);
+        self.update32(0x0200, 3 << 17, 3 << 17);
+        self.update32(0x0004, 0, 1 << 10);
+        self.powered = false;
+        ok
+    }
+}
+
+impl Transport {
+    /// Terminal shutdown for calibration or runtime failures. This does
+    /// not depend on the station worker or network receive path. Keep a
+    /// cached result so Drop cannot re-energize a radio already powered off.
+    pub(super) fn shutdown_radio(&mut self) -> bool {
+        if let Some(result) = self.shutdown_result {
+            return result;
+        }
+        let dma_started = self.running;
+        self.data_enabled = false;
+        self.running = false;
+        // Shut down intentional test transmission before waiting for the
+        // host DMA engine. PHY0 PMAC is the single active PHY on this driver.
+        if self.power_attempted && self.read32(INIT) != u32::MAX {
+            if self.read8(0x0002) & 3 == 3 && self.read32(0x109c4) != u32::MAX {
+                self.update32(0x109c4, 0x11, 0); // stop continuous and packet TX
+                self.update32(0x10980, 1, 0); // revoke PMAC TX grant
+            }
+            self.update32(0x0088, 1 << 1, 0); // stop WCPU-generated TX
+        }
+        let stopped = self.stop_dma();
+        if self.vector.take().is_some() {
+            // Disable MSI but retain its vector through boot. An already
+            // issued interrupt may arrive after this function returns; the
+            // handler's mapping lock makes the stale interrupt harmless.
+            if let Some(cap) = pci_msi::find_msi_cap(&self.dev) {
+                let word = pci::pci_config_read32(
+                    self.dev.bus,
+                    self.dev.device,
+                    self.dev.function,
+                    cap.offset,
+                );
+                if word != u32::MAX {
+                    pci::pci_config_write32(
+                        self.dev.bus,
+                        self.dev.device,
+                        self.dev.function,
+                        cap.offset,
+                        word & !(1 << 16),
+                    );
+                }
+            }
+            *IRQ_MAPPING.lock() = None;
+        }
+        let powered_off = self.power_off();
+        if !powered_off {
+            crate::serial_println!("RTL8852BE: MAC power-off not confirmed");
+        }
+        if stopped && powered_off {
+            // Return the original memory-decode state, but keep mastering
+            // disabled and INTx masked on the unowned WLAN function.
+            pci::config_access(
+                self.dev.bus,
+                self.dev.device,
+                self.dev.function,
+                4,
+                2,
+                Some(u32::from((self.original_command | (1 << 10)) & !4)),
+            );
+        }
+        if !stopped && dma_started {
             // DMA state is unknown. Never return its potentially live buffers
             // to the allocator. Keep this failed device quarantined for boot.
             core::mem::forget(core::mem::take(&mut self.tx));
             core::mem::forget(core::mem::take(&mut self.rx));
         }
+        let result = stopped && powered_off;
+        if !result {
+            QUARANTINED.store(true, Ordering::Release);
+        }
+        self.shutdown_result = Some(result);
+        result
+    }
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.shutdown_radio();
     }
 }

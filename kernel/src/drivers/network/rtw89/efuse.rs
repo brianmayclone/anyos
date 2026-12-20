@@ -23,6 +23,32 @@ pub struct Board {
     pub dav: [u8; 96],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fem2g {
+    Internal,
+    Unknown,
+}
+
+impl Fem2g {
+    pub fn allows_dpk(self) -> bool {
+        self == Self::Internal
+    }
+}
+
+impl Board {
+    /// Linux v6.8 has no FEM configuration callback for the RTL8852B.
+    /// RFE values 1–8 appear in its standard RF tables. The generic PHY
+    /// parser identifies RFE >= 50 as external FEM, but provides no per-band
+    /// external PA mapping for this chip. Reject unfamiliar/custom RFE
+    /// values for TX calibration until the module's topology is known.
+    pub fn fem_2g(&self) -> Fem2g {
+        match self.rfe_type {
+            1..=8 => Fem2g::Internal,
+            _ => Fem2g::Unknown,
+        }
+    }
+}
+
 /// Later programmed records override earlier words.
 pub fn decode(physical: &[u8]) -> Option<[u8; LOGICAL_SIZE]> {
     let mut logical = [0xff; LOGICAL_SIZE];
@@ -147,7 +173,7 @@ fn dump_ddv(t: &mut Transport, address: u32, bytes: &mut [u8], cut: u8) -> Optio
     result
 }
 
-fn xtal(t: &mut Transport, register: u8, value: u8, mask: u8, read: bool) -> Option<u8> {
+pub(super) fn xtal(t: &mut Transport, register: u8, value: u8, mask: u8, read: bool) -> Option<u8> {
     let command = (1 << 31)
         | (u32::from(read) << 24)
         | (u32::from(mask) << 16)

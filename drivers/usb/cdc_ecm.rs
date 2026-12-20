@@ -331,9 +331,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     CDC_ECM_DEVICES.lock().push(ecm_dev);
 
     // 7. Register as NetworkDriver (if no other driver is registered)
-    if !crate::drivers::network::is_available() {
-        crate::drivers::network::register(alloc::boxed::Box::new(CdcEcmNetworkDriver));
-    } else {
+    if !crate::drivers::network::register_wired_if_absent(alloc::boxed::Box::new(CdcEcmNetworkDriver)) {
         crate::serial_verbose_println!("  USB CDC: NetworkDriver already registered, skipping");
     }
     true
@@ -349,7 +347,7 @@ fn ecm_transmit(data: &[u8]) -> bool {
         None => return false,
     };
 
-    if !(14..=4096).contains(&data.len()) {
+    if !(14..=4096).contains(&data.len()) || data.get(6..12) != Some(dev.mac.as_slice()) {
         return false;
     }
     let tx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.tx_bounce_phys), 4096) };
@@ -486,6 +484,12 @@ impl NetworkDriver for CdcEcmNetworkDriver {
 
     fn get_mac(&self) -> [u8; 6] {
         ecm_get_mac()
+    }
+
+    fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
+        if let Some(dev) = CDC_ECM_DEVICES.lock().first_mut() {
+            if dev.mac == crate::net::config().mac.0 { out.extend(dev.rx_queue.drain(..)); }
+        }
     }
 
     fn link_up(&self) -> bool {

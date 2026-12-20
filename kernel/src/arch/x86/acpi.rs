@@ -50,7 +50,11 @@ pub struct AcpiInfo {
     pub(crate) mcfg_trusted: bool,
     /// Validated VT-d register location or the reason this DMAR cannot be used.
     pub(crate) dmar: Option<super::vtd::Result<super::vtd::Unit>>,
+    /// Read-only register bases for every validated VT-d remapping unit.
+    pub(crate) dmar_registers: Option<Result<Vec<u64>, &'static str>>,
     pub(crate) ivrs: Option<super::amdvi::Result<super::amdvi::Scope>>,
+    /// Every root child header was readable, so absent DMA tables are known absent.
+    pub(crate) dma_tables_complete: bool,
     pub(crate) vfct: Vfct,
     pub(crate) tpm_crb: bool,
 }
@@ -105,7 +109,9 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut srat = Vec::new();
     let mut slit = Vec::new();
     let mut dmar = None;
+    let mut dmar_registers = None;
     let mut ivrs = None;
+    let mut dma_tables_complete = true;
     let mut vfct = None;
 
     for table_phys in table_addrs {
@@ -113,6 +119,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         // a rejected DMA/VBIOS table cannot look like an absent one.
         let mut header = [0u8; core::mem::size_of::<AcpiSdtHeader>()];
         if super::acpi_pm::read_physical(table_phys, &mut header).is_none() {
+            dma_tables_complete = false;
             continue;
         }
         let signature = &header[..4];
@@ -134,7 +141,10 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
                     mcfg_segments.clear();
                     mcfg_trusted = Some(false);
                 }
-                b"DMAR" => dmar = Some(Err("invalid DMAR table")),
+                b"DMAR" => {
+                    dmar = Some(Err("invalid DMAR table"));
+                    dmar_registers = Some(Err("invalid DMAR table"));
+                }
                 b"IVRS" => ivrs = Some(Err("invalid IVRS table")),
                 b"VFCT" => vfct = Some(Err("invalid VFCT table")),
                 b"TPM2" => tpm_crb = Some(false),
@@ -177,6 +187,11 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
                 });
             }
             b"DMAR" => {
+                dmar_registers = Some(if dmar_registers.is_some() {
+                    Err("duplicate DMAR")
+                } else {
+                    super::vtd::enumerate_registers(&bytes)
+                });
                 dmar = Some(if dmar.is_some() {
                     Err("duplicate DMAR")
                 } else {
@@ -210,10 +225,12 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             crate::serial_verbose_println!("  ACPI: DMAR {:?}", result);
         }
         info.dmar = dmar;
+        info.dmar_registers = dmar_registers;
         if let Some(result) = &ivrs {
             crate::serial_println!("[amd-vi] IVRS {:?}", result.as_ref().map(|s| s.unit));
         }
         info.ivrs = ivrs;
+        info.dma_tables_complete = dma_tables_complete;
         info.vfct = vfct;
         info.tpm_crb = tpm_crb.unwrap_or(false);
     }
@@ -347,7 +364,9 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         mcfg_segments: Vec::new(),
         mcfg_trusted: false, // Populated by caller from MCFG table
         dmar: None,
+        dmar_registers: None,
         ivrs: None,
+        dma_tables_complete: false,
         vfct: None,
         tpm_crb: false,
     })

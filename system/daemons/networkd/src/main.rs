@@ -71,6 +71,8 @@ impl Default for NetworkdConfig {
 struct NetworkState {
     last_apply_ms: u32,
     last_link_up: bool,
+    last_identity: [u8; 7],
+    last_generation: u64,
     last_status: Option<String>,
     method: u8,
     ip: [u8; 4],
@@ -87,6 +89,8 @@ impl NetworkState {
         Self {
             last_apply_ms: 0,
             last_link_up: false,
+            last_identity: [0; 7],
+            last_generation: 0,
             last_status: None,
             method: 0,
             ip: [0; 4],
@@ -99,8 +103,58 @@ impl NetworkState {
         }
     }
 
+    /// Invalidate the cached lease as soon as the kernel reports another link
+    /// or drops its address. A failed discovery must not resurrect old state.
+    fn observe_link(&mut self, current: &[u8; 32]) -> bool {
+        let generation = u64::from_le_bytes(current[24..32].try_into().unwrap());
+        let changed = generation != self.last_generation
+            || current[16..22] != self.last_identity[..6]
+            || current[23] != self.last_identity[6];
+        let address_lost = current[..4] == [0; 4] && self.ip != [0; 4];
+        if changed || address_lost {
+            self.ip.copy_from_slice(&current[..4]);
+            self.mask.copy_from_slice(&current[4..8]);
+            self.gateway.copy_from_slice(&current[8..12]);
+            self.dns.copy_from_slice(&current[12..16]);
+            self.last_identity[..6].copy_from_slice(&current[16..22]);
+            self.last_identity[6] = current[23];
+            self.last_generation = generation;
+        }
+        changed || address_lost
+    }
+
     fn iface_name(&self) -> &str {
         core::str::from_utf8(&self.name[..self.name_len as usize]).unwrap_or("?")
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn failed_dhcp_after_switch_does_not_reuse_old_lease_or_restart_backoff() {
+        let mut state = NetworkState::new();
+        state.ip = [192, 168, 0, 15];
+        state.mask = [255, 255, 255, 0];
+        state.gateway = [192, 168, 0, 1];
+        state.dns = [192, 168, 0, 1];
+        let mut sample = [0u8; 32];
+        sample[22] = 1;
+        sample[23] = 1;
+        sample[24..32].copy_from_slice(&1u64.to_le_bytes());
+        assert!(state.observe_link(&sample));
+        assert_eq!(state.ip, [0; 4]);
+        assert_eq!(state.mask, [0; 4]);
+        assert_eq!(state.gateway, [0; 4]);
+        assert_eq!(state.dns, [0; 4]);
+        for failures in 1..=2 {
+            // Model each unsuccessful DHCP attempt, then the next poll.
+            state.dhcp_failures = failures;
+            assert!(!state.observe_link(&sample));
+            assert_eq!(state.dhcp_failures, failures);
+            assert_eq!(state.ip, [0; 4]);
+        }
     }
 }
 
@@ -188,15 +242,34 @@ fn load_config() -> NetworkdConfig {
 
 fn apply_interfaces(cfg: &NetworkdConfig, state: &mut NetworkState, force: bool) -> bool {
     let mut iface_buf = [0u8; 1024];
-    let count = net::get_interfaces(&mut iface_buf) as usize;
-    if count == 0 || count == usize::MAX {
+    let mut current = [0u8; 32];
+    if net::get_physical_config(&mut current) != 0 {
+        return false;
+    }
+    state.observe_link(&current);
+    let wifi = current[23] != 0;
+    let generation = u64::from_le_bytes(current[24..32].try_into().unwrap());
+    let mut count = net::get_interfaces(&mut iface_buf) as usize;
+    if count > iface_buf.len() / ENTRY_SIZE || (count == 0 && !wifi) {
         return false;
     }
 
+    let has_wifi = (0..count).any(|i| {
+        let off = i * ENTRY_SIZE;
+        iface_buf[off + 1] == 5 && &iface_buf[off + 2..off + 7] == b"wlan0"
+    });
+    if wifi && !has_wifi {
+        // WLAN without an explicit profile defaults to DHCP.
+        iface_buf[..ENTRY_SIZE].fill(0);
+        iface_buf[1] = 5;
+        iface_buf[2..7].copy_from_slice(b"wlan0");
+        count = 1;
+    }
     for i in 0..count {
         let off = i * ENTRY_SIZE;
         let method = iface_buf[off];
-        if method == 2 {
+        let wlan_profile = iface_buf[off + 1] == 5 && &iface_buf[off + 2..off + 7] == b"wlan0";
+        if method == 2 || wifi != wlan_profile {
             continue;
         }
 
@@ -222,7 +295,7 @@ fn apply_interfaces(cfg: &NetworkdConfig, state: &mut NetworkState, force: bool)
                 }
             }
             let mut result = [0u8; 16];
-            if net::dhcp(&mut result) != 0 {
+            if net::dhcp_for_generation(generation, &mut result) != 0 {
                 state.dhcp_failures = state.dhcp_failures.wrapping_add(1);
                 state.last_apply_ms = sys::uptime_ms();
                 state.last_link_up = link_up;
@@ -241,11 +314,13 @@ fn apply_interfaces(cfg: &NetworkdConfig, state: &mut NetworkState, force: bool)
             static_cfg[4..8].copy_from_slice(&iface_buf[off + 22..off + 26]);
             static_cfg[8..12].copy_from_slice(&iface_buf[off + 26..off + 30]);
             static_cfg[12..16].copy_from_slice(&iface_buf[off + 30..off + 34]);
-            let rc = net::set_config(&static_cfg);
-            state.ip.copy_from_slice(&static_cfg[0..4]);
-            state.mask.copy_from_slice(&static_cfg[4..8]);
-            state.gateway.copy_from_slice(&static_cfg[8..12]);
-            state.dns.copy_from_slice(&static_cfg[12..16]);
+            let rc = net::reapply_static_profile(generation);
+            if rc == 0 {
+                state.ip.copy_from_slice(&static_cfg[0..4]);
+                state.mask.copy_from_slice(&static_cfg[4..8]);
+                state.gateway.copy_from_slice(&static_cfg[8..12]);
+                state.dns.copy_from_slice(&static_cfg[12..16]);
+            }
             rc == 0
         };
 
@@ -289,16 +364,21 @@ fn periodic_check(
     ready_announced: &mut bool,
 ) {
     let previous_link_up = state.last_link_up;
-    let link_up = read_link_up();
-    let ip_zero = state.ip == [0, 0, 0, 0];
-    if link_up && !previous_link_up {
+    let mut current = [0u8; 32];
+    if net::get_physical_config(&mut current) != 0 {
+        return;
+    }
+    let link_up = current[22] != 0;
+    let changed = state.observe_link(&current);
+    let ip_zero = current[..4] == [0; 4];
+    if link_up && (!previous_link_up || changed) {
         // Link-Up-Flanke: Backoff zuruecksetzen und sofort versuchen.
         state.dhcp_failures = 0;
         state.last_apply_ms = 0;
         let _ = apply_and_publish(cfg, state, true, lifecycle, ready_announced);
     } else if state.method == 0 && ip_zero && link_up {
         let _ = apply_and_publish(cfg, state, false, lifecycle, ready_announced);
-    } else if link_up != previous_link_up {
+    } else if changed || link_up != previous_link_up {
         state.last_link_up = link_up;
         write_status(state, link_up);
     } else {

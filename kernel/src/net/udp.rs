@@ -210,6 +210,7 @@ pub(super) fn send_raw(
     src_port: u16,
     dst_port: u16,
     data: &[u8],
+    generation: u64,
 ) -> bool {
     let total_len = UDP_HEADER_LEN + data.len();
     let mut udp = Vec::with_capacity(total_len);
@@ -224,7 +225,7 @@ pub(super) fn send_raw(
     udp.push(0);
     udp.extend_from_slice(data);
 
-    super::ipv4::send_ipv4_raw(src_ip, dst_ip, dst_mac, super::ipv4::PROTO_UDP, &udp)
+    super::ipv4::send_ipv4_raw_generation(src_ip, dst_ip, dst_mac, super::ipv4::PROTO_UDP, &udp, generation)
 }
 
 /// Receive a UDP datagram on a bound port (non-blocking)
