@@ -507,6 +507,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:message:send-a" => send_message_stub(libwxeui::SEND_A),
         "anyui:window:parent" => raw_syscall_stub(libwxeui::GET_PARENT),
         "wxe-ui:display:insets" => raw_syscall_stub(libwxeui::PRIMARY_INSETS),
+        "wxe-ui:window:client-frame" => raw_syscall_stub(libwxeui::CLIENT_FRAME),
         "wxe-ui:display:color" => raw_syscall_stub(libwxeui::SYSTEM_COLOR),
         // Match the effective DOUBLE_CLICK_MS in libanyui's event loop.
         "anyui:profile:double-click-time" => return_u32(400),

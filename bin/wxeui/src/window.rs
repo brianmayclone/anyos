@@ -6,6 +6,10 @@ use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
+#[path = "caption.rs"]
+mod caption;
+use caption::caption_buttons;
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
@@ -26,6 +30,22 @@ pub fn run(args: &str) {
     }
     // The WXE owner publishes exactly one complete frame at a time.
     let surface = unsafe { &*(addr as *const Surface) };
+    // Let the owner negotiate a custom caption before native creation.
+    // Older clients and synchronous commands must still be able to start.
+    for _ in 0..100 {
+        if surface.client_frame.load(Ordering::Acquire) != 1
+            || surface.command.op.load(Ordering::Acquire) != 0 {
+            break;
+        }
+        anyos_std::process::sleep(1);
+    }
+    let frame = surface.client_frame.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire)
+        .err().unwrap_or(0);
+    let (width, height) = if frame != 0 {
+        let (w, h) = (frame & 0xffff, frame >> 16);
+        if !surface_size(w, h).is_some_and(|n| n <= capacity) { return; }
+        (w, h)
+    } else { (width, height) };
     surface.frame_protocol.store(1, Ordering::Release);
     crate::palette::publish(&surface.palette);
     let scale = surface.coordinate_scale.load(Ordering::Acquire).clamp(100, 300);
@@ -44,7 +64,13 @@ pub fn run(args: &str) {
     if style & WS_MAXIMIZEBOX == 0 {
         flags |= ui::WIN_FLAG_NO_MAXIMIZE;
     }
-    if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
+    if style & 0x20000 == 0 { flags |= ui::WIN_FLAG_NO_MINIMIZE; }
+    if frame != 0 {
+        flags |= ui::WIN_FLAG_BORDERLESS;
+        if surface.caption_height.load(Ordering::Acquire) != 0 {
+            flags |= 0x10000; // WIN_FLAG_CLIENT_CAPTION
+        }
+    } else if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
     let task_for = move |style| task_visible(
@@ -238,6 +264,7 @@ pub fn run(args: &str) {
     let mut fullscreen = false;
     let mut pending_fullscreen = false;
     let mut desktop_client = false;
+    let mut custom_frame = frame != 0;
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -280,6 +307,16 @@ pub fn run(args: &str) {
             }
             true
         };
+        let next = surface.client_frame.load(Ordering::Acquire);
+        if next > 1 && !custom_frame {
+            let (w,h) = (next & 0xffff, next >> 16);
+            if resize(w,h,false,false) {
+                custom_frame = true;
+                let mode = if surface.caption_height.load(Ordering::Acquire) != 0 { 3 } else { 2 };
+                ipc::evt_chan_emit(ui::get_compositor_channel(),
+                    &[0x103d, anyos_std::process::getpid(), mode, 0, 0]);
+            }
+        }
         if resized.replace(false) || transition.is_some() {
             let (mut lw, mut lh) = win.get_size();
             if desktop_client {
@@ -342,6 +379,14 @@ pub fn run(args: &str) {
                 surface.push(WM_PAINT, 0, 0);
             }
         }
+        if show {
+            let request = surface.show_request.swap(0, Ordering::AcqRel);
+            let action = match request { 3 => 2, 9 => 1, 0xf012 => 3, 0xf030 => 4, _ => 0 };
+            if action != 0 {
+                ipc::evt_chan_emit(ui::get_compositor_channel(),
+                    &[0x103d, anyos_std::process::getpid(), 0, action, 0]);
+            }
+        }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
         if visible && pending_fullscreen {
             pending_fullscreen = false;
@@ -395,6 +440,17 @@ pub fn run(args: &str) {
                         child_pixels.push(unsafe { src.add(i).read_volatile() } | 0xff000000);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
+                    // A client may paint its title in a nested window, above the root canvas.
+                    let caption = surface.caption_height.load(Ordering::Acquire);
+                    if custom_frame && caption != 0 {
+                        if let Some([x, y, cw, ch]) = surface.child_rect(target) {
+                            if (cw, ch) == (w, h) && (y as i32) < caption as i32 {
+                                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2, scale);
+                                caption_buttons(&mut child_pixels, w, (x as i32, y as i32),
+                                    dimensions.0, caption, scale, style, zoomed);
+                            }
+                        }
+                    }
                     controls.present_child(target, &child_pixels, w, h);
                     return;
                 }
@@ -419,6 +475,11 @@ pub fn run(args: &str) {
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
+            let caption = surface.caption_height.load(Ordering::Acquire);
+            if custom_frame && caption != 0 {
+                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2,scale);
+                caption_buttons(&mut pixels, dimensions.0, (0, 0), dimensions.0, caption, scale, style, zoomed);
+            }
             controls.match_label_contrast(&pixels, dimensions.0, true);
             controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
         }

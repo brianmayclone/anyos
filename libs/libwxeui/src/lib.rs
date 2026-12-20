@@ -118,7 +118,8 @@ pub const CLIPBOARD_SEQUENCE: u32 = 0x0174;
 pub const REPARENT_CHILD: u32 = 0x0175;
 pub const MAP_VIRTUAL_KEY: u32 = 0x0176;
 pub const VIRGL_OPEN: u32 = 0x0177;
-pub const LAST_SERVICE: u32 = VIRGL_OPEN;
+pub const CLIENT_FRAME: u32 = 0x0178;
+pub const LAST_SERVICE: u32 = CLIENT_FRAME;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;
@@ -329,6 +330,13 @@ pub struct Surface {
     // geometry again (including on older hosts). Publish all four values
     // as one snapshot so a concurrent resize cannot tear a rectangle.
     child_rects: [AtomicU64; CONTROL_LIMIT as usize],
+    /// 0 native, 1 awaiting WM_NCCALCSIZE, otherwise a full-client
+    /// width and height packed as two unsigned 16-bit integers.
+    pub client_frame: AtomicU32,
+    /// One-shot Win32 show request, consumed by the native window host.
+    pub show_request: AtomicU32,
+    /// Height reserved by the client for a system menu and caption buttons.
+    pub caption_height: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

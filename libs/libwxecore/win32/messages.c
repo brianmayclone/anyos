@@ -1186,6 +1186,34 @@ static void capture_mouse(uint64_t *event) {
         MapWindowPoints(event[0], h, point, 1);
     } else {
         h = event[0];
+        if (event[1] == 0x201) {
+            enter();
+            Window64 *window = h ? binding(h) : NULL;
+            u32 serial = window && window->caption && point[1] < window->caption ? window->serial : 0;
+            leave();
+            int screen[2] = {(int)point[0],(int)point[1]};
+            if (serial && ClientToScreen(h,screen)) {
+                u32 pos = (u16)screen[0] | ((u32)screen[1] << 16);
+                if (call_bound(h,serial,0x84,0,pos) == 2) { // HTCAPTION
+                    u32 now = GetTickCount();
+                    enter();
+                    window = binding(h);
+                    if (window && window->serial == serial) {
+                        u32 last = window->caption_point;
+                        int twice = window->caption_press && now - window->caption_press <= 500 &&
+                            (u32)screen[0] - (int16_t)last + 2 < 4 &&
+                            (u32)screen[1] - (int16_t)(last>>16) + 2 < 4;
+                        window->caption_press = twice ? 0 : now;
+                        window->caption_point = pos;
+                        event[1] = twice ? 0xa3 : 0xa1;
+                        event[2] = 2;
+                        event[3] = pos;
+                    }
+                    leave();
+                    return;
+                }
+            }
+        }
         for (unsigned depth = 0; depth < WINDOWS; ++depth) {
             uint64_t pos = point[0] | ((uint64_t)point[1] << 32);
             uintptr_t child = ChildWindowFromPointEx(h, pos, 7);

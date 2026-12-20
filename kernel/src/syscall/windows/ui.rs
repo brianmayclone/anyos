@@ -1399,6 +1399,11 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
+    if frame.top != 0 && regs.r9 as u32 & WS_THICKFRAME != 0 && procedure != 0
+        && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
+    {
+        surface.client_frame.store(1, Ordering::Release);
+    }
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
     surface.window_style.store(regs.r9 as u32, Ordering::Release);
@@ -2239,7 +2244,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     // A worker can present a notification owned by another thread. Never
     // borrow that thread's synchronous command slot or invoke its WNDPROC.
     // Only process-owned root windows may receive these atomic updates.
-    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS)
+    if matches!(nr, SHOW | IS_VISIBLE | GET_WINDOW_RECT | GET_RECT | SET_POS | CLIENT_FRAME)
         && arg != 0 && arg < 0x4000_0000
     {
         let target = desktop(pd, |d| d.windows.iter().copied().find(|w| {
@@ -2251,7 +2256,45 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         let surface = unsafe { &*(target.address as *const Surface) };
         match nr {
-            SHOW => return show_window(surface, regs.rdx as u32 != 0),
+            CLIENT_FRAME => {
+                if target.owner != scheduler::current_tid() {
+                    return 0;
+                }
+                if matches!(regs.rdx, 2 | 3) {
+                    if surface.client_frame.load(Ordering::Acquire) <= 1 { return 0; }
+                    surface.show_request.store(if regs.rdx == 2 { 0xf012 } else { 0xf030 }, Ordering::Release);
+                    return 1;
+                }
+                if target.frame.top == 0 { return 0; }
+                let width = target.width + 2 * target.frame.side;
+                let height = target.height + target.frame.top + target.frame.bottom;
+                let [left, top, right, bottom] = core::array::from_fn(|i| (regs.r8 >> (16*i)) as u16 as u32);
+                let caption = top != 0 && top <= target.frame.top && left == right
+                    && left < target.frame.side && bottom < target.frame.bottom;
+                let custom = (regs.rdx != 0 || caption)
+                    && surface_size(width, height).is_some_and(|size| size <= target.capacity);
+                return desktop(pd, |d| {
+                    let Some(w) = d.windows.iter_mut().find(|w| w.shm == target.shm) else { return 0 };
+                    let value = if custom { width | (height << 16) } else { 0 };
+                    if custom && caption && w.creation[6] & 0x80000 != 0 {
+                        surface.caption_height.store(top, Ordering::Release);
+                    }
+                    surface.client_frame.store(value, Ordering::Release);
+                    if custom {
+                        w.width = width;
+                        w.height = height;
+                        w.frame = Frame::default();
+                    }
+                    custom as u64
+                }).unwrap_or(0);
+            }
+            SHOW => {
+                let mode = regs.rdx as u32;
+                if matches!(mode, 3 | 9) {
+                    surface.show_request.store(mode, Ordering::Release);
+                }
+                return show_window(surface, mode != 0);
+            }
             IS_VISIBLE => return (surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0) as u64,
             GET_RECT | GET_WINDOW_RECT => {
                 if nr == GET_RECT || target.fullscreen {

@@ -232,10 +232,31 @@ void wxe_gdi_destroy(uintptr_t);
 DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static void child_placed(uintptr_t, uintptr_t);
+DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
+DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
+DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
+DISPATCH_IMPORT int WxeClientFrame(uintptr_t, int, uint64_t, u32);
+static int caption_hit(uintptr_t h, uintptr_t point);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
+    if (msg == 0x83 && l) { // WM_NCCALCSIZE
+        int outer[4], client[4], origin[2] = {0, 0};
+        if (GetWindowRect(h, outer) && GetClientRect(h, client) && ClientToScreen(h, origin)) {
+            u32 *r = (u32 *)l;
+            r[0] += (u32)origin[0] - outer[0];
+            r[1] += (u32)origin[1] - outer[1];
+            r[2] -= (u32)outer[2] - origin[0] - client[2];
+            r[3] -= (u32)outer[3] - origin[1] - client[3];
+        }
+        return 0;
+    }
     if (msg == 0x47)
         child_placed(h, l);
+    if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
+        WxeClientFrame(h,msg == 0xa1 ? 2 : 3,0,0);
+        return 0;
+    }
+    if (msg == 0x84 && caption_hit(h,l)) return 2;
     if (msg == 0x81 || msg == 0x84)
         return 1; // WM_NCCREATE, HTCLIENT
     if (msg == 0xff)
