@@ -33,10 +33,14 @@ static SmallHeap *small_heap;
 static u32 creating_heap;
 
 static void lock_bin(HeapBin *bin) {
-    for (unsigned i = 0; __atomic_exchange_n(&bin->busy, 1, __ATOMIC_ACQUIRE); ++i) {
-        if (i == 128) {
-            Sleep(0);
-            i = 0;
+    unsigned spins = 0;
+    while (__atomic_load_n(&bin->busy, __ATOMIC_RELAXED) ||
+           __atomic_exchange_n(&bin->busy, 1, __ATOMIC_ACQUIRE)) {
+        // A preempted owner may have a lower scheduling priority than all
+        // its waiters. Stop competing for a timeslice after a short spin.
+        if (++spins == 256) {
+            Sleep(1);
+            spins = 0;
         } else {
             __asm__ volatile ("pause");
         }

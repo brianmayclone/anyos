@@ -29,6 +29,44 @@ static unsigned release_slots(void *data) {
     return 0;
 }
 
+// Start several workers in the same bin, including a lower-priority owner.
+__declspec(dllimport) int __stdcall SetThreadPriority(uintptr_t, int);
+static unsigned contend_for_bin(void *start) {
+    if (WaitForSingleObject((uintptr_t)start, 5000))
+        return 1;
+    for (unsigned i = 0; i < 8192; ++i) {
+        size_t n = 33 + i % 32;
+        unsigned char *p = malloc(n);
+        if (!p || p[n - 1] || _msize(p) != n)
+            return 2;
+        p[n - 1] = 123;
+        free(p);
+    }
+    return 0;
+}
+
+static int test_heap_contention(void) {
+    uintptr_t threads[6];
+    uintptr_t start = CreateEventExW(NULL, NULL, 1, 0x100002);
+    if (!start)
+        return 2949;
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned id;
+        threads[i] = CreateThread(NULL, 0, contend_for_bin, (void *)start, 0, &id);
+        if (!threads[i] || !SetThreadPriority(threads[i], i & 1 ? 1 : -1))
+            return 2950;
+    }
+    if (!SetEvent(start))
+        return 2951;
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned code;
+        if (WaitForSingleObject(threads[i], 10000) || !GetExitCodeThread(threads[i], &code) ||
+            code || !CloseHandle(threads[i]))
+            return 2952;
+    }
+    return CloseHandle(start) ? 0 : 2953;
+}
+
 static int test_process_heap(uintptr_t heap) {
     static unsigned char *blocks[2048];
     for (unsigned i = 0; i < 2048; ++i) {
@@ -63,7 +101,7 @@ static int test_process_heap(uintptr_t heap) {
     p = malloc(35);
     if (!p || !release(heap, 0, p) || HeapSize(heap, 0, p) != SIZE_MAX)
         return 2948;
-    return 0;
+    return test_heap_contention();
 }
 #endif
 
