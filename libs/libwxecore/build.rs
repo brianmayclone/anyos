@@ -268,6 +268,7 @@ fn build_graphics() {
         "d2d",
         "wic",
         "dxgi",
+        "d3d9",
         "profile",
         "crt_exit",
         "strings",

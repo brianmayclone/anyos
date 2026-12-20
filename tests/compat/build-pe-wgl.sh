@@ -4,12 +4,12 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetModuleHandleA LoadLibraryA GetProcAddress Sleep OutputDebugStringA >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExW DefWindowProcW CreateWindowExW DestroyWindow GetClientRect GetWindowRect AdjustWindowRectEx SetWindowPos SetWindowLongW GetWindowLongW GetSystemMetrics ClientToScreen ScreenToClient GetMessageW GetDC ReleaseDC WindowFromDC >"$work/user32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExW DefWindowProcW CreateWindowExW DestroyWindow ShowWindow GetClientRect GetWindowRect AdjustWindowRectEx SetWindowPos SetWindowLongW GetWindowLongW GetSystemMetrics ClientToScreen ScreenToClient GetMessageW GetDC ReleaseDC WindowFromDC >"$work/user32.def"
 printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS ChoosePixelFormat DescribePixelFormat GetPixelFormat SetPixelFormat SwapBuffers GetPixel >"$work/gdi32.def"
 for dll in kernel32 user32 gdi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
-    -c "$(dirname "$0")/windows_wgl.c" -o "$work/wgl.obj"
+    -c "$(dirname "$0")/${2:-windows_wgl.c}" -o "$work/wgl.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
     /out:"$1" "$work/wgl.obj" "$work/kernel32.lib" "$work/user32.lib" "$work/gdi32.lib"

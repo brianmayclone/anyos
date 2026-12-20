@@ -54,6 +54,7 @@ secur32.dll
 d2d1.dll
 dxgi.dll
 d3d11.dll
+d3d9.dll
 d3d10_1.dll
 dwrite.dll
 usp10.dll
@@ -512,6 +513,7 @@ msvcrt.dll!memset=ucrt:memset
 d2d1.dll!D2D1CreateFactory=forward:wxegdi.dll!D2D1CreateFactory
 d3d11.dll!D3D11CreateDeviceAndSwapChain=forward:wxegdi.dll!D3D11CreateDeviceAndSwapChain
 d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
+d3d9.dll!Direct3DCreate9=forward:wxegdi.dll!Direct3DCreate9
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
@@ -2949,6 +2951,7 @@ const BASE_DLLS: &[&str] = &[
     "d2d1.dll",
     "dxgi.dll",
     "d3d11.dll",
+    "d3d9.dll",
     "d3d10_1.dll",
     "dwrite.dll",
     "usp10.dll",
