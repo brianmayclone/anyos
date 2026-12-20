@@ -1722,6 +1722,39 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
     return 1;
 }
 
+// Mirror WXE's single virtual package and node on i386. The processor
+// mask is a DWORD here, so the union starts at byte 8 rather than 16.
+typedef struct {
+    u32 mask, relation;
+    uint64_t data[2];
+} ProcessorRecord32;
+_Static_assert(sizeof(ProcessorRecord32) == 24, "SYSTEM_LOGICAL_PROCESSOR_INFORMATION PE32");
+
+int WIN(GetLogicalProcessorInformation, 8)
+GetLogicalProcessorInformation(ProcessorRecord32 *out, u32 *length) {
+    if (!length) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 info[9] = {0};
+    system_info(info, 0);
+    if (!info[4] || !info[5] || info[5] > 32) {
+        SetLastError(31);
+        return 0;
+    }
+    u32 capacity = *length;
+    *length = (info[5] + 2) * sizeof(*out);
+    if (capacity < *length || !out) {
+        SetLastError(capacity < *length ? 122 : 87);
+        return 0;
+    }
+    for (u32 bits = info[4]; bits; bits &= bits - 1)
+        *out++ = (ProcessorRecord32){.mask = bits & -bits};
+    *out++ = (ProcessorRecord32){.mask = info[4], .relation = 1};
+    *out = (ProcessorRecord32){.mask = info[4], .relation = 3};
+    return 1;
+}
+
 // Snapshot both status words before clearing sticky exception flags.
 // Keep rounding, precision, exception masks and denormal modes unchanged.
 u32 WIN(K32GetModuleFileNameExW, 16) K32GetModuleFileNameExW(u32 process, u32 module, u16 *out, u32 cap) {

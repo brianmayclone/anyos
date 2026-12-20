@@ -954,6 +954,7 @@ API u32 CreateIoCompletionPort(u32, u32, u32, u32);
 API int PostQueuedCompletionStatus(u32, u32, u32, u32);
 API int GetQueuedCompletionStatus(u32, u32 *, u32 *, u32 *, u32);
 API int GetProcessAffinityMask(u32, u32 *, u32 *);
+API int GetLogicalProcessorInformation(void *, u32 *);
 API int SetProcessAffinityMask(u32, u32);
 API u32 SetThreadAffinityMask(u32, u32);
 API void GetSystemInfo(u32 *);
@@ -1578,6 +1579,21 @@ static int profile_test(void) {
         !(buf[3] & 2) || !(buf[4] & 32) ||
         LCMapStringEx(L"de-DE", 0x200, L"fünf", -1, buf, 8, 0, 0, 0) != 5 || buf[0] != 'F' ||
         buf[1] != 0xdc || buf[4] || LCMapStringEx(0, 0x100, buf, 4, buf, 3, 0, 0, 0) || GetLastError() != 122)
+        return 0;
+    struct { u32 mask, relation; uint64_t data[2]; } rows[34];
+    u32 bytes = 0, cores = 0;
+    if (GetLogicalProcessorInformation(rows, 0) || GetLastError() != 87 ||
+        GetLogicalProcessorInformation(0, &bytes) || GetLastError() != 122 ||
+        bytes != (info[5] + 2) * 24 || bytes > sizeof rows ||
+        !GetLogicalProcessorInformation(rows, &bytes))
+        return 0;
+    for (u32 i = 0; i < info[5]; ++i) {
+        if (rows[i].relation || rows[i].mask != (1u << i) || rows[i].data[0] || rows[i].data[1])
+            return 0;
+        cores |= rows[i].mask;
+    }
+    if (cores != info[4] || rows[info[5]].mask != cores || rows[info[5]].relation != 1 ||
+        rows[info[5]+1].mask != cores || rows[info[5]+1].relation != 3)
         return 0;
     return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
            SetProcessAffinityMask(~0u, p) && !SetProcessAffinityMask(~0u, 0) && GetLastError() == 87 &&

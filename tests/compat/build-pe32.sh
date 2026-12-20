@@ -142,6 +142,7 @@ EXPORTS
  GetQueuedCompletionStatus@20
  PostQueuedCompletionStatus@16
  GetProcessAffinityMask@12
+ GetLogicalProcessorInformation@8
  SetProcessAffinityMask@8
  SetThreadAffinityMask@8
  GetSystemInfo@4
