@@ -133,6 +133,25 @@ static unsigned change_locale(void *ready) {
     return !setlocale(0, ".utf8");
 }
 
+static void test_legacy_locale(void) {
+    uintptr_t crt = LoadLibraryA("msvcrt.dll");
+    const char *(*select)(unsigned, const char *) = GetProcAddress(crt, "setlocale");
+    const Unit *(*wide)(unsigned, const Unit *) = GetProcAddress(crt, "_wsetlocale");
+    int (*width)(void) = GetProcAddress(crt, "___mb_cur_max_func");
+    size_t (*format)(char *, size_t, const char *, const int *) = GetProcAddress(crt, "strftime");
+    if (!select || !wide || !width || !format || !select(0, ".utf8") || width() != 4 ||
+        !wide(0, L"C") || width() != 1 || select(6, NULL))
+        ExitProcess(2810);
+    const char *name = select(0, NULL);
+    static const int leap[] = {5, 6, 0, 29, 1, 124, 4, 59, 0};
+    char date[11];
+    if (!name || name[0] != 'C' || name[1] || format(date, sizeof date, "%Y-%m-%d", leap) != 10)
+        ExitProcess(2811);
+    for (unsigned i = 0; i < sizeof date; ++i)
+        if (date[i] != "2024-02-29"[i])
+            ExitProcess(2812);
+}
+
 static void test_locale_lock(void) {
     unsigned id, code;
     uintptr_t ready = CreateEventExW(NULL, NULL, 0, 0x100002);
@@ -492,6 +511,7 @@ void test_runtime(void) {
         ExitProcess(sddl_error);
     test_dispatch();
     test_file_stream();
+    test_legacy_locale();
     test_locale_lock();
     uintptr_t cp_module = GetModuleHandleA("kernel32.dll");
     unsigned (*acp)(void) = GetProcAddress(cp_module, "GetACP");
