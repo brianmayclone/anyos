@@ -561,6 +561,24 @@ void create_iso_image(const Args *args)
         collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles, args->iso_users);
     }
 
+    /* Ubuntu Startup Disk Creator reads this image description from an ISO
+     * before offering it as a source. Generate it independently of sysroot. */
+    {
+        static const char description[] = "anyOS Installation Media\n";
+        int root = find_or_add_dir(dirs, &ndirs, "/");
+        int disk = find_or_add_dir(dirs, &ndirs, "/.disk");
+        if (nfiles >= MAX_ISO_FILES || dirs[root].nchildren >= 256)
+            fatal("no room for installer media metadata");
+        strcpy(dirs[root].children[dirs[root].nchildren++], ".disk");
+        strcpy(dirs[disk].files[dirs[disk].nfiles++], "info");
+        IsoFile *info = &files[nfiles++];
+        strcpy(info->path, "/.disk/info");
+        info->size = sizeof(description) - 1;
+        info->data = malloc(info->size);
+        if (!info->data) fatal("out of memory for installer media metadata");
+        memcpy(info->data, description, info->size);
+    }
+
     if (args->iso_lxe) {
         int root = find_or_add_dir(dirs, &ndirs, "/");
         if (dirs[root].nfiles >= MAX_DIR_FILES || nfiles >= MAX_ISO_FILES)
@@ -878,6 +896,8 @@ void create_iso_image(const Args *args)
                         uname[m] = (char)toupper(
                             (unsigned char)d->children[c][m]);
                     uname[nl < 63 ? nl : 63] = '\0';
+                    if (!strcmp(child_iso, "/.disk"))
+                        strcpy(uname, ".disk");
 
                     APPEND_REC(child->lba, child->extent_size, 0x02,
                                (const uint8_t *)uname, (int)strlen(uname));
@@ -913,6 +933,8 @@ void create_iso_image(const Args *args)
                     /* ISO 9660 file name: uppercase + ";1" suffix */
                     char iso_name[256];
                     iso_file_name(d->files[f], iso_name);
+                    if (!strcmp(fiso, "/.disk/info"))
+                        strcpy(iso_name, "info.;1");
 
                     APPEND_REC(flba, (uint32_t)fsize, 0x00,
                                (const uint8_t *)iso_name,
@@ -987,6 +1009,8 @@ void create_iso_image(const Args *args)
                 for (m = 0; m < blen && m < 63; m++)
                     name_bytes[m] = (uint8_t)toupper((unsigned char)bn[m]);
                 name_len = (int)(blen < 63 ? blen : 63);
+                if (!strcmp(dpath, "/.disk"))
+                    memcpy(name_bytes, ".disk", 5);
 
                 char parent[256];
                 parent_iso_path(dpath, parent, sizeof(parent));
@@ -1158,6 +1182,21 @@ void create_iso_image(const Args *args)
     /* ── System area (sectors 0-15): stage1 + stage2 for HDD boot ───────── */
     memcpy(image, stage1, stage1_size);
     memcpy(image + SECTOR_SIZE, stage2_patched, stage2_size);
+    if (esp_index >= 0) {
+        /* Expose the same FAT image as an EFI System Partition when the ISO
+         * is written directly to a USB disk. The signature identifies this
+         * disk as installer media to the EFI loader; the ESP itself can be
+         * copied unchanged onto an installed GPT disk. */
+        write_le32(image + 440, 0x4f594e41); /* "ANYO" */
+        memset(image + 444, 0, 66);
+        uint8_t *entry = image + 446;
+        entry[1] = entry[5] = 0xfe;
+        entry[2] = entry[6] = 0xff;
+        entry[3] = entry[7] = 0xff;
+        entry[4] = 0xef;
+        write_le32(entry + 8, files[esp_index].lba * (ISO_BLOCK_SIZE / SECTOR_SIZE));
+        write_le32(entry + 12, esp_sectors);
+    }
 
     /* ── El Torito boot image: same boot code for CD boot ────────────────── */
     {

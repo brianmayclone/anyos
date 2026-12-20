@@ -112,6 +112,9 @@ impl BlockDevice {
     ///
     /// Returns `true` on success. Fails if the write would exceed bounds.
     pub fn write_sectors(&self, relative_lba: u32, count: u32, buf: &[u8]) -> bool {
+        if is_installer_disk(self.disk_id) {
+            return false;
+        }
         let Some(abs_lba) = self.absolute_lba(relative_lba, count) else {
             return false;
         };
@@ -344,6 +347,18 @@ use core::sync::atomic::{AtomicU32, Ordering};
 // A mount, partition change, raw write or eject may block on disk I/O.
 // Serialize competing operations per disk without holding a spinlock.
 static CHANGING: AtomicU32 = AtomicU32::new(0);
+// The live installer reads exclusively from this disk until shutdown.
+static INSTALLER_DEVICE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+pub(crate) fn protect_installer_disk(device_id: u8) {
+    INSTALLER_DEVICE.store(device_id as u32, Ordering::Release);
+}
+
+pub(crate) fn is_installer_disk(disk: u8) -> bool {
+    let id = INSTALLER_DEVICE.load(Ordering::Acquire);
+    id != u32::MAX && find_device(disk, None).is_some_and(|dev| dev.id as u32 == id)
+}
+
 pub(crate) struct DiskChange(u32);
 
 impl Drop for DiskChange {
@@ -353,6 +368,9 @@ impl Drop for DiskChange {
 }
 
 pub(crate) fn try_change(disk: u8) -> Option<DiskChange> {
+    if is_installer_disk(disk) {
+        return None;
+    }
     let mask = 1u32.checked_shl(disk as u32)?;
     if CHANGING.fetch_or(mask, Ordering::Acquire) & mask != 0 {
         return None;

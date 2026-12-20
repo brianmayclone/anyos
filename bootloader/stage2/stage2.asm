@@ -41,7 +41,7 @@ font_sectors:       dw 0        ; offset 18-19: font sector count
 ; exFAT runtime data (HDD boot path):
 FS_START_LBA        equ 128        ; exFAT volume starts at sector 128
 kernel_file_size:   dd 0           ; Kernel size in bytes (set by exfat_read_file)
-boot_is_cdrom:      db 0           ; 1 if booting from CD-ROM
+installer_media:    db 0           ; 0 = installed disk, 1 = optical ISO, 2 = raw ISO
 _boot_dir_cluster:  dd 0           ; Saved /boot/ directory cluster
 
 ; =============================================================================
@@ -102,6 +102,9 @@ stage2_entry:
 
     SERIAL_OUT '5'           ; Step 5: load files
 
+    ; boot.cfg is optional. The ISO can use the default entry directly.
+    a32 mov byte [CONFIG_LOAD_ADDR], 0
+
     ; Detect CD-ROM vs HDD via INT 13h AH=48h
     mov word [drive_params_buf], 0x1E
     mov ah, 0x48
@@ -115,11 +118,17 @@ stage2_entry:
     ja .cdrom_boot              ; > 1024 bytes/sector -> CD-ROM
 
 .hdd_boot:
-    mov byte [boot_is_cdrom], 0
-    jmp .exfat_load
+    ; Stage 1 at 0x7c00 is the MBR. Only the hybrid ISO has this
+    ; signature and type-EF installer partition in its first slot.
+    cmp dword [0x7C00 + 440], 'ANYO'
+    jne .exfat_load
+    cmp byte [0x7C00 + 446 + 4], 0xEF
+    jne .exfat_load
+    mov byte [installer_media], 2
+    jmp .files_loaded
 
 .cdrom_boot:
-    mov byte [boot_is_cdrom], 1
+    mov byte [installer_media], 1
     ; CD-ROM: use existing raw-sector loading (patched LBAs)
     mov ax, [logo_lba]
     mov cx, [logo_sectors]
@@ -252,8 +261,8 @@ stage2_entry:
 
     SERIAL_OUT '9'           ; Step 9: load kernel
 
-    ; Step 9: Load kernel (CD-ROM only -- HDD already loaded via exFAT)
-    cmp byte [boot_is_cdrom], 0
+    ; Step 9: The ISO loader uses the kernel extent patched by mkimage.
+    cmp byte [installer_media], 0
     je .skip_raw_kernel_load
     call load_kernel
 .skip_raw_kernel_load:
@@ -270,11 +279,19 @@ stage2_entry:
     movzx bx, al               ; execute_entry expects BX = entry index
     call execute_entry
 
-    ; The optical installer must not mount an existing installation as root.
-    cmp byte [boot_is_cdrom], 0
+    ; Tell the kernel which transport carries the installer filesystem.
+    cmp byte [installer_media], 0
     je .params_ready
-    mov dword [BOOT_INFO_ADDR + 44], 'setu'
-    mov word [BOOT_INFO_ADDR + 48], 'p'
+    mov si, optical_params
+    mov cx, optical_params_end - optical_params
+    cmp byte [installer_media], 2
+    jne .copy_params
+    mov si, raw_iso_params
+    mov cx, raw_iso_params_end - raw_iso_params
+.copy_params:
+    mov di, BOOT_INFO_ADDR + 44
+    cld
+    rep movsb
 .params_ready:
     SERIAL_OUT 'P'           ; Step 11: protected mode
 
@@ -286,6 +303,10 @@ stage2_entry:
 ; Data
 ; =============================================================================
 boot_drive:     db 0
+optical_params: db "setup iso_cd", 0
+optical_params_end:
+raw_iso_params: db "setup iso_disk", 0
+raw_iso_params_end:
 str_system:       db "System", 0
 str_krnl64:       db "krnl64", 0
 str_boot_dir:     db "boot", 0
@@ -371,7 +392,7 @@ fill_boot_info:
     mov dword [di + 32], KERNEL_LOAD_PHYS
 
     ; kernel_phys_end: depends on boot path
-    cmp byte [boot_is_cdrom], 0
+    cmp byte [installer_media], 0
     jne .kend_cdrom
     mov eax, [kernel_file_size]
     jmp .kend_done

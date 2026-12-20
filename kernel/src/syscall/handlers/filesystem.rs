@@ -491,6 +491,8 @@ fn push_u32(out: &mut String, mut n: u32) {
 /// Output format: "mount_path\tfs_type\tdev_id\n" for each mount, null-terminated.
 /// `dev_id` is the decimal block-device ID (same ID space as SYS_DISK_LIST). For
 /// pseudo-mounts without a backing block device (smb, fuse, devfs), it is 0.
+/// Optical ISO mounts report u32::MAX; raw installer ISO mounts report the
+/// whole-disk block-device ID.
 pub fn sys_list_mounts(buf_ptr: u64, buf_len: u32) -> u32 {
     if buf_ptr == 0 || buf_len == 0 {
         return u32::MAX;

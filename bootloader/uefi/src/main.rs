@@ -363,7 +363,7 @@ fn main() -> Status {
 
     // -- Step 2: Load kernel from data partition ------------------------------
     serial_print("[UEFI] Loading kernel...\n");
-    let (kernel, optical, esp_start) = load_kernel();
+    let (kernel, boot_media) = load_kernel();
     serial_print("[UEFI] Kernel loaded, size=");
     serial_print_hex(kernel.size as u64);
     serial_print(" addr=");
@@ -412,12 +412,26 @@ fn main() -> Status {
         &mut boot_info.boot_params,
         BOOT_ENTRIES[selected_entry].params,
     );
-    if optical {
-        serial_print("[UEFI] Installation disc selected\n");
-        copy_boot_params(&mut boot_info.boot_params, b"setup verbose");
-    } else if let Some(start) = esp_start {
-        let params = core::str::from_utf8(BOOT_ENTRIES[selected_entry].params).unwrap_or("");
-        copy_boot_params(&mut boot_info.boot_params,alloc::format!("{params} esp={start}").as_bytes());
+    match boot_media {
+        BootMedia::Optical => {
+            serial_print("[UEFI] Installation disc selected\n");
+            copy_boot_params(&mut boot_info.boot_params, b"setup verbose iso_cd");
+        }
+        BootMedia::InstallerDisk(start) => {
+            serial_print("[UEFI] Installation disk selected\n");
+            copy_boot_params(
+                &mut boot_info.boot_params,
+                alloc::format!("setup verbose iso_disk esp={start}").as_bytes(),
+            );
+        }
+        BootMedia::Installed(Some(start)) => {
+            let params = core::str::from_utf8(BOOT_ENTRIES[selected_entry].params).unwrap_or("");
+            copy_boot_params(
+                &mut boot_info.boot_params,
+                alloc::format!("{params} esp={start}").as_bytes(),
+            );
+        }
+        BootMedia::Installed(None) => {}
     }
     boot_info.edid_data = [0u8; 128];
     boot_info.edid_valid = 0;
@@ -1039,32 +1053,108 @@ fn copy_boot_params(dst: &mut [u8; 64], params: &[u8]) {
 
 // -- Kernel loading -----------------------------------------------------------
 
-fn load_kernel() -> (KernelImage, bool, Option<u64>) {
+enum BootMedia {
+    Optical,
+    InstallerDisk(u64),
+    Installed(Option<u64>),
+}
+
+fn load_kernel() -> (KernelImage, BootMedia) {
     use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
+    use uefi::proto::device_path::media::{HardDrive, PartitionSignature};
 
     // Stay on the device selected by firmware. An installed ESP can be
     // enumerated before the installation disc, or vice versa.
     let handle = boot::image_handle();
-    let (optical, esp_start) = {
+    let boot_media = {
         let image = boot::open_protocol_exclusive::<LoadedImage>(handle).expect("Loaded image");
         let device = image.device().expect("Boot device");
         let path = boot::open_protocol_exclusive::<DevicePath>(device).expect("Boot device path");
         let cd = path.node_iter().any(|node| {
             node.full_type() == (DeviceType::MEDIA, DeviceSubType::MEDIA_CD_ROM)
         });
-        let start = path.node_iter().find_map(|node| {
-            <&uefi::proto::device_path::media::HardDrive>::try_from(node).ok().map(|hd|hd.partition_start())
-        });
-        (cd,start)
+        let partition = path.node_iter().find_map(|node| <&HardDrive>::try_from(node).ok());
+        // mkimage tags the ISO's MBR, leaving the FAT partition contents
+        // identical to the ESP copied by the installer onto the target disk.
+        match (cd, partition) {
+            (true, _) => installer_disk_esp(device, &path)
+                .map(BootMedia::InstallerDisk)
+                .unwrap_or(BootMedia::Optical),
+            (false, Some(hd)) if hd.partition_signature() == PartitionSignature::Mbr(*b"ANYO") => {
+                BootMedia::InstallerDisk(hd.partition_start())
+            }
+            (false, partition) => BootMedia::Installed(partition.map(HardDrive::partition_start)),
+        }
     };
     let mut fs = boot::get_image_file_system(handle).expect("Boot filesystem");
     let mut root = fs.open_volume().expect("Boot volume");
     for path in &[KERNEL_PATH, KERNEL_FALLBACK] {
         if let Some(kernel) = try_load_kernel_from(&mut root, path) {
-            return (kernel, optical, esp_start);
+            return (kernel, boot_media);
         }
     }
     panic!("Kernel not found on boot volume");
+}
+
+/// Some firmware discovers the El Torito image before the MBR partition
+/// even when booting from a USB disk. Resolve the underlying physical
+/// device and inspect its MBR to distinguish those paths from optical media.
+fn installer_disk_esp(boot_device: Handle, path: &uefi::proto::device_path::DevicePath) -> Option<u64> {
+    use uefi::boot::{OpenProtocolAttributes, OpenProtocolParams};
+    use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
+    use uefi::proto::media::block::BlockIO;
+
+    let parent_len: usize = path.node_iter()
+        .take_while(|node| node.full_type() != (DeviceType::MEDIA, DeviceSubType::MEDIA_CD_ROM))
+        .map(|node| usize::from(node.length()))
+        .sum();
+    let parent = &path.as_bytes()[..parent_len];
+    for handle in boot::find_handles::<BlockIO>().ok()? {
+        // Its device path is already open in the caller. Only the parent
+        // can describe the physical sector size.
+        if handle == boot_device {
+            continue;
+        }
+        let params = OpenProtocolParams {
+            handle,
+            agent: boot::image_handle(),
+            controller: None,
+        };
+        // SAFETY: Startup applications run with stable device handles here.
+        // Borrow protocols for read-only inspection without disconnecting
+        // firmware's partition and filesystem drivers.
+        let Ok(candidate) = (unsafe {
+            boot::open_protocol::<DevicePath>(params, OpenProtocolAttributes::GetProtocol)
+        }) else {
+            continue;
+        };
+        let bytes = candidate.as_bytes();
+        if bytes.len() != parent_len + 4 || &bytes[..parent_len] != parent {
+            continue;
+        }
+        let disk = unsafe {
+            boot::open_protocol::<BlockIO>(params, OpenProtocolAttributes::GetProtocol)
+        }.expect("Cannot open installer parent disk");
+        let media = disk.media();
+        if media.is_logical_partition() || media.block_size() != 512 {
+            return None;
+        }
+        #[repr(align(4096))]
+        struct Mbr([u8; 512]);
+        let mut mbr = Mbr([0; 512]);
+        assert!(media.io_align() <= 4096, "Unsupported installer disk alignment");
+        disk.read_blocks(media.media_id(), 0, &mut mbr.0).expect("Cannot read installer MBR");
+        assert!(mbr.0[440..444] == *b"ANYO" && mbr.0[510..512] == [0x55, 0xaa],
+            "Missing installer disk signature");
+        // mkimage puts the installer ESP in MBR partition 1.
+        let entry = &mbr.0[446..462];
+        let start = u64::from(u32::from_le_bytes(entry[8..12].try_into().ok()?));
+        let count = u64::from(u32::from_le_bytes(entry[12..16].try_into().ok()?));
+        assert!(entry[4] == 0xef && start != 0 && count != 0 &&
+            start + count - 1 <= media.last_block(), "Invalid installer EFI partition");
+        return Some(start);
+    }
+    None
 }
 
 fn try_load_kernel_from(
