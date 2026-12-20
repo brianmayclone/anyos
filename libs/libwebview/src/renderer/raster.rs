@@ -148,33 +148,23 @@ fn draw_scaled_text_buf(
         }
     }
 
-    let dst_w = ((src_w as i32 * scale + 50) / 100).max(1);
-    let stride_usize = stride as usize;
-    let buf_h_i32 = buf_h as i32;
-    for dy in 0..(src_h as i32) {
-        let out_y = y + dy;
-        if out_y < 0 || out_y >= buf_h_i32 {
-            continue;
-        }
-        for dx in 0..dst_w {
-            let out_x = x + dx;
-            if out_x < 0 || out_x >= stride as i32 {
-                continue;
-            }
-            let src_center = ((dx * 100 + 50) / scale).saturating_sub(1);
-            let sx0 = src_center.clamp(0, src_w as i32 - 1) as usize;
-            let sx1 = (sx0 + 1).min(src_w as usize - 1);
-            let frac = ((dx * 100 + 50) % scale) * 255 / scale;
-            let row = dy as usize * src_w as usize;
-            let src = lerp_argb_premul(tmp[row + sx0], tmp[row + sx1], frac as u32);
-            if (src >> 24) == 0 {
-                continue;
-            }
-            let dst_idx = out_y as usize * stride_usize + out_x as usize;
-            unsafe {
-                let dst = *buf.add(dst_idx);
-                *buf.add(dst_idx) = blend_src_over(dst, src);
-            }
+    let dst_w = ((src_w as i64 * scale as i64 + 50) / 100).clamp(1, i32::MAX as i64) as u32;
+    // Match the source and destination pixel centres, including at the
+    // left edge. Only sample visible columns of a clipped line.
+    let first = x.saturating_neg().max(0) as u32;
+    let end = (stride as i64 - x as i64).clamp(0, dst_w as i64) as u32;
+    if first >= end { return; }
+    let columns: Vec<_> = (first..end)
+        .map(|column| sampling::Span::new(column, src_w, dst_w))
+        .collect();
+    for dy in 0..src_h {
+        let out_y = y as i64 + dy as i64;
+        if out_y < 0 || out_y >= buf_h as i64 { continue; }
+        let start = out_y as usize * stride as usize + x.max(0) as usize;
+        let row = sampling::Span::new(dy, src_h, src_h);
+        for (i, &column) in columns.iter().enumerate() {
+            let src = sampling::sample(&tmp, src_w, column, row);
+            unsafe { blend_pixel(buf.add(start + i), src); }
         }
     }
 }
@@ -794,16 +784,13 @@ fn sample_mask_alpha(images: &ImageCache, mask: &MaskLayer, doc_x: i32, doc_y: i
             }
             let tiled_x = wrap_repeat(rel_x, mw);
             let tiled_y = wrap_repeat(rel_y, mh);
-            let sx = ((tiled_x as i64) * entry.width as i64 / mw as i64) as usize;
-            let sy = ((tiled_y as i64) * entry.height as i64 / mh as i64) as usize;
-            if sx >= entry.width as usize || sy >= entry.height as usize {
+            if entry.width as u64 * entry.height as u64 > entry.pixels.len() as u64 {
                 return 0;
             }
-            let idx = sy * entry.width as usize + sx;
-            if idx >= entry.pixels.len() {
-                return 0;
-            }
-            (entry.pixels[idx] >> 24) & 0xFF
+            // Keep the mask footprint bounded even for a repeated 1px tile.
+            let x = sampling::Span::linear(tiled_x as u32, entry.width, mw as u32);
+            let y = sampling::Span::linear(tiled_y as u32, entry.height, mh as u32);
+            sampling::sample(&entry.pixels, entry.width, x, y) >> 24
         }
         BackgroundImageVal::LinearGradient { angle_deg, stops } => {
             let (mx, my, mw, mh) = resolve_mask_image_rect(mask, None);
@@ -1619,67 +1606,8 @@ fn edge_fn(a: (i32, i32), b: (i32, i32), p: (i32, i32)) -> i32 {
     (p.0 - a.0) * (b.1 - a.1) - (p.1 - a.1) * (b.0 - a.0)
 }
 
-/// Blit image pixels into the buffer with scaling and clipping.
-fn blit_image_buf(
-    buf: *mut u32,
-    stride: u32,
-    buf_h: u32,
-    dx: i32,
-    dy: i32,
-    dw: i32,
-    dh: i32,
-    src: &[u32],
-    src_w: u32,
-    src_h: u32,
-) {
-    if dw <= 0 || dh <= 0 || src.is_empty() || src_w == 0 || src_h == 0 || buf.is_null() {
-        return;
-    }
-    let s = stride as i32;
-    let bh = buf_h as i32;
-
-    let x0 = dx.max(0);
-    let y0 = dy.max(0);
-    let x1 = (dx + dw).min(s);
-    let y1 = (dy + dh).min(bh);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    unsafe {
-        for row in y0..y1 {
-            let sy = ((row - dy) as u64 * src_h as u64 / dh as u64) as usize;
-            if sy >= src_h as usize {
-                continue;
-            }
-            let dst_offset = row as usize * stride as usize;
-            let src_row = sy * src_w as usize;
-            for col in x0..x1 {
-                let sx = ((col - dx) as u64 * src_w as u64 / dw as u64) as usize;
-                if sx >= src_w as usize {
-                    continue;
-                }
-                let src_idx = src_row + sx;
-                if src_idx >= src.len() {
-                    continue;
-                }
-                let pixel = src[src_idx];
-                let alpha = (pixel >> 24) & 0xFF;
-                let dst_idx = dst_offset + col as usize;
-                if alpha >= 255 {
-                    *buf.add(dst_idx) = pixel;
-                } else if alpha > 0 {
-                    let dst = *buf.add(dst_idx);
-                    let inv_a = 255 - alpha;
-                    let r = (((pixel >> 16) & 0xFF) * alpha + ((dst >> 16) & 0xFF) * inv_a) / 255;
-                    let g = (((pixel >> 8) & 0xFF) * alpha + ((dst >> 8) & 0xFF) * inv_a) / 255;
-                    let b = ((pixel & 0xFF) * alpha + (dst & 0xFF) * inv_a) / 255;
-                    *buf.add(dst_idx) = ((alpha + (dst >> 24) * inv_a / 255) << 24) | (r << 16) | (g << 8) | b;
-                }
-            }
-        }
-    }
-}
+#[path = "../../../librender/src/sampling.rs"]
+mod sampling;
 
 pub(super) fn blit_image_buf_clipped(
     buf: *mut u32,
@@ -1702,70 +1630,51 @@ pub(super) fn blit_image_buf_clipped(
     let (clip_x, clip_y, clip_w, clip_h) = clip;
     let x0 = dx.max(clip_x).max(0);
     let y0 = dy.max(clip_y).max(0);
-    let x1 = (dx + dw).min(clip_x + clip_w).min(s);
-    let y1 = (dy + dh).min(clip_y + clip_h).min(bh);
+    let x1 = dx.saturating_add(dw).min(clip_x.saturating_add(clip_w)).min(s);
+    let y1 = dy.saturating_add(dh).min(clip_y.saturating_add(clip_h)).min(bh);
     if x0 >= x1 || y0 >= y1 {
         return;
     }
 
     let radius = radii.iter().copied().max().unwrap_or(0)
         .clamp(0, dw.min(dh).saturating_add(1) / 2);
+    if src_w as u64 * src_h as u64 > src.len() as u64 { return; }
+    let scaled = dw as u32 != src_w || dh as u32 != src_h;
+    // Large reductions need an area filter. A single bilinear texture lookup
+    // cannot integrate a footprint larger than two texels per axis.
+    let linear = src_w <= 2 * dw as u32 && src_h <= 2 * dh as u32;
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
-        // The source columns are identical for every row of this tile.
-        // Precompute the mapping once for scaled image draws.
-        let columns = if dw == src_w as i32 {
-            Vec::new()
-        } else {
-            (x0..x1).map(|col| ((col - dx) as u64 * src_w as u64 / dw as u64) as usize).collect()
-        };
+        let span = if linear { sampling::Span::linear } else { sampling::Span::new };
+        let columns: Vec<_> = if scaled {
+            (x0..x1).map(|x| span((x - dx) as u32, src_w, dw as u32)).collect()
+        } else { Vec::new() };
         for row in y0..y1 {
-            let sy = ((row - dy) as u64 * src_h as u64 / dh as u64) as usize;
-            let start = sy * src_w as usize;
-            let Some(source) = src.get(start..start + src_w as usize) else { continue; };
             let output = core::slice::from_raw_parts_mut(
                 dest.add((row - y0) as usize * pitch as usize), (x1-x0) as usize);
-            // The center has full coverage, including all rows between
-            // the corners. Only the two edge spans need subpixel tests.
-            let (left, right) = if (row - dy).min(dh - 1 - (row - dy)) >= radius {
-                (0, output.len())
-            } else {
-                let left = (dx + radius).clamp(x0, x1);
-                let right = (dx + dw - radius).clamp(left, x1);
-                ((left - x0) as usize, (right - x0) as usize)
-            };
-            let (start, remaining) = output.split_at_mut(left);
-            let (middle, end) = remaining.split_at_mut(right - left);
-            let origin = (x0 - dx) as usize;
-            if image.opaque {
-                if columns.is_empty() {
-                    middle.copy_from_slice(&source[origin + left..origin + right]);
-                } else {
-                    for (dst, &x) in middle.iter_mut().zip(&columns[left..right]) {
-                        *dst = source[x];
-                    }
-                }
-            } else {
-                for (offset, dst) in middle.iter_mut().enumerate() {
-                    let i = left + offset;
-                    let sx = if columns.is_empty() { origin + i } else { columns[i] };
-                    blend_pixel(dst, source[sx]);
-                }
+            let sy = (row - dy) as u32;
+            let origin = sy as usize * src_w as usize + (x0 - dx) as usize;
+            let corners = (row - dy).min(dh - 1 - (row - dy)) < radius;
+            if !scaled && image.opaque && !corners {
+                output.copy_from_slice(&src[origin..origin + output.len()]);
+                continue;
             }
-            for (base, edge) in [(0, start), (right, end)] {
-                for (offset, dst) in edge.iter_mut().enumerate() {
-                    let i = base + offset;
-                    let coverage = rounded_rect_coverage(i as i32 + x0, row, dx, dy, dw, dh, radii);
-                    if coverage == 0 { continue; }
-                    let sx = if columns.is_empty() { origin + i } else { columns[i] };
-                    let pixel = source[sx];
-                    let alpha = (pixel >> 24) * coverage / 4;
-                    blend_pixel(dst, (pixel & 0x00ff_ffff) | (alpha << 24));
-                }
+            let vertical = span(sy, src_h, dh as u32);
+            for (i, dst) in output.iter_mut().enumerate() {
+                let x = x0 + i as i32;
+                let coverage = if corners && (x - dx).min(dw - 1 - (x - dx)) < radius {
+                    rounded_rect_coverage(x, row, dx, dy, dw, dh, radii)
+                } else { 4 };
+                if coverage == 0 { continue; }
+                let pixel = if scaled {
+                    sampling::sample(src, src_w, columns[i], vertical)
+                } else { src[origin + i] };
+                let alpha = (pixel >> 24) * coverage / 4;
+                blend_pixel(dst, (pixel & 0x00ff_ffff) | (alpha << 24));
             }
         }
     };
     #[cfg(target_os = "none")]
-    if radius == 0 && !image.opaque
+    if radius == 0 && scaled && linear
         && (x1-x0) as i64 * (y1-y0) as i64 >= 65536
         && dw <= 4096 && dh <= 4096
     {
@@ -1867,7 +1776,7 @@ mod tests {
     }
 
     #[test]
-    fn scaled_image_crop_matches_nearest_reference_after_replacement() {
+    fn scaled_image_crop_matches_full_render_after_replacement() {
         let mut images = ImageCache::new();
         let mut prior_revision = 0;
         for alpha in [255u32, 132, 0, 255] {
@@ -1880,12 +1789,12 @@ mod tests {
             for width in [7, 14, 17] {
                 let mut buf = vec![0xff5b0d27; 17 * 12];
                 let mut expected = buf.clone();
+                let mut full = vec![0xff5b0d27; width * 12];
+                blit_image_buf_clipped(full.as_mut_ptr(), width as u32, 12, 0, 0,
+                    width as i32, 12, (0,0,width as i32,12), [0; 4], image);
                 for y in 1usize..7 {
                     for x in 2usize..12.min(width - 1) {
-                        let sx = (x + 1) * 7 / width;
-                        let sy = (y + 3) * 5 / 12;
-                        let dst = &mut expected[y * 17 + x];
-                        *dst = blend_src_over(*dst, image.pixels[sy * 7 + sx]);
+                        expected[y * 17 + x] = full[(y + 3) * width + x + 1];
                     }
                 }
                 blit_image_buf_clipped(buf.as_mut_ptr(), 17, 12, -1, -3,

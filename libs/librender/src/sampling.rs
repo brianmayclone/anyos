@@ -1,4 +1,4 @@
-//! Pixel coverage for dock icons. Coordinates are relative to the trimmed image.
+//! Pixel coverage for straight ARGB images. Coordinates are relative to the trimmed image.
 //! Use exact area weights on reduction and centre-aligned linear weights on
 //! enlargement. Interpolate premultiplied colours, then return straight ARGB.
 #[derive(Clone, Copy)]
@@ -13,32 +13,31 @@ pub struct Span {
 impl Span {
     pub fn new(pos: u32, src: u32, dst: u32) -> Self {
         if src >= dst {
-            let start = pos * src;
-            let end = start + src;
-            let first = start / dst;
-            let last = (end - 1) / dst;
+            let start = pos as u64 * src as u64;
+            let end = start + src as u64;
+            let first = (start / dst as u64) as u32;
+            let last = ((end - 1) / dst as u64) as u32;
             Self {
                 first,
                 last,
-                left: (first + 1) * dst - start,
-                right: end - last * dst,
+                left: dst - (start % dst as u64) as u32,
+                right: ((end - 1) % dst as u64) as u32 + 1,
                 unit: dst,
             }
         } else {
-            let unit = 2 * dst;
-            let centre = ((2 * pos + 1) * src)
-                .saturating_sub(dst)
-                .min((src - 1) * unit);
-            let first = centre / unit;
-            let right = centre % unit;
-            Self {
-                first,
-                last: first + u32::from(right != 0),
-                left: unit - right,
-                right,
-                unit,
-            }
+            Self::linear(pos, src, dst)
         }
+    }
+
+    /// Texture sampling at output pixel centres with edge clamping.
+    pub fn linear(pos: u32, src: u32, dst: u32) -> Self {
+        let denom = 2 * dst as u64;
+        let centre = ((2 * pos as u64 + 1) * src as u64)
+            .saturating_sub(dst as u64)
+            .min((src as u64 - 1) * denom);
+        let first = (centre / denom) as u32;
+        let right = (((centre % denom) * 256 + denom / 2) / denom) as u32;
+        Self { first, last: first + u32::from(right != 0), left: 256 - right, right, unit: 256 }
     }
 
     fn weight(self, i: u32) -> u32 {

@@ -53,7 +53,7 @@ pub extern "C" fn drv_enable_paints_2d() -> u32 {
         return 0;
     }
     if state().radial_fs != 0 {
-        return 1;
+        return 1 | PAINT_FILTERED;
     }
     let shader = drv_create_shader(1, 0, RADIAL.as_ptr(), RADIAL.len() as u32);
     if shader == 0 {
@@ -72,7 +72,7 @@ pub extern "C" fn drv_enable_paints_2d() -> u32 {
     }
     s.radial_fs = shader;
     s.premul_over = blend;
-    1
+    1 | PAINT_FILTERED
 }
 
 #[unsafe(no_mangle)]
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn drv_draw_2d(
     if s.source_over == 0
         || strips.iter().any(|d| {
             d.count < 3
-                || d.mode > MODE_RADIAL
+                || d.mode > MODE_FILTERED
                 || (d.mode > MODE_COPY && s.radial_fs == 0)
                 || d.count > num_vertices
                 || d.first > num_vertices - d.count
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn drv_draw_2d(
     for d in strips {
         let next = match d.mode {
             MODE_COPY => s.blend_handle,
-            MODE_PREMULTIPLIED => s.premul_over,
+            MODE_PREMULTIPLIED | MODE_FILTERED => s.premul_over,
             _ => s.source_over,
         };
         let shader = if d.mode == MODE_RADIAL {
@@ -196,7 +196,8 @@ pub unsafe extern "C" fn drv_draw_2d(
             .find(|t| t.resource == d.texture)
             .unwrap();
         let view = texture.view(cmd, &mut s.next_handle);
-        s.samplers.bind(cmd, 0, view, s.sampler_states[0]);
+        let sampler = if d.mode == MODE_FILTERED { 4 } else { 0 };
+        s.samplers.bind(cmd, 0, view, s.sampler_states[sampler]);
         cmd.push_cmd(VIRGL_CCMD_DRAW_VBO, 0, 12);
         cmd.words.extend_from_slice(&[
             d.first,

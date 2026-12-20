@@ -293,6 +293,47 @@ fn clipping_does_not_create_new_corners_at_the_end_of_a_fade() {
     }
 }
 
+// Independent scalar reference, including transparent source texels.
+fn filtered_reference(image: &crate::renderer::ImageEntry, x: i32, y: i32, w: i32, h: i32) -> u32 {
+    let (sw, sh) = (image.width as i32, image.height as i32);
+    let linear = sw <= 2 * w && sh <= 2 * h;
+    let weights = |pos, src: i32, dst: i32| {
+        if linear || src < dst {
+            let at = ((pos as f64 + 0.5) * src as f64 / dst as f64 - 0.5)
+                .clamp(0., (src - 1) as f64);
+            let low = at as i32;
+            let right = ((at - low as f64) * 256.).round() as u32;
+            vec![(low, 256 - right), ((low + 1).min(src - 1), right)]
+        } else {
+            (0..src).filter_map(|i| {
+                let overlap = ((i + 1) * dst).min((pos + 1) * src) - (i * dst).max(pos * src);
+                (overlap > 0).then_some((i, overlap as u32))
+            }).collect()
+        }
+    };
+    let mut total = 0u64;
+    let mut alpha = 0u64;
+    let mut rgb = [0u64; 3];
+    for (v, wy) in weights(y, sh, h) {
+        for (u, wx) in weights(x, sw, w) {
+            let p = image.pixels[(v * sw + u) as usize];
+            let weight = (wx * wy) as u64;
+            total += weight;
+            let a = weight * (p >> 24) as u64;
+            alpha += a;
+            for (c, sum) in rgb.iter_mut().enumerate() {
+                *sum += a * ((p >> (8 * c)) & 255) as u64;
+            }
+        }
+    }
+    if alpha == 0 { return 0; }
+    let mut result = ((alpha + total / 2) / total) << 24;
+    for (c, sum) in rgb.iter().enumerate() {
+        result |= ((sum + alpha / 2) / alpha) << (8 * c);
+    }
+    result as u32
+}
+
 #[test]
 fn cropped_images_preserve_all_four_corner_samples() {
     let (width, height) = (39, 29);
@@ -352,9 +393,7 @@ fn cropped_images_preserve_all_four_corner_samples() {
                                         px, py, sx, sy, x, y, dw, dh, radii,
                                     ) as u32;
                                 }
-                                let u = (px - x) as usize * sw / dw as usize;
-                                let v = (py - y) as usize * sh / dh as usize;
-                                let color = image.pixels[v * sw + u];
+                                let color = filtered_reference(&image, px - x, py - y, dw, dh);
                                 let alpha = (color >> 24) * coverage / 4;
                                 expected = reference_pixel(
                                     (color & 0x00ffffff) | (alpha << 24),

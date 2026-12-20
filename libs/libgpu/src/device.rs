@@ -21,7 +21,7 @@ pub struct Device2d {
     api: Functions,
     width: u32,
     height: u32,
-    paints: bool,
+    paints: u32,
 }
 
 impl Adapter {
@@ -61,7 +61,7 @@ impl Device2d {
             api,
             width: 1,
             height: 1,
-            paints: false,
+            paints: 0,
         };
         // Include a resize in the probe. It must preserve the viewport origin.
         if (dev.api.init)() == 0 || !dev.resize(4, 2) || !dev.probe() {
@@ -73,8 +73,14 @@ impl Device2d {
     /// Lazily prepare the additional modes. Old drivers remain eligible
     /// for the compositor but cannot receive an unsupported paint command.
     pub fn enable_paints(&mut self) -> bool {
-        self.paints = self.paints || self.api.paints.is_some_and(|start| start() != 0);
-        self.paints
+        if self.paints == 0 {
+            self.paints = self.api.paints.map_or(0, |start| start());
+        }
+        self.paints & 1 != 0
+    }
+
+    pub fn filtered_paints(&self) -> bool {
+        self.paints & super::PAINT_FILTERED != 0
     }
 
     /// Check sampler coordinates, BGRA ordering and source-over including
@@ -244,7 +250,9 @@ impl Device2d {
             || strips.is_empty()
             || strips
                 .iter()
-                .any(|d| d.mode > super::MODE_RADIAL || (!self.paints && d.mode > super::MODE_COPY))
+                .any(|d| d.mode > super::MODE_FILTERED
+                    || (self.paints == 0 && d.mode > super::MODE_COPY)
+                    || (d.mode == super::MODE_FILTERED && !self.filtered_paints()))
             || vertices.is_empty()
             || strips.len() > u32::MAX as usize
             || vertices.len() > u32::MAX as usize
