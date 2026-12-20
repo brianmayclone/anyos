@@ -7,6 +7,8 @@ use super::{
 use alloc::vec;
 use libjs::vm::native_promise::{make_pending_promise, settle_host_promise};
 
+mod text_pipe;
+
 const DISTURBED: &str = "\0disturbed";
 const CTRL: &str = "\0controller";
 const STREAM: &str = "\0stream";
@@ -140,6 +142,7 @@ fn read(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
     if let Some(value) = pop(&ctrl, QUEUE) {
         update(vm, &ctrl);
+        text_pipe::pull(vm, &ctrl);
         return promise_resolve_value(vm, result(value, false));
     }
     if ctrl.get_property(FAILED).to_boolean() {
@@ -150,6 +153,9 @@ fn read(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     }
     let pending = make_pending_promise(vm);
     push(&ctrl, READS, pending.clone());
+    if text_pipe::pull(vm, &ctrl) {
+        return pending;
+    }
     let source = ctrl.get_property(SOURCE);
     let pull = source.get_property("pull");
     if pull.is_function() {
@@ -168,6 +174,7 @@ fn cancel(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let ctrl = stream.get_property(CTRL);
     ctrl.set_hidden_property(DISTURBED.into(), JsValue::Bool(true));
+    text_pipe::cancel(vm, &ctrl, args);
     let source = ctrl.get_property(SOURCE);
     let callback = source.get_property("cancel");
     ctrl.delete_property(QUEUE);
@@ -310,6 +317,9 @@ pub(super) fn make_readable_stream_object() -> JsValue {
     stream.set_property(
         String::from("pipeThrough"),
         native_fn("pipeThrough", |vm, args| {
+            if let Some(transform) = args.first().filter(|v| !v.get_property("\0decoder").is_undefined()) {
+                return text_pipe::connect(vm, transform);
+            }
             let readable = args
                 .first()
                 .cloned()
