@@ -296,6 +296,15 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
         details[1].length != 1 || details[1].newline || details[1].height < em.height ||
         D2_FN(split,54,unsigned,unsigned,D2Object **,Span *)(split,0,&returned,&actual) ||
         returned || actual.first || actual.length != 3 || D2_DROP(split)) return 0;
+    // A hard break can precede text on the inline object's final line.
+    tail.first = 5;
+    if (D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
+            (f,L"A\nB\rC\ufffc",6,fmt,64.f,80.f,&split) ||
+        D2_FN(split,39,unsigned,D2Object *,Span)(split,ellipsis,tail) ||
+        D2_FN(split,59,unsigned,void *,unsigned,unsigned *)(split,details,3,&count) ||
+        count != 3 || details[0].length != 2 || details[0].newline != 1 ||
+        details[1].length != 2 || details[1].newline != 1 || details[2].length != 2 ||
+        details[2].newline || details[2].height < em.height || D2_DROP(split)) return 0;
     D2Object *short_line;
     if (D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
             (f,L"Unicode \u20ac label",15,fmt,50.f,50.f,&short_line) ||

@@ -107,9 +107,6 @@ static Hr dw_set_inline(DwFormat *l, Object *obj, DwRange range) {
     if (range.first >= l->length || !range.length) return BAD_ARG;
     if (range.length < l->length - range.first || l->reading || l->flow) return dw_unsupported();
     if (l->embedded && range.first > l->span.first) return dw_unsupported();
-    unsigned prefix = dw_prefix_length(dw_string(l), range.first);
-    for (unsigned i = 0; i < prefix; ++i)
-        if (dw_string(l)[i] == 10 || dw_string(l)[i] == 13) return dw_unsupported();
     range.length = l->length - range.first;
     DwInlineMetrics m = {0};
     if (obj) {
@@ -145,31 +142,59 @@ static void dw_inline_line(DwFormat *l, float *height, float *baseline) {
     *baseline = upper(*baseline, l->inline_metrics.baseline);
     *height = *baseline + below;
 }
+// Keep explicit line breaks distinct from the final replacement character.
+// Width and alignment include the object only on its own line.
+static unsigned dw_inline_end(DwFormat *l, unsigned begin) {
+    const uint16_t *s = dw_string(l);
+    unsigned end = begin;
+    while (end < l->span.first) {
+        uint16_t c = s[end++];
+        if (c == 13 && end < l->span.first && s[end] == 10) ++end;
+        if (c == 13 || c == 10) break;
+    }
+    return end;
+}
+static Hr dw_inline_width(DwFormat *l, unsigned begin, unsigned visible, float *width) {
+    *width = visible == l->span.first ? l->inline_metrics.width : 0;
+    if (visible == begin) return 0;
+    DwRequest r;
+    Hr hr = dw_measure(l, dw_string(l) + begin, visible - begin, 0, &r);
+    if (!hr) *width += r.measured / l->scale;
+    return hr;
+}
 static Hr dw_measure_layout(DwFormat *l, DwMetrics *out, unsigned *natural) {
     if (!out) return POINTER;
     DwRequest r, step;
     Hr hr = dw_measure(l, NULL, 0, 0, &step);
     if (hr) return hr;
-    unsigned prefix = l->embedded ? dw_prefix_length(dw_string(l), l->span.first) : l->length;
-    hr = dw_measure(l, dw_string(l), prefix,
-                    l->embedded || l->wrap == 1 ? 0 : dw_limit(l->width * l->scale), &r);
-    if (hr) return hr;
     if (!step.extent) return 0x80004005;
     if (natural) *natural = step.extent;
-    unsigned lines = r.extent / step.extent;
-    float w = r.measured / l->scale;
-    float h = l->line_mode ? lines * l->line : r.extent / l->scale;
+    unsigned lines = 0;
+    float w = 0, h;
     if (l->embedded) {
-        float last = h, baseline = .8f * h;
-        dw_inline_line(l, &last, &baseline);
-        if (prefix != l->span.first) {
-            w = upper(w, l->inline_metrics.width);
-            h += last;
+        unsigned begin = 0;
+        for (;;) {
+            unsigned end = dw_inline_end(l, begin);
+            unsigned visible = begin + dw_prefix_length(dw_string(l) + begin, end - begin);
+            float width;
+            hr = dw_inline_width(l, begin, visible, &width);
+            if (hr) return hr;
+            w = upper(w, width);
             ++lines;
-        } else {
-            w += l->inline_metrics.width;
-            h = last;
+            if (visible == l->span.first) break;
+            begin = end;
         }
+        float line = l->line_mode ? l->line : step.extent / l->scale;
+        float last = line, baseline = .8f * line;
+        dw_inline_line(l, &last, &baseline);
+        h = (lines - 1) * line + last;
+    } else {
+        hr = dw_measure(l, dw_string(l), l->length,
+                        l->wrap == 1 ? 0 : dw_limit(l->width * l->scale), &r);
+        if (hr) return hr;
+        lines = r.extent / step.extent;
+        w = r.measured / l->scale;
+        h = l->line_mode ? lines * l->line : r.extent / l->scale;
     }
     if (!__builtin_isfinite(h)) return BAD_ARG;
     float x = dw_align_x(l, w);
@@ -251,9 +276,7 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
     if (!lines) return POINTER;
     if (!m.lines || m.lines > 4096) return 0x80004005;
     uint16_t *starts = NULL;
-    uint16_t split[] = {0, l->span.first};
-    if (l->embedded && m.lines == 2) starts = split;
-    else if (m.lines > 1) {
+    if (!l->embedded && m.lines > 1) {
         // Request the same word breaks used for painting from WXEUI.
         // Its private LINE_STARTS response contains UTF-16 offsets,
         // padded to a whole row of the normal text-mask transport.
@@ -275,9 +298,10 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
     float baseline = l->line_mode ? l->baseline : height * .8f;
     unsigned begin = 0;
     for (unsigned i = 0; i < m.lines; ++i) {
-        unsigned end = i + 1 == m.lines ? l->length : starts[i + 1];
+        unsigned end = i + 1 == m.lines ? l->length :
+                       l->embedded ? dw_inline_end(l, begin) : starts[i + 1];
         if (end < begin || end > l->length) {
-            if (starts && starts != split) HeapFree(GetProcessHeap(), 0, starts);
+            if (starts) HeapFree(GetProcessHeap(), 0, starts);
             return 0x80004005;
         }
         unsigned visible = end;
@@ -289,7 +313,7 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         lines[i] = (DwLine){end - begin, end - visible, newline, height, baseline, trimmed};
         begin = end;
     }
-    if (starts && starts != split) HeapFree(GetProcessHeap(), 0, starts);
+    if (starts) HeapFree(GetProcessHeap(), 0, starts);
     return 0;
 }
 // Cluster offsets count UTF-16 code units. A surrogate pair, a CRLF and
@@ -648,20 +672,34 @@ static void dw_draw_embedded(Target *t, Point origin, DwFormat *l, Brush *b, uns
     float baseline = l->line_mode ? l->baseline : .8f * step;
     float last = step;
     dw_inline_line(l, &last, &baseline);
-    Point start = {origin.x + m.left, origin.y + m.top};
-    unsigned n = dw_prefix_length(dw_string(l), l->span.first);
-    int own_line = n != l->span.first;
-    if (n) {
-        DwFormat *prefix;
-        hr = dw_gdi_layout(NULL, dw_string(l), n, l, l->width, l->height,
-                           l->scale, NULL, 0, &prefix);
-        if (hr) { fail(t, hr); return; }
-        if (own_line) start.x = origin.x;
-        else prefix->align = 0;
-        prefix->paragraph = 0;
-        prefix->wrap = 1;
-        dw_draw_locked(t, start, prefix, b, flags);
-        dw_format_release(prefix);
+    float x = origin.x, y = origin.y + m.top;
+    unsigned begin = 0;
+    for (;;) {
+        unsigned end = dw_inline_end(l, begin);
+        unsigned n = dw_prefix_length(dw_string(l) + begin, end - begin);
+        int final = begin + n == l->span.first;
+        float width = m.width;
+        if (m.lines > 1) {
+            hr = dw_inline_width(l, begin, begin + n, &width);
+            if (hr) { fail(t, hr); return; }
+        }
+        x = origin.x + dw_align_x(l, width);
+        if (n) {
+            DwFormat *prefix;
+            hr = dw_gdi_layout(NULL, dw_string(l) + begin, n, l, l->width, l->height,
+                               l->scale, NULL, 0, &prefix);
+            if (hr) { fail(t, hr); return; }
+            prefix->align = prefix->paragraph = 0;
+            prefix->wrap = 1;
+            dw_draw_locked(t, (Point){x, y}, prefix, b, flags);
+            dw_format_release(prefix);
+        }
+        if (final) {
+            x += width - l->inline_metrics.width;
+            break;
+        }
+        begin = end;
+        y += l->line_mode ? l->line : step;
     }
     DwRenderer *r = create(NULL, dw_renderer_methods, sizeof *r);
     if (!r) { fail(t, NO_MEMORY); return; }
@@ -670,9 +708,7 @@ static void dw_draw_embedded(Target *t, Point origin, DwFormat *l, Brush *b, uns
     r->flags = flags;
     Object *obj = l->embedded;
     ((unsigned (*)(Object *))obj->methods[1])(obj);
-    float x = own_line ? origin.x + dw_align_x(l, l->inline_metrics.width)
-                       : start.x + m.width - l->inline_metrics.width;
-    float y = start.y + baseline + (own_line ? (l->line_mode ? l->line : step) : 0);
+    y += baseline;
     hr = dw_renderer_inline(r, NULL, x, y - l->inline_metrics.baseline, obj, 0, 0, NULL);
     r->target = NULL;
     release(&r->base);
