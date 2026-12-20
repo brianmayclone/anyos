@@ -31,6 +31,10 @@ def verify(args, disk, source):
         check(b"GNU bash" in run("/bin/bash --version"), "missing Bash")
         run("/usr/bin/test -s /etc/machine-id")
         run("/usr/bin/test -s /usr/bin/env")
+        run("/usr/bin/test -s /etc/ssl/certs/ca-certificates.crt")
+        root = "/usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt"
+        check(b": OK" in run(f"/usr/bin/openssl verify -no-CApath -no-CAstore {root}"),
+              "OpenSSL could not load the default CA bundle")
         run("/usr/bin/apt --version")
         policy = run("/usr/bin/apt-cache policy gcc")
         check(b"Installed:" in policy and b"Installed: (none)" not in policy,

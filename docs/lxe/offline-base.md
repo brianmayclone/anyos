@@ -14,6 +14,13 @@ The ISO carries a separate uncompressed USTAR archive to preserve Linux
 names and relative symbolic links. The installer streams it directly to
 the new system volume. It never imports a developer home or package cache.
 
+The offline base includes `/etc/ssl/certs/ca-certificates.crt` before
+the first Linux application starts. The builder uses the Mozilla roots
+listed in the verified Debian `ca-certificates` package. An existing bundle
+or selection policy takes precedence. The build host contributes no
+trust anchors. The guest test checks the default CA file with OpenSSL
+as a regular user, with directory and store lookups disabled.
+
 The same installation phase creates the built-in WXE runtime on the target
 and validates AXE's NativeActivity host and the Android runtime when included.
 It requires no network connection. Application packages, user profiles and

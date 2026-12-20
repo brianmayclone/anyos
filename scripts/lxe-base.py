@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
 import tarfile
@@ -155,6 +156,30 @@ def write(path, text):
     path.chmod(0o644)
 
 
+def seed_certificates(root):
+    """Materialize Debian's default trust store only for a pristine root."""
+    target = root / "etc/ssl/certs/ca-certificates.crt"
+    policy = root / "etc/ca-certificates.conf"
+    if os.path.lexists(target) or os.path.lexists(policy):
+        return
+    require(target.parent.resolve(strict=True) == target.parent, "redirected CA directory")
+    # Use only files owned by the verified ca-certificates archive. Never
+    # import the build machine's trust store or scan user-supplied anchors.
+    manifest = root / "var/lib/dpkg/info/ca-certificates.list"
+    anchors = []
+    for line in manifest.read_text().splitlines():
+        if not re.fullmatch(r"/usr/share/ca-certificates/mozilla/[^./\\][^/\\]*[.]crt", line):
+            continue
+        path = root / line[1:]
+        require(path.resolve(strict=True) == path and path.is_file(), line)
+        cert = path.read_text(encoding="ascii").strip()
+        require(cert.count("-----BEGIN CERTIFICATE-----") == 1, line)
+        ssl.PEM_cert_to_DER_cert(cert)
+        anchors.append(cert + "\n")
+    require(anchors, "no Debian CA certificates")
+    write(target, "".join(anchors))
+
+
 def stage_package(deb, name, item, root, database):
     # dpkg-deb only unpacks data. Do not execute package programs or scripts.
     meta = subprocess.check_output(["dpkg-deb", "-f", deb], text=True)
@@ -225,6 +250,7 @@ def stage(args, lock):
         for name, item in sorted(lock["packages"].items()):
             deb = args.cache / (item["sha256"] + ".deb")
             status.append(stage_package(deb, name, item, root, db))
+        seed_certificates(root)
         write(root / "var/lib/dpkg/status", "".join(status))
         write(db / "bootstrap-state", f"Status: complete\nRootFS: {GUEST}\n" +
               "".join(f"Installed: {name}\n" for name in lock["seeds"]))
