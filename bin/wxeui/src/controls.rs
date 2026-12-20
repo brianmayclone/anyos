@@ -116,6 +116,7 @@ pub struct Controls {
     parent: u32,
     title: String,
     control_base: u32,
+    next_child: u32,
     focus: u32,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
@@ -152,6 +153,7 @@ impl Controls {
             parent,
             title: String::from(title),
             control_base,
+            next_child: 0,
             focus: 0,
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
@@ -482,9 +484,13 @@ impl Controls {
             };
             let mut combo = None;
             let text = cmd.read_text(&mut self.buf)?;
+            // Rotate through the reserved HWND range before reusing a slot.
+            // A wizard may destroy its old page again after it has created
+            // the next one. Immediate reuse would destroy the new page.
             let hwnd = (0..CONTROL_LIMIT)
-                .filter_map(|i| self.control_base.checked_add(i))
+                .filter_map(|i| self.control_base.checked_add((self.next_child + i) % CONTROL_LIMIT))
                 .find(|h| self.children.iter().all(|child| child.hwnd != *h))?;
+            self.next_child = (hwnd - self.control_base + 1) % CONTROL_LIMIT;
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;

@@ -61,6 +61,12 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         if (!child || page_init != 1 || SendMessageW(child, 0x420, 42, 0) != 43 ||
             !DestroyWindow(child) || page_destroy != 1 || MapDialogRect(child, rect))
             ExitProcess(16);
+        // A stale request to destroy the previous page must not destroy
+        // the page that was just created in the same modal dialog.
+        U next = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)102, dialog, page, dialog);
+        if (!next || next == child || DestroyWindow(child) || !GetDlgItem(next, 2001) ||
+            !DestroyWindow(next) || page_init != 2 || page_destroy != 2)
+            ExitProcess(18);
         // An installer starts a worker from IDOK and returns FALSE.
         // Its modal session must stay alive until explicit EndDialog.
         if (!PostMessageW(dialog, 0x111, 1, 0)) ExitProcess(17);
