@@ -51,7 +51,15 @@ cat build/common-base/current/manifest.json
 ```
 
 Refresh serializes concurrent requests, fetches main and uses a detached
-worktree. An unchanged revision reuses the published disk. Pass `--force`
+worktree. For rounds that include local kernel or application commits, use
+`python3 tests/compat/common_base.py refresh --integrated`. This builds the
+committed HEAD only after checking that it includes the fetched main branch.
+Uncommitted edits stay out of the shared image. Before launch, the GUI harness
+checks the backing chain and reports the manifest commit. Recreate stale
+overlays on the new base and migrate only application data. Existing guests
+keep their original disks until shutdown.
+
+An unchanged revision reuses the published disk. Pass `--force`
 when changing the toolchain, CoreFS checkout or CMake definitions. Use
 `-DNAME=VALUE` for local CMake paths. `--clean` selects a minimal update
 without downloading the LXE package set. A normal refresh stages the locked

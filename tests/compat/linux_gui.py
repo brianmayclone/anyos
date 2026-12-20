@@ -124,6 +124,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
         disk = Path(disk).resolve(strict=True)
         with disk.open("rb") as stream:
             disk_format = "qcow2" if stream.read(4) == b"QFI\xfb" else "raw"
+        from common_base import check_baseline
+        check_baseline(disk, disk_format)
         if install or scratch_partition is not None:
             check(disk.stat().st_mode & 0o222, "persistent tests require a writable overlay")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", "6144",
