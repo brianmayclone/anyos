@@ -20,6 +20,7 @@ mod anchors;
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
     println!("cargo:rerun-if-changed=registry_notify.h");
+    println!("cargo:rerun-if-changed=registry_transaction.h");
     println!("cargo:rerun-if-changed=win32/nt_registry.h");
     println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");

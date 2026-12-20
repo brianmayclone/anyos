@@ -181,7 +181,16 @@ static int publish(const Key *key, Handle *out) {
 #else
 static void signal_watches(Handle, unsigned, const Unit *, unsigned);
 #endif
+#ifndef _M_IX86
+#define TRANSACTION_KEY 0x6100000000ull
+static long transaction_close_key(Handle);
+static long transaction_set(Handle, const Unit *, unsigned, const void *, unsigned);
+static long transaction_query(Handle, const Unit *, unsigned *, void *, unsigned *);
+#endif
 long API(RegCloseKey, 4) RegCloseKey(Handle h) {
+#ifndef _M_IX86
+    if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_close_key(h);
+#endif
     if (root_id(h))
         return 0;
     KeySlot *slot = handle_slot(h);
@@ -815,6 +824,9 @@ long API(RegQueryValueExW, 24) RegQueryValueExW(Handle h, const Unit *name, unsi
                                                 unsigned *type, void *data, unsigned *bytes) {
     if (reserved || (data && !bytes))
         return INVALID;
+#ifndef _M_IX86
+    if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_query(h, name, type, data, bytes);
+#endif
     return query_value(h, name, type, data, bytes, 0, 0);
 }
 
@@ -901,6 +913,9 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
     if (reserved || n > LIMIT || (n && !data))
         return INVALID;
     Key key;
+#ifndef _M_IX86
+    if ((h & ~0xffffffull) == TRANSACTION_KEY) return transaction_set(h, name, kind, data, n);
+#endif
     int err = resolve(h, &key, ACCESS_SET);
     if (err || (err = value_path(&key, name, ACCESS_SET)))
         return err;
@@ -1319,4 +1334,5 @@ long API(RegEnumValueA, 32)
 #include "win32/sip_registry.h"
 #ifndef _M_IX86
 #include "win32/nt_registry.h"
+#include "registry_transaction.h"
 #endif

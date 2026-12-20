@@ -5,9 +5,11 @@
 #define EXPORT __declspec(dllexport)
 
 void cancel_watches(DispatchHandle handle);
+int close_transaction(DispatchHandle handle);
 EXPORT int WxeDispatchClose(DispatchHandle h) {
     cancel_watches(h);
     switch (h & ~DISPATCH_ID_MASK) {
+    case 0x6000000000ull: return close_transaction(h);
     case DISPATCH_KEYED: return close_keyed_event(h);
     case DISPATCH_AFD: return close_afd(h);
     case DISPATCH_JOB:

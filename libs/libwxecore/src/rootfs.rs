@@ -34,6 +34,7 @@ api-ms-win-core-localization-obsolete-l1-2-0.dll
 api-ms-win-appmodel-runtime-l1-1-2.dll
 api-ms-win-security-systemfunctions-l1-1-0.dll
 slc.dll
+ktmw32.dll
 powrprof.dll
 api-ms-win-power-base-l1-1-0.dll
 sppc.dll
@@ -188,6 +189,10 @@ slc.dll!SLOpen=forward:wxegdi.dll!SLOpen
 slc.dll!SLDepositMigrationBlob=forward:wxegdi.dll!SLDepositMigrationBlob
 api-ms-win-power-base-l1-1-0.dll!PowerDeterminePlatformRoleEx=win32:power:role-ex
 api-ms-win-power-base-l1-1-0.dll!CallNtPowerInformation=win32:power:query
+ktmw32.dll!CreateTransaction=forward:wxegdi.dll!CreateTransaction
+ktmw32.dll!CommitTransaction=forward:wxegdi.dll!CommitTransaction
+ktmw32.dll!RollbackTransaction=forward:wxegdi.dll!RollbackTransaction
+advapi32.dll!RegCreateKeyTransactedW=forward:wxegdi.dll!RegCreateKeyTransactedW
 powrprof.dll!CallNtPowerInformation=win32:power:query
 powrprof.dll!PowerDeterminePlatformRole=win32:power:role
 powrprof.dll!PowerDeterminePlatformRoleEx=win32:power:role-ex
@@ -3342,6 +3347,7 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-security-systemfunctions-l1-1-0.dll",
     "userenv.dll",
     "slc.dll",
+    "ktmw32.dll",
     "powrprof.dll",
     "api-ms-win-power-base-l1-1-0.dll",
     "sppc.dll",
