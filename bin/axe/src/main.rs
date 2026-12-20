@@ -63,7 +63,7 @@ fn binder_test() -> ! {
 }
 
 // Startup only reads small headers. APK signature checks belong to the Store.
-fn check_runtime(report: bool) -> bool {
+fn check_runtime(report: bool, prefix: &str) -> bool {
     use anyos_std::fs::{File, Read};
     let mut ok = true;
     for path in libaxe::RUNTIME.into_iter().chain([
@@ -74,7 +74,7 @@ fn check_runtime(report: bool) -> bool {
         "/System/axe/system/lib64/libhwui.so",
         "/System/axe/system/lib64/libframework-connectivity-tiramisu-jni.so",
     ]) {
-        let ready = libaxe::probe(path) == Some(true);
+        let ready = libaxe::probe(&anyos_std::format!("{}{}", prefix, path)) == Some(true);
         if report || !ready {
             println!(
                 "{}  {}",
@@ -95,7 +95,7 @@ fn check_runtime(report: bool) -> bool {
         "/System/axe/system/framework/framework-res.apk",
     ] {
         let mut header = [0; 4];
-        let ready = File::open(path)
+        let ready = File::open(&anyos_std::format!("{}{}", prefix, path))
             .and_then(|mut file| file.read(&mut header))
             .is_ok_and(|n| n == 4 && header == *b"PK\x03\x04");
         if report || !ready {
@@ -143,15 +143,18 @@ fn main() {
         },
         ["play"] => play::start(libaxe::Sample::Orbit),
         ["sample"] => play::start(libaxe::Sample::Colors),
-        ["prepare"] => {
+        [action @ ("prepare" | "prepare-install")] => {
+            let prefix = if *action == "prepare-install" { "/mnt/target" } else { "" };
+            let path = |name: &str| anyos_std::format!("{}{}", prefix, name);
+            let apk = path(libaxe::ORBIT);
             // Warm and validate the small stock host and packaged native
             // library. The kernel repeats validation before every launch.
             // Avoid large allocations even if the system APK is corrupt.
             let mut info = [0; 7];
-            if libaxe::probe(libaxe::ACTIVITY) != Some(true)
-                || anyos_std::fs::stat(libaxe::ORBIT, &mut info) != 0
+            if libaxe::probe(&path(libaxe::ACTIVITY)) != Some(true)
+                || anyos_std::fs::stat(&apk, &mut info) != 0
                 || info[1] > 256 * 1024
-                || libaxe::Sample::Orbit.library().is_none()
+                || anyos_std::fs::read_to_vec(&apk).ok().and_then(|bytes| libaxe::Sample::Orbit.range(bytes)).is_none()
             {
                 println!("axe: local NativeActivity runtime incomplete");
                 process::exit(1)
@@ -160,7 +163,7 @@ fn main() {
             if anyos_std::fs::lstat("/System/axe/system/bin/axe-runtime", &mut info) == 0
                 || anyos_std::fs::lstat("/System/axe/SHA256SUMS", &mut info) == 0
             {
-                if !check_runtime(false) {
+                if !check_runtime(false, prefix) {
                     process::exit(1)
                 }
                 println!("AXE: local Android 14 ART runtime prepared");
@@ -168,7 +171,7 @@ fn main() {
         }
         ["doctor"] => {
             println!("AXE experimental. Runtime ELF and ZIP headers only.");
-            if !check_runtime(true) {
+            if !check_runtime(true, "") {
                 process::exit(1)
             }
         }

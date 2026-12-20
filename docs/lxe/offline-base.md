@@ -4,6 +4,25 @@ A fresh anyOS image can include Bash, APT, Make and GCC from Debian
 Bookworm main. Linux applications still download their own dependencies.
 Normal images can continue to use network setup.
 
+## Fresh x86-64 installations
+
+Local ISO builds include the offline base by default. The first build uses
+Python 3.11+, curl and dpkg-deb. It downloads the pinned archives into
+`build/common-base/packages`. Set `LXE_CACHE` in CMake to reuse another
+verified cache. The build rechecks the package hashes before unpacking.
+The ISO carries a separate uncompressed USTAR archive to preserve Linux
+names and relative symbolic links. The installer streams it directly to
+the new system volume. It never imports a developer home or package cache.
+
+The same installation phase creates the built-in WXE runtime on the target
+and validates AXE's NativeActivity host and the Android runtime when included.
+It requires no network connection. Application packages, user profiles and
+optional third-party runtimes remain separate. Upgrades skip this phase.
+
+Configure with `-DANYOS_ISO_LXE_BASE=OFF` for smaller media with on-demand
+Linux setup. The public CI release script uses this option until matching
+source distribution is in place. The normal disk image is unaffected.
+
 ## Test a preinstalled image
 
 Use a Linux build host with Python 3.11+, curl, dpkg-deb and the anyOS

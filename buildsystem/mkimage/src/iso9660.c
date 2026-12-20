@@ -561,6 +561,21 @@ void create_iso_image(const Args *args)
         collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles, args->iso_users);
     }
 
+    if (args->iso_lxe) {
+        int root = find_or_add_dir(dirs, &ndirs, "/");
+        if (dirs[root].nfiles >= MAX_DIR_FILES || nfiles >= MAX_ISO_FILES)
+            fatal("no room for LXE payload");
+        for (int i = 0; i < dirs[root].nfiles; ++i)
+            if (!strcasecmp(dirs[root].files[i], "lxe.tar"))
+                fatal("duplicate LXE archive");
+        size_t size;
+        files[nfiles].data = read_file(args->iso_lxe, &size);
+        if (!size || size > UINT32_MAX) fatal("invalid LXE payload size");
+        files[nfiles].size = size;
+        strcpy(files[nfiles++].path, "/lxe.tar");
+        strcpy(dirs[root].files[dirs[root].nfiles++], "lxe.tar");
+    }
+
     /* ── Add kernel flat binary as /System/krnl64 so the installer can copy it ── */
     {
         int sys_idx = find_or_add_dir(dirs, &ndirs, "/System");

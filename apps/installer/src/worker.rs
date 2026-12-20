@@ -10,6 +10,8 @@ use crate::helpers::{devices, fix_case};
 use crate::script::{self, StepAction};
 use crate::state::*;
 
+mod runtimes;
+
 struct CopyStats {
     files: u32,
     dirs: u32,
@@ -355,6 +357,11 @@ pub fn install_worker() {
                 log("  boot.cfg written");
             }
             StepAction::Finish => {
+                set_phase("Preparing applications");
+                if let Err(message) = runtimes::prepare(pct) {
+                    fail(message);
+                    return;
+                }
                 if !installed_files_exist("/mnt/target") {
                     fail("Missing system files. Check the installation log.");
                     return;

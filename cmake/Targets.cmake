@@ -480,6 +480,18 @@ endif()
 # ISO 9660 Live CD Support (El Torito BIOS and UEFI boot)
 # ============================================================
 set(ISO_IMAGE "${CMAKE_BINARY_DIR}/anyos.iso")
+option(ANYOS_ISO_LXE_BASE "Include the offline Debian base in installer media" ON)
+if(ANYOS_ISO_LXE_BASE)
+  set(ISO_LXE "${CMAKE_BINARY_DIR}/iso-lxe.tar")
+  set(ISO_LXE_ARGS --iso-lxe "${ISO_LXE}")
+  set(LXE_CACHE "${CMAKE_BINARY_DIR}/common-base/packages" CACHE PATH "Verified LXE package cache")
+  add_custom_command(
+    OUTPUT "${ISO_LXE}"
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/lxe-base.py fetch --cache "${LXE_CACHE}"
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/scripts/lxe-base.py installer --cache "${LXE_CACHE}" --output "${ISO_LXE}"
+    DEPENDS scripts/lxe-base.py scripts/lxe-bookworm-amd64.lock.json libs/liblxecore/src/config.rs
+    VERBATIM)
+endif()
 
 add_custom_command(
   OUTPUT ${ISO_IMAGE}
@@ -490,7 +502,7 @@ add_custom_command(
     -DCONFIG_DIR=${CMAKE_SOURCE_DIR}/config
     -DSYSROOT_DIR=${CMAKE_BINARY_DIR}/iso-accounts
     -P ${CMAKE_SOURCE_DIR}/config/provision_users.cmake
-  COMMAND ${MKIMAGE_EXECUTABLE} --iso
+  COMMAND ${MKIMAGE_EXECUTABLE} --iso ${ISO_LXE_ARGS}
     --iso-users ${CMAKE_BINARY_DIR}/iso-accounts/System/users
     --bootloader ${UEFI_BOOTLOADER_EFI}
     --stage1 ${CMAKE_BINARY_DIR}/stage1.bin
@@ -507,6 +519,7 @@ add_custom_command(
     ${SYSTEM_BINS}
     ${DLL_BINS}
     ${SYSROOT_DIR}/.stamp
+    ${ISO_LXE}
     ${ISO_SYSROOT_DEPS}
     ${CMAKE_SOURCE_DIR}/config/release-users.conf
     ${CMAKE_SOURCE_DIR}/config/provision_users.cmake

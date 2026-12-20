@@ -4,7 +4,7 @@
 extern crate alloc;
 use alloc::{format, string::String};
 
-const MIN_SECTORS: u64 = 256 * 1024 * 1024 / 512;
+const MIN_SECTORS: u64 = 2 * 1024 * 1024 * 1024 / 512;
 pub const RECORD_SIZE: usize = 64;
 pub const MAX_DEVICES: usize = 256;
 

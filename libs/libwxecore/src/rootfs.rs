@@ -2758,6 +2758,10 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
 }
 
 pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
+    ensure_layout_for_drive(config, &config.drive_c)
+}
+
+pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     let mut ok = true;
     for dir in [
         config.root.as_str(),
@@ -2833,7 +2837,7 @@ pub fn ensure_rootfs_layout(config: &WxeConfig) -> bool {
 
     let drive_map = alloc::format!(
         "C={}\nZ={}\n",
-        config.drive_c,
+        drive,
         if config.drive_z.is_empty() {
             "<disabled>"
         } else {

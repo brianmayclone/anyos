@@ -1,4 +1,8 @@
 {
+  "Preparing applications": "Anwendungen werden vorbereitet",
+  "Could not prepare Linux applications.": "Linux-Anwendungen konnten nicht vorbereitet werden.",
+  "Could not prepare Android applications.": "Android-Anwendungen konnten nicht vorbereitet werden.",
+  "Could not prepare Windows applications.": "Windows-Anwendungen konnten nicht vorbereitet werden.",
   "Keep this computer on.": "Computer eingeschaltet lassen.",
   "Could not start the installation worker.": "Die Installation konnte nicht gestartet werden.",
   "Sunday": "Sonntag",
