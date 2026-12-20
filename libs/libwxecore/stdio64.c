@@ -234,3 +234,48 @@ static int transfer(int fd, void *data, unsigned count, int writing) {
 }
 CRT int _read(int fd, void *dst, unsigned count) { return transfer(fd, dst, count, 0); }
 CRT int _write(int fd, const void *src, unsigned count) { return transfer(fd, (void *)src, count, 1); }
+
+// Legacy Win64 MSVCRT callers share the UCRT unbuffered streams. Narrow
+// paths use the process ANSI code page, including its terminating NUL.
+IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+CRT Stream *fopen(const char *path, const char *mode) {
+    u16 name[1024], flags[64];
+    if (!path || !mode || !MultiByteToWideChar(0, 0, path, -1, name, 1024) ||
+        !MultiByteToWideChar(0, 0, mode, -1, flags, 64))
+        return open_failed(22);
+    return _wfopen(name, flags);
+}
+
+CRT int _fileno(Stream *s) {
+    if (!s || s->fd == UINTPTR_MAX) {
+        crt_errno = 9;
+        return -1;
+    }
+    for (int i = 0; i < 3; ++i)
+        if (s == standard + i)
+            return i;
+    return (int)s->fd;
+}
+
+CRT int64_t _telli64(int fd) { return _lseeki64(fd, 0, 1); }
+CRT int fgetpos(Stream *s, int64_t *pos) {
+    if (!pos) {
+        crt_errno = 22;
+        return -1;
+    }
+    int64_t n = _ftelli64(s);
+    if (n < 0)
+        return -1;
+    *pos = n;
+    return 0;
+}
+CRT int fsetpos(Stream *s, const int64_t *pos) {
+    if (!pos) {
+        crt_errno = 22;
+        return -1;
+    }
+    return _fseeki64(s, *pos, 0);
+}
+CRT int vfprintf(Stream *s, const char *fmt, const uintptr_t *args) {
+    return __stdio_common_vfprintf(0, s, fmt, NULL, args);
+}
