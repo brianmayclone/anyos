@@ -59,6 +59,7 @@ pub(crate) fn update_title() {
 
 /// Update the status bar text from the active tab's `status_text`.
 pub(crate) fn update_status() {
+    update_navigation();
     let st = crate::state();
     let text = st.tabs[st.active_tab].status_text.clone();
     st.status_label.set_text(&text);
@@ -143,24 +144,42 @@ pub(crate) fn apply_theme() {
 
     st.toolbar.set_color(tc.toolbar_bg);
     st.nav_group.set_color(tc.toolbar_bg);
+    st.actions.set_color(tc.toolbar_bg);
     st.btn_back
-        .set_system_icon("chevron-left", ui::IconType::Outline, tc.text_secondary, 20);
-    st.btn_forward.set_system_icon(
-        "chevron-right",
-        ui::IconType::Outline,
-        tc.text_secondary,
-        20,
-    );
+        .set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 20);
+    st.btn_forward
+        .set_system_icon("chevron-right", ui::IconType::Outline, tc.text, 20);
     st.btn_reload
-        .set_system_icon("refresh", ui::IconType::Outline, tc.text_secondary, 20);
+        .set_system_icon("refresh", ui::IconType::Outline, tc.text, 20);
+    st.btn_bookmarks
+        .set_system_icon("bookmark", ui::IconType::Outline, tc.text, 20);
     st.btn_menu
-        .set_system_icon("menu-2", ui::IconType::Outline, tc.text_secondary, 20);
+        .set_system_icon("menu-2", ui::IconType::Outline, tc.text, 20);
     st.url_progress.set_color(tc.accent);
     st.status_label.set_color(tc.toolbar_bg);
     st.status_label.set_text_color(tc.text_secondary);
     st.content_view.set_color(tc.window_bg);
     st.devtools.console_output.set_color(tc.input_bg);
     st.devtools.console_output.set_text_color(tc.success);
+    update_navigation();
+}
+
+/// Native IconButtons dim disabled pixels. Avoid a second tint or repeated
+/// property updates while the status bar reports loading progress.
+fn update_navigation() {
+    let st = crate::state();
+    let tab = &st.tabs[st.active_tab];
+    let enabled = [
+        tab.can_go_back(),
+        tab.can_go_forward(),
+        !tab.url_text.is_empty(),
+    ];
+    if st.nav_states != Some(enabled) {
+        st.btn_back.set_enabled(enabled[0]);
+        st.btn_forward.set_enabled(enabled[1]);
+        st.btn_reload.set_enabled(enabled[2]);
+        st.nav_states = Some(enabled);
+    }
 }
 
 /// Poll for compositor theme changes and re-apply Surf chrome colors.
@@ -212,7 +231,10 @@ pub(crate) fn add_tab() {
 
     st.tabs.push(tab);
     st.active_tab = st.tabs.len() - 1;
+    crate::resize_active_webview_now();
     st.url_field.set_text("");
+    st.url_field.focus();
+    update_status();
     update_title();
     update_tab_labels();
 }
@@ -222,6 +244,9 @@ pub(crate) fn add_tab() {
 /// Quits the application when the last tab is closed.
 pub(crate) fn close_tab(idx: usize) {
     let st = crate::state();
+    if idx >= st.tabs.len() {
+        return;
+    }
     if st.tabs.len() <= 1 {
         ui::quit();
         return;
@@ -230,7 +255,9 @@ pub(crate) fn close_tab(idx: usize) {
     crate::media::clear(idx);
     st.tabs[idx].webview.scroll_view().remove();
     st.tabs.remove(idx);
-    if st.active_tab >= st.tabs.len() {
+    if idx < st.active_tab {
+        st.active_tab -= 1;
+    } else if st.active_tab >= st.tabs.len() {
         st.active_tab = st.tabs.len() - 1;
     }
     switch_tab(st.active_tab);
@@ -271,6 +298,9 @@ pub(crate) fn switch_tab(idx: usize) {
         t.webview.scroll_view().set_visible(i == idx && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
     st.active_tab = idx;
+    if crate::active_tab_has_viewport_size_mismatch() {
+        crate::schedule_active_webview_resize(0);
+    }
     let url_text = st.tabs[st.active_tab].url_text.clone();
     st.url_field.set_text(&url_text);
     update_title();

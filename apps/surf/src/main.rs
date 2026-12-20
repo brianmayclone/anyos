@@ -276,6 +276,9 @@ struct AppState {
     fullscreen: bool,
     toolbar: ui_lib::View,
     nav_group: ui_lib::View,
+    actions: ui_lib::View,
+    btn_bookmarks: ui_lib::IconButton,
+    nav_states: Option<[bool; 3]>,
     btn_back: ui_lib::IconButton,
     btn_forward: ui_lib::IconButton,
     btn_reload: ui_lib::IconButton,
@@ -3490,50 +3493,33 @@ fn main() {
     toolbar.set_dock(ui_lib::DOCK_TOP);
     toolbar.set_size(0, 40);
     toolbar.set_color(tc.toolbar_bg);
-    toolbar.set_padding(6, 6, 6, 6);
+    toolbar.set_padding(8, 6, 8, 6);
     win.add(&toolbar);
 
-    // Navigation buttons (DOCK_LEFT).
+    // Keep an eight-pixel gap around the address field on either side.
+    let button = |group: &ui_lib::View, x: i32, label: &str| {
+        let btn = ui_lib::IconButton::new("");
+        btn.set_position(x, 0);
+        btn.set_size(32, 28);
+        btn.set_flat_style(true);
+        btn.set_tooltip(i18n::t(label));
+        group.add(&btn);
+        btn
+    };
     let nav_group = ui_lib::View::new();
     nav_group.set_dock(ui_lib::DOCK_LEFT);
-    nav_group.set_size(104, 28);
-    nav_group.set_color(tc.toolbar_bg);
+    nav_group.set_size(112, 28);
     toolbar.add(&nav_group);
+    let btn_back = button(&nav_group, 0, "Back");
+    let btn_forward = button(&nav_group, 36, "Forward");
+    let btn_reload = button(&nav_group, 72, "Reload");
 
-    let btn_back = ui_lib::IconButton::new("");
-    btn_back.set_position(0, 0);
-    btn_back.set_size(32, 28);
-    btn_back.set_system_icon(
-        "chevron-left",
-        ui_lib::IconType::Outline,
-        tc.text_secondary,
-        20,
-    );
-    nav_group.add(&btn_back);
-
-    let btn_forward = ui_lib::IconButton::new("");
-    btn_forward.set_position(34, 0);
-    btn_forward.set_size(32, 28);
-    btn_forward.set_system_icon(
-        "chevron-right",
-        ui_lib::IconType::Outline,
-        tc.text_secondary,
-        20,
-    );
-    nav_group.add(&btn_forward);
-
-    let btn_reload = ui_lib::IconButton::new("");
-    btn_reload.set_position(68, 0);
-    btn_reload.set_size(32, 28);
-    btn_reload.set_system_icon("refresh", ui_lib::IconType::Outline, tc.text_secondary, 20);
-    nav_group.add(&btn_reload);
-
-    // Hamburger menu button (DOCK_RIGHT).
-    let btn_menu = ui_lib::IconButton::new("");
-    btn_menu.set_dock(ui_lib::DOCK_RIGHT);
-    btn_menu.set_size(36, 28);
-    btn_menu.set_system_icon("menu-2", ui_lib::IconType::Outline, tc.text_secondary, 20);
-    toolbar.add(&btn_menu);
+    let actions = ui_lib::View::new();
+    actions.set_dock(ui_lib::DOCK_RIGHT);
+    actions.set_size(76, 28);
+    toolbar.add(&actions);
+    let btn_bookmarks = button(&actions, 8, "Bookmarks");
+    let btn_menu = button(&actions, 44, "Menu");
 
     // URL field (DOCK_FILL — takes all remaining width).
     let url_field = ui_lib::TextField::new();
@@ -3555,18 +3541,15 @@ fn main() {
 
     // Hamburger context menu.
     let menu_items = anyos_std::format!(
-        "{}|{}|-|{}|{}|{}|-|{}|{}|{}|-|{}|{}|-|{}",
+        "{}|{}|-|{}|{}|-|{}|{}|-|{}|{}",
         i18n::t("New Tab"),
         i18n::t("Close Tab"),
-        i18n::t("History"),
-        i18n::t("Downloads"),
         i18n::t("Bookmarks"),
-        i18n::t("Zoom In"),
-        i18n::t("Zoom Out"),
-        i18n::t("Reset Zoom"),
+        i18n::t("Fullscreen"),
         i18n::t("Settings"),
         i18n::t("Developer Tools"),
         i18n::t("About Surf"),
+        i18n::t("Quit"),
     );
     let hamburger_menu = ui_lib::ContextMenu::new(&menu_items);
     btn_menu.set_context_menu(&hamburger_menu);
@@ -3619,6 +3602,9 @@ fn main() {
             fullscreen: false,
             toolbar,
             nav_group,
+            actions,
+            btn_bookmarks,
+            nav_states: None,
             btn_back,
             btn_forward,
             btn_reload,
@@ -3678,13 +3664,13 @@ fn main() {
         .separator()
         .item(3, i18n::t("Quit"), 0)
         .end_menu()
-        .menu(i18n::t("Edit"))
-        .item(10, i18n::t("Cut"), 0)
-        .item(11, i18n::t("Copy"), 0)
-        .item(12, i18n::t("Paste"), 0)
+        .menu(i18n::t("Bookmarks"))
+        .item(10, i18n::t("Add Bookmark"), 0)
+        .item(11, i18n::t("Bookmarks"), 0)
         .end_menu()
         .menu(i18n::t("View"))
         .item(20, i18n::t("Reload"), 0)
+        .item(22, i18n::t("Fullscreen"), 0)
         .separator()
         .item(21, i18n::t("DevTools Console"), 0)
         .end_menu()
@@ -3702,7 +3688,9 @@ fn main() {
                 ui::close_tab(st.active_tab);
             }
             3 => ui_lib::quit(),
-            10 | 11 | 12 => {} // handled by focused control
+            10 => bookmarks::add_current_page(),
+            11 => bookmarks::open_bookmark_manager(),
+            22 => media::fullscreen::toggle(),
             20 => tab::reload(),
             21 => ui::toggle_devtools(),
             30 => tab::go_back(),
@@ -3723,6 +3711,8 @@ fn main() {
         tab::reload();
     });
 
+    st.btn_bookmarks.on_click(|_| bookmarks::open_bookmark_manager());
+
     // Hamburger menu button: open popup on left-click.
     st.btn_menu.on_click(|_| {
         let st = state();
@@ -3737,19 +3727,12 @@ fn main() {
                 let st = state();
                 ui::close_tab(st.active_tab);
             } // Close Tab
-            // 2 = separator
-            3 => {} // History (TODO)
-            4 => {} // Downloads (TODO)
-            5 => bookmarks::open_bookmark_manager(),
-            // 6 = separator
-            7 => {} // Zoom In (TODO)
-            8 => {} // Zoom Out (TODO)
-            9 => {} // Reset Zoom (TODO)
-            // 10 = separator
-            11 => settings::open_settings(),
-            12 => ui::toggle_devtools(), // Developer Tools
-            // 13 = separator
-            14 => ui_lib::show_about(), // About Surf
+            3 => bookmarks::open_bookmark_manager(),
+            4 => media::fullscreen::toggle(),
+            6 => settings::open_settings(),
+            7 => ui::toggle_devtools(),
+            9 => ui_lib::show_about(),
+            10 => ui_lib::quit(),
             _ => {}
         }
     });
@@ -3769,6 +3752,8 @@ fn main() {
     });
 
     // Tab bar: switch tabs when the active segment changes.
+    tab_bar_view.on_new_tab(ui::add_tab);
+    tab_bar_view.on_tab_close(|e| ui::close_tab(e.index as usize));
     tab_bar_view.on_active_changed(|e| {
         ui::switch_tab(e.index as usize);
     });
@@ -3823,10 +3808,13 @@ fn main() {
     win.on_fullscreen_enter(|_| media::fullscreen::changed(true));
     win.on_fullscreen_exit(|_| media::fullscreen::changed(false));
     win.on_key_down(|e| {
-        let mods = e.modifiers;
-        let key = e.keycode;
-        let ctrl = mods & 2 != 0;
-        let shift = mods & 1 != 0;
+        let ctrl = e.ctrl();
+        let shift = e.shift();
+        let key = if ctrl && e.char_code < 128 {
+            (e.char_code as u8).to_ascii_uppercase() as u32
+        } else {
+            e.keycode
+        };
 
         if key == ui_lib::KEY_F11 {
             media::fullscreen::toggle();
@@ -3842,6 +3830,7 @@ fn main() {
         } else if ctrl && key == b'L' as u32 {
             let st = state();
             st.url_field.focus();
+            st.url_field.select_all();
         } else if ctrl && key == b'R' as u32 {
             tab::reload();
         } else if ctrl && shift && key == b'J' as u32 {

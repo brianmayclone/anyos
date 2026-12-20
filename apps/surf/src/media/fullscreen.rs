@@ -1,4 +1,4 @@
-//! Native fullscreen is entered only from the browser's keyboard shortcut.
+//! Native fullscreen is entered only from the browser controls or keyboard shortcut.
 //! Wait for the compositor acknowledgement before moving any surfaces.
 use super::{state, Canvas, Target, VideoEvent, Widget};
 
