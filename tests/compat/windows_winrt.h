@@ -89,6 +89,23 @@ static int test_winrt(void) {
         (*(Check **)factory)[7](factory, NULL, NULL, &result) != 0x80004001 ||
         result != 5 || (*(Release **)factory)[2](factory))
         return 243;
+    Header limited = {1, 46, {0, 0}, L"Windows.ApplicationModel.LimitedAccessFeatures"};
+    static const unsigned limited_id[] = {0x8be612d4, 0x5fbf302b, 0x991a32a6, 0x25893ee4};
+    typedef unsigned (*Request)(void *, void *, void *, void *, void **);
+    typedef unsigned (*Status)(void *, unsigned *);
+    void *feature, *response, *name, *date = &limited;
+    result = 0;
+    if (RoGetActivationFactory(&limited, limited_id, &factory) || !factory ||
+        WindowsCreateString(L"WXE.Test", 8, &feature) ||
+        (*(Request **)factory)[6](factory, NULL, NULL, NULL, &response) != 0x80070057 ||
+        response || (*(Request **)factory)[6](factory, feature, NULL, NULL, &response) ||
+        !response || WindowsDeleteString(feature) || (*(Release **)factory)[2](factory) ||
+        (*(Property **)response)[6](response, &name) ||
+        (*(Status **)response)[7](response, &result) || result != 3 ||
+        (*(Property **)response)[8](response, &date) || date ||
+        (*(Release **)response)[2](response) || WindowsGetStringLen(name) != 8 ||
+        WindowsGetStringRawBuffer(name, NULL)[7] != 't' || WindowsDeleteString(name))
+        return 246;
     RoUninitialize();
     return 0;
 }

@@ -159,7 +159,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -180,9 +180,12 @@ static const Guid iid[] = {
     {0x9e365e57, 0x48b2, 0x4160, {0x95, 0x6f, 0xc7, 0x38, 0x51, 0x20, 0xbb, 0xfc}},
     {0x35, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0x0b110c9c, 0xb95d, 0x4c56, {0xbd, 0x36, 0x6d, 0x65, 0x68, 0x00, 0xd0, 0x6b}},
+    {0x8be612d4, 0x302b, 0x5fbf, {0xa6, 0x32, 0x1a, 0x99, 0xe4, 0x3e, 0x89, 0x25}},
+    {0xd45156a6, 0x1e24, 0x5ddd, {0xab, 0xb4, 0x61, 0x88, 0xab, 0xa4, 0xd5, 0xbf}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 limited_name[] = L"Windows.ApplicationModel.LimitedAccessFeatures";
 static const u16 stage_name[] = L"Windows.Management.Deployment.StagePackageOptions";
 static const u16 uri_name[] = L"Windows.Foundation.Uri";
 static const u16 analytics_name[] = L"Windows.System.Profile.AnalyticsInfo";
@@ -195,6 +198,9 @@ struct Object {
     Object *snapshot;
     Match *item;
 };
+typedef struct { Object base; void *id; } FeatureResult;
+u32 __stdcall WindowsDuplicateString(void *, void **);
+u32 __stdcall WindowsDeleteString(void *);
 static void *const *methods(u32 kind);
 static void free_matches(Match *head) {
     while (head) {
@@ -207,6 +213,8 @@ static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, 
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
+        if (o->kind == FEATURE_RESULT)
+            WindowsDeleteString(((FeatureResult *)o)->id);
         if (o->kind == SEQUENCE)
             free_matches(o->item);
         if (o->snapshot)
@@ -264,6 +272,8 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == LIMITED ? limited_name
+                   : o->kind == FEATURE_RESULT ? L"Windows.ApplicationModel.LimitedAccessFeatureRequestResult"
                    : o->kind == STAGE_FACTORY || o->kind == STAGE_OPTIONS ? stage_name
                    : o->kind == URI_FACTORY || o->kind == URI ? uri_name
                    : o->kind == ANALYTICS ? analytics_name
@@ -285,6 +295,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 }
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof limited_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != limited_name[j]) return UNREGISTERED;
+        if (!which || !supports(LIMITED, which)) return NO_INTERFACE;
+        return make(LIMITED, NULL, NULL, out);
+    }
     if (length == sizeof stage_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != stage_name[j]) return UNREGISTERED;
@@ -582,6 +598,36 @@ static u32 __stdcall family_version(Object *o, void **out) {
     return WindowsCreateString(digits + start, 20 - start, out);
 }
 #include "file_uri.h"
+// WXE has no catalog of limited-access features. Preserve the requested
+// ID for the caller, but never inspect or store tokens or attestations.
+static u32 __stdcall request_feature(Object *o, void *id, void *token, void *attestation, void **out) {
+    (void)o; (void)token; (void)attestation;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!id) return BAD_ARG;
+    FeatureResult *r = malloc(sizeof *r);
+    if (!r) return NOMEM;
+    r->base = (Object){methods(FEATURE_RESULT), 1, FEATURE_RESULT, NULL, NULL};
+    u32 hr = WindowsDuplicateString(id, &r->id);
+    if (hr) { free(r); return hr; }
+    *out = r;
+    return 0;
+}
+static u32 __stdcall feature_id(FeatureResult *r, void **out) {
+    return out ? WindowsDuplicateString(r->id, out) : POINTER;
+}
+static u32 __stdcall feature_status(FeatureResult *r, u32 *out) {
+    (void)r;
+    if (!out) return POINTER;
+    *out = 3; // LimitedAccessFeatureStatus.Unknown
+    return 0;
+}
+static u32 __stdcall feature_removal(FeatureResult *r, void **out) {
+    (void)r;
+    if (!out) return POINTER;
+    *out = NULL;
+    return 0;
+}
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -611,8 +657,11 @@ static void *const *methods(u32 kind) {
         stage_force, stage_set_force, stage_all, stage_set_all, stage_required, stage_set_required,
         stage_inplace, stage_set_inplace, stage_unsigned, stage_set_unsigned
     };
+    static void *const limited[] = {INSPECT, request_feature};
+    static void *const result[] = {INSPECT, feature_id, feature_status, feature_removal};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
-                                         analytics, version, uri_factory, uri, stage_factory, stage};
+                                         analytics, version, uri_factory, uri, stage_factory, stage,
+                                         limited, result};
 #undef INSPECT
     return tables[kind];
 }
