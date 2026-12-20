@@ -5576,6 +5576,7 @@ fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let headers = JsValue::new_object();
         headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
         let reply = super::http::http_request(vm, super::http::RequestOptions {
+            needs_response_headers: true,
             method: String::from("GET"),
             url: url.to_js_string(),
             headers: &headers,

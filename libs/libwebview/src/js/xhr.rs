@@ -217,6 +217,7 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let request = http::prepare_request(
         vm,
         http::RequestOptions {
+            needs_response_headers: get_this_prop(vm, "responseType").to_js_string() == "blob",
             method,
             url,
             body,
@@ -259,14 +260,23 @@ fn complete(vm: &mut Vm, reply: Option<http::Reply>) -> JsValue {
         if get_this_prop(vm, "readyState").to_number() != 2.0 {
             return JsValue::Undefined;
         }
-        if vm.current_this.get_property("responseType").to_js_string() == "arraybuffer" {
-            let buffer = super::fetch::snapshot_buffer(vm, &response.body);
-            set_this_prop(vm, "response", buffer);
-        } else {
-            let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned());
-            set_this_prop(vm, "responseText", text.clone());
-            set_this_prop(vm, "response", text);
-        }
+        let payload = match get_this_prop(vm, "responseType").to_js_string().as_str() {
+            "arraybuffer" => super::fetch::snapshot_buffer(vm, &response.body),
+            "blob" => {
+                let mime = get_this_prop(vm, "_responseHeaders").get_property("content-type");
+                let typ = match mime {
+                    JsValue::String(s) if s.contains('/') => s,
+                    _ => "text/xml".into(),
+                };
+                super::window::make_blob_object(vm, response.body, typ)
+            }
+            _ => {
+                let text = JsValue::String(String::from_utf8_lossy(&response.body).into_owned());
+                set_this_prop(vm, "responseText", text.clone());
+                text
+            }
+        };
+        set_this_prop(vm, "response", payload);
         set_this_prop(vm, "readyState", JsValue::Number(3.0));
         fire_event(vm, "readystatechange");
         if get_this_prop(vm, "readyState").to_number() != 3.0 {

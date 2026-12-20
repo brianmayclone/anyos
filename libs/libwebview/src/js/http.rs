@@ -68,6 +68,7 @@ pub(super) struct RequestOptions<'a> {
     pub mode: &'a str,
     pub include_credentials: bool,
     pub allow_cache: bool,
+    pub needs_response_headers: bool,
 }
 
 pub(super) struct Reply {
@@ -409,7 +410,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         // Never drop custom headers where the full transport is available.
         if let Some(load) = handler
             .load
-            .filter(|_| headers.is_empty() || handler.request.is_none())
+            .filter(|_| (headers.is_empty() && !options.needs_response_headers) || handler.request.is_none())
         {
             let load = if options.allow_cache && headers.is_empty() {
                 handler.cached.unwrap_or(load)
@@ -615,6 +616,34 @@ mod tests {
         let win = runtime.engine.vm().get_global("window");
         assert!(win.get_property("xhrBytes").to_boolean());
         assert!(win.get_property("fetchBytes").to_boolean());
+    }
+
+    #[test]
+    fn xhr_blob_preserves_filtered_mime_and_bytes_in_load_handler() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_same_origin_get(base, |_| panic!("Blob XHR needs response headers"));
+        runtime.set_script_transport(base, |_| Some(ScriptResponse {
+            status: 200,
+            body: vec![0, 0x80, 0xff, 65],
+            headers: vec![("Content-Type".into(), "VIDEO/WEBM".into())],
+            ..ScriptResponse::default()
+        }));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const x = new XMLHttpRequest();
+            x.open("GET", "/clip");
+            x.responseType = "blob";
+            x.onload = () => {
+                const b = x.response;
+                window.meta = [b instanceof Blob,b.size,b.type].join("/");
+                b.arrayBuffer().then(a => window.binary = new Uint8Array(a)[2]);
+            };
+            x.send();
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("meta").to_js_string(), "true/4/video/webm");
+        assert_eq!(win.get_property("binary").to_number(), 255.);
     }
 
     #[test]

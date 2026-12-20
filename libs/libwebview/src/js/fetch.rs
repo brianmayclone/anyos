@@ -63,6 +63,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let request = http::prepare_request(
         vm,
         http::RequestOptions {
+            needs_response_headers: false,
             method,
             url,
             body,
