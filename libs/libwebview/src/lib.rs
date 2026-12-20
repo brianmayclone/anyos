@@ -198,6 +198,19 @@ impl JsExecutionState {
             .tick_with_budget(&self.dom, delta_ms, callback_budget)
     }
 
+    /// Route server-sent events through the detached document and JS realm.
+    pub fn event_source_opened(&mut self, id: u64) {
+        self.runtime.event_source_opened(&self.dom, id);
+    }
+
+    pub fn event_source_bytes(&mut self, id: u64, bytes: &[u8]) {
+        self.runtime.event_source_bytes(&self.dom, id, bytes);
+    }
+
+    pub fn event_source_error(&mut self, id: u64, retry: bool) {
+        self.runtime.event_source_error(&self.dom, id, retry);
+    }
+
     /// Process up to six additional short HTTP completions on a detached
     /// worker before handing the document back to layout.
     pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
@@ -6218,6 +6231,30 @@ impl WebView {
     /// Access the JS runtime (e.g. for evaluating additional scripts or reading console).
     pub fn js_runtime(&mut self) -> &mut js::JsRuntime {
         &mut self.js_runtime
+    }
+
+    /// Deliver a server-sent event stream notification in the document context.
+    pub fn event_source_opened(&mut self, id: u64) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_opened(dom, id))
+    }
+
+    pub fn event_source_bytes(&mut self, id: u64, bytes: &[u8]) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_bytes(dom, id, bytes))
+    }
+
+    pub fn event_source_error(&mut self, id: u64, retry: bool) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_error(dom, id, retry))
+    }
+
+    fn deliver_event_source(&mut self, deliver: impl FnOnce(&mut js::JsRuntime, &dom::Dom)) -> bool {
+        let Some(mut dom) = self.dom_val.take() else { return false; };
+        deliver(&mut self.js_runtime, &dom);
+        let changed = !self.js_runtime.mutations.is_empty();
+        if changed {
+            self.flush_pending_mutations(&mut dom);
+        }
+        self.dom_val = Some(dom);
+        changed
     }
 
     /// Get console output from JavaScript execution.

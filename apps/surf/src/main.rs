@@ -71,6 +71,7 @@ mod deflate {
 mod devtools;
 mod http;
 mod js_worker;
+mod event_source;
 mod net_worker;
 mod resources;
 mod svg_sprites;
@@ -300,6 +301,8 @@ struct AppState {
     conn_pool: http::ConnPool,
     /// All live WebSocket connections across all tabs.
     ws_connections: Vec<ws::WsConn>,
+    event_streams: Vec<event_source::Stream>,
+    event_stream_timer: u32,
     /// Timer ID for the WebSocket poll loop (0 = not running).
     ws_poll_timer: u32,
     /// Timer ID for the CSS animation tick (0 = not running).
@@ -371,6 +374,7 @@ pub(crate) fn state() -> &'static mut AppState {
 /// Called after each `set_html` invocation so that WebSocket constructors
 /// executed by page scripts are immediately connected.
 pub(crate) fn connect_pending_ws(tab_idx: usize) {
+    event_source::connect_pending(tab_idx);
     let st = state();
     let connects = st.tabs[tab_idx].webview.js_runtime().take_ws_connects();
     if connects.is_empty() {
@@ -1026,7 +1030,17 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
                 result.state,
                 result.exec_ms,
                 result.generation,
-                fired,
+                Some(fired),
+            );
+            return;
+        }
+        js_worker::JsWorkerResultKind::EventSource => {
+            finish_js_timer_job(
+                result.tab_index,
+                result.state,
+                result.exec_ms,
+                result.generation,
+                None,
             );
             return;
         }
@@ -1125,7 +1139,7 @@ fn finish_js_timer_job(
     state_value: libwebview::JsExecutionState,
     exec_ms: u32,
     generation: u32,
-    fired: usize,
+    fired: Option<usize>,
 ) {
     let visual_only = state_value.has_only_visual_style_updates();
     let changed;
@@ -1147,7 +1161,7 @@ fn finish_js_timer_job(
         crate::surf_log!(
             "[surf-perf] finished JS timer job: tab={} fired={} exec_ms={}",
             tab_index,
-            fired,
+            fired.unwrap_or(0),
             exec_ms
         );
     }
@@ -1157,8 +1171,10 @@ fn finish_js_timer_job(
     if drain_js_navigation_for_tab(tab_index) {
         return;
     }
-    if let Some(tab) = state().tabs.get_mut(tab_index) {
-        tab.timer_clock.complete(changed, fired);
+    if let Some(fired) = fired {
+        if let Some(tab) = state().tabs.get_mut(tab_index) {
+            tab.timer_clock.complete(changed, fired);
+        }
     }
     resume_viewport_after_js(tab_index);
     if changed {
@@ -1428,6 +1444,10 @@ fn run_js_worker_request_inline(mut req: js_worker::JsWorkerRequest) {
                 label,
                 script_label,
             }
+        }
+        js_worker::JsWorkerJob::EventSource { id, notices } => {
+            js_worker::run_event_source_job(&mut req.state, id, notices, &req.cancelled);
+            js_worker::JsWorkerResultKind::EventSource
         }
         js_worker::JsWorkerJob::Timer {
             delta_ms,
@@ -3693,6 +3713,8 @@ fn main() {
             },
             conn_pool: http::ConnPool::new(),
             ws_connections: Vec::new(),
+            event_streams: Vec::new(),
+            event_stream_timer: 0,
             ws_poll_timer: 0,
             anim_timer: 0,
             net_poll_timer: 0,
