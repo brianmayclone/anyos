@@ -595,6 +595,16 @@ void wxe_bind_icon(uintptr_t window, uintptr_t icon) {
         display_icon(window, icon);
 }
 #else
+// Dialog icon resources are shared HICONs. Transfer a copy of the
+// decoded pixels while holding a reference to the source image.
+void wxe_static_icon(u32 child, u32 instance, u32 id) {
+    u32 handle = LoadIconW(instance, (const u16 *)(uintptr_t)id);
+    Icon *image = handle ? acquire(handle) : NULL;
+    if (image) {
+        wxe_call(0x160, child, image->width, image->height, U(image->pixels));
+        release(image);
+    }
+}
 static u32 owner, class_icon, window_icons[2];
 void bind_class_icon(u32 window, u32 icon) {
     owner = window;

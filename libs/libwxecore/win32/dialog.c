@@ -51,6 +51,7 @@ static u16 WxeLookupClassW(const u16 *key, Handle instance) {
     return wxe_call(0x15d, U(key), instance, 0, 0);
 }
 #include "class_fields.h"
+extern void wxe_static_icon(u32 child, u32 instance, u32 id);
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
@@ -427,11 +428,16 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
+        int width = MulDiv(i->w, unit, 8), height = MulDiv(i->h, unit, 8);
+        if (i->icon_id && !(i->style & 0x40)) // SS_REALSIZECONTROL
+            width = height = 32;
         u32 child = create_window(1, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
-                                  MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), MulDiv(i->w, unit, 8),
-                                  MulDiv(i->h, unit, 8), window, i->id, instance, 0);
+                                  MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), width, height,
+                                  window, i->id, instance, 0);
         if (!child)
             return -1;
+        if (i->icon_id)
+            wxe_static_icon(child, instance, i->icon_id);
         if ((i->style & 0x18010000) == 0x10010000 && !focus)
             focus = child;
         if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))

@@ -729,9 +729,11 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
-            CONTROL_PIXELS if child.kind == CUSTOM_CHILD || (child.kind == BUTTON && child.button_type == 11) => {
-                // Commit only complete frames from owner-drawn buttons or
-                // registered child windows. Retain the native input target.
+            CONTROL_PIXELS if child.kind == CUSTOM_CHILD
+                || (child.kind == BUTTON && child.button_type == 11)
+                || (child.kind == STATIC && child.button_type == 3) => {
+                // GDI surfaces use BGRX. SS_ICON supplies an ARGB image
+                // with transparency, including the legacy AND mask.
                 let bytes = cmd.read_bytes(&mut self.buf)?;
                 let count = a.checked_mul(b)? as usize;
                 if count == 0 || count > 1024 * 1024 || c.checked_add(d)? > b
@@ -748,7 +750,7 @@ impl Controls {
                     return None;
                 }
                 pixels.extend(bytes.chunks_exact(4).map(|p| {
-                    u32::from_le_bytes([p[0], p[1], p[2], 255])
+                    u32::from_le_bytes([p[0], p[1], p[2], if child.kind == STATIC { p[3] } else { 255 }])
                 }));
                 if pixels.len() == count {
                     child.present(pixels, a, b);

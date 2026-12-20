@@ -9,6 +9,9 @@ typedef struct {
 typedef struct {
     const u16 *class_name, *title;
     u32 style, extended, id;
+#ifdef _M_IX86
+    u32 icon_id;
+#endif
     int x, y, w, h;
 } Item;
 typedef struct {
@@ -107,6 +110,9 @@ static int parse(Reader r, Template *t) {
             i->class_name = classes[k];
         }
         i->title = field(&r);
+#ifdef _M_IX86
+        i->icon_id = 0;
+#endif
         if ((uintptr_t)i->title <= 65535) {
 #ifdef _M_X64
             // anyUI static controls render text. Use the native font's
@@ -121,7 +127,15 @@ static int parse(Reader r, Template *t) {
             if (i->class_name[6]) return 0;
             i->title = symbols[index];
 #else
-            return 0;
+            if (r.bad || !i->title) return 0;
+            for (unsigned k = 0; k < 6; ++k)
+                if ((i->class_name[k] | 32) != (L"static"[k] | 32)) return 0;
+            if (i->class_name[6]) return 0;
+            // Keep ordinals away from the string marshaler. The control
+            // receives the resource after it has a native child handle.
+            if ((i->style & 31) != 3) return 0;
+            i->icon_id = (u32)(uintptr_t)i->title;
+            i->title = L"";
 #endif
         }
         u32 extra = word(&r);
