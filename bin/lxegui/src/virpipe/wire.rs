@@ -9,14 +9,17 @@ pub const UNREF: u32 = 3;
 pub const GET: u32 = 4;
 pub const PUT: u32 = 5;
 pub const SUBMIT: u32 = 6;
-const MAX_BATCH_WORDS: usize = 65_536;
+// Mesa can append state packets beyond the nominal 64K-word command
+// buffer. A batch can span several submits, each bounded by the device.
+const MAX_SUBMIT_WORDS: usize = 65_536;
+const MAX_BATCH_WORDS: usize = 2 * MAX_SUBMIT_WORDS;
 // Older kernels expose no limit query and reserve a 32-byte Submit3d header.
 pub const LEGACY_WORDS: usize = (64 * 1024 - 32) / 4;
 
 pub fn submit_limit(reported: u32) -> usize {
     match reported as usize {
         0 => LEGACY_WORDS,
-        n => n.min(MAX_BATCH_WORDS),
+        n => n.min(MAX_SUBMIT_WORDS),
     }
 }
 pub const WAIT: u32 = 7;
@@ -341,8 +344,19 @@ pub fn transfer_fits(
     true
 }
 
+/// BC1..BC5 and their sRGB variants store one 4x4 block per 8 or 16 bytes.
+/// Buffers remain byte-addressed even with a typed resource format.
+pub fn bc_bytes(target: u32, format: u32) -> Option<u32> {
+    if target == 0 { return None; }
+    match format {
+        105 | 106 | 109 | 110 | 113 | 114 => Some(8),
+        107 | 108 | 111 | 112 | 115 | 116 => Some(16),
+        _ => None,
+    }
+}
+
 /// Build complete RESOURCE_INLINE_WRITE packets, including subresources and
-/// partial rows. The kernel accepts at most 16,384 words per submission.
+/// partial rows. Keep packets small enough for the legacy submit buffer.
 pub fn upload_region(
     id: u32,
     level: u32,
@@ -351,16 +365,37 @@ pub fn upload_region(
     pitch: u32,
     texel: u32,
     data: &[u8],
+    submit: impl FnMut(&[u32]) -> bool,
+) -> Result<()> {
+    upload_blocks(id, level, [x, y, z], [width, height], pitch, texel, 1, data, submit)
+}
+
+/// Source strides are in bytes per block row. VirGL boxes still use pixels,
+/// including for mip tails smaller than one compression block.
+pub fn upload_blocks(
+    id: u32,
+    level: u32,
+    [x, y, z]: [u32; 3],
+    [pixels, lines]: [u32; 2],
+    pitch: u32,
+    texel: u32,
+    block: u32,
+    data: &[u8],
     mut submit: impl FnMut(&[u32]) -> bool,
 ) -> Result<()> {
     const LIMIT: u32 = 48 * 1024;
+    if !matches!(block, 1 | 4) || x % block != 0 || y % block != 0 {
+        return Err("invalid block alignment");
+    }
+    let width = pixels.div_ceil(block);
+    let height = lines.div_ceil(block);
     if !(1..=16).contains(&texel)
         || width == 0
         || height == 0
         || width.checked_mul(texel).is_none_or(|n| n > pitch)
         || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
-        || x.checked_add(width).is_none()
-        || y.checked_add(height).is_none()
+        || x.checked_add(pixels).is_none()
+        || y.checked_add(lines).is_none()
     {
         return Err("invalid inline transfer");
     }
@@ -379,11 +414,11 @@ pub fn upload_region(
                 0,
                 stride,
                 len,
-                x + left,
-                y + top,
+                x + left * block,
+                y + top * block,
                 z,
-                w,
-                h,
+                (pixels - left * block).min(w.saturating_mul(block)),
+                (lines - top * block).min(h.saturating_mul(block)),
                 1,
             ]);
             cmd.resize(12 + len.div_ceil(4) as usize, 0u32);

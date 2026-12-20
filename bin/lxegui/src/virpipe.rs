@@ -42,7 +42,9 @@ pub struct Server {
 // A Chromium GPU process may probe GL while the toolkit keeps its Mesa
 // descriptor open. Never wait for an unrelated X11 display to disconnect.
 const MAX_CLIENTS: u8 = 8;
-const SHARED_BUDGET: u64 = 128 << 20;
+// Large scenes keep many mip chains resident. Bound aggregate mappings per
+// stream separately from the 32 MiB limit on individual shared objects.
+const SHARED_BUDGET: u64 = 512 << 20;
 
 struct Client {
     client: LxeStream,
@@ -410,8 +412,11 @@ impl Client {
         };
         let res = self.resources.get(&id).ok_or("unknown shared resource")?;
         let (fd, capacity) = res.shared.ok_or("missing shared buffer")?;
-        let texel = gpu::virgl_texel_bytes(res.target, res.format)
-            .ok_or("unsupported VirGL transfer format")?;
+        let (cols, rows, texel) = match bc_bytes(res.target, res.format) {
+            Some(bytes) if op == PUT2 => (w.div_ceil(4), h.div_ceil(4), bytes),
+            _ => (w, h, gpu::virgl_texel_bytes(res.target, res.format)
+                .ok_or("unsupported VirGL transfer format")?),
+        };
         let size = if op == GET2 && res.bind & ((1 << 7) | (1 << 18)) != 0
             && level == 0 && z == 0 && d == 1 && h > 1
         {
@@ -420,7 +425,7 @@ impl Client {
             size
         };
         let (pitch, row_bytes, span) =
-            shared_rows(capacity, offset, size, w, h, texel).ok_or("invalid shared range")?;
+            shared_rows(capacity, offset, size, cols, rows, texel).ok_or("invalid shared range")?;
         let args = [id, level, pitch, 0, x, y, z, w, h, d, size];
         if fs::lseek(fd, offset as i32, 0) != offset {
             return Err("shared buffer seek failed");
@@ -481,6 +486,16 @@ impl Client {
             )
         {
             return Err("invalid transfer bounds");
+        }
+        if let Some(bytes) = bc_bytes(res.target, res.format) {
+            if op != PUT || (w % 4 != 0 && x + w != (res.w >> level).max(1))
+                || (h % 4 != 0 && y + h != (res.h >> level).max(1))
+            {
+                return Err("unsupported compressed texture region");
+            }
+            let pitch = if stride == 0 { w.div_ceil(4) * bytes } else { stride };
+            return upload_blocks(res.id, level, [x, y, z], [w, h], pitch, bytes, 4, data,
+                |cmd| gpu::gpu_3d_submit(cmd) == 0);
         }
         let texel = gpu::virgl_texel_bytes(res.target, res.format)
             .ok_or("unsupported VirGL transfer format")?;

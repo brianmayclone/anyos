@@ -346,12 +346,12 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
     let mut batch = vec![1 << 16 | 29, 1, 1 << 16 | 28, 1];
     batch.resize(16375, 0);
     batch.extend_from_slice(&[1 << 16 | 28, 1]);
-    batch.resize(65536, 0);
+    batch.resize(65562, 0);
     let mut stream = bytes(&[batch.len() as u32, SUBMIT]);
     stream.extend(bytes(&batch));
     assert_eq!(frame(&stream[..stream.len() - 1]), Ok(None));
     assert_eq!(frame(&stream), Ok(Some((SUBMIT, stream.len()))));
-    assert!(frame(&bytes(&[65537, SUBMIT])).is_err());
+    assert!(frame(&bytes(&[131073, SUBMIT])).is_err());
     relocate(&mut batch, LEGACY_WORDS, Some).unwrap();
     scope_contexts(&mut batch, 3, &mut Default::default()).unwrap();
     let mut sizes = Vec::new();
@@ -362,7 +362,7 @@ fn large_submit_uses_whole_packets_and_preserves_order() {
         true
     })
     .unwrap();
-    assert_eq!(sizes, [16375, 16376, 16376, 16376, 33]);
+    assert_eq!(sizes, [16375, 16376, 16376, 16376, 59]);
     assert_eq!(result, batch);
     let mut calls = 0;
     assert!(submit_batch(&batch, LEGACY_WORDS, |_| {
@@ -449,4 +449,42 @@ fn shared_display_reads_use_the_packed_mapping_stride() {
     assert_eq!(display_read_size(1345, 4, [0, 0], 760, 1, 4134400), None);
     assert_eq!(display_read_size(1345, 4, [0, 0], 760, 0, 4134401), None);
     assert_eq!(display_read_size(u32::MAX, 4, [0, 0], 760, 0, 0), None);
+}
+
+#[test]
+fn bc_upload_keeps_pixel_boxes_and_block_row_pitch() {
+    assert_eq!(bc_bytes(0, 105), None);
+    assert_eq!(bc_bytes(2, 104), None);
+    for (format, w, h, block_bytes) in [
+        (105, 2048u32, 1024u32, 8),
+        (108, 16383, 9, 16),
+        (109, 2, 1, 8),
+        (115, 1, 1, 16),
+    ] {
+        assert_eq!(bc_bytes(2, format), Some(block_bytes));
+        let stride = w.div_ceil(4) * block_bytes;
+        let size = stride * h.div_ceil(4);
+        let src: Vec<_> = (0..size).map(|p| (p % 251) as u8).collect();
+        let mut got = vec![0; src.len()];
+        let mut total = 0;
+        upload_blocks(23, 1, [4, 8, 0], [w, h], stride, block_bytes, 4, &src, |cmd| {
+            assert_eq!(cmd[6] % 4, 0);
+            assert_eq!(cmd[7] % 4, 0);
+            assert!(cmd[6] + cmd[9] <= w + 4 && cmd[7] + cmd[10] <= h + 8);
+            assert_eq!(cmd[4], cmd[9].div_ceil(4) * block_bytes);
+            assert_eq!(cmd[5], cmd[4] * cmd[10].div_ceil(4));
+            assert!(cmd[5] <= 48 * 1024);
+            for (row, line) in bytes(&cmd[12..]).chunks_exact(cmd[4] as usize).enumerate() {
+                let pos = (((cmd[7] - 8) / 4 + row as u32) * stride
+                    + (cmd[6] - 4) / 4 * block_bytes) as usize;
+                got[pos..pos + line.len()].copy_from_slice(line);
+            }
+            total += cmd[5];
+            true
+        }).unwrap();
+        assert_eq!(total, size);
+        assert_eq!(src, got);
+    }
+    assert!(upload_blocks(1, 0, [1, 0, 0], [4, 4], 8, 8, 4, &[0; 8], |_| panic!()).is_err());
+    assert!(upload_blocks(1, 0, [0; 3], [4, 4], 8, 8, 4, &[0; 7], |_| panic!()).is_err());
 }
