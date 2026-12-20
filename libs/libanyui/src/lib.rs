@@ -842,17 +842,39 @@ pub extern "C" fn anyui_create_control(kind: u32, text: *const u8, text_len: u32
 #[no_mangle]
 pub extern "C" fn anyui_add_child(parent: ControlId, child: ControlId) {
     let st = state();
-    // Set parent on child
-    if let Some(c) = st.controls.iter_mut().find(|c| c.id() == child) {
-        c.set_parent(parent);
+    let Some(index) = control::find_idx(&st.controls, child) else { return };
+    let Some(destination) = control::find_idx(&st.controls, parent) else { return };
+    let old = st.controls[index].parent_id();
+    if old == parent || child == parent {
+        return;
     }
-    // Add to parent's children list
-    if let Some(p) = st.controls.iter_mut().find(|c| c.id() == parent) {
-        // A newly created control already starts dirty. Attaching it to a
-        // live window must schedule the scan even without a dirty transition.
-        st.needs_repaint = true;
-        p.add_child(child);
+    // A standalone leaf cannot already contain the destination. For a
+    // subtree, reject cycles before disconnecting it from the old parent.
+    if !st.controls[index].base().children.is_empty() {
+        let mut up = destination;
+        let mut remaining = st.controls.len();
+        loop {
+            if remaining == 0 { return; }
+            remaining -= 1;
+            let ancestor = st.controls[up].parent_id();
+            if ancestor == child {
+                return;
+            }
+            if ancestor == 0 {
+                break;
+            }
+            let Some(next) = control::find_idx(&st.controls, ancestor) else { return };
+            up = next;
+        }
     }
+    if let Some(previous) = control::find_idx(&st.controls, old) {
+        st.controls[previous].remove_child(child);
+        invalidate_removed_children(st, old);
+    }
+    st.controls[index].set_parent(parent);
+    st.controls[index].base_mut().dirty = true;
+    st.controls[destination].add_child(child);
+    st.needs_repaint = true;
     mark_needs_layout();
 }
 

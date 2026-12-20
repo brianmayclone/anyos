@@ -16,6 +16,10 @@ API int EnumChildWindows(H, Enumerator, H);
 API H ChildWindowFromPoint(H, uint64_t);
 API H WindowFromPoint(uint64_t);
 API int ClientToScreen(H, int *);
+API H SetParent(H, H);
+API H GetParent(H);
+API H GetFocus(void);
+API H SetFocus(H);
 API H ChildWindowFromPointEx(H, uint64_t, U);
 API int EnumWindows(Enumerator, H);
 API int EnumThreadWindows(U, Enumerator, H);
@@ -111,7 +115,7 @@ void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"PaintTest", 0};
     U atom = RegisterClassExW(wc);
-    H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 0, 0, 320, 100, 0, 0, module, 0);
+    H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
     host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
@@ -169,6 +173,15 @@ void mainCRTStartup(void) {
         if (paints != i)
             ExitProcess(7);
     }
+    // Paint the parent for the first time after the red child. Its blue
+    // frame should surround the child, never obscure the child pixels.
+    if (!MoveWindow(child, 5, 6, 160, 54, 1)) ExitProcess(24);
+    H blue = CreateSolidBrush(0xff0000);
+    int parent_rect[4] = {0, 0, 200, 80};
+    dc = GetDC(host);
+    if (!dc || !blue || !FillRect(dc, parent_rect, blue) ||
+        !DeleteObject(blue) || !ReleaseDC(host, dc)) ExitProcess(25);
+    Sleep(2000);
     for (U i = 0; i < 100 && GetActiveWindow() != root; ++i) Sleep(10);
     if (GetActiveWindow() != root || SetActiveWindow(root) != root ||
         SetActiveWindow(child) || GetLastError() != 1400 ||
@@ -188,6 +201,25 @@ void mainCRTStartup(void) {
         !EnumChildWindows(root, enumerate, 2) || seen != 6 ||
         !EnumChildWindows(host, enumerate, replacement) || seen != 7)
         ExitProcess(15);
+    // Transfer an older child to a newer sibling. Its original parent
+    // must no longer own it, including after destruction.
+    H panel = CreateWindowExW(0, atom, NULL, 0x50000000, 220, 10, 90, 75,
+                             root, 101, module, 0);
+    int from[2] = {0, 0}, to[2] = {0, 0};
+    SetFocus(replacement);
+    if (!panel || GetFocus() != replacement || !ClientToScreen(replacement, from) ||
+        SetParent(replacement, panel) != host || GetParent(replacement) != panel ||
+        !ClientToScreen(replacement, to) || from[0] != to[0] || from[1] != to[1] ||
+        SetParent(panel, replacement) || GetParent(panel) != root ||
+        !DestroyWindow(host) || GetFocus() != replacement ||
+        !MoveWindow(replacement, 4, 5, 70, 32, 1)) ExitProcess(26);
+    dc = GetDC(replacement);
+    H green = CreateSolidBrush(0xff00);
+    if (!dc || !green || !FillRect(dc, parent_rect, green) || !DeleteObject(green) ||
+        !ReleaseDC(replacement, dc)) ExitProcess(27);
+    Sleep(2000);
+    if (!DestroyWindow(panel) || GetParent(replacement) || GetFocus() == replacement ||
+        GetDC(replacement)) ExitProcess(28);
     DestroyWindow(root);
     ExitProcess(0);
 }

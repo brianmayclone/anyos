@@ -54,15 +54,21 @@ struct Child {
 }
 
 impl Child {
-    fn present(&mut self, pixels: &[u32], width: u32, height: u32) {
+    // Reserve the backing image before attaching nested HWNDs. The native
+    // view paints in insertion order, even when the parent draws last.
+    fn backing_view(&mut self) -> ui::ImageView {
         let ctrl = &self.ctrl;
-        let (w, h) = ctrl.get_size();
-        let face = self.face.get_or_insert_with(|| {
-            let view = ui::ImageView::new(w, h);
+        *self.face.get_or_insert_with(|| {
+            let view = ui::ImageView::new(0, 0);
             view.set_scale_mode(ui::SCALE_STRETCH);
             ctrl.add_child(view.id());
             view
-        });
+        })
+    }
+
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32) {
+        let (w, h) = self.ctrl.get_size();
+        let face = self.backing_view();
         face.set_size(w, h);
         face.set_pixels(pixels, width, height);
     }
@@ -437,8 +443,11 @@ impl Controls {
                 }
                 let parent = self
                     .children
-                    .iter()
+                    .iter_mut()
                     .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
+                if parent.kind == CUSTOM_CHILD {
+                    parent.backing_view();
+                }
                 Some(ui::View::from_id(parent.ctrl.id()))
             };
             let mut combo = None;
@@ -597,6 +606,43 @@ impl Controls {
             }
         }
         let idx = self.children.iter().position(|ch| ch.hwnd == target)?;
+        if op == REPARENT_CHILD {
+            if self.children[idx].kind != CUSTOM_CHILD {
+                return None;
+            }
+            if self.children[idx].parent == a {
+                return Some(1);
+            }
+            // Validate the entire chain before passing control IDs to anyUI.
+            let mut up = a;
+            for _ in 0..CONTROL_LIMIT {
+                if up == target {
+                    return None;
+                }
+                if up == self.parent {
+                    break;
+                }
+                up = self.children.iter().find(|c| c.hwnd == up && c.kind == CUSTOM_CHILD)?.parent;
+            }
+            if up != self.parent {
+                return None;
+            }
+            let ctrl = self.children[idx].ctrl;
+            let (x, y) = ctrl.get_abs_position();
+            let (px, py) = if a == self.parent {
+                win.add(&ctrl);
+                (0, 0)
+            } else {
+                let parent = self.children.iter_mut().find(|c| c.hwnd == a)?;
+                parent.backing_view();
+                parent.ctrl.add_child(ctrl.id());
+                parent.ctrl.get_abs_position()
+            };
+            ctrl.set_position(x.saturating_sub(px), y.saturating_sub(py));
+            self.children[idx].parent = a;
+            self.children[idx].z_order = self.children.iter().map(|c| c.z_order).max().unwrap_or(0) + 1;
+            return Some(1);
+        }
         if op == WINDOW_DPI {
             return Some(dpi::scale_size(96, scale));
         }
@@ -989,6 +1035,9 @@ impl Controls {
                         ctrl.set_size(size(c), child.tab_height.min(TAB_ROW_HEIGHT));
                     } else {
                         ctrl.set_size(size(c), size(d));
+                        if let Some(face) = &child.face {
+                            face.set_size(size(c), size(d));
+                        }
                     }
                     if let Some(links) = &mut child.links {
                         links.render(ctrl, target, surface);
@@ -1001,17 +1050,24 @@ impl Controls {
             }
             DESTROY => {
                 ctrl.remove();
-                // Native views own all descendants. Retire their HWNDs in
-                // parent-first insertion order, even after slot reuse.
+                // A reparented child may be older than its parent.
                 let base = self.control_base;
                 let mut removed = [false; CONTROL_LIMIT as usize];
-                self.children.retain(|ch| {
-                    let parent = ch.parent.wrapping_sub(base) as usize;
-                    let drop = ch.hwnd == target || removed.get(parent) == Some(&true);
-                    removed[(ch.hwnd - base) as usize] = drop;
-                    !drop
-                });
+                removed[(target - base) as usize] = true;
+                loop {
+                    let mut changed = false;
+                    for ch in &self.children {
+                        let slot = (ch.hwnd - base) as usize;
+                        let parent = ch.parent.wrapping_sub(base) as usize;
+                        if !removed[slot] && removed.get(parent) == Some(&true) {
+                            removed[slot] = true;
+                            changed = true;
+                        }
+                    }
+                    if !changed { break; }
+                }
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
+                self.children.retain(|ch| !gone(ch.hwnd));
                 self.tools.retain(|tool| {
                     if gone(tool.target) {
                         return false;

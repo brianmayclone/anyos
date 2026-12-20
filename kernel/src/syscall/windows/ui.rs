@@ -2129,6 +2129,43 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     let surface = unsafe { &*(s.address as *const Surface) };
+    if nr == REPARENT_CHILD {
+        // A registered child belongs to one native host. Keep both HWNDs
+        // in that host and validate ancestry independently of the PE.
+        let is_child = |h: u64| h.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64;
+        if !is_child(arg) || !(is_child(regs.rdx) || regs.rdx == u64::from(s.shm)) {
+            return 0;
+        }
+        let valid = desktop(pd, |d| {
+            let lookup = |h| d.children.iter().find(|c| c.owner == s.owner && c.hwnd as u64 == h);
+            if lookup(arg).is_none() {
+                return false;
+            }
+            let mut up = regs.rdx;
+            for _ in 0..CONTROL_LIMIT {
+                if up == s.shm as u64 {
+                    return true;
+                }
+                if up == arg || !is_child(up) {
+                    return false;
+                }
+                let Some(parent) = lookup(up) else { return false };
+                up = parent.creation[3];
+            }
+            false
+        });
+        if valid != Some(true)
+            || request(surface, arg as u32, nr, &[regs.rdx as u32], "") != Some(1)
+        {
+            return 0;
+        }
+        return desktop(pd, |d| {
+            let Some(child) = d.children.iter_mut().find(|c| c.owner == s.owner && c.hwnd as u64 == arg)
+            else { return 0 };
+            child.creation[3] = regs.rdx;
+            1
+        }).unwrap_or(0);
+    }
     if matches!(nr, GET_WINDOW | CREATE_PROC | DESTROY | PROCEDURE | WINDOW_CLASS_ATOM) {
         let handle = if nr == PROCEDURE { read_user_u64(arg).unwrap_or(0) } else { arg };
         if handle.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 {
@@ -2143,19 +2180,29 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                         if request(surface, child.hwnd, DESTROY, &[], "") != Some(1) {
                             return 0;
                         }
-                        // Children are appended after their parent. Retire the entire
-                        // subtree in creation order before dispatching WM_DESTROY.
+                        // SetParent can move an older child under a newer parent.
+                        // Resolve the subtree before retiring any of its HWNDs.
                         desktop(pd, |d| {
                             let mut removed = [false; CONTROL_LIMIT as usize];
                             removed[(child.hwnd - s.control_base) as usize] = true;
+                            loop {
+                                let mut changed = false;
+                                for c in &d.children {
+                                    let slot = c.hwnd.wrapping_sub(s.control_base) as usize;
+                                    let parent = (c.creation[3] as u32).wrapping_sub(s.control_base) as usize;
+                                    if c.owner == s.owner && slot < removed.len() && !removed[slot]
+                                        && removed.get(parent) == Some(&true)
+                                    {
+                                        removed[slot] = true;
+                                        changed = true;
+                                    }
+                                }
+                                if !changed { break; }
+                            }
                             d.children.retain(|c| {
                                 let slot = c.hwnd.wrapping_sub(s.control_base) as usize;
                                 if c.owner != s.owner || slot >= removed.len() {
                                     return true;
-                                }
-                                let parent = (c.creation[3] as u32).wrapping_sub(s.control_base) as usize;
-                                if removed.get(parent) == Some(&true) {
-                                    removed[slot] = true;
                                 }
                                 if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]

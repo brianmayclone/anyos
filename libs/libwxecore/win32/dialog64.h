@@ -3,6 +3,7 @@
 // Keep callbacks in the caller's thread and never hold the queue lock
 // across a dialog procedure or a round trip to anyUI.
 DISPATCH_IMPORT uintptr_t WxeGetParent(uintptr_t);
+DISPATCH_IMPORT int WxeReparentChild(uintptr_t, uintptr_t);
 
 uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
     enter();
@@ -13,8 +14,8 @@ uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
     return managed ? parent : WxeGetParent(h);
 }
 
-// Registered classes maintain their hierarchy in this process. Widget
-// transfers between native anyUI surfaces require host-side support.
+// Registered child windows share the native host of their root. Make
+// the native change first, without holding the process queue lock.
 uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     if (parent == 1) parent = 0;
     enter();
@@ -42,6 +43,17 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     }
     uintptr_t old = b->child_of ? b->child_of :
                     (b->style & 0x40000000 || b->parent == UINTPTR_MAX - 2) ? b->parent : 1;
+    if (b->proc && h >= 0x40000000 && h < 0x7ffe0000 && old != parent) {
+        u32 serial = b->serial;
+        leave();
+        if (!WxeReparentChild(h, parent)) return fail(50);
+        enter();
+        b = binding(h);
+        if (!b || b->serial != serial) {
+            leave();
+            return fail(1400);
+        }
+    }
     if (b->proc) {
         b->parent = parent;
         b->child_of = parent;

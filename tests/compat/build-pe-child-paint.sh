@@ -14,7 +14,7 @@ imports() {
 }
 imports kernel32 GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
-    AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint \
+    AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
     ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW DispatchMessageW BeginPaint EndPaint FillRect
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject

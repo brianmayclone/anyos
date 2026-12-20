@@ -441,6 +441,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:class:atom" => raw_syscall_stub(libwxeui::WINDOW_CLASS_ATOM),
         "wxe-ui:tray:notify" => raw_syscall_stub(libwxeui::NOTIFY_ICON),
         "wxe-ui:control:pixels" => raw_syscall_stub(libwxeui::CONTROL_PIXELS),
+        "wxe-ui:control:reparent" => raw_syscall_stub(libwxeui::REPARENT_CHILD),
         "wxe-ui:control:font" => raw_syscall_stub(libwxeui::FONT_SIZE),
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
         "wxe-ui:window:progress" => raw_syscall_stub(libwxeui::WINDOW_PROGRESS),
