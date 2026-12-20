@@ -17,6 +17,7 @@ pub fn start(app: &mut App) {
     let mode = if app.ports_expert { app.ports_mode } else { 0 };
     let tcp: Vec<u16> = match mode {
         0 => port_rules::NORMAL.to_vec(),
+        3 => ports::QUICK.to_vec(),
         1 => match ports::parse_ports(&app.field_text(TF_PORTS_RANGE)) {
             Some(p) => p,
             None => {
@@ -26,7 +27,7 @@ pub fn start(app: &mut App) {
         },
         _ => (1..=65535u32).map(|p| p as u16).collect(),
     };
-    let (tcp, udp) = match ports::split(app.ports_proto, tcp, mode == 0) {
+    let (tcp, udp) = match ports::split(app.ports_proto, tcp, mode == 0 || mode == 3) {
         Ok(l) => l,
         Err(e) => {
             app.toast(&e);
@@ -653,12 +654,14 @@ fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
     let selected=if multi {app.multi_mode}else{app.ports_mode};
     let labels: &[&str]=if !app.ports_expert { &["Normal · 40 Dienste"] }
         else if multi { &["Normal · 40", "Top 60", "Bereich", "Voll · 1–65535"] }
-        else { &["Normal · 40", "Bereich", "Voll · 1–65535"] };
+        else { &["Normal · 40", "Top 60", "Bereich", "Voll · 1–65535"] };
     for (i,l) in labels.iter().enumerate() {
         let w=Fb::text_w(l,12,FONT_BOLD)+32;
         if x+w>body.right() {x=body.x;row+=40;}
-        let act=if multi {Act::MultiMode(i as u8)}else{Act::PortsMode(i as u8)};
-        x+=ui::chip(&mut app.ui,x,row,l,selected==i as u8,act,!running)+8;
+        // Keep persisted single-target range/full mode values compatible.
+        let mode=if multi {i as u8}else{[0,3,1,2][i]};
+        let act=if multi {Act::MultiMode(mode)}else{Act::PortsMode(mode)};
+        x+=ui::chip(&mut app.ui,x,row,l,selected==mode,act,!running)+8;
     }
     let range=app.ports_expert && if multi {selected==2}else{selected==1};
     if range {
