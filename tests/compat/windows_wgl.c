@@ -108,8 +108,6 @@ void mainCRTStartup(void) {
     U pixel = GetPixel(dc, 8, 8);
     if (pixel != 0xff8000 && pixel != 0xff7f00) ExitProcess(13);
     Sleep(4000);
-    if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc))
-        ExitProcess(12);
 
     // SDL enters desktop fullscreen by replacing its top-level frame,
     // then placing the popup at the complete monitor rectangle.
@@ -124,6 +122,12 @@ void mainCRTStartup(void) {
         !ClientToScreen(h, p) || p[0] || p[1])
         ExitProcess(22);
     Sleep(500);
+    // Keep the DC and GL context current throughout both transitions.
+    // A window can resize without a BeginPaint call between swaps.
+    color(1.0f, 0.0f, 0.0f, 1.0f);
+    clear(0x4000);
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff)
+        ExitProcess(27);
     if ((U)SetWindowLongW(h, -16, style) != popup ||
         !SetWindowPos(h, 0, 50, 60, w, height, 0x114))
         ExitProcess(23);
@@ -131,6 +135,12 @@ void mainCRTStartup(void) {
     if (!GetClientRect(h, r) || r[2] != 320 || r[3] != 200 ||
         !ClientToScreen(h, p) || p[0] != 50 - frame[0] || p[1] != 60 - frame[1])
         ExitProcess(24);
+    color(0.0f, 1.0f, 0.0f, 1.0f);
+    clear(0x4000);
+    if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00)
+        ExitProcess(28);
+    if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc))
+        ExitProcess(12);
     if (!DestroyWindow(h)) ExitProcess(25);
     ExitProcess(0);
 }

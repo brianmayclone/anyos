@@ -478,6 +478,29 @@ EXPORT int GdiFlush(void) {
 IMPORT int WxeUpdateRegion(Handle, void *, unsigned);
 int ValidateRect(Handle, const int *);
 EXPORT int GetUpdateRect(Handle, Rect *, int);
+// A retained display DC can outlive a change of window dimensions.
+// Keep the DC and its selected objects, replacing only the backing image.
+static int resize_display_dc(Handle id, Rect bounds) {
+  Surface *slot = lock_surface(id);
+  if (!slot)
+    return 0;
+  Image *im = &slot->bitmap.image;
+  if (im->w != bounds.right || im->h != bounds.bottom) {
+    Image next = {0};
+    if (bounds.right && bounds.bottom) {
+      if (!allocate(&next, bounds.right, bounds.bottom, 0)) {
+        unlock_surface(slot);
+        return 0;
+      }
+      fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
+    }
+    release(im);
+    *im = next;
+    slot->dc.dirty = 0;
+  }
+  unlock_surface(slot);
+  return 1;
+}
 EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
@@ -485,26 +508,8 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   Handle id = WxeGetSurface(window);
   if (!id || !context(id) || !GetClientRect(window, &ps->rect))
     return 0;
-  if (child_dc(id)) {
-    Surface *slot = lock_surface(id);
-    if (!slot)
-      return 0;
-    Image *im = &slot->bitmap.image;
-    if (im->w != ps->rect.right || im->h != ps->rect.bottom) {
-      Image next = {0};
-      if (ps->rect.right && ps->rect.bottom) {
-        if (!allocate(&next, ps->rect.right, ps->rect.bottom, 0)) {
-          unlock_surface(slot);
-          return 0;
-        }
-        fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
-      }
-      release(im);
-      *im = next;
-      slot->dc.dirty = 0;
-    }
-    unlock_surface(slot);
-  }
+  if (!resize_display_dc(id, ps->rect))
+    return 0;
   GetUpdateRect(window, &ps->rect, 0);
   ValidateRect(window, NULL);
   return ps->dc = id;
