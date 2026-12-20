@@ -4541,10 +4541,12 @@ impl Compiler {
                             && self.scope().chunk.code.len() == receiver + 1
                             && !Self::args_have_spread(arguments)
                         {
-                            if let Op::LoadUpvalue(slot) = self.scope().chunk.code[receiver] {
-                                self.scope_mut().chunk.code[receiver] =
-                                    Op::LoadMethodUpvalue { slot, name: ci };
-                            }
+                            let load = self.scope().chunk.code[receiver];
+                            self.scope_mut().chunk.code[receiver] = match load {
+                                Op::LoadUpvalue(slot) => Op::LoadMethodUpvalue { slot, name: ci },
+                                Op::LoadLocal(slot) => Op::LoadMethodLocal { slot, name: ci },
+                                other => other,
+                            };
                         }
                         self.emit(Op::Dup); // dup for GetPropNamed
                         self.emit(Op::GetPropNamed(ci)); // pop dup, push method

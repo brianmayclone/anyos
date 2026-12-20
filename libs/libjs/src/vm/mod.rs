@@ -115,6 +115,19 @@ impl LocalSlot {
         }
     }
 
+    /// Promote only long scanner inputs. Subsequent writes invalidate the
+    /// cached receiver through the same cell as a captured binding.
+    fn scan_receiver(&mut self) -> Option<JsValue> {
+        if let LocalSlot::Direct(value) = self {
+            if !matches!(value, JsValue::String(s) if s.len() >= 1024) || is_symbol_value(value) {
+                return None;
+            }
+            let text = core::mem::replace(value, JsValue::Undefined);
+            *self = Self::Cell(Rc::new(CapturedCell::new(text)));
+        }
+        self.as_cell().string_receiver()
+    }
+
     /// Get the shared cell (panics if Direct — caller must know this is captured).
     #[inline(always)]
     pub fn as_cell(&self) -> &Rc<CapturedCell> {
@@ -1404,13 +1417,46 @@ impl Vm {
                 }
 
                 // ── Variables ──
-                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. } => {
+                Op::LoadLocal(slot) | Op::LoadUpdateLocal { slot, .. }
+                | Op::LoadMethodLocal { slot, .. } => {
+                    if let Op::LoadMethodLocal { name, .. } = op {
+                        let frame = &self.frames[frame_idx];
+                        if let Some(Constant::String(key)) = frame.chunk.constants.get(name as usize) {
+                            if let Some(method) = native_string::scanner_method(self, key) {
+                                let frame = &mut self.frames[frame_idx];
+                                if let Some(receiver) = frame.locals.get_mut(slot as usize)
+                                    .and_then(LocalSlot::scan_receiver)
+                                {
+                                    self.stack.push(receiver);
+                                    self.stack.push(method);
+                                    frame.ip += 2;
+                                    self.steps += 2;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     if let Op::LoadUpdateLocal { increment, postfix, .. } = op {
                         if self.update_local_number(frame_idx, slot as usize, increment, postfix) {
                             continue;
                         }
                     }
-                    let local = self.frames[frame_idx].locals.get(slot as usize);
+                    let frame = &self.frames[frame_idx];
+                    let local = frame.locals.get(slot as usize);
+                    if let Some(LocalSlot::Cell(cell)) = local {
+                        if let Some(Op::GetPropNamed(index)) = frame.chunk.code.get(frame.ip) {
+                            if matches!(frame.chunk.constants.get(*index as usize),
+                                Some(Constant::String(key)) if key == "length")
+                            {
+                                if let Some(len) = cell.scanned_length() {
+                                    self.stack.push(JsValue::Number(len as f64));
+                                    self.frames[frame_idx].ip += 1;
+                                    self.steps += 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     let val = match local {
                         Some(LocalSlot::Direct(receiver @ (JsValue::Object(_) | JsValue::Array(_)))) => {
                             if let Some((value, count)) = self.read_local_member(frame_idx, receiver) {
@@ -5087,7 +5133,7 @@ impl Vm {
                     return native_symbol::symbol_description_from_raw(s);
                 }
                 if key == "length" {
-                    return JsValue::Number(s.chars().count() as f64);
+                    return JsValue::Number(s.encode_utf16().count() as f64);
                 }
                 if let Some(idx) = try_parse_index(key) {
                     if let Some(ch) = s.chars().nth(idx) {

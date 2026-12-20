@@ -369,6 +369,15 @@ pub fn string_char_code_at(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if scanned.unwrap_or_else(|| text.as_bytes()[..=index].is_ascii()) {
         return JsValue::Number(text.as_bytes()[index] as f64);
     }
+    if scanned == Some(false) {
+        if let JsValue::Object(receiver) = &vm.current_this {
+            if let Some(data) = &receiver.borrow().buffer_data {
+                let bytes = data.borrow();
+                return JsValue::Number(bytes.chunks_exact(2).nth(index)
+                    .map_or(f64::NAN, |pair| u16::from_le_bytes([pair[0], pair[1]]) as f64));
+            }
+        }
+    }
     JsValue::Number(text.encode_utf16().nth(index).map_or(f64::NAN, |code| code as f64))
 }
 

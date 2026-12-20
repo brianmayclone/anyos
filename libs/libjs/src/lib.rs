@@ -470,6 +470,37 @@ mod tests {
     }
 
     #[test]
+    fn local_scans_keep_utf16_offsets_and_invalidate_on_reassignment() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(text) {
+                const before = text.length;
+                const first = text.charCodeAt(2048), next = text.charCodeAt(2049);
+                const end = text.charCodeAt(text.length), length = text.length;
+                const old = text.charCodeAt((text = "B".repeat(4096), 0));
+                const changed = text.charCodeAt(0);
+                return [before,first,next,end,length,old,changed,text.length,text.slice(2,4)].join(",");
+            }
+            exercise("Ä".repeat(2048) + "😀")
+        "#);
+        assert_eq!(result.to_js_string(), "2050,55357,56832,NaN,2050,196,66,4096,BB");
+    }
+
+    #[test]
+    fn local_scans_respect_method_replacement() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(text) {
+                const first = text.charCodeAt(0);
+                String.prototype.charCodeAt = String.prototype.charCodeAt.bind("B");
+                return first + text.charCodeAt(0);
+            }
+            exercise("A".repeat(2048))
+        "#);
+        assert_eq!(result.to_number(), 131.0);
+    }
+
+    #[test]
     fn captured_string_scan_preserves_alias_writes_and_argument_order() {
         let mut engine = JsEngine::new();
         let result = engine.eval(r#"

@@ -1071,6 +1071,18 @@ impl CapturedCell {
         Ok(value)
     }
 
+    pub(crate) fn scanned_length(&self) -> Option<usize> {
+        let cached = self.receiver.borrow();
+        let receiver = cached.as_ref()?.borrow();
+        if let Some(data) = &receiver.buffer_data {
+            return Some(data.borrow().len() / 2);
+        }
+        match receiver.primitive_value.as_deref()? {
+            JsValue::String(s) => Some(s.len()),
+            _ => None,
+        }
+    }
+
     /// Private VM receiver, used only with unmodified native string methods.
     pub(crate) fn string_receiver(&self) -> Option<JsValue> {
         let value = self.borrow();
@@ -1082,6 +1094,12 @@ impl CapturedCell {
         let snapshot = cached.get_or_insert_with(|| {
             let tag = if text.is_ascii() { "StringScanASCII" } else { "StringScanUTF16" };
             let mut receiver = JsObject::with_tag(tag);
+            // Only private scan receivers carry this UTF-16 byte buffer.
+            // Keep the original text for slice and avoid encoding ASCII.
+            if tag == "StringScanUTF16" {
+                let bytes = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                receiver.buffer_data = Some(Rc::new(RefCell::new(bytes)));
+            }
             receiver.primitive_value = Some(Box::new(value.clone()));
             Rc::new(RefCell::new(receiver))
         });
