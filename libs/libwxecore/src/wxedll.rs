@@ -1085,12 +1085,17 @@ fn build_export_section(
                 _ => 4096 + idx,
             } - 1;
         }
-    } else if dll_name.eq_ignore_ascii_case("comctl32.dll") || dll_name.eq_ignore_ascii_case("shlwapi.dll") {
-        let (name, slot) = if dll_name.eq_ignore_ascii_case("shlwapi.dll") {
-            ("QISearch", 218)
-        } else {
-            ("LoadIconWithScaleDown", 380)
-        };
+    } else if dll_name.eq_ignore_ascii_case("shlwapi.dll") {
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "SHCreateMemStream" => 12,
+                "QISearch" => 219,
+                "IsOS" => 437,
+                _ => 4096 + idx,
+            } - 1;
+        }
+    } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
+        let (name, slot) = ("LoadIconWithScaleDown", 380);
         if let Some(idx) = exports.iter().position(|e| e.name == name) {
             if n > slot {
                 slots.swap(idx, slot);
