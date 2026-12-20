@@ -296,3 +296,46 @@ EXPORT int _initialize_wide_environment(void) {
         *__p__wenviron() = (uint16_t **)(CRT_BLOCK + 0x400);
     return 0;
 }
+
+// MSVCRT lock IDs include internal locks and the per-stream range. Use
+// separate recursive critical sections, including for locks used by MinGW
+// during DLL attach. Each starts unowned with LockCount == -1.
+IMPORT void EnterCriticalSection(void *);
+IMPORT void LeaveCriticalSection(void *);
+enum { CRT_LOCK_COUNT = 32 + 512 };
+static uint64_t crt_guards[CRT_LOCK_COUNT][5] = {
+    [0 ... CRT_LOCK_COUNT - 1] = {0, UINT32_MAX}
+};
+EXPORT void _lock(int id) {
+    if ((unsigned)id < CRT_LOCK_COUNT)
+        EnterCriticalSection(crt_guards[id]);
+    else
+        *(int *)CRT_BLOCK = 22;
+}
+EXPORT void _unlock(int id) {
+    if ((unsigned)id < CRT_LOCK_COUNT)
+        LeaveCriticalSection(crt_guards[id]);
+    else
+        *(int *)CRT_BLOCK = 22;
+}
+
+static unsigned char env_fold(unsigned char c) {
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+// The CRT owns its narrow environment separately from Win32's live
+// environment. Return its actual entry so successive calls preserve values.
+EXPORT char *getenv(const char *name) {
+    if (!name || !*name) return NULL;
+    char **entries = *__p__environ();
+    if (!entries) return NULL;
+    for (; *entries; ++entries) {
+        char *entry = *entries;
+        size_t i = 0;
+        while (name[i] && entry[i] && entry[i] != '=' && env_fold(name[i]) == env_fold(entry[i]))
+            ++i;
+        if (!name[i] && entry[i] == '=')
+            return entry + i + 1;
+    }
+    return NULL;
+}
