@@ -228,7 +228,7 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     );
 
     if let Some(queue) = queue {
-        if !queue.submit(vm.current_this.clone(), request) {
+        if !queue.submit(super::xhr_async::Target::Xhr(vm.current_this.clone()), request) {
             return complete(vm, None);
         }
         return JsValue::Undefined;

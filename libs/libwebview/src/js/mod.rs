@@ -3774,11 +3774,11 @@ impl JsRuntime {
         // Event handlers run on the JS worker, never in the network or UI
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
-        // A burst of completed XHRs must leave time for timers and images.
+        // A burst of completed HTTP requests must leave time for timers and images.
         if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {
             while fired < max_callbacks.min(2) {
                 let Some((target, reply)) = queue.next() else { break };
-                self.run_with_dom(dom, |engine| xhr::complete_on(engine.vm(), target, reply));
+                self.run_with_dom(dom, |engine| target.complete(engine.vm(), reply));
                 fired += 1;
             }
         }

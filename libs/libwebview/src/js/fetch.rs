@@ -13,12 +13,8 @@ use super::arg_string;
 use super::http;
 use super::window::readable;
 
-/// `fetch(url, options)` — performs HTTP request, returns a Promise-like result.
-///
-/// Since our Promise implementation is synchronous, the request is made
-/// immediately via the HTTP bridge and wrapped in an internal Promise. Do not
-/// call the page-visible `Promise.resolve` here: sites may wrap or replace it,
-/// while native browser APIs still return engine-created promises.
+/// Surf queues transport work and settles the native promise on the
+/// document loop. Embedders without a worker use direct transport.
 pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.get(0).cloned().unwrap_or(JsValue::Undefined);
     let url = if let JsValue::Object(_) = &input {
@@ -64,7 +60,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         )
     };
     let mode = option("mode", "cors");
-    let reply = http::http_request(
+    let request = http::prepare_request(
         vm,
         http::RequestOptions {
             method,
@@ -76,10 +72,27 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             allow_cache: headers.is_undefined() && option("cache", "default") == "default",
         },
     );
-    let Some(reply) = reply else {
-        let err = vm.make_type_error("Network request failed");
-        return native_promise::promise_reject(vm, &[err]);
-    };
+    if let Some(queue) = super::xhr_async::queue(vm) {
+        let promise = native_promise::make_pending_promise(vm);
+        if !queue.submit(super::xhr_async::Target::Fetch(promise.clone()), request) {
+            return complete(vm, promise, None);
+        }
+        return promise;
+    }
+    match response(vm, request.and_then(http::Prepared::run)) {
+        Ok(value) => native_promise::promise_resolve(vm, &[value]),
+        Err(err) => native_promise::promise_reject(vm, &[err]),
+    }
+}
+
+pub(super) fn complete(vm: &mut Vm, promise: JsValue, reply: Option<http::Reply>) -> JsValue {
+    let result = response(vm, reply);
+    native_promise::settle_host_promise(vm, &promise, result);
+    promise
+}
+
+fn response(vm: &mut Vm, reply: Option<http::Reply>) -> Result<JsValue, JsValue> {
+    let reply = reply.ok_or_else(|| vm.make_type_error("Network request failed"))?;
     // HTTP errors such as 404 have valid responses. Network and CORS errors
     // above reject. Opaque responses resolve, exposing neither status nor body.
     let bytes = (!matches!(reply.response.status, 0 | 101 | 103 | 204 | 205 | 304))
@@ -93,7 +106,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         append_header(&headers, name.to_ascii_lowercase(), value);
     }
     response.set_property("headers".into(), native_headers_ctor(vm, &[headers]));
-    native_promise::promise_resolve(vm, &[response])
+    Ok(response)
 }
 
 fn request_property_string(obj: &JsValue, key: &str, default: &str) -> String {

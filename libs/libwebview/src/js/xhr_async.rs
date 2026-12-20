@@ -1,4 +1,4 @@
-//! XHR transport crosses the worker boundary. JS objects never do.
+//! XHR and fetch transport crosses the worker boundary. JS objects never do.
 use super::{
     get_bridge,
     http::{Prepared, Reply},
@@ -79,9 +79,25 @@ impl Drop for XhrJob {
     }
 }
 
+// Only the document loop owns these JS references. The network worker
+// receives a validated request and a weak reference to its response slot.
+pub(super) enum Target {
+    Xhr(JsValue),
+    Fetch(JsValue),
+}
+
+impl Target {
+    pub(super) fn complete(self, vm: &mut Vm, reply: Option<Reply>) -> JsValue {
+        match self {
+            Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
+            Self::Fetch(promise) => super::fetch::complete(vm, promise, reply),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Queue {
-    pending: Rc<RefCell<Vec<(JsValue, Arc<Response>)>>>,
+    pending: Rc<RefCell<Vec<(Target, Arc<Response>)>>>,
     submit: fn(XhrJob),
 }
 
@@ -97,7 +113,7 @@ impl Queue {
         !self.pending.borrow().is_empty()
     }
 
-    pub(super) fn submit(&self, target: JsValue, request: Option<Prepared>) -> bool {
+    pub(super) fn submit(&self, target: Target, request: Option<Prepared>) -> bool {
         if self.pending.borrow().len() >= MAX_PENDING {
             return false;
         }
@@ -113,7 +129,7 @@ impl Queue {
         true
     }
 
-    pub(super) fn next(&self) -> Option<(JsValue, Option<Reply>)> {
+    pub(super) fn next(&self) -> Option<(Target, Option<Reply>)> {
         let mut pending = self.pending.borrow_mut();
         let index = pending
             .iter()
@@ -132,7 +148,7 @@ pub(super) fn cancel(vm: &mut Vm) {
         queue
             .pending
             .borrow_mut()
-            .retain(|(target, _)| !target.strict_eq(&vm.current_this));
+            .retain(|(target, _)| !matches!(target, Target::Xhr(xhr) if xhr.strict_eq(&vm.current_this)));
     }
 }
 
@@ -143,6 +159,53 @@ mod tests {
         html,
         js::{JsRuntime, ScriptResponse},
     };
+
+    #[test]
+    fn fetch_runs_off_thread_and_settles_only_on_the_document_loop() {
+        std::thread_local! {
+            static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
+        }
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |req| {
+            assert!(!req.url.ends_with("/stale"));
+            Some(ScriptResponse {
+                status: 404,
+                body: b"missing".to_vec(),
+                ..Default::default()
+            })
+        });
+        rt.set_xhr_worker(|job| WORK.with(|q| q.borrow_mut().push(job)));
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "";
+            fetch("/missing").then(r => { window.log += r.status; return r.text(); })
+                .then(body => window.log += body);
+            fetch("https://other.test/denied").catch(() => window.log += "C");
+            fetch("/dropped").catch(() => window.log += "D");
+        "#)]);
+        let mut jobs = WORK.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(jobs.len(), 3);
+        drop(jobs.pop());
+        std::thread::spawn(move || {
+            for job in jobs {
+                job.run();
+            }
+        }).join().unwrap();
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "");
+        rt.tick_with_budget(&dom, 16, 1);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "404missing");
+        rt.tick_with_budget(&dom, 16, 2);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "404missingCD");
+        rt.eval_with_dom("fetch('/stale')", &dom);
+        rt.reset();
+        WORK.with(|q| {
+            let job = q.borrow_mut().pop().unwrap();
+            assert!(!job.is_live());
+            job.run();
+        });
+        assert!(!rt.has_pending_js_work());
+    }
 
     #[test]
     fn xhr_delivers_only_to_the_live_request_on_its_document_loop() {
