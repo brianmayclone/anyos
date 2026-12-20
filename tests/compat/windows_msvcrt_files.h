@@ -14,6 +14,10 @@ static void test_msvcrt_files(void) {
     size_t (*read)(void *, size_t, size_t, void *) = GetProcAddress(crt, "fread");
     int (*getpos)(void *, int64_t *) = GetProcAddress(crt, "fgetpos");
     int (*setpos)(void *, const int64_t *) = GetProcAddress(crt, "fsetpos");
+    uintptr_t stdio = LoadLibraryA("api-ms-win-crt-stdio-l1-1-0.dll");
+    int (*save_pos)(void *, int64_t *) = GetProcAddress(stdio, "fgetpos");
+    int (*restore_pos)(void *, const int64_t *) = GetProcAddress(stdio, "fsetpos");
+    if (!save_pos || !restore_pos) ExitProcess(2821);
     int (*fd)(void *) = GetProcAddress(crt, "_fileno");
     int64_t (*tell)(int) = GetProcAddress(crt, "_telli64");
     int (*get)(void *) = GetProcAddress(crt, "getc");
@@ -53,8 +57,11 @@ static void test_msvcrt_files(void) {
     s = wide_open(path, (const Unit *)L"rb");
     if (!s || read(data, 2, 2, s) != 2 || data[0] != 'A' || data[1] != '\r' ||
         data[2] != '\n' || data[3] != 'B' || setpos(s, &pos) || get(s) != 'B' ||
-        push('C', s) != 'C' || get(s) != 'C' || close(s))
+        push('C', s) != 'C' || get(s) != 'C')
         ExitProcess(2805);
+    int64_t end;
+    if (save_pos(s, &end) || end != 4 || restore_pos(s, &pos) || get(s) != 'B' || close(s))
+        ExitProcess(2822);
     int (*sopen)(const char *, int, int, ...) = GetProcAddress(crt, "_sopen");
     int (*duplicate)(int) = GetProcAddress(crt, "_dup");
     int (*raw_close)(int) = GetProcAddress(crt, "_close");
