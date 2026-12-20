@@ -53,4 +53,60 @@ unsigned JOIN_API(NetApiBufferFree, 4) NetApiBufferFree(void *buffer) {
     free(buffer);
     return 0;
 }
+
+#ifdef _WIN64
+static int dav_separator(uint16_t c) { return c == '\\' || c == '/'; }
+
+// Only translate the WebDAV redirector's UNC syntax. No network request.
+unsigned JOIN_API(DavGetHTTPFromUNCPath, 12)
+DavGetHTTPFromUNCPath(const uint16_t *path, uint16_t *out, unsigned *size) {
+    if (!path || !size) return 87;
+    if (!dav_separator(path[0]) || !dav_separator(path[1])) return 67;
+    unsigned i = 2;
+    while (path[i] && !dav_separator(path[i]) && path[i] != '@') {
+        if (path[i] <= 32 || path[i] == ':' || path[i] == '?' || path[i] == '#') return 67;
+        if (++i > 32767) return 67;
+    }
+    unsigned host = i - 2;
+    if (!host || (host == 1 && path[2] == '.')) return 67;
+    int secure = 0;
+    if (path[i] == '@' && (path[i+1] | 32) == 's' && (path[i+2] | 32) == 's' &&
+        (path[i+3] | 32) == 'l') {
+        i += 4;
+        secure = 1;
+    }
+    unsigned port = 0, start = 0, digits = 0;
+    if (path[i] == '@') {
+        start = ++i;
+        while (path[i] >= '0' && path[i] <= '9') {
+            port = 10 * port + path[i++] - '0';
+            if (port > 65535 || i > 32767) return 87;
+        }
+        if (!port) return 87;
+        if (port != (secure ? 443u : 80u)) digits = i - start;
+    }
+    if (path[i] && !dav_separator(path[i])) return 87;
+    unsigned end = i;
+    while (path[end]) {
+        if (path[end] == ':' || (dav_separator(path[end]) && dav_separator(path[end+1])))
+            return 67;
+        if (++end > 32767) return 67;
+    }
+    if (end > i && dav_separator(path[end-1])) --end;
+    const uint16_t *scheme = secure ? L"https://" : L"http://";
+    unsigned prefix = secure ? 8 : 7, capacity = *size;
+    *size = prefix + host + (digits ? digits + 1 : 0) + (end - i) + 1;
+    if (!out || capacity < *size) return 122;
+    unsigned n = 0;
+    for (unsigned j = 0; j < prefix; ++j) out[n++] = scheme[j];
+    for (unsigned j = 0; j < host; ++j) out[n++] = path[2+j];
+    if (digits) {
+        out[n++] = ':';
+        for (unsigned j = 0; j < digits; ++j) out[n++] = path[start+j];
+    }
+    for (; i < end; ++i) out[n++] = dav_separator(path[i]) ? '/' : path[i];
+    out[n] = 0;
+    return 0;
+}
+#endif
 #undef JOIN_API

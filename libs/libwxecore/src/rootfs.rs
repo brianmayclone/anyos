@@ -2045,6 +2045,7 @@ wintrust.dll!WTHelperProvDataFromStateData=forward:wxegdi.dll!WTHelperProvDataFr
 wintrust.dll!WTHelperGetProvSignerFromChain=forward:wxegdi.dll!WTHelperGetProvSignerFromChain
 netapi32.dll!NetGetJoinInformation=forward:wxegdi.dll!NetGetJoinInformation
 netapi32.dll!NetApiBufferFree=forward:wxegdi.dll!NetApiBufferFree
+netapi32.dll!DavGetHTTPFromUNCPath=forward:wxegdi.dll!DavGetHTTPFromUNCPath
 advapi32.dll!GetUserNameA=forward:secur32.dll!GetUserNameA
 advapi32.dll!GetUserNameW=forward:secur32.dll!GetUserNameW
 advapi32.dll!OpenProcessToken=forward:wxegdi.dll!OpenProcessToken

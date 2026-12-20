@@ -59,6 +59,21 @@ static int test_global_atoms(void) {
 static int test_join_information(void) {
 #ifdef _WIN64
     uintptr_t net = LoadLibraryA("netapi32.dll");
+    unsigned (*dav)(const uint16_t *, uint16_t *, unsigned *) =
+        GetProcAddress(net, "DavGetHTTPFromUNCPath");
+    static const uint16_t unc[] = L"\\\\files@ssl@8443\\docs\\Köln\\";
+    static const uint16_t url[] = L"https://files:8443/docs/Köln";
+    uint16_t result[64];
+    result[0] = 123;
+    unsigned cap = 1;
+    if (!dav || dav(L"C:\\docs", result, &cap) != 67 || cap != 1 ||
+        dav(L"\\\\files@invalid", result, &cap) != 87 ||
+        dav(unc, result, &cap) != 122 || cap != sizeof(url)/2 || result[0] != 123 ||
+        dav(unc, result, &cap) || cap != sizeof(url)/2) return 0;
+    for (unsigned i = 0; i < cap; ++i) if (result[i] != url[i]) return 0;
+    cap = 64;
+    if (dav(L"\\\\files@80\\x", result, &cap) || cap != sizeof(L"http://files/x")/2 ||
+        result[12] != '/' || result[13] != 'x' || result[14]) return 0;
 #else
     uintptr_t net = LoadLibraryExA("netapi32.dll", 0, 0x800);
 #endif
