@@ -509,6 +509,9 @@ static Hr resize(Target *t, const Size *size) {
 static void fail(Target *t, Hr error) {
     if (!t->error) {
         GFX_COUNT(GS_D2D_FAILURE);
+        GFX_COUNT(error == WRONG_STATE ? GS_BAD_STATE : error == UNBOUND ? GS_UNBOUND :
+                  error == WRONG_DOMAIN ? GS_DOMAIN : error == UNSUPPORTED ? GS_UNSUPPORTED :
+                  error == BAD_ARG ? GS_INVALID : GS_OTHER);
         t->error = error;
         t->error_tags[0] = t->tags[0];
         t->error_tags[1] = t->tags[1];
@@ -1068,6 +1071,7 @@ static void set_target(Target *t, Target *image) {
         return;
     }
     if (image == t->bound) return;
+    if (t->drawing) GFX_COUNT(GS_REBIND);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     if (image) retain(&image->base);
     if (t->bound) release(&t->bound->base);
@@ -1103,12 +1107,12 @@ static void get_render_controls(Target *t, unsigned *out) {
 }
 static void set_primitive(Target *t, unsigned blend) {
     LOCK(t->base.owner);
-    if (blend) fail(t, UNSUPPORTED);
+    if (blend) { GFX_COUNT(GS_PRIMITIVE); fail(t, UNSUPPORTED); }
 }
 static unsigned get_default(Target *t) { (void)t; return 0; }
 static void set_units(Target *t, unsigned units) {
     LOCK(t->base.owner);
-    if (units) fail(t, UNSUPPORTED);
+    if (units) { GFX_COUNT(GS_PIXEL_UNITS); fail(t, UNSUPPORTED); }
 }
 static const void *const bitmap_methods[] = {
     query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,

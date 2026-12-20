@@ -154,7 +154,11 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                           unsigned linear, const Box *source, const Point *offset, unsigned composite) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (composite && composite != 10 && composite != 11) { fail(t, UNSUPPORTED); return; }
+    if (composite && composite != 10 && composite != 11) {
+        GFX_COUNT(GS_COMPOSITE_REJECT);
+        fail(t, UNSUPPORTED);
+        return;
+    }
     Effect *matrix = NULL;
     if (image && image->base.methods == output_methods) {
         Effect *fx = image_effect((Surface *)image);
@@ -175,7 +179,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     }
     if (image->options & 2) { fail(t, 0x88990021); return; } // D2DERR_BITMAP_CANNOT_DRAW
     if (image->surface == t->surface) { fail(t, 0x88990025); return; } // D2DERR_BITMAP_BOUND_AS_TARGET
-    if (linear > 1) { fail(t, UNSUPPORTED); return; }
+    if (linear > 1) { GFX_COUNT(GS_FILTER); fail(t, UNSUPPORTED); return; }
     Box src = source ? *source : (Box){0, 0,
         image->size.w * 96.f / image->dpi.x, image->size.h * 96.f / image->dpi.y};
     Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
@@ -208,6 +212,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     GFX_COUNT(GS_D2D_MAPPED);
+    if (matrix) GFX_COUNT(GS_MATRIX_DRAWN);
     // SOURCE_COPY also replaces pixels outside the source with transparent
     // black. BOUNDED_SOURCE_COPY only replaces pixels under the source.
     int opaque = t->format.alpha == IGNORE_ALPHA;
