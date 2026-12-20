@@ -2200,6 +2200,21 @@ fn resolve_absolute_alignment_rec(
                             + child.border_top_width
                             + child.border_bottom_width,
                     );
+                    // A flex item can acquire its cross size after laying out
+                    // its out-of-flow children. Once opposing insets have a
+                    // definite basis, give descendants the final content size.
+                    if height != child.height && top.is_some() && bottom.is_some()
+                        && style.height.is_none() && style.height_pct.is_none()
+                        && style.height_calc.is_none() && !child.children.is_empty()
+                    {
+                        if let Some(id) = child.node_id {
+                            let relaid = block::build_block_internal(
+                                dom, styles, pseudo, id, horizontal_cb_size, images, viewport_w,
+                                vertical_cb_size, 0, None, Some(width), Some(height), None,
+                            );
+                            child.children = relaid.children;
+                        }
+                    }
                     child.height = height;
                     child.margin.top = mt;
                     child.margin.bottom = mb;

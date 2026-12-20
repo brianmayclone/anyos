@@ -1144,6 +1144,24 @@ pub(super) fn build_block_internal(
     let inner_w = inner_w.max(0);
     let resolve_height_calc =
         |calc: (i32, i32)| -> Option<i32> { resolve_definite_block_calc(calc, parent_height) };
+    // Opposing insets determine the margin box *before* child layout.
+    // The resulting content height is definite for percentage descendants.
+    let stretched_height = if matches!(style.position, Position::Absolute | Position::Fixed)
+        && parent_height > 0
+        && style.height.is_none()
+        && style.height_pct.is_none()
+        && style.height_calc.is_none()
+    {
+        resolve_inset(style.top, style.top_calc, parent_height, true)
+            .zip(resolve_inset(style.bottom_offset, style.bottom_calc, parent_height, true))
+            .map(|(top, bottom)| {
+                (parent_height - top - bottom - bx.margin.top - bx.margin.bottom)
+                    .max(vertical_non_content)
+            })
+    } else {
+        None
+    };
+    let forced_outer_height = forced_outer_height.or(stretched_height);
     let explicit_outer_height_hint = if let Some(h) = forced_outer_height {
         Some(h.max(0))
     } else if let Some(h) = style.height {
@@ -1210,11 +1228,7 @@ pub(super) fn build_block_internal(
                 outer_h = min_outer;
             }
         }
-        if is_border_box {
-            (outer_h - vertical_non_content).max(0)
-        } else {
-            outer_h.max(0)
-        }
+        (outer_h - vertical_non_content).max(0)
     });
     if bx.height == 0 {
         if let Some(content_h_hint) = definite_parent_content_h {
@@ -1367,21 +1381,6 @@ pub(super) fn build_block_internal(
         }
     } else if let Some((px100, pct100)) = style.height_calc {
         resolve_definite_block_calc((px100, pct100), parent_height)
-    } else if matches!(style.position, Position::Absolute | Position::Fixed)
-        && style.top.is_some()
-        && style.bottom_offset.is_some()
-        && parent_height > 0
-    {
-        // CSS §10.6.4: absolute/fixed with both top and bottom and height:auto
-        // → height = cb_height - top - bottom.
-        let t = style.top.unwrap_or(0);
-        let b = style.bottom_offset.unwrap_or(0);
-        let h = (parent_height - t - b).max(0);
-        if h > 0 {
-            Some(h)
-        } else {
-            None
-        }
     } else {
         None
     };

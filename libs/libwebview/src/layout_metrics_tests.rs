@@ -1524,3 +1524,41 @@ fn pseudo_content_uses_local_and_inherited_custom_properties() {
         assert_eq!(pseudo.after[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(after));
     }
 }
+
+#[test]
+fn opposing_insets_provide_a_height_for_percentage_descendants() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        #stage { position:relative; height:378px }
+        #layer { position:absolute; top:0; bottom:0; width:100% }
+        #player, #screen { display:block; height:100% }
+        #padded { position:absolute; top:10px; bottom:8px; padding:5px; margin:4px; width:100px }
+        #child { height:50% }
+    </style><div id="stage">
+        <div id="layer"><custom-player id="player"><div id="screen"></div></custom-player></div>
+        <div id="padded"><div id="child"></div></div>
+    </div>"#);
+    for id in ["layer", "player", "screen"] {
+        assert_eq!(rect(&view, id).3, 378, "{id}");
+    }
+    assert_eq!(rect(&view, "padded").3, 352);
+    assert_eq!(rect(&view, "child").3, 171);
+}
+
+#[test]
+fn stretched_flex_item_lays_out_inset_descendants_with_final_height() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        #stage { display:flex; height:378px }
+        #item { position:relative; flex:1 }
+        #layer { position:absolute; top:0; bottom:0; width:100% }
+        #player, #screen { display:block; height:100% }
+    </style><div id="stage"><div id="item">
+        <div id="layer"><custom-player id="player"><div id="screen"></div></custom-player></div>
+    </div></div>"#);
+    for id in ["item", "layer", "player", "screen"] {
+        assert_eq!(rect(&view, id), (0, 0, 900, 378), "{id}");
+    }
+}
