@@ -22,6 +22,7 @@ IMPORT double sqrt(double);
 IMPORT int _isnan(double);
 IMPORT int _finite(double);
 IMPORT short _dclass(double);
+IMPORT short _dtest(const double *);
 IMPORT float powf(float, float);
 IMPORT short _fdclass(float);
 IMPORT int _fdsign(float);
@@ -94,7 +95,7 @@ static int test_crt_numbers(void) {
     if (_dclass(value.x) != 2 || _dclass(-0.0) != 0 || _dclass(2.0) != -1 ||
         powf(-3.0f, 3.0f) != -27.0f || powf(9.0f, 0.5f) != 3.0f) return 2286;
     value.bits = 1;
-    if (_dclass(value.x) != -2 || !_finite(value.x)) return 2287;
+    if (_dclass(value.x) != -2 || _dtest(&value.x) != -2 || !_finite(value.x)) return 2287;
     value.bits = UINT64_C(0x7ff0000000000000);
     if (_dclass(value.x) != 1) return 2288;
     if (!_finite(-0.0) || !_finite(0.5) || _finite(value.x) || _finite(single.x))

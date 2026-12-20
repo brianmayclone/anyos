@@ -18,6 +18,11 @@ IMPORT int __stdio_common_vsscanf(uint64_t, const char *, size_t, const char *, 
 
 IMPORT int __stdio_common_vfwprintf(uint64_t, void *, const Unit *, void *, const uintptr_t *);
 IMPORT Unit fputwc(Unit, void *);
+IMPORT int _wsopen_s(int *, const Unit *, int, int, int);
+IMPORT int _read(int, void *, unsigned);
+IMPORT int _write(int, const void *, unsigned);
+IMPORT int _close(int);
+IMPORT int64_t _lseeki64(int, int64_t, int);
 IMPORT int _wfopen_s(void **, const Unit *, const Unit *);
 IMPORT int fclose(void *);
 IMPORT int fflush(void *);
@@ -51,6 +56,16 @@ static int test_ucrt_format(void) {
         (unsigned char)bytes[0] != 0xac || bytes[1] != 0x20 || bytes[2] != '4' ||
         bytes[3] || bytes[4] != '2' || bytes[5] || !DeleteFileW(file))
         return 252;
+    int fd = 0;
+    if (_wsopen_s(&fd, file, 0x8303, 0x40, 0x180) != 22 || fd != -1 ||
+        _wsopen_s(&fd, file, 0x8301, 0x30, 0x180) || fd < 3 ||
+        _write(fd, "abcd", 4) != 4 || _close(fd))
+        return 253;
+    if (_wsopen_s(&fd, file, 0x8000, 0x30, 0) || fd < 3 ||
+        _lseeki64(fd, -3, 2) != 1 || _read(fd, bytes, 8) != 3 ||
+        bytes[0] != 'b' || bytes[1] != 'c' || bytes[2] != 'd' ||
+        _read(fd, bytes, 8) != 0 || _close(fd) || !DeleteFileW(file))
+        return 254;
     char **base = NULL, **ptr = NULL;
     int *count = NULL;
     for (unsigned i = 0; i < 3; ++i) {

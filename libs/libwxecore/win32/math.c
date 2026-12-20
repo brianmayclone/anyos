@@ -154,6 +154,7 @@ CRT short _dclass(double x) {
         return -1;
     return magnitude == INF ? 1 : 2;
 }
+CRT short _dtest(const double *x) { return _dclass(*x); }
 CRT short _fdclass(float x) {
     u32 magnitude = (Single){.x = x}.bits & 0x7fffffffu;
     if (magnitude < 0x00800000u)
