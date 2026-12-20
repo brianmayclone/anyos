@@ -163,6 +163,9 @@ static int equal_id(const Guid *a, const Guid *b) {
 
 #include "known_folder_com.h"
 #include "taskbar_com.h"
+#ifdef _WIN64
+#include "free_marshaler.h"
+#endif
 
 // IGlobalOptions is process-wide. The exception policy concerns inbound
 // COM/RPC dispatch only. A direct, in-apartment vtable call never enters a

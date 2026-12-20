@@ -69,6 +69,7 @@ fn main() {
     println!("cargo:rerun-if-changed=folder_paths.h");
     println!("cargo:rerun-if-changed=known_folder_data.h");
     println!("cargo:rerun-if-changed=known_folder_com.h");
+    println!("cargo:rerun-if-changed=free_marshaler.h");
     println!("cargo:rerun-if-changed=moniker.h");
     println!("cargo:rerun-if-changed=textmetrics.h");
     println!("cargo:rerun-if-changed=shell_items.h");

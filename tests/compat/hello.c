@@ -61,6 +61,7 @@ void test_msi(void);
 #include "windows_winhttp.h"
 #include "windows_crack_url.h"
 #include "windows_stream.h"
+#include "windows_marshal.h"
 
 IMPORT int _crt_atexit(void (*)(void));
 IMPORT __declspec(noreturn) void exit(int);
@@ -134,6 +135,7 @@ void mainCRTStartup(void) {
   int stream_error = test_memory_stream();
   if (stream_error)
     ExitProcess(stream_error);
+  test_free_marshaler();
   test_runtime();
   test_winsock();
   test_msi();
