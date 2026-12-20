@@ -101,10 +101,12 @@ static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
 
 #include "windows_station.h"
 #include "windows_loader_lock.h"
+#include "windows_address_wait.h"
 #include "windows_ansi_queries.h"
 #include "windows_thread_power.h"
 
 static void test_process(void) {
+    test_address_wait64();
     test_loader_lock();
     test_identity();
     unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;

@@ -4,7 +4,7 @@
 // Each waiter owns an auto-reset event, including while it is being signaled.
 typedef struct AddressWait {
     const volatile void *address;
-    u32 event;
+    DispatchHandle event;
     struct AddressWait *next;
 } AddressWait;
 static AddressWait *address_waiters;
@@ -15,40 +15,40 @@ static void lock_addresses(void) {
 static void unlock_addresses(void) {
     __atomic_store_n(&address_lock, 0, __ATOMIC_RELEASE);
 }
-static int same_value(const volatile u8 *address, const u8 *compare, u32 size) {
+static int same_value(const volatile uint8_t *address, const uint8_t *compare, u32 size) {
     for (u32 i = 0; i < size; ++i)
         if (address[i] != compare[i]) return 0;
     return 1;
 }
 int WIN(WaitOnAddress, 16) WaitOnAddress(const volatile void *address, const void *compare,
-                                        u32 size, u32 timeout) {
+                                        size_t size, u32 timeout) {
     if (!address || !compare || (size != 1 && size != 2 && size != 4 && size != 8)) {
         SetLastError(87);
         return 0;
     }
     if (!same_value(address, compare, size)) return 1;
     if (!timeout) { SetLastError(1460); return 0; }
-    u32 event = CreateEventW(NULL, 0, 0, NULL);
+    DispatchHandle event = CreateEventW(NULL, 0, 0, NULL);
     if (!event) return 0;
     AddressWait waiter = {address, event, NULL};
     lock_addresses();
     if (!same_value(address, compare, size)) {
         unlock_addresses();
-        CloseHandle(event);
+        dispatch_close(event);
         return 1;
     }
     AddressWait **link = &address_waiters;
     while (*link) link = &(*link)->next;
     *link = &waiter;
     unlock_addresses();
-    u32 status = WaitForSingleObject(event, timeout);
+    u32 status = dispatch_wait(event, timeout);
     lock_addresses();
     link = &address_waiters;
     while (*link && *link != &waiter) link = &(*link)->next;
     if (*link) *link = waiter.next;
     else status = 0; // A wakeup won the race with a timeout.
     unlock_addresses();
-    CloseHandle(event);
+    dispatch_close(event);
     if (status == 258) SetLastError(1460);
     return status == 0;
 }

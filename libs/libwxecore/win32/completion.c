@@ -56,6 +56,7 @@ static void *socket_provider(const char *entry) {
 
 #include "nt_status.h"
 #include "keyed_event.h"
+#include "address_wait.h"
 static int post_packet(DispatchHandle, u32, uintptr_t, uintptr_t, u32);
 #include "afd.h"
 
