@@ -19,12 +19,12 @@ make_imports() {
 build_persist() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 ExitProcess@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4
-    make_imports shell32 SHParseDisplayName@20 SHGetPathFromIDListW@8 ILCreateFromPathW@4 ILFree@4
+    make_imports shell32 GetCurrentProcessExplicitAppUserModelID@4 SetCurrentProcessExplicitAppUserModelID@4 SHGetFolderLocation@20 SHGetSpecialFolderLocation@12 SHParseDisplayName@20 SHGetPathFromIDListW@8 ILCreateFromPathW@4 ILFree@4
     make_imports urlmon MkParseDisplayNameEx@16
     make_imports ole32 CoIncrementMTAUsage@4 CoDecrementMTAUsage@4 CoGetApartmentType@8 \
-        CoInitializeEx@8 CoUninitialize@0 CoRegisterClassObject@20 CoRevokeClassObject@4 \
+        CoInitializeEx@8 CoUninitialize@0 CoCreateInstance@20 CoRegisterClassObject@20 CoRevokeClassObject@4 \
         OleLoadFromStream@12 OleSaveToStream@8 ReadClassStm@8 WriteClassStm@8 \
-        MkParseDisplayName@16 CreateFileMoniker@8 CreateClassMoniker@8 CoTaskMemFree@4
+        MkParseDisplayName@16 CreateBindCtx@8 GetRunningObjectTable@8 CreateFileMoniker@8 CreateClassMoniker@8 CoTaskMemFree@4
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_persist.c" -o "$work/persist.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

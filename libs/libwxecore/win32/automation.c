@@ -6,6 +6,15 @@
 extern void *malloc(size_t);
 extern void free(void *);
 
+#ifdef _WIN64
+int _fltused = 0;
+u32 __stdcall VarR8FromR4(float source, double *out) {
+    if (!out) return 0x80070057u;
+    *out = (double)source;
+    return 0;
+}
+#endif
+
 u16 *__stdcall SysAllocStringByteLen(const char *s, u32 bytes) {
     // An odd byte count needs padding before the aligned wide terminator.
     if (bytes > UINT32_MAX - 7)

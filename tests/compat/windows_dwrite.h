@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Exercise IDWriteFactory and IDWriteTextFormat through the public Win64 ABI.
+#include "windows_uniscribe.h"
 static int test_dwrite_services(D2Object *f) {
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
     D2Object *gdi, *target, *analyzer, *copy;
@@ -39,8 +40,30 @@ static int test_dwrite_services(D2Object *f) {
         !target || !D2_FN(target,4,uintptr_t)(target) ||
         D2_FN(target,9,unsigned,void *)(target,size) || size[0] != 20 || size[1] != 10 ||
         D2_FN(target,10,unsigned,unsigned,unsigned)(target,32,8) ||
-        D2_FN(target,9,unsigned,void *)(target,size) || size[0] != 32 || size[1] != 8 ||
+        D2_FN(target,9,unsigned,void *)(target,size) || size[0] != 32 || size[1] != 8) return 0;
+    D2Object *face = (void *)1;
+    const unsigned face_id[] = {0x5f49804d,0x4d437024,0x59d2a9bf,0x4938f584};
+    uintptr_t dc = D2_FN(target,4,uintptr_t)(target);
+    if (!test_uniscribe(dc)) return 0;
+    if (D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,0,&face) != 0x80070057 || face ||
+        D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
+        D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
+        D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face) ||
         D2_DROP(target)) return 0;
+    const unsigned chars[] = {'A',0x110000};
+    uint16_t ids[2];
+    int glyph[7];
+    if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
+        !ids[0] || ids[1] ||
+        D2_FN(face,10,unsigned,const uint16_t *,unsigned,int *,int)(face,ids,1,glyph,0) ||
+        glyph[1] <= 0 || glyph[6] != 1950) return 0;
+    const unsigned char *table;
+    void *ctx;
+    if (D2_FN(face,12,unsigned,unsigned,const unsigned char **,unsigned *,void **,int *)
+            (face,0x64616568,&table,&len,&ctx,&exists) || !exists || len != 54 ||
+        !table || table[18] != 8 || table[19]) return 0;
+    D2_FN(face,13,void,void *)(face,ctx);
+    if (D2_DROP(face) != 1) return 0;
     D2_DROP(gdi);
     if (D2_FN(f,21,unsigned,D2Object **)(f,&analyzer) || !analyzer ||
         D2_QUERY(analyzer,analyzer1,&copy) || copy != analyzer || D2_DROP(copy) != 1 ||

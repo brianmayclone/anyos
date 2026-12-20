@@ -8,6 +8,9 @@ IMPORT double ceil(double);
 IMPORT float floorf(float);
 IMPORT double sqrt(double);
 IMPORT int _isnan(double);
+IMPORT int _finite(double);
+IMPORT short _dclass(double);
+IMPORT float powf(float, float);
 IMPORT short _fdclass(float);
 IMPORT int _fdsign(float);
 IMPORT double round(double);
@@ -34,7 +37,7 @@ static int test_crt_numbers(void) {
     if (value.bits != (UINT64_C(1) << 63))
         return 2262;
     value.x = strtod("1e9999", NULL);
-    if (value.bits != UINT64_C(0x7ff0000000000000) || *_errno() != 34)
+    if (_finite(value.x) || value.bits != UINT64_C(0x7ff0000000000000) || *_errno() != 34)
         return 2263;
 
     *_errno() = 0;
@@ -59,6 +62,14 @@ static int test_crt_numbers(void) {
         return 2283;
 
     *_errno() = 0;
+    if (_dclass(value.x) != 2 || _dclass(-0.0) != 0 || _dclass(2.0) != -1 ||
+        powf(-3.0f, 3.0f) != -27.0f || powf(9.0f, 0.5f) != 3.0f) return 2286;
+    value.bits = 1;
+    if (_dclass(value.x) != -2 || !_finite(value.x)) return 2287;
+    value.bits = UINT64_C(0x7ff0000000000000);
+    if (_dclass(value.x) != 1) return 2288;
+    if (!_finite(-0.0) || !_finite(0.5) || _finite(value.x) || _finite(single.x))
+        return 2285;
     if (sqrt(2.25) != 1.5 || _isnan(0) || _isnan(1.0) ||
         !_isnan(sqrt(-1.0)) || *_errno() != 33)
         return 2284;

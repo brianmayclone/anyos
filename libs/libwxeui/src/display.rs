@@ -38,6 +38,7 @@ impl DisplayMetrics {
             7 | 8 => 3,                     // fixed frame
             11..=14 => 32,                  // icons, cursors
             15 => 19,                       // menu
+            19 => return 1,                 // SM_MOUSEPRESENT, virtual desktop pointer
             32 | 33 => 4,                   // sizing frame
             38 => 104, // desktop icon grid, matching Finder's logical cells
             39 => 92,
@@ -170,8 +171,11 @@ mod tests {
             assert_eq!(client.caps(10), client.metric(79, client.dpi));
             assert!(client.caps(4).abs_diff(native.caps(4)) <= 1);
             assert_eq!(native.metric(80, native.dpi), 1);
+            assert_eq!(native.metric(19, native.dpi), 1);
             assert_eq!(client.metric(11, 0), 0);
         }
+        // Mode-independent requests skip the GPU query in the syscall layer.
+        assert_eq!(DisplayMetrics::new((0, 0), 100, 100).metric(19, 96), 1);
         let d = DisplayMetrics::new((3840, 2160), 150, 100);
         assert_eq!((d.caps(8), d.caps(10)), (2560, 1440));
         assert_eq!(d.metric(11, 144), 48);

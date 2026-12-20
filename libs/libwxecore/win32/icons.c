@@ -81,7 +81,55 @@ static uintptr_t publish(Icon *i, uintptr_t group) {
     return h;
 }
 
+#ifdef _M_X64
+extern uintptr_t CreateBitmap(int, int, unsigned, unsigned, const void *);
+extern int DeleteObject(uintptr_t);
+typedef struct {
+    u32 icon, x, y;
+    uintptr_t mask, color;
+} IconInfo64;
+
+// CreateBitmap copies both planes. The caller owns the returned bitmaps
+// even when the source icon is shared or destroyed before either bitmap.
+int WIN(GetIconInfo, 8) GetIconInfo(uintptr_t h, IconInfo64 *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    Icon *i = acquire(h);
+    if (!i)
+        return 0;
+    u32 w = i->width, height = i->height;
+    u32 stride = ((w + 15) / 16) * 2;
+    u8 *bits = malloc(stride * height);
+    if (!bits) {
+        release(i);
+        SetLastError(8);
+        return 0;
+    }
+    __builtin_memset(bits, 0, stride * height);
+    for (u32 y = 0; y < height; ++y)
+        for (u32 x = 0; x < w; ++x)
+            if (!(i->pixels[y * w + x] >> 24))
+                bits[y * stride + x / 8] |= 128 >> (x % 8);
+    uintptr_t mask = CreateBitmap(w, height, 1, 1, bits);
+    free(bits);
+    uintptr_t color = mask ? CreateBitmap(w, height, 1, 32, i->pixels) : 0;
+    release(i);
+    if (!color) {
+        if (mask)
+            DeleteObject(mask);
+        return 0;
+    }
+    *out = (IconInfo64){1, w / 2, height / 2, mask, color};
+    return 1;
+}
+#endif
+
+static uintptr_t copy_cursor(uintptr_t);
 uintptr_t WIN(CopyIcon, 4) CopyIcon(uintptr_t h) {
+    // CopyCursor in the Windows headers calls CopyIcon.
+    if ((h >> 24) == 0x5a) return copy_cursor(h);
     Icon *i = acquire(h);
     return i ? publish(i, 0) : 0;
 }
@@ -592,18 +640,95 @@ uintptr_t WIN(LoadCursorA, 8) LoadCursorA(uintptr_t module, const char *key) {
     return LoadCursorW(module, (const u16 *)key);
 }
 uintptr_t WIN(GetCursor, 0) GetCursor(void) { return __atomic_load_n(&cursor, __ATOMIC_RELAXED); }
+// The WXE desktop has one pointer per process. Visibility requires both
+// a selected cursor and a nonnegative display count.
+static int display_count;
+static u8 cursor_busy;
+static void cursor_lock(void) {
+    while (__atomic_test_and_set(&cursor_busy, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+#ifdef _M_X64
+DISPATCH_IMPORT int GetCursorPos(int *);
+typedef struct {
+    u32 size, flags;
+    uintptr_t cursor;
+    int position[2];
+} CursorInfo;
+int WIN(GetCursorInfo, 4) GetCursorInfo(CursorInfo *info) {
+    if (!info || info->size != sizeof(*info)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!GetCursorPos(info->position)) return 0;
+    cursor_lock();
+    info->cursor = GetCursor();
+    info->flags = info->cursor && display_count >= 0;
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return 1;
+}
+#endif
+// The native compositor provides one immutable arrow shape. Copies own
+// handle lifetime independently of both that shared resource and each other.
+static uintptr_t cursor_copies[64];
+static u32 cursor_serial;
+static int valid_cursor(uintptr_t h) {
+    return h == ARROW || (h && cursor_copies[h & 63] == h);
+}
+static uintptr_t copy_cursor(uintptr_t h) {
+    cursor_lock();
+    int valid = valid_cursor(h);
+    uintptr_t copy = 0;
+    for (unsigned i = 0; valid && i < 64; ++i) {
+        if (cursor_copies[i]) continue;
+        copy = 0x5a800000 | ((++cursor_serial & 0x1ffff) << 6) | i;
+        cursor_copies[i] = copy;
+        break;
+    }
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    if (!copy) SetLastError(valid ? 8 : 1403);
+    return copy;
+}
+int WIN(DestroyCursor, 4) DestroyCursor(uintptr_t h) {
+    cursor_lock();
+    int ok = valid_cursor(h);
+    if (ok && h != ARROW) {
+        if (h == GetCursor()) ok = 0;
+        else cursor_copies[h & 63] = 0;
+    }
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    if (!ok) SetLastError(1403);
+    return ok;
+}
+static int cursor_visible(int visible) {
+#ifdef _M_IX86
+    return wxe_call(0x150, visible, 0, 0, 0);
+#else
+    return WxeSetCursorVisible(visible);
+#endif
+}
+int WIN(ShowCursor, 4) ShowCursor(int show) {
+    cursor_lock();
+    int previous = display_count;
+    int count = (int)((u32)previous + (show ? 1u : ~0u));
+    display_count = count;
+    if ((count < 0) != (previous < 0) && GetCursor())
+        cursor_visible(count >= 0);
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return count;
+}
 uintptr_t WIN(SetCursor, 4) SetCursor(uintptr_t handle) {
-    if (handle && handle != ARROW) {
+    cursor_lock();
+    if (handle && !valid_cursor(handle)) {
+        __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
         SetLastError(1403);
         return 0;
     }
-#ifdef _M_IX86
-    if (!wxe_call(0x150, !!handle, 0, 0, 0))
-#else
-    if (!WxeSetCursorVisible(!!handle))
-#endif
-        return 0;
-    return __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
+    uintptr_t old = 0;
+    if (display_count < 0 || cursor_visible(!!handle))
+        old = __atomic_exchange_n(&cursor, handle, __ATOMIC_RELAXED);
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return old;
 }
 
 #include "notify.h"
@@ -639,5 +764,18 @@ void wxe_toolbar_icon(uintptr_t h, int index, u32 *pixels, int width, int height
         }
     }
     release(i);
+}
+#endif
+
+#ifdef _M_X64
+u32 wxe_icon_count(void) {
+    u32 count = 0;
+    lock();
+    for (unsigned i = 0; i < 128; ++i) count += slots[i].handle != 0;
+    unlock();
+    cursor_lock();
+    for (unsigned i = 0; i < 64; ++i) count += cursor_copies[i] != 0;
+    __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
+    return count;
 }
 #endif

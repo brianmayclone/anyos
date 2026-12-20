@@ -13,6 +13,18 @@ typedef struct {
   Rect monitor, work;
   uint32_t flags;
 } MonitorInfo;
+uintptr_t MONITOR_API(MonitorFromRect, 8) MonitorFromRect(const Rect *r, unsigned flags) {
+  if (!r || flags > 2)
+    return 0;
+  // DEFAULTTOPRIMARY and DEFAULTTONEAREST always select our sole monitor.
+  if (flags)
+    return 1;
+  Rect screen = screen_rect();
+  return r->left < r->right && r->top < r->bottom &&
+         r->left < screen.right && r->right > screen.left &&
+         r->top < screen.bottom && r->bottom > screen.top;
+}
+
 static int monitor_info(uintptr_t monitor, MonitorInfo *info, int wide) {
   if (monitor != 1 || !info)
     return 0;

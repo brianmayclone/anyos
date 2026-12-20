@@ -22,7 +22,10 @@ typedef struct {
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
-static u32 last_message_time[THREADS];
+static u32 last_message_time[THREADS], last_device[THREADS];
+// The input association is symmetric. Keep the edges, not just the
+// current groups, so detaching a link can split a group again.
+static unsigned char attached[THREADS][THREADS];
 #ifdef _M_IX86
 #include "accprop.h"
 extern void *calloc(size_t, size_t);
@@ -99,6 +102,27 @@ int WIN(ImmDisableIME, 4) ImmDisableIME(u32 thread) {
     leave();
     return found || fail(87);
 }
+static u32 input_device(u32 replacement) {
+    u32 device = 0, tid = me();
+    enter();
+    for (unsigned i = 0; i < THREADS; ++i)
+        if (threads[i] == tid) {
+            device = last_device[i];
+            if (replacement != UINT32_MAX) last_device[i] = replacement;
+            break;
+        }
+    leave();
+    return device;
+}
+
+int WIN(GetCurrentInputMessageSource, 4) GetCurrentInputMessageSource(u32 *out) {
+    if (!out) return fail(87);
+    out[0] = input_device(UINT32_MAX);
+    // anyUI does not distinguish physical from injected host events.
+    out[1] = 0; // IMO_UNAVAILABLE
+    return 1;
+}
+
 static int ensure_queue(void) {
     u32 tid = me();
     enter();
@@ -123,7 +147,7 @@ static int ensure_queue(void) {
 #endif
     if (free_slot >= 0) {
         threads[free_slot] = tid;
-        last_message_time[free_slot] = 0;
+        last_message_time[free_slot] = last_device[free_slot] = 0;
     }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
@@ -420,7 +444,7 @@ int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
 #else
         const Window64 *window = binding(hwnd);
         if (!window) break;
-        uintptr_t next = window->child_of;
+        uintptr_t next = child_parent(window);
 #endif
         if (hwnd == parent) {
             found = 1;
@@ -450,7 +474,7 @@ uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
         const Window64 *window = binding(hwnd);
         if (!window) break;
         uintptr_t parent = window->parent;
-        u32 style = window->style;
+        u32 style = window->style | (window->child_of ? 0x40000000u : 0);
 #endif
         int child = (style & 0x40000000u) != 0;
         int message_only = parent == UINTPTR_MAX - 2;
@@ -486,6 +510,22 @@ void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
     }
     leave();
     if (!style) SetLastError(1400);
+}
+
+// Position is reported by the native compositor. A PE client can
+// preserve the current position, but has no right to move the shared
+// desktop pointer. Never claim that an unavailable warp succeeded.
+#ifdef _M_IX86
+int WIN(GetCursorPos, 4) GetCursorPos(int *pt) {
+    return wxe_call(0x13c, U(pt), 0, 0, 0);
+}
+#else
+DISPATCH_IMPORT int GetCursorPos(int *);
+#endif
+int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
+    int pos[2];
+    if (GetCursorPos(pos) && pos[0] == x && pos[1] == y) return 1;
+    return fail(5);
 }
 
 #include "user_timers.h"
@@ -532,13 +572,20 @@ static void release_queue(void *token) {
     raw_release_thread(tid);
     release_positions(tid);
     release_message_hooks(tid);
+    if (clipboard_thread == tid) {
+        clipboard_thread = 0;
+        clipboard_window = 0;
+    }
     for (unsigned i = 0; i < WINDOWS; ++i)
         if (bindings[i].tid == tid)
             release_binding(&bindings[i]);
 #endif
     for (unsigned i = 0; i < THREADS; i++)
-        if (threads[i] == tid)
+        if (threads[i] == tid) {
+            for (unsigned j = 0; j < THREADS; ++j)
+                attached[i][j] = attached[j][i] = 0;
             threads[i] = 0;
+        }
     for (unsigned i = 0; i < 64; ++i)
         if (hooks[i].owner == tid)
             hooks[i] = (EventHook){0};
@@ -575,9 +622,67 @@ u32 __stdcall GetForegroundWindow(void);
 #else
 DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
 #endif
+static unsigned queue_slot(u32 tid) {
+    for (unsigned i = 0; tid && i < THREADS; ++i)
+        if (threads[i] == tid) return i;
+    return THREADS;
+}
+
+int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
+    if (!a || !b || a == b) return fail(87);
+    enter();
+    unsigned x = queue_slot(a), y = queue_slot(b);
+    if (x == THREADS || y == THREADS || (!attach && !attached[x][y])) {
+        leave();
+        return fail(87);
+    }
+    attached[x][y] = attached[y][x] = !!attach;
+    leave();
+    return 1;
+}
+
+// The native compositor still delivers events to each surface's owner.
+// Attached WXE threads share the active window and staged input status,
+// but never consume another thread's posted commands or sent callbacks.
+static int shared_input(u32 a, u32 b) {
+    if (a == b) return 1;
+    unsigned x = queue_slot(a), y = queue_slot(b);
+    if (x == THREADS || y == THREADS) return 0;
+    unsigned char visited[THREADS] = {0}, work[THREADS];
+    unsigned count = 1;
+    visited[x] = 1;
+    work[0] = x;
+    for (unsigned i = 0; i < count; ++i)
+        for (unsigned j = 0; j < THREADS; ++j)
+            if (attached[work[i]][j] && !visited[j]) {
+                if (j == y) return 1;
+                visited[j] = 1;
+                work[count++] = j;
+            }
+    return 0;
+}
 uintptr_t WIN(GetActiveWindow, 0) GetActiveWindow(void) {
     uintptr_t h = GetForegroundWindow();
-    return h && GetWindowThreadProcessId(h, NULL) == me() ? h : 0;
+    if (!h) return 0;
+    u32 owner = GetWindowThreadProcessId(h, NULL);
+    enter();
+    int shared = shared_input(owner, me());
+    leave();
+    return shared ? h : 0;
+}
+
+#ifdef _M_IX86
+int __stdcall SetForegroundWindow(u32);
+#endif
+uintptr_t WIN(SetActiveWindow, 4) SetActiveWindow(uintptr_t h) {
+    // WXE activation is owned by a top-level host on this thread. Route
+    // transitions through the same desktop focus checks as native raises.
+    if (!h || GetWindowThreadProcessId(h, NULL) != me() || GetAncestor(h, 2) != h)
+        return fail(1400);
+    uintptr_t previous = GetActiveWindow();
+    if (previous != h && !SetForegroundWindow(h))
+        return 0;
+    return previous;
 }
 
 static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 category) {
@@ -622,6 +727,235 @@ void WIN(PostQuitMessage, 4) PostQuitMessage(int code) {
 
 // Stage one native event. Peek without removal and filtered waits must
 // preserve the event until it matches an actual dequeue.
+#ifdef _M_X64
+// The guest has no Windows sound scheme. Use the default beep fallback:
+// a short 750 Hz triangle with a soft attack and decay. The native mixer
+// copies PCM before returning and continues playback asynchronously.
+DISPATCH_IMPORT u32 WxePlayback(u32, const void *, u32);
+int WIN(MessageBeep, 4) MessageBeep(u32 type) {
+    (void)type;
+    enum { FRAMES = 3072 };
+    static u8 playing;
+    static int16_t pcm[FRAMES * 2];
+    if (WxePlayback(4, NULL, 0) != 1) {
+        SetLastError(1167);
+        return 0;
+    }
+    // Do not block or interrupt PCM already queued by the application.
+    if (WxePlayback(5, NULL, 0) || __atomic_test_and_set(&playing, __ATOMIC_ACQUIRE)) {
+        SetLastError(170);
+        return 0;
+    }
+    for (int i = 0; i < FRAMES; ++i) {
+        int phase = i % 64;
+        int sample = phase < 32 ? phase - 16 : 48 - phase;
+        int envelope = i < 192 ? i : (FRAMES - i) / 15;
+        pcm[i * 2] = pcm[i * 2 + 1] = (int16_t)(sample * envelope);
+    }
+    u32 accepted = WxePlayback(1, pcm, sizeof pcm);
+    if (accepted != sizeof pcm) SetLastError(29);
+    __atomic_clear(&playing, __ATOMIC_RELEASE);
+    return accepted == sizeof pcm;
+}
+
+int wxe_draw_caret(uintptr_t, int, int, int, int, int);
+static int render_caret(Caret c) {
+    return wxe_draw_caret(c.h, c.x, c.y, c.hidden ? 0 : c.width, c.height, c.gray);
+}
+static Caret *current_caret(void) {
+    unsigned i = queue_slot(me());
+    return i < THREADS && carets[i].h ? &carets[i] : NULL;
+}
+int WIN(DestroyCaret, 0) DestroyCaret(void) {
+    enter();
+    Caret *c = current_caret();
+    Caret old = c ? *c : (Caret){0};
+    if (c) *c = (Caret){0};
+    leave();
+    if (!old.h) return 0;
+    if (!old.hidden) wxe_draw_caret(old.h, 0, 0, 0, 0, 0);
+    return 1;
+}
+int WIN(CreateCaret, 16) CreateCaret(uintptr_t h, uintptr_t bitmap, int width, int height) {
+    if (bitmap > 1) return fail(50);
+    if (width < 0 || height < 0) return fail(87);
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    unsigned q = queue_slot(me());
+    if (!b || b->tid != me() || q == THREADS) {
+        leave();
+        return fail(1400);
+    }
+    Caret old = carets[q];
+    carets[q] = (Caret){.h = h, .width = width ? width : 1, .height = height ? height : 1,
+                        .gray = !!bitmap, .hidden = 1};
+    leave();
+    if (old.h && !old.hidden) wxe_draw_caret(old.h, 0, 0, 0, 0, 0);
+    return 1;
+}
+int WIN(GetCaretPos, 4) GetCaretPos(int *point) {
+    if (!point) return fail(87);
+    enter();
+    Caret *c = current_caret();
+    int x = c ? c->x : 0, y = c ? c->y : 0;
+    leave();
+    point[0] = x;
+    point[1] = y;
+    return c != NULL;
+}
+int WIN(SetCaretPos, 8) SetCaretPos(int x, int y) {
+    enter();
+    Caret *c = current_caret();
+    if (!c) {
+        leave();
+        return 0;
+    }
+    c->x = x;
+    c->y = y;
+    Caret copy = *c;
+    leave();
+    return copy.hidden || render_caret(copy);
+}
+static int show_caret(uintptr_t h, int show) {
+    enter();
+    Caret *c = current_caret();
+    if (!c || (h && h != c->h)) {
+        leave();
+        return 0;
+    }
+    u32 before = c->hidden;
+    if (show && before) --c->hidden;
+    if (!show && before != UINT32_MAX) ++c->hidden;
+    Caret copy = *c;
+    leave();
+    return !!before == !!copy.hidden || render_caret(copy);
+}
+int WIN(ShowCaret, 4) ShowCaret(uintptr_t h) { return show_caret(h, 1); }
+int WIN(HideCaret, 4) HideCaret(uintptr_t h) { return show_caret(h, 0); }
+
+uintptr_t WIN(GetCapture, 0) GetCapture(void) {
+    enter();
+    Window64 *b = capture_window ? binding(capture_window) : NULL;
+    uintptr_t h = b && b->tid == me() ? capture_window : 0;
+    leave();
+    return h;
+}
+
+uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
+    enter();
+    Window64 *next = h ? binding(h) : NULL;
+    if (!next || next->tid != me()) {
+        leave();
+        return fail(1400);
+    }
+    uintptr_t previous = capture_window;
+    capture_window = h;
+    leave();
+    if (previous && previous != h)
+        SendNotifyMessageW(previous, 0x215, 0, h); // WM_CAPTURECHANGED
+    return previous;
+}
+
+int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
+    enter();
+    Window64 *b = capture_window ? binding(capture_window) : NULL;
+    uintptr_t h = b && b->tid == me() ? capture_window : 0;
+    if (h) capture_window = 0;
+    leave();
+    if (h) SendMessageW(h, 0x215, 0, 0);
+    return 1;
+}
+
+// Managed child windows are composited onto the host canvas. Snapshot
+// their handles before consulting native geometry outside the queue lock.
+static uintptr_t hit_window(uintptr_t parent, const u32 pos[2], u32 flags, u32 tid) {
+    int bounds[4];
+    uintptr_t handles[WINDOWS];
+    u32 serial[WINDOWS];
+    unsigned n = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Window64 *b = bindings + i;
+        if (b->h && (!tid || b->tid == tid) && child_parent(b) == parent &&
+            !((flags & 4) && (b->extended & 0x20))) {
+            handles[n] = b->h;
+            serial[n++] = b->serial;
+        }
+    }
+    leave();
+    if (!n) return parent;
+    uintptr_t active = parent ? 0 : GetForegroundWindow();
+    uintptr_t hit = parent;
+    u32 newest = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        uintptr_t h = handles[i];
+        if ((serial[i] <= newest && h != active) || !GetWindowRect(h, bounds) ||
+            (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
+            (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3] ||
+            ((flags & 1) && !IsWindowVisible(h)) || ((flags & 2) && !IsWindowEnabled(h)))
+            continue;
+        hit = h;
+        if (h == active) break;
+        newest = serial[i];
+    }
+    return hit;
+}
+
+uintptr_t WIN(ChildWindowFromPointEx, 16)
+    ChildWindowFromPointEx(uintptr_t parent, uint64_t point, u32 flags) {
+    u32 pos[2] = {(u32)point, (u32)(point >> 32)};
+    int bounds[4];
+    if (!parent || !GetClientRect(parent, bounds) ||
+        (int)pos[0] < bounds[0] || (int)pos[1] < bounds[1] ||
+        (int)pos[0] >= bounds[2] || (int)pos[1] >= bounds[3]) return 0;
+    MapWindowPoints(parent, 0, pos, 1);
+    return hit_window(parent, pos, flags, me());
+}
+
+// The compositor owns other applications. Search the managed window
+// tree only, keeping the point in screen coordinates through each level.
+uintptr_t WIN(WindowFromPoint, 8) WindowFromPoint(uint64_t point) {
+    const u32 pos[2] = {(u32)point, (u32)(point >> 32)};
+    uintptr_t h = 0;
+    for (unsigned depth = 0; depth < WINDOWS; ++depth) {
+        uintptr_t next = hit_window(h, pos, 7, 0);
+        if (next == h) return h;
+        h = next;
+    }
+    return 0;
+}
+
+uintptr_t WIN(ChildWindowFromPoint, 12) ChildWindowFromPoint(uintptr_t h, uint64_t point) {
+    return ChildWindowFromPointEx(h, point, 0);
+}
+
+// Redirect native events delivered to this thread. Wheel coordinates are
+// already in screen space. Posted messages deliberately bypass capture.
+static void capture_mouse(uint64_t *event) {
+    if (event[1] < 0x200 || event[1] > 0x20e) return;
+    uintptr_t h = GetCapture();
+    if (event[1] == 0x20a || event[1] == 0x20e) {
+        if (h) event[0] = h;
+        return;
+    }
+    u32 point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+    if (h) {
+        MapWindowPoints(event[0], h, point, 1);
+    } else {
+        h = event[0];
+        for (unsigned depth = 0; depth < WINDOWS; ++depth) {
+            uint64_t pos = point[0] | ((uint64_t)point[1] << 32);
+            uintptr_t child = ChildWindowFromPointEx(h, pos, 7);
+            if (!child || child == h) break;
+            MapWindowPoints(h, child, point, 1);
+            h = child;
+        }
+    }
+    event[3] = (point[0] & 0xffff) | (point[1] << 16);
+    event[0] = h;
+}
+#endif
+
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 static int poll_native(uintptr_t painting) {
     enter();
@@ -638,6 +972,21 @@ static int poll_native(uintptr_t painting) {
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
 #else
     int status = WxeTryMessage(event);
+    if (status == 1) {
+        u32 message = event[1];
+        if ((message >= 0x100 && message <= 0x109) ||
+            (message >= 0x200 && message <= 0x20e) ||
+            message == 0x111 || message == 0x4e || message == 0x10) {
+            enter();
+            if (disabled_target(event[0])) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            leave();
+        }
+        capture_mouse(event);
+    }
 #endif
     if (status == 1 && event[1] == 0x4e) {
         extern void wxe_link_click(uintptr_t, uintptr_t, u32);
@@ -769,6 +1118,49 @@ int WIN(ValidateRect, 8) ValidateRect(uintptr_t h, const int *rect) {
         native_paint(h, 1);
     return status != 0;
 }
+extern const void *wxe_region_parts(uintptr_t, unsigned *);
+int WIN(RedrawWindow, 16) RedrawWindow(uintptr_t h, const int *rect, uintptr_t region, u32 flags) {
+    enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
+           NOINTERNALPAINT = 16, NOERASE = 32, ALLCHILDREN = 128, UPDATENOW = 256 };
+    if (flags & ~0xfffu) return fail(87);
+    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    unsigned n = 1;
+    if (region) {
+        rect = wxe_region_parts(region, &n);
+        if (!rect) return fail(6);
+    }
+    int erase = (flags & ERASE) && !(flags & NOERASE);
+    for (unsigned i = 0; i < n; ++i) {
+        const int *area = rect ? rect + i * 4 : NULL;
+        if ((flags & INVALIDATE) && !InvalidateRect(h, area, erase)) return 0;
+        if ((flags & VALIDATE) && !ValidateRect(h, area)) return 0;
+    }
+    // Query without marking the region delivered. One means empty.
+    int status = WxeUpdateRegion(h, &n, 0);
+    if (!status) return 0;
+    int internal = (flags & INTERNALPAINT) && !(flags & NOINTERNALPAINT);
+    if (status == 1 && (flags & NOINTERNALPAINT)) native_paint(h, 1);
+    if (flags & UPDATENOW) {
+        if (native_paint(h, 1) || status > 1 || internal) {
+            WxeUpdateRegion(h, NULL, 0);
+            SendMessageW(h, 15, 0, 0);
+        }
+    } else if (internal && status == 1 && !native_paint(h, 0)) {
+        if (!ensure_queue() || !enqueue(me(), h, 15, 0, 0, 32)) return 0;
+    }
+    // Registered child classes have independent update regions. Native
+    // controls paint as part of the parent surface.
+    if ((flags & ALLCHILDREN) && !rect && !region) {
+        for (unsigned i = 0; i < WINDOWS; ++i) {
+            enter();
+            Window64 *b = &bindings[i];
+            uintptr_t child = b->proc && b->child_of == h && b->tid == me() ? b->h : 0;
+            leave();
+            if (child) RedrawWindow(child, NULL, 0, flags);
+        }
+    }
+    return 1;
+}
 #else
 int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
@@ -822,18 +1214,60 @@ int WIN(GetMessageTime, 0) GetMessageTime(void) {
     leave();
     return (int)ticks;
 }
+// The low word only reports newly arrived categories requested by
+// this query. The high word describes what is still available to read.
+static u32 queue_status(u32 mask, int observe) {
+    if (!mask || !ensure_queue()) return 0;
+    for (unsigned i = 0; i < LIMIT && poll_native(0) == POLL_STAGED; ++i) {}
+    if (mask & QS_TIMER) stage_user_timer(0, 0, 0, mask);
+    u32 tid = me(), pending = 0, fresh = 0;
+    enter();
+    for (unsigned i = 0; i < count; ++i) {
+        Message *m = queue + i;
+        if (m->tid != tid && (!(m->category & mask & 0x407) || !shared_input(tid, m->tid)))
+            continue;
+        pending |= m->category & mask;
+        fresh |= m->category & mask & ~m->seen;
+        if (observe) m->seen |= m->category & mask;
+    }
+    if (mask & 0x40) {
+        for (unsigned i = 0; i < THREADS; ++i) {
+            Sent *s = sends + i;
+            if (s->state != SENT_WAITING || s->target != tid) continue;
+            pending |= 0x40;
+            if (!s->reported) fresh |= 0x40;
+            if (observe) s->reported = 1;
+        }
+    }
+    leave();
+    return (pending << 16) | fresh;
+}
+u32 WIN(GetQueueStatus, 4) GetQueueStatus(u32 mask) {
+    if (mask & ~0x1dffu) return fail(87);
+    return queue_status(mask, 1);
+}
+int WIN(GetInputState, 0) GetInputState(void) {
+    return queue_status(1 | 4, 0) != 0; // QS_KEY | QS_MOUSEBUTTON
+}
+
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
     u32 tid = me();
     enter();
+    // A filtered peek observes QS_POSTMESSAGE but leaves the independent
+    // QS_ALLPOSTMESSAGE bit set until an unfiltered peek.
+    if (!waiting)
+        for (unsigned i = 0; i < count; ++i)
+            if (queue[i].tid == tid)
+                queue[i].seen |= queue[i].category & (low || high ? 8u : 0x108u);
     u32 remaining = count;
     for (u32 i = 0; i < count && remaining; --remaining) {
         Message *m = queue + i++;
         if (m->tid != tid)
             continue;
         if (waiting) {
-            if (!(mask & m->category) || (m->seen && !(flags & 4)))
+            if (!(mask & m->category & ((flags & 4) ? ~0u : ~m->seen)))
                 continue;
-            m->seen = 1;
+            m->seen |= mask & m->category;
             leave();
             return 1;
         }
@@ -857,11 +1291,15 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #ifdef _M_X64
         int consume_paint = (flags & 1) && m->category == 32 && m->data.msg == 15;
 #endif
-        m->seen = 1;
+        m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;
+                    // Posted messages, including posted key codes, are
+                    // not evidence of an input device.
+                    last_device[j] = m->category == 1 ? 1 :
+                                     m->category == 2 || m->category == 4 ? 2 : 0;
                     break;
                 }
             if (m->category == 0x400)
@@ -956,3 +1394,32 @@ u32 WIN(MsgWaitForMultipleObjects, 20)
     MsgWaitForMultipleObjects(u32 n, const uintptr_t *handles, int all, u32 ms, u32 mask) {
     return MsgWaitForMultipleObjectsEx(n, handles, ms, mask, !!all);
 }
+
+#ifdef _M_X64
+u32 wxe_menu_count(void);
+u32 wxe_icon_count(void);
+u32 wxe_gdi_count(void);
+u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
+    if (!process) return fail(6);
+    if (process != UINTPTR_MAX) {
+        u32 pid = GetProcessId(process);
+        if (!pid) return 0;
+        if (pid != GetCurrentProcessId()) return fail(5);
+    }
+    // Current-process snapshots only. No session-wide or peak accounting.
+    if (flags == 2 || flags == 4) return fail(50);
+    if (flags > 1) return fail(87);
+    u32 live = 0;
+    if (!flags) live = wxe_gdi_count();
+    else {
+        enter();
+        for (unsigned i = 0; i < WINDOWS; ++i) live += bindings[i].h != 0;
+        for (unsigned i = 0; i < ACCEL_SLOTS; ++i) live += accelerators[i] != NULL;
+        live += __atomic_load_n(&hook_count, __ATOMIC_ACQUIRE);
+        leave();
+        live += wxe_menu_count() + wxe_icon_count();
+    }
+    SetLastError(0);
+    return live;
+}
+#endif

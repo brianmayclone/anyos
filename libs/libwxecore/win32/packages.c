@@ -159,7 +159,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -173,10 +173,12 @@ static const Guid iid[] = {
     {0x0217f069, 0x025c, 0x5ee6, {0xa8, 0x7f, 0xe7, 0x82, 0xe3, 0xb6, 0x23, 0xae}},
     {0x163c792f, 0xbd75, 0x413c, {0xbf, 0x23, 0xb1, 0xfe, 0x7b, 0x95, 0xd8, 0x25}},
     {0x1adb665e, 0x37c7, 0x4790, {0x99, 0x80, 0xdd, 0x7a, 0xe7, 0x4e, 0x8b, 0xb2}},
+    {0xb68f9a8c, 0x39e0, 0x4649, {0xb2, 0xe4, 0x07, 0x0a, 0xb8, 0xa5, 0x79, 0xb3}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
 static const u16 class_name[] = L"Windows.Management.Deployment.PackageManager";
+static const u16 policy_name[] = L"Windows.Security.EnterpriseData.ProtectionPolicyManager";
 typedef struct Object Object;
 struct Object {
     void *const *table;
@@ -253,6 +255,7 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == POLICY_STATICS2 ? policy_name
                    : o->kind <= MANAGER  ? class_name
                                          : L"";
     u32 n = 0;
@@ -268,6 +271,14 @@ static u32 __stdcall trust(Object *o, u32 *out) {
     return 0;
 }
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof policy_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != policy_name[j])
+                return UNREGISTERED;
+        if (!which || !supports(POLICY_STATICS2, which))
+            return NO_INTERFACE;
+        return make(POLICY_STATICS2, NULL, NULL, out);
+    }
     if (length != sizeof class_name / 2 - 1)
         return UNREGISTERED;
     for (u32 j = 0; j < length; j++)
@@ -466,6 +477,32 @@ static u32 __stdcall set_state(Object *o, void *name, u32 state) {
     (void)state;
     return NOT_IMPL;
 }
+// WXE hosts no Windows Information Protection provider. Device status is
+// available, but WXE cannot make policy decisions for enterprise content.
+// Keep all signatures ABI-correct for PE32, including the 64-bit time/token.
+static u32 __stdcall protection_enabled(Object *o, u8 *out) {
+    (void)o;
+    if (!out)
+        return POINTER;
+    *out = 0;
+    return 0;
+}
+static u32 __stdcall revoked_since(Object *o, void *identity, int64_t since, u8 *out) {
+    (void)o; (void)identity; (void)since; (void)out;
+    return NOT_IMPL;
+}
+static u32 __stdcall policy_access(Object *o, void *source, void *target, u32 *out) {
+    (void)o; (void)source; (void)target; (void)out;
+    return NOT_IMPL;
+}
+static u32 __stdcall policy_query(Object *o, void *identity, void *out) {
+    (void)o; (void)identity; (void)out;
+    return NOT_IMPL;
+}
+static u32 __stdcall remove_changed(Object *o, int64_t token) {
+    (void)o; (void)token;
+    return NOT_IMPL;
+}
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -478,7 +515,10 @@ static void *const *methods(u32 kind) {
     static void *const package[] = {INSPECT, identity, unavailable, unknown_flag, unavailable};
     static void *const id[] = {INSPECT,     id_name,      id_version, id_arch,  id_resource,
                                unavailable, id_publisher, id_full,    id_family};
-    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id};
+    static void *const policy[] = {INSPECT, revoked_since, policy_access, unsupported4,
+                                   policy_query, policy_query, policy_query, policy_query,
+                                   remove_changed, protection_enabled};
+    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy};
 #undef INSPECT
     return tables[kind];
 }

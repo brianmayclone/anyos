@@ -8,13 +8,22 @@ extern void wxe_bind_icon(uintptr_t, uintptr_t);
 extern void *malloc(size_t);
 extern void free(void *);
 typedef struct {
+    int min, max, pos;
+    u32 page;
+} ScrollState;
+typedef struct {
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
-    int owner_button, drawing;
+    int owner_button, drawing, reparented;
+    int modal_state;
+    uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
     u32 touch_policy;
+    ScrollState scroll[3];
     Annotation *annotations;
+    struct Subclass64 *subclasses;
+    uintptr_t subclass_order, subclass_cursor, system_menu;
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 next_serial;
@@ -25,7 +34,107 @@ static Window64 *binding(uintptr_t h) {
             return &bindings[i];
     return NULL;
 }
+typedef int (*EnumProc64)(uintptr_t, intptr_t);
+static uintptr_t child_parent(const Window64 *b) {
+    return b->child_of ? b->child_of : (b->style & 0x40000000) ? b->parent : 0;
+}
+
+// A callback can destroy, recreate, or reparent a window before we reach
+// it. Snapshot the initial membership and recheck each binding generation.
+static int enumerate_windows(uintptr_t root, u32 tid, EnumProc64 fn, intptr_t data) {
+    if (!fn) return fail(87);
+    typedef struct { uintptr_t h; u32 serial; } Item;
+    Item *items = malloc(WINDOWS * sizeof(*items));
+    if (!items) return fail(8);
+    unsigned n = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Window64 *b = &bindings[i];
+        if (!b->h || b->h == root || (tid && tid != b->tid) || b->parent == UINTPTR_MAX - 2)
+            continue;
+        uintptr_t parent = child_parent(b);
+        if (root) {
+            for (unsigned depth = 0; parent && parent != root && depth < WINDOWS; ++depth) {
+                Window64 *up = binding(parent);
+                parent = up ? child_parent(up) : 0;
+            }
+        }
+        if (parent == root)
+            items[n++] = (Item){b->h, b->serial};
+    }
+    leave();
+    int result = !tid || n;
+    for (unsigned i = 0; i < n; ++i) {
+        enter();
+        Window64 *b = binding(items[i].h);
+        int valid = b && b->serial == items[i].serial;
+        leave();
+        if (valid && !fn(items[i].h, data)) {
+            result = 0;
+            break;
+        }
+    }
+    free(items);
+    return result;
+}
+int WIN(EnumChildWindows, 12) EnumChildWindows(uintptr_t root, EnumProc64 fn, intptr_t data) {
+    return enumerate_windows(root, 0, fn, data);
+}
+int WIN(EnumWindows, 8) EnumWindows(EnumProc64 fn, intptr_t data) {
+    return enumerate_windows(0, 0, fn, data);
+}
+int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumProc64 fn, intptr_t data) {
+    return enumerate_windows(0, tid ? tid : me(), fn, data);
+}
+
+#include "subclass64.h"
+
+extern uintptr_t CreateMenu(void);
+extern int IsMenu(uintptr_t);
+extern int DestroyMenu(uintptr_t);
+extern void wxe_init_system_menu(uintptr_t, u32);
+
+__declspec(dllexport) uintptr_t GetSystemMenu(uintptr_t h, int revert) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (!b || !(b->style & 0x80000)) { // WS_SYSMENU
+        leave();
+        return b ? 0 : fail(1400);
+    }
+    if (revert) {
+        if (b->system_menu)
+            DestroyMenu(b->system_menu);
+        b->system_menu = 0;
+    } else if (!IsMenu(b->system_menu)) {
+        b->system_menu = CreateMenu();
+        if (b->system_menu)
+            wxe_init_system_menu(b->system_menu, b->style);
+    }
+    uintptr_t result = b->system_menu;
+    leave();
+    return result;
+}
+
+#include "clipboard64.h"
+
+typedef struct {
+    uintptr_t h;
+    int x, y, width, height, gray;
+    u32 hidden;
+} Caret;
+static Caret carets[THREADS];
+static unsigned queue_slot(u32 tid);
+static uintptr_t capture_window;
 static void release_binding(Window64 *b) {
+    unsigned q = queue_slot(b->tid);
+    if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
+    if (capture_window == b->h) capture_window = 0;
+    if (clipboard_window == b->h) clipboard_window = 0;
+    if (clipboard_owner == b->h) clipboard_owner = 0;
+    if (b->system_menu)
+        DestroyMenu(b->system_menu);
+    while (b->subclasses)
+        unlink_subclass(&b->subclasses);
     free_properties(b->properties);
     wxe_acc_destroy(b->annotations);
     if (b->extra)
@@ -119,6 +228,15 @@ WINDOW_ACCESSORS(A)
 WINDOW_ACCESSORS(W)
 #undef WINDOW_ACCESSORS
 
+// A hidden helper window is neither minimized nor maximized merely
+// because it has no visible native surface.
+int WIN(IsIconic, 4) IsIconic(uintptr_t h) {
+    return (GetWindowLongW(h, -16) & 0x20000000) != 0;
+}
+int WIN(IsZoomed, 4) IsZoomed(uintptr_t h) {
+    return (GetWindowLongW(h, -16) & 0x01000000) != 0;
+}
+
 int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     enter();
     int valid = h && raw_owner(h) != 0;
@@ -201,6 +319,7 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create) {
                     .id = style & 0x40000000 ? create[2] : 0, .style = style,
                     .child_of = style & 0x40000000 ? create[3] : 0,
                     .extended = (u32)create[9], .tid = me(), .serial = serial,
+                    .scroll = {{.max = 100}, {.max = 100}, {0}},
                     .size = size, .extra = extra};
     leave();
     if (icon)
@@ -209,11 +328,7 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create) {
 }
 
 static uintptr_t call_bound(uintptr_t h, u32 serial, u32 m, uintptr_t w, uintptr_t l) {
-    enter();
-    Window64 *b = binding(h);
-    WindowProc64 proc = b && b->serial == serial ? (WindowProc64)b->proc : NULL;
-    leave();
-    return proc ? proc(h, m, w, l) : 0;
+    return dispatch_subclass(h, serial, m, w, l);
 }
 
 static void draw_buttons(uintptr_t parent, u32 serial);
@@ -247,10 +362,14 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
             Window64 *child = &bindings[i];
             uintptr_t hwnd = child->proc && child->tid == me() && child->child_of == h
                              ? child->h : 0;
+            int transferred = child->reparented;
             leave();
             if (hwnd && !WxeWindowOwner(hwnd)) {
                 wxe_class_proc(hwnd, 2, 0, 0);
                 wxe_gdi_destroy(hwnd);
+            } else if (hwnd && transferred) {
+                // A reparented class can still own a separate native host.
+                DestroyWindow(hwnd);
             }
         }
         call_bound(h, serial, 0x82, 0, 0);

@@ -89,7 +89,27 @@ static int test_wdupenv(void) {
     return SetEnvironmentVariableW(L"WXE_Dup", NULL) &&
            !duplicate(&value, &count, L"WXE_Dup") && !value && !count;
 }
+#ifdef _M_X64
+__declspec(dllimport) int _controlfp_s(unsigned *, unsigned, unsigned);
+static int test_sse_control(void) {
+    unsigned before, current, mx, restored;
+    unsigned short x87, check;
+    __asm__ volatile("fnstcw %0" : "=m"(x87));
+    if (_controlfp_s(&before, 0, 0) || _controlfp_s(&current, 0x100, 0x300) ||
+        (current & 0x300) != 0x100 || _controlfp_s(0, 0x8001f, 0x8001f))
+        return 0;
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    __asm__ volatile("fnstcw %0" : "=m"(check));
+    return x87 == check && (mx & 0x7f80) == 0x3f80 &&
+           _controlfp_s(0, 0, 0x30000) == 22 &&
+           !_controlfp_s(&restored, before, 0x31f) && before == restored;
+}
+#endif
+
 static int test_crt_util(void) {
+#ifdef _M_X64
+    if (!test_sse_control()) return 0;
+#endif
     if (!test_wdupenv()) return 0;
     unsigned char v[][3] = {{8,1,18},{2,2,12},{2,3,12},{1,4,11},{4,5,14},{9,6,19},{0,7,10}};
     qsort(v, sizeof(v)/3, 3, compare_key);

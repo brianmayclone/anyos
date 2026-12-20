@@ -115,7 +115,7 @@ static const void *const list_methods[] = {
     query, retain, release, private_data, private_interface, read_data, parent,
     list_adapter, associate, association, swapchain, software, list_adapter, current
 };
-static int d3d_gpu_available(void);
+int d3d_gpu_available(void);
 __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     if (!out) return INVALID_CALL;
     *out = NULL;

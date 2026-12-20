@@ -112,9 +112,7 @@ u32 WIN(MonitorFromWindow, 8) MonitorFromWindow(u32 window, u32 flags) {
     if (window == 1) return 1; // desktop
     Rect r;
     if (!GetWindowRect(window, &r)) return 0;
-    Rect screen = screen_rect();
-    return r.left < r.right && r.top < r.bottom && r.right > 0 && r.bottom > 0 &&
-           r.left < screen.right && r.top < screen.bottom;
+    return MonitorFromRect(&r, flags);
 }
 u32 WIN(MonitorFromPoint, 12) MonitorFromPoint(Point pt, u32 flags) {
     if (flags == 1 || flags == 2) return 1;

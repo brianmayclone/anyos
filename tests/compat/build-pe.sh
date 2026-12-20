@@ -234,11 +234,11 @@ cat >> "$tmp/user32.def" <<'DEF'
  DefWindowProcW
  ShowWindow
 DEF
-printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n _initialize_onexit_table\n _register_onexit_function\n _execute_onexit_table\n _crt_atexit\n atexit\n _cexit\n _register_thread_local_exe_atexit_callback\n exit\n _exit\n strerror\n strerror_s\n _clearfp\n _statusfp\n' > "$tmp/util_runtime.def"
+printf 'LIBRARY api-ms-win-crt-runtime-l1-1-0.dll\nEXPORTS\n _initialize_onexit_table\n _register_onexit_function\n _execute_onexit_table\n _crt_atexit\n atexit\n _cexit\n _register_thread_local_exe_atexit_callback\n exit\n _exit\n strerror\n strerror_s\n _clearfp\n _controlfp_s\n _statusfp\n' > "$tmp/util_runtime.def"
 printf 'LIBRARY api-ms-win-crt-utility-l1-1-0.dll\nEXPORTS\n qsort\n rand_s\n' > "$tmp/util_utility.def"
 printf 'LIBRARY api-ms-win-crt-time-l1-1-0.dll\nEXPORTS\n _time64\n _gmtime64_s\n _localtime64_s\n' > "$tmp/util_time.def"
 printf 'LIBRARY api-ms-win-crt-locale-l1-1-0.dll\nEXPORTS\n __initialize_lconv_for_unsigned_char\n _setmbcp\n _getmbcp\n _configthreadlocale\n _create_locale\n _wcreate_locale\n _get_current_locale\n _free_locale\n _lock_locales\n _unlock_locales\n setlocale\n' > "$tmp/locale.def"
-printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _fdclass\n _fdsign\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
+printf 'LIBRARY api-ms-win-crt-math-l1-1-0.dll\nEXPORTS\n ceil\n floor\n floorf\n sqrt\n _isnan\n _finite\n _dclass\n powf\n _fdclass\n _fdsign\n round\n log\n log10\n exp\n pow\n' > "$tmp/util_math.def"
 printf 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll\nEXPORTS\n _msize\n malloc\n realloc\n free\n' > "$tmp/util_heap.def"
 cat > "$tmp/rpc.def" <<'DEF'
 LIBRARY rpcrt4.dll

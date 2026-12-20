@@ -44,6 +44,10 @@ IMPORT W *__stdcall SysAllocStringLen(const W *, U);
 IMPORT void __stdcall SysFreeString(W *);
 IMPORT U __stdcall SysStringLen(const W *);
 IMPORT U __stdcall SysStringByteLen(const W *);
+#ifdef _WIN64
+int _fltused = 0;
+IMPORT U __stdcall VarR8FromR4(float, double *);
+#endif
 IMPORT void __stdcall VariantInit(Value *);
 IMPORT U __stdcall VariantClear(Value *);
 IMPORT U __stdcall VariantCopy(Value *, const Value *);
@@ -1517,4 +1521,70 @@ static int task_allocator(void) {
     return 1;
 }
 
-void mainCRTStartup(void) { ExitProcess(task_allocator() ? run() : 60); }
+#ifdef _WIN64
+IMPORT uintptr_t LoadLibraryA(const char *);
+IMPORT void *GetProcAddress(uintptr_t, const char *);
+IMPORT U CreateStreamOnHGlobal(void *, int, Dom **);
+
+static int xmllite(void) {
+    uintptr_t dll = LoadLibraryA("xmllite.dll");
+    U (*writer)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlWriter");
+    U (*output)(Dom *, void *, const W *, Dom **) = GetProcAddress(dll, "CreateXmlWriterOutputWithEncodingName");
+    static const U iid[] = {0x7279fc88, 0x4095709d, 0xfe693db6, 0x30900d4b};
+    Dom *s, *w, *target;
+    if (!writer || !output || CreateStreamOnHGlobal(NULL, 1, &s) || writer(iid, &w, NULL) ||
+        output(s, NULL, L"UTF-8", &target) || SLOT(w, 3, Dom *)(w, target))
+        return 0;
+    release(target);
+    if (SLOT(w, 5, U, uintptr_t)(w, 3, 1) || SLOT(w, 26, U)(w, 0) ||
+        SLOT(w, 27, W *, W *, W *)(w, NULL, L"item", NULL) ||
+        SLOT(w, 7, W *, W *, W *, W *)(w, L"p", L"id", L"urn:test", L"v") != 0x80004001 ||
+        SLOT(w, 7, W *, W *, W *, W *)(w, NULL, L"id", NULL, L"\"") ||
+        SLOT(w, 28, W *)(w, L"<&") || SLOT(w, 14)(w) || SLOT(w, 31)(w) || release(w))
+        return 0;
+    char data[128];
+    U n = 0;
+    static const char expected[] = "<item id=\"&quot;\">&lt;&amp;</item>";
+    if (SLOT(s, 5, int64_t, U, void *)(s, 0, 0, NULL) ||
+        SLOT(s, 3, void *, U, U *)(s, data, sizeof data, &n) != 1 || n != sizeof expected - 1)
+        return 0;
+    for (U j = 0; j < n; ++j)
+        if (data[j] != expected[j]) return 0;
+    U (*reader)(const void *, Dom **, void *) = GetProcAddress(dll, "CreateXmlReader");
+    static const U rid[] = {0x7279fc81, 0x4095709d, 0xfe693db6, 0x30900d4b};
+    Dom *r;
+    U type;
+    const W *value;
+    if (!reader || reader(rid, &r, NULL) || SLOT(s, 5, int64_t, U, void *)(s, 0, 0, NULL) ||
+        SLOT(r, 3, Dom *)(r, s) || SLOT(r, 6, U *)(r, &type) || type != 1 ||
+        SLOT(r, 14, const W **, U *)(r, &value, &n) || n != 4 || value[0] != 'i' || value[4] ||
+        SLOT(r, 10, W *, W *)(r, L"id", NULL) ||
+        SLOT(r, 16, const W **, U *)(r, &value, &n) || n != 1 || value[0] != '"' ||
+        SLOT(r, 6, U *)(r, &type) || type != 3 ||
+        SLOT(r, 16, const W **, U *)(r, &value, &n) || n != 2 || value[0] != '<' || value[1] != '&' ||
+        SLOT(r, 6, U *)(r, &type) || type != 15 || SLOT(r, 6, U *)(r, &type) != 1 || type ||
+        !SLOT(r, 25)(r) || release(r))
+        return 0;
+    if (release(s)) return 0;
+    static const char bad[] = "<item></other>";
+    if (CreateStreamOnHGlobal(NULL, 1, &s) ||
+        SLOT(s, 4, const void *, U, U *)(s, bad, sizeof bad - 1, &n) || n != sizeof bad - 1 ||
+        SLOT(s, 5, int64_t, U, void *)(s, 0, 0, NULL) || reader(rid, &r, NULL) ||
+        SLOT(r, 3, Dom *)(r, s))
+        return 0;
+    U error = SLOT(r, 6, U *)(r, &type);
+    if (!(error & 0x80000000) || type || SLOT(r, 6, U *)(r, &type) != error || release(r))
+        return 0;
+    return !release(s);
+}
+#endif
+
+void mainCRTStartup(void) {
+#ifdef _WIN64
+    double wide = 0;
+    if (VarR8FromR4(-17.125f, &wide) || wide != -17.125 ||
+        VarR8FromR4(0.0f, &wide) || wide != 0.0) ExitProcess(62);
+    if (!xmllite()) ExitProcess(61);
+#endif
+    ExitProcess(task_allocator() ? run() : 60);
+}

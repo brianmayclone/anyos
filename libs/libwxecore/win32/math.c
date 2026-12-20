@@ -90,6 +90,15 @@ CRT double pow(double x, double y) {
     return odd ? -v : v;
 }
 
+CRT float powf(float x, float y) {
+    double value = pow(x, y);
+    float narrow = (float)value;
+    if (((Real){.x = value}.bits & ~SIGN) < INF && value != 0 &&
+        (narrow == 0 || __builtin_isinf(narrow)))
+        *_errno() = 34;
+    return narrow;
+}
+
 static double logarithm(double x, int decimal) {
     if (x < 0)
         return domain();
@@ -122,6 +131,7 @@ static double integral(double x, u16 mode) {
 CRT double ceil(double x) { return integral(x, 0x800); }
 CRT double floor(double x) { return integral(x, 0x400); }
 CRT int _isnan(double x) { return ((Real){.x = x}.bits & ~SIGN) > INF; }
+CRT int _finite(double x) { return ((Real){.x = x}.bits & ~SIGN) < INF; }
 CRT double sqrt(double x) {
     if (x < 0) return domain();
     double out;
@@ -135,6 +145,14 @@ CRT float floorf(float x) { return (float)integral(x, 0x400); }
 typedef union { float x; u32 bits; } Single;
 CRT int _fdsign(float x) {
     return ((Single){.x = x}.bits >> 16) & 0x8000;
+}
+CRT short _dclass(double x) {
+    uint64_t magnitude = (Real){.x = x}.bits & ~SIGN;
+    if (magnitude < (UINT64_C(1) << 52))
+        return magnitude ? -2 : 0;
+    if (magnitude < INF)
+        return -1;
+    return magnitude == INF ? 1 : 2;
 }
 CRT short _fdclass(float x) {
     u32 magnitude = (Single){.x = x}.bits & 0x7fffffffu;

@@ -28,6 +28,13 @@ uintptr_t KEYBOARD(GetKeyboardLayout,4) GetKeyboardLayout(unsigned thread) {
   return ids[index] * 0x10001u;
 }
 
+// The WXE layout table contains ordinary keyboard devices only. There
+// is no installed input method engine, even for an unknown caller HKL.
+int KEYBOARD(ImmIsIME,4) ImmIsIME(uintptr_t layout) {
+  (void)layout;
+  return 0;
+}
+
 int KEYBOARD(GetKeyboardLayoutList,8) GetKeyboardLayoutList(int count, uintptr_t *layouts) {
   if (count < 0 || (count && !layouts)) {
     SetLastError(87);

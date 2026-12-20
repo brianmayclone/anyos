@@ -6,6 +6,7 @@ DISPATCH_IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *
 DISPATCH_IMPORT size_t WxeHeapSize(const void *);
 DISPATCH_IMPORT size_t VirtualQuery(const void *, void *, size_t);
 DISPATCH_IMPORT u32 GetDpiForSystem(void);
+DISPATCH_IMPORT int GetSystemMetrics(int);
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const void *);
 
 static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
@@ -21,6 +22,14 @@ static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         return 0;
     if (result)
         return GetWindowLongPtrW(h, 0);
+    if (m == 0x10) {
+        enter();
+        Window64 *b = binding(h);
+        int modal = b && b->modal_state;
+        leave();
+        if (modal)
+            return SendMessageW(h, 0x111, 2, GetDlgItem(h, 2));
+    }
     if (m == 0x400)
         return GetWindowLongPtrW(h, 24); // DM_GETDEFID
     if (m == 0x401) {
@@ -47,8 +56,8 @@ static u16 dialog_atom(void) {
 static int dialog_pixel(int value, int unit) {
     return (value * unit + (value < 0 ? -4 : 4)) / 8;
 }
-static uintptr_t create_modeless(uintptr_t instance, Reader data, uintptr_t parent,
-                                 WindowProc64 proc, uintptr_t param) {
+static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent,
+                                 WindowProc64 proc, uintptr_t param, int modal) {
     if (!proc || !data.p)
         return fail(87);
     Template *t = malloc(sizeof *t);
@@ -77,9 +86,14 @@ static uintptr_t create_modeless(uintptr_t instance, Reader data, uintptr_t pare
     uintptr_t focus = 0;
     for (u32 j = 0; j < t->count; ++j) {
         Item *i = t->items + j;
+        int cw = dialog_pixel(i->w, unit), ch = dialog_pixel(i->h, unit);
+        if ((i->style & 31) == 3 && (i->class_name[0] | 32) == 's') {
+            if (!cw) cw = GetSystemMetrics(11);
+            if (!ch) ch = GetSystemMetrics(12);
+        }
         uintptr_t child = CreateWindowExW(i->extended, (uintptr_t)i->class_name, i->title,
             i->style | 0x40000000, dialog_pixel(i->x, unit), dialog_pixel(i->y, unit),
-            dialog_pixel(i->w, unit), dialog_pixel(i->h, unit), h, i->id, instance, NULL);
+            cw, ch, h, i->id, instance, NULL);
         if (!child) {
             free(t);
             DestroyWindow(h);
@@ -91,6 +105,12 @@ static uintptr_t create_modeless(uintptr_t instance, Reader data, uintptr_t pare
             SetWindowLongPtrW(h, 24, 0x534b0000u | (i->id & 0xffff));
     }
     free(t);
+    if (modal) {
+        enter();
+        Window64 *b = binding(h);
+        if (b) b->modal_state = 1;
+        leave();
+    }
     SetWindowLongPtrW(h, 8, (uintptr_t)proc);
     if (SendMessageW(h, 0x110, focus, param) && focus && IsWindow(focus))
         SetFocus(focus);
@@ -103,19 +123,18 @@ CreateDialogParamW(uintptr_t instance, const u16 *key, uintptr_t parent, WindowP
     const u8 *ptr = (const u8 *)WxeFindResource(instance, 5, (uintptr_t)key, &size);
     if (!ptr || size > 1024 * 1024)
         return fail(1814);
-    return create_modeless(instance, (Reader){ptr, size, 0}, parent, proc, param);
+    return create_dialog(instance, (Reader){ptr, size, 0}, parent, proc, param, 0);
 }
 
-uintptr_t WIN(CreateDialogIndirectParamW, 20)
-CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
-                            WindowProc64 proc, uintptr_t param) {
+static uintptr_t create_indirect(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                            WindowProc64 proc, uintptr_t param, int modal) {
     // The indirect API supplies no length. A private heap copy is bounded
     // by its allocation. A mapped image is bounded by the readable region.
     if (!ptr)
         return fail(87);
     size_t bytes = WxeHeapSize(ptr);
     if (bytes && bytes <= 1024 * 1024)
-        return create_modeless(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param);
+        return create_dialog(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param, modal);
     struct {
         uintptr_t base, allocation;
         u32 initial, reserved;
@@ -129,5 +148,71 @@ CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
     bytes = region.length - ((uintptr_t)ptr - region.base);
     if (bytes > 1024 * 1024)
         bytes = 1024 * 1024;
-    return create_modeless(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param);
+    return create_dialog(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param, modal);
+}
+
+uintptr_t WIN(CreateDialogIndirectParamW, 20)
+CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                           WindowProc64 proc, uintptr_t param) {
+    return create_indirect(instance, ptr, parent, proc, param, 0);
+}
+
+DISPATCH_IMPORT int ShowWindow(uintptr_t, int);
+int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
+void WIN(PostQuitMessage, 4) PostQuitMessage(int);
+
+int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    int live = b && b->modal_state == 1;
+    if (live) {
+        b->modal_result = result;
+        b->modal_state = 2;
+    }
+    leave();
+    return live ? 1 : fail(1400);
+}
+
+uintptr_t WIN(DialogBoxIndirectParamW, 20)
+DialogBoxIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                        WindowProc64 proc, uintptr_t param) {
+    if (parent && !IsWindow(parent))
+        return fail(1400);
+    int restore = parent && IsWindowEnabled(parent);
+    if (restore) EnableWindow(parent, 0);
+    uintptr_t h = create_indirect(instance, ptr, parent, proc, param, 1);
+    uintptr_t result = UINTPTR_MAX;
+    int shown = 0;
+    while (h) {
+        enter();
+        Window64 *b = binding(h);
+        int state = b ? b->modal_state : 0;
+        if (state == 2) result = b->modal_result;
+        leave();
+        if (!state) break;
+        if (state == 2) {
+            DestroyWindow(h);
+            break;
+        }
+        if (!shown) {
+            ShowWindow(h, 5);
+            shown = 1;
+            continue;
+        }
+        // Peek also dispatches synchronous messages. Recheck EndDialog
+        // before waiting, even when there is no queued message.
+        WinMessage msg;
+        if (!PeekMessageW(&msg, 0, 0, 0, 1)) {
+            Sleep(1);
+        } else if (msg.msg == 0x12) {
+            DestroyWindow(h);
+            PostQuitMessage((int)msg.w);
+            break;
+        } else if (!IsDialogMessageW(h, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (restore && IsWindow(parent)) EnableWindow(parent, 1);
+    return result;
 }

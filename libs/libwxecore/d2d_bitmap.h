@@ -2,6 +2,47 @@
 // D2D images retain the originating DXGI surface. Map only for this draw,
 // respecting the image's DPI, source rectangle and premultiplied BGRA.
 #pragma once
+typedef struct { Format format; Point dpi; } BitmapDesc;
+Hr WxeCreateSoftwareSurface(const SurfaceDesc *, void **);
+
+// A bitmap created from memory owns a copy, independent of subsequent
+// caller writes. Only the visible bytes are copied from each padded row.
+static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned pitch,
+                             const BitmapDesc *desc, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!desc || !size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE ||
+        (data && pitch < size.w * 4)) return BAD_ARG;
+    if (!t->device) return UNSUPPORTED;
+    Properties p = {.format = desc->format, .dpi = desc->dpi};
+    if (!p.format.dxgi) p.format.dxgi = t->format.dxgi;
+    if (!p.format.alpha) p.format.alpha = t->format.alpha;
+    Hr hr = check_properties(&p, 0, 0);
+    if (hr) return hr;
+    SurfaceDesc info = {size.w, size.h, BGRA8, 1, 0};
+    void *raw = NULL;
+    hr = WxeCreateSoftwareSurface(&info, &raw);
+    if (hr) return hr;
+    Surface *surface = raw;
+    if (data) {
+        MappedRect dst;
+        hr = SURFACE_FN(surface, 9, MappedRect *, unsigned)(surface, &dst, MAP_WRITE);
+        if (!hr) {
+            for (unsigned y = 0; y < size.h; ++y)
+                __builtin_memcpy((uint8_t *)dst.bits + (size_t)dst.pitch * y,
+                                 data + (size_t)pitch * y, size.w * 4);
+            hr = SURFACE_FN(surface, 10)(surface);
+        }
+    }
+    if (!hr) hr = surface_target(t->base.owner, surface, &p, 0, out);
+    SURFACE_FN(surface, 2)(surface);
+    if (hr) return hr;
+    Target *image = *out;
+    image->base.methods = bitmap_methods;
+    image->device = t->device;
+    retain(&image->device->base);
+    return 0;
+}
 
 static Pixel bitmap_lerp(Pixel a, Pixel b, unsigned weight) {
     if (!weight || a == b) return a;

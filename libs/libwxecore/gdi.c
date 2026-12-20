@@ -35,9 +35,11 @@ _Static_assert(sizeof(Paint) == 72 && sizeof(Header) == 40, "Win64 ABI");
 IMPORT void *MapViewOfFile(Handle, unsigned, unsigned, unsigned, size_t);
 IMPORT int UnmapViewOfFile(const void *);
 IMPORT Handle GetProcessHeap(void);
+IMPORT void SetLastError(unsigned);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
-IMPORT Handle GetDC(Handle);
+IMPORT Handle WxeGetSurface(Handle);
+IMPORT unsigned GetCurrentThreadId(void);
 IMPORT int WxeControlPixels(Handle, unsigned, unsigned, const Color *);
 IMPORT int WxeGetDisplayCaps(int);
 IMPORT int GetClientRect(Handle, Rect *);
@@ -79,7 +81,7 @@ typedef struct {
   Image image;
 } Object;
 typedef struct {
-  Handle id;
+  Handle id, target;
   Object *selected[5];
   Point pos, brush_origin;
   Point window_org, viewport_org, window_ext, viewport_ext;
@@ -88,16 +90,41 @@ typedef struct {
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
   Color text, background, dc_brush, dc_pen;
+  unsigned text_align;
+  struct SavedDC *saved;
 } Context;
+
+typedef struct SavedDC {
+  Context state;
+  int level;
+} SavedDC;
+
+static void release_selection(Context *d) {
+  for (unsigned i = PEN; i <= FONT; ++i)
+    __atomic_sub_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
+}
+
+static void discard_states(Context *d, int through) {
+  while (d->saved && d->saved->level >= through) {
+    SavedDC *frame = d->saved;
+    d->saved = frame->state.saved;
+    release_selection(&frame->state);
+    HeapFree(GetProcessHeap(), 0, frame);
+  }
+}
 
 static Object objects[OBJECTS];
 static Context contexts[DCS];
+static unsigned context_used[DCS], display_thread[DCS];
+static void release_context(Context *d);
 // Native display handles are private to the calling UI thread. Keep each
 // backing image alive independently until its own HWND is destroyed.
 typedef struct {
   Handle owner;
+  unsigned char presenting;
   Context dc;
   Object bitmap;
+  int caret_x, caret_y, caret_width, caret_height, gray;
 } Surface;
 static Surface surfaces[64];
 static unsigned generation, pixels;
@@ -113,7 +140,7 @@ static Object *make(unsigned kind) {
     if (o->kind)
       continue;
     *o = (Object){.kind = kind,
-                  .id = 0x10000000u | ((++generation & 0xffffu) << 10) |
+                  .id = 0x10000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 10) |
                         (unsigned)i};
     return o;
   }
@@ -204,21 +231,50 @@ static Surface *find_surface(Handle id) {
         return &surfaces[i];
   return NULL;
 }
+// DXGI can present from a worker while the UI thread resizes or
+// destroys a child. Guard the window pixels until the upload completes.
+#ifndef WXE_HOST_TEST
+IMPORT void Sleep(unsigned);
+#endif
+static void unlock_surface(Surface *s) {
+  __atomic_clear(&s->presenting, __ATOMIC_RELEASE);
+}
+static Surface *lock_surface(Handle id) {
+  Surface *s = find_surface(id);
+  if (!s) return NULL;
+  while (__atomic_test_and_set(&s->presenting, __ATOMIC_ACQUIRE)) {
+#ifndef WXE_HOST_TEST
+    Sleep(0);
+#endif
+  }
+  if (__atomic_load_n(&s->owner, __ATOMIC_ACQUIRE) == id) return s;
+  unlock_surface(s);
+  return NULL;
+}
+static Context *context(Handle id);
+void *wxe_begin_present(Handle id) {
+  return context(id) ? lock_surface(id) : NULL;
+}
+void wxe_end_present(void *token) {
+  if (token) unlock_surface(token);
+}
 void wxe_gdi_destroy(Handle id) {
-  Surface *slot = find_surface(id);
+  Surface *slot = lock_surface(id);
   if (!slot)
     return;
-  for (unsigned i = PEN; i <= FONT; ++i)
-    __atomic_sub_fetch(&slot->dc.selected[i]->refs, 1, __ATOMIC_RELAXED);
+  discard_states(&slot->dc, 1);
+  release_selection(&slot->dc);
   release(&slot->bitmap.image);
+  slot->caret_width = 0;
   __atomic_store_n(&slot->owner, 0, __ATOMIC_RELEASE);
+  unlock_surface(slot);
 }
 // Only registered guest children in the control range receive a DC.
 static int child_dc(Handle id) { return id >= 0x40000000 && id < 0x7ffe0000; }
 static int is_display_dc(Handle id) {
-  // GetDC(NULL) only identifies the default window. Validate other HWNDs
+  // WxeGetSurface(NULL) only identifies the default window. Validate other HWNDs
   // against the calling thread, including older top-level siblings.
-  return id && GetDC(id == UINT32_MAX ? 0 : id) == id;
+  return id && WxeGetSurface(id == UINT32_MAX ? 0 : id) == id;
 }
 static Context *context(Handle id) {
   if (!id)
@@ -262,7 +318,7 @@ static Image *image(Context *d) {
   if (!d)
     return NULL;
   if (d->screen)
-    return image(context(GetDC(0)));
+    return image(context(WxeGetSurface(d->target)));
   Image *im = &d->selected[BITMAP]->image;
   if (!im->bits && d->window) {
     // Allocate on the first draw after SetWindowPos gives the client area
@@ -292,7 +348,7 @@ static Rect dc_bounds(const Context *dc, Rect box) {
 }
 static void changed(Context *d) {
   if (d && d->screen)
-    d = context(GetDC(0));
+    d = context(WxeGetSurface(d->target));
   if (d && d->window)
     d->dirty = 1;
 }
@@ -323,10 +379,7 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
-int wxe_dc_present(Handle id) {
-  Surface *slot = find_surface(id);
-  if (!slot || !slot->dc.dirty)
-    return 1;
+static int present_surface(Surface *slot, Handle id) {
   Image *im = &slot->bitmap.image;
   if (child_dc(id)) {
     if (!im->bits || !WxeControlPixels(id, im->w, im->h, im->bits))
@@ -341,6 +394,37 @@ int wxe_dc_present(Handle id) {
     return 0;
   slot->dc.dirty = 0;
   return 1;
+}
+// Paint the caret only into the synchronous presentation. GDI reads
+// and subsequent application drawing still see the original pixels.
+static void invert_caret(Surface *s) {
+  Image *im = &s->bitmap.image;
+  if (!s->caret_width || !im->bits) return;
+  int64_t right = (int64_t)s->caret_x + s->caret_width;
+  int64_t bottom = (int64_t)s->caret_y + s->caret_height;
+  for (int y = max_i(s->caret_y, 0); y < bottom && y < im->h; ++y)
+    for (int x = max_i(s->caret_x, 0); x < right && x < im->w; ++x)
+      if (!s->gray || !((x ^ y) & 1)) row(im, y)[x] ^= 0xffffff;
+}
+int wxe_dc_present(Handle id) {
+  Surface *slot = find_surface(id);
+  if (!slot || !slot->dc.dirty) return 1;
+  invert_caret(slot);
+  int ok = present_surface(slot, id);
+  invert_caret(slot);
+  return ok;
+}
+int wxe_draw_caret(Handle h, int x, int y, int width, int height, int gray) {
+  if (!context(h)) return 0;
+  Surface *s = find_surface(h);
+  if (!s) return 0;
+  s->caret_x = x;
+  s->caret_y = y;
+  s->caret_width = width;
+  s->caret_height = height;
+  s->gray = gray;
+  s->dc.dirty = 1;
+  return wxe_dc_present(h);
 }
 EXPORT int GdiFlush(void) {
   int ok = 1;
@@ -358,36 +442,48 @@ EXPORT Handle BeginPaint(Handle window, Paint *ps) {
   if (!ps || !window)
     return 0;
   *ps = (Paint){0};
-  Handle id = GetDC(window);
+  Handle id = WxeGetSurface(window);
   if (!id || !context(id) || !GetClientRect(window, &ps->rect))
     return 0;
   if (child_dc(id)) {
-    Surface *slot = find_surface(id);
+    Surface *slot = lock_surface(id);
     if (!slot)
       return 0;
     Image *im = &slot->bitmap.image;
     if (im->w != ps->rect.right || im->h != ps->rect.bottom) {
       Image next = {0};
       if (ps->rect.right && ps->rect.bottom) {
-        if (!allocate(&next, ps->rect.right, ps->rect.bottom, 0))
+        if (!allocate(&next, ps->rect.right, ps->rect.bottom, 0)) {
+          unlock_surface(slot);
           return 0;
+        }
         fill(&next, 0, 0, next.w, next.h, canvas_background(id, &slot->dc));
       }
       release(im);
       *im = next;
       slot->dc.dirty = 0;
     }
+    unlock_surface(slot);
   }
   GetUpdateRect(window, &ps->rect, 0);
   ValidateRect(window, NULL);
   return ps->dc = id;
 }
 EXPORT int EndPaint(Handle window, const Paint *ps) {
-  return ps && window && ps->dc && find_surface(ps->dc) && GetDC(window) == ps->dc &&
+  return ps && window && ps->dc && find_surface(ps->dc) && WxeGetSurface(window) == ps->dc &&
          wxe_dc_present(ps->dc);
 }
 EXPORT int ReleaseDC(Handle window, Handle id) {
-  return id && GetDC(window) == id && wxe_dc_present(id);
+  unsigned i = id % DCS;
+  if (id && contexts[i].id == id && display_thread[i]) {
+    if (contexts[i].target != window || display_thread[i] != GetCurrentThreadId())
+      return 0;
+    Handle surface = WxeGetSurface(window);
+    int ok = surface && wxe_dc_present(surface);
+    release_context(&contexts[i]);
+    return ok;
+  }
+  return window && id && WxeGetSurface(window) == id && wxe_dc_present(id);
 }
 EXPORT int GetDeviceCaps(Handle id, int index) {
   // Querying monitor DPI before CreateWindow must not allocate a bitmap.
@@ -407,7 +503,8 @@ static Rect screen_rect(void) {
 }
 EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback,
                                intptr_t data) {
-  if (!callback || (dc && dc != GetDC(0)))
+  if (!callback || (dc && dc != WxeGetSurface(0) &&
+      (contexts[dc % DCS].id != dc || !contexts[dc % DCS].screen)))
     return 0;
   Rect r = screen_rect();
   if (clip) {
@@ -427,15 +524,17 @@ EXPORT Handle MonitorFromPoint(Point pt, unsigned flags) {
       || flags == 1 || flags == 2;
 }
 EXPORT Handle MonitorFromWindow(Handle window, unsigned flags) {
-  return window == 1 || (window && GetDC(window)) || flags == 1 || flags == 2;
+  return window == 1 || (window && WxeGetSurface(window)) || flags == 1 || flags == 2;
 }
 EXPORT Handle CreateCompatibleDC(Handle source) {
-  if (source && source != GetDC(0) && !context(source))
+  if (source && source != WxeGetSurface(0) && !context(source))
     return 0;
   for (unsigned i = 0; i < DCS; i++) {
-    if (contexts[i].id)
+    unsigned empty = 0;
+    if (!__atomic_compare_exchange_n(&context_used[i], &empty, 1, 0,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
       continue;
-    Handle id = 0x20000000u | ((++generation & 0xffffu) << 7) | i;
+    Handle id = 0x20000000u | ((__atomic_add_fetch(&generation, 1, __ATOMIC_RELAXED) & 0xffffu) << 7) | i;
     initialize(&contexts[i], id, stock(DEFAULT_BITMAP));
     return id;
   }
@@ -445,7 +544,7 @@ EXPORT Handle CreateCompatibleDC(Handle source) {
 // The display capabilities are available before the first window exists.
 static Handle display_dc(const void *name, int wide) {
   const char expected[] = "DISPLAY";
-  if (!name || !GetDC(0))
+  if (!name || !WxeGetSurface(0))
     return 0;
   for (size_t i = 0; i < sizeof(expected); ++i) {
     unsigned ch = wide ? ((const uint16_t *)name)[i] : ((const uint8_t *)name)[i];
@@ -467,13 +566,37 @@ EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
                         const uint16_t *output, const void *mode) {
   return device || output || mode ? 0 : display_dc(driver, 1);
 }
+// A common screen DC has independent selections and clipping until
+// ReleaseDC. The native surface ID alone is not a unique context handle.
+// WXE owns the application surface. anyOS retains the native frame and
+// title bar, so drawing is limited to the application's pixel bounds.
+EXPORT Handle GetWindowDC(Handle window) {
+  Handle surface = WxeGetSurface(window);
+  if (!surface) return 0;
+  Handle id = CreateCompatibleDC(0);
+  if (id) {
+    contexts[id % DCS].screen = 1;
+    contexts[id % DCS].target = window;
+    display_thread[id % DCS] = GetCurrentThreadId();
+  }
+  return id;
+}
+EXPORT Handle GetDC(Handle window) {
+  return window ? WxeGetSurface(window) : GetWindowDC(0);
+}
+static void release_context(Context *d) {
+  unsigned i = d->id % DCS;
+  discard_states(d, 1);
+  release_selection(d);
+  d->id = 0;
+  display_thread[i] = 0;
+  __atomic_store_n(&context_used[i], 0, __ATOMIC_RELEASE);
+}
 EXPORT int DeleteDC(Handle id) {
   Context *d = context(id);
-  if (!d || d->window)
+  if (!d || d->window || display_thread[id % DCS])
     return 0;
-  for (unsigned i = PEN; i <= FONT; i++)
-    __atomic_sub_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
-  d->id = 0;
+  release_context(d);
   return 1;
 }
 EXPORT int DeleteObject(Handle id) {
@@ -1109,6 +1232,72 @@ EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
   return 1;
 }
 
+EXPORT unsigned GetLayout(Handle id) {
+  // WXE currently only implements the standard left-to-right mapping.
+  return context(id) ? 0 : UINT32_MAX;
+}
+EXPORT unsigned SetLayout(Handle id, unsigned layout) {
+  if (!context(id)) return UINT32_MAX;
+  if (!layout) return 0;
+  SetLastError(50);
+  return UINT32_MAX;
+}
+EXPORT int SaveDC(Handle id) {
+  Context *d = context(id);
+  if (!d) return 0;
+  int level = d->saved ? d->saved->level + 1 : 1;
+  SavedDC *frame = level <= 1024 ? HeapAlloc(GetProcessHeap(), 0, sizeof(*frame)) : NULL;
+  if (!frame) {
+    SetLastError(8);
+    return 0;
+  }
+  frame->state = *d;
+  frame->level = level;
+  for (unsigned i = PEN; i <= FONT; ++i)
+    __atomic_add_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
+  d->saved = frame;
+  return level;
+}
+EXPORT int RestoreDC(Handle id, int index) {
+  Context *d = context(id);
+  if (!d || !d->saved || !index) return 0;
+  int top = d->saved->level;
+  int target = index < 0 ? top + index + 1 : index;
+  if (target < 1 || target > top) return 0;
+  discard_states(d, target + 1);
+  SavedDC *frame = d->saved;
+  // Surface damage and native window clipping are not saved GDI attributes.
+  frame->state.dirty = d->dirty;
+  frame->state.window_bounds = d->window_bounds;
+  frame->state.shaped = d->shaped;
+  release_selection(d);
+  *d = frame->state;
+  HeapFree(GetProcessHeap(), 0, frame);
+  return 1;
+}
+EXPORT unsigned GetTextAlign(Handle id) {
+  Context *d = context(id);
+  return d ? d->text_align : UINT32_MAX;
+}
+EXPORT unsigned SetTextAlign(Handle id, unsigned value) {
+  Context *d = context(id);
+  if (!d || (value & ~0x11fu)) return UINT32_MAX;
+  unsigned old = d->text_align;
+  d->text_align = value;
+  return old;
+}
+EXPORT Color GetTextColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->text) : UINT32_MAX;
+}
+EXPORT Color GetBkColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->background) : UINT32_MAX;
+}
+EXPORT int GetBkMode(Handle id) {
+  Context *d = context(id);
+  return d ? d->bk_mode : 0;
+}
 EXPORT Color SetTextColor(Handle id, Color value) {
   Context *d = context(id);
   if (!d)
@@ -1238,6 +1427,112 @@ int wxe_font_height(Handle id) {
   if (!id) return 13;
   return o && o->kind == FONT ? (o->height ? o->height : 16) : 0;
 }
+#ifndef WXE_HOST_TEST
+IMPORT Handle CreateFileW(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, Handle);
+IMPORT int GetFileSizeEx(Handle, uint64_t *);
+IMPORT int SetFilePointerEx(Handle, int64_t, uint64_t *, unsigned);
+IMPORT int ReadFile(Handle, void *, unsigned, unsigned *, void *);
+IMPORT int CloseHandle(Handle);
+
+static int font_read(Handle file, void *out, unsigned count) {
+  while (count) {
+    unsigned n = 0;
+    if (!ReadFile(file, out, min_i(count, 65536), &n, NULL) || !n || n > count)
+      return 0;
+    count -= n;
+    out = (uint8_t *)out + n;
+  }
+  return 1;
+}
+
+// TrueType directory offsets and lengths are big-endian. The caller
+// passes the four tag bytes in memory order (e.g. 0x64616568 for head).
+unsigned wxe_font_data(uint32_t tag, uint32_t offset, void *out, unsigned count) {
+  Handle file = CreateFileW(u"C:\\Windows\\Fonts\\wxe-sfpro.ttf", 0x80000000u, 1, NULL, 3, 0, 0);
+  if (file == UINTPTR_MAX || !file) return UINT32_MAX;
+  unsigned result = UINT32_MAX;
+  uint64_t size;
+  uint8_t header[12];
+  if (!GetFileSizeEx(file, &size) || size < 12 || size > 64 * 1024 * 1024 ||
+      !font_read(file, header, sizeof header) ||
+      header[0] || header[1] != 1 || header[2] || header[3])
+    goto done;
+  uint32_t start = 0, length = (uint32_t)size;
+  if (tag) {
+    uint32_t entries = header[4] * 256u + header[5];
+    uint32_t table[4];
+    if (entries > 4096 || 12 + entries * 16 > size) goto done;
+    for (unsigned i = 0; i < entries; ++i) {
+      if (!font_read(file, table, sizeof table)) goto done;
+      if (table[0] == tag) {
+        start = __builtin_bswap32(table[2]);
+        length = __builtin_bswap32(table[3]);
+        break;
+      }
+    }
+    if (start < 12 + entries * 16 || start > size || length > size - start) goto done;
+  }
+  if (offset > length) goto done;
+  length -= offset;
+  if (!out) result = length;
+  else if (SetFilePointerEx(file, start + offset, NULL, 0)) {
+    if (count > length) count = length;
+    if (font_read(file, out, count)) result = count;
+  }
+done:
+  CloseHandle(file);
+  return result;
+}
+EXPORT unsigned GetFontData(Handle dc, uint32_t tag, uint32_t offset,
+                            void *out, unsigned count) {
+  return context(dc) ? wxe_font_data(tag, offset, out, count) : UINT32_MAX;
+}
+#endif
+
+// GetObject reports a logical font request. GetTextFace reports the
+// physical family selected by the single-font WXE text renderer.
+static int text_face(Handle id, int count, void *out, int wide) {
+  static const char family[] = "SF Pro";
+  if (!context(id)) {
+    SetLastError(6);
+    return 0;
+  }
+  if (!out) return sizeof family;
+  if (count < 1) return 0;
+  int n = min_i(count, sizeof family);
+  for (int i = 0; i < n; ++i) {
+    char c = i == n - 1 ? 0 : family[i];
+    if (wide) ((uint16_t *)out)[i] = c;
+    else ((char *)out)[i] = c;
+  }
+  return wide ? n : n - 1;
+}
+EXPORT int GetTextFaceW(Handle id, int count, uint16_t *out) {
+  return text_face(id, count, out, 1);
+}
+EXPORT int GetTextFaceA(Handle id, int count, char *out) {
+  return text_face(id, count, out, 0);
+}
+// The WXE text host renders with anyOS font 0. Its SF Pro OS/2 table
+// supplies the Unicode ranges and code pages. FONTSIGNATURE reserves
+// bit 127 for the Unicode signature marker.
+EXPORT int GetTextCharsetInfo(Handle id, uint32_t *signature, unsigned flags) {
+  Context *d = context(id);
+  if (!d || flags) {
+    SetLastError(d ? 87 : 6);
+    return 1; // DEFAULT_CHARSET
+  }
+  static const uint32_t ranges[6] = {
+    0xe10002ff, 0x5241ecff, 0x04008020, 0x80000000, 0x6000019f, 0
+  };
+  if (signature)
+    __builtin_memcpy(signature, ranges, sizeof ranges);
+  unsigned charset = d->selected[FONT]->charset;
+  return charset == 1 ? 0 : (int)charset;
+}
+EXPORT int GetTextCharset(Handle id) {
+  return GetTextCharsetInfo(id, NULL, 0);
+}
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
   if (!d || !m)
@@ -1254,7 +1549,86 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   return 1;
 }
 #include "textmetrics.h"
-IMPORT void SetLastError(unsigned);
+
+// The two Win64 OUTLINETEXTMETRIC layouts differ by four bytes at
+// PANOSE. Both align the four byte offsets to an eight-byte boundary.
+typedef struct {
+  uint8_t filler, panose[10];
+  unsigned selection, type;
+  int rise, run, angle;
+  unsigned em;
+  int ascent, descent;
+  unsigned gap, cap, xheight;
+  Rect box;
+  int mac_ascent, mac_descent;
+  unsigned mac_gap, min_ppem;
+  Point sub_size, sub_offset, super_size, super_offset;
+  unsigned strike_size;
+  int strike_pos, underline_size, underline_pos;
+} OutlineBody;
+typedef struct { unsigned size; TextMetrics metrics; OutlineBody body; Handle names[4]; } OutlineW;
+typedef struct { unsigned size; TextMetricsA metrics; OutlineBody body; Handle names[4]; } OutlineA;
+_Static_assert(sizeof(OutlineW) == 232 && sizeof(OutlineA) == 232, "Win64 OUTLINETEXTMETRIC");
+_Static_assert(offsetof(OutlineW, names) == 200 && offsetof(OutlineA, names) == 200, "font name offsets");
+
+static int font_units(int units, int em) {
+  return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
+}
+static unsigned outline_metrics(Handle id, unsigned bytes, void *out, int wide) {
+  static const char *const names[] = {"SF Pro", "SF Pro", "Regular", "SF Pro"};
+  union { OutlineW w; OutlineA a; uint8_t data[320]; } result = {0};
+  TextMetrics tm;
+  if (!GetTextMetricsW(id, &tm)) return 0;
+  Object *font = context(id)->selected[FONT];
+  // SF Pro Regular: head, hhea, OS/2 and post. A negative LOGFONT
+  // height specifies an em size, a positive height the full cell.
+  int em = font->requested_height < 0 ? tm.height : (tm.height * 2048 + 1222) / 2444;
+  OutlineBody body = {
+      .selection = 64, .rise = 1, .em = 2048,
+      .ascent = font_units(1950, em), .descent = font_units(-494, em),
+      .cap = font_units(1443, em), .xheight = font_units(1040, em),
+      .box = {font_units(-810, em), font_units(2559, em),
+              font_units(5299, em), font_units(-1146, em)},
+      .mac_ascent = font_units(1950, em), .mac_descent = font_units(-494, em), .min_ppem = 3,
+      .sub_size = {font_units(650, em), font_units(600, em)},
+      .sub_offset = {0, font_units(75, em)},
+      .super_size = {font_units(650, em), font_units(600, em)},
+      .super_offset = {0, font_units(350, em)},
+      .strike_size = font_units(120, em), .strike_pos = font_units(620, em),
+      .underline_size = font_units(120, em), .underline_pos = font_units(-310, em)};
+  if (wide) {
+    result.w.metrics = tm;
+    result.w.body = body;
+  } else {
+    if (!GetTextMetricsA(id, &result.a.metrics)) return 0;
+    result.a.body = body;
+  }
+  unsigned size = sizeof(OutlineW);
+  Handle *offsets = wide ? result.w.names : result.a.names;
+  for (unsigned i = 0; i < 4; ++i) {
+    unsigned start = size;
+    const char *name = names[i];
+    do {
+      result.data[size++] = *name;
+      if (wide) result.data[size++] = 0;
+    } while (*name++);
+    offsets[i] = size <= bytes ? start : 0;
+  }
+  if (!out) return size;
+  if (bytes < sizeof(OutlineW)) return 0;
+  if (bytes < size) size = bytes;
+  if (wide) result.w.size = size;
+  else result.a.size = size;
+  __builtin_memcpy(out, result.data, size);
+  return size;
+}
+EXPORT unsigned GetOutlineTextMetricsW(Handle id, unsigned bytes, void *out) {
+  return outline_metrics(id, bytes, out, 1);
+}
+EXPORT unsigned GetOutlineTextMetricsA(Handle id, unsigned bytes, void *out) {
+  return outline_metrics(id, bytes, out, 0);
+}
+
 
 EXPORT Color GetNearestColor(Handle id, Color color) {
   // Avoid allocating a backing surface just to query a display's format.
@@ -1393,6 +1767,19 @@ EXPORT int SetWindowRgn(Handle hwnd, Handle id, int redraw) {
     DeleteObject(id);
   return 1;
 }
+EXPORT int GetWindowRgn(Handle hwnd, Handle id) {
+  Context *dc = hwnd && hwnd <= UINT32_MAX ? context(hwnd) : NULL;
+  if (!dc || !dc->window) {
+    SetLastError(1400);
+    return 0;
+  }
+  // An unshaped window has no region to return. A deliberately empty
+  // window region is distinct and replaces the caller's region.
+  if (!dc->shaped) return 0;
+  Rect r = dc->window_bounds;
+  if (!SetRectRgn(id, r.left, r.top, r.right, r.bottom)) return 0;
+  return r.left == r.right || r.top == r.bottom ? 1 : 2;
+}
 // WXE supports MM_TEXT and rectangular window regions. Preserve unclamped
 // region edges on the DC, as the client area can grow after SetWindowRgn.
 EXPORT int GetClipBox(Handle id, Rect *out) {
@@ -1401,7 +1788,7 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
     return 0;
   }
   Rect box;
-  if (id == UINT32_MAX && GetDC(0) == id) {
+  if (id == UINT32_MAX && WxeGetSurface(0) == id) {
     box = screen_rect(); // display before the first window
   } else {
     Context *dc = context(id);
@@ -1409,8 +1796,8 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
       SetLastError(6);
       return 0;
     }
-    if (dc->window) {
-      if (!GetClientRect(id, &box))
+    if (dc->window || dc->target) {
+      if (!GetClientRect(dc->target ? dc->target : id, &box))
         return 0;
     } else if (dc->screen) {
       box = screen_rect();
@@ -1430,6 +1817,19 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
   }
   *out = box;
   return 2;
+}
+// The WXE mapping modes are axis-aligned. GetClipBox already converts
+// the intersection of the window and application clips to logical units.
+EXPORT int RectVisible(Handle id, const Rect *rect) {
+  Rect clip;
+  if (!rect || GetClipBox(id, &clip) != 2) return 0;
+  Rect r = restrict_bounds(*rect, clip);
+  return r.left < r.right && r.top < r.bottom;
+}
+EXPORT int PtVisible(Handle id, int x, int y) {
+  Rect clip;
+  if (!GetClipBox(id, &clip)) return -1;
+  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
 }
 EXPORT int SelectClipRgn(Handle id, Handle rgn) {
   Context *dc = context(id);
@@ -1483,6 +1883,152 @@ EXPORT int GetClipRgn(Handle id, Handle rgn) {
                   dc->app_clip.right, dc->app_clip.bottom))
     return -1;
   return 1;
+}
+// Borrow the disjoint pieces only until the next GDI or application call.
+const void *wxe_region_parts(Handle id, unsigned *count) {
+  Rect *bounds = region(id);
+  if (!bounds)
+    return NULL;
+  Object *o = object(id);
+  *count = o->parts ? o->part_count : (bounds->left < bounds->right && bounds->top < bounds->bottom);
+  return o->parts ? o->parts : bounds;
+}
+typedef struct {
+  uint32_t size, type, count, bytes;
+  Rect bounds;
+  Rect parts[];
+} RegionData;
+_Static_assert(sizeof(RegionData) == 32, "RGNDATAHEADER layout");
+EXPORT unsigned GetRegionData(Handle id, unsigned bytes, RegionData *out) {
+  unsigned n;
+  const Rect *parts = wxe_region_parts(id, &n);
+  if (!parts) return 0;
+  unsigned size = sizeof(*out) + n * sizeof(Rect);
+  if (!out) return size;
+  if (bytes < size) {
+    SetLastError(122);
+    return 0;
+  }
+  *out = (RegionData){sizeof(*out), 1, n, n * sizeof(Rect), *region(id)};
+  // Native damage rectangles may arrive in invalidation order.
+  for (unsigned i = 0; i < n; ++i) {
+    Rect r = parts[i];
+    unsigned j = i;
+    while (j && (out->parts[j-1].top > r.top ||
+                 (out->parts[j-1].top == r.top && out->parts[j-1].left > r.left))) {
+      out->parts[j] = out->parts[j-1];
+      --j;
+    }
+    out->parts[j] = r;
+  }
+  return size;
+}
+// Sweep the disjoint pieces one horizontal band at a time. Keep the
+// inputs intact until completion because either source may also be dest.
+EXPORT int CombineRgn(Handle dest, Handle first, Handle second, int mode) {
+  if (mode < 1 || mode > 5) {
+    SetLastError(87);
+    return 0;
+  }
+  unsigned count[2] = {0};
+  const Rect *src[2] = {wxe_region_parts(first, count), NULL};
+  if (mode != 5)
+    src[1] = wxe_region_parts(second, count + 1);
+  if (!region(dest) || !src[0] || (mode != 5 && !src[1]))
+    return 0;
+  Object *o = object(dest);
+  Rect simple[9], *out = simple;
+  unsigned n = 0, cap = 9;
+  if (mode == 5) {
+    n = count[0];
+    if (dest == first)
+      return n > 1 ? 3 : n + 1;
+    if (n > 1) {
+      out = HeapAlloc(GetProcessHeap(), 0, n * sizeof(Rect));
+      if (!out) goto limit;
+    }
+    for (unsigned i = 0; i < n; ++i) out[i] = src[0][i];
+  } else {
+    // Each bit selects an input membership pair (neither, A, B, both).
+    static const unsigned masks[] = {0, 8, 14, 6, 2};
+    const int end = 0x4000000;
+    int y = -end;
+    unsigned previous = 0;
+    while (y < end) {
+      int bottom = end, x = end;
+      for (unsigned k = 0; k < 2; ++k)
+        for (unsigned i = 0; i < count[k]; ++i) {
+          const Rect *r = src[k] + i;
+          if (y < r->top) bottom = min_i(bottom, r->top);
+          else if (y < r->bottom) {
+            bottom = min_i(bottom, r->bottom);
+            x = min_i(x, r->left);
+          }
+        }
+      unsigned start = n;
+      while (x < end) {
+        unsigned inside = 0;
+        int right = end;
+        for (unsigned k = 0; k < 2; ++k)
+          for (unsigned i = 0; i < count[k]; ++i) {
+            const Rect *r = src[k] + i;
+            if (r->top > y || r->bottom <= y) continue;
+            if (x < r->left) right = min_i(right, r->left);
+            else if (x < r->right) {
+              right = min_i(right, r->right);
+              inside |= 1u << k;
+            }
+          }
+        if (masks[mode] & (1u << inside)) {
+          if (n > start && out[n - 1].right == x) out[n - 1].right = right;
+          else {
+            if (n == cap) {
+              if (cap == 2048) goto limit;
+              cap = min_i(2048, cap * 2);
+              Rect *more = HeapAlloc(GetProcessHeap(), 0, cap * sizeof(Rect));
+              if (!more) goto limit;
+              for (unsigned j = 0; j < n; ++j) more[j] = out[j];
+              if (out != simple) HeapFree(GetProcessHeap(), 0, out);
+              out = more;
+            }
+            out[n++] = (Rect){x, y, right, bottom};
+          }
+        }
+        x = right;
+      }
+      unsigned matched = 0;
+      if (start - previous == n - start)
+        while (matched < n - start &&
+               out[previous + matched].left == out[start + matched].left &&
+               out[previous + matched].right == out[start + matched].right)
+          ++matched;
+      if (matched && matched == n - start) {
+        for (unsigned i = previous; i < start; ++i) out[i].bottom = bottom;
+        n = start;
+      } else previous = start;
+      y = bottom;
+    }
+  }
+  if (n > 1 && out == simple) {
+    out = HeapAlloc(GetProcessHeap(), 0, n * sizeof(Rect));
+    if (!out) goto limit;
+    for (unsigned i = 0; i < n; ++i) out[i] = simple[i];
+  }
+  if (o->parts) HeapFree(GetProcessHeap(), 0, o->parts);
+  o->parts = n > 1 ? out : NULL;
+  o->part_count = n > 1 ? n : 0;
+  o->bounds = n ? out[0] : (Rect){0};
+  for (unsigned i = 1; i < n; ++i) {
+    o->bounds.left = min_i(o->bounds.left, out[i].left);
+    o->bounds.top = min_i(o->bounds.top, out[i].top);
+    o->bounds.right = max_i(o->bounds.right, out[i].right);
+    o->bounds.bottom = max_i(o->bounds.bottom, out[i].bottom);
+  }
+  return n > 1 ? 3 : n + 1;
+limit:
+  if (out && out != simple) HeapFree(GetProcessHeap(), 0, out);
+  SetLastError(8);
+  return 0;
 }
 EXPORT int GetRgnBox(Handle id, Rect *out) {
   Rect *r = region(id);
@@ -1573,6 +2119,35 @@ typedef struct {
 } LogicalFont;
 _Static_assert(sizeof(LogicalFont) == 92 && sizeof(LogicalBitmap) == 32 &&
                sizeof(DibInfo) == 104, "Win64 GDI object ABI");
+
+IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, uint16_t *, int);
+
+EXPORT Handle CreateFontIndirectW(const LogicalFont *f) {
+  if (!f) {
+    SetLastError(87);
+    return 0;
+  }
+  return CreateFontW(f->height, f->width, f->escapement, f->orientation,
+                     f->weight, f->italic, f->underline, f->strikeout,
+                     f->charset, f->output, f->clip, f->quality, f->pitch,
+                     f->face);
+}
+
+EXPORT Handle CreateFontIndirectA(const void *source) {
+  if (!source) {
+    SetLastError(87);
+    return 0;
+  }
+  LogicalFont font = {0};
+  const char *name = (const char *)source + offsetof(LogicalFont, face);
+  __builtin_memcpy(&font, source, offsetof(LogicalFont, face));
+  int n = 0;
+  while (n < 32 && name[n])
+    ++n;
+  if (n && !MultiByteToWideChar(0, 0, name, n, font.face, 32))
+    return 0;
+  return CreateFontIndirectW(&font);
+}
 
 static int get_object(Handle id, int size, void *out, int wide) {
   Object *o = object(id);
@@ -1690,7 +2265,7 @@ IMPORT void free(void *);
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
 #ifndef WXE_HOST_TEST
-  Handle surface = GetDC(0);
+  Handle surface = WxeGetSurface(0);
   Context *d = context(id);
   TextMetrics m;
   if (surface && surface != UINT32_MAX && d && GetTextMetricsW(id, &m)) {
@@ -1718,25 +2293,48 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
 EXPORT int DrawTextA(Handle id, const char *s, int n, Rect *r, unsigned flags) {
   return r ? textout(id, 0, 0, s, 0, n, r, flags) : 0;
 }
-EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
+// Apply the reference-point convention in logical coordinates before
+// mapping the glyphs. DrawText has its own independent formatting flags.
+static int aligned_text(Handle id, int x, int y, const void *s, int n, int wide) {
+  Context *d = context(id);
+  if (!d || !s || n < 0 || n > 65535) return 0;
+  unsigned align = d->text_align;
+  if (align & 1) { x = d->pos.x; y = d->pos.y; }
+  if (!limited(x) || !limited(y)) return 0;
+  int width = n * 8, height = 16, ascent = 13;
 #ifndef WXE_HOST_TEST
-  // TextOut has no formatting or mnemonic interpretation. Size its mask
-  // with the same font and line layout used by GetTextExtentPoint32W.
-  if (s && n > 0 && n <= 4096 && limited(x) && limited(y)) {
-    Handle surface = GetDC(0);
-    if (surface && surface != UINT32_MAX) {
-      Rect line = {x, y, x, y};
-      if (!DrawTextW(id, s, n, &line, 0xc20))
-        return 0;
-      line.right = min_i(line.right, x + 8192);
-      return DrawTextW(id, s, n, &line, 0x820) != 0;
-    }
+  Handle surface = wide && n > 0 && n <= 4096 ? WxeGetSurface(0) : 0;
+  int mask = surface && surface != UINT32_MAX;
+  if (mask) {
+    Rect size = {0};
+    TextMetrics metrics;
+    if (!DrawTextW(id, s, n, &size, 0xc20) || !GetTextMetricsW(id, &metrics)) return 0;
+    width = min_i(size.right, 8192);
+    height = size.bottom;
+    ascent = metrics.ascent;
   }
 #endif
-  return n >= 0 && textout(id, x, y, s, 1, n, NULL, 0);
+  if ((align & 6) == 6) x -= width / 2;
+  else if (align & 2) x -= width;
+  if ((align & 24) == 24) y -= ascent;
+  else if (align & 8) y -= height;
+  int result;
+#ifndef WXE_HOST_TEST
+  if (mask) {
+    Rect line = {x, y, x + width, y + height};
+    result = DrawTextW(id, s, n, &line, 0x820) != 0;
+  } else
+#endif
+    result = textout(id, x, y, s, wide, n, NULL, 0);
+  if (result && (align & 1) && (align & 6) != 6)
+    d->pos.x = (align & 2) ? x : x + width;
+  return result;
+}
+EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
+  return aligned_text(id, x, y, s, n, 1);
 }
 EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
-  return n >= 0 && textout(id, x, y, s, 0, n, NULL, 0);
+  return aligned_text(id, x, y, s, n, 0);
 }
 EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   if (!context(id) || !p || len < 0 || len > 65535 || !s)
@@ -1758,4 +2356,48 @@ EXPORT int GetTextExtentPoint32A(Handle id, const void *s, int len, Point *p) {
     return 0;
   *p = (Point){len * 8, 16};
   return 1;
+}
+
+// Use the same single-code-unit advances as TextOut and the corresponding
+// GetTextExtentPoint32 path. Missing control glyphs use the default glyph.
+EXPORT int GetCharWidth32W(Handle id, unsigned first, unsigned last, int *out) {
+  if (!out || first > last || last > 0xffff || !context(id)) return 0;
+  int fallback = -1;
+  for (unsigned c = first; c <= last; ++c) {
+    uint16_t ch = (uint16_t)c;
+    Point size;
+    if (c < 32 || (c >= 0xd800 && c <= 0xdfff)) {
+      if (fallback < 0) {
+        ch = '?';
+        if (!GetTextExtentPoint32W(id, &ch, 1, &size)) return 0;
+        fallback = size.x;
+      }
+      out[c - first] = fallback;
+    } else {
+      if (!GetTextExtentPoint32W(id, &ch, 1, &size)) return 0;
+      out[c - first] = size.x;
+    }
+  }
+  return 1;
+}
+EXPORT int GetCharWidth32A(Handle id, unsigned first, unsigned last, int *out) {
+  if (!out || first > last || last > 255 || !context(id)) return 0;
+  for (unsigned c = first; c <= last; ++c) {
+    char ch = (char)c;
+    Point size;
+    if (!GetTextExtentPoint32A(id, &ch, 1, &size)) return 0;
+    out[c - first] = size.x;
+  }
+  return 1;
+}
+
+unsigned wxe_gdi_count(void) {
+  unsigned n = 0;
+  // Stock objects and native display surfaces are shared, not allocated
+  // GDI handles. Count the independently acquired device contexts.
+  for (unsigned i = STOCK; i < OBJECTS; ++i)
+    n += __atomic_load_n(&objects[i].kind, __ATOMIC_RELAXED) != 0;
+  for (unsigned i = 0; i < DCS; ++i)
+    n += __atomic_load_n(&context_used[i], __ATOMIC_ACQUIRE) != 0;
+  return n;
 }

@@ -61,7 +61,7 @@ static Hr dw_measure(DwFormat *l, const uint16_t *s, unsigned n, unsigned width,
     static const uint16_t space = 32;
     DwRequest r = { .flags = 0xc00 | (width ? 0x10 : 0x20), .size = dw_size(l->size * l->scale),
                     .width = width, .height = 8192 };
-    Handle dc = GetDC(0);
+    Handle dc = WxeGetSurface(0);
     if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, n ? s : &space, n ? n : 1, &r))
         return 0x80004005;
     if (!n) r.measured = 0;
@@ -128,7 +128,7 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         if (!starts) return NO_MEMORY;
         DwRequest r = { .flags = 0x40000810u, .size = dw_size(l->size * l->scale),
                         .width = width, .height = rows, .rows = rows, .mask = (uintptr_t)starts };
-        Handle dc = GetDC(0);
+        Handle dc = WxeGetSurface(0);
         if (!dc || dc == UINT32_MAX || !WxeDrawTextMask(dc, dw_string(l), l->length, &r) ||
             r.bottom != 0x574c || r.measured != m.lines || starts[0]) {
             HeapFree(GetProcessHeap(), 0, starts);
@@ -199,7 +199,7 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     Object *params = t->text_params;
     int aliased = t->text_aa == 3 || (!t->text_aa && params &&
         ((unsigned (*)(Object *))params->methods[7])(params) == 1);
-    Handle dc = GetDC(0);
+    Handle dc = WxeGetSurface(0);
     for (unsigned top = 0; top < h; top += rows) {
         unsigned count = h-top < rows ? h-top : rows;
         r.top = top;

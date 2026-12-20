@@ -9,6 +9,7 @@ API int GetClientRect(U, int *);
 API int IsWindowVisible(U);
 API U MonitorFromWindow(U, U);
 API U MonitorFromPoint(Point, U);
+API U MonitorFromRect(const int *, U);
 API int GetMonitorInfoW(U, void *);
 API int GetMonitorInfoA(U, void *);
 API int GetSystemMetrics(int);
@@ -23,6 +24,12 @@ void mainCRTStartup(void) {
         MonitorFromPoint((Point){-1, 0}, 2) != m ||
         MonitorFromPoint((Point){w - 1, h - 1}, 0) != m)
         ExitProcess(1);
+    int outside[4] = {w, 0, w + 1, 1};
+    if (MonitorFromRect(outside, 0) || MonitorFromRect(outside, 1) != m ||
+        MonitorFromRect(outside, 2) != m)
+        ExitProcess(11);
+    outside[0]--;
+    if (MonitorFromRect(outside, 0) != m) ExitProcess(12);
     U desktop = GetDesktopWindow();
     int rect[4];
     if (!desktop || GetDesktopWindow() != desktop || !IsWindowVisible(desktop) ||

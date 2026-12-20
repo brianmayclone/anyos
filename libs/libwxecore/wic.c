@@ -280,3 +280,42 @@ __declspec(dllexport) Hr WICConvertBitmapSource(const Guid *dest, Object *source
     }
     return convert(source,dest,2,out);
 }
+
+// Expose the same bitmap implementation through the in-process COM class.
+static Hr class_query(Object *o, const Guid *iid, void **out) {
+    static const Guid class_factory = {1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return INVALID;
+    if (!same(iid, &unknown) && !same(iid, &class_factory)) return NO_INTERFACE;
+    *out = o;
+    retain(o);
+    return 0;
+}
+static Hr class_create(Object *o, Object *outer, const Guid *iid, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = NULL;
+    if (outer) return 0x80040110u;
+    Object *imaging;
+    Hr hr = WICCreateImagingFactory_Proxy(0x236, &imaging);
+    if (!hr) {
+        hr = query(imaging, iid, out);
+        release(imaging);
+    }
+    return hr;
+}
+static Hr class_lock(Object *o, int lock) {
+    (void)o; (void)lock;
+    return 0; // resident WXE COM runtime
+}
+Hr wxe_wic_factory(const uint8_t *iid, void **out) {
+    static const void *const methods[] = {class_query, retain, release, class_create, class_lock};
+    Object *o = create(methods, sizeof *o);
+    if (!o) return MEMORY;
+    Guid id;
+    __builtin_memcpy(&id, iid, sizeof id);
+    Hr hr = class_query(o, &id, out);
+    release(o);
+    return hr;
+}

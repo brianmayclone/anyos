@@ -132,6 +132,84 @@ static int test_texture_views(D2Object *d) {
            !D2_DROP(srv) && !D2_DROP(copy);
 }
 
+// A hardware-only D2D renderer needs a real compute adapter even when
+// the underlying texture belongs to WARP. Verify the resulting pixels
+// through the D3D owner, and require failure if no GPU is available.
+static int test_d2d_hardware(D2Object *device, D2Object *context, int gpu) {
+    static const unsigned factory[] = {0x06152247,0x465a6f50,0x8b114592,0x07603bfd};
+    static const unsigned surface[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
+    unsigned desc[11];
+    for (unsigned i = 0; i < 11; ++i) desc[i] = 0;
+    desc[0] = desc[1] = 10; desc[2] = desc[3] = desc[5] = 1;
+    desc[4] = 87; desc[8] = 0x28;
+    D2Object *f, *tex, *s, *target = (void *)1;
+    unsigned (*make)(unsigned, const void *, const unsigned *, D2Object **) =
+        GetProcAddress(LoadLibraryA("d2d1.dll"), "D2D1CreateFactory");
+    if (!make || make(0, factory, NULL, &f) ||
+        D2_FN(device,5,unsigned,unsigned *,void *,D2Object **)(device,desc,NULL,&tex) ||
+        D2_QUERY(tex,surface,&s)) return 0;
+    D2Props props = {2,0,1,0,0,0,0};
+    unsigned hr = D2_FN(f,15,unsigned,D2Object *,D2Props *,D2Object **)(f,s,&props,&target);
+    if (gpu) {
+        if (hr || !target || !D2_FN(target,56,int,D2Props *)(target,&props)) return 0;
+        static const unsigned ctx_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
+        D2Object *ctx, *image, *owner, *original;
+        if (D2_QUERY(target,ctx_id,&ctx) || ctx != target) return 0;
+        D2_FN(ctx,73,void,D2Object **)(ctx,&owner);
+        D2_FN(ctx,75,void,D2Object **)(ctx,&image);
+        if (!owner || !image || D2_DROP(ctx) != 1) return 0;
+        static const unsigned dw_id[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
+        unsigned (*write_factory)(unsigned, const void *, D2Object **) =
+            GetProcAddress(LoadLibraryA("dwrite.dll"), "DWriteCreateFactory");
+        D2Object *state, *write, *params, *held;
+        if (!write_factory || write_factory(1,dw_id,&write) ||
+            D2_FN(write,10,unsigned,D2Object **)(write,&params)) return 0;
+        D2_DROP(write);
+        struct { unsigned aa, text; uint64_t tags[2]; float matrix[6]; } state_desc;
+        if (D2_FN(f,12,unsigned,void *,void *,D2Object **)(f,NULL,params,&state) || !state) return 0;
+        if (D2_DROP(params) != 1) return 0;
+        D2_FN(state,4,void,void *)(state,&state_desc);
+        if (state_desc.matrix[0] != 1 || state_desc.matrix[3] != 1 || state_desc.tags[0]) return 0;
+        state_desc.aa = 1; state_desc.text = 2; state_desc.tags[1] = 0x101010101ull; state_desc.matrix[5] = 4;
+        D2_FN(state,5,void,void *)(state,&state_desc);
+        D2_FN(target,44,void,D2Object *)(target,state);
+        uint64_t a, b;
+        D2_FN(target,39,void,uint64_t *,uint64_t *)(target,&a,&b);
+        D2_FN(target,31,void,float *)(target,state_desc.matrix);
+        if (a || b != state_desc.tags[1] || state_desc.matrix[5] != 4 ||
+            !D2_FN(target,33,unsigned)(target) || D2_FN(target,35,unsigned)(target) != 2) return 0;
+        D2_FN(target,38,void,uint64_t,uint64_t)(target,111,222);
+        D2_FN(target,43,void,D2Object *)(target,state);
+        D2_FN(state,4,void,void *)(state,&state_desc);
+        if (state_desc.tags[0] != 111 || state_desc.tags[1] != 222 || D2_DROP(state)) return 0;
+        D2_FN(target,37,void,D2Object **)(target,&held);
+        if (held != params || D2_DROP(held) != 1) return 0;
+        const float blue[] = {0,0,1,1};
+        D2_BEGIN(target);
+        D2_FN(target,47,void,const float *)(target,blue);
+        if (D2_END(target,NULL,NULL) || D2_DROP(target)) return 0;
+        if (D2_FN(image,13,unsigned,D2Object **)(image,&original) || original != s) return 0;
+        D2_DROP(original);
+        if (D2_DROP(image) || D2_DROP(owner)) return 0;
+        D2Object *read;
+        desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
+        if (D2_FN(device,5,unsigned,unsigned *,void *,D2Object **)(device,desc,NULL,&read)) return 0;
+        D2_FN(context,47,void,D2Object *,D2Object *)(context,read,tex);
+        struct { void *data; unsigned pitch, depth; } view;
+        if (D2_FN(context,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(context,read,0,1,0,&view) ||
+            !view.data || view.pitch < 40) return 0;
+        for (unsigned y = 0; y < 10; ++y) {
+            const unsigned *row = (const unsigned *)((char *)view.data + view.pitch*y);
+            for (unsigned x = 0; x < 10; ++x)
+                if (row[x] != 0xff0000ff) return 0;
+        }
+        D2_FN(context,15,void,D2Object *,unsigned)(context,read,0);
+        D2_DROP(read);
+    } else if (hr != 0x8899000b || target) return 0;
+    D2_DROP(s); D2_DROP(tex); D2_DROP(f);
+    return 1;
+}
+
 static int test_d3d_device(D3Create create, unsigned driver) {
     static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
@@ -166,7 +244,10 @@ static int test_d3d_device(D3Create create, unsigned driver) {
     if (make(d,desc,NULL,&tex) || !tex ||
         D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&rtv) || !rtv)
         return 0;
-    if (!test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c) ||
+    unsigned gpu_level = 0;
+    int gpu = !create(NULL,1,0,0x20,levels,3,7,NULL,&gpu_level,NULL);
+    if ((driver == 1 && !gpu) || !test_d2d_hardware(d, c, gpu) ||
+        !test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c) ||
         !test_texture_views(d)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
     if (make(d,desc,NULL,&read) || !read) return 0;

@@ -15,6 +15,7 @@ EXPORTS
     MsiGetProductInfoW @70
     MsiGetPropertyA @73
     MsiGetPropertyW @74
+    MsiGetUserInfoW @82
     MsiInstallProductW @88
     MsiLocateComponentW @90
     MsiOpenDatabaseW @92

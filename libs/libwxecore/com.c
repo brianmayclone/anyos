@@ -141,6 +141,10 @@ static const Guid schema_cache60 = {{0x07, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
 static const Guid xsl_template60 = {{0x08, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
                                      0xa6, 0x5f, 0, 0x40, 0x96, 0x32, 0x51, 0xe5}};
+#ifndef _M_IX86
+static const Guid wic_class = {{0x62,0xf2,0xca,0xca,0x70,0x93,0x15,0x46,0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
+uint32_t wxe_wic_factory(const uint8_t *, void **);
+#endif
 uint32_t wxe_xsl_factory(const uint8_t *, void **);
 uint32_t wxe_xml_schema_factory(const uint8_t *, void **);
 uint32_t wxe_xml_factory(const uint8_t *, void **, int, int);
@@ -323,8 +327,10 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
     return hr;
 }
 
+static void rot_leave(uint32_t apt);
 void wxe_com_leave(int mta) {
     uint32_t apt = mta ? 0 : GetCurrentThreadId();
+    rot_leave(apt);
     Object *release[MAX_CLASSES];
     unsigned n = 0;
     enter();
@@ -421,6 +427,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_xml_schema_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &xsl_template60))
         return wxe_xsl_factory(iid->bytes, out);
+#ifndef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
+        return wxe_wic_factory(iid->bytes, out);
+#endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
         return options_make(options_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &taskbar_class))
@@ -675,4 +685,6 @@ uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out
 }
 
 #include "moniker.h"
+#include "running_table.h"
+#include "bind_context.h"
 #include "shell_items.h"

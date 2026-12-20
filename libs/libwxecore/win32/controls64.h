@@ -152,7 +152,7 @@ static SendBinding *send_binding(uintptr_t h) { return binding(h); }
 // HFONT is local to the PE. Keep its full value for WM_GETFONT and send
 // only its resolved logical height to the native host. Registered window
 // procedures and the edit-stream callback retain their usual dispatch.
-static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
         Window64 *b = binding(h);
@@ -192,6 +192,54 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
     }
     return wide ? WxeSendMessageW(h, m, w, l) : WxeSendMessageA(h, m, w, l);
 }
+static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    u32 previous = input_device(0);
+    uintptr_t result = deliver_control_message(h, m, w, l, wide);
+    input_device(previous);
+    return result;
+}
+typedef struct {
+    u32 msg;
+    uintptr_t w, l;
+    int wide, ok;
+} NotifyCall;
+
+static int notify_window(uintptr_t h, intptr_t data) {
+    NotifyCall *n = (NotifyCall *)data;
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b ? b->serial : 0, owner = b ? b->tid : 0;
+    leave();
+    if (!owner) n->ok = fail(1400);
+    else if (owner == me()) control_message(h, n->msg, n->w, n->l, n->wide);
+    else if (!queue_send((WinMessage){.h = h, .msg = n->msg, .w = n->w, .l = n->l},
+                         n->wide, serial, 1))
+        n->ok = 0;
+    return 1;
+}
+
+static int notify_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    // System messages carrying caller-owned buffers cannot outlive this call.
+    switch (m) {
+    case 1: case 0x0c: case 0x0d: case 0x1a: case 0x1b: case 0x24:
+    case 0x2b: case 0x2c: case 0x2d: case 0x39: case 0x46: case 0x47:
+    case 0x4a: case 0x4e: case 0x53: case 0x7c: case 0x7d: case 0x81:
+    case 0x83: case 0x214: case 0x216: case 0x2e0:
+        return fail(1159);
+    }
+    NotifyCall call = {m, w, l, wide, 1};
+    if (h == 0xffff)
+        return EnumWindows(notify_window, (intptr_t)&call) && call.ok;
+    notify_window(h, (intptr_t)&call);
+    return call.ok;
+}
+int WIN(SendNotifyMessageW, 16) SendNotifyMessageW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return notify_message(h, m, w, l, 1);
+}
+int WIN(SendNotifyMessageA, 16) SendNotifyMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return notify_message(h, m, w, l, 0);
+}
+
 uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     return control_message(h, m, w, l, 1);
 }
@@ -199,6 +247,7 @@ uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, ui
     return control_message(h, m, w, l, 0);
 }
 
+DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int WxeSetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
 typedef struct {
     uintptr_t hwnd, after;
@@ -235,9 +284,24 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
         if (child_serial(h) != serial) return fail(1400);
         p.hwnd = h;
     }
+    // Compare the actual bounds after WM_WINDOWPOSCHANGING has had a
+    // chance to edit the request. Reentrant layout often asks for the
+    // current geometry again, which must not generate another WM_SIZE.
+    u32 before[4], after_rect[4];
+    int measured = serial && GetWindowRect(h, before);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, p.flags);
-    if (result && serial)
+    if (result && serial) {
+        if (measured && GetWindowRect(h, after_rect)) {
+            if (before[0] == after_rect[0] && before[1] == after_rect[1])
+                p.flags |= 2; // SWP_NOMOVE
+            if (before[2] - before[0] == after_rect[2] - after_rect[0] &&
+                before[3] - before[1] == after_rect[3] - after_rect[1])
+                p.flags |= 1; // SWP_NOSIZE
+            if ((p.flags & 7) == 7 && !(p.flags & 0xe0))
+                return result; // No geometry, z-order, frame or visibility change.
+        }
         call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
+    }
     return result;
 }
 int WIN(MoveWindow, 24) MoveWindow(uintptr_t h, int x, int y, int w, int height, int repaint) {
@@ -347,7 +411,48 @@ typedef struct {
     int left, top, right, bottom;
 } Placement64;
 _Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
-DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
+int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
+    if (!state) return fail(87);
+    // The WXE desktop has no orientation sensor or automatic rotation.
+    *state = 0x10 | 0x20; // AR_NOSENSOR | AR_NOT_SUPPORTED
+    return 1;
+}
+
+DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
+
+static int point_origin(uintptr_t h, u32 *origin, int *rtl) {
+    if (!h || h == 1) return 1;
+    if (!ClientToScreen(h, origin)) return 0;
+    *rtl = !!(GetWindowLongW(h, -20) & 0x00400000); // WS_EX_LAYOUTRTL
+    if (*rtl) {
+        u32 rect[4];
+        if (!GetClientRect(h, rect)) return 0;
+        origin[0] += rect[2] - rect[0];
+    }
+    return 1;
+}
+
+int WIN(MapWindowPoints, 16) MapWindowPoints(uintptr_t from, uintptr_t to, u32 *points, u32 count) {
+    u32 a[2] = {0}, b[2] = {0};
+    int src_rtl = 0, dst_rtl = 0;
+    if (count && !points) return fail(87);
+    if (!point_origin(from, a, &src_rtl) || !point_origin(to, b, &dst_rtl))
+        return fail(1400);
+    // Offset in source coordinates, followed by reflection at the new origin.
+    u32 dx = src_rtl ? b[0] - a[0] : a[0] - b[0], dy = a[1] - b[1];
+    for (u32 i = 0; i < count; ++i) {
+        u32 *p = points + 2ull * i;
+        p[0] += dx;
+        p[1] += dy;
+        if (src_rtl != dst_rtl) p[0] = 0u - p[0];
+    }
+    if (count == 2 && src_rtl != dst_rtl && (int)points[0] > (int)points[2]) {
+        u32 left = points[0];
+        points[0] = points[2];
+        points[2] = left;
+    }
+    return (dx & 0xffff) | (dy << 16);
+}
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 // anyOS composites native host windows. There is no DWM redirection
 // surface, timing queue, or independent DWM cloaking state in WXE.
@@ -398,4 +503,86 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64
     if (!p->show || p->show == 4 || p->show == 8)
         flags |= 0x10;
     return SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, flags);
+}
+
+// Scroll state is owned by the HWND. Keep updates atomic across range,
+// page and position changes, then invalidate outside the window lock.
+typedef struct {
+    u32 size, mask;
+    int min, max;
+    u32 page;
+    int pos, track;
+} ScrollInfo;
+enum { SC_RANGE = 1, SC_PAGE = 2, SC_POS = 4, SC_TRACK = 16 };
+
+static int scroll_info(uintptr_t h, u32 bar, ScrollInfo *info, int set, int redraw, int *old) {
+    if (bar > 2 || !info || (info->size != sizeof(*info) && info->size != 24) ||
+        (info->mask & ~31u) || (info->size == 24 && (info->mask & SC_TRACK)))
+        return fail(87);
+    u32 mask = info->mask;
+    if (set && (mask & SC_RANGE) &&
+        (info->min > info->max || (int64_t)info->max - info->min > INT32_MAX))
+        return fail(87);
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (!b) {
+        leave();
+        return fail(1400);
+    }
+    ScrollState *s = &b->scroll[bar];
+    if (old) *old = s->pos;
+    if (set) {
+        if (mask & SC_RANGE) {
+            s->min = info->min;
+            s->max = info->max;
+        }
+        if (mask & SC_PAGE) s->page = info->page;
+        if (mask & SC_POS) s->pos = info->pos;
+        u32 count = (u32)(s->max - s->min) + 1;
+        if (s->page > count) s->page = count;
+        int last = s->max - (s->page ? (int)(s->page - 1) : 0);
+        if (s->pos < s->min) s->pos = s->min;
+        if (s->pos > last) s->pos = last;
+    } else {
+        if (mask & SC_RANGE) {
+            info->min = s->min;
+            info->max = s->max;
+        }
+        if (mask & SC_PAGE) info->page = s->page;
+        if (mask & SC_TRACK) info->track = s->pos;
+    }
+    if (set || (mask & SC_POS)) info->pos = s->pos;
+    leave();
+    if (set && redraw) InvalidateRect(h, NULL, 0);
+    return 1;
+}
+int WIN(GetScrollInfo, 12) GetScrollInfo(uintptr_t h, u32 bar, ScrollInfo *info) {
+    return scroll_info(h, bar, info, 0, 0, NULL);
+}
+int WIN(SetScrollInfo, 16) SetScrollInfo(uintptr_t h, u32 bar, const ScrollInfo *info, int redraw) {
+    if (!info || (info->size != 24 && info->size != sizeof(*info))) return fail(87);
+    ScrollInfo copy = {.size = info->size, .mask = info->mask, .min = info->min,
+                       .max = info->max, .page = info->page, .pos = info->pos};
+    return scroll_info(h, bar, &copy, 1, redraw, NULL) ? copy.pos : 0;
+}
+int WIN(GetScrollRange, 16) GetScrollRange(uintptr_t h, u32 bar, int *min, int *max) {
+    ScrollInfo info = {.size = sizeof(info), .mask = SC_RANGE};
+    if (!min || !max) return fail(87);
+    if (!GetScrollInfo(h, bar, &info)) return 0;
+    *min = info.min;
+    *max = info.max;
+    return 1;
+}
+int WIN(SetScrollRange, 20) SetScrollRange(uintptr_t h, u32 bar, int min, int max, int redraw) {
+    ScrollInfo info = {.size = sizeof(info), .mask = SC_RANGE, .min = min, .max = max};
+    return scroll_info(h, bar, &info, 1, redraw, NULL);
+}
+int WIN(GetScrollPos, 8) GetScrollPos(uintptr_t h, u32 bar) {
+    ScrollInfo info = {.size = sizeof(info), .mask = SC_POS};
+    return GetScrollInfo(h, bar, &info) ? info.pos : 0;
+}
+int WIN(SetScrollPos, 16) SetScrollPos(uintptr_t h, u32 bar, int pos, int redraw) {
+    ScrollInfo info = {.size = sizeof(info), .mask = SC_POS, .pos = pos};
+    int old;
+    return scroll_info(h, bar, &info, 1, redraw, &old) ? old : 0;
 }
