@@ -1282,6 +1282,7 @@ kernelbase.dll!CreateFileA=win32:file:create-a
 kernelbase.dll!CreateFileW=win32:file:create-w
 kernel32.dll!WxeSpawnChild=win32:child:spawn
 kernel32.dll!WxePollIdle=win32:child:idle
+kernel32.dll!WxeCurrentProcessQuery=win32:process:self-query
 kernel32.dll!WxePollChild=win32:child:poll
 kernel32.dll!CreateProcessW=forward:wxegdi.dll!CreateProcessW
 kernel32.dll!CreateProcessA=forward:wxegdi.dll!CreateProcessA

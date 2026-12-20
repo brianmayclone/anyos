@@ -255,6 +255,15 @@ static void test_tokens(void) {
         unsigned dwords[32];
     } info;
     unsigned *d = info.dwords;
+    uintptr_t (*open_process)(unsigned, int, unsigned) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "OpenProcess");
+    uintptr_t query = open_process(0x400, 0, GetCurrentProcessId());
+    uintptr_t sync = open_process(0x100000, 0, GetCurrentProcessId());
+    if (!query || !sync || !OpenProcessToken(query, 8, &token) || !token ||
+        !CloseHandle(token) || !CloseHandle(query) ||
+        OpenProcessToken(query, 8, &token) || token || GetLastError() != 6 ||
+        OpenProcessToken(sync, 8, &token) || token || GetLastError() != 5 || !CloseHandle(sync))
+        ExitProcess(203);
     // The WXE principal can be queried but cannot be changed through these handles.
     if (OpenProcessToken(0xffffffff, 8, &token) || token || GetLastError() != 6 ||
         OpenProcessToken(UINTPTR_MAX, 0x20, &token) || token || GetLastError() != 5 ||
