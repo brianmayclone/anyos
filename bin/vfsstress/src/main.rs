@@ -212,10 +212,9 @@ fn main() {
         process::exit(code);
     }
 
-    let Some(mut cfg) = parse_config() else {
+    let Some(cfg) = parse_config() else {
         return;
     };
-    apply_profile(&mut cfg);
     init_json_serial_block(&cfg);
     if cfg.serial_log {
         let _ = sys::set_serial_verbose(true);
@@ -601,6 +600,13 @@ fn parse_config() -> Option<Config> {
     }
 
     let mut cfg = Config::default();
+    // A user-supplied value can equal the normal preset. Track presence
+    // independently so that the order of --profile and overrides is irrelevant.
+    let mut repeat = None;
+    let mut total_bytes = None;
+    let mut workers = None;
+    let mut ops = None;
+    let mut enospc_kb = None;
     let args: Vec<&str> = raw.split_ascii_whitespace().collect();
     let mut i = 0usize;
     while i < args.len() {
@@ -611,7 +617,7 @@ fn parse_config() -> Option<Config> {
                     println!("vfsstress: --repeat braucht eine Zahl");
                     return None;
                 }
-                cfg.repeat = clamp(parse_u32(args[i]).unwrap_or(cfg.repeat), 1, 1000);
+                repeat = Some(clamp(parse_u32(args[i]).unwrap_or(cfg.repeat), 1, 1000));
             }
             "--total-kb" => {
                 i += 1;
@@ -624,7 +630,7 @@ fn parse_config() -> Option<Config> {
                     64,
                     1024 * 1024,
                 );
-                cfg.total_bytes = kb.saturating_mul(1024);
+                total_bytes = Some(kb.saturating_mul(1024));
             }
             "--dir" | "-d" => {
                 i += 1;
@@ -658,7 +664,7 @@ fn parse_config() -> Option<Config> {
                     println!("vfsstress: --workers braucht eine Zahl");
                     return None;
                 }
-                cfg.workers = clamp(parse_u32(args[i]).unwrap_or(cfg.workers), 1, 32);
+                workers = Some(clamp(parse_u32(args[i]).unwrap_or(cfg.workers), 1, 32));
             }
             "--ops" => {
                 i += 1;
@@ -666,7 +672,7 @@ fn parse_config() -> Option<Config> {
                     println!("vfsstress: --ops braucht eine Zahl");
                     return None;
                 }
-                cfg.ops = clamp(parse_u32(args[i]).unwrap_or(cfg.ops), 1, 100_000);
+                ops = Some(clamp(parse_u32(args[i]).unwrap_or(cfg.ops), 1, 100_000));
             }
             "--seed" => {
                 i += 1;
@@ -682,7 +688,7 @@ fn parse_config() -> Option<Config> {
                     println!("vfsstress: --enospc-kb braucht eine Zahl");
                     return None;
                 }
-                cfg.enospc_kb = clamp(parse_u32(args[i]).unwrap_or(cfg.enospc_kb), 64, 1024 * 1024);
+                enospc_kb = Some(clamp(parse_u32(args[i]).unwrap_or(cfg.enospc_kb), 64, 1024 * 1024));
             }
             "--scratch-device" => {
                 i += 1;
@@ -722,12 +728,7 @@ fn parse_config() -> Option<Config> {
                 }
                 cfg.seconds = clamp(parse_u32(args[i]).unwrap_or(cfg.seconds), 1, 24 * 60 * 60);
             }
-            "--soak" => {
-                cfg.profile = Profile::Soak;
-                if cfg.seconds == 0 {
-                    cfg.seconds = 3600;
-                }
-            }
+            "--soak" => cfg.profile = Profile::Soak,
             "--json" => cfg.json = true,
             "--perf" => cfg.json = true,
             "--serial-log" | "--serial" => cfg.serial_log = true,
@@ -739,67 +740,21 @@ fn parse_config() -> Option<Config> {
         }
         i += 1;
     }
-    Some(cfg)
-}
-
-fn apply_profile(cfg: &mut Config) {
-    match cfg.profile {
-        Profile::Quick => {
-            if cfg.repeat == Config::default().repeat {
-                cfg.repeat = 1;
-            }
-            if cfg.total_bytes == Config::default().total_bytes {
-                cfg.total_bytes = 1024 * 1024;
-            }
-            if cfg.workers == Config::default().workers {
-                cfg.workers = 2;
-            }
-            if cfg.ops == Config::default().ops {
-                cfg.ops = 32;
-            }
-            if cfg.enospc_kb == Config::default().enospc_kb {
-                cfg.enospc_kb = 1024;
-            }
-        }
-        Profile::Normal => {}
-        Profile::Heavy => {
-            if cfg.repeat == Config::default().repeat {
-                cfg.repeat = 10;
-            }
-            if cfg.total_bytes == Config::default().total_bytes {
-                cfg.total_bytes = 32 * 1024 * 1024;
-            }
-            if cfg.workers == Config::default().workers {
-                cfg.workers = 8;
-            }
-            if cfg.ops == Config::default().ops {
-                cfg.ops = 1024;
-            }
-            if cfg.enospc_kb == Config::default().enospc_kb {
-                cfg.enospc_kb = 64 * 1024;
-            }
-        }
-        Profile::Soak => {
-            if cfg.repeat == Config::default().repeat {
-                cfg.repeat = 4;
-            }
-            if cfg.total_bytes == Config::default().total_bytes {
-                cfg.total_bytes = 16 * 1024 * 1024;
-            }
-            if cfg.workers == Config::default().workers {
-                cfg.workers = 8;
-            }
-            if cfg.ops == Config::default().ops {
-                cfg.ops = 512;
-            }
-            if cfg.enospc_kb == Config::default().enospc_kb {
-                cfg.enospc_kb = 32 * 1024;
-            }
-            if cfg.seconds == 0 {
-                cfg.seconds = 3600;
-            }
-        }
+    let (runs, bytes, threads, operations, limit_kb) = match cfg.profile {
+        Profile::Quick => (1, 1024 * 1024, 2, 32, 1024),
+        Profile::Normal => (cfg.repeat, cfg.total_bytes, cfg.workers, cfg.ops, cfg.enospc_kb),
+        Profile::Heavy => (10, 32 * 1024 * 1024, 8, 1024, 64 * 1024),
+        Profile::Soak => (4, 16 * 1024 * 1024, 8, 512, 32 * 1024),
+    };
+    cfg.repeat = repeat.unwrap_or(runs);
+    cfg.total_bytes = total_bytes.unwrap_or(bytes);
+    cfg.workers = workers.unwrap_or(threads);
+    cfg.ops = ops.unwrap_or(operations);
+    cfg.enospc_kb = enospc_kb.unwrap_or(limit_kb);
+    if cfg.profile == Profile::Soak && cfg.seconds == 0 {
+        cfg.seconds = 3600;
     }
+    Some(cfg)
 }
 
 fn print_usage() {
