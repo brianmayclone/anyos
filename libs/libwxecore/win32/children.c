@@ -445,6 +445,18 @@ int close_child(uintptr_t h) {
     return 1;
 }
 
+// WXE processes begin at the default application shutdown level. No
+// process has registered a custom order or suppressed retry prompts.
+int WIN(GetProcessShutdownParameters, 8) GetProcessShutdownParameters(u32 *level, u32 *flags) {
+    if (!level || !flags) {
+        SetLastError(87);
+        return 0;
+    }
+    *level = 0x280;
+    *flags = 0;
+    return 1;
+}
+
 // A process handle retains its original class after the child exits.
 // For the current process query its actual class, independent of any
 // relative priority applied to the calling thread.

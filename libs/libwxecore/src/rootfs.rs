@@ -1500,6 +1500,7 @@ kernel32.dll!AssignProcessToJobObject=forward:wxegdi.dll!AssignProcessToJobObjec
 kernel32.dll!CreateProcessW=forward:wxegdi.dll!CreateProcessW
 kernel32.dll!CreateProcessA=forward:wxegdi.dll!CreateProcessA
 kernel32.dll!GetPriorityClass=forward:wxegdi.dll!GetPriorityClass
+kernel32.dll!GetProcessShutdownParameters=forward:wxegdi.dll!GetProcessShutdownParameters
 kernel32.dll!GetExitCodeProcess=forward:wxegdi.dll!GetExitCodeProcess
 kernel32.dll!WxePipe=win32:pipe:create
 kernel32.dll!WxeNamedPipe=win32:pipe:named
