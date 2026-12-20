@@ -124,7 +124,11 @@ const IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD: usize = 8;
 const MAX_DEFERRED_FONT_INFLIGHT: usize = 2;
 const DEFERRED_FONT_BATCH_SIZE: usize = 2;
 const MAX_BACKGROUND_RENDERS_PER_FLUSH: usize = 2;
-const SCRIPT_PUMP_DELAY_MS: u32 = 16;
+// A ready job runs on the JS worker. Yield to UI input between jobs,
+// but do not wait an entire frame for each script in a document.
+fn script_pump_delay_ms() -> u32 {
+    if scroll_interaction_hot() { 16 } else { 1 }
+}
 const IDLE_TILE_PRERENDER_MIN_DELAY_MS: u32 = 32;
 const JS_TIMER_CALLBACK_BUDGET: usize = 4;
 const RELAYOUT_FOLLOWUP_DELAY_MS: u32 = 16;
@@ -999,10 +1003,10 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
         st.tabs[result.tab_index].js_worker_busy = false;
     }
     crate::surf_log!(
-        "[surf] finished {} script [{}]: {} exec_ms={}",
+        "[surf] finished {} script [{}] inline={} exec_ms={}",
         label,
         slot,
-        script_label,
+        script_label == "<inline>",
         result.exec_ms
     );
     mirror_new_js_console_lines(result.tab_index);
@@ -1472,7 +1476,7 @@ fn schedule_script_pump_for_tab(tab_index: usize) {
     if !script_work_pending_for_tab(tab_index) {
         return;
     }
-    st.script_pump_timer = ui_lib::set_timer(SCRIPT_PUMP_DELAY_MS, pump_script_tick);
+    st.script_pump_timer = ui_lib::set_timer(script_pump_delay_ms(), pump_script_tick);
 }
 
 fn schedule_script_pump() {
@@ -1480,7 +1484,7 @@ fn schedule_script_pump() {
     if st.script_pump_timer != 0 || !any_script_work_pending() {
         return;
     }
-    st.script_pump_timer = ui_lib::set_timer(SCRIPT_PUMP_DELAY_MS, pump_script_tick);
+    st.script_pump_timer = ui_lib::set_timer(script_pump_delay_ms(), pump_script_tick);
 }
 
 fn next_script_tab() -> Option<usize> {
