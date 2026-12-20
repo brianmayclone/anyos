@@ -35,6 +35,7 @@ api-ms-win-appmodel-runtime-l1-1-2.dll
 api-ms-win-security-systemfunctions-l1-1-0.dll
 slc.dll
 powrprof.dll
+api-ms-win-power-base-l1-1-0.dll
 sppc.dll
 osppc.dll
 userenv.dll
@@ -184,6 +185,9 @@ slc.dll!SLInstallLicense=forward:wxegdi.dll!SLInstallLicense
 slc.dll!SLUninstallLicense=forward:wxegdi.dll!SLUninstallLicense
 slc.dll!SLOpen=forward:wxegdi.dll!SLOpen
 slc.dll!SLDepositMigrationBlob=forward:wxegdi.dll!SLDepositMigrationBlob
+api-ms-win-power-base-l1-1-0.dll!PowerDeterminePlatformRoleEx=win32:power:role-ex
+api-ms-win-power-base-l1-1-0.dll!CallNtPowerInformation=win32:power:query
+powrprof.dll!CallNtPowerInformation=win32:power:query
 powrprof.dll!PowerDeterminePlatformRole=win32:power:role
 powrprof.dll!PowerDeterminePlatformRoleEx=win32:power:role-ex
 slc.dll!SLPersistApplicationPolicies=forward:wxegdi.dll!SLPersistApplicationPolicies
@@ -3337,6 +3341,7 @@ const BASE_DLLS: &[&str] = &[
     "userenv.dll",
     "slc.dll",
     "powrprof.dll",
+    "api-ms-win-power-base-l1-1-0.dll",
     "sppc.dll",
     "osppc.dll",
     "shcore.dll",

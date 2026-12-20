@@ -699,6 +699,72 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0
             });
         }
+        #[cfg(target_arch = "x86_64")]
+        0x030f => {
+            use crate::arch::x86::power;
+            let count = (crate::arch::hal::cpu_count() as usize).clamp(1, 64);
+            let len = match a1 as u32 {
+                11 => count * 24, // ProcessorInformation
+                12 => 16,         // SystemPowerInformation
+                _ => return 0xc00000bb, // STATUS_NOT_SUPPORTED
+            };
+            if a2 != 0 || a3 as u32 != 0 {
+                return 0xc000000d; // STATUS_INVALID_PARAMETER
+            }
+            if (stack_arg(regs, 5).unwrap_or(0) as u32) < len as u32 {
+                return 0xc0000023; // STATUS_BUFFER_TOO_SMALL
+            }
+            if a1 as u32 == 12 {
+                use crate::task::scheduler::{per_cpu_idle_ticks, per_cpu_total_ticks};
+                use core::sync::atomic::{AtomicU64, Ordering};
+                // Sample over at least 50 ticks per CPU. Up to the first
+                // sample, use the idle fraction since boot.
+                static SAMPLE: AtomicU64 = AtomicU64::new(0);
+                static IDLE: AtomicU64 = AtomicU64::new(0);
+                let mut total = 0u32;
+                let mut idle = 0u32;
+                for cpu in 0..count {
+                    total = total.wrapping_add(per_cpu_total_ticks(cpu));
+                    idle = idle.wrapping_add(per_cpu_idle_ticks(cpu));
+                }
+                let old = SAMPLE.load(Ordering::Relaxed);
+                let elapsed = total.wrapping_sub((old >> 32) as u32);
+                if elapsed >= count as u32 * 50 && elapsed < 0x80000000 {
+                    let sample = ((total as u64) << 32) | idle as u64;
+                    if SAMPLE.compare_exchange(old, sample, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                        let percent = idle.wrapping_sub(old as u32) as u64 * 100 / elapsed as u64;
+                        IDLE.store(percent.min(100), Ordering::Relaxed);
+                    }
+                }
+                // No automatic suspend timer or thermal-zone control in WXE.
+                let mut row = [0u8; 16];
+                row[4] = IDLE.load(Ordering::Relaxed) as u8;
+                row[12] = 2; // PO_TZ_INVALID_MODE
+                return if crate::syscall::handlers::helpers::copy_to_user_bytes(a4, &row, len) {
+                    0
+                } else {
+                    0xc0000005
+                };
+            }
+            let mut rows = [0u8; 64 * 24];
+            let max = power::max_frequency_mhz();
+            for (cpu, row) in rows[..len].chunks_exact_mut(24).enumerate() {
+                // Leave unavailable frequency samples and current idle
+                // state at zero. No per-guest throttle cap is applied.
+                let fields = [
+                    cpu as u32, max, power::per_cpu_frequency_mhz(cpu),
+                    max, power::max_cstate(), 0,
+                ];
+                for (field, value) in row.chunks_exact_mut(4).zip(fields) {
+                    field.copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            return if crate::syscall::handlers::helpers::copy_to_user_bytes(a4, &rows[..len], len) {
+                0
+            } else {
+                0xc0000005 // STATUS_ACCESS_VIOLATION
+            };
+        }
         0x02e0 | 0x02e1 => {
             let version = if nr == 0x02e0 { 1 } else { a1 as u32 };
             #[cfg(target_arch = "x86_64")]
