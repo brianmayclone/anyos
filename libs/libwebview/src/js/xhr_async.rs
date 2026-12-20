@@ -83,14 +83,14 @@ impl Drop for XhrJob {
 // receives a validated request and a weak reference to its response slot.
 pub(super) enum Target {
     Xhr(JsValue),
-    Fetch(JsValue),
+    Fetch { promise: JsValue, signal: JsValue },
 }
 
 impl Target {
     pub(super) fn complete(self, vm: &mut Vm, reply: Option<Reply>) -> JsValue {
         match self {
             Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
-            Self::Fetch(promise) => super::fetch::complete(vm, promise, reply),
+            Self::Fetch { promise, .. } => super::fetch::complete(vm, promise, reply),
         }
     }
 }
@@ -143,6 +143,25 @@ pub(super) fn queue(vm: &mut Vm) -> Option<Queue> {
     get_bridge(vm)?.http_get.as_ref()?.xhr.clone()
 }
 
+/// Retire the document-owned slots before rejecting. Network workers
+/// hold only weak references, so a late reply cannot settle them again.
+pub(super) fn abort_fetches(vm: &mut Vm, signal: &JsValue, reason: &JsValue) {
+    let Some(queue) = queue(vm) else { return };
+    let mut promises = Vec::new();
+    queue.pending.borrow_mut().retain(|(target, _)| {
+        if let Target::Fetch { promise, signal: owner } = target {
+            if owner.strict_eq(signal) {
+                promises.push(promise.clone());
+                return false;
+            }
+        }
+        true
+    });
+    for promise in promises {
+        libjs::vm::native_promise::settle_host_promise(vm, &promise, Err(reason.clone()));
+    }
+}
+
 pub(super) fn cancel(vm: &mut Vm) {
     if let Some(queue) = queue(vm) {
         queue
@@ -181,6 +200,70 @@ mod tests {
         assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "9,2");
         assert_eq!(rt.tick_with_budget(&dom, 16, 4), 4);
         assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "11,4");
+    }
+
+    #[test]
+    fn fetch_abort_preserves_the_reason_and_retires_only_matching_jobs() {
+        std::thread_local! {
+            static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
+        }
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |req| {
+            assert_eq!(req.url, "https://example.test/live");
+            Some(ScriptResponse { status: 204, ..Default::default() })
+        });
+        rt.set_xhr_worker(|job| WORK.with(|q| q.borrow_mut().push(job)));
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            const c = new AbortController(), why = {message: "cancel"};
+            const s = c.signal;
+            window.log = "";
+            const removed = () => window.log += "bad";
+            s.addEventListener("abort", removed);
+            s.removeEventListener("abort", removed);
+            s.addEventListener("abort", e => {
+                if (e.target === s && s.aborted && s.reason === why) window.log += "L";
+            });
+            s.onabort = () => window.log += "H";
+            fetch(new Request("/queued", {signal:s})).catch(e => window.log += e === why ? "Q" : "bad");
+            fetch("/live").then(r => window.log += r.status);
+            c.abort(why);
+            c.abort("ignored");
+            try { s.throwIfAborted(); } catch(e) { if(e === why) window.log += "T"; }
+            fetch("/late", {signal:s}).catch(e => window.log += e === why ? "P" : "bad");
+            fetch("/default", {signal:AbortSignal.abort()}).catch(e => window.log += e.name);
+        "#)]);
+        let jobs = WORK.with(|q| core::mem::take(&mut *q.borrow_mut()));
+        assert_eq!(jobs.len(), 2);
+        assert!(!jobs[0].is_live());
+        assert!(jobs[1].is_live());
+        for job in jobs {
+            job.run();
+        }
+        rt.tick_with_budget(&dom, 16, 8);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "LHTQPAbortError204");
+    }
+
+    #[test]
+    fn abort_timeout_fires_on_the_document_loop_and_ignores_invalid_receivers() {
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            const c = new AbortController();
+            const t = AbortSignal.timeout(10);
+            window.log = "";
+            try { c.abort.call({}); } catch(e) { window.log += e.name; }
+            if (t instanceof AbortSignal && t instanceof EventTarget && !t.aborted)
+                window.log += ":waiting";
+            t.onabort = () => window.log += ":" + t.reason.name;
+        "#)]);
+        rt.tick_with_budget(&dom, 5, 8);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "TypeError:waiting");
+        rt.tick_with_budget(&dom, 6, 8);
+        rt.tick_with_budget(&dom, 20, 8);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "TypeError:waiting:TimeoutError");
     }
 
     #[test]

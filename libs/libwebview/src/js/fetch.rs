@@ -47,6 +47,10 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let err = vm.make_type_error("GET request cannot have a body");
         return native_promise::promise_reject(vm, &[err]);
     }
+    let signal = request_signal(&input, &options);
+    if signal.get_property("aborted").to_boolean() {
+        return native_promise::promise_reject(vm, &[signal.get_property("reason")]);
+    }
     let body = http::Body::from_js(&raw);
     let mut headers = options.get_property("headers");
     if headers.is_undefined() {
@@ -75,7 +79,8 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     );
     if let Some(queue) = super::xhr_async::queue(vm) {
         let promise = native_promise::make_pending_promise(vm);
-        if !queue.submit(super::xhr_async::Target::Fetch(promise.clone()), request) {
+        let target = super::xhr_async::Target::Fetch { promise: promise.clone(), signal };
+        if !queue.submit(target, request) {
             return complete(vm, promise, None);
         }
         return promise;
@@ -267,7 +272,7 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("mode"), option("mode", "cors"));
     obj.set(String::from("redirect"), option("redirect", "follow"));
     obj.set(String::from("referrer"), option("referrer", "about:client"));
-    obj.set(String::from("signal"), request_signal(&init));
+    obj.set(String::from("signal"), request_signal(&input, &init));
     obj.set(String::from("headers"), headers);
     set_request_instance_prototype(_vm, &mut obj);
     obj.set(String::from("clone"), native_fn("clone", request_clone));
@@ -291,14 +296,14 @@ fn request_option(init: &JsValue, key: &str, default: &str) -> JsValue {
     JsValue::String(String::from(default))
 }
 
-fn request_signal(init: &JsValue) -> JsValue {
+fn request_signal(input: &JsValue, init: &JsValue) -> JsValue {
     if matches!(init, JsValue::Object(_)) {
         let v = init.get_property("signal");
         if !v.is_undefined() {
             return v;
         }
     }
-    JsValue::Null
+    input.get_property("signal")
 }
 
 fn request_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
