@@ -6,8 +6,8 @@
 //!
 //! Device IDs are **stable**: once assigned, an ID never changes or gets
 //! reused for a different device during the lifetime of the system.
-//! Removing a device leaves a `None` slot that can be reclaimed by a
-//! future registration.
+//! Detach retires the public ID. A partition rescan can restore its own
+//! ID only for the same disk, partition number and sector range.
 
 use crate::fs::partition::PartitionType;
 use crate::serial_verbose_println;
@@ -179,86 +179,71 @@ impl BlockDevice {
     }
 }
 
-/// Maximum number of block devices we track.
-const MAX_DEVICES: usize = 32;
+// A raw caller can retain a byte-sized ID across detach. Do not let a
+// different device inherit it, even when its physical disk ID differs.
+enum Slot {
+    Live(BlockDevice),
+    Rescan { disk: u8, part: u8, start: u64, size: u64 },
+    Retired,
+}
 
-/// Global block device registry.  Slots may be `None` after a device
-/// has been removed — this keeps all other IDs stable.
-static DEVICES: Spinlock<Vec<Option<BlockDevice>>> = Spinlock::new(Vec::new());
+impl Slot {
+    fn live(&self) -> Option<&BlockDevice> {
+        match self {
+            Self::Live(dev) => Some(dev),
+            _ => None,
+        }
+    }
 
-/// Register a new block device. Returns its assigned device ID.
-///
-/// Reuses the first free (None) slot if one exists, otherwise appends.
-///
-/// Whole-disk devices (`partition == None`) melden ihre Sektor-Anzahl auch
-/// an die Storage-Readahead-Infrastruktur, damit Fetches nicht über das
-/// Disk-Ende hinaus gehen.
-pub fn register_device(dev: BlockDevice) -> u8 {
-    let whole_disk_sectors = if dev.partition.is_none() {
-        dev.size_sectors
-    } else {
-        0
-    };
+    fn matches_rescan(&self, dev: &BlockDevice) -> bool {
+        matches!(*self, Self::Rescan { disk, part, start, size }
+            if (disk, Some(part), start, size)
+            == (dev.disk_id, dev.partition, dev.start_lba, dev.size_sectors))
+    }
+}
+
+static DEVICES: Spinlock<Vec<Slot>> = Spinlock::new(Vec::new());
+
+pub fn register_device(dev: BlockDevice) {
+    if try_register_device(dev).is_none() {
+        crate::serial_println!("[blockdev] public device IDs exhausted");
+    }
+}
+
+pub(super) fn try_register_device(mut dev: BlockDevice) -> Option<u8> {
+    let whole_disk_sectors = if dev.partition.is_none() { dev.size_sectors } else { 0 };
     let disk_id = dev.disk_id;
     let mut devs = DEVICES.lock();
-    // Look for a free slot
-    let id = {
-        let mut assigned = None;
-        for (i, slot) in devs.iter_mut().enumerate() {
-            if slot.is_none() {
-                let id = i as u8;
-                let mut dev = dev.clone();
-                dev.id = id;
-                serial_verbose_println!(
-                    "[blockdev] registered: id={} disk={} part={:?} start={} size={}",
-                    id,
-                    dev.disk_id,
-                    dev.partition,
-                    dev.start_lba,
-                    dev.size_sectors
-                );
-                *slot = Some(dev);
-                assigned = Some(id);
-                break;
-            }
-        }
-        match assigned {
-            Some(id) => id,
-            None => {
-                let id = devs.len() as u8;
-                let mut dev = dev;
-                dev.id = id;
-                serial_verbose_println!(
-                    "[blockdev] registered: id={} disk={} part={:?} start={} size={}",
-                    id,
-                    dev.disk_id,
-                    dev.partition,
-                    dev.start_lba,
-                    dev.size_sectors
-                );
-                devs.push(Some(dev));
-                id
-            }
-        }
-    };
+    let index = devs.iter().position(|slot| slot.matches_rescan(&dev)).unwrap_or(devs.len());
+    let id = u8::try_from(index).ok()?;
+    dev.id = id;
+    serial_verbose_println!(
+        "[blockdev] registered: id={} disk={} part={:?} start={} size={}",
+        id, disk_id, dev.partition, dev.start_lba, dev.size_sectors
+    );
+    if index == devs.len() {
+        devs.push(Slot::Live(dev));
+    } else {
+        devs[index] = Slot::Live(dev);
+    }
     drop(devs);
     if whole_disk_sectors > 0 {
         super::set_disk_sector_count(disk_id, whole_disk_sectors);
     }
-    id
+    Some(id)
 }
 
 /// Get a block device by its ID. Returns a clone.
 pub fn get_device(id: u8) -> Option<BlockDevice> {
     let devs = DEVICES.lock();
-    devs.get(id as usize).and_then(|slot| slot.clone())
+    devs.get(id as usize).and_then(Slot::live).cloned()
 }
 
 /// Find a block device for a specific disk and optional partition.
 pub fn find_device(disk_id: u8, partition: Option<u8>) -> Option<BlockDevice> {
     let devs = DEVICES.lock();
     devs.iter()
-        .filter_map(|slot| slot.as_ref())
+        .filter_map(Slot::live)
         .find(|d| d.disk_id == disk_id && d.partition == partition)
         .cloned()
 }
@@ -268,29 +253,26 @@ pub fn list_devices() -> Vec<BlockDevice> {
     DEVICES
         .lock()
         .iter()
-        .filter_map(|slot| slot.clone())
+        .filter_map(Slot::live)
+        .cloned()
         .collect()
 }
 
 /// Count of registered (non-empty) devices.
 pub fn device_count() -> usize {
-    DEVICES.lock().iter().filter(|s| s.is_some()).count()
+    DEVICES.lock().iter().filter(|s| s.live().is_some()).count()
 }
 
-/// Remove all partition devices for a given disk (keeps the whole-disk
-/// device).  The freed slots become `None` — IDs are **not** reassigned.
+/// Preserve IDs only for unchanged partitions on a rescan of this disk.
 pub fn remove_partition_devices(disk_id: u8) {
     let mut devs = DEVICES.lock();
     for slot in devs.iter_mut() {
-        if let Some(dev) = slot {
-            if dev.disk_id == disk_id && dev.partition.is_some() {
-                serial_verbose_println!(
-                    "[blockdev] removed: id={} disk={} part={:?}",
-                    dev.id,
-                    dev.disk_id,
-                    dev.partition
-                );
-                *slot = None;
+        let Slot::Live(dev) = slot else { continue };
+        if dev.disk_id == disk_id {
+            if let Some(part) = dev.partition {
+                *slot = Slot::Rescan {
+                    disk: disk_id, part, start: dev.start_lba, size: dev.size_sectors,
+                };
             }
         }
     }
@@ -508,8 +490,10 @@ pub fn detach(disk: u8, gone: bool) -> bool {
     {
         let mut devices = DEVICES.lock();
         for entry in devices.iter_mut() {
-            if entry.as_ref().is_some_and(|d| d.disk_id == disk) {
-                *entry = None;
+            if entry.live().is_some_and(|d| d.disk_id == disk)
+                || matches!(*entry, Slot::Rescan { disk: owner, .. } if owner == disk)
+            {
+                *entry = Slot::Retired;
             }
         }
     }

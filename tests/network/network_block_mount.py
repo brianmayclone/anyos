@@ -105,6 +105,7 @@ def main():
  for name in ['base','kernel','app','mount','output']:p.add_argument('--'+name,type=Path,required=True)
  p.add_argument('--ui',action='store_true')
  p.add_argument('--ui-only',action='store_true')
+ p.add_argument('--identity',action='store_true')
  p.add_argument('--fault-only',action='store_true')
  p.add_argument('--flush-fault',action='store_true')
  p.add_argument('--umount',type=Path)
@@ -127,10 +128,29 @@ def main():
   path=a.output/f'disk-{port}.img';path.write_bytes(bytes(32*1024*1024));subprocess.run([str(a.mkfs.resolve()),str(path)],check=True,stdout=subprocess.DEVNULL);d=Disk(path);d.faults=0;d.flush_fault=a.flush_fault;d.disconnect_read=a.fault_only and port==3260;d.four_k=a.fault_only and port==4420;disks.append(d)
   s=socket.socket();s.bind(('127.0.0.1',0));s.listen();listeners.append(s);threading.Thread(target=serve,args=(s,handler,d),daemon=True).start();forwards.append(f'tcp:{"10.0.2.121" if a.fault_only else "10.0.2.120"}:{port}-cmd:{sys.executable} {relay} {s.getsockname()[1]}')
  try:
-  base=a.base.resolve();disk=a.output/'vm.qcow2';meta=json.loads((base/'manifest.json').read_text());matches=meta.get('kernel_patch_sha256')==hashlib.sha256(a.kernel.read_bytes()).hexdigest();files=[(a.app.resolve(),'/Applications/anysonar.app/anysonar'),(a.mount.resolve(),'/System/bin/mount')];files+=([(a.umount.resolve(),'/System/bin/umount')]if a.umount else[]);files+=[]if matches else[(a.kernel.resolve(),'/System/kernel.bin')];overlay(base,disk,files)
+  base=a.base.resolve();disk=a.output/'vm.qcow2';meta=json.loads((base/'manifest.json').read_text());matches=meta.get('kernel_patch_sha256')==hashlib.sha256(a.kernel.read_bytes()).hexdigest();files=[(a.app.resolve(),'/Applications/anysonar.app/anysonar'),(a.mount.resolve(),'/System/bin/mount')];files+=([(a.umount.resolve(),'/System/bin/umount')]if a.umount else[]);files+=[]if matches else[(a.kernel.resolve(),'/System/kernel.bin')]
+  if a.identity:
+   from guest_probe import build_probe
+   probe=build_probe(a.output,base/'buildsystem/anyelf',Path(__file__).with_name('raw_identity.rs'),'rawidentity')
+   files.append((probe,'/System/bin/rawidentity'))
+  overlay(base,disk,files)
   if not matches:inject_esp_kernel(base/'anyos-uefi.img',disk,a.kernel.resolve())
   (a.output/'baseline.json').write_text((base/'manifest.json').read_text());opts=SimpleNamespace(output=a.output,qemu='qemu-system-x86_64',ovmf='/usr/share/qemu/OVMF.fd',host_gpu=None,guestfwd=',guestfwd='.join(forwards))
   with boot(opts,disk,fresh=True,online=True,qmp=a.output/"qmp.sock")as vm:
+   if a.identity:
+    ids=[]
+    vm.command('mkdir /mnt/identity',timeout=30)
+    for uri in ['iscsi://10.0.2.120:3260/iqn.2026-01.org.anyos:fixture',
+                'nvme+tcp://10.0.2.120:4420/nqn.2026-01.org.anyos:fixture'] * 3:
+     vm.command('mount '+uri+' /mnt/identity',timeout=180)
+     reply=vm.command(' '.join(['rawidentity']+ids),timeout=30)
+     match=re.search(rb'RAW_ID_OK (\d+)',reply)
+     assert match,reply[-1000:]
+     ids.append(match[1].decode())
+     vm.command('umount /mnt/identity',timeout=90)
+    assert not errors,errors
+    print('PASS stale raw handles rejected across network disks',ids)
+    return
    if a.flush_fault:
     for scheme,port,target in [('iscsi',3260,'iqn.2026-01.org.anyos:fixture'),('nvme+tcp',4420,'nqn.2026-01.org.anyos:fixture')]:
      uri=f'{scheme}://10.0.2.120:{port}/{target}';mp='/mnt/flush-'+str(port)

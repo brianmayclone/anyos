@@ -241,7 +241,7 @@ pub fn mount(path: &str, uri: &str, kind: u32) -> Result<(), FsError> {
     });
     super::register_device_io(disk, read, write);
     blockdev::mark_removable(disk);
-    let whole = blockdev::register_device(BlockDevice {
+    let mut device = BlockDevice {
         transport,
         id: 0,
         disk_id: disk,
@@ -250,29 +250,25 @@ pub fn mount(path: &str, uri: &str, kind: u32) -> Result<(), FsError> {
         start_lba: 0,
         size_sectors: capacity,
         label,
-    });
-    let mut selected = whole;
-    for &(p, l, n) in &ranges {
-        if let Some(p) = p {
-            if Some(p)!=part || l!=start || n!=size {continue;}
-            let id = blockdev::register_device(BlockDevice {
-                transport,
-                id: 0,
-                disk_id: disk,
-                partition: Some(p),
-                part_type: PartitionType::Unknown(0),
-                start_lba: l,
-                size_sectors: n,
-                label,
-            });
-            if Some(p) == part && l == start && n == size {
-                selected = id;
-            }
+    };
+    let whole = blockdev::try_register_device(device.clone());
+    let selected = match (whole, part) {
+        (Some(_), Some(p)) => {
+            device.partition = Some(p);
+            device.start_lba = start;
+            device.size_sectors = size;
+            blockdev::try_register_device(device)
         }
-    }
-    let result = vfs::mount_fs(path, &format!("{}", selected), fs);
+        _ => whole,
+    };
+    let result = selected.ok_or(FsError::IoError)
+        .and_then(|id| vfs::mount_fs(path, &format!("{}", id), fs));
     if result.is_err() {
-        blockdev::detach(disk, true);
+        if whole.is_some() {
+            blockdev::detach(disk, true);
+        } else {
+            super::unregister_device_io(disk);
+        }
         let removed = {
             let mut r = REGISTRY.lock();
             let i = r.iter().position(|e| e.disk == disk).unwrap();

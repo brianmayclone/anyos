@@ -4,10 +4,7 @@ import json
 import re
 from pathlib import Path
 import sys
-import subprocess
-import tempfile
 import tarfile
-import shutil
 import io
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,35 +12,7 @@ sys.path.insert(0, str(ROOT / "tests/compat"))
 from common_base import overlay
 from linux_gui import boot
 from overlay_files import inject_esp_kernel
-
-
-def build_probe(output, anyelf):
-    source = Path(__file__).with_suffix('.rs')
-    with tempfile.TemporaryDirectory(dir=output) as tmp:
-        work = Path(tmp)
-        (work / "Cargo.toml").write_text(f'''[workspace]
-[package]
-name="unpacklatency"
-version="0.1.0"
-edition="2021"
-[dependencies]
-anyos_std={{path="{ROOT/'libs/stdlib'}"}}
-[[bin]]
-name="unpacklatency"
-path="probe.rs"
-''')
-        shutil.copyfile(source, work / "probe.rs")
-        target = output / "target"
-        subprocess.run([
-            "cargo", "rustc", "--offline", "--release", "--manifest-path", work / "Cargo.toml",
-            "--target-dir", target, "--target", ROOT / "x86_64-anyos-user.json",
-            "-Zbuild-std=core,alloc", "-Zbuild-std-features=compiler-builtins-mem",
-            "--", f"-Clink-arg=-T{ROOT / 'libs/stdlib/link.ld'}",
-        ], check=True, cwd=ROOT)
-        binary = output / "unpacklatency"
-        elf = target / "x86_64-anyos-user/release/unpacklatency.elf"
-        subprocess.run([anyelf, "bin", elf, binary], check=True)
-        return binary
+from guest_probe import build_probe
 
 
 def main():
@@ -60,7 +29,7 @@ def main():
     base = args.base.resolve(strict=True)
     print("Baseline", json.loads((base / "manifest.json").read_text())["commit"])
     disk = args.output / "vm.qcow2"
-    tool = build_probe(args.output, base / "buildsystem/anyelf")
+    tool = build_probe(args.output, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"), "unpacklatency")
     archive = args.output / "load.tar"
     with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT) as tar:
         for i in range(256):
