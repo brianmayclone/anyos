@@ -1831,6 +1831,9 @@ fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value:
 fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
+    if name.eq_ignore_ascii_case("disabled") {
+        vm.current_this.set_property("disabled".into(), JsValue::Bool(true));
+    }
     let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(args, 1);
     if name.eq_ignore_ascii_case("src") {
@@ -2674,6 +2677,9 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
+    if name.eq_ignore_ascii_case("disabled") {
+        vm.current_this.set_property("disabled".into(), JsValue::Bool(false));
+    }
     if name == "className" {
         name = String::from("class");
     }
@@ -3068,12 +3074,23 @@ pub(super) fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    if nid < 0 {
+    let target = vm.current_this.clone();
+    if nid == -9999 || target.get_property("__clickInProgress").to_boolean() {
         return JsValue::Undefined;
     }
-    if dispatch_synthetic_event(vm, nid as usize, "click", None) {
-        queue_click_default_action(vm, nid as usize);
+    if matches!(read_tag_name(vm, nid).as_str(), "INPUT" | "SELECT" | "BUTTON" | "TEXTAREA")
+        && target.get_property("disabled").to_boolean()
+    {
+        return JsValue::Undefined;
     }
+    target.set_hidden_property("__clickInProgress".into(), JsValue::Bool(true));
+    let allowed = dispatch_synthetic_event(vm, super::event_listener_node_key(nid), "click", None);
+    if allowed {
+        if let Some(real) = get_bridge(vm).and_then(|b| b.resolve_node_id(nid)) {
+            queue_click_default_action(vm, real);
+        }
+    }
+    target.set_hidden_property("__clickInProgress".into(), JsValue::Bool(false));
     JsValue::Undefined
 }
 
@@ -3097,14 +3114,18 @@ pub(super) fn dispatch_synthetic_event(
                 alt_key: false, meta_key: false,
             }
         };
-        super::build_event_object(
+        let event = super::build_event_object(
             vm,
             event_name,
             &data,
             target.clone(),
             default_bubbles,
             default_cancelable,
-        )
+        );
+        if event_name == "click" {
+            event.set_property("isTrusted".into(), JsValue::Bool(false));
+        }
+        event
     });
     let bubbles = match evt.get_property("bubbles") {
         JsValue::Bool(value) => value,

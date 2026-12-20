@@ -6741,6 +6741,33 @@ mod tests {
     }
 
     #[test]
+    fn script_clicks_on_created_buttons_are_untrusted_and_non_recursive() {
+        let mut page = crate::WebView::new_headless(300, 180);
+        page.set_html_no_js("<html><body></body></html>");
+        page.execute_js(&[r#"
+            const button=document.createElement("button"), trace=[];
+            document.body.addEventListener("click", e=>trace.push("capture"),true);
+            document.body.addEventListener("click", e=>trace.push("bubble"));
+            let count=0;
+            button.addEventListener("click",e=>{
+                trace.push(e.target===button&&!e.isTrusted&&e.composed?"click":"bad");
+                if(++count<4)button.click();
+            });
+            button.click();
+            document.body.appendChild(button);
+            button.click();
+            button.disabled=true;
+            button.click();
+            button.disabled=false;
+            button.click();
+            button.setAttribute('disabled','');
+            button.click();
+        "#.into()]);
+        page.execute_js(&["button.removeAttribute('disabled'); button.click(); console.log(trace.join(','))".into()]);
+        assert_eq!(page.js_console().join(" "), "click,capture,click,bubble,capture,click,bubble,capture,click,bubble");
+    }
+
+    #[test]
     fn element_click_dispatches_listener_and_respects_prevent_default() {
         let dom = html::parse(
             "<html><body><form id=\"f\"><button id=\"b\" name=\"go\" value=\"1\">Go</button></form></body></html>",
