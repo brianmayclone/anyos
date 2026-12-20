@@ -185,6 +185,35 @@ static Pixel bitmap_composite(Pixel src, Pixel dst, unsigned mode, int opaque) {
     return out;
 }
 
+// Project the z=0 image plane through a row-vector 4x4 transform. Keep the
+// inverse homography so the sampled point is perspective-correct per pixel.
+typedef struct { float m[9]; } ImagePlane;
+static int project_plane(const float *m, float width, float height, Box *bounds,
+                         ImagePlane *inverse) {
+    float a=m[0], b=m[4], c=m[12], d=m[1], e=m[5], f=m[13];
+    float g=m[3], h=m[7], i=m[15];
+    float det = a*(e*i-f*h) - b*(d*i-f*g) + c*(d*h-e*g);
+    if (!__builtin_isfinite(det) || det == 0) return 0;
+    *inverse = (ImagePlane){{e*i-f*h, c*h-b*i, b*f-c*e,
+                             f*g-d*i, a*i-c*g, c*d-a*f,
+                             d*h-e*g, b*g-a*h, a*e-b*d}};
+    for (unsigned k = 0; k < 4; ++k) {
+        float x = k & 1 ? width : 0, y = k & 2 ? height : 0;
+        float w = x*g + y*h + i;
+        if (!(w > 0)) return 0;
+        float u = (x*a + y*b + c) / w, v = (x*d + y*e + f) / w;
+        if (!__builtin_isfinite(u) || !__builtin_isfinite(v)) return 0;
+        if (!k) *bounds = (Box){u,v,u,v};
+        else {
+            bounds->l = lower(bounds->l,u);
+            bounds->t = lower(bounds->t,v);
+            bounds->r = upper(bounds->r,u);
+            bounds->b = upper(bounds->b,v);
+        }
+    }
+    return 1;
+}
+
 static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
                           unsigned linear, const Box *source, const Point *offset, unsigned composite) {
     LOCK(t->base.owner);
@@ -195,7 +224,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     Effect *matrix = NULL;
-    const float *atlas = NULL;
+    const float *atlas = NULL, *plane = NULL;
     // Resolve only supported single-input stages under the factory lock.
     // Visiting each stage once bounds traversal even for a cyclic graph.
     while (image && image->base.methods == output_methods) {
@@ -203,6 +232,10 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         if (!shared_device(fx->device, t->device)) { fail(t, WRONG_DOMAIN); return; }
         if (!matrix && fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
             matrix = fx;
+        } else if (!plane && !atlas && fx->type == &builtin[FX_TRANSFORM]) {
+            plane = fx->values[2].v;
+            linear = fx->values[0].integer;
+            GFX_COUNT(GS_EFFECT_TRANSFORM);
         } else if (!atlas && fx->type == &builtin[FX_ATLAS]) {
             atlas = fx->values[0].v;
             GFX_COUNT(GS_ATLAS_INPUT);
@@ -244,7 +277,13 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             return;
         }
     }
-    Box src = source ? *source : (Box){0, 0, width, height};
+    Box output = {0, 0, width, height};
+    ImagePlane inverse;
+    if (plane && !project_plane(plane, width, height, &output, &inverse)) {
+        fail(t, UNSUPPORTED);
+        return;
+    }
+    Box src = source ? *source : output;
     Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
     if (offset) {
         dst.l += offset->x;
@@ -292,6 +331,17 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             float a = (m.d*u - m.c*v) / det, b = (m.a*v - m.b*u) / det;
             float u_src = src.l + (a - dst.l) * sx;
             float v_src = src.t + (b - dst.t) * sy;
+            if (plane) {
+                const float *p = inverse.m;
+                float w = p[6]*u_src + p[7]*v_src + p[8];
+                if (!__builtin_isfinite(w) || w == 0) {
+                    if (unbounded) row[x] = opaque ? 0xff000000 : 0;
+                    continue;
+                }
+                float u = (p[0]*u_src + p[1]*v_src + p[2]) / w;
+                v_src = (p[3]*u_src + p[4]*v_src + p[5]) / w;
+                u_src = u;
+            }
             float ix = (crop.x + u_src) * image->dpi.x / 96;
             float iy = (crop.y + v_src) * image->dpi.y / 96;
             if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b ||

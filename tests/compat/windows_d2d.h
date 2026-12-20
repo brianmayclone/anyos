@@ -142,11 +142,27 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
         return 0;
     D2_FN(slice,14,void,unsigned,D2Object *,int)(slice,0,image,1);
     D2_FN(slice,18,void,D2Object **)(slice,&tile);
-    D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,tile,1);
+    // Project the cropped texel with a translation and a nonconstant W.
+    // The source rectangle is expressed in the output space of the effect.
+    static const unsigned transform_id[] = {0xe8467b04,0x4b8aec61,0xd7d4deb5,0x5aeaeb3d};
+    static const float projection[] = {2,0,0,.25f, 0,2,0,0, 0,0,1,0, 2,1,0,1};
+    D2Object *transform, *projected;
+    const unsigned nearest = 0;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,transform_id,&transform) ||
+        D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
+            (transform,0,11,&nearest,sizeof nearest) ||
+        D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
+            (transform,2,16,projection,sizeof projection)) return 0;
+    D2_FN(transform,14,void,unsigned,D2Object *,int)(transform,0,tile,1);
+    D2_FN(transform,18,void,D2Object **)(transform,&projected);
+    D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,projected,1);
+    D2_DROP(projected);
+    D2_DROP(transform);
     D2_DROP(slice);
     D2_DROP(tile);
     D2_DROP(fx);
-    draw_image(ctx,output,top_right,NULL,0,9); // add over the cleared pixel
+    const float region[] = {2,1,3,2};
+    draw_image(ctx,output,top_right,region,0,9); // add over the cleared pixel
     D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
