@@ -98,6 +98,31 @@ static int test_winrt(void) {
         (*(Property **)factory)[6](factory, &info) || (*(Release **)factory)[2](factory) ||
         (*(Property **)info)[6](info, &family) || (*(Release **)info)[2](info) ||
         WindowsGetStringLen(family) != 15 || WindowsDeleteString(family)) return 244;
+    {
+        Header ui = {1, 36, {0, 0}, L"Windows.UI.ViewManagement.UISettings"};
+        static const unsigned colors_id[] = {0x03021be4, 0x47815254, 0x68519481, 0x7b6dd0f7};
+        static const unsigned unknown_id[] = {0, 0, 0xc0, 0x46000000};
+        typedef unsigned (*ViewQuery)(void *, const void *, void **);
+        typedef unsigned (*ColorValue)(void *, unsigned, unsigned *);
+        unsigned (*color)(int) = GetProcAddress(LoadLibraryA("user32.dll"), "GetSysColor");
+        void *settings, *colors, *owner;
+        unsigned value;
+        if (!color || RoGetActivationFactory(&ui, iid, &factory) ||
+            (*(Property **)factory)[6](factory, &settings) || (*(Release **)factory)[2](factory) ||
+            (*(ViewQuery **)settings)[0](settings, colors_id, &colors) ||
+            (*(ViewQuery **)colors)[0](colors, unknown_id, &owner) || owner != settings)
+            return 3280;
+        if ((*(ColorValue **)colors)[6](colors, 5, NULL) != 0x80004003 ||
+            (*(ColorValue **)colors)[6](colors, 10, &value) != 0x80070057 ||
+            (*(ColorValue **)colors)[6](colors, 5, &value) || value != (color(13) << 8 | 255) ||
+            (*(ColorValue **)colors)[6](colors, 1, &value) || value != (color(8) << 8 | 255) ||
+            (*(ColorValue **)settings)[18](settings, 11, &value) || value != (color(5) << 8 | 255))
+            return 3281;
+        if ((*(Release **)owner)[2](owner) != 2 || (*(Release **)settings)[2](settings) != 1 ||
+            (*(Release **)colors)[2](colors) || RoActivateInstance(&ui, &settings) ||
+            (*(Release **)settings)[2](settings))
+            return 3282;
+    }
     Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
     static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};
     typedef unsigned (*Enabled)(void *, uint8_t *);
