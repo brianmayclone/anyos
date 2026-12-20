@@ -1715,11 +1715,15 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
     leave();
     return 0;
 }
+extern u32 wxe_view_observers;
+void wxe_view_poll(u32 thread, u32 ticks);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     if (!out)
         return fail(87);
     if (!ensure_queue())
         return 0;
+    if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
+        wxe_view_poll(me(), GetTickCount());
     for (;;) {
         while (dispatch_sent()) {}
         if (!find(out, h, low, high, flags, flags >> 16, 0)) {

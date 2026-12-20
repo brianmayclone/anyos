@@ -247,6 +247,7 @@ static void *const *methods(u32 kind);
 static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 #include "app_settings.h"
 #include "app_folders.h"
+static u32 __stdcall release(Object *o);
 #include "view_settings.h"
 static void free_matches(Match *head) {
     while (head) {
@@ -259,6 +260,8 @@ static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, 
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
+        if (o->kind == UI_SETTINGS)
+            ui_disconnect(o, 0, 0);
         if (o->kind == APP_DATA)
             RegCloseKey(((Settings *)o)->key);
         if (o->kind == BOXED_VALUE)
@@ -791,8 +794,8 @@ static void *const *methods(u32 kind) {
     static void *const ui[] = {INSPECT, ui_hand, ui_cursor, ui_scroll, ui_arrow, ui_thumb,
                                ui_unsupported, ui_unsupported, ui_unsupported, ui_unsupported,
                                ui_unsupported, ui_unsupported, ui_unsupported, ui_element};
-    static void *const colors[] = {INSPECT, ui_color, ui_subscribe, remove_changed};
-    static void *const scaling[] = {INSPECT, ui_text_scale, ui_subscribe, remove_changed};
+    static void *const colors[] = {INSPECT, ui_color, ui_subscribe, ui_unsubscribe};
+    static void *const scaling[] = {INSPECT, ui_text_scale, ui_subscribe, ui_unsubscribe};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,

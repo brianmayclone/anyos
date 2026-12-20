@@ -26,6 +26,40 @@ static unsigned call_from_sta(void *context) {
     return failed;
 }
 
+typedef struct {
+    void *const *vtable;
+    unsigned refs, calls;
+    void *sender;
+} ViewHandler;
+static unsigned view_addref(ViewHandler *h) { return ++h->refs; }
+static unsigned view_release(ViewHandler *h) { return --h->refs; }
+static unsigned view_invoke(ViewHandler *h, void *sender, void *args) {
+    if (args || sender != h->sender) return 0x80070057;
+    h->calls++;
+    return 0;
+}
+static int test_view_notifications(void *settings, void *scaling, TestKey key, const uint16_t *name) {
+    static void *const methods[] = {NULL, view_addref, view_release, view_invoke};
+    ViewHandler handler = {methods, 1, 0, settings};
+    typedef unsigned (*Subscribe)(void *, void *, int64_t *);
+    typedef unsigned (*Unsubscribe)(void *, int64_t);
+    int (*peek)(void *, uintptr_t, unsigned, unsigned, unsigned) =
+        GetProcAddress(LoadLibraryA("user32.dll"), "PeekMessageW");
+    void (*delay)(unsigned) = GetProcAddress(LoadLibraryA("kernel32.dll"), "Sleep");
+    int64_t token = 0;
+    uintptr_t msg[8];
+    unsigned percent = 125;
+    if (!peek || !delay || (*(Subscribe **)scaling)[7](scaling, &handler, &token) ||
+        !token || handler.refs != 2)
+        return 0;
+    int ok = !RegSetValueExW(key, name, 0, 4, &percent, 4);
+    delay(275);
+    peek(msg, 0, 0xffff, 0xffff, 0);
+    peek(msg, 0, 0xffff, 0xffff, 0);
+    if ((*(Unsubscribe **)scaling)[8](scaling, token)) return 0;
+    return ok && handler.refs == 1 && handler.calls == 1;
+}
+
 static int test_winrt(void) {
     typedef struct {
         unsigned flags, length, opaque[2];
@@ -132,9 +166,9 @@ static int test_winrt(void) {
                             0, 3, NULL, &key, NULL))
             return 3291;
         // Only exercise mutations on an otherwise unconfigured guest.
-        unsigned percent = 125, bytes = 4;
+        unsigned bytes = 4;
         if (RegGetValueW(key, NULL, scale_name, 0xffff, NULL, &value, &bytes) == 2) {
-            int ok = scale == 1.0 && !RegSetValueExW(key, scale_name, 0, 4, &percent, 4) &&
+            int ok = scale == 1.0 && test_view_notifications(settings, scaling, key, scale_name) &&
                      !(*(TextScale **)scaling)[6](scaling, &scale) && scale == 1.25;
             if (RegDeleteValueW(key, scale_name) || !ok ||
                 (*(TextScale **)scaling)[6](scaling, &scale) || scale != 1.0)

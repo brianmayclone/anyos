@@ -60,13 +60,6 @@ static u32 __stdcall ui_unsupported(Object *o, void *out) {
     (void)o;
     return out ? NOT_IMPL : POINTER;
 }
-static u32 __stdcall ui_subscribe(Object *o, void *handler, int64_t *token) {
-    (void)o;
-    if (!handler || !token) return POINTER;
-    *token = 0;
-    return NOT_IMPL;
-}
-
 long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
 // The accessibility slider applies to text only, independently of monitor
 // DPI. Re-read it on each call so a retained interface sees user changes.
@@ -80,4 +73,125 @@ static u32 __stdcall ui_text_scale(Object *o, double *out) {
         value = 100;
     *out = value / 100.0;
     return 0;
+}
+
+// Register on the UISettings owner, since successive queries return new
+// interface wrappers. Keep delegates alive across reentrant revocation.
+// A weak sender link avoids a cycle. Final release detaches all observers.
+#ifndef _M_IX86
+__declspec(dllimport)
+#endif
+u32 __stdcall GetCurrentThreadId(void);
+typedef u32 (__stdcall *ViewRef)(void *);
+typedef u32 (__stdcall *ViewInvoke)(void *, Object *, void *);
+typedef struct ViewObserver {
+    struct ViewObserver *next;
+    Object *sender;
+    void *handler;
+    int64_t token;
+    u32 kind, thread, refs, last, polling;
+    u32 value[3];
+} ViewObserver;
+static ViewObserver *view_head;
+static u32 view_lock;
+static int64_t view_serial;
+u32 wxe_view_observers;
+static void view_enter(void) {
+    while (__atomic_exchange_n(&view_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void view_leave(void) { __atomic_store_n(&view_lock, 0, __ATOMIC_RELEASE); }
+static void view_drop(ViewObserver *v) {
+    if (!__atomic_sub_fetch(&v->refs, 1, __ATOMIC_ACQ_REL)) {
+        (*(ViewRef **)v->handler)[2](v->handler);
+        free(v);
+    }
+}
+static void view_value(u32 kind, u32 *values) {
+    if (kind == UI_SCALING) {
+        double scale;
+        ui_text_scale(NULL, &scale);
+        values[0] = (u32)(scale * 100 + 0.5);
+        values[1] = values[2] = 0;
+    } else {
+        values[0] = GetSysColor(5);
+        values[1] = GetSysColor(8);
+        values[2] = GetSysColor(13);
+    }
+}
+static u32 __stdcall ui_subscribe(Object *o, void *handler, int64_t *token) {
+    if (!handler || !token) return POINTER;
+    *token = 0;
+    ViewObserver *v = malloc(sizeof *v);
+    if (!v) return NOMEM;
+    *v = (ViewObserver){.sender=o->snapshot, .handler=handler, .kind=o->kind,
+                        .thread=GetCurrentThreadId(), .refs=1};
+    (*(ViewRef **)handler)[1](handler);
+    view_value(v->kind, v->value);
+    view_enter();
+    *token = v->token = ++view_serial;
+    v->next = view_head;
+    view_head = v;
+    __atomic_add_fetch(&wxe_view_observers, 1, __ATOMIC_RELEASE);
+    view_leave();
+    return 0;
+}
+static void ui_disconnect(Object *sender, u32 kind, int64_t token) {
+    ViewObserver *removed = NULL;
+    view_enter();
+    for (ViewObserver **p = &view_head; *p;) {
+        ViewObserver *v = *p;
+        if (v->sender != sender || (kind && (kind != v->kind || token != v->token))) {
+            p = &v->next;
+            continue;
+        }
+        *p = v->next;
+        v->next = removed;
+        removed = v;
+        __atomic_sub_fetch(&wxe_view_observers, 1, __ATOMIC_RELEASE);
+    }
+    view_leave();
+    while (removed) {
+        ViewObserver *next = removed->next;
+        view_drop(removed);
+        removed = next;
+    }
+}
+static u32 __stdcall ui_unsubscribe(Object *o, int64_t token) {
+    ui_disconnect(o->snapshot, o->kind, token);
+    return 0;
+}
+
+// WXE has no desktop-wide settings broadcast. Refresh at most four times
+// per second per subscription, only while the registering thread pumps.
+// Do not hold the list lock across registry, host or delegate calls.
+void wxe_view_poll(u32 thread, u32 ticks) {
+    view_enter();
+    for (ViewObserver *v = view_head; v; v = v->next) {
+        if (v->thread != thread || v->polling || ticks - v->last < 250) continue;
+        Object *sender = v->sender;
+        u32 refs = __atomic_load_n(&sender->refs, __ATOMIC_RELAXED);
+        while (refs && !__atomic_compare_exchange_n(&sender->refs, &refs, refs + 1, 0,
+                                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {}
+        if (!refs) continue;
+        __atomic_add_fetch(&v->refs, 1, __ATOMIC_RELAXED);
+        v->last = ticks;
+        v->polling = 1;
+        view_leave();
+        u32 values[3];
+        view_value(v->kind, values);
+        int changed = 0;
+        for (u32 i = 0; i < 3; i++) {
+            changed |= v->value[i] != values[i];
+            v->value[i] = values[i];
+        }
+        if (changed) (*(ViewInvoke **)v->handler)[3](v->handler, sender, NULL);
+        view_enter();
+        v->polling = 0;
+        view_leave();
+        view_drop(v);
+        release(sender);
+        return;
+    }
+    view_leave();
 }
