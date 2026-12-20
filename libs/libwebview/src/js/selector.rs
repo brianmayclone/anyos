@@ -9,6 +9,7 @@
 //! Simple selectors: `#id`, `.class`, `tag`, `tag.class`, `tag#id`,
 //! `[attr]`, `[attr=val]`, `*`, and comma-separated groups.
 
+use crate::css::AttrOp;
 use crate::dom::{Dom, NodeType, Tag};
 use alloc::vec::Vec;
 
@@ -158,7 +159,7 @@ impl<'a> Selector<'a> {
                 CompoundPart::Class(class) => attr("class").is_some_and(|s| {
                     s.split_ascii_whitespace().any(|c| c == *class)
                 }),
-                CompoundPart::Attr(name, value) => attr(name).is_some_and(|s| value.is_none_or(|v| s == v)),
+                CompoundPart::Attr(test) => node.attrs.iter().any(|(k, v)| test.matches(k, v)),
                 CompoundPart::List(inner, negated) => inner.matches_virtual(node) != *negated,
                 CompoundPart::Position(..) | CompoundPart::Scope => false,
             })
@@ -446,18 +447,11 @@ fn matches_compound(
                     return false;
                 }
             }
-            CompoundPart::Attr(name, val) => match val {
-                Some(v) => {
-                    if !attrs.iter().any(|a| a.name == *name && a.value == *v) {
-                        return false;
-                    }
+            CompoundPart::Attr(test) => {
+                if !attrs.iter().any(|a| test.matches(&a.name, &a.value)) {
+                    return false;
                 }
-                None => {
-                    if !attrs.iter().any(|a| a.name == *name) {
-                        return false;
-                    }
-                }
-            },
+            }
             CompoundPart::Scope => {
                 if node_id != query.scope {
                     return false;
@@ -518,13 +512,71 @@ fn nth_matches(index: i64, formula: &str) -> bool {
     a == 0 && b == index || a != 0 && (index - b) % a == 0 && (index - b) / a >= 0
 }
 
+/// Parse once for both the committed DOM and pending JS-created nodes.
+struct AttributeTest<'a> {
+    name: &'a str,
+    op: AttrOp,
+    value: &'a str,
+    insensitive: bool,
+}
+
+impl<'a> AttributeTest<'a> {
+    fn parse(inner: &'a str) -> Self {
+        let Some((lhs, rhs)) = inner.split_once('=') else {
+            return Self { name: inner.trim(), op: AttrOp::Exists, value: "", insensitive: false };
+        };
+        let op = match lhs.as_bytes().last() {
+            Some(b'*') => AttrOp::Substring,
+            Some(b'^') => AttrOp::Prefix,
+            Some(b'$') => AttrOp::Suffix,
+            Some(b'~') => AttrOp::Contains,
+            Some(b'|') => AttrOp::DashMatch,
+            _ => AttrOp::Exact,
+        };
+        let name = if op == AttrOp::Exact { lhs } else { &lhs[..lhs.len()-1] };
+        let mut value = rhs.trim();
+        let mut insensitive = false;
+        if let Some((raw, flag)) = value.rsplit_once(char::is_whitespace) {
+            if flag.eq_ignore_ascii_case("i") || flag.eq_ignore_ascii_case("s") {
+                insensitive = flag.eq_ignore_ascii_case("i");
+                value = raw.trim_end();
+            }
+        }
+        if value.len() >= 2 && matches!(value.as_bytes()[0], b'"' | b'\'')
+            && value.as_bytes().first() == value.as_bytes().last()
+        {
+            value = &value[1..value.len()-1];
+        }
+        Self { name: name.trim(), op, value, insensitive }
+    }
+
+    fn matches(&self, name: &str, actual: &str) -> bool {
+        if !self.name.eq_ignore_ascii_case(name) { return false; }
+        let expected = self.value.as_bytes();
+        let eq = |v: &[u8]| if self.insensitive { v.eq_ignore_ascii_case(expected) } else { v == expected };
+        let bytes = actual.as_bytes();
+        match self.op {
+            AttrOp::Exists => true,
+            AttrOp::Exact => eq(bytes),
+            AttrOp::DashMatch => eq(bytes) || (bytes.get(expected.len()) == Some(&b'-')
+                && eq(&bytes[..expected.len()])),
+            _ if expected.is_empty() || expected.len() > bytes.len() => false,
+            AttrOp::Contains => actual.split_ascii_whitespace().any(|word| eq(word.as_bytes())),
+            AttrOp::Prefix => eq(&bytes[..expected.len()]),
+            AttrOp::Suffix => eq(&bytes[bytes.len()-expected.len()..]),
+            AttrOp::Substring if !self.insensitive => actual.contains(self.value),
+            AttrOp::Substring => bytes.windows(expected.len()).any(eq),
+        }
+    }
+}
+
 /// Sub-parts of a compound selector.
 enum CompoundPart<'a> {
     Universal,
     Tag(&'a str),
     Id(&'a str),
     Class(&'a str),
-    Attr(&'a str, Option<&'a str>),
+    Attr(AttributeTest<'a>),
     Scope,
     List(Selector<'a>, bool),
     Position(&'a str, bool),
@@ -602,16 +654,7 @@ fn tokenize_compound(s: &str, depth: u8) -> Vec<CompoundPart<'_>> {
                 if i < len {
                     i += 1;
                 } // skip ']'
-                if let Some(eq_pos) = inner.find('=') {
-                    let name = inner[..eq_pos].trim();
-                    let val = inner[eq_pos + 1..]
-                        .trim()
-                        .trim_matches('"')
-                        .trim_matches('\'');
-                    parts.push(CompoundPart::Attr(name, Some(val)));
-                } else {
-                    parts.push(CompoundPart::Attr(inner.trim(), None));
-                }
+                parts.push(CompoundPart::Attr(AttributeTest::parse(inner)));
             }
             b':' => {
                 i += 1;

@@ -4926,6 +4926,30 @@ mod tests {
     }
 
     #[test]
+    fn script_bootstrap_can_locate_its_configuration_by_partial_url() {
+        let dom = html::parse(
+            r#"<html><head><script src="/other.js"></script>
+            <script src="https://cdn.example/notice.js?v=2" data-config="de-CH" class="one two"></script>
+            </head><body></body></html>"#,
+        );
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const node = document.querySelector("script[src*='notice.js']");
+            var found = node && node.hasAttribute('data-config')
+                && node.matches("script[SRC^='HTTPS' i][src$='?v=2'][class~='two'][data-config|=de]")
+                && !node.matches("[src^='HTTPS']") && !node.matches("[src*='']")
+                && !node.matches("[src$='']") && !node.matches("[src^='']")
+                && document.querySelectorAll("head > script[src*='.js']").length === 2;
+            const tmp = document.createElement('span');
+            tmp.setAttribute('data-label', 'Süden, Westen');
+            var pending = tmp.matches("[data-label*='üden, W']") && !tmp.matches("[data-label$='en,']");
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.com/", &[script.to_string()]);
+        assert!(runtime.engine.vm().get_global("found").to_boolean());
+        assert!(runtime.engine.vm().get_global("pending").to_boolean());
+    }
+
+    #[test]
     fn component_selectors_match_compound_ids_classes_and_attributes_before_commit() {
         let dom = html::parse("<main></main>");
         let mut runtime = JsRuntime::new();
