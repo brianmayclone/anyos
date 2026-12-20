@@ -504,6 +504,13 @@ void test_runtime(void) {
         {"api-ms-win-appmodel-runtime-l1-1-0.dll", "kernel32.dll", "GetCurrentPackageId"},
         {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
         {"api-ms-win-shcore-obsolete-l1-1-0.dll", "shell32.dll", "CommandLineToArgvW"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoInitializeEx"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoUninitialize"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoIncrementMTAUsage"},
+        {"api-ms-win-core-com-l1-1-0.dll", "ole32.dll", "CoDecrementMTAUsage"},
+        {"combase.dll", "ole32.dll", "CoIncrementMTAUsage"},
+        {"combase.dll", "ole32.dll", "CoDecrementMTAUsage"},
+        {"api-ms-win-crt-time-l1-1-0.dll", "ucrtbase.dll", "_Wcsftime"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);
@@ -520,6 +527,14 @@ void test_runtime(void) {
         ExitProcess(621);
     if (!test_nested_worker()) ExitProcess(199);
     if (!test_wcsftime()) ExitProcess(200);
+    size_t (*facet_time)(Unit *, size_t, const Unit *, const int *, const void *) =
+        GetProcAddress(GetModuleHandleA("ucrtbase.dll"), "_Wcsftime");
+    static const int leap[] = {5, 6, 0, 29, 1, 124, 4, 59, 0};
+    Unit year[5];
+    if (!facet_time || facet_time(year, 5, L"%Y", leap, NULL) != 4 ||
+        year[0] != '2' || year[1] != '0' || year[2] != '2' || year[3] != '4' || year[4] ||
+        facet_time(year, 4, L"%Y", leap, NULL) || year[0])
+        ExitProcess(624);
     if (!test_timer_queue()) ExitProcess(198);
     static const TestTable table = {factory_query, factory_add, factory_release, factory_create};
     Factory error = {&table};

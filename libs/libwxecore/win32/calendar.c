@@ -449,3 +449,13 @@ __declspec(dllexport) size_t wcsftime(u16 *dst, size_t count, const u16 *fmt, co
         dst[result == 1 ? text.pos : 0] = 0;
     return result == 1 ? text.pos : 0;
 }
+
+#ifdef _WIN64
+// MSVC's time_put facet passes a fifth locale snapshot. WXE has one
+// immutable C time locale, so both calls use the same bounded formatter.
+__declspec(dllexport) size_t _Wcsftime(u16 *dst, size_t count, const u16 *fmt,
+                                       const CrtTime *t, const void *names) {
+    (void)names;
+    return wcsftime(dst, count, fmt, t);
+}
+#endif
