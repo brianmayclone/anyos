@@ -653,7 +653,7 @@ pub fn make_window(
     );
     obj.set(
         String::from("MutationObserver"),
-        native_ctor_fn("MutationObserver", win_mutation_observer_ctor),
+        native_ctor_fn("MutationObserver", super::mutation_observer::constructor),
     );
     obj.set(
         String::from("IntersectionObserver"),
@@ -2128,89 +2128,6 @@ fn make_dom_rect(x: f64, y: f64, width: f64, height: f64) -> JsValue {
     rect.set_property(String::from("right"), JsValue::Number(x + width));
     rect.set_property(String::from("bottom"), JsValue::Number(y + height));
     rect
-}
-
-fn win_mutation_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let obs = JsValue::new_object();
-
-    // Store callback and observed config.
-    obs.set_property(String::from("__callback"), callback);
-    obs.set_property(String::from("__observing"), JsValue::Bool(false));
-    obs.set_property(String::from("__target"), JsValue::Null);
-    obs.set_property(String::from("__records"), JsValue::new_array(Vec::new()));
-    // Options booleans.
-    obs.set_property(String::from("__childList"), JsValue::Bool(false));
-    obs.set_property(String::from("__attributes"), JsValue::Bool(false));
-    obs.set_property(String::from("__characterData"), JsValue::Bool(false));
-    obs.set_property(String::from("__subtree"), JsValue::Bool(false));
-
-    obs.set_property(
-        String::from("observe"),
-        native_fn("observe", |vm, args| {
-            let target = args.first().cloned().unwrap_or(JsValue::Null);
-            let opts = args.get(1).cloned().unwrap_or(JsValue::new_object());
-
-            if let JsValue::Object(obj) = &vm.current_this {
-                let mut o = obj.borrow_mut();
-                o.set(String::from("__observing"), JsValue::Bool(true));
-                o.set(String::from("__target"), target);
-                o.set(
-                    String::from("__childList"),
-                    JsValue::Bool(opts.get_property("childList").to_boolean()),
-                );
-                o.set(
-                    String::from("__attributes"),
-                    JsValue::Bool(opts.get_property("attributes").to_boolean()),
-                );
-                o.set(
-                    String::from("__characterData"),
-                    JsValue::Bool(opts.get_property("characterData").to_boolean()),
-                );
-                o.set(
-                    String::from("__subtree"),
-                    JsValue::Bool(opts.get_property("subtree").to_boolean()),
-                );
-            }
-
-            // Register in bridge so mutations trigger callback.
-            let observer = vm.current_this.clone();
-            if let Some(bridge) = super::get_bridge(vm) {
-                bridge.event_listeners.push(super::EventListener {
-                    node_id: usize::MAX - 1, // special sentinel for mutation observers
-                    event: String::from("__mutation_observer"),
-                    callback: observer,
-                    inline: false,
-                    capture: false,
-                });
-            }
-            JsValue::Undefined
-        }),
-    );
-
-    obs.set_property(
-        String::from("disconnect"),
-        native_fn("disconnect", |vm, _| {
-            if let JsValue::Object(obj) = &vm.current_this {
-                obj.borrow_mut()
-                    .set(String::from("__observing"), JsValue::Bool(false));
-            }
-            JsValue::Undefined
-        }),
-    );
-
-    obs.set_property(
-        String::from("takeRecords"),
-        native_fn("takeRecords", |vm, _| {
-            let records = vm.current_this.get_property("__records");
-            // Clear records after taking.
-            vm.current_this
-                .set_property(String::from("__records"), JsValue::new_array(Vec::new()));
-            records
-        }),
-    );
-
-    obs
 }
 
 fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {

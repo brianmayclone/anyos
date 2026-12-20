@@ -1385,6 +1385,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             _ => value.to_js_string(),
         };
         let node_id = this_node_id(vm);
+        super::mutation_observer::changing(vm, node_id);
         vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
         vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
         if let Some(bridge) = get_bridge(vm) {
@@ -3670,7 +3671,7 @@ fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Internal traversal must not call a page's parentNode override. DOM
 /// polyfills can implement that getter using contains() itself.
-fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
+pub(super) fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
     let assigned = node.get_property("parentNode");
     if !assigned.is_undefined() {
         return assigned;

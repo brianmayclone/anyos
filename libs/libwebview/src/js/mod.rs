@@ -12,6 +12,7 @@ mod document;
 mod node_iterator;
 mod element;
 mod measurement;
+mod mutation_observer;
 mod event_target;
 mod fetch;
 mod http;
@@ -529,7 +530,7 @@ fn event_listener_node_key(node_id: i64) -> usize {
         return node_id as usize;
     }
 
-    // Reserve usize::MAX for window and usize::MAX - 1 for mutation observers.
+    // Preserve the window and legacy observer sentinel IDs.
     // Synthetic DOM nodes use negative IDs; keep each one addressable so iframe
     // load listeners do not bleed across distinct frame elements.
     let offset = node_id
@@ -701,6 +702,7 @@ struct DomBridge {
     measurement: measurement::PendingLayout,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
+    observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1569,6 +1571,7 @@ pub struct JsRuntime {
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
+    observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
@@ -1759,6 +1762,7 @@ impl JsRuntime {
             measurement_css: None,
             mouse_pointer: Rc::default(),
             media: Rc::default(),
+            observers: Rc::default(),
             canvases: Rc::default(),
             element_wrappers: BTreeMap::new(),
             live_frames: BTreeMap::new(),
@@ -1991,6 +1995,7 @@ impl JsRuntime {
             measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
@@ -2667,6 +2672,7 @@ impl JsRuntime {
             measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
@@ -2761,6 +2767,7 @@ impl JsRuntime {
         self.window_load_fired = false;
         self.video_events.clear();
         self.media.borrow_mut().reset();
+        self.observers = Rc::default();
         self.image_events.clear();
         self.image_outcomes.clear();
         self.http_get = None;
@@ -3450,6 +3457,7 @@ impl JsRuntime {
             measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
@@ -3648,6 +3656,7 @@ impl JsRuntime {
             measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
@@ -3842,6 +3851,7 @@ impl JsRuntime {
                     measurement: measurement::PendingLayout::new(self),
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
+                    observers: self.observers.clone(),
                     canvases: self.canvases.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
                     parent_messages: self.parent_messages.clone(),
