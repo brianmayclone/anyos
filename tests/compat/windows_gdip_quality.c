@@ -51,6 +51,13 @@ API int GdipDrawImageI(void *, void *, int, int);
 API int GdipDrawImageRectRectI(void *, void *, int, int, int, int, int, int, int, int,
                               int, void *, void *, void *);
 
+API int GdipCreateImageAttributes(void **);
+API int GdipDisposeImageAttributes(void *);
+API int GdipSetImageAttributesColorMatrix(void *,int,int,const float *,const float *,int);
+API int GdipSetImageAttributesColorKeys(void *,int,int,uint32_t,uint32_t);
+API int GdipDrawImageRectRect(void *,void *,float,float,float,float,float,float,float,float,
+                             int,void *,void *,void *);
+API int GdipDrawImageRect(void *,void *,float,float,float,float);
 static void bitmap_region(void) {
     enum { argb = 0x26200a };
     uint32_t pixels[] = {0,0xff123456,0,0,0xff789abc,0};
@@ -78,7 +85,24 @@ static void bitmap_region(void) {
         GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,0,0,0) ||
         out[0] != 0xff224466 || out[2] != 0xffabcdef ||
         GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,2,2,2,0,0,0) != 2 ||
-        GdipDeleteGraphics(g) || GdipDisposeImage(dst) || GdipDisposeImage(src)) ExitProcess(33);
+        GdipDrawImageRect(g,src,0,0,2,2) || out[1] != 0xff224466) ExitProcess(33);
+    // Exchange R/B, halve alpha, then override the default adjustment
+    // with an inclusive bitmap color key.
+    static const float swap[25] = {0,0,1,0,0, 0,1,0,0,0, 1,0,0,0,0,
+                                   0,0,0,.5f,0, 0,0,0,0,1};
+    void *attrs;
+    if (GdipCreateImageAttributes(&attrs) ||
+        GdipSetImageAttributesColorMatrix(attrs,0,1,swap,0,0) ||
+        GdipDrawImageRectRect(g,src,-1,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] != 0x80664422 || out[2] != 0x80efcdab || out[1] != 0xff224466 ||
+        GdipSetImageAttributesColorKeys(attrs,1,1,0x214365,0x234567) ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] || out[2] != 0xffabcdef || pixels[1] != 0xff224466 ||
+        GdipSetImageAttributesColorKeys(attrs,1,0,0,0) ||
+        GdipSetImageAttributesColorMatrix(attrs,0,0,0,0,0) ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,attrs,0,0) ||
+        out[0] != 0xff224466 || GdipDisposeImageAttributes(attrs) ||
+        GdipDeleteGraphics(g) || GdipDisposeImage(dst) || GdipDisposeImage(src)) ExitProcess(34);
 }
 
 void mainCRTStartup(void) {

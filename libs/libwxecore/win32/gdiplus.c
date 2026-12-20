@@ -471,11 +471,89 @@ static u32 over(u32 fg, u32 bg, int quality) {
     }
     return result;
 }
+typedef struct {
+    int matrix, key, flags;
+    float color[25], gray[25];
+    u32 low, high;
+} Adjustment;
+typedef struct { Adjustment category[5]; } ImageAttributes;
+#ifndef _M_IX86
+int WIN(GdipCreateImageAttributes, 4) GdipCreateImageAttributes(ImageAttributes **out) {
+    if (!out) return INVALID;
+    *out = NULL;
+    if (!active()) return UNINITIALIZED;
+    ImageAttributes *a = malloc(sizeof *a);
+    if (!a) return NO_MEMORY;
+    for (unsigned i = 0; i < 5; ++i)
+        a->category[i].matrix = a->category[i].key = 0;
+    *out = a;
+    return OK;
+}
+int WIN(GdipDisposeImageAttributes, 4) GdipDisposeImageAttributes(ImageAttributes *a) {
+    if (!a) return INVALID;
+    free(a);
+    return OK;
+}
+int WIN(GdipSetImageAttributesColorMatrix, 24)
+    GdipSetImageAttributesColorMatrix(ImageAttributes *a, unsigned category, int enable,
+                                      const float *matrix, const float *gray, unsigned flags) {
+    if (!a || category >= 5 || (enable && (!matrix || flags > 2 || (flags == 2 && !gray))))
+        return INVALID;
+    Adjustment *adj = &a->category[category];
+    if (enable) {
+        for (unsigned i = 0; i < 25; ++i) {
+            adj->color[i] = matrix[i];
+            if (flags == 2) adj->gray[i] = gray[i];
+        }
+        adj->flags = flags;
+    }
+    adj->matrix = enable;
+    return OK;
+}
+int WIN(GdipSetImageAttributesColorKeys, 20)
+    GdipSetImageAttributesColorKeys(ImageAttributes *a, unsigned category, int enable,
+                                    u32 low, u32 high) {
+    if (!a || category >= 5) return INVALID;
+    Adjustment *adj = &a->category[category];
+    adj->low = low;
+    adj->high = high;
+    adj->key = enable;
+    return OK;
+}
+#endif
+// Color keys operate on the original straight RGB. Apply any matrix
+// before interpolation to avoid bleeding hidden colors into the result.
+static u32 image_color(const Bitmap *src, int x, int y, const Adjustment *adj) {
+    u32 c = *pixel(src,x,y) | (src->rgb ? 0xff000000u : 0);
+    if (!adj) return c;
+    if (adj->key) {
+        int match = 1;
+        for (unsigned shift = 0; shift < 24; shift += 8) {
+            u32 v = (c >> shift) & 255;
+            if (v < ((adj->low >> shift) & 255) || v > ((adj->high >> shift) & 255))
+                match = 0;
+        }
+        if (match) return 0;
+    }
+    if (!adj->matrix) return c;
+    u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    int gray = r == g && g == b;
+    if (gray && adj->flags == 1) return c;
+    const float *m = gray && adj->flags == 2 ? adj->gray : adj->color;
+    u32 result = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        float v = r*m[i]+g*m[5+i]+b*m[10+i]+(c>>24)*m[15+i]+255*m[20+i];
+        unsigned channel = !(v > 0) ? 0 : v >= 255 ? 255 : (unsigned)(v+.5f);
+        result |= channel << (i == 3 ? 24 : 16-8*i);
+    }
+    return result;
+}
+
 // Interpolate premultiplied samples so transparent pixels contribute
 // neither hidden RGB values nor dark fringes at image boundaries.
-static u32 sample(const Bitmap *src, int i, int j, int w, int h, int mode) {
+static u32 sample(const Bitmap *src, int i, int j, int w, int h, int mode, const Adjustment *adj) {
     if (mode == 5 || (w == src->width && h == src->height))
-        return *pixel(src, i * src->width / w, j * src->height / h);
+        return image_color(src, i * src->width / w, j * src->height / h, adj);
     int sx = (int)(((2.0 * i + 1) * src->width * 128) / w) - 128;
     int sy = (int)(((2.0 * j + 1) * src->height * 128) / h) - 128;
     if (sx < 0) sx = 0;
@@ -484,13 +562,13 @@ static u32 sample(const Bitmap *src, int i, int j, int w, int h, int mode) {
     int right = x + 1 < src->width ? x + 1 : x;
     int below = y + 1 < src->height ? y + 1 : y;
     u32 ax = sx & 255, ay = sy & 255;
-    u32 colors[] = {*pixel(src, x, y), *pixel(src, right, y),
-                    *pixel(src, x, below), *pixel(src, right, below)};
+    u32 colors[] = {image_color(src,x,y,adj), image_color(src,right,y,adj),
+                    image_color(src,x,below,adj), image_color(src,right,below,adj)};
     u32 weights[] = {(256 - ax) * (256 - ay), ax * (256 - ay), (256 - ax) * ay, ax * ay};
     u32 sum = 0, r = 0, green = 0, b = 0;
     for (unsigned k = 0; k < 4; ++k) {
         u32 c = colors[k];
-        u32 a = weights[k] * (src->rgb ? 255 : c >> 24);
+        u32 a = weights[k] * (c >> 24);
         sum += a;
         r += a * ((c >> 16) & 255);
         green += a * ((c >> 8) & 255);
@@ -516,7 +594,7 @@ static unsigned ellipse_coverage(int x, int y, int w, int h, int mode) {
     return (inside * 255 + nx * ny / 2) / (nx * ny);
 }
 
-static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h, int ellipse) {
+static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h, int ellipse, const Adjustment *adj) {
     GFX_COUNT(GS_GDIP_DRAW);
     if (src) GFX_COUNT(GS_GDIP_IMAGE);
     if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
@@ -539,27 +617,23 @@ static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, 
     for (int j = y < 0 ? -y : 0; j < h && y + j < dst->height; j++) {
         for (int i = x < 0 ? -x : 0; i < w && x + i < dst->width; i++) {
             u32 *out = pixel(dst, x + i, y + j);
-            u32 fg = src ? sample(src, i, j, w, h, g->interpolation) : color;
+            u32 fg = src ? sample(src, i, j, w, h, g->interpolation, adj) : color;
             if (ellipse) {
                 unsigned coverage = ellipse_coverage(i, j, w, h, g->smoothing);
                 if (!coverage)
                     continue;
                 fg = (fg & 0xffffff) | ((((fg >> 24) * coverage + 127) / 255) << 24);
             }
-            // The high byte of PixelFormat32bppRGB is reserved. Treat
-            // both source and destination as opaque without modifying input.
-            if (src && src->rgb)
-                fg |= 0xff000000u;
             *out = g->compositing ? (fg | (dst->rgb ? 0xff000000u : 0)) : over(fg, *out | (dst->rgb ? 0xff000000u : 0), g->quality);
         }
     }
     return OK;
 }
 int WIN(GdipDrawImageRectI, 24) GdipDrawImageRectI(Graphics *g, const Bitmap *b, int x, int y, int w, int h) {
-    return b ? draw(g, b, 0, x, y, w, h, 0) : INVALID;
+    return b ? draw(g, b, 0, x, y, w, h, 0, NULL) : INVALID;
 }
 int WIN(GdipDrawImageI, 16) GdipDrawImageI(Graphics *g, const Bitmap *b, int x, int y) {
-    return b ? draw(g, b, 0, x, y, b->width, b->height, 0) : INVALID;
+    return b ? draw(g, b, 0, x, y, b->width, b->height, 0, NULL) : INVALID;
 }
 int WIN(GdipDrawImageRectRectI, 56)
     GdipDrawImageRectRectI(Graphics *g, const Bitmap *b, int x, int y, int w, int h,
@@ -567,16 +641,48 @@ int WIN(GdipDrawImageRectRectI, 56)
                            void *attributes, void *abort_fn, void *callback_data) {
     (void)callback_data;
     if (!g || !contains_pixels(b, sx, sy, sw, sh)) return INVALID;
-    if (unit != 2 || attributes || abort_fn) return UNSUPPORTED;
+    if (unit != 2 || abort_fn) return UNSUPPORTED;
+    const Adjustment *adj = NULL;
+    if (attributes) {
+#ifdef _M_IX86
+        return UNSUPPORTED;
+#else
+        const ImageAttributes *a = attributes;
+        const Adjustment *bitmap = &a->category[1];
+        adj = bitmap->matrix || bitmap->key ? bitmap : &a->category[0];
+#endif
+    }
     if (g->target == b || b->locked) return BUSY;
     Bitmap source = {sw, sh, b->pitch, pixel(b, sx, sy), 0, 0, b->rgb, NULL};
-    return draw(g, &source, 0, x, y, w, h, 0);
+    return draw(g, &source, 0, x, y, w, h, 0, adj);
 }
+#ifndef _M_IX86
+static int image_coord(float value, int *out) {
+    if (!(value >= -2147483648.f && value < 2147483648.f)) return 0;
+    *out = (int)(value < 0 ? value-.5f : value+.5f);
+    return 1;
+}
+int WIN(GdipDrawImageRectRect, 56)
+    GdipDrawImageRectRect(Graphics *g, const Bitmap *b, float x, float y, float w, float h,
+                          float sx, float sy, float sw, float sh, int unit,
+                          void *attributes, void *abort_fn, void *callback_data) {
+    int ix, iy, iw, ih, left, top, width, height;
+    if (!image_coord(x,&ix) || !image_coord(y,&iy) || !image_coord(w,&iw) || !image_coord(h,&ih) ||
+        !image_coord(sx,&left) || !image_coord(sy,&top) ||
+        !image_coord(sw,&width) || !image_coord(sh,&height)) return INVALID;
+    return GdipDrawImageRectRectI(g,b,ix,iy,iw,ih,left,top,width,height,unit,attributes,abort_fn,callback_data);
+}
+int WIN(GdipDrawImageRect, 24)
+    GdipDrawImageRect(Graphics *g, const Bitmap *b, float x, float y, float w, float h) {
+    if (!b) return INVALID;
+    return GdipDrawImageRectRect(g,b,x,y,w,h,0,0,b->width,b->height,2,NULL,NULL,NULL);
+}
+#endif
 int WIN(GdipFillRectangleI, 24) GdipFillRectangleI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
-    return b ? draw(g, NULL, b->argb, x, y, w, h, 0) : INVALID;
+    return b ? draw(g, NULL, b->argb, x, y, w, h, 0, NULL) : INVALID;
 }
 int WIN(GdipFillEllipseI, 24) GdipFillEllipseI(Graphics *g, const Brush *b, int x, int y, int w, int h) {
-    return b ? draw(g, NULL, b->argb, x, y, w, h, 1) : INVALID;
+    return b ? draw(g, NULL, b->argb, x, y, w, h, 1, NULL) : INVALID;
 }
 
 // ImageCodecInfo has native-sized string and signature pointers. Keep all
