@@ -208,20 +208,24 @@ static int register_toolbar(void) {
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE))
         __asm__ volatile("pause");
     if (!atom) {
-        uintptr_t wc[10] = {80, (uintptr_t)toolbar_proc, 8ull << 32, 0, 0, 0, 16, 0,
+        uintptr_t wc[10] = {80 | (0x4000ull << 32), (uintptr_t)toolbar_proc, 8ull << 32, 0, 0, 0, 16, 0,
                             (uintptr_t)L"ToolbarWindow32", 0};
         atom = RegisterClassExW(wc);
     }
     __atomic_store_n(&guard, 0, __ATOMIC_RELEASE);
     return atom != 0;
 }
-void WIN(InitCommonControls, 0) InitCommonControls(void) { register_toolbar(); }
+#include "classic64.h"
+void WIN(InitCommonControls, 0) InitCommonControls(void) {
+    register_toolbar();
+    legacy_register(255);
+}
 int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
     if (!request || request[0] != 8)
         return fail(87);
+    if (request[1] & ~(255u | 512u | 1024u | 16384u))
+        return fail(50);
     if ((request[1] & 4) && !register_toolbar())
         return 0;
-    if (request[1] & ~(4u | 8u | 32u | 512u | 1024u | 16384u))
-        return fail(50);
-    return 1;
+    return legacy_register(request[1]);
 }

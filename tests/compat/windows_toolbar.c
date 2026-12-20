@@ -25,12 +25,72 @@ static void click(int x) {
     SendMessageW(bar, 0x201, 1, (5 << 16) | x);
     SendMessageW(bar, 0x202, 0, (5 << 16) | x);
 }
+static void classic_controls(H parent, H module) {
+    const U unsupported[] = {8, 0x80000000}, legacy[] = {8, 255};
+    if (InitCommonControlsEx(unsupported) || !InitCommonControlsEx(legacy) ||
+        !InitCommonControlsEx(legacy)) ExitProcess(12);
+    const uint16_t *names[] = {L"SysHeader32", L"SysTreeView32", L"msctls_trackbar32",
+                               L"msctls_updown32", L"msctls_hotkey32", L"SysAnimate32"};
+    for (U i = 0; i < 6; i++) {
+        H h = CreateWindowExW(0,names[i],0,0x50000000,0,30,120,40,parent,80+i,module,0);
+        if (!h) ExitProcess(20+i);
+        switch (i) {
+        case 0: {
+            struct { U mask, width; const uint16_t *text; } item = {3, 60, L"Title"};
+            if (SendMessageW(h,0x120a,0,(H)&item) || SendMessageW(h,0x1200,0,0) != 1)
+                ExitProcess(30);
+            break;
+        }
+        case 1: {
+            struct { H parent, after, mask, id, state; const uint16_t *text; } item =
+                {0,0,1,0,0,L"Root"};
+            H root = SendMessageW(h,0x1132,0,(H)&item);
+            item.parent = root;
+            item.text = L"Leaf";
+            H child = SendMessageW(h,0x1132,0,(H)&item);
+            if (!root || !child || !SendMessageW(h,0x1102,2,root) ||
+                SendMessageW(h,0x110a,4,root) != child ||
+                SendMessageW(h,0x110a,3,child) != root ||
+                !SendMessageW(h,0x110b,9,child) || SendMessageW(h,0x110a,9,0) != child)
+                ExitProcess(31);
+            SendMessageW(h,15,0,0);
+            if (!SendMessageW(h,0x1101,0,root) || SendMessageW(h,0x1105,0,0))
+                ExitProcess(32);
+            break;
+        }
+        case 2:
+            SendMessageW(h,0x406,1,50<<16);
+            SendMessageW(h,0x405,1,90);
+            if (SendMessageW(h,0x400,0,0) != 50) ExitProcess(33);
+            break;
+        case 3:
+            SendMessageW(h,0x46f,0,90000);
+            SendMessageW(h,0x471,0,80000);
+            if (SendMessageW(h,0x472,0,0) != 80000) ExitProcess(34);
+            break;
+        case 4:
+            SendMessageW(h,0x401,0x241,0);
+            if (SendMessageW(h,0x402,0,0) != 0x241) ExitProcess(35);
+            break;
+        case 5:
+            if (SendMessageW(h,0x467,module,38) || !SendMessageW(h,0x467,module,37))
+                ExitProcess(36);
+            if (!SendMessageW(h,0x465,1,1<<16) || !SendMessageW(h,0x468,0,0) ||
+                !SendMessageW(h,0x466,0,0) || SendMessageW(h,0x468,0,0))
+                ExitProcess(37);
+            break;
+        }
+        SendMessageW(h,15,0,0);
+        if (!DestroyWindow(h)) ExitProcess(40+i);
+    }
+}
 void mainCRTStartup(void) {
     static const uint16_t classic[] = {0, 0x8000, 0, 0, 0, 0, 0, 200, 80, 0, 0, 0};
     static const U init[] = {8,4};
     H module = GetModuleHandleA(0);
     H root = CreateDialogIndirectParamW(module, classic, 0, proc, 0);
     if (!root || !InitCommonControlsEx(init)) ExitProcess(1);
+    classic_controls(root, module);
     bar = CreateWindowExW(0,L"ToolbarWindow32",0,0x50000000,0,0,180,28,root,70,module,0);
     if (!bar || !SendMessageW(bar,0x41e,sizeof(Button),0)) ExitProcess(2);
     Button b[3] = {{.image=-2,.id=42,.state=4,.data=0x100000005ull},
