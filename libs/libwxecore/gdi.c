@@ -1072,11 +1072,18 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
     return 0;
   // Sample padded rows directly, without allocating a temporary DC or image.
   int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
+  // Packed BGRA already matches the color DC. Preserve the high byte
+  // and use the clipped source origin for unscaled presentation.
+  int direct = n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
   for (int y = y0; y < y1; y++) {
-    int v = (int)((int64_t)(y - dy) * sh / dh);
+    int v = direct ? y - dy : (int)((int64_t)(y - dy) * sh / dh);
     int src_y = sy + (h->height < 0 ? v : sh - 1 - v);
     const uint8_t *line = (const uint8_t *)bits + src_y * stride;
     Color *out = row(target, y);
+    if (direct) {
+      __builtin_memmove(out + x0, line + (sx + x0 - dx) * 4, (x1 - x0) * 4);
+      continue;
+    }
     for (int x = x0; x < x1; x++) {
       int u = sx + (int)((int64_t)(x - dx) * sw / dw);
       const uint8_t *p = line + u * n;

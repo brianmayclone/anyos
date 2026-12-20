@@ -555,6 +555,18 @@ int main(void) {
   assert(GetObjectA(red, 16, fields) == 16 && fields[1] == 255);
   assert(GetObjectW(GetStockObject(5), 16, fields) == 16 && fields[0] == 1);
   Handle b0 = SelectObject(b, dib);
+  // An unscaled 32-bit transfer preserves coverage and clips the source
+  // origin. Exercise both scanline orders against a bottom-up target.
+  Color packed[] = {1, 0x7f223344, 3, 4, 5, 0x80667788};
+  Color *dest = bits;
+  assert(StretchDIBits(b, -1, 0, 3, 2, 0, 0, 3, 2, packed, &info, 0, SRCCOPY) == 2);
+  assert(dest[0] == packed[1] && dest[1] == packed[2] &&
+         dest[3] == packed[4] && dest[4] == packed[5]);
+  info.height = -2;
+  assert(StretchDIBits(b, 1, 0, 2, 2, 1, 0, 2, 2, packed, &info, 0, SRCCOPY) == 2);
+  assert(dest[0] == packed[1] && dest[1] == packed[4] && dest[2] == packed[5] &&
+         dest[4] == packed[1] && dest[5] == packed[2]);
+  info.height = 2;
   // BI_RGB surfaces can be reused as textures. A solid RGB brush must
   // leave the caller's coverage byte intact, including in bottom-up DIBs.
   Color *line = row(&object(dib)->image, 0);
