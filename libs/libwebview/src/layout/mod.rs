@@ -57,6 +57,7 @@ pub struct LayoutBox {
     pub italic: bool,
     pub color: u32,
     pub bg_color: u32,
+    pub(crate) background_color_specified: bool,
     pub accent_color: u32,
     pub uses_dark_color_scheme: bool,
     pub appearance_none: bool,
@@ -439,17 +440,27 @@ impl LayoutBox {
             .map(move |i| order.as_ref().map_or_else(|| &children[i], |list| list[i]))
     }
 
-    /// Native search chrome always uses the system theme and adds icons.
-    /// A page styling its own search surface needs a plain editable field.
+    /// Keep the native editor for input, selection and the caret, but let
+    /// the CSS box own its surface. A transparent background is intentional.
+    pub(crate) fn author_text_surface(&self) -> bool {
+        self.appearance_none
+            || self.background_color_specified
+            || self.bg_color != 0
+            || self.border_top_width > 0
+            || self.border_right_width > 0
+            || self.border_bottom_width > 0
+            || self.border_left_width > 0
+            || self.border_radius > 0
+            || self.border_top_left_radius > 0
+            || self.border_top_right_radius > 0
+            || self.border_bottom_right_radius > 0
+            || self.border_bottom_left_radius > 0
+            || !self.box_shadows.is_empty()
+            || !matches!(self.background_image, crate::style::BackgroundImageVal::None)
+    }
+
     pub(crate) fn styled_search_input(&self) -> bool {
-        self.form_is_search
-            && (self.appearance_none
-                || self.bg_color != 0
-                || self.border_radius > 0
-                || self.border_top_left_radius > 0
-                || self.border_top_right_radius > 0
-                || self.border_bottom_left_radius > 0
-                || self.border_bottom_right_radius > 0)
+        self.form_is_search && self.author_text_surface()
     }
 
     pub(super) fn new(node_id: Option<NodeId>, box_type: BoxType) -> Self {
@@ -471,6 +482,7 @@ impl LayoutBox {
             italic: false,
             color: 0xFF000000,
             bg_color: 0,
+            background_color_specified: false,
             accent_color: 0,
             uses_dark_color_scheme: false,
             appearance_none: false,

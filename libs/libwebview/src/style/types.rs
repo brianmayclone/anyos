@@ -575,6 +575,8 @@ pub struct ComputedStyle {
     pub color: u32,
     pub background_color: u32,
     pub background_color_is_current: bool,
+    /// Distinguish an author's transparent background from initial transparency.
+    pub background_color_specified: bool,
     pub accent_color: u32,
     pub font_size: i32,
     pub font_weight: FontWeight,

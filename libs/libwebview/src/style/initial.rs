@@ -8,6 +8,7 @@ pub(super) fn default_style() -> ComputedStyle {
         color: 0xFF000000,
         background_color: 0,
         background_color_is_current: false,
+        background_color_specified: false,
         accent_color: 0,
         font_size: 16,
         font_weight: FontWeight::Normal,

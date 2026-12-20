@@ -12,11 +12,7 @@ impl Renderer {
         submit_cb_ud: u64,
     ) {
         let node_id = bx.node_id.unwrap_or(0);
-        let bg = if bx.styled_search_input() {
-            bx.bg_color
-        } else {
-            self.default_control_bg(bx)
-        };
+        let bg = if bx.author_text_surface() { 0 } else { self.default_control_bg(bx) };
         let fg = self.default_control_fg(bx);
         let w = bx.width;
         let h = bx.height;
@@ -134,7 +130,7 @@ impl Renderer {
         parent: &ui::View,
     ) {
         let node_id = bx.node_id.unwrap_or(0);
-        let bg = self.default_control_bg(bx);
+        let bg = if bx.author_text_surface() { 0 } else { self.default_control_bg(bx) };
         let fg = self.default_control_fg(bx);
         let w = bx.width;
         let h = bx.height;

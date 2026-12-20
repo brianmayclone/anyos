@@ -293,10 +293,13 @@ impl Control for TextArea {
         let palette =
             crate::controls::chrome::flat_field_palette(bg, b.hovered, self.focused, b.disabled);
 
-        if self.focused && !b.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+        // Match TextField when embedded in an author-painted surface.
+        if !b.color_set || b.color >> 24 != 0 {
+            if self.focused && !b.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
         // Clip text to control bounds (physical)
         let clipped = surface.with_clip(x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(4));

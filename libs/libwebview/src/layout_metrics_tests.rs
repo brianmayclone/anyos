@@ -1004,3 +1004,20 @@ fn fixed_dialog_covers_only_the_background_editor_until_dismissed() {
     view.execute_js(&[String::from("document.getElementById('overlay').style.display='none';")]);
     assert_eq!(view.hit_test_form_control_viewport(50, 20, 0), Some(original));
 }
+
+#[test]
+fn explicit_transparent_fields_leave_parent_visible() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0}form{background:#467812}
+        textarea,input {display:block;width:220px;height:40px}
+        #line,#search { background:transparent; border:none }
+        </style><body><form><textarea id=line name=q rows=1></textarea>
+        <input id=search type=search><input id=plain></form></body>"#);
+    let mut pixels = vec![0; 300 * 180];
+    view.snapshot_viewport_pixels(&mut pixels, 300, 180, 0);
+    for id in ["line", "search", "plain"] {
+        let (x, y, w, h) = rect(&view, id);
+        let pixel = pixels[((y + h / 2) * 300 + x + w / 2) as usize];
+        assert_eq!(pixel == 0xff467812, id != "plain", "{id}: {pixel:x}");
+    }
+}

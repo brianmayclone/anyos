@@ -167,6 +167,7 @@ fn apply_inline_control_style(bx: &mut LayoutBox, style: Option<&ComputedStyle>)
     };
 
     bx.color = style.color;
+    bx.background_color_specified = style.background_color_specified;
     bx.bg_color = if style.background_color_is_current {
         style.color
     } else {
@@ -1530,6 +1531,7 @@ fn collect_inline_fragments(
                     }
                 });
                 if node_id < styles.len() {
+                    ta.background_color_specified = styles[node_id].background_color_specified;
                     ta.bg_color = styles[node_id].background_color;
                     ta.color = styles[node_id].color;
                     ta.accent_color = styles[node_id].accent_color;

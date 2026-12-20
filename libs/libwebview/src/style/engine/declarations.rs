@@ -125,19 +125,23 @@ pub fn apply_declaration(
         },
         Property::BackgroundColor | Property::Background => match decl.value {
             CssValue::Color(c) => {
+                style.background_color_specified = true;
                 style.background_color = c;
                 style.background_color_is_current = false;
             }
             CssValue::None => {
+                style.background_color_specified = true;
                 style.background_color = 0x00000000;
                 style.background_color_is_current = false;
             }
             CssValue::CurrentColor => {
+                style.background_color_specified = true;
                 style.background_color_is_current = true;
                 style.background_color = style.color;
             }
             CssValue::Inherit => {
                 if let Some(parent) = parent_style {
+                    style.background_color_specified = true;
                     style.background_color = parent.background_color;
                     style.background_color_is_current = parent.background_color_is_current;
                 }
