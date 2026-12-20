@@ -6,6 +6,8 @@
 
 #[path = "smbfs/signing.rs"]
 mod signing;
+pub mod srvsvc;
+
 use zeroize::Zeroizing;
 
 pub struct Account<'a> {
@@ -107,6 +109,7 @@ struct SmbHandle {
 /// SMB2 network filesystem instance.
 pub struct SmbFs {
     namespace: bool,
+    volume_stats: Option<(u64,u64)>,
     owner: Option<u16>,
     key: Option<signing::Key>,
     /// Kernel TCP socket id.
@@ -130,6 +133,50 @@ pub struct SmbFs {
 }
 
 impl SmbFs {
+    pub fn cached_volume_stats(&self)->Option<(u64,u64)>{self.volume_stats}
+    fn query_volume_stats(&mut self)->Result<(u64,u64),FsError>{
+        let (id,_,_)=self.smb2_create("",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,FILE_DIRECTORY_FILE)?;
+        let result=(||{
+            let mut body=vec![0u8;40];put_u16_le(&mut body[0..2],41);body[2]=2;body[3]=3;put_u32_le(&mut body[4..8],24);body[24..40].copy_from_slice(&id);
+            let header=self.build_header(16);let reply=self.transact(&header,&body)?;
+            if Self::response_status(&reply)!=STATUS_SUCCESS||reply.len()<72{return Err(FsError::IoError);}
+            let offset=get_u16_le(&reply[66..68])as usize;let len=get_u32_le(&reply[68..72])as usize;
+            if len<24||offset<72||offset.checked_add(len).map_or(true,|n|n>reply.len()){return Err(FsError::IoError);}
+            let data=&reply[offset..];let units=get_u64_le(&data[0..8]);let free=get_u64_le(&data[8..16]);let size=(get_u32_le(&data[16..20])as u64).checked_mul(get_u32_le(&data[20..24])as u64).ok_or(FsError::IoError)?;
+            Ok((units.checked_mul(size).ok_or(FsError::IoError)?,free.checked_mul(size).ok_or(FsError::IoError)?))
+        })();let _=self.smb2_close(&id);result
+    }
+    fn srvsvc_read(&mut self,id:&[u8;16],kind:u8,call:u32)->Result<Vec<u8>,FsError>{
+        let mut joined=Vec::new();
+        for index in 0..16 {
+            let part=self.smb2_read(id,0,65536)?;
+            if part.len()<16 || part[..3]!=[5,0,kind] || part[4..8]!=[16,0,0,0] || part[10..12]!=[0,0]
+                || get_u32_le(&part[12..16])!=call || get_u16_le(&part[8..10])as usize!=part.len()
+                || (index==0)!=(part[3]&1!=0) {return Err(FsError::IoError);}
+            if index==0{joined=part.clone();}else{if kind!=2||part.len()<24{return Err(FsError::IoError);}joined.extend_from_slice(&part[24..]);}
+            if joined.len()>65535{return Err(FsError::IoError);}
+            if part[3]&2!=0 {joined[3]=3;let len=joined.len()as u16;joined[8..10].copy_from_slice(&len.to_le_bytes());return Ok(joined);}
+        }
+        Err(FsError::IoError)
+    }
+    pub fn enumerate_shares(&mut self)->Result<Vec<String>,FsError>{
+        let (id,_,_)=self.smb2_create("srvsvc",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,0)?;
+        let result=(||{
+            let bind=srvsvc::bind();if self.smb2_write(&id,0,&bind)? as usize!=bind.len(){return Err(FsError::IoError);}
+            let reply=self.srvsvc_read(&id,12,1)?;if !srvsvc::accepted(&reply){return Err(FsError::IoError);}
+            let mut names=Vec::new();let mut resume=0;
+            for _ in 0..32 {
+                let request=srvsvc::request_page(resume);
+                if self.smb2_write(&id,0,&request)? as usize!=request.len(){return Err(FsError::IoError);}
+                let (page,next)=srvsvc::parse_page(&self.srvsvc_read(&id,2,2)?).ok_or(FsError::IoError)?;
+                for name in page {if !names.contains(&name){names.push(name);}}
+                if names.len()>4096{return Err(FsError::IoError);}
+                match next{None=>return Ok(names),Some(n) if n!=resume=>resume=n,_=>return Err(FsError::IoError)}
+            }
+            Err(FsError::IoError)
+        })();let _=self.smb2_close(&id);result
+    }
+
     /// MS-SMB2 3.2.4.20.3. Only request referrals from the selected host.
     /// No filesystem lock is held, and the IPC tree is never mounted.
     pub fn dfs(ip: [u8; 4], path: &str) -> Result<Vec<u8>, FsError> {
@@ -242,6 +289,7 @@ impl SmbFs {
 
         let mut fs = SmbFs {
             namespace: false,
+            volume_stats: None,
             owner: account
                 .as_ref()
                 .map(|_| crate::task::scheduler::current_thread_uid()),
@@ -279,6 +327,7 @@ impl SmbFs {
             return Err(err);
         }
 
+        if !share_name.eq_ignore_ascii_case("IPC$") { fs.volume_stats=fs.query_volume_stats().ok(); }
         // The mount owns this socket until unmount, even if its worker exits.
         tcp::util::own_by_descriptor(socket_id);
         crate::serial_verbose_println!("[SMBFS] Mounted //{}:{}/{}", ip_str, 445, share_name);
@@ -681,7 +730,7 @@ impl SmbFs {
             // Map to VFS errors
             return match status {
                 0xC0000257 => Err(FsError::NotFound), // STATUS_PATH_NOT_COVERED
-                0xC0000034 => Err(FsError::NotFound), // STATUS_OBJECT_NAME_NOT_FOUND
+                0xC000000F | 0xC0000034 => Err(FsError::NotFound), // STATUS_OBJECT_NAME_NOT_FOUND
                 0xC000003A => Err(FsError::NotFound), // STATUS_OBJECT_PATH_NOT_FOUND
                 0xC0000035 => Err(FsError::AlreadyExists), // STATUS_OBJECT_NAME_COLLISION
                 0xC0000022 => Err(FsError::PermissionDenied), // STATUS_ACCESS_DENIED

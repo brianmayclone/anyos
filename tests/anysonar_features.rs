@@ -52,7 +52,7 @@ fn mdns_combines_ptr_srv_txt_and_address() {
     assert_eq!(m.services[0].port, 631);
     assert_eq!(m.services[0].target, "printer.local");
     assert_eq!(m.services[0].model, "Laser 123");
-    assert_eq!(m.addresses[0].1, [192, 168, 1, 8]);
+    assert_eq!(m.addresses[0].1, core::net::IpAddr::from([192,168,1,8]));
     for cut in 0..p.len() {
         assert!(wire::mdns(&p[..cut]).is_none(), "accepted truncated packet at {cut}");
     }
@@ -329,4 +329,14 @@ fn apipa_has_a_specific_dhcp_diagnosis() {
     assert_eq!(rules::diagnose(e), D::Apipa);
     assert!(D::Apipa.help().contains("DHCP"));
     assert_eq!(D::from_code(D::Apipa.code()), Some(D::Apipa));
+}
+
+#[test]
+fn mdns_ipv6_aaaa_and_descriptor_authorities(){
+    let ip="2001:db8::8".parse::<std::net::Ipv6Addr>().unwrap();
+    let packet=response(vec![rr("printer.local",28,&ip.octets())]);
+    let parsed=wire::mdns(&packet).unwrap();assert_eq!(parsed.addresses[0].1,core::net::IpAddr::V6(ip));
+    assert_eq!(wire::http_location("http://[2001:db8::8]:8080/device.xml"),Some(("2001:db8::8".into(),8080,"/device.xml".into())));
+    assert_eq!(wire::http_location("http://[fe80::8%25eth0]/device.xml"),Some(("fe80::8%eth0".into(),80,"/device.xml".into())));
+    for url in ["http://[::1", "http://[not-an-ip]/x", "http://[::1]evil/x"]{assert!(wire::http_location(url).is_none());}
 }

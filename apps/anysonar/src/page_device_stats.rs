@@ -174,7 +174,7 @@ pub fn toolbar(app: &mut App, c: Rect) -> Rect {
 
 pub fn draw(app: &mut App, c: Rect, d: &Device) {
     let now = devdata::now_min();
-    let rec = devdata::get(&d.mac);
+    let rec = devdata::get(d);
     let samples: Vec<(u32, u32)> = rec.as_ref().map(|r| r.samples.clone()).unwrap_or_default();
     let range = RANGES[(app.mon_range as usize).min(RANGES.len() - 1)].1;
     let st = compute(&samples, now, range);
@@ -462,7 +462,7 @@ fn port_card(app: &mut App, r: Rect, d: &Device) {
         fb.rrect(bx, y + 4, bwmax, 10, 5, ui::CYAN_DIM, 40);
         fb.rrect(bx, y + 4, bw, 10, 5, col, 220);
         fb.text_right(c.right(), y + 3, 11, FONT_BOLD, col, &format!("{}×", p.open_count));
-        app.ui.hit(Rect::new(c.x, y, c.w, row), Act::HistOpen(d.ip, p.port, p.udp));
+        app.ui.hit(Rect::new(c.x, y, c.w, row), Act::HistOpen(crate::port_history::address_key(d.ip), p.port, p.udp));
     }
 }
 

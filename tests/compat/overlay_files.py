@@ -237,3 +237,78 @@ def inject(base: Path, overlay: Path, files: list[tuple[Path, str]]):
         finally:
             root.close()
         part.commit(overlay)
+
+
+class EspPartition(Partition):
+    """Copy-on-write view of the first GPT partition, for kernel test overlays."""
+
+    def __init__(self, data):
+        if data[512:520] != b"EFI PART":
+            raise ValueError("expected GPT")
+        start, end = struct.unpack_from("<QQ", data, 1024 + 32)
+        offset = start * 512
+        if not 0 < start < end or 512 * (end + 1) > len(data):
+            raise ValueError("invalid ESP bounds")
+        if (data[offset + 54:offset + 62] not in (b"FAT16   ", b"FAT12   ")
+                and data[offset + 82:offset + 90] != b"FAT32   "):
+            raise ValueError("expected a FAT EFI partition")
+        self.data, self.offset = data, offset
+        self.size, self.position, self.pages = (end - start + 1) * 512, 0, set()
+
+
+def inject_esp_kernel(base: Path, overlay: Path, kernel: Path):
+    """Replace only the ESP kernel in a stopped overlay; never write the base.
+
+    UEFI scans filesystem handles in firmware order and may find the ESP copy
+    before the data-partition copy. Kernel tests therefore replace both copies.
+    The ordinary injector still handles the data partition and test programs.
+    """
+    packages = str(Path(__file__).resolve().parents[2] / "build/common-base/python")
+    sys.path.append(packages)
+    try:
+        from FATtools.Volume import openvolume
+    finally:
+        sys.path.remove(packages)
+    base, overlay, kernel = base.resolve(strict=True), overlay.resolve(strict=True), kernel.resolve(strict=True)
+    if not kernel.is_file() or not 0 < kernel.stat().st_size < 24 << 20:
+        raise ValueError("invalid flat kernel")
+    info = json.loads(subprocess.check_output(["qemu-img", "info", "--output=json", overlay]))
+    if (info["format"] != "qcow2" or info.get("backing-filename-format") != "raw"
+            or not base.samefile(info["full-backing-filename"])):
+        raise ValueError("expected an overlay of the supplied baseline")
+    with base.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY) as data:
+        part = EspPartition(data)
+        mapping = json.loads(subprocess.check_output(["qemu-img", "map", "--output=json", overlay]))
+        if any(item["depth"] == 0 and item["start"] < part.offset + part.size
+               and item["start"] + item["length"] > part.offset for item in mapping):
+            raise ValueError("ESP already changed; create a fresh overlay")
+        root = openvolume(part)
+        try:
+            folder = root.opendir("System")
+            if folder is None or folder.find("kernel.bin") is None:
+                raise ValueError("baseline ESP has no kernel")
+            # FATtools 1.1.23's open() tests IsLabel against the first LFN
+            # slot instead of the final short slot. Validate the actual short
+            # entry and open its chain directly; keep its filename unchanged.
+            from FATtools.FAT import Handle, Chain
+            entry = folder.find("kernel.bin")
+            if entry.IsDir() or entry.chDOSPerms & 0x08:
+                raise ValueError("invalid ESP kernel entry")
+            target = Handle()
+            target.IsValid, target.IsReadOnly = True, False
+            target.File = Chain(folder.boot, folder.fat, entry.Start(), entry.dwFileSize)
+            target.Entry, target.Dir = entry, folder
+            folder.filetable.append(target)
+            try:
+                with kernel.open("rb") as binary:
+                    while chunk := binary.read(1024 * 1024):
+                        target.write(chunk)
+                target.ftruncate(kernel.stat().st_size)
+                target.seek(0)
+                if target.read(kernel.stat().st_size) != kernel.read_bytes():
+                    raise ValueError("ESP kernel verification failed")
+            finally:
+                target.close()
+        finally:
+            root.close()
+        part.commit(overlay)

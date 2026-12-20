@@ -4,6 +4,8 @@
 extern crate alloc;
 extern crate self as anyos_std;
 pub use std::{format, string::String, vec::Vec};
+#[path = "../apps/anysonar/src/address.rs"] mod address;
+#[path = "../apps/anysonar/src/inventory.rs"] mod inventory;
 mod hashmap {
     pub use std::collections::HashMap;
 }
@@ -15,8 +17,13 @@ mod health_rules;
 mod osfp;
 #[path = "../apps/anysonar/src/devid.rs"]
 mod devid;
+// Device-detail files are outside this inventory/store fixture. Match the
+// existing no-network adapters below instead of touching real user state.
+mod devdata {
+    pub fn restore(_: &mut crate::scan::Device) {}
+}
 mod webid {
-    pub fn collect(_: [u8; 4], _: &[u16], _: &std::sync::atomic::AtomicBool) -> Vec<crate::devid::Page> {
+    pub fn collect(_: core::net::IpAddr, _: &[u16], _: &std::sync::atomic::AtomicBool) -> Vec<crate::devid::Page> {
         Vec::new()
     }
 }
@@ -52,6 +59,7 @@ mod process {
     }
 }
 mod sys {
+    pub fn random(out:&mut[u8])->u32{out.fill(7);out.len() as u32}
     pub fn time(t: &mut [u8; 8]) -> u32 {
         *t = [0xea, 7, 12, 19, 22, 30, 0, 0];
         0
@@ -143,6 +151,14 @@ mod util {
             ..NetCfg::default()
         }
     }
+    pub fn active_link()->String{String::from("eth0")}
+    #[derive(Clone,Copy,Default)]
+    pub struct NetCfg6{pub global:[u8;16],pub link_local:[u8;16],pub gateway:[u8;16],pub dns:[u8;16],pub prefix:u8}
+    pub fn net_cfg6()->NetCfg6{NetCfg6{global:"2001:db8::5".parse::<std::net::Ipv6Addr>().unwrap().octets(),prefix:64,..NetCfg6::default()}}
+    pub fn is_local_ip(ip:core::net::IpAddr)->bool{match ip{core::net::IpAddr::V4(ip)=>is_local(&ip.octets()),core::net::IpAddr::V6(ip)=>ip.is_unicast_link_local()||ip.octets()[..8]==net_cfg6().global[..8]}}
+    pub fn ping_ip(_:core::net::IpAddr,_:u16,_:u32)->u32{u32::MAX}
+    pub fn reverse_lookup(_:core::net::IpAddr,_:u32)->Option<String>{None}
+    pub fn validate_target(t:&crate::address::Target)->Result<(),String>{t.check_transport()}
     pub fn now_ms() -> u32 {
         100_000
     }
@@ -160,9 +176,7 @@ mod util {
     pub fn u32_ip(ip: u32) -> [u8; 4] {
         ip.to_be_bytes()
     }
-    pub fn ip_str(ip: &[u8; 4]) -> String {
-        format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
-    }
+    pub fn ip_str<T:Copy+Into<core::net::IpAddr>>(ip:&T)->String{format!("{}",(*ip).into())}
     pub fn mac_str(m: &[u8; 6]) -> String {
         m.iter().map(|b| format!("{:02X}", b)).collect::<Vec<_>>().join(":")
     }
@@ -257,7 +271,7 @@ mod ports {
         Closed,
         Filtered,
     }
-    pub fn tcp_probe(_: [u8; 4], _: u16, _: u32) -> Probe {
+    pub fn tcp_probe_ip(_: core::net::IpAddr, _: u16, _: u32) -> Probe {
         Probe::Filtered
     }
 }
@@ -265,6 +279,8 @@ mod discovery {
     pub fn browse() {}
 }
 mod net {
+    pub struct Ndp{pub ip:[u8;16],pub mac:[u8;6],pub age_ms:u32,pub interface:u16}
+    pub fn ndp_table()->Vec<Ndp>{Vec::new()}
     pub struct Arp {
         pub ip: [u8; 4],
         pub mac: [u8; 6],
@@ -344,7 +360,7 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
         let st = scan::ST.lock();
         assert_eq!(st.devices.len(), 1);
         assert_eq!(st.devices[0].title(), "Mein NAS");
-        assert_eq!(st.devices[0].ip, [192, 168, 1, 20]);
+        assert_eq!(st.devices[0].ip, core::net::IpAddr::from([192,168,1,20]));
     }
     scan::upsert([192, 168, 1, 20], [0, 18, 34, 51, 68, 86]); // Replacement must not inherit user name.
     {
@@ -355,9 +371,9 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
         assert!(st.devices[0].product.is_none(), "a replacement host must not inherit the old product");
         assert!(st.devices[0].is_new);
     }
-    scan::trust([192, 168, 1, 20]);
+    scan::trust([192,168,1,20].into());
     assert!(!scan::ST.lock().devices[0].is_new);
-    scan::edit([192, 168, 1, 20], "Neuer Server", Some(names::Kind::Server));
+    scan::edit([192,168,1,20].into(), "Neuer Server", Some(names::Kind::Server));
     store::flush();
     store::init();
     let d = store::devices(&cfg).0.remove(0);
@@ -365,7 +381,7 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     assert_eq!(d.kind, names::Kind::Server);
     // Private MACs are tracked, but never presented as an alarming new device.
     scan::upsert([192, 168, 1, 30], [2, 1, 2, 3, 4, 5]);
-    assert!(!scan::ST.lock().devices.iter().find(|d| d.ip[3] == 30).unwrap().is_new);
+    assert!(!scan::ST.lock().devices.iter().find(|d| d.ip == core::net::IpAddr::from([192,168,1,30])).unwrap().is_new);
     // A failed write preserves the previous complete state and can be retried.
     let path = root.join(".config/anysonar/state.json");
     let original = std::fs::read(&path).unwrap();
@@ -405,5 +421,41 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     store::flush();
     assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
     assert!(!store::error().is_empty());
+    // Migration preserves an exact backup and all user metadata.
+    let mut legacy=json::Value::parse(core::str::from_utf8(&original).unwrap()).unwrap();
+    legacy.set("version",1i64.into());
+    let legacy_bytes=legacy.to_json_string().into_bytes();
+    std::fs::write(&path,&legacy_bytes).unwrap();
+    store::init();
+    assert!(store::error().is_empty());
+    assert_eq!(store::snapshot()["version"].as_i64(),Some(2));
+    assert_eq!(std::fs::read(path.with_file_name("state.json.v1.bak")).unwrap(),legacy_bytes);
+    let migrated=store::devices(&cfg).0.remove(0);
+    assert_eq!(migrated.alias,"Neuer Server");
+    assert!(!migrated.device_id.is_empty());
+    assert!(migrated.addresses.iter().all(|a|a.seen_ms.is_none()&&!a.online));
+    let id=migrated.device_id.clone();
+    store::history("migration");store::flush();store::init();
+    assert_eq!(store::devices(&cfg).0[0].device_id,id);
+    // Unknown future schemas must never be overwritten.
+    let future=b"{\"version\":99,\"private_state\":\"preserve\"}";
+    std::fs::write(&path,future).unwrap();store::init();store::history("attempt");store::flush();
+    assert_eq!(std::fs::read(&path).unwrap(),future);
+    // One same-link MAC joins A/AAAA observations while preserving device identity.
+    {let mut st=scan::ST.lock();st.cfg=cfg;st.devices.clear();}
+    let mac=[0,17,34,51,68,85];
+    scan::upsert([192,168,1,10],mac);
+    let first_id=scan::ST.lock().devices[0].device_id.clone();
+    scan::upsert("2001:db8::10".parse::<core::net::IpAddr>().unwrap(),mac);
+    {let st=scan::ST.lock();assert_eq!(st.devices.len(),1);assert_eq!(st.devices[0].device_id,first_id);assert_eq!(st.devices[0].addresses.len(),2);}
+    scan::upsert("2001:db8::11".parse::<core::net::IpAddr>().unwrap(),[0,17,34,51,68,86]);
+    assert_eq!(scan::ST.lock().devices.len(),2);
+    // No MAC and equal hostname are not grounds for merging two contacts.
+    let mut left=scan::Device::new("2001:db8::20".parse::<core::net::IpAddr>().unwrap(),[0;6]);left.name="same.local".into();
+    let mut right=scan::Device::new("2001:db8::21".parse::<core::net::IpAddr>().unwrap(),[0;6]);right.name="same.local".into();
+    let mut imported=json::Value::new_object();let mut nets=json::Value::new_object();let mut network=json::Value::new_object();
+    network.set("devices",json::Value::Array(vec![left.saved(),right.saved()]));nets.set("identity-fixture",network);imported.set("networks",nets);
+    store::merge_state(&imported);store::merge_state(&imported);
+    assert_eq!(store::snapshot()["networks"]["identity-fixture"]["devices"].as_array().unwrap().len(),2);
     std::fs::remove_dir_all(root).unwrap();
 }

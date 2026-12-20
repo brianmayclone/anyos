@@ -58,6 +58,14 @@ pub fn entries() -> Vec<(Ipv6Addr, MacAddr)> {
     table.iter().map(|e| (e.ip, e.mac)).collect()
 }
 
+/// Neighbor observations with monotonic age; old entries are not evidence of liveness.
+pub fn entries_aged() -> Vec<(Ipv6Addr, MacAddr, u32)> {
+    let now = crate::arch::hal::timer_current_ticks();
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    NDP_TABLE.lock().iter().map(|e| (e.ip, e.mac,
+        ((now.wrapping_sub(e.tick) as u64 * 1000) / hz).min(u32::MAX as u64) as u32)).collect()
+}
+
 /// Send a Neighbor Solicitation for the given IPv6 address.
 ///
 /// ICMPv6 Neighbor Solicitation (type 135):
@@ -194,7 +202,7 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     reply.push(0);
     // Flags: Solicited (S=1), Override (O=1)
     // Bits: R(0) S(1) O(1) Reserved(29) → 0x60000000
-    reply.push(0x60);
+    reply.push(if pkt.src.is_unspecified() { 0x20 } else { 0x60 });
     reply.push(0x00);
     reply.push(0x00);
     reply.push(0x00);
@@ -207,7 +215,7 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     reply.extend_from_slice(&cfg.mac.0);
 
     icmpv6::compute_icmpv6_checksum(&mut reply, &target_addr, &dst);
-    super::ipv6::send_ndp(dst, &reply);
+    super::ipv6::send_ndp_from(target_addr, dst, &reply);
 }
 
 /// Handle an incoming Neighbor Advertisement (ICMPv6 type 136).

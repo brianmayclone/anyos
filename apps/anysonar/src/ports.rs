@@ -98,6 +98,7 @@ pub enum Proto {
 
 #[derive(Clone)]
 pub struct PortResult {
+    pub address: core::net::IpAddr,
     pub port: u16,
     pub proto: Proto,
     pub service: String,
@@ -109,7 +110,7 @@ pub struct PortResult {
 
 pub struct State {
     pub target: String,
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     pub proto: Proto,
     pub results: Vec<PortResult>,
     pub total: u32,
@@ -126,7 +127,7 @@ pub struct State {
 
 pub static ST: Lock<State> = Lock::new(State {
     target: String::new(),
-    ip: [0; 4],
+    ip: crate::address::UNRESOLVED,
     proto: Proto::Tcp,
     results: Vec::new(),
     total: 0,
@@ -292,13 +293,17 @@ pub fn grab(ip: [u8; 4], port: u16) -> (String, String) {
 }
 
 pub fn grab_detail(ip: [u8; 4], port: u16) -> (String, String, String) {
+    grab_detail_ip(core::net::IpAddr::V4(ip.into()), port)
+}
+
+pub fn grab_detail_ip(ip: core::net::IpAddr, port: u16) -> (String, String, String) {
     let base = String::from(service_name(port, Proto::Tcp));
     if matches!(port,443|465|636|993|995|5001|6443|8443|8883) {
-        let host = util::ip_str(&ip);
+        let host=util::ip_str(&ip);
         let (info,raw)=crate::port_tls::inspect(ip,port,&host);
         return (base,info,raw);
     }
-    let sock = anyos_std::net::tcp_connect(&ip, port, 1500);
+    let sock = util::connect_ip(ip, port, 1500);
     if sock == u32::MAX {
         return (base, String::new(), String::new());
     }
@@ -322,7 +327,7 @@ pub fn grab_detail(ip: [u8; 4], port: u16) -> (String, String, String) {
     }
     if data.is_empty() {
         let probe = if is_http_port(port) || base.starts_with("HTTP") || base.is_empty() {
-            format!("HEAD / HTTP/1.0\r\nHost: {}\r\nUser-Agent: anysonar/1.0\r\n\r\n", util::ip_str(&ip))
+            format!("HEAD / HTTP/1.0\r\nHost: {}\r\nUser-Agent: anysonar/1.0\r\n\r\n", crate::address::Target { ip, zone: None }.authority(port))
         } else if port == 6379 {
             String::from("PING\r\n")
         } else {
@@ -336,9 +341,9 @@ pub fn grab_detail(ip: [u8; 4], port: u16) -> (String, String, String) {
     let (svc, mut info) = identify(port, &base, &data);
     if svc.starts_with("HTTP") && !svc.starts_with("HTTPS") {
         // HEAD has no body; retrieve a bounded prefix without following redirects.
-        let sock=anyos_std::net::tcp_connect(&ip,port,700);
+        let sock=util::connect_ip(ip,port,700);
         if sock!=u32::MAX {
-            let req=format!("GET / HTTP/1.0\r\nHost: {}:{}\r\nUser-Agent: anysonar/1.0\r\nConnection: close\r\n\r\n",util::ip_str(&ip),port);
+            let req=format!("GET / HTTP/1.0\r\nHost: {}\r\nUser-Agent: anysonar/1.0\r\nConnection: close\r\n\r\n",crate::address::Target { ip, zone: None }.authority(port));
             let mut body=Vec::new();
             if anyos_std::net::tcp_send(sock,req.as_bytes())!=u32::MAX {recv_for(sock,700,&mut body);}
             anyos_std::net::tcp_close(sock);
@@ -426,6 +431,10 @@ fn identify(port: u16, base: &str, data: &[u8]) -> (String, String) {
 // ── UDP probes ──────────────────────────────────────────────────────────────
 
 pub fn udp_probe(ip: [u8; 4], port: u16) -> Option<String> {
+    udp_probe_ip(core::net::IpAddr::V4(ip.into()), port)
+}
+
+pub fn udp_probe_ip(ip: core::net::IpAddr, port: u16) -> Option<String> {
     let pkt: Vec<u8> = match port {
         53 => {
             // version.bind TXT in class CHAOS reveals the server software.
@@ -441,20 +450,22 @@ pub fn udp_probe(ip: [u8; 4], port: u16) -> Option<String> {
         }
         137 => {
             // Reuse the NetBIOS status query.
-            return crate::names::netbios(ip, 900).map(|n| format!("Name: {}", n));
+            let core::net::IpAddr::V4(v4) = ip else { return None };
+            return crate::names::netbios(v4.octets(), 900).map(|n| format!("Name: {}", n));
         }
         161 => snmp_get_sysdescr(),
         1900 => format!(
-            "M-SEARCH * HTTP/1.1\r\nHOST: {}:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n",
-            util::ip_str(&ip)
+            "M-SEARCH * HTTP/1.1\r\nHOST: {}\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n",
+            crate::address::Target { ip, zone: None }.authority(1900)
         )
         .into_bytes(),
         5353 => {
-            return crate::names::mdns(ip, 900).map(|n| format!("Bonjour-Name: {}", n));
+            if let core::net::IpAddr::V4(v4)=ip{return crate::names::mdns(v4.octets(),900).map(|n|format!("Bonjour-Name: {}",n));}
+            crate::dns::build_query("_services._dns-sd._udp.local",crate::dns::T_PTR,0xBEEF,false)
         }
         5060 => format!(
             "OPTIONS sip:{0} SIP/2.0\r\nVia: SIP/2.0/UDP 0.0.0.0;branch=z9hG4bK-anysonar\r\nFrom: <sip:sonar@anyos>;tag=1\r\nTo: <sip:{0}>\r\nCall-ID: anysonar-1\r\nCSeq: 1 OPTIONS\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n",
-            util::ip_str(&ip)
+            format!("{}", ip)
         )
         .into_bytes(),
         11211 => b"\x00\x01\x00\x00\x00\x01\x00\x00stats\r\n".to_vec(),
@@ -471,7 +482,7 @@ pub fn udp_probe(ip: [u8; 4], port: u16) -> Option<String> {
         67 => return None,
         _ => alloc::vec![0u8; 0],
     };
-    let resp = util::udp_exchange(ip, port, &pkt, 1200, &|_p: &[u8]| true)?;
+    let resp = util::udp_exchange_ip(ip, port, &pkt, 1200, &|_p: &[u8]| true)?;
     Some(match port {
         53 => match crate::dns::parse(&resp, 0xBEEF) {
             Some(a) => {
@@ -618,7 +629,7 @@ pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, 
     {
         let mut st = ST.lock();
         st.target = target;
-        st.ip = [0; 4];
+        st.ip = crate::address::UNRESOLVED;
         st.proto = proto;
         st.results.clear();
         st.total = ports.len() as u32;
@@ -674,15 +685,16 @@ pub fn resume() {
 
 fn coordinator() {
     let target = ST.lock().target.clone();
-    let Some(ip) = util::resolve(&target) else {
+    let resolved = util::resolve_family(&target,crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire)));
+    let ip = match resolved { Ok(t) => t.ip, Err(e) => {
         let mut st = ST.lock();
-        st.status = format!("„{}“ konnte nicht aufgelöst werden", target);
+        st.status = e;
         st.error = true;
         st.finished = util::now_ms();
         RUN.store(false, Ordering::Release);
         return;
-    };
-    if let Err(e) = util::check_scan_target(&ip) {
+    }};
+    if let Err(e) = util::check_scan_ip(ip) {
         let mut st = ST.lock();
         st.ip = ip;
         st.status = e;
@@ -705,7 +717,7 @@ fn coordinator() {
     DELAY.store(options.delay_ms, Ordering::Release);
     crate::port_history::begin_scan(ip);
     // External hosts are probed once; later runs only add unchecked ports.
-    if !options.rescan && !util::is_local(&ip) {
+    if !options.rescan && !util::is_local_ip(ip) {
         let all = PORT_LIST.lock().clone();
         let todo: Vec<(u16, bool)> = all.iter().copied().filter(|&(p, udp)| !crate::port_history::checked(ip, p, udp)).collect();
         let skipped = (all.len() - todo.len()) as u32;
@@ -783,13 +795,13 @@ fn worker() {
     }
 }
 
-fn tcp_one(ip: [u8; 4], port: u16, timeout: u32) {
+fn tcp_one(ip: core::net::IpAddr, port: u16, timeout: u32) {
     let t0 = util::now_ms();
-    let r = tcp_probe_mode(ip, port, timeout);
+    let r = tcp_probe_ip(ip, port, timeout);
     let elapsed_ms = util::now_ms().wrapping_sub(t0);
     // Remember the finding right away, before the (slower) banner grab.
     crate::port_history::record(ip, port, false, to_state(r), service_name(port, Proto::Tcp), "");
-    let res = if r == Probe::Open && RUN.load(Ordering::Acquire) { Some(grab_detail(ip, port)) } else { None };
+    let res = if r == Probe::Open && RUN.load(Ordering::Acquire) { Some(grab_detail_ip(ip, port)) } else { None };
     if let Some((service, banner, _)) = &res {
         crate::port_history::set_info(ip, port, false, service, banner);
     }
@@ -798,16 +810,16 @@ fn tcp_one(ip: [u8; 4], port: u16, timeout: u32) {
     match r {
         Probe::Open => {
             let (service, banner, raw) = res.unwrap_or_default();
-            st.results.push(PortResult { port, proto: Proto::Tcp, service, banner, raw, elapsed_ms, found_at: util::now_ms() });
+            st.results.push(PortResult { address:ip, port, proto: Proto::Tcp, service, banner, raw, elapsed_ms, found_at: util::now_ms() });
         }
         Probe::Closed => st.closed += 1,
         Probe::Filtered => st.filtered += 1,
     }
 }
 
-fn udp_one(ip: [u8; 4], port: u16) {
+fn udp_one(ip: core::net::IpAddr, port: u16) {
     let t0 = util::now_ms();
-    let r = udp_probe(ip, port);
+    let r = udp_probe_ip(ip, port);
     let elapsed_ms = util::now_ms().wrapping_sub(t0);
     crate::port_history::record(
         ip,
@@ -821,6 +833,7 @@ fn udp_one(ip: [u8; 4], port: u16) {
     st.scanned += 1;
     match r {
         Some(info) => st.results.push(PortResult {
+            address:ip,
             port,
             proto: Proto::Udp,
             service: String::from(service_name(port, Proto::Udp)),
@@ -834,9 +847,22 @@ fn udp_one(ip: [u8; 4], port: u16) {
 }
 
 /// Open a discovered service in the matching app. Returns a status text.
-pub fn open_service(ip: [u8; 4], port: u16, service: &str) -> String {
-    let host = util::ip_str(&ip);
+pub fn open_service(ip: impl Into<core::net::IpAddr>, port: u16, service: &str) -> String {
+    let ip = ip.into();
+    let host = match ip { core::net::IpAddr::V4(_) => format!("{}", ip), core::net::IpAddr::V6(_) => format!("[{}]", ip) };
     let svc = service.to_ascii_uppercase();
+    if let core::net::IpAddr::V6(v6) = ip {
+        // Client applications do not yet expose a verified scoped IPv6 launch API.
+        let target = util::target_for_ip(ip);
+        let scheme = if svc.starts_with("HTTPS") || port == 443 { "https" }
+            else if svc.starts_with("HTTP") || is_http_port(port) { "http" }
+            else if svc == "SSH" || port == 22 { "ssh" }
+            else if svc == "FTP" || port == 21 { "ftp" } else { "tcp" };
+        let uri = format!("{}://{}/", scheme, target.authority(port));
+        libanyui_client::clipboard_set(&uri);
+        return format!("{} kopiert – IPv6-Aufruf der Zielanwendung noch nicht unterstützt{}", uri,
+            if v6.is_unicast_link_local() { " (Interface erforderlich)" } else { "" });
+    }
     // process::args() skips the first token as argv[0], so it must be prepended.
     let launch = |app: &str, args: &str| {
         let name = app.rsplit('/').next().unwrap_or(app).trim_end_matches(".app");
@@ -873,4 +899,15 @@ pub fn open_service(ip: [u8; 4], port: u16, service: &str) -> String {
     let addr = format!("{}:{}", host, port);
     libanyui_client::clipboard_set(&addr);
     format!("{} in die Zwischenablage kopiert", addr)
+}
+
+
+pub fn tcp_probe_ip(ip: core::net::IpAddr, port: u16, timeout_ms: u32) -> Probe {
+    if let core::net::IpAddr::V4(v4) = ip { return tcp_probe_mode(v4.octets(), port, timeout_ms); }
+    if SYN.load(Ordering::Acquire) { SYN_FALLBACK.fetch_add(1, Ordering::Relaxed); }
+    let t0 = util::now_ms();
+    let socket = util::connect_ip(ip, port, timeout_ms);
+    if socket != u32::MAX { anyos_std::net::tcp_close(socket); Probe::Open }
+    else if util::now_ms().wrapping_sub(t0) + 30 < timeout_ms { Probe::Closed }
+    else { Probe::Filtered }
 }

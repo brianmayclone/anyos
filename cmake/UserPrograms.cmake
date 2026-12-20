@@ -454,6 +454,11 @@ file(GLOB _WS_BUILD_RS CONFIGURE_DEPENDS
 )
 
 list(APPEND _WS_RS "${CMAKE_SOURCE_DIR}/apps/contacts/mcp.json" ${_GPU_API} ${_TITLE_ACTIONS} "${CMAKE_SOURCE_DIR}/bin/sysupdate/src/release.modulus")
+# The certificate tool embeds its CA bundle and compiles a defensive C adapter.
+list(APPEND _WS_RS
+  "${CMAKE_SOURCE_DIR}/apps/anysonar/cert_validate.c"
+  "${CMAKE_SOURCE_DIR}/apps/anysonar/runtime_string.c"
+  "${CMAKE_SOURCE_DIR}/apps/anysonar/resources/ca-certificates.crt")
 set(WORKSPACE_STAMP "${USER_TARGET_DIR}/.workspace-stamp")
 
 # Optional features for workspace build

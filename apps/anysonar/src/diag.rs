@@ -2,7 +2,7 @@
 //! against selectable servers, and interface/public-IP information.
 
 use crate::util::{self, Lock};
-use crate::{dns, scan, store};
+use crate::{dns, store};
 use anyos_std::{format, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -12,7 +12,7 @@ pub use crate::diag_stats::{Role, Sample, Stats, GAP, LOST};
 use crate::diag_stats as stats;
 
 /// Up to four targets are pinged side by side.
-pub const MAX_TARGETS: usize = 4;
+pub const MAX_TARGETS: usize = 8;
 /// Samples kept per target (1 h at 250 ms is 14400).
 pub const PING_KEEP: usize = 16_000;
 const PING_TRIM: usize = 1_000;
@@ -20,7 +20,7 @@ pub const WINDOWS: [(&str, u32); 5] = [("1 min", 60_000), ("5 min", 300_000), ("
 
 pub struct PingState {
     pub target: String,
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     /// Newest last; `at` counts from `started`.
     pub samples: Vec<Sample>,
     pub sent: u32,
@@ -34,7 +34,7 @@ pub struct PingState {
 
 impl PingState {
     const fn new() -> Self {
-        PingState { target: String::new(), ip: [0; 4], samples: Vec::new(), sent: 0, recv: 0,
+        PingState { target: String::new(), ip: crate::address::UNRESOLVED, samples: Vec::new(), sent: 0, recv: 0,
             status: String::new(), error: false, started: 0, cache: None }
     }
     fn elapsed(&self) -> u32 { util::now_ms().wrapping_sub(self.started) }
@@ -140,9 +140,10 @@ fn record_ping_runs() {
             let (loss_i, loss_f) = (lost * 1000 / st.sent / 10, lost * 1000 / st.sent % 10);
             let secs = st.samples.last().map(|x| x.at / 1000).unwrap_or(0);
             let summary = format!("{} Pakete · {}.{}% Verlust · Median {}", st.sent, loss_i, loss_f, util::fmt_us(s.median));
+            let land = crate::geo::code(st.ip).map(|c| format!(" · {}", c)).unwrap_or_default();
             let detail = format!(
-                "Ziel:    {} ({})\nDauer:   {} s\nGesendet {} · Empfangen {} · Verloren {}\nMin {} · Ø {} · Median {}\nP95 {} · Max {} · Jitter {}\n",
-                st.target, util::ip_str(&st.ip), secs, st.sent, st.recv, lost,
+                "Ziel:    {} ({}){}\nDauer:   {} s\nGesendet {} · Empfangen {} · Verloren {}\nMin {} · Ø {} · Median {}\nP95 {} · Max {} · Jitter {}\n",
+                st.target, st.ip, land, secs, st.sent, st.recv, lost,
                 util::fmt_us(s.min), util::fmt_us(s.avg), util::fmt_us(s.median),
                 util::fmt_us(s.p95), util::fmt_us(s.max), util::fmt_us(s.jitter));
             (st.target.clone(), summary, detail)
@@ -159,19 +160,19 @@ fn ping_thread() {
         PING_ACTIVE.fetch_sub(1, Ordering::AcqRel);
         return;
     };
-    let Some(ip) = util::resolve(&target) else {
-        ping_finish(idx, Some(format!("„{}“ konnte nicht aufgelöst werden", target)));
-        return;
+    let ip = match util::resolve_family(&target,crate::address::Family::from_u32(util::PING_FAMILY.load(Ordering::Acquire))) {
+        Ok(t) => t.ip,
+        Err(e) => { ping_finish(idx, Some(e)); return; }
     };
     if let Some(st) = PINGS.lock().get_mut(idx) {
         st.ip = ip;
-        st.status = format!("Pinge {} …", util::ip_str(&ip));
+        st.status = format!("Pinge {} …", ip);
     }
     while PING_RUN.load(Ordering::Acquire) {
         let t0 = util::now_ms();
         let interval = PING_INTERVAL.load(Ordering::Relaxed);
         let seq = (20000 + PING_SEQ.fetch_add(1, Ordering::Relaxed) % 18000) as u16;
-        let r = scan::ping_us(&ip, seq, 2000.min(interval.max(500) * 2));
+        let r = util::ping_ip(ip, seq, 2000.min(interval.max(500) * 2));
         {
             let mut all = PINGS.lock();
             let Some(st) = all.get_mut(idx) else { break };
@@ -194,7 +195,7 @@ fn ping_thread() {
 /// Everything the page needs about one target for a time window.
 pub struct PingView {
     pub target: String,
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     pub status: String,
     pub error: bool,
     pub stats: Stats,
@@ -240,11 +241,11 @@ const TRACE_SILENT_LIMIT: u32 = 6;
 #[derive(Clone)]
 pub struct Hop {
     pub ttl: u8,
-    pub ip: Option<[u8; 4]>,
+    pub ip: Option<core::net::IpAddr>,
     pub rtts: [u32; 3],
     pub name: String,
     pub unreachable: bool,
-    /// This hop answered as the destination (echo reply).
+    /// This hop answered as the destination for the probe transport.
     pub is_target: bool,
     pub at: u32,
 }
@@ -256,12 +257,22 @@ impl Hop {
     }
     pub fn median(&self) -> u32 { stats::hop_median(&self.rtts) }
     pub fn spread(&self) -> u32 { stats::hop_spread(&self.rtts) }
-    pub fn role(&self, gateway: [u8; 4]) -> Role { stats::classify(self.ip, gateway, self.is_target) }
+    pub fn role(&self, gateway: [u8; 4]) -> Role {
+        match self.ip {
+            Some(core::net::IpAddr::V4(ip))=>stats::classify(Some(ip.octets()),gateway,self.is_target),
+            Some(core::net::IpAddr::V6(ip))=>{
+                if self.is_target {Role::Target}
+                else if ip.octets()==util::net_cfg6().gateway {Role::Gateway}
+                else if ip.is_unicast_link_local(){Role::LinkLocal}
+                else if ip.is_unique_local()||ip.is_loopback(){Role::Local}else{Role::Internet}
+            },None=>Role::Silent,
+        }
+    }
 }
 
 pub struct TraceState {
     pub target: String,
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     /// Sorted by TTL.
     pub hops: Vec<Hop>,
     pub reached: bool,
@@ -273,7 +284,7 @@ pub struct TraceState {
 
 pub static TRACE: Lock<TraceState> = Lock::new(TraceState {
     target: String::new(),
-    ip: [0; 4],
+    ip: crate::address::UNRESOLVED,
     hops: Vec::new(),
     reached: false,
     status: String::new(),
@@ -301,7 +312,7 @@ pub fn trace_start(pool: &mut util::Pool, target: &str) -> Result<(), String> {
     {
         let mut st = TRACE.lock();
         st.target = String::from(target.trim());
-        st.ip = [0; 4];
+        st.ip = crate::address::UNRESOLVED;
         st.hops.clear();
         st.reached = false;
         st.error = false;
@@ -323,13 +334,14 @@ pub fn trace_stop() {
 
 fn trace_thread() {
     let target = TRACE.lock().target.clone();
-    let Some(ip) = util::resolve(&target) else {
+    let resolved=util::resolve_target(&target);
+    let ip=match resolved {Ok(t)=>t.ip,Err(e)=>{
         let mut st = TRACE.lock();
-        st.status = format!("„{}“ konnte nicht aufgelöst werden", target);
+        st.status=e;
         st.error = true;
         TRACE_RUN.store(false, Ordering::Release);
         return;
-    };
+    }};
     {
         let mut st = TRACE.lock();
         st.ip = ip;
@@ -365,18 +377,36 @@ fn trace_thread() {
 
 fn trace_report(st: &TraceState) -> String {
     let mut out = format!("Ziel: {} ({})\n\n", st.target, util::ip_str(&st.ip));
-    for h in &st.hops {
+    let hop_in: Vec<crate::geo::HopIn> = st.hops.iter().map(|h| crate::geo::HopIn { ip: h.ip, name: &h.name, rtt: h.rtts.iter().copied().filter(|&r| r != LOST).min() }).collect();
+    let located = crate::geo::locate_route(&hop_in);
+    for (h, loc) in st.hops.iter().zip(&located) {
         let ip = match h.ip { Some(ip) => util::ip_str(&ip), None => String::from("*") };
-        out.push_str(&format!("{:>2}  {:<15} {:>9}  {}\n", h.ttl, ip, util::fmt_us(h.avg()), h.name));
+        let op = h.ip.and_then(crate::geo::asn).map(|a| format!("AS{} {}", a.asn, a.name)).unwrap_or_default();
+        // Located hops: country of the place, then "City, Region" (≈ = DB-IP estimate).
+        let (cc, place) = match loc {
+            Some(l) => (
+                String::from(core::str::from_utf8(&l.place.cc).unwrap_or("  ")),
+                format!("  {}{}", if l.src == crate::geo_city::Src::Dbip { "≈" } else { "" }, l.place.label()),
+            ),
+            None => (h.ip.and_then(crate::geo::code).unwrap_or_else(|| String::from("  ")), String::new()),
+        };
+        out.push_str(&format!("{:>2}  {:<15} {}  {:>9}  {}  {}{}\n", h.ttl, ip, cc, util::fmt_us(h.avg()), h.name, op, place));
     }
     out
 }
 
-/// One worker: takes the next TTL, sends three probes, publishes the hop.
+/// One worker: takes the next TTL, collects three samples, publishes the hop.
 fn trace_worker() {
     let ip = TRACE.lock().ip;
-    let cfg = util::net_cfg();
-    let dns_server = if cfg.dns != [0; 4] { cfg.dns } else { [1, 1, 1, 1] };
+    let transports: &[u8] = if ip.is_ipv4() {
+        &[
+            anyos_std::net::TRACE_ICMP,
+            anyos_std::net::TRACE_UDP,
+            anyos_std::net::TRACE_TCP_443,
+        ]
+    } else {
+        &[anyos_std::net::TRACE_ICMP]
+    };
     while TRACE_RUN.load(Ordering::Acquire) {
         let ttl = TRACE_NEXT.load(Ordering::Acquire);
         if ttl > MAX_HOPS as u32 || ttl > TRACE_REACHED.load(Ordering::Acquire) {
@@ -400,15 +430,23 @@ fn trace_worker() {
             unreachable: false, is_target: false, at: 0 };
         for i in 0..3 {
             if !TRACE_RUN.load(Ordering::Acquire) { break; }
-            let seq = (40000 + TRACE_SEQ.fetch_add(1, Ordering::Relaxed) % 20000) as u16;
-            if let Some(h) = anyos_std::net::trace_probe(&ip, ttl as u8, seq, 1500) {
+            // An unanswered IPv4 probe can be a transport-specific filter.
+            // Keep one RTT sample per slot, trying UDP and TCP if needed.
+            for &transport in transports {
+                if !TRACE_RUN.load(Ordering::Acquire)
+                    || ttl > TRACE_REACHED.load(Ordering::Acquire) { break; }
+                let seq = (40000 + TRACE_SEQ.fetch_add(1, Ordering::Relaxed) % 20000) as u16;
+                let Some(h) = util::trace_ip(ip, ttl as u8, seq, 1500, transport) else {
+                    continue;
+                };
                 hop.ip = Some(h.from);
                 hop.rtts[i] = h.rtt_us.max(300);
                 match h.kind {
                     0 => hop.is_target = true,
-                    2 => { hop.unreachable = true; hop.is_target = true; }
+                    2 => { hop.unreachable = true; }
                     _ => {}
                 }
+                break;
             }
         }
         hop.at = util::now_ms();
@@ -429,7 +467,7 @@ fn trace_worker() {
         TRACE_INFLIGHT.fetch_sub(1, Ordering::AcqRel);
         if let Some(hip) = hop_ip {
             // Name lookup after the hop is visible so the UI stays lively.
-            if let Some(n) = dns::ptr(dns_server, &hip, 900) {
+            if let Some(n) = util::reverse_lookup(hip,900) {
                 let mut st = TRACE.lock();
                 if let Some(h) = st.hops.iter_mut().find(|h| h.ttl as u32 == ttl) {
                     h.name = n;
@@ -443,7 +481,7 @@ fn trace_worker() {
 
 pub struct DnsState {
     pub query: String,
-    pub server: [u8; 4],
+    pub server: core::net::IpAddr,
     pub qtype: u16,
     pub result: Option<Result<dns::Answer, String>>,
     pub busy: bool,
@@ -453,16 +491,16 @@ pub struct DnsState {
 }
 
 pub static DNS: Lock<DnsState> =
-    Lock::new(DnsState { query: String::new(), server: [0; 4], qtype: 1, result: None, busy: false, at: 0, step: 0 });
+    Lock::new(DnsState { query: String::new(), server: crate::address::UNRESOLVED, qtype: 1, result: None, busy: false, at: 0, step: 0 });
 
-pub fn dns_start(pool: &mut util::Pool, query: &str, server: [u8; 4], qtype: u16) -> Result<(), String> {
+pub fn dns_start(pool: &mut util::Pool, query: &str, server: core::net::IpAddr, qtype: u16) -> Result<(), String> {
     if pool.busy() {
         return Err(String::from("Abfrage läuft bereits"));
     }
     if query.trim().is_empty() {
         return Err(String::from("Bitte Domain oder IP eingeben"));
     }
-    if server == [0; 4] {
+    if server.is_unspecified() {
         return Err(String::from("Kein DNS-Server gewählt"));
     }
     {
@@ -487,9 +525,9 @@ fn dns_thread() {
         (st.query.clone(), st.server, st.qtype)
     };
     let r = if qtype == dns::T_ALL {
-        dns::query_all(server, &q, 3000, &|t| DNS.lock().step = t)
+        dns::query_all_ip(server, &q, 3000, &|t| DNS.lock().step = t)
     } else {
-        dns::query(server, &q, qtype, 3000)
+        dns::query_ip(server, &q, qtype, 3000)
     };
     let (summary, detail) = dns_report(server, &r);
     store::activity_add("dns", &q, &summary, &detail);
@@ -500,19 +538,24 @@ fn dns_thread() {
     st.at = util::now_ms();
 }
 
-fn dns_report(server: [u8; 4], r: &Result<dns::Answer, String>) -> (String, String) {
+fn dns_report(server: core::net::IpAddr, r: &Result<dns::Answer, String>) -> (String, String) {
     match r {
-        Err(e) => (e.clone(), format!("Server: {}\n{}\n", util::ip_str(&server), e)),
+        Err(e) => (e.clone(), format!("Server: {}\n{}\n", server, e)),
         Ok(a) => {
             let n = a.records.iter().filter(|x| x.section == 0).count();
             let summary = if a.rcode != 0 {
-                format!("Fehlercode {} · {} ms · {}", a.rcode, a.time_ms, util::ip_str(&server))
+                format!("Fehlercode {} · {} ms · {}", a.rcode, a.time_ms, server)
             } else {
-                format!("{} {} · {} ms · {}", n, if n == 1 { "Eintrag" } else { "Einträge" }, a.time_ms, util::ip_str(&server))
+                format!("{} {} · {} ms · {}", n, if n == 1 { "Eintrag" } else { "Einträge" }, a.time_ms, server)
             };
-            let mut detail = format!("Server: {} · Antwortcode {} · {} ms\n\n", util::ip_str(&server), a.rcode, a.time_ms);
+            let mut detail = format!("Server: {} · Antwortcode {} · {} ms\n\n", server, a.rcode, a.time_ms);
             for x in &a.records {
-                detail.push_str(&format!("{}  {}  {}s  {}\n", x.name, dns::type_name(x.rtype), x.ttl, x.data));
+                let land = if x.rtype == dns::T_A || x.rtype == dns::T_AAAA {
+                    x.data.trim().parse().ok().and_then(crate::geo::code).map(|c| format!("  [{}]", c)).unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                detail.push_str(&format!("{}  {}  {}s  {}{}\n", x.name, dns::type_name(x.rtype), x.ttl, x.data, land));
             }
             (summary, detail)
         }
@@ -605,8 +648,8 @@ pub fn public_ip_start(pool: &mut util::Pool) {
 }
 
 fn http_get_body(host: &str, path: &str) -> Option<String> {
-    let ip = util::resolve(host)?;
-    let sock = anyos_std::net::tcp_connect(&ip, 80, 4000);
+    let ip = util::resolve_target(host).ok()?.ip;
+    let sock = util::connect_ip(ip, 80, 4000);
     if sock == u32::MAX {
         return None;
     }
@@ -634,7 +677,7 @@ fn http_get_body(host: &str, path: &str) -> Option<String> {
     anyos_std::net::tcp_close(sock);
     let text = core::str::from_utf8(&resp).ok()?;
     let body = text.split_once("\r\n\r\n")?.1.trim();
-    if util::parse_ip(body).is_some() { Some(String::from(body)) } else { None }
+    if crate::address::Target::parse(body).is_ok() { Some(String::from(body)) } else { None }
 }
 
 fn public_ip_thread() {

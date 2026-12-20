@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+sha2 = { version = "0.11", default-features = false }
+libkeyring = { path = "../../libs/libkeyring" }
 libtls = { path = "../../libs/libtls" }
 anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }

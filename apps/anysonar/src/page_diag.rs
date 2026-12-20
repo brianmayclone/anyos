@@ -8,7 +8,7 @@ use crate::gfx::{self, rgb, Fb, Rng, FONT_BOLD, FONT_MONO, FONT_REG};
 use crate::names::Kind;
 use crate::page_sonar::header;
 use crate::ui::{self, Act, BtnStyle, Rect};
-use crate::{util, App, TF_DNS, TF_DNS_SERVER, TF_PING, TF_TRACE};
+use crate::{geo, geo_db, util, worldmap, App, TF_DNS, TF_DNS_SERVER, TF_PING, TF_TRACE};
 use anyos_std::{format, String, Vec};
 use core::sync::atomic::Ordering;
 
@@ -83,7 +83,7 @@ pub fn globe(fb: &mut Fb, cx: f32, cy: f32, r: f32, t: f32, seed: u32) {
 
 // ── Ping ────────────────────────────────────────────────────────────────────
 
-const PING_COLORS: [u32; 4] = [ui::CYAN, ui::TEAL, ui::VIOLET, ui::YELLOW];
+const PING_COLORS: [u32; 8] = [ui::CYAN, ui::TEAL, ui::VIOLET, ui::YELLOW, ui::GREEN, ui::ORANGE, ui::RED, ui::CYAN_DIM];
 
 fn fmt_opt(v: u32) -> String {
     if v == diag::LOST { String::from("—") } else { util::fmt_us(v) }
@@ -124,7 +124,9 @@ pub fn draw_ping(app: &mut App, area: Rect) {
         x += ui::chip(&mut app.ui, x, y1, label, on, Act::PingPreset(i as u8), !running && (i != 0 || gw != [0; 4])) + 8;
     }
     x = x.max(body.x + 380);
-    if x + 62 + 5 * 78 < body.right() {
+    let family=crate::address::Family::from_u32(util::PING_FAMILY.load(Ordering::Acquire));
+    ui::button(&mut app.ui,Rect::new(body.right()-190,y1,190,28),&format!("Familie: {}",family.label()),Act::Family(true),BtnStyle::Secondary,!running && !app.ping_pool.busy());
+    if x + 62 + 5 * 78 < body.right()-198 {
         app.ui.fb.text(x, y1 + 8, 11, FONT_BOLD, ui::TEXT_FAINT, "FENSTER");
         x += 62;
         for (label, ms) in diag::WINDOWS {
@@ -139,7 +141,7 @@ pub fn draw_ping(app: &mut App, area: Rect) {
     let mut mask = app.ping_sel & all_mask;
     if mask == 0 { mask = all_mask.min(1).max(all_mask & all_mask.wrapping_neg()); }
     let sel = mask.trailing_zeros() as usize;
-    let empty = diag::PingView { target: String::new(), ip: [0; 4], status: String::new(), error: false,
+    let empty = diag::PingView { target: String::new(), ip: crate::address::UNRESOLVED, status: String::new(), error: false,
         stats: diag::Stats::EMPTY, last: None, spark: Vec::new() };
     let v = views.get(sel).unwrap_or(&empty);
     let st = v.stats;
@@ -202,7 +204,7 @@ pub fn draw_ping(app: &mut App, area: Rect) {
                 lx += w + 28;
             }
         } else {
-            let info = if v.ip != [0; 4] { format!("{} · {}", util::ip_str(&v.ip), v.status) } else { v.status.clone() };
+            let info = if !v.ip.is_unspecified() { format!("{} · {}", format!("{}", v.ip), v.status) } else { v.status.clone() };
             fb.text_fit(cr.x + 190, cr.y + 14, 11, FONT_REG, if v.error { ui::RED } else { ui::TEXT_FAINT }, &info, cr.w - 400);
         }
     }
@@ -217,6 +219,7 @@ const WINDOWS_TITLE: [(u32, &str); 5] = [(60_000, "LATENZ · LETZTE MINUTE"), (3
 
 /// Compact comparison of all targets; a click selects one for the tiles and the chart.
 fn draw_ping_targets(app: &mut App, r: Rect, views: &[diag::PingView], mask: u8) {
+    geo::ensure(&mut app.geo_pool);
     let c = ui::card(&mut app.ui, r, "ZIELE IM VERGLEICH · MEHRFACHAUSWAHL");
     let cols = [("ZIEL", 0), ("AKTUELL", 84), ("MEDIAN", 84), ("P95", 84), ("VERLUST", 80), ("VERLAUF", 0)];
     let fixed: i32 = cols.iter().map(|c| c.1).sum();
@@ -246,12 +249,15 @@ fn draw_ping_targets(app: &mut App, r: Rect, views: &[diag::PingView], mask: u8)
             fb.ring((c.x + 6) as f32, (row.y + 13) as f32, 4.5, 1.5, color, 200);
         }
         let st = v.stats;
-        let name = if v.ip != [0; 4] && v.target != util::ip_str(&v.ip) { format!("{} · {}", v.target, util::ip_str(&v.ip)) } else { v.target.clone() };
+        let name = if !v.ip.is_unspecified() && v.target != format!("{}", v.ip) { format!("{} · {}", v.target, format!("{}", v.ip)) } else { v.target.clone() };
         let mut x = c.x + 18;
         if v.error {
             fb.text_fit(x, ty, 12, FONT_REG, ui::RED, &format!("{} – {}", v.target, v.status), widths[0] + widths[1] + widths[2]);
         } else {
-            fb.text_fit(x, ty, 12, FONT_MONO, ui::TEXT, &name, widths[0] - 8);
+            // Country tag first, so long names cannot push it out.
+            let tw = if v.ip.is_unspecified() { 0 } else { geo::draw_tag(fb, x, ty, v.ip, false, widths[0] / 3) };
+            let nx = if tw > 0 { x + tw + 8 } else { x };
+            fb.text_fit(nx, ty, 12, FONT_MONO, ui::TEXT, &name, widths[0] - 8 - (nx - x));
             x += widths[0];
             let (txt, col) = match v.last {
                 None => (String::from("—"), ui::TEXT_FAINT),
@@ -378,6 +384,8 @@ pub fn draw_trace(app: &mut App, area: Rect) {
     } else {
         ui::button(&mut app.ui, br, "Route verfolgen", Act::TraceStart, BtnStyle::Primary, !app.trace_pool.busy());
     }
+    ui::button(&mut app.ui, Rect::new(area.right() - 150 - 8 - 110 - 8 - 132, area.y + 6, 132, 38), "Einstellungen", Act::TraceSettings, BtnStyle::Secondary, true);
+    geo::ensure(&mut app.geo_pool);
     let y0 = body.y + 18;
     app.want_field(TF_TRACE, Rect::new(body.x, y0, 360, 34), "ZIELSERVER");
     let (hops, reached, status, ip, target, err, cur) = {
@@ -386,24 +394,261 @@ pub fn draw_trace(app: &mut App, area: Rect) {
     };
     {
         let fb = &mut app.ui.fb;
-        let info = if ip != [0; 4] { format!("{} → {}", target, util::ip_str(&ip)) } else { String::new() };
+        let info = if !ip.is_unspecified() { format!("{} → {}", target, util::ip_str(&ip)) } else { String::new() };
         fb.text_fit(body.x + 384, y0 + 2, 13, FONT_BOLD, ui::TEXT, &info, body.w - 384);
         fb.text_fit(body.x + 384, y0 + 20, 12, FONT_REG, if err { ui::RED } else { ui::CYAN }, &status, body.w - 384);
     }
+    // Registered country of every hop (index into the world table).
+    // City and region per hop (host name hints, DB-IP City, checked against the RTTs).
+    let hop_in: Vec<geo::HopIn> = hops.iter().map(|h| geo::HopIn { ip: h.ip, name: &h.name, rtt: h.rtts.iter().copied().filter(|&r| r != diag::LOST).min() }).collect();
+    let located = geo::locate_route(&hop_in);
+    drop(hop_in);
+    // A host name hint outranks the registered country (carriers register
+    // routers at their head office).
+    let lands: Vec<Option<usize>> = hops
+        .iter()
+        .zip(&located)
+        .map(|(h, l)| match l {
+            Some(l) if l.src == crate::geo_city::Src::Hostname => geo::index_of(core::str::from_utf8(&l.place.cc).unwrap_or("")).or_else(|| h.ip.and_then(geo::country)),
+            _ => h.ip.and_then(geo::country),
+        })
+        .collect();
 
     crate::book::draw_row(app, body.x, y0 + 42, body.w, crate::book::K_TRACE);
     let top = y0 + 54 + crate::book::ROW_H;
     let avail = body.bottom() - top;
-    let path_h = (avail * 45 / 100).clamp(170, 300);
-    let pr = Rect::new(body.x, top, body.w, path_h);
+    // Route graph and world map side by side when there is room, else stacked.
+    let wide = body.w >= 640;
+    let row_h = if wide { (avail * 54 / 100).clamp(200, 440) } else { (avail * 34 / 100).clamp(170, 280) };
+    let (pr, mr) = if wide {
+        let pw = body.w * 47 / 100;
+        (Rect::new(body.x, top, pw, row_h), Rect::new(body.x + pw + 14, top, body.w - pw - 14, row_h))
+    } else {
+        (Rect::new(body.x, top, body.w, row_h), Rect::new(body.x, top + row_h + 14, body.w, row_h))
+    };
+    // Hover is shared between route, map and table with one frame delay:
+    // what one of them had under the cursor last frame lights up in all.
+    let linked = app.trace_hover.take();
+    let mut tip = Tip::None;
     let pc = ui::card(&mut app.ui, pr, "ROUTE");
-    draw_path(app, pc, &hops, reached, running, cur, &target);
-    let tr = Rect::new(body.x, top + path_h + 14, body.w, body.bottom() - top - path_h - 14);
-    draw_hop_table(app, tr, &hops, running);
+    draw_path(app, pc, &hops, &lands, reached, running, cur, &target, linked, &mut tip);
+    let stops = draw_map_card(app, mr, &hops, &lands, &located, reached, running, linked, &mut tip);
+    let tt = mr.bottom() + 14;
+    let tr = Rect::new(body.x, tt, body.w, body.bottom() - tt);
+    draw_hop_table(app, tr, &hops, &lands, &located, running, linked);
+    draw_trace_tip(app, body, tip, &hops, &lands, &located, &stops);
 }
 
-fn draw_path(app: &mut App, c: Rect, hops: &[Hop], reached: bool, running: bool, cur: u8, target: &str) {
+/// What the cursor is over in the route or the map.
+#[derive(Clone, Copy, PartialEq)]
+enum Tip {
+    None,
+    /// Own location ("Du").
+    Origin,
+    Hop(u8),
+    /// Index into the map stops.
+    Stop(usize),
+}
+
+fn in_range(r: Option<(u8, u8)>, ttl: u8) -> bool {
+    r.map(|(a, b)| a <= ttl && ttl <= b).unwrap_or(false)
+}
+
+/// Stop containing the TTL range's start (0 = the own location).
+fn stop_of(stops: &[geo_db::Stop], r: Option<(u8, u8)>) -> Option<usize> {
+    let (a, _) = r?;
+    if a == 0 {
+        return stops.iter().position(|s| s.origin);
+    }
+    stops.iter().position(|s| !s.origin && s.first_ttl <= a && a <= s.last_ttl)
+}
+
+/// One line per hop for the hover cards.
+fn hop_lines(lines: &mut Vec<(String, u32, u16, u32)>, h: &Hop, land: Option<usize>, loc: Option<&crate::geo_city::Located>, full: bool) {
+    let addr = h.ip.map(|i| util::ip_str(&i)).unwrap_or_else(|| String::from("*"));
+    if full {
+        lines.push((format!("Hop {} · {}", h.ttl, addr), ui::TEXT, 14, FONT_BOLD));
+        if !h.name.is_empty() {
+            lines.push((h.name.clone(), ui::CYAN, 12, FONT_MONO));
+        }
+        let role = h.role(util::net_cfg().gw);
+        if h.ip.is_none() {
+            lines.push((String::from("Keine Antwort (Zeitüberschreitung)"), ui::TEXT_FAINT, 12, FONT_REG));
+        } else if h.unreachable {
+            lines.push((String::from("Ziel meldet: unerreichbar"), ui::RED, 12, FONT_REG));
+        } else if role != Role::Internet {
+            lines.push((String::from(role.long()), ui::TEXT_DIM, 12, FONT_REG));
+        }
+        match (h.ip.and_then(geo::asn), h.ip) {
+            (Some(a), _) => lines.push((format!("Anbieter: AS{} {}", a.asn, a.name), ui::TEXT_DIM, 11, FONT_REG)),
+            (None, Some(ip)) if !geo_db::is_public(ip) => lines.push((String::from("Privates / lokales Netz"), ui::TEXT_DIM, 11, FONT_REG)),
+            _ => {}
+        }
+        let place = match (loc, land) {
+            (Some(l), Some(c)) => {
+                let how = if l.src == crate::geo_city::Src::Hostname { "laut Hostname" } else { "ungefähr, DB-IP" };
+                Some(format!("Ort: {} · {} ({})", l.place.label(), geo::name(c), how))
+            }
+            (None, Some(c)) => Some(format!("Land: {} (registriert)", geo::name(c))),
+            _ => None,
+        };
+        if let Some(p) = place {
+            lines.push((p, ui::TEXT_DIM, 11, FONT_REG));
+        }
+        let probes: Vec<String> = h.rtts.iter().map(|&v| if v == diag::LOST { String::from("*") } else { util::fmt_us(v) }).collect();
+        lines.push((format!("Proben {}", probes.join(" · ")), ui::TEXT_DIM, 11, FONT_MONO));
+        let med = h.median();
+        let sp = h.spread();
+        let spread = if sp == diag::LOST { String::new() } else { format!(" · Streuung ± {}", util::fmt_us(sp)) };
+        lines.push((format!("Median {}{}", fmt_opt(med), spread), ui::latency_color(med), 12, FONT_BOLD));
+    } else {
+        let name = if h.name.is_empty() { String::new() } else { format!("  {}", h.name) };
+        lines.push((format!("{:>2}  {}{}  {}", h.ttl, addr, name, fmt_opt(h.median())), ui::latency_color(h.median()), 11, FONT_MONO));
+    }
+}
+
+fn draw_trace_tip(app: &mut App, bounds: Rect, tip: Tip, hops: &[Hop], lands: &[Option<usize>], located: &[Option<crate::geo_city::Located>], stops: &[geo_db::Stop]) {
+    let mut lines: Vec<(String, u32, u16, u32)> = Vec::new();
+    let sel = app.trace_sel;
+    match tip {
+        Tip::None => return,
+        Tip::Origin => {
+            let cfg = util::net_cfg();
+            lines.push((String::from("Du – Start der Route"), ui::TEXT, 14, FONT_BOLD));
+            lines.push((util::ip_str(&cfg.ip), ui::CYAN, 13, FONT_MONO));
+            let public = diag::PUBLIC.lock().ip.clone();
+            if !public.is_empty() {
+                lines.push((format!("Öffentliche Adresse {}", public), ui::TEXT_DIM, 11, FONT_REG));
+            }
+            if let Some(c) = stops.iter().find(|s| s.origin).map(|s| s.country) {
+                lines.push((format!("Standort: {} (laut öffentlicher Adresse)", geo::name(c)), ui::TEXT_DIM, 11, FONT_REG));
+            }
+        }
+        Tip::Hop(ttl) => {
+            let Some(i) = hops.iter().position(|h| h.ttl == ttl) else { return };
+            hop_lines(&mut lines, &hops[i], lands.get(i).copied().flatten(), located.get(i).and_then(|l| l.as_ref()), true);
+        }
+        Tip::Stop(k) => {
+            let Some(st) = stops.get(k) else { return };
+            if st.origin {
+                return draw_trace_tip(app, bounds, Tip::Origin, hops, lands, located, stops);
+            }
+            let country = geo::name(st.country);
+            match st.place.and_then(|p| geo::place_name(p.id)) {
+                Some(city) => {
+                    lines.push((city, ui::TEXT, 14, FONT_BOLD));
+                    lines.push((country, ui::TEXT_DIM, 12, FONT_REG));
+                }
+                None => lines.push((country, ui::TEXT, 14, FONT_BOLD)),
+            }
+            let range = if st.first_ttl == st.last_ttl { format!("Hop {}", st.first_ttl) } else { format!("Hop {}–{}", st.first_ttl, st.last_ttl) };
+            let n = st.hops;
+            lines.push((format!("{} · {} {} in diesem Land", range, n, if n == 1 { "Station" } else { "Stationen" }), ui::CYAN, 12, FONT_BOLD));
+            let inside: Vec<usize> = (0..hops.len()).filter(|&i| st.first_ttl <= hops[i].ttl && hops[i].ttl <= st.last_ttl && hops[i].ip.is_some()).collect();
+            for &i in inside.iter().take(6) {
+                hop_lines(&mut lines, &hops[i], None, None, false);
+            }
+            if inside.len() > 6 {
+                lines.push((format!("… und {} weitere", inside.len() - 6), ui::TEXT_FAINT, 11, FONT_REG));
+            }
+            if st.rtt != u32::MAX {
+                lines.push((format!("Antwortzeit bis hier {}", util::fmt_us(st.rtt)), ui::latency_color(st.rtt), 12, FONT_BOLD));
+            }
+            lines.push((String::from("Positionen: registriertes Land bzw. Stadt, nicht der echte Standort"), ui::TEXT_FAINT, 10, FONT_REG));
+        }
+    }
+    let marked = match tip {
+        Tip::Origin => sel == Some((0, 0)),
+        Tip::Hop(t) => sel == Some((t, t)),
+        Tip::Stop(k) => stops.get(k).map(|s| sel == Some(if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) })).unwrap_or(false),
+        Tip::None => false,
+    };
+    lines.push((String::from(if marked { "Klick: Markierung aufheben" } else { "Klick: in Route, Karte und Liste markieren" }), ui::TEXT_FAINT, 11, FONT_REG));
+    let (mx, my) = (app.ui.mx, app.ui.my);
+    ui::tooltip(&mut app.ui.fb, mx, my, bounds, &lines);
+}
+
+fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], located: &[Option<crate::geo_city::Located>], reached: bool, running: bool, linked: Option<(u8, u8)>, tip: &mut Tip) -> Vec<geo_db::Stop> {
+    ui::card(&mut app.ui, r, "WELTKARTE");
+    let three_d = app.trace_map_3d;
+    // View chips right to left: 2D, 3D, zoom, reset.
+    let mut x = r.right() - 14;
+    let chips: [(&str, Act, bool); 4] = [
+        ("2D", Act::TraceMap(false), !three_d),
+        ("3D", Act::TraceMap(true), three_d),
+        ("+", Act::MapZoom(1), false),
+        ("-", Act::MapZoom(-1), false),
+    ];
+    for (label, act, active) in chips {
+        let w = Fb::text_w(label, 12, FONT_BOLD) + 26;
+        if x - w < r.x + 120 {
+            break;
+        }
+        x -= w;
+        ui::chip(&mut app.ui, x, r.y + 8, label, active, act, true);
+        x -= if act == Act::TraceMap(true) || act == Act::MapZoom(-1) { 14 } else { 6 };
+    }
+    let hint = if three_d { "Ziehen: drehen · Rad: zoomen" } else { "Ziehen: verschieben · Rad: zoomen" };
+    let hw = Fb::text_w(hint, 10, FONT_REG);
+    if x - hw > r.x + 120 {
+        app.ui.fb.text(x - hw, r.y + 16, 10, FONT_REG, ui::TEXT_FAINT, hint);
+    }
+    // Own position: country of the public address if known.
+    let origin = {
+        let p = diag::PUBLIC.lock();
+        crate::address::Target::parse(&p.ip).ok().and_then(|t| geo::country(t.ip))
+    };
+    let route: Vec<geo_db::RouteHop> = hops
+        .iter()
+        .zip(lands)
+        .zip(located)
+        .map(|((h, c), l)| geo_db::RouteHop {
+            ttl: h.ttl,
+            country: *c,
+            rtt: h.median(),
+            place: l.as_ref().map(|l| geo_db::StopPlace { id: geo::place_id(&l.place), lon: l.place.lon, lat: l.place.lat }),
+        })
+        .collect();
+    let stops = geo_db::route_stops(origin, &route);
+    let m = Rect::new(r.x + 10, r.y + 42, r.w - 20, r.h - 50);
     let t = app.ui.t;
+    if geo::loading() && geo::WORLD.lock().is_none() {
+        let fb = &mut app.ui.fb;
+        ui::spinner(fb, (m.x + m.w / 2) as f32, (m.y + m.h / 2 - 10) as f32, 14.0, t, ui::CYAN);
+        fb.text_center(m.x + m.w / 2, m.y + m.h / 2 + 16, 12, FONT_REG, ui::TEXT_FAINT, "Lade Weltkarte…");
+        return stops;
+    }
+    let sel = stop_of(&stops, app.trace_sel);
+    let lk = stop_of(&stops, linked);
+    let mouse = (app.ui.mx, app.ui.my);
+    worldmap::draw(&mut app.ui.fb, m, t, &mut app.map_view, &stops, !hops.is_empty(), running, reached, three_d, sel, lk, mouse);
+    // Back to the automatic camera after dragging or zooming.
+    if app.map_view.manual {
+        let w = Fb::text_w("Zentrieren", 12, FONT_BOLD) + 26;
+        ui::chip(&mut app.ui, m.right() - w - 6, m.bottom() - 50, "Zentrieren", false, Act::MapReset, true);
+    }
+    // Markers: click marks the stop's hops everywhere.
+    let marks = app.map_view.marks.clone();
+    for (k, x, y) in marks {
+        let Some(s) = stops.get(k) else { continue };
+        let range = if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) };
+        app.ui.hit(Rect::new(x as i32 - 12, y as i32 - 12, 24, 24), Act::TraceSelect(range.0, range.1));
+    }
+    if let Some(k) = app.map_view.hover {
+        *tip = Tip::Stop(k);
+        if let Some(s) = stops.get(k) {
+            app.trace_hover = Some(if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) });
+        }
+    }
+    stops
+}
+
+fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reached: bool, running: bool, cur: u8, target: &str, linked: Option<(u8, u8)>, tip: &mut Tip) {
+    let t = app.ui.t;
+    let sel = app.trace_sel;
+    let (mx, my) = (app.ui.mx, app.ui.my);
+    let mut hits: Vec<(Rect, Act)> = Vec::new();
+    let mut own_hover: Option<(u8, Tip)> = None;
     let fb = &mut app.ui.fb;
     // Nodes: start + hops (+ ghost of the next probe while running). Each
     // row needs ~70 px for node + two label lines; long routes keep only the
@@ -459,12 +704,27 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], reached: bool, running: bool,
     fb.ring(sx, sy, 13.0, 1.5, ui::CYAN, 230);
     ui::device_icon(fb, Kind::ThisDevice, sx, sy, rgb(220, 250, 255));
     fb.text_center(sx as i32, sy as i32 + 20, 11, FONT_BOLD, ui::TEXT, "Du");
+    let near = |x: f32, y: f32, rad: f32| { let (dx, dy) = (mx as f32 - x, my as f32 - y); dx * dx + dy * dy <= rad * rad };
+    {
+        let (s, l) = (in_range(sel, 0), in_range(linked, 0));
+        let h = near(sx, sy, 17.0);
+        if h { own_hover = Some((0, Tip::Origin)); }
+        path_focus(fb, sx, sy, 17.0, t, s, l || h);
+        hits.push((Rect::new(sx as i32 - 16, sy as i32 - 16, 32, 32), Act::TraceSelect(0, 0)));
+    }
     let label_w = ((c.w as f32 - 2.0 * margin) / (per_row - 1).max(1) as f32) as i32 - 10;
     for k in 1..n {
         let i = hop_of(k);
         let Some(h) = hops.get(i) else { continue };
         let (x, y) = pos(k);
         let last = reached && i + 1 == hops.len();
+        {
+            let rad = if h.ip.is_some() && last { 19.0 } else { 13.0 };
+            let hv = near(x, y, rad + 2.0);
+            if hv { own_hover = Some((h.ttl, Tip::Hop(h.ttl))); }
+            path_focus(fb, x, y, rad, t, in_range(sel, h.ttl), in_range(linked, h.ttl) || hv);
+            hits.push((Rect::new(x as i32 - 14, y as i32 - 14, 28, 28), Act::TraceSelect(h.ttl, h.ttl)));
+        }
         match h.ip {
             Some(hip) => {
                 let col = ui::latency_color(h.avg());
@@ -480,8 +740,15 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], reached: bool, running: bool,
                     fb.text_center(x as i32, y as i32 - 7, 10, FONT_BOLD, ui::TEXT, &format!("{}", h.ttl));
                 }
                 let label = if last && !target.is_empty() && util::parse_ip(target).is_none() { String::from(target) } else { util::ip_str(&hip) };
-                let lw = Fb::text_w(&label, 11, FONT_BOLD).min(label_w);
-                fb.text_fit(x as i32 - lw / 2, y as i32 + rad as i32 + 6, 11, FONT_BOLD, ui::TEXT, &label, label_w);
+                // Flag of the registered country in front of the address.
+                let land = lands.get(i).copied().flatten();
+                let fw = if land.is_some() { 26 } else { 0 };
+                let lw = Fb::text_w(&label, 11, FONT_BOLD).min(label_w - fw);
+                let lx = x as i32 - (lw + fw) / 2;
+                if let Some(cc) = land {
+                    geo::draw_flag(fb, lx, y as i32 + rad as i32 + 6, cc);
+                }
+                fb.text_fit(lx + fw, y as i32 + rad as i32 + 6, 11, FONT_BOLD, ui::TEXT, &label, label_w - fw);
                 fb.text_center(x as i32, y as i32 + rad as i32 + 22, 10, FONT_REG, col, &util::fmt_us(h.avg()));
             }
             None => {
@@ -501,6 +768,30 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], reached: bool, running: bool,
     if hops.is_empty() && !running {
         fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 13, FONT_REG, ui::TEXT_FAINT, "Gib ein Ziel ein und starte die Routenverfolgung");
     }
+    for (r, a) in hits {
+        app.ui.hit(r, a);
+    }
+    if let Some((ttl, tp)) = own_hover {
+        app.trace_hover = Some((ttl, ttl));
+        *tip = tp;
+    }
+}
+
+/// Selection lock or hover ring around a route node.
+fn path_focus(fb: &mut Fb, x: f32, y: f32, rad: f32, t: f32, selected: bool, lit: bool) {
+    if selected {
+        let sp = (t * 1.2) % 1.0;
+        fb.ring(x, y, rad + 3.0, 1.6, rgb(230, 255, 255), 240);
+        fb.ring(x, y, rad + 3.0 + sp * 14.0, 1.2, rgb(160, 235, 255), ((1.0 - sp) * 200.0) as u32);
+        let br = rad + 9.0;
+        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            fb.line(x + sx * br, y + sy * br, x + sx * (br - 6.0), y + sy * br, 1.4, rgb(200, 250, 255), 230, false);
+            fb.line(x + sx * br, y + sy * br, x + sx * br, y + sy * (br - 6.0), 1.4, rgb(200, 250, 255), 230, false);
+        }
+    } else if lit {
+        fb.glow(x, y, rad + 10.0, ui::CYAN, 0.35);
+        fb.ring(x, y, rad + 3.0, 1.4, rgb(255, 255, 255), 200);
+    }
 }
 
 /// Hop table column keys (probes are T_P1..T_P1+2).
@@ -510,6 +801,8 @@ const T_NAME: u8 = 2;
 const T_P1: u8 = 3;
 const T_AVG: u8 = 6; // median
 const T_SPREAD: u8 = 7;
+const T_LAND: u8 = 8;
+const T_AS: u8 = 9;
 
 /// DNS record table column keys.
 const R_TYPE: u8 = 0;
@@ -517,53 +810,112 @@ const R_NAME: u8 = 1;
 const R_TTL: u8 = 2;
 const R_DATA: u8 = 3;
 
-fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], running: bool) {
+fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], located: &[Option<crate::geo_city::Located>], running: bool, linked: Option<(u8, u8)>) {
     if r.h < 80 {
         return;
     }
     let c = ui::card(&mut app.ui, r, "STATIONEN");
-    let cols = [("#", 44, T_TTL), ("ADRESSE", 128, T_ADDR), ("HOSTNAME", 0, T_NAME), ("PROBE 1", 68, T_P1), ("PROBE 2", 68, T_P1 + 1), ("PROBE 3", 68, T_P1 + 2), ("MEDIAN", 74, T_AVG), ("STREUUNG", 84, T_SPREAD)];
-    let fixed: i32 = cols.iter().map(|c| c.1).sum();
-    let flex = (c.w - fixed).max(100);
-    let widths: Vec<i32> = cols.iter().map(|c| if c.1 == 0 { flex } else { c.1 }).collect();
-    let hdr: Vec<(&str, i32, u8)> = cols.iter().zip(widths.iter()).map(|(c, w)| (c.0, *w, c.2)).collect();
+    // Narrow tables show flag + country code, wide ones the German name.
+    let long_land = c.w >= 900;
+    // Located cities need room: wide tables show "City, Region", narrow ones the city.
+    let any_city = located.iter().any(|l| l.is_some());
+    let land_w = match (long_land, any_city) { (true, true) => 230, (true, false) => 160, (false, true) => 130, (false, false) => 70 };
+    let cols = [("#", 44, T_TTL), ("ADRESSE", 128, T_ADDR), ("HOSTNAME", 0, T_NAME), ("ANBIETER", 0, T_AS), (if any_city { "ORT" } else { "LAND" }, land_w, T_LAND), ("PROBE 1", 68, T_P1), ("PROBE 2", 68, T_P1 + 1), ("PROBE 3", 68, T_P1 + 2), ("MEDIAN", 74, T_AVG), ("STREUUNG", 84, T_SPREAD)];
+    // Narrow tables drop the three single probes; median and spread stay.
+    let probes = c.w >= 860;
+    let shown = |k: u8| probes || !(T_P1..T_P1 + 3).contains(&k);
+    let fixed: i32 = cols.iter().filter(|c| shown(c.2)).map(|c| c.1).sum();
+    // HOSTNAME and ANBIETER share what the fixed columns leave over.
+    let flex = ((c.w - fixed) / 2).max(80);
+    let widths: Vec<i32> = cols.iter().map(|c| if !shown(c.2) { 0 } else if c.1 == 0 { flex } else { c.1 }).collect();
+    let hdr: Vec<(&str, i32, u8)> = cols.iter().zip(widths.iter()).filter(|(c, _)| shown(c.2)).map(|(c, w)| (c.0, *w, c.2)).collect();
     let sort = app.sorts[ui::SORT_HOPS as usize];
     ui::sort_header(&mut app.ui, c.x, c.y - 4, &hdr, ui::SORT_HOPS, sort);
-    let mut hops = hops.to_vec();
+    // Rows carry their country (index, German name) and provider so sorting keeps them together.
+    // The sort key of LAND is "country city" so hops of one country stay together.
+    let mut rows: Vec<(Hop, Option<usize>, String, Option<geo_db::AsInfo>, Option<crate::geo_city::Located>)> = hops
+        .iter()
+        .zip(lands)
+        .zip(located)
+        .map(|((h, c), l)| {
+            let mut key = c.map(geo::name).unwrap_or_default();
+            if let Some(l) = l {
+                key = format!("{} {}", key, l.place.label());
+            }
+            (h.clone(), *c, key, h.ip.and_then(geo::asn), l.clone())
+        })
+        .collect();
     let rtt = |h: &Hop, k: u8| -> u32 { match k { T_AVG => h.median(), T_SPREAD => h.spread(), _ => h.rtts[(k - T_P1) as usize] } };
     let gw = util::net_cfg().gw;
     ui::apply_sort(
-        &mut hops,
+        &mut rows,
         sort,
-        |h, k| match k {
+        |(h, _, land, op, _), k| match k {
             T_ADDR => h.ip.is_none(),
             T_NAME => h.name.is_empty(),
+            T_LAND => land.is_empty(),
+            T_AS => op.is_none(),
             T_P1..=T_SPREAD => rtt(h, k) == u32::MAX,
             _ => false,
         },
-        |a, b, k| match k {
+        |(a, _, la, oa, _), (b, _, lb, ob, _), k| match k {
             T_TTL => a.ttl.cmp(&b.ttl),
-            T_ADDR => util::ip_u32(&a.ip.unwrap_or_default()).cmp(&util::ip_u32(&b.ip.unwrap_or_default())),
+            T_ADDR => a.ip.cmp(&b.ip),
             T_NAME => ui::cmp_ci(&a.name, &b.name),
+            T_LAND => ui::cmp_ci(la, lb),
+            T_AS => match (oa, ob) { (Some(x), Some(y)) => ui::cmp_ci(&x.name, &y.name).then(x.asn.cmp(&y.asn)), _ => core::cmp::Ordering::Equal },
             T_P1..=T_SPREAD => rtt(a, k).cmp(&rtt(b, k)),
             _ => core::cmp::Ordering::Equal,
         },
     );
-    let hops = &hops[..];
+    let hops = &rows[..];
     let row_h = 28;
     let list = Rect::new(c.x - 6, c.y + 14, c.w + 12, c.bottom() - c.y - 32);
     let visible = (list.h / row_h).max(1) as usize;
-    // Follow the newest hop while running (natural order only).
-    if running && !sort.active() && hops.len() > visible {
+    // Follow the newest hop while running (natural order only, nothing marked).
+    let sel = app.trace_sel;
+    if running && !sort.active() && sel.is_none() && hops.len() > visible {
         app.trace_scroll = hops.len() - visible;
+    }
+    // Hops marked in route or map scroll into view.
+    if app.trace_reveal {
+        app.trace_reveal = false;
+        if let Some(pos) = hops.iter().position(|(h, ..)| in_range(sel, h.ttl)) {
+            let end = hops.iter().rposition(|(h, ..)| in_range(sel, h.ttl)).unwrap_or(pos);
+            if pos < app.trace_scroll {
+                app.trace_scroll = pos;
+            } else if end >= app.trace_scroll + visible {
+                app.trace_scroll = (end + 1 - visible).min(pos);
+            }
+        }
     }
     app.trace_scroll = app.trace_scroll.min(hops.len().saturating_sub(visible));
     app.ui.scrolls.push((list, 2));
     let now = util::now_ms();
+    let (mx, my) = (app.ui.mx, app.ui.my);
+    let mut row_hits: Vec<(Rect, Act)> = Vec::new();
+    let mut hovered: Option<u8> = None;
     let fb = &mut app.ui.fb;
-    for (vi, h) in hops.iter().skip(app.trace_scroll).take(visible).enumerate() {
+    for (vi, (h, land, _, op, loc)) in hops.iter().skip(app.trace_scroll).take(visible).enumerate() {
         let y = list.y + vi as i32 * row_h;
-        if vi % 2 == 1 {
+        let rr = Rect::new(list.x, y, list.w - 8, row_h - 2);
+        let own = rr.contains(mx, my);
+        if own {
+            hovered = Some(h.ttl);
+        }
+        row_hits.push((rr, Act::TraceSelect(h.ttl, h.ttl)));
+        let marked = in_range(sel, h.ttl);
+        let lit = own || in_range(linked, h.ttl);
+        if marked {
+            fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, rgb(14, 80, 130), 200);
+            fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::CYAN, 160);
+            if lit {
+                fb.add_rect(rr.x, rr.y, rr.w, rr.h, ui::CYAN, 30);
+            }
+        } else if lit {
+            fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, ui::PANEL_HI, 170);
+            fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::CYAN_DIM, 140);
+        } else if vi % 2 == 1 {
             fb.rrect(list.x, y, list.w - 8, row_h - 2, 8, ui::PANEL_HI, 50);
         }
         let age = now.wrapping_sub(h.at);
@@ -586,23 +938,75 @@ fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], running: bool) {
             ui::pill(fb, x + widths[2] - role_w - 8, y + 3, role.label(), col);
         }
         x += widths[2];
+        // Provider: AS number dim, organisation bright (iptoasn.com, bundled).
+        match (op, h.ip) {
+            (Some(a), _) => {
+                let num = format!("AS{}", a.asn);
+                let nw = Fb::text_w(&num, 12, FONT_MONO);
+                fb.text(x, ty, 12, FONT_MONO, ui::TEXT_FAINT, &num);
+                if nw + 40 < widths[3] {
+                    fb.text_fit(x + nw + 8, ty, 12, FONT_REG, ui::TEXT, &a.name, widths[3] - nw - 18);
+                }
+            }
+            (None, Some(ip)) if !geo_db::is_public(ip) => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, "Privat"),
+            (None, Some(_)) if geo::asn_loading() => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, "…"),
+            _ => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, "—"),
+        }
+        x += widths[3];
+        match (land, h.ip) {
+            (Some(cc), _) => {
+                let fw = geo::draw_flag(fb, x, y + 6, *cc);
+                let tx = if fw > 0 { x + fw + 8 } else { x };
+                let room = widths[4] - (tx - x) - 10;
+                match loc {
+                    // City from the host name: firm; from DB-IP: approximate (≈, dimmer).
+                    Some(l) => {
+                        let (pre, col) = if l.src == crate::geo_city::Src::Hostname { ("", ui::TEXT) } else { ("≈ ", ui::TEXT_DIM) };
+                        let city = format!("{}{}", pre, l.place.city);
+                        let cw = Fb::text_w(&city, 12, FONT_REG);
+                        fb.text_fit(tx, ty, 12, FONT_REG, col, &city, room);
+                        let region = &l.place.region;
+                        if long_land && !region.is_empty() && *region != l.place.city && cw + 30 < room {
+                            fb.text_fit(tx + cw, ty, 12, FONT_REG, ui::TEXT_FAINT, &format!(", {}", region), room - cw);
+                        }
+                    }
+                    None => {
+                        let label = if long_land { geo::name(*cc) } else { geo::code_of(*cc) };
+                        fb.text_fit(tx, ty, 12, FONT_REG, ui::TEXT, &label, room);
+                    }
+                }
+            }
+            (None, Some(ip)) if !geo_db::is_public(ip) => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, if long_land { "Lokales Netz" } else { "Lokal" }),
+            (None, Some(_)) if geo::loading() => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, "…"),
+            _ => fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, "—"),
+        }
+        x += widths[4];
         for k in 0..3 {
+            if !probes {
+                break;
+            }
             let v = h.rtts[k];
             fb.text(x, ty, 12, FONT_REG, ui::latency_color(v), &if v == u32::MAX { String::from("*") } else { util::fmt_us(v) });
-            x += widths[3 + k];
+            x += widths[5 + k];
         }
         let med = h.median();
         fb.text(x, ty, 12, FONT_BOLD, ui::latency_color(med), &fmt_opt(med));
-        x += widths[6];
+        x += widths[8];
         let sp = h.spread();
         fb.text(x, ty, 12, FONT_REG, if sp != diag::LOST && sp > 20_000 { ui::YELLOW } else { ui::TEXT_DIM }, &if sp == diag::LOST { String::from("—") } else { format!("± {}", util::fmt_us(sp)) });
     }
     let harmless = {
-        let med: Vec<(u8, u32)> = hops.iter().map(|h| (h.ttl, h.median())).collect();
+        let med: Vec<(u8, u32)> = hops.iter().map(|(h, _, _, _, _)| (h.ttl, h.median())).collect();
         diag_stats::slow_but_harmless(&med)
     };
     fb.text_fit(c.x, c.bottom() - 14, 11, FONT_REG, if harmless.is_empty() { ui::TEXT_FAINT } else { ui::YELLOW }, &diag_stats::hop_hint(&harmless), c.w);
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), hops.len(), visible, app.trace_scroll);
+    for (r, a) in row_hits {
+        app.ui.hit(r, a);
+    }
+    if let Some(ttl) = hovered {
+        app.trace_hover = Some((ttl, ttl));
+    }
 }
 
 // ── DNS ─────────────────────────────────────────────────────────────────────
@@ -620,14 +1024,19 @@ const DNS_TYPES: [(u16, &str); 10] = [
     (dns::T_CAA, "CAA"),
 ];
 
-fn dns_servers() -> [(String, [u8; 4]); 4] {
+fn dns_servers() -> [(String, core::net::IpAddr); 4] {
     let cfg = util::net_cfg();
-    let router = if cfg.dns != [0; 4] { cfg.dns } else { cfg.gw };
+    let mut v6 = [0; 80];
+    anyos_std::net::get_ipv6_config(&mut v6);
+    let mut dns6 = [0; 16]; dns6.copy_from_slice(&v6[51..67]);
+    let router = if cfg.dns != [0; 4] { core::net::IpAddr::V4(cfg.dns.into()) }
+        else if dns6 != [0; 16] { core::net::IpAddr::V6(dns6.into()) }
+        else { core::net::IpAddr::V4(cfg.gw.into()) };
     [
-        (format!("Router · {}", util::ip_str(&router)), router),
-        (String::from("Cloudflare · 1.1.1.1"), [1, 1, 1, 1]),
-        (String::from("Google · 8.8.8.8"), [8, 8, 8, 8]),
-        (String::from("Eigener"), [0; 4]),
+        (format!("Router · {}", format!("{}", router)), router),
+        (String::from("Cloudflare · 1.1.1.1"), core::net::IpAddr::V4([1, 1, 1, 1].into())),
+        (String::from("Google · 8.8.8.8"), core::net::IpAddr::V4([8, 8, 8, 8].into())),
+        (String::from("Eigener"), crate::address::UNRESOLVED),
     ]
 }
 
@@ -635,10 +1044,10 @@ pub fn dns_run(app: &mut App) {
     let q = app.field_text(TF_DNS);
     let servers = dns_servers();
     let server = if app.dns_server == 3 {
-        match util::parse_ip(&app.field_text(TF_DNS_SERVER)) {
-            Some(ip) => ip,
-            None => {
-                app.toast("Eigener DNS-Server: bitte eine gültige IPv4-Adresse eingeben");
+        match crate::address::Target::parse(&app.field_text(TF_DNS_SERVER)) {
+            Ok(ip) if util::validate_target(&ip).is_ok() => ip.ip,
+            _ => {
+                app.toast("DNS-Server: IPv4 oder IPv6 ohne Link-Local/Zone eingeben");
                 return;
             }
         }
@@ -646,7 +1055,7 @@ pub fn dns_run(app: &mut App) {
         servers[app.dns_server.min(2)].1
     };
     // Typing an address selects a reverse lookup automatically.
-    let qtype = if util::parse_ip(&q).is_some() && app.dns_type == dns::T_A { dns::T_PTR } else { app.dns_type };
+    let qtype = if crate::address::Target::parse(&q).is_ok() && app.dns_type == dns::T_A { dns::T_PTR } else { app.dns_type };
     if qtype != app.dns_type {
         app.dns_type = qtype;
     }
@@ -663,6 +1072,7 @@ pub fn dns_run(app: &mut App) {
 }
 
 pub fn draw_dns(app: &mut App, area: Rect) {
+    geo::ensure(&mut app.geo_pool);
     let body = header(app, area, "DNS-Lookup", "A-, AAAA-, MX-, TXT-, NS- und weitere Einträge über frei wählbare DNS-Server");
     let busy = app.dns_pool.busy();
     crate::page_activity::button(app, area, "dns");
@@ -713,7 +1123,7 @@ pub fn draw_dns(app: &mut App, area: Rect) {
             None if busy && step != 0 => alloc::vec![("STATUS", format!("Frage {} ab…", dns::type_name(step)), ui::CYAN)],
             None if busy => alloc::vec![("STATUS", String::from("Abfrage läuft…"), ui::CYAN)],
             None => alloc::vec![("STATUS", String::from("Bereit"), ui::TEXT_DIM)],
-            Some(Err(e)) => alloc::vec![("SERVER", util::ip_str(&server), ui::TEXT), ("STATUS", e.clone(), ui::RED)],
+            Some(Err(e)) => alloc::vec![("SERVER", server_label(server), ui::TEXT), ("STATUS", e.clone(), ui::RED)],
             Some(Ok(a)) => {
                 let mut flags = Vec::new();
                 if a.authoritative {
@@ -726,7 +1136,7 @@ pub fn draw_dns(app: &mut App, area: Rect) {
                     flags.push("über TCP");
                 }
                 alloc::vec![
-                    ("SERVER", util::ip_str(&server), ui::TEXT),
+                    ("SERVER", server_label(server), ui::TEXT),
                     ("ANTWORT", format!("{}  ·  {} ms", dns::rcode_name(a.rcode), a.time_ms), if a.rcode == 0 { ui::GREEN } else { ui::YELLOW }),
                     ("ABFRAGE", format!("{} {}", dns::type_name(qtype), query), ui::TEXT),
                     ("FLAGS", if flags.is_empty() { String::from("—") } else { flags.join(", ") }, ui::TEXT_DIM),
@@ -797,7 +1207,21 @@ pub fn draw_dns(app: &mut App, area: Rect) {
         x += widths[1];
         fb.text(x, ty, 12, FONT_REG, ui::TEXT_FAINT, &format!("{} s", rec.ttl));
         x += widths[2];
-        fb.text_fit(x, ty, 12, FONT_MONO, ui::TEXT, &rec.data, widths[3] - 14);
+        // Addresses get their country after the value.
+        let addr = if rec.rtype == dns::T_A || rec.rtype == dns::T_AAAA { rec.data.trim().parse::<core::net::IpAddr>().ok() } else { None };
+        match addr {
+            Some(ip) => {
+                // The address keeps its full width; the country name shrinks to its code first.
+                let room = widths[3] - 14;
+                let full = Fb::text_w(&rec.data, 12, FONT_MONO);
+                let long = room - full - 12 >= geo::tag_width(ip, true);
+                let tag = geo::tag_width(ip, long);
+                let dw = full.min(room - tag - 12).max(room / 2);
+                fb.text_fit(x, ty, 12, FONT_MONO, ui::TEXT, &rec.data, dw);
+                geo::draw_tag(fb, x + dw + 12, ty, ip, long, room - dw - 12);
+            }
+            None => fb.text_fit(x, ty, 12, FONT_MONO, ui::TEXT, &rec.data, widths[3] - 14),
+        }
     }
     if records.is_empty() {
         let msg = match &result {
@@ -826,4 +1250,142 @@ pub fn draw_dns(app: &mut App, area: Rect) {
         fb.text_right(right.right() - 18, right.y + 14, 11, FONT_REG, ui::TEXT_FAINT, &legend);
     }
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), records.len(), visible, app.dns_scroll);
+    geo::draw_attribution(fb, c.x, right.bottom() - 16, c.w);
+}
+
+/// Resolver address with the country of a public resolver.
+fn server_label(server: core::net::IpAddr) -> String {
+    match geo::tag(server) {
+        geo::Tag::Country(c) => format!("{}  ·  {}", server, geo::name(c)),
+        _ => format!("{}", server),
+    }
+}
+
+// ── Traceroute settings: geolocation source ─────────────────────────────────
+
+/// One selectable source row (radio style).
+fn source_row(app: &mut App, r: Rect, title: &str, lines: &[&str], active: bool, act: Act) {
+    let hov = app.ui.hovered(&r);
+    let fb = &mut app.ui.fb;
+    if active {
+        fb.rrect_glow(r.x, r.y, r.w, r.h, 12, 5, ui::CYAN, 70);
+        fb.rrect(r.x, r.y, r.w, r.h, 12, rgb(10, 60, 100), 230);
+        fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, ui::CYAN, 200);
+    } else {
+        fb.rrect(r.x, r.y, r.w, r.h, 12, ui::PANEL_HI, if hov { 220 } else { 150 });
+        fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, ui::CYAN_DIM, if hov { 200 } else { 110 });
+    }
+    // Radio mark.
+    let (cx, cy) = ((r.x + 22) as f32, (r.y + 22) as f32);
+    fb.ring(cx, cy, 8.0, 1.5, if active { ui::CYAN } else { ui::TEXT_FAINT }, 230);
+    if active {
+        fb.disc(cx, cy, 4.0, ui::CYAN, 255);
+    }
+    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, ui::TEXT, title, r.w - 56);
+    for (i, l) in lines.iter().enumerate() {
+        fb.text_fit(r.x + 42, r.y + 36 + i as i32 * 18, 12, FONT_REG, if i + 1 == lines.len() { ui::TEXT_FAINT } else { ui::TEXT_DIM }, l, r.w - 56);
+    }
+    app.ui.hit(r, act);
+}
+
+/// One on/off row (checkbox style).
+fn check_row(app: &mut App, r: Rect, title: &str, lines: &[&str], on: bool, act: Act) {
+    let hov = app.ui.hovered(&r);
+    let fb = &mut app.ui.fb;
+    fb.rrect(r.x, r.y, r.w, r.h, 12, if on { rgb(10, 60, 100) } else { ui::PANEL_HI }, if on { 230 } else if hov { 220 } else { 150 });
+    fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, if on { ui::CYAN } else { ui::CYAN_DIM }, if on || hov { 200 } else { 110 });
+    fb.rrect_stroke(r.x + 14, r.y + 14, 16, 16, 4, 1, if on { ui::CYAN } else { ui::TEXT_FAINT }, 230);
+    if on {
+        fb.rrect(r.x + 17, r.y + 17, 10, 10, 2, ui::CYAN, 255);
+    }
+    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, ui::TEXT, title, r.w - 56);
+    for (i, l) in lines.iter().enumerate() {
+        fb.text_fit(r.x + 42, r.y + 34 + i as i32 * 16, 12, FONT_REG, if i + 1 == lines.len() { ui::TEXT_FAINT } else { ui::TEXT_DIM }, l, r.w - 56);
+    }
+    app.ui.hit(r, act);
+}
+
+pub fn draw_geo_modal(app: &mut App, w: i32, h: i32) {
+    app.ui.hits.clear();
+    app.ui.scrolls.clear();
+    app.tf_want.fill(None);
+    app.graph.rect = None;
+    app.ui.fb.texts.clear(); // page text is queued above all pixels; drop it under the modal
+    app.ui.fb.blend_rect(0, 0, w, h, rgb(0, 4, 12), 220);
+    let mw = 700.min(w - 40);
+    let mh = if app.geo_confirm { 470 } else { 560 }.min(h - 40);
+    let r = Rect::new((w - mw) / 2, (h - mh) / 2, mw, mh);
+    let c = ui::card_opaque(&mut app.ui, r, if app.geo_confirm { "DB-IP LITE AKTIVIEREN" } else { "LÄNDERZUORDNUNG VON IP-ADRESSEN" });
+    let stand = |src: u8| match geo::info(src) {
+        Some((date, n)) => format!("Stand {} · {} Adressbereiche · nur lokal, es wird nichts gesendet", date, fmt_thousands(n)),
+        None => String::from("Wird beim ersten Anzeigen eines Landes geladen"),
+    };
+    if app.geo_confirm {
+        let fb = &mut app.ui.fb;
+        let text = [
+            (ui::TEXT, "Länder (und auf Wunsch Orte) stammen dann aus „IP to Country/City Lite“ von DB-IP.com."),
+            (ui::TEXT_DIM, "Die Daten stehen unter der Lizenz Creative Commons Namensnennung 4.0 (CC BY 4.0)."),
+            (ui::TEXT_DIM, "Solange DB-IP aktiv ist, nennt anySonar überall, wo Länder erscheinen, die Quelle:"),
+            (ui::CYAN, "      „IP-Geolokalisierung von DB-IP.com (CC BY 4.0)“"),
+            (ui::TEXT_DIM, "Die Datei liegt der App bei; Abfragen laufen lokal, es werden keine Adressen gesendet."),
+            (ui::TEXT_DIM, "Sie ist eine Schätzung, kann falsch liegen und wird nicht automatisch aktualisiert."),
+            (ui::TEXT_FAINT, "Lizenz: creativecommons.org/licenses/by/4.0 · Daten: db-ip.com"),
+        ];
+        for (i, (col, l)) in text.iter().enumerate() {
+            fb.text_fit(c.x, c.y + 12 + i as i32 * 26, 13, if i == 0 { FONT_BOLD } else { FONT_REG }, *col, l, c.w);
+        }
+        fb.text_fit(c.x, c.y + 12 + 7 * 26 + 8, 12, FONT_REG, ui::YELLOW, "Mit „Zustimmen“ bestätigst du, dass du die Lizenzbedingungen gelesen hast und sie einhältst.", c.w);
+        ui::button(&mut app.ui, Rect::new(c.right() - 250 - 132, c.bottom() - 38, 120, 34), "Abbrechen", Act::GeoCancel, BtnStyle::Secondary, true);
+        ui::button(&mut app.ui, Rect::new(c.right() - 250, c.bottom() - 38, 250, 34), "Zustimmen und aktivieren", Act::GeoAgree, BtnStyle::Primary, true);
+        return;
+    }
+    let dbip = geo::dbip_active();
+    app.ui.fb.text_fit(c.x, c.y + 6, 13, FONT_REG, ui::TEXT_DIM, "Öffentliche Adressen erhalten ihr Land: Traceroute, Verbindungen, öffentliche IP, DNS, Ping und Portscan.", c.w);
+    let rir_lines = [
+        "Land, in dem der Adressblock registriert ist (RIPE NCC, ARIN, APNIC, LACNIC, AFRINIC).",
+        "Öffentliche Daten, keine Zustimmung nötig. Router internationaler Carrier liegen oft daneben.",
+    ];
+    let rs = stand(geo::SRC_RIR);
+    source_row(app, Rect::new(c.x, c.y + 36, c.w, 104), "Regionale Internet-Registries (Standard)", &[rir_lines[0], rir_lines[1], &rs], !dbip, Act::GeoSource(geo::SRC_RIR));
+    let ds = if geo::info(geo::SRC_DBIP).is_some() { stand(geo::SRC_DBIP) } else { String::from("Wird nach der Zustimmung geladen") };
+    let consent = if geo::DBIP_OK.load(Ordering::Acquire) { "Lizenz zugestimmt (CC BY 4.0)." } else { "Lizenz CC BY 4.0 – vor der Nutzung ist deine Zustimmung nötig." };
+    source_row(app, Rect::new(c.x, c.y + 154, c.w, 104), "DB-IP Lite (genauer)", &["Geolokalisierte Länderzuordnung von DB-IP.com, auch für einzelne Netze innerhalb eines Blocks.", consent, &ds], dbip, Act::GeoSource(geo::SRC_DBIP));
+    // Traceroute cities: host name hints always, DB-IP City Lite on request.
+    let city_on = geo::CITY_ON.load(Ordering::Acquire) && geo::DBIP_OK.load(Ordering::Acquire);
+    let cstand = match geo::city_info() {
+        Some((date, n4, n6)) => format!("Stand {} · {} Adressbereiche · Datei wird gelesen, nicht geladen; nur lokal", date, fmt_thousands((n4 + n6) as usize)),
+        None if geo::DBIP_OK.load(Ordering::Acquire) => String::from("Wird beim nächsten Traceroute geöffnet (ca. 31 MB auf der Platte)"),
+        None => String::from("Braucht die Zustimmung zur DB-IP-Lizenz (CC BY 4.0)"),
+    };
+    check_row(
+        app,
+        Rect::new(c.x, c.y + 272, c.w, 86),
+        "Traceroute: Stadt und Region auch aus DB-IP City Lite",
+        &["Städte aus Router-Namen sind immer aktiv. DB-IP-Orte sind Schätzungen (≈) und werden", "wie diese gegen die gemessene Laufzeit geprüft; Unmögliches wird verworfen.", &cstand],
+        city_on,
+        Act::GeoCity,
+    );
+    app.ui.fb.text_fit(c.x, c.y + 370, 12, FONT_REG, ui::TEXT_FAINT, "Die Quellen nennen das Land einer Adresse, nicht immer den Standort des Routers. Private Adressen haben kein Land.", c.w);
+    app.ui.fb.text_fit(c.x, c.y + 390, 12, FONT_REG, ui::TEXT_FAINT, "Karte: Natural Earth (gemeinfrei) · Flaggen: flag-icons (MIT) · Router-Orte: OurAirports (gemeinfrei).", c.w);
+    let asn = match geo::asn_info() {
+        Some((date, n)) => format!("Anbieter (AS-Nummer): iptoasn.com, gemeinfrei (PDDL), ohne Anmeldung · Stand {} · {} Netzbetreiber", date, fmt_thousands(n)),
+        None => String::from("Anbieter (AS-Nummer): iptoasn.com, gemeinfrei (PDDL), ohne Anmeldung · wird bei Bedarf geladen"),
+    };
+    app.ui.fb.text_fit(c.x, c.y + 410, 12, FONT_REG, ui::TEXT_FAINT, &asn, c.w);
+    if geo::DBIP_OK.load(Ordering::Acquire) {
+        ui::button(&mut app.ui, Rect::new(c.x, c.bottom() - 38, 230, 34), "Zustimmung widerrufen", Act::GeoRevoke, BtnStyle::Secondary, true);
+    }
+    ui::button(&mut app.ui, Rect::new(c.right() - 112, c.bottom() - 38, 112, 34), "Schließen", Act::TraceSettingsClose, BtnStyle::Secondary, true);
+}
+
+fn fmt_thousands(n: usize) -> String {
+    let s = format!("{}", n);
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
 }

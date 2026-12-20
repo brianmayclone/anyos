@@ -16,6 +16,10 @@ pub mod atapi;
 pub mod blockdev;
 pub mod lsi_scsi;
 pub mod nvme;
+pub mod network_nvme;
+pub mod network_iscsi;
+pub mod network_spec;
+pub mod network_block;
 pub mod sdhci;
 
 use crate::sync::spinlock::Spinlock;
@@ -522,6 +526,8 @@ fn io_lock_release() {
 }
 
 fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
+    // Each network session has its own yielding mutex and private buffers.
+    if network_block::owns(disk_id) {return false;}
     if disk_id != 0 {
         // An unrelated disk must not stall behind a long cache barrier.
         // USB, legacy drivers and unrecognized devices retain IO_LOCK.
@@ -770,6 +776,7 @@ pub(crate) fn try_resident_bytes(
 /// overrides when available. The block cache and adaptive readahead are keyed
 /// by `disk_id` so mounted secondary volumes benefit from the same fast path.
 pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    if network_block::owns(disk_id) && crate::net::namespace::current().id()!=0{return false;}
     if count == 0 {
         return true;
     }
@@ -1060,6 +1067,7 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
         );
         return false;
     }
+    if network_block::owns(disk_id){return ordered_direct_write(disk_id,lba,count,||network_block::write(disk_id,lba,count,buf));}
     IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
 
     let cache_active = crate::fs::blockcache::is_ready();
@@ -1192,6 +1200,7 @@ pub fn flush_disk(disk_id: u8) {
 }
 
 pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
+    if network_block::owns(disk_id){return network_block::flush(disk_id);}
     if blockdev::is_removable(disk_id) {
         if ahci::hotplug::owns(disk_id) {
             return ahci::flush_disk(disk_id);

@@ -122,7 +122,11 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
     kv_opt(&mut r, "HERSTELLER (MAC)", if d.vendor.is_empty() { None } else { Some(d.vendor.clone()) }, scan_chip);
     let host = if d.name.is_empty() { None } else if d.name_src.is_empty() { Some(d.name.clone()) } else { Some(format!("{}  ({})", d.name, d.name_src)) };
     kv_opt(&mut r, "HOSTNAME", host, ("DNS-Abfrage", Act::MonJump(ip, J_DNS)));
-    kv(&mut r, "IP-ADRESSE", &util::ip_str(&ip), ui::TEXT);
+    kv(&mut r,"GERÄTE-ID",&d.device_id,ui::TEXT_DIM);
+    kv(&mut r,"LINK",&d.link,ui::TEXT_DIM);
+    for (index,address) in d.addresses.iter().enumerate() {
+        r.push(Row::Kv(String::from(if address.target.ip.is_ipv4(){"IPv4"}else{"IPv6"}),format!("{} · {} · {}",address.target.display(),address.source,if address.online{"erreichbar"}else{"nicht frisch bestätigt"}),if address.online{ui::GREEN}else{ui::TEXT_DIM},Some(("Auswählen",Act::DeviceAddress(ip,index)))));
+    }
     kv_opt(&mut r, "MAC-ADRESSE", if d.mac == [0; 6] { None } else { Some(util::mac_str(&d.mac)) }, scan_chip);
     if d.mac != [0; 6] && d.mac[0] & 0x02 != 0 {
         text_rows(&mut r, "Die MAC-Adresse ist lokal vergeben (zufällig oder virtuell). Hersteller und Gerätetyp lassen sich daraus nicht ableiten.", ui::TEXT_FAINT, w);
@@ -260,7 +264,7 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
                 let v = format!("{}{} · {}× offen · seit {}", svc, state_label(p.last_state), p.open_count, p.first_open);
                 let col = if p.last_state == State::Open { ui::TEAL } else { ui::TEXT_DIM };
                 let (v, col) = with_check(v, col, ip, p.port, p.udp);
-                r.push(Row::Kv2(format!("{} {}", proto, p.port), v, col, check_chip(ip, p.port, p.udp), ("Verlauf", Act::HistOpen(ip, p.port, p.udp))));
+                r.push(Row::Kv2(format!("{} {}", proto, p.port), v, col, check_chip(ip, p.port, p.udp), ("Verlauf", Act::HistOpen(crate::port_history::address_key(ip), p.port, p.udp))));
                 if !p.banner.is_empty() {
                     let b: String = p.banner.chars().filter(|c| !c.is_control()).take(200).collect();
                     text_rows(&mut r, &format!("Banner: {}", b), ui::TEXT_FAINT, w);
@@ -305,7 +309,7 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
 
 pub fn draw(app: &mut App, area: Rect) {
     let mut devs = scan::ST.lock().devices.clone();
-    devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, util::ip_u32(&d.ip)));
+    devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, d.ip));
     let body = crate::page_sonar::header(app, area, "Gerätemonitor", "Alles, was über ein Gerät bekannt ist – fehlende Daten lassen sich direkt nachholen");
 
     if app.selected.map(|ip| !devs.iter().any(|d| d.ip == ip)).unwrap_or(true) {
@@ -434,12 +438,12 @@ fn kv_row(app: &mut App, dc: Rect, y: i32, label_w: i32, label: &str, value: &st
 }
 
 /// "Prüfen" chip of a port, or a passive "prüft…" while its check runs.
-fn check_chip(ip: [u8; 4], port: u16, udp: bool) -> Chip {
+fn check_chip(ip: core::net::IpAddr, port: u16, udp: bool) -> Chip {
     if crate::portcheck::running(ip, port, udp) { ("prüft…", Act::Noop) } else { ("Prüfen", Act::MonCheck(ip, port, udp)) }
 }
 
 /// Value text of a port row with the result of the latest check appended.
-fn with_check(base: String, color: u32, ip: [u8; 4], port: u16, udp: bool) -> (String, u32) {
+fn with_check(base: String, color: u32, ip: core::net::IpAddr, port: u16, udp: bool) -> (String, u32) {
     match crate::portcheck::last(ip, port, udp) {
         Some(o) => {
             let c = match o.state { State::Open => ui::TEAL, State::Closed => ui::RED, State::Filtered => ui::ORANGE };

@@ -8,7 +8,7 @@ use anyos_std::{format, String, Vec};
 
 #[derive(Clone)]
 pub struct Outcome {
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     pub port: u16,
     pub udp: bool,
     pub state: State,
@@ -16,12 +16,12 @@ pub struct Outcome {
     pub at: String,
 }
 
-static JOB: Lock<Option<([u8; 4], u16, bool)>> = Lock::new(None);
+static JOB: Lock<Option<(core::net::IpAddr, u16, bool)>> = Lock::new(None);
 static LAST: Lock<Vec<Outcome>> = Lock::new(Vec::new());
 static NOTICE: Lock<Option<String>> = Lock::new(None);
 
-pub fn start(pool: &mut Pool, ip: [u8; 4], port: u16, udp: bool) -> Result<(), String> {
-    util::check_scan_target(&ip)?;
+pub fn start(pool: &mut Pool, ip: core::net::IpAddr, port: u16, udp: bool) -> Result<(), String> {
+    util::check_scan_ip(ip)?;
     if pool.busy() || JOB.lock().is_some() {
         return Err(String::from("Eine Prüfung läuft noch – einen Moment"));
     }
@@ -33,11 +33,11 @@ pub fn start(pool: &mut Pool, ip: [u8; 4], port: u16, udp: bool) -> Result<(), S
     Ok(())
 }
 
-pub fn running(ip: [u8; 4], port: u16, udp: bool) -> bool {
+pub fn running(ip: core::net::IpAddr, port: u16, udp: bool) -> bool {
     *JOB.lock() == Some((ip, port, udp))
 }
 
-pub fn last(ip: [u8; 4], port: u16, udp: bool) -> Option<Outcome> {
+pub fn last(ip: core::net::IpAddr, port: u16, udp: bool) -> Option<Outcome> {
     LAST.lock().iter().find(|o| o.ip == ip && o.port == port && o.udp == udp).cloned()
 }
 
@@ -57,15 +57,15 @@ fn worker() {
     let Some((ip, port, udp)) = *JOB.lock() else { return };
     let t0 = util::now_ms();
     let state = if udp {
-        let r = ports::udp_probe(ip, port);
+        let r = ports::udp_probe_ip(ip, port);
         let st = if r.is_some() { State::Open } else { State::Filtered };
         crate::port_history::record(ip, port, true, st, ports::service_name(port, Proto::Udp), r.as_deref().unwrap_or(""));
         st
     } else {
-        let st = ports::to_state(ports::tcp_probe(ip, port, 2500));
+        let st = ports::to_state(ports::tcp_probe_ip(ip, port, 2500));
         crate::port_history::record(ip, port, false, st, ports::service_name(port, Proto::Tcp), "");
         if st == State::Open {
-            let (service, banner, _) = ports::grab_detail(ip, port);
+            let (service, banner, _) = ports::grab_detail_ip(ip, port);
             crate::port_history::set_info(ip, port, false, &service, &banner);
         }
         st

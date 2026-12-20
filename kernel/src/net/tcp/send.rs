@@ -319,7 +319,7 @@ fn tcp_checksum_and_send_v6(
     if flags & RST != 0 {
         stack.resets_sent.fetch_add(1, Ordering::Relaxed);
     }
-    crate::net::ipv6::send_ipv6_in(stack, remote_ip, crate::net::ipv6::PROTO_TCP, segment)
+    crate::net::ipv6::send_ipv6_from(stack, Some(local_ip), remote_ip, crate::net::ipv6::PROTO_TCP, segment, 64)
 }
 
 /// Send a TCP segment using the appropriate IP version based on TCB state.
@@ -373,14 +373,14 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
     }
 
     // Record the base sequence number at the start of our data.
-    let send_base_seq = {
+    let (send_base_seq, addresses_v6) = {
         let conns = stack.tcp.lock();
         let table = match conns.as_ref() {
             Some(t) => t,
             None => return u32::MAX,
         };
         match &table[id] {
-            Some(tcb) if tcb.state == TcpState::Established => tcb.snd_nxt,
+            Some(tcb) if tcb.state == TcpState::Established => (tcb.snd_nxt,tcb.is_ipv6.then_some((tcb.local_ip6,tcb.remote_ip6))),
             _ => return u32::MAX,
         }
     };
@@ -456,7 +456,7 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
                     break; // window full
                 }
                 let remaining_window = window - in_flight;
-                let chunk_end = (send_offset + MSS)
+                let chunk_end = (send_offset + super::stream::mss(tcb))
                     .min(data.len())
                     .min(send_offset + remaining_window);
                 let chunk = &data[send_offset..chunk_end];
@@ -501,7 +501,10 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
         let mut failed_segment = None;
         for i in 0..batch_count {
             let seg = unsafe { batch[i].assume_init_ref() };
-            let ok = send_segment(stack,
+            let ok = if let Some((local_ip,remote_ip))=addresses_v6 {
+                send_segment_v6(stack,local_ip,seg.local_port,remote_ip,seg.remote_port,seg.seq,seg.ack_num,PSH|ACK,seg.window,&data[seg.data_start..seg.data_end])
+            }else{
+                send_segment(stack,
                 seg.local_ip,
                 seg.local_port,
                 seg.remote_ip,
@@ -511,7 +514,8 @@ pub fn send(socket_id: u32, data: &[u8], timeout_ticks: u32) -> u32 {
                 PSH | ACK,
                 seg.window,
                 &data[seg.data_start..seg.data_end],
-            );
+            )
+            };
             if !ok {
                 failed_segment = Some(i);
                 break;

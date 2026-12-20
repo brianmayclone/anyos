@@ -100,6 +100,16 @@ pub(crate) fn connect_start_for_stream(
 }
 
 pub fn connect_status(socket_id: u32) -> ConnectStatus {
+    connect_status_for(socket_id, None)
+}
+
+/// Like `connect_status`, but also verifies that the slot still holds the
+/// connection the caller started (identified by its ephemeral local port).
+/// Closed TCBs without a stream key are reclaimed by the timer right after
+/// an RST, and the slot index (= socket id) can then be reused by another
+/// thread's `connect_start`. Without this check the first thread would
+/// report the other thread's connection as its own (false "open").
+pub(crate) fn connect_status_for(socket_id: u32, local_port: Option<u16>) -> ConnectStatus {
     let stack = &*namespace::current();
     let slot_id = socket_id as usize;
     let mut conns = stack.tcp.lock();
@@ -110,6 +120,12 @@ pub fn connect_status(socket_id: u32) -> ConnectStatus {
     let Some(tcb) = table.get_mut(slot_id).and_then(Option::as_mut) else {
         return ConnectStatus::Failed;
     };
+    if let Some(lp) = local_port {
+        if tcb.local_port != lp {
+            // Slot was reclaimed and reused: our connection is gone (reset).
+            return ConnectStatus::Failed;
+        }
+    }
     match tcb.state {
         TcpState::Established => {
             tcb.waiting_tid = 0;
@@ -201,12 +217,36 @@ pub(crate) fn connect_start_v6_for_stream(
 }
 
 /// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
+fn slot_local_port(socket_id: u32) -> Option<u16> {
+    let stack = &*namespace::current();
+    let conns = stack.tcp.lock();
+    conns.as_ref()?.get(socket_id as usize)?.as_ref().map(|t| t.local_port)
+}
+
+/// Remove the slot only if it still holds our connection.
+fn drop_slot_if_ours(stack: &namespace::NetworkNamespace, socket_id: u32, local_port: u16) {
+    let mut conns = stack.tcp.lock();
+    if let Some(table) = conns.as_mut() {
+        let i = socket_id as usize;
+        if table.get(i).and_then(Option::as_ref).map(|t| t.local_port) == Some(local_port) {
+            remove_slot_hash(stack, table, i);
+            table[i] = None;
+        }
+    }
+}
+
+/// Active open: connect to a remote host. Returns socket ID or u32::MAX on error.
 pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32 {
     let stack = &*namespace::current();
     let socket_id = connect_start(remote_ip, remote_port);
     if socket_id == u32::MAX {
         return u32::MAX;
     }
+    // Remember which connection is ours; the slot may be recycled once the
+    // peer resets us.
+    let Some(my_port) = slot_local_port(socket_id) else {
+        return u32::MAX;
+    };
     let tid = crate::task::scheduler::current_tid();
 
     // Wait for connection to establish (blocking)
@@ -216,7 +256,7 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
     crate::net::poll();
 
     loop {
-        match connect_status(socket_id) {
+        match connect_status_for(socket_id, Some(my_port)) {
             ConnectStatus::Established => {
                 crate::serial_verbose_println!("TCP: connected socket {}", socket_id);
                 return socket_id;
@@ -234,22 +274,16 @@ pub fn connect(remote_ip: Ipv4Addr, remote_port: u16, timeout_ticks: u32) -> u32
                 Some(t) => t,
                 None => return u32::MAX,
             };
-            if let Some(tcb) = table.get_mut(socket_id as usize).and_then(Option::as_mut) {
-                tcb.waiting_tid = tid;
-            } else {
-                return u32::MAX;
+            match table.get_mut(socket_id as usize).and_then(Option::as_mut) {
+                Some(tcb) if tcb.local_port == my_port => tcb.waiting_tid = tid,
+                _ => return u32::MAX,
             }
         }
 
         let now = crate::arch::hal::timer_current_ticks();
         if now.wrapping_sub(start) >= timeout_ticks {
             crate::serial_verbose_println!("TCP: connect timeout");
-            let mut conns = stack.tcp.lock();
-            if let Some(table) = conns.as_mut() {
-                let slot_id = socket_id as usize;
-                remove_slot_hash(stack, table, slot_id);
-                table[slot_id] = None;
-            }
+            drop_slot_if_ours(stack, socket_id, my_port);
             return u32::MAX;
         }
 
@@ -877,4 +911,47 @@ pub fn shutdown_write(socket_id: u32) -> u32 {
     }
 
     0
+}
+
+/// KUnit hook: a recycled slot must never be reported as our connection.
+/// Returns `(own_status, foreign_status, slot_untouched)`.
+#[cfg(feature = "kunit")]
+pub(crate) fn kunit_slot_identity() -> Option<(ConnectStatus, ConnectStatus, bool)> {
+    let stack = &*namespace::current();
+    let (ip, rip) = (Ipv4Addr([10, 255, 0, 1]), Ipv4Addr([10, 255, 0, 2]));
+    // KUnit runs before the network stack is up: use a temporary table.
+    let temp = {
+        let mut conns = stack.tcp.lock();
+        if conns.is_none() {
+            let mut t = alloc::vec::Vec::new();
+            t.resize_with(MAX_CONNECTIONS, || None);
+            *conns = Some(t);
+            true
+        } else {
+            false
+        }
+    };
+    let slot = {
+        let mut conns = stack.tcp.lock();
+        let table = conns.as_mut()?;
+        let i = table.iter().rposition(|s| s.is_none())?;
+        let mut tcb = Tcb::new(ip, 61001, rip, 80);
+        tcb.state = TcpState::Established;
+        table[i] = Some(tcb);
+        i as u32
+    };
+    let own = connect_status_for(slot, Some(61001));
+    // Another caller started its connection on this slot after ours was reset.
+    let foreign = connect_status_for(slot, Some(61002));
+    let untouched = {
+        let mut conns = stack.tcp.lock();
+        let table = conns.as_mut()?;
+        let ok = table[slot as usize].as_ref().map(|t| t.local_port) == Some(61001);
+        table[slot as usize] = None;
+        ok
+    };
+    if temp {
+        *stack.tcp.lock() = None;
+    }
+    Some((own, foreign, untouched))
 }

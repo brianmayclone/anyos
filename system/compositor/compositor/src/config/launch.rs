@@ -77,5 +77,15 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
             }
         }
     }
+    // The helper reads per-user opt-in flags and exits without opening a window.
+    let mut home = [0u8; 512];
+    let home_len = process::gethomedir(process::getuid(), &mut home) as usize;
+    if let Some(home) = home.get(..home_len).and_then(|b| core::str::from_utf8(b).ok()) {
+        let definitions = alloc::format!("{}/.config/anysonar/shares.json", home.trim_end_matches('/'));
+        if anyos_std::fs::stat(&definitions, &mut [0; 7]) == 0 {
+            let tid = process::spawn("/Applications/anysonar.app", "anysonar --reconnect");
+            if tid != 0 && tid < 0x8000_0000 { tids.push(tid); }
+        }
+    }
     tids
 }

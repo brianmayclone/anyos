@@ -226,6 +226,30 @@ pub fn get_ipv6_config(buf: &mut [u8; 80]) -> u32 {
     syscall2(SYS_NET_CONFIG, 10, buf.as_mut_ptr() as u64)
 }
 
+/// IPv6 neighbor cache entry. The current ABI has no interface, age or state;
+/// an entry is a candidate, not proof that a host is currently reachable.
+#[derive(Clone, Copy, Debug)]
+pub struct NdpEntry {
+    pub ip: [u8; 16],
+    pub mac: [u8; 6],
+    pub age_ms: u32,
+    pub interface: u16,
+}
+
+/// Bounded snapshot of up to 32 IPv6 neighbors (NET_CONFIG operation 12).
+pub fn ndp_table() -> alloc::vec::Vec<NdpEntry> {
+    let mut buf = [0u8; 32 * 28];
+    let count = syscall2(SYS_NET_CONFIG, 12, buf.as_mut_ptr() as u64);
+    let mut entries = alloc::vec::Vec::new();
+    if count == u32::MAX { return entries; }
+    for row in buf.chunks_exact(28).take((count as usize).min(32)) {
+        let mut ip = [0; 16]; ip.copy_from_slice(&row[..16]);
+        let mut mac = [0; 6]; mac.copy_from_slice(&row[16..22]);
+        entries.push(NdpEntry { ip, mac, age_ms: u32::from_le_bytes([row[22],row[23],row[24],row[25]]), interface: u16::from_le_bytes([row[26],row[27]]) });
+    }
+    entries
+}
+
 /// Get ARP table. Each entry 12 bytes: [ip:4, mac:6, pad:2]. Returns count.
 pub fn arp(buf: &mut [u8]) -> u32 {
     syscall2(SYS_NET_ARP, buf.as_mut_ptr() as u64, buf.len() as u64)
@@ -242,12 +266,27 @@ pub struct TraceHop {
     pub rtt_us: u32,
 }
 
+/// Transports of [`trace_probe_with`].
+pub const TRACE_ICMP: u8 = 0;
+/// UDP to a high port; the target answers "port unreachable".
+pub const TRACE_UDP: u8 = 1;
+/// TCP SYN to port 443 / 80; SYN-ACK and RST both count as reached.
+pub const TRACE_TCP_443: u8 = 2;
+pub const TRACE_TCP_80: u8 = 3;
+
 /// Send one ICMP echo with the given TTL (traceroute probe).
 /// `seq` must be unique among probes in flight. Returns None on timeout.
 pub fn trace_probe(ip: &[u8; 4], ttl: u8, seq: u16, timeout_ms: u32) -> Option<TraceHop> {
+    trace_probe_with(ip, ttl, seq, timeout_ms, TRACE_ICMP)
+}
+
+/// Traceroute probe over the given transport (`TRACE_*`). Older kernels
+/// ignore the transport and send ICMP.
+pub fn trace_probe_with(ip: &[u8; 4], ttl: u8, seq: u16, timeout_ms: u32, proto: u8) -> Option<TraceHop> {
     let mut buf = [0u8; 12];
     buf[0..4].copy_from_slice(ip);
     buf[4] = ttl;
+    buf[5] = proto;
     buf[6..8].copy_from_slice(&seq.to_le_bytes());
     buf[8..12].copy_from_slice(&timeout_ms.to_le_bytes());
     if syscall2(SYS_NET_CONFIG, 22, buf.as_mut_ptr() as u64) != 0 {
@@ -1015,4 +1054,42 @@ pub fn smb_dfs(ip: [u8; 4], path: &str, response: &mut [u8]) -> Option<usize> {
     let n = syscall4(SYS_SMB_DFS, request.as_ptr() as u64, (4 + path.len()) as u64,
                      response.as_mut_ptr() as u64, response.len() as u64) as usize;
     (n >= 8 && n <= response.len() && n <= 65536).then_some(n)
+}
+
+/// Explicit IPv6 interface operations. Interface 1 is the active physical
+/// backend, 2 loopback. Unsupported IDs fail instead of selecting another link.
+fn ipv6_scoped(op:u32, ip:&[u8;16], interface:u32, timeout:u32, port:u16, source:u16, data:&[u8]) -> u32 {
+    let mut p=[0u8;40]; p[..16].copy_from_slice(ip);
+    p[16..20].copy_from_slice(&interface.to_le_bytes()); p[20..24].copy_from_slice(&timeout.to_le_bytes());
+    p[24..26].copy_from_slice(&port.to_le_bytes()); p[26..28].copy_from_slice(&source.to_le_bytes());
+    p[28..32].copy_from_slice(&(data.len() as u32).to_le_bytes()); p[32..40].copy_from_slice(&(data.as_ptr() as u64).to_le_bytes());
+    syscall2(SYS_NET_CONFIG,op as u64,p.as_mut_ptr() as u64)
+}
+pub fn ping6_scoped(ip:&[u8;16], interface:u32, seq:u16, timeout_ms:u32) -> u32 { ipv6_scoped(29,ip,interface,timeout_ms,seq,0,&[]) }
+pub fn tcp_connect_v6_scoped(ip:&[u8;16], interface:u32, port:u16, timeout_ms:u32) -> u32 { ipv6_scoped(30,ip,interface,timeout_ms,port,0,&[]) }
+pub fn udp_sendto_v6_scoped(ip:&[u8;16], interface:u32, dst:u16, src:u16, data:&[u8]) -> u32 { ipv6_scoped(31,ip,interface,64,dst,src,data) }
+/// Header: IPv6 source[16], source port:u16le, length:u16le, interface:u32le.
+pub fn udp_recvfrom_v6_scoped(port:u16, interface:u32, buf:&mut[u8]) -> u32 {
+    if buf.len() < 24 || buf.len() > u16::MAX as usize { return u32::MAX; }
+    let mut p=[0u8;16]; p[..2].copy_from_slice(&port.to_le_bytes()); p[2..4].copy_from_slice(&(buf.len() as u16).to_le_bytes());
+    p[4..8].copy_from_slice(&interface.to_le_bytes()); p[8..16].copy_from_slice(&(buf.as_mut_ptr() as u64).to_le_bytes());
+    syscall2(SYS_NET_CONFIG,32,p.as_mut_ptr() as u64)
+}
+
+#[derive(Clone,Copy,Debug)]
+pub struct TraceHop6 {pub from:[u8;16],pub kind:u8,pub rtt_us:u32}
+/// One ICMPv6 hop-limit probe, private to the calling task, bounded by the kernel.
+pub fn trace_probe_v6(ip:&[u8;16], interface:u32, hop:u8, sequence:u16, timeout_ms:u32) -> Option<TraceHop6> {
+    let mut p=[0;32];p[..16].copy_from_slice(ip);p[16..20].copy_from_slice(&interface.to_le_bytes());p[20..24].copy_from_slice(&timeout_ms.to_le_bytes());p[24..26].copy_from_slice(&sequence.to_le_bytes());p[26]=hop;
+    if syscall2(SYS_NET_CONFIG,33,p.as_mut_ptr() as u64)!=0{return None;}
+    Some(TraceHop6{from:p[..16].try_into().ok()?,kind:p[16],rtt_us:u32::from_le_bytes(p[20..24].try_into().ok()?)})
+}
+
+pub fn udp_sendto_v6_hop(ip:&[u8;16],interface:u32,dst:u16,src:u16,data:&[u8],hop:u8)->u32{ipv6_scoped(31,ip,interface,hop.max(1) as u32,dst,src,data)}
+
+/// Accept an IPv6 TCP peer using the existing 24-byte native ABI.
+pub fn tcp_accept_v6(listener:u32)->(u32,[u8;16],u16){
+    let mut out=[0u8;24];
+    if syscall2(SYS_TCP_ACCEPT_V6,listener as u64,out.as_mut_ptr()as u64)!=0{return(u32::MAX,[0;16],0);}
+    (u32::from_le_bytes(out[..4].try_into().unwrap()),out[4..20].try_into().unwrap(),u16::from_le_bytes([out[20],out[21]]))
 }

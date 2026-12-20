@@ -32,6 +32,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_answer_for_other_owner_is_not_visible", run: test_trace_owner },
         TestCase { name: "trace_echo_reply_must_come_from_target", run: test_trace_reply_src },
         TestCase { name: "trace_unsolicited_answers_are_dropped", run: test_trace_unsolicited },
+        TestCase { name: "trace_icmp_matches_protocol_and_quoted_target", run: test_trace_icmp_transport },
+        TestCase { name: "trace_udp_probe_answers_match", run: test_trace_udp },
+        TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
+        TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
     ],
 };
 
@@ -165,4 +169,113 @@ fn test_trace_unsolicited(ctx: &mut TestContext) {
         trace::remove(trace::ID_BIT | (0x6000 + i));
     }
     ctx.expect_eq(trace::pending_for(uid), 0, "and released afterwards");
+}
+
+const OWN: Ipv4Addr = Ipv4Addr([10, 0, 0, 2]);
+
+/// ICMP error from a router or the target that quotes our probe: IP header
+/// plus the first 8 bytes of the UDP/TCP header.
+fn icmp_error(kind: u8, code: u8, proto: u8, l4: &[u8]) -> alloc::vec::Vec<u8> {
+    let mut v = alloc::vec![kind, code, 0, 0, 0, 0, 0, 0];
+    v.extend_from_slice(&[0x45, 0, 0, 52, 0, 0, 0x40, 0, 1, proto, 0, 0]);
+    v.extend_from_slice(&OWN.0);
+    v.extend_from_slice(&TARGET.0);
+    v.extend_from_slice(&l4[..8]);
+    v
+}
+
+fn test_trace_icmp_transport(ctx: &mut TestContext) {
+    use crate::net::ipv4::PROTO_ICMP;
+    let id = trace::PORT_BASE + 7;
+    let seq = 19u16;
+    let mut echo = [0u8; 8];
+    echo[4..6].copy_from_slice(&id.to_be_bytes());
+    echo[6..8].copy_from_slice(&seq.to_be_bytes());
+
+    // The source-port range overlaps the ICMP identifier range. An old
+    // ICMP reply or quote must never satisfy a new UDP or TCP probe.
+    for port in [None, Some(443)] {
+        trace::add_pending_l4(id, 13, seq, TARGET, port, 33450, 0);
+        echo[0] = 0;
+        trace::feed(TARGET, PROTO_ICMP, &echo);
+        ctx.expect_none(trace::take_kind(id, seq), "echo reply cannot satisfy an L4 probe");
+        echo[0] = 8;
+        trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_ICMP, &echo));
+        ctx.expect_none(trace::take_kind(id, seq), "echo quote cannot satisfy an L4 probe");
+        trace::remove(id);
+    }
+
+    trace::add_pending(id, 13, 1000, seq, TARGET);
+    let mut quote = icmp_error(11, 0, PROTO_ICMP, &echo);
+    quote[24..28].copy_from_slice(&HOP.0);
+    trace::feed(HOP, PROTO_ICMP, &quote);
+    ctx.expect_none(trace::take_kind(id, seq), "echo quote must name the probed target");
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_ICMP, &echo));
+    ctx.expect_true(trace::take_kind(id, seq) == Some((HOP, 1)), "matching echo quote is accepted");
+    trace::remove(id);
+}
+
+fn test_trace_udp(ctx: &mut TestContext) {
+    use crate::net::ipv4::{PROTO_ICMP, PROTO_UDP};
+    let id = trace::PORT_BASE + 5;
+    trace::add_pending_l4(id, 11, 7, TARGET, None, 33450, 0);
+    let probe = trace::packet(OWN, TARGET, None, id, 33450, 0);
+    let other = trace::packet(OWN, TARGET, None, id, 33451, 0);
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_UDP, &other));
+    ctx.expect_none(trace::take_kind(id, 7), "a quote with another destination port is ignored");
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_UDP, &probe));
+    ctx.expect_true(trace::take_kind(id, 7) == Some((HOP, 1)), "time exceeded of a router is delivered");
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(3, 3, PROTO_UDP, &probe));
+    ctx.expect_true(trace::take_kind(id, 7) == Some((HOP, 2)), "port unreachable from a router is no arrival");
+    trace::feed(TARGET, PROTO_ICMP, &icmp_error(3, 3, PROTO_UDP, &probe));
+    ctx.expect_true(trace::take_kind(id, 7) == Some((TARGET, 0)), "port unreachable from the target means reached");
+    trace::remove(id);
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_UDP, &probe));
+    ctx.expect_none(trace::take_kind(id, 7), "nothing is stored once the probe is gone");
+}
+
+fn test_trace_tcp(ctx: &mut TestContext) {
+    use crate::net::ipv4::{PROTO_ICMP, PROTO_TCP};
+    let id = trace::PORT_BASE + 6;
+    let isn = 0x1234_5678;
+    trace::add_pending_l4(id, 12, 8, TARGET, Some(443), 0, isn);
+    let probe = trace::packet(OWN, TARGET, Some(443), id, 0, isn);
+    let guessed = trace::packet(OWN, TARGET, Some(443), id, 0, isn ^ 1);
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_TCP, &guessed));
+    ctx.expect_none(trace::take_kind(id, 8), "a quote with another sequence number is ignored");
+    trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_TCP, &probe));
+    ctx.expect_true(trace::take_kind(id, 8) == Some((HOP, 1)), "time exceeded of a router is delivered");
+    trace::feed(TARGET, PROTO_ICMP, &icmp_error(3, 3, PROTO_TCP, &probe));
+    ctx.expect_true(trace::take_kind(id, 8) == Some((TARGET, 2)), "TCP port unreachable is an error, not proof of arrival");
+    let reply = |from_port: u16, ack: u32, flags: u8| {
+        let mut t = [0u8; 20];
+        t[0..2].copy_from_slice(&from_port.to_be_bytes());
+        t[2..4].copy_from_slice(&id.to_be_bytes());
+        t[8..12].copy_from_slice(&ack.to_be_bytes());
+        t[12] = 5 << 4;
+        t[13] = flags;
+        t
+    };
+    trace::feed(TARGET, PROTO_TCP, &reply(443, isn.wrapping_add(2), 0x12));
+    ctx.expect_none(trace::take_kind(id, 8), "a SYN-ACK with a wrong ack number is ignored");
+    trace::feed(HOP, PROTO_TCP, &reply(443, isn.wrapping_add(1), 0x12));
+    ctx.expect_none(trace::take_kind(id, 8), "a SYN-ACK from another host is ignored");
+    trace::feed(TARGET, PROTO_TCP, &reply(80, isn.wrapping_add(1), 0x12));
+    ctx.expect_none(trace::take_kind(id, 8), "a SYN-ACK from another port is ignored");
+    trace::feed(TARGET, PROTO_TCP, &reply(443, isn.wrapping_add(1), 0x14));
+    ctx.expect_true(trace::take_kind(id, 8) == Some((TARGET, 0)), "RST-ACK of the target means reached");
+    trace::feed(TARGET, PROTO_TCP, &reply(443, isn.wrapping_add(1), 0x12));
+    ctx.expect_true(trace::take_kind(id, 8) == Some((TARGET, 0)), "SYN-ACK of the target means reached too");
+    trace::remove(id);
+}
+
+fn test_tcp_slot_identity(ctx: &mut TestContext) {
+    use crate::net::tcp::connect::ConnectStatus;
+    let Some((own, foreign, untouched)) = crate::net::tcp::connect::kunit_slot_identity() else {
+        ctx.skip("no free TCP slot");
+        return;
+    };
+    ctx.expect_true(own == ConnectStatus::Established, "own connection is reported");
+    ctx.expect_true(foreign == ConnectStatus::Failed, "a recycled slot counts as failed");
+    ctx.expect_true(untouched, "the other connection is not removed");
 }

@@ -6,7 +6,7 @@ use crate::gfx::{rgb, Fb, FONT_BOLD, FONT_MONO, FONT_REG};
 use crate::page_diag::globe;
 use crate::page_sonar::header;
 use crate::ui::{self, Act, BtnStyle, Rect};
-use crate::{util, App};
+use crate::{geo, util, wan, App};
 use anyos_std::{format, String, Vec};
 
 const RATE_KEEP: usize = 90;
@@ -15,6 +15,7 @@ const RATE_KEEP: usize = 90;
 const C_REMOTE: u8 = 0;
 const C_PORT: u8 = 1;
 const C_STATE: u8 = 2;
+const C_LAND: u8 = 3;
 
 pub struct NetPage {
     info: Option<IfInfo>,
@@ -83,21 +84,27 @@ impl NetPage {
 
 pub fn draw(app: &mut App, area: Rect) {
     app.net.tick();
+    geo::ensure(&mut app.geo_pool);
     let body = header(app, area, "Mein Netzwerk", "Eigene Schnittstellen, öffentliche IP, Datenverkehr und aktive Verbindungen");
     let busy = diag::PUBLIC.lock().busy;
     let br = Rect::new(area.right() - 190, area.y + 6, 190, 38);
     ui::button(&mut app.ui, br, if busy { "Ermittle…" } else { "Öffentliche IP neu" }, Act::PublicIp, BtnStyle::Secondary, !busy);
+    ui::button(&mut app.ui, Rect::new(br.x - 8 - 150, br.y, 150, 38), "Länderdaten", Act::TraceSettings, BtnStyle::Secondary, true);
 
     let Some(info) = app.net.info.take() else { return };
     let t = app.ui.t;
 
     // Hero: globe + public identity.
-    let hero_h = 210;
+    let wan_in = wan::inputs();
+    let verdict = crate::wan_rules::evaluate(&wan_in);
+    let (verdict_text, verdict_col) = wan::describe(&wan_in, verdict);
+    let hero_h = 236;
     let hero = Rect::new(body.x, body.y, body.w, hero_h);
     ui::card(&mut app.ui, hero, "");
     {
         let fb = &mut app.ui.fb;
         let compact = hero.w < 900;
+        let verdict_y = hero.y + 164;
         let gr = if compact { 58.0 } else { 74.0 };
         let gcx = hero.x as f32 + if compact { 30.0 } else { 70.0 } + gr;
         let gcy = hero.y as f32 + hero_h as f32 / 2.0;
@@ -118,8 +125,16 @@ pub fn draw(app: &mut App, area: Rect) {
             (String::from("—"), ui::TEXT_DIM)
         };
         fb.text(x, hero.y + 48, 34, FONT_BOLD, pc, &pv);
+        // Country of the public IP, then where it came from.
+        let mut sx0 = x;
+        if let Ok(ip) = pip.parse::<core::net::IpAddr>() {
+            let w = geo::draw_tag(fb, x, hero.y + 92, ip, true, 260);
+            if w > 0 {
+                sx0 = x + w + 10;
+            }
+        }
         if !src.is_empty() {
-            fb.text(x, hero.y + 92, 11, FONT_REG, ui::TEXT_FAINT, &format!("ermittelt über {}", src));
+            fb.text(sx0, hero.y + 93, 11, FONT_REG, ui::TEXT_FAINT, &format!("{}ermittelt über {}", if sx0 > x { "· " } else { "" }, src));
         }
         let cfg = info.cfg;
         let link = cfg.link && cfg.ip != [0; 4];
@@ -128,11 +143,19 @@ pub fn draw(app: &mut App, area: Rect) {
         let ly = hero.y + 128;
         ui::pill(fb, lx, ly, if link { "LINK AKTIV" } else { "KEIN LINK" }, col);
         let w2 = Fb::text_w(if link { "LINK AKTIV" } else { "KEIN LINK" }, 11, FONT_BOLD) + 24;
+        let mut px = lx + w2;
         if !info.driver.is_empty() {
-            ui::pill(fb, lx + w2, ly, &format!("Treiber {}", info.driver), ui::CYAN);
+            let d = format!("Treiber {}", info.driver);
+            ui::pill(fb, px, ly, &d, ui::CYAN);
+            px += Fb::text_w(&d, 11, FONT_BOLD) + 24;
         }
-        fb.text(x, hero.y + 160, 11, FONT_BOLD, ui::TEXT_FAINT, "LOKALE IP / SUBNETZ");
-        fb.text(x, hero.y + 176, 16, FONT_MONO, ui::TEXT, &format!("{}/{}", util::ip_str(&cfg.ip), util::prefix_len(&cfg.mask)));
+        // Local address as a pill; the interface card has the details.
+        let local = format!("LAN {}/{}", util::ip_str(&cfg.ip), util::prefix_len(&cfg.mask));
+        let lw = Fb::text_w(&local, 11, FONT_BOLD) + 24;
+        let chart_x = (x + Fb::text_w(&pv, 34, FONT_BOLD).max(230) + 30).max(hero.x + hero.w / 2 + 40);
+        if px + lw < chart_x - 12 || hero.right() - 24 - chart_x <= 110 {
+            ui::pill(fb, px, ly, &local, ui::TEXT_DIM);
+        }
         // Traffic sparkline on the right side of the hero.
         let info_w = Fb::text_w(&pv, 34, FONT_BOLD).max(230);
         let sx = (x + info_w + 30).max(hero.x + hero.w / 2 + 40);
@@ -153,8 +176,44 @@ pub fn draw(app: &mut App, area: Rect) {
                 fb.text(sx + sw / 2, hero.y + 48, 15, FONT_BOLD, ui::VIOLET, &tx_s);
                 hero.y + 78
             };
-            let gr = Rect::new(sx, gy, sw, hero.bottom() - 22 - gy);
+            let gr = Rect::new(sx, gy, sw, verdict_y - 14 - gy);
             rate_chart(fb, gr, &app.net.rx_rate, &app.net.tx_rate);
+        }
+    }
+
+    // Access check: does the public IP belong to this connection?
+    {
+        let compact = hero.w < 900;
+        let gr = if compact { 58.0 } else { 74.0 };
+        let x = (hero.x as f32 + if compact { 30.0 } else { 70.0 } + 2.0 * gr + if compact { 44.0 } else { 60.0 }) as i32;
+        let y = hero.y + 176;
+        let router_busy = wan::ROUTER.lock().busy;
+        let home = wan::home_str();
+        // "Remember" only without a stronger reference; "forget" once set.
+        let (btn, act) = if !home.is_empty() {
+            (Some("Gemerktes Land vergessen"), Act::WanForget)
+        } else if wan_in.public_cc.is_some() && verdict == crate::wan_rules::Verdict::Unknown {
+            (Some("Als Anschlussland merken"), Act::WanRemember)
+        } else {
+            (None, Act::Noop)
+        };
+        let bw = btn.map(|b| Fb::text_w(b, 12, FONT_BOLD) + 28).unwrap_or(0);
+        let text = if verdict_text.is_empty() && router_busy { String::from("Frage den Router nach seiner WAN-Adresse…") } else { verdict_text };
+        let tw = hero.right() - 24 - x - if bw > 0 { bw + 12 } else { 0 };
+        if !text.is_empty() {
+            app.ui.fb.text(x, y - 12, 11, FONT_BOLD, ui::TEXT_FAINT, "ANSCHLUSS");
+            if let Some((b, bc)) = wan::badge(verdict) {
+                ui::pill(&mut app.ui.fb, x + Fb::text_w("ANSCHLUSS", 11, FONT_BOLD) + 12, y - 17, b, bc);
+            }
+            // Up to two lines; the second ends in an ellipsis if needed.
+            let lines = word_wrap(&text, tw);
+            for (i, l) in lines.iter().take(2).enumerate() {
+                let l = if i == 1 && lines.len() > 2 { format!("{} …", l) } else { l.clone() };
+                app.ui.fb.text_fit(x, y + 4 + i as i32 * 16, 12, FONT_REG, verdict_col, &l, tw);
+            }
+        }
+        if let Some(b) = btn {
+            ui::button(&mut app.ui, Rect::new(hero.right() - 24 - bw, y - 8, bw, 30), b, act, BtnStyle::Secondary, true);
         }
     }
 
@@ -258,17 +317,26 @@ pub fn draw(app: &mut App, area: Rect) {
         // Sort switches between title and count, when there is room.
         let sort = app.sorts[ui::SORT_CONNS as usize];
         let room = c3.w - 26 - Fb::text_w("AKTIVE VERBINDUNGEN", 12, FONT_BOLD) - nw - 18 - 24;
-        if room >= 140 {
+        if room >= 190 {
+            ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Ziel", C_REMOTE), ("Land", C_LAND), ("Port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
+        } else if room >= 140 {
             ui::sort_chips(&mut app.ui, c3.right() - 18 - nw - 16, c3.y + 14, &[("Ziel", C_REMOTE), ("Port", C_PORT), ("Status", C_STATE)], ui::SORT_CONNS, sort);
         }
+        let land = |cn: &anyos_std::net::TcpConnInfo| -> String {
+            match geo::country(core::net::IpAddr::V4(cn.remote_ip.into())) {
+                Some(c) => geo::name(c),
+                None => String::new(),
+            }
+        };
         ui::apply_sort(
             &mut conns,
             sort,
-            |cn, k| k == C_REMOTE && cn.remote_ip == [0; 4],
+            |cn, k| (k == C_REMOTE && cn.remote_ip == [0; 4]) || (k == C_LAND && land(cn).is_empty()),
             |a, b, k| match k {
                 C_REMOTE => (util::ip_u32(&a.remote_ip), a.remote_port).cmp(&(util::ip_u32(&b.remote_ip), b.remote_port)),
                 C_PORT => a.local_port.cmp(&b.local_port),
                 C_STATE => a.state.cmp(&b.state),
+                C_LAND => ui::cmp_ci(&land(a), &land(b)),
                 _ => core::cmp::Ordering::Equal,
             },
         );
@@ -297,14 +365,36 @@ pub fn draw(app: &mut App, area: Rect) {
         fb.text_fit(list.x + 26, y + 4, 13, FONT_MONO, ui::TEXT, &line1, text_w);
         let svc_s = if svc.is_empty() { String::new() } else { format!(" · {}", svc) };
         let sub = if listening { format!("lauscht{}", svc_s) } else { format!("lokal :{}{}", cn.local_port, svc_s) };
-        fb.text_fit(list.x + 26, y + 21, 11, FONT_REG, ui::TEXT_FAINT, &sub, text_w);
+        // Country of the remote end in front of the second line.
+        let tag_w = if listening { 0 } else { geo::draw_tag(fb, list.x + 26, y + 21, core::net::IpAddr::V4(cn.remote_ip.into()), false, text_w / 2) };
+        let sx = list.x + 26 + if tag_w > 0 { tag_w + 8 } else { 0 };
+        fb.text_fit(sx, y + 21, 11, FONT_REG, ui::TEXT_FAINT, &sub, text_w - (sx - list.x - 26));
         fb.text_right(list.right() - 16, y + 11, 11, FONT_BOLD, col, state);
     }
     if conns.is_empty() {
         fb.text_center(c.x + c.w / 2, c.y + c.h / 2 - 8, 12, FONT_REG, ui::TEXT_FAINT, "Keine offenen TCP-Verbindungen");
     }
     ui::scrollbar(fb, Rect::new(list.right() - 6, list.y, 4, list.h), conns.len(), visible, app.net.conn_scroll);
+    geo::draw_attribution(fb, c.x, c3.bottom() - 16, c.w);
     app.net.info = Some(info);
+}
+
+/// Word wrap for 12 px regular text.
+fn word_wrap(text: &str, w: i32) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let next = if line.is_empty() { String::from(word) } else { format!("{} {}", line, word) };
+        if !line.is_empty() && Fb::text_w(&next, 12, FONT_REG) > w {
+            out.push(core::mem::replace(&mut line, String::from(word)));
+        } else {
+            line = next;
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
 }
 
 fn tcp_state(s: u8) -> (&'static str, u32) {

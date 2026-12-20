@@ -14,6 +14,7 @@
 
 use crate::gfx::{self, rgb, Fb, FONT_BOLD, FONT_MONO, FONT_REG};
 use crate::netscan::Host;
+use crate::graph_routes::{Branch, Config};
 use crate::ports::{PortResult, Proto};
 use crate::ui::{self, Act, Rect, Ui};
 use crate::util;
@@ -22,9 +23,32 @@ use anyos_std::{format, String, Vec};
 #[derive(Clone, Copy, PartialEq)]
 pub enum Node {
     Me,
-    Net(u32),
-    Host([u8; 4]),
-    Port([u8; 4], u16, Proto),
+    Net((core::net::IpAddr, u8)),
+    Branch(Branch),
+    Host(core::net::IpAddr),
+    Port(core::net::IpAddr, u16, Proto),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Network((core::net::IpAddr, u8)),
+    Route(Branch),
+}
+
+impl Group {
+    fn node(self) -> Node {
+        match self {
+            Self::Network(key) => Node::Net(key),
+            Self::Route(branch) => Node::Branch(branch),
+        }
+    }
+
+    fn gateway(self) -> Option<core::net::IpAddr> {
+        match self {
+            Self::Route(Branch::Gateway(ip)) => Some(ip),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -202,10 +226,15 @@ pub struct Graph {
     pub pan_x: f32,
     pub pan_y: f32,
     pub flat: bool,
+    pub routes: bool,
     /// Graph area of the last frame (for input routing).
     pub rect: Option<Rect>,
     pub hover: Option<Node>,
-    pub selected: Option<[u8; 4]>,
+    pub selected: Option<core::net::IpAddr>,
+    /// Host hovered in the host list last frame (highlighted like a hover).
+    pub linked: Option<core::net::IpAddr>,
+    /// A host was picked in the graph: the list scrolls it into view.
+    pub reveal: bool,
     drag: Option<Drag>,
     last_input: u32,
     last_t: f32,
@@ -222,9 +251,12 @@ impl Graph {
             pan_x: 0.0,
             pan_y: 0.0,
             flat: false,
+            routes: false,
             rect: None,
             hover: None,
             selected: None,
+            linked: None,
+            reveal: false,
             drag: None,
             last_input: 0,
             last_t: 0.0,
@@ -352,6 +384,10 @@ impl Graph {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, hosts: &[Host], gen: u32, scanning: bool) {
+        let family=crate::address::Family::from_u32(util::VIEW_FAMILY.load(core::sync::atomic::Ordering::Acquire));
+        let filtered:Vec<Host>=hosts.iter().filter(|h|family.accepts(h.ip)).cloned().collect();
+        let grouped = if self.routes { filtered } else { crate::netscan::grouped(&filtered) };
+        let hosts=grouped.as_slice();
         self.rect = Some(r);
         let t = ui.t;
         let dt = (t - self.last_t).clamp(0.0, 0.2);
@@ -367,21 +403,34 @@ impl Graph {
         }
 
         // ── Layout ──────────────────────────────────────────────────────
-        let own = util::net_cfg().ip;
-        let mut nets: Vec<(u32, Vec<usize>)> = Vec::new();
+        let cfg = util::net_cfg();
+        let own = cfg.ip;
+        let cfg6 = if self.routes { util::net_cfg6() } else { util::NetCfg6::default() };
+        let route_config = Config {
+            ip4: cfg.ip, mask4: cfg.mask, gw4: cfg.gw,
+            ip6: cfg6.global, prefix6: cfg6.prefix, link6: cfg6.link_local, gw6: cfg6.gateway,
+        };
+        let mut nets: Vec<(Group, Vec<usize>)> = Vec::new();
         for (i, h) in hosts.iter().enumerate() {
             if !(h.alive || !h.ports.is_empty()) {
                 continue;
             }
-            let key = util::ip_u32(&h.ip) & 0xFFFF_FF00;
+            let key = if self.routes {
+                Group::Route(route_config.branch(h.ip))
+            } else {
+                Group::Network(util::graph_net(h.ip))
+            };
             match nets.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, v)) => v.push(i),
                 None => nets.push((key, alloc::vec![i])),
             }
         }
         nets.sort_by_key(|(k, _)| *k);
-        let multi = nets.len() > 1;
-        let n_nets = nets.len();
+        let n_nets = if self.routes {
+            nets.iter().filter(|(key, _)| *key != Group::Route(Branch::Direct)).count()
+        } else { nets.len() };
+        let multi = if self.routes { n_nets != 0 } else { n_nets > 1 };
+        let has_hub = |key| multi && key != Group::Route(Branch::Direct);
         let rc = if multi { (1.1 / gfx::sqrt(n_nets as f32)).clamp(0.28, 0.62) } else { 1.0 };
         let hub_r = 1.35;
         let ext = if multi { hub_r + rc } else { 1.0 } * 1.12;
@@ -396,22 +445,25 @@ impl Graph {
         }
         let mut hubs: Vec<V3> = Vec::new();
         let mut hp: Vec<HostPos> = Vec::new();
-        for (k, (_, list)) in nets.iter().enumerate() {
-            let hub = if !multi {
+        let mut hub_index = 0;
+        for (k, (key, list)) in nets.iter().enumerate() {
+            let hub = if !has_hub(*key) {
                 V3::ZERO
             } else if self.flat {
-                ring_pt(k, n_nets).mul(hub_r)
+                ring_pt(hub_index, n_nets).mul(hub_r)
             } else {
-                fib(k, n_nets).mul(hub_r)
+                fib(hub_index, n_nets).mul(hub_r)
             };
+            if has_hub(*key) { hub_index += 1; }
             hubs.push(hub);
+            let rc = if self.routes && !has_hub(*key) { 0.88 } else { rc };
             let m = list.len();
             let base = rc * (1.0 / gfx::sqrt(m as f32)).clamp(0.10, 0.42);
             for (j, &hi) in list.iter().enumerate() {
                 let h = &hosts[hi];
                 let mut off = if self.flat {
                     vogel(j, m)
-                } else if m == 1 && multi {
+                } else if m == 1 && has_hub(*key) {
                     let l = hub.len().max(0.001);
                     hub.mul(1.0 / l)
                 } else {
@@ -419,7 +471,11 @@ impl Graph {
                 };
                 off = off.mul(rc);
                 let age = now.wrapping_sub(h.found_at);
-                let pos = hub.add(off.mul(ease(age as f32 / 900.0)));
+                let pos = if key.gateway() == Some(h.ip) {
+                    hub
+                } else {
+                    hub.add(off.mul(ease(age as f32 / 900.0)))
+                };
                 let np = h.ports.len();
                 let rp = (base * (0.75 + 0.1 * gfx::sqrt(np as f32))).min(rc * 0.55);
                 let ports = h
@@ -489,9 +545,10 @@ impl Graph {
 
         // ── Edges ───────────────────────────────────────────────────────
         for (k, hpj) in hub_p.iter().enumerate() {
-            if multi {
+            if has_hub(nets[k].0) {
                 if let Some((a0, b0, a1, b1)) = clip_seg(&r, me.x, me.y, hpj.x, hpj.y) {
-                    fb.line(a0, b0, a1, b1, 1.4, ui::TEAL, (60.0 + 90.0 * hpj.near) as u32, true);
+                    let color = if matches!(nets[k].0, Group::Route(Branch::Unknown(_))) { ui::TEXT_FAINT } else { ui::TEAL };
+                    fb.line(a0, b0, a1, b1, 1.4, color, (60.0 + 90.0 * hpj.near) as u32, true);
                 }
             }
             // Mesh between neighbouring hosts of this network.
@@ -501,9 +558,12 @@ impl Graph {
             for (a, &ia) in members.iter().enumerate() {
                 let pa = host_p[ia];
                 // Spoke to the hub.
-                if let Some((a0, b0, a1, b1)) = clip_seg(&r, hpj.x, hpj.y, pa.x, pa.y) {
-                    fb.line1(a0, b0, a1, b1, ui::CYAN, (14.0 + 40.0 * pa.near) as u32);
+                if nets[k].0.gateway() != Some(hosts[hp[ia].idx].ip) {
+                    if let Some((a0, b0, a1, b1)) = clip_seg(&r, hpj.x, hpj.y, pa.x, pa.y) {
+                        fb.line1(a0, b0, a1, b1, ui::CYAN, (14.0 + 40.0 * pa.near) as u32);
+                    }
                 }
+                if self.routes { continue; }
                 for step in [1usize, 5, 8, 13] {
                     let b = a + step;
                     if b >= m {
@@ -530,7 +590,7 @@ impl Graph {
                 }
                 // Discovery pulse travelling from "Du" to the new port.
                 let age = now.wrapping_sub(host.ports[q].found_at);
-                if age < 1600 {
+                if age < 1600 && !self.routes {
                     let s = age as f32 / 1600.0;
                     let x = me.x + (pq.x - me.x) * s;
                     let y = me.y + (pq.y - me.y) * s;
@@ -547,8 +607,11 @@ impl Graph {
             Port(usize, usize),
         }
         let mut items: Vec<(f32, Item)> = Vec::new();
-        if multi {
-            for k in 0..hub_p.len() {
+        let scanned_gateway = |key: Group, list: &[usize]| {
+            key.gateway().map(|ip| list.iter().any(|&i| hosts[i].ip == ip)).unwrap_or(false)
+        };
+        for (k, (key, list)) in nets.iter().enumerate() {
+            if has_hub(*key) && !scanned_gateway(*key, list) {
                 items.push((hub_p[k].near, Item::Hub(k)));
             }
         }
@@ -562,6 +625,7 @@ impl Graph {
         let zs = gfx::sqrt(self.zoom).min(3.0);
         let sel = self.selected;
         let hov = self.hover;
+        let linked = self.linked.take();
         for (_, it) in items.iter() {
             match *it {
                 Item::Hub(k) => {
@@ -570,10 +634,11 @@ impl Graph {
                         continue;
                     }
                     let rr = 8.0 * p.f * zs;
-                    fb.glow(p.x, p.y, rr * 3.0, ui::TEAL, 0.5 + 0.2 * gfx::sin(t * 2.0 + k as f32));
-                    fb.ring(p.x, p.y, rr, 2.0, ui::TEAL, 230);
+                    let color = if matches!(nets[k].0, Group::Route(Branch::Unknown(_))) { ui::TEXT_DIM } else { ui::TEAL };
+                    fb.glow(p.x, p.y, rr * 3.0, color, 0.5 + 0.2 * gfx::sin(t * 2.0 + k as f32));
+                    fb.ring(p.x, p.y, rr, 2.0, color, 230);
                     fb.disc(p.x, p.y, rr * 0.45, rgb(200, 255, 240), 240);
-                    self.pts.push(Pt { node: Node::Net(nets[k].0), x: p.x, y: p.y, r: rr });
+                    self.pts.push(Pt { node: nets[k].0.node(), x: p.x, y: p.y, r: rr });
                 }
                 Item::Host(i) => {
                     let p = host_p[i];
@@ -582,20 +647,32 @@ impl Graph {
                     }
                     let host = &hosts[hp[i].idx];
                     let np = host.ports.len();
-                    let base = if np > 0 { 3.6 + (np.min(12) as f32) * 0.35 } else { 2.6 };
+                    let gateway = nets[hp[i].hub].0.gateway() == Some(host.ip);
+                    let base = if gateway { 8.0 } else if np > 0 { 3.6 + (np.min(12) as f32) * 0.35 } else { 2.6 };
                     let rr = base * p.f * zs;
                     let a = (90.0 + 165.0 * p.near) as u32;
-                    let is_self = host.ip == own;
-                    let col = if is_self { ui::TEAL } else if np > 0 { rgb(150, 230, 255) } else { ui::CYAN_DIM };
+                    let is_self = host.ip == core::net::IpAddr::from(own);
+                    let col = if gateway || is_self { ui::TEAL } else if np > 0 { rgb(150, 230, 255) } else { ui::CYAN_DIM };
                     if np > 0 || is_self {
                         fb.glow(p.x, p.y, rr * 3.2, ui::CYAN, 0.25 + 0.45 * p.near);
                     }
                     fb.disc(p.x, p.y, rr, col, a);
+                    if gateway { fb.ring(p.x, p.y, rr + 3.0, 2.0, ui::TEAL, 230); }
                     if host.ports.iter().any(risky) {
                         fb.ring(p.x, p.y, rr + 3.0, 1.5, ui::ORANGE, a);
                     }
-                    let hot = sel == Some(host.ip) || hov == Some(Node::Host(host.ip));
-                    if hot {
+                    let hot = hov == Some(Node::Host(host.ip)) || linked == Some(host.ip);
+                    if sel == Some(host.ip) {
+                        // Target lock: ring plus corner brackets.
+                        let sp = (t * 1.2) % 1.0;
+                        fb.ring(p.x, p.y, rr + 6.0, 1.6, ui::TEXT, 230);
+                        fb.ring(p.x, p.y, rr + 6.0 + sp * 14.0, 1.2, ui::CYAN, ((1.0 - sp) * 200.0) as u32);
+                        let br = rr + 14.0;
+                        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                            fb.line(p.x + sx * br, p.y + sy * br, p.x + sx * (br - 6.0), p.y + sy * br, 1.4, rgb(200, 250, 255), 230, false);
+                            fb.line(p.x + sx * br, p.y + sy * br, p.x + sx * br, p.y + sy * (br - 6.0), 1.4, rgb(200, 250, 255), 230, false);
+                        }
+                    } else if hot {
                         let pulse = 0.5 + 0.5 * gfx::sin(t * 5.0);
                         fb.ring(p.x, p.y, rr + 6.0 + pulse * 3.0, 1.6, ui::TEXT, 220);
                     }
@@ -617,10 +694,10 @@ impl Graph {
                     } else {
                         fb.disc(p.x, p.y, rr, c, a);
                     }
-                    if hov == Some(Node::Port(host.ip, pr.port, pr.proto)) {
+                    if hov == Some(Node::Port(pr.address, pr.port, pr.proto)) {
                         fb.ring(p.x, p.y, rr + 4.0, 1.4, ui::TEXT, 230);
                     }
-                    self.pts.push(Pt { node: Node::Port(host.ip, pr.port, pr.proto), x: p.x, y: p.y, r: rr });
+                    self.pts.push(Pt { node: Node::Port(pr.address, pr.port, pr.proto), x: p.x, y: p.y, r: rr });
                 }
             }
         }
@@ -648,11 +725,15 @@ impl Graph {
             y: me.y,
             r: 14.0,
             text: String::from("Du"),
-            sub: if multi { util::ip_str(&own) } else { format!("{} · {}", util::ip_str(&own), net_label(nets.first().map(|n| n.0))) },
+            sub: if multi || self.routes { util::ip_str(&own) } else {
+                let key = nets.first().and_then(|n| match n.0 { Group::Network(key) => Some(key), _ => None });
+                format!("{} · {}", util::ip_str(&own), net_label(key))
+            },
             color: ui::TEXT,
         });
         if multi {
             for (k, (key, list)) in nets.iter().enumerate() {
+                if !has_hub(*key) || scanned_gateway(*key, list) { continue; }
                 let p = hub_p[k];
                 let open: usize = list.iter().map(|&i| hosts[i].ports.len()).sum();
                 labels.push(Label {
@@ -660,9 +741,16 @@ impl Graph {
                     x: p.x,
                     y: p.y,
                     r: 10.0,
-                    text: net_label(Some(*key)),
-                    sub: format!("{} {} · {} offen", list.len(), if list.len() == 1 { "Host" } else { "Hosts" }, open),
-                    color: ui::TEAL,
+                    text: match key {
+                        Group::Network(key) => net_label(Some(*key)),
+                        Group::Route(branch) => branch_title(*branch),
+                    },
+                    sub: match key {
+                        Group::Route(Branch::Gateway(_)) => format!("Standard-Gateway · {} Hosts", list.len()),
+                        Group::Route(Branch::Unknown(_)) => format!("{} Hosts · Pfad unbekannt", list.len()),
+                        _ => format!("{} {} · {} offen", list.len(), if list.len() == 1 { "Host" } else { "Hosts" }, open),
+                    },
+                    color: if matches!(key, Group::Route(Branch::Unknown(_))) { ui::TEXT_DIM } else { ui::TEAL },
                 });
             }
         }
@@ -671,26 +759,27 @@ impl Graph {
             let host = &hosts[h.idx];
             let p = host_p[i];
             let hot = sel == Some(host.ip) || hov == Some(Node::Host(host.ip));
-            if !hot && p.near < 0.32 {
+            let gateway = nets[h.hub].0.gateway() == Some(host.ip);
+            if !gateway && !hot && p.near < 0.32 {
                 continue;
             }
             let np = host.ports.len();
-            let mut prio = 300 + 10 * np.min(20) as i32 + (p.near * 100.0) as i32;
+            let mut prio = (if gateway { 850 } else { 300 }) + 10 * np.min(20) as i32 + (p.near * 100.0) as i32;
             if hot {
                 prio += 2000;
             }
-            let sub = if !host.name.is_empty() {
-                if np > 0 { format!("{} · {} offen", util::ip_str(&host.ip), np) } else { util::ip_str(&host.ip) }
+            let sub = if gateway { format!("Standard-Gateway · {} offen", np) } else if !host.name.is_empty() {
+                if np > 0 { format!("{} · {} offen", format!("{}", host.ip), np) } else { format!("{}", host.ip) }
             } else if np > 0 {
                 format!("{} offen", np)
             } else {
                 String::new()
             };
-            labels.push(Label { prio, x: p.x, y: p.y, r: 6.0 * p.f * zs, text: host.title(), sub, color: if np > 0 { ui::TEXT } else { ui::TEXT_DIM } });
+            labels.push(Label { prio, x: p.x, y: p.y, r: 6.0 * p.f * zs, text: if gateway { format!("{}", host.ip) } else { host.title() }, sub, color: if gateway { ui::TEAL } else if np > 0 { ui::TEXT } else { ui::TEXT_DIM } });
             if show_ports || hot {
                 for (q, pr) in host.ports.iter().enumerate() {
                     let pp = port_p[i][q];
-                    let phot = hov == Some(Node::Port(host.ip, pr.port, pr.proto));
+                    let phot = hov == Some(Node::Port(pr.address, pr.port, pr.proto));
                     if !hot && !phot && pp.near < 0.4 {
                         continue;
                     }
@@ -715,6 +804,9 @@ impl Graph {
         let mut placed: Vec<Rect> = Vec::new();
         // Keep the overlay controls free.
         placed.push(Rect::new(r.right() - 330, r.y, 330, 44));
+        if self.routes {
+            placed.push(Rect::new(r.x, r.y, r.w, 24));
+        }
         placed.push(Rect::new(r.x, r.bottom() - 30, r.w, 30));
         let mut shown = 0;
         for (n, l) in labels.iter().enumerate() {
@@ -755,7 +847,7 @@ impl Graph {
             return;
         }
         let mut lines: Vec<(String, u32, u16, u32)> = Vec::new();
-        let host_of = |ip: [u8; 4]| hosts.iter().find(|h| h.ip == ip);
+        let host_of = |ip: core::net::IpAddr| hosts.iter().find(|h| h.ip == ip);
         match node {
             Node::Me => {
                 let cfg = util::net_cfg();
@@ -765,16 +857,26 @@ impl Graph {
                 lines.push((String::from(if util::is_root() { "Läuft als root" } else { "Läuft als Benutzer" }), ui::TEXT_FAINT, 11, FONT_REG));
             }
             Node::Net(key) => {
-                let list: Vec<&Host> = hosts.iter().filter(|h| (h.alive || !h.ports.is_empty()) && util::ip_u32(&h.ip) & 0xFFFF_FF00 == key).collect();
+                let list: Vec<&Host> = hosts.iter().filter(|h| (h.alive || !h.ports.is_empty()) && util::graph_net(h.ip) == key).collect();
                 let open: usize = list.iter().map(|h| h.ports.len()).sum();
                 lines.push((net_label(Some(key)), ui::TEAL, 14, FONT_BOLD));
                 lines.push((format!("{} aktive Hosts · {} offene Ports", list.len(), open), ui::TEXT, 12, FONT_REG));
-                lines.push((String::from(if util::is_local(&util::u32_ip(key | 1)) { "Eigenes Netz" } else { "Fremdes Netz" }), ui::TEXT_DIM, 11, FONT_REG));
+                lines.push((String::from(if util::is_local_ip(key.0) { "Eigenes Netz" } else { "Fremdes Netz" }), ui::TEXT_DIM, 11, FONT_REG));
+            }
+            Node::Branch(branch) => {
+                lines.push((branch_title(branch), ui::TEAL, 14, FONT_BOLD));
+                let hint = match branch {
+                    Branch::Gateway(_) => "Standard-Gateway laut Netzkonfiguration",
+                    Branch::Unknown(_) => "Kein bekannter nächster Router",
+                    Branch::Direct => "Direkt im eigenen Netz",
+                };
+                lines.push((String::from(hint), ui::TEXT, 12, FONT_REG));
+                lines.push((String::from("Pfad abgeleitet · keine Traceroute-Messung"), ui::TEXT_DIM, 11, FONT_REG));
             }
             Node::Host(ip) => {
                 let Some(h) = host_of(ip) else { return };
                 lines.push((h.title(), ui::TEXT, 14, FONT_BOLD));
-                lines.push((util::ip_str(&h.ip), ui::CYAN, 13, FONT_MONO));
+                for address in hosts.iter().filter(|a|a.device_id==h.device_id){lines.push((format!("{} · {}",address.ip,if address.ip.is_ipv4(){"IPv4"}else{"IPv6"}),ui::CYAN,13,FONT_MONO));}
                 if !h.name.is_empty() && !h.name_src.is_empty() {
                     lines.push((format!("Name via {}", h.name_src), ui::TEXT_FAINT, 11, FONT_REG));
                 }
@@ -812,7 +914,7 @@ impl Graph {
                 let Some(p) = h.ports.iter().find(|p| p.port == port && p.proto == proto) else { return };
                 let c = port_color(p.port, &p.service);
                 lines.push((format!("{}/{} · {}", p.port, proto_str(p.proto), ui::or_dash(&p.service)), c, 14, FONT_BOLD));
-                lines.push((format!("{}  ({})", h.title(), util::ip_str(&h.ip)), ui::TEXT, 12, FONT_REG));
+                lines.push((format!("{}  ({})", h.title(), format!("{}", h.ip)), ui::TEXT, 12, FONT_REG));
                 if !p.banner.is_empty() {
                     lines.push((p.banner.clone(), ui::TEXT_DIM, 11, FONT_MONO));
                 }
@@ -867,12 +969,16 @@ impl Graph {
         // Top right: view toggle and zoom.
         let mut x = r.right() - 12;
         let y = r.y + 10;
-        let items: [(&str, Act, bool); 5] = [
+        let family=crate::address::Family::from_u32(util::VIEW_FAMILY.load(core::sync::atomic::Ordering::Acquire));
+        let filter=if family==crate::address::Family::Auto{"Alle"}else{family.label()};
+        let items: [(&str, Act, bool); 7] = [
+            (filter,Act::GraphFamily,false),
             ("Zentrieren", Act::GraphReset, false),
             ("+", Act::GraphZoom(1), false),
             ("-", Act::GraphZoom(-1), false),
             ("Flach", Act::GraphView(true), self.flat),
             ("3D", Act::GraphView(false), !self.flat),
+            ("Pfade", Act::GraphRoutes, self.routes),
         ];
         for (label, act, active) in items.iter() {
             let w = Fb::text_w(label, 12, FONT_BOLD) + 26;
@@ -907,9 +1013,17 @@ fn overlaps(a: &Rect, b: &Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
-fn net_label(key: Option<u32>) -> String {
+fn branch_title(branch: Branch) -> String {
+    match branch {
+        Branch::Direct => String::from("Direkt"),
+        Branch::Gateway(ip) => format!("{}", ip),
+        Branch::Unknown(v6) => String::from(if v6 { "IPv6-Pfad unbekannt" } else { "IPv4-Pfad unbekannt" }),
+    }
+}
+
+fn net_label(key: Option<(core::net::IpAddr, u8)>) -> String {
     match key {
-        Some(k) => format!("{}/24", util::ip_str(&util::u32_ip(k))),
+        Some(k) => format!("{}/{}", k.0, k.1),
         None => String::new(),
     }
 }

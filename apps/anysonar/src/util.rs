@@ -184,7 +184,7 @@ pub fn udp_exchange(
             let n = (n as usize).min(buf.len());
             let plen = (u16::from_le_bytes([buf[6], buf[7]]) as usize).min(n - 8);
             let payload = &buf[8..8 + plen];
-            if buf[0..4] == ip && accept(payload) {
+            if buf[0..4] == ip && u16::from_le_bytes([buf[4], buf[5]]) == dport && accept(payload) {
                 out = Some(payload.to_vec());
                 break;
             }
@@ -196,8 +196,8 @@ pub fn udp_exchange(
 
 // ── IPv4 ────────────────────────────────────────────────────────────────────
 
-pub fn ip_str(ip: &[u8; 4]) -> String {
-    format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+pub fn ip_str<T: Copy + Into<core::net::IpAddr>>(ip: &T) -> String {
+    format!("{}", (*ip).into())
 }
 
 pub fn mac_str(mac: &[u8; 6]) -> String {
@@ -246,7 +246,7 @@ pub fn resolve(host: &str) -> Option<[u8; 4]> {
         return Some(ip);
     }
     let mut out = [0u8; 4];
-    if anyos_std::net::dns(host, &mut out) == 0 && out != [0; 4] {
+    if lookup4(host, &mut out) == 0 && out != [0; 4] {
         Some(out)
     } else {
         None
@@ -401,12 +401,21 @@ pub fn date_label() -> String {
 
 /// Small bounded HTTP/1.0 client for local descriptors and the health probe.
 /// No redirects, cookies or credentials. Connect and receive have deadlines.
-pub fn http_get(ip: [u8;4], port: u16, host: &str, path: &str, limit: usize, timeout: u32,
+pub fn http_get(ip: impl Into<core::net::IpAddr>, port: u16, host: &str, path: &str, limit: usize, timeout: u32,
     run: &AtomicBool) -> Option<(u16,String)> {
+    http_request(ip.into(), port, host, "GET", path, "", "", limit, timeout, run)
+}
+
+/// `http_get` with method, extra header lines (each ending in CRLF) and a
+/// body, for the UPnP SOAP call.
+pub fn http_request(ip: core::net::IpAddr, port: u16, host: &str, method: &str, path: &str, headers: &str, body: &str,
+    limit: usize, timeout: u32, run: &AtomicBool) -> Option<(u16,String)> {
     if !run.load(Ordering::Relaxed) || host.bytes().chain(path.bytes()).any(|b| b<32 || b==127) { return None; }
-    let sock = anyos_std::net::tcp_connect(&ip,port,timeout);
+    let sock = connect_ip(ip,port,timeout);
     if sock==u32::MAX { return None; }
-    let request = format!("GET {} HTTP/1.0\r\nHost: {}:{}\r\nUser-Agent: anysonar/1.0\r\nConnection: close\r\n\r\n",path,host,port);
+    let host=if host.contains(':') && !host.starts_with('['){format!("[{}]",host)}else{String::from(host)};
+    let length=if body.is_empty() { String::new() } else { format!("Content-Length: {}\r\n",body.len()) };
+    let request = format!("{} {} HTTP/1.0\r\nHost: {}:{}\r\nUser-Agent: anysonar/1.0\r\nConnection: close\r\n{}{}\r\n{}",method,path,host,port,headers,length,body);
     let mut offset=0;
     while offset<request.len() && run.load(Ordering::Relaxed) {
         let n=anyos_std::net::tcp_send(sock,&request.as_bytes()[offset..]);
@@ -444,3 +453,250 @@ pub fn http_get(ip: [u8;4], port: u16, host: &str, path: &str, limit: usize, tim
     } else { decoded.push_str(body); }
     Some((status,decoded))
 }
+
+// DNS transport and requested address family are independent.
+fn via_dns6(host: &str, kind: u16) -> Option<core::net::IpAddr> {
+    let server = net_cfg6().dns;
+    if server == [0; 16] { return None; }
+    let answer = crate::dns::query_ip(server.into(), host, kind, 1500).ok()?;
+    if answer.rcode != 0 { return None; }
+    let mut owner = host.trim_end_matches('.');
+    for _ in 0..8 {
+        let record = answer.records.iter().find(|r| r.section == 0
+            && r.name.trim_end_matches('.').eq_ignore_ascii_case(owner)
+            && (r.rtype == kind || r.rtype == crate::dns::T_CNAME))?;
+        if record.rtype == kind { return record.data.parse().ok(); }
+        owner = record.data.trim_end_matches('.');
+    }
+    None
+}
+
+fn lookup6(host: &str, out: &mut [u8; 16]) -> u32 {
+    if let Some(core::net::IpAddr::V6(ip)) = via_dns6(host, crate::dns::T_AAAA) {
+        *out = ip.octets();
+        return 0;
+    }
+    if net_cfg().ip == [0; 4] { return u32::MAX; }
+    anyos_std::net::dns6(host, out)
+}
+
+fn lookup4(host: &str, out: &mut [u8; 4]) -> u32 {
+    if net_cfg().ip != [0; 4] && anyos_std::net::dns(host, out) == 0 { return 0; }
+    if let Some(core::net::IpAddr::V4(ip)) = via_dns6(host, crate::dns::T_A) {
+        *out = ip.octets();
+        return 0;
+    }
+    u32::MAX
+}
+
+pub fn resolve_target(host: &str) -> Result<crate::address::Target, String> {
+    use crate::address::Target;
+    use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let host = host.trim();
+    if let Ok(target) = Target::parse(host) {
+        validate_target(&target)?;
+        return Ok(target);
+    }
+    if host.contains(':') || host.contains('%') || host.contains('[') || host.contains(']') {
+        return Err(String::from("Ungültige IPv6-Zieladresse"));
+    }
+    // Without an IPv4 address, prefer AAAA even if the name also has A.
+    if net_cfg().ip == [0; 4] {
+        let mut v6 = [0; 16];
+        if lookup6(host, &mut v6) == 0 && v6 != [0; 16] {
+            let target = Target::parse(&format!("{}", Ipv6Addr::from(v6)))?;
+            validate_target(&target)?;
+            return Ok(target);
+        }
+    }
+    let mut v4 = [0; 4];
+    if lookup4(host, &mut v4) == 0 && v4 != [0; 4] {
+        return Ok(Target { ip: IpAddr::V4(Ipv4Addr::from(v4)), zone: None });
+    }
+    let mut v6 = [0; 16];
+    if lookup6(host, &mut v6) == 0 && v6 != [0; 16] {
+        let target = Target::parse(&format!("{}", Ipv6Addr::from(v6)))?;
+        validate_target(&target)?;
+        return Ok(target);
+    }
+    Err(format!("„{}“ konnte nicht aufgelöst werden", host))
+}
+
+pub fn connect_ip(ip: core::net::IpAddr, port: u16, timeout: u32) -> u32 {
+    match ip {
+        core::net::IpAddr::V4(ip) => anyos_std::net::tcp_connect(&ip.octets(), port, timeout),
+        core::net::IpAddr::V6(ip) => anyos_std::net::tcp_connect_v6_scoped(&ip.octets(), if ip.is_loopback() {2} else {1}, port, timeout),
+    }
+}
+
+pub fn ping_ip(ip: core::net::IpAddr, seq: u16, timeout_ms: u32) -> u32 {
+    let hz = anyos_std::sys::tick_hz().max(1);
+    let ticks = ((timeout_ms as u64 * hz as u64 / 1000).max(1)).min(u32::MAX as u64) as u32;
+    let rtt = match ip {
+        core::net::IpAddr::V4(ip) => anyos_std::net::ping(&ip.octets(), seq as u32, ticks),
+        core::net::IpAddr::V6(ip) => anyos_std::net::ping6_scoped(&ip.octets(), if ip.is_loopback() {2} else {1}, seq, timeout_ms),
+    };
+    if rtt == u32::MAX { rtt } else { ((rtt as u64 * 1_000_000 / hz as u64).max(300)).min(u32::MAX as u64 - 1) as u32 }
+}
+
+pub fn udp_exchange_ip(ip: core::net::IpAddr, dport: u16, pkt: &[u8], timeout_ms: u32,
+    accept: &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    if let core::net::IpAddr::V4(v4) = ip { return udp_exchange(v4.octets(), dport, pkt, timeout_ms, accept); }
+    let core::net::IpAddr::V6(v6) = ip else { return None };
+    let port = udp_open(timeout_ms.min(250).max(20))?;
+    let mut out = None;
+    if anyos_std::net::udp_sendto_v6_hop(&v6.octets(),if v6.is_loopback(){2}else{1},dport,port,pkt,if dport==5353{255}else{64}) != u32::MAX {
+        let end = now_ms().wrapping_add(timeout_ms);
+        let mut buf = alloc::vec![0u8; 4096];
+        while (end.wrapping_sub(now_ms()) as i32) > 0 {
+            let n = anyos_std::net::udp_recvfrom_v6_scoped(port, if v6.is_loopback(){2}else{1}, &mut buf);
+            if n == u32::MAX || n < 24 { continue; }
+            let n = (n as usize).min(buf.len());
+            let len = (u16::from_le_bytes([buf[18], buf[19]]) as usize).min(n - 24);
+            let payload = &buf[24..24+len];
+            if buf[..16] == v6.octets() && u16::from_le_bytes([buf[16], buf[17]]) == dport && accept(payload) {
+                out = Some(payload.to_vec()); break;
+            }
+        }
+    }
+    udp_close(port); out
+}
+
+pub fn is_local_ip(ip: core::net::IpAddr) -> bool {
+    match ip {
+        core::net::IpAddr::V4(ip) => is_local(&ip.octets()),
+        core::net::IpAddr::V6(ip) => {
+            if ip.is_loopback() { return true; }
+            if ip.is_unspecified() || ip.is_multicast() { return false; }
+            if ip.is_unicast_link_local() { return net_cfg6().link_local != [0;16]; }
+            let mut cfg = [0; 80];
+            if anyos_std::net::get_ipv6_config(&mut cfg) != 0 { return false; }
+            let mut own = [0; 16]; own.copy_from_slice(&cfg[16..32]);
+            own != [0; 16] && cfg[32] > 0 && crate::address::in_prefix(ip.into(), core::net::IpAddr::V6(own.into()), cfg[32])
+        }
+    }
+}
+
+pub fn check_scan_ip(ip: core::net::IpAddr) -> Result<(), String> {
+    validate_target(&target_for_ip(ip))?;
+    if is_root() || is_local_ip(ip) { Ok(()) }
+    else { Err(format!("{} liegt außerhalb deines konfigurierten Netzes – das darf nur root scannen", ip)) }
+}
+
+/// Graph grouping uses the configured local prefix. External addresses stay
+/// separate: an arbitrary /24 or /64 is not proof of a shared network.
+pub fn graph_net(ip: core::net::IpAddr) -> (core::net::IpAddr, u8) {
+    use core::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let cfg = net_cfg();
+            if is_local(&v4.octets()) && !v4.is_loopback() {
+                (IpAddr::from((u32::from(v4) & ip_u32(&cfg.mask)).to_be_bytes()), prefix_len(&cfg.mask) as u8)
+            } else { (ip, 32) }
+        }
+        IpAddr::V6(v6) => {
+            let mut cfg = [0; 80]; anyos_std::net::get_ipv6_config(&mut cfg);
+            if is_local_ip(ip) && cfg[32] > 0 && cfg[32] <= 128 && !v6.is_loopback() {
+                let mask = u128::MAX << (128 - cfg[32]);
+                (IpAddr::V6((u128::from(v6) & mask).into()), cfg[32])
+            } else { (ip, 128) }
+        }
+    }
+}
+
+
+/// Both A and AAAA candidates for multi-target scans. Literal family stays exact.
+pub fn resolve_all_targets(host: &str) -> Vec<crate::address::Target> {
+    use crate::address::Target;
+    use core::net::IpAddr;
+    if let Ok(t) = Target::parse(host) {
+        return if validate_target(&t).is_ok() { alloc::vec![t] } else { Vec::new() };
+    }
+    if host.contains(':') || host.contains('%') || host.contains('[') || host.contains(']') { return Vec::new(); }
+    let mut out = Vec::new();
+    let mut v4 = [0; 4];
+    if lookup4(host, &mut v4) == 0 {
+        let t = Target { ip: IpAddr::from(v4), zone: None };
+        if validate_target(&t).is_ok() { out.push(t); }
+    }
+    let mut v6 = [0; 16];
+    if lookup6(host, &mut v6) == 0 {
+        // Normalize mapped IPv4 through the same parser as explicit targets.
+        if let Ok(t) = Target::parse(&format!("{}", core::net::Ipv6Addr::from(v6))) {
+            if validate_target(&t).is_ok() && !out.contains(&t) { out.push(t); }
+        }
+    }
+    out
+}
+
+
+pub fn active_link() -> String {
+    let mut buf = [0u8; 1024];
+    let count = anyos_std::net::get_interfaces(&mut buf).min(8) as usize;
+    for row in buf.chunks_exact(128).take(count) {
+        if row[0] == 2 { continue; }
+        let n = (row[1] as usize).min(16);
+        if let Ok(name) = core::str::from_utf8(&row[2..2+n]) { return String::from(name); }
+    }
+    String::from("eth0")
+}
+
+
+#[derive(Clone, Copy, Default)]
+pub struct NetCfg6 {
+    pub link_local: [u8;16], pub global: [u8;16], pub prefix: u8,
+    pub gateway: [u8;16], pub dns: [u8;16],
+}
+pub fn net_cfg6() -> NetCfg6 {
+    let mut buf = [0;80];
+    if anyos_std::net::get_ipv6_config(&mut buf) != 0 { return NetCfg6::default(); }
+    let mut cfg = NetCfg6::default();
+    cfg.link_local.copy_from_slice(&buf[..16]); cfg.global.copy_from_slice(&buf[16..32]);
+    cfg.prefix=buf[32]; cfg.gateway.copy_from_slice(&buf[35..51]); cfg.dns.copy_from_slice(&buf[51..67]); cfg
+}
+
+
+pub fn target_for_ip(ip: core::net::IpAddr) -> crate::address::Target {
+    let zone = if matches!(ip,core::net::IpAddr::V6(ip) if ip.is_unicast_link_local()) { Some(active_link()) } else {None};
+    crate::address::Target {ip,zone}
+}
+pub fn validate_target(target: &crate::address::Target) -> Result<(),String> {
+    target.check_transport()?;
+    if let Some(zone) = &target.zone {
+        let expected = if target.ip.is_loopback() {String::from("lo")} else {active_link()};
+        let numeric = if target.ip.is_loopback() {"2"} else {"1"};
+        if zone != &expected && zone != numeric { return Err(format!("Schnittstelle {} hat keinen aktiven IPv6-Routingpfad",zone)); }
+    }
+    Ok(())
+}
+
+pub struct TraceReply {pub from:core::net::IpAddr,pub kind:u8,pub rtt_us:u32}
+pub fn trace_ip(ip:core::net::IpAddr,hop:u8,seq:u16,timeout:u32,transport:u8)->Option<TraceReply>{
+    match ip {
+        core::net::IpAddr::V4(ip)=>anyos_std::net::trace_probe_with(&ip.octets(),hop,seq,timeout,transport).map(|r|TraceReply{from:r.from.into(),kind:r.kind,rtt_us:r.rtt_us}),
+        core::net::IpAddr::V6(ip)=>anyos_std::net::trace_probe_v6(&ip.octets(),if ip.is_loopback(){2}else{1},hop,seq,timeout).map(|r|TraceReply{from:core::net::IpAddr::V6(r.from.into()),kind:r.kind,rtt_us:r.rtt_us}),
+    }
+}
+pub fn reverse_lookup(ip:core::net::IpAddr,timeout:u32)->Option<String>{
+    let cfg=net_cfg();let cfg6=net_cfg6();
+    let server=if cfg.dns!=[0;4]{core::net::IpAddr::from(cfg.dns)}else{core::net::IpAddr::V6(cfg6.dns.into())};
+    crate::dns::query_ip(server,&ip_str(&ip),crate::dns::T_PTR,timeout).ok()?.records.into_iter().find(|r|r.rtype==crate::dns::T_PTR&&r.section==0).map(|r|r.data)
+}
+
+pub static PING_FAMILY:AtomicU32=AtomicU32::new(0);
+pub static PORT_FAMILY:AtomicU32=AtomicU32::new(0);
+pub fn resolve_family(host:&str,family:crate::address::Family)->Result<crate::address::Target,String>{
+    use crate::address::{Family,Target};
+    if let Ok(target)=Target::parse(host){validate_target(&target)?;return if family.accepts(target.ip){Ok(target)}else{Err(format!("Ziel passt nicht zur gewählten Familie {}",family.label()))};}
+    if family==Family::Auto{return resolve_target(host);}
+    if host.contains(':')||host.contains('%')||host.contains('['){return Err(String::from("Ungültige Zieladresse"));}
+    let target=if family==Family::V4{
+        let mut ip=[0;4];if lookup4(host,&mut ip)!=0{return Err(String::from("Kein IPv4-Ziel auflösbar"));}Target{ip:core::net::IpAddr::from(ip),zone:None}
+    }else{
+        let mut ip=[0;16];if lookup6(host,&mut ip)!=0{return Err(String::from("Kein IPv6-Ziel auflösbar"));}Target::parse(&format!("{}",core::net::Ipv6Addr::from(ip)))?
+    };
+    validate_target(&target)?;
+    if !family.accepts(target.ip){return Err(String::from("DNS-Ergebnis passt nicht zur gewählten Familie"));}Ok(target)
+}
+
+pub static VIEW_FAMILY:AtomicU32=AtomicU32::new(0);

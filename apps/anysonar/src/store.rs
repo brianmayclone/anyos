@@ -55,9 +55,20 @@ pub fn init() {
                 anyos_std::fs::close(fd);
                 let parsed = core::str::from_utf8(&bytes).ok().and_then(|s| Value::parse(s).ok());
                 match parsed {
-                    Some(v)
-                        if bytes.len() <= MAX_BYTES && v["version"].as_i64() == Some(1) && v.as_object().is_some() =>
+                    Some(mut v)
+                        if bytes.len() <= MAX_BYTES && matches!(v["version"].as_i64(), Some(1 | 2)) && v.as_object().is_some() =>
                     {
+                        if v["version"].as_i64() == Some(1) {
+                            let backup = format!("{}.v1.bak", st.path);
+                            let old = anyos_std::fs::open(&backup, 0);
+                            let backed_up = if old != u32::MAX {
+                                let mut saved=Vec::new();let mut chunk=[0;4096];
+                                while saved.len()<=MAX_BYTES{let n=anyos_std::fs::read(old,&mut chunk);if n==0||n==u32::MAX{break;}saved.extend_from_slice(&chunk[..(n as usize).min(chunk.len())]);}
+                                anyos_std::fs::close(old);saved==bytes
+                            }else{anyos_std::fs::write_bytes(&backup,&bytes).is_ok() && anyos_std::fs::chmod(&backup,0o600)==0};
+                            if backed_up { migrate_v1(&mut v); st.dirty = true; }
+                            else { st.error = String::from("Migration nicht gesichert; Original bleibt erhalten"); }
+                        }
                         doc = v
                     }
                     _ => st.error = String::from("Gespeicherte Daten unlesbar; Original bleibt erhalten"),
@@ -68,8 +79,29 @@ pub fn init() {
     if st.path.is_empty() {
         st.error = String::from("Kein Benutzerordner: Daten werden nicht gespeichert");
     }
-    doc.set("version", 1i64.into());
+    if st.error.is_empty() { doc.set("version", 2i64.into()); }
     st.doc = Some(doc);
+}
+
+/// Add identity/address fields while retaining all legacy fields and history.
+pub fn migrate_v1(doc: &mut Value) {
+    if doc["version"].as_i64() != Some(1) { return; }
+    let mut nets = doc["networks"].clone();
+    let keys: Vec<String> = nets.as_object().map(|o| o.keys().map(String::from).collect()).unwrap_or_default();
+    for key in keys {
+        let mut net = nets[key.as_str()].clone();
+        let mut rows = net["devices"].as_array().cloned().unwrap_or_default();
+        for row in &mut rows {
+            if let Some(d) = Device::from_saved(row) {
+                let saved = d.saved();
+                row.set("device_id", format!("{}@{}", d.device_id, key).into());
+                row.set("addresses", saved["addresses"].clone());
+                row.set("link", saved["link"].clone());
+            }
+        }
+        net.set("devices", Value::Array(rows)); nets.set(&key, net);
+    }
+    doc.set("networks", nets); doc.set("version", 2i64.into());
 }
 
 /// Per-user config directory (created, mode 0700), or None without a home.
@@ -208,19 +240,15 @@ fn merge_book(doc: &mut Value, other: &Value) -> usize {
 }
 
 pub fn network_key(cfg: &NetCfg) -> String {
-    let gateway = anyos_std::net::arp_table_aged()
-        .into_iter()
-        .find(|e| e.ip == cfg.gw && e.mac != [0; 6] && e.mac != [255; 6] && e.age_ms < 30_000)
-        .map(|e| util::mac_str(&e.mac))
-        .unwrap_or_else(|| String::from("unbekannt"));
-    format!(
-        "{}/{}@{}#{}",
-        util::ip_str(&util::u32_ip(util::ip_u32(&cfg.ip) & util::ip_u32(&cfg.mask))),
-        util::prefix_len(&cfg.mask),
-        util::ip_str(&cfg.gw),
-        gateway
-    )
+    let gateway = anyos_std::net::arp_table_aged().into_iter()
+        .find(|e| e.ip == cfg.gw && e.mac != [0;6] && e.mac != [255;6] && e.age_ms < 30_000)
+        .map(|e| util::mac_str(&e.mac));
+    let cfg6 = util::net_cfg6();
+    let gateway6 = anyos_std::net::ndp_table().into_iter().find(|e| e.ip == cfg6.gateway && e.mac != [0;6] && e.mac[0] & 1 == 0).map(|e| util::mac_str(&e.mac));
+    let router = gateway.or(gateway6).unwrap_or_else(|| format!("unbestätigt:{}:{}",util::ip_str(&cfg.gw),core::net::Ipv6Addr::from(cfg6.gateway)));
+    format!("link:{}:{}@{}", util::active_link(), util::mac_str(&cfg.mac), router)
 }
+
 pub fn devices(cfg: &NetCfg) -> (Vec<Device>, bool) {
     devices_in(cfg, &network_key(cfg))
 }
@@ -229,13 +257,16 @@ pub fn devices_in(cfg: &NetCfg, key: &str) -> (Vec<Device>, bool) {
     let Some(doc) = st.doc.as_ref() else {
         return (Vec::new(), false);
     };
-    let net = &doc["networks"][key];
+    let legacy = format!("{}/{}@{}#", util::ip_str(&util::u32_ip(util::ip_u32(&cfg.ip) & util::ip_u32(&cfg.mask))), util::prefix_len(&cfg.mask), util::ip_str(&cfg.gw));
+    let old_key = doc["networks"].as_object().and_then(|o| o.keys().find(|k| k.starts_with(&legacy)));
+    let net = if doc["networks"][key].as_object().is_some() { &doc["networks"][key] }
+        else if let Some(old) = old_key { &doc["networks"][old] } else { &Value::Null };
     let baseline = net["baseline"].as_bool().unwrap_or(false);
     let mut out = Vec::new();
     if let Some(entries) = net["devices"].as_array() {
         for entry in entries.iter().take(1024) {
             if let Some(d) = Device::from_saved(entry) {
-                if util::ip_u32(&d.ip) & util::ip_u32(&cfg.mask) == util::ip_u32(&cfg.ip) & util::ip_u32(&cfg.mask) {
+                if key.starts_with("link:") || match d.ip { core::net::IpAddr::V4(ip) => util::ip_u32(&ip.octets()) & util::ip_u32(&cfg.mask) == util::ip_u32(&cfg.ip) & util::ip_u32(&cfg.mask), core::net::IpAddr::V6(_) => true } {
                     out.push(d);
                 }
             }
@@ -260,10 +291,15 @@ pub fn remember_in(key: &str, devices: &[Device], baseline: bool) {
         if nets.as_object().is_none() {
             nets = Value::new_object();
         }
-        // Limit saved networks rather than grow the state indefinitely.
-        if nets[key].as_object().is_none() && nets.as_object().map(|n| n.len()).unwrap_or(0) >= 16 {
-            st.error = String::from("Speicherlimit: höchstens 16 Netze");
-            return;
+        // Networks are kept in order of last use (the current one moves to
+        // the end); when the limit is reached the least recently used one
+        // is dropped instead of refusing to remember the current network.
+        if let Some(o) = nets.as_object_mut() {
+            o.remove(key);
+            while o.len() >= 16 {
+                let Some(oldest) = o.keys().next().map(String::from) else { break };
+                o.remove(&oldest);
+            }
         }
         nets.set(&key, net);
         doc.set("networks", nets);
@@ -345,7 +381,8 @@ fn read_activity(doc: &Value) -> Vec<Entry> {
     let mut out = Vec::new();
     for o in doc["activity"].as_array().into_iter().flatten().take(activity::KINDS.len() * activity::MAX_PER_KIND * 2) {
         let (Some(k), Some(at), Some(summary)) = (o["k"].as_str(), o["at"].as_str(), o["summary"].as_str()) else { continue };
-        if let Some(e) = activity::make(k, at, o["target"].as_str().unwrap_or(""), summary, o["detail"].as_str().unwrap_or("")) {
+        if let Some(mut e) = activity::make(k, at, o["target"].as_str().unwrap_or(""), summary, o["detail"].as_str().unwrap_or("")) {
+            e.network = activity::clamp(o["network"].as_str().unwrap_or(""), 512);
             out.push(e);
         }
     }
@@ -355,6 +392,7 @@ fn write_activity(doc: &mut Value, list: &[Entry]) {
     let mut a = Value::new_array();
     for e in list {
         let mut o = Value::new_object();
+        o.set("network",e.network.as_str().into());
         o.set("k", e.kind.into());
         o.set("at", e.at.as_str().into());
         o.set("target", e.target.as_str().into());
@@ -366,7 +404,8 @@ fn write_activity(doc: &mut Value, list: &[Entry]) {
 }
 /// Store one finished run of a function. Silently ignored when invalid.
 pub fn activity_add(kind: &str, target: &str, summary: &str, detail: &str) {
-    let Some(e) = activity::make(kind, &util::date_label(), target, summary, detail) else { return };
+    let Some(mut e) = activity::make(kind, &util::date_label(), target, summary, detail) else { return };
+    e.network=network_key(&util::net_cfg());
     let mut st = ST.lock();
     if let Some(doc) = st.doc.as_mut() {
         let mut list = read_activity(doc);
@@ -398,6 +437,7 @@ pub fn activity_clear(kind: &str) {
 /// settings are never touched. Also unions favorites and target history.
 /// Returns (networks, devices, skipped networks, new targets, new history entries).
 pub fn merge_state(other: &Value) -> (usize, usize, usize, usize, usize) {
+    if other["version"].as_i64().map(|version|version>2).unwrap_or(false){return (0,0,0,0,0);}
     let mut st = ST.lock();
     let Some(doc) = st.doc.as_mut() else { return (0, 0, 0, 0, 0) };
     let mut nets = doc["networks"].clone();
@@ -420,10 +460,21 @@ pub fn merge_state(other: &Value) -> (usize, usize, usize, usize, usize) {
                 // Only entries that load as a device are taken over.
                 let Some(parsed) = Device::from_saved(d) else { continue };
                 let mac = util::mac_str(&parsed.mac);
-                match devs.iter().position(|e| e["mac"].as_str() == Some(mac.as_str())) {
+                match devs.iter().position(|e| {
+                    if parsed.mac==[0;6] { e["device_id"].as_str()==Some(parsed.device_id.as_str()) }
+                    else { e["mac"].as_str()==Some(mac.as_str()) && e["link"].as_str().unwrap_or(parsed.link.as_str())==parsed.link }
+                }) {
                     Some(i) => {
                         if d["last"].as_str().unwrap_or("") > devs[i]["last"].as_str().unwrap_or("") {
-                            devs[i] = d.clone();
+                            let keep_id=devs[i]["device_id"].as_str().map(String::from);
+                            let mut merged=d.clone();
+                            if let Some(id)=keep_id{merged.set("device_id",id.into());}
+                            let mut addresses=devs[i]["addresses"].as_array().cloned().unwrap_or_default();
+                            for address in d["addresses"].as_array().into_iter().flatten(){
+                                if !addresses.iter().any(|old|old["target"].as_str()==address["target"].as_str()) && addresses.len()<crate::inventory::MAX_ADDRESSES{addresses.push(address.clone());}
+                            }
+                            if !addresses.is_empty(){merged.set("addresses",Value::Array(addresses));}
+                            devs[i] = merged;
                         }
                     }
                     None if devs.len() < 1024 => {
@@ -496,4 +547,10 @@ pub fn flush() {
         }
     }
     ST.lock().error = String::from("Speichern fehlgeschlagen – Benutzerordner prüfen");
+}
+
+/// Application-owned bounded sections share the normal atomic save worker.
+pub fn section(name: &str) -> Value { ST.lock().doc.as_ref().map(|d| d[name].clone()).unwrap_or(Value::Null) }
+pub fn set_section(name: &str, value: Value) {
+    let mut st=ST.lock(); if let Some(doc)=st.doc.as_mut() {doc.set(name,value);st.dirty=true;st.revision=st.revision.wrapping_add(1);}
 }

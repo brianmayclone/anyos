@@ -22,7 +22,13 @@ pub fn build(s: &State, runs: &[Run]) -> String {
     for n in &s.notes {
         out.push_str(&format!("- {}\n", redact_text(n)));
     }
-    out.push_str("\n## Schritte\n\n");
+    // Without addresses or countries: only whether traffic takes a detour.
+    if crate::wan::verdict().suspicious() {
+        out.push_str("- Die öffentliche IP gehört nicht zum Anschluss: vermutlich ist ein VPN oder Proxy aktiv (kann Latenz und Erreichbarkeit beeinflussen).\n");
+    }
+    out.push_str("\n## Adressfamilien\n\n");
+    out.push_str(&format!("{}\n{}\n",s.families[0].detail("IPv4"),s.families[1].detail("IPv6")));
+    out.push_str("\n## IPv4-Detailschritte\n\n");
     for (i, st) in s.steps.iter().enumerate() {
         out.push_str(&format!(
             "{}. {} – {}: {}\n",

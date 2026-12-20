@@ -18,6 +18,7 @@ pub const SO_RCVTIMEO: u32 = 2;
 
 /// A received UDP datagram with source address/port and payload.
 pub struct UdpDatagram {
+    pub interface: u32,
     pub src_ip: IpAddr,
     pub src_port: u16,
     pub data: Vec<u8>,
@@ -303,6 +304,7 @@ pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
                 cfg.queue.push_back(UdpDatagram {
+                    interface: 0,
                     src_ip: IpAddr::V4(pkt.src),
                     src_port,
                     data: Vec::from(payload),
@@ -316,6 +318,9 @@ pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
 
 /// Send a UDP datagram over IPv6.
 pub fn send_v6(dst_ip: Ipv6Addr, src_port: u16, dst_port: u16, data: &[u8]) -> bool {
+    send_v6_hop(dst_ip,src_port,dst_port,data,64)
+}
+pub fn send_v6_hop(dst_ip:Ipv6Addr,src_port:u16,dst_port:u16,data:&[u8],hop:u8)->bool {
     let stack = &*namespace::current();
     let total_len = UDP_HEADER_LEN + data.len();
     let mut udp = Vec::with_capacity(total_len);
@@ -367,7 +372,7 @@ pub fn send_v6(dst_ip: Ipv6Addr, src_port: u16, dst_port: u16, data: &[u8]) -> b
     udp[6] = (cksum >> 8) as u8;
     udp[7] = (cksum & 0xFF) as u8;
 
-    super::ipv6::send_ipv6_in(stack, dst_ip, super::ipv6::PROTO_UDP, &udp)
+    super::ipv6::send_ipv6_hop(stack, dst_ip, super::ipv6::PROTO_UDP, &udp,hop)
 }
 
 /// Handle an incoming UDP packet from IPv6.
@@ -385,6 +390,10 @@ pub fn handle_udp_v6(stack: &NetworkNamespace, pkt: &super::ipv6::Ipv6Packet<'_>
         return;
     }
 
+    if length as usize != data.len() || data[6..8] == [0, 0]
+        || !super::checksum::valid_v6(&pkt.src.0, &pkt.dst.0, super::ipv6::PROTO_UDP, data)
+    { return; }
+
     let payload = &data[UDP_HEADER_LEN..(length as usize)];
 
     let mut ports = stack.udp.lock();
@@ -392,6 +401,7 @@ pub fn handle_udp_v6(stack: &NetworkNamespace, pkt: &super::ipv6::Ipv6Packet<'_>
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
                 cfg.queue.push_back(UdpDatagram {
+                    interface: pkt.interface,
                     src_ip: IpAddr::V6(pkt.src),
                     src_port,
                     data: Vec::from(payload),

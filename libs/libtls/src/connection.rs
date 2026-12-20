@@ -23,6 +23,7 @@ pub enum ConnState {
 pub struct TlsConnection {
     fd: u32,
     peer_certificate: Vec<u8>,
+    peer_chain: Vec<u8>,
     state: ConnState,
     version: NegotiatedVersion,
     cipher_suite: CipherSuite,
@@ -75,6 +76,7 @@ impl TlsConnection {
                 Ok(Self {
                     fd,
                     peer_certificate: hs.peer_certificate,
+                    peer_chain: hs.peer_chain,
                     state: ConnState::Application,
                     version: NegotiatedVersion::Tls13,
                     cipher_suite: hs.cipher_suite,
@@ -106,6 +108,7 @@ impl TlsConnection {
                 Ok(Self {
                     fd,
                     peer_certificate: hs.peer_certificate,
+                    peer_chain: hs.peer_chain,
                     state: ConnState::Application,
                     version: NegotiatedVersion::Tls12,
                     cipher_suite: hs.cipher_suite,
@@ -123,6 +126,8 @@ impl TlsConnection {
         }
     }
 
+    pub fn negotiated(&self)->alloc::string::String{alloc::format!("{:?} · {:?}",self.version,self.cipher_suite)}
+    pub fn peer_chain(&self)->&[u8]{&self.peer_chain}
     pub fn peer_certificate(&self) -> &[u8] { &self.peer_certificate }
 
     /// Send application data over the TLS connection.
@@ -492,6 +497,7 @@ fn do_tls13_continuation(
     let mut server_seq: u64 = 0;
     let mut server_finished_received = false;
     let mut peer_certificate = Vec::new();
+    let mut peer_chain = Vec::new();
 
     while !server_finished_received {
         let mut hdr = [0u8; RECORD_HEADER_SIZE];
@@ -537,7 +543,7 @@ fn do_tls13_continuation(
 
                 transcript.extend_from_slice(&msg_data[pos..msg_end]);
 
-                if msg_type == 11 { peer_certificate = crate::peer_certificate::leaf(&msg_data[pos..msg_end], true); }
+                if msg_type == 11 { peer_certificate = crate::peer_certificate::leaf(&msg_data[pos..msg_end], true); peer_chain=crate::peer_certificate::chain(&msg_data[pos..msg_end],true); }
                 if msg_type == 20 {
                     // Finished
                     server_finished_received = true;
@@ -612,6 +618,7 @@ fn do_tls13_continuation(
 
     Ok(tls13::Tls13Handshake {
         peer_certificate,
+        peer_chain,
         cipher_suite,
         client_app_key: hkdf_expand_label(
             cipher_suite,

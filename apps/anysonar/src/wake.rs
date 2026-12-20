@@ -7,24 +7,24 @@ use anyos_std::{format, String};
 use core::sync::atomic::{AtomicBool, Ordering};
 pub static RUN: AtomicBool = AtomicBool::new(false);
 pub static STATUS: Lock<String> = Lock::new(String::new());
-static TARGET: Lock<([u8; 4], [u8; 6])> = Lock::new(([0; 4], [0; 6]));
-pub fn start(pool: &mut util::Pool, ip: [u8; 4]) -> Result<(), String> {
+static TARGET: Lock<(core::net::IpAddr,[u8;6])> = Lock::new((crate::address::UNRESOLVED,[0;6]));
+pub fn start(pool: &mut util::Pool, ip: core::net::IpAddr) -> Result<(), String> {
     if pool.busy() || RUN.load(Ordering::Acquire) {
         return Err("Wake-on-LAN läuft bereits".into());
     }
-    if !util::is_local(&ip) {
+    if !util::is_local_ip(ip) {
         return Err("Wake-on-LAN ist nur im eigenen Netz möglich".into());
     }
     let mac = scan::ST
         .lock()
         .devices
         .iter()
-        .find(|d| d.ip == ip)
+        .find(|d| d.ip == ip && d.link==util::active_link())
         .map(|d| d.mac)
         .ok_or("Gerät nicht gefunden")?;
     wol::packet(mac).ok_or("Keine geeignete MAC-Adresse bekannt")?;
     let cfg = util::net_cfg();
-    wol::broadcast(cfg.ip, cfg.mask).ok_or("Kein Broadcast im aktuellen Netz möglich")?;
+    wol::broadcast(cfg.ip,cfg.mask).ok_or("Wake-on-LAN benötigt einen IPv4-Broadcast-Sendeweg auf diesem Link")?;
     *TARGET.lock() = (ip, mac);
     *STATUS.lock() = format!("Wecke {}…", util::ip_str(&ip));
     RUN.store(true, Ordering::Release);
@@ -52,10 +52,10 @@ fn worker() {
         let mut seq = 45000u16;
         while RUN.load(Ordering::Relaxed) && (end.wrapping_sub(util::now_ms()) as i32) > 0 {
             seq = seq.wrapping_add(1);
-            anyos_std::net::arp_sweep(&ip, 1);
-            let ping = scan::ping_us(&ip, seq, 700) != u32::MAX;
+            if let core::net::IpAddr::V4(ip)=ip{anyos_std::net::arp_sweep(&ip.octets(),1);}
+            let ping = util::ping_ip(ip,seq,700) != u32::MAX;
             let arp = anyos_std::net::arp_table_aged().iter().any(|e| {
-                e.ip == ip && e.mac == mac && e.age_ms < 1500 && e.age_ms <= util::now_ms().wrapping_sub(sent_at)
+                core::net::IpAddr::from(e.ip) == ip && e.mac == mac && e.age_ms < 1500 && e.age_ms <= util::now_ms().wrapping_sub(sent_at)
             });
             if ping || arp {
                 scan::wake_observed(ip);

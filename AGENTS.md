@@ -1,5 +1,24 @@
 # anyOS Project Notes
 
+## Codex delegation
+
+The main agent coordinates the work and owns GitHub issue updates. Handle
+trivial tasks directly. For larger tasks, automatically delegate relevant
+parts to the available roles below. Use the configured model for each role.
+
+- `explorer` locates code and traces dependencies.
+- `architect` plans complex changes and evaluates tradeoffs.
+- `developer` implements scoped changes.
+- `tester` writes and runs regression tests.
+- `reviewer` checks correctness, security and performance.
+
+Run independent work in parallel within session limits. Assign disjoint
+files to writers and serialize access to shared build outputs. Wait for
+prerequisites before starting dependent work. For substantial changes,
+have tester and reviewer independently verify the integrated implementation.
+Resolve escalations centrally and summarize results and remaining risks.
+If a role is unavailable, perform its checks directly and disclose any gaps.
+
 ## GitHub Issues
 
 - Track development work in [GitHub Issues](https://github.com/brianmayclone/anyos/issues). At the start of a task, search open and closed issues for the same scope. Reuse an existing issue when possible. Automatically open an issue for a new feature, reproducible bug or independent follow-up.

@@ -15,14 +15,14 @@ const TLS: [u16; 5] = [443, 5001, 8443, 8006, 9443];
 const MAX_PAGES: usize = 4;
 const LIMIT: usize = 8192;
 
-fn fetch_plain(ip: [u8; 4], port: u16, run: &AtomicBool) -> Vec<u8> {
-    let sock = anyos_std::net::tcp_connect(&ip, port, 900);
+fn fetch_plain(ip: core::net::IpAddr, port: u16, run: &AtomicBool) -> Vec<u8> {
+    let sock = util::connect_ip(ip, port, 900);
     if sock == u32::MAX {
         return Vec::new();
     }
     let request = format!(
         "GET / HTTP/1.0\r\nHost: {}\r\nUser-Agent: anysonar/1.0\r\nConnection: close\r\n\r\n",
-        util::ip_str(&ip)
+        crate::address::Target{ip,zone:None}.authority(port)
     );
     let mut data = Vec::new();
     if anyos_std::net::tcp_send(sock, request.as_bytes()) != u32::MAX {
@@ -49,9 +49,9 @@ fn fetch_plain(ip: [u8; 4], port: u16, run: &AtomicBool) -> Vec<u8> {
 }
 
 /// Fetch the front page of up to four open web ports.
-pub fn collect(ip: [u8; 4], open_ports: &[u16], run: &AtomicBool) -> Vec<Page> {
+pub fn collect(ip: core::net::IpAddr, open_ports: &[u16], run: &AtomicBool) -> Vec<Page> {
     let mut pages = Vec::new();
-    if util::check_scan_target(&ip).is_err() {
+    if util::check_scan_ip(ip).is_err() {
         return pages;
     }
     for port in PLAIN {

@@ -74,25 +74,27 @@ impl Rect {
 /// Everything a click can trigger.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Act {
+    SecurityWatch, SecurityOwn, SecurityAccept(usize), SecuritySave, SecurityPage(i8), SecurityCopy, DriveMounted(usize), DriveForget(usize), DriveView(u8), DriveSharePage(i8), DriveServer(usize), DriveScan, DriveScanStop, DriveDiscover, DriveShare(usize), DriveRefresh, DriveChoosePath, SpeedChoosePath, CertChoosePath, DriveOpen, DriveSaved(usize), DriveSavedPage(i8), DriveAuto, DriveRemember, DriveMount, DriveUnmount, SpeedPeerClient, SpeedPeerServer, SpeedHttp, SpeedConsent, SpeedStart, SpeedStop, ReportPrivate, ReportCopy, ReportSave, ToolsCopy, DomainStart, DomainConsent, SubnetProbe, CertStart,
     Nav(usize),
+    Family(bool),
     ScanStart,
     ScanStop,
     HealthStart, HealthStop, HealthExternal, HealthPortal, HealthPublicDns, HealthWatch, HealthAuto, HealthCopy, HealthSave, HealthRouter,
-    DeviceEdit([u8;4]), DeviceTrust([u8;4]), DeviceWake([u8;4]),
+    DeviceAddress(core::net::IpAddr,usize), DeviceEdit(core::net::IpAddr), DeviceTrust(core::net::IpAddr), DeviceWake(core::net::IpAddr),
     EditKind(i8), EditSave, EditCancel, WakeStop,
-    SelectDevice([u8; 4]),
+    SelectDevice(core::net::IpAddr),
     /// Jump to the device monitor page with this device selected.
-    DeviceOpen([u8; 4]),
-    DeviceTool([u8; 4], usize),
-    DeviceWeb([u8; 4], u16),
+    DeviceOpen(core::net::IpAddr),
+    DeviceTool(core::net::IpAddr, usize),
+    DeviceWeb(core::net::IpAddr, u16),
     /// Device monitor: select a device / jump into the module that fetches missing data.
-    MonSelect([u8; 4]),
-    MonJump([u8; 4], u8),
+    MonSelect(core::net::IpAddr),
+    MonJump(core::net::IpAddr, u8),
     MonTab(u8),
-    MonCheck([u8; 4], u16, bool),
+    MonCheck(core::net::IpAddr, u16, bool),
     MonRange(u8),
     PortsSettings, PortsExpert, PortsModalClose, PortsDetailAction, PortsCopy, PortsDetailScroll(i8), SshConnect,
-    PortsSlow, PortsSyn, PortsRescan, PortsExport, PortsImport, HistClear, HistScroll(i8), HistOpen([u8; 4], u16, bool),
+    PortsSlow, PortsSyn, PortsRescan, PortsExport, PortsImport, HistClear, HistScroll(i8), HistOpen(crate::address::PortAddress, u16, bool),
     ActOpen(u8), ActClose, ActBack, ActClear, ActSelect(usize), ActScroll(i8),
     PortsMode(u8),
     PortsProto(u8),
@@ -105,10 +107,16 @@ pub enum Act {
     MultiStart,
     MultiStop,
     MultiPause,
-    MultiSelect([u8; 4]),
+    MultiSelect(core::net::IpAddr),
+    GraphFamily,
     GraphView(bool),
+    GraphRoutes,
     GraphZoom(i8),
     GraphReset,
+    /// Traceroute: mark hops by TTL range (0 = own location) in route, map and table.
+    TraceSelect(u8, u8),
+    /// World map / radar view: reset camera, zoom in or out.
+    MapReset, MapZoom(i8), RadarReset, RadarZoom(i8),
     PingInterval(u32),
     PingWindow(u32),
     PingSelect(u8),
@@ -117,10 +125,20 @@ pub enum Act {
     PingStop,
     TraceStart,
     TraceStop,
+    /// Traceroute settings dialog (geolocation source).
+    TraceSettings, TraceSettingsClose,
+    /// World map: true = 3D globe, false = flat map.
+    TraceMap(bool),
+    /// Pick a geolocation source (`geo::SRC_*`); DB-IP asks for consent first.
+    GeoSource(u8), GeoAgree, GeoCancel, GeoRevoke,
+    /// Toggle DB-IP City Lite for traceroute (asks for consent first).
+    GeoCity,
     DnsType(u16),
     DnsServer(usize),
     DnsRun,
     PublicIp,
+    /// Remember / forget the public IP's country as the own access country.
+    WanRemember, WanForget,
     /// Column header click: (list, column key).
     Sort(u8, u8),
     BookStar(u8),
@@ -508,7 +526,7 @@ pub fn sparkline(fb: &mut Fb, r: Rect, samples: &[u32], color: u32) {
 
 // ── Icons ───────────────────────────────────────────────────────────────────
 
-/// Navigation icons: 0 radar, 1 ports, 2 pulse, 3 route, 4 dns/globe, 5 network.
+/// Navigation icons in the order of the application's page list.
 pub fn nav_icon(fb: &mut Fb, which: usize, cx: f32, cy: f32, c: u32, t: f32) {
     match which {
         0 => {
@@ -544,6 +562,12 @@ pub fn nav_icon(fb: &mut Fb, which: usize, cx: f32, cy: f32, c: u32, t: f32) {
             fb.line(cx, cy - 9.0, cx, cy + 9.0, 1.2, c, 170, false);
             fb.ring(cx, cy, w, 1.0, c, 120);
         }
+        6 => {
+            // Medical cross on a circular badge: network health.
+            fb.ring(cx, cy, 9.0, 1.6, c, 230);
+            fb.line(cx - 4.0, cy, cx + 4.0, cy, 2.0, c, 255, false);
+            fb.line(cx, cy - 4.0, cx, cy + 4.0, 2.0, c, 255, false);
+        }
         7 => {
             // Chip with pins: the device monitor.
             fb.rrect_stroke(cx as i32 - 7, cy as i32 - 7, 14, 14, 2, 2, c, 230);
@@ -555,6 +579,52 @@ pub fn nav_icon(fb: &mut Fb, which: usize, cx: f32, cy: f32, c: u32, t: f32) {
                 fb.line(cx - 7.0, cy + o, cx - 10.0, cy + o, 1.4, c, 220, false);
                 fb.line(cx + 7.0, cy + o, cx + 10.0, cy + o, 1.4, c, 220, false);
             }
+        }
+        8 => {
+            // Two drive bays with status lights: network storage.
+            for dy in [-9, 1] {
+                fb.rrect_stroke(cx as i32 - 10, cy as i32 + dy, 20, 8, 2, 2, c, 230);
+                fb.line(cx - 6.0, cy + dy as f32 + 4.0, cx, cy + dy as f32 + 4.0, 1.4, c, 200, false);
+                fb.disc(cx + 6.0, cy + dy as f32 + 4.0, 1.2, c, 255);
+            }
+        }
+        9 => {
+            // Speedometer with scale marks and needle.
+            fb.arc(cx, cy + 2.0, 9.0, 1.6, 0.75 * gfx::PI, 1.5 * gfx::PI, c, 230, false);
+            for angle in [gfx::PI, 1.5 * gfx::PI, 2.0 * gfx::PI] {
+                let (dx, dy) = (gfx::cos(angle), gfx::sin(angle));
+                fb.line(cx + 6.0 * dx, cy + 2.0 + 6.0 * dy,
+                    cx + 8.0 * dx, cy + 2.0 + 8.0 * dy, 1.2, c, 185, false);
+            }
+            fb.line(cx, cy + 2.0, cx + 5.0, cy - 3.0, 1.8, c, 255, false);
+            fb.disc(cx, cy + 2.0, 1.8, c, 255);
+        }
+        10 => {
+            // Open-ended wrench: diagnostic tools.
+            let pts = [
+                (2.0, -9.0), (5.0, -9.0), (2.0, -6.0), (5.0, -3.0),
+                (9.0, -7.0), (9.0, -3.0), (6.0, 0.0), (2.0, 1.0),
+                (-6.0, 9.0), (-9.0, 9.0), (-9.0, 6.0), (-1.0, -2.0),
+                (0.0, -6.0), (2.0, -9.0),
+            ];
+            for w in pts.windows(2) {
+                fb.line(cx + w[0].0, cy + w[0].1,
+                    cx + w[1].0, cy + w[1].1, 1.6, c, 230, false);
+            }
+        }
+        11 => {
+            // Shield with check mark: security.
+            let pts = [
+                (0.0, -10.0), (8.0, -7.0), (8.0, 1.0), (5.0, 6.0),
+                (0.0, 10.0), (-5.0, 6.0), (-8.0, 1.0), (-8.0, -7.0),
+                (0.0, -10.0),
+            ];
+            for w in pts.windows(2) {
+                fb.line(cx + w[0].0, cy + w[0].1,
+                    cx + w[1].0, cy + w[1].1, 1.6, c, 230, false);
+            }
+            fb.line(cx - 4.0, cy, cx - 1.0, cy + 3.0, 1.6, c, 255, false);
+            fb.line(cx - 1.0, cy + 3.0, cx + 4.0, cy - 3.0, 1.6, c, 255, false);
         }
         _ => {
             fb.rrect_stroke(cx as i32 - 4, cy as i32 - 10, 8, 7, 2, 2, c, 230);
@@ -788,6 +858,50 @@ pub fn spinner(fb: &mut Fb, cx: f32, cy: f32, r: f32, t: f32, c: u32) {
 }
 
 /// Formats a String helper used by pages for empty values.
+/// Hover card near the cursor, kept inside `bounds`. Lines: (text, colour, size, font).
+pub fn tooltip(fb: &mut Fb, mx: i32, my: i32, bounds: Rect, lines: &[(String, u32, u16, u32)]) {
+    if lines.is_empty() {
+        return;
+    }
+    let max_h = (bounds.h - 12).max(0);
+    let mut used = 18;
+    let mut count = 0;
+    let mut w = 0;
+    for (s, _, size, font) in lines {
+        if used + *size as i32 + 7 > max_h {
+            break;
+        }
+        used += *size as i32 + 7;
+        count += 1;
+        w = w.max(Fb::text_w(s, *size, *font));
+    }
+    if count == 0 {
+        return;
+    }
+    let lines = &lines[..count];
+    let w = (w + 28).clamp(160, 380).min((bounds.w - 12).max(40));
+    let h = used;
+    let mut x = mx + 18;
+    let mut y = my + 14;
+    if x + w > bounds.right() - 6 {
+        x = mx - 18 - w;
+    }
+    if y + h > bounds.bottom() - 6 {
+        y = bounds.bottom() - 6 - h;
+    }
+    x = x.max(bounds.x + 6);
+    y = y.max(bounds.y + 6);
+    fb.cover_texts(x, y, w, h);
+    fb.rrect_glow(x, y, w, h, 12, 8, CYAN, 60);
+    fb.rrect(x, y, w, h, 12, crate::gfx::rgb(4, 18, 36), 255);
+    fb.rrect_stroke(x, y, w, h, 12, 1, CYAN, 150);
+    let mut ly = y + 10;
+    for (s, c, size, font) in lines {
+        fb.text_fit(x + 14, ly, *size, *font, *c, s, w - 28);
+        ly += *size as i32 + 7;
+    }
+}
+
 pub fn or_dash(s: &str) -> String {
     if s.is_empty() { String::from("—") } else { String::from(s) }
 }

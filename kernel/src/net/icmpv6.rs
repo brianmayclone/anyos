@@ -128,6 +128,15 @@ pub fn handle_icmpv6(stack: &super::namespace::NetworkNamespace, pkt: &Ipv6Packe
         return;
     }
 
+    if !checksum::valid_v6(&pkt.src.0, &pkt.dst.0, 58, data) { return; }
+    if matches!(data[0], 133..=137) {
+        if stack.id() != 0 || pkt.interface != 1 || pkt.hop_limit != 255 || data[1] != 0 { return; }
+        if data[0] == 134 && !pkt.src.is_link_local() { return; }
+        if matches!(data[0], 135 | 136) && (data.len() < 24 || data[8] == 0xff || data[8..24] == [0; 16]) { return; }
+        if data[0] == 136 && (pkt.src.is_unspecified() || (pkt.dst.is_multicast() && data[4] & 0x40 != 0)) { return; }
+    }
+    if matches!(data[0], 128 | 129) && data[1] != 0 { return; }
+    record_trace6(stack,pkt);
     let icmp_type = data[0];
     let _code = data[1];
 
@@ -148,9 +157,11 @@ pub fn handle_icmpv6(stack: &super::namespace::NetworkNamespace, pkt: &Ipv6Packe
             reply[2] = 0;
             reply[3] = 0; // Clear checksum
             compute_icmpv6_checksum(&mut reply, &src, &pkt.src);
-            super::ipv6::send_ipv6_in(stack, pkt.src, super::ipv6::PROTO_ICMPV6, &reply);
+            super::ipv6::send_ipv6_from(stack, Some(src), pkt.src, super::ipv6::PROTO_ICMPV6, &reply, 64);
         }
         ICMPV6_ECHO_REPLY => {
+            // Traceroute identifiers belong only to its private pending queue.
+            if data.len() >= 8 && u16::from_be_bytes([data[4],data[5]]) != 1 { return; }
             if data.len() < 8 {
                 return;
             }
@@ -213,4 +224,52 @@ pub fn compute_icmpv6_checksum(icmp: &mut [u8], src: &Ipv6Addr, dst: &Ipv6Addr) 
     let cksum = !(sum as u16);
     icmp[2] = (cksum >> 8) as u8;
     icmp[3] = (cksum & 0xFF) as u8;
+}
+
+// Traceroute results never enter the public ping reply queue.
+struct Trace6Pending {
+    id:u16, sequence:u16, owner:u32, uid:u16, namespace:u32,
+    source:Ipv6Addr, target:Ipv6Addr, started:u32,
+    answer:Option<(Ipv6Addr,u8,u32)>,
+}
+static TRACE6: crate::sync::spinlock::Spinlock<Vec<Trace6Pending>> = crate::sync::spinlock::Spinlock::new(Vec::new());
+
+pub fn trace_probe(target:Ipv6Addr, hop:u8, sequence:u16, timeout_ticks:u32) -> Result<(Ipv6Addr,u8,u32),super::icmp::TraceError> {
+    let stack=super::namespace::current();
+    let cfg=stack.config();
+    let source=if target.is_loopback(){Ipv6Addr::LOOPBACK}else if target.is_link_local(){cfg.ipv6_link_local}else{cfg.ipv6_addr};
+    if source.is_unspecified() || hop==0 {return Err(super::icmp::TraceError::Failed);}
+    let owner=crate::task::scheduler::current_tid();
+    let uid=crate::task::scheduler::current_thread_uid();
+    let started=crate::arch::hal::timer_current_ticks();
+    let hz=crate::arch::hal::timer_frequency_hz().max(1);
+    if super::osfp::rate_take(uid,super::osfp::CLASS_TRACE,1,40,200,hz as u32)==0{return Err(super::icmp::TraceError::Throttled);}
+    let _permit=super::icmp::TracePermit::acquire(uid).ok_or(super::icmp::TraceError::Throttled)?;
+    let id={
+        let mut pending=TRACE6.lock();
+        pending.retain(|p| started.wrapping_sub(p.started) as u64 <= hz*12);
+        if pending.len()>=32 || pending.iter().filter(|p|p.uid==uid).count()>=if uid==0{16}else{4} {return Err(super::icmp::TraceError::Throttled);}
+        let mut id;
+        loop {let mut bytes=[0;2]; crate::random::fill_random(&mut bytes); id=u16::from_le_bytes(bytes);if id!=1 && !pending.iter().any(|p|p.id==id){break;}}
+        pending.push(Trace6Pending{id,sequence,owner,uid,namespace:stack.id(),source,target,started,answer:None});id
+    };
+    let mut message=alloc::vec![128,0,0,0];message.extend_from_slice(&id.to_be_bytes());message.extend_from_slice(&sequence.to_be_bytes());message.extend_from_slice(b"anyOS IPv6 traceroute");
+    compute_icmpv6_checksum(&mut message,&source,&target);
+    let result=if !super::ipv6::send_ipv6_hop(&stack,target,58,&message,hop){Err(super::icmp::TraceError::Failed)}else{loop{
+        super::poll();
+        let answer=TRACE6.lock().iter().find(|p|p.id==id && p.owner==owner && p.namespace==stack.id()).and_then(|p|p.answer);
+        if let Some(a)=answer{break Ok(a);}
+        if crate::arch::hal::timer_current_ticks().wrapping_sub(started)>=timeout_ticks{break Err(super::icmp::TraceError::Timeout);}
+        super::wait_for_poll_progress();
+    }};
+    TRACE6.lock().retain(|p|!(p.id==id && p.owner==owner));result
+}
+
+fn record_trace6(stack:&super::namespace::NetworkNamespace,pkt:&Ipv6Packet<'_>) {
+    let Some(reply)=super::trace6_wire::decode(pkt.payload) else{return};
+    let mut pending=TRACE6.lock();
+    let Some(p)=pending.iter_mut().find(|p|p.id==reply.id && p.sequence==reply.sequence && p.namespace==stack.id() && p.source==pkt.dst)else{return};
+    if reply.kind==0 && p.target!=pkt.src{return;}
+    if reply.source.map(|a|a!=p.source.0).unwrap_or(false)||reply.target.map(|a|a!=p.target.0).unwrap_or(false){return;}
+    if p.answer.is_none(){p.answer=Some((pkt.src,reply.kind,crate::arch::hal::timer_current_ticks().wrapping_sub(p.started)));}
 }

@@ -136,6 +136,10 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off",
                "-netdev", "user,id=n0" + ("" if install or online else ",restrict=on"),
                "-device", "virtio-net-pci,netdev=n0"]
+        if getattr(args, "guestfwd", None):
+            cmd[cmd.index("-netdev") + 1] += ",guestfwd=" + args.guestfwd
+        if getattr(args, "ipv6_only", False):
+            cmd[cmd.index("-netdev") + 1] += ",ipv4=off,ipv6=on"
         if getattr(args, "audio_capture", None):
             cmd += ["-audiodev", f"wav,id=pcm,path={args.audio_capture},out.frequency=48000",
                     "-device", "AC97,audiodev=pcm"]
@@ -157,7 +161,12 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             cmd += ["-drive", f"if=none,id=extra,format=raw,file={scratch_partition}",
                     "-device", "ide-hd,drive=extra,bus=ahci0.1"]
         elif not install:
-            cmd.append("-snapshot")
+            persistent = getattr(args, "persistent_overlay", False)
+            if persistent:
+                check(disk_format == "qcow2" and disk.parent == Path(args.output).resolve(),
+                      "persistent boot requires a disposable qcow2 in the test output directory")
+            else:
+                cmd.append("-snapshot")
         with subprocess.Popen(cmd) as proc:
             try:
                 for _ in range(100):
