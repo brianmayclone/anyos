@@ -332,3 +332,74 @@ fn a_delayed_one_tick_poller_leaves_the_display_turn_available() {
     assert!(q.enqueue_wake(10, 100, !run_queue::short_timeout(now, now + 4)));
     assert_eq!(snapshot(&q), vec![10, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }
+
+#[test]
+fn spare_turns_preserve_wake_order_and_charge_the_next_burst() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let take = |q: &mut RunQueue| {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        tid
+    };
+    for _ in 0..1024 {
+        let tid = take(&mut q);
+        q.enqueue(tid, 100);
+    }
+    assert!(q.enqueue_wake(9, 100, true));
+    assert!(q.enqueue_wake(10, 100, true));
+    assert!(!q.enqueue_wake(11, 100, true));
+    assert_eq!(snapshot(&q), vec![9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 11]);
+    assert_eq!(take(&mut q), 9);
+    assert!(q.enqueue_wake(12, 100, true));
+    assert_eq!(snapshot(&q), vec![10, 1, 2, 12, 3, 4, 5, 6, 7, 8, 11]);
+}
+
+#[test]
+fn shallow_queues_do_not_spend_spare_turns() {
+    let mut q = RunQueue::new();
+    for tid in 1..=5 {
+        q.enqueue(tid, 100);
+    }
+    for _ in 0..4 {
+        assert!(q.take_candidate(100, 0).is_some());
+        q.record_dispatch();
+    }
+    assert!(q.enqueue_wake(6, 100, true));
+    assert!(!q.enqueue_wake(7, 100, true));
+    assert_eq!(snapshot(&q), vec![6, 5, 7]);
+}
+
+#[test]
+fn bursts_after_idle_service_keep_the_long_term_dispatch_limit() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    let mut workers = [0; 8];
+    let mut advanced = 0;
+    for step in 0..6000 {
+        if step >= 16 {
+            // Constant arrivals after a quiet period. Each request can
+            // also be withdrawn before the dispatcher reaches it.
+            advanced += usize::from(q.enqueue_wake(step + 100, 100, true));
+            if step >= 24 {
+                q.remove(step + 100 - 8);
+            }
+            // Each reservation costs three turns. The budget ranges
+            // from two saved turns to six owed, a span of eight.
+            assert!(advanced * 3 <= (step - 16) as usize + 8);
+        }
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        let tid = q.take_candidate(p, off).unwrap();
+        q.record_dispatch();
+        if tid <= 8 {
+            workers[tid as usize - 1] += 1;
+            q.enqueue(tid, 100);
+        }
+    }
+    assert!(workers.iter().all(|&n| n >= 450), "{workers:?}");
+}

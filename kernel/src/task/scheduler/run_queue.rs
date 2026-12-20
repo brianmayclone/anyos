@@ -34,7 +34,9 @@ pub(super) struct RunQueue {
     bits: [u64; 2],
     /// Cached total count — avoids O(128) sum on every `total_count()` call.
     count: usize,
-    wake_budget_delay: u8,
+    // Signed debt in dispatches. A negative value represents spare turns
+    // earned by serving peers after the last reservation was paid off.
+    wake_budget_delay: i8,
     /// Set only after a complete inspection found exclusively saved
     /// kernel continuations owned by this CPU. Removing entries preserves
     /// that fact. Every insertion must invalidate it.
@@ -89,13 +91,12 @@ impl RunQueue {
     /// there. Return true only if this wake actually advanced in the queue.
     pub(super) fn enqueue_wake(&mut self, tid: u32, priority: u8, interactive: bool) -> bool {
         let p = priority as usize;
-        let delay = self.wake_budget_delay as usize;
+        let delay = self.wake_budget_delay.max(0) as usize;
         if interactive && tid != 0 && p > 0 && p < NUM_PRIORITIES {
             let peers = self.levels[p].len();
-            // In a deep queue the next turn can already be reserved when
-            // two timers expire together. Inserting at offset three leaves
-            // two regular dispatches between them. The debt is charged at
-            // insertion, so further arrivals cannot take the same turn.
+            // On a deep queue a burst may use two spare dispatches.
+            // Charging three still places the next arrival behind the
+            // first, even at full credit. Shallow queues never use credit.
             if peers > delay && (delay == 0 || (peers >= 4 && delay <= 3)) {
                 self.remove(tid);
                 self.local_only = false;
@@ -103,7 +104,11 @@ impl RunQueue {
                 self.bits[p / 64] |= 1u64 << (p % 64);
                 self.count += 1;
                 self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
-                self.wake_budget_delay += if peers >= 4 { 3 } else { 4 };
+                self.wake_budget_delay = if peers >= 4 {
+                    self.wake_budget_delay + 3
+                } else {
+                    4
+                };
                 return true;
             }
         }
@@ -124,7 +129,7 @@ impl RunQueue {
     }
 
     pub(super) fn record_dispatch(&mut self) {
-        self.wake_budget_delay = self.wake_budget_delay.saturating_sub(1);
+        self.wake_budget_delay = (self.wake_budget_delay - 1).max(-2);
     }
 
     /// Inspect each queued TID at most once in priority/FIFO order. A skipped

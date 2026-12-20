@@ -261,9 +261,12 @@ The scheduler records whether a timeout is due within two ticks when
 arming it. On expiry these short waits use normal queue order, even if
 the thread spent several ticks waiting for CPU time after its previous
 wakeup. An event that interrupts the wait can still advance an eligible
-display thread. With four or more peers at the same priority, two
-simultaneous eligible wakeups can reserve positions zero and three.
-This leaves two ordinary turns between them.
+display thread. With four or more peers at the same priority, advancing
+a wakeup costs three dispatches. Once earlier reservations are paid off,
+the queue can save up to two turns. A pair of wakeups after a quiet
+period can then run back to back in arrival order. Under sustained load
+the queue advances one wakeup per three dispatches on average. Smaller
+queues ignore saved turns.
 
 The [latency probe](../tests/compat/sched_latency.c) pins a periodic
 task and its workers to one CPU. Run `sched_latency 1 4 8 16 8 4 1` to
