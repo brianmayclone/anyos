@@ -22,11 +22,14 @@ pub(super) struct Body {
 
 impl Body {
     pub fn from_js(value: &JsValue) -> Self {
-        use libjs::vm::native_typed_array::{get_buffer, get_typed_array_info};
+        use libjs::vm::native_typed_array::{data_view_info, get_buffer, get_typed_array_info};
         if value.is_nullish() {
             return Self::default();
         }
-        if let Some((buf, offset, length, _)) = get_typed_array_info(value) {
+        let view = get_typed_array_info(value)
+            .map(|(buf, offset, length, _)| (buf, offset, length))
+            .or_else(|| data_view_info(value));
+        if let Some((buf, offset, length)) = view {
             return Self {
                 bytes: buf.borrow()[offset..offset + length].to_vec(),
                 content_type: None,
@@ -672,6 +675,10 @@ mod tests {
         runtime.set_script_transport(base, |req| {
             assert_eq!(req.method, "POST");
             match req.url.as_str() {
+                "https://example.test/view" => {
+                    assert_eq!(req.body, [0, 0x80, 0xff]);
+                    assert!(req.headers.is_empty());
+                }
                 "https://example.test/bytes" => {
                     assert_eq!(req.body, [0, 0x80, 0xff]);
                     assert_eq!(req.headers, vec![("x-test".into(), "foo, bar".into())]);
@@ -705,7 +712,14 @@ mod tests {
             xhr.open('POST','/buffer');
             xhr.send(bytes.buffer);
             window.statuses = String(xhr.status);
+            const view = new DataView(bytes.buffer, 1, 3);
+            const viewReq = new Request('/view', {method:'POST', body:view});
+            const viewXhr = new XMLHttpRequest();
+            viewXhr.open('POST','/view');
+            viewXhr.send(view);
+            window.statuses += '/' + viewXhr.status;
             bytes[1] = 42;
+            fetch(viewReq).then(r => window.statuses += '/' + r.status);
             fetch(req.clone()).then(r => window.statuses += '/' + r.status);
             const params = new URLSearchParams([['b','first'],['a',1],['b','last']]);
             params.append('a','2');
@@ -718,7 +732,7 @@ mod tests {
             fetch('/form', {method: 'POST',body:params}).then(r => window.statuses += '/' + r.status);
         "#)]);
         let win = runtime.engine.vm().get_global("window");
-        assert_eq!(win.get_property("statuses").to_js_string(), "201/201/201");
+        assert_eq!(win.get_property("statuses").to_js_string(), "201/201/201/201/201");
         assert_eq!(
             win.get_property("encoded").to_js_string(),
             "a=1&a=2&b=%26%3D%2B+%C3%A4&x=%7E/4"

@@ -870,37 +870,36 @@ pub(super) fn install_dataview(vm: &mut Vm) {
     vm.set_global("DataView", ctor);
 }
 
+/// Return the checked byte window, independent of script-visible properties.
+pub fn data_view_info(value: &JsValue) -> Option<(Rc<RefCell<Vec<u8>>>, usize, usize)> {
+    let JsValue::Object(receiver) = value else { return None };
+    let obj = receiver.borrow();
+    if obj.internal_tag.as_deref() != Some(DATAVIEW_TAG) {
+        return None;
+    }
+    let data = obj.buffer_data.clone()?;
+    let base = obj.get(BYTE_OFF_KEY).to_number() as usize;
+    let size = obj.get(BYTE_LEN_KEY).to_number() as usize;
+    if base.checked_add(size)? > data.borrow().len() {
+        return None;
+    }
+    Some((data, base, size))
+}
+
 fn view_access(vm: &mut Vm, args: &[JsValue], kind: TypedArrayKind, write: bool) -> JsValue {
     let bad_receiver = |vm: &mut Vm| {
         let error = vm.make_type_error("DataView method called on incompatible receiver");
         vm.throw_native(error);
         JsValue::Undefined
     };
-    let JsValue::Object(receiver) = vm.current_this.clone() else {
+    let Some((data, base, size)) = data_view_info(&vm.current_this) else {
         return bad_receiver(vm);
-    };
-    let (data, base, size) = {
-        let obj = receiver.borrow();
-        if obj.internal_tag.as_deref() != Some(DATAVIEW_TAG) {
-            return bad_receiver(vm);
-        }
-        let Some(data) = obj.buffer_data.clone() else {
-            return bad_receiver(vm);
-        };
-        (
-            data,
-            obj.get(BYTE_OFF_KEY).to_number() as usize,
-            obj.get(BYTE_LEN_KEY).to_number() as usize,
-        )
     };
     let offset = args.first().map_or(0.0, JsValue::to_number);
     let width = kind.bytes_per_element();
     let index = offset as usize;
     if offset <= -1.0
         || index.checked_add(width).is_none_or(|end| end > size)
-        || base
-            .checked_add(size)
-            .is_none_or(|end| end > data.borrow().len())
     {
         return invalid_view(vm);
     }
