@@ -224,6 +224,9 @@ impl Compositor {
         if rect.width < 512 || rect.height < 256 {
             return false;
         }
+        if opaque.is_some_and(|i| self.layers[i].backdrop_radius() != 0) {
+            return false;
+        }
         let first = opaque.map_or(0, |i| i + 1);
         let center = Rect::new(rect.x + EDGE as i32, rect.y, rect.width - 2 * EDGE, rect.height);
         // Keep backdrop sampling on the original, unsplit damage region.
@@ -243,31 +246,59 @@ impl Compositor {
         let Some(i) = candidate else { return false };
         let end = self.layers.len();
         self.paint_cpu(&center, i, end, Some(i), false);
+        // A direct framebuffer can be sampled while we blend. Never publish
+        // the wallpaper or the shadow as a temporary full-height side strip.
+        // Backdrop filters were excluded above, so each strip is independent.
+        let mut scratch = core::mem::take(&mut self.edge_pixels);
+        let direct = self.back_buffer.direct();
+        if direct {
+            scratch.resize(EDGE as usize * rect.height as usize, 0);
+        }
         for x in [rect.x, center.right()] {
             let edge = Rect::new(x, rect.y, EDGE, rect.height);
-            self.paint_cpu(&edge, opaque.unwrap_or(0), end, opaque, opaque.is_none());
+            if direct {
+                self.paint_cpu_into(&edge, opaque.unwrap_or(0), end, opaque,
+                    opaque.is_none(), Some(&mut scratch));
+                for (row, pixels) in scratch.chunks_exact(EDGE as usize).enumerate() {
+                    let start = (rect.y as usize + row) * self.fb_width as usize + x as usize;
+                    self.back_buffer[start..start + pixels.len()].copy_from_slice(pixels);
+                }
+            } else {
+                self.paint_cpu(&edge, opaque.unwrap_or(0), end, opaque, opaque.is_none());
+            }
         }
+        self.edge_pixels = scratch;
         true
     }
 
     pub(super) fn paint_cpu(&mut self, rect: &Rect, first: usize, end: usize,
         opaque: Option<usize>, clear: bool) {
-        let bb_stride = self.fb_width as usize;
-        let rx = rect.x as usize;
-        let ry = rect.y as usize;
+        self.paint_cpu_into(rect, first, end, opaque, clear, None);
+    }
+
+    fn paint_cpu_into(&mut self, rect: &Rect, first: usize, end: usize,
+        opaque: Option<usize>, clear: bool, mut strip: Option<&mut [u32]>) {
+        let (ox, oy, bb_stride) = if strip.is_some() {
+            (rect.x, rect.y, rect.width as usize)
+        } else {
+            (0, 0, self.fb_width as usize)
+        };
+        let rx = (rect.x - ox) as usize;
+        let ry = (rect.y - oy) as usize;
         let rw = rect.width as usize;
         let rh = rect.height as usize;
 
         // Background fill — uses fill() which LLVM compiles to rep stosd (vectorized)
         if clear {
+            let bb = strip.as_deref_mut().unwrap_or(&mut self.back_buffer);
             for row in 0..rh {
                 let y = ry + row;
                 if y >= self.fb_height as usize {
                     break;
                 }
                 let off = y * bb_stride + rx;
-                let end = (off + rw).min(self.back_buffer.len());
-                self.back_buffer[off..end].fill(0xFF1E1E1E);
+                let end = (off + rw).min(bb.len());
+                bb[off..end].fill(0xFF1E1E1E);
             }
         }
 
@@ -288,12 +319,13 @@ impl Compositor {
             // Draw shadow before the layer itself
             let has_shadow = self.layers[li].has_shadow;
             if has_shadow && opaque != Some(li) {
-                self.draw_shadow_to_bb(rect, li);
+                self.draw_shadow_to_bb(rect, li, strip.as_deref_mut());
             }
 
             // Blur the back buffer behind this layer (frosted glass effect)
             let blur_radius = self.layers[li].backdrop_radius();
             if blur_radius > 0 {
+                debug_assert!(strip.is_none());
                 let lb = self.layers[li].backdrop_bounds();
                 if let Some(blur_area) = rect.intersect(&lb) {
                     self.apply_blur_behind(rect, li, lb, blur_area, blur_radius);
@@ -323,17 +355,18 @@ impl Compositor {
                 let layer_pixels = unsafe { core::slice::from_raw_parts(pixels_ptr, lp_len) };
 
                 let w = overlap.width as usize;
+                let bb = strip.as_deref_mut().unwrap_or(&mut self.back_buffer);
                 for row in 0..overlap.height as usize {
                     let src = (sy + row) * lw + sx;
-                    let dst = (overlap.y as usize + row) * bb_stride + overlap.x as usize;
+                    let dst = ((overlap.y - oy) as usize + row) * bb_stride + (overlap.x - ox) as usize;
                     let count = w
                         .min(lp_len.saturating_sub(src))
-                        .min(self.back_buffer.len().saturating_sub(dst));
+                        .min(bb.len().saturating_sub(dst));
                     if count == 0 {
                         continue;
                     }
                     let from = &layer_pixels[src..src + count];
-                    let to = &mut self.back_buffer[dst..dst + count];
+                    let to = &mut bb[dst..dst + count];
                     if layer_opaque {
                         to.copy_from_slice(from);
                     } else {
@@ -586,7 +619,7 @@ impl Compositor {
 
     /// Draw a soft gradient shadow for a layer into the back buffer (within damage rect).
     /// Uses pre-baked alpha arrays (focused/unfocused) to skip per-pixel div255 multiply.
-    fn draw_shadow_to_bb(&mut self, rect: &Rect, layer_idx: usize) {
+    fn draw_shadow_to_bb(&mut self, rect: &Rect, layer_idx: usize, strip: Option<&mut [u32]>) {
         let layer_id = self.layers[layer_idx].id;
         let layer_w = self.layers[layer_idx].width;
         let layer_h = self.layers[layer_idx].height;
@@ -615,7 +648,11 @@ impl Compositor {
         );
 
         if let Some(overlap) = rect.intersect(&shadow_rect) {
-            let bb_stride = self.fb_width as usize;
+            let (ox, oy, bb_stride) = if strip.is_some() {
+                (rect.x, rect.y, rect.width as usize)
+            } else {
+                (0, 0, self.fb_width as usize)
+            };
             let shadow_ox = lx - spread;
             let shadow_oy = ly - spread;
 
@@ -639,14 +676,14 @@ impl Compositor {
             let win_abs_y0 = self.layers[layer_idx].y;
             let win_abs_y1 = self.layers[layer_idx].y + layer_h as i32;
 
-            let bb = &mut self.back_buffer;
+            let bb = strip.unwrap_or(&mut self.back_buffer);
             let bb_len = bb.len();
 
             for row in 0..overlap.height as usize {
                 let py = overlap.y + row as i32;
                 let cy = (py - shadow_oy) as usize;
                 let cache_row_off = cy * cache_w;
-                let bb_row_off = py as usize * bb_stride;
+                let bb_row_off = (py - oy) as usize * bb_stride;
 
                 let ol_x0 = overlap.x;
                 let ol_x1 = overlap.x + overlap.width as i32;
@@ -659,7 +696,7 @@ impl Compositor {
                         Self::shadow_span(
                             bb,
                             bb_len,
-                            bb_row_off,
+                            bb_row_off, ox,
                             cache_alphas,
                             cache_len,
                             cache_row_off,
@@ -673,7 +710,7 @@ impl Compositor {
                         Self::shadow_span(
                             bb,
                             bb_len,
-                            bb_row_off,
+                            bb_row_off, ox,
                             cache_alphas,
                             cache_len,
                             cache_row_off,
@@ -686,7 +723,7 @@ impl Compositor {
                     Self::shadow_span(
                         bb,
                         bb_len,
-                        bb_row_off,
+                        bb_row_off, ox,
                         cache_alphas,
                         cache_len,
                         cache_row_off,
@@ -705,6 +742,7 @@ impl Compositor {
         bb: &mut [u32],
         bb_len: usize,
         bb_row_off: usize,
+        ox: i32,
         cache_alphas: *const u8,
         cache_len: usize,
         cache_row_off: usize,
@@ -722,7 +760,7 @@ impl Compositor {
             if a == 0 {
                 continue;
             }
-            let di = bb_row_off + px as usize;
+            let di = bb_row_off + (px - ox) as usize;
             if di < bb_len {
                 bb[di] = shadow_blend(a, bb[di]);
             }

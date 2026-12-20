@@ -19,8 +19,9 @@ pub mod ipc {
     pub fn gpu_live_scanout(_: u32) -> bool {
         LIVE.get()
     }
+    thread_local!(pub static DIRECT: std::cell::Cell<bool> = const {std::cell::Cell::new(false)});
     pub fn gpu_direct_scanout(_: u32) -> bool {
-        false
+        DIRECT.get()
     }
     pub fn gpu_register_backbuffer(_: u64, _: u32) -> u32 {
         1
@@ -583,5 +584,35 @@ fn large_rounded_client_matches_full_repaint_with_overlay_and_alpha_hole() {
         c.add_damage(Rect::new(0, 0, w, h));
         c.compose();
         assert!(actual[..] == c.back_buffer[..], "different output at alpha {alpha}");
+    }
+}
+
+#[test]
+fn direct_window_edges_match_full_repaint_over_repeated_frames() {
+    let (w, h) = (800, 480);
+    let mut fb = vec![SENTINEL; (w * h) as usize];
+    ipc::DIRECT.set(true);
+    let mut c = Compositor::new(fb.as_mut_ptr(), w, h, w * 4);
+    ipc::DIRECT.set(false);
+    assert!(c.back_buffer.direct());
+    let bg = c.add_layer(0, 0, w, h, true);
+    c.get_layer_mut(bg).unwrap().pixels.fill(0xff1552bd);
+    let id = paint(&mut c, 61, 43, 679, 391, 0xff2481ee, true, 0);
+    // Overlays and shadows intersect both strips at nonzero offsets.
+    paint(&mut c, 43, 121, 713, 45, 0x7f875432, true, 0);
+    c.compose();
+    for frame in 0..12 {
+        let p = &mut c.get_layer_mut(id).unwrap().pixels;
+        p.fill(0xffcca100 + frame);
+        p[0] = 0;
+        p[390 * 679 + 678] = 0x80203369;
+        p[195 * 679 + 7] = 0x405117cb;
+        p[162 * 679 + 670] = 0;
+        c.add_damage(Rect::new(61, 43, 679, 391));
+        assert!(c.compose());
+        let actual = c.back_buffer.to_vec();
+        c.damage_all();
+        assert!(c.compose());
+        assert!(actual[..] == c.back_buffer[..], "frame {frame}");
     }
 }

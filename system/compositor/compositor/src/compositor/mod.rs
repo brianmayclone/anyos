@@ -182,6 +182,8 @@ pub struct Compositor {
     /// None if GPU accel not available or VRAM too small.
     pub(crate) vram_allocator: Option<VramAllocator>,
 
+    /// Packed scratch space for one direct-scanout window edge.
+    edge_pixels: Vec<u32>,
     /// Reusable scratch buffer for blur operations (avoids per-frame heap allocation).
     pub(crate) blur_temp: Vec<u32>,
 
@@ -240,6 +242,7 @@ impl Compositor {
             drag_image: None,
             focused_layer_id: None,
             vram_allocator: None,
+            edge_pixels: Vec::new(),
             blur_temp: Vec::with_capacity(logical_w.max(logical_h) as usize),
             blur_generation: 1,
             compositing_damage: Vec::with_capacity(32),
