@@ -49,7 +49,14 @@ static void check_tls(void) {
 }
 void mainCRTStartup(void) {
     if (GetModuleHandleW(L"plugin32.dll")) ExitProcess(1);
+#ifdef SIBLING
+    if (LoadLibraryExW(L"plugin32.dll", 0, 0x800) || GetLastError() != 126 ||
+        LoadLibraryW(L"..\\plugin32.dll") || GetLastError() != 126)
+        ExitProcess(17);
+    U h = LoadLibraryW(L"plugin32.dll");
+#else
     U h = LoadLibraryExW(L"C:\\plugin32.dll", 0, 8);
+#endif
     if (!h || GetModuleHandleW(L"plugin32.dll") != h) ExitProcess(2);
     U (__stdcall *attached)(void) = GetProcAddress(h, "Attached");
     if (!attached || attached() != GetCurrentThreadId()) ExitProcess(3);

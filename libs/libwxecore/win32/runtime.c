@@ -870,9 +870,41 @@ static u32 map_plugin(const void *s, int wide) {
     return base;
 }
 
+// Resolve leaf names only against the executable directory. Never use
+// the mutable working directory or search PATH for application plug-ins.
+static u32 map_sibling(const void *raw, int wide) {
+    u16 path[512];
+    const u32 cap = sizeof path / sizeof *path;
+    u32 pos = GetModuleFileNameW(0, path, cap);
+    if (!pos || pos >= cap) return 0;
+    while (pos && path[pos - 1] != '\\') --pos;
+    if (!pos) return 0;
+    u32 start = pos;
+    int dot = 0;
+    for (u32 i = 0; pos < cap; ++i) {
+        u16 ch = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
+        if (!ch) {
+            if (pos == start || path[pos - 1] == '.' || path[pos - 1] == ' ') return 0;
+            if (!dot) {
+                if (cap - pos < 5) return 0;
+                path[pos++] = '.';
+                path[pos++] = 'd';
+                path[pos++] = 'l';
+                path[pos++] = 'l';
+            }
+            path[pos] = 0;
+            return map_plugin(path, 1);
+        }
+        if (ch == '/' || ch == '\\' || ch == ':' || (!wide && ch > 127)) return 0;
+        if (ch == '.') dot = 1;
+        path[pos++] = ch;
+    }
+    return 0;
+}
+
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
-    // The PE32 mapper accepts explicit drive paths and core imports only.
+    // The PE32 mapper receives an explicit path after directory selection.
     if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
@@ -887,10 +919,12 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
     // mapper resolves its imports only against the built-in system APIs.
     const u16 *w = s;
     const char *a = s;
-    int absolute = wide ? ((w[0] | 32) == 'c' && w[1] == ':' && w[2] == '\\')
-                        : ((a[0] | 32) == 'c' && a[1] == ':' && a[2] == '\\');
-    if (!loaded && ((search & 0x300) || absolute))
+    int absolute = wide ? ((w[0] | 32) == 'c' && w[1] == ':' && (w[2] == '\\' || w[2] == '/'))
+                        : ((a[0] | 32) == 'c' && a[1] == ':' && (a[2] == '\\' || a[2] == '/'));
+    if (!loaded && absolute)
         loaded = map_plugin(s, wide);
+    else if (!loaded && (search & 0x200))
+        loaded = map_sibling(s, wide);
     LeaveCriticalSection(&loader_lock);
     if (!loaded && GetLastError() == 1114)
         return 0;
