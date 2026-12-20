@@ -16,6 +16,7 @@ struct Row {
     pid: u32,
     parent: u32,
     threads: u32,
+    priority: u32,
     name: String,
 }
 
@@ -53,12 +54,13 @@ fn capture(flags: u32) -> Result<u64, u32> {
             if owner != uid {
                 continue;
             }
+            let priority = if p.above_normal { 10 } else { 8 };
             if flags & THREAD != 0 {
                 for tid in core::iter::once(pid).chain(p.workers.worker_ids()) {
                     threads.push(ThreadRow {
                         pid,
                         tid,
-                        priority: 8,
+                        priority,
                     });
                 }
             }
@@ -70,6 +72,7 @@ fn capture(flags: u32) -> Result<u64, u32> {
                 pid,
                 parent: 0,
                 threads: p.workers.count(),
+                priority,
                 name: name.into(),
             });
         }
@@ -145,7 +148,7 @@ fn next(h: u64, out: u64, mode: u64, narrow: bool) -> Result<u64, u32> {
         (8, row.pid),
         (20 + shift, row.threads),
         (24 + shift, row.parent),
-        (28 + shift, 8),
+        (28 + shift, row.priority),
     ] {
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }

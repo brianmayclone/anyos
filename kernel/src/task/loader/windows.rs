@@ -152,7 +152,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false)
 }
 
 /// Self-extracting programs may append gigabytes of installer data. Keep
@@ -209,6 +209,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     inherited: Option<crate::task::scheduler::InheritedFiles>,
     working_directory: Option<&str>,
     environment: Option<Vec<String>>,
+    above_normal: bool,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -272,7 +273,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     let tid = crate::task::scheduler::spawn_blocked(
         user_thread_trampoline,
-        crate::syscall::windows::NORMAL_PRIORITY,
+        crate::syscall::windows::NORMAL_PRIORITY + if above_normal { 2 } else { 0 },
         name,
     );
     if tid == 0 {
@@ -357,7 +358,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
-    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console);
+    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, above_normal);
 
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",

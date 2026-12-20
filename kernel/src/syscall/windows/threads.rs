@@ -359,7 +359,7 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
         rsp,
         0,
         "Win32 worker",
-        NORMAL_PRIORITY,
+        NORMAL_PRIORITY + super::priority_boost(Some(pd)),
     );
     if tid == 0 {
         storage.release();
@@ -541,13 +541,20 @@ pub(super) fn priority(op: u32, handle: u64, value: i32) -> u64 {
         return error;
     };
     // Win32 reports the priority relative to the process priority class.
+    let pd = scheduler::thread_page_directory(tid).map(|p| p.as_u64());
+    let base = NORMAL_PRIORITY + super::priority_boost(pd);
+    // TIME_CRITICAL and IDLE select the same endpoints for both classes.
     if op == GET_PRIORITY {
-        return (priority as i32 - NORMAL_PRIORITY as i32) as u32 as u64;
+        return match priority as i32 - NORMAL_PRIORITY as i32 {
+            -15 | 15 => (priority as i32 - NORMAL_PRIORITY as i32) as u32 as u64,
+            _ => (priority as i32 - base as i32) as u32 as u64,
+        };
     }
     if !matches!(value, -15 | -2..=2 | 15) {
         return error;
     }
-    scheduler::set_thread_priority(tid, (NORMAL_PRIORITY as i32 + value) as u8);
+    let base = if matches!(value, -15 | 15) { NORMAL_PRIORITY } else { base };
+    scheduler::set_thread_priority(tid, (base as i32 + value) as u8);
     1
 }
 

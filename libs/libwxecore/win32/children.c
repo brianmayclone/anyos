@@ -39,7 +39,7 @@ _Static_assert(sizeof(Result) == (sizeof(void *) == 4 ? 16 : 24), "PROCESS_INFOR
 enum { COUNT = 64 };
 typedef struct {
     uintptr_t handle;
-    u32 tid, open, done, code;
+    u32 tid, open, done, code, priority;
 #ifdef _WIN64
     uintptr_t job;
 #endif
@@ -142,7 +142,7 @@ int wxe_split_executable(const void *line, int wide, u16 name[512], const void *
     return 1;
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide);
+                  const void *environment, Result *out, int wide, int above);
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
@@ -155,7 +155,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // WXE never starts a busy cursor, matching STARTF_FORCEOFFFEEDBACK.
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
-    u32 allowed = 0x08000020u | unicode_environment;
+    const u32 normal = 0x20, above = 0x8000;
+    u32 allowed = 0x08000000u | normal | above | unicode_environment;
+    if ((flags & (normal | above)) == (normal | above)) {
+        SetLastError(87);
+        return 0;
+    }
 #ifdef _M_IX86
     // A fresh PE32 process already initializes its error mode to zero.
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
@@ -202,10 +207,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide);
+    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, !!(flags & above));
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide) {
+                  const void *environment, Result *out, int wide, int above) {
 #ifdef _WIN64
     poll_jobs(0);
 #endif
@@ -222,7 +227,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     child->open = 4; // Reserve the slot while the native loader is running.
     leave();
     uint64_t options[3] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment};
-    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0);
+    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0);
     u32 tid = WxeSpawnChild(app, tail, mode, (cwd || environment) ? (const void *)options : streams);
     enter();
     if (!tid) {
@@ -232,7 +237,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         return 0;
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
-    *child = (Child){handle, tid, 3, 0, 0};
+    *child = (Child){handle, tid, 3, 0, 0, above ? 0x8000u : 0x20u};
     leave();
     *out = (Result){handle, handle + 1, tid, tid};
     return 1;
@@ -312,7 +317,7 @@ static int execute(ShellInfo *info, int wide) {
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
-                NULL, NULL, &child, wide)) {
+                NULL, NULL, &child, wide, 0)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
@@ -440,19 +445,18 @@ int close_child(uintptr_t h) {
     return 1;
 }
 
-// The native loader starts each process in NORMAL_PRIORITY_CLASS.
-// Individual scheduler thread priorities are relative to that base.
+// A process handle retains its original class after the child exits.
+// For the current process query its actual class, independent of any
+// relative priority applied to the calling thread.
 u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) {
-    if (handle != UINTPTR_MAX) {
-        enter();
-        int valid = !(handle & 1) && lookup(handle);
-        leave();
-        if (!valid) {
-            SetLastError(6);
-            return 0;
-        }
-    }
-    return 0x20;
+    if (handle == UINTPTR_MAX)
+        return WxePollChild(0, NULL, 2) == 0x8000 ? 0x8000 : 0x20;
+    enter();
+    Child *child = (handle & 1) ? NULL : lookup(handle);
+    u32 priority = child ? child->priority : 0;
+    leave();
+    if (!priority) SetLastError(6);
+    return priority;
 }
 
 // ExitProcess closes the caller's remaining handles. Release owned child

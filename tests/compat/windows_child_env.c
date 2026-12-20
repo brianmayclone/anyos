@@ -7,6 +7,9 @@ typedef uint32_t U;
 typedef uint16_t W;
 #define API __declspec(dllimport) __stdcall
 API int CloseHandle(H);
+API U GetPriorityClass(H);
+API int GetThreadPriority(H);
+API int SetThreadPriority(H, int);
 API const W *GetCommandLineW(void);
 API U GetModuleFileNameW(H, W *, U);
 API int CreateProcessW(const W *, W *, void *, void *, int, U, void *, const W *, void *, void *);
@@ -22,6 +25,10 @@ void mainCRTStartup(void) {
     W value[16];
     for (const W *arg = GetCommandLineW(); *arg; ++arg) {
         if (*arg != ' ' || arg[1] != '#') continue;
+        H thread = UINTPTR_MAX - 1;
+        if (GetPriorityClass(UINTPTR_MAX) != 0x8000 || GetThreadPriority(thread) ||
+            !SetThreadPriority(thread, -1) || GetThreadPriority(thread) != -1 ||
+            !SetThreadPriority(thread, 0) || GetThreadPriority(thread)) ExitProcess(9);
         W *block = GetEnvironmentStringsW();
         if (!block) ExitProcess(6);
         for (U i = 0; i < sizeof(environment) / sizeof(W); ++i)
@@ -44,8 +51,12 @@ void mainCRTStartup(void) {
         CreateProcessW(path, line, NULL, NULL, 0, 0x400, oversized, NULL, startup, process) ||
         CreateProcessW(path, line, NULL, NULL, 0, 0x400, L"INVALID\0", NULL, startup, process))
         ExitProcess(2);
-    if (!CreateProcessW(path, line, NULL, NULL, 0, 0x400, environment, NULL, startup, process))
+    if (GetPriorityClass(UINTPTR_MAX) != 0x20 ||
+        CreateProcessW(path, line, NULL, NULL, 0, 0x8420, environment, NULL, startup, process))
+        ExitProcess(10);
+    if (!CreateProcessW(path, line, NULL, NULL, 0, 0x8400, environment, NULL, startup, process))
         ExitProcess(3);
+    if (GetPriorityClass(process[0]) != 0x8000 || GetPriorityClass(process[1])) ExitProcess(11);
     if (!CloseHandle(process[1]) || WaitForSingleObject(process[0], 5000) ||
         !GetExitCodeProcess(process[0], &code) || !CloseHandle(process[0]))
         ExitProcess(4);
