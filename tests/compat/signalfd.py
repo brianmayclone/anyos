@@ -3,14 +3,16 @@
 import argparse
 import fcntl
 from pathlib import Path
-import shutil
+import json
 import subprocess
 import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from compat.desktop import desktop
+from common_base import DISK, ROOT, overlay
+from overlay_files import inject_esp_kernel
+from linux_gui import boot
 from compat.run import check, guest_diagnostics
 
 
@@ -37,32 +39,32 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     kernel = args.kernel or args.build / "kernel/x86_64-anyos/release/anyos_kernel.elf"
     with tempfile.TemporaryDirectory(dir=output) as work:
-        root = Path(work) / "sysroot"
-        shutil.copytree(args.build / "sysroot", root, symlinks=True)
-        opt = root / "System/var/lxe/rootfs/opt"
+        base = (ROOT / "current").resolve(strict=True)
+        print("Base", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
+        opt = Path(work) / "opt"
         binaries(opt)
         for bits in (64, 32):
             result = subprocess.run([opt / f"sig{bits}"], timeout=8, capture_output=True)
             check(result.returncode == 0 and b"SIGNALFD_OK" in result.stdout,
                   f"Linux {bits}-bit reference failed: {result.stdout!r}")
             print(f"PASS Linux {bits}-bit signalfd", flush=True)
-        args.image = Path(work) / "guest.img"
-        with (output / "mkimage.log").open("w") as log:
-            subprocess.run([args.build / "buildsystem/mkimage", "--uefi", "--bootloader",
-                            args.build / "bootx64.efi", "--kernel", kernel,
-                            "--output", args.image, "--image-size", "4096", "--sysroot", root],
-                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        disk = Path(work) / "guest.qcow2"
+        flat = Path(work) / "kernel.bin"
+        subprocess.run(["objcopy", "-O", "binary", kernel, flat], check=True)
+        overlay(base, disk, [(flat, "/System/kernel.bin")] + [
+            (f, "/System/var/lxe/rootfs/opt/" + f.name) for f in opt.iterdir()])
+        inject_esp_kernel(base / DISK, disk, flat)
         with (args.build / ".guest-verify.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with desktop(args, memory_mib=1024, snapshot=False) as (guest, _):
+            with boot(args, disk, fresh=True) as guest:
                 for bits in (64, 32):
                     result = guest.command(f"lxe run /opt/sig{bits}", timeout=24)
-                    check(b"SIGNALFD_OK" in result, f"LXE {bits}-bit failure in {guest.log}")
+                    check(b"SIGNALFD_OK" in result, f"LXE {bits}-bit failure in {output}")
                     print(f"PASS LXE {bits}-bit signalfd", flush=True)
                 ns = guest.command("lxe run --user /opt/signs", timeout=24)
-                check(b"SIGNALFD_NAMESPACE_OK" in ns, f"namespace failure in {guest.log}")
+                check(b"SIGNALFD_NAMESPACE_OK" in ns, f"namespace failure in {output}")
                 print("PASS LXE signalfd in sealed user, PID and mount namespaces", flush=True)
-                errors = guest_diagnostics(guest.log.read_bytes())
+                errors = guest_diagnostics((output / "verify.log").read_bytes())
                 check(not errors, f"guest errors {errors}")
 
 

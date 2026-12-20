@@ -415,7 +415,7 @@ pub fn create_linux_clone_thread(
         Some(files)
     };
     let mut signals = parent_signals;
-    signals.pending = 0;
+    signals.clear_pending(u32::MAX);
     // CLONE_VM threads must not share the parent's signal stack.
     signals.altstack = (0, 0);
     thread.signals = signals;

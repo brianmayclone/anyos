@@ -43,6 +43,23 @@ struct info {
 };
 _Static_assert(sizeof(struct info) == 128, "Linux signalfd ABI");
 
+static volatile int deliveries, codes[2];
+
+static void handle(int sig, int *info, void *ctx) {
+    (void)ctx;
+    int i = deliveries;
+    if (i < 2) codes[i] = sig == USR1 ? info[2] : 99;
+    deliveries = i + 1;
+}
+
+__attribute__((naked)) static void restore(void) {
+#ifdef __i386__
+    __asm__ volatile ("mov $173,%eax; int $0x80");
+#else
+    __asm__ volatile ("mov $15,%eax; syscall");
+#endif
+}
+
 static int probe(void) {
     long me = ID(PID);
     unsigned uid = ID(UID);
@@ -86,6 +103,26 @@ static int probe(void) {
     CHECK(RUN(TGKILL,me,me,USR1,0) == 0);
     CHECK(RUN(READ,fd,s,128,0) == 128 && s[0].signo == USR1);
     CHECK(s[0].code == -6 && s[0].pid == me && s[0].uid == uid);
+
+    /* kill and tgkill coalesce separately. The thread queue wins even
+       when the process signal arrived first or has a lower number. */
+    for (int first = 0; first < 2; ++first) {
+        if (first) CHECK(RUN(TGKILL,me,me,USR1,0) == 0);
+        CHECK(RUN(KILL,me,USR1,0,0) == 0);
+        CHECK(RUN(KILL,me,USR1,0,0) == 0);
+        CHECK(RUN(TGKILL,me,me,USR1,0) == 0);
+        CHECK(RUN(TGKILL,me,me,USR1,0) == 0);
+        CHECK(RUN(READ,fd,s,128,0) == 128 && s[0].code == -6);
+        CHECK(RUN(PENDING,&pending,8,0,0) == 0 && pending == BIT(USR1));
+        CHECK(RUN(READ,dup,s,sizeof(s),0) == 128 && s[0].code == 0);
+        CHECK(RUN(PENDING,&pending,8,0,0) == 0 && !pending);
+        CHECK(RUN(READ,fd,s,128,0) == -11);
+    }
+    CHECK(RUN(KILL,me,USR1,0,0) == 0);
+    CHECK(RUN(TGKILL,me,me,USR2,0) == 0);
+    CHECK(RUN(READ,fd,s,sizeof(s),0) == 256);
+    CHECK(s[0].signo == USR2 && s[0].code == -6);
+    CHECK(s[1].signo == USR1 && s[1].code == 0);
 
     long ep = ID(EP_CREATE);
     CHECK(ep >= 0 && RUN(SIGNALFD4,ep,&mask,8,0) == -22);
@@ -168,6 +205,20 @@ static int probe(void) {
     CHECK(info[0]==CHLD && info[2]==1 && info[base]==(unsigned)child && info[base+2]==37);
     CHECK(RUN(WAIT,child,&status,0,0)==child && status==(37<<8));
     SAY("SIGTIMEDWAIT_OK\n");
+    /* The second payload must survive construction and return of the
+       first handler frame, including on i386. */
+    struct { long fn, flags, restorer; mask_t blocked; } action =
+        {(long)handle, 0x04000004, (long)restore, 0};
+#ifdef __i386__
+    CHECK(RUN(174,USR1,&action,0,8) == 0);
+#else
+    CHECK(RUN(13,USR1,&action,0,8) == 0);
+#endif
+    CHECK(RUN(KILL,me,USR1,0,0) == 0);
+    CHECK(RUN(TGKILL,me,me,USR1,0) == 0);
+    CHECK(RUN(SIGMASK,1,&one,0,8) == 0);
+    ID(PID);
+    CHECK(deliveries == 2 && codes[0] == -6 && codes[1] == 0);
     SAY("SIGNALFD_OK\n");
     return 0;
 }

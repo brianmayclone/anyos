@@ -1420,7 +1420,7 @@ pub(crate) fn sys_fork_scoped(
     // Inherit dispositions and blocked mask, but not pending signals. POSIX
     // fork starts the child with an empty pending-signal set.
     let mut child_signals = snap.signals.clone();
-    child_signals.pending = 0;
+    child_signals.clear_pending(u32::MAX);
     scheduler::set_thread_signals(child_tid, child_signals);
 
     // 6. Clone environment

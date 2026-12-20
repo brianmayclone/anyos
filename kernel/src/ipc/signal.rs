@@ -62,7 +62,12 @@ impl SignalInfo {
 #[derive(Clone)]
 pub struct SignalState {
     /// Bitmask of signals that have been sent but not yet delivered.
-    pub pending: u32,
+    pending: u32,
+    // Linux SI_TKILL coalesces independently from process signals.
+    private_pending: u32,
+    private_infos: [SignalInfo; 32],
+    // Keep handler metadata stable if a new signal arrives after dequeue.
+    delivered: (u32, SignalInfo),
     /// Per-thread Linux sigaltstack (base, length). A zero length disables it.
     pub altstack: (u64, u64),
     /// Bitmask of signals that are currently blocked from delivery.
@@ -91,6 +96,9 @@ impl SignalState {
     pub const fn new() -> Self {
         SignalState {
             pending: 0,
+            private_pending: 0,
+            private_infos: [SignalInfo::empty(); 32],
+            delivered: (0, SignalInfo::empty()),
             altstack: (0, 0),
             blocked: 0,
             wait_restore_mask: None,
@@ -108,40 +116,72 @@ impl SignalState {
         self.send_with_info(sig, SignalInfo::empty());
     }
 
-    pub fn send_with_info(&mut self, sig: u32, info: SignalInfo) {
-        if sig > 0 && sig < 32 {
-            if self.pending & (1 << sig) == 0 {
-                let seq = &mut self.arrivals[sig as usize];
-                *seq = seq.wrapping_add(1);
-            }
-            self.pending |= 1 << sig;
-            self.infos[sig as usize] = info;
-        }
+    pub fn pending(&self) -> u32 {
+        self.pending | self.private_pending
     }
 
-    /// Get the lowest-numbered pending, unblocked signal, or None.
-    pub fn dequeue(&mut self) -> Option<u32> {
-        // SIGKILL (9) and SIGSTOP (19) cannot be blocked
-        let effective_blocked = self.blocked & !((1 << SIGKILL) | (1 << SIGSTOP));
-        let deliverable = self.pending & !effective_blocked;
-        if deliverable == 0 {
+    pub fn clear_pending(&mut self, mask: u32) {
+        self.pending &= !mask;
+        self.private_pending &= !mask;
+    }
+
+    pub fn send_with_info(&mut self, sig: u32, info: SignalInfo) {
+        self.enqueue(sig, info, false);
+    }
+
+    pub fn enqueue(&mut self, sig: u32, info: SignalInfo, linux: bool) {
+        if !(1..32).contains(&sig) {
+            return;
+        }
+        let bit = 1 << sig;
+        let (pending, infos) = if linux && info.code == -6 {
+            (&mut self.private_pending, &mut self.private_infos)
+        } else {
+            (&mut self.pending, &mut self.infos)
+        };
+        if *pending & bit == 0 {
+            let seq = &mut self.arrivals[sig as usize];
+            *seq = seq.wrapping_add(1);
+        } else if linux {
+            // Preserve the first sender and status within this queue.
+            return;
+        }
+        *pending |= bit;
+        infos[sig as usize] = info;
+    }
+
+    /// Linux checks the private queue first, then the process queue.
+    /// Each queue independently selects its lowest eligible number.
+    pub fn take_matching(&mut self, mask: u32) -> Option<(u32, SignalInfo)> {
+        let (pending, infos) = if self.private_pending & mask != 0 {
+            (&mut self.private_pending, &self.private_infos)
+        } else {
+            (&mut self.pending, &self.infos)
+        };
+        let sig = (*pending & mask).trailing_zeros();
+        if sig == 32 {
             return None;
         }
-        let sig = deliverable.trailing_zeros();
-        self.pending &= !(1 << sig);
-        Some(sig)
+        *pending &= !(1 << sig);
+        Some((sig, infos[sig as usize]))
+    }
+
+    pub fn dequeue(&mut self) -> Option<u32> {
+        let mask = !self.blocked | (1 << SIGKILL) | (1 << SIGSTOP);
+        self.delivered = self.take_matching(mask)?;
+        Some(self.delivered.0)
     }
 
     /// Check if there are any pending, unblocked signals.
     pub fn has_pending(&self) -> bool {
         let effective_blocked = self.blocked & !((1 << SIGKILL) | (1 << SIGSTOP));
-        (self.pending & !effective_blocked) != 0
+        (self.pending() & !effective_blocked) != 0
     }
 
     /// Only deliverable, non-ignored signals can interrupt a pipe wait.
     /// In particular, default SIGCHLD must not break a parent's read().
     pub fn interrupts_io(&self) -> bool {
-        let mut pending = self.pending & (!self.blocked | (1 << SIGKILL) | (1 << SIGSTOP));
+        let mut pending = self.pending() & (!self.blocked | (1 << SIGKILL) | (1 << SIGSTOP));
         while pending != 0 {
             let sig = pending.trailing_zeros();
             pending &= pending - 1;
@@ -218,10 +258,10 @@ impl SignalState {
     }
 
     pub fn get_info(&self, sig: u32) -> SignalInfo {
-        if sig >= 32 {
-            SignalInfo::empty()
+        if sig == self.delivered.0 {
+            self.delivered.1
         } else {
-            self.infos[sig as usize]
+            SignalInfo::empty()
         }
     }
 

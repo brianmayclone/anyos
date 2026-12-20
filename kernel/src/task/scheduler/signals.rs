@@ -30,24 +30,20 @@ fn cached_empty(tid: u32) -> bool {
 
 #[inline]
 fn remember_empty(tid: u32, state: &crate::ipc::signal::SignalState) {
-    if state.pending == 0 && state.wait_restore_mask.is_none() {
+    if state.pending() == 0 && state.wait_restore_mask.is_none() {
         slot(tid).store(tid, Ordering::Release);
     }
 }
 
 pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) {
     if thread.abi.is_linux() {
-        // Classic Linux signals coalesce. Keep the first sender and status.
-        if sig < 32 && thread.signals.pending & (1 << sig) != 0 {
-            return;
-        }
         if info.pid != 0 && thread.linux_identity.is_init(info.pid) {
             info.pid = 1;
         }
         info.uid = thread.linux_identity.display(true, info.uid as u16) as u32;
     }
     slot(thread.tid).store(0, Ordering::Release);
-    thread.signals.send_with_info(sig, info);
+    thread.signals.enqueue(sig, info, thread.abi.is_linux());
 }
 
 impl super::Scheduler {
@@ -300,7 +296,7 @@ pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: Sign
                 }
             }
             // SIGCONT also clears pending stop signals
-            sched.threads[idx].signals.pending &= !((1 << SIGTSTP) | (1 << SIGSTOP));
+            sched.threads[idx].signals.clear_pending((1 << SIGTSTP) | (1 << SIGSTOP));
             return true;
         }
 
@@ -392,7 +388,7 @@ pub fn current_signal_clear_pending(sig: u32) {
     if let Some(sched) = guard.as_mut() {
         let cpu = get_cpu_id();
         if let Some(idx) = sched.current_idx(cpu) {
-            sched.threads[idx].signals.pending &= !(1u32 << sig);
+            sched.threads[idx].signals.clear_pending(1u32 << sig);
         }
     }
 }
@@ -513,7 +509,7 @@ pub fn current_signal_pending_blocked() -> u32 {
     let Some(sched) = guard.as_ref() else { return 0 };
     let Some(i) = sched.current_idx(get_cpu_id()) else { return 0 };
     let state = &sched.threads[i].signals;
-    state.pending & state.blocked
+    state.pending() & state.blocked
 }
 
 /// signalfd is a view of the calling task's pending set, never a queue
@@ -523,7 +519,7 @@ pub(crate) fn current_signalfd_ready(mask: u32) -> (bool, u64) {
     let Some(sched) = guard.as_ref() else { return (false, 0) };
     let Some(i) = sched.current_idx(get_cpu_id()) else { return (false, 0) };
     let state = &sched.threads[i].signals;
-    if state.pending & mask == 0 {
+    if state.pending() & mask == 0 {
         return (false, 0);
     }
     let mut bits = mask;
@@ -541,12 +537,9 @@ pub(crate) fn current_signalfd_dequeue(mask: u32) -> Option<(u32, SignalInfo)> {
     let sched = guard.as_mut()?;
     let i = sched.current_idx(get_cpu_id())?;
     let t = &mut sched.threads[i];
-    let pending = t.signals.pending & mask;
-    if pending == 0 { return None; }
-    let sig = pending.trailing_zeros();
-    t.signals.pending &= !(1 << sig);
+    let record = t.signals.take_matching(mask)?;
     remember_empty(t.tid, &t.signals);
-    Some((sig, t.signals.get_info(sig)))
+    Some(record)
 }
 
 fn defer_mask_restore(thread: &mut Thread, mask: u32) {
@@ -688,9 +681,8 @@ pub fn set_thread_signals(tid: u32, signals: crate::ipc::signal::SignalState) {
             thread.signals.flags = signals.flags;
             thread.signals.restorers = signals.restorers;
             thread.signals.masks = signals.masks;
-            thread.signals.infos = signals.infos;
             thread.signals.blocked = signals.blocked;
-            thread.signals.pending = 0;
+            thread.signals.clear_pending(u32::MAX);
         }
     }
 }
