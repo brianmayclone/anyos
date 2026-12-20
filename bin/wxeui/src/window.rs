@@ -129,7 +129,10 @@ pub fn run(args: &str) {
     });
     let pointer = Rc::new(core::cell::Cell::new(None));
     let leave = pointer.clone();
-    canvas.on_mouse_leave(move |_| leave.set(None));
+    canvas.on_mouse_leave(move |_| {
+        leave.set(None);
+        surface.push(0x2a3, 0, 0); // WM_MOUSELEAVE, gated by TrackMouseEvent in the PE
+    });
     let motion = pointer.clone();
     canvas.on_mouse_move(move |x, y| {
         motion.set(Some(xy(x, y)));

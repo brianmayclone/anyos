@@ -17,9 +17,10 @@ imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow Get
     AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
     ReleaseDC MoveWindow SetWindowPos GetClientRect GetWindowRect InvalidateRect PeekMessageW TranslateMessage DispatchMessageW BeginPaint EndPaint FillRect \
-    GetKeyState GetKeyboardState PostMessageW ShowWindow IsWindowVisible
+    GetKeyState GetKeyboardState PostMessageW ShowWindow IsWindowVisible TrackMouseEvent GetCursorPos
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject TextOutW
 extra=()
+if [[ ${2:-} == --mouse ]]; then extra+=(-DTEST_MOUSE); fi
 if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi
 if [[ ${2:-} == --unicode ]]; then extra+=(-DTEST_KEYBOARD -DTEST_UNICODE); fi
 if [[ ${2:-} == --caps-lock ]]; then extra+=(-DTEST_KEYBOARD -DTEST_CAPS_LOCK); fi

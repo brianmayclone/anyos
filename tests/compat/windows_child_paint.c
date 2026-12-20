@@ -194,6 +194,44 @@ static H __stdcall proc(H hwnd, U message, H w, H l) {
     }
     return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
 }
+#ifdef TEST_MOUSE
+typedef struct { U size, flags; H h; U timeout; } MouseRequest;
+API int TrackMouseEvent(MouseRequest *);
+API int GetCursorPos(int *);
+static void check_tracking(H root) {
+    H msg[8];
+    int p[2];
+    // The guest runner moves a real pointer into and then out of the root.
+    for (U j=0; !PeekMessageW(msg,root,0x200,0x200,1); ++j) {
+        if (j == 500) ExitProcess(71);
+        Sleep(10);
+    }
+    if (!GetCursorPos(p)) ExitProcess(72);
+    MouseRequest track = {sizeof(track),3,root,70};
+    MouseRequest query = {sizeof(query),0x40000000,0,0};
+    if (!TrackMouseEvent(&track) || !TrackMouseEvent(&query) || query.h != root ||
+        query.flags != 3 || query.timeout != 70) ExitProcess(73);
+    track.flags = 0x80000001;
+    if (!TrackMouseEvent(&track)) ExitProcess(74);
+    Sleep(90);
+    if (PeekMessageW(msg,root,0x2a1,0x2a1,1)) ExitProcess(75);
+    track.flags = 1;
+    if (!TrackMouseEvent(&track)) ExitProcess(76);
+    Sleep(90);
+    if (!PeekMessageW(msg,root,0x2a1,0x2a1,1) || PeekMessageW(msg,root,0x2a1,0x2a1,1))
+        ExitProcess(77);
+    for (U j=0; !PeekMessageW(msg,root,0x2a3,0x2a3,1); ++j) {
+        if (j == 500) ExitProcess(78);
+        Sleep(10);
+    }
+    if (PeekMessageW(msg,root,0x2a3,0x2a3,1)) ExitProcess(79);
+    query.flags = 0x40000000;
+    if (!TrackMouseEvent(&query) || query.h || query.flags) ExitProcess(80);
+    DestroyWindow(root);
+    ExitProcess(0);
+}
+#endif
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"PaintTest", 0};
@@ -201,6 +239,9 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
+#ifdef TEST_MOUSE
+    check_tracking(root);
+#endif
     host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
     if (!host) ExitProcess(9);
     child = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);

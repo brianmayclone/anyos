@@ -2642,6 +2642,7 @@ user32.dll!GetOpenClipboardWindow=forward:wxegdi.dll!GetOpenClipboardWindow
 user32.dll!GetClipboardOwner=forward:wxegdi.dll!GetClipboardOwner
 user32.dll!ChildWindowFromPoint=forward:wxegdi.dll!ChildWindowFromPoint
 user32.dll!WindowFromPoint=forward:wxegdi.dll!WindowFromPoint
+user32.dll!TrackMouseEvent=forward:wxegdi.dll!TrackMouseEvent
 user32.dll!ChildWindowFromPointEx=forward:wxegdi.dll!ChildWindowFromPointEx
 user32.dll!SetScrollRange=forward:wxegdi.dll!SetScrollRange
 user32.dll!GetScrollRange=forward:wxegdi.dll!GetScrollRange

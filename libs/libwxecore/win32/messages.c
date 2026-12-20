@@ -754,7 +754,14 @@ static void confine_mouse(uint64_t *event) {
 }
 
 #include "user_timers.h"
+#ifdef _M_X64
+int WIN(PostMessageW,16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#include "mouse_tracking.h"
+#endif
 static void discard(u32 tid, uintptr_t h) {
+#ifdef _M_X64
+    discard_tracking(tid,h);
+#endif
     discard_user_timers(tid, h);
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)
@@ -1195,6 +1202,12 @@ static void capture_mouse(uint64_t *event) {
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 static int poll_native(uintptr_t painting) {
     enter();
+#ifdef _M_X64
+    if (poll_tracking()) {
+        leave();
+        return POLL_STAGED;
+    }
+#endif
     if (count + reserved == LIMIT) {
         leave();
         return POLL_ERROR;
@@ -1211,6 +1224,25 @@ static int poll_native(uintptr_t painting) {
     int status = WxeTryMessage(event);
     if (status == 1) {
         u32 message = event[1];
+        if (message == 0x2a3) {
+            enter();
+            unsigned i = queue_slot(me());
+            MouseTrack *t = i < THREADS ? &tracking[i] : NULL;
+            if (!t || !t->tid || (t->request.flags & M_NC)) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            MouseRequest request = t->request;
+            clear_tracking(t);
+            if (!(request.flags & M_LEAVE)) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            event[0] = request.h;
+            leave();
+        }
         if ((message >= 0x100 && message <= 0x109) ||
             (message >= 0x200 && message <= 0x20e) ||
             message == 0x111 || message == 0x4e || message == 0x10) {
@@ -1241,6 +1273,12 @@ static int poll_native(uintptr_t painting) {
         return status < 0 ? POLL_ERROR : POLL_IDLE;
     }
     u32 msg = event[1];
+#ifdef _M_X64
+    if (trackers && msg >= 0x200 && msg <= 0x209) {
+        unsigned i = queue_slot(me());
+        if (i < THREADS && tracking[i].tid) tracking[i].buttons = (u16)event[2];
+    }
+#endif
     if (msg == 0x024d && !permits_touch_test((uintptr_t)event[0])) {
         leave();
         return POLL_STAGED;
