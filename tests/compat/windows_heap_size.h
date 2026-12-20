@@ -15,6 +15,28 @@ __declspec(dllimport) int __stdcall HeapFree(uintptr_t, unsigned, void *);
 
 static int test_heap_size(void) {
     uintptr_t heap = GetProcessHeap();
+#ifdef _WIN64
+    static const char *const routes[] = {
+        "kernel32.dll", "kernelbase.dll", "api-ms-win-core-heap-l1-1-0.dll"
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        int (*policy)(uintptr_t, unsigned, const unsigned *, size_t) =
+            GetProcAddress(LoadLibraryA(routes[i]), "HeapSetInformation");
+        unsigned mode = 2;
+        if (!policy || !policy(heap, 0, &mode, sizeof mode))
+            return 2411;
+        if (policy(heap, 0, &mode, 1) || GetLastError() != 87 ||
+            policy(heap, 0, &mode, (1ull << 32) + 4) || GetLastError() != 87 ||
+            policy(heap, 0, NULL, 4) || GetLastError() != 87)
+            return 2412;
+        if (policy(heap | (1ull << 32), 0, &mode, 4) || GetLastError() != 6 ||
+            policy(0, 1, NULL, 0) || GetLastError() != 50)
+            return 2413;
+        mode = 1;
+        if (policy(heap, 0, &mode, 4) || GetLastError() != 87)
+            return 2414;
+    }
+#endif
     unsigned char *block = malloc(4081);
     if (!block || _msize(block) != 4081 || HeapSize(heap, 1, block) != 4081)
         return 2331;

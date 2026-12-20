@@ -77,7 +77,7 @@ const IMPL: &[(&str, &str)] = &[
     ("HeapReAlloc", "win32:heap:realloc"),
     ("HeapSize", "forward:wxegdi.dll!HeapSize"),
     ("GetProcessHeap", "win32:heap:process"),
-    ("HeapSetInformation", "stub:one"),
+    ("HeapSetInformation", "forward:kernelbase.dll!HeapSetInformation"),
     // ---- time ----
     ("Sleep", "win32:time:sleep"),
     ("GetProcessTimes", "win32:time:process"),
