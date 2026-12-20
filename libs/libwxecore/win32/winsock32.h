@@ -8,7 +8,7 @@ IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
 #endif
 typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
-typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; } Endpoint;
+typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; unsigned modes; } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
 static uint8_t endpoint_lock;
@@ -68,7 +68,7 @@ static Socket publish_socket(int fd, int kind) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
             if (endpoints[i].handle) continue;
             Socket h = 0x4e000000 | ((++endpoint_serial & 0x1ffff) << 7) | i;
-            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0};
+            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0, 0};
             leave_endpoints();
             return h;
         }
@@ -208,6 +208,17 @@ IMPORT int API SetEvent(uintptr_t);
 IMPORT int PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);
 // Called by the process dispatcher while its port lock is held. Never
 // call back into the dispatcher under the endpoint lock.
+unsigned WxeSocketCompletionModes(Socket h, unsigned modes) {
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    unsigned error = !h || h != s->handle ? 6 : 0;
+    // The provider uses explicit OVERLAPPED events only. There is no
+    // implicit file-object event to signal when the second bit is set.
+    if (!error) s->modes |= modes;
+    leave_endpoints();
+    return error;
+}
+
 unsigned WxeBindCompletionPort(Socket h, Socket port, uintptr_t key) {
     enter_endpoints();
     Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
@@ -234,7 +245,7 @@ static int complete_io(Socket h, uintptr_t *overlap, unsigned bytes) {
         uintptr_t event = tag & ~(uintptr_t)1;
         if (event && !SetEvent(event)) return 0;
 #ifndef _M_IX86
-        if (!(tag & 1) && endpoint.handle == h && endpoint.port)
+        if (!(tag & 1) && !(endpoint.modes & 1) && endpoint.handle == h && endpoint.port)
             return PostQueuedCompletionStatus(endpoint.port, bytes, endpoint.key, (uintptr_t)overlap);
 #endif
     }

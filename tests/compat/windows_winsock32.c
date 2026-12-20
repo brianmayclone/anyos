@@ -178,6 +178,7 @@ static void adapters(void) {
         buffer[3] || buffer[6] || buffer[9] || buffer[22] || buffer[26])
         ExitProcess(91);
 }
+API int SetFileCompletionNotificationModes(Handle, uint8_t);
 API Handle CreateIoCompletionPort(Handle, Handle, Handle, U);
 API int GetQueuedCompletionStatus(Handle, U *, Handle *, Handle **, U);
 API int AcceptEx(Handle, Handle, void *, U, U, U, U *, Handle *);
@@ -237,6 +238,8 @@ static void extensions(void) {
     Handle expected = UINT64_C(0x1234567887654321), key, *result;
     Handle port = CreateIoCompletionPort(client, 0, expected, 0);
     if (!port || CreateIoCompletionPort(client, port, 2, 0)) ExitProcess(90);
+    if (SetFileCompletionNotificationModes(client, 4) ||
+        !SetFileCompletionNotificationModes(client, 2)) ExitProcess(100);
     Handle empty = socket(2, 1, 0);
     uint8_t pending[64];
     if (empty == UINTPTR_MAX || AcceptEx(server, empty, pending, 0, 32, 32, &bytes, ov) ||
@@ -244,9 +247,11 @@ static void extensions(void) {
         closesocket(empty))
         ExitProcess(84);
 #endif
-    for (U i = 1; i <= 2; ++i) {
+    for (U i = 1; i <= 3; ++i) {
 #ifndef _M_IX86
         ov[3] = event;
+        if (i == 3 && (!SetFileCompletionNotificationModes(client, 1) ||
+                       !SetFileCompletionNotificationModes(client, 2))) ExitProcess(101);
 #endif
         if (bind(client, &any, sizeof(any)) || !open_ex(client, &addr, len, &i, 4, &bytes, ov) ||
             bytes != 4 || ov[0] || ov[1] != 4 || WaitForSingleObject(event, 1000))
@@ -254,8 +259,9 @@ static void extensions(void) {
 #ifdef _M_IX86
         Handle peer = accept(server, 0, 0);
 #else
-        if (!GetQueuedCompletionStatus(port, &bytes, &key, &result, 1000) ||
-            bytes != 4 || key != expected || result != ov) ExitProcess(91);
+        int packet = GetQueuedCompletionStatus(port, &bytes, &key, &result, 0);
+        if (i == 3 ? packet : (!packet || bytes != 4 || key != expected || result != ov))
+            ExitProcess(91);
         Handle peer = accept_into(server, client, event, ov, &addr);
 #endif
         U got = 0;
@@ -263,7 +269,7 @@ static void extensions(void) {
 #ifndef _M_IX86
         if (i == 2) ov[3] |= 1;
 #endif
-        if (!close_ex(client, ov, i == 1 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||
+        if (!close_ex(client, ov, i < 3 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||
             ov[0] || ov[1] || closesocket(peer)) ExitProcess(56);
 #ifndef _M_IX86
         int posted = GetQueuedCompletionStatus(port, &bytes, &key, &result, 0);
@@ -274,7 +280,7 @@ static void extensions(void) {
     if (closesocket(server) || closesocket(client) || !CloseHandle(event)) ExitProcess(57);
 #ifndef _M_IX86
     Handle next = socket(2, 1, 0);
-    if (CreateIoCompletionPort(client, port, 3, 0) ||
+    if (SetFileCompletionNotificationModes(client, 1) || CreateIoCompletionPort(client, port, 3, 0) ||
         CreateIoCompletionPort(next, port, 4, 0) != port || closesocket(next) ||
         !CloseHandle(port)) ExitProcess(93);
 #endif

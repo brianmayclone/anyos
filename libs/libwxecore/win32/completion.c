@@ -48,6 +48,23 @@ static int fail(u32 e) {
     return 0;
 }
 
+#ifndef _M_IX86
+static void *socket_provider(const char *entry) {
+    uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
+    return module ? GetProcAddress(module, entry) : NULL;
+}
+
+int WIN(SetFileCompletionNotificationModes, 8)
+    SetFileCompletionNotificationModes(DispatchHandle file, uint8_t modes) {
+    if (modes & ~3u) return fail(87);
+    if ((file >> 24) != 0x4e) return fail(50);
+    typedef u32 (*SetModes)(uintptr_t, u32);
+    SetModes set = (SetModes)socket_provider("WxeSocketCompletionModes");
+    u32 error = set ? set(file, modes) : 6;
+    return error ? fail(error) : 1;
+}
+#endif
+
 DispatchHandle WIN(CreateIoCompletionPort, 16)
     CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t key, u32 concurrency) {
     (void)key;
@@ -65,11 +82,7 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
         // Resolve the Winsock provider only for its tagged sockets. Other
         // dispatcher users need not load WS2_32 or create any endpoints.
         int socket = (file >> 24) == 0x4e;
-        BindSocket bind = NULL;
-        if (socket) {
-            uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
-            if (module) bind = (BindSocket)GetProcAddress(module, "WxeBindCompletionPort");
-        }
+        BindSocket bind = socket ? (BindSocket)socket_provider("WxeBindCompletionPort") : NULL;
         enter();
         u32 error = 6;
         if (ports[h % COUNT].handle == h) {
