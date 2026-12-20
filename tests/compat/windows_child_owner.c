@@ -28,6 +28,9 @@ API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int ReadFile(H, void *, U, U *, void *);
 API int WriteFile(H, const void *, U, U *, void *);
 API int DeleteFileW(const W *);
+API H CreateNamedPipeW(const W *, U, U, U, U, U, U, void *);
+API H CreateIoCompletionPort(H, H, H, U);
+static const W link[] = L"\\\\.\\pipe\\WxeChildPair";
 static const W scratch[] = L"wxe-child-transfer.tmp";
 API int DuplicateHandle(H, H, H, H *, U, int, U);
 static const W exchange[] = L"Local\\WXEChildHandleExchange";
@@ -43,6 +46,11 @@ static void check_received(void) {
         CreateFileMappingW(file, NULL, 4, 0, 0, NULL) || !CloseHandle(file)) ExitProcess(17);
     if (!WriteFile(box[3], "child", 5, &size, NULL) || size != 5 || !CloseHandle(box[3]))
         ExitProcess(21);
+    H server = box[4], client = box[5];
+    if (!ReadFile(client, &byte, 1, &size, NULL) || size != 1 || byte != 'Q' ||
+        !WriteFile(client, "R", 1, &size, NULL) || size != 1 ||
+        !ReadFile(server, &byte, 1, &size, NULL) || size != 1 || byte != 'R' ||
+        !CloseHandle(client) || !CloseHandle(server)) ExitProcess(27);
     if (!UnmapViewOfFile(box) || !h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(11);
     volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
@@ -87,6 +95,20 @@ static H send_readonly(H child, H event, const W *file_path) {
     if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 3) ||
         CloseHandle(file)) ExitProcess(22);
     box[3] = target;
+    H server = CreateNamedPipeW(link, 0x40080003, 8, 1, 4096, 4096, 0, NULL);
+    H client = CreateFileW(link, 0xc0000000u, 0, NULL, 3, 0x40000000u, 0);
+    if (server == UINTPTR_MAX || client == UINTPTR_MAX ||
+        !WriteFile(server, "Q", 1, &size, NULL) || size != 1 ||
+        !DuplicateHandle(UINTPTR_MAX, server, child, &target, 0, 0, 3) || CloseHandle(server))
+        ExitProcess(28);
+    box[4] = target;
+    if (!DuplicateHandle(UINTPTR_MAX, client, child, &target, 0, 0, 3) || CloseHandle(client))
+        ExitProcess(29);
+    box[5] = target;
+    H bound = CreateNamedPipeW(L"\\\\.\\pipe\\WxeChildBound", 0x40080003, 8, 1, 4096, 4096, 0, NULL);
+    H port = CreateIoCompletionPort(bound, 0, 1, 0);
+    if (!port || DuplicateHandle(UINTPTR_MAX, bound, child, &target, 0, 0, 2) ||
+        !CloseHandle(bound) || !CloseHandle(port)) ExitProcess(30);
     if (!UnmapViewOfFile(box)) ExitProcess(15);
     return channel;
 }

@@ -303,7 +303,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
-/// Copy an existing section or regular file, with the original access, to
+/// Copy a section, regular file or local pipe with its original access to
 /// a direct Win64 child. No remote handle lookup or arbitrary PID access.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
@@ -321,10 +321,11 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
             .map(|p| (p.pd, p.handles.status.clone()))
     };
     let Some((child_pd, token)) = child else { return fail(5) };
-    let Some(files) = crate::task::scheduler::windows64_child_files(pid, child_pd, file.is_some()) else {
+    let Some((files, caps)) = crate::task::scheduler::windows64_child_resources(pid, child_pd) else {
         return fail(5);
     };
     if let Some(fd) = file {
+        if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 { return fail(5); }
         return match sharing::send_file(fd, flags & 1 != 0, child_pd, &token, &files) {
             Ok(copy) => copy as u64,
             Err(error) => fail(error),
@@ -340,8 +341,17 @@ pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
         let src = table.iter().position(|p| p.pd == pd).ok_or(6u32)?;
         let slot = table[src].handles.slots.get(index as usize)
             .and_then(Option::as_ref).ok_or(6u32)?;
-        if !matches!(slot.object, Object::Section(..)) {
-            return Err(50);
+        match &slot.object {
+            Object::Section(..) => {}
+            Object::Pipe(end) => {
+                if caps & crate::task::capabilities::CAP_PIPE == 0 { return Err(5); }
+                // A completion port belongs to the source process. Only share
+                // the endpoint when no local alias has associated a port.
+                if table[src].handles.pipe_ports.iter().any(|(pipe, _)| pipe.as_ptr() == Arc::as_ptr(end)) {
+                    return Err(50);
+                }
+            }
+            _ => return Err(50),
         }
         let copy = Slot { object: slot.object.clone(), inherit: Some(false) };
         let dst = table.iter_mut().find(|p| p.identity == identity && p.pd == child_pd

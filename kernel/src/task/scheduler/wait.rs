@@ -565,18 +565,17 @@ pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<
 /// transfer. The caller also pins the child's WXE process identity across
 /// this check so that a recycled address space cannot receive a handle.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn windows64_child_files(
-    tid: u32, pd: u64, need_filesystem: bool,
-) -> Option<super::Arc<super::Spinlock<super::FdTable>>> {
+pub(crate) fn windows64_child_resources(
+    tid: u32, pd: u64,
+) -> Option<(super::Arc<super::Spinlock<super::FdTable>>, crate::task::capabilities::CapSet)> {
     use crate::task::abi::AbiPersonality::WindowsX86_64;
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     let child = &sched.threads[owned_windows_child(sched, tid)?];
     (child.abi == WindowsX86_64 && child.state != ThreadState::Terminated
         && !child.fd_table_released
-        && (!need_filesystem || child.capabilities & crate::task::capabilities::CAP_FILESYSTEM != 0)
         && child.page_directory.is_some_and(|p| p.as_u64() == pd))
-        .then(|| child.fd_table.clone())
+        .then(|| (child.fd_table.clone(), child.capabilities))
 }
 
 /// Poll an owned PE child without conflating a DWORD exit code with a
