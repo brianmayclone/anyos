@@ -1023,6 +1023,23 @@ fn explicit_transparent_fields_leave_parent_visible() {
 }
 
 #[test]
+fn intrinsic_grid_column_reserves_space_before_flexible_navigation() {
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        header{display:grid;width:992px;padding:0 16px;column-gap:16px;
+               grid-template-columns:auto minmax(0,1fr);
+               grid-template-areas:"logo tools" "logo menu"}
+        #logo{grid-area:logo;display:flex;flex-direction:column;margin:auto}
+        #logo div{width:148px;height:120px}
+        #tools{grid-area:tools;height:72px}
+        #menu{grid-area:menu;height:48px;width:100%}
+        </style><body><header><section id=logo><div></div></section>
+        <div id=tools></div><nav id=menu></nav></header></body>"#);
+    assert_eq!(rect(&view, "tools"), (180, 0, 828, 72));
+    assert_eq!(rect(&view, "menu"), (180, 72, 828, 48));
+}
+
+#[test]
 fn grid_tracks_start_inside_padding_and_border() {
     let mut view = WebView::new_headless(900, 547);
     view.set_html_no_js(r#"<style>body{margin:0}
