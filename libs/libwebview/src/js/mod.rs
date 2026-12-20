@@ -3169,8 +3169,14 @@ impl JsRuntime {
                     let real_new = resolve_id(*new_child_id, &id_map, &self.real_node_ids);
                     let real_old = resolve_id(*old_child_id, &id_map, &self.real_node_ids);
                     if let (Some(p), Some(n), Some(o)) = (real_parent, real_new, real_old) {
-                        dom.remove_child(p, o);
-                        dom.append_child(p, n);
+                        if n != o && dom.get(o).parent == Some(p) {
+                            dom.insert_before(p, n, o);
+                            // A cyclic insertion is rejected by the DOM. Keep
+                            // the original node when the move did not happen.
+                            if dom.get(n).parent == Some(p) {
+                                dom.remove_child(p, o);
+                            }
+                        }
                     }
                 }
                 DomMutation::RemoveNode { node_id } => {

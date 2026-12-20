@@ -1157,3 +1157,25 @@ fn detached_inner_html_follows_children_across_moves() {
     "#)]);
     assert_eq!(page.js_console().join(" "), "0 Count [N] <b title=\"A&amp;B\">A &amp; B</b><br><!--note--> 12 6");
 }
+
+#[test]
+fn replace_child_retains_position_in_committed_dom() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main><b>First</b><i>Next</i><em>Last</em></main>");
+    page.execute_js(&[String::from(r#"
+        const root = document.querySelector("main");
+        const p = document.createElement('p');
+        p.textContent = 'New';
+        root.replaceChild(p, root.firstChild);
+        console.log(root.textContent);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "NewNextLast");
+    let dom = page.dom().unwrap();
+    let main = (0..dom.nodes.len()).find(|&n| dom.has_tag_name(n, "main")).unwrap();
+    assert_eq!(dom.text_content(main), "NewNextLast");
+    page.execute_js(&[String::from(r#"
+        const box = document.querySelector("main");
+        box.replaceChild(box.lastChild, box.firstChild);
+    "#)]);
+    assert_eq!(page.dom().unwrap().text_content(main), "LastNext");
+}
