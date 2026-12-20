@@ -3,8 +3,8 @@
 //! The single controller serializes commands and synchronous transfers.
 //! Each slot and endpoint keeps its own DMA context and producer cycle across
 //! requests. Slot IDs are assigned by hardware, USB addresses by the USB core.
-//! Class probes and removals run outside the controller lock. No streams,
-//! downstream hub routing or high-bandwidth isochronous transfers.
+//! Class probes and removals run outside the controller lock. UAS uses one
+//! stream. No downstream hub routing or high-bandwidth isochronous transfers.
 
 pub(crate) mod camera;
 pub(super) mod iso;
@@ -212,6 +212,7 @@ struct Ring {
     enqueue: usize,
     cycle: u32,
     rx_page: Option<Page>,
+    stream_contexts: Option<Page>,
     receive: Receive,
     playback: Option<alloc::boxed::Box<iso::Playback>>,
     capture: Option<alloc::boxed::Box<microphone::Input>>,
@@ -224,6 +225,7 @@ impl Ring {
             enqueue: 0,
             cycle: 1,
             rx_page: None,
+            stream_contexts: None,
             receive: Receive::Idle,
             playback: None,
             capture: None,
@@ -296,6 +298,7 @@ struct XhciController {
     slots: Vec<Slot>,
     connected: [bool; 32],
     halted: bool,
+    streams: bool,
 }
 
 impl XhciController {
@@ -306,6 +309,7 @@ impl XhciController {
         n_ports: u8,
         ctx_size: usize,
         scratchpads: u32,
+        streams: bool,
     ) -> ResultHC<Self> {
         let dcbaa = Page::new()?;
         let mut pages = Vec::new();
@@ -344,6 +348,7 @@ impl XhciController {
             slots: Vec::new(),
             connected: [false; 32],
             halted: false,
+            streams,
         })
     }
 
@@ -485,9 +490,12 @@ impl XhciController {
         let base = ring.page.0;
         let first = ring.enqueue;
         ring.submit(td);
-        self.doorbell(id, dci as u32);
+        let stream = u32::from(ring.stream_contexts.is_some());
+        self.doorbell(id, dci as u32 | stream << 16);
         let mut bytes = len;
-        loop {
+        // A two-TRB TD needs at most two completions. Bound even malformed
+        // repeated or stale events which could otherwise renew each timeout.
+        for _ in 0..RING_SIZE {
             let event = self.wait_event(|e| {
                 (e.ctrl >> 10) & 63 == TRB_TRANSFER_EVENT
                     && (e.ctrl >> 24) as u8 == id
@@ -552,6 +560,8 @@ impl XhciController {
                 }
             }
         }
+        self.disable(idx);
+        Err("xHCI: excessive transfer events")
     }
 
     /// The shared control buffer is serialized by XHCI_CTRL. Setup uses
@@ -672,6 +682,7 @@ impl XhciController {
         idx: usize,
         psi: u32,
         interfaces: &[UsbInterface],
+        uas: Option<super::uas::Pipes>,
     ) -> ResultHC<()> {
         self.input.clear();
         let mut flags = 0u32;
@@ -710,6 +721,17 @@ impl XhciController {
             } else {
                 self.slots[idx].endpoints[dci] = Some(Ring::new()?);
                 self.endpoint_input(idx, dci, if dci & 1 == 1 { 6 } else { 2 }, mps);
+                if self.streams && uas.is_some_and(|p| ep.address != p.command) {
+                    // Linear primary array (MaxPStreams=1), context zero
+                    // reserved. Only stream 1 has a transfer ring (SCT=1).
+                    let contexts = Page::new()?;
+                    let ring = self.slots[idx].endpoints[dci].as_mut().unwrap();
+                    contexts.put64(16, ring.next_ptr() | 2 | ring.cycle as u64);
+                    let p = (dci + 1) * self.ctx_size;
+                    self.input.put32(p, (1 << 15) | (1 << 10));
+                    self.input.put64(p + 8, contexts.0);
+                    ring.stream_contexts = Some(contexts);
+                }
             }
             flags |= 1 << dci;
             highest = highest.max(dci);
@@ -809,7 +831,12 @@ impl XhciController {
             }
         }
         let value = config_raw[5] as u16;
-        self.configure_endpoints(idx, psi, &interfaces)?;
+        let uas = if speed == UsbSpeed::Super {
+            super::uas::layout(&config_raw, true)
+        } else {
+            None
+        };
+        self.configure_endpoints(idx, psi, &interfaces, uas)?;
         self.control(
             idx,
             &SetupPacket {
@@ -889,7 +916,9 @@ pub(super) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
     let ring = ctrl.slots[idx].endpoints[dci]
         .as_mut()
         .ok_or("xHCI: no endpoint")?;
-    if ring.capture.is_some() {return Err("xHCI: private capture endpoint");}
+    if ring.capture.is_some() || ring.stream_contexts.is_some() {
+        return Err("xHCI: private endpoint");
+    }
     if ring.rx_page.is_none() {
         ring.rx_page = Some(Page::new()?);
     }
@@ -919,6 +948,24 @@ pub(super) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> 
     };
     ctrl.doorbell(id, dci as u32);
     Ok(n)
+}
+
+/// Only bind a SuperSpeed UAS interface after Configure Endpoint installed
+/// stream contexts for every status and data endpoint.
+pub(super) fn uas_streams_ready(addr: u8, pipes: super::uas::Pipes) -> bool {
+    let guard = XHCI_CTRL.lock();
+    let Some(ctrl) = guard.as_ref() else {
+        return false;
+    };
+    let Ok(idx) = ctrl.slot(addr) else {
+        return false;
+    };
+    [pipes.status, pipes.input, pipes.output].iter().all(|&ep| {
+        endpoint_dci(ep)
+            .ok()
+            .and_then(|dci| ctrl.slots[idx].endpoints[dci].as_ref())
+            .is_some_and(|ring| ring.stream_contexts.is_some())
+    })
 }
 
 /// xHCI tracks data toggles in its endpoint contexts. A bulk request
@@ -1160,8 +1207,15 @@ pub fn init_controller(pci: &PciDevice) {
         crate::serial_println!("  xHCI: reset timeout or no 4K page support");
         return;
     }
-    let ctrl = match XhciController::new(op_base, rt_base, db_base, n_ports, ctx_size, n_scratchpad)
-    {
+    let ctrl = match XhciController::new(
+        op_base,
+        rt_base,
+        db_base,
+        n_ports,
+        ctx_size,
+        n_scratchpad,
+        hccparams1 & (15 << 12) != 0,
+    ) {
         Ok(c) => c,
         Err(e) => {
             crate::serial_println!("  xHCI: {}", e);

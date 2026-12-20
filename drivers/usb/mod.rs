@@ -15,6 +15,7 @@ pub mod hub;
 pub mod media;
 pub mod ohci;
 pub mod storage;
+mod uas;
 pub mod uhci;
 pub mod xhci;
 
@@ -132,7 +133,7 @@ pub fn register_device(mut dev: UsbDevice) {
             Class::Serial => cdc_acm::probe(&dev, iface),
             Class::Ethernet | Class::Ncm => cdc_ecm::probe(&dev, iface),
             Class::Hid => hid::probe(&dev, iface),
-            Class::Storage => storage::probe(&dev, iface),
+            Class::Storage | Class::Uas => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
             Class::Vendor => {
@@ -144,7 +145,7 @@ pub fn register_device(mut dev: UsbDevice) {
             // probed. A descriptor alone cannot establish their state.
             Class::Audio | Class::Camera | Class::Printer => continue,
             Class::Other if iface.class == 0x0a => continue,
-            Class::Other | Class::Uas | Class::Rndis => false,
+            Class::Other | Class::Rndis => false,
         };
         dev.interfaces[i].binding = if bound { 1 } else { 2 };
     }

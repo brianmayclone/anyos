@@ -768,7 +768,7 @@ anyOS includes USB host controller drivers for all USB generations plus class dr
 | Driver | Description |
 |--------|-------------|
 | **HID** | USB keyboards and mice (interrupt transfers, polling thread) |
-| **Mass Storage** | USB storage devices (Bulk-Only Transport, SCSI pass-through) |
+| **Mass Storage** | USB storage devices (Bulk-Only Transport and [USB Attached SCSI on xHCI](device-manager.md)) |
 | **Hub** | Hub detection, port enumeration, device attach/detach |
 | **Audio** | USB audio class devices |
 | **CDC-ACM** | USB serial ports (Abstract Control Model, e.g., Arduino/modems) |

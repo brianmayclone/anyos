@@ -30,7 +30,7 @@ A single successful VM probe cannot establish coverage across physical models.
 | Sound and multimedia | HDA, AC'97, selected xHCI USB Audio 1/2 PCM playback modes | The selected playback interface reports its own result. USB MIDI streaming is [#1143](https://github.com/brianmayclone/anyos/issues/1143). |
 | Cameras and printers | USB video mode discovery and on-demand capture, USB printer bulk output | Enumeration does not validate capture formats or printer page languages. |
 | Network adapters and Bluetooth | Selected PCI NIC families, VirtIO, USB CDC ECM, CDC NCM and Bluetooth HCI | [Notebook limits](notebook-hardware.md) include Wi-Fi. RNDIS needs a transport. CDC NCM supports NTB16 without CRC on OHCI and xHCI, with a 4096-byte transfer limit. See [#1139](https://github.com/brianmayclone/anyos/issues/1139). |
-| Drives and storage controllers | IDE, AHCI, NVMe, SDHCI, selected LSI SCSI, USB Bulk-Only Transport | USB attached SCSI is [#1142](https://github.com/brianmayclone/anyos/issues/1142). |
+| Drives and storage controllers | IDE, AHCI, NVMe, SDHCI, selected LSI SCSI, USB Bulk-Only Transport and [USB Attached SCSI](../drivers/usb/uas.rs) | UAS requires a dedicated default interface on xHCI and a direct-access disk using 512-byte sectors at LUN 0. |
 | USB controllers and devices | UHCI, OHCI, EHCI, xHCI, hubs | Initial OHCI support covers one controller and control, bulk and interrupt transfers. Isochronous transfers remain open. |
 | Keyboards, pointing devices and other input | PS/2, USB HID, precision touchpads, selected I²C HID, VirtIO | Test unusual reports, downstream hubs and firmware-specific touchpads individually. |
 | Ports | Serial devices and USB CDC ACM | USB bridges with vendor-specific protocols need separate drivers. |
@@ -70,6 +70,25 @@ TPM state. No host TPM device is attached.
 
 ```sh
 PYTHONPATH=build/common-base/python python3 tests/drivers/tpm2.py --output "$out/tpm2" >"$out/tpm2.log" 2>&1
+```
+
+The UAS driver uses a single outstanding command. High-Speed devices signal
+readiness on the status pipe. SuperSpeed devices need stream support on xHCI,
+the status pipe and both data pipes. Devices that expose UAS only through
+another alternate setting keep their default transport. The disk size must
+fit READ CAPACITY (10). After an incomplete transfer, reconnect the device
+before attempting further I/O to avoid replaying an uncertain write.
+
+The following test uses temporary 16 MiB media in disposable guests. It
+compares 131 sectors with the backing file, exercises ring wrap with 260 reads,
+checks unplug and repeats the transfer with Bulk-Only Transport. A fourth
+guest disables xHCI streams and checks that the SuperSpeed UAS disk stays
+unbound. Physical USB bridges have not been tested.
+
+```sh
+rustc +stable --edition 2021 --test tests/drivers/uas.rs -o "$out/uas"
+"$out/uas" >"$out/uas-host.log" 2>&1
+PYTHONPATH=build/common-base/python python3 tests/drivers/uas.py --output "$out/uas-guests" >"$out/uas-guests.log" 2>&1
 ```
 
 The device capability gates the inventory calls. USB interface records use byte
