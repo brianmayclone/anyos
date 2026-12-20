@@ -744,12 +744,33 @@ static int valid_dib(const Header *h) {
          h->planes == 1 && (h->depth == 32 || h->depth == 24) &&
          h->compression == 0;
 }
+// BITMAPV4HEADER stores the channel masks at the same offset as the
+// three DWORDs following a 40-byte BITMAPINFOHEADER. Only accept layouts
+// matching the native pixel representation, without reinterpreting colors.
+static const unsigned dib_rgb_masks[3] = {0xff0000, 0x00ff00, 0x0000ff};
+static int valid_section(const Header *h) {
+  if (!h || h->depth != 32)
+    return 0;
+  if (h->compression != 3) // BI_BITFIELDS
+    return valid_dib(h);
+  if (h->size != 40 && h->size != 52 && h->size != 56 && h->size != 108 && h->size != 124)
+    return 0;
+  Header check = *h;
+  check.compression = 0;
+  if (!valid_dib(&check))
+    return 0;
+  const unsigned *masks = (const unsigned *)(h + 1);
+  for (int i = 0; i < 3; ++i)
+    if (masks[i] != dib_rgb_masks[i])
+      return 0;
+  return h->size < 56 || masks[3] == 0 || masks[3] == 0xff000000;
+}
 EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
                                void **out, Handle mapping, unsigned offset) {
   if (!out)
     return 0;
   *out = NULL;
-  if ((id && !context(id)) || !valid_dib(h) || h->depth != 32 || usage ||
+  if ((id && !context(id)) || !valid_section(h) || usage ||
       (mapping && (offset & 3)))
     return 0;
   int height = h->height < 0 ? -h->height : h->height;
@@ -2335,6 +2356,8 @@ static int get_object(Handle id, int size, void *out, int wide) {
       b->bits = o->image.bits;
       if (out && size >= (int)sizeof(DibInfo)) {
         result.dib.info = o->dib;
+        if (o->dib.compression == 3)
+          __builtin_memcpy(result.dib.masks, dib_rgb_masks, sizeof dib_rgb_masks);
         result.dib.section = o->section;
         result.dib.offset = o->offset;
         bytes = sizeof(DibInfo);

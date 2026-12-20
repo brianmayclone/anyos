@@ -442,6 +442,27 @@ void mainCRTStartup(void) {
       !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
       display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)
     ExitProcess(608);
+  HANDLE display_gdi = LoadLibraryA("gdi32.dll");
+  HANDLE (*create_dib)(HANDLE, const DWORD *, DWORD, DWORD **, HANDLE, DWORD) =
+      GetProcAddress(display_gdi, "CreateDIBSection");
+  int (*get_dib)(HANDLE, int, void *) = GetProcAddress(display_gdi, "GetObjectW");
+  int (*delete_dib)(HANDLE) = GetProcAddress(display_gdi, "DeleteObject");
+  static DWORD v4[27] = {108, 16, -16, 0x200001, 3, 0, 0, 0, 0, 0,
+                         0xff0000, 0xff00, 0xff, 0xff000000};
+  static DWORD description[26];
+  DWORD *pixels = 0;
+  HANDLE dib;
+  if (!create_dib || !get_dib || !delete_dib ||
+      !(dib = create_dib(0, v4, 0, &pixels, 0, 0)) || !pixels)
+    ExitProcess(609);
+  pixels[255] = 0x80ff3300;
+  if (get_dib(dib, sizeof description, description) != sizeof description ||
+      description[12] != 3 || description[18] != v4[10] || description[19] != v4[11] ||
+      description[20] != v4[12] || pixels[255] != 0x80ff3300 || !delete_dib(dib))
+    ExitProcess(610);
+  v4[10] = 0xff;
+  if (create_dib(0, v4, 0, &pixels, 0, 0) || pixels)
+    ExitProcess(611);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
