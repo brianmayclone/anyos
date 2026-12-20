@@ -98,6 +98,11 @@ pub fn unchecked(ip: [u8; 4], ports: &[u16], udp: bool) -> Vec<u16> {
     LOG.lock().unchecked(ip, ports, udp)
 }
 
+/// Log of one host only (cheap alternative to `snapshot` for per-frame use).
+pub fn host(ip: [u8; 4]) -> Option<HostLog> {
+    LOG.lock().host(ip).cloned()
+}
+
 pub fn snapshot() -> Log {
     LOG.lock().clone()
 }

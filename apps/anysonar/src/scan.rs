@@ -833,7 +833,7 @@ fn coordinator() {
         let key = store::network_key(&cfg);
         let (saved, baseline) = store::devices_in(&cfg, &key);
         let mut st = ST.lock();
-        st.devices = saved.into_iter().filter(|d| d.ip != cfg.ip).collect();
+        st.devices = saved.into_iter().filter(|d| d.ip != cfg.ip).map(|mut d| { crate::devdata::restore(&mut d); d }).collect();
         st.baseline = baseline;
         st.network_key = key;
         st.cfg = cfg;

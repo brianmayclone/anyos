@@ -105,7 +105,7 @@ pub fn draw(app: &mut App, area: Rect) {
     );
 
     // Verdict + signal path.
-    let vr = Rect::new(body.x, body.y + 38, body.w, 118);
+    let vr = Rect::new(body.x, body.y + 38, body.w, 140);
     let c = ui::card(&mut app.ui, vr, "ERGEBNIS");
     let level = s.diagnosis.map(|d| d.level());
     let vcol = level.map(level_color).unwrap_or(ui::CYAN_DIM);
@@ -135,7 +135,7 @@ pub fn draw(app: &mut App, area: Rect) {
     if let Some(n) = s.notes.first() {
         app.ui
             .fb
-            .text_fit(c.x + 30, c.y + 52, 11, FONT_REG, ui::YELLOW, n, c.w - 30);
+            .text_fit(c.x + 30, c.y + 54, 11, FONT_REG, ui::YELLOW, n, c.w - 30);
     }
     // Signal path: device → router → DNS → internet; a pulse runs while checking.
     let ly = c.bottom() - 20;

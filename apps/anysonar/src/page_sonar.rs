@@ -225,6 +225,7 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         ("Ports scannen", Act::DeviceTool(d.ip, 1), BtnStyle::Primary),
         ("Ping", Act::DeviceTool(d.ip, 2), BtnStyle::Secondary),
         ("Traceroute", Act::DeviceTool(d.ip, 3), BtnStyle::Secondary),
+        ("Gerätemonitor", Act::DeviceOpen(d.ip), BtnStyle::Secondary),
     ]);
     if let Some(p) = web {
         let label = if admin.is_some() { "Admin-Seite öffnen" } else { "Web öffnen" };
@@ -288,7 +289,7 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
     let content = ui::card(&mut app.ui, r, "ENTDECKTE GERÄTE");
     {
         let fb = &mut app.ui.fb;
-        let n = format!("{} Einträge · Doppelklick = Port-Scan", devs.len());
+        let n = format!("{} Einträge · Doppelklick = Port-Scan · > = Gerätemonitor", devs.len());
         fb.text_right(r.right() - 18, r.y + 14, 11, FONT_REG, ui::TEXT_FAINT, &n);
     }
     let wide = content.w > 900;
@@ -362,6 +363,13 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
             fb.text(x, ty, 12, FONT_BOLD, if d.ports.is_empty() { ui::TEXT_FAINT } else { ui::TEAL }, &p);
         }
         app.ui.hit(rr, Act::SelectDevice(d.ip));
+        // Jump button: opens the device monitor for this row.
+        let jr = Rect::new(rr.right() - 30, rr.y + 3, 26, rr.h - 6);
+        let jh = app.ui.hovered(&jr);
+        let fb = &mut app.ui.fb;
+        fb.rrect(jr.x, jr.y, jr.w, jr.h, 6, if jh { ui::CYAN_DIM } else { ui::PANEL_HI }, if jh { 220 } else { 120 });
+        fb.text_center(jr.x + jr.w / 2, jr.y + 5, 14, FONT_BOLD, if jh { ui::TEXT } else { ui::CYAN }, ">");
+        app.ui.hit(jr, Act::DeviceOpen(d.ip));
     }
     if devs.len() <= 1 {
         let fb = &mut app.ui.fb;

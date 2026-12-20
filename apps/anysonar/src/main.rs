@@ -48,6 +48,10 @@ mod health_rules;
 mod health;
 mod health_report;
 mod page_health;
+mod page_device;
+mod page_device_stats;
+mod devdata;
+mod portcheck;
 
 use core::sync::atomic::Ordering;
 use anyos_std::{format, String, Vec};
@@ -64,7 +68,7 @@ const FRAME_MS: u32 = 40;
 /// Interval of the background watcher.
 const WATCH_MS: u32 = 300_000;
 
-pub const PAGES: [(&str, &str); 7] = [
+pub const PAGES: [(&str, &str); 8] = [
     ("Sonar", "Geräte-Radar"),
     ("Port-Scanner", "Dienste aufspüren"),
     ("Ping-Monitor", "Latenz & Verlust"),
@@ -72,6 +76,7 @@ pub const PAGES: [(&str, &str); 7] = [
     ("DNS-Lookup", "Einträge abfragen"),
     ("Mein Netzwerk", "Schnittstellen"),
     ("Gesundheitscheck", "Verbindung prüfen"),
+    ("Gerätemonitor", "Alle Daten eines Geräts"),
 ];
 
 pub const TF_PORTS_TARGET: usize = 0;
@@ -108,6 +113,7 @@ pub struct App {
     pub netscan_pool: util::Pool,
     pub health_pool: util::Pool,
     pub wake_pool: util::Pool,
+    pub check_pool: util::Pool,
     save_pool: util::Pool,
     save_at: u32,
     settings_json: String,
@@ -128,6 +134,10 @@ pub struct App {
     // Sonar.
     pub selected: Option<[u8; 4]>,
     pub dev_scroll: usize,
+    pub mon_scroll: usize,
+    pub mon_tab: u8,
+    pub mon_range: u8,
+    sample_at: u32,
     // Port scanner.
     pub ports_mode: u8,
     pub ports_expert: bool,
@@ -185,6 +195,7 @@ static mut APP: Option<App> = None;
 fn save_all() {
     store::flush();
     port_history::flush();
+    devdata::flush();
 }
 
 pub fn app() -> &'static mut App {
@@ -250,7 +261,7 @@ impl App {
         self.dns_pool.reap();
         self.pub_pool.reap();
         self.netscan_pool.reap();
-        self.health_pool.reap(); self.wake_pool.reap(); self.save_pool.reap();
+        self.health_pool.reap(); self.wake_pool.reap(); self.check_pool.reap(); self.save_pool.reap();
     }
 
     fn settings(&self) -> anyos_std::json::Value {
@@ -271,7 +282,7 @@ impl App {
     fn restore_settings(&mut self) {
         let v=store::settings();
         let num=|key:&str,default:usize,max:usize|v[key].as_u64().map(|n|(n as usize).min(max)).unwrap_or(default);
-        self.page=num("page",6,6); self.ports_mode=num("ports_mode",0,2) as u8;
+        self.page=num("page",6,7); self.ports_mode=num("ports_mode",0,2) as u8;
         self.ports_proto=num("ports_proto",0,2) as u8; self.ports_tab=num("ports_tab",0,2) as u8;
         self.slow_scan=v["slow_scan"].as_bool().unwrap_or(false); self.syn_scan=v["syn_scan"].as_bool().unwrap_or(false); self.rescan=v["rescan"].as_bool().unwrap_or(false);
         if let Some(text)=v["scan_delay"].as_str() { self.set_field(TF_SCAN_DELAY,&text.chars().take(8).collect::<String>()); }
@@ -360,12 +371,14 @@ impl App {
         self.ui.t = now.wrapping_sub(self.start_ms) as f32 / 1000.0;
         self.reap();
         self.run_pending(now);
+        if let Some(n) = portcheck::take_notice() { self.toast(&n); }
+        if now.wrapping_sub(self.sample_at) > 30_000 { self.sample_at = now; devdata::sample(); }
         self.health_tick(now);
         if now.wrapping_sub(self.save_at)>3000 && !self.save_pool.busy() {
             self.save_at=now;
             let settings=self.settings(); let json=settings.to_json_string();
             if json!=self.settings_json { store::set_settings(settings); self.settings_json=json; }
-            if (store::dirty() || port_history::dirty()) && !self.save_pool.busy() { self.save_pool.spawn(save_all,"sonar-save"); }
+            if (store::dirty() || port_history::dirty() || devdata::dirty()) && !self.save_pool.busy() { self.save_pool.spawn(save_all,"sonar-save"); }
         }
         // A port that was just seen open is written out within a frame or two.
         if port_history::urgent() && !self.save_pool.busy() { self.save_pool.spawn(save_all,"sonar-save"); }
@@ -401,7 +414,8 @@ impl App {
             3 => page_diag::draw_trace(self, area),
             4 => page_diag::draw_dns(self, area),
             5 => page_net::draw(self, area),
-            _ => page_health::draw(self, area),
+            6 => page_health::draw(self, area),
+            _ => page_device::draw(self, area),
         }
         if self.editor.is_some() { self.draw_editor(w,h); }
         if self.ports_settings || self.port_detail.is_some() || self.ssh_target.is_some() || self.hist_detail.is_some() { page_ports::draw_modal(self,w,h); }
@@ -646,6 +660,7 @@ impl App {
                     self.perform(Act::DeviceTool(ip, 1), false);
                 }
             }
+            Act::DeviceOpen(ip) => { self.selected = Some(ip); self.mon_scroll = 0; self.goto(7); }
             Act::DeviceTool(ip, tool) => {
                 let s = util::ip_str(&ip);
                 match tool {
@@ -674,6 +689,25 @@ impl App {
                 let msg = ports::open_service(ip, port, svc);
                 self.toast(&msg);
             }
+            Act::MonCheck(ip, port, udp) => { if let Err(e) = portcheck::start(&mut self.check_pool, ip, port, udp) { self.toast(&e); } }
+            Act::MonTab(t) => { self.mon_tab = t.min(1); self.mon_scroll = 0; }
+            Act::MonRange(r) => { self.mon_range = r.min(1); }
+            Act::MonSelect(ip) => { self.selected = Some(ip); self.mon_scroll = 0; }
+            Act::MonJump(ip, what) => match what {
+                page_device::J_PORTS => self.perform(Act::DeviceTool(ip, 1), false),
+                page_device::J_PING => self.perform(Act::DeviceTool(ip, 2), false),
+                page_device::J_TRACE => self.perform(Act::DeviceTool(ip, 3), false),
+                page_device::J_DNS => {
+                    self.set_field(TF_DNS, &util::ip_str(&ip));
+                    self.goto(4);
+                    self.pending = Some((Act::DnsRun, util::now_ms()));
+                }
+                _ => {
+                    self.selected = Some(ip);
+                    self.goto(0);
+                    if !scan::RUN.load(Ordering::Relaxed) { self.perform(Act::ScanStart, false); self.selected = Some(ip); }
+                }
+            },
             Act::PortsSettings => self.ports_settings = true,
             Act::PortsExpert => {
                 self.ports_expert = !self.ports_expert;
@@ -843,6 +877,7 @@ impl App {
             3 => &mut self.dns_scroll,
             5 => &mut self.multi_scroll,
             6 => &mut self.hist_scroll,
+            page_device::SCROLL_ID => &mut self.mon_scroll,
             page_activity::SCROLL_ID => &mut self.act_scroll,
             _ => &mut self.net.conn_scroll,
         };
@@ -895,6 +930,7 @@ fn main() {
     gfx::init_math();
     store::init();
     port_history::init();
+    devdata::init();
 
     let (sw, sh) = anyui::screen_size();
     let w = 1280u32.min(sw.saturating_sub(40)).max(900);
@@ -964,7 +1000,7 @@ fn main() {
             dns_pool: util::Pool::new(),
             pub_pool: util::Pool::new(),
             netscan_pool: util::Pool::new(),
-            health_pool: util::Pool::new(), wake_pool: util::Pool::new(), save_pool: util::Pool::new(),
+            health_pool: util::Pool::new(), wake_pool: util::Pool::new(), check_pool: util::Pool::new(), save_pool: util::Pool::new(),
             save_at: now, settings_json: String::new(), health_external: false, health_watch: false, health_auto: true, watch_at: now, auto_pending: false, net_sig: None, net_sig_at: now,
             editor: None, edit_kind: 0, wake_was_running: false,
             tf,
@@ -993,6 +1029,10 @@ fn main() {
             toast: None,
             last_click: (0, Act::Noop),
             pending: None,
+            mon_scroll: 0,
+            mon_tab: 0,
+            mon_range: 0,
+            sample_at: now,
         });
     }
 

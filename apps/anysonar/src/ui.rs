@@ -81,8 +81,16 @@ pub enum Act {
     DeviceEdit([u8;4]), DeviceTrust([u8;4]), DeviceWake([u8;4]),
     EditKind(i8), EditSave, EditCancel, WakeStop,
     SelectDevice([u8; 4]),
+    /// Jump to the device monitor page with this device selected.
+    DeviceOpen([u8; 4]),
     DeviceTool([u8; 4], usize),
     DeviceWeb([u8; 4], u16),
+    /// Device monitor: select a device / jump into the module that fetches missing data.
+    MonSelect([u8; 4]),
+    MonJump([u8; 4], u8),
+    MonTab(u8),
+    MonCheck([u8; 4], u16, bool),
+    MonRange(u8),
     PortsSettings, PortsExpert, PortsModalClose, PortsDetailAction, PortsCopy, PortsDetailScroll(i8), SshConnect,
     PortsSlow, PortsSyn, PortsRescan, PortsExport, PortsImport, HistClear, HistScroll(i8), HistOpen([u8; 4], u16, bool),
     ActOpen(u8), ActClose, ActBack, ActClear, ActSelect(usize), ActScroll(i8),
@@ -535,6 +543,18 @@ pub fn nav_icon(fb: &mut Fb, which: usize, cx: f32, cy: f32, c: u32, t: f32) {
             let w = 4.0 + 3.0 * abs_sin(t);
             fb.line(cx, cy - 9.0, cx, cy + 9.0, 1.2, c, 170, false);
             fb.ring(cx, cy, w, 1.0, c, 120);
+        }
+        7 => {
+            // Chip with pins: the device monitor.
+            fb.rrect_stroke(cx as i32 - 7, cy as i32 - 7, 14, 14, 2, 2, c, 230);
+            fb.rrect_stroke(cx as i32 - 3, cy as i32 - 3, 6, 6, 1, 1, c, 180);
+            for i in 0..3 {
+                let o = -4.0 + 4.0 * i as f32;
+                fb.line(cx + o, cy - 7.0, cx + o, cy - 10.0, 1.4, c, 220, false);
+                fb.line(cx + o, cy + 7.0, cx + o, cy + 10.0, 1.4, c, 220, false);
+                fb.line(cx - 7.0, cy + o, cx - 10.0, cy + o, 1.4, c, 220, false);
+                fb.line(cx + 7.0, cy + o, cx + 10.0, cy + o, 1.4, c, 220, false);
+            }
         }
         _ => {
             fb.rrect_stroke(cx as i32 - 4, cy as i32 - 10, 8, 7, 2, 2, c, 230);
