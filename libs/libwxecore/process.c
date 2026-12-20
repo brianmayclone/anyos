@@ -155,6 +155,59 @@ EXPORT int GetLogicalProcessorInformation(LogicalProcessor *out, unsigned *lengt
     return 1;
 }
 
+// Single-group SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX. The core,
+// package and NUMA layouts share their group count and affinity offsets.
+typedef struct {
+    unsigned relationship, size;
+    uint8_t attributes[22];
+    uint16_t groups;
+    uintptr_t mask;
+    uint16_t group, reserved[3];
+} ProcessorEx;
+typedef struct {
+    unsigned relationship, size;
+    uint16_t maximum, active;
+    uint8_t reserved[20];
+    uint8_t maximum_cpus, active_cpus, padding[38];
+    uintptr_t mask;
+} GroupEx;
+_Static_assert(sizeof(ProcessorEx) == 48 && offsetof(ProcessorEx, mask) == 32, "processor ABI");
+_Static_assert(sizeof(GroupEx) == 80 && offsetof(GroupEx, mask) == 72, "group ABI");
+
+EXPORT int GetLogicalProcessorInformationEx(unsigned relation, void *buffer, unsigned *length) {
+    enum { Core = 0, Numa = 1, Cache = 2, Package = 3, Group = 4, All = 0xffff };
+    if (!length || (relation > Group && relation != All))
+        return reject(87);
+    // No cache sharing or size data is available from the guest HAL.
+    if (relation == Cache)
+        return reject(50);
+    SystemInfo info = {0};
+    GetSystemInfo(&info);
+    unsigned count = 0;
+    for (uintptr_t bits = info.mask; bits; bits &= bits - 1)
+        ++count;
+    if (!count || count != info.count)
+        return reject(31);
+    unsigned capacity = *length;
+    unsigned rows = relation == All ? count + 2 : relation == Core ? count : relation == Group ? 0 : 1;
+    *length = rows * sizeof(ProcessorEx) + (relation == All || relation == Group ? sizeof(GroupEx) : 0);
+    if (capacity < *length)
+        return reject(122);
+    if (!buffer)
+        return reject(87);
+    ProcessorEx *out = buffer;
+    if (relation == All || relation == Core)
+        for (uintptr_t bits = info.mask; bits; bits &= bits - 1)
+            *out++ = (ProcessorEx){Core, sizeof(ProcessorEx), {0}, 1, bits & -bits, 0, {0}};
+    if (relation == All || relation == Numa)
+        *out++ = (ProcessorEx){Numa, sizeof(ProcessorEx), {0}, 1, info.mask, 0, {0}};
+    if (relation == All || relation == Package)
+        *out++ = (ProcessorEx){Package, sizeof(ProcessorEx), {0}, 1, info.mask, 0, {0}};
+    if (relation == All || relation == Group)
+        *(GroupEx *)out = (GroupEx){Group, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, info.mask};
+    return 1;
+}
+
 // Process-local, shared by every thread. Like PE32 on x86, alignment
 // faults are handled in hardware and SEM_NOALIGNMENTFAULTEXCEPT is ignored.
 static unsigned error_mode;

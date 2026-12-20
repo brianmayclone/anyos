@@ -1619,6 +1619,7 @@ kernel32.dll!GetProcessAffinityMask=forward:wxegdi.dll!GetProcessAffinityMask
 kernel32.dll!SetThreadAffinityMask=forward:wxegdi.dll!SetThreadAffinityMask
 kernel32.dll!SetProcessAffinityMask=forward:wxegdi.dll!SetProcessAffinityMask
 kernel32.dll!GetLogicalProcessorInformation=forward:wxegdi.dll!GetLogicalProcessorInformation
+kernel32.dll!GetLogicalProcessorInformationEx=forward:wxegdi.dll!GetLogicalProcessorInformationEx
 kernel32.dll!GetErrorMode=forward:wxegdi.dll!GetErrorMode
 kernel32.dll!SetErrorMode=forward:wxegdi.dll!SetErrorMode
 kernel32.dll!EncodePointer=forward:wxegdi.dll!EncodePointer

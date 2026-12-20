@@ -226,6 +226,42 @@ static void test_process(void) {
         rows[count+1].relation != 3 || rows[count+1].mask != active)
         ExitProcess(184);
 
+    int (*extended)(unsigned, void *, unsigned *) =
+        GetProcAddress(kernel, "GetLogicalProcessorInformationEx");
+    static uint64_t ext[66 * 6 + 10];
+    unsigned total = 0;
+    if (!extended || extended(0xffff, NULL, &total) || GetLastError() != 122 ||
+        total != (count + 2) * 48 + 80 || total > sizeof ext)
+        ExitProcess(2415);
+    unsigned capacity = total - 1;
+    ext[0] = UINT64_MAX;
+    if (extended(0xffff, ext, &capacity) || GetLastError() != 122 ||
+        capacity != total || ext[0] != UINT64_MAX ||
+        !extended(0xffff, ext, &capacity) || capacity != total)
+        ExitProcess(2416);
+    for (unsigned i = 0; i < count + 2; ++i) {
+        const uint64_t *row = ext + 6 * i;
+        if (row[0] != ((48ull << 32) | rows[i].relation) ||
+            row[3] >> 48 != 1 || row[4] != rows[i].mask || row[5])
+            ExitProcess(2417);
+    }
+    const uint64_t *group = ext + 6 * (count + 2);
+    if (group[0] != ((80ull << 32) | 4) || group[1] != 0x10001 ||
+        (group[4] & 0xffff) != count * 257 || group[9] != active)
+        ExitProcess(2418);
+    for (unsigned filter = 0; filter <= 4; ++filter) {
+        capacity = sizeof ext;
+        if (filter == 2) {
+            if (extended(filter, ext, &capacity) || GetLastError() != 50)
+                ExitProcess(2419);
+        } else if (!extended(filter, ext, &capacity) || (unsigned)ext[0] != filter ||
+                   capacity != (filter == 0 ? 48 * count : filter == 4 ? 80 : 48))
+            ExitProcess(2420);
+    }
+    if (extended(0, ext, NULL) || GetLastError() != 87 ||
+        extended(1234, ext, &capacity) || GetLastError() != 87)
+        ExitProcess(2421);
+
     unsigned (*get_mode)(void) = GetProcAddress(kernel, "GetErrorMode");
     unsigned (*set_mode)(unsigned) = GetProcAddress(kernel, "SetErrorMode");
     if (!get_mode || !set_mode)
