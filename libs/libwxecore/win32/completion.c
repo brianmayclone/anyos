@@ -153,6 +153,12 @@ __declspec(dllexport) int WxeCancelledSocket(DispatchHandle port, uintptr_t key,
     return post_packet(port, 0, key, ov, 995);
 }
 #include "directory_watch.h"
+int valid_job_port(DispatchHandle h) {
+    enter();
+    int valid = h && ports[h % COUNT].handle == h;
+    leave();
+    return valid;
+}
 #endif
 
 // The event is held until the last waiter has observed closure, even
@@ -188,6 +194,7 @@ static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
     u32 start = GetTickCount();
 #ifndef _M_IX86
     poll_watches(h);
+    poll_jobs(h);
 #endif
     Port *p = &ports[h % COUNT];
     enter();
@@ -214,6 +221,7 @@ static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
 #ifndef _M_IX86
         if (result == 258) {
             poll_watches(h);
+            poll_jobs(h);
             result = 0;
         }
 #endif

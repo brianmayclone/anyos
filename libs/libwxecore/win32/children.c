@@ -40,6 +40,9 @@ enum { COUNT = 64 };
 typedef struct {
     uintptr_t handle;
     u32 tid, open, done, code;
+#ifdef _WIN64
+    uintptr_t job;
+#endif
 } Child;
 static Child children[COUNT];
 static u32 lock, generation;
@@ -90,6 +93,9 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
 }
 
 #include "window_station.h"
+#ifdef _WIN64
+#include "jobs.h"
+#endif
 
 static u32 unit(const void *p, unsigned pos, int wide) {
     return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
@@ -193,6 +199,9 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide) {
+#ifdef _WIN64
+    poll_jobs(0);
+#endif
     enter();
     unsigned slot = 0;
     while (slot < COUNT && children[slot].open)
@@ -447,7 +456,7 @@ void release_children(void) {
     enter();
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = &children[i];
-        if ((c->open & 3) && !c->done) {
+        if (c->open && c->open != 4 && !c->done) {
             WxePollChild(c->tid, NULL, 1);
             c->open = 0;
         }

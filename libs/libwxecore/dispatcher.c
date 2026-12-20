@@ -8,6 +8,8 @@ void cancel_watches(DispatchHandle handle);
 EXPORT int WxeDispatchClose(DispatchHandle h) {
     cancel_watches(h);
     switch (h & ~DISPATCH_ID_MASK) {
+    case DISPATCH_JOB:
+        return close_job(h);
     case DISPATCH_CHILD:
         return close_child(h);
     case DISPATCH_TOKEN:

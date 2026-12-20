@@ -2082,6 +2082,10 @@ int mainCRTStartup(void) {
             return 80;
         if (av[1][0] == 'z')
             return run_service_probe();
+        if (av[1][0] == 'J') {
+            Sleep(300);
+            return 42;
+        }
         if (av[1][0] == 'j')
             return ndr_child();
         if (av[1][0] == 'k')

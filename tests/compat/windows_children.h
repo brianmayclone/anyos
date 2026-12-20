@@ -98,7 +98,46 @@ void test_section_inheritance(void *section) {
     }
 }
 
+static void test_child_job(void) {
+    uintptr_t base = GetModuleHandleA("kernel32.dll");
+    uintptr_t (*create)(void *, const Unit *) = GetProcAddress(base, "CreateJobObjectW");
+    int (*query)(uintptr_t, unsigned, void *, unsigned, unsigned *) =
+        GetProcAddress(base, "QueryInformationJobObject");
+    int (*set)(uintptr_t, unsigned, const void *, unsigned) = GetProcAddress(base, "SetInformationJobObject");
+    int (*assign)(uintptr_t, uintptr_t) = GetProcAddress(base, "AssignProcessToJobObject");
+    if (!create || !query || !set || !assign) ExitProcess(3250);
+    uintptr_t port = CreateIoCompletionPort(UINTPTR_MAX, 0, 0, 1);
+    uintptr_t job = create(NULL, NULL), bind[] = {0x1122334455667788ull, port};
+    unsigned limits[36], size = 0;
+    if (!job || !port || query(job, 9, limits, 8, NULL) ||
+        !query(job, 9, limits, sizeof limits, &size) || size != sizeof limits || limits[4])
+        ExitProcess(3251);
+    limits[4] = 0x100;
+    if (set(job, 9, limits, sizeof limits) || GetLastError() != 50) ExitProcess(3252);
+    limits[4] = 0x800;
+    if (!set(job, 9, limits, sizeof limits) || !query(job, 9, limits, sizeof limits, NULL) ||
+        limits[4] != 0x800 || !set(job, 7, bind, sizeof bind) || set(job, 7, bind, sizeof bind) ||
+        assign(job, UINTPTR_MAX)) ExitProcess(3253);
+    static Unit cmd[] = L"\"/system/bin/i386.exe\" J";
+    static uintptr_t startup[13] = {sizeof startup};
+    ChildInfo child;
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, 0, 0, NULL, NULL, startup, &child) ||
+        assign(job, child.thread) || !assign(job, child.process) || assign(job, child.process) ||
+        !CloseHandle(child.process) || !CloseHandle(child.thread)) ExitProcess(3254);
+    static const unsigned expected[] = {6, 7, 4};
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned bytes;
+        uintptr_t key, pid;
+        if (!GetQueuedCompletionStatus(port, &bytes, &key, &pid, 5000) ||
+            bytes != expected[i] || key != bind[0] || pid != (i == 2 ? 0 : child.pid))
+            ExitProcess(3255 + i);
+    }
+    if (!CloseHandle(job) || query(job, 9, limits, sizeof limits, NULL) ||
+        GetLastError() != 6 || CloseHandle(job) || !CloseHandle(port)) ExitProcess(3258);
+}
+
 static void test_children(void) {
+    test_child_job();
     OutputDebugStringA("WXE64_DEBUG_A\n");
     OutputDebugStringW(L"WXE64_DEBUG_W_\u03a9\n");
     if (!test_shell_launch()) ExitProcess(233);
