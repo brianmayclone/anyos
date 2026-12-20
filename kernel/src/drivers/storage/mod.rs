@@ -41,6 +41,30 @@ pub(crate) struct DeviceIoHandler {
 
 pub(crate) static IO_OVERRIDES: Spinlock<Vec<DeviceIoHandler>> = Spinlock::new(Vec::new());
 
+// Separate from the cache write generation: ordinary writes must never
+// cancel another request. Changes are published under IO_OVERRIDES so a
+// delayed request cannot select a handler installed after submission.
+static ATTACHMENTS: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Attachment {
+    disk: u8,
+    generation: u64,
+}
+
+impl Attachment {
+    fn capture(disk: u8) -> Self {
+        let generation = if disk == 0 { 0 } else {
+            ATTACHMENTS[disk as usize].load(Ordering::Acquire)
+        };
+        Self { disk, generation }
+    }
+
+    fn current(self) -> bool {
+        self == Self::capture(self.disk)
+    }
+}
+
 /// Register a per-device I/O handler (called by USB storage driver, etc.).
 pub fn register_device_io(
     disk_id: u8,
@@ -56,12 +80,15 @@ fn register_io_handler(
     write_fn: fn(u8, u32, u32, &[u8]) -> bool,
     private_ahci_slot: bool,
 ) {
-    IO_OVERRIDES.lock().push(DeviceIoHandler {
+    let mut handlers = IO_OVERRIDES.lock();
+    handlers.push(DeviceIoHandler {
         disk_id,
         private_ahci_slot,
         read_fn,
         write_fn,
     });
+    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
+    drop(handlers);
     // A removable device may reuse an earlier disk ID. Drop cached sectors
     // and reject any read-ahead started before the handler changed.
     crate::fs::blockcache::invalidate_disk(disk_id);
@@ -75,6 +102,7 @@ pub fn unregister_device_io(disk_id: u8) {
     if handlers.len() == old_len {
         return;
     }
+    ATTACHMENTS[disk_id as usize].fetch_add(1, Ordering::Release);
     drop(handlers);
     crate::fs::blockcache::invalidate_disk(disk_id);
 }
@@ -635,12 +663,13 @@ fn populate_cached_responsive(disk_id: u8, lba: u32, count: u32, data: &[u8], ge
 }
 
 fn read_sectors_raw_chunked(
-    disk_id: u8,
+    attachment: Attachment,
     lba: u32,
     count: u32,
     buf: &mut [u8],
     op_kind: u32,
 ) -> bool {
+    let disk_id = attachment.disk;
     let mut done = 0u32;
     let use_lock = io_lock_required(disk_id, op_kind);
     let max_batch = if use_lock {
@@ -655,7 +684,7 @@ fn read_sectors_raw_chunked(
         let ok = if use_lock {
             io_lock_acquire(IoLockOp::new(op_kind, disk_id, lba + done, batch));
             let ok = read_sectors_raw_for_disk(
-                disk_id,
+                attachment,
                 lba + done,
                 batch,
                 &mut buf[offset..offset + len],
@@ -663,7 +692,7 @@ fn read_sectors_raw_chunked(
             io_lock_release();
             ok
         } else {
-            read_sectors_raw_for_disk(disk_id, lba + done, batch, &mut buf[offset..offset + len])
+            read_sectors_raw_for_disk(attachment, lba + done, batch, &mut buf[offset..offset + len])
         };
         if !ok {
             return false;
@@ -676,7 +705,8 @@ fn read_sectors_raw_chunked(
     true
 }
 
-fn write_sectors_raw_chunked(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind: u32) -> bool {
+fn write_sectors_raw_chunked(attachment: Attachment, lba: u32, count: u32, buf: &[u8], op_kind: u32) -> bool {
+    let disk_id = attachment.disk;
     let mut done = 0u32;
     let use_lock = io_lock_required(disk_id, op_kind);
     let max_batch = if use_lock {
@@ -691,11 +721,11 @@ fn write_sectors_raw_chunked(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_k
         let ok = if use_lock {
             io_lock_acquire(IoLockOp::new(op_kind, disk_id, lba + done, batch));
             let ok =
-                write_sectors_raw_for_disk(disk_id, lba + done, batch, &buf[offset..offset + len]);
+                write_sectors_raw_for_disk(attachment, lba + done, batch, &buf[offset..offset + len]);
             io_lock_release();
             ok
         } else {
-            write_sectors_raw_for_disk(disk_id, lba + done, batch, &buf[offset..offset + len])
+            write_sectors_raw_for_disk(attachment, lba + done, batch, &buf[offset..offset + len])
         };
         if !ok {
             return false;
@@ -998,19 +1028,23 @@ pub fn prefetch_sectors_on_disk(disk_id: u8, lba: u32, count: u32) {
 
 /// Raw read without cache — dispatches to the active backend.
 fn read_sectors_raw(lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    read_sectors_raw_for_disk(0, lba, count, buf)
+    read_sectors_raw_for_disk(Attachment::capture(0), lba, count, buf)
 }
 
-fn read_sectors_raw_for_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+fn read_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    let disk_id = attachment.disk;
     if !check_backend_io_bounds(disk_id, lba, count, "direct read") {
         return false;
     }
     if disk_id != 0 {
         let overrides = IO_OVERRIDES.lock();
+        if !attachment.current() {
+            return false;
+        }
         if let Some(handler) = overrides.iter().find(|h| h.disk_id == disk_id) {
             let f = handler.read_fn;
             drop(overrides);
-            return f(disk_id, lba, count, buf);
+            return f(disk_id, lba, count, buf) && attachment.current();
         }
         // A physically removed disk has no handler. It must never alias
         // the primary controller, even after an outstanding I/O was queued.
@@ -1111,19 +1145,23 @@ pub(crate) fn ordered_direct_write(
 
 /// Raw write without cache — dispatches to the active backend.
 fn write_sectors_raw(lba: u32, count: u32, buf: &[u8]) -> bool {
-    write_sectors_raw_for_disk(0, lba, count, buf)
+    write_sectors_raw_for_disk(Attachment::capture(0), lba, count, buf)
 }
 
-fn write_sectors_raw_for_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+fn write_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: &[u8]) -> bool {
+    let disk_id = attachment.disk;
     if !check_backend_io_bounds(disk_id, lba, count, "direct write") {
         return false;
     }
     if disk_id != 0 {
         let overrides = IO_OVERRIDES.lock();
+        if !attachment.current() {
+            return false;
+        }
         if let Some(handler) = overrides.iter().find(|h| h.disk_id == disk_id) {
             let f = handler.write_fn;
             drop(overrides);
-            return f(disk_id, lba, count, buf);
+            return f(disk_id, lba, count, buf) && attachment.current();
         }
         // A physically removed disk has no handler. It must never alias
         // the primary controller, even after an outstanding I/O was queued.

@@ -45,7 +45,7 @@ struct AsyncRequest {
     id: u64,
     op: AsyncOp,
     priority: u8,
-    disk_id: u8,
+    attachment: super::Attachment,
     lba: u32,
     count: u32,
     op_kind: u32,
@@ -67,7 +67,7 @@ impl InFlight {
     fn new(req: &AsyncRequest) -> Self {
         Self {
             id: req.id,
-            disk: req.disk_id,
+            disk: req.attachment.disk,
             start: req.lba,
             end: req.lba as u64 + req.count as u64,
             write: req.op == AsyncOp::Write,
@@ -75,7 +75,7 @@ impl InFlight {
     }
 
     fn conflicts(&self, req: &AsyncRequest) -> bool {
-        self.disk == req.disk_id
+        self.disk == req.attachment.disk
             && (self.write || req.op == AsyncOp::Write)
             && (req.lba as u64) < self.end
             && (self.start as u64) < req.lba as u64 + req.count as u64
@@ -227,7 +227,7 @@ impl AsyncQueue {
 
         for existing in self.pending.iter_mut().rev() {
             if existing.op != AsyncOp::Prefetch
-                || existing.disk_id != req.disk_id
+                || existing.attachment != req.attachment
                 || existing.op_kind != req.op_kind
                 || existing.cache_generation != req.cache_generation
                 || existing.completion.is_some()
@@ -412,10 +412,11 @@ fn complete(completion: Arc<IoCompletion>, ok: bool, bytes: usize) {
 }
 
 pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_kind: u32) -> bool {
+    let attachment = super::Attachment::capture(disk_id);
     let bytes = count as usize * 512;
     if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || !can_queue() {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
-        return super::read_sectors_raw_chunked(disk_id, lba, count, buf, op_kind);
+        return super::read_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }
 
     let completion = Arc::new(IoCompletion::new());
@@ -423,7 +424,7 @@ pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_k
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         op: AsyncOp::Read,
         priority: PRIORITY_FOREGROUND,
-        disk_id,
+        attachment,
         lba,
         count,
         op_kind,
@@ -437,7 +438,7 @@ pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_k
 
     if !enqueue(req) {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
-        return super::read_sectors_raw_chunked(disk_id, lba, count, buf, op_kind);
+        return super::read_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }
 
     let (ok, copied) = wait_for_completion(&completion);
@@ -445,10 +446,11 @@ pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_k
 }
 
 pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind: u32) -> bool {
+    let attachment = super::Attachment::capture(disk_id);
     let bytes = count as usize * 512;
     if count < MIN_FOREGROUND_ASYNC_SECTORS || bytes > buf.len() || !can_queue() {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
-        return super::write_sectors_raw_chunked(disk_id, lba, count, buf, op_kind);
+        return super::write_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }
 
     let completion = Arc::new(IoCompletion::new());
@@ -456,7 +458,7 @@ pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
         op: AsyncOp::Write,
         priority: PRIORITY_WRITE,
-        disk_id,
+        attachment,
         lba,
         count,
         op_kind,
@@ -470,7 +472,7 @@ pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind
 
     if !enqueue(req) {
         FALLBACK_SYNC.fetch_add(1, Ordering::Relaxed);
-        return super::write_sectors_raw_chunked(disk_id, lba, count, buf, op_kind);
+        return super::write_sectors_raw_chunked(attachment, lba, count, buf, op_kind);
     }
 
     let (ok, written) = wait_for_completion(&completion);
@@ -478,6 +480,7 @@ pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind
 }
 
 pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
+    let attachment = super::Attachment::capture(disk_id);
     if count == 0 || !is_started() {
         return;
     }
@@ -493,7 +496,7 @@ pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             op: AsyncOp::Prefetch,
             priority: PRIORITY_READAHEAD,
-            disk_id,
+            attachment,
             lba: lba + done,
             count: batch,
             op_kind: super::IO_OP_READAHEAD,
@@ -534,7 +537,7 @@ fn process_request(mut req: AsyncRequest) {
             AsyncBuffer::Borrowed { addr, len } if len >= bytes => {
                 let buf = unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, bytes) };
                 let ok = super::read_sectors_raw_chunked(
-                    req.disk_id,
+                    req.attachment,
                     req.lba,
                     req.count,
                     buf,
@@ -548,7 +551,7 @@ fn process_request(mut req: AsyncRequest) {
             AsyncBuffer::Borrowed { addr, len } if len >= bytes => {
                 let buf = unsafe { core::slice::from_raw_parts(addr as *const u8, bytes) };
                 let ok = super::write_sectors_raw_chunked(
-                    req.disk_id,
+                    req.attachment,
                     req.lba,
                     req.count,
                     buf,
@@ -600,15 +603,15 @@ fn process_prefetch(req: &AsyncRequest) -> bool {
     };
     let mut done = 0;
     while done < req.count {
-        if super::disk_write_generation(req.disk_id) != req.cache_generation || foreground_waiting()
+        if super::disk_write_generation(req.attachment.disk) != req.cache_generation || foreground_waiting()
         {
             return false;
         }
         let batch = (req.count - done).min(PREFETCH_CACHE_POPULATE_SECTORS);
         let buf = super::readahead_slot_bytes(&mut lease, batch as usize * 512);
-        if !super::read_sectors_raw_chunked(req.disk_id, req.lba + done, batch, buf, req.op_kind)
+        if !super::read_sectors_raw_chunked(req.attachment, req.lba + done, batch, buf, req.op_kind)
             || !crate::fs::blockcache::populate(
-                req.disk_id,
+                req.attachment.disk,
                 req.lba + done,
                 batch,
                 buf,
@@ -643,7 +646,7 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
         AsyncRequest {
             id,
             op,
-            disk_id: 0,
+            attachment: super::Attachment::capture(0),
             lba,
             count: 8,
             op_kind: 0,
@@ -667,6 +670,9 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
     let mut q = AsyncQueue::new();
     q.pending.push_back(request(1, AsyncOp::Prefetch, 64));
     let adjacent = request(2, AsyncOp::Prefetch, 72);
+    let mut other = request(3, AsyncOp::Prefetch, 72);
+    other.attachment.generation += 1;
+    ctx.expect_true(!q.try_merge_prefetch(&other), "never merge across attachments");
     ctx.expect_true(q.try_merge_prefetch(&adjacent), "merge speculative ranges");
     ctx.expect_eq(q.pending[0].count, 16, "combined sector count");
     q.pending.push_back(request(3, AsyncOp::Write, 8));
@@ -707,4 +713,34 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
     );
     q.finish(8);
     ctx.expect_eq(q.pop_best().map(|r| r.id), Some(1), "prefetch last");
+}
+
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_attachment_change(ctx: &mut crate::kunit::TestContext) {
+    // No hardware is registered during the unit phase. Install a synthetic
+    // handler outside the physical slot range and replace it before dispatch.
+    const DISK: u8 = 255;
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    fn read(_: u8, _: u32, _: u32, _: &mut [u8]) -> bool {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+    fn write(_: u8, _: u32, _: u32, _: &[u8]) -> bool {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+    super::register_device_io(DISK, read, write);
+    let old = super::Attachment::capture(DISK);
+    super::unregister_device_io(DISK);
+    super::register_device_io(DISK, read, write);
+    let new = super::Attachment::capture(DISK);
+    CALLS.store(0, Ordering::Relaxed);
+    let mut sector = [0; 512];
+    ctx.expect_true(!super::read_sectors_raw_for_disk(old, 0, 1, &mut sector), "reject delayed read");
+    ctx.expect_true(!super::write_sectors_raw_for_disk(old, 0, 1, &sector), "reject delayed write");
+    ctx.expect_eq(CALLS.load(Ordering::Relaxed), 0, "replacement untouched");
+    ctx.expect_true(super::read_sectors_raw_for_disk(new, 0, 1, &mut sector), "new handler readable");
+    ctx.expect_eq(CALLS.load(Ordering::Relaxed), 1, "new read dispatched once");
+    super::unregister_device_io(DISK);
 }

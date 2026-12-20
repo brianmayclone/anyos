@@ -28,6 +28,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "reject_delayed_io_after_replacement",
+            run: crate::drivers::storage::async_io::test_attachment_change,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "queue_fairness_and_range_ordering",
             run: crate::drivers::storage::async_io::test_io_priority,
         },
