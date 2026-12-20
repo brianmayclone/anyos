@@ -20,32 +20,37 @@ static int socket_error(unsigned status) {
     return -1;
 }
 
+static unsigned wsa_errno(int error) {
+    switch (error) {
+    case 9: case 88: return 10038;
+    case 11: case 115: return 10035;
+    case 12: case 105: return 10055;
+    case 13: return 10013;
+    case 14: return WSAEFAULT;
+    case 24: return 10024;
+    case 32: case 104: return 10054;
+    case 90: return 10040;
+    case 92: return 10042;
+    case 93: return WSAEPROTONOSUPPORT;
+    case 95: return 10045;
+    case 97: return WSAEAFNOSUPPORT;
+    case 98: return 10048;
+    case 99: return 10049;
+    case 101: return 10051;
+    case 106: return 10056;
+    case 107: return 10057;
+    case 110: return 10060;
+    case 111: return 10061;
+    case 114: return 10037;
+    default: return WSAEINVAL;
+    }
+}
+
 static int inet_call(unsigned op, unsigned fd, unsigned a, unsigned b, unsigned c, unsigned d) {
     unsigned fields[4] = {a, b, c, d};
     int result = (int)wxe_call(0x306, op, fd, (uintptr_t)fields, 0);
     if (result >= 0) return result;
-    switch (-result) {
-    case 9: case 88: return socket_error(10038);
-    case 11: case 115: return socket_error(10035);
-    case 12: case 105: return socket_error(10055);
-    case 13: return socket_error(10013);
-    case 14: return socket_error(WSAEFAULT);
-    case 24: return socket_error(10024);
-    case 32: case 104: return socket_error(10054);
-    case 90: return socket_error(10040);
-    case 93: return socket_error(WSAEPROTONOSUPPORT);
-    case 95: return socket_error(10045);
-    case 97: return socket_error(WSAEAFNOSUPPORT);
-    case 98: return socket_error(10048);
-    case 99: return socket_error(10049);
-    case 101: return socket_error(10051);
-    case 106: return socket_error(10056);
-    case 107: return socket_error(10057);
-    case 110: return socket_error(10060);
-    case 111: return socket_error(10061);
-    case 114: return socket_error(10037);
-    default: return socket_error(WSAEINVAL);
-    }
+    return socket_error(wsa_errno(-result));
 }
 
 static Socket publish_socket(int fd, int kind) {
@@ -142,6 +147,42 @@ int API getpeername(Socket h, void *addr, int *len) {
 int API getsockname(Socket h, void *addr, int *len) {
     return socket_op(h, 6, (uintptr_t)addr, (uintptr_t)len, 0, 0);
 }
+// Winsock SOL_SOCKET and option numbers differ from the native adapter.
+static unsigned socket_option(int level, int name, int write) {
+    if (level == TCP && name == 1) return 1; // TCP_NODELAY
+    if (level != 0xffff) return 0;
+    if (name == 8) return 9; // SO_KEEPALIVE
+    if (!write) {
+        if (name == 0x1007) return 4; // SO_ERROR
+        if (name == 0x1001) return 7; // SO_SNDBUF
+        if (name == 0x1002) return 8; // SO_RCVBUF
+    }
+    return 0;
+}
+
+int API setsockopt(Socket h, int level, int name, const void *value, int len) {
+    unsigned option = socket_option(level, name, 1);
+    if (!option) return socket_error(10042);
+    if (!value || len < 4) return socket_error(WSAEFAULT);
+    return socket_op(h, 21, level == TCP ? TCP : 1, option, (uintptr_t)value, 4);
+}
+
+int API getsockopt(Socket h, int level, int name, void *value, int *len) {
+    unsigned option = socket_option(level, name, 0);
+    if (!option) return socket_error(10042);
+    if (!value || !len || *len < 4) return socket_error(WSAEFAULT);
+    int status = socket_op(h, 7, level == TCP ? TCP : 1, option, (uintptr_t)value, (uintptr_t)len);
+    if (!status && name == 0x1007) {
+        int error;
+        __builtin_memcpy(&error, value, 4);
+        if (error) {
+            error = wsa_errno(error);
+            __builtin_memcpy(value, &error, 4);
+        }
+    }
+    return status;
+}
+
 int API shutdown(Socket h, int how) { return socket_op(h, 22, how, 0, 0, 0); }
 int API ioctlsocket(Socket h, unsigned cmd, unsigned *value) {
     if (cmd == 0x4004667f) // FIONREAD

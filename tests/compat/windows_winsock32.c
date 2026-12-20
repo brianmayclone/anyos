@@ -19,6 +19,8 @@ API int listen(U, int);
 API int connect(U, const Address *, int);
 API U accept(U, Address *, int *);
 API int getsockname(U, Address *, int *);
+API int getsockopt(U, int, int, void *, int *);
+API int setsockopt(U, int, int, const void *, int);
 API int send(U, const void *, int, int);
 API int recv(U, void *, int, int);
 API int sendto(U, const void *, int, int, const Address *, int);
@@ -56,11 +58,30 @@ static void exchange(int kind) {
 API U CreateEventW(void *, int, int, void *);
 API U WaitForSingleObject(U, U);
 API int CloseHandle(U);
+static void options(U client) {
+    int len = 4, value = 0;
+    for (int i = 0; i < 2; ++i) {
+        int level = i ? 6 : 0xffff, opt = i ? 1 : 8;
+        for (int enabled = 1; enabled >= 0; --enabled) {
+            if (setsockopt(client, level, opt, &enabled, 4) ||
+                getsockopt(client, level, opt, &value, &len) || len != 4 || value != enabled)
+                ExitProcess(67);
+        }
+    }
+    if (getsockopt(client, 0xffff, 0x1007, &value, &len) || value ||
+        getsockopt(client, 0xffff, 0x1001, &value, &len) || value <= 0 ||
+        getsockopt(client, 0xffff, 0x1002, &value, &len) || value <= 0) ExitProcess(68);
+    len = 3;
+    if (getsockopt(client, 6, 1, &value, &len) != -1 || WSAGetLastError() != 10014 ||
+        setsockopt(client, 6, 999, &value, 4) != -1 || WSAGetLastError() != 10042)
+        ExitProcess(69);
+}
 static void extensions(void) {
     U client = WSASocketA(2, 1, 0, 0, 0, 0x81), server = WSASocketW(2, 1, 6, 0, 0, 0);
     if (WSASocketA(2, 1, 6, 0, 1, 0) != UINT32_MAX || WSAGetLastError() != 10045 ||
         WSASocketW(2, 2, 17, 0, 0, 2) != UINT32_MAX || WSAGetLastError() != 10045)
         ExitProcess(49);
+    options(client);
     uint8_t open_id[16] = {0xb9,0x07,0xa2,0x25,0xf3,0xdd,0x60,0x46,0x8e,0xe9,0x76,0xe5,0x8c,0x74,0x06,0x3e};
     uint8_t close_id[16] = {0x11,0x2e,0xda,0x7f,0x30,0x86,0x6f,0x43,0xa0,0x31,0xf5,0x36,0xa6,0xee,0xc1,0x57};
     int (__stdcall *open_ex)(U, Address *, int, void *, U, U *, U *);

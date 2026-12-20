@@ -22,6 +22,8 @@ EXPORTS
  listen@8 @13 NONAME
  accept@12 @1 NONAME
  getsockname@12
+ getsockopt@20 @7 NONAME
+ setsockopt@20 @21 NONAME
  send@16
  recv@16
  sendto@24

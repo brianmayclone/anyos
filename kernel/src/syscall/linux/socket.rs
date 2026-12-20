@@ -2490,6 +2490,12 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
         4 => linux_connect(fd, a, b),
         5 => linux_getpeername(fd, a, b),
         6 => linux_getsockname(fd, a, b),
+        // Restrict WXE to implemented options with four-byte values.
+        7 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF)) =>
+            linux_getsockopt(fd, a, b, c, d),
+        21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
+            linux_setsockopt(fd, a, b, c, d),
         12 => {
             crate::task::scheduler::current_fd_set_nonblock(fd, a != 0);
             0

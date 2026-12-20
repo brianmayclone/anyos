@@ -277,6 +277,8 @@ pub fn build() {
                 "/export:connect=_connect@12",
                 "/export:getpeername=_getpeername@12",
                 "/export:getsockname=_getsockname@12",
+                "/export:getsockopt=_getsockopt@20",
+                "/export:setsockopt=_setsockopt@20",
                 "/export:htonl=_htonl@4",
                 "/export:htons=_htons@4",
                 "/export:inet_addr=_inet_addr@4",
