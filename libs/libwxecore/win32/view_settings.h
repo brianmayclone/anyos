@@ -101,6 +101,56 @@ static void view_enter(void) {
         __asm__ volatile("pause");
 }
 static void view_leave(void) { __atomic_store_n(&view_lock, 0, __ATOMIC_RELEASE); }
+// A weak reference has its own IUnknown and never uses the strong
+// snapshot field. The owner pins its control block until final release.
+typedef struct { Object base; Object *target; } ViewWeak;
+typedef struct { Object base; ViewWeak *weak; } ViewSettings;
+
+// Called under view_lock, shared with owner expiry and observer removal.
+// A final release may have started before it acquired that lock.
+static int view_pin(Object *sender) {
+    u32 refs = __atomic_load_n(&sender->refs, __ATOMIC_RELAXED);
+    while (refs && !__atomic_compare_exchange_n(&sender->refs, &refs, refs + 1, 0,
+                                                 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {}
+    return refs != 0;
+}
+static void view_expire(ViewSettings *settings) {
+    view_enter();
+    ViewWeak *weak = settings->weak;
+    if (weak) weak->target = NULL;
+    view_leave();
+    if (weak) release(&weak->base);
+}
+static u32 __stdcall view_get_weak(Object *source, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    ViewSettings *settings = (ViewSettings *)source->snapshot;
+    ViewWeak *fresh = malloc(sizeof *fresh);
+    if (!fresh) return NOMEM;
+    *fresh = (ViewWeak){{methods(UI_WEAK), 1, UI_WEAK, NULL, NULL}, source->snapshot};
+    view_enter();
+    if (!settings->weak) {
+        settings->weak = fresh;
+        fresh = NULL;
+    }
+    retain(&settings->weak->base);
+    *out = settings->weak;
+    view_leave();
+    if (fresh) free(fresh);
+    return 0;
+}
+static u32 __stdcall view_resolve(ViewWeak *weak, const void *which, void **out) {
+    if (!which || !out) return POINTER;
+    *out = NULL;
+    view_enter();
+    Object *sender = weak->target;
+    int live = sender && view_pin(sender);
+    view_leave();
+    if (!live) return 0;
+    u32 result = query(sender, which, out);
+    release(sender);
+    return result;
+}
 static void view_drop(ViewObserver *v) {
     if (!__atomic_sub_fetch(&v->refs, 1, __ATOMIC_ACQ_REL)) {
         (*(ViewRef **)v->handler)[2](v->handler);
@@ -170,10 +220,7 @@ void wxe_view_poll(u32 thread, u32 ticks) {
     for (ViewObserver *v = view_head; v; v = v->next) {
         if (v->thread != thread || v->polling || ticks - v->last < 250) continue;
         Object *sender = v->sender;
-        u32 refs = __atomic_load_n(&sender->refs, __ATOMIC_RELAXED);
-        while (refs && !__atomic_compare_exchange_n(&sender->refs, &refs, refs + 1, 0,
-                                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {}
-        if (!refs) continue;
+        if (!view_pin(sender)) continue;
         __atomic_add_fetch(&v->refs, 1, __ATOMIC_RELAXED);
         v->last = ticks;
         v->polling = 1;

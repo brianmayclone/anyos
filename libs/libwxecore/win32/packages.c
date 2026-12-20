@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -218,6 +218,8 @@ static const Guid iid[] = {
     {0x85361600, 0x1c63, 0x4627, {0xbc, 0xb1, 0x3a, 0x89, 0xe0, 0xbc, 0x9c, 0x55}},
     {0x03021be4, 0x5254, 0x4781, {0x81, 0x94, 0x51, 0x68, 0xf7, 0xd0, 0x6d, 0x7b}},
     {0xbad82401, 0x2721, 0x44f9, {0xbb, 0x91, 0x2b, 0xb2, 0x28, 0xbe, 0x44, 0x2f}},
+    {0x38, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
+    {0x37, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -248,6 +250,8 @@ static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 #include "app_settings.h"
 #include "app_folders.h"
 static u32 __stdcall release(Object *o);
+static u32 __stdcall retain(Object *o);
+static u32 __stdcall query(Object *o, const void *which, void **out);
 #include "view_settings.h"
 static void free_matches(Match *head) {
     while (head) {
@@ -260,8 +264,10 @@ static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, 
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
-        if (o->kind == UI_SETTINGS)
+        if (o->kind == UI_SETTINGS) {
+            view_expire((ViewSettings *)o);
             ui_disconnect(o, 0, 0);
+        }
         if (o->kind == APP_DATA)
             RegCloseKey(((Settings *)o)->key);
         if (o->kind == BOXED_VALUE)
@@ -280,12 +286,13 @@ static u32 make(u32 kind, Object *snapshot, Match *item, void **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    Object *o = malloc(sizeof *o);
+    Object *o = malloc(kind == UI_SETTINGS ? sizeof(ViewSettings) : sizeof *o);
     if (!o)
         return NOMEM;
     if (snapshot)
         retain(snapshot);
     *o = (Object){methods(kind), 1, kind, snapshot, item};
+    if (kind == UI_SETTINGS) ((ViewSettings *)o)->weak = NULL;
     *out = o;
     return 0;
 }
@@ -312,8 +319,12 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     *out = NULL;
     // Secondary interfaces share IUnknown with the owning object.
     if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
-         o->kind == UI_SCALING) && !same_guid(which, o->kind))
+         o->kind == UI_SCALING || o->kind == UI_SOURCE) && !same_guid(which, o->kind))
         return query(o->snapshot, which, out);
+    if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
+        return NO_INTERFACE;
+    if (o->kind == UI_SETTINGS && same_guid(which, UI_SOURCE))
+        return make(UI_SOURCE, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_SCALING))
         return make(UI_SCALING, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_COLORS))
@@ -796,10 +807,12 @@ static void *const *methods(u32 kind) {
                                ui_unsupported, ui_unsupported, ui_unsupported, ui_element};
     static void *const colors[] = {INSPECT, ui_color, ui_subscribe, ui_unsubscribe};
     static void *const scaling[] = {INSPECT, ui_text_scale, ui_subscribe, ui_unsubscribe};
+    static void *const source[] = {query, retain, release, view_get_weak};
+    static void *const weak[] = {query, retain, release, view_resolve};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
-                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling};
+                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak};
 #undef INSPECT
     return tables[kind];
 }

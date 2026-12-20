@@ -176,10 +176,20 @@ static int test_winrt(void) {
         }
         if (RegCloseKey(key) || (*(Release **)scaling)[2](scaling))
             return 3293;
+        static const unsigned source_id[] = {0x38, 0, 0xc0, 0x46000000};
+        void *source, *weak, *resolved;
+        if ((*(ViewQuery **)colors)[0](colors, source_id, &source) ||
+            (*(Property **)source)[3](source, &weak) || !weak || (*(Release **)source)[2](source) ||
+            (*(ViewQuery **)weak)[3](weak, unknown_id, &resolved) || resolved != settings ||
+            (*(Release **)resolved)[2](resolved) != 3)
+            return 3300;
         if ((*(Release **)owner)[2](owner) != 2 || (*(Release **)settings)[2](settings) != 1 ||
             (*(Release **)colors)[2](colors) || RoActivateInstance(&ui, &settings) ||
             (*(Release **)settings)[2](settings))
             return 3282;
+        if ((*(ViewQuery **)weak)[3](weak, colors_id, &resolved) || resolved ||
+            (*(Release **)weak)[2](weak))
+            return 3301;
     }
     Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
     static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};
