@@ -74,6 +74,10 @@ void mainCRTStartup(void) {
         info.state != 0x1000 || info.protection != 0x40)
         ExitProcess(12);
     fixed[0] = 45;
+    if (!VirtualProtect(fixed, 4096, 0x20, &old) || old != 0x40 ||
+        !IsBadWritePtr(fixed, 1) || !VirtualProtect(fixed, 4096, 0x40, &old) ||
+        old != 0x20 || IsBadWritePtr(fixed, 1) || fixed[0] != 45)
+        ExitProcess(20);
     if (VirtualAlloc(first, 65536, 0x3000, 4) || VirtualAlloc(code, 1, 0x3000, 4) ||
         VirtualAlloc((void *)(1ull << 47), 65536, 0x3000, 4) || fixed[0] != 45)
         ExitProcess(13);

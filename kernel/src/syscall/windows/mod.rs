@@ -1359,7 +1359,7 @@ fn nt_protect_virtual_memory(
             return STATUS_INVALID_HANDLE;
         };
         if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
-            if size == 0 || !matches!(new_protect, 2 | 4 | 0x20) {
+            if size == 0 || !matches!(new_protect, 2 | 4 | 0x20 | 0x40) {
                 return STATUS_INVALID_PARAMETER;
             }
             if bad_pointer(old_protect_ptr, 4, true) {

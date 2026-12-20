@@ -282,7 +282,11 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && end <= r.end)?;
-    if r.releasing || r.shared.is_some() || !matches!(protection, 2 | 4 | 0x20) {
+    // An executable allocation may restore its original write permission.
+    // Do not grant simultaneous write and execute to any other reservation.
+    if r.releasing || r.shared.is_some()
+        || !(matches!(protection, 2 | 4 | 0x20) || protection == 0x40 && r.initial == 0x40)
+    {
         return None;
     }
     let (lo, hi) = r.committed.next(start)?;
