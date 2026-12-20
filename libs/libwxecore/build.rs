@@ -280,6 +280,7 @@ fn build_graphics() {
         "secur32",
         "locale",
         "ws2_32",
+        "wldap32",
         "winmm",
         "msi",
     ] {
@@ -329,6 +330,7 @@ fn build_graphics() {
             "secur32" => "/base:0x231000000",
             "locale" => "/base:0x232000000",
             "ws2_32" => "/base:0x233000000",
+            "wldap32" => "/base:0x237000000",
             "winmm" => "/base:0x236000000",
             "msi" => "/base:0x234000000",
             "automation" => "/base:0x235000000",
@@ -352,7 +354,7 @@ fn build_graphics() {
         if matches!(source, "secur32" | "locale" | "winmm") {
             dll.arg("kernel32.lib");
         }
-        if matches!(source, "ws2_32" | "msi" | "oleaut32") {
+        if matches!(source, "ws2_32" | "wldap32" | "msi" | "oleaut32") {
             if source == "msi" {
                 dll.arg("advapi32.lib");
                 println!("cargo:rerun-if-changed=msi_database.h");

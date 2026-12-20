@@ -397,6 +397,21 @@ void mainCRTStartup(void) {
       execute(&retry, publish_once, 0, &published) || published != &lock_word ||
       GetLastError() != 322)
     ExitProcess(603);
+  HANDLE ldap = LoadLibraryA("wldap32.dll");
+  int (*unicode)(const char *, int, Unit *, int) = GetProcAddress(ldap, "LdapUTF8ToUnicode");
+  int (*utf8)(const Unit *, int, char *, int) = GetProcAddress(ldap, "LdapUnicodeToUTF8");
+  const char *(*ldap_text)(DWORD) = GetProcAddress(ldap, (const char *)22);
+  const Unit *(*wide_message)(DWORD) = GetProcAddress(ldap, "ldap_err2stringW");
+  Unit wide_buf[3] = {0, 0, '!'};
+  char narrow_buf[4] = {0, 0, 0, '!'};
+  if (!ldap || !unicode || !utf8 || !ldap_text || !wide_message ||
+      ldap_text(0)[0] != 'S' || wide_message(49)[0] != 'I' ||
+      unicode("AΩ", 3, 0, 0) != 2 || unicode("AΩ", 3, wide_buf, 2) != 2 ||
+      wide_buf[0] != 'A' || wide_buf[1] != 0x3a9 || wide_buf[2] != '!' ||
+      utf8(wide_buf, 2, narrow_buf, 3) != 3 || narrow_buf[0] != 'A' ||
+      (unsigned char)narrow_buf[1] != 0xce || (unsigned char)narrow_buf[2] != 0xa9 ||
+      narrow_buf[3] != '!')
+    ExitProcess(605);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");

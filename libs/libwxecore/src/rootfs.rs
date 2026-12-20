@@ -61,6 +61,7 @@ uxtheme.dll
 imm32.dll
 winspool.drv
 ws2_32.dll
+wldap32.dll
 winmm.dll
 msi.dll
 normaliz.dll
@@ -2749,6 +2750,7 @@ const BASE_DLLS: &[&str] = &[
     "imm32.dll",
     "winspool.drv",
     "ws2_32.dll",
+    "wldap32.dll",
     "winmm.dll",
     "msi.dll",
     "normaliz.dll",
@@ -3022,6 +3024,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/oleaut32.dll")).to_vec()
         } else if *dll == "winmm.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/winmm.dll")).to_vec()
+        } else if *dll == "wldap32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/wldap32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {
