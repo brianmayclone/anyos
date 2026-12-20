@@ -4249,93 +4249,32 @@ fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
     let position = arg_string(args, 0).to_ascii_lowercase();
     let element = args.get(1).cloned().unwrap_or(JsValue::Null);
-    let child_id = extract_node_id(&element);
-    if child_id == -9999 {
+    if extract_node_id(&element) == -9999 {
         return JsValue::Null;
     }
 
-    if let Some(bridge) = get_bridge(vm) {
-        let parent_id = if nid >= 0 {
-            bridge
-                .dom()
-                .nodes
-                .get(nid as usize)
-                .and_then(|n| n.parent)
-                .map(|p| p as i64)
-        } else {
-            bridge.get_virtual(nid).and_then(|vn| vn.parent_id)
-        };
-
-        match position.as_str() {
-            "beforebegin" => {
-                if let Some(pid) = parent_id {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: pid,
-                        new_child_id: child_id,
-                        ref_child_id: nid,
-                    });
-                }
+    // Use the same live references for the synchronous wrapper splice and
+    // the queued DOM mutation, even when the target is still detached.
+    let target = vm.current_this.clone();
+    match position.as_str() {
+        "beforebegin" | "afterend" => {
+            if extract_node_id(&live_parent(vm, &target)) == -9999 {
+                return JsValue::Null;
             }
-            "afterbegin" => {
-                let first = if nid >= 0 {
-                    bridge
-                        .dom()
-                        .nodes
-                        .get(nid as usize)
-                        .and_then(|n| n.children.first().copied())
-                        .map(|id| id as i64)
-                } else {
-                    None
-                };
-                if let Some(ref_id) = first {
-                    bridge.mutations.push(DomMutation::InsertBefore {
-                        parent_id: nid,
-                        new_child_id: child_id,
-                        ref_child_id: ref_id,
-                    });
-                } else {
-                    bridge.mutations.push(DomMutation::AppendChild {
-                        parent_id: nid,
-                        child_id,
-                    });
-                }
-            }
-            "beforeend" => {
-                bridge.mutations.push(DomMutation::AppendChild {
-                    parent_id: nid,
-                    child_id,
-                });
-            }
-            "afterend" => {
-                if let Some(pid) = parent_id {
-                    let next = if nid >= 0 {
-                        let dom = bridge.dom();
-                        dom.nodes.get(pid as usize).and_then(|p| {
-                            let pos = p.children.iter().position(|&c| c == nid as usize);
-                            pos.and_then(|i| p.children.get(i + 1).map(|&c| c as i64))
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(ref_id) = next {
-                        bridge.mutations.push(DomMutation::InsertBefore {
-                            parent_id: pid,
-                            new_child_id: child_id,
-                            ref_child_id: ref_id,
-                        });
-                    } else {
-                        bridge.mutations.push(DomMutation::AppendChild {
-                            parent_id: pid,
-                            child_id,
-                        });
-                    }
-                }
-            }
-            _ => {}
+            insert_siblings(vm, &args[1..2], position == "afterend", false);
         }
+        "afterbegin" => {
+            ensure_children(vm, &target);
+            let first = target.get_property("firstChild");
+            if first.is_object() {
+                return el_insert_before(vm, &[element, first]);
+            }
+            return el_append_child(vm, &args[1..2]);
+        }
+        "beforeend" => return el_append_child(vm, &args[1..2]),
+        _ => return JsValue::Null,
     }
     element
 }

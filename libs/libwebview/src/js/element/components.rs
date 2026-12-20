@@ -1198,3 +1198,26 @@ fn element_keys_expose_only_expando_properties() {
     "#)]);
     assert_eq!(page.js_console().join(" "), "0 0 0 {\"item\":{\"extra\":7}} true Hi");
 }
+
+#[test]
+fn adjacent_elements_update_detached_order_before_connection() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const group = document.createElement('section');
+        group.innerHTML = '<p>c</p><aside>f</aside>';
+        const p = group.firstChild;
+        function add(pos, letter) {
+            const node = document.createElement('span');
+            node.textContent = letter;
+            return p.insertAdjacentElement(pos, node) === node;
+        }
+        console.log(add("beforeBegin", "a"), add("afterEnd", "e"),
+                    add("afterBegin", "b"), add("beforeEnd", "d"));
+        console.log(group.textContent, p.nextSibling.textContent, p.previousSibling.textContent);
+        console.log(group.insertAdjacentElement("afterend", document.createElement("b")) === null);
+        document.querySelector("main").appendChild(group);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true true true abcdef e a true");
+    assert_eq!(page.dom().unwrap().text_content(0), "abcdef");
+}
