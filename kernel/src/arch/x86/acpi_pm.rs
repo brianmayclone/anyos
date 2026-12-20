@@ -93,6 +93,8 @@ struct AcpiSdtHeader {
 /// Covers ACPI 1.0 + 2.0 fields needed for P-states, C-states, sleep, and reset.
 #[derive(Debug, Clone, Copy)]
 pub struct Fadt {
+    /// IA-PC Boot Architecture bit 1. Old tables leave presence unknown.
+    pub i8042_present: Option<bool>,
     /// ACPI Preferred_PM_Profile, zero if unspecified or reserved.
     pub preferred_pm_profile: u8,
     /// Legacy 32-bit DSDT physical address.
@@ -406,6 +408,11 @@ fn parse_fadt_table(virt: u64) -> Option<Fadt> {
     };
 
     Some(Fadt {
+        i8042_present: if table_length >= 111 && ru8!(8) >= 3 {
+            Some(ru16!(109) & 2 != 0)
+        } else {
+            None
+        },
         preferred_pm_profile: if table_length > 45 && ru8!(8) >= 3 { ru8!(45) } else { 0 },
         dsdt,
         sci_interrupt,

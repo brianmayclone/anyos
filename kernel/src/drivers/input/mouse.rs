@@ -82,119 +82,88 @@ struct MouseState {
     pending_release: Option<MouseButtons>,
 }
 
-fn mouse_wait_input() {
+// Before IRQ delivery both ports share one data register. Never interpret
+// stale keyboard bytes as the controller configuration or a mouse reply.
+fn send(port: u16, byte: u8) -> Option<()> {
     for _ in 0..10_000 {
-        if unsafe { inb(0x64) } & 0x02 == 0 {
-            return;
+        let status = unsafe { inb(0x64) };
+        if status == 0xff {
+            return None;
         }
+        if status & 2 == 0 {
+            unsafe { outb(port, byte) };
+            return Some(());
+        }
+        core::hint::spin_loop();
     }
+    None
 }
 
-fn mouse_wait_output() {
+fn receive(aux: bool) -> Option<u8> {
     for _ in 0..10_000 {
-        if unsafe { inb(0x64) } & 0x01 != 0 {
-            return;
+        let status = unsafe { inb(0x64) };
+        if status & 0xc0 != 0 {
+            return None;
+        }
+        if status & 1 != 0 {
+            let byte = unsafe { inb(0x60) };
+            if (status & 0x20 != 0) == aux {
+                return Some(byte);
+            }
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
+fn command(byte: u8) -> Option<()> {
+    for _ in 0..3 {
+        send(0x64, 0xd4)?;
+        send(0x60, byte)?;
+        match receive(true)? {
+            0xfa => return Some(()),
+            0xfe => continue, // RESEND
+            _ => return None,
         }
     }
+    None
 }
 
-fn mouse_write(data: u8) {
-    mouse_wait_input();
-    unsafe {
-        outb(0x64, 0xD4);
-    }
-    mouse_wait_input();
-    unsafe {
-        outb(0x60, data);
-    }
-}
-
-fn mouse_read() -> u8 {
-    mouse_wait_output();
-    unsafe { inb(0x60) }
-}
-
-/// Initialize PS/2 mouse with IntelliMouse scroll wheel support
-pub fn init() {
-    if unsafe { inb(0x64) } == 0xff {
-        return;
-    }
-    // Enable auxiliary mouse device
-    mouse_wait_input();
-    unsafe {
-        outb(0x64, 0xA8);
-    }
-
-    // Read controller config — but do NOT enable IRQ12 yet.
-    // IRQ12 must stay disabled during init so ACK bytes from mouse commands
-    // don't leak into the IRQ handler's packet state machine.
-    mouse_wait_input();
-    unsafe {
-        outb(0x64, 0x20);
-    }
-    mouse_wait_output();
-    let status = unsafe { inb(0x60) };
-
-    // Set defaults
-    mouse_write(0xF6);
-    mouse_read(); // ACK
-
-    // Enable IntelliMouse scroll wheel: magic sequence
-    // Set sample rate to 200, then 100, then 80, then read device ID
-    mouse_write(0xF3);
-    mouse_read(); // Set sample rate
-    mouse_write(200);
-    mouse_read();
-    mouse_write(0xF3);
-    mouse_read();
-    mouse_write(100);
-    mouse_read();
-    mouse_write(0xF3);
-    mouse_read();
-    mouse_write(80);
-    mouse_read();
-
-    // Read device ID — 0x03 means IntelliMouse (4-byte packets with scroll)
-    mouse_write(0xF2);
-    mouse_read(); // ACK
-    let device_id = mouse_read();
-    let has_scroll = matches!(device_id, 3 | 4);
-
-    if has_scroll {
-        MOUSE_STATE.lock().device_id = device_id;
-    }
-
-    // Enable data reporting
-    mouse_write(0xF4);
-    mouse_read(); // ACK
-
-    // Flush any stale bytes from the controller buffer
-    for _ in 0..16 {
-        if unsafe { inb(0x64) } & 0x01 != 0 {
-            unsafe {
-                inb(0x60);
-            } // discard
-        } else {
-            break;
+/// Probe only while both legacy IRQ lines are masked.
+pub fn init() -> bool {
+    use crate::drivers::rsod::stage;
+    fn probe() -> Option<u8> {
+        stage(&"PS/2 auxiliary port");
+        send(0x64, 0xa8)?;
+        send(0x64, 0x20)?;
+        let config = receive(false)?;
+        if config & 0x20 != 0 {
+            return None; // AUX clock still disabled
         }
+        stage(&"PS/2 mouse defaults");
+        command(0xf6)?;
+        stage(&"PS/2 mouse identification");
+        for rate in [200, 100, 80] {
+            command(0xf3)?;
+            command(rate)?;
+        }
+        command(0xf2)?;
+        let id = receive(true)?;
+        if !matches!(id, 0 | 3 | 4) {
+            return None;
+        }
+        stage(&"PS/2 mouse reporting");
+        command(0xf4)?;
+        if config & 2 == 0 {
+            send(0x64, 0x60)?;
+            send(0x60, config | 2)?;
+        }
+        Some(id)
     }
-
-    // NOW enable IRQ12 in the controller config — all init commands are done,
-    // no more ACK bytes can leak into the IRQ handler.
-    mouse_wait_input();
-    unsafe {
-        outb(0x64, 0x60);
-    }
-    mouse_wait_input();
-    unsafe {
-        outb(0x60, status | 0x02);
-    } // Enable IRQ12
-
-    if has_scroll {
-        crate::serial_verbose_println!("[OK] PS/2 mouse initialized (IntelliMouse, scroll wheel)");
-    } else {
-        crate::serial_verbose_println!("[OK] PS/2 mouse initialized");
-    }
+    let Some(id) = probe() else { return false };
+    MOUSE_STATE.lock().device_id = id;
+    crate::serial_verbose_println!("[OK] PS/2 mouse initialized (ID {})", id);
+    true
 }
 
 /// Called from IRQ12 handler

@@ -30,6 +30,10 @@ pub static GPU_HW_CURSOR: AtomicBool = AtomicBool::new(false);
 /// Skips compositor and init; starts textmode_console instead.
 pub static NOGUI: AtomicBool = AtomicBool::new(false);
 
+/// One-boot opt-out for legacy keyboard and auxiliary controller probing.
+#[cfg(target_arch = "x86_64")]
+pub static NO_PS2: AtomicBool = AtomicBool::new(false);
+
 /// Set when the kernel is booted with "setup" parameter (ISO installer mode).
 /// Starts compositor + installer directly, skipping login/dock/init.
 pub static SETUP_MODE: AtomicBool = AtomicBool::new(false);

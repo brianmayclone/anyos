@@ -153,7 +153,6 @@ pub(super) fn init_scheduler() {
 }
 
 pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
-    crate::drivers::rsod::stage(&"Keyboard and mouse");
     register_input_irqs(has_acpi);
     crate::drivers::rsod::stage(&"Interrupts and timer");
     arch::hal::enable_interrupts();
@@ -181,28 +180,43 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
 }
 
 fn register_input_irqs(has_acpi: bool) {
-    arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
-    arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
+    let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed)
+        || arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false);
+    let mut keyboard = false;
+    let mut mouse = false;
+    if disabled {
+        drivers::rsod::stage(&"Skipping legacy PS/2 input");
+        serial_println!("[BOOT] PS/2 controller skipped");
+    } else {
+        drivers::rsod::stage(&"PS/2 controller status");
+        if unsafe { arch::x86::port::inb(0x64) } != 0xff {
+            drain_ps2_controller();
+            keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
+            if drivers::input::mouse::init() {
+                mouse = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
+            } else {
+                serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
+            }
+        }
+    }
 
-    drain_ps2_controller();
-
-    // Both PS/2 devices share port 0x60. Finish the polled command/ACK
-    // sequence before unmasking either line. Otherwise an IRQ can consume
-    // 0xfa as button data and queue a phantom click on the first movement.
-    drivers::input::mouse::init();
-
-    if has_acpi {
+    drivers::rsod::stage(&"Timer IRQ routing");
+    let unmask = if has_acpi {
         arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler);
         arch::x86::irq::register_irq(16, arch::x86::apic::timer_irq_handler);
-        arch::x86::ioapic::unmask_irq(0);
-        arch::x86::ioapic::unmask_irq(1);
-        arch::x86::ioapic::unmask_irq(12);
+        arch::x86::ioapic::unmask_irq as fn(u8)
     } else {
         arch::x86::irq::register_irq(0, arch::x86::pit::irq_handler_with_schedule);
-        drain_ps2_controller();
-        arch::x86::pic::unmask(0);
-        arch::x86::pic::unmask(1);
-        arch::x86::pic::unmask(12);
+        arch::x86::pic::unmask
+    };
+    unmask(0);
+    if keyboard {
+        drivers::rsod::stage(&"Keyboard IRQ routing");
+        unmask(1);
+    }
+    if mouse {
+        drivers::rsod::stage(&"Mouse IRQ routing");
+        unmask(12);
     }
 }
 

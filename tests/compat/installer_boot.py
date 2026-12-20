@@ -20,6 +20,10 @@ def boot(iso, out, firmware, raw, keys, expected):
     if raw:
         media = ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={iso}",
                  "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=1"]
+    if expected in ("nops2", "absent"):
+        media.extend(["-device", "usb-kbd", "-device", "usb-mouse"])
+    if expected == "absent":
+        media.extend(["-machine", "pc,i8042=off"])
     cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
            "-m", "4096", "-display", "none", "-vga", "std", "-nic", "none",
            "-no-reboot", "-serial", "file:serial.log", "-monitor", "unix:mon,server=on,wait=off",
@@ -59,6 +63,13 @@ def boot(iso, out, firmware, raw, keys, expected):
             assert b"setup" in flags and (b"iso_disk" if raw else b"iso_cd") in flags
             assert not raw or re.search(rb'\besp=\d+\b', match[1])
             assert (b"bootlog" in flags) == (expected != "default")
+            assert (b"nops2" in flags) == (expected == "nops2")
+            if expected in ("nops2", "absent"):
+                assert b"PS/2 mouse initialized" not in data
+                if expected == "nops2":
+                    assert b"PS/2 controller skipped" in data
+            else:
+                assert b"PS/2 mouse initialized" in data, serial
             assert (b"nogui" in flags) == (expected == "text")
             assert b"Thread Crash Report" not in data and b"KERNEL PANIC" not in data
             assert vm.poll() is None
@@ -79,6 +90,8 @@ if __name__ == "__main__":
     parser.add_argument("--firmware", type=Path, default=Path("/usr/share/OVMF"))
     args = parser.parse_args()
     for name, usb, sequence, mode in [
+        ("usb-no-ps2", True, ["p"], "nops2"),
+        ("usb-absent", True, ["v"], "absent"),
         ("optical", False, [], "default"),
         ("menu", False, ["esc", "down", "ret"], "verbose"),
         ("usb-verbose", True, ["v"], "verbose"),

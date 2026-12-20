@@ -201,7 +201,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 9] = [
+const BOOT_ENTRIES: [BootEntry; 10] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -239,6 +239,10 @@ const BOOT_ENTRIES: [BootEntry; 9] = [
     BootEntry {
         title: "anyOS (NVIDIA GPU initialization test)",
         params: b"verbose gpu=nvidia",
+    },
+    BootEntry {
+        title: "anyOS (Verbose, USB input only)",
+        params: b"bootlog nops2",
     },
 ];
 
@@ -415,6 +419,7 @@ fn main() -> Status {
     // Installer media owns setup and the transport. Keep user diagnostics
     // separate from the default serial logging and installed-only lab modes.
     let diagnostic = match BOOT_ENTRIES[selected_entry].params {
+        b"bootlog nops2" => " bootlog nops2",
         b"nogui" => " nogui bootlog",
         b"verbose" | b"verbose res=1920x1080" => " bootlog",
         _ => "",
@@ -670,6 +675,7 @@ fn poll_splash_key() -> Option<BootDecision> {
         Some(Key::Printable(ch)) => match char::from(ch) {
             '\r' | '\n' => Some(BootDecision::Default),
             'v' | 'V' => Some(BootDecision::Entry(1)),
+            'p' | 'P' => Some(BootDecision::Entry(9)),
             'n' | 'N' => Some(BootDecision::Entry(2)),
             '1' => Some(BootDecision::Entry(0)),
             '2' => Some(BootDecision::Entry(1)),
@@ -871,7 +877,7 @@ fn draw_splash_text(
         fb_format,
         base_y + FONT_HEIGHT * 2,
         (0x68, 0x72, 0x80),
-        "Esc Boot Menu   V Verbose   N Textmode   Enter Boot",
+        "Esc Menu   V Verbose   N Textmode   P No PS/2   Enter Boot",
     );
 
     let countdown_y = base_y + FONT_HEIGHT * 3;

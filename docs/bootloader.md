@@ -248,11 +248,17 @@ menu. **Enter** or the timeout starts the graphical installer normally.
 | Key | Mode | Expected result |
 | --- | --- | --- |
 | **V** | Verbose | The current boot phase appears below the logo. PCI driver probes include the vendor and device IDs. The graphical installer opens after boot. |
+| **P** | No PS/2 | Boot the graphical installer with visible checkpoints and skip the legacy keyboard and mouse controller. Connect a USB keyboard and mouse first. |
 | **N** | Textmode | The same checkpoints lead to the console login. This mode still initializes hardware. |
 
 These selections last for one boot. They preserve the media type and the USB
 installer's partition offset. The diagnostic modes briefly pause at each
 checkpoint so a video can capture the last phase before a sudden power loss.
+
+If the display goes dark during input initialization, try **P** for a single
+boot. If it reaches the installer, compare with **V** and record the precise
+PS/2 or interrupt routing step. A successful comparison narrows the cause
+without changing firmware settings or the installed OS.
 
 For a kernel panic or fatal CPU exception, photograph the error and boot
 phase before restarting manually. The display requires a working framebuffer

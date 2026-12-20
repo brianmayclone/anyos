@@ -138,6 +138,11 @@ fn setup_irq_routing(isos: &[IsoInfo]) {
         // High 32 bits contain destination APIC ID in bits 56-63 (relative to entry start)
         entry |= (crate::arch::x86::smp::bsp_lapic_id() as u64) << 56;
 
+        // The BSP polls the shared keyboard/AUX port before enabling IRQs.
+        // Leave these pins masked until the corresponding probe succeeds.
+        if matches!(irq, 1 | 12) {
+            entry |= REDIR_MASKED;
+        }
         write_redir(gsi, entry);
     }
 }
