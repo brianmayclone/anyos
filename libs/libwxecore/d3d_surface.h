@@ -154,6 +154,12 @@ Hr wxe_d3d_draw(Surface *s, MappedRect *out) {
     return 0;
 }
 
+Hr wxe_d3d_bitmap_write(Surface *s, MappedRect *out) {
+    if (s->methods != tex_dxgi_methods || tex_owner(s)->desc.usage != TEX_DEFAULT)
+        return INVALID_CALL;
+    return wxe_d3d_draw(s, out);
+}
+
 static Hr tex_view_query(D3DView *v, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;

@@ -1112,7 +1112,7 @@ static void set_units(Target *t, unsigned units) {
 }
 static const void *const bitmap_methods[] = {
     query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,
-    unsupported_bitmap, unsupported_bitmap, unsupported_bitmap, no_color_context, image_options, image_surface,
+    unsupported_bitmap, unsupported_bitmap, bitmap_upload, no_color_context, image_options, image_surface,
     unsupported_bitmap, unsupported_bitmap
 };
 static const void *const context_methods[] = {

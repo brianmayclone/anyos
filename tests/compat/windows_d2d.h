@@ -78,6 +78,22 @@ static int test_context_target(D2Object *device, D2Object *d) {
     draw_image(ctx, image, offset, NULL, 1, 0);
     draw_image(ctx, image, NULL, blue_only, 0, 0);
     D2_DROP(image);
+    // CopyFromMemory must honor the source pitch and preserve pixels outside
+    // a partial update. Read them back through the independent D3D texture.
+    D2Size dimensions = {2,2};
+    if (D2_FN(ctx,57,unsigned,D2Size,const void *,unsigned,const void *,D2Object **)
+            (ctx, dimensions, NULL, 0, props, &image)) return 0;
+    unsigned (*upload)(D2Object *,const unsigned *,const void *,unsigned) =
+        D2_FN(image,10,unsigned,const unsigned *,const void *,unsigned);
+    static const unsigned rows[] = {0,0,0xdeadbeef,0xff123456,0xff889900};
+    static const unsigned sub[] = {1,1,2,2}, invalid[] = {1,0,3,1};
+    static const unsigned replacement = 0xffabcdef;
+    if (upload(image,NULL,rows,12) || !upload(image,invalid,rows,12) ||
+        !upload(image,NULL,rows,4) || upload(image,sub,&replacement,4))
+        return 0;
+    const float lower[] = {0,1,2,2}, corner[] = {1,2};
+    draw_image(ctx,image,corner,lower,0,0);
+    D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
     D2_DROP(surface);
@@ -92,7 +108,8 @@ static int test_context_target(D2Object *device, D2Object *d) {
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
         view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0xff0000ff ||
-        view.data[view.pitch / 4] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00 ||
+        view.data[view.pitch / 4] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
+        view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
         view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;

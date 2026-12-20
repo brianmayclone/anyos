@@ -77,6 +77,37 @@ static Hr bitmap_from_wic(Target *t, WicObject *source, const BitmapDesc *props,
     return hr;
 }
 
+Hr wxe_d3d_bitmap_write(Surface *, MappedRect *);
+
+// ID2D1Bitmap::CopyFromMemory addresses the destination in pixels. The
+// caller supplies the first source pixel and its own byte stride.
+static Hr bitmap_upload(Target *image, const Rect *dest, const uint8_t *data, unsigned pitch) {
+    LOCK(image->base.owner);
+    if (!data) return BAD_ARG;
+    if (!image->surface) return UNSUPPORTED;
+    Rect r = dest ? *dest : (Rect){0, 0, (int)image->size.w, (int)image->size.h};
+    if (r.l < 0 || r.t < 0 || r.r <= r.l || r.b <= r.t ||
+        (unsigned)r.r > image->size.w || (unsigned)r.b > image->size.h)
+        return BAD_ARG;
+    unsigned width = (unsigned)(r.r - r.l) * sizeof(Pixel);
+    if (pitch < width) return BAD_ARG;
+    MappedRect map;
+    Hr hr = image->d3d_backend ? wxe_d3d_bitmap_write(image->surface, &map) :
+        SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_WRITE);
+    if (hr) return hr;
+    if (!map.bits || map.pitch < (int)image->size.w * 4 ||
+        (uint64_t)map.pitch * image->size.h > INT32_MAX) {
+        end_mapping(image);
+        return BAD_FORMAT;
+    }
+    for (int y = r.t; y < r.b; ++y)
+        __builtin_memcpy((uint8_t *)map.bits + (size_t)y * map.pitch + r.l * sizeof(Pixel),
+                         data + (size_t)(y - r.t) * pitch, width);
+    hr = end_mapping(image);
+    if (!hr) GFX_COUNT(GS_D2D_UPLOAD);
+    return hr;
+}
+
 static Pixel bitmap_lerp(Pixel a, Pixel b, unsigned weight) {
     if (!weight || a == b) return a;
     Pixel result = 0;
@@ -175,6 +206,15 @@ static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity
 static void context_draw_image(Target *t, Target *image, const Point *offset,
                                const Box *source, unsigned mode, unsigned composite) {
     GFX_COUNT(GS_D2D_IMAGE);
+    if (composite) GFX_COUNT(GS_D2D_COMPOSITE);
+#if defined(WXE_GRAPHICS_STATS)
+    if (image && image->base.methods == output_methods) {
+        const FxClass *fx = image_effect((Surface *)image)->type;
+        GFX_COUNT(fx == &builtin[FX_ATLAS] ? GS_D2D_DRAW_ATLAS :
+                  fx == &builtin[FX_MATRIX] ? GS_D2D_DRAW_MATRIX :
+                  fx == &builtin[FX_SCALE] ? GS_D2D_DRAW_SCALE : GS_D2D_DRAW_OTHER_EFFECT);
+    }
+#endif
     if (composite || (image && image->base.methods != bitmap_methods)) {
         unsupported_draw(t);
         return;
