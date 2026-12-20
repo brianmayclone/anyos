@@ -37,6 +37,9 @@ IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT unsigned char SystemFunction036(void *, unsigned);
 
 static int test_crt_numbers(void) {
+    int (*prefix)(const char *, const char *, size_t) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "_strnicmp");
+    if (!prefix || prefix("Map", "map2", 3) || prefix("Map", "map2", 4) >= 0 ||
+        prefix("B", "a", 1) <= 0) return 2823;
     double (*parse_double)(const char *) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "atof");
     if (!parse_double || parse_double("  -1.25e2px") != -125.0 || parse_double(".5") != 0.5 ||
         parse_double("invalid") != 0.0) return 2815;

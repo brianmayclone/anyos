@@ -488,6 +488,7 @@ msvcrt.dll!strcat=crt:leaf
 msvcrt.dll!_strdup=crt:leaf
 msvcrt.dll!strstr=crt:leaf
 msvcrt.dll!_stricmp=crt:leaf
+msvcrt.dll!_strnicmp=forward:wxegdi.dll!_strnicmp
 msvcrt.dll!_get_osfhandle=win32:osf-handle
 msvcrt.dll!_open_osfhandle=crt:open-handle
 msvcrt.dll!_close=crt:close
