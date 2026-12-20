@@ -284,6 +284,12 @@ int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
     if (overlapped || callback) return socket_error(10045);
     if (!bytes) return socket_error(WSAEFAULT);
     *bytes = 0;
+    if (code == 0x98000004) { // SIO_KEEPALIVE_VALS
+        unsigned values[3];
+        if (!input || in_size < sizeof values) return socket_error(WSAEFAULT);
+        __builtin_memcpy(values, input, sizeof values);
+        return socket_op(h, 24, values[0], values[1], values[2], 0);
+    }
     if (code == 0xc8000006) // SIO_GET_EXTENSION_FUNCTION_POINTER
         return extension(h, input, in_size, output, out_size, bytes);
     if (code == 0x8004667e)

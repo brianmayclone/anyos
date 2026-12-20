@@ -1267,7 +1267,7 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
     // A native service stream can carry a full command burst. Keep
     // ordinary pipes and packet sockets at their original atomic limit.
     let limit = if !packet && len > anon_pipe::PIPE_BUF_SIZE as u64 {
-        anon_pipe::capacity(tx).unwrap_or(0).max(anon_pipe::PIPE_BUF_SIZE as u32) as u64
+        anon_pipe::capacity(tx).unwrap_or(anon_pipe::PIPE_BUF_SIZE as u32).min(256 * 1024) as u64
     } else {
         anon_pipe::PIPE_BUF_SIZE as u64
     };
@@ -1294,6 +1294,25 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
     if (len as i32) < 4 { return Err(EINVAL); }
     let bytes = handlers::helpers::copy_user_bytes(ptr, 4, 4).ok_or(EFAULT)?;
     let value = i32::from_ne_bytes(bytes.try_into().unwrap());
+    apply_tcp_option(id, level, opt, value, None)
+}
+
+// WSAIoctl supplies both timers in milliseconds. Round up to the native
+// transport's one-second resolution, never sending earlier than requested.
+// Publish the timers and enable bit together even on a connected stream.
+fn set_tcp_keepalive(id: u32, enabled: u64, idle: u64, interval: u64) -> Result<u64, i32> {
+    let timers = if enabled != 0 {
+        let seconds = |ms: u64| {
+            u16::try_from(ms.div_ceil(1000)).ok().filter(|n| *n != 0).ok_or(EINVAL)
+        };
+        Some((seconds(idle)?, seconds(interval)?))
+    } else {
+        None
+    };
+    apply_tcp_option(id, SOL_SOCKET, SO_KEEPALIVE, i32::from(enabled != 0), timers)
+}
+
+fn apply_tcp_option(id: u32, level: u64, opt: u64, value: i32, timers: Option<(u16, u16)>) -> Result<u64, i32> {
     let mut table = LINUX_SOCKETS.lock();
     let socket = &mut table[socket_index(id).ok_or(EBADF)?];
     if !socket.in_use { return Err(EBADF); }
@@ -1310,7 +1329,13 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
         (IPPROTO_TCP, TCP_KEEPCNT) if (1..=127).contains(&value) =>
             options.keep_count = value as u8,
         (IPPROTO_TCP, TCP_USER_TIMEOUT) if value >= 0 => options.user_timeout_ms = value as u32,
-        (SOL_SOCKET, SO_KEEPALIVE) => options.keepalive = value != 0,
+        (SOL_SOCKET, SO_KEEPALIVE) => {
+            options.keepalive = value != 0;
+            if let Some((idle, interval)) = timers {
+                options.keep_idle_secs = idle;
+                options.keep_interval_secs = interval;
+            }
+        }
         _ => return Err(EINVAL),
     }
     let key = socket.stream_key;
@@ -2461,7 +2486,7 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
             else if ready && len > anon_pipe::PIPE_BUF_SIZE as u64 {
                 // Bound the temporary allocation by the queued bytes, not
                 // the caller-provided length. A short read is valid here.
-                let n = len.min(anon_pipe::bytes_available(rx) as u64) as usize;
+                let n = len.min(anon_pipe::bytes_available(rx) as u64).min(256 * 1024) as usize;
                 if n == 0 { linux_err(EAGAIN) }
                 else { pair_read_bounded(rx, ptr, n, true, &mut None) }
             } else { pair_read(rx, ptr, len, true) }
@@ -2511,6 +2536,7 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
         7 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
             | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF)) =>
             linux_getsockopt(fd, a, b, c, d),
+        24 if tcp => set_tcp_keepalive(socket_id, a, b, c).unwrap_or_else(linux_err),
         21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
             linux_setsockopt(fd, a, b, c, d),
         12 => {

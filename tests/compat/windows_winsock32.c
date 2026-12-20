@@ -90,6 +90,19 @@ static void options(U client) {
                 ExitProcess(67);
         }
     }
+    U keep[3] = {1, 1500, 1000}, bytes = 9;
+    if (WSAIoctl(client, 0x98000004, keep, 12, 0, 0, &bytes, 0, 0) || bytes ||
+        getsockopt(client, 0xffff, 8, &value, &len) || value != 1)
+        ExitProcess(75);
+    keep[2] = 0;
+    if (WSAIoctl(client, 0x98000004, keep, 8, 0, 0, &bytes, 0, 0) != -1 || WSAGetLastError() != 10014 ||
+        WSAIoctl(client, 0x98000004, keep, 12, 0, 0, &bytes, 0, 0) != -1 || WSAGetLastError() != 10022 ||
+        getsockopt(client, 0xffff, 8, &value, &len) || value != 1)
+        ExitProcess(76);
+    keep[0] = 0;
+    if (WSAIoctl(client, 0x98000004, keep, 12, 0, 0, &bytes, 0, 0) ||
+        getsockopt(client, 0xffff, 8, &value, &len) || value)
+        ExitProcess(77);
     if (getsockopt(client, 0xffff, 0x1007, &value, &len) || value ||
         getsockopt(client, 0xffff, 0x1001, &value, &len) || value <= 0 ||
         getsockopt(client, 0xffff, 0x1002, &value, &len) || value <= 0) ExitProcess(68);
