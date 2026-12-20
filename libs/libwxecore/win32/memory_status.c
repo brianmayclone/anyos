@@ -50,7 +50,29 @@ typedef struct {
 #ifdef _M_IX86
 static u32 WxeMemoryStats(Stats *s, u32 size) { return wxe_call(0x2b0, U(s), size, 0, 0); }
 #else
-DISPATCH_IMPORT u32 WxeMemoryStats(Stats *, u32);
+DISPATCH_IMPORT u32 WxeMemoryStats(void *, u32);
+DISPATCH_IMPORT u32 WxeCurrentProcessQuery(uintptr_t);
+
+// PROCESS_MEMORY_COUNTERS and PROCESS_MEMORY_COUNTERS_EX share a 72-byte
+// prefix. Validate the handle before querying the caller's address space.
+int WIN(K32GetProcessMemoryInfo, 12) K32GetProcessMemoryInfo(uintptr_t process, void *out, u32 bytes) {
+    if (process != UINTPTR_MAX && !WxeCurrentProcessQuery(process))
+        return 0;
+    if (!out || bytes < 72) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 counters[20] = {0};
+    if (!WxeMemoryStats(counters, sizeof counters) || counters[0] != sizeof counters) {
+        SetLastError(50);
+        return 0;
+    }
+    // Older kernels only know the two-field capacity query.
+    counters[0] = bytes >= sizeof counters ? sizeof counters : 72;
+    for (u32 i = 0; i < counters[0]; i++)
+        ((unsigned char *)out)[i] = ((unsigned char *)counters)[i];
+    return 1;
+}
 #endif
 
 typedef struct {

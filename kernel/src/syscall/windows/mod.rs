@@ -650,6 +650,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // Expose the aggregate capacities in KiB, never firmware pointers
         // or DIMM identifiers. The PE runtime owns Win32 error semantics.
         0x02b0 if super::syscall_capability_allowed(super::SYS_SYSINFO) => {
+            // A distinct request size selects current-process counters. No
+            // process ID or foreign page directory can be supplied here.
+            if matches!(a2, 72 | 80) {
+                let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return 0 };
+                let resident = crate::task::scheduler::current_address_space_pages() * 4096;
+                let Some((faults, peak, private, peak_private)) =
+                    crate::memory::vma::reservation::usage(pd, resident) else { return 0 };
+                // anyOS does not charge paged/nonpaged kernel pool quotas.
+                let mut counters = [0u8; 80];
+                for (offset, value) in [(0, a2 | ((faults as u64) << 32)), (8, peak),
+                    (16, resident), (56, private), (64, peak_private), (72, private)] {
+                    counters[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+                }
+                return super::handlers::helpers::copy_to_user_bytes(a1, &counters[..a2 as usize], a2 as usize) as u64;
+            }
             let installed = crate::boot_info::installed_memory_kib().unwrap_or(0);
             let managed = crate::memory::physical::total_frames() as u64 * 4;
             let mut size = [0u8; 40];

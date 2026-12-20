@@ -20,6 +20,46 @@ IMPORT int GetComputerNameW(Unit *, unsigned *);
 IMPORT int GetUserNameW(Unit *, unsigned *);
 IMPORT unsigned char GetUserNameExW(int, Unit *, unsigned *);
 
+static void test_process_memory(uintptr_t kernel, uintptr_t self, uintptr_t query) {
+    typedef struct {
+        unsigned cb, faults;
+        uintptr_t peak, resident, quotas[4], charge, high, bytes;
+    } Counters;
+    _Static_assert(sizeof(Counters) == 80, "PROCESS_MEMORY_COUNTERS_EX");
+    int (*memory)(uintptr_t, Counters *, unsigned) =
+        GetProcAddress(kernel, "K32GetProcessMemoryInfo");
+    uintptr_t psapi = LoadLibraryA("psapi.dll");
+    int (*legacy)(uintptr_t, Counters *, unsigned) =
+        psapi ? GetProcAddress(psapi, "GetProcessMemoryInfo") : NULL;
+    void *(*alloc_page)(void *, uintptr_t, unsigned, unsigned) =
+        GetProcAddress(kernel, "VirtualAlloc");
+    int (*release)(void *, uintptr_t, unsigned) = GetProcAddress(kernel, "VirtualFree");
+    Counters before, now;
+    now.cb = 0;
+    now.bytes = 47;
+    if (!memory || !legacy || !alloc_page || !release ||
+        memory(0, &now, 80) || GetLastError() != 6 ||
+        memory(self, NULL, 80) || GetLastError() != 87 ||
+        memory(self, &now, 71) || GetLastError() != 87 || now.cb ||
+        !legacy(query, &now, 72) || now.cb != 72 || now.bytes != 47 ||
+        !memory(self, &before, 80) || before.cb != 80 ||
+        !before.resident || before.peak < before.resident)
+        ExitProcess(2831);
+    unsigned char *p = alloc_page(NULL, 65536, 0x2000, 4);
+    if (!p || !memory(query, &now, 80) || now.bytes != before.bytes ||
+        alloc_page(p, 8192, 0x1000, 4) != p ||
+        alloc_page(p + 4096, 8192, 0x1000, 4) != p + 4096)
+        ExitProcess(2832);
+    *(volatile unsigned char *)p = 1;
+    if (!memory(self, &now, 80) || now.bytes != before.bytes + 12288 ||
+        now.charge != now.bytes || now.high < now.bytes || now.faults <= before.faults ||
+        !release(p, 8192, 0x4000) || !memory(self, &now, 80) ||
+        now.bytes != before.bytes + 4096 || now.high < before.bytes + 12288 ||
+        !release(p, 0, 0x8000) || !memory(self, &now, 80) ||
+        now.bytes != before.bytes)
+        ExitProcess(2833);
+}
+
 static void test_identity(void) {
     char buf[1024];
     unsigned bytes = 0;
@@ -157,6 +197,7 @@ static void test_process(void) {
         open_process(0x400, 1, pid) || GetLastError() != 50)
         ExitProcess(211);
     uintptr_t handle = open_process(0x1000, 0, pid);
+    test_process_memory(module, self, handle);
     if (!handle || process_id(handle) != pid || !CloseHandle(handle) ||
         process_id(handle) || GetLastError() != 6)
         ExitProcess(212);

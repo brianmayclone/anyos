@@ -5,6 +5,51 @@ use super::{
 };
 use alloc::{sync::Arc, vec::Vec};
 
+/// Private reservation charge follows commitment, independently of residency.
+/// The scheduler supplies the working set estimate only when sampled.
+#[derive(Default)]
+pub(super) struct Usage {
+    private: u64,
+    peak: u64,
+    sampled_resident_peak: u64,
+    faults: u32,
+}
+
+impl Usage {
+    pub(super) fn fork(&self) -> Self {
+        Self { private: self.private, peak: self.private, ..Self::default() }
+    }
+
+    pub(super) fn fault(&mut self) {
+        self.faults = self.faults.wrapping_add(1);
+    }
+
+    pub(super) fn forget(&mut self, r: &Region) {
+        if r.shared.is_none() {
+            self.private -= overlap(&r.committed, r.base, r.end);
+        }
+    }
+
+    fn charge(&mut self, bytes: u64) {
+        self.private += bytes;
+        self.peak = self.peak.max(self.private);
+    }
+}
+
+pub(crate) fn usage(pd: PhysAddr, resident: u64) -> Option<(u32, u64, u64, u64)> {
+    let mut reg = VMA_REGISTRY.lock();
+    let usage = &mut reg.iter_mut().find(|p| p.pd == pd)?.usage;
+    usage.sampled_resident_peak = usage.sampled_resident_peak.max(resident);
+    Some((usage.faults, usage.sampled_resident_peak, usage.private, usage.peak))
+}
+
+// Intersect only the affected runs. Repeated commits do not charge twice.
+fn overlap(ranges: &Ranges, start: u64, end: u64) -> u64 {
+    let first = ranges.0.partition_point(|&(_, hi)| hi <= start);
+    ranges.0[first..].iter().take_while(|&&(lo, _)| lo < end)
+        .map(|&(lo, hi)| hi.min(end) - lo.max(start)).sum()
+}
+
 // An uncommitted page must fault even when another view has adjacent pages
 // committed. A committed page obtains its shared frame on the first fault.
 enum Page {
@@ -219,6 +264,9 @@ fn reserve_region(
         return None;
     }
     let i = proc.reservations.partition_point(|r| r.base < base);
+    if commit && shared.is_none() {
+        proc.usage.charge(size);
+    }
     proc.reservations.insert(
         i,
         Region {
@@ -275,8 +323,13 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
         return false;
     }
     // A repeat or overlapping commit preserves already resident frames.
+    let repeated = overlap(&r.committed, start, end);
     r.committed.remove(start, end);
-    r.committed.insert(start, end)
+    if !r.committed.insert(start, end) {
+        return false;
+    }
+    proc.usage.charge(end - start - repeated);
+    true
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -370,6 +423,7 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         r.discarding.try_reserve(1).ok()?;
         if !reset {
             r.committed.0.try_reserve(1).ok()?;
+            proc.usage.private -= overlap(&r.committed, start, end);
             r.committed.remove(start, end);
         }
         r.discarding.push((start, end));
@@ -406,6 +460,7 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
             return false;
         };
         r.releasing = true;
+        proc.usage.forget(r);
         (r.end, core::mem::take(&mut r.committed))
     };
     // Faults and recommits are blocked until the last frame is unmapped.

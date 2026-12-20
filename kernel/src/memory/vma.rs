@@ -125,6 +125,7 @@ struct ProcessVmas {
     /// All mmap regions, sorted by start address.
     vmas: Ranges,
     reservations: Vec<reservation::Region>,
+    usage: reservation::Usage,
     maps: linux_maps::Maps,
     files: Vec<shared_files::Mapping>,
     #[cfg(target_arch = "x86_64")]
@@ -196,6 +197,7 @@ pub fn init_process(pd: PhysAddr, mmap_hint: u64) {
         pd,
         vmas: Ranges::default(),
         reservations: Vec::new(),
+        usage: reservation::Usage::default(),
         maps: linux_maps::Maps::default(),
         files: Vec::new(),
         #[cfg(target_arch = "x86_64")]
@@ -302,7 +304,13 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     let Some(free_end) = addr.checked_add(size) else {
         return;
     };
-    proc.reservations.retain(|r| r.end <= addr || r.base >= free_end);
+    proc.reservations.retain(|r| {
+        if r.end <= addr || r.base >= free_end {
+            return true;
+        }
+        proc.usage.forget(r);
+        false
+    });
     proc.vmas.remove(addr, free_end);
     proc.maps.remove(addr, free_end);
     shared_files::remove(&mut proc.files, addr, free_end);
@@ -333,6 +341,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     let child = ProcessVmas {
         pd: dst_pd,
         vmas: cloned_vmas,
+        usage: reg.iter().find(|p| p.pd == src_pd)
+            .map(|p| p.usage.fork()).unwrap_or_default(),
         reservations: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.reservations.clone()).unwrap_or_default(),
         maps: reg
@@ -410,14 +420,16 @@ pub(super) fn with_live_mmap<T>(
     addr: u64,
     f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
 ) -> Option<T> {
-    let reg = VMA_REGISTRY.lock();
-    let proc = reg.iter().find(|p| p.pd == pd)?;
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let index = proc.reservations.partition_point(|r| r.end <= addr);
     if let Some(r) = proc.reservations.get(index) {
         if r.base <= addr {
             if !proc.vmas.contains(addr) { return None; }
             let (protection, shared) = r.fault(addr)?;
-            return f(Some(protection), shared);
+            let mapped = f(Some(protection), shared);
+            if mapped.is_some() { proc.usage.fault(); }
+            return mapped;
         }
     }
     if !proc.vmas.contains(addr) {
