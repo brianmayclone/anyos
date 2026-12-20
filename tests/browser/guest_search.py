@@ -2,9 +2,9 @@
 """Check an idle page's deferred search and a server-provided error document."""
 import argparse
 import gzip
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Barrier, BrokenBarrierError, Thread
 import time
 
 from PIL import Image
@@ -48,6 +48,31 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        elif self.path == "/xhr":
+            status = 200
+            body = b"""<!doctype html><body><script>
+                let count = 0, dispatched = false;
+                function get(path) {
+                    const x = new XMLHttpRequest();
+                    x.open("GET", path, true);
+                    x.onload = () => {
+                        if (dispatched && x.responseText === "concurrent" && ++count === 2)
+                            console.log("XHR_BOTH_COMPLETE");
+                    };
+                    x.send();
+                }
+                get("/xhr-a");
+                get("/xhr-b");
+                dispatched = true;
+                console.log("XHR_DISPATCHED");
+                </script>"""
+        elif self.path in ("/xhr-a", "/xhr-b"):
+            status = 200
+            try:
+                self.server.xhr_pair.wait(timeout=4)
+                body = b"concurrent"
+            except BrokenBarrierError:
+                body = b"serial"
         elif self.path == "/scripts":
             status = 200
             body = b"""<!doctype html><head></head><body><script>
@@ -166,8 +191,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def exercise(args):
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.requests = []
+        server.xhr_pair = Barrier(2)
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -256,6 +282,14 @@ def exercise(args):
                 scripts = [p for p in server.requests if p.endswith(".js")]
                 check(sorted(scripts) == ["/late.js", "/wrong.js"], f"script requests: {scripts}")
                 print("PASS connected script assigned src once and refused non-JavaScript MIME")
+                mouse((395, 73), "left-down", "left-up")
+                guest.key("ctrl-a")
+                enter(guest, f"http://10.0.2.2:{server.server_port}/xhr")
+                guest.wait(rb"XHR_DISPATCHED", 10)
+                guest.wait(rb"XHR_BOTH_COMPLETE", 10)
+                check(server.requests.count("/xhr-a") == server.requests.count("/xhr-b") == 1,
+                      "expected exactly two parallel XHR requests")
+                print("PASS two async XHR reach the server before either response is released")
         finally:
             server.shutdown()
             thread.join()

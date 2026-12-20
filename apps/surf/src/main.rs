@@ -2524,6 +2524,7 @@ fn handle_nav_done(
     st.tabs[tab_idx].webview.js_runtime().set_same_origin_get(&url_str, http::script_get);
     st.tabs[tab_idx].webview.js_runtime().set_cacheable_same_origin_get(http::cached_script_get);
     st.tabs[tab_idx].webview.js_runtime().set_script_transport(&url_str, http::script_request);
+    st.tabs[tab_idx].webview.js_runtime().set_xhr_worker(net_worker::submit_xhr);
     crate::surf_log!(
         "[surf] html parsed: tab={} title_present={} dom_present={}",
         tab_idx,

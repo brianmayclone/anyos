@@ -43,6 +43,10 @@ macro_rules! surf_net_log {
 
 /// A fetch request submitted by the UI thread.
 pub(crate) enum FetchRequest {
+    Xhr {
+        url: Url,
+        job: libwebview::js::XhrJob,
+    },
     Video {
         tab_index: usize,
         node_id: usize,
@@ -432,6 +436,7 @@ fn queued_request_count(class: WorkerClass) -> u32 {
 
 fn request_worker_class(req: &FetchRequest) -> WorkerClass {
     match req {
+        FetchRequest::Xhr { .. } => WorkerClass::Script,
         FetchRequest::Navigate { .. }
         | FetchRequest::NavigatePost { .. }
         | FetchRequest::Css { .. } => WorkerClass::Critical,
@@ -490,7 +495,18 @@ fn ensure_worker(class: WorkerClass) {
                 );
             }
             Err(_) => {
-                active.fetch_sub(1, Ordering::SeqCst);
+                // A failed first spawn otherwise leaves XHR polling a job
+                // forever. Dropping queued jobs wakes their error handlers.
+                let lock = request_lock(class);
+                acquire(lock);
+                if active.fetch_sub(1, Ordering::SeqCst) == 1 && class == WorkerClass::Script {
+                    unsafe {
+                        if let Some(q) = request_queue_mut(class) {
+                            q.retain(|entry| !matches!(&entry.req, FetchRequest::Xhr { .. }));
+                        }
+                    }
+                }
+                release(lock);
                 surf_net_log!(
                     "ERROR: failed to spawn {} worker thread",
                     worker_label(class)
@@ -535,6 +551,13 @@ fn notify_result_ready() {
     }
 }
 
+/// Enqueue a validated request from the document worker.
+pub(crate) fn submit_xhr(job: libwebview::js::XhrJob) {
+    if let Ok(url) = http::parse_url(job.url()) {
+        submit(FetchRequest::Xhr { url, job });
+    }
+}
+
 /// Submit a request to the worker queue.
 pub(crate) fn submit(req: FetchRequest) {
     let submitted_ms = anyos_std::sys::uptime_ms();
@@ -544,6 +567,13 @@ pub(crate) fn submit(req: FetchRequest) {
     acquire(lock);
     unsafe {
         if let Some(q) = request_queue_mut(class) {
+            if matches!(req, FetchRequest::Xhr { .. }) && q.len() >= 512 {
+                q.retain(|entry| !matches!(&entry.req, FetchRequest::Xhr { job, .. } if !job.is_live()));
+                if q.len() >= 512 {
+                    release(lock);
+                    return;
+                }
+            }
             q.push(QueuedFetchRequest {
                 req,
                 request_id,
@@ -558,6 +588,8 @@ pub(crate) fn submit(req: FetchRequest) {
 /// Record a started request in the DevTools network panel (UI thread).
 fn record_started(req: &FetchRequest) -> u32 {
     match req {
+        // XHR arrives from a JS worker. Never call UI DevTools from here.
+        FetchRequest::Xhr { .. } => 0,
         FetchRequest::Navigate { url, .. } => {
             crate::devtools::record_request_started("GET", "html", url)
         }
@@ -715,6 +747,7 @@ pub(crate) fn new_generation() -> u32 {
         unsafe {
             if let Some(q) = request_queue_mut(class) {
                 q.retain(|r| match &r.req {
+                    FetchRequest::Xhr { job, .. } => job.is_live(),
                     FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => true,
                     FetchRequest::Css { generation, .. }
                     | FetchRequest::Image { generation, .. }
@@ -770,7 +803,13 @@ pub(crate) fn handle_closed_tab(closed_idx: usize) {
             if let Some(q) = request_queue_mut(class) {
                 let mut old = core::mem::replace(q, Vec::new());
                 for mut queued in old.drain(..) {
-                    let tab_index = request_tab_index_mut(&mut queued.req);
+                    let Some(tab_index) = request_tab_index_mut(&mut queued.req) else {
+                        // XHR completion belongs to its runtime, never to a tab index.
+                        if matches!(&queued.req, FetchRequest::Xhr { job, .. } if job.is_live()) {
+                            q.push(queued);
+                        }
+                        continue;
+                    };
                     if *tab_index == closed_idx {
                         continue;
                     }
@@ -1357,7 +1396,8 @@ fn worker_entry(class: WorkerClass) {
 
 fn request_host(req: &FetchRequest) -> &str {
     match req {
-        FetchRequest::Navigate { url, .. }
+        FetchRequest::Xhr { url, .. }
+        | FetchRequest::Navigate { url, .. }
         | FetchRequest::NavigatePost { url, .. }
         | FetchRequest::Css { url, .. }
         | FetchRequest::Image { url, .. }
@@ -1448,6 +1488,7 @@ fn dequeue_request(class: WorkerClass) -> Option<QueuedFetchRequest> {
 
 fn request_priority(req: &FetchRequest) -> u8 {
     match req {
+        FetchRequest::Xhr { .. } => 1,
         FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => 5,
         FetchRequest::Css { .. } => 4,
         FetchRequest::Script { .. } | FetchRequest::ModuleScript { .. } => 3,
@@ -1460,8 +1501,9 @@ fn request_priority(req: &FetchRequest) -> u8 {
     }
 }
 
-fn request_tab_index_mut(req: &mut FetchRequest) -> &mut usize {
+fn request_tab_index_mut(req: &mut FetchRequest) -> Option<&mut usize> {
     match req {
+        FetchRequest::Xhr { .. } => None,
         FetchRequest::Navigate { tab_index, .. }
         | FetchRequest::NavigatePost { tab_index, .. }
         | FetchRequest::Css { tab_index, .. }
@@ -1470,7 +1512,7 @@ fn request_tab_index_mut(req: &mut FetchRequest) -> &mut usize {
         | FetchRequest::IframeSnapshot { tab_index, .. }
         | FetchRequest::Font { tab_index, .. }
         | FetchRequest::Script { tab_index, .. }
-        | FetchRequest::ModuleScript { tab_index, .. } => tab_index,
+        | FetchRequest::ModuleScript { tab_index, .. } => Some(tab_index),
     }
 }
 
@@ -1799,6 +1841,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     let req = queued.req;
 
     match req {
+        FetchRequest::Xhr { job, .. } => job.run(),
         FetchRequest::Navigate {
             tab_index,
             url,

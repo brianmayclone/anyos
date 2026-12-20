@@ -22,6 +22,8 @@ mod transport;
 pub mod websocket;
 mod window;
 mod xhr;
+mod xhr_async;
+pub use xhr_async::XhrJob;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -45,6 +47,7 @@ pub use transport::{ScriptRequest, ScriptResponse};
 /// Captured by the embedder at navigation, never read from JS.
 #[derive(Clone)]
 struct HttpTransport {
+    xhr: Option<xhr_async::Queue>,
     document_url: String,
     load: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
     cached: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
@@ -2732,6 +2735,7 @@ impl JsRuntime {
     /// The transport must also enforce the origin on each redirect.
     pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
+            xhr: None,
             document_url: String::from(document_url),
             load: Some(load),
             cached: None,
@@ -2762,11 +2766,24 @@ impl JsRuntime {
             }
         }
         self.http_get = Some(HttpTransport {
+            xhr: None,
             document_url: String::from(document_url),
             load: None,
             cached: None,
             request: Some(request),
         });
+    }
+
+    /// Optional worker dispatch for asynchronous XMLHttpRequest. Install
+    /// after setting the transport. Delivery stays on this document's JS loop.
+    pub fn set_xhr_worker(&mut self, submit: fn(XhrJob)) {
+        if let Some(handler) = &mut self.http_get {
+            handler.xhr = Some(xhr_async::Queue::new(submit));
+        }
+    }
+
+    fn xhr_queue(&self) -> Option<&xhr_async::Queue> {
+        self.http_get.as_ref()?.xhr.as_ref()
     }
 
     pub fn take_pending_http_requests(&mut self) -> Vec<PendingHttpRequest> {
@@ -3538,7 +3555,8 @@ impl JsRuntime {
     }
 
     pub fn has_pending_js_work(&self) -> bool {
-        self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
+        self.xhr_queue().is_some_and(|queue| queue.pending())
+            || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
 
@@ -3670,6 +3688,14 @@ impl JsRuntime {
         // Event handlers run on the JS worker, never in the network or UI
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
+        // A burst of completed XHRs must leave time for timers and images.
+        if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {
+            while fired < max_callbacks.min(2) {
+                let Some((target, reply)) = queue.next() else { break };
+                self.run_with_dom(dom, |engine| xhr::complete_on(engine.vm(), target, reply));
+                fired += 1;
+            }
+        }
         while fired < max_callbacks {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);
@@ -3898,6 +3924,7 @@ impl JsRuntime {
             .iter()
             .map(|timer| timer.delay_ms.saturating_sub(timer.elapsed_ms))
             .chain(self.live_frames.values().filter_map(|frame| frame.next_timer_delay_ms()))
+            .chain(self.xhr_queue().filter(|queue| queue.pending()).map(|_| 16))
             .min()
     }
 

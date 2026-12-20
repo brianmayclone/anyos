@@ -1,6 +1,6 @@
 //! Native XMLHttpRequest host object.
 //!
-//! send() calls the shared HTTP bridge synchronously, then fires callbacks.
+//! Embedders can run asynchronous requests on bounded network workers.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -152,6 +152,7 @@ fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 fn xhr_open(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    super::xhr_async::cancel(vm);
     let method = arg_string(args, 0);
     let url = arg_string(args, 1);
     let is_async = args.get(2).map(|v| v.to_boolean()).unwrap_or(true);
@@ -205,7 +206,15 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let include_credentials = get_this_prop(vm, "withCredentials").to_boolean();
     let allow_cache = matches!(&headers, JsValue::Object(h) if h.borrow().properties.is_empty());
     fire_event(vm, "loadstart");
-    let reply = http::http_request(
+    if !get_this_prop(vm, "_sent").to_boolean() {
+        return JsValue::Undefined;
+    }
+    let queue = if get_this_prop(vm, "_async").to_boolean() {
+        super::xhr_async::queue(vm)
+    } else {
+        None
+    };
+    let request = http::prepare_request(
         vm,
         http::RequestOptions {
             method,
@@ -218,6 +227,23 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
     );
 
+    if let Some(queue) = queue {
+        if !queue.submit(vm.current_this.clone(), request) {
+            return complete(vm, None);
+        }
+        return JsValue::Undefined;
+    }
+    complete(vm, request.and_then(http::Prepared::run))
+}
+
+pub(super) fn complete_on(vm: &mut Vm, target: JsValue, reply: Option<http::Reply>) -> JsValue {
+    let saved = core::mem::replace(&mut vm.current_this, target);
+    let result = complete(vm, reply);
+    vm.current_this = saved;
+    result
+}
+
+fn complete(vm: &mut Vm, reply: Option<http::Reply>) -> JsValue {
     if let Some(reply) = reply {
         let response = reply.response;
         let fields = JsValue::new_object();
@@ -230,6 +256,9 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         set_this_prop(vm, "responseURL", JsValue::String(reply.url));
         set_this_prop(vm, "readyState", JsValue::Number(2.0));
         fire_event(vm, "readystatechange");
+        if get_this_prop(vm, "readyState").to_number() != 2.0 {
+            return JsValue::Undefined;
+        }
         if vm.current_this.get_property("responseType").to_js_string() == "arraybuffer" {
             let buffer = super::fetch::snapshot_buffer(vm, &response.body);
             set_this_prop(vm, "response", buffer);
@@ -240,12 +269,21 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         set_this_prop(vm, "readyState", JsValue::Number(3.0));
         fire_event(vm, "readystatechange");
+        if get_this_prop(vm, "readyState").to_number() != 3.0 {
+            return JsValue::Undefined;
+        }
         fire_event(vm, "progress");
+        if get_this_prop(vm, "readyState").to_number() != 3.0 {
+            return JsValue::Undefined;
+        }
     }
     let status = get_this_prop(vm, "status").to_number();
     // readyState = 4 (DONE).
     set_this_prop(vm, "readyState", JsValue::Number(4.0));
     fire_event(vm, "readystatechange");
+    if get_this_prop(vm, "readyState").to_number() != 4.0 {
+        return JsValue::Undefined;
+    }
 
     if status > 0.0 {
         fire_event(vm, "load");
@@ -258,6 +296,7 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn xhr_abort(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    super::xhr_async::cancel(vm);
     set_this_prop(vm, "readyState", JsValue::Number(0.0));
     set_this_prop(vm, "_sent", JsValue::Bool(false));
     fire_event(vm, "abort");
