@@ -155,6 +155,15 @@ static const void *const list_methods[] = {
     list_adapter, associate, association, swapchain, software, list_adapter, current
 };
 int d3d_gpu_available(void);
+// Use the first registered adapter in the same order as EnumAdapters1.
+uint64_t wxe_display_luid(void) {
+    for (unsigned i = 0; i < VENUS_SLOTS; ++i)
+        if (__atomic_load_n(&venus_adapters[i].state, __ATOMIC_ACQUIRE) == 2)
+            return venus_adapters[i].desc.luid;
+    AdapterDesc desc;
+    dx_adapter_desc(&dx_backends[d3d_gpu_available() ? 1 : 0], &desc);
+    return desc.luid;
+}
 __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     GFX_COUNT(GS_DXGI_FACTORY);
     if (!out) return INVALID_CALL;

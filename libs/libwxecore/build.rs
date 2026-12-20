@@ -36,6 +36,7 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_mapping.h");
     println!("cargo:rerun-if-changed=gdi_raster.h");
     println!("cargo:rerun-if-changed=monitor.h");
+    println!("cargo:rerun-if-changed=display_config.h");
     println!("cargo:rerun-if-changed=gdi_wgl.h");
     println!("cargo:rerun-if-changed=d2d_effects.h");
     println!("cargo:rerun-if-changed=d2d_graph.h");

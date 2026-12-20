@@ -575,6 +575,7 @@ EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback
   return callback(1, dc, &r, data);
 }
 #include "monitor.h"
+#include "display_config.h"
 #include "gdi_wgl.h"
 EXPORT Handle MonitorFromPoint(Point pt, unsigned flags) {
   Rect r = screen_rect();

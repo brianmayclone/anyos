@@ -3,6 +3,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <d3d11.h>
+#include "windows_display_config.h"
 static void logcode(const char *s, unsigned v) {
     char b[96];
     unsigned j = 0;
@@ -46,6 +47,7 @@ void mainCRTStartup(void) {
         ExitProcess(14);
     logcode("PROBE vendor ", desc.VendorId);
     logcode("PROBE device ", desc.DeviceId);
+    test_display_config(&desc.AdapterLuid);
     __typeof__(D3D11CreateDevice) *create = (void *)GetProcAddress(d3d, "D3D11CreateDevice");
     if (!create)
         ExitProcess(15);

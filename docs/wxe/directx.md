@@ -135,8 +135,18 @@ the adapter's real NVIDIA identifier when applicable.
 ```sh
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib \
   tests/graphics/windows_d3d11_venus.c -Wl,-e,mainCRTStartup \
-  -lkernel32 -o direct.exe
+  -lkernel32 -luser32 -o direct.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib \
+  tests/graphics/windows_display_config.c -Wl,-e,mainCRTStartup \
+  -lkernel32 -luser32 -o display_config.exe
 ```
+
+The standalone `display_config.exe` checks the single active WXE display
+against the client desktop dimensions. It also checks the display names,
+filter flags and short buffers. The DXVK probe additionally checks the
+adapter LUID against the enumerated DXGI adapter. WXE exposes a logical
+source mode. The virtual target has no EDID or physical scan-out timing,
+so its mode index is invalid and its refresh rate uses the system default.
 
 Run `wxe run c:/game/direct.exe`. Check the reported vendor and device,
 feature level `0000b100` (11.1), and `00000400` matching RGBA pixels.
