@@ -113,6 +113,41 @@ u32 wxe_network_state(u32 values[3], uint16_t *name) {
     return 0;
 }
 
+#ifdef _WIN64
+// RASCONNW is packed on a four-byte boundary even for a 64-bit HANDLE.
+// The entry size distinguishes the older layouts before LUID and before
+// the correlation GUID. WXE has no dialer or connected RAS sessions.
+// In particular an active IP adapter is not a remote access connection.
+#pragma pack(push, 4)
+typedef struct {
+    u32 size;
+    uintptr_t connection;
+    uint16_t entry[257], device_type[17], device[129], phonebook[260];
+    u32 subentry, guid[4], flags, luid[2], correlation[4];
+} RasConnection;
+#pragma pack(pop)
+_Static_assert(sizeof(RasConnection) == 1388, "Win64 RASCONNW ABI");
+
+u32 WIN(RasEnumConnectionsW, 12) RasEnumConnectionsW(RasConnection *buffer, u32 *bytes, u32 *count) {
+    if (!bytes || !count || (!buffer && *bytes)) return 87;
+    if (buffer) {
+        if (*bytes < sizeof(u32)) {
+            *bytes = sizeof *buffer;
+            return 603; // ERROR_BUFFER_TOO_SMALL
+        }
+        u32 size = buffer->size;
+        if (size != sizeof *buffer && size != offsetof(RasConnection, correlation) &&
+            size != offsetof(RasConnection, flags)) return 632; // ERROR_INVALID_SIZE
+        if (*bytes < size) {
+            *bytes = size;
+            return 603;
+        }
+    }
+    *bytes = *count = 0;
+    return 0;
+}
+#endif
+
 u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
     unsigned char live[24];
     return adapter_info(out, bytes, live);

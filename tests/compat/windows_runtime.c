@@ -576,6 +576,25 @@ void test_runtime(void) {
         GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &error) || SetErrorInfo(0, 0) || refs != 1)
         ExitProcess(183);
     test_apartments();
+    {
+        uintptr_t ras = LoadLibraryA("rasapi32.dll");
+        unsigned (*connections)(void *, unsigned *, unsigned *) =
+            GetProcAddress(ras, "RasEnumConnectionsW");
+        unsigned entry[347];
+        entry[0] = sizeof entry;
+        entry[1] = 0x12345678;
+        unsigned bytes = 0, count = 42;
+        if (!ras || !connections || connections(NULL, &bytes, &count) || bytes || count ||
+            connections(NULL, NULL, &count) != 87 || connections(NULL, &bytes, NULL) != 87)
+            ExitProcess(3340);
+        bytes = sizeof entry - 1;
+        if (connections(entry, &bytes, &count) != 603 || bytes != sizeof entry ||
+            connections(entry, &bytes, &count) || bytes || count || entry[1] != 0x12345678)
+            ExitProcess(3341);
+        entry[0] = 4;
+        bytes = sizeof entry;
+        if (connections(entry, &bytes, &count) != 632) ExitProcess(3342);
+    }
     int winrt_error = test_winrt();
     if (winrt_error)
         ExitProcess(winrt_error);

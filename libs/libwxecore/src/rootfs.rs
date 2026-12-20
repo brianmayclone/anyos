@@ -1454,6 +1454,7 @@ kernel32.dll!WxeLicenseStart=win32:license:start
 kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
+rasapi32.dll!RasEnumConnectionsW=forward:wxegdi.dll!RasEnumConnectionsW
 iphlpapi.dll!GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
 xmllite.dll!CreateXmlReader=forward:wxegdi.dll!CreateXmlReader
@@ -3179,6 +3180,7 @@ const BASE_DLLS: &[&str] = &[
     "httpapi.dll",
     "winhttp.dll",
     "iphlpapi.dll",
+    "rasapi32.dll",
     "urlmon.dll",
     "xmllite.dll",
     "wininet.dll",
