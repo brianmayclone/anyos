@@ -131,7 +131,7 @@ int wxe_split_executable(const void *line, int wide, u16 name[512], const void *
     return 1;
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  Result *out, int wide);
+                  const void *environment, Result *out, int wide);
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
@@ -142,12 +142,14 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // with SW_SHOWNORMAL requests exactly that, without inheriting any
     // handles. Keep rejecting hidden, minimized and maximized startup.
     const u32 use_show = 0x1, use_std = 0x100;
-    u32 allowed = 0x08000020u;
+    const u32 unicode_environment = 0x400;
+    u32 allowed = 0x08000020u | unicode_environment;
 #ifdef _M_IX86
     // A fresh PE32 process already initializes its error mode to zero.
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
 #endif
-    if (pa || ta || (flags & ~allowed) || env || (startup->flags & ~(use_show | use_std)) ||
+    if (pa || ta || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
+        (startup->flags & ~(use_show | use_std)) ||
         ((startup->flags & use_show) && startup->show != 1) ||
         ((startup->flags & use_std) && !inherit)) {
         SetLastError(50);
@@ -177,10 +179,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, out, wide);
+    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide);
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  Result *out, int wide) {
+                  const void *environment, Result *out, int wide) {
     enter();
     unsigned slot = 0;
     while (slot < COUNT && children[slot].open)
@@ -193,8 +195,9 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     Child *child = children + slot;
     child->open = 4; // Reserve the slot while the native loader is running.
     leave();
-    uint64_t options[2] = {(uintptr_t)streams, (uintptr_t)cwd};
-    u32 tid = WxeSpawnChild(app, tail, wide | (cwd ? 2 : 0), cwd ? (const void *)options : streams);
+    uint64_t options[3] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment};
+    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0);
+    u32 tid = WxeSpawnChild(app, tail, mode, (cwd || environment) ? (const void *)options : streams);
     enter();
     if (!tid) {
         child->open = 0;
@@ -283,7 +286,7 @@ static int execute(ShellInfo *info, int wide) {
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
-                NULL, &child, wide)) {
+                NULL, NULL, &child, wide)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }

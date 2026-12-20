@@ -147,7 +147,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None)
 }
 
 /// Self-extracting programs may append gigabytes of installer data. Keep
@@ -203,6 +203,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     stdio: super::SpawnStdio,
     inherited: Option<crate::task::scheduler::InheritedFiles>,
     working_directory: Option<&str>,
+    environment: Option<Vec<String>>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -242,9 +243,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::memory::vma::init_process(pd_phys, mmap_start);
     let loaded = if info.i386 {
-        pe32::load(data, pd_phys, info, path, args)
+        pe32::load(data, pd_phys, info, path, args, environment)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -374,6 +375,7 @@ fn load_pe_image_into_pd(
     path: &str,
     name: &str,
     args: &str,
+    environment: Option<Vec<String>>,
 ) -> Result<super::LoadResult, &'static str> {
     let image_start = align_down(info.image_base, PAGE_SIZE);
     let image_delta = info.image_base - image_start;
@@ -452,6 +454,7 @@ fn load_pe_image_into_pd(
         path,
         name,
         args,
+        environment,
         aslr_stack_top,
         stack_bottom,
     )?;
@@ -509,6 +512,7 @@ fn install_wxe_process_block(
     path: &str,
     name: &str,
     args: &str,
+    environment: Option<Vec<String>>,
     stack_top: u64,
     stack_bottom: u64,
 ) -> Result<WxeRuntimePointers, &'static str> {
@@ -536,7 +540,7 @@ fn install_wxe_process_block(
         WXE_MAX_STRING_BYTES,
     )?;
 
-    let env_entries = default_environment_entries(false);
+    let env_entries = environment.unwrap_or_else(|| default_environment_entries(false));
     write_env_a(&mut block, WXE_ENV_A_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     write_env_w(&mut block, WXE_ENV_W_ADDR, &env_entries, WXE_MAX_ENV_BYTES)?;
     // UCRT exposes char **envp, distinct from the Win32 flat environment
@@ -639,7 +643,7 @@ fn install_wxe_process_block(
         modules,
     });
 
-    // Seed the per-process environment store with the Windows defaults so
+    // Seed the per-process environment store from the same block so
     // GetEnvironmentVariableW/SetEnvironmentVariableW have something to read.
     let pd_u64 = pd_phys.as_u64();
     for entry in &env_entries {

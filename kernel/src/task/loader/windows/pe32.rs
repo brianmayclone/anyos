@@ -464,6 +464,7 @@ pub(super) fn load(
     mut info: PeImageInfo,
     path: &str,
     args: &str,
+    environment: Option<Vec<String>>,
 ) -> Result<super::super::LoadResult, &'static str> {
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
@@ -548,7 +549,7 @@ pub(super) fn load(
     );
     let image = native_to_windows_image_path(path);
     let command = build_windows_command_line(&image, args);
-    let env = default_environment_entries(true);
+    let env = environment.unwrap_or_else(|| default_environment_entries(true));
     crt_vectors(&mut block, &image, args, &env)?;
     if command.len() >= WXE_MAX_STRING_BYTES
         || command.encode_utf16().count() * 2 >= WXE_MAX_STRING_BYTES

@@ -2204,20 +2204,63 @@ fn scheduled_task_command(tail: u64) -> u64 {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+// The process block has a page each for UTF-16 and UTF-8, and room
+// for 63 environment pointers plus the null terminator on both ABIs.
+fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
+    let mut entries = Vec::new();
+    let mut wide_bytes = 4096;
+    let mut ansi_bytes = 4096usize;
+    loop {
+        let data = files::terminated(ptr, wide_bytes, true)?;
+        if data.len() == 2 {
+            if entries.is_empty() && read_user_u16(ptr.checked_add(2)?)? != 0 {
+                return None;
+            }
+            return Some(entries);
+        }
+        let units = data[..data.len() - 2].chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+        let entry: String = core::char::decode_utf16(units).collect::<Result<_, _>>().ok()?;
+        // A per-drive current directory starts with an additional '='.
+        if entries.len() >= 63 || !entry.trim_start_matches('=').contains('=') {
+            return None;
+        }
+        ansi_bytes = ansi_bytes.checked_sub(entry.len() + 1)?;
+        if ansi_bytes == 0 {
+            return None;
+        }
+        entries.push(entry);
+        wide_bytes -= data.len();
+        ptr = ptr.checked_add(data.len() as u64)?;
+    }
+}
+
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
 #[cfg(target_arch = "x86_64")]
 fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     use crate::task::{loader, scheduler};
-    // Bit 0 selects UTF-16. With bit 1 set, the last argument is a
-    // fixed-width pair of user pointers (streams, directory) on both ABIs.
-    // Older WXE binaries still pass their stream table directly.
-    if mode & !3 != 0 {
+    // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
+    // and a Unicode environment in a fixed-width options array.
+    if mode & !7 != 0 {
         return 0;
     }
     let wide = mode & 1 != 0;
-    let (streams, directory) = if mode & 2 != 0 {
+    let streams = if mode & 6 != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
+        streams
+    } else {
+        options
+    };
+    let environment = if mode & 4 != 0 {
+        let Some(entries) = options.checked_add(16).and_then(read_user_u64).and_then(child_environment)
+            else { return 0 };
+        Some(entries)
+    } else {
+        None
+    };
+    let directory = if mode & 2 != 0 {
         let Some(dir) = options.checked_add(8).and_then(read_user_u64) else { return 0 };
         let Some(native) = read_wxe_string(dir, wide).and_then(|s| dos_path_to_native(&s)) else {
             return 0;
@@ -2227,9 +2270,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
         {
             return 0;
         }
-        (streams, Some(native))
+        Some(native)
     } else {
-        (options, None)
+        None
     };
     let Some(path) = read_wxe_string(image, wide).and_then(|s| dos_path_to_native(&s)) else {
         return 0;
@@ -2264,7 +2307,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
             };
             Some(files)
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref())
+        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
