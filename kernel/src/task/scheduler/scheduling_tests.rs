@@ -28,7 +28,7 @@ pub(crate) fn lone_runnable(ctx: &mut TestContext) {
     ctx.expect_true(
         (0..1000).all(|_| {
             sched
-                .select_for_switch(0, Some(idx), &mut rejected)
+                .select_for_switch(0, Some(idx), &mut rejected, ScheduleSource::Voluntary)
                 .is_none()
         }),
         "consecutive yields do not request a replacement",
@@ -85,7 +85,7 @@ pub(crate) fn early_wake(ctx: &mut TestContext) {
         sched.pick_from_queue(0, 1).is_none(),
         "live stack cannot migrate",
     );
-    let next = sched.select_for_switch(0, Some(idx), &mut None);
+    let next = sched.select_for_switch(0, Some(idx), &mut None, ScheduleSource::Voluntary);
     ctx.expect_true(next.is_none(), "no switch on early wake");
     ctx.expect_true(
         sched.threads[idx].state == ThreadState::Running,
@@ -229,7 +229,7 @@ pub(crate) fn resume_during_switch(ctx: &mut TestContext) {
     // The CPU has now committed to switching out. Until assembly finishes
     // saving, the resumed thread must wait on its owner's queue.
     sched.threads[idx].state.set(ThreadState::Stopped);
-    let replacement = sched.select_for_switch(0, Some(idx), &mut None);
+    let replacement = sched.select_for_switch(0, Some(idx), &mut None, ScheduleSource::Voluntary);
     ctx.expect_true(replacement.is_none(), "stop requires idle");
     sched.per_cpu[0].current_tid = Some(sched.idle_tid[0]);
     sched.resume_stopped_thread(idx);
@@ -276,7 +276,7 @@ pub(crate) fn reject_before_switch(ctx: &mut TestContext) {
     bad.context.checksum ^= 1;
     let candidate = insert(&mut sched, bad);
     let mut rejected = None;
-    let next = sched.select_for_switch(0, Some(idx), &mut rejected);
+    let next = sched.select_for_switch(0, Some(idx), &mut rejected, ScheduleSource::Voluntary);
     ctx.expect_true(next.is_none(), "never switch into damaged context");
     ctx.expect_true(
         rejected.is_some_and(|r| r.reason == "CHECKSUM_FAIL"),
@@ -305,4 +305,39 @@ pub(crate) fn numa_tiebreak(ctx: &mut TestContext) {
     ctx.expect_eq(pick(0, [0, 0, 2, 2], [25, 20, 0, 0]), 1, "nearest idle wins");
     ctx.expect_eq(pick(0, [2, 1, 2, 2], [25, 20, 0, 0]), 1, "load first");
     ctx.expect_eq(pick(3, [1, 1, 1, 2], [0; 4]), 0, "UMA tie wraps around");
+}
+
+pub(crate) fn explicit_peer_yield(ctx: &mut TestContext) {
+    for source in [
+        ScheduleSource::PeerYield,
+        ScheduleSource::Voluntary,
+        ScheduleSource::Timer,
+    ] {
+        let mut sched = Scheduler::new();
+        let normal = crate::task::abi::NORMAL_USER_PRIORITY;
+        let mut thread = kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+        thread.priority = normal + 1;
+        let tid = thread.tid;
+        let idx = insert(&mut sched, thread);
+        let mut other = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+        other.priority = normal + 1;
+        let peer = insert(&mut sched, other);
+        let mut dependency = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+        dependency.priority = normal;
+        let ready = dependency.tid;
+        insert(&mut sched, dependency);
+        let selected = sched.select_for_switch(0, Some(idx), &mut None, source);
+        ctx.expect_true(selected == Some(peer), "first handoff respects priority");
+        sched.threads[idx].context.save_complete = 1;
+        ctx.expect_true(sched.threads[idx].priority == normal + 1, "priority retained");
+        let expected = if source == ScheduleSource::PeerYield {
+            ready
+        } else {
+            tid
+        };
+        ctx.expect_true(
+            sched.pick_eligible(0) == Some(expected),
+            "only explicit peer yield defers the elevated worker",
+        );
+    }
 }

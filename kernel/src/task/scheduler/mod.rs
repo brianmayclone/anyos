@@ -1910,6 +1910,7 @@ impl Scheduler {
         cpu: usize,
         outgoing: Option<usize>,
         corrupt: &mut Option<RejectedContext>,
+        source: ScheduleSource,
     ) -> Option<usize> {
         let mut running = None;
         if let Some(idx) = outgoing.filter(|&idx| !self.threads[idx].is_idle) {
@@ -1981,7 +1982,16 @@ impl Scheduler {
             t.context.save_complete = 0;
             t.state.set(ThreadState::Ready);
             t.last_cpu = cpu;
-            self.per_cpu[cpu].run_queue.enqueue(t.tid, t.priority);
+            // A pair of above-normal SwitchToThread callers can otherwise
+            // select one another forever while their dependency stays ready.
+            // Yield just this queue position. The thread retains its priority
+            // for queries, timer preemption and the next ordinary wake.
+            let priority = if source == ScheduleSource::PeerYield {
+                t.priority.min(crate::task::abi::NORMAL_USER_PRIORITY)
+            } else {
+                t.priority
+            };
+            self.per_cpu[cpu].run_queue.enqueue(t.tid, priority);
         }
         Some(next)
     }
@@ -2770,7 +2780,7 @@ pub fn schedule() {
 /// Report the actual handoff from this voluntary scheduling decision.
 /// Timer preemption before or after it must not affect the result.
 pub(crate) fn yield_to_ready() -> bool {
-    schedule_inner(ScheduleSource::Voluntary)
+    schedule_inner(ScheduleSource::PeerYield)
 }
 
 fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) -> bool {
@@ -2918,9 +2928,10 @@ struct RejectedContext {
     context: CpuContext,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ScheduleSource {
     Affinity,
+    PeerYield,
     Voluntary,
     Timer,
     #[cfg(target_arch = "x86_64")]
@@ -2928,7 +2939,10 @@ enum ScheduleSource {
 }
 
 fn schedule_inner(source: ScheduleSource) -> bool {
-    let from_irq = !matches!(source, ScheduleSource::Voluntary | ScheduleSource::Affinity);
+    let from_irq = !matches!(
+        source,
+        ScheduleSource::Voluntary | ScheduleSource::PeerYield | ScheduleSource::Affinity
+    );
     let from_timer = source == ScheduleSource::Timer;
     // Read CPU ID and set in-scheduler flag atomically w.r.t. timer interrupts.
     // Inside an IRQ handler IF is already 0.
@@ -3111,7 +3125,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
                 }
             }
         }
-        let next_idx = sched.select_for_switch(cpu_id, selecting, &mut corrupt_diag);
+        let next_idx = sched.select_for_switch(cpu_id, selecting, &mut corrupt_diag, source);
         switch_info = if let Some(next_idx) = next_idx {
             let next_tid = sched.threads[next_idx].tid;
             let kstack_top = sched.threads[next_idx].kernel_stack_top();

@@ -88,6 +88,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_save_incomplete_not_picked,
         },
         TestCase {
+            name: "explicit_peer_yield",
+            run: scheduler::scheduling_tests::explicit_peer_yield,
+        },
+        TestCase {
             name: "lone_runnable",
             run: scheduler::scheduling_tests::lone_runnable,
         },
