@@ -13,20 +13,20 @@ use super::arg_string;
 use super::http;
 use super::window::readable;
 
+/// Request instances expose a URL string. Other inputs (including URL
+/// objects) use Web IDL string conversion, which calls the JS stringifier.
+fn input_url(vm: &mut Vm, input: &JsValue) -> String {
+    if let JsValue::String(url) = input.get_property("url") {
+        return url;
+    }
+    vm.to_primitive_for_op(input.clone(), "string").to_js_string()
+}
+
 /// Surf queues transport work and settles the native promise on the
 /// document loop. Embedders without a worker use direct transport.
 pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.get(0).cloned().unwrap_or(JsValue::Undefined);
-    let url = if let JsValue::Object(_) = &input {
-        let u = input.get_property("url").to_js_string();
-        if u == "undefined" {
-            input.to_js_string()
-        } else {
-            u
-        }
-    } else {
-        arg_string(args, 0)
-    };
+    let url = input_url(vm, &input);
     let options = args.get(1).cloned().unwrap_or(JsValue::Undefined);
 
     let method = if let JsValue::Object(_) = &options {
@@ -221,11 +221,8 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.get(0).cloned().unwrap_or(JsValue::Undefined);
     let init = args.get(1).cloned().unwrap_or(JsValue::Undefined);
 
-    let base_url = if let JsValue::Object(_) = &input {
-        request_property_string(&input, "url", "")
-    } else {
-        input.to_js_string()
-    };
+    let reference = input_url(_vm, &input);
+    let base_url = http::resolve_request_url(_vm, &reference);
     let init_method = request_property_string(&init, "method", "");
     let method = if init_method.is_empty() {
         request_property_string(&input, "method", "GET")

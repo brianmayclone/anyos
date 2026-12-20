@@ -2873,7 +2873,14 @@ fn win_transform_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn win_url_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let url = arg_string(args, 0);
+    let input = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let reference = vm.to_primitive_for_op(input, "string").to_js_string();
+    let url = if let Some(base) = args.get(1).filter(|v| !v.is_undefined()) {
+        let base = vm.to_primitive_for_op(base.clone(), "string").to_js_string();
+        super::http::resolve_from_base(&base, &reference)
+    } else {
+        reference
+    };
     let u = JsValue::new_object();
     let (protocol, host, pathname, search, hash, origin) = parse_url_parts(&url);
     u.set_property(String::from("href"), JsValue::String(url.clone()));

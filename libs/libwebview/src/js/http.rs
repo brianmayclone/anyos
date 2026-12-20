@@ -599,6 +599,35 @@ mod tests {
     }
 
     #[test]
+    fn url_objects_and_relative_requests_reach_the_resolved_target() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/section/list";
+        runtime.set_same_origin_get(base, |url| Some((200, url.as_bytes().to_vec())));
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const root = new URL("https://example.test/section/list");
+            const url = new URL("../details?x=1#heading", root);
+            const request = new Request(url);
+            window.href = url.href;
+            window.target = request.url;
+            window.relative = new Request("item").url;
+            fetch(url).then(r => r.text()).then(s => window.direct = s);
+            fetch(request).then(r => r.text()).then(s => window.copied = s);
+            fetch(new URL("https://other.test/details"), {mode:"same-origin"})
+                .catch(e => window.blocked = e.name);
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        for key in ["href", "target"] {
+            assert_eq!(win.get_property(key).to_js_string(), "https://example.test/details?x=1#heading", "{key}");
+        }
+        for key in ["direct", "copied"] {
+            assert_eq!(win.get_property(key).to_js_string(), "https://example.test/details?x=1", "{key}");
+        }
+        assert_eq!(win.get_property("relative").to_js_string(), "https://example.test/section/item");
+        assert_eq!(win.get_property("blocked").to_js_string(), "TypeError");
+    }
+
+    #[test]
     fn fetch_and_xhr_preserve_binary_response_bytes() {
         let dom = crate::html::parse("<body></body>");
         let mut runtime = crate::js::JsRuntime::new();
