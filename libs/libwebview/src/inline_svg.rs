@@ -9,6 +9,7 @@ use alloc::{string::String, vec::Vec};
 pub struct PaintKey {
     sheets: alloc::sync::Weak<crate::style::PreparedStylesheets>,
     fingerprint: u64,
+    sprite_revision: u64,
     color: Option<u32>,
     size: Option<(u32, u32)>,
 }
@@ -17,6 +18,7 @@ impl PartialEq for PaintKey {
     fn eq(&self, other: &Self) -> bool {
         self.sheets.ptr_eq(&other.sheets)
             && self.fingerprint == other.fingerprint
+            && self.sprite_revision == other.sprite_revision
             && self.color == other.color
             && self.size == other.size
     }
@@ -32,9 +34,25 @@ impl PaintKey {
         color: Option<u32>,
         size: Option<(u32, u32)>,
     ) -> Option<Self> {
+        if svg.contains("<use") {
+            return None;
+        }
+        Self::prepared(view, root, svg, color, size, 0)
+    }
+
+    /// Call after LocalSvgRoots::prepare has embedded local symbol bodies.
+    /// The caller tracks external sprite loads separately for this document.
+    pub fn prepared(
+        view: &WebView,
+        root: usize,
+        svg: &str,
+        color: Option<u32>,
+        size: Option<(u32, u32)>,
+        sprite_revision: u64,
+    ) -> Option<Self> {
         use crate::dom::NodeType;
         const LIMIT: usize = 256 * 1024;
-        if svg.len() > LIMIT || svg.contains("<use") {
+        if svg.len() > LIMIT {
             return None;
         }
         let sheets = alloc::sync::Arc::downgrade(view.prepared_stylesheets.as_ref()?);
@@ -62,7 +80,7 @@ impl PaintKey {
             }
             parent = node.parent;
         }
-        parent.is_none().then_some(Self { sheets, fingerprint, color, size })
+        parent.is_none().then_some(Self { sheets, fingerprint, color, size, sprite_revision })
     }
 }
 
@@ -514,6 +532,22 @@ mod tests {
             prepare(r#"<div style="fill:currentColor">"#, svg),
             svg.replacen("<svg", r#"<svg fill="currentColor""#, 1)
         );
+    }
+
+    #[test]
+    fn prepared_use_tracks_local_symbols_and_external_sprite_loads() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r##"<svg id="source"><path fill="red"/></svg>
+            <svg id="icon"><use href="#source"/><use href="icons.svg#more"/></svg>"##);
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
+        let body = LocalSvgRoots::new(dom).prepare(id, dom.text_content(dom.get(id).children[0]));
+        assert!(body.contains("red"));
+        let key = |markup: &str, rev| PaintKey::prepared(&view, id, markup, None, None, rev).unwrap();
+        let first = key(&body, 0);
+        assert!(first == key(&body, 0));
+        assert!(first != key(&body.replace("red", "blue"), 0));
+        assert!(first != key(&body, 512));
     }
 
     #[test]

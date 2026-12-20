@@ -1826,7 +1826,14 @@ pub(crate) fn queue_inline_svgs(
             let raw = reconstruct_inline_svg(attrs, &inner);
             let color = webview.resolved_style_ref(node_id).map(|style| style.color);
             let target = raster_target(webview, node_id);
-            let input = libwebview::inline_svg::PaintKey::new(webview, node_id, &raw, color, target);
+            let revision = if raw.contains("<use") {
+                crate::state().tabs[tab_index].svg_sprites.revision()
+            } else {
+                0
+            };
+            let input = libwebview::inline_svg::PaintKey::prepared(
+                webview, node_id, &raw, color, target, revision,
+            );
             let previous = crate::state().tabs[tab_index].inline_svg_cache.get(&node_id);
             if input.is_some() && previous.is_some_and(|entry| entry.input == input) {
                 skipped_cached += 1;
@@ -1835,11 +1842,6 @@ pub(crate) fn queue_inline_svgs(
             let previous_hash = previous.map(|entry| entry.content_hash);
             let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, raw);
             collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
-            let revision = if svg.contains("<use") {
-                crate::state().tabs[tab_index].svg_sprites.revision()
-            } else {
-                0
-            };
             let key = inline_svg_key(node_id);
             let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
             let content_hash = fnv1a64(&svg) ^ size_key ^ revision.rotate_left(21) ^ color.unwrap_or(0) as u64;
