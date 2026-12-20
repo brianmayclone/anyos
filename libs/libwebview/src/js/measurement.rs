@@ -62,7 +62,13 @@ impl DomBridge {
             }
             cursor = self.dom().nodes.get(n)?.parent;
         }
-        let root = hidden?;
+        // A worker can commit a new subtree between geometry snapshots.
+        // Include a newly styled root without a previous box in that case.
+        let root = hidden.or_else(|| {
+            (self.geometry.get(id).copied().flatten().is_none()
+                && self.dom().nodes.get(id)?.parent.is_some())
+                .then_some(id)
+        })?;
         if cursor.is_some()
             || !self
                 .mutations
@@ -173,4 +179,31 @@ fn same_turn_reveal_measures_children_before_commit() {
     "#,
     )]);
     assert_eq!(page.js_console().join(" "), "90 45 190 105");
+}
+
+#[test]
+fn inserted_panel_measures_before_first_layout() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<!doctype html><body><main></main></body>");
+    page.add_stylesheet("main test-panel.closed{display:none}main test-panel{position:fixed; display:block; width:700px; max-height:547px} test-panel div{height:305px}");
+    page.relayout();
+    page.execute_js(&[alloc::string::String::from(
+        r#"
+        const panel = document.createElement('test-panel');
+        panel.className = 'closed';
+        panel.appendChild(document.createElement('div'));
+        document.querySelector('main').appendChild(panel);
+    "#,
+    )]);
+    // The worker has committed the new subtree but the UI has not laid it out.
+    page.execute_js(&[alloc::string::String::from(
+        r#"
+        panel.removeAttribute('class');
+        panel.style.position = 'fixed';
+        console.log(panel.offsetWidth, panel.getBoundingClientRect().height);
+        panel.style.height = '750px';
+        console.log(panel.getBoundingClientRect().width, panel.offsetHeight);
+    "#,
+    )]);
+    assert_eq!(page.js_console().join(" "), "700 305 700 547");
 }

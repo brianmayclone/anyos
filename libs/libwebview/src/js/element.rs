@@ -3907,6 +3907,11 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         (y as f64, x as f64, w as f64, h as f64)
     } else if let Some((w, h)) = detached_text_size(&vm.current_this) {
         (0.0, 0.0, w, h)
+    } else if let Some([w, h]) = {
+        let id = this_node_id(vm);
+        get_bridge(vm).and_then(|b| b.revealed_size(id))
+    } {
+        (0.0, 0.0, w as f64, h as f64)
     } else if let JsValue::Object(obj) = &vm.current_this {
         let o = obj.borrow();
         let top = match o.get("offsetTop") {
