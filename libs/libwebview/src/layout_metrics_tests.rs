@@ -1743,3 +1743,22 @@ fn translated_inline_block_preserves_its_normal_flow_advance() {
     assert_eq!(rect(&view, "strip").0, -72);
     assert_eq!(rect(&view, "next").0, 168);
 }
+
+#[test]
+fn dynamic_elements_keep_scripted_translations_and_zero_opacity() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        "<style>body{margin:0} div{display:inline-block;width:486px;height:48px}</style><body></body>",
+    );
+    view.execute_js(&[String::from(
+        "var strip=document.createElement('div'); strip.id='strip';
+         strip.style.transform='translateX(-20px)';
+         strip.style.opacity='0'; document.body.appendChild(strip);",
+    )]);
+    assert_eq!(rect(&view, "strip").0, -20);
+    let dom = view.dom().unwrap();
+    let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("strip")).unwrap();
+    assert!(dom.attr(node, "style").unwrap().replace(' ', "").contains("opacity:0"));
+    view.execute_js(&[String::from("strip.style.transform='translateX(-153px)';")]);
+    assert_eq!(rect(&view, "strip").0, -153);
+}
