@@ -134,6 +134,11 @@ pub const WM_RBUTTONDOWN: u32 = 0x204;
 pub const WM_RBUTTONUP: u32 = 0x205;
 pub const WM_COMMAND: u32 = 0x111;
 pub const WM_SIZE: u32 = 5;
+/// Native client-area resize. Consume inside the Windows service before
+/// delivering WM_SIZE so redraws and GetClientRect see the new dimensions.
+pub const NATIVE_RESIZE: u32 = 0x10001;
+pub const WS_THICKFRAME: u32 = 0x40000;
+pub const WS_MAXIMIZEBOX: u32 = 0x10000;
 pub const CREATE_CONTROL: u32 = 1;
 // CREATE_CONTROL packs the class, common flags and class-specific style
 // bits in the first command word. The other five words hold ID and bounds.

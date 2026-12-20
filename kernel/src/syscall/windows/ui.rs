@@ -1204,8 +1204,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     } else {
         (width, height)
     };
-    // The host currently uses a fixed-size canvas. Fit oversized resizable
-    // windows with default placement before exposing their client geometry.
+    // Fit oversized resizable windows before exposing the client geometry.
     // Leave space for native chrome, the menu bar and the dock.
     if regs.r9 & 0x40000 != 0 && stack_arg(regs, 5)? as u32 == 0x80000000 {
         if let Some(screen) = screen_size() {
@@ -1239,7 +1238,16 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
-    let size = window_capacity(width, height)?;
+    let mut size = window_capacity(width, height)?;
+    // Reserve room only for roots which can be resized interactively. The
+    // kernel and host both bound future frames by this actual mapping.
+    if regs.r9 as u32 & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+        if let Some((w, h)) = screen_size() {
+            if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
+                size = size.max(full);
+            }
+        }
+    }
     // Reserve disjoint HWND ranges even when two owners create their first
     // controls simultaneously. Do not recycle stale child HWNDs on close.
     let control_base = desktop(pd, |d| {
@@ -1381,6 +1389,17 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         }
         let surface = unsafe { &*(s.address as *const Surface) };
         if let Some((message, w, l)) = surface.pop() {
+            if message == NATIVE_RESIZE {
+                let (width, height) = (l & 0xffff, l >> 16);
+                if !surface_size(width, height).is_some_and(|len| len <= s.capacity) {
+                    continue;
+                }
+                state(pd, s.shm, |owner| {
+                    owner.width = width;
+                    owner.height = height;
+                });
+                break (WM_SIZE, w, l);
+            }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
                 record_input(pd);
             }
@@ -1623,6 +1642,7 @@ fn blit(s: WindowState, regs: &SyscallRegs, surface: &Surface) -> Option<u64> {
                     }
                 }
             }
+            surface.frame_size.store(s.width | (s.height << 16), Ordering::Relaxed);
             surface.frame_ready.store(FRAME_ROOT, Ordering::Release);
             return Some(s.height as u64);
         }

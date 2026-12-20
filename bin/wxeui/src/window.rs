@@ -12,7 +12,11 @@ pub fn run(args: &str) {
     let (Some(shm), Some(width), Some(height)) = (number(), number(), number()) else {
         return;
     };
-    let Some(capacity) = window_capacity(width, height) else { return };
+    let Some(initial) = window_capacity(width, height) else { return };
+    let capacity = ipc::shm_size(shm) as usize;
+    if capacity < initial {
+        return;
+    }
     if !ui::init() {
         return;
     }
@@ -33,7 +37,13 @@ pub fn run(args: &str) {
     let base = surface.control_base.load(Ordering::Acquire);
     let controls = Rc::new(RefCell::new(crate::controls::Controls::new(shm, title, scale, base.max(0x10000))));
     let style = surface.window_style.load(Ordering::Acquire);
-    let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
+    let mut flags = 0;
+    if style & WS_THICKFRAME == 0 {
+        flags |= ui::WIN_FLAG_NOT_RESIZABLE;
+    }
+    if style & WS_MAXIMIZEBOX == 0 {
+        flags |= ui::WIN_FLAG_NO_MAXIMIZE;
+    }
     if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
@@ -178,15 +188,21 @@ pub fn run(args: &str) {
     if surface.move_pending.load(Ordering::Acquire) == 0 {
         surface.window_position.store(project(native_position), Ordering::Release);
     }
-    let timer = ui::set_timer(10, move || {
+    let resized = Rc::new(core::cell::Cell::new(false));
+    if style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+        let signal = resized.clone();
+        win.on_resize(move |_| signal.set(true));
+    }
+    let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
             return;
         }
         crate::palette::publish(&surface.palette);
         let Ok(mut controls) = controls.try_borrow_mut() else { return };
-        controls.poll(&win, surface, |[_, _, w, h, flags, _]| {
-            if flags & 1 == 0 && dimensions != (w, h) {
+        let current = dimensions;
+        let mut resize = |w: u32, h: u32, native: bool| {
+            if dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {
                     return false;
                 }
@@ -202,13 +218,28 @@ pub fn run(args: &str) {
                 pixels.resize(count, 0);
                 let lw = dpi::logical_size(w, scale).max(1);
                 let lh = dpi::logical_size(h, scale).max(1);
-                win.resize(lw, lh);
+                if !native {
+                    win.resize(lw, lh);
+                }
                 canvas.set_size(lw, lh);
                 dimensions = (w, h);
-                surface.push(WM_SIZE, 0, w | (h << 16));
+                surface.push(if native { NATIVE_RESIZE } else { WM_SIZE }, 0, w | (h << 16));
                 surface.push(WM_PAINT, 0, 0);
             }
             true
+        };
+        if resized.replace(false) {
+            let (lw, lh) = win.get_size();
+            let previous = (dpi::logical_size(current.0, scale).max(1),
+                            dpi::logical_size(current.1, scale).max(1));
+            if (lw, lh) != previous && lw != 0 && lh != 0
+                && !resize(dpi::scale_size(lw, scale), dpi::scale_size(lh, scale), true)
+            {
+                win.resize(previous.0, previous.1);
+            }
+        }
+        controls.poll(&win, surface, |[_, _, w, h, flags, _]| {
+            flags & 1 != 0 || resize(w, h, false)
         });
         let style = surface.window_style.load(Ordering::Acquire);
         let show = style & WS_VISIBLE != 0;
@@ -271,6 +302,11 @@ pub fn run(args: &str) {
             controls.match_label_contrast(&pixels, dimensions.0, false);
             return;
         }
+        let size = surface.frame_size.load(Ordering::Relaxed);
+        if size != 0 && (size & 0xffff, size >> 16) != dimensions {
+            surface.frame_ready.store(0, Ordering::Release);
+            return;
+        }
         let src = (addr + PIXELS) as *const u32;
         for (i, p) in pixels.iter_mut().enumerate() {
             *p = unsafe { src.add(i).read_volatile() } | 0xff000000;
@@ -280,11 +316,27 @@ pub fn run(args: &str) {
             controls.match_label_contrast(&pixels, dimensions.0, true);
             canvas.copy_pixels_from(&pixels);
         }
-    });
+    };
     surface.push(WM_SIZE, 0, width | (height << 16));
     surface.push(WM_PAINT, 0, 0);
-    ui::run();
-    ui::kill_timer(timer);
+    // A native command is synchronous. During a burst, service the next
+    // request without waiting a whole frame for each individual query.
+    // Yield to the PE and return to the idle interval after a short gap.
+    let mut busy = 0;
+    while ui::run_once() {
+        if surface.command.op.load(Ordering::Acquire) != 0
+            || surface.frame_ready.load(Ordering::Acquire) != 0
+        {
+            busy = 5;
+        }
+        pump();
+        if busy != 0 {
+            busy -= 1;
+            anyos_std::process::sleep(1);
+        } else {
+            anyos_std::process::sleep(10);
+        }
+    }
     surface.closed.store(1, Ordering::Release);
     ipc::shm_unmap(shm);
 }
