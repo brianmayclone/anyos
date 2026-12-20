@@ -11,6 +11,19 @@ static struct {
     uintptr_t sequence, cookies[256];
 } modules;
 
+// Some Win64 clients inspect PEB.LoaderLock.OwningThread directly. Publish
+// the observable critical-section fields while the actual loader lock is
+// owned. Older WXE kernels do not allocate this record.
+static void publish_loader_lock(u32 tid, u32 depth) {
+    const uint8_t *peb = RtlGetCurrentPeb();
+    if (!peb) return;
+    uint8_t *cs = *(uint8_t *const *)(peb + 0x110);
+    if (!cs) return;
+    __atomic_store_n((u32 *)(cs + 8), depth ? UINT32_MAX - 1 : UINT32_MAX, __ATOMIC_RELAXED);
+    __atomic_store_n((u32 *)(cs + 12), depth, __ATOMIC_RELAXED);
+    __atomic_store_n((uintptr_t *)(cs + 16), depth ? tid : 0, __ATOMIC_RELEASE);
+}
+
 u32 WIN(LdrLockLoaderLock, 12) LdrLockLoaderLock(u32 flags, u32 *state, uintptr_t *cookie) {
     if (state) *state = 0;
     if (cookie) *cookie = 0;
@@ -34,6 +47,7 @@ u32 WIN(LdrLockLoaderLock, 12) LdrLockLoaderLock(u32 flags, u32 *state, uintptr_
         return 0xc000009a;
     if (!++modules.sequence) ++modules.sequence;
     *cookie = modules.cookies[modules.depth++] = modules.sequence;
+    publish_loader_lock(tid, modules.depth);
     if (state) *state = 1;
     return 0;
 }
@@ -45,7 +59,8 @@ u32 WIN(LdrUnlockLoaderLock, 8) LdrUnlockLoaderLock(u32 flags, uintptr_t cookie)
     if (!tid || __atomic_load_n(&modules.owner, __ATOMIC_ACQUIRE) != tid ||
         !modules.depth || modules.cookies[modules.depth - 1] != cookie)
         return 0xc00000f0;
-    if (!--modules.depth) __atomic_store_n(&modules.owner, 0, __ATOMIC_RELEASE);
+    publish_loader_lock(tid, --modules.depth);
+    if (!modules.depth) __atomic_store_n(&modules.owner, 0, __ATOMIC_RELEASE);
     return 0;
 }
 

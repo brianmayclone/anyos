@@ -76,6 +76,12 @@ pub(super) fn install(
             suffix as u16,
         );
     }
+    // Place an aligned Win64 RTL_CRITICAL_SECTION after the module names.
+    // User-mode loader calls publish ownership and recursion. No kernel
+    // synchronization depends on the contents of this user-writable record.
+    let lock = data.len().next_multiple_of(8);
+    data.resize(lock + 40, 0);
+    data[lock + 8..lock + 12].copy_from_slice(&u32::MAX.to_le_bytes());
     let pages = virtual_mem::map_pages_range_in_pd(
         pd,
         VirtAddr::new(base),
@@ -85,5 +91,10 @@ pub(super) fn install(
     )?;
     copy_to_user_pd(pd, base, &data);
     copy_to_user_pd(pd, WXE_PEB_BASE + 0x18, &base.to_le_bytes());
+    copy_to_user_pd(
+        pd,
+        WXE_PEB_BASE + 0x110,
+        &(base + lock as u64).to_le_bytes(),
+    );
     Ok(pages)
 }

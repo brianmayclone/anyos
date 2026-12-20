@@ -18,6 +18,14 @@ static unsigned loader_probe_worker(void *arg) {
     return !image || !p->release(image);
 }
 
+static int loader_owner(unsigned depth) {
+    uintptr_t peb;
+    __asm__("movq %%gs:0x60, %0" : "=r"(peb));
+    const uint8_t *cs = *(const uint8_t **)(peb + 0x110);
+    return cs && *(const unsigned *)(cs + 12) == depth &&
+           *(const uintptr_t *)(cs + 16) == (depth ? GetCurrentThreadId() : 0);
+}
+
 static void test_loader_lock(void) {
     uintptr_t module = GetModuleHandleA("ntdll.dll");
     uintptr_t kernel = GetModuleHandleA("kernel32.dll");
@@ -40,13 +48,13 @@ static void test_loader_lock(void) {
         p.lock(0, NULL, NULL) != 0xc00000f1 || p.lock(0, NULL, &p.cookie) || !p.cookie)
         ExitProcess(2610);
     uintptr_t nested;
-    if (p.lock(2, &state, &nested) || state != 1 || !nested ||
-        p.unlock(0, p.cookie) != 0xc00000f0 || p.unlock(0, nested) ||
+    if (!loader_owner(1) || p.lock(2, &state, &nested) || state != 1 || !nested || !loader_owner(2) ||
+        p.unlock(0, p.cookie) != 0xc00000f0 || p.unlock(0, nested) || !loader_owner(1) ||
         !SetEvent(p.begin) || WaitForSingleObject(p.busy, 5000) ||
         WaitForSingleObject(thread, 25) != 258) ExitProcess(2611);
     uintptr_t image = LoadLibraryA("userenv.dll");
     if (!image || !p.release(image) || p.unlock(0, p.cookie) || p.unlock(0, 0) ||
         WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) || code ||
-        !CloseHandle(thread) || !CloseHandle(p.begin) || !CloseHandle(p.busy))
+        !loader_owner(0) || !CloseHandle(thread) || !CloseHandle(p.begin) || !CloseHandle(p.busy))
         ExitProcess(2612);
 }
