@@ -514,3 +514,27 @@ fn only_visible_full_viewport_modal_owns_the_outer_scroll_area() {
         assert_eq!(view.total_height() <= 240, locked, "{extra}");
     }
 }
+
+#[test]
+fn narrow_fixed_modal_needs_a_viewport_backdrop_to_block_document_scrolling() {
+    for (extra, locked) in [
+        ("", true),
+        ("opacity:0", false),
+        ("height:40%", false),
+        ("visibility:hidden", false),
+        ("pointer-events:none", false),
+        ("position:absolute", false),
+    ] {
+        let mut view = WebView::new(480, 240);
+        view.set_html_no_js(&alloc::format!(r#"<body style="margin:0">
+            <div style="height:1500px"></div>
+            <div style="position:fixed;top:0;left:0;width:100%;height:100%;background:black;opacity:0.3;{extra}"></div>
+            <div role="dialog" aria-modal="true" style="position:fixed;top:0;left:40px;width:400px;height:240px">
+              <div style="height:240px;overflow:auto"><div style="height:600px"></div></div>
+            </div></body>"#));
+        assert_eq!(view.total_height() <= 240, locked, "{extra}");
+        if locked {
+            assert!(view.scroll_overflow_at(200, 190, 180));
+        }
+    }
+}

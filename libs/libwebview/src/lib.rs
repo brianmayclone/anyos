@@ -6664,24 +6664,45 @@ fn viewport_style<'a>(dom: &dom::Dom, styles: &'a [style::ComputedStyle]) -> Opt
     }).or_else(|| dom.find_body().and_then(|id| styles.get(id)))
 }
 
-// A full-viewport fixed modal owns wheel input. Keep the outer native
-// ScrollView stationary so it forwards wheel events to the modal canvas.
-// A smaller, hidden or non-modal overlay must not disable page scrolling.
-fn viewport_modal(dom: &dom::Dom, bx: &LayoutBox, width: i32, height: i32) -> bool {
-    if !bx.subtree_has_viewport_positioned || bx.opacity == 0 {
-        return false;
+// A modal can cover the viewport itself, or place a narrower dialog
+// above a separate fixed backdrop. Only block document scrolling when
+// the visible combination covers the viewport. The locked ScrollView
+// then forwards wheel input to the scrollable children of the dialog.
+fn viewport_modal(dom: &dom::Dom, root: &LayoutBox, width: i32, height: i32) -> bool {
+    #[derive(Default)]
+    struct Coverage {
+        dialog: bool,
+        backdrop: bool,
     }
-    if bx.is_fixed && !bx.visibility_hidden && bx.x <= 0 && bx.y <= 0
-        && bx.x.saturating_add(bx.width) >= width && bx.y.saturating_add(bx.height) >= height
-        && bx.node_id.is_some_and(|id| {
-            dom.attr(id, "aria-modal").is_some_and(|s| s.eq_ignore_ascii_case("true"))
-                && (dom.tag(id) == Some(dom::Tag::Dialog)
-                    || matches!(dom.attr(id, "role"), Some("dialog" | "alertdialog")))
-        })
-    {
-        return true;
+
+    fn visit(dom: &dom::Dom, bx: &LayoutBox, w: i32, h: i32, seen: &mut Coverage) -> bool {
+        if !bx.subtree_has_viewport_positioned || bx.opacity == 0 {
+            return false;
+        }
+        if bx.is_fixed && !bx.visibility_hidden && !bx.pointer_events_none
+            && bx.y <= 0 && bx.y.saturating_add(bx.height) >= h
+            && bx.width > 0 && bx.x < w && bx.x.saturating_add(bx.width) > 0
+        {
+            let covers = bx.x <= 0 && bx.x.saturating_add(bx.width) >= w;
+            if bx.node_id.is_some_and(|id| {
+                dom.attr(id, "aria-modal").is_some_and(|s| s.eq_ignore_ascii_case("true"))
+                    && (dom.tag(id) == Some(dom::Tag::Dialog)
+                        || matches!(dom.attr(id, "role"), Some("dialog" | "alertdialog")))
+            }) {
+                if covers {
+                    return true;
+                }
+                seen.dialog = true;
+            } else if covers && bx.bg_color >> 24 != 0 {
+                seen.backdrop = true;
+            }
+            if seen.dialog && seen.backdrop {
+                return true;
+            }
+        }
+        bx.children.iter().any(|child| visit(dom, child, w, h, seen))
     }
-    bx.children.iter().any(|child| viewport_modal(dom, child, width, height))
+    visit(dom, root, width, height, &mut Coverage::default())
 }
 
 fn document_height(
