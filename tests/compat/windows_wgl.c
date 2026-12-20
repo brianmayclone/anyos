@@ -12,6 +12,7 @@ API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API H SendMessageW(H, U, H, H);
 API int DestroyWindow(H);
+API int ShowWindow(H, int);
 API int GetClientRect(H, int *);
 API int GetWindowRect(H, int *);
 API int AdjustWindowRectEx(int *, U, int, U);
@@ -139,6 +140,18 @@ void mainCRTStartup(void) {
     clear(0x4000);
     if (!SwapBuffers(dc) || GetPixel(dc, 8, 8) != 0xff00)
         ExitProcess(28);
+    // A clipped popup can also request monitor coverage by maximizing.
+    const U clipped = popup | 0x06000000;
+    if ((U)SetWindowLongW(h, -16, clipped) != style ||
+        !SetWindowPos(h, 0, 0, 0, 0, 0, 0x27) || !ShowWindow(h, 3) ||
+        ((U)GetWindowLongW(h, -16) & 0x81000000) != 0x81000000 ||
+        !GetClientRect(h, r) || r[2] != sw || r[3] != sh)
+        ExitProcess(29);
+    Sleep(500);
+    if (!ShowWindow(h, 9) || (U)SetWindowLongW(h, -16, style) != clipped ||
+        !SetWindowPos(h, 0, 0, 0, 0, 0, 0x27) ||
+        !GetClientRect(h, r) || r[2] != 320 || r[3] != 200)
+        ExitProcess(30);
     if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc))
         ExitProcess(12);
     if (!DestroyWindow(h)) ExitProcess(25);

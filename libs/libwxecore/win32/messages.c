@@ -1710,6 +1710,41 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
 #ifdef _M_X64
 DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
+    // A borderless top-level popup covers its whole monitor when maximized.
+    // Reuse SetWindowPos so the kernel validates the monitor and surface size.
+    if (mode == 3 || mode == 9) {
+        int rect[4];
+        enter();
+        Window64 *window = h ? binding(h) : NULL;
+        u32 token = window && window->tid == me() && !child_parent(window) &&
+            (window->style & 0x80c00000u) == 0x80000000u ? window->serial : 0;
+        int saved = token && window->popup_restore[2] > window->popup_restore[0];
+        if (saved) __builtin_memcpy(rect, window->popup_restore, sizeof rect);
+        leave();
+        if (token && mode == 3 && saved) {
+            mode = 5;
+        } else if (token && ((mode == 3 && GetWindowRect(h, rect)) || (mode == 9 && saved))) {
+            int maximize = mode == 3;
+            int x = maximize ? 0 : rect[0], y = maximize ? 0 : rect[1];
+            int w = maximize ? GetSystemMetrics(0) : rect[2] - x;
+            int height = maximize ? GetSystemMetrics(1) : rect[3] - y;
+            if (SetWindowPos(h, 0, x, y, w, height, 0x14)) {
+                enter();
+                window = binding(h);
+                if (window && window->serial == token) {
+                    if (maximize) {
+                        window->style |= 0x01000000u;
+                        __builtin_memcpy(window->popup_restore, rect, sizeof rect);
+                    } else {
+                        window->style &= ~0x01000000u;
+                        __builtin_memset(window->popup_restore, 0, sizeof rect);
+                    }
+                }
+                leave();
+                mode = 5;
+            }
+        }
+    }
     int was_visible = WxeShowWindow(h, mode);
     if (!mode || was_visible)
         return was_visible;

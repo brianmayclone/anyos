@@ -31,6 +31,7 @@ typedef struct {
     unsigned char *extra;
     struct WindowProperty *properties;
     u32 touch_policy, shown, initial_size;
+    int popup_restore[4];
     ScrollState scroll[3];
     Annotation *annotations;
     struct Subclass64 *subclasses;
@@ -196,7 +197,9 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
         // A resizable top-level window may switch between its decorated
         // style and a borderless popup for desktop fullscreen. SetWindowPos
         // applies the new layout. Keep ownership and child bindings fixed.
-        const u32 frame_bits = 0x80cf0000u;
+        // WS_CLIPCHILDREN and WS_CLIPSIBLINGS can change with the
+        // frame. They do not change ownership or the child relationship.
+        const u32 frame_bits = 0x86cf0000u;
         if (write && index == -16 && !b->child_of && !((style ^ (u32)value) & ~frame_bits) &&
             ((style ^ (u32)value) & 0x80000000u)) {
             b->style = (u32)value;
