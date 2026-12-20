@@ -35,6 +35,20 @@ int __stdcall UnhandledExceptionFilter(void *);
 __declspec(noreturn) void __stdcall ExitProcess(u32);
 void __stdcall OutputDebugStringA(const char *);
 
+// PE32 has a fixed committed stack and no separate overflow recovery
+// reserve. Reporting an increase would promise unavailable dispatch space.
+int WIN(SetThreadStackGuarantee, 4) SetThreadStackGuarantee(u32 *bytes) {
+    if (!bytes) {
+        SetLastError(87);
+        return 0;
+    }
+    if (*bytes) {
+        SetLastError(50);
+        return 0;
+    }
+    return 1;
+}
+
 static void report(u32 code) {
     char text[] = "WXE32: unhandled exception 0x00000000\n";
     for (unsigned i = 0; i < 8; i++)

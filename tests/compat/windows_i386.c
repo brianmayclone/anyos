@@ -929,6 +929,7 @@ static int nested_test(void) {
 typedef int (__stdcall *VectorFilter)(const u32 **);
 API void *AddVectoredExceptionHandler(u32, VectorFilter);
 API u32 RemoveVectoredExceptionHandler(void *);
+API int SetThreadStackGuarantee(u32 *);
 static void *first_vector;
 static volatile unsigned vector_sequence;
 static int __stdcall first_raise(const u32 **p) {
@@ -942,6 +943,11 @@ static int __stdcall final_raise(const u32 **p) {
     return -1;
 }
 static int exception_test(void) {
+    u32 reserve = 0;
+    if (!SetThreadStackGuarantee(&reserve) || reserve) return 0;
+    reserve = 4096;
+    if (SetThreadStackGuarantee(&reserve) || GetLastError() != 50 || reserve != 4096 ||
+        SetThreadStackGuarantee(NULL) || GetLastError() != 87) return 0;
     void *last = AddVectoredExceptionHandler(0, final_raise);
     first_vector = AddVectoredExceptionHandler(1, first_raise);
     if (!last || !first_vector) return 0;

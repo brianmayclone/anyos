@@ -73,6 +73,7 @@ EXPORTS
  RaiseException@16
  AddVectoredExceptionHandler@8
  RemoveVectoredExceptionHandler@4
+ SetThreadStackGuarantee@4
  RtlUnwind@16
  InitializeSListHead@4
  InterlockedPushEntrySList@8
