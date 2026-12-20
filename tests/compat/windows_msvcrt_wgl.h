@@ -93,3 +93,16 @@ static int test_graphics_ctype(HANDLE crt) {
     return locale(0, ".utf8") && wide('A') == 'A' && byte('x') == 'x' &&
         wide(0xc3) == 0xffff && byte(0xc4) == -1 && locale(0, "C");
 }
+
+static int test_float_limits(void) {
+    HANDLE math = LoadLibraryA("api-ms-win-crt-math-l1-1-0.dll");
+    float (*min_fn)(float, float) = GetProcAddress(math, "fminf");
+    float (*max_fn)(float, float) = GetProcAddress(math, "fmaxf");
+    union { uint32_t bits; float value; } nan = {0x7fc00000}, low, high;
+    if (!min_fn || !max_fn || min_fn(4.0f, -3.0f) != -3.0f ||
+        max_fn(4.0f, -3.0f) != 4.0f || min_fn(5.0f, nan.value) != 5.0f ||
+        max_fn(nan.value, -2.0f) != -2.0f) return 0;
+    low.value = min_fn(-0.0f, 0.0f);
+    high.value = max_fn(0.0f, -0.0f);
+    return low.bits == 0x80000000 && high.bits == 0;
+}

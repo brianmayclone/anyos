@@ -312,4 +312,17 @@ CRT float atanf(float x) { return (float)atan(x); }
 CRT float asinf(float x) { return (float)asin(x); }
 CRT float acosf(float x) { return (float)acos(x); }
 CRT float atan2f(float y, float x) { return (float)atan2(y, x); }
+#ifndef _M_IX86
+// A single NaN is ignored. Prefer the corresponding signed zero on ties.
+CRT float fminf(float x, float y) {
+    if (x != x) return y;
+    if (y != y) return x;
+    return x < y || (x == y && __builtin_signbit(x)) ? x : y;
+}
+CRT float fmaxf(float x, float y) {
+    if (x != x) return y;
+    if (y != y) return x;
+    return x > y || (x == y && !__builtin_signbit(x)) ? x : y;
+}
+#endif
 CRT float fmodf(float x, float y) { return (float)fmod(x, y); }
