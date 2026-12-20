@@ -19,6 +19,7 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
         "disabled" => Some(PseudoClass::Disabled),
         "enabled" => Some(PseudoClass::Enabled),
         "root" => Some(PseudoClass::Root),
+        "host" if p.peek() != b'(' => Some(PseudoClass::Host),
         "nth-child" => {
             if p.peek() == b'(' {
                 p.pos += 1;

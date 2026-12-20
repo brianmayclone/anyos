@@ -350,50 +350,42 @@ pub fn layout_table(
         }
     }
 
-    // Phase 2: Distribute column widths (CSS Table §17.5.2 simplified).
-    //
-    // Step 1: Fixed columns get their explicit widths.
-    // Step 2: If sum(pref) <= remaining → each flex column gets pref.
-    // Step 3: Otherwise → distribute remaining proportionally to pref.
+    // Reserve the minimum of every automatic column before distributing
+    // space toward preferred widths. Clamping after a proportional shrink
+    // can make the last cell overflow a table that had room for all minima.
     let mut col_widths = vec![0i32; max_cols];
-    let mut total_fixed = 0i32;
-    let mut num_flex = 0usize;
-
+    let mut occupied = 0i64;
+    let mut preferred = 0i64;
+    let mut growth = 0i64;
     for i in 0..max_cols {
         if col_has_fixed[i] {
-            col_widths[i] = col_fixed_widths[i];
-            total_fixed += col_fixed_widths[i];
+            col_widths[i] = col_fixed_widths[i].max(10);
         } else {
-            num_flex += 1;
+            col_widths[i] = col_min_widths[i].max(10);
+            col_pref_widths[i] = col_pref_widths[i].max(col_widths[i]);
+            preferred += i64::from(col_pref_widths[i]);
+            growth += i64::from(col_pref_widths[i] - col_widths[i]);
         }
+        occupied += i64::from(col_widths[i]);
     }
-
-    let remaining = (content_width - total_fixed).max(0);
-    if num_flex > 0 {
-        let total_pref: i32 = (0..max_cols)
-            .filter(|&i| !col_has_fixed[i])
-            .map(|i| col_pref_widths[i].max(col_min_widths[i]).max(10))
-            .sum::<i32>()
-            .max(1);
-
-        for i in 0..max_cols {
-            if !col_has_fixed[i] {
-                let pref = col_pref_widths[i].max(col_min_widths[i]).max(10);
-                col_widths[i] = if total_pref <= remaining {
-                    pref
-                } else {
-                    (remaining as i64 * pref as i64 / total_pref as i64) as i32
-                };
-                col_widths[i] = col_widths[i].max(col_min_widths[i]).max(10);
-            }
-        }
-    }
-
-    // Enforce minimum width per column.
+    let available = (i64::from(content_width) - occupied).max(0);
+    let expand = has_explicit_table_width && available > growth;
+    let mut space = if expand { available - growth } else { available.min(growth) };
+    let mut weight_left = if expand { preferred } else { growth };
     for i in 0..max_cols {
-        if col_widths[i] < 10 {
-            col_widths[i] = 10;
+        if col_has_fixed[i] || weight_left == 0 {
+            continue;
         }
+        let weight = if expand {
+            col_widths[i] = col_pref_widths[i];
+            i64::from(col_widths[i])
+        } else {
+            i64::from(col_pref_widths[i] - col_widths[i])
+        };
+        let share = space * weight / weight_left;
+        col_widths[i] += share as i32;
+        space -= share;
+        weight_left -= weight;
     }
 
     if !has_explicit_table_width {

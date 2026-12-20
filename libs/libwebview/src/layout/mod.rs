@@ -1147,23 +1147,6 @@ pub(super) fn size_attr_width(dom: &Dom, node_id: NodeId, default: i32) -> i32 {
     default
 }
 
-fn resolve_form_control_width(
-    style: &ComputedStyle,
-    fallback: i32,
-    containing_width: Option<i32>,
-) -> i32 {
-    if let Some(w) = style.width {
-        return w.max(1);
-    }
-    if let (Some(pct), Some(parent_w)) = (style.width_pct, containing_width) {
-        return ((parent_w.max(0) as i64 * pct as i64) / 10000).max(1) as i32;
-    }
-    if let (Some((px100, pct100)), Some(parent_w)) = (style.width_calc, containing_width) {
-        return (px100 / 100 + (parent_w.max(0) as i64 * pct100 as i64 / 10000) as i32).max(1);
-    }
-    fallback.max(1)
-}
-
 fn button_uses_native_control(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
     // ID, attribute and ancestor selectors can size otherwise plain buttons.
     // The intrinsic native widget does not implement these CSS constraints.
@@ -1214,7 +1197,6 @@ pub(super) fn intrinsic_form_control_width(
     dom: &Dom,
     styles: &[ComputedStyle],
     node_id: NodeId,
-    containing_width: Option<i32>,
 ) -> Option<i32> {
     let style = styles.get(node_id)?;
     let pad_border = style.padding_left
@@ -1243,60 +1225,32 @@ pub(super) fn intrinsic_form_control_width(
             let mut lower_buf = [0u8; 16];
             match ascii_lower_str(input_type, &mut lower_buf) {
                 "hidden" => return Some(0),
-                "checkbox" | "radio" => resolve_form_control_width(style, 20, containing_width),
+                "checkbox" | "radio" => 20,
                 "submit" | "button" => {
                     let label = dom.attr(node_id, "value").unwrap_or("Submit");
-                    resolve_form_control_width(
-                        style,
-                        (measured_label_width(label) + 24).max(60),
-                        containing_width,
-                    )
+                    (measured_label_width(label) + 24).max(60)
                 }
                 "reset" => {
                     let label = dom.attr(node_id, "value").unwrap_or("Reset");
-                    resolve_form_control_width(
-                        style,
-                        (measured_label_width(label) + 24).max(60),
-                        containing_width,
-                    )
+                    (measured_label_width(label) + 24).max(60)
                 }
-                "password" => resolve_form_control_width(
-                    style,
-                    size_attr_width(dom, node_id, 200),
-                    containing_width,
-                ),
-                "range" => resolve_form_control_width(style, 200, containing_width),
-                "number" => resolve_form_control_width(
-                    style,
-                    size_attr_width(dom, node_id, 150),
-                    containing_width,
-                ),
-                "color" => resolve_form_control_width(style, 44, containing_width),
-                "file" => resolve_form_control_width(
-                    style,
-                    (measured_label_width("Choose File") + 24).max(120),
-                    containing_width,
-                ),
-                "date" => resolve_form_control_width(style, 160, containing_width),
-                "time" => resolve_form_control_width(style, 120, containing_width),
-                "datetime-local" => resolve_form_control_width(style, 230, containing_width),
-                "month" | "week" => resolve_form_control_width(style, 140, containing_width),
-                _ => resolve_form_control_width(
-                    style,
-                    size_attr_width(dom, node_id, 200),
-                    containing_width,
-                ),
+                "password" => size_attr_width(dom, node_id, 200),
+                "range" => 200,
+                "number" => size_attr_width(dom, node_id, 150),
+                "color" => 44,
+                "file" => (measured_label_width("Choose File") + 24).max(120),
+                "date" => 160,
+                "time" => 120,
+                "datetime-local" => 230,
+                "month" | "week" => 140,
+                _ => size_attr_width(dom, node_id, 200),
             }
         }
         Tag::Button if button_uses_native_control(dom, node_id, &styles[node_id]) => {
             let text = dom.visible_text_content(node_id);
             let label = text.trim();
             let label = if label.is_empty() { "Button" } else { label };
-            resolve_form_control_width(
-                style,
-                (measured_label_width(label) + 24).max(60),
-                containing_width,
-            )
+            (measured_label_width(label) + 24).max(60)
         }
         Tag::Textarea => {
             let cols = dom
@@ -1304,11 +1258,14 @@ pub(super) fn intrinsic_form_control_width(
                 .and_then(parse_attr_int)
                 .unwrap_or(20)
                 .max(1);
-            resolve_form_control_width(style, (cols * 8).max(120), containing_width)
+            (cols * 8).max(120)
         }
-        Tag::Select => resolve_form_control_width(style, 160, containing_width),
+        Tag::Select => 160,
         _ => return None,
     };
+    // During intrinsic sizing the containing block's width is still unknown.
+    // Resolve percentage control widths later, when laying out the control.
+    let width = style.width.unwrap_or(width).max(style.min_width).max(1);
     Some(width + pad_border)
 }
 
@@ -3463,7 +3420,7 @@ fn measure_min_content(
         return 0;
     }
 
-    if let Some(w) = intrinsic_form_control_width(dom, styles, node_id, Some(viewport_w)) {
+    if let Some(w) = intrinsic_form_control_width(dom, styles, node_id) {
         return w;
     }
 

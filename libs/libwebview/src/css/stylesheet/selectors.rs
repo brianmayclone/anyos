@@ -304,6 +304,7 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Disabled => PseudoClass::Disabled,
         CssPseudoClassAst::Enabled => PseudoClass::Enabled,
         CssPseudoClassAst::Root => PseudoClass::Root,
+        CssPseudoClassAst::Host => PseudoClass::Host,
         CssPseudoClassAst::FocusVisible => PseudoClass::FocusVisible,
         CssPseudoClassAst::FocusWithin => PseudoClass::FocusWithin,
         CssPseudoClassAst::PlaceholderShown => PseudoClass::PlaceholderShown,

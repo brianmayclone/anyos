@@ -1,5 +1,6 @@
 #[derive(Clone)]
 pub struct Stylesheet {
+    pub(crate) user_agent: bool,
     /// Node index, then import indices, terminated by MAX so imports sort
     /// before the importing sheet. Unattached sheets keep insertion order.
     pub source_order: Vec<usize>,
@@ -187,6 +188,7 @@ pub enum PseudoClass {
     Disabled,
     Enabled,
     Root,
+    Host,
     FocusVisible,
     FocusWithin,
     PlaceholderShown,

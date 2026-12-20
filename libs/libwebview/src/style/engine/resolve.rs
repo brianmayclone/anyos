@@ -135,6 +135,7 @@ fn resolve_styles_prepared_impl(
     let mut root_font_size: i32 = 16;
 
     let all_rules = prepared.as_rule_refs();
+    let rule_scopes = prepared.rule_scopes(dom, Some);
     let selector_context =
         SelectorContext::new(dom, selector_state, &prepared.attr_features, budgeted);
     crate::debug_surf!(
@@ -377,6 +378,7 @@ fn resolve_styles_prepared_impl(
                 dom,
                 id,
                 &all_rules,
+                &rule_scopes,
                 prepared.layer_count,
                 &prepared.rule_index,
                 &mut candidates,
@@ -473,6 +475,13 @@ fn resolve_styles_prepared_impl(
         // (Phase 3b removed: custom properties are resolved on-demand via
         // parent chain walk, eliminating the per-node clone that caused
         // heap-stack collision on large pages.)
+
+        // The document root chooses the default foreground for its canvas.
+        // Preserve author-specified colors, including an explicit black.
+        if Some(id) == root && style.color_scheme == ColorSchemeVal::Dark && set_flags & SET_COLOR == 0 {
+            style.color = 0xFFFFFFFF;
+            set_flags |= SET_COLOR;
+        }
 
         // Phase 4: Inherit inheritable properties NOT explicitly set.
         if let Some(pid) = node.parent {
@@ -578,7 +587,7 @@ fn resolve_styles_prepared_impl(
                         continue;
                     }
                 }
-                if !selector_matches_base(sel, dom, id, &selector_context) {
+                if !selector_context.matches_scoped(sel, dom, id, rule_scopes[item.rule], true) {
                     continue;
                 }
                 match sel.pseudo_element() {
@@ -601,6 +610,8 @@ fn resolve_styles_prepared_impl(
                     &all_rules,
                     prepared.layer_count,
                     root_font_size,
+                    &rule_scopes,
+                    &selector_context,
                 );
             }
             if after_content {
@@ -611,6 +622,8 @@ fn resolve_styles_prepared_impl(
                     &all_rules,
                     prepared.layer_count,
                     root_font_size,
+                    &rule_scopes,
+                    &selector_context,
                 );
             }
         }
@@ -644,6 +657,7 @@ fn apply_author_rules(
     dom: &Dom,
     node_id: NodeId,
     all_rules: &[(&Rule, usize)],
+    rule_scopes: &[RuleScope],
     layer_count: usize,
     rule_index: &RuleIndex,
     candidates: &mut Vec<usize>,
@@ -677,7 +691,7 @@ fn apply_author_rules(
             }
         }
         let sel = &rule.selectors[item.branch];
-        if selector_matches(sel, dom, node_id, selector_state) {
+        if selector_state.matches_scoped(sel, dom, node_id, rule_scopes[item.rule], false) {
             phases |= item.phases;
             record_match(matches, match_slots, item);
         }
@@ -697,9 +711,9 @@ fn apply_author_rules(
         if phases & phase == 0 {
             continue;
         }
-        let reversed = important && layer_count != 0;
+        let reversed = important && (layer_count != 0 || !selector_state.scopes.is_empty());
         if sorted != Some(reversed) {
-            sort_matches_for_phase(matches, all_rules, important, layer_count);
+            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, node_id);
             sorted = Some(reversed);
         }
         for &(_, idx) in matches.iter() {

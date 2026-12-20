@@ -103,6 +103,7 @@ enum CssPseudoClassAst {
     Disabled,
     Enabled,
     Root,
+    Host,
     FocusVisible,
     FocusWithin,
     PlaceholderShown,

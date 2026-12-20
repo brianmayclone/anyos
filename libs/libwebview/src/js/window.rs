@@ -1977,10 +1977,11 @@ fn eval_media_query(query: &str, vw: u32, vh: u32) -> bool {
                     return false;
                 }
             }
-        } else if inner == "prefers-color-scheme: dark" {
-            return false; // we're light mode
-        } else if inner == "prefers-color-scheme: light" {
-            continue; // matches
+        } else if let Some(scheme) = inner.strip_prefix("prefers-color-scheme:") {
+            let preferred = if crate::prefers_dark_color_scheme() { "dark" } else { "light" };
+            if scheme.trim() != preferred {
+                return false;
+            }
         } else if inner == "pointer: fine" {
             continue; // desktop = fine pointer
         } else if inner == "pointer: coarse" {
