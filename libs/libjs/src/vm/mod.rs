@@ -158,6 +158,8 @@ pub struct CallFrame {
     /// True when this frame was entered via `new Constructor()`.
     /// On Return, if the constructor returned a non-object, `this_val` is used instead.
     pub is_constructor: bool,
+    /// Only a super() frame binds its return value to the enclosing this.
+    bind_super_receiver: bool,
     /// All arguments passed to this call (used by rest params, `arguments` object, etc.).
     pub all_args: Vec<JsValue>,
     /// The function value currently executing (used by `LoadSelf` for named function exprs).
@@ -908,6 +910,7 @@ impl Vm {
             captured_with_scope_len: 0,
             this_val: global_this,
             is_constructor: false,
+            bind_super_receiver: false,
             all_args: Vec::new(),
             self_ref: JsValue::Undefined,
             new_target: JsValue::Undefined,
@@ -2362,6 +2365,14 @@ impl Vm {
                     } else {
                         val
                     };
+                    // The expression result of super() is usually discarded. Bind
+                    // the effective receiver before the derived initializer runs.
+                    if frame.bind_super_receiver {
+                        if let Some(caller) = self.frames.last_mut() {
+                            caller.this_val = ret.clone();
+                            self.current_this = ret.clone();
+                        }
+                    }
                     // Async functions always return a Promise, even when the
                     // function body returns a plain object.
                     let ret = if is_async_fn {
@@ -5542,6 +5553,7 @@ impl Vm {
             captured_with_scope_len: 0,
             this_val,
             is_constructor: false,
+            bind_super_receiver: false,
             all_args: Vec::new(),
             self_ref: JsValue::Undefined,
             new_target: JsValue::Undefined,
@@ -5600,6 +5612,7 @@ impl Vm {
             captured_with_scope_len: 0,
             this_val,
             is_constructor: false,
+            bind_super_receiver: false,
             all_args: Vec::new(),
             self_ref: JsValue::Undefined,
             new_target: JsValue::Undefined,

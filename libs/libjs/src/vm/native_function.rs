@@ -193,6 +193,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                         },
                         this_val: effective_this,
                         is_constructor: false,
+                        bind_super_receiver: false,
                         all_args,
                         self_ref: func.clone(),
                         new_target: JsValue::Undefined,

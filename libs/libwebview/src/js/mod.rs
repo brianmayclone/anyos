@@ -8302,3 +8302,36 @@ fn extend_pending_timers(queue: &mut Vec<PendingTimer>, timers: Vec<PendingTimer
     }
     queue.extend(timers);
 }
+
+#[test]
+fn template_constructor_can_return_an_existing_node() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<head></head><body></body>");
+    page.execute_js(&[String::from(r#"
+        let selected;
+        class Base { constructor() { return selected; } }
+        class Layer extends Base {
+            constructor() {
+                super();
+                this.meta = {name: this.id};
+            }
+            get info() { return this.meta.name; }
+        }
+        class Forward extends Layer {}
+        class Template extends Forward {
+            constructor(...args) { super(...args); this.ready = true; }
+        }
+        Object.setPrototypeOf(Base.prototype, HTMLTemplateElement.prototype);
+        const values = [];
+        for (let i = 0; i < 2; i++) {
+            selected = document.createElement('template');
+            selected.id = 't' + i;
+            document.body.appendChild(selected);
+            Object.setPrototypeOf(selected, Template.prototype);
+            const bound = new Template();
+            values.push(bound === selected, selected.info, selected.ready);
+        }
+        console.log(values.join(','));
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true,t0,true,true,t1,true");
+}

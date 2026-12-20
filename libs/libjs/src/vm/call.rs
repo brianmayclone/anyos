@@ -377,6 +377,7 @@ impl Vm {
                                 captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                                 this_val: new_obj,
                                 is_constructor: true,
+                                bind_super_receiver: false,
                                 all_args,
                                 self_ref: ctor_ref,
                                 new_target: new_target.clone(),
@@ -468,6 +469,7 @@ impl Vm {
             with_scopes,
             this_val,
             is_constructor: false,
+            bind_super_receiver: false,
             all_args: Vec::new(),
             self_ref,
             new_target: JsValue::Undefined,
@@ -812,6 +814,7 @@ impl Vm {
                             },
                             this_val: effective_this,
                             is_constructor: false,
+                            bind_super_receiver: false,
                             all_args,
                             self_ref: callee.clone(),
                             new_target: JsValue::Undefined,
@@ -1302,6 +1305,7 @@ impl Vm {
                             captured_with_scope_len: func_rc.borrow().with_scopes.len(),
                             this_val,
                             is_constructor: true,
+                            bind_super_receiver: true,
                             all_args,
                             self_ref: JsValue::Function(func_rc.clone()),
                             // new.target is forwarded from the derived constructor.
@@ -1382,4 +1386,35 @@ impl Vm {
 
         false
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn super_binds_a_replacement_receiver_only_on_success() {
+    let mut engine = crate::JsEngine::new();
+    let result = engine.eval(r#"
+        const replacement = {};
+        class Base {
+            constructor(obj) {
+                if (obj === null) throw 17;
+                return obj;
+            }
+        }
+        class Forward extends Base {}
+        class Derived extends Forward {
+            constructor(obj) {
+                const returned = super(obj);
+                this.same = returned === this;
+                new Base({});
+                this.initialized = true;
+            }
+        }
+        const value = new Derived(replacement);
+        const ordinary = new Derived(undefined);
+        let caught = false;
+        try { new Derived(null); } catch (e) { caught = e === 17; }
+        [value === replacement, value.same, value.initialized,
+         ordinary instanceof Derived, ordinary.initialized, caught].join(',');
+    "#);
+    assert_eq!(result.to_js_string(), "true,true,true,true,true,true");
 }
