@@ -175,6 +175,24 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         return ExportKind::Code(nt_syscall_stub(id));
     }
 
+    // Keep CRT aliases, COM and both Win32 heap entry points interoperable.
+    // cmd routes also reach this function without a rootfs manifest.
+    let pool = match route {
+        "win32:heap:alloc" | "rtl:heap:alloc" => Some("PoolHeapAlloc"),
+        "win32:heap:free" | "rtl:heap:free" => Some("PoolHeapFree"),
+        "win32:heap:realloc" | "rtl:heap:realloc" => Some("PoolHeapRealloc"),
+        "win32:heap:block-size" => Some("PoolSize"),
+        "win32:local-free" => Some("PoolLocalFree"),
+        "ucrt:malloc" => Some("PoolAlloc"),
+        "ucrt:realloc" => Some("PoolRealloc"),
+        "ucrt:free" => Some("PoolFree"),
+        "ucrt:calloc" => Some("PoolCalloc"),
+        _ => None,
+    };
+    if let Some(function) = pool {
+        return ExportKind::Forward(format!("wxegdi.{}", function));
+    }
+
     let code = match route {
         "win32:unsupported" => return_u32(0x80004001),
         "win32:file:move-ex" => priv_syscall_stub(0x02a8),
@@ -349,12 +367,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:rmdir" => raw_syscall_stub(0x02b4),
         "win32:file:delete-w" => raw_syscall_stub(0x029a),
         "win32:file:replace-w" => raw_syscall_stub(0x029b),
-        "win32:local-free" => {
-            let mut code = Vec::new();
-            append_syscall(&mut code, 0x0201);
-            code.extend_from_slice(&[0x31, 0xc0, 0xc3]); // LocalFree returns NULL on success
-            code
-        }
         "crt:find-first" => priv_syscall_stub(0x0268),
         "crt:find-first-w" => priv_syscall_stub(0x0269),
         "crt:find-next" => priv_syscall_stub(0x026a),
@@ -369,19 +381,16 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:memory:protect" => virtual_protect_stub(),
         "win32:heap:create" | "win32:heap:process" => return_u32(1),
         "win32:heap:destroy" => return_u32(1),
-        // HeapAlloc(heap, flags, size): size is the 3rd Win64 arg (r8).
-        "win32:heap:alloc" => priv_syscall_from_r8(0x0200),
-        // HeapReAlloc(heap, flags, ptr, size): ptr=r8 -> a1, size=r9 -> a2.
-        "win32:heap:realloc" => heap_realloc_win_stub(),
-        // HeapFree(heap, flags, ptr): ptr=r8.
-        "win32:heap:free" => priv_syscall_from_r8(0x0201),
-        // HeapSize and _msize translate errors separately in wxegdi.
-        "win32:heap:block-size" => priv_syscall_stub(0x0203),
+        // The small-block arena lives in wxegdi. Its overflow and large
+        // allocations call these non-forwarded kernel heap services.
+        "raw:alloc" => priv_syscall_stub(0x0200),
+        "raw:free" => priv_syscall_stub(0x0201),
+        "raw:realloc" => priv_syscall_stub(0x0202),
+        "raw:size" => priv_syscall_stub(0x0203),
         "win32:rpc" => priv_syscall_stub(0x02c1),
         "win32:service" => priv_syscall_stub(0x02c2),
         "win32:global-atom" => priv_syscall_stub(0x02c3),
         "win32:restart-list" => priv_syscall_stub(0x02c4),
-        // CRT heap: malloc(size)/free(ptr)/realloc(ptr,size)/calloc(n,size).
         "crt:leaf" | "rtl:version" => crt_leaf(name),
         "crt:wgetmainargs" => getmainargs(true),
         "crt:getmainargs" => getmainargs(false),
@@ -401,10 +410,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:security:local-user" => priv_syscall_stub(0x02ab),
         "win32:security:local-host" => priv_syscall_stub(0x02ac),
         "crt:localeconv" => return_u64(WXE_CRT_SCRATCH_BASE + 0x680),
-        "ucrt:malloc" => priv_syscall_stub(0x0200),
-        "ucrt:free" => priv_syscall_stub(0x0201),
-        "ucrt:realloc" => priv_syscall_stub(0x0202),
-        "ucrt:calloc" => calloc_stub(),
         "ucrt:memcpy" => crt_leaf("memcpy"),
         "ucrt:memmove" => crt_leaf("memmove"),
         "ucrt:memset" => priv_syscall_stub(0x0252),
@@ -550,16 +555,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:pseudo:desktop-window" => return_u32(1),
         _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlGetCurrentPeb" => {
             return_u64(WXE_PEB_BASE)
-        }
-        // RtlAllocateHeap(heap, flags, size): size is the 3rd arg (r8).
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlAllocateHeap" => {
-            priv_syscall_from_r8(0x0200)
-        }
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlReAllocateHeap" => {
-            heap_realloc_win_stub()
-        }
-        _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name == "RtlFreeHeap" => {
-            priv_syscall_from_r8(0x0201)
         }
         _ if dll_name.eq_ignore_ascii_case("ntdll.dll") && name.starts_with("Rtl") => return_u32(0),
         _ => return_u32(0),
@@ -743,40 +738,6 @@ fn raw_syscall_stub(id: u32) -> Vec<u8> {
 /// a2/a3/a4, and stack args are read by the kernel via `stack_arg`.
 fn priv_syscall_stub(id: u32) -> Vec<u8> {
     raw_syscall_stub(id)
-}
-
-/// `mov r10, r8; mov eax, id; syscall; ret` — for Win32 calls whose meaningful
-/// argument is the 3rd one (e.g. HeapAlloc/HeapFree/HeapSize: the pointer/size).
-fn priv_syscall_from_r8(id: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4D, 0x89, 0xC2]); // mov r10, r8
-    out.push(0xB8);
-    out.extend_from_slice(&id.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]); // syscall; ret
-    out
-}
-
-/// HeapReAlloc(heap, flags, ptr=r8, size=r9): a1=ptr, a2=size.
-fn heap_realloc_win_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x4D, 0x89, 0xC2]); // mov r10, r8  (ptr)
-    out.extend_from_slice(&[0x4C, 0x89, 0xCA]); // mov rdx, r9  (size)
-    out.push(0xB8);
-    out.extend_from_slice(&0x0202u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
-}
-
-/// calloc(n=rcx, size=rdx): pass the product as a1 (mmap zeroes the block).
-fn calloc_stub() -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&[0x48, 0x89, 0xC8]); // mov rax, rcx
-    out.extend_from_slice(&[0x48, 0x0F, 0xAF, 0xC2]); // imul rax, rdx
-    out.extend_from_slice(&[0x49, 0x89, 0xC2]); // mov r10, rax
-    out.push(0xB8);
-    out.extend_from_slice(&0x0200u32.to_le_bytes());
-    out.extend_from_slice(&[0x0F, 0x05, 0xC3]);
-    out
 }
 
 /// _initterm(first=rcx, last=rdx) / _initterm_e: call each non-null function

@@ -10,6 +10,7 @@ static size_t WxeHeapSize(const void *p) { return wxe_call(0x203, U(p), 0, 0, 0)
 #else
 DISPATCH_IMPORT size_t WxeHeapSize(const void *);
 #define CRT __declspec(dllexport)
+#include "process_heap.h"
 
 int WIN(HeapSetInformation, 16) HeapSetInformation(uintptr_t heap, u32 cls,
                                                  const u32 *info, size_t length) {

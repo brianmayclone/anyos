@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+// Process-local Win64 small blocks. All CRT, Rtl and Win32 routes share
+// this DLL instance. Large blocks, full bins and bootstrap allocations
+// use the kernel heap. The PE32 address space keeps its existing allocator.
+#pragma once
+
+DISPATCH_IMPORT void *VirtualAlloc(void *, size_t, u32, u32);
+DISPATCH_IMPORT void *WxeRawAlloc(size_t);
+DISPATCH_IMPORT size_t WxeRawFree(void *);
+DISPATCH_IMPORT size_t WxeRawSize(const void *);
+DISPATCH_IMPORT void *WxeRawRealloc(void *, size_t);
+DISPATCH_IMPORT void *memcpy(void *, const void *, size_t);
+
+// Each size class has the same virtual extent. VirtualAlloc supplies
+// zero-filled pages on demand. Physical storage grows with the high-water
+// mark of each class, including the out-of-line slot records.
+enum { BIN_BYTES = 16 << 20, MIN_BLOCK = 32, BIN_COUNT = 7,
+       MAX_BLOCK = MIN_BLOCK << (BIN_COUNT - 1) };
+#define FREE_SLOT 0x80000000u
+typedef struct {
+    u32 busy, next, head;
+    // Live slots store their requested byte count. A free slot stores
+    // FREE_SLOT plus the one-based index of the next slot (0 ends the list).
+    u32 records[BIN_BYTES / MIN_BLOCK];
+} HeapBin;
+
+typedef struct {
+    uint8_t bytes[BIN_COUNT][BIN_BYTES];
+    HeapBin bins[BIN_COUNT];
+} SmallHeap;
+
+static SmallHeap *small_heap;
+static u32 creating_heap;
+
+static void lock_bin(HeapBin *bin) {
+    for (unsigned i = 0; __atomic_exchange_n(&bin->busy, 1, __ATOMIC_ACQUIRE); ++i) {
+        if (i == 128) {
+            Sleep(0);
+            i = 0;
+        } else {
+            __asm__ volatile ("pause");
+        }
+    }
+}
+
+static void unlock_bin(HeapBin *bin) {
+    __atomic_store_n(&bin->busy, 0, __ATOMIC_RELEASE);
+}
+
+static SmallHeap *heap_for(const void *p) {
+    SmallHeap *heap = __atomic_load_n(&small_heap, __ATOMIC_ACQUIRE);
+    if (!heap || (uintptr_t)p - (uintptr_t)heap >= sizeof heap->bytes)
+        return NULL;
+    return heap;
+}
+
+static size_t slot_size(SmallHeap *heap, const void *p, int drop) {
+    size_t off = (uintptr_t)p - (uintptr_t)heap;
+    u32 cls = off / BIN_BYTES, stride = MIN_BLOCK << cls;
+    if (off % stride)
+        return 0;
+    u32 slot = (off % BIN_BYTES) / stride;
+    HeapBin *bin = &heap->bins[cls];
+    lock_bin(bin);
+    u32 size = bin->records[slot];
+    if (size & FREE_SLOT)
+        size = 0;
+    if (drop && size) {
+        bin->records[slot] = FREE_SLOT | bin->head;
+        bin->head = slot + 1;
+    }
+    unlock_bin(bin);
+    return size;
+}
+
+CRT size_t PoolSize(const void *p) {
+    SmallHeap *heap = heap_for(p);
+    return heap ? slot_size(heap, p, 0) : WxeRawSize(p);
+}
+
+CRT void *PoolAlloc(size_t size) {
+    if (!size)
+        size = 1;
+    if (size > MAX_BLOCK)
+        return WxeRawAlloc(size);
+    SmallHeap *heap = __atomic_load_n(&small_heap, __ATOMIC_ACQUIRE);
+    if (!heap) {
+        // Do not block concurrent or reentrant calls during initialization.
+        if (__atomic_exchange_n(&creating_heap, 1, __ATOMIC_ACQUIRE))
+            return WxeRawAlloc(size);
+        heap = VirtualAlloc(NULL, sizeof *heap, 0x3000, 4);
+        if (!heap)
+            return WxeRawAlloc(size);
+        __atomic_store_n(&small_heap, heap, __ATOMIC_RELEASE);
+    }
+    u32 cls = 0;
+    while ((MIN_BLOCK << cls) < size)
+        ++cls;
+    u32 stride = MIN_BLOCK << cls;
+    HeapBin *bin = &heap->bins[cls];
+    lock_bin(bin);
+    u32 slot;
+    if (bin->head) {
+        slot = bin->head - 1;
+        bin->head = bin->records[slot] & ~FREE_SLOT;
+    } else {
+        if (bin->next == BIN_BYTES / stride) {
+            unlock_bin(bin);
+            return WxeRawAlloc(size);
+        }
+        slot = bin->next++;
+    }
+    bin->records[slot] = (u32)size;
+    unlock_bin(bin);
+
+    // Keep WXE's zeroing guarantee, including larger requests in a reused slot.
+    uint8_t *p = &heap->bytes[cls][slot * stride];
+    for (size_t j = 0; j < size; ++j)
+        p[j] = 0;
+    return p;
+}
+
+CRT size_t PoolFree(void *p) {
+    if (!p)
+        return 1;
+    SmallHeap *heap = heap_for(p);
+    return heap ? slot_size(heap, p, 1) != 0 : WxeRawFree(p);
+}
+
+CRT void *PoolRealloc(void *p, size_t size) {
+    if (!p)
+        return PoolAlloc(size);
+    SmallHeap *heap = heap_for(p);
+    if (!heap)
+        return WxeRawRealloc(p, size);
+    size_t old = slot_size(heap, p, 0);
+    if (!old)
+        return NULL;
+    void *result = PoolAlloc(size);
+    if (result) {
+        memcpy(result, p, old < size ? old : size);
+        PoolFree(p);
+    }
+    return result;
+}
+
+CRT void *PoolCalloc(size_t count, size_t size) {
+    return size && count > SIZE_MAX / size ? NULL : PoolAlloc(count * size);
+}
+
+CRT void *PoolHeapAlloc(uintptr_t heap, u32 flags, size_t size) {
+    return PoolAlloc(size);
+}
+
+CRT void *PoolHeapRealloc(uintptr_t heap, u32 flags, void *p, size_t size) {
+    return PoolRealloc(p, size);
+}
+
+CRT int PoolHeapFree(uintptr_t heap, u32 flags, void *p) {
+    return PoolFree(p);
+}
+
+CRT void *PoolLocalFree(void *p) {
+    return PoolFree(p) ? NULL : p;
+}
