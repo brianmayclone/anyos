@@ -159,7 +159,7 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
             // Don't match inside a token that starts with a letter/digit differently
             // (basic check: char before must be whitespace, start-of-line, or a digit)
             let cmd_part = line[..pos].trim();
-            let after = &line[pos + pattern.len()..];
+            let after = line[pos + pattern.len()..].trim_start();
 
             // 2>&1: redirect stderr to stdout — treat as /dev/null for display
             if pattern == "2>&1" {
@@ -248,9 +248,13 @@ pub fn write_redirect(redirect: &mut Redirect, data: &str) {
         return;
     }
     if redirect.append {
-        let existing = fs::read_to_string(&redirect.target).unwrap_or_default();
-        let combined = format!("{}{}", existing, data);
-        let _ = fs::write_bytes(&redirect.target, combined.as_bytes());
+        // Preserve arbitrary existing bytes and avoid rereading the entire
+        // destination for every chunk of a long-running command.
+        use crate::fs::Write;
+        let flags = fs::O_WRITE | fs::O_CREATE | fs::O_APPEND;
+        if let Ok(mut file) = fs::File::open_with(&redirect.target, flags) {
+            let _ = file.write_all(data.as_bytes());
+        }
     } else {
         let _ = fs::write_bytes(&redirect.target, data.as_bytes());
         redirect.append = true; // next chunk appends
