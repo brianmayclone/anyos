@@ -23,6 +23,7 @@ for i in range(len(sys.argv)-2):
 print('};')
 PYTLS
     tls=(-DWXE_TEST_TLS "-I$tmp")
+    if [[ ${WXE_CHECK_CRL:-0} == 1 ]]; then tls+=(-DWXE_TEST_CRL); fi
 fi
 printf '%s\n' 'LIBRARY KERNEL32.dll'  EXPORTS ExitProcess@4 GetLastError@0 >"$tmp/kernel.def"
 printf '%s\n' 'LIBRARY CRYPT32.dll' EXPORTS CertOpenStore@20 CertCloseStore@8 \

@@ -413,22 +413,40 @@ static int verify_chain(Chain *chain, const Message *msg, const Certificate *roo
            certificate_signature(signer, issuer);
 }
 
-// Only complete, directly issued CRLs are supported. Refuse delta,
-// partitioned, indirect, or otherwise constrained revocation lists.
-static int crl_extensions(Bytes *tbs, Bytes key_id) {
+// Only complete, directly issued CRLs are supported. Authenticode
+// rejects partitioned lists and other scoped revocation lists.
+// A partitioned TLS CRL is usable only for its exact distribution point
+// and its declared certificate type. Reject indirect and reason subsets.
+static int tls_crl_scope(Bytes value, Bytes uri, int ca) {
+    Bytes seq, name, full, url, only;
+    if (!der(&value, 0x30, &seq, NULL) || value.n || !seq.n) return 0;
+    if (seq.p[0] == 0xa0) {
+        if (!der(&seq, 0xa0, &name, NULL) || !der(&name, 0xa0, &full, NULL) || name.n ||
+            !der(&full, 0x86, &url, NULL) || full.n || !equal(url, uri)) return 0;
+    }
+    return !seq.n || (der(&seq, ca ? 0x82 : 0x81, &only, NULL) && !seq.n &&
+                      only.n == 1 && *only.p == 0xff);
+}
+
+static int crl_extensions(Bytes *tbs, Bytes key_id, Bytes uri, int ca) {
     static const uint8_t ca_version[] = {43, 6, 1, 4, 1, 130, 55, 21, 1};
     static const uint8_t next_publish[] = {43, 6, 1, 4, 1, 130, 55, 21, 4};
     Bytes wrapper, extensions, authority = {0};
-    int number = 0, version = 0, publish = 0;
+    int number = 0, version = 0, publish = 0, scope = 0;
     if (!der(tbs, 0xa0, &wrapper, NULL) || tbs->n ||
         !der(&wrapper, 0x30, &extensions, NULL) || wrapper.n)
         return 0;
     while (extensions.n) {
         Bytes ext, id, value, integer;
-        // All supported extensions are non-critical.
-        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id) ||
-            !der(&ext, 4, &value, NULL) || ext.n)
-            return 0;
+        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id)) return 0;
+        if (uri.n && id.n == 3 && id.p[0] == 85 && id.p[1] == 29 && id.p[2] == 28) {
+            Bytes critical;
+            if (scope++ || !der(&ext, 1, &critical, NULL) || critical.n != 1 || *critical.p != 0xff ||
+                !der(&ext, 4, &value, NULL) || ext.n || !tls_crl_scope(value, uri, ca)) return 0;
+            continue;
+        }
+        // All other supported extensions are non-critical.
+        if (!der(&ext, 4, &value, NULL) || ext.n) return 0;
         if (id.n == 3 && id.p[0] == 85 && id.p[1] == 29 && id.p[2] == 35) {
             if (!authority_key(value, &authority))
                 return 0;
@@ -448,8 +466,8 @@ static int crl_extensions(Bytes *tbs, Bytes key_id) {
     return number && authority.n && equal(authority, key_id);
 }
 
-static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
-                           const Certificate *first, const Certificate *second) {
+static uint32_t check_crl(Bytes bytes, AuthTime now, const Certificate *ca,
+                          const Certificate *first, const Certificate *second, Bytes uri, int is_ca) {
     Bytes outer, tbs, encoded, alg, id, bits, version, inner_alg, issuer;
     AuthTime issued, next;
     if (!der(&bytes, 0x30, &outer, NULL) || bytes.n || !der(&outer, 0x30, &tbs, &encoded) ||
@@ -471,7 +489,7 @@ static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
     Bytes list = {0};
     if (tbs.n && *tbs.p == 0x30 && (!der(&tbs, 0x30, &list, NULL) || !list.n))
         return AUTH_OFFLINE;
-    if (!crl_extensions(&tbs, ca->key_id))
+    if (!crl_extensions(&tbs, ca->key_id, uri, is_ca))
         return AUTH_OFFLINE;
     while (list.n) {
         Bytes entry, serial;
@@ -496,6 +514,18 @@ static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
             return AUTH_REVOKED;
     }
     return 0;
+}
+
+static uint32_t revocation(Bytes bytes, AuthTime now, const Certificate *ca,
+                           const Certificate *first, const Certificate *second) {
+    return check_crl(bytes, now, ca, first, second, (Bytes){0}, 0);
+}
+
+uint32_t wxe_tls_crl(Bytes bytes, AuthTime now, const Certificate *issuer,
+                     const Certificate *subject, Bytes uri, int is_ca) {
+    if (!uri.n || !equal(subject->issuer, issuer->subject) || !issuer->key_id.n)
+        return AUTH_OFFLINE;
+    return check_crl(bytes, now, issuer, subject, NULL, uri, is_ca);
 }
 
 // A signed catalog authenticates the list itself. Matching a member to

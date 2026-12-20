@@ -88,6 +88,7 @@ fn build_graphics() {
     root_certificates::generate(&dir);
     anchors::generate(&dir);
     println!("cargo:rerun-if-changed=win32/tls_chain.h");
+    println!("cargo:rerun-if-changed=win32/tls_revocation.h");
     println!("cargo:rerun-if-changed=win32/cert_store.h");
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");

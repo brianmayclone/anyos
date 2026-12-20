@@ -226,3 +226,14 @@ CertAddCertificateContextToStore(uintptr_t handle, ContextPointer c, u32 disposi
     if (!c) return error(BAD_ARGUMENT);
     return CertAddEncodedCertificateToStore(handle, c->encoding, c->encoded, c->size, disposition, out);
 }
+
+// Return only immutable built-in trust data. Memory stores cannot
+// contribute anchors to the verification path.
+Bytes wxe_tls_root(u32 index) {
+    return index < sizeof root_certificates / sizeof root_certificates[0]
+        ? root_certificates[index] : (Bytes){0};
+}
+
+int wxe_certificate_metadata(Bytes data, AuthCertificate *cert) {
+    return certificate_metadata(data, cert);
+}

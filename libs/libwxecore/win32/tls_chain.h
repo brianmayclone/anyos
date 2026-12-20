@@ -21,6 +21,7 @@ DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 typedef struct { u32 count; const char *const *oids; } TlsUsage;
 typedef struct { u32 match; TlsUsage usage; } TlsMatch;
 typedef struct { u32 size; TlsMatch requested; } TlsParameters;
+typedef struct { TlsParameters base; TlsMatch issuance; u32 timeout; } TlsExtended;
 typedef struct { u32 size, auth, checks; const u16 *name; } TlsPolicy;
 typedef struct TlsChain {
     Chain chain;
@@ -29,10 +30,33 @@ typedef struct TlsChain {
     Element elements[16];
     const Element *ordered[16];
     TlsCert certs[16];
-    u32 count, refs, days, seconds;
+    u32 count, refs, days, seconds, anchor, validation;
     struct TlsChain *next;
 } TlsChain;
 static TlsChain *tls_chains;
+#include "tls_revocation.h"
+
+// Select the issuer from the fixed anchor table. BearSSL still verifies
+// the signature and the complete server path against that anchor.
+static int tls_anchor(TlsChain *v) {
+    TlsCert last = v->certs[v->count - 1];
+    AuthCertificate cert;
+    if (!wxe_certificate_metadata((Bytes){last->encoded, last->size}, &cert)) return 0;
+    for (u32 i = 0; i < sizeof tls_anchors / sizeof *tls_anchors; ++i) {
+        const br_x500_name *dn = &tls_anchors[i].dn;
+        if (cert.issuer.n != dn->len || memcmp(cert.issuer.p, dn->data, dn->len)) continue;
+        Bytes root = wxe_tls_root(i);
+        if (!root.n) return 0;
+        if (last->size == root.n && !memcmp(last->encoded, root.p, root.n)) {
+            if (v->count == 1) return 0;
+            CertFreeCertificateContext(last);
+            --v->count;
+        }
+        v->anchor = i;
+        return 1;
+    }
+    return 0;
+}
 
 // The minimal verifier checks issuer signatures, validity, key strength,
 // DNS identity and CA constraints. Enforce serverAuth EKU separately.
@@ -64,7 +88,7 @@ static int tls_usage(TlsCert c) {
 static u32 tls_check(TlsChain *v, const char *host) {
     br_x509_minimal_context *ctx = malloc(sizeof *ctx);
     if (!ctx) return 0x8007000eu;
-    br_x509_minimal_init(ctx, &br_sha256_vtable, tls_anchors, sizeof tls_anchors / sizeof *tls_anchors);
+    br_x509_minimal_init(ctx, &br_sha256_vtable, tls_anchors + v->anchor, 1);
     br_x509_minimal_set_hash(ctx, br_sha256_ID, &br_sha256_vtable);
     br_x509_minimal_set_hash(ctx, br_sha384_ID, &br_sha384_vtable);
     br_x509_minimal_set_hash(ctx, br_sha512_ID, &br_sha512_vtable);
@@ -124,15 +148,28 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     if (!out) return tls_error(87);
     *out = NULL;
     if (!leaf || !params || params->size < sizeof *params || reserved) return tls_error(87);
-    // Only the built-in engines and offline chain building are available.
-    // Never claim completion of a requested revocation check.
-    if (engine > 1 || (flags & ~0x2004u)) return tls_error(50);
+    // CACHE_END_CERT, CACHE_ONLY_URL_RETRIEVAL, DISABLE_AIA,
+    // ACCUMULATIVE_TIMEOUT and CHECK_CHAIN_EXCLUDE_ROOT.
+    if (engine > 1 || (flags & ~0x48002005u)) return tls_error(50);
+    u32 budget = 15000;
+    if (params->size >= sizeof(TlsExtended)) {
+        const TlsExtended *ext = (const TlsExtended *)params;
+        if (ext->issuance.usage.count) return tls_error(50);
+        if (ext->timeout && ext->timeout < budget) budget = ext->timeout;
+    }
     const TlsUsage *usage = &params->requested.usage;
     if (usage->count) {
         static const char server[] = "1.3.6.1.5.5.7.3.1";
-        if (usage->count != 1 || !usage->oids || !*usage->oids) return tls_error(50);
-        for (u32 i = 0; i < sizeof server; ++i)
-            if (usage->oids[0][i] != server[i]) return tls_error(50);
+        if (!usage->oids || usage->count > 16 || params->requested.match > 1) return tls_error(50);
+        int server_auth = 0;
+        for (u32 n = 0; n < usage->count; ++n) {
+            if (!usage->oids[n]) return tls_error(87);
+            u32 i = 0;
+            while (i < sizeof server && usage->oids[n][i] == server[i]) ++i;
+            if (i == sizeof server) server_auth = 1;
+            else if (!params->requested.match) return tls_error(50);
+        }
+        if (!server_auth) return tls_error(50);
     }
     TlsChain *v = malloc(sizeof *v);
     if (!v) return tls_error(8);
@@ -164,8 +201,11 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
         u32 error = GetLastError();
         if (error != 0x80092004u) { tls_drop(v); return tls_error(error); }
     }
-    u32 status = tls_check(v, NULL);
-    u32 errors = !status ? 0 : status == 0x800b0101u ? 1 : status == 0x800b0110u ? 16 :
+    u32 status = tls_anchor(v) ? tls_check(v, NULL) : AUTH_UNTRUSTED_ROOT;
+    if (!status && (flags & 0x40000000u)) status = tls_revocation(v, budget);
+    v->validation = status;
+    u32 errors = !status ? 0 : status == (u32)AUTH_OFFLINE ? 0x01000040 : status == (u32)AUTH_REVOKED ? 4 :
+                 status == 0x800b0101u ? 1 : status == 0x800b0110u ? 16 :
                  status == 0x800b0109u ? 32 : 0x10000;
     for (u32 i = 0; i < v->count; ++i) {
         v->elements[i].size = sizeof(Element);
@@ -219,7 +259,7 @@ static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *ou
     if (v) __atomic_add_fetch(&v->refs, 1, __ATOMIC_RELAXED);
     unlock();
     if (!v) return tls_error(6);
-    u32 result = tls_check(v, host);
+    u32 result = v->validation ? v->validation : tls_check(v, host);
     tls_drop(v);
     *out = (PolicyResult){sizeof *out, result, result ? 0 : UINT32_MAX, result ? 0 : UINT32_MAX, NULL};
     return 1;

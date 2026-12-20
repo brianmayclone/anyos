@@ -26,7 +26,12 @@ static void check_server_chain(void) {
     if (!CertGetCertificateChain(0, leaf, &before, tmp, &params, 0, 0, &chain) ||
         !chain || !(chain->errors & 1)) ExitProcess(24);
     CertFreeCertificateChain(chain);
-    if (!CertGetCertificateChain(0, leaf, 0, tmp, &params, 0, 0, &chain) ||
+#ifdef WXE_TEST_CRL
+    const U checks = 0x48000001;
+#else
+    const U checks = 0;
+#endif
+    if (!CertGetCertificateChain(0, leaf, 0, tmp, &params, checks, 0, &chain) ||
         !chain || chain->errors) ExitProcess(25);
     if (!CertFreeCertificateContext(leaf) || !CertCloseStore(tmp, 0)) ExitProcess(26);
     Ssl ssl = {sizeof(Ssl), 2, 0, server_name};
