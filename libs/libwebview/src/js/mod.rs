@@ -4902,6 +4902,30 @@ mod tests {
     use libjs::JsValue;
 
     #[test]
+    fn strict_assignment_can_replace_a_callback_created_through_a_window_alias() {
+        let dom = html::parse("<body><script></script><script></script><script></script>");
+        let mut runtime = JsRuntime::new();
+        for (slot, source) in [
+            r#""use strict";var hostWindow=window;"#,
+            r#""use strict";hostWindow.sampleHandler=function(){return 42;};"#,
+            r#""use strict";(function(){
+                let saved=sampleHandler;
+                sampleHandler=function(){return saved()+1;};
+                window.sample=sampleHandler()===43 && window.sampleHandler===sampleHandler;
+                try{unknownName=1;}catch(e){window.rejected=e.name==='ReferenceError';}
+            })();"#,
+        ].iter().enumerate() {
+            runtime.execute_indexed_sources(
+                &dom, "https://example.test/", &[String::from(*source)],
+                super::ScriptExecutionLimits::default(), &[Some(slot)],
+            );
+        }
+        let window = runtime.engine.vm().get_global("window");
+        assert!(window.get_property("sample").to_boolean());
+        assert!(window.get_property("rejected").to_boolean());
+    }
+
+    #[test]
     fn component_selectors_match_compound_ids_classes_and_attributes_before_commit() {
         let dom = html::parse("<main></main>");
         let mut runtime = JsRuntime::new();

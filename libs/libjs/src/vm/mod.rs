@@ -1701,6 +1701,7 @@ impl Vm {
                         // stored in with-scope
                     } else if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
@@ -1733,6 +1734,7 @@ impl Vm {
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
@@ -1849,6 +1851,7 @@ impl Vm {
                         // stored in captured with-scope
                     } else if self.frames[frame_idx].chunk.strict
                         && !self.globals.borrow().properties.contains_key(&name)
+                        && !self.browser_window_global_has(&name)
                         && !self.frames[frame_idx]
                             .chunk
                             .declared_globals
