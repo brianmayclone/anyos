@@ -37,13 +37,21 @@ void mainCRTStartup(void) {
     }
 
     H list[128], size = 0;
-    if (InitializeProcThreadAttributeList(0, 1, 0, &size) || GetLastError() != 122 ||
+    if (InitializeProcThreadAttributeList(0, 2, 0, &size) || GetLastError() != 122 ||
         !size || size > sizeof list)
         ExitProcess(1);
     --size;
-    if (InitializeProcThreadAttributeList(list, 1, 0, &size) || GetLastError() != 122 ||
-        !InitializeProcThreadAttributeList(list, 1, 0, &size))
+    if (InitializeProcThreadAttributeList(list, 2, 0, &size) || GetLastError() != 122 ||
+        !InitializeProcThreadAttributeList(list, 2, 0, &size))
         ExitProcess(2);
+    H policy[2] = {0, 1ULL << 28};
+    if (UpdateProcThreadAttribute(list, 0, 0x20007, policy, sizeof policy, 0, 0) ||
+        GetLastError() != 50)
+        ExitProcess(13);
+    policy[1] = 2ULL << 28;
+    if (!UpdateProcThreadAttribute(list, 0, 0x20007, policy, sizeof policy, 0, 0) ||
+        UpdateProcThreadAttribute(list, 0, 0x20007, policy, sizeof policy, 0, 0))
+        ExitProcess(14);
     static W line[] = L"C:\\game\\attribute.exe @AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     H handles[4];
     if (!CreatePipe(&handles[2], &handles[3], 0, 0)) ExitProcess(12);

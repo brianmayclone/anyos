@@ -147,6 +147,7 @@ typedef struct {
     u32 magic, capacity;
     const uintptr_t *handles;
     uintptr_t count;
+    u32 require_no_shadow_stack;
 } StartupAttributes;
 #ifdef _WIN64
 enum { STARTUP_MAGIC = 0x57584541 };
@@ -161,7 +162,7 @@ InitializeProcThreadAttributeList(StartupAttributes *list, u32 count, u32 flags,
         SetLastError(122);
         return 0;
     }
-    *list = (StartupAttributes){STARTUP_MAGIC, count, NULL, 0};
+    *list = (StartupAttributes){STARTUP_MAGIC, count, NULL, 0, 0};
     *bytes = sizeof(*list);
     return 1;
 }
@@ -177,6 +178,29 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         SetLastError(87);
         return 0;
     }
+    if (key == 0x20007) { // PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY
+        if (bytes != 2 * sizeof(uint64_t)) {
+            SetLastError(87);
+            return 0;
+        }
+        // Only accept the exact USER_SHADOW_STACKS_ALWAYS_OFF constraint.
+        // The native loader must confirm it can meet it without changes.
+        const uint64_t *policy = value;
+        if (policy[0] || policy[1] != (2ULL << 28)) {
+            SetLastError(50);
+            return 0;
+        }
+        if (list->require_no_shadow_stack) {
+            SetLastError(698);
+            return 0;
+        }
+        if (list->capacity <= (list->handles != NULL)) {
+            SetLastError(87);
+            return 0;
+        }
+        list->require_no_shadow_stack = 1;
+        return 1;
+    }
     if (key != 0x20002) { // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
         // Never discard an unsupported mitigation or security request.
         SetLastError(50);
@@ -188,6 +212,10 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
     }
     if (list->handles) {
         SetLastError(698); // ERROR_OBJECT_NAME_EXISTS
+        return 0;
+    }
+    if (list->capacity <= list->require_no_shadow_stack) {
+        SetLastError(87);
         return 0;
     }
     list->handles = value;
@@ -305,6 +333,8 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0);
     if (options[3])
         mode |= 16;
+    if (attributes && attributes->require_no_shadow_stack)
+        mode |= 32;
     u32 tid = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);
     enter();
     if (!tid) {

@@ -2419,7 +2419,22 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
     // and a Unicode environment. Bit 3 requests the above-normal class.
     // Bit 4 adds a bounded Win64 PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
-    if mode & !31 != 0 {
+    // Bit 5 requires a child without user shadow stacks. This is a
+    // precondition, never a request to change a CPU or loader setting.
+    if mode & !63 != 0 {
+        return 0;
+    }
+    if mode & 32 != 0 {
+        #[cfg(target_arch = "x86_64")]
+        {
+            const CR4_CET: u64 = 1 << 23;
+            // WXE has no per-image CET opt-out. Refuse even a potentially
+            // enabled supervisor-only CET configuration conservatively.
+            if unsafe { crate::arch::x86::virt::read_cr4() } & CR4_CET != 0 {
+                return 0;
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
         return 0;
     }
     let wide = mode & 1 != 0;
