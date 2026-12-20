@@ -150,6 +150,44 @@ static int test_dw_file(D2Object *factory, D2Object *face) {
     D2_DROP(file);
     return 1;
 }
+typedef struct { float x, y; } DwTestPoint;
+typedef struct {
+    D2Object base;
+    unsigned winding, begin, end, lines, curves;
+    DwTestPoint first;
+} DwTestSink;
+static void dw_test_fill(DwTestSink *s, unsigned fill) { s->winding = fill; }
+static void dw_test_begin(DwTestSink *s, DwTestPoint p, unsigned mode) {
+    if (!s->begin) s->first = p;
+    if (!mode) s->begin++;
+}
+static void dw_test_lines(DwTestSink *s, const DwTestPoint *p, unsigned n) {
+    if (p) s->lines += n;
+}
+static void dw_test_curves(DwTestSink *s, const DwTestPoint *p, unsigned n) {
+    if (p) s->curves += n;
+}
+static void dw_test_end(DwTestSink *s, unsigned closed) { if (closed) s->end++; }
+static int test_dw_outline(D2Object *face) {
+    static void *methods[] = {0,0,0,dw_test_fill,0,dw_test_begin,dw_test_lines,dw_test_curves,dw_test_end};
+    static DwTestSink sink;
+    sink.base.v = methods;
+    const unsigned chars[] = {'A','S'};
+    uint16_t ids[2];
+    if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,chars,2,ids)) return 0;
+    unsigned (*outline)(D2Object *,float,const uint16_t *,const float *,const DwTestPoint *,
+                        unsigned,int,int,DwTestSink *) =
+        D2_FN(face,14,unsigned,float,const uint16_t *,const float *,const DwTestPoint *,
+              unsigned,int,int,DwTestSink *);
+    if (outline(face,32,ids,NULL,NULL,2,0,0,&sink) || sink.winding != 1 || !sink.begin ||
+        sink.begin != sink.end || !sink.lines || !sink.curves) return 0;
+    DwTestPoint first = sink.first, offset = {4,2};
+    sink.begin = sink.end = 0;
+    if (outline(face,16,ids,NULL,&offset,1,0,0,&sink) || !sink.begin || sink.begin != sink.end ||
+        sink.first.x != first.x * .5f + 4 || sink.first.y != first.y * .5f - 2) return 0;
+    ids[0] = 0xffff;
+    return outline(face,16,ids,NULL,NULL,1,0,0,&sink) == 0x80070057;
+}
 static int test_dwrite_services(D2Object *f) {
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
     D2Object *gdi, *target, *analyzer, *copy;
@@ -200,7 +238,7 @@ static int test_dwrite_services(D2Object *f) {
         D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
         D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
         D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face)) return 0;
-    if (!test_dw_file(f,face)) return 0;
+    if (!test_dw_file(f,face) || !test_dw_outline(face)) return 0;
     const unsigned chars[] = {'A',0x110000};
     uint16_t ids[2];
     int glyph[7];

@@ -42,6 +42,7 @@ pub fn generate(dir: &Path) {
         writeln!(output, "{{{advance},{left},{xmin},{ymin},{xmax},{ymax}}},").unwrap();
     }
     output.push_str("};\n");
+    outline_data(&font, &mut output);
     layout_tags(&font.data, &mut output);
     std::fs::write(dir.join("font_metrics.inc"), output).unwrap();
 }
@@ -94,4 +95,49 @@ fn layout_tags(font: &[u8], output: &mut String) {
         writeln!(output, "{{{script},{language},{feature}}},").unwrap();
     }
     output.push_str("};\n");
+}
+
+// Store flattened contours as signed coordinate deltas. One flag bit per
+// coordinate distinguishes control points and the end of each contour.
+// The PE side never needs to parse a client-provided font or chase composite
+// glyph references. Offsets and contour boundaries come from libfont.
+fn outline_data(font: &TtfFont, output: &mut String) {
+    fn append(data: &mut Vec<u8>, delta: i32, flag: bool) {
+        let zigzag = ((delta << 1) ^ (delta >> 31)) as u32;
+        let mut value = zigzag << 1 | u32::from(flag);
+        while value >= 128 {
+            data.push((value as u8) | 128);
+            value >>= 7;
+        }
+        data.push(value as u8);
+    }
+
+    let mut data = Vec::new();
+    output.push_str("static const unsigned dw_offsets[] = {\n");
+    for id in 0..font.num_glyphs {
+        writeln!(output, "{},", data.len()).unwrap();
+        let Some(outline) = font.glyph_outline(id) else { continue };
+        let (mut x, mut y) = (0, 0);
+        let mut first = 0;
+        for end in outline.contour_ends {
+            let last = end as usize;
+            for (i, p) in outline.points[first..=last].iter().enumerate() {
+                append(&mut data, i32::from(p.x) - x, p.on_curve);
+                append(&mut data, i32::from(p.y) - y, first + i == last);
+                x = i32::from(p.x);
+                y = i32::from(p.y);
+            }
+            first = last + 1;
+        }
+    }
+    writeln!(output, "{}}};", data.len()).unwrap();
+    output.push_str("static const unsigned char dw_contours[] =\n");
+    for chunk in data.chunks(128) {
+        output.push('"');
+        for byte in chunk {
+            write!(output, "\\x{byte:02x}").unwrap();
+        }
+        output.push_str("\"\n");
+    }
+    output.push_str(";\n");
 }

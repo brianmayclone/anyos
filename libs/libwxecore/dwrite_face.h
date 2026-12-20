@@ -183,10 +183,11 @@ static Hr dw_gdi_glyphs(Object *o, float em, float dpi, const Matrix *m, int nat
     return 0;
 }
 #include "dwrite_file.h"
+#include "dwrite_outline.h"
 static const void *const dw_face_methods[18] = {
     dw_face_query, retain, release, dw_one, dw_face_files, dw_zero, dw_zero, dw_zero,
     dw_font_metrics, dw_glyph_count, dw_design_metrics, dw_indices, dw_font_table, dw_release_table,
-    dw_unsupported, dw_unsupported, dw_gdi_metrics, dw_gdi_glyphs
+    dw_outline, dw_unsupported, dw_gdi_metrics, dw_gdi_glyphs
 };
 static Object dw_face = {dw_face_methods, 1, NULL};
 static Hr dw_create_face(Object *o, void **out) {
