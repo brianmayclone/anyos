@@ -40,6 +40,20 @@ fn main() {
         println!("COLD_VERIFY_OK");
         return;
     }
+    // Only on this private overlay. Use the original bytes even if a kernel
+    // regression were to allow the raw write to the mounted system disk.
+    let mut devices = [0; 64 * 64];
+    let n = anyos_std::sys::disk_list(&mut devices) as usize;
+    assert!((1..=64).contains(&n));
+    let disk = devices
+        .chunks_exact(64)
+        .take(n)
+        .find(|d| d[1] == 0 && d[2] == 0xff)
+        .unwrap()[0] as u32;
+    let mut sector = [0; 512];
+    assert_eq!(anyos_std::sys::disk_read(disk, 0, 1, &mut sector), 1);
+    assert_eq!(anyos_std::sys::disk_write(disk, 0, 1, &sector), u32::MAX);
+    println!("UNPACK mounted raw write rejected");
     assert_eq!(fs::chdir("/"), 0);
     let mut samples = Vec::new();
     let start = uptime_ms();

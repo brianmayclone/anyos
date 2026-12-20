@@ -257,7 +257,6 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
 ///   arg4: buf_ptr
 ///   arg5: buf_size
 /// Returns sectors written, or u32::MAX on error.
-#[cfg(target_arch = "x86_64")]
 pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_size: u32) -> u32 {
     use crate::drivers::storage::blockdev;
 
@@ -304,6 +303,11 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
     }) {
         return u32::MAX;
     }
+    #[cfg(target_arch = "aarch64")]
+    let ok = crate::drivers::storage::write_sectors_direct_on_disk(
+        dev.disk_id, abs_lba, count, buf,
+    );
+    #[cfg(target_arch = "x86_64")]
     let ok = {
         let overrides = crate::drivers::storage::IO_OVERRIDES.lock();
         if let Some(handler) = overrides.iter().find(|h| h.disk_id == dev.disk_id) {
@@ -323,46 +327,6 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
         }
     };
     if ok {
-        count
-    } else {
-        u32::MAX
-    }
-}
-
-#[cfg(target_arch = "aarch64")]
-pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_size: u32) -> u32 {
-    use crate::drivers::storage::blockdev;
-
-    let needed = count as u64 * 512;
-    if needed > buf_size as u64 || buf_ptr == 0 {
-        return u32::MAX;
-    }
-    // Bound the kernel-side staging buffer to a sane maximum (16 MiB) so a
-    // user-controlled `count` cannot drive a huge kernel allocation.
-    if needed > MAX_DISK_IO_BYTES {
-        return u32::MAX;
-    }
-    if !is_valid_user_ptr(buf_ptr as u64, needed) {
-        return u32::MAX;
-    }
-
-    if count == 0 {
-        return 0;
-    }
-
-    if device_id > u8::MAX as u32 {
-        return u32::MAX;
-    }
-    let dev = match blockdev::get_device(device_id as u8) {
-        Some(d) => d,
-        None => return u32::MAX,
-    };
-
-    let kbuf = match copy_user_bytes(buf_ptr, needed as usize, needed as usize) {
-        Some(b) => b,
-        None => return u32::MAX,
-    };
-    if dev.write_sectors(lba, count, &kbuf) {
         count
     } else {
         u32::MAX

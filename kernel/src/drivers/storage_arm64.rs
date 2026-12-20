@@ -37,10 +37,16 @@ pub fn unregister_device_io(disk_id: u8) {
     IO_OVERRIDES.lock().retain(|h| h.disk_id != disk_id);
 }
 
+pub(crate) fn has_io_override(disk_id: u8) -> bool {
+    IO_OVERRIDES.lock().iter().any(|h| h.disk_id == disk_id)
+}
+
 pub fn read_via_override(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let overrides = IO_OVERRIDES.lock();
     if let Some(handler) = overrides.iter().find(|h| h.disk_id == disk_id) {
-        return (handler.read_fn)(disk_id, lba, count, buf);
+        let read = handler.read_fn;
+        drop(overrides);
+        return read(disk_id, lba, count, buf);
     }
     false
 }
@@ -51,12 +57,7 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
 
 pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     if disk_id != 0 {
-        let overrides = IO_OVERRIDES.lock();
-        if let Some(handler) = overrides.iter().find(|h| h.disk_id == disk_id) {
-            let f = handler.read_fn;
-            drop(overrides);
-            return f(disk_id, lba, count, buf);
-        }
+        return read_via_override(disk_id, lba, count, buf);
     }
     crate::drivers::arm::storage::read_sectors(lba, count, buf)
 }
@@ -73,6 +74,8 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
             drop(overrides);
             return f(disk_id, lba, count, buf);
         }
+        // A missing secondary device must never redirect writes to disk zero.
+        return false;
     }
     crate::drivers::arm::storage::write_sectors(lba, count, buf)
 }
