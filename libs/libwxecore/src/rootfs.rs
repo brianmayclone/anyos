@@ -2713,6 +2713,7 @@ shlwapi.dll!PathCanonicalizeA=forward:wxegdi.dll!PathCanonicalizeA
 shlwapi.dll!PathCanonicalizeW=forward:wxegdi.dll!PathCanonicalizeW
 shlwapi.dll!PathCombineW=forward:wxegdi.dll!PathCombineW
 shlwapi.dll!PathCommonPrefixW=forward:wxegdi.dll!PathCommonPrefixW
+shlwapi.dll!UrlUnescapeA=forward:wxegdi.dll!UrlUnescapeA
 shlwapi.dll!PathFindExtensionW=forward:wxegdi.dll!PathFindExtensionW
 shlwapi.dll!PathRemoveExtensionW=forward:wxegdi.dll!PathRemoveExtensionW
 shlwapi.dll!PathAppendW=forward:wxegdi.dll!PathAppendW

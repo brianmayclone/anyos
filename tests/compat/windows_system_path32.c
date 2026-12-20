@@ -32,6 +32,7 @@ static int equal(const W *a, const W *b) {
 #include "windows_path_prefix.h"
 void mainCRTStartup(void) {
     if (!test_path_prefix()) ExitProcess(22);
+    if (!test_url_unescape()) ExitProcess(23);
     const W *text = L"ab\u03b1/c";
     if (StrPBrkW(text, L"/\u03b1") != text + 2 || StrPBrkW(text, L"a") != text ||
         StrPBrkW(text, L"A") || StrPBrkW(text, L"") || StrPBrkW(L"", L"ab"))

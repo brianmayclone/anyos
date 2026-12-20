@@ -304,4 +304,54 @@ void DOS_PATH(PathRemoveExtensionW, 4) PathRemoveExtensionW(uint16_t *path) {
         *dot = 0;
 }
 
+static int url_hex_digit(unsigned char c) {
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    c |= 0x20;
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// Decode percent triplets once. The write cursor never passes the read
+// cursor, including when malformed escapes are left as literal text.
+uint32_t DOS_PATH(UrlUnescapeA, 16)
+UrlUnescapeA(char *url, char *out, uint32_t *length, uint32_t flags) {
+    int inplace = (flags & 0x00100000) != 0;
+    if (!url || (!inplace && (!out || !length)))
+        return 0x80070057;
+    // Byte escapes only. UTF-8 conversion into a destination code page
+    // is a separate operation and must not silently return mojibake.
+    if (flags & ~0x02500000u)
+        return 0x80070057;
+    if (inplace)
+        out = url;
+    uint32_t capacity = inplace ? UINT32_MAX : *length;
+    uint32_t used = 0;
+    int extra = 0;
+    while (*url) {
+        unsigned char c = *url++;
+        if ((flags & 0x02000000) && (c == '?' || c == '#'))
+            extra = 1;
+        if (!extra && c == '%' && url[0] && url[1]) {
+            int hi = url_hex_digit(url[0]), lo = url_hex_digit(url[1]);
+            if (hi >= 0 && lo >= 0 && (!(flags & 0x00400000) || hi >= 8)) {
+                c = (hi << 4) | lo;
+                url += 2;
+            }
+        }
+        if (used == UINT32_MAX - 1)
+            return 0x80070057;
+        if (used < capacity)
+            out[used] = c;
+        ++used;
+    }
+    if (used >= capacity) {
+        *length = used + 1;
+        return 0x80004003;
+    }
+    out[used] = 0;
+    if (!inplace)
+        *length = used;
+    return 0;
+}
+
 #undef DOS_PATH
