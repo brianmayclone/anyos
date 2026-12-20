@@ -1264,8 +1264,8 @@ fn server_label(server: core::net::IpAddr) -> String {
 // ── Traceroute settings: geolocation source ─────────────────────────────────
 
 /// One selectable source row (radio style).
-fn source_row(app: &mut App, r: Rect, title: &str, lines: &[&str], active: bool, act: Act) {
-    let hov = app.ui.hovered(&r);
+fn source_row(app: &mut App, r: Rect, title: &str, lines: &[&str], active: bool, act: Act, available: bool) {
+    let hov = available && app.ui.hovered(&r);
     let fb = &mut app.ui.fb;
     if active {
         fb.rrect_glow(r.x, r.y, r.w, r.h, 12, 5, ui::CYAN, 70);
@@ -1281,16 +1281,16 @@ fn source_row(app: &mut App, r: Rect, title: &str, lines: &[&str], active: bool,
     if active {
         fb.disc(cx, cy, 4.0, ui::CYAN, 255);
     }
-    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, ui::TEXT, title, r.w - 56);
+    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, if available { ui::TEXT } else { ui::TEXT_FAINT }, title, r.w - 56);
     for (i, l) in lines.iter().enumerate() {
         fb.text_fit(r.x + 42, r.y + 36 + i as i32 * 18, 12, FONT_REG, if i + 1 == lines.len() { ui::TEXT_FAINT } else { ui::TEXT_DIM }, l, r.w - 56);
     }
-    app.ui.hit(r, act);
+    if available { app.ui.hit(r, act); }
 }
 
 /// One on/off row (checkbox style).
-fn check_row(app: &mut App, r: Rect, title: &str, lines: &[&str], on: bool, act: Act) {
-    let hov = app.ui.hovered(&r);
+fn check_row(app: &mut App, r: Rect, title: &str, lines: &[&str], on: bool, act: Act, available: bool) {
+    let hov = available && app.ui.hovered(&r);
     let fb = &mut app.ui.fb;
     fb.rrect(r.x, r.y, r.w, r.h, 12, if on { rgb(10, 60, 100) } else { ui::PANEL_HI }, if on { 230 } else if hov { 220 } else { 150 });
     fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, if on { ui::CYAN } else { ui::CYAN_DIM }, if on || hov { 200 } else { 110 });
@@ -1298,11 +1298,11 @@ fn check_row(app: &mut App, r: Rect, title: &str, lines: &[&str], on: bool, act:
     if on {
         fb.rrect(r.x + 17, r.y + 17, 10, 10, 2, ui::CYAN, 255);
     }
-    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, ui::TEXT, title, r.w - 56);
+    fb.text_fit(r.x + 42, r.y + 13, 14, FONT_BOLD, if available { ui::TEXT } else { ui::TEXT_FAINT }, title, r.w - 56);
     for (i, l) in lines.iter().enumerate() {
         fb.text_fit(r.x + 42, r.y + 34 + i as i32 * 16, 12, FONT_REG, if i + 1 == lines.len() { ui::TEXT_FAINT } else { ui::TEXT_DIM }, l, r.w - 56);
     }
-    app.ui.hit(r, act);
+    if available { app.ui.hit(r, act); }
 }
 
 pub fn draw_geo_modal(app: &mut App, w: i32, h: i32) {
@@ -1318,6 +1318,7 @@ pub fn draw_geo_modal(app: &mut App, w: i32, h: i32) {
     let c = ui::card_opaque(&mut app.ui, r, if app.geo_confirm { "DB-IP LITE AKTIVIEREN" } else { "LÄNDERZUORDNUNG VON IP-ADRESSEN" });
     let stand = |src: u8| match geo::info(src) {
         Some((date, n)) => format!("Stand {} · {} Adressbereiche · nur lokal, es wird nichts gesendet", date, fmt_thousands(n)),
+        None if src == geo::SRC_RIR && !geo::loading() => String::from("Ländertabelle fehlt oder ist beschädigt"),
         None => String::from("Wird beim ersten Anzeigen eines Landes geladen"),
     };
     if app.geo_confirm {
@@ -1346,14 +1347,14 @@ pub fn draw_geo_modal(app: &mut App, w: i32, h: i32) {
         "Öffentliche Daten, keine Zustimmung nötig. Router internationaler Carrier liegen oft daneben.",
     ];
     let rs = stand(geo::SRC_RIR);
-    source_row(app, Rect::new(c.x, c.y + 36, c.w, 104), "Regionale Internet-Registries (Standard)", &[rir_lines[0], rir_lines[1], &rs], !dbip, Act::GeoSource(geo::SRC_RIR));
-    let ds = if geo::info(geo::SRC_DBIP).is_some() { stand(geo::SRC_DBIP) } else { String::from("Wird nach der Zustimmung geladen") };
+    source_row(app, Rect::new(c.x, c.y + 36, c.w, 104), "Regionale Internet-Registries (Standard)", &[rir_lines[0], rir_lines[1], &rs], !dbip, Act::GeoSource(geo::SRC_RIR), true);
+    let ds = if !geo::dbip_installed() { String::from("Optionale Ländertabelle nicht installiert") } else if geo::info(geo::SRC_DBIP).is_some() { stand(geo::SRC_DBIP) } else { String::from("Wird nach der Zustimmung geladen") };
     let consent = if geo::DBIP_OK.load(Ordering::Acquire) { "Lizenz zugestimmt (CC BY 4.0)." } else { "Lizenz CC BY 4.0 – vor der Nutzung ist deine Zustimmung nötig." };
-    source_row(app, Rect::new(c.x, c.y + 154, c.w, 104), "DB-IP Lite (genauer)", &["Geolokalisierte Länderzuordnung von DB-IP.com, auch für einzelne Netze innerhalb eines Blocks.", consent, &ds], dbip, Act::GeoSource(geo::SRC_DBIP));
-    // Traceroute cities: host name hints always, DB-IP City Lite on request.
-    let city_on = geo::CITY_ON.load(Ordering::Acquire) && geo::DBIP_OK.load(Ordering::Acquire);
+    source_row(app, Rect::new(c.x, c.y + 154, c.w, 104), "DB-IP Lite (genauer)", &["Geolokalisierte Länderzuordnung von DB-IP.com, auch für einzelne Netze innerhalb eines Blocks.", consent, &ds], dbip, Act::GeoSource(geo::SRC_DBIP), geo::dbip_installed());
+    let city_on = geo::city_active();
     let cstand = match geo::city_info() {
         Some((date, n4, n6)) => format!("Stand {} · {} Adressbereiche · Datei wird gelesen, nicht geladen; nur lokal", date, fmt_thousands((n4 + n6) as usize)),
+        None if !geo::city_installed() => String::from("Optionale Städtetabelle nicht installiert"),
         None if geo::DBIP_OK.load(Ordering::Acquire) => String::from("Wird beim nächsten Traceroute geöffnet (ca. 31 MB auf der Platte)"),
         None => String::from("Braucht die Zustimmung zur DB-IP-Lizenz (CC BY 4.0)"),
     };
@@ -1361,14 +1362,16 @@ pub fn draw_geo_modal(app: &mut App, w: i32, h: i32) {
         app,
         Rect::new(c.x, c.y + 272, c.w, 86),
         "Traceroute: Stadt und Region auch aus DB-IP City Lite",
-        &["Städte aus Router-Namen sind immer aktiv. DB-IP-Orte sind Schätzungen (≈) und werden", "wie diese gegen die gemessene Laufzeit geprüft; Unmögliches wird verworfen.", &cstand],
+        &[if geo::hints_installed() { "Ortshinweise aus Router-Namen sind aktiv." } else { "Ortshinweise aus Router-Namen sind nicht installiert." },
+          "DB-IP-Orte sind Schätzungen und werden mit der gemessenen Laufzeit verglichen.", &cstand],
         city_on,
-        Act::GeoCity,
+        Act::GeoCity, geo::city_installed(),
     );
     app.ui.fb.text_fit(c.x, c.y + 370, 12, FONT_REG, ui::TEXT_FAINT, "Die Quellen nennen das Land einer Adresse, nicht immer den Standort des Routers. Private Adressen haben kein Land.", c.w);
     app.ui.fb.text_fit(c.x, c.y + 390, 12, FONT_REG, ui::TEXT_FAINT, "Karte: Natural Earth (gemeinfrei) · Flaggen: flag-icons (MIT) · Router-Orte: OurAirports (gemeinfrei).", c.w);
     let asn = match geo::asn_info() {
         Some((date, n)) => format!("Anbieter (AS-Nummer): iptoasn.com, gemeinfrei (PDDL), ohne Anmeldung · Stand {} · {} Netzbetreiber", date, fmt_thousands(n)),
+        None if !geo::asn_installed() => String::from("Optionale Tabelle für Netzbetreiber nicht installiert"),
         None => String::from("Anbieter (AS-Nummer): iptoasn.com, gemeinfrei (PDDL), ohne Anmeldung · wird bei Bedarf geladen"),
     };
     app.ui.fb.text_fit(c.x, c.y + 410, 12, FONT_REG, ui::TEXT_FAINT, &asn, c.w);

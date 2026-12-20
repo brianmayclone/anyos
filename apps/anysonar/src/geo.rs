@@ -87,18 +87,42 @@ pub fn world_load_finished() -> bool {
     STATE[T_WORLD].load(Ordering::Acquire) == 2
 }
 
+// Cache presence once, without reading any optional dataset before consent.
+static OPTIONAL: AtomicU8 = AtomicU8::new(0);
+
+pub fn detect_optional_tables() {
+    let mut mask = 0;
+    for (index, name) in [(T_DBIP, "geo_dbip.bin"), (T_CITY, "geo_city.bin"),
+                          (T_HINTS, "hints.bin"), (T_ASN, "asn.bin")] {
+        let mut stat = [0; 7];
+        if anyos_std::fs::stat(&resource_path(name), &mut stat) == 0 && stat[1] > 0 {
+            mask |= 1 << index;
+        }
+    }
+    OPTIONAL.store(mask, Ordering::Release);
+}
+
+fn installed(index: usize) -> bool {
+    OPTIONAL.load(Ordering::Acquire) & (1 << index) != 0
+}
+
+pub fn dbip_installed() -> bool { installed(T_DBIP) }
+pub fn city_installed() -> bool { installed(T_CITY) }
+pub fn hints_installed() -> bool { installed(T_HINTS) }
+pub fn asn_installed() -> bool { installed(T_ASN) }
+
 /// DB-IP is in use (selected and agreed to).
 pub fn dbip_active() -> bool {
-    SOURCE.load(Ordering::Acquire) == SRC_DBIP && DBIP_OK.load(Ordering::Acquire)
+    dbip_installed() && SOURCE.load(Ordering::Acquire) == SRC_DBIP && DBIP_OK.load(Ordering::Acquire)
 }
 
 /// DB-IP City Lite is switched on (and agreed to).
 pub fn city_active() -> bool {
-    CITY_ON.load(Ordering::Acquire) && DBIP_OK.load(Ordering::Acquire)
+    city_installed() && CITY_ON.load(Ordering::Acquire) && DBIP_OK.load(Ordering::Acquire)
 }
 
 fn wanted() -> [bool; 6] {
-    [true, true, dbip_active(), true, true, city_active()]
+    [true, true, dbip_active(), asn_installed(), hints_installed(), city_active()]
 }
 
 /// Start loading whatever is needed and not loaded yet (call every frame
@@ -244,7 +268,7 @@ pub fn place_name(id: u32) -> Option<String> {
 
 /// The operator table is not loaded yet.
 pub fn asn_loading() -> bool {
-    STATE[T_ASN].load(Ordering::Acquire) != 2
+    asn_installed() && STATE[T_ASN].load(Ordering::Acquire) != 2
 }
 
 /// Network operator (autonomous system) of a public address, if known.

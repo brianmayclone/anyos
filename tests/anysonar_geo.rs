@@ -1,6 +1,6 @@
 //! Host-only tests of anySonar's geo tables (IP → country, world data, route stops).
 //! rustc --edition=2021 --test tests/anysonar_geo.rs -o /tmp/anysonar-geo && /tmp/anysonar-geo
-//! With ANYSONAR_RES=apps/anysonar/resources the bundled tables are checked too.
+//! ANYSONAR_RES can point at the packaged resource directory instead of the source tree.
 extern crate alloc;
 #[path = "../apps/anysonar/src/geo_db.rs"]
 mod geo_db;
@@ -179,7 +179,7 @@ fn shipped_map_is_available_offline() {
 
 #[test]
 fn bundled_tables_parse() {
-    let Ok(dir) = std::env::var("ANYSONAR_RES") else { return };
+    let dir = std::env::var("ANYSONAR_RES").unwrap_or_else(|_| "apps/anysonar/resources".into());
     let w = World::parse(std::fs::read(format!("{dir}/world.bin")).unwrap()).unwrap();
     let de = w.index(*b"DE").unwrap();
     assert_eq!(w.countries[de].name, "Deutschland");
@@ -187,7 +187,11 @@ fn bundled_tables_parse() {
     let (lon, lat) = w.countries[de].pos.unwrap();
     assert_eq!(w.cell(lon, lat) as usize, de + 1, "label point lies in the country");
     for f in ["geo_rir.bin", "geo_dbip.bin"] {
-        let t = IpTable::parse(std::fs::read(format!("{dir}/{f}")).unwrap()).unwrap();
+        let path = std::path::Path::new(&dir).join(f);
+        if f == "geo_dbip.bin" && !path.exists() {
+            continue;
+        }
+        let t = IpTable::parse(std::fs::read(path).unwrap()).unwrap();
         assert!(t.ranges() > 100_000, "{f}");
         for (a, cc) in [("8.8.8.8", *b"US"), ("193.0.6.139", *b"NL"), ("2001:67c:2e8::1", *b"NL")] {
             let got = t.lookup(ip(a)).unwrap();
@@ -252,7 +256,9 @@ fn asn_broken_table_is_rejected() {
 #[test]
 fn bundled_asn_table() {
     let Ok(dir) = std::env::var("ANYSONAR_RES") else { return };
-    let t = AsnTable::parse(std::fs::read(format!("{dir}/asn.bin")).unwrap()).unwrap();
+    let path = std::path::Path::new(&dir).join("asn.bin");
+    if !path.exists() { return; }
+    let t = AsnTable::parse(std::fs::read(path).unwrap()).unwrap();
     assert!(t.ranges() > 300_000);
     assert!(t.systems() > 50_000 && t.systems() < t.ranges());
     assert_eq!(t.lookup(ip("1.1.1.1")).map(|a| a.asn), Some(13335));

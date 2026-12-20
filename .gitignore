@@ -7,6 +7,7 @@ third_party/libjpeg-reference/
 *.img
 *.bin
 !apps/anysonar/resources/world.bin
+!apps/anysonar/resources/geo_rir.bin
 !kernel/src/graphics/boot_logo.bin
 !kernel/src/graphics/font_8x16.bin
 !third_party/seabios/seabios.bin

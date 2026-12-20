@@ -39,10 +39,8 @@ SKIP = {"", "ZZ", "XX", "--"}
 
 
 def runs(intervals, top):
-    """Sorted (start, end, cc) with overlaps clipped (first wins) and
-    adjacent equal codes merged. A gap between two ranges is unrouted space
-    a traceroute never meets, so it joins the range before it (halves the
-    table); only space before the first range gets cc=None."""
+    """Clip overlaps and merge adjacent identical codes. Unassigned gaps
+    must remain unknown instead of inheriting the previous country."""
     intervals.sort(key=lambda r: (r[0], r[1]))
     out = []
     pos = 0
@@ -51,10 +49,7 @@ def runs(intervals, top):
         if start > end:
             continue
         if start > pos:
-            if out:
-                out[-1][1] = start - 1
-            else:
-                out.append([pos, start - 1, None])
+            out.append([pos, start - 1, None])
         if out and out[-1][2] == cc and out[-1][1] + 1 == start:
             out[-1][1] = end
         else:
@@ -63,15 +58,8 @@ def runs(intervals, top):
         if pos > top:
             break
     if pos <= top and out:
-        out[-1][1] = top
-    # Merge gap entries that touch each other.
-    merged = []
-    for r in out:
-        if merged and merged[-1][2] == r[2] and merged[-1][1] + 1 == r[0]:
-            merged[-1][1] = r[1]
-        else:
-            merged.append(r)
-    return merged
+        out.append([pos, top, None])
+    return out
 
 
 def read_rir(paths):
@@ -131,7 +119,13 @@ def main():
     if len(codes) > 255:
         sys.exit("too many country codes")
     index = {c: i + 1 for i, c in enumerate(codes)}
-    date = datetime.date.today().isoformat().encode("ascii")
+    date = datetime.date.today()
+    if mode == "rir" and len(srcs) == 1:
+        with open(srcs[0], encoding="ascii", errors="replace") as source:
+            header = source.readline().strip().split("|")
+        if header[:2] == ["2", "nro"]:
+            date = datetime.datetime.strptime(header[2], "%Y%m%d").date()
+    date = date.isoformat().encode("ascii")
     out = bytearray(b"GEO1") + date
     out += struct.pack("<HHII", len(codes), 0, len(r4), len(r6))
     for c in codes:

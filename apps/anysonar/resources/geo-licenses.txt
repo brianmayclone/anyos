@@ -2,9 +2,14 @@ anySonar geolocation data: sources and licenses
 ================================================
 
 geo_rir.bin  (default country source)
-  Built by tools/gen_geo.py from the public "delegated-extended" statistics of
-  the five Regional Internet Registries: RIPE NCC, ARIN, APNIC, LACNIC and
-  AFRINIC. It names the country a block is registered in, not where a host is.
+  Source: NRO Extended Allocation and Assignment Report, 2026-12-20.
+  https://ftp.ripe.net/pub/stats/ripencc/nro-stats/20261220/nro-delegated-stats
+  SHA-256 b10c5f50eb136f5be52b69d6b76f3c4bec817cc6e67afb7334b287295389457d
+  The report combines RIPE NCC, ARIN, APNIC, LACNIC and AFRINIC data.
+  Only registration countries and address ranges are retained. The country
+  does not necessarily indicate where a router or user is located.
+  Rebuild from the verified report in the anySonar source directory with
+  python3 tools/gen_geo.py rir resources/geo_rir.bin nro-delegated-stats
 
 geo_dbip.bin  (optional, used only after the user agreed in the settings)
   IP to Country Lite by DB-IP.com, https://db-ip.com

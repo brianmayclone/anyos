@@ -915,7 +915,9 @@ impl App {
             }
             Act::GeoAgree => {
                 geo::DBIP_OK.store(true,Ordering::Release);
-                geo::SOURCE.store(geo::SRC_DBIP,Ordering::Release);
+                if !geo::CITY_ON.load(Ordering::Acquire) && geo::dbip_installed() {
+                    geo::SOURCE.store(geo::SRC_DBIP,Ordering::Release);
+                }
                 self.geo_confirm=false;
                 self.toast("DB-IP Lite aktiv – Quelle wird unter der Weltkarte genannt");
             }
@@ -1324,6 +1326,7 @@ fn main() {
     }
 
     let a = app();
+    geo::detect_optional_tables();
     a.restore_settings();
     if let Some(i)=args.iter().position(|s|s=="--page") {if let Some(page)=args.get(i+1).and_then(|s|s.parse::<usize>().ok()).filter(|p|*p<PAGES.len()){a.goto(page);}}
 
