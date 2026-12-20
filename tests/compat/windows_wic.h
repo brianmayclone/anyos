@@ -1,5 +1,49 @@
 // SPDX-License-Identifier: MIT
 // Win64 WIC via the public proxy and IWICBitmapSource / IWICBitmapLock slots.
+#include "windows_stream.h"
+IMPORT uintptr_t FindResourceW(uintptr_t, const Unit *, const Unit *);
+IMPORT uintptr_t LoadResource(uintptr_t, uintptr_t);
+IMPORT unsigned SizeofResource(uintptr_t, uintptr_t);
+IMPORT const Unit *LockResource(uintptr_t);
+static int test_png_stream(D2Object *factory) {
+    static const unsigned decoder_id[] = {0x9edde9e7,0x47ea8dee,0xfae6df99,0xbf44edf2};
+    static const unsigned frame_id[] = {0x3b16811b,0x4ec96a43,0x933d13a8,0x40b9130c};
+    uintptr_t h = FindResourceW(0,(const Unit *)306,(const Unit *)3);
+    const void *png = LockResource(LoadResource(0,h));
+    unsigned n = SizeofResource(0,h);
+    MemoryStream *stream;
+    if (!png || !n || CreateStreamOnHGlobal(NULL,1,&stream) ||
+        stream->v->write(stream,png,n,NULL) || stream->v->seek(stream,0,0,NULL)) return 0;
+    unsigned (*decode)(D2Object *,MemoryStream *,const void *,unsigned,D2Object **) =
+        D2_FN(factory,4,unsigned,MemoryStream *,const void *,unsigned,D2Object **);
+    D2Object *decoder, *frame, *q;
+    if (!decode(factory,stream,frame_id,0,&decoder) || decoder ||
+        decode(factory,stream,NULL,1,&decoder) || stream->v->release(stream) ||
+        D2_QUERY(decoder,decoder_id,&q) || q != decoder || D2_DROP(q) != 1) return 0;
+    unsigned count = 0, format[4];
+    unsigned (*get)(D2Object *,unsigned,D2Object **) =
+        D2_FN(decoder,13,unsigned,unsigned,D2Object **);
+    if (D2_FN(decoder,5,unsigned,unsigned *)(decoder,format) || format[0] != 0x1b7cfaf4 ||
+        D2_FN(decoder,12,unsigned,unsigned *)(decoder,&count) || count != 1 ||
+        !get(decoder,1,&frame) || frame || get(decoder,0,&frame) || D2_DROP(decoder) ||
+        D2_QUERY(frame,frame_id,&q) || q != frame || D2_DROP(q) != 1) return 0;
+    unsigned width, height, pixels[4];
+    if (D2_FN(frame,3,unsigned,unsigned *,unsigned *)(frame,&width,&height) ||
+        width != 2 || height != 2 ||
+        D2_FN(frame,7,unsigned,void *,unsigned,unsigned,void *)(frame,NULL,8,16,pixels) ||
+        pixels[0] != 0x80403020 || pixels[3] != 0xff123456) return 0;
+    static const unsigned pbgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x10c98d76};
+    unsigned (*convert)(const void *,D2Object *,D2Object **) =
+        GetProcAddress(LoadLibraryA("WindowsCodecs.dll"),"WICConvertBitmapSource");
+    if (!convert || convert(pbgra,frame,&q) || D2_DROP(frame) ||
+        D2_FN(q,7,unsigned,void *,unsigned,unsigned,void *)(q,NULL,8,16,pixels) ||
+        pixels[0] != 0x80201810 || pixels[3] != 0xff123456 || D2_DROP(q)) return 0;
+    if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,png,8,NULL) ||
+        stream->v->seek(stream,0,0,NULL) || !decode(factory,stream,NULL,0,&decoder) ||
+        decoder || stream->v->release(stream)) return 0;
+    return 1;
+}
+
 static int test_wic(void) {
     static const unsigned bgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x0fc98d76};
     static const unsigned pbgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x10c98d76};
@@ -9,7 +53,7 @@ static int test_wic(void) {
     unsigned (*make)(unsigned,D2Object **) = GetProcAddress(dll,"WICCreateImagingFactory_Proxy");
     unsigned (*convert)(const void *,D2Object *,D2Object **) = GetProcAddress(dll,"WICConvertBitmapSource");
     D2Object *f, *b, *q, *copy, *lock;
-    if (!dll || !make || !convert || make(0x236,&f) || !f) return 0;
+    if (!dll || !make || !convert || make(0x236,&f) || !f || !test_png_stream(f)) return 0;
     unsigned (*memory)(D2Object *,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **) =
         D2_FN(f,20,unsigned,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **);
     if (!memory(f,2,2,bgra,12,19,pixels,&b) || b || memory(f,2,2,bgra,12,20,pixels,&b) ||
