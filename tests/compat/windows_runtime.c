@@ -332,6 +332,12 @@ static unsigned time_worker(void *arg) {
 }
 
 static void test_cpu_times(void) {
+    unsigned (*delay)(unsigned, const int64_t *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtDelayExecution");
+    int64_t yield = 0, relative = -10000;
+    if (!delay || delay(0, &yield) || delay(0, &relative) ||
+        delay(0, NULL) != 0xc0000005u)
+        ExitProcess(2339);
     uint64_t start, other, end = 1, kernel, user, k2, u2;
     uintptr_t process = GetCurrentProcess(), thread = GetCurrentThread();
     uintptr_t real, private_copy;

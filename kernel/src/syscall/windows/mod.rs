@@ -1005,6 +1005,11 @@ fn nt_delay_execution(_alertable: u64, delay_interval_ptr: u64) -> u32 {
         return STATUS_ACCESS_VIOLATION;
     };
 
+    // Sleep(0) requests a scheduling opportunity, without a timer wait.
+    if interval == 0 {
+        crate::syscall::handlers::sys_yield();
+        return STATUS_SUCCESS;
+    }
     if interval < 0 {
         let ticks_100ns = interval.wrapping_neg() as u64;
         let mut ms = ticks_100ns / 10_000;
