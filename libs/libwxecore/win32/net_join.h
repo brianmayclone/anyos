@@ -32,6 +32,22 @@ static int local_machine(const uint16_t *server) {
     return !server[n];
 }
 
+// Local anyOS users have neither an Entra device registration nor a
+// connected work account. A tenant filter cannot add a registration.
+unsigned JOIN_API(NetGetAadJoinInformation, 8)
+NetGetAadJoinInformation(const uint16_t *tenant, void **info) {
+    (void)tenant;
+    if (!info)
+        return 0x80070057u; // E_INVALIDARG
+    *info = NULL;
+    return 0; // S_OK, no matching registration
+}
+
+void JOIN_API(NetFreeAadJoinInformation, 4) NetFreeAadJoinInformation(void *info) {
+    // No registration records are allocated. NULL is a valid argument.
+    (void)info;
+}
+
 unsigned JOIN_API(NetGetJoinInformation, 12)
 NetGetJoinInformation(const uint16_t *server, uint16_t **out, unsigned *status) {
     if (!out || !status)

@@ -77,6 +77,15 @@ static int test_join_information(void) {
 #else
     uintptr_t net = LoadLibraryExA("netapi32.dll", 0, 0x800);
 #endif
+    unsigned (__stdcall *aad)(const uint16_t *, void **) = GetProcAddress(net, "NetGetAadJoinInformation");
+    void (__stdcall *free_aad)(void *) = GetProcAddress(net, "NetFreeAadJoinInformation");
+    if (!aad || !free_aad || aad(NULL, NULL) != 0x80070057u) return 0;
+    const uint16_t *tenants[] = { NULL, L"", L"00000000-0000-0000-0000-000000000001" };
+    for (unsigned i = 0; i < 3; ++i) {
+        void *info = (void *)1;
+        if (aad(tenants[i], &info) || info) return 0;
+        free_aad(info);
+    }
     uintptr_t base = GetModuleHandleA("kernel32.dll");
     unsigned (__stdcall *query)(const uint16_t *, uint16_t **, unsigned *) =
         GetProcAddress(net, "NetGetJoinInformation");
