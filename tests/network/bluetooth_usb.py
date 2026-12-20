@@ -30,6 +30,20 @@ RESET = bytes.fromhex("03 0c 00")
 READ_ADDR = bytes.fromhex("09 10 00")
 INQUIRY = bytes.fromhex("01 04 05 33 8b 9e 08 00")
 CANCEL = bytes.fromhex("02 04 00")
+PEER = bytes([2, 2, 3, 4, 5, 6])
+PAIR = [
+    (bytes.fromhex("56 0c 01 01"), bytes.fromhex("0e 04 01 56 0c 00")),
+    (bytes.fromhex("01 0c 08 ff ff ff ff ff 1f ff 3d"), bytes.fromhex("0e 04 01 01 0c 00")),
+    (bytes([5, 4, 13]) + PEER + bytes.fromhex("18 cc 02 00 00 00 01"),
+     bytes.fromhex("0f 04 00 01 05 04 03 0b 00 01 00") + PEER + bytes([1, 0])),
+    (bytes([17, 4, 2, 1, 0]), bytes.fromhex("0f 04 00 01 11 04 17 06") + PEER),
+    (bytes([12, 4, 6]) + PEER, bytes([14, 10, 1, 12, 4, 0]) + PEER + bytes([49, 6]) + PEER),
+    (bytes([43, 4, 9]) + PEER + bytes([1, 0, 1]), bytes([14, 10, 1, 43, 4, 0]) + PEER +
+     bytes([50, 9]) + PEER + bytes([1, 0, 1, 51, 10]) + PEER + struct.pack("<I", 123456)),
+    (bytes([44, 4, 6]) + PEER, bytes([14, 10, 1, 44, 4, 0]) + PEER +
+     bytes([54, 7, 0]) + PEER + bytes([24, 23]) + PEER + bytes(16) + bytes([8, 6, 3, 0, 1, 0])),
+    (bytes([19, 4, 3, 1, 0, 1]), bytes([15, 4, 0, 1, 19, 4, 8, 4, 0, 1, 0, 2])),
+]
 ADDRESS = "06:05:04:03:02:01"
 
 
@@ -76,7 +90,7 @@ class Adapter:
             if (request, index, value, length) != (0, 0, 0, len(data)):
                 raise AssertionError("invalid HCI OUT request")
             self.commands.append(data)
-            expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] if self.expect_search else [])
+            expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
             if self.commands != expected[:len(self.commands)]:
                 raise AssertionError(f"unexpected HCI command sequence {self.commands}")
             if not self.timeout:
@@ -92,6 +106,9 @@ class Adapter:
                         event[17:19] = bytes([len(name)+1, 9])
                         event[19:19+len(name)] = name
                         self.pending.extend(event[i:i+8] for i in range(0, 257, 8))
+                elif data in dict(PAIR):
+                    events = dict(PAIR)[data]
+                    self.pending.extend(events[i:i+8] for i in range(0, len(events), 8))
                 elif data == CANCEL:
                     self.pending.append(bytes.fromhex("0e 04 01 02 04 00"))
                 else:
@@ -206,12 +223,17 @@ def click(path, x, y):
 
 
 def exercise_tray(guest, adapter, qmp):
+    guest.screenshot("tray")
     screen = screenshot(guest)
     # Locate the Bluetooth symbol's vertical stroke, independent of the order
     # in which the other tray clients registered during login.
-    colors = [bytes.fromhex(c) for c in ("f5f5f7", "1d1d1f")]
-    icons = [x for x in range(948, 779, -24)
-             if all(pixel(screen, x - 1, y) in colors for y in range(5, 18, 2))]
+    # Anti-aliased tray icons blend with both light and dark wallpapers.
+    def stroke(x, y):
+        return abs(pixel(screen, x, y)[0] - pixel(screen, x, 2)[0]) > 104
+    icons = [x for x in range(780, 950)
+             if all(stroke(x, y) for y in range(5, 18))
+             and stroke(x+3, 8) and stroke(x+3, 14)
+             and not stroke(x+3, 11) and not stroke(x-3, 11)]
     if len(icons) != 1:
         raise AssertionError(f"expected one Bluetooth icon, found {icons}")
     click(qmp, icons[0], 12)
@@ -245,13 +267,30 @@ def exercise_tray(guest, adapter, qmp):
         if time.monotonic() > deadline:
             raise TimeoutError("Stop did not send HCI Inquiry Cancel")
         adapter.pump()
+    time.sleep(.6)
     guest.screenshot("stopped")
+    click(qmp, 967, 169)
+    for count, shot in [(6, "compare"), (8, "encrypted")]:
+        deadline = time.monotonic() + 6
+        while len(adapter.commands) < count + 4:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"pairing stalled before {shot}")
+            adapter.pump()
+        time.sleep(.6)
+        guest.screenshot(shot)
+        if count == 6:
+            adapter.pump()
+            if len(adapter.commands) != 10:
+                raise AssertionError("accepted before user consent")
+            click(qmp, 924, 229)
     print("verified Bluetooth tray discovery and cancellation", flush=True)
 
 
 
 def run(args, work, fail):
     name = "timeout" if fail else "ready"
+    with args.image.open("rb") as image:
+        disk_format = "qcow2" if image.read(4) == b"QFI\xfb" else "raw"
     serial = args.logs / f"{name}.serial"
     sock = work / f"{name}.sock"
     with socket.socket(socket.AF_UNIX) as listener, (args.logs / f"{name}.log").open("w") as log:
@@ -261,7 +300,7 @@ def run(args, work, fail):
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "1024",
                "-nic", "none", "-display", "none", "-serial", f"file:{serial}",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"id=disk0,if=none,snapshot=on,format=raw,file={args.image}",
+               "-drive", f"id=disk0,if=none,snapshot=on,format={disk_format},file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
                "-device", "piix3-usb-uhci,id=uhci",
                "-chardev", f"socket,id=adapter,path={sock}",

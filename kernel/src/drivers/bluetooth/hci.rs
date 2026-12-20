@@ -2,6 +2,8 @@
 //! unlike H4 there is no packet indicator byte before a command or event.
 
 use super::{BdAddr, BtDevice};
+#[path = "../../../../drivers/usb/bluetooth/ssp.rs"]
+mod ssp;
 
 pub const HCI_INQUIRY: u16 = 0x0401;
 pub const HCI_INQUIRY_CANCEL: u16 = 0x0402;
@@ -34,6 +36,7 @@ pub enum State {
 pub(super) struct Controller {
     pub state: State,
     pub addr: Option<BdAddr>,
+    pub session: Option<ssp::Session>,
     credit: bool,
     sent: bool,
     since: u32,
@@ -48,6 +51,7 @@ impl Controller {
         Self {
             state: State::Resetting,
             addr: None,
+            session: None,
             credit: true,
             sent: false,
             since: now,
@@ -63,7 +67,23 @@ impl Controller {
         self.since = now;
     }
 
+    pub fn pair(&mut self, owner: u32, peer: BdAddr, now: u32, allow_unverified: bool) -> bool {
+        if self.state != State::Ready
+            || self.session.is_some()
+            || self.addr == Some(peer)
+            || peer.is_zero()
+            || peer.0 == [255; 6]
+        {
+            return false;
+        }
+        self.session = Some(ssp::Session::new(owner, peer, now, allow_unverified));
+        true
+    }
+
     pub fn inquiry(&mut self, cancel: bool, now: u32) -> bool {
+        if self.session.is_some() {
+            return false;
+        }
         match (cancel, self.state) {
             (false, State::Ready | State::InquiryFailed) => {
                 super::clear_discovered();
@@ -75,9 +95,12 @@ impl Controller {
         true
     }
 
-    pub fn command(&mut self) -> Option<&'static [u8]> {
+    pub fn command(&mut self) -> Option<&[u8]> {
         if self.sent || !self.credit {
             return None;
+        }
+        if let Some(session) = self.session.as_mut() {
+            return session.command().inspect(|_| self.credit = false);
         }
         let bytes: &[u8] = match self.state {
             State::Resetting => &[0x03, 0x0C, 0],
@@ -123,6 +146,16 @@ impl Controller {
     fn dispatch(&mut self, len: usize, now: u32) -> Result<(), &'static str> {
         let event = self.event[0];
         let params = &self.event[2..len];
+        if !matches!(
+            event,
+            EVT_COMMAND_COMPLETE | EVT_COMMAND_STATUS | EVT_HARDWARE_ERROR
+        ) {
+            if let Some(session) = self.session.as_mut() {
+                session.event(event, params, now);
+                self.event[..len].fill(0);
+                return Ok(());
+            }
+        }
         match event {
             EVT_COMMAND_COMPLETE | EVT_COMMAND_STATUS => {
                 let complete = event == EVT_COMMAND_COMPLETE;
@@ -132,6 +165,10 @@ impl Controller {
                 let pos = if complete { 1 } else { 2 };
                 self.credit = params[pos - 1] != 0;
                 let opcode = u16::from_le_bytes([params[pos], params[pos + 1]]);
+                if let Some(session) = self.session.as_mut() {
+                    session.response(opcode, complete, params, now);
+                    return Ok(());
+                }
                 // Opcode 0 is a credit update only. Other unsolicited replies
                 // must not advance initialization or complete a queued command.
                 if !self.sent || opcode == 0 {

@@ -1,5 +1,5 @@
 //! USB Bluetooth HCI initialization and opt-in classic discovery.
-//! The existing L2CAP parser has no ACL transport or paired profiles yet.
+//! Controller SSP is session-only. L2CAP profiles still require ACL transport.
 
 pub mod hci;
 pub mod l2cap;

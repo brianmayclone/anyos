@@ -89,6 +89,19 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
             0x0702 if arg == 0 => if bt::cancel_discovery() { 0 } else { (-16i32) as u32 },
+            0x0704..=0x0708 => {
+                let Some(input) = copy_user_bytes(arg, 12, 12) else { return (-14i32) as u32 };
+                let owner = crate::task::scheduler::current_tid();
+                let Some(out) = bt::usb_transport::pairing(owner, cmd, input[..].try_into().unwrap())
+                else {
+                    return (-16i32) as u32;
+                };
+                if cmd != 0x0705 || copy_to_user_bytes(arg, &out, out.len()) {
+                    0
+                } else {
+                    (-14i32) as u32
+                }
+            }
             0x0703 => {
                 let Some(input) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32 };
                 let first = u32::from_le_bytes(input[..4].try_into().unwrap());

@@ -299,6 +299,44 @@ pub fn bluetooth_devices(first: usize) -> Option<(usize, alloc::vec::Vec<Bluetoo
     Some((total, devices))
 }
 
+/// Temporary Classic Bluetooth pairing. Only the initiating task can read
+/// the controller prompt. Preserve the full snapshot when answering it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BluetoothPairing([u8; 12]);
+
+impl BluetoothPairing {
+    pub fn begin(address: [u8; 6]) -> bool {
+        let mut msg = [0u8; 12];
+        msg[1..7].copy_from_slice(&address);
+        syscall3(SYS_DEVIOCTL, 9, 0x704, msg.as_ptr() as u64) == 0
+    }
+
+    pub fn current() -> Option<Self> {
+        let mut msg = [0u8; 12];
+        (syscall3(SYS_DEVIOCTL, 9, 0x705, msg.as_mut_ptr() as u64) == 0).then_some(Self(msg))
+    }
+
+    pub fn phase(self) -> u8 {
+        self.0[0]
+    }
+    pub fn address(self) -> [u8; 6] {
+        self.0[1..7].try_into().unwrap()
+    }
+    pub fn number(self) -> u32 {
+        u32::from_le_bytes(self.0[8..].try_into().unwrap())
+    }
+    pub fn answer(self, accept: bool) -> bool {
+        let op = if accept {
+            0x706
+        } else if matches!(self.phase(), 2 | 3) {
+            0x707
+        } else {
+            0x708
+        };
+        syscall3(SYS_DEVIOCTL, 9, op, self.0.as_ptr() as u64) == 0
+    }
+}
+
 /// Retrieve crash report for a terminated thread.
 /// Returns bytes written to buf, or 0 if no crash report exists for that TID.
 /// Buffer must be large enough for the kernel's CrashReport struct.

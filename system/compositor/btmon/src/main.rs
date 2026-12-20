@@ -1,8 +1,7 @@
 #![no_std]
 #![no_main]
 
-//! Bluetooth status and explicit classic inquiry. No automatic discovery or
-//! pairing. A nearby device is not necessarily connected or even pairable.
+//! Explicit Classic discovery and session-only controller pairing.
 
 anyos_std::entry!(main);
 
@@ -13,7 +12,7 @@ use tray::Popup;
 mod panel;
 use anyos_std::{
     process,
-    sys::{self, BluetoothDevice, BluetoothStatus as State},
+    sys::{self, BluetoothDevice, BluetoothPairing, BluetoothStatus as State},
     Vec,
 };
 use libcompositor_client::{
@@ -30,6 +29,8 @@ const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x40 | 0x100 | 0x800;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
+    Pair([u8; 6]),
+    Answer(BluetoothPairing, bool),
     Search,
     Stop,
     Previous,
@@ -37,6 +38,7 @@ enum Action {
 }
 
 struct Monitor {
+    pairing: Option<BluetoothPairing>,
     status: Option<State>,
     light: bool,
     first: usize,
@@ -51,6 +53,7 @@ struct Monitor {
 impl Monitor {
     fn new() -> Self {
         Self {
+            pairing: BluetoothPairing::current(),
             status: sys::bluetooth_status(),
             light: anyos_std::ui::window::get_theme() != 0,
             first: 0,
@@ -77,6 +80,9 @@ impl Monitor {
     }
 
     fn action(&self) -> Option<Action> {
+        if self.pairing.is_some() {
+            return None;
+        }
         match self.status {
             Some(State::Ready | State::InquiryFailed) => Some(Action::Search),
             Some(State::Inquiring) => Some(Action::Stop),
@@ -85,6 +91,19 @@ impl Monitor {
     }
 
     fn hit(&self, x: u32, y: u32) -> Option<Action> {
+        if let Some(p) = self.pairing {
+            return match (x, y) {
+                (16..150, 184..218) if p.phase() != 8 => Some(Action::Answer(p, false)),
+                (166..304, 184..218) if matches!(p.phase(), 2 | 3) => Some(Action::Answer(p, true)),
+                _ => None,
+            };
+        }
+        if self.status == Some(State::Ready) && (16..304).contains(&x) && (90..226).contains(&y) {
+            return self
+                .devices
+                .get(((y - 90) / 34) as usize)
+                .map(|d| Action::Pair(d.address));
+        }
         if (218..304).contains(&x) && (18..48).contains(&y) {
             return self.action();
         }
@@ -127,6 +146,8 @@ impl Monitor {
 
     fn activate(&mut self, action: Action) {
         match action {
+            Action::Pair(addr) => self.error = !BluetoothPairing::begin(addr),
+            Action::Answer(p, yes) => self.error = !p.answer(yes),
             Action::Search | Action::Stop => {
                 self.error = !sys::bluetooth_inquiry(action == Action::Stop);
                 if !self.error {
@@ -215,6 +236,15 @@ fn main() {
         let poll_ms = if popup.is_some() { 250 } else { 1000 };
         if dirty || now.wrapping_sub(last_update) >= poll_ms {
             last_update = now;
+            let pairing = BluetoothPairing::current();
+            if model.pairing != pairing {
+                model.pressed = None;
+                model.hover = None;
+                model.error =
+                    pairing.is_none() && model.pairing.is_some_and(|p| matches!(p.phase(), 1..=5));
+                model.pairing = pairing;
+                dirty = true;
+            }
             let status = sys::bluetooth_status();
             let light = anyos_std::ui::window::get_theme() != 0;
             if model.status != status || model.light != light {

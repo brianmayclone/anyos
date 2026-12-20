@@ -731,29 +731,25 @@ Hardware-independent 802.11 management layer:
 
 ## Bluetooth Subsystem
 
-anyOS includes a Bluetooth stack (`kernel/src/drivers/bluetooth/`) with the following layers:
+The menu bar Bluetooth panel starts Classic discovery on request. After
+discovery finishes, select a device to start a temporary connection.
+Check its address before accepting. For numeric comparison, verify the
+same six digits on both displays. For a keyboard, type the displayed
+passkey on the keyboard and press Enter. Cancel if the codes differ.
+Audio and pointing-only devices without a display can offer an explicit
+unverified pairing prompt. The keyboard path requires an authenticated key.
 
-```
-+-------------------+
-| HID Profile       |  (Keyboard/Mouse over BT)
-+--------+----------+
-         |
-+--------+----------+
-|      L2CAP        |  Logical Link Control and Adaptation Protocol
-+--------+----------+
-         |
-+--------+----------+
-|     HCI Core      |  Host Controller Interface (commands, events, ACL data)
-+--------+----------+
-         |
-+--------+----------+
-| USB Transport     |  HCI over USB bulk/interrupt endpoints
-+-------------------+
-```
+The USB HCI driver supports a single full-speed UHCI adapter. The
+[SSP driver](../drivers/usb/bluetooth/ssp.rs) delegates pairing and encryption
+to the controller. Only the initiating device-capable task can read or
+answer the prompt. Keys are not saved across connections. Pairing is bounded
+and the panel reports an encrypted link only after the encryption event.
 
-- **HCI**: Command/event processing, connection management, device discovery
-- **L2CAP**: Channel multiplexing, signaling (connection request/response, config, disconnect)
-- **USB Transport**: HCI packets over USB bulk (ACL data) and interrupt (events) endpoints
+**Profile status.** The USB transport does not carry ACL data yet. Bluetooth
+keyboard and mouse input, audio streaming, microphones and BLE remain open.
+The USB redirection fixture in `tests/network/bluetooth_usb.py` exercises
+controller commands and the visible consent flow with synthetic events.
+A physical adapter and peer remain necessary to validate radio operation.
 
 ---
 

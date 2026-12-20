@@ -176,3 +176,105 @@ fn inquiry_errors_allow_a_new_search_without_a_power_cycle() {
     assert_eq!(c.state, State::InquiryFailed);
     assert!(c.inquiry(false, 9004));
 }
+
+const PEER: BdAddr = BdAddr([2, 2, 3, 4, 5, 6]);
+
+fn pairing(allow: bool, io: u8) -> Controller {
+    let mut c = ready();
+    assert!(c.pair(71, PEER, 3, allow));
+    assert!(!c.inquiry(false, 3));
+    assert_eq!(c.command().unwrap(), [0x56, 12, 1, 1]);
+    c.receive(&[14, 4, 1, 0x56, 12, 0], 4).unwrap();
+    assert_eq!(&c.command().unwrap()[..3], &[1, 12, 8]);
+    c.receive(&[14, 4, 1, 1, 12, 0], 5).unwrap();
+    assert_eq!(&c.command().unwrap()[3..9], &PEER.0);
+    c.receive(
+        &[15, 4, 0, 1, 5, 4, 3, 11, 0, 1, 0, 2, 2, 3, 4, 5, 6, 1, 0],
+        6,
+    )
+    .unwrap();
+    assert_eq!(c.command().unwrap(), [17, 4, 2, 1, 0]);
+    c.receive(&[15, 4, 0, 1, 17, 4, 23, 6, 2, 2, 3, 4, 5, 6], 7)
+        .unwrap();
+    assert_eq!(c.command().unwrap(), [12, 4, 6, 2, 2, 3, 4, 5, 6]);
+    c.receive(
+        &[
+            14, 10, 1, 12, 4, 0, 2, 2, 3, 4, 5, 6, 49, 6, 2, 2, 3, 4, 5, 6,
+        ],
+        8,
+    )
+    .unwrap();
+    assert_eq!(c.command().unwrap(), [43, 4, 9, 2, 2, 3, 4, 5, 6, 1, 0, 1]);
+    c.receive(
+        &[
+            14, 10, 1, 43, 4, 0, 2, 2, 3, 4, 5, 6, 50, 9, 2, 2, 3, 4, 5, 6, io, 0, 1,
+        ],
+        9,
+    )
+    .unwrap();
+    c
+}
+
+#[test]
+fn confirmation_belongs_to_peer_and_owner_and_needs_encryption() {
+    let mut c = pairing(false, 1);
+    let mut request = [51, 10, 9, 2, 3, 4, 5, 6, 123, 0, 0, 0];
+    c.receive(&request, 10).unwrap();
+    assert!(!c.session.as_mut().unwrap().decide(true, 11));
+    request[2] = 2;
+    for part in request.chunks(3) {
+        c.receive(part, 12).unwrap();
+    }
+    assert!(c.command().is_none());
+    let session = c.session.as_mut().unwrap();
+    assert!(session.snapshot(72).is_none());
+    assert_eq!(
+        session.snapshot(71).unwrap(),
+        [2, 2, 2, 3, 4, 5, 6, 0, 123, 0, 0, 0]
+    );
+    assert!(session.expired(3012, 100));
+    assert!(session.decide(true, 13));
+    assert!(!session.decide(true, 14));
+    assert_eq!(c.command().unwrap(), [44, 4, 6, 2, 2, 3, 4, 5, 6]);
+    c.receive(
+        &[
+            14, 10, 1, 44, 4, 0, 2, 2, 3, 4, 5, 6, 54, 7, 0, 2, 2, 3, 4, 5, 6,
+        ],
+        15,
+    )
+    .unwrap();
+    let mut key = [0; 25];
+    key[..8].copy_from_slice(&[24, 23, 2, 2, 3, 4, 5, 6]);
+    key[24] = 8;
+    c.receive(&key, 16).unwrap();
+    assert!(c.command().is_none());
+    c.receive(&[6, 3, 0, 1, 0], 17).unwrap();
+    assert_eq!(c.command().unwrap(), [19, 4, 3, 1, 0, 1]);
+    assert_eq!(c.session.as_ref().unwrap().snapshot(71).unwrap()[0], 5);
+    c.receive(&[15, 4, 0, 1, 19, 4, 8, 4, 0, 1, 0, 2], 18)
+        .unwrap();
+    assert_eq!(c.session.as_ref().unwrap().snapshot(71).unwrap()[0], 6);
+    c.receive(&[8, 4, 0, 1, 0, 0], 19).unwrap();
+    assert_eq!(c.command().unwrap(), [6, 4, 3, 1, 0, 19]);
+}
+
+#[test]
+fn reject_legacy_and_keyboard_downgrade_and_honor_cancellation() {
+    let mut c = pairing(false, 3);
+    c.receive(&[51, 10, 2, 2, 3, 4, 5, 6, 0, 0, 0, 0], 10)
+        .unwrap();
+    assert_eq!(c.command().unwrap(), [6, 4, 3, 1, 0, 19]);
+    let mut c = pairing(true, 3);
+    c.receive(&[51, 10, 2, 2, 3, 4, 5, 6, 0, 0, 0, 0], 10)
+        .unwrap();
+    assert_eq!(c.session.as_ref().unwrap().snapshot(71).unwrap()[0], 3);
+    assert!(c.session.as_mut().unwrap().decide(false, 11));
+    assert_eq!(c.command().unwrap(), [45, 4, 6, 2, 2, 3, 4, 5, 6]);
+    let mut c = pairing(false, 2);
+    c.receive(&[59, 10, 2, 2, 3, 4, 5, 6, 42, 0, 0, 0], 10)
+        .unwrap();
+    let msg = c.session.as_ref().unwrap().snapshot(71).unwrap();
+    assert_eq!((msg[0], msg[8]), (4, 42));
+    c.receive(&[22, 6, 2, 2, 3, 4, 5, 6], 11).unwrap();
+    assert_eq!(c.command().unwrap(), [6, 4, 3, 1, 0, 19]);
+}

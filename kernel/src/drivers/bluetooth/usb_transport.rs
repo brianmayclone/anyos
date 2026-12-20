@@ -40,6 +40,39 @@ pub(super) fn inquiry(cancel: bool) -> bool {
         .is_some_and(|a| a.hci.inquiry(cancel, get_ticks()))
 }
 
+/// Only the initiating device-capable task can view or answer its prompt.
+/// A reply must identify the exact peer, phase and displayed passkey.
+pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
+    let now = get_ticks();
+    let mut slot = ADAPTER.lock();
+    let hci = &mut slot.as_mut()?.hci;
+    if op == 0x704 {
+        let peer = BdAddr(msg[1..7].try_into().ok()?);
+        let list = super::DISCOVERED.lock();
+        let class = list.iter().find(|d| d.addr == peer)?.class_of_device;
+        // Only offer Just Works for audio devices and pointing-only peripherals.
+        let allow = matches!((class >> 8) & 31, 4) || (class & 0x1fc0) == 0x0580;
+        if !hci.pair(owner, peer, now, allow) {
+            return None;
+        }
+    }
+    let session = hci.session.as_mut()?;
+    let snapshot = session.snapshot(owner)?;
+    match op {
+        0x704 | 0x705 => {}
+        0x706 | 0x707 if snapshot == msg && session.decide(op == 0x706, now) => {}
+        0x708 if snapshot == msg => {
+            if session.failed() {
+                hci.session = None;
+            } else {
+                session.close(now);
+            }
+        }
+        _ => return None,
+    }
+    Some(snapshot)
+}
+
 pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if (iface.class, iface.subclass, iface.protocol) != (0xE0, 1, 1) {
         return false;
@@ -166,6 +199,14 @@ impl Adapter {
                     self.toggle,
                     self.events.max_packet_size,
                 );
+            }
+        }
+        if let Some(session) = self.hci.session.as_mut() {
+            if session.expired(now, TICK_HZ) || session.failed() {
+                // Reset also cancels a pending connection without a handle.
+                self.hci = Controller::new(now);
+                self.hci.addr = None;
+                super::clear_discovered();
             }
         }
         if self.hci.expired(now, TICK_HZ) {

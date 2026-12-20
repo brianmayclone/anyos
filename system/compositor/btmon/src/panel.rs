@@ -106,6 +106,9 @@ fn fit_name(s: &Surface, name: &str) -> String {
 }
 
 fn status(model: &Monitor) -> &'static str {
+    if model.pairing.is_some() {
+        return "Temporary pairing";
+    }
     if model.error {
         return "Request failed";
     }
@@ -188,6 +191,71 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         );
     }
     s.fill_rect(16, 60, 288, 1, c.edge);
+    if let Some(p) = model.pairing {
+        let a = p.address();
+        let addr = format!(
+            "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+            a[5], a[4], a[3], a[2], a[1], a[0]
+        );
+        centered(&s, 160, 79, c.dim, false, 12, &addr);
+        let (title, detail) = match p.phase() {
+            1 => ("Connecting…", "Waiting for the device"),
+            2 => ("Do the codes match?", ""),
+            3 => ("Pair this device?", "Its identity cannot be verified."),
+            4 => ("Type on the keyboard, then Enter", ""),
+            5 => ("Securing connection…", "Waiting for encryption"),
+            6 => ("Encrypted link", "Input and audio profiles unavailable"),
+            8 => ("Disconnecting…", ""),
+            _ => ("Connection failed", "Please search again"),
+        };
+        centered(&s, 160, 110, c.text, true, 14, title);
+        if matches!(p.phase(), 2 | 4) {
+            centered(
+                &s,
+                160,
+                145,
+                c.accent,
+                true,
+                24,
+                &format!("{:06}", p.number()),
+            );
+        } else {
+            centered(&s, 160, 141, c.dim, false, 13, detail);
+        }
+        for yes in [false, true] {
+            if p.phase() == 8 || (yes && !matches!(p.phase(), 2 | 3)) {
+                continue;
+            }
+            let x = if yes { 166 } else { 16 };
+            let action = Some(Action::Answer(p, yes));
+            let color = if model.pressed == action {
+                c.edge
+            } else if yes {
+                c.accent
+            } else if model.hover == action {
+                c.edge
+            } else {
+                c.tint
+            };
+            s.fill_rounded_rect_aa(x, 184, 134, 34, 17, color);
+            centered(
+                &s,
+                x + 67,
+                201,
+                if yes { 0xffffffff } else { c.text },
+                true,
+                13,
+                if yes {
+                    "Pair"
+                } else if p.phase() == 6 {
+                    "Disconnect"
+                } else {
+                    "Cancel"
+                },
+            );
+        }
+        return;
+    }
     label(&s, 16, 75, c.dim, true, 12, "Nearby devices");
     if model.total > 4 {
         let text = format!(
@@ -238,12 +306,19 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                 addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]
             );
         }
+        if model.hover == Some(Action::Pair(device.address)) {
+            s.fill_rounded_rect_aa(16, y - 16, 288, 32, 8, c.tint);
+        }
         let kind = match (device.class_of_device >> 8) & 31 {
             1 => "Computer",
             2 => "Phone",
             3 => "Network",
             4 => "Audio",
-            5 => "Peripheral",
+            5 => match (device.class_of_device >> 6) & 3 {
+                1 => "Keyboard",
+                2 => "Mouse",
+                _ => "Peripheral",
+            },
             6 => "Imaging",
             7 => "Wearable",
             _ => "Device",
@@ -255,6 +330,11 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             }
         }
         label(&s, 52, y, c.text, false, 13, &name);
+        let kind = if model.status == Some(State::Ready) {
+            "Pair…"
+        } else {
+            kind
+        };
         let width = s.text_width(0, 12, kind) as i32;
         label(&s, 294 - width, y, c.dim, false, 12, kind);
     }
