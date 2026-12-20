@@ -68,3 +68,12 @@ packages from a verified cache and publishes both variants.
 Keep old versions while any overlays reference them. The VM cache is local
 build output. A public release also needs its corresponding source archives,
 license review and a tested update path.
+
+## Inspect disk usage
+
+Run `python3 tests/compat/disk_usage.py` to see allocated guest disk space
+by build directory. Pass a test directory to narrow the scan. The report
+counts sparse files by allocated blocks, counts hard links once and skips
+symlinks. An incomplete scan returns a nonzero status. The totals include
+active guests, installation media and backing disks. They do not measure
+reclaimable space. The command never deletes files.
