@@ -190,6 +190,7 @@ pub fn build() {
                 "/export:RaiseException=_RaiseException@16",
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
+                "/export:SHCloneSpecialIDList=_SHCloneSpecialIDList@12,@89",
                 "/export:SHCreateDirectory=_SHCreateDirectory@8,@165",
                 "/export:LoadIconWithScaleDown=_LoadIconWithScaleDown@20,@381",
                 "shlwapi32.obj",

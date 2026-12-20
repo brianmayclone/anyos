@@ -164,6 +164,16 @@ SHGetSpecialFolderLocation(uintptr_t hwnd, uint32_t folder, uint16_t **out) {
     return SHGetFolderLocation(hwnd, folder, 0, 0, out);
 }
 
+#ifdef _M_IX86
+// SHELL32 ordinal 89 returns a caller-owned PIDL, not an HRESULT.
+ItemList API SHCloneSpecialIDList(uintptr_t hwnd, uint32_t folder, int create) {
+    ItemList result = NULL;
+    if (SHGetSpecialFolderLocation(hwnd, folder | (create ? 0x8000 : 0), &result))
+        return NULL;
+    return result;
+}
+#endif
+
 // An explicit AppUserModelID is process metadata, independent of both
 // package identity and the path of the currently loaded executable.
 static uint16_t explicit_app_id[129];

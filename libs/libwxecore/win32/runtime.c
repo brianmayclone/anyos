@@ -865,7 +865,7 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         !(U(name) >= 6 && U(name) <= 9) && U(name) != 149 && U(name) != 150 && U(name) != 165 && U(name) != 195 &&
         U(name) != 111 && U(name) != 112 && U(name) != 115 &&
         U(name) != 116 && U(name) != 20 && U(name) != 22 && U(name) != 23 &&
-        U(name) != 49 && U(name) != 74 && U(name) != 94 && U(name) != 145 &&
+        U(name) != 49 && U(name) != 74 && U(name) != 89 && U(name) != 94 && U(name) != 145 &&
         U(name) != 37 && U(name) != 39 && U(name) != 45 && U(name) != 66 && U(name) != 137 &&
         U(name) != 173 && U(name) != 200 && U(name) != 201 && U(name) != 203 &&
         U(name) != 179 && U(name) != 205 && U(name) != 219 && U(name) != 381) {
