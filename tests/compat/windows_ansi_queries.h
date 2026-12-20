@@ -34,6 +34,14 @@ static int test_ansi_queries(void) {
     if (i == 260) return 0;
     wide[i] = 0;
     if (!remove_file(wide)) return 0;
+    unsigned (__stdcall *create_wide)(const uint16_t *, const uint16_t *, unsigned, uint16_t *) =
+        GetProcAddress(module, "GetTempFileNameW");
+    uint16_t dir[64];
+    for (unsigned j = 0; j < bytes; ++j) dir[j] = (unsigned char)data[j];
+    if (!create_wide || !create_wide(dir, NULL, 0, wide) || !remove_file(wide) ||
+        create(data, NULL, 42, path) != 42) return 0;
+    for (unsigned j = 0; j < 9; ++j)
+        if (path[bytes - 1 + j] != "002A.tmp"[j]) return 0;
     --bytes;
     data[bytes - 1] = 0; // TEMP omits the final backslash.
     if (env("WXE_ABSENT_PROBE_1324", value, sizeof value) || GetLastError() != 203 ||

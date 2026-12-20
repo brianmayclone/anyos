@@ -912,8 +912,13 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let dir = read_wxe_string(dir, true).ok_or(87u32)?;
     let dir = dir.trim_end_matches(['/', '\\']);
-    let prefix = read_wxe_string(prefix, true).ok_or(87u32)?;
-    let prefix: String = prefix.chars().take(3).collect();
+    // A caller can omit the stem and request a numeric temporary name.
+    // Keep rejecting unreadable non-null pointers.
+    let prefix: String = if prefix == 0 {
+        String::new()
+    } else {
+        read_wxe_string(prefix, true).ok_or(87u32)?.chars().take(3).collect()
+    };
     if prefix.contains(['/', '\\', ':']) || dir.is_empty() {
         return Err(123);
     }

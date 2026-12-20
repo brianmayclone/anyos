@@ -70,7 +70,7 @@ u32 WIN(GetTempPathA, 8) GetTempPathA(u32 cap, char *out) {
 
 u32 WIN(GetTempFileNameA, 16) GetTempFileNameA(const char *dir, const char *prefix,
                                                  u32 unique, char *out) {
-    if (!dir || !prefix || !out) {
+    if (!dir || !out) {
         SetLastError(87);
         return 0;
     }
@@ -79,7 +79,7 @@ u32 WIN(GetTempFileNameA, 16) GetTempFileNameA(const char *dir, const char *pref
     // WXE's ANSI page is single-byte. Only three prefix characters
     // are significant, even for an arbitrarily long input string.
     int n = 0;
-    while (n < 3 && prefix[n]) n++;
+    while (prefix && n < 3 && prefix[n]) n++;
     if (n && !MultiByteToWideChar(0, 0, prefix, n, stem, 3)) return 0;
     u32 id = GetTempFileNameW(path, stem, unique, name);
     if (!id || !WideCharToMultiByte(0, 0, name, -1, out, 260, NULL, NULL)) return 0;
