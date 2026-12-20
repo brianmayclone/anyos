@@ -856,7 +856,7 @@ fn qpc_stub() -> Vec<u8> {
 fn qpf_stub() -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&[0x48, 0xB8]);
-    out.extend_from_slice(&1000u64.to_le_bytes());
+    out.extend_from_slice(&10_000_000u64.to_le_bytes());
     out.extend_from_slice(&[0x48, 0x89, 0x01]); // mov [rcx], rax
     out.extend_from_slice(&[0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3]);
     out

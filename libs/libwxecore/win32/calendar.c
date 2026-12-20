@@ -58,6 +58,15 @@ static uint64_t split(uint64_t n, u32 divisor, u32 *remainder) {
 #endif
 }
 
+#ifdef _M_IX86
+extern int __stdcall QueryPerformanceCounter(int64_t *);
+uint64_t WIN(GetTickCount64, 0) GetTickCount64(void) {
+    int64_t ticks;
+    u32 remainder;
+    return QueryPerformanceCounter(&ticks) ? split((uint64_t)ticks, 10000, &remainder) : 0;
+}
+#endif
+
 __declspec(dllexport) int64_t _time64(int64_t *out) {
     int64_t ticks;
     u32 remainder;

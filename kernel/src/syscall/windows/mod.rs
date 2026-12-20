@@ -1129,15 +1129,14 @@ fn nt_query_system_time(system_time_ptr: u64) -> u32 {
 }
 
 fn nt_query_performance_counter(counter_ptr: u64, frequency_ptr: u64) -> u32 {
-    // Keep the 1 kHz counter monotonic across the 32-bit uptime rollover.
     #[cfg(target_arch = "x86_64")]
-    let counter = crate::arch::x86::pit::real_ms_since_boot();
+    let counter = crate::arch::x86::pit::elapsed_100ns();
     #[cfg(not(target_arch = "x86_64"))]
-    let counter = crate::syscall::handlers::sys_uptime_ms() as u64;
+    let counter = crate::syscall::handlers::sys_uptime_ms() as u64 * 10_000;
     if !write_user_u64(counter_ptr, counter) {
         return STATUS_ACCESS_VIOLATION;
     }
-    if frequency_ptr != 0 && !write_user_u64(frequency_ptr, 1000) {
+    if frequency_ptr != 0 && !write_user_u64(frequency_ptr, 10_000_000) {
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS

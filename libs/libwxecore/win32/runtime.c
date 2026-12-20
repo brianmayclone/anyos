@@ -1194,10 +1194,7 @@ int WIN(GetProcessTimes, 20) GetProcessTimes(u32 h, uint64_t *c, uint64_t *e, ui
         return 0;
     return times(GetCurrentProcess(), GetCurrentProcess(), c, e, k, u);
 }
-uint64_t WIN(GetTickCount64, 0) GetTickCount64(void) {
-    int64_t ticks;
-    return QueryPerformanceCounter(&ticks) ? ticks : 0;
-}
+extern uint64_t __stdcall GetTickCount64(void);
 u32 WIN(GetTickCount, 0) GetTickCount(void) { return (u32)GetTickCount64(); }
 
 // Unbuffered standard streams. UCRT clients request the addresses of the

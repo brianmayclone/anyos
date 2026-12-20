@@ -537,12 +537,12 @@ typedef struct { unsigned count; Socket items[]; } SocketSet;
 #ifdef _M_IX86
 extern unsigned API GetTickCount(void);
 #else
-// WXE's native performance counter runs at 1 kHz.
+// select() timeouts are in milliseconds. The performance counter uses 100 ns.
 IMPORT int QueryPerformanceCounter(uint64_t *);
 static unsigned GetTickCount(void) {
     uint64_t ticks = 0;
     QueryPerformanceCounter(&ticks);
-    return (unsigned)ticks;
+    return (unsigned)(ticks / 10000);
 }
 #endif
 IMPORT void API Sleep(unsigned);

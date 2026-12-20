@@ -217,6 +217,22 @@ pub fn get_ticks64() -> u64 {
     }
 }
 
+/// Monotonic time in 100 ns units, independent of the timer interrupt.
+/// Scale the remainder separately so the multiplication cannot wrap after
+/// a short uptime. Clamp small cross-CPU TSC offsets during migration.
+pub fn elapsed_100ns() -> u64 {
+    const HZ: u64 = 10_000_000;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let hz = TSC_HZ.load(Ordering::Acquire);
+    let ticks = if hz == 0 {
+        get_ticks64() * (HZ / TICK_HZ as u64)
+    } else {
+        let delta = rdtsc().saturating_sub(TSC_BOOT.load(Ordering::Relaxed));
+        (delta / hz) * HZ + (delta % hz) * HZ / hz
+    };
+    LAST.fetch_max(ticks, Ordering::Relaxed).max(ticks)
+}
+
 /// Return the calibrated TSC frequency in Hz. Used by debug output
 /// to compute real elapsed time from TSC deltas.
 #[inline]

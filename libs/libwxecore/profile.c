@@ -371,11 +371,11 @@ EXPORT int SetConsoleCtrlHandler(CtrlHandler handler, int add) {
   return !error;
 }
 
-// WXE exposes a 1 kHz monotonic performance counter.
+// Convert 100 ns performance-counter units to the Win32 millisecond clock.
 EXPORT uint64_t GetTickCount64(void) {
   uint64_t ticks = 0;
   QueryPerformanceCounter(&ticks);
-  return ticks;
+  return ticks / 10000;
 }
 EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 
