@@ -45,6 +45,28 @@ static int test_dos_paths(void) {
 #ifdef _WIN64
 static int test_win64_volumes(void) {
     uintptr_t module = GetModuleHandleA("kernel32.dll");
+    unsigned (*drives)(void) = GetProcAddress(module, "GetLogicalDrives");
+    unsigned (*final)(uintptr_t, uint16_t *, unsigned, unsigned) =
+        GetProcAddress(module, "GetFinalPathNameByHandleW");
+    uintptr_t (*create)(const uint16_t *, unsigned, unsigned, void *, unsigned, unsigned, uintptr_t) =
+        GetProcAddress(module, "CreateFileW");
+    int (*remove)(const uint16_t *) = GetProcAddress(module, "DeleteFileW");
+    int (*close)(uintptr_t) = GetProcAddress(module, "CloseHandle");
+    if (!drives || drives() != 4 || !final || !create || !remove || !close) return 0;
+    static const uint16_t path[] = L"\\\\?\\C:\\Windows\\Temp\\wxe-final-path.tmp";
+    const unsigned len = sizeof path / sizeof *path - 1;
+    static uint16_t full[80] = {123}, suffix[80] = {0};
+    uintptr_t h = create(path + 4, 0x40000000u, 0, NULL, 1, 0, 0);
+    if (!h || h == UINTPTR_MAX) return 0;
+    int ok = final(h, NULL, 0, 0) == len + 1 &&
+             final(h, full, len, 0) == len + 1 && full[0] == 123 &&
+             final(h, full, len + 1, 0) == len &&
+             final(h, suffix, 80, 4) == len - 6 &&
+             !final(h, NULL, 0, 3) && GetLastError() == 87;
+    for (unsigned i = 0; i <= len; ++i)
+        if (full[i] != path[i] || (i >= 6 && suffix[i - 6] != path[i])) ok = 0;
+    if (!close(h) || !remove(path + 4) || !ok ||
+        final(h, NULL, 0, 0) || GetLastError() != 6) return 0;
     unsigned (*GetDriveTypeW)(const uint16_t *) = GetProcAddress(module, "GetDriveTypeW");
     unsigned (*GetDriveTypeA)(const char *) = GetProcAddress(module, "GetDriveTypeA");
     int (*space)(const uint16_t *, uint64_t *, uint64_t *, uint64_t *) =

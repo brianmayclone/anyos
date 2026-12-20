@@ -389,6 +389,11 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x02a1 => return net::lookup(a1, a2, a3),
         0x0306 => return net::inet(a1, a2, a3),
+        0x030a => return files::final_path(a1, a2, a3 as u32, a4 as u32).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
+        0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),

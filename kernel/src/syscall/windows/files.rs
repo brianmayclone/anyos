@@ -152,6 +152,35 @@ pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
+// The DOS namespace currently mounts only C:. Never manufacture a DOS
+// name for an unrelated native descriptor or expose its host-side path.
+pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Result<u64, u32> {
+    let slot = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+    let prefix = match flags & !8 { // FILE_NAME_OPENED
+        0 => r"\\?\C:",
+        4 => "", // VOLUME_NAME_NONE
+        1 | 2 => return Err(50), // No volume GUID or NT device namespace.
+        _ => return Err(87),
+    };
+    let path = crate::fs::vfs::get_fd_path(slot).map_err(file_error)?;
+    let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)
+        .filter(|s| s.is_empty() || s.starts_with('/')).ok_or(3u32)?;
+    let mut name = String::from(prefix);
+    if relative.is_empty() {
+        name.push('\\');
+    } else {
+        name.extend(relative.chars().map(|ch| if ch == '/' { '\\' } else { ch }));
+    }
+    let units = name.encode_utf16().count();
+    if capacity as usize <= units {
+        return Ok(units as u64 + 1);
+    }
+    if crt::write_user_wide(out, &name, units + 1) != units {
+        return Err(998);
+    }
+    Ok(units as u64)
+}
+
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {

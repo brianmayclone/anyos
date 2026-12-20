@@ -281,6 +281,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:file:pointer" => raw_syscall_stub(0x0267),
         "win32:file:size-ex" => raw_syscall_stub(0x0109),
         "win32:file:pointer-ex" => raw_syscall_stub(0x010a),
+        "win32:file:final-path-w" => priv_syscall_stub(0x030a),
+        "win32:file:logical-drives" => priv_syscall_stub(0x030b),
         "win32:file:type" => priv_syscall_stub(0x0290),
         "win32:file:symbolic-link-w" => priv_syscall_stub(0x02da),
         "win32:file:hard-link-w" => priv_syscall_stub(0x02d3),
