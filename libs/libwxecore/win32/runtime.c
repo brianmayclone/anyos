@@ -1430,6 +1430,9 @@ int WIN(SetConsoleMode, 8) SetConsoleMode(u32 handle, u32 mode) {
     modes[handle] = mode;
     return 1;
 }
+// The native console reads and writes UTF-8, like the Win64 interface.
+u32 WIN(GetConsoleCP, 0) GetConsoleCP(void) { return 65001; }
+u32 WIN(GetConsoleOutputCP, 0) GetConsoleOutputCP(void) { return 65001; }
 int WIN(GetConsoleMode, 8) GetConsoleMode(u32 handle, u32 *mode) {
     if (!mode) {
         SetLastError(87);

@@ -5,6 +5,8 @@
 typedef uint32_t u32;
 #define API __declspec(dllimport) __stdcall
 API void Sleep(u32);
+API u32 GetConsoleCP(void);
+API u32 GetConsoleOutputCP(void);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
 API u32 GetCurrentDirectoryW(u32, uint16_t *);
@@ -1000,6 +1002,38 @@ API int GetLocaleInfoEx(const uint16_t *, u32, uint16_t *, int);
 __declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
 
 API u32 CreateThread(void *, u32, u32(__stdcall *)(void *), void *, u32, u32 *);
+API int WaitOnAddress(const volatile void *, const void *, u32, u32);
+API void WakeByAddressSingle(void *);
+API void WakeByAddressAll(void *);
+
+static u32 __stdcall address_worker(void *p) {
+    u32 expected = 0;
+    while (!__atomic_load_n((u32 *)p, __ATOMIC_ACQUIRE)) {
+        if (!WaitOnAddress(p, &expected, 4, 2000)) return 1;
+    }
+    return 0;
+}
+static int test_address_wait(void) {
+    uint64_t value = 0, match = 0, other = 1;
+    for (u32 size = 1; size <= 8; size *= 2) {
+        if (!WaitOnAddress(&value, &other, size, 0) ||
+            WaitOnAddress(&value, &match, size, 0) || GetLastError() != 1460) return 0;
+    }
+    if (WaitOnAddress(&value, &match, 3, 0) || GetLastError() != 87 ||
+        WaitOnAddress(&value, &match, 4, 10) || GetLastError() != 1460) return 0;
+    static u32 flag;
+    u32 tid, a = CreateThread(NULL, 0, address_worker, &flag, 0, &tid);
+    u32 b = CreateThread(NULL, 0, address_worker, &flag, 0, &tid);
+    if (!a || !b) return 0;
+    Sleep(30);
+    __atomic_store_n(&flag, 1, __ATOMIC_RELEASE);
+    WakeByAddressSingle(&flag);
+    if (WaitForSingleObject(a, 200) && WaitForSingleObject(b, 200)) return 0;
+    WakeByAddressAll(&flag);
+    return !WaitForSingleObject(a, 500) && !WaitForSingleObject(b, 500) &&
+           CloseHandle(a) && CloseHandle(b);
+}
+
 API u32 ResumeThread(u32);
 API int GetExitCodeThread(u32, u32 *);
 #include "windows_nested_worker.h"
@@ -1868,6 +1902,8 @@ int mainCRTStartup(void) {
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
         return 2;
     if (!test_station(session) || !test_ansi_queries()) return 2;
+    if (GetConsoleCP() != 65001 || GetConsoleOutputCP() != 65001) return 248;
+    if (!test_address_wait()) return 247;
     if (!test_thread_yield() || !test_thread_power()) return 245;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;

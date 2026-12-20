@@ -6,6 +6,8 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/kernel32.def" <<'DEF'
 LIBRARY KERNEL32.dll
 EXPORTS
+ GetConsoleCP@0
+ GetConsoleOutputCP@0
  Sleep@4
  GetCurrentThreadId@0
  GetCurrentProcessId@0
@@ -110,6 +112,9 @@ EXPORTS
  VerifyVersionInfoW@16
  CreateProcessW@40
  WaitForSingleObject@8
+ WaitOnAddress@16
+ WakeByAddressSingle@4
+ WakeByAddressAll@4
  WaitForMultipleObjects@16
  CreateEventExW@16
  CreateEventExA@16
