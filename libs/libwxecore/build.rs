@@ -356,6 +356,10 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
+        if source == "winmm" {
+            // Both APIs expose the low 32 bits of monotonic milliseconds.
+            dll.arg("/export:timeGetTime=kernel32.GetTickCount");
+        }
         if matches!(source, "secur32" | "locale" | "winmm") {
             dll.arg("kernel32.lib");
         }

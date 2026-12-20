@@ -74,9 +74,16 @@ static void test_alertable_wait(void) {
         if (!handles[i])
             ExitProcess(231);
     }
+    uintptr_t winmm = LoadLibraryA("winmm.dll");
+    unsigned (*media_time)(void) = GetProcAddress(winmm, "timeGetTime");
+    if (!winmm || !media_time) ExitProcess(232);
+    unsigned before = (unsigned)GetTickCount64();
+    unsigned media_start = media_time();
+    if (media_start - before > (unsigned)GetTickCount64() - before) ExitProcess(232);
     uint64_t start = GetTickCount64();
     if (WaitForMultipleObjectsEx(3, handles, 0, 10, 1) != 258 ||
-        GetTickCount64() - start < 10 || !SetEvent(handles[2]) || !SetEvent(handles[1]) ||
+        GetTickCount64() - start < 10 || media_time() - media_start < 10 ||
+        !SetEvent(handles[2]) || !SetEvent(handles[1]) ||
         WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 1 ||
         WaitForMultipleObjectsEx(3, handles, 0, 0, 1) != 2 ||
         WaitForSingleObjectEx(handles[2], 0, 1) != 258)
