@@ -54,6 +54,28 @@ static void mandatory_label(U level, int allow) {
     if (!CloseHandle(server)) ExitProcess(11);
 }
 
+static void byte_pipe(void) {
+    Attributes attr = {sizeof(attr), NULL, 0};
+    H server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 5000, &attr);
+    if (server == UINTPTR_MAX || !server) ExitProcess(12);
+    H client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0, 0);
+    if (client == UINTPTR_MAX) ExitProcess(13);
+    char data[8];
+    U n;
+    // Byte pipes do not preserve message boundaries. Neither a short read
+    // nor a read spanning multiple writes may report ERROR_MORE_DATA.
+    if (!WriteFile(client, "abc", 3, &n, NULL) || n != 3 ||
+        !WriteFile(client, "def", 3, &n, NULL) || n != 3 ||
+        !ReadFile(server, data, 4, &n, NULL) || n != 4 ||
+        data[0] != 'a' || data[1] != 'b' || data[2] != 'c' || data[3] != 'd' ||
+        !ReadFile(server, data, 8, &n, NULL) || n != 2 || data[0] != 'e' || data[1] != 'f')
+        ExitProcess(14);
+    if (!WriteFile(server, "xy", 2, &n, NULL) || n != 2 ||
+        !ReadFile(client, data, 1, &n, NULL) || n != 1 || data[0] != 'x' ||
+        !ReadFile(client, data, 8, &n, NULL) || n != 1 || data[0] != 'y' ||
+        !CloseHandle(client) || !CloseHandle(server)) ExitProcess(15);
+}
+
 void mainCRTStartup(void) {
     mandatory_label(0x4000, 0);
     mandatory_label(0x1000, 1);
@@ -73,5 +95,6 @@ void mainCRTStartup(void) {
     if (client == UINTPTR_MAX || !WriteFile(client, &in, 4, &n, NULL) || n != 4 ||
         !ReadFile(server, &received, 4, &n, NULL) || n != 4 || received != in) ExitProcess(6);
     if (!CloseHandle(client) || !CloseHandle(server)) ExitProcess(7);
+    byte_pipe();
     ExitProcess(0);
 }
