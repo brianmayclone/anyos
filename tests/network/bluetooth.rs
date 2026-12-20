@@ -447,3 +447,12 @@ fn reconnect_uses_only_the_saved_peer_and_requires_fresh_controller_authenticati
     s.close(13);
     assert!(!s.export(73, local, &mut out));
 }
+
+#[test]
+fn switch_never_uses_the_local_controller_as_a_peer() {
+    let mut c = ready();
+    assert!(!c.pair(71, c.addr.unwrap(), 3, false));
+    assert!(c.session.is_none());
+    assert!(c.command().is_none());
+    assert!(c.pair(71, BdAddr([9, 2, 3, 4, 5, 6]), 4, false));
+}

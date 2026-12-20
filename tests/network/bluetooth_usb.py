@@ -68,6 +68,7 @@ class Adapter:
         self.listening = False
         self.commands = []
         self.expect_search = False
+        self.switching = False
 
     def send(self, kind, message=b"", ident=0):
         self.conn.sendall((HEADER if kind else HELLO).pack(kind, len(message), ident) + message)
@@ -121,6 +122,12 @@ class Adapter:
                 if self.restart != "manual":
                     expected += [cmd for cmd, _ in PAIR[:4]]
                     expected += [key_reply, PAIR[-1][0], KEY_SIZE[0], disconnect, RESET, READ_ADDR]
+            if self.switching:
+                disconnect = bytes([6, 4, 3, 1, 0, 19])
+                pairs[disconnect] = bytes([15, 4, 0, 1, 6, 4, 5, 4, 0, 1, 0, 19])
+                target = PAIR[2][0][:3] + bytes([9]) + PAIR[2][0][4:]
+                expected += [disconnect, RESET, READ_ADDR, PAIR[0][0], PAIR[1][0], target]
+                pairs[target] = bytes([15, 4, 0, 1, 5, 4])
             if self.commands != expected[:len(self.commands)]:
                 raise AssertionError(f"unexpected HCI command {data[:3].hex()} at {len(self.commands)}")
             if not self.timeout:
@@ -134,6 +141,7 @@ class Adapter:
                         event = bytearray(257)
                         event[:17] = bytes([0x2F, 255, 1, num, 2, 3, 4, 5, 6, 0, 0, 0, kind, 0, 0, 0, 204])
                         if num == 1:
+                            event[3] = 9  # Never advertise the adapter's own address.
                             event[11] = 0x40
                         if self.hid and num == 2:
                             event[11:13] = bytes([0xc0, 5])
@@ -427,6 +435,21 @@ def exercise_tray(guest, adapter, qmp):
                 raise AssertionError(play.result())
         guest.log.with_suffix(".sbc").write_bytes(adapter.sbc)
         print(f"verified {len(adapter.sbc)//82} stereo SBC frames", flush=True)
+        click(qmp, tray_icon(guest), 12)
+        time.sleep(.6)
+        click(qmp, 922, 199)
+        time.sleep(.6)
+        guest.screenshot("switch")
+        count = len(adapter.commands)
+        adapter.switching = True
+        click(qmp, 924, 229)
+        deadline = time.monotonic() + 8
+        while len(adapter.commands) < count + 6:
+            adapter.pump()
+            if time.monotonic() > deadline:
+                raise TimeoutError("confirmed switch did not initiate pairing with the selected keyboard")
+        guest.screenshot("switch-target")
+        print("verified disconnect before switching peers", flush=True)
     if adapter.hid:
         deadline = time.monotonic() + 8
         while adapter.sent < 7 or adapter.acl:
@@ -448,7 +471,14 @@ def exercise_tray(guest, adapter, qmp):
         guest.screenshot("hid-escape")
         click(qmp, icon, 12)
         time.sleep(0.5)
-        click(qmp, 901, 249)
+        click(qmp, 922, 199)
+        time.sleep(.6)
+        guest.screenshot("switch")
+        click(qmp, 788, 229)
+        time.sleep(.6)
+        guest.screenshot("cancelled")
+        adapter.pump()  # Any HCI disconnect here is unexpected.
+        click(qmp, 901, 279)
         time.sleep(2)
         guest.screenshot("settings")
         if adapter.manage:

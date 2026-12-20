@@ -265,6 +265,59 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     for i in -4i32..=4 {
         s.fill_rect(295 - i.abs(), footer + i, 2, 1, c.dim)
     }
+    if let Some(device) = &model.candidate {
+        let name = fit_name(&s, &device.display_name());
+        let x = (WIDTH as i32 - s.text_width(0, 13, &name) as i32 - 28) / 2;
+        symbol(&mut s, x + 10, 81, device.kind(), c.accent, c.bg);
+        label(&s, x + 28, 81, c.text, false, 13, &name);
+        centered(&s, 160, 110, c.text, true, 14, "Switch Bluetooth devices?");
+        centered(
+            &s,
+            160,
+            136,
+            c.dim,
+            false,
+            12,
+            "Only one device can be active at a time.",
+        );
+        let current = model
+            .selected
+            .as_ref()
+            .map(|d| fit_name(&s, &d.display_name()))
+            .unwrap_or_else(|| "Current device".into());
+        centered(
+            &s,
+            160,
+            154,
+            c.dim,
+            false,
+            12,
+            &format!("{} will disconnect.", current),
+        );
+        for (x, yes, title) in [(16, false, "Cancel"), (166, true, "Switch")] {
+            let action = Some(Action::Switch(yes));
+            let color = if model.pressed == action {
+                c.edge
+            } else if yes {
+                c.accent
+            } else if model.hover == action {
+                c.edge
+            } else {
+                c.tint
+            };
+            s.fill_rounded_rect_aa(x, 184, 134, 34, 17, color);
+            centered(
+                &s,
+                x + 67,
+                201,
+                if yes { 0xffffffff } else { c.text },
+                true,
+                13,
+                title,
+            );
+        }
+        return;
+    }
     if let Some(p) = model.prompt() {
         if let Some(device) = &model.selected {
             let name = fit_name(&s, &device.display_name());
@@ -349,11 +402,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         c.dim,
         true,
         12,
-        if model
-            .devices
-            .iter()
-            .any(|d| model.bonds.get(d.address).is_some())
-        {
+        if model.known() > 0 {
             "My devices"
         } else {
             "Nearby devices"
@@ -381,7 +430,14 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             }
         }
     }
-    s.fill_rounded_rect_aa(12, 90, 296, win.height - 144, 10, c.card);
+    if let Some(n) = model.split() {
+        let h = 34 * n as u32;
+        s.fill_rounded_rect_aa(12, 90, 296, h, 10, c.card);
+        label(&s, 16, 105 + h as i32, c.dim, true, 12, "Other devices");
+        s.fill_rounded_rect_aa(12, 120 + h as i32, 296, win.height - 174 - h, 10, c.card);
+    } else {
+        s.fill_rounded_rect_aa(12, 90, 296, win.height - 144, 10, c.card);
+    }
     if model.devices.is_empty() {
         let (title, details) = empty(model);
         // Discovery lens.
@@ -395,9 +451,9 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         centered(&s, 160, 185, c.dim, false, 12, details);
     }
     for (i, device) in model.devices.iter().enumerate() {
-        let y = 107 + 34 * i as i32;
+        let y = model.row_y(i) as i32 + 17;
         let saved = model.bonds.get(device.address);
-        if i > 0 {
+        if i > 0 && model.split() != Some(i) {
             s.fill_rect(54, y - 17, 240, 1, c.edge)
         }
         let action = Some(Action::Pair(device.address));

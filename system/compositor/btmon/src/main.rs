@@ -31,6 +31,7 @@ const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x40 | 0x100 | 0x800;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Pair([u8; 6]),
+    Switch(bool),
     Answer(BluetoothPairing, bool),
     Search,
     Stop,
@@ -43,7 +44,8 @@ struct Monitor {
     pairing: Option<BluetoothPairing>,
     bonds: bonds::List,
     selected: Option<BluetoothDevice>,
-    switch_to: Option<[u8; 6]>,
+    switch_to: Option<BluetoothDevice>,
+    candidate: Option<BluetoothDevice>,
     status: Option<State>,
     light: bool,
     first: usize,
@@ -62,6 +64,7 @@ impl Monitor {
             bonds: bonds::List::new(sys::uptime_ms()),
             selected: None,
             switch_to: None,
+            candidate: None,
             status: sys::bluetooth_status(),
             light: anyos_std::ui::window::get_theme() != 0,
             first: 0,
@@ -101,15 +104,51 @@ impl Monitor {
     fn prompt(&self) -> Option<BluetoothPairing> {
         self.pairing.filter(|p| !matches!(p.phase(), 6 | 9 | 11))
     }
+    fn known(&self) -> usize {
+        self.devices
+            .iter()
+            .take_while(|d| {
+                self.bonds.get(d.address).is_some()
+                    || self.pairing.is_some_and(|p| p.address() == d.address)
+            })
+            .count()
+    }
+    fn split(&self) -> Option<usize> {
+        let known = self.known();
+        (known > 0 && known < self.devices.len()).then_some(known)
+    }
+    fn row_y(&self, i: usize) -> u32 {
+        90 + 34 * i as u32
+            + if self.split().is_some_and(|n| i >= n) {
+                30
+            } else {
+                0
+            }
+    }
     fn height(&self) -> u32 {
-        if self.prompt().is_some() || self.devices.is_empty() || self.status != Some(State::Ready) {
+        if self.candidate.is_some() {
             return HEIGHT;
         }
-        HEIGHT - (4 - self.devices.len().min(4)) as u32 * 34
+        if self.prompt().is_some() || self.devices.is_empty() || self.status != Some(State::Ready) {
+            return HEIGHT
+                + if self.split().is_some() && self.prompt().is_none() {
+                    30
+                } else {
+                    0
+                };
+        }
+        self.row_y(self.devices.len()) + 54
     }
     fn hit(&self, x: u32, y: u32) -> Option<Action> {
         if (12..308).contains(&x) && (self.height() - 44..self.height() - 8).contains(&y) {
             return Some(Action::Settings);
+        }
+        if self.candidate.is_some() {
+            return match (x, y) {
+                (16..150, 184..218) => Some(Action::Switch(false)),
+                (166..304, 184..218) => Some(Action::Switch(true)),
+                _ => None,
+            };
         }
         if let Some(p) = self.prompt() {
             return match (x, y) {
@@ -125,11 +164,12 @@ impl Monitor {
                 _ => None,
             };
         }
-        if self.status == Some(State::Ready) && (16..304).contains(&x) && (90..226).contains(&y) {
-            return self
-                .devices
-                .get(((y - 90) / 34) as usize)
-                .map(|d| Action::Pair(d.address));
+        if self.status == Some(State::Ready) && (16..304).contains(&x) {
+            for (i, d) in self.devices.iter().enumerate() {
+                if y.wrapping_sub(self.row_y(i)) < 34 {
+                    return Some(Action::Pair(d.address));
+                }
+            }
         }
         if (218..304).contains(&x) && (18..48).contains(&y) {
             return self.action();
@@ -199,8 +239,20 @@ impl Monitor {
                     "settings --bluetooth",
                 );
             }
-            Action::Pair(addr) => {
+            Action::Switch(false) => self.candidate = None,
+            Action::Switch(true) | Action::Pair(_) => {
+                let addr = if let Action::Pair(addr) = action {
+                    addr
+                } else if let Some(d) = self.candidate.as_ref() {
+                    d.address
+                } else {
+                    return;
+                };
                 if let Some(p) = self.pairing {
+                    if addr != p.address() && !matches!(action, Action::Switch(true)) {
+                        self.candidate = self.devices.iter().find(|d| d.address == addr).cloned();
+                        return;
+                    }
                     if self.prompt().is_some() {
                         return;
                     }
@@ -211,7 +263,7 @@ impl Monitor {
                     if self.bonds.get(p.address()).is_some_and(|e| e.automatic) {
                         self.bonds.edit(2, p.address());
                     }
-                    self.switch_to = (addr != p.address()).then_some(addr);
+                    self.switch_to = self.candidate.take().filter(|d| d.address != p.address());
                     self.first = 0;
                     return;
                 }
@@ -267,6 +319,7 @@ fn main() {
                     model.pressed = None;
                     model.hover = None;
                     model.first = 0;
+                    model.candidate = None;
                     model.rows();
                     popup = Popup::open(&client, WIDTH, model.height(), FLAGS);
                     dirty = true;
@@ -363,6 +416,7 @@ fn main() {
                     model.selected = None
                 }
                 model.first = 0;
+                model.candidate = None;
                 model.pairing = pairing;
                 model.bonds.publish(pairing);
                 dirty = true;
@@ -380,8 +434,11 @@ fn main() {
                 model.switch_to = None;
             }
             if model.status == Some(State::Ready) && model.pairing.is_none() {
-                if let Some(addr) = model.switch_to.take() {
-                    model.activate(Action::Pair(addr));
+                if let Some(next) = model.switch_to.take() {
+                    model.activate(Action::Pair(next.address));
+                    if !model.error {
+                        model.selected = Some(next)
+                    }
                     dirty = true
                 }
             }

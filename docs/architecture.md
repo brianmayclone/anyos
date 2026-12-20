@@ -758,7 +758,11 @@ Recent connections follow favorites. Only verified input devices reconnect
 by default. A manual disconnect turns off automatic connection, including
 after restart. Saved connections require fresh controller authentication
 and encryption. Forget the device and pair again if the peer lost its key.
-Only one peer is active at a time.
+Only one peer is active at a time. **My devices** lists the current peer
+first, followed by saved devices. **Other devices** shows new discoveries.
+Click the active row to disconnect. Choosing another device first asks for
+confirmation. Cancel keeps the current link and its preferences intact.
+Switch disconnects the current device before contacting the selected peer.
 
 **Classic HID on xHCI.** For a keyboard or mouse, the controller must
 report a 16-byte encryption key before the driver opens the HID control
