@@ -1021,3 +1021,20 @@ fn explicit_transparent_fields_leave_parent_visible() {
         assert_eq!(pixel == 0xff467812, id != "plain", "{id}: {pixel:x}");
     }
 }
+
+#[test]
+fn grid_tracks_start_inside_padding_and_border() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        section{display:grid;justify-items:center;padding:0 96px}
+        #logo{width:272px;height:92px}
+        #grid{display:grid;border:3px solid green;padding:14px 24px 6px 12px}
+        #nested{display:grid;padding:4px 5px 8px 7px}
+        #tile{width:32px;height:27px}
+        </style><body><section><div id=logo></div></section>
+        <div id=grid><div id=nested><div id=tile></div></div></div>"#);
+    assert_eq!(rect(&view, "logo"), (314, 0, 272, 92));
+    assert_eq!(rect(&view, "grid"), (0, 92, 900, 65));
+    assert_eq!(rect(&view, "nested"), (15, 109, 858, 39));
+    assert_eq!(rect(&view, "tile"), (22, 113, 32, 27));
+}

@@ -1395,6 +1395,9 @@ pub(super) fn build_block_internal(
         let content_w = bx.width - bx.padding.left - bx.padding.right - horizontal_border;
         let ar_h = content_w * 100 / style.aspect_ratio;
         bx.height = ar_h + bx.padding.top + bx.padding.bottom + vertical_border;
+    } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
+        // layout_grid returns only the track extent, excluding both insets.
+        bx.height = content_h + vertical_non_content;
     } else {
         // content_h from layout_children already includes border_width (top) + padding.top.
         // Add padding.bottom + border_width (bottom) to get the full outer height.

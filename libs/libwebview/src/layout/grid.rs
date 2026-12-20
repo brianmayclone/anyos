@@ -472,8 +472,10 @@ pub fn layout_grid(
             // Do NOT use translate_box (recursive) — flatten() accumulates
             // parent offsets naturally, so only the item's own x/y needs to
             // be set.  translate_box would shift descendants twice.
-            bx.x = x + x_offset;
-            bx.y = y + y_offset;
+            // Track coordinates are relative to the content box. LayoutBox
+            // coordinates are relative to the parent's outer border edge.
+            bx.x = parent.border_left_width + parent.padding.left + x + x_offset;
+            bx.y = parent.border_top_width + parent.padding.top + y + y_offset;
 
             parent.children.push(bx);
         }
@@ -547,7 +549,8 @@ fn relayout_subgrid_columns_if_needed(
         && style.height_calc.is_none()
         && style.aspect_ratio <= 0
     {
-        bx.height = content_h + bx.padding.bottom + bx.border_width;
+        bx.height = content_h + bx.padding.top + bx.padding.bottom
+            + bx.border_top_width + bx.border_bottom_width;
         let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
         if let Some(max_h) = style.max_height {
             let max_outer = if is_border_box {
@@ -639,7 +642,8 @@ fn relayout_subgrid_rows_if_needed(
         && style.height_calc.is_none()
         && style.aspect_ratio <= 0
     {
-        bx.height = content_h + bx.padding.bottom + bx.border_width;
+        bx.height = content_h + bx.padding.top + bx.padding.bottom
+            + bx.border_top_width + bx.border_bottom_width;
         let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
         if let Some(max_h) = style.max_height {
             let max_outer = if is_border_box {
