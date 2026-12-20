@@ -809,6 +809,23 @@ struct VirtualNode {
     parent_id: Option<i64>,
 }
 
+/// Keep pending measurement and committed markup on the same tag and
+/// attribute representation, including author-defined element names.
+fn virtual_element_type(tag: &str, node: Option<&VirtualNode>) -> NodeType {
+    let real_tag = Tag::from_str(tag);
+    let mut attrs: Vec<crate::dom::Attr> = node.into_iter()
+        .flat_map(|vn| &vn.attrs)
+        .map(|(name, value)| crate::dom::Attr { name: name.clone(), value: value.clone() })
+        .collect();
+    if real_tag == Tag::Unknown && attrs.iter().all(|a| a.name != "\x00") {
+        attrs.push(crate::dom::Attr {
+            name: String::from("\x00"),
+            value: tag.to_ascii_lowercase(),
+        });
+    }
+    NodeType::Element { tag: real_tag, attrs }
+}
+
 /// Virtual nodes are appended in descending allocation order. IDs are sparse:
 /// text nodes can be queued without a VirtualNode, and -9999 is reserved.
 /// Avoid scanning the page's entire creation history for every DOM operation.
@@ -3019,32 +3036,8 @@ impl JsRuntime {
         for m in &mutations {
             match m {
                 DomMutation::CreateElement { virtual_id, tag } => {
-                    let real_tag = Tag::from_str(tag);
-                    // Copy attributes from virtual node if they were set before insertion
-                    let mut attrs: Vec<crate::dom::Attr> = find_virtual(&self.virtual_nodes, *virtual_id)
-                        .map(|vn| {
-                            vn.attrs
-                                .iter()
-                                .map(|(k, v)| crate::dom::Attr {
-                                    name: k.clone(),
-                                    value: v.clone(),
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if real_tag == Tag::Unknown && attrs.iter().all(|a| a.name != "\x00") {
-                        attrs.push(crate::dom::Attr {
-                            name: String::from("\x00"),
-                            value: tag.to_ascii_lowercase(),
-                        });
-                    }
-                    let real_id = dom.add_node(
-                        NodeType::Element {
-                            tag: real_tag,
-                            attrs,
-                        },
-                        None,
-                    );
+                    let node = virtual_element_type(tag, find_virtual(&self.virtual_nodes, *virtual_id));
+                    let real_id = dom.add_node(node, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
                     created_ids.push(real_id);

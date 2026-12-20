@@ -1,11 +1,12 @@
-//! Measure a previously hidden subtree between a visibility change and the
-//! next layout. The worker borrows the document and cannot flush UI state.
-use super::{DomBridge, DomMutation, JsRuntime};
+//! Measure newly inserted or revealed subtrees before the next layout.
+//! The worker borrows the document and cannot flush UI state.
+use super::{element::extract_node_id_pub as node_id, DomBridge, DomMutation, JsRuntime};
 use crate::{
-    dom::Dom,
+    dom::{Dom, NodeType},
     style::{Display, PreparedStylesheets},
 };
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
+use libjs::JsValue;
 
 #[derive(Default)]
 pub(super) struct PendingLayout {
@@ -14,7 +15,7 @@ pub(super) struct PendingLayout {
     height: i32,
     revision: usize,
     passes: usize,
-    sizes: BTreeMap<usize, [i32; 2]>,
+    sizes: BTreeMap<i64, [i32; 2]>,
 }
 
 impl PendingLayout {
@@ -39,10 +40,10 @@ fn target(m: &DomMutation) -> Option<i64> {
 
 impl DomBridge {
     pub(super) fn revealed_size(&mut self, node: i64) -> Option<[i32; 2]> {
-        let id = self.resolve_node_id(node)?;
+        let key = self.resolve_node_id(node).map_or(node, |i| i as i64);
         let revision = self.mutations.len();
         if self.measurement.revision == revision {
-            if let Some(size) = self.measurement.sizes.get(&id) {
+            if let Some(size) = self.measurement.sizes.get(&key) {
                 return Some(*size);
             }
         } else {
@@ -53,6 +54,17 @@ impl DomBridge {
         if revision == 0 || revision > 4096 || self.measurement.passes >= 4 {
             return None;
         }
+        if key < 0 {
+            // Only attached subtrees have a CSS containing block. Recheck
+            // live parent links in measure_revealed before doing any layout.
+            let element = self.get_virtual(key)?;
+            if element.tag.starts_with('#') {
+                return None;
+            }
+            self.measure_revealed(key)?;
+            return self.measurement.sizes.get(&key).copied();
+        }
+        let id = key as usize;
         let mut hidden = None;
         let mut cursor = Some(id);
         for _ in 0..96 {
@@ -67,7 +79,7 @@ impl DomBridge {
         let root = hidden.or_else(|| {
             (self.geometry.get(id).copied().flatten().is_none()
                 && self.dom().nodes.get(id)?.parent.is_some())
-                .then_some(id)
+            .then_some(id)
         })?;
         if cursor.is_some()
             || !self
@@ -77,49 +89,95 @@ impl DomBridge {
         {
             return None;
         }
-        self.measurement.passes += 1;
-        self.measure_revealed(root)?;
-        self.measurement.sizes.get(&id).copied()
+        self.measure_revealed(root as i64)?;
+        self.measurement.sizes.get(&key).copied()
     }
 
-    fn measure_revealed(&mut self, root: usize) -> Option<()> {
+    fn snapshot_type(&self, id: i64) -> Option<NodeType> {
+        if let Some(real) = self.resolve_node_id(id) {
+            return Some(self.dom().nodes.get(real)?.node_type.clone());
+        }
+        let node = self.get_virtual(id)?;
+        Some(match node.tag.as_str() {
+            "#text" => NodeType::Text(node.text_content.clone()),
+            "#comment" => NodeType::Comment(node.text_content.clone()),
+            tag => super::virtual_element_type(tag, Some(node)),
+        })
+    }
+
+    fn snapshot_parent(&self, id: i64) -> Option<i64> {
+        if let Some(real) = self.resolve_node_id(id) {
+            return self.dom().nodes.get(real)?.parent.map(|i| i as i64);
+        }
+        if let Some(wrapper) = self.element_wrappers.get(&id) {
+            let parent = wrapper.get_property("parentNode");
+            if !parent.is_undefined() {
+                return parent.is_object().then(|| node_id(&parent));
+            }
+        }
+        self.get_virtual(id)?.parent_id
+    }
+
+    fn snapshot_children(&self, id: i64, limit: usize) -> Option<Vec<i64>> {
+        if let Some(real) = self.resolve_node_id(id) {
+            let children = &self.dom().nodes.get(real)?.children;
+            return (children.len() < limit).then(|| children.iter().map(|&i| i as i64).collect());
+        }
+        if let Some(wrapper) = self.element_wrappers.get(&id) {
+            if let JsValue::Array(items) = wrapper.get_property("childNodes") {
+                let list = items.borrow();
+                return (list.elements.len() < limit)
+                    .then(|| list.elements.values().map(node_id).collect());
+            }
+        }
+        let children = &self.get_virtual(id)?.child_ids;
+        (children.len() < limit).then(|| children.clone())
+    }
+
+    fn measure_revealed(&mut self, root: i64) -> Option<()> {
         let css = self.measurement.css.as_ref()?;
-        let source = self.dom();
         let mut dom = Dom::new();
-        dom.has_doctype = source.has_doctype;
+        dom.has_doctype = self.dom().has_doctype;
         let mut map = BTreeMap::new();
         // Keep the ancestry for selectors, inheritance and containing blocks.
         let mut parents = Vec::new();
-        let mut parent = source.get(root).parent;
+        let mut parent = self.snapshot_parent(root);
         while let Some(n) = parent {
+            if parents.len() >= 96 {
+                return None;
+            }
             parents.push(n);
-            parent = source.get(n).parent;
+            parent = self.snapshot_parent(n);
         }
+        if root < 0 && parents.last() != Some(&0) {
+            return None;
+        }
+        self.measurement.passes += 1;
         let mut outer = None;
         for n in parents.into_iter().rev() {
-            let copy = dom.add_node(source.get(n).node_type.clone(), outer);
+            let copy = dom.add_node(self.snapshot_type(n)?, outer);
             map.insert(n, copy);
             outer = Some(copy);
         }
         let mut stack = alloc::vec![(root, outer, 0)];
         while let Some((n, p, depth)) = stack.pop() {
-            let original = source.nodes.get(n)?;
-            if depth > 96 || map.len() + stack.len() + original.children.len() >= 2048 {
+            if depth > 96 || map.contains_key(&n) {
                 return None;
             }
-            let copy = dom.add_node(original.node_type.clone(), p);
+            let children =
+                self.snapshot_children(n, 2048usize.saturating_sub(map.len() + stack.len()))?;
+            let copy = dom.add_node(self.snapshot_type(n)?, p);
             map.insert(n, copy);
             stack.extend(
-                original
-                    .children
-                    .iter()
+                children
+                    .into_iter()
                     .rev()
-                    .map(|&child| (child, Some(copy), depth + 1)),
+                    .map(|child| (child, Some(copy), depth + 1)),
             );
         }
         for m in &self.mutations {
             let Some(&n) = target(m)
-                .and_then(|i| self.resolve_node_id(i))
+                .map(|i| self.resolve_node_id(i).map_or(i, |n| n as i64))
                 .and_then(|i| map.get(&i))
             else {
                 continue;
@@ -202,6 +260,25 @@ fn inserted_panel_measures_before_first_layout() {
         panel.style.position = 'fixed';
         console.log(panel.offsetWidth, panel.getBoundingClientRect().height);
         panel.style.height = '750px';
+        console.log(panel.getBoundingClientRect().width, panel.offsetHeight);
+    "#,
+    )]);
+    assert_eq!(page.js_console().join(" "), "700 305 700 547");
+}
+
+#[test]
+fn connected_virtual_subtree_measures_before_any_dom_commit() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_html_no_js("<!doctype html><body><main></main></body>");
+    page.add_stylesheet("main test-panel{position:fixed; display:block; width:700px; max-height:547px} test-panel div{height:305px}");
+    page.relayout();
+    page.execute_js(&[alloc::string::String::from(
+        r#"
+        const panel = document.createElement('test-panel');
+        panel.appendChild(document.createElement('div'));
+        document.querySelector('main').appendChild(panel);
+        console.log(panel.offsetWidth, panel.getBoundingClientRect().height);
+        panel.appendChild(document.createElement('div'));
         console.log(panel.getBoundingClientRect().width, panel.offsetHeight);
     "#,
     )]);
