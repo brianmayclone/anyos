@@ -24,6 +24,8 @@ API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
 API int PostMessageW(U, U, U, U);
+API int GetWindowPlacement(U, int *);
+API int GetWindowRect(U, int *);
 API int EnumChildWindows(U, int(__stdcall *)(U, U), U);
 API int GetWindowTextLengthW(U);
 API int SetWindowTextW(U, const uint16_t *);
@@ -67,9 +69,22 @@ static int __stdcall visit(U h, U mode) {
     return mode != 0;
 }
 
+static void placement(U hwnd, int visible) {
+    int p[11], r[4];
+    p[0] = 0;
+    if (GetWindowPlacement(hwnd, p)) ExitProcess(25);
+    p[0] = sizeof p;
+    if (GetWindowPlacement(0, p) || !GetWindowPlacement(hwnd, p) || p[0] != sizeof p ||
+        p[1] || p[2] != visible || !GetWindowRect(hwnd, r))
+        ExitProcess(26);
+    for (U i = 0; i < 4; ++i)
+        if (p[3 + i] != -1 || p[7 + i] != r[i]) ExitProcess(27);
+}
+
 static int __stdcall callback(U dialog, U msg, U w, U l) {
     (void)l;
     if (msg == 0x110) {
+        placement(dialog, 0);
         int rect[4] = {0, 0, 2, 3};
         if (!MapDialogRect(dialog, rect) || rect[2] <= 0 || rect[3] * 2 != rect[2] * 3)
             ExitProcess(15);
@@ -103,6 +118,7 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
     if (msg == 0x401 || msg == 0x402) {
         // The modal template lacks WS_VISIBLE. DialogBox must show it after initialization.
         if (!IsWindowVisible(dialog)) ExitProcess(11);
+        placement(dialog, 1);
         U bar = GetDlgItem(dialog, 1000);
         U label = GetDlgItem(dialog, 1001);
         int origin[2] = {0, 0}, rect[4] = {-1, 2, 19, 53};

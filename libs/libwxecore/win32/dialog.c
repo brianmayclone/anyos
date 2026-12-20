@@ -298,6 +298,29 @@ static int window_rect(u32 service, u32 hwnd, int *rect) {
 }
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return window_rect(0x11d, hwnd, rect); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return window_rect(0x11e, hwnd, rect); }
+// A normal placement uses the host's current rectangle. The desktop
+// has no separate icon position or maximized coordinates for PE32 dialogs.
+typedef struct {
+    u32 length, flags, show;
+    int min_x, min_y, max_x, max_y;
+    int left, top, right, bottom;
+} Placement32;
+_Static_assert(sizeof(Placement32) == 44, "WINDOWPLACEMENT");
+
+int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placement) {
+    if (!placement || placement->length != sizeof(*placement)) {
+        SetLastError(87);
+        return 0;
+    }
+    int r[4];
+    if (!hwnd || !GetWindowRect(hwnd, r)) {
+        SetLastError(1400);
+        return 0;
+    }
+    *placement = (Placement32){sizeof(*placement), 0, IsWindowVisible(hwnd) ? 1 : 0,
+                               -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
+    return 1;
+}
 int __stdcall SendMessageW(u32, u32, u32, u32);
 // Keep custom WM_GETTEXTLENGTH handlers on the window owner's thread.
 int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
