@@ -213,7 +213,7 @@ void mainCRTStartup(void) {
     suppress = 0;
     if (!SetWindowPos(host, 0, 10, 10, 200, 80, 0x414) ||
         changes != 1 || sizes != 1 || moves != 1 ||
-        !GetClientRect(child, bounds) || bounds[2] != 200 || bounds[3] != 80)
+        !GetClientRect(child, bounds) || bounds[0] || bounds[1] || bounds[2] != 200 || bounds[3] != 80)
         ExitProcess(11);
     if (!MoveWindow(host, 10, 10, 200, 80, 1) || changes != 2 || sizes != 1 || moves != 1 ||
         !MoveWindow(host, 11, 10, 200, 80, 1) || sizes != 1 || moves != 2 ||

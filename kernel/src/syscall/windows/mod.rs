@@ -307,56 +307,38 @@ pub fn cleanup_process(pd: u64) {
 // Synchronous serial output for every file probe can dominate deployment.
 fn trace_service(nr: u32) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
-    static COUNTS: [AtomicU32; 41] = [const { AtomicU32::new(0) }; 41];
-    let index = match nr {
-        WXE_PRIV_MULTIBYTE_TO_WIDE => 0,
-        WXE_PRIV_WIDE_TO_MULTIBYTE => 1,
-        WXE_PRIV_GET_FILE_ATTRIBUTES_W => 2,
-        0x0292 => 3, // GetFileAttributesExW
-        sharing::ranges::LOCK_EX => 4,
-        sharing::ranges::UNLOCK_EX => 5,
-        overlapped::READ => 6,
-        overlapped::WRITE => 7,
-        WXE_PRIV_GET_FILE_SIZE => 8,
-        WXE_PRIV_GET_FILE_SIZE_EX => 9,
-        WXE_PRIV_SET_FILE_POINTER => 10,
-        WXE_PRIV_SET_FILE_POINTER_EX => 11,
-        WXE_NT_READ_FILE => 12,
-        WXE_NT_WRITE_FILE => 13,
-        handles::WAIT => 14,
-        WXE_PRIV_GET_MODULE_HANDLE_EX_A => 15,
-        // Large deployments perform these calls for each file or chunk.
-        // Preserve the first four and periodic samples for each operation.
-        handles::QUEUE_CONDITION => 16,
-        handles::WAIT_CONDITION => 17,
-        handles::WAKE_CONDITION => 18,
-        handles::WAKE_ALL => 19,
-        WXE_PRIV_CREATE_FILE_W => 20,
-        WXE_NT_CLOSE => 21,
-        0x02aa => 22, // effective uid/gid
-        0x0297 => 23, // CreateDirectoryW
-        0x02d2 => 24, // GetFileInformationByHandleEx
-        0x0295 => 25, // FindNextFileW
-        WXE_PRIV_FIND_FIRST_W => 26,
-        WXE_PRIV_FIND_CLOSE => 27,
-        0x0293 => 28, // GetFullPathNameW
-        0x0299 => 29, // GetTempFileNameW
-        0x02a8 => 30, // MoveFileExW
-        WXE_PRIV_GET_PROC_ADDRESS => 31,
-        0x029a => 32, // DeleteFileW
-        0x02b4 => 33, // RemoveDirectoryW
-        0x02d3 => 34, // CreateHardLinkW
-        handles::TLS_GET => 35, // TlsGetValue in CRT hot paths
-        // Text layout and painting can issue thousands of these per frame.
-        libwxeui::GET_DC => 36,
-        libwxeui::IS_VISIBLE => 37,
-        libwxeui::DISPLAY_CAPS => 38,
-        libwxeui::SET_THREAD_DPI_CONTEXT => 39,
-        libwxeui::WINDOW_DPI_CONTEXT => 40,
+    // Keep service counters independent. One message pump can poll TlsGetValue
+    // millions of times while another thread creates its first window.
+    static COUNTS: [AtomicU32; 0x310] = [const { AtomicU32::new(0) }; 0x310];
+    match nr {
+        // Preserve lifecycle and readiness signals, including integration
+        // tests waiting for an application's first blocking message loop.
+        libwxeui::REGISTER | libwxeui::REGISTER_W | libwxeui::CREATE_A
+        | libwxeui::CREATE_W | libwxeui::CREATE_PROC | libwxeui::DESTROY
+        | libwxeui::GET_MESSAGE | libwxeui::TRANSLATE_ACCEL
+        | WXE_PRIV_LOAD_LIBRARY_A | WXE_PRIV_LOAD_LIBRARY_W => return true,
+        libwxeui::REGISTER..=libwxeui::LAST_SERVICE
+        | WXE_PRIV_GET_MODULE_HANDLE_W | WXE_PRIV_GET_MODULE_HANDLE_EX_A
+        | WXE_NT_PROTECT_VIRTUAL_MEMORY | WXE_NT_READ_FILE | WXE_NT_WRITE_FILE
+        | WXE_NT_CLOSE | WXE_PRIV_GET_PROC_ADDRESS
+        | WXE_PRIV_MULTIBYTE_TO_WIDE | WXE_PRIV_WIDE_TO_MULTIBYTE
+        | WXE_PRIV_GET_FILE_ATTRIBUTES_W | WXE_PRIV_CREATE_FILE_W
+        | WXE_PRIV_GET_FILE_SIZE | WXE_PRIV_GET_FILE_SIZE_EX | WXE_PRIV_SET_FILE_POINTER
+        | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
+        | WXE_PRIV_EXPAND_ENV_W | sharing::ranges::LOCK_EX | sharing::ranges::UNLOCK_EX
+        | overlapped::READ | overlapped::WRITE | handles::WAIT | handles::WAIT_ALL
+        | handles::QUEUE_CONDITION | handles::WAIT_CONDITION | handles::WAKE_CONDITION
+        | handles::WAKE_ALL | handles::SET_EVENT | handles::RESET_EVENT
+        | handles::RELEASE_MUTEX | handles::RELEASE_SEMAPHORE
+        | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
+        | 0x0292 | 0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
+        | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
         _ => return true,
-    };
-    let count = COUNTS[index].fetch_add(1, Ordering::Relaxed);
-    count < 4 || count & 4095 == 0
+    }
+    let Some(counter) = COUNTS.get(nr as usize) else { return true };
+    let count = counter.fetch_add(1, Ordering::Relaxed);
+    let mask = if nr == handles::TLS_GET { 0x3ffff } else { 4095 };
+    count < 4 || count & mask == 0
 }
 
 pub fn dispatch(regs: &mut SyscallRegs) -> u64 {

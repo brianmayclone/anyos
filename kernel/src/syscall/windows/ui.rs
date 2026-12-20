@@ -643,9 +643,15 @@ fn place_window(surface: &Surface, x: u32, y: u32, flags: u32) {
 }
 
 fn child_bounds(surface: &Surface, target: u32, nr: u32) -> Option<[u32; 4]> {
-    if nr == GET_WINDOW_RECT {
-        if let Some(rect) = surface.child_rect(target) {
-            return Some(rect);
+    if let Some([x, y, w, h]) = surface.child_rect(target) {
+        if nr == GET_WINDOW_RECT {
+            return Some([x, y, w, h]);
+        }
+        // Client coordinates start at zero. At fractional scale the span
+        // rounded at the child origin may differ by one pixel from the
+        // span rounded at zero, so let the native host measure that case.
+        if surface.coordinate_scale.load(Ordering::Acquire) == 100 {
+            return Some([0, 0, w, h]);
         }
     }
     if request(surface, target, nr, &[], "")? == 0 { return None; }
