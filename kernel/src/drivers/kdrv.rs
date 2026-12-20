@@ -72,6 +72,7 @@ extern "C" fn api_pci_enable_bus_master(bus: u8, dev: u8, func: u8) {
         function: func,
         vendor_id: 0,
         device_id: 0,
+        subsystem: None,
         class_code: 0,
         subclass: 0,
         prog_if: 0,

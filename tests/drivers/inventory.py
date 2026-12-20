@@ -16,7 +16,7 @@ from linux_gui import boot
 
 
 def run(args, work):
-    base = (ROOT / "current").resolve()
+    base = args.base.resolve(strict=True)
     print("Baseline", json.loads((base / "manifest.json").read_text())["commit"])
     obj = work / "probe.o"
     probe = work / "probe"
@@ -27,6 +27,9 @@ def run(args, work):
                     obj, "-o", probe], check=True)
     disk = work / "test.qcow2"
     overlay(base, disk, [(probe, "/System/bin/devprobe")])
+    if args.kernel:
+        from overlay_files import inject_esp_kernel
+        inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel.resolve())
     if args.esp:
         if args.esp.stat().st_size != 33554432:
             raise ValueError("Expected a complete 32 MiB ESP")
@@ -39,6 +42,8 @@ def run(args, work):
     (work / "tpm").write_bytes(bytes(12) + bytes([7]) + bytes(15))
     extra = ["-device", "pci-testdev,addr=10", "-device", "pci-testdev,addr=11",
              "-device", "qemu-xhci", "-device", "usb-kbd",
+             "-device", "pci-ohci,id=ohci", "-chardev", "null,id=serialusb",
+             "-device", "usb-serial,bus=ohci.0,chardev=serialusb,always-plugged=on",
              "-acpitable", f"sig=SSDT,data={work}/fan",
              "-acpitable", f"sig=TPM2,rev=4,data={work}/tpm"]
     wrapper = work / "qemu"
@@ -48,7 +53,8 @@ def run(args, work):
     args.output.mkdir(parents=True, exist_ok=True)
     with boot(args, disk, fresh=True, cpus=2) as guest:
         data = guest.command("devprobe", 30)
-        for marker in (b"PASS PCI", b"PASS USB", b"PASS FAN", b"PASS TPM"):
+        for marker in (b"PASS PCI", b"PASS USB", b"PASS PCI EXTENDED", b"PASS USB EXTENDED",
+                       b"PASS FAN", b"PASS TPM"):
             if marker not in data.splitlines():
                 raise RuntimeError(f"Missing {marker!r} in guest output")
             print(marker.decode())
@@ -57,7 +63,10 @@ def run(args, work):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--esp", type=Path, help="Optional test kernel ESP for this baseline")
+    cli.add_argument("--base", type=Path, default=ROOT / "current")
+    kernel = cli.add_mutually_exclusive_group()
+    kernel.add_argument("--kernel", type=Path, help="Optional flat test kernel for this baseline")
+    kernel.add_argument("--esp", type=Path, help="Optional test kernel ESP for this baseline")
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     with tempfile.TemporaryDirectory() as tmp:
         run(cli.parse_args(), Path(tmp))

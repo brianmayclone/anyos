@@ -322,15 +322,24 @@ pub fn count_by_type(dtype: DriverType) -> usize {
 /// One sanitized row per enumerated function. Match HAL registrations by
 /// bus address, never by product ID. Do not copy BARs, pointers or DMA data.
 #[cfg(target_arch = "x86_64")]
-pub fn pci_inventory(devices: &[PciDevice]) -> Vec<u8> {
-    let mut out = alloc::vec![0; devices.len() * 80];
-    for (dev, row) in devices.iter().zip(out.chunks_exact_mut(80)) {
+pub fn pci_inventory(devices: &[PciDevice], extended: bool) -> Vec<u8> {
+    let stride = if extended { 88 } else { 80 };
+    let mut out = alloc::vec![0; devices.len() * stride];
+    for (dev, row) in devices.iter().zip(out.chunks_exact_mut(stride)) {
         row[..3].copy_from_slice(&[dev.bus, dev.device, dev.function]);
         // Bridges are managed by PCI enumeration and skipped by the binder.
         row[3] = if dev.class_code == 6 { 0 } else { 2 };
         row[4..6].copy_from_slice(&dev.vendor_id.to_le_bytes());
         row[6..8].copy_from_slice(&dev.device_id.to_le_bytes());
         row[8..12].copy_from_slice(&[dev.class_code, dev.subclass, dev.prog_if, dev.revision_id]);
+        if extended {
+            row[80..83].copy_from_slice(&[dev.header_type, dev.interrupt_pin, dev.interrupt_line]);
+            if let Some([vendor, device]) = dev.subsystem {
+                row[83] = 1;
+                row[84..86].copy_from_slice(&vendor.to_le_bytes());
+                row[86..88].copy_from_slice(&device.to_le_bytes());
+            }
+        }
     }
     let hal = HAL.lock();
     if let Some(registry) = hal.as_ref() {
@@ -343,7 +352,7 @@ pub fn pci_inventory(devices: &[PciDevice]) -> Vec<u8> {
             if (devices[i].vendor_id, devices[i].device_id) != (pci.vendor_id, pci.device_id) {
                 continue;
             }
-            let row = &mut out[i * 80..][..80];
+            let row = &mut out[i * stride..][..80];
             row[3] = if entry.init_failed { 3 } else { 1 };
             row[12..].fill(0);
             let name = entry.driver.name().as_bytes();

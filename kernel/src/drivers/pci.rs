@@ -20,6 +20,8 @@ pub struct PciDevice {
     pub function: u8,
     pub vendor_id: u16,
     pub device_id: u16,
+    /// Subsystem vendor/device IDs from the function's configuration header.
+    pub subsystem: Option<[u16; 2]>,
     pub class_code: u8,
     pub subclass: u8,
     pub prog_if: u8,
@@ -129,6 +131,12 @@ fn probe_function(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
     let header_type = pci_config_read8(bus, device, function, 0x0E);
     let interrupt_line = pci_config_read8(bus, device, function, 0x3C);
     let interrupt_pin = pci_config_read8(bus, device, function, 0x3D);
+    let subsystem = match header_type & 0x7F {
+        0 => Some(pci_config_read32(bus, device, function, 0x2C)),
+        2 => Some(pci_config_read32(bus, device, function, 0x40)),
+        _ => None,
+    }
+    .map(|ids| [ids as u16, (ids >> 16) as u16]);
 
     let bars = if header_type & 0x7F == 0x00 {
         read_bars(bus, device, function)
@@ -142,6 +150,7 @@ fn probe_function(bus: u8, device: u8, function: u8) -> Option<PciDevice> {
         function,
         vendor_id,
         device_id,
+        subsystem,
         class_code,
         subclass,
         prog_if,

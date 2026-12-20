@@ -1058,15 +1058,66 @@ pub struct UsbInterfaceInfo {
     /// 0 unknown or on demand, 1 bound, 2 unbound, 3 probe failed.
     pub binding: u8,
     pub name: alloc::string::String,
+    /// Cached descriptor details, unavailable on kernels with the original inventory ABI.
+    pub details: Option<UsbInterfaceDetails>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsbEndpointInfo {
+    pub address: u8,
+    pub attributes: u8,
+    /// Raw wMaxPacketSize, including additional transaction bits where applicable.
+    pub max_packet_size: u16,
+    pub interval: u8,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsbInterfaceDetails {
+    /// USB specification and device release numbers in binary-coded decimal.
+    pub usb_version: u16,
+    pub device_revision: u16,
+    /// Raw device descriptor class, subclass and protocol.
+    pub device_class: [u8; 3],
+    /// 1 low, 2 full, 3 high, 4 SuperSpeed.
+    pub speed: u8,
+    pub configurations: u8,
+    pub configuration: u8,
+    /// Advertised endpoint-zero packet size in bytes.
+    pub ep0_packet_size: u16,
+    /// Number of parsed default interfaces in the selected configuration.
+    pub interfaces: u8,
+    /// Number of parsed settings for this interface, including the default.
+    pub alternate_settings: u8,
+    /// Number of endpoints in the default alternate setting.
+    pub endpoints: u8,
+    /// Up to 30 descriptors from the default alternate setting.
+    pub endpoint_descriptors: alloc::vec::Vec<UsbEndpointInfo>,
+}
+
+const USB_EXTENDED_ROW: usize = 200;
+
+/// Lightweight USB class inventory, used by frequently refreshed device views.
 pub fn usb_interfaces() -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
     let mut buf = [0; 64 * 32];
     let count = sysinfo(13, &mut buf) as usize;
-    if count > 64 { return None; }
+    parse_usb_interfaces(&buf, count, 32)
+}
+
+/// Request descriptor details, falling back to class inventory on older kernels.
+pub fn usb_interfaces_with_details() -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
+    let mut buf = alloc::vec![0; 256 * USB_EXTENDED_ROW];
+    let count = sysinfo(18, &mut buf) as usize;
+    if count == u32::MAX as usize {
+        return usb_interfaces();
+    }
+    parse_usb_interfaces(&buf, count, USB_EXTENDED_ROW)
+}
+
+fn parse_usb_interfaces(buf: &[u8], count: usize, stride: usize) -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
+    if count > buf.len() / stride { return None; }
     let mut entries = alloc::vec::Vec::with_capacity(count);
-    for row in buf.chunks_exact(32).take(count) {
-        let name = row[12..].split(|b| *b == 0).next()?;
+    for row in buf.chunks_exact(stride).take(count) {
+        let name = row[12..32].split(|b| *b == 0).next()?;
         entries.push(UsbInterfaceInfo {
             vendor: u16::from_le_bytes([row[0], row[1]]),
             product: u16::from_le_bytes([row[2], row[3]]),
@@ -1076,6 +1127,26 @@ pub fn usb_interfaces() -> Option<alloc::vec::Vec<UsbInterfaceInfo>> {
             class: [row[7], row[8], row[9]],
             controller: row[10], binding: row[11],
             name: core::str::from_utf8(name).ok()?.into(),
+            details: (stride == USB_EXTENDED_ROW).then(|| UsbInterfaceDetails {
+                usb_version: u16::from_le_bytes([row[32], row[33]]),
+                device_revision: u16::from_le_bytes([row[34], row[35]]),
+                device_class: [row[36], row[37], row[38]],
+                speed: row[39],
+                configurations: row[40],
+                configuration: row[41],
+                ep0_packet_size: u16::from_le_bytes([row[42], row[43]]),
+                interfaces: row[44],
+                alternate_settings: row[45],
+                endpoints: row[46],
+                endpoint_descriptors: row[48..].chunks_exact(5)
+                    .take(row[47].min(30) as usize)
+                    .map(|ep| UsbEndpointInfo {
+                        address: ep[0],
+                        attributes: ep[1],
+                        max_packet_size: u16::from_le_bytes([ep[2], ep[3]]),
+                        interval: ep[4],
+                    }).collect(),
+            }),
         });
     }
     Some(entries)
@@ -1092,6 +1163,14 @@ pub struct PciDeviceInfo {
     pub product: u16,
     pub revision: u8,
     pub class: [u8; 3],
+    /// Subsystem vendor and device IDs, when the header supplies them.
+    pub subsystem: Option<[u16; 2]>,
+    /// PCI header type including the multifunction bit.
+    pub header_type: Option<u8>,
+    /// Legacy INTx pin (1=A through 4=D) and firmware interrupt line.
+    /// These describe configuration space, not the current interrupt routing.
+    pub interrupt_pin: Option<u8>,
+    pub interrupt_line: Option<u8>,
     pub binding: u8,
     pub driver: alloc::string::String,
     pub path: alloc::string::String,
@@ -1099,13 +1178,17 @@ pub struct PciDeviceInfo {
 
 /// Query the kernel snapshot without touching PCI configuration space.
 pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
-    const ROW: usize = 80;
-    let count = sysinfo(14, &mut []) as usize;
+    let extended_count = sysinfo(17, &mut []);
+    let (cmd, stride, count) = if extended_count != u32::MAX {
+        (17, 88, extended_count as usize)
+    } else {
+        (14, 80, sysinfo(14, &mut []) as usize)
+    };
     if count > 65536 { return None; }
-    let mut buf = alloc::vec![0; count * ROW];
-    if count != 0 && sysinfo(14, &mut buf) as usize != count { return None; }
+    let mut buf = alloc::vec![0; count * stride];
+    if count != 0 && sysinfo(cmd, &mut buf) as usize != count { return None; }
     let mut devices = alloc::vec::Vec::with_capacity(count);
-    for row in buf.chunks_exact(ROW) {
+    for row in buf.chunks_exact(stride) {
         let field = |s: &[u8]| {
             alloc::string::String::from_utf8_lossy(s.split(|b| *b == 0).next().unwrap_or(&[])).into_owned()
         };
@@ -1114,6 +1197,13 @@ pub fn pci_devices() -> Option<alloc::vec::Vec<PciDeviceInfo>> {
             vendor: u16::from_le_bytes([row[4], row[5]]),
             product: u16::from_le_bytes([row[6], row[7]]),
             class: [row[8], row[9], row[10]], revision: row[11],
+            subsystem: (cmd == 17 && row[83] == 1).then(|| [
+                u16::from_le_bytes([row[84], row[85]]),
+                u16::from_le_bytes([row[86], row[87]]),
+            ]),
+            header_type: (cmd == 17).then(|| row[80]),
+            interrupt_pin: (cmd == 17 && (1..=4).contains(&row[81])).then(|| row[81]),
+            interrupt_line: (cmd == 17 && (1..=4).contains(&row[81]) && row[82] != 0xff).then(|| row[82]),
             driver: field(&row[12..48]), path: field(&row[48..80]),
         });
     }

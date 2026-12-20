@@ -54,6 +54,12 @@ pub struct UsbDevice {
     pub max_packet_size: u16,
     pub vendor_id: u16,
     pub product_id: u16,
+    /// Raw device descriptor identity (class can be zero for composites).
+    pub usb_version: u16,
+    pub device_revision: u16,
+    pub device_class: [u8; 3],
+    /// Raw bMaxPacketSize0 from the full device descriptor.
+    pub ep0_descriptor_size: u8,
     pub class: u8,
     pub subclass: u8,
     pub protocol: u8,
@@ -241,9 +247,12 @@ pub fn media_devices(out: &mut [u8]) -> usize {
 /// Bounded, pointer-free inventory. Each record describes a default USB
 /// interface, including those with no suitable driver. Never touch hardware
 /// or allocate while holding the registry lock.
-pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
+pub(crate) const EXTENDED_INTERFACE_ROW: usize = 200;
+
+pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
     let devices = USB_DEVICES.lock();
-    let mut rows = out.chunks_exact_mut(32);
+    let stride = if extended { EXTENDED_INTERFACE_ROW } else { 32 };
+    let mut rows = out.chunks_exact_mut(stride);
     let mut count = 0;
     for dev in devices.iter() {
         for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
@@ -266,6 +275,43 @@ pub(crate) fn interface_inventory(out: &mut [u8]) -> usize {
                 }]);
             row[11] = iface.binding;
             row[12..12 + name.len()].copy_from_slice(name);
+            if extended {
+                row[32..34].copy_from_slice(&dev.usb_version.to_le_bytes());
+                row[34..36].copy_from_slice(&dev.device_revision.to_le_bytes());
+                row[36..39].copy_from_slice(&dev.device_class);
+                row[39] = match dev.speed {
+                    UsbSpeed::Low => 1,
+                    UsbSpeed::Full => 2,
+                    UsbSpeed::High => 3,
+                    UsbSpeed::Super => 4,
+                };
+                row[40] = dev.num_configs;
+                row[41] = dev.config_raw.get(5).copied().unwrap_or(0);
+                // SuperSpeed uses an exponent, while earlier USB versions
+                // encode packet size directly in the descriptor.
+                let ep0_size = match dev.speed {
+                    UsbSpeed::Super => 1u16.checked_shl(u32::from(dev.ep0_descriptor_size)).unwrap_or(0),
+                    _ => u16::from(dev.ep0_descriptor_size),
+                };
+                row[42..44].copy_from_slice(&ep0_size.to_le_bytes());
+                row[44] = dev.interfaces.iter()
+                    .filter(|i| i.alternate == 0).count().min(255) as u8;
+                row[45] = dev.interfaces.iter()
+                    .filter(|i| i.number == iface.number).count().min(255) as u8;
+                row[46] = iface.endpoints.len().min(255) as u8;
+                // A USB alternate setting can address at most 30 non-control
+                // endpoints (number 1..15 in each direction).
+                let exported = iface.endpoints.len().min(30);
+                row[47] = exported as u8;
+                for (dst, ep) in row[48..].chunks_exact_mut(5)
+                    .zip(iface.endpoints.iter().take(exported))
+                {
+                    dst[0] = ep.address;
+                    dst[1] = ep.attributes;
+                    dst[2..4].copy_from_slice(&ep.max_packet_size.to_le_bytes());
+                    dst[4] = ep.interval;
+                }
+            }
             count += 1;
         }
     }
