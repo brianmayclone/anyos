@@ -1482,6 +1482,7 @@ impl WebView {
     /// Returns true when layout/paint changed.
     pub fn finish_js_execution_state(&mut self, mut state: JsExecutionState) -> bool {
         self.js_runtime = state.runtime;
+        self.js_runtime.intersection_scroll(self.last_render_scroll_y);
         let mut changed = false;
         if !self.js_runtime.mutations.is_empty() {
             self.flush_pending_mutations(&mut state.dom);
@@ -2046,7 +2047,7 @@ impl WebView {
 
         // ── 1. Advance JS timers (setTimeout / setInterval / requestAnimationFrame). ──
         // Short-circuits internally when no timers exist (zero allocation).
-        if run_js_timers && !self.js_runtime.timers.is_empty() {
+        if run_js_timers && self.js_runtime.has_pending_js_work() {
             let quiet_throttled = self.js_quiet_timer_ticks >= JS_QUIET_TIMER_TICKS_BEFORE_THROTTLE
                 && !self.has_animation_frame_callbacks();
             let mut timer_delta_ms = delta_ms;
@@ -2182,6 +2183,7 @@ impl WebView {
     /// present.  Cache-miss tiles are rasterized incrementally (max 2 per
     /// call).  Returns `true` if there are still pending tiles.
     fn render_viewport(&mut self, scroll_y: i32, scrolling: bool) -> bool {
+        self.js_runtime.intersection_scroll(scroll_y);
         // The display list is stored in the renderer — no layout_root needed
         // for scroll rendering.  We still pass root for API compatibility but
         // render_scroll ignores it (uses the display list instead).

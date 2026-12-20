@@ -25,6 +25,7 @@ mod storage;
 mod transport;
 pub mod websocket;
 mod window;
+mod intersection;
 mod xhr;
 mod xhr_async;
 pub use xhr_async::XhrJob;
@@ -711,6 +712,7 @@ struct DomBridge {
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
+    intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
@@ -1612,6 +1614,7 @@ pub struct JsRuntime {
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
+    intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
@@ -1720,6 +1723,7 @@ fn js_exception_summary(exc: &JsValue) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
+    fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
 }
 
@@ -1733,14 +1737,17 @@ impl JsRuntime {
     /// owned by the UI and can be replaced while a script is running.
     pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
-        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, out: &mut [Option<[i32; 4]>]) {
+        self.intersections.borrow_mut().invalidate();
+        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry) {
+            let fixed = fixed || b.is_fixed;
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
-            if let Some(slot) = b.node_id.and_then(|id| out.get_mut(id)) {
-                slot.get_or_insert([x, y, b.width.max(0), b.height.max(0)]);
+            if let Some(id) = b.node_id.filter(|&id| id < out.rects.len() && out.rects[id].is_none()) {
+                out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
+                out.fixed[id] = fixed;
             }
             for child in &b.children {
-                visit(child, x, y, out);
+                visit(child, x.saturating_sub(b.scroll_left), y.saturating_sub(b.scroll_top), fixed, out);
             }
         }
         let snapshot = Arc::make_mut(&mut self.geometry);
@@ -1749,7 +1756,9 @@ impl JsRuntime {
         let out = &mut snapshot.rects;
         out.clear();
         out.resize(node_count, None);
-        visit(root, 0, 0, out);
+        snapshot.fixed.clear();
+        snapshot.fixed.resize(node_count, false);
+        visit(root, 0, 0, false, snapshot);
     }
 
     pub fn push_console_line(&mut self, msg: String) {
@@ -1805,6 +1814,7 @@ impl JsRuntime {
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             history: Rc::default(),
+            intersections: Rc::default(),
             observers: Rc::default(),
             canvases: Rc::default(),
             element_wrappers: BTreeMap::new(),
@@ -1847,6 +1857,7 @@ impl JsRuntime {
         }
         self.viewport_width = w;
         self.viewport_height = h;
+        self.intersections.borrow_mut().invalidate();
         if !self.native_api_initialized {
             return;
         }
@@ -2083,6 +2094,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -2769,6 +2781,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -2866,6 +2879,7 @@ impl JsRuntime {
         self.video_events.clear();
         self.media.borrow_mut().reset();
         self.history = Rc::default();
+        self.intersections = Rc::default();
         self.observers = Rc::default();
         self.image_events.clear();
         self.image_outcomes.clear();
@@ -3543,6 +3557,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -3716,7 +3731,7 @@ impl JsRuntime {
     }
 
     pub fn has_pending_js_work(&self) -> bool {
-        self.xhr_queue().is_some_and(|queue| queue.pending())
+        self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
             || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
     }
@@ -3745,6 +3760,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -3896,6 +3912,12 @@ impl JsRuntime {
                 fired += 1;
             }
         }
+        if fired < max_callbacks && self.intersections.borrow().dirty {
+            let viewport = [self.viewport_width, self.viewport_height];
+            let time = self.total_elapsed_ms;
+            self.run_with_dom(dom, |engine| intersection::sample(engine.vm(), viewport, time));
+            fired += 1;
+        }
         if self.window_load_pending && fired < max_callbacks {
             self.fire_window_load(dom);
             fired += 1;
@@ -3960,6 +3982,7 @@ impl JsRuntime {
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
                     history: self.history.clone(),
+                    intersections: self.intersections.clone(),
                     observers: self.observers.clone(),
                     canvases: self.canvases.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -4112,7 +4135,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() {
+        if self.intersections.borrow().dirty || self.window_load_pending || !self.video_events.is_empty() || !self.image_events.is_empty() {
             return Some(0);
         }
         self.timers
