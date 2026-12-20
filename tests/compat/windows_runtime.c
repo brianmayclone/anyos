@@ -522,6 +522,19 @@ void test_runtime(void) {
         {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryInfoKeyW"},
         {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryValueExW"},
         {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegSetValueExW"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetTokenInformation"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "AllocateAndInitializeSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "CopySid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "CreateWellKnownSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "EqualSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "FreeSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetLengthSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetSidSubAuthority"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "GetSidSubAuthorityCount"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "InitializeAcl"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "IsValidSid"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "MakeSelfRelativeSD"},
+        {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "RevertToSelf"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);
