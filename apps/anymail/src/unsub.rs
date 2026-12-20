@@ -89,7 +89,7 @@ fn run(account_idx: usize, targets: &Targets) {
         }
     }
     if let Some(url) = &targets.web {
-        anyos_std::process::launch_app("/Applications/Surf.app", url);
+        anyos_std::process::launch_app("/Applications/Surf.app", &anyos_std::format!("Surf {}", url));
         set_status(t("Unsubscribe page opened in the browser."));
     }
 }

@@ -346,7 +346,7 @@ fn run_login(email: &str) -> Result<Grant, String> {
         challenge,
         percent_encode(email)
     );
-    anyos_std::process::launch_app("/Applications/Surf.app", &url);
+    anyos_std::process::launch_app("/Applications/Surf.app", &format!("Surf {}", url));
     let result = wait_for_redirect(listener, &state);
     anyos_std::net::tcp_close(listener);
     let code = result?;
