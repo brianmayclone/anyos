@@ -357,7 +357,7 @@ int WIN(GetThreadPreferredUILanguages, 16)
 GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
     if (!count || !size || (!out && *size)) { SetLastError(87); return 0; }
     u32 filter = flags & ~12u;
-    if ((flags & 12) == 12 || (filter && filter != 0x20 && filter != 0x40)) {
+    if ((flags & 12) == 12 || (filter && filter != 0x20 && filter != 0x30 && filter != 0x40)) {
         SetLastError(1004);
         return 0;
     }
@@ -376,18 +376,43 @@ GetThreadPreferredUILanguages(u32 flags, u32 *count, u16 *out, u32 *size) {
             if (i == n && fallback[j]) indices[n++] = fallback[j];
         }
     }
-    u32 stride = flags & 4 ? 5 : 6, capacity = *size;
-    *count = n;
-    *size = n ? n * stride + 1 : 2;
-    if (!out) return 1;
-    if (capacity < *size) { SetLastError(122); return 0; }
-    out[0] = 0;
+    // MUI_UI_FALLBACK merges both fallback lists and adds each locale's
+    // neutral parent once. A list can hold five thread preferences plus
+    // the user and system defaults, each followed by one parent.
+    u16 ids[14];
+    u32 total = 0, need = n ? 1 : 2;
     for (u32 i = 0; i < n; ++i) {
-        u32 copied, length = stride + 1;
-        if (!preferred(locales[indices[i]].id, flags & 12, &copied, out + i * stride, &length))
-            return 0;
+        u16 id = locales[indices[i]].id;
+        ids[total++] = id;
+        need += flags & 4 ? 5 : 6;
+        if (filter == 0x30) {
+            u16 parent = id & 0x3ff;
+            u32 j = 0;
+            while (j < total && ids[j] != parent) ++j;
+            if (j == total) {
+                ids[total++] = parent;
+                need += flags & 4 ? 5 : 3;
+            }
+        }
     }
-    out[*size - 1] = 0;
+    u32 capacity = *size;
+    *count = total;
+    *size = need;
+    if (!out) return 1;
+    if (capacity < need) { SetLastError(122); return 0; }
+    out[0] = 0;
+    for (u32 i = 0; i < total; ++i) {
+        if (flags & 4) {
+            u32 copied, length = 6;
+            if (!preferred(ids[i], 4, &copied, out, &length)) return 0;
+            out += 5;
+        } else {
+            int length = LCIDToLocaleName(ids[i], out, ids[i] < 0x400 ? 3 : 6, 0x08000000);
+            if (!length) return 0;
+            out += length;
+        }
+    }
+    out[total ? 0 : 1] = 0;
     return 1;
 }
 #endif

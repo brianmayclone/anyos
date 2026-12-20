@@ -47,6 +47,24 @@ static void test_thread_languages(void) {
     if (!SetThreadPreferredUILanguages(8, L"de-DE\0fr-FR\0de-DE\0", &count) || count != 2 ||
         !GetThreadPreferredUILanguages(0x44, &count, NULL, &cap) || count != 2 || cap != 11)
         ExitProcess(233);
+    // Combined system and user fallback returns variable-length neutral
+    // language names. The buffer must include the final extra NUL.
+    unsigned need = 0;
+    if (GetThreadPreferredUILanguages(0x18, &count, NULL, &need) ||
+        GetThreadPreferredUILanguages(0x78, &count, NULL, &need) ||
+        !GetThreadPreferredUILanguages(0x38, &count, NULL, &need) || count != 6 || need != 28)
+        ExitProcess(2361);
+    out[0] = 'X';
+    --need;
+    if (GetThreadPreferredUILanguages(0x38, &count, out, &need) || need != 28 || out[0] != 'X' ||
+        !GetThreadPreferredUILanguages(0x38, &count, out, &need))
+        ExitProcess(2362);
+    for (unsigned i = 0; i < need; i++)
+        if (out[i] != L"de-DE\0de\0fr-FR\0fr\0en-US\0en\0"[i]) ExitProcess(2363);
+    need = 32;
+    if (!GetThreadPreferredUILanguages(0x34, &count, out, &need) || count != 6 || need != 31 ||
+        out[6] != '0' || out[8] != '7' || out[28] != '9' || out[29] || out[30])
+        ExitProcess(2364);
     uintptr_t thread = CreateThread(NULL, 0, mui_worker, NULL, 0, &id);
     if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
         code || !CloseHandle(thread)) ExitProcess(234);
