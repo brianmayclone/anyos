@@ -186,7 +186,9 @@ typedef struct {
     U (API *add)(void *);
     U (API *release)(void *);
     U (API *parse)(void *, void *, void *, const uint16_t *, U *, uint16_t **, U *);
-    void *unneeded[3];
+    void *enumerate;
+    U (API *bind)(void *, uint16_t *, void *, const B *, void **);
+    void *storage;
     U (API *compare)(void *, uintptr_t, uint16_t *, uint16_t *);
     void *view;
     U (API *attributes)(void *, U, uint16_t **, U *);
@@ -194,6 +196,7 @@ typedef struct {
     U (API *display)(void *, uint16_t *, U, ShellString *);
 } Desktop;
 IMPORT SHGetDesktopFolder(Desktop ***);
+IMPORT SHBindToParent(const uint16_t *, const B *, Desktop ***, uint16_t **);
 __declspec(dllimport) uint16_t *API ILCombine(const void *, const void *);
 __declspec(dllimport) uint16_t *API ILClone(const void *);
 __declspec(dllimport) uint16_t *API ILFindLastID(const void *);
@@ -255,6 +258,31 @@ static U test_desktop(const uint16_t *path) {
     U attrs = 0x60000000, used;
     if ((*d)->parse(d, NULL, NULL, path, &used, &list, &attrs) || !list ||
         attrs != 0x40000000 || !used || path[used]) return 93;
+    Desktop **parent;
+    uint16_t *last, *relative;
+    if (SHBindToParent(list, folder, &parent, &last) || last != ILFindLastID(list)) return 113;
+    ShellString full;
+    if ((*parent)->display(parent, last, 0x8000, &full) || full.type || !full.text) return 114;
+    for (U i = 0; i <= used; ++i) if (path[i] != full.text[i]) return 115;
+    CoTaskMemFree(full.text);
+    U count;
+    attrs = 0x60000000;
+    if ((*parent)->parse(parent, NULL, NULL, L"kernel32.dll", &count, &relative, &attrs) ||
+        count != 12 || attrs != 0x40000000 || (*parent)->compare(parent, 0, last, relative))
+        return 116;
+    ILFree(relative);
+    if (!(*parent)->bind(parent, last, NULL, folder, &other) || other ||
+        !(*parent)->parse(parent, NULL, NULL, L"..", NULL, &relative, NULL) || relative)
+        return 117;
+    (*parent)->release(parent);
+    uint16_t *dir = ILCreateFromPathW(L"C:\\Windows");
+    if (!dir || (*d)->bind(d, dir, NULL, folder, (void **)&parent)) return 118;
+    ILFree(dir);
+    attrs = 0x60000000;
+    if ((*parent)->parse(parent, NULL, NULL, L"System32\\kernel32.dll", NULL, &relative, NULL) ||
+        (*parent)->attributes(parent, 1, &relative, &attrs) || attrs != 0x40000000) return 119;
+    ILFree(relative);
+    (*parent)->release(parent);
     U code = test_combine(path, list);
     if (code) return code;
     attrs = 0x60000000;

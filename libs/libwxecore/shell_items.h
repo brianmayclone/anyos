@@ -210,13 +210,17 @@ GetCurrentProcessExplicitAppUserModelID(uint16_t **out) {
 typedef struct {
     const void *const *vt;
     uint32_t refs;
+    ItemList base; // Absolute folder, NULL for the virtual desktop.
 } DesktopFolder;
 static uint32_t API desktop_add(DesktopFolder *self) {
     return __atomic_add_fetch(&self->refs, 1, __ATOMIC_RELAXED);
 }
 static uint32_t API desktop_release(DesktopFolder *self) {
     uint32_t refs = __atomic_sub_fetch(&self->refs, 1, __ATOMIC_ACQ_REL);
-    if (!refs) CoTaskMemFree(self);
+    if (!refs) {
+        ILFree(self->base);
+        CoTaskMemFree(self);
+    }
     return refs;
 }
 static uint32_t API desktop_query(DesktopFolder *self, const Guid *iid, void **out) {
@@ -232,23 +236,63 @@ static uint32_t API desktop_query(DesktopFolder *self, const Guid *iid, void **o
 }
 static uint32_t API desktop_parse(DesktopFolder *self, uintptr_t owner, void *ctx,
         const uint16_t *name, uint32_t *eaten, ItemList *out, uint32_t *attrs) {
-    (void)self; (void)owner;
+    (void)owner;
     if (eaten) *eaten = 0;
-    uint32_t hr = SHParseDisplayName(name, ctx, out, attrs ? *attrs : 0, attrs);
-    if (!hr && eaten) while (name[*eaten]) ++*eaten;
-    return hr;
+    uint32_t mask = attrs ? *attrs : 0;
+    if (attrs) *attrs = 0;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!name || !*name) return INVALID_ARG;
+    uint16_t full[ITEM_LIMIT];
+    size_t prefix = 0;
+    if (self->base) {
+        if (!SHGetPathFromIDListW(self->base, full) || !item_bytes((uint8_t *)self->base, &prefix, NULL))
+            return INVALID_ARG;
+        unsigned n = 0;
+        while (full[n]) ++n;
+        if (full[n-1] != '\\') full[n++] = '\\';
+        for (unsigned i = 0; ; ++i) {
+            if (n >= ITEM_LIMIT) return 0x800700ceu;
+            if (!(full[n++] = name[i])) break;
+        }
+    }
+    uint32_t hr = SHParseDisplayName(self->base ? full : name, ctx, out, mask, attrs);
+    if (hr) return hr;
+    if (prefix) {
+        ItemList relative = ILClone((uint8_t *)*out + prefix);
+        ILFree(*out);
+        *out = relative;
+        if (!relative) return 0x8007000eu;
+    }
+    if (eaten) while (name[*eaten]) ++*eaten;
+    return 0;
+}
+static int desktop_path(DesktopFolder *self, const uint16_t *list, uint16_t *path) {
+    if (!list) return 0;
+    if (!self->base) return SHGetPathFromIDListW(list, path);
+    ItemList full = ILCombine(self->base, list);
+    int ok = SHGetPathFromIDListW(full, path);
+    ILFree(full);
+    return ok;
 }
 static uint32_t API desktop_attributes(DesktopFolder *self, uint32_t count,
         const ItemList *lists, uint32_t *attrs) {
-    (void)self;
     if (!attrs) return BAD_PTR;
     uint32_t mask = *attrs;
     *attrs = 0;
     if (count && !lists) return INVALID_ARG;
-    if (!count) mask &= 0x20000000u;
+    if (!count) {
+        if (self->base) {
+            uint16_t path[ITEM_LIMIT];
+            if (!SHGetPathFromIDListW(self->base, path)) return INVALID_ARG;
+            uint32_t flags = GetFileAttributesW(path);
+            if (flags == UINT32_MAX) return 0x80070002u;
+            mask &= item_attributes(flags);
+        } else mask &= 0x20000000u;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         uint16_t path[ITEM_LIMIT];
-        if (!SHGetPathFromIDListW(lists[i], path)) return INVALID_ARG;
+        if (!desktop_path(self, lists[i], path)) return INVALID_ARG;
         uint32_t flags = GetFileAttributesW(path);
         if (flags == UINT32_MAX) return 0x80070002u;
         mask &= item_attributes(flags);
@@ -259,12 +303,11 @@ static uint32_t API desktop_attributes(DesktopFolder *self, uint32_t count,
 typedef struct { uint32_t type; uint16_t *text; } ShellString;
 static uint32_t API desktop_display(DesktopFolder *self, const uint16_t *list,
         uint32_t flags, ShellString *out) {
-    (void)self;
     if (!out) return BAD_PTR;
     out->type = 0; // STRRET_WSTR
     out->text = NULL;
     uint16_t path[ITEM_LIMIT];
-    if (!SHGetPathFromIDListW(list, path)) return INVALID_ARG;
+    if (!desktop_path(self, list, path)) return INVALID_ARG;
     unsigned start = 0, end = 0;
     while (path[end]) {
         if (path[end] == '\\' && path[end+1] && ((flags & 1) || !(flags & 0x8000)))
@@ -284,15 +327,33 @@ static uint32_t API desktop_enum(DesktopFolder *self, uintptr_t owner, uint32_t 
 }
 static uint32_t API desktop_bind(DesktopFolder *self, ItemList list, void *ctx,
         const Guid *iid, void **out) {
+    (void)ctx;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    uint16_t path[ITEM_LIMIT];
+    if (!desktop_path(self, list, path)) return INVALID_ARG;
+    uint32_t flags = GetFileAttributesW(path);
+    if (flags == UINT32_MAX) return 0x80070002u;
+    if (!(flags & 16)) return 0x8007010bu;
+    DesktopFolder *folder = CoTaskMemAlloc(sizeof *folder);
+    if (!folder) return 0x8007000eu;
+    folder->vt = self->vt;
+    folder->refs = 1;
+    folder->base = ILCombine(self->base, list);
+    uint32_t hr = folder->base ? desktop_query(folder, iid, out) : 0x8007000eu;
+    desktop_release(folder);
+    return hr;
+}
+static uint32_t API desktop_storage(DesktopFolder *self, ItemList list, void *ctx,
+        const Guid *iid, void **out) {
     (void)self; (void)list; (void)ctx; (void)iid;
     if (out) *out = NULL;
     return NOT_IMPL;
 }
 static uint32_t API desktop_compare(DesktopFolder *self, uintptr_t sort, ItemList a, ItemList b) {
-    (void)self;
     if (sort & 0xffff) return INVALID_ARG;
     uint16_t first[ITEM_LIMIT], second[ITEM_LIMIT];
-    if (!SHGetPathFromIDListW(a, first) || !SHGetPathFromIDListW(b, second)) return INVALID_ARG;
+    if (!desktop_path(self, a, first) || !desktop_path(self, b, second)) return INVALID_ARG;
     for (unsigned i = 0; ; ++i) {
         uint16_t x = first[i], y = second[i];
         if (x >= 'A' && x <= 'Z') x += 32;
@@ -320,13 +381,40 @@ static uint32_t API desktop_rename(DesktopFolder *self, uintptr_t owner, ItemLis
 uint32_t WIN(SHGetDesktopFolder, 4) SHGetDesktopFolder(DesktopFolder **out) {
     static const void *const vt[] = {
         desktop_query, desktop_add, desktop_release, desktop_parse, desktop_enum,
-        desktop_bind, desktop_bind, desktop_compare, desktop_view, desktop_attributes,
+        desktop_bind, desktop_storage, desktop_compare, desktop_view, desktop_attributes,
         desktop_ui, desktop_display, desktop_rename
     };
     if (!out) return BAD_PTR;
     *out = CoTaskMemAlloc(sizeof **out);
     if (!*out) return 0x8007000eu;
+    (*out)->base = NULL;
     (*out)->vt = vt;
     (*out)->refs = 1;
     return 0;
+}
+
+uint32_t WIN(SHBindToParent, 16)
+SHBindToParent(const uint16_t *list, const Guid *iid, void **out, const uint16_t **child) {
+    if (child) *child = NULL;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    const uint16_t *last = ILFindLastID((const uint8_t *)list);
+    if (!last || !(((const uint8_t *)last)[0] | ((const uint8_t *)last)[1])) return INVALID_ARG;
+    DesktopFolder *desktop;
+    uint32_t hr = SHGetDesktopFolder(&desktop);
+    if (hr) return hr;
+    if (last == list) {
+        hr = desktop_query(desktop, iid, out);
+    } else {
+        ItemList parent = ILClone(list);
+        if (!parent) hr = 0x8007000eu;
+        else {
+            ILRemoveLastID(parent);
+            hr = desktop_bind(desktop, parent, NULL, iid, out);
+            ILFree(parent);
+        }
+    }
+    desktop_release(desktop);
+    if (!hr && child) *child = last; // borrowed from the input list
+    return hr;
 }
