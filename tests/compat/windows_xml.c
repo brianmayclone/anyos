@@ -819,6 +819,21 @@ static int schema_test(Dom *doc) {
                   L"targetNamespace='urn:example'><xs:element name='bag' minOccurs='3' maxOccurs='1'/>"
                   L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80070057)
         return 117;
+    // A caller can use an empty collection key for a schema that declares
+    // a target namespace. Instance matching must still use that namespace.
+    W *empty = SysAllocString(L"");
+    if (!empty || !parse_is(doc, L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' "
+                  L"targetNamespace='urn:other'><xs:element name='ok' type='xs:boolean'/>"
+                  L"</xs:schema>", 1) || SLOT(cache, 7, W *, Value)(cache, uri, src) != 0x80070057 ||
+        SLOT(cache, 7, W *, Value)(cache, empty, src) || lookup(cache, 8, L"", &copy) || !copy)
+        return 118;
+    release(copy);
+    if (!parse_is(doc, L"<ok xmlns='urn:other'>true</ok>", 1) || !validation_is(doc, 0) ||
+        !parse_is(doc, L"<ok xmlns='urn:other'>invalid</ok>", 1) || !validation_is(doc, 1) ||
+        !parse_is(doc, L"<ok>true</ok>", 1) || !validation_is(doc, 1) ||
+        SLOT(cache, 9, W *)(cache, empty))
+        return 119;
+    SysFreeString(empty);
     if (SLOT(doc, 78, Value)(doc, ((Value){.type = 1})) ||
         SLOT(cache, 9, W *)(cache, uri) || lookup(cache, 8, L"urn:example", &copy) != 1 ||
         copy || SLOT(cache, 10, U *)(cache, &n) || n || release(cache))

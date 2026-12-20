@@ -145,13 +145,17 @@ static u32 schema_store(Object *o, XmlSlice key, XmlTree *tree) {
     if (!tree || !tree->root || !XS_TAG(tree->nodes, tree->root, "schema"))
         return INVALID;
     XmlSlice uri = xs_attr(tree->nodes, tree->root, L"targetNamespace");
-    if (!xml_equal(key, uri))
+    // An empty collection key does not erase the schema's declared
+    // target namespace. Reject conflicting explicit namespaces.
+    if (key.len && !xml_equal(key, uri))
         return INVALID;
     if (o->validate) {
         u32 hr = check_schema(tree);
         if (hr)
             return hr;
     }
+    if (!key.len)
+        uri = (XmlSlice){0};
     SchemaEntry **slot = schema_slot(o, uri);
     if (!*slot) {
         if (o->count >= 256)
@@ -623,11 +627,12 @@ static u32 xs_validate(Object *cache, XmlTree *tree) {
         }
         const XmlNode *n = e->tree->nodes;
         u32 root = e->tree->root;
+        XmlSlice target = xs_attr(n, root, L"targetNamespace");
         for (u32 d = xs_next(n, n[root].first); d; d = xs_next(n, n[d].next)) {
             if (!XS_TAG(n, d, "element") ||
-                !expanded_equal(tree->nodes, tree->root, xs_attr(n, d, L"name"), e->uri))
+                !expanded_equal(tree->nodes, tree->root, xs_attr(n, d, L"name"), target))
                 continue;
-            Validation v = {tree->nodes, n, root, 1000000, e->uri};
+            Validation v = {tree->nodes, n, root, 1000000, target};
             return xs_element(&v, d, tree->root, 0);
         }
     }
