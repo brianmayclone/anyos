@@ -30,6 +30,31 @@ fn status_error(status: u32) -> u32 {
     }
 }
 
+// Windows exposes a DWORD byte count, whereas native read/write return
+// errors in the same word and cap each user copy. Split only disk requests,
+// under the caller's single position guard and completion record. Test for
+// native errors per chunk so a large successful total is never a sentinel.
+fn transfer_bytes(fd: u32, buffer: u64, len: u32, write: bool) -> Result<u32, ()> {
+    let mut total = 0;
+    while total < len {
+        let chunk = (len - total).min(MAX_NT_IO_COPY);
+        let at = buffer + u64::from(total);
+        let n = if write {
+            handlers::sys_write(fd, at, chunk)
+        } else {
+            handlers::sys_read(fd, at, chunk)
+        };
+        if is_syscall_error(n) || n > chunk {
+            return if total == 0 { Err(()) } else { Ok(total) };
+        }
+        total += n;
+        if n < chunk {
+            break;
+        }
+    }
+    Ok(total)
+}
+
 pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     let (buffer, len, count) = (regs.rdx, regs.r8 as u32, regs.r9);
     if count != 0 && !write_user_u32(count, 0) {
@@ -41,25 +66,31 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     let Some(fd) = map_fd_handle(regs.r10) else {
         return fail(6);
     };
-    if len > MAX_NT_IO_COPY || (len != 0 && buffer == 0) {
+    if len != 0 && buffer == 0 {
         return fail(87);
     }
     let state = sharing::io(fd);
     if write && state.as_ref().is_some_and(|s| !s.can_write) {
         return fail(5);
     }
-    let perform = || {
-        if write {
-            handlers::sys_write(fd, buffer, len)
-        } else {
-            handlers::sys_read(fd, buffer, len)
+    if len > MAX_NT_IO_COPY {
+        if state.is_none() || files::regular_file(fd).is_none() {
+            return fail(87);
         }
-    };
+        if !helpers::is_valid_user_ptr(buffer, u64::from(len)) {
+            return fail(998);
+        }
+    }
     if ov == 0 {
         if state.as_ref().is_some_and(|s| s.overlapped) {
             return fail(87);
         }
         let _guard = state.as_ref().map(|s| s.position.lock());
+        if len > MAX_NT_IO_COPY && !state.as_ref().is_some_and(|s| {
+            sharing::io(fd).is_some_and(|current| alloc::sync::Arc::ptr_eq(&current, s))
+        }) {
+            return fail(6);
+        }
         if let Some(state) = state.as_ref().filter(|s| s.has_ranges()) {
             let Some(id) = files::regular_file(fd) else { return fail(6) };
             let append = write && crate::fs::vfs::get_fd_flags(id).is_ok_and(|f| f.append);
@@ -69,10 +100,9 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
                 }
             }
         }
-        let n = perform();
-        if is_syscall_error(n) {
+        let Ok(n) = transfer_bytes(fd, buffer, len, write) else {
             return fail(6);
-        }
+        };
         return if count == 0 || write_user_u32(count, n) {
             1
         } else {
@@ -131,13 +161,10 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     } else if seek.is_err() {
         (STATUS_INVALID_PARAMETER, 0)
     } else {
-        let n = perform();
-        if is_syscall_error(n) {
-            (IO_DEVICE_ERROR, 0)
-        } else if !write && len != 0 && n == 0 && state.overlapped {
-            (END_OF_FILE, 0)
-        } else {
-            (STATUS_SUCCESS, n)
+        match transfer_bytes(fd, buffer, len, write) {
+            Err(()) => (IO_DEVICE_ERROR, 0),
+            Ok(0) if !write && len != 0 && state.overlapped => (END_OF_FILE, 0),
+            Ok(n) => (STATUS_SUCCESS, n),
         }
     };
     if state.overlapped && lseek(id, old as i64, 0).is_err() {
