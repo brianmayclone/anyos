@@ -1065,6 +1065,7 @@ fn build_export_section(
                 "ILCombine" => 25,
                 "ILFree" => 155,
                 "SHCreateDirectory" => 165,
+                "IsUserAnAdmin" => 680,
                 _ => 4096 + idx,
             } - 1;
         }

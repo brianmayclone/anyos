@@ -1034,3 +1034,10 @@ int WIN(GetUserProfileDirectoryW, 12) GetUserProfileDirectoryW(uintptr_t handle,
     return 1;
 }
 #endif
+
+int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
+    u32 admins[4];
+    int member = 0;
+    sid(admins, 5, 32, 544);
+    return CheckTokenMembership(0, (const u8 *)admins, &member) && member;
+}

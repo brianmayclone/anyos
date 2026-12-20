@@ -977,6 +977,7 @@ shell32.dll!ILCloneFirst=forward:wxegdi.dll!ILCloneFirst
 shell32.dll!ILCreateFromPathW=forward:wxegdi.dll!ILCreateFromPathW
 shell32.dll!ILFree=forward:wxegdi.dll!ILFree
 shell32.dll!SHCreateDirectory=forward:wxegdi.dll!SHCreateDirectory
+shell32.dll!IsUserAnAdmin=forward:wxegdi.dll!IsUserAnAdmin
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
 shell32.dll!ShellExecuteExW=forward:wxegdi.dll!ShellExecuteExW
 shell32.dll!ShellExecuteExA=forward:wxegdi.dll!ShellExecuteExA

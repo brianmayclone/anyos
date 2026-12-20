@@ -181,6 +181,7 @@ IMPORT int OpenProcessToken(uintptr_t, unsigned, uintptr_t *);
 IMPORT int OpenThreadToken(uintptr_t, unsigned, int, uintptr_t *);
 IMPORT int GetTokenInformation(uintptr_t, unsigned, void *, unsigned, unsigned *);
 IMPORT int DuplicateToken(uintptr_t, unsigned, uintptr_t *);
+IMPORT int IsUserAnAdmin(void);
 IMPORT int CheckTokenMembership(uintptr_t, const void *, int *);
 IMPORT unsigned GetLengthSid(const void *);
 IMPORT int IsValidSid(const void *);
@@ -206,6 +207,7 @@ static void test_tokens(void) {
         GetLengthSid(d + 4) != 16 || d[6] != 1)
         ExitProcess(204);
     unsigned uid = d[7];
+    if (IsUserAnAdmin() != (uid == 0)) ExitProcess(204);
     if (GetTokenInformation(UINTPTR_MAX - 3, 25, NULL, 0, &needed) || needed != 28 ||
         GetLastError() != 122 || !GetTokenInformation(token, 25, &info, 28, &needed) ||
         info.pointers[0] != (uintptr_t)(d + 4) || d[2] != 0x60 ||

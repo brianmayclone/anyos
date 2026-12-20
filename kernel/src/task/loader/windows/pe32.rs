@@ -214,6 +214,8 @@ fn link(
                 exports.get("LoadIconWithScaleDown").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
+            } else if dll == "shell32.dll" && raw == 0x8000_02a8 {
+                exports.get("IsUserAnAdmin").copied()
             } else if dll == "shlwapi.dll" && raw == 0x8000_00db {
                 exports.get("QISearch").copied()
             } else if dll == "oleaut32.dll" {

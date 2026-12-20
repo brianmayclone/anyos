@@ -1197,6 +1197,7 @@ API u32 K32GetModuleFileNameExW(u32, u32, uint16_t *, u32);
 API int GetSystemPowerStatus(u32 *);
 API void GetSystemTimePreciseAsFileTime(uint64_t *);
 API int CreateWellKnownSid(u32, const void *, void *, u32 *);
+API int IsUserAnAdmin(void);
 API int CheckTokenMembership(u32, const void *, int *);
 API int RevertToSelf(void);
 API int OpenThreadToken(u32, u32, int, u32 *);
@@ -1493,6 +1494,7 @@ static int status_test(void) {
            buf[0] == 'C' && buf[3] == 'P' && !OpenThreadToken(~1u, 8, 0, &h) && GetLastError() == 1008 &&
            RevertToSelf() && !CreateWellKnownSid(26, 0, 0, &n) && GetLastError() == 122 && n == 16 &&
            CreateWellKnownSid(26, 0, sid, &n) && sid[2] == 32 && sid[3] == 544 &&
+           CheckTokenMembership(0, sid, &member) && IsUserAnAdmin() == member &&
            CreateWellKnownSid(1, 0, sid, &n) && n == 12 && CheckTokenMembership(0, sid, &member) && member;
 }
 API int GetUserGeoID(u32);
