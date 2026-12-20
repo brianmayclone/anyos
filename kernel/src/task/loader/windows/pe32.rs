@@ -35,13 +35,15 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
 }
 
 fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &'static str> {
-    // Preserve fixed images when possible. Windows' usual 4 MiB EXE base
-    // falls below the anyOS user load floor, so those images need fixups.
+    // WXE starts in a fresh page directory without a low identity map.
+    // inspect_pe already enforces a 64 KiB null guard and image alignment.
+    // A non-relocatable main EXE may occupy the remaining low interval,
+    // keeping the shared DLIB area and the existing DLL policy intact.
     let can_move = info.reloc_rva != 0 && info.reloc_size != 0;
     if !can_move {
-        if info.image_base < PROGRAM_LOAD_ADDR
-            || info.image_base + info.size_of_image as u64 > RUNTIME
-        {
+        let end = info.image_base + info.size_of_image as u64;
+        let low_exe = !info.is_dll && end <= crate::memory::user_vmap::DLIB_REGION_START;
+        if (!low_exe && info.image_base < PROGRAM_LOAD_ADDR) || end > RUNTIME {
             return Err("wxe: PE32 preferred base unavailable and no relocations");
         }
         return Ok(());
@@ -625,7 +627,8 @@ pub(super) fn load(
     );
     Ok(super::super::LoadResult {
         entry: RUNTIME + rt.entry_rva as u64,
-        brk: align_up(info.image_base + info.size_of_image as u64, PAGE_SIZE),
+        brk: align_up(info.image_base + info.size_of_image as u64, PAGE_SIZE)
+            .max(PROGRAM_LOAD_ADDR),
         user_pages: pages,
         stack_top: stack - 4,
     })

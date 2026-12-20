@@ -16,5 +16,9 @@ else
 fi
 clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_strings32.c" -o "$work/strings.obj"
-lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+flags=()
+if [[ ${2:-x86} == fixed32 ]]; then
+    flags=(/fixed /base:0x400000)
+fi
+lld-link "${flags[@]}" /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
     "$work/strings.obj" "$work/kernel32.lib"

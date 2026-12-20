@@ -28,9 +28,10 @@ def build_probes(work, sip_only):
             build(name, work / f"{name}.exe")
             names.append(name)
         build("strings32", work / "strings32.exe")
+        build("strings32", work / "fixed32.exe", "fixed32")
         build("strings32", work / "strings64.exe", "x64")
         build("tabs", work / "tabs32.exe", work / "tabs64.exe")
-        names.extend(["strings32", "strings64", "tabs32", "tabs64"])
+        names.extend(["strings32", "fixed32", "strings64", "tabs32", "tabs64"])
     return [(work / f"{name}.exe", f"/System/bin/{name}.exe") for name in names]
 
 
