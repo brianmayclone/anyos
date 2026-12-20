@@ -49,6 +49,15 @@ API U NtCancelIoFileEx(H, H *, H *);
 API U RtlNtStatusToDosError(U);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
+typedef struct {
+    int mask, errors[10];
+} NetworkEvents;
+API H WSACreateEvent(void);
+API int WSACloseEvent(H);
+API int WSAEventSelect(H, H, U);
+API int WSAEnumNetworkEvents(H, H, NetworkEvents *);
+API U WSAWaitForMultipleEvents(U, const H *, int, U, int);
+API void Sleep(U);
 API H socket(int, int, int);
 API int bind(H, const Address *, int);
 API int getsockname(H, Address *, int *);
@@ -67,6 +76,12 @@ API int WSAIoctl(H, U, void *, U, void *, U, U *, void *, void *);
 static H event, afd, port, io[2];
 static Poll poll;
 static int64_t timeout = -30000000;
+static U delayed_send(void *arg) {
+    Sleep(35);
+    CHECK(send((H)arg, "XY", 2, 0) == 2, 24);
+    return 0;
+}
+
 static U release(void *arg) {
     (void)arg;
     CHECK(!NtReleaseKeyedEvent(event, 0x24, 0, &timeout), 4);
@@ -124,12 +139,44 @@ void mainCRTStartup(void) {
     CHECK(accepted != UINTPTR_MAX && request(accepted, 1) == 0x103, 16);
     char c = 0;
     CHECK(send(client, "Q", 1, 0) == 1 && complete(0) == 1 && recv(accepted, &c, 1, 0) == 1 && c == 'Q', 17);
+    H watch = WSACreateEvent();
+    CHECK(watch && !WSAEventSelect(accepted, watch, 1 | 32), 23);
+    CHECK(recv(accepted, &c, 1, 0) == -1 && GetLastError() == 10035, 25);
+    CHECK(WSAWaitForMultipleEvents(1, &watch, 0, 15, 0) == 258, 26);
+    start = GetTickCount();
+    worker = CreateThread(NULL, 0, delayed_send, (void *)client, 0, NULL);
+    CHECK(worker && WSAWaitForMultipleEvents(1, &watch, 0, 1000, 0) == 0 &&
+              GetTickCount() - start < 500, 27);
+    CHECK(!WaitForSingleObject(worker, 1000) && CloseHandle(worker), 28);
+    NetworkEvents result;
+    CHECK(!WSAEnumNetworkEvents(accepted, watch, &result) && result.mask == 1 && !result.errors[0], 29);
+    CHECK(WSAWaitForMultipleEvents(1, &watch, 0, 0, 0) == 258, 30);
+    CHECK(recv(accepted, &c, 1, 0) == 1 && c == 'X', 31);
+    CHECK(!WSAWaitForMultipleEvents(1, &watch, 0, 1000, 0) &&
+              !WSAEnumNetworkEvents(accepted, watch, &result) && result.mask == 1, 32);
+    CHECK(recv(accepted, &c, 1, 0) == 1 && c == 'Y', 33);
+    CHECK(!WSAEventSelect(accepted, watch, 2) && !WSAWaitForMultipleEvents(1, &watch, 0, 1000, 0) &&
+              !WSAEnumNetworkEvents(accepted, watch, &result) && result.mask == 2, 34);
+    CHECK(!WSAEventSelect(accepted, 0, 0) && WSACloseEvent(watch), 35);
     H cancel[2];
     CHECK(request(accepted, 1) == 0x103 && !NtCancelIoFileEx(afd, io, cancel) && !cancel[0], 18);
     complete(0xc0000120);
     CHECK(RtlNtStatusToDosError(NtCancelIoFileEx(afd, io, cancel)) == 1168, 19);
     CHECK(request(accepted, 0x21) == 0x103 && !closesocket(accepted) && complete(0) == 0x20, 20);
-    CHECK(!closesocket(client) && !closesocket(server) && !WSACleanup(), 21);
+    CHECK(!closesocket(client), 21);
+    watch = WSACreateEvent();
+    client = socket(2, 1, 6);
+    CHECK(watch && !WSAEventSelect(server, watch, 8) && !connect(client, &addr, len), 36);
+    CHECK(!WSAWaitForMultipleEvents(1, &watch, 0, 1000, 0) &&
+              !WSAEnumNetworkEvents(server, watch, &result) && result.mask == 8, 37);
+    accepted = accept(server, NULL, NULL);
+    CHECK(accepted != UINTPTR_MAX && !WSAEventSelect(server, 0, 0) &&
+              !WSAEventSelect(accepted, watch, 32) && !closesocket(client), 38);
+    CHECK(!WSAWaitForMultipleEvents(1, &watch, 0, 1000, 0) &&
+              !WSAEnumNetworkEvents(accepted, watch, &result) && result.mask == 32, 39);
+    CHECK(!closesocket(accepted) && WSAEnumNetworkEvents(accepted, watch, &result) == -1 &&
+              GetLastError() == 10038, 40);
+    CHECK(WSACloseEvent(watch) && !closesocket(server) && !WSACleanup(), 41);
     CHECK(CloseHandle(afd) && CloseHandle(port), 22);
     ExitProcess(0);
 }

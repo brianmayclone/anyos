@@ -8,7 +8,30 @@ IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
 #endif
 typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
-typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; unsigned modes, listening; } Endpoint;
+#ifndef _M_IX86
+// Win64 Winsock network-event records are independent of the manual-reset
+// event. Only an enumeration clears a record. A read/accept call rearms its
+// bit, while FD_WRITE is rearmed after a would-block result.
+enum { FD_READ = 1, FD_WRITE = 2, FD_ACCEPT = 8, FD_CONNECT = 16, FD_CLOSE = 32 };
+typedef struct {
+    int mask, errors[10];
+} NetworkEvents;
+typedef struct {
+    uintptr_t event;
+    unsigned interest, armed;
+    NetworkEvents record;
+} NetworkWatch;
+#endif
+typedef struct {
+    Socket handle;
+    unsigned fd;
+    int kind, nonblock;
+    Socket port, key;
+    unsigned modes, listening;
+#ifndef _M_IX86
+    NetworkWatch watch;
+#endif
+} Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
 static uint8_t endpoint_lock;
@@ -68,7 +91,7 @@ static Socket publish_socket(int fd, int kind) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
             if (endpoints[i].handle) continue;
             Socket h = 0x4e000000 | ((++endpoint_serial & 0x1ffff) << 7) | i;
-            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0, 0, 0};
+            endpoints[i] = (Endpoint){.handle = h, .fd = (unsigned)fd, .kind = kind};
             leave_endpoints();
             return h;
         }
@@ -87,6 +110,12 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         leave_endpoints();
         return socket_error(10038);
     }
+#ifndef _M_IX86
+    if (op == 12 && !a && s->watch.interest) {
+        leave_endpoints();
+        return socket_error(WSAEINVAL);
+    }
+#endif
     unsigned fd = s->fd;
     if (op == 3) s->handle = 0;
     leave_endpoints();
@@ -101,6 +130,15 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         }
         leave_endpoints();
     }
+#ifndef _M_IX86
+    unsigned rearm = op == 1 ? FD_ACCEPT : op == 17 ? FD_READ :
+                     op == 20 && status < 0 && GetLastError() == 10035 ? FD_WRITE : 0;
+    if (rearm) {
+        enter_endpoints();
+        if (s->handle == h) s->watch.armed |= (s->watch.interest & rearm);
+        leave_endpoints();
+    }
+#endif
     return status;
 }
 
