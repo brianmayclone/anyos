@@ -27,6 +27,7 @@
 
 pub mod block_device;
 pub mod driver;
+mod journal;
 pub mod probe;
 
 #[cfg(any(test, feature = "kunit"))]

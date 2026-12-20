@@ -88,3 +88,67 @@ mod integration {
         assert_eq!(parse_u64("12x"), None);
     }
 }
+
+
+#[cfg(test)]
+mod large_volume {
+    use corefs_core::platform::Timestamp;
+    use corefs_core::storage::ondisk::session::{OdfDeviceSession, OdfSessionOptions};
+    use libcorefs_tools::block_device::{AnyOsBlockDevice, DiskBackend};
+    use std::collections::BTreeMap;
+
+    const SECTOR: usize = 512;
+    const SYSCALL_MAX: usize = 16 * 1024 * 1024;
+    // Reproduce the capacity of the reported 953.8 GiB installation target.
+    const CAPACITY: u64 = 2_000_409_264 * SECTOR as u64;
+
+    /// Model the real syscall's limit without allocating a terabyte of RAM.
+    #[derive(Debug, Default)]
+    struct SparseDisk(BTreeMap<u64, [u8; SECTOR]>);
+
+    impl DiskBackend for SparseDisk {
+        fn read(&self, _device: u32, lba: u64, count: u32, buf: &mut [u8]) -> u32 {
+            assert_eq!(buf.len(), count as usize * SECTOR);
+            assert!(lba + count as u64 <= CAPACITY / SECTOR as u64);
+            if buf.len() > SYSCALL_MAX {
+                return u32::MAX;
+            }
+            for (i, sector) in buf.chunks_exact_mut(SECTOR).enumerate() {
+                match self.0.get(&(lba + i as u64)) {
+                    Some(saved) => sector.copy_from_slice(saved),
+                    None => sector.fill(0),
+                }
+            }
+            0
+        }
+
+        fn write(&mut self, _device: u32, lba: u64, count: u32, buf: &[u8]) -> u32 {
+            assert_eq!(buf.len(), count as usize * SECTOR);
+            assert!(lba + count as u64 <= CAPACITY / SECTOR as u64);
+            if buf.len() > SYSCALL_MAX {
+                return u32::MAX;
+            }
+            for (i, sector) in buf.chunks_exact(SECTOR).enumerate() {
+                let address = lba + i as u64;
+                if sector.iter().any(|&byte| byte != 0) {
+                    self.0.insert(address, sector.try_into().unwrap());
+                } else {
+                    self.0.remove(&address);
+                }
+            }
+            0
+        }
+    }
+
+    #[test]
+    fn format_and_reopen_953_gib_under_raw_syscall_limit() {
+        let mut options = OdfSessionOptions::with_defaults();
+        options.capacity_bytes = CAPACITY;
+        let device = AnyOsBlockDevice::new(SparseDisk::default(), 1, 0, CAPACITY, SECTOR as u32)
+            .unwrap();
+        let formatted =
+            OdfDeviceSession::format_new_at(Box::new(device), &options, Timestamp::EPOCH).unwrap();
+        let reopened = OdfDeviceSession::open(formatted.into_device()).unwrap();
+        assert_eq!(reopened.device().capacity(), CAPACITY);
+    }
+}
