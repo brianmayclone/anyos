@@ -14,11 +14,35 @@ _Static_assert(sizeof(SecurityAttributes) == (sizeof(void *) == 4 ? 12 : 24), "S
 #define WxeDescriptor(fd, op, flags) wxe_call(0x2a4, fd, op, flags, 0)
 #define WxePeek(fd, buffer, length) wxe_call(0x2a6, fd, U(buffer), length, 0)
 #else
+DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, uintptr_t);
+int PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT u32 WxePipe(u32 *, u32);
-DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, u32);
 DISPATCH_IMPORT u32 WxePeek(u32, void *, u32);
 DISPATCH_IMPORT u32 GetFileType(uintptr_t);
 DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
+
+DISPATCH_IMPORT int WxeWriteFile(uintptr_t, const void *, u32, u32 *, void *);
+
+// Win64 file transfers complete inline. Publish a packet only after
+// the kernel has validated OVERLAPPED and made InternalHigh visible.
+static int transfer(uintptr_t h, void *data, u32 len, u32 *count, void *overlap, int write) {
+    uintptr_t binding[2];
+    int attached = !WxeDescriptor(h, 4, (uintptr_t)binding);
+    int ok = write ? WxeWriteFile(h, data, len, count, overlap)
+                   : WxeReadFile(h, data, len, count, overlap);
+    if (ok && attached) {
+        const uintptr_t *op = overlap;
+        // WXE event handles are dense and may legitimately be odd.
+        PostQueuedCompletionStatus(binding[0], (u32)op[1], binding[1], (uintptr_t)op);
+    }
+    return ok;
+}
+
+WIN(WxeDispatchWrite, 20) int WxeDispatchWrite(uintptr_t h, const void *data, u32 len, u32 *n, void *ov) {
+    if (!ov)
+        return WxeWriteFile(h, data, len, n, NULL);
+    return transfer(h, (void *)data, len, n, ov, 1);
+}
 
 // Preserve successful zero-byte reads for regular files. An empty
 // synchronous read on a pipe with no writers is ERROR_BROKEN_PIPE.
@@ -26,7 +50,7 @@ WIN(WxeDispatchRead, 20) int WxeDispatchRead(uintptr_t h, void *data, u32 bytes,
     if (read)
         *read = 0;
     if (overlap)
-        return WxeReadFile(h, data, bytes, read, overlap);
+        return transfer(h, data, bytes, read, overlap, 0);
     if (!data && bytes) {
         SetLastError(87);
         return 0;

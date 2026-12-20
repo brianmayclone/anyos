@@ -18,6 +18,7 @@ EXPORTS
  GetStdHandle
  WriteFile
  GetOverlappedResult
+ ReadDirectoryChangesW
  FlushFileBuffers
  LockFile
  UnlockFile

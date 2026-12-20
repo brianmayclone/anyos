@@ -511,6 +511,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x02a3 if super::syscall_capability_allowed(super::SYS_PIPE2) => {
             return super::handlers::sys_pipe2(a1, a2 as u32 & 0x10) as u64;
         }
+        0x02a4 if matches!(a2, 3..=5) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
+            return sharing::completion(a1, a2, a3).err().unwrap_or(0) as u64;
+        }
         0x02a4 if matches!(a2, 1 | 2) && super::syscall_capability_allowed(super::SYS_FCNTL) => {
             #[cfg(target_arch = "x86_64")]
             if let Some(value) = handles::inheritance_flags(a1, a2, a3) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Process-local Win32 completion ports for application-posted packets.
-// WXE only exposes synchronous files here. A file association therefore
-// fails explicitly until overlapped transfers can report their completion.
+// Process-local application packets and Win64 overlapped file completions.
+// File associations live on the kernel's open file description, preventing
+// an unrelated handle reusing the descriptor from inheriting the key.
 #include "dispatcher.h"
 
 #ifdef _M_IX86
@@ -10,6 +10,7 @@ void free(void *);
 #define packet_alloc malloc
 #define packet_free free
 #else
+DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, uintptr_t);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
@@ -21,7 +22,7 @@ DISPATCH_IMPORT int __stdcall SetEvent(DispatchHandle);
 DISPATCH_IMPORT int __stdcall ResetEvent(DispatchHandle);
 
 typedef struct Packet {
-    u32 bytes;
+    u32 bytes, error;
     uintptr_t key, overlapped;
     struct Packet *next;
 } Packet;
@@ -48,8 +49,27 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     CreateIoCompletionPort(DispatchHandle file, DispatchHandle existing, uintptr_t key, u32 concurrency) {
     (void)key;
     (void)concurrency; // This implementation does not throttle worker threads.
-    if (file != UINTPTR_MAX)
+    if (file != UINTPTR_MAX) {
+#ifdef _M_IX86
         return fail(50);
+#else
+        if (file >= UINT32_MAX)
+            return fail(50);
+        DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
+        if (!h)
+            return 0;
+        uintptr_t binding[2] = {h, key};
+        enter();
+        u32 error = ports[h % COUNT].handle == h ? WxeDescriptor(file, 3, (uintptr_t)binding) : 6;
+        leave();
+        if (error) {
+            if (!existing)
+                close_port(h);
+            return fail(error);
+        }
+        return h;
+#endif
+    }
     if (existing)
         return fail(87);
     DispatchHandle ready = CreateEventW(NULL, 1, 0, NULL);
@@ -69,12 +89,11 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     dispatch_close(ready);
     return fail(4);
 }
-int WIN(PostQueuedCompletionStatus, 16)
-    PostQueuedCompletionStatus(DispatchHandle h, u32 bytes, uintptr_t key, uintptr_t overlapped) {
+static int post_packet(DispatchHandle h, u32 bytes, uintptr_t key, uintptr_t overlapped, u32 error) {
     Packet *packet = packet_alloc(sizeof *packet);
     if (!packet)
         return fail(8);
-    *packet = (Packet){bytes, key, overlapped, NULL};
+    *packet = (Packet){bytes, error, key, overlapped, NULL};
     Port *p = &ports[h % COUNT];
     enter();
     if (!h || p->handle != h) {
@@ -95,6 +114,15 @@ int WIN(PostQueuedCompletionStatus, 16)
     leave();
     return 1;
 }
+
+int WIN(PostQueuedCompletionStatus, 16)
+    PostQueuedCompletionStatus(DispatchHandle h, u32 bytes, uintptr_t key, uintptr_t overlapped) {
+    return post_packet(h, bytes, key, overlapped, 0);
+}
+
+#ifndef _M_IX86
+#include "directory_watch.h"
+#endif
 
 // The event is held until the last waiter has observed closure, even
 // when another thread reuses the same slot immediately afterwards.
@@ -129,6 +157,9 @@ int WIN(GetQueuedCompletionStatus, 20)
         return fail(87);
     *overlapped = 0;
     u32 start = GetTickCount();
+#ifndef _M_IX86
+    poll_watches(h);
+#endif
     Port *p = &ports[h % COUNT];
     enter();
     if (!h || p->handle != h) {
@@ -144,7 +175,19 @@ int WIN(GetQueuedCompletionStatus, 20)
         p->waiters++;
         DispatchHandle event = p->ready;
         leave();
-        u32 result = dispatch_wait(event, ms == UINT32_MAX ? ms : ms - elapsed);
+        u32 interval = ms == UINT32_MAX ? ms : ms - elapsed;
+#ifndef _M_IX86
+        // A watch may be registered after the consumer has gone to sleep.
+        if (interval > 100)
+            interval = 100;
+#endif
+        u32 result = dispatch_wait(event, interval);
+#ifndef _M_IX86
+        if (result == 258) {
+            poll_watches(h);
+            result = 0;
+        }
+#endif
         enter();
         p->waiters--;
         if (!p->handle) {
@@ -170,6 +213,7 @@ int WIN(GetQueuedCompletionStatus, 20)
     *bytes = packet->bytes;
     *key = packet->key;
     *overlapped = packet->overlapped;
+    u32 error = packet->error;
     packet_free(packet);
-    return 1;
+    return error ? fail(error) : 1;
 }

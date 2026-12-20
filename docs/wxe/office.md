@@ -706,9 +706,19 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   worker wakeups, manual and automatic reset, periodic timers, cancellation
   and synchronized list operations. [Positioned Win64 disk I/O](https://github.com/brianmayclone/anyos/issues/228)
   completes inline, publishes the byte count and status, then signals
-  the event. Deferred disk operations, file association with a completion
-  port, concurrency throttling, named timers and APC callbacks remain
-  unsupported.
+  the event. An [associated completion port #1252](https://github.com/brianmayclone/anyos/issues/1252)
+  also receives the key, request address and byte count of each successful
+  Win64 overlapped transfer. The binding follows the open file description
+  across duplicates and expires on final close.
+- Win64 `ReadDirectoryChangesW` supports overlapped completion-port requests.
+  `GetQueuedCompletionStatus` checks pending directory snapshots every
+  100 ms while waiting, including subdirectories on request. Closing the
+  directory cancels its pending requests. Each process can have 32 watches,
+  with at most 4,096 entries and 24 levels per watch. Changes between
+  snapshots can be missed. Renames appear as removal and creation. Waiting
+  on an event alone does not drive directory comparisons. Synchronous and
+  APC directory requests, deferred disk transfers, concurrency throttling
+  and named timers remain unsupported.
 - The guest exercises message-only windows, cross-thread posting, filtered
   peeks, callbacks and timeouts. Wait-any supports native handles and
   pending messages. [Win64 alertable waits #223](https://github.com/brianmayclone/anyos/issues/223)
