@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import zipfile
 
 from PIL import Image, ImageChops
 from common_base import overlay
@@ -59,6 +60,31 @@ def build_probe(work, dest):
                     f"/out:{dest}", obj, *libraries], check=True)
 
 
+DRIVE_C = "System/var/wxe/drive_c"
+PROBE_PATH = f"{DRIVE_C}/Program Files/Document Test/input/probe.exe"
+
+
+def stage_document_paths(root, work):
+    dest = root / PROBE_PATH
+    dest.parent.mkdir(parents=True)
+    build_probe(work, dest)
+    drive = root / DRIVE_C
+    (drive / "sample.rtf").write_bytes(br"{\rtf1\ansi Document path test}")
+    with zipfile.ZipFile(drive / "sample.docx", "w") as archive:
+        archive.writestr("[Content_Types].xml",
+                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                         '</Types>')
+        archive.writestr("_rels/.rels",
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                         '</Relationships>')
+        archive.writestr("word/document.xml",
+                         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                         '<w:body><w:p><w:r><w:t>Document path test</w:t></w:r></w:p></w:body></w:document>')
+
+
 def image(args, work, apps):
     base = (args.base or args.build / "common-base/current").resolve(strict=True)
     print("Shared baseline", json.loads((base / "manifest.json").read_text())["commit"], flush=True)
@@ -67,7 +93,9 @@ def image(args, work, apps):
         (root / "System/bin").mkdir(parents=True)
         for app in apps:
             dest = root / f"System/bin/{app}.exe"
-            if app == "openprobe":
+            if app == "pathprobe":
+                stage_document_paths(root, Path(tmp))
+            elif app == "openprobe":
                 subprocess.run(["bash", Path(__file__).with_name("build-pe-placement.sh"),
                                 dest, "--open"], check=True)
             else:
@@ -345,6 +373,21 @@ def check_open_dialog(guest):
     wait_for_exit(guest)
 
 
+def check_document_paths(guest):
+    keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
+            "y": "z", "z": "y", ":": "shift-dot", "\\": "alt_r-minus"}
+    for extension in ("rtf", "docx"):
+        # anysh consumes one backslash before passing the tail to wxe.
+        for char in rf"wxe run -- /{PROBE_PATH} -- C:\\sample.{extension}":
+            guest.key(("shift-" if char.isupper() else "") + keys.get(char.lower(), char.lower()))
+        guest.key("ret")
+        expected = rf"C:\sample.{extension}".encode()
+        check(expected in guest.wait(re.escape(expected) + b"|" + FINISHED, 30),
+              f"PE did not open {extension} by its absolute path")
+        wait_for_exit(guest)
+        print(f"PASS absolute Windows document path ({extension})", flush=True)
+
+
 def run_app(args, disk, app):
     log = disk.with_name(f"{app}.log")
     with tempfile.TemporaryDirectory() as tmp:
@@ -377,7 +420,9 @@ def run_app(args, disk, app):
                         check_rejected_document(guest, app, "rich.rtf", 9)
                 if args.wide_documents and editor:
                     check_wide_document(guest, app)
-                if app == "openprobe":
+                if app == "pathprobe":
+                    check_document_paths(guest)
+                elif app == "openprobe":
                     check_open_dialog(guest)
                 elif app == "minipaint":
                     from windows_paint import exercise
@@ -410,6 +455,8 @@ def main():
     parser.add_argument("--tcg", action="store_true")
     parser.add_argument("--open-dialog", action="store_true",
                         help="test Win64 IFileOpenDialog with a standalone PE probe")
+    parser.add_argument("--document-paths", action="store_true",
+                        help="read RTF and DOCX headers through absolute Windows path arguments")
     parser.add_argument("--documents", action="store_true",
                         help="also save and reopen a disposable text file in each editor")
     parser.add_argument("--file-dialogs", action="store_true",
@@ -424,8 +471,10 @@ def main():
     apps = [name for name in APPS if getattr(args, name)]
     if args.open_dialog:
         apps.append("openprobe")
+    if args.document_paths:
+        apps.append("pathprobe")
     if not apps:
-        parser.error("supply an external x86-64 executable or --open-dialog")
+        parser.error("supply an external x86-64 executable, --open-dialog or --document-paths")
     edit_tests = args.documents or args.file_dialogs or args.wide_documents or args.guard_documents
     if edit_tests and not (args.notepad or args.wordpad):
         parser.error("document checks require --notepad or --wordpad")

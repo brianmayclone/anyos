@@ -54,9 +54,39 @@ static void check_protected_file(WCHAR *path, int rich) {
     ExitProcess(37);
 }
 
+static void check_document_path(char **argv, WCHAR **wargv) {
+    static const char *paths[] = {"C:\\sample.rtf", "C:\\sample.docx"};
+    static const char *headers[] = {"{\\rtf1", "PK\003\004"};
+    if (!argv || !wargv || !argv[1] || !wargv[1] || argv[2] || wargv[2]) ExitProcess(40);
+    const WCHAR *tail = GetCommandLineW();
+    if (*tail++ != '"') ExitProcess(45);
+    while (*tail && *tail != '"') ++tail;
+    if (*tail++ != '"' || *tail++ != ' ') ExitProcess(46);
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned j = 0;
+        while (paths[i][j] && paths[i][j] == argv[1][j] &&
+               paths[i][j] == wargv[1][j] && paths[i][j] == tail[j]) ++j;
+        if (paths[i][j] || argv[1][j] || wargv[1][j] || tail[j]) continue;
+        DWORD path_len = j;
+        HANDLE file = CreateFileW(wargv[1], 0x80000000, 1, 0, 3, 0, 0);
+        if (file == (HANDLE)-1) ExitProcess(41);
+        char bytes[6];
+        DWORD count;
+        if (!ReadFile(file, bytes, sizeof(bytes), &count, 0) || count != sizeof(bytes) ||
+            !CloseHandle(file)) ExitProcess(42);
+        for (j = 0; headers[i][j]; ++j)
+            if (headers[i][j] != bytes[j]) ExitProcess(43);
+        WriteFile(GetStdHandle((DWORD)-11), paths[i], path_len, &count, 0);
+        WriteFile(GetStdHandle((DWORD)-11), "\r\n", 2, &count, 0);
+        ExitProcess(0);
+    }
+    ExitProcess(44);
+}
+
 void mainCRTStartup(void) {
     char **argv = *__p___argv();
     WCHAR **wargv = *__p___wargv();
+    if (*__p___argc() == 2) check_document_path(argv, wargv);
     if (*__p___argc() != 3 || !argv[0] || !wargv[0] || argv[3] || wargv[3]) ExitProcess(10);
     /* The writable command line and the parsed arrays have distinct storage. */
     GetCommandLineW()[0] = 0;
