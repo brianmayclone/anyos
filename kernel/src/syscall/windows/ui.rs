@@ -1862,6 +1862,33 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    if nr == VENUS_MAP {
+        let bytes = regs.r10 as u32;
+        if !helpers::is_user_range_writable(regs.rdx, 4) {
+            return 0;
+        }
+        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes)).flatten() {
+            if helpers::copy_to_user_bytes(regs.rdx, &id.to_le_bytes(), 4) {
+                return addr;
+            }
+        }
+        return 0;
+    }
+    if nr == VENUS_CONTROL {
+        let len = regs.rdx as u32 as usize;
+        if !matches!(len, 16 | 24 | 140) {
+            return 0;
+        }
+        let Some(data) = helpers::copy_user_bytes(regs.r10, len, 140) else {
+            return 0;
+        };
+        let mut words = [0u32; 35];
+        for (slot, word) in words.iter_mut().zip(data.chunks_exact(4)) {
+            *slot = u32::from_le_bytes(word.try_into().unwrap());
+        }
+        return (crate::drivers::gpu::with_gpu(|g| g.venus_control(&words[..len / 4]))
+            == Some(true)) as u64;
+    }
     if nr == VENUS_TEST_QUEUE {
         return crate::syscall::handlers::sys_gpu_venus(2, regs.r10 as u32 as u64) as u64;
     }

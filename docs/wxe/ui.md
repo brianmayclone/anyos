@@ -265,6 +265,23 @@ requires a graphics queue with timestamp support. The test can also pass on
 a CPU renderer. Check the adapter type and ID separately. The timestamps
 are diagnostic values in device ticks, unrelated to displayed frame rates.
 
+After `WxeVenusOpen`, a Win64 ICD can request HOST3D command and reply
+storage with `void *WxeVenusMap(unsigned bytes, unsigned *resource)`.
+The call returns a process-local non-executable pointer and a resource ID.
+Failure returns null. A mapping requires 1 byte to 4 MiB. Sizes round up to
+4 KiB and each process can use at most 64 resources totalling 16 MiB. The
+kernel retains these mappings until process teardown to prevent a live
+pointer from referring to a different process's allocation.
+
+`unsigned WxeVenusControl(const unsigned *words, unsigned bytes)` accepts
+the Venus ring create, destroy, notify and submit-sequence-number packet
+layouts. The kernel checks the caller's context, exact packet size, ring
+layout and resource ownership before submitting to the renderer. The
+return value is one for an accepted submission and zero on failure.
+Vulkan commands in shared ring storage run in the context's separate
+renderer process. This transport requires the Venus render server and
+does not install a guest ICD or provide a swapchain by itself.
+
 For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
 run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a

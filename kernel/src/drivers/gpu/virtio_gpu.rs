@@ -505,6 +505,7 @@ pub struct VirtioGpu {
     venus_negotiated: bool,
     venus_version: u32,
     venus_aperture: u64,
+    venus_transport: venus::Transport,
     venus_tested: u16,
     venus_passed: u16,
     venus_device_data: Vec<u8>,
@@ -919,7 +920,7 @@ impl VirtioGpu {
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 
-    fn cmd_resource_unref(&mut self, resource_id: u32) {
+    fn cmd_resource_unref(&mut self, resource_id: u32) -> bool {
         let cmd = ResourceUnref {
             hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_UNREF),
             resource_id,
@@ -931,7 +932,7 @@ impl VirtioGpu {
                 core::mem::size_of::<ResourceUnref>(),
             )
         };
-        self.send_ctrl_cmd(bytes);
+        self.send_ctrl_cmd(bytes) == VIRTIO_GPU_RESP_OK_NODATA
     }
 
     /// Attach one contiguous range as the backing store. Used by all
@@ -1660,6 +1661,13 @@ impl GpuDriver for VirtioGpu {
         self.venus_passed & bit != 0
     }
 
+    fn venus_map(&mut self, bytes: u32) -> Option<(u64, u32)> {
+        self.venus_allocate(bytes)
+    }
+    fn venus_control(&mut self, words: &[u32]) -> bool {
+        self.venus_submit(words)
+    }
+
     fn open_venus(&mut self) -> bool {
         // CTX_CREATE alone can be acknowledged even with no render server.
         // Require a previously completed anonymous Vulkan version request.
@@ -1685,6 +1693,7 @@ impl GpuDriver for VirtioGpu {
     fn release_3d_context(&mut self, owner: u64) {
         if let Some(ctx) = self.venus_contexts.take(owner) {
             let destroyed = self.cmd_ctx_destroy(ctx.id);
+            self.venus_retire(owner, destroyed);
             crate::serial_verbose_println!("  VirtIO GPU: destroyed Venus context {} ok={}", ctx.id, destroyed);
         }
         self.release_grid(owner);
@@ -3038,6 +3047,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         venus_caps: Vec::new(),
         venus_version: 0,
         venus_aperture: 0,
+        venus_transport: venus::Transport::default(),
         venus_tested: 0,
         venus_passed: 0,
         venus_device_data: Vec::new(),
@@ -3061,6 +3071,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
                 if base != 0 {
                     if let Some((version, devices)) = gpu.probe_venus(base, None) {
                         gpu.venus_aperture = base;
+                        gpu.venus_transport.bytes = caps.shared_bytes_1;
                         gpu.venus_version = version;
                         gpu.venus_device_data = devices;
                     }

@@ -10,6 +10,8 @@
 IMPORT unsigned WxeVenusCaps(unsigned *, unsigned);
 IMPORT unsigned WxeVenusOpen(void);
 IMPORT unsigned WxeVenusTestQueue(unsigned);
+IMPORT void *WxeVenusMap(unsigned, unsigned *);
+IMPORT unsigned WxeVenusControl(const unsigned *, unsigned);
 IMPORT unsigned WxeVenusDevices(unsigned *, unsigned);
 IMPORT unsigned WxeVenusInstanceVersion(void);
 IMPORT void *GetStdHandle(unsigned);
@@ -60,5 +62,28 @@ void mainCRTStartup(void) {
     }
     if (WxeVenusTestQueue(n / 16) || WxeVenusTestQueue(~0u)) ExitProcess(13);
     if (n && (!WxeVenusTestQueue(0) || !WxeVenusTestQueue(0))) ExitProcess(14);
+    unsigned id = 0, id2 = 0;
+    if (WxeVenusMap(0, &id) || WxeVenusMap(4194305, &id) || WxeVenusMap(4096, 0) || id)
+        ExitProcess(15);
+    volatile unsigned *first = WxeVenusMap(8192, &id);
+    if (!!first != EXPECT_RENDERER || !!id != EXPECT_RENDERER) ExitProcess(16);
+    if (first) {
+        volatile unsigned *second = WxeVenusMap(1, &id2);
+        if (!second || !id2 || id == id2 || first == second) ExitProcess(17);
+        if (first[0] || first[2047] || second[0]) ExitProcess(18);
+        first[0] = 123;
+        first[2047] = 456;
+        second[0] = 789;
+        if (first[0] != 123 || first[2047] != 456 || second[0] != 789) ExitProcess(19);
+    }
+    static unsigned packet[35] = { 188, 0, 1, 0, 1, 0, 1000384000, 1, 0, 1000384006,
+        0, 0, 1, 0, 0, 0, 0, 4292, 0, 1000000, 0, 0, 0, 64, 0, 128, 0, 192, 0,
+        4096, 0, 4288, 0, 4, 0 };
+    if (WxeVenusControl(0, 16) || WxeVenusControl(packet, 139) ||
+        WxeVenusControl(packet, 144) || WxeVenusControl(packet, 140)) ExitProcess(20);
+    packet[14] = id2; // The requested ring exceeds the second buffer.
+    if (WxeVenusControl(packet, 140)) ExitProcess(21);
+    packet[0] = 189;
+    if (WxeVenusControl(packet, 16)) ExitProcess(22);
     ExitProcess(0);
 }

@@ -105,6 +105,7 @@ pub struct VirtioPciCaps {
     /// BAR for shared memory ID 1, only when it starts at offset zero and
     /// spans at least one standard 64 KiB VirtIO MMIO mapping.
     pub shared_bar_1: Option<u8>,
+    pub shared_bytes_1: u64,
 }
 
 /// Walk the PCI capabilities list and find all VirtIO PCI capability structures.
@@ -129,6 +130,7 @@ pub fn find_capabilities(pci: &PciDevice) -> Option<VirtioPciCaps> {
         device_offset: 0,
         device_len: 0,
         shared_bar_1: None,
+        shared_bytes_1: 0,
     };
 
     let mut found_common = false;
@@ -212,6 +214,7 @@ pub fn find_capabilities(pci: &PciDevice) -> Option<VirtioPciCaps> {
                         && assigned && mmio & 1 == 0 && (mmio & 6 == 0 || (mmio & 6 == 4 && bar < 5))
                     {
                         caps.shared_bar_1 = Some(bar);
+                        caps.shared_bytes_1 = length as u64 | (high(20) as u64) << 32;
                     }
                 }
                 VIRTIO_PCI_CAP_DEVICE_CFG => {

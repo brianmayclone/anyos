@@ -558,6 +558,18 @@ pub fn map_page(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
     result
 }
 
+/// Install a process-local non-executable device page only into a vacant slot.
+/// Device mappings have a separate owner and may not be inherited via fork.
+pub(crate) fn map_private_device_page(virt: VirtAddr, phys: PhysAddr) -> bool {
+    let saved = lock_page_table_mutation();
+    let result = read_pte(virt) == 0 && map_page_locked(virt, phys,
+        PAGE_USER | PAGE_WRITABLE | PAGE_NX | PTE_BORROWED | PTE_PRIVATE_DEVICE);
+    unlock_page_table_mutation(saved);
+    result
+}
+
+const PTE_PRIVATE_DEVICE: u64 = 1 << 56;
+
 /// Caller holds PAGE_TABLE_LOCK, including for the preceding presence check
 /// when resolving a demand fault.
 fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
@@ -2237,6 +2249,9 @@ fn fork_page_table(
             continue;
         }
         let phys = pte & ADDR_MASK;
+        if pte & PTE_PRIVATE_DEVICE != 0 {
+            continue;
+        }
         let child_pte = if pte & PTE_BORROWED != 0 {
             if pte & PTE_SHARED != 0
                 && !shm.visit(base + (index * FRAME_SIZE) as u64, PhysAddr::new(phys))

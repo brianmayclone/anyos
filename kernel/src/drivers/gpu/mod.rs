@@ -434,6 +434,16 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Allocate process-owned HOST3D storage and return its user VA and resource ID.
+    fn venus_map(&mut self, _bytes: u32) -> Option<(u64, u32)> {
+        None
+    }
+
+    /// Submit validated ring management packets for the current process.
+    fn venus_control(&mut self, _words: &[u32]) -> bool {
+        false
+    }
+
     /// Ensure an independent Venus context exists for the current process.
     fn open_venus(&mut self) -> bool {
         false
