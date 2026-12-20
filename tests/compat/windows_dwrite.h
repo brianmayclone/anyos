@@ -1,6 +1,35 @@
 // SPDX-License-Identifier: MIT
 // Exercise IDWriteFactory and IDWriteTextFormat through the public Win64 ABI.
 #include "windows_uniscribe.h"
+typedef struct { int n, stop, valid; } FamilyProbe;
+static int inspect_family(const uint8_t *font, const uint8_t *metrics, unsigned type, FamilyProbe *p) {
+    p->n++;
+    if (type != 4 || font[28] != 'S' || font[38] != 'o' || font[40] ||
+        font[92] != 'S' || font[220] != 'R' || !font[284] ||
+        font[23] != metrics[56] || *(const uint16_t *)(metrics + 46) < 0x20ac ||
+        *(const unsigned *)(metrics + 64) != 2048 || !(metrics[92] & 1))
+        p->valid = 0;
+    return p->stop ? 0 : 7;
+}
+static int test_font_families(uintptr_t dc, uintptr_t dll) {
+    int (*enumerate)(uintptr_t,void *,void *,FamilyProbe *,unsigned) =
+        GetProcAddress(dll,"EnumFontFamiliesExW");
+    uint8_t query[92];
+    for (unsigned j=0; j<sizeof query; ++j) query[j] = 0;
+    FamilyProbe p = {0,0,1};
+    query[23] = 1;
+    if (!enumerate || enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 1) return 0;
+    const uint16_t lower[] = {'s','f',' ','p','r','o',0};
+    __builtin_memcpy(query+28,lower,sizeof lower);
+    p.stop = 1;
+    if (enumerate(dc,query,inspect_family,&p,0) || p.n != 2) return 0;
+    p.stop = 0;
+    query[23] = 204;
+    if (enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 3) return 0;
+    query[28] = 'Z';
+    enumerate(dc,query,inspect_family,&p,0);
+    return p.n == 3 && p.valid;
+}
 static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
     uintptr_t dll = LoadLibraryA("gdi32.dll");
     unsigned (*indices)(uintptr_t,const uint16_t *,int,uint16_t *,unsigned) =
@@ -14,6 +43,7 @@ static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
     int w[7], i[7], m[16];
     w[6] = i[6] = 77;
     if (!indices || !abc || !indexed || !metrics || !metrics(dc, m) ||
+        !test_font_families(dc,dll) || ((uint16_t *)m)[23] < 0x20ac ||
         indices(dc,text,3,ids,1) != 3 || ids[0] != a || !ids[1] ||
         ids[2] != 0xffff || ids[3] != 77 || indices(dc,text,3,ids,0) != 3 || ids[2] ||
         indices(0,text,3,ids,0) != ~0u || indices(dc,text,-1,ids,0) != ~0u ||

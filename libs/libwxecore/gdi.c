@@ -1763,9 +1763,9 @@ EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   int descent = (h * 3 + 8) / 16;
   *m = (TextMetrics){.height = h, .ascent = h - descent, .descent = descent,
                      .average = w, .maximum = w, .weight = o->weight ? o->weight : 400,
-                     .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = '~', .fallback = '?',
+                     .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd, .fallback = '?',
                      .space = ' ', .italic = o->italic, .underlined = o->underline,
-                     .struck = o->strikeout, .family = 0x30, .charset = o->charset};
+                     .struck = o->strikeout, .family = 0x27, .charset = o->charset};
   return 1;
 }
 #include "textmetrics.h"
@@ -2385,6 +2385,59 @@ typedef struct {
 } LogicalFont;
 _Static_assert(sizeof(LogicalFont) == 92 && sizeof(LogicalBitmap) == 32 &&
                sizeof(DibInfo) == 104, "Win64 GDI object ABI");
+
+typedef struct {
+  LogicalFont font;
+  uint16_t full[64], style[32], script[32];
+} FamilyInfo;
+typedef struct {
+  TextMetrics metrics;
+  uint32_t flags, em, height, average, signature[6];
+} FamilyMetrics;
+_Static_assert(sizeof(FamilyInfo) == 348 && sizeof(FamilyMetrics) == 100, "Win64 font enumeration ABI");
+typedef int (*FamilyVisitor)(const FamilyInfo *, const FamilyMetrics *, unsigned, intptr_t);
+
+// Enumerate the same physical family exposed by DirectWrite. No selected
+// logical font is changed, and callbacks may re-enter font enumeration.
+EXPORT int EnumFontFamiliesExW(Handle dc, const LogicalFont *query,
+                              FamilyVisitor visit, intptr_t data, unsigned flags) {
+  if (!query || !visit || flags || !context(dc)) return 0;
+  FamilyInfo info = {
+    .font = {.height = 16, .weight = 400, .pitch = 0x22, .face = L"SF Pro"},
+    .full = L"SF Pro", .style = L"Regular"
+  };
+  int named = query->face[0] != 0;
+  if (named) {
+    for (unsigned i = 0; i < 32; ++i) {
+      uint16_t c = query->face[i], d = info.font.face[i];
+      if (c >= 'A' && c <= 'Z') c += 32;
+      if (d >= 'A' && d <= 'Z') d += 32;
+      if (c != d) return 0;
+      if (!c) break;
+    }
+  }
+  FamilyMetrics m = {
+    .metrics = {.height = 16, .ascent = 13, .descent = 3, .average = 14, .maximum = 37,
+                .weight = 400, .aspect_x = 1, .aspect_y = 1, .first = ' ', .last = 0xfffd,
+                .fallback = '?', .space = ' ', .family = 0x27},
+    .flags = 0x40, .em = 2048, .height = 2444, .average = 2143
+  };
+  GetTextCharsetInfo(dc, m.signature, 0);
+  static const struct { uint8_t charset; uint16_t script[32]; } scripts[] = {
+    {0,L"Western"}, {238,L"Central European"}, {204,L"Cyrillic"}, {161,L"Greek"},
+    {162,L"Turkish"}, {186,L"Baltic"}, {163,L"Vietnamese"}
+  };
+  int result = 0;
+  unsigned filter = query->charset;
+  for (unsigned i = 0; i < sizeof scripts / sizeof scripts[0]; ++i) {
+    if (filter != 1 && filter != scripts[i].charset) continue;
+    m.metrics.charset = info.font.charset = scripts[i].charset;
+    __builtin_memcpy(info.script, scripts[i].script, sizeof info.script);
+    result = visit(&info, &m, 4, data);
+    if (!result || !named) break;
+  }
+  return result;
+}
 
 IMPORT int MultiByteToWideChar(unsigned, unsigned, const char *, int, uint16_t *, int);
 

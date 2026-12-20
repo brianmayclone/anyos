@@ -161,7 +161,7 @@ void mainCRTStartup(void) {
         if (ansi[i] != metrics[i]) ExitProcess(62);
     const uint8_t *a = (const uint8_t *)ansi, *w = (const uint8_t *)metrics;
     for (unsigned i = 0; i < 4; ++i)
-        if (a[44 + i] != w[44 + i * 2]) ExitProcess(63);
+        if (a[44 + i] != (w[45 + i * 2] ? 255 : w[44 + i * 2])) ExitProcess(63);
     for (unsigned i = 0; i < 5; ++i)
         if (a[48 + i] != w[52 + i]) ExitProcess(64);
 #ifdef CLASS_PROBE
