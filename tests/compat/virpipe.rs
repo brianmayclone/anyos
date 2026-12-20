@@ -592,3 +592,21 @@ fn volume_put_validates_all_layers_before_submission() {
             &vec![0; len], |_| panic!()).is_err());
     }
 }
+
+#[test]
+fn small_texture_budget_preserves_large_allocation_limit() {
+    let image = [2, 108, 8, 64, 64, 1, 1, 6, 0];
+    assert_eq!(RESOURCE_BUDGET / resource_charge(false, &image), 4096);
+    assert_eq!(RESOURCE_BUDGET / resource_charge(true, &image), 512);
+    let mut buffer = [0, 64, 32, 1_048_576, 1, 1, 1, 0, 0];
+    assert_eq!(resource_charge(false, &buffer), 1);
+    assert_eq!(resource_charge(true, &buffer), FULL_CHARGE);
+    buffer[3] += 1;
+    assert_eq!(resource_charge(false, &buffer), FULL_CHARGE);
+    for (field, value) in [(0, 3), (3, 1025), (4, 1025), (5, 2), (6, 6), (8, 4)] {
+        let mut other = image;
+        other[field] = value;
+        assert_eq!(RESOURCE_BUDGET / resource_charge(false, &other), 512);
+    }
+    assert_eq!(500 * FULL_CHARGE + 96 * resource_charge(false, &image), RESOURCE_BUDGET);
+}

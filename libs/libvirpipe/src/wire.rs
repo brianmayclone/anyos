@@ -612,3 +612,16 @@ impl Blob {
         words == [2, 1, self.bytes, 0, self.id, 0]
     }
 }
+
+/// Count up to eight 1024² textures or 1 MiB buffers per slot. Their
+/// combined size stays below a full 16M-texel image or 32 MiB buffer.
+/// Keep other resources and all shared mappings at their original charge.
+pub const FULL_CHARGE: u32 = 8;
+pub const RESOURCE_BUDGET: u32 = 512 * FULL_CHARGE;
+pub fn resource_charge(shared: bool, desc: &[u32; 9]) -> u32 {
+    match *desc {
+        [0, _, _, 1..=1_048_576, 1, 1, 1, 0, 0] if !shared => 1,
+        [2, _, _, 1..=1024, 1..=1024, 1, 1, _, 0 | 1] if !shared => 1,
+        _ => FULL_CHARGE,
+    }
+}

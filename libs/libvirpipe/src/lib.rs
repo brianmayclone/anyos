@@ -14,6 +14,7 @@ type Result<T> = core::result::Result<T, &'static str>;
 const TRACE: bool = option_env!("LXE_VIRGL_TRACE").is_some();
 
 struct Resource {
+    charge: u32,
     id: u32,
     target: u32,
     format: u32,
@@ -54,6 +55,7 @@ struct Client<T> {
     contexts: alloc::collections::BTreeSet<u32>,
     closed: bool,
     resources: BTreeMap<u32, Resource>,
+    resource_units: u32,
     initialized: bool,
     shared: bool,
     blob: Option<Blob>,
@@ -202,6 +204,7 @@ impl<T: Stream> Client<T> {
             closed: false,
             contexts: alloc::collections::BTreeSet::new(),
             resources: BTreeMap::new(),
+            resource_units: 0,
             initialized: false,
             shared: false,
             blob: None,
@@ -364,11 +367,18 @@ impl<T: Stream> Client<T> {
                 // Mesa's synthetic fence is an eight-byte buffer without a layer count.
                 let layers = if target == 0 && array == 0 { 1 } else { array };
                 let desc = [target, format, bind, w, h, depth, layers, last, samples];
+                let charge = resource_charge(self.shared, &desc);
                 if handle == 0
                     || self.resources.contains_key(&handle)
-                    || self.resources.len() >= 512
+                    || self.resource_units + charge > RESOURCE_BUDGET
                     || !gpu::valid_resource_shape(&desc)
                 {
+                    if TRACE {
+                        anyos_std::println!(
+                            "virpipe: rejected resource handle={} live={} desc={:?}",
+                            handle, self.resources.len(), desc
+                        );
+                    }
                     return Err("unsupported VirGL resource");
                 }
                 let id = gpu::gpu_3d_resource_create_ext(&desc);
@@ -376,6 +386,7 @@ impl<T: Stream> Client<T> {
                     return Err("VirGL allocation failed");
                 }
                 let mut resource = Resource {
+                    charge,
                     id,
                     target,
                     format,
@@ -395,11 +406,13 @@ impl<T: Stream> Client<T> {
                     resource.shared = Some((fd, bytes));
                 }
                 self.resources.insert(handle, resource);
+                self.resource_units += charge;
             }
             UNREF => {
-                self.resources
+                let released = self.resources
                     .remove(&words[0])
                     .ok_or("unknown VirGL release")?;
+                self.resource_units -= released.charge;
             }
             SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
                 self.blob = Some(Blob::parse(words)?);
@@ -411,7 +424,7 @@ impl<T: Stream> Client<T> {
                     .filter(|b| b.matches(words))
                     .ok_or("invalid blob request")?;
                 let used: usize = self.resources.values().map(|r| r.persistent.len()).sum();
-                if self.resources.len() >= 512
+                if self.resource_units + FULL_CHARGE > RESOURCE_BUDGET
                     || blob.bytes as usize > MAX_TRANSFER.saturating_sub(used)
                     || !self.can_share(blob.bytes)
                 {
@@ -434,6 +447,7 @@ impl<T: Stream> Client<T> {
                 self.resources.insert(
                     handle,
                     Resource {
+                        charge: FULL_CHARGE,
                         id,
                         target: 0,
                         format: 64,
@@ -446,6 +460,7 @@ impl<T: Stream> Client<T> {
                         persistent: vec![0; blob.bytes as usize],
                     },
                 );
+                self.resource_units += FULL_CHARGE;
                 append(&mut self.output, &[1, CREATE_BLOB, handle]);
                 self.publish = Some(handle);
             }
@@ -477,6 +492,7 @@ impl<T: Stream> Client<T> {
     }
 
     fn can_share(&self, bytes: u32) -> bool {
+        if bytes == 0 { return true; }
         let used: u64 = self
             .resources
             .values()
