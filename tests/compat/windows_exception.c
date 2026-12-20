@@ -25,6 +25,8 @@ typedef int (*Filter)(Pointers *);
 #define IMPORT __declspec(dllimport)
 IMPORT const char *GetCommandLineA(void);
 IMPORT void RaiseException(U32, U32, U32, const U64 *);
+IMPORT void *AddVectoredExceptionHandler(U32, Filter);
+IMPORT U32 RemoveVectoredExceptionHandler(void *);
 IMPORT Filter SetUnhandledExceptionFilter(Filter);
 IMPORT uint16_t RtlCaptureStackBackTrace(U32, U32, void **, U32 *);
 IMPORT void RtlCaptureContext(Context *);
@@ -37,6 +39,21 @@ IMPORT Context **__current_exception_context(void);
 IMPORT int *__processing_throw(void);
 unsigned long _exception_code(void);
 void *_exception_info(void);
+static volatile int sequence;
+static void *first_handler;
+static int before(Pointers *info) {
+    if (info->record->code == 0xe0012344 && info->context->rip &&
+        RemoveVectoredExceptionHandler(first_handler))
+        sequence = sequence * 10 + 1;
+    return 0;
+}
+static int resume_vector(Pointers *info) {
+    if (info->record->code != 0xe0012344)
+        return 0;
+    sequence = sequence * 10 + 2;
+    return -1;
+}
+
 static volatile int seen;
 static const U64 arguments[] = {42, 0x1234567887654321ull};
 
@@ -246,6 +263,15 @@ static int run(void) {
         RaiseException(0xe0123456, 0, 0, NULL);
         return 71;
     }
+    void *last = AddVectoredExceptionHandler(0, resume_vector);
+    first_handler = AddVectoredExceptionHandler(1, before);
+    if (!last || !first_handler)
+        return 61;
+    RaiseException(0xe0012344, 0, 0, NULL);
+    RaiseException(0xe0012344, 0, 0, NULL);
+    if (sequence != 122 || RemoveVectoredExceptionHandler(first_handler) ||
+        !RemoveVectoredExceptionHandler(last))
+        return 62;
     if (!walk())
         return 72;
     if (SetUnhandledExceptionFilter(inspect) != NULL)

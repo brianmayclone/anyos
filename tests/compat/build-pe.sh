@@ -310,7 +310,7 @@ lld-link /dll /nodefaultlib /entry:attach /base:0x293000000 /out:"$dir/blocked.d
 lld-link /entry:mainCRTStartup /subsystem:console /nodefaultlib /out:"$dir/tls.exe" \
     "$tmp/client.obj" "$tmp/adjacent.lib" "$tmp/kernel32.lib"
 
-printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlCaptureStackBackTrace\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n RtlUnwindEx\n' > "$tmp/seh.def"
+printf 'LIBRARY KERNEL32.dll\nEXPORTS\n GetCommandLineA\n RaiseException\n AddVectoredExceptionHandler\n RemoveVectoredExceptionHandler\n SetUnhandledExceptionFilter\n RtlCaptureContext\n RtlCaptureStackBackTrace\n RtlPcToFileHeader\n RtlLookupFunctionEntry\n RtlVirtualUnwind\n RtlUnwindEx\n' > "$tmp/seh.def"
 printf 'LIBRARY VCRUNTIME140.dll\nEXPORTS\n __C_specific_handler\n __std_terminate\n __CxxFrameHandler3\n _CxxThrowException\n __uncaught_exceptions\n __current_exception\n __current_exception_context\n __processing_throw\n __RTDynamicCast\n __RTtypeid\n __AdjustPointer\n __std_exception_copy\n __std_exception_destroy\n' > "$tmp/eh.def"
 for dll in seh eh; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"

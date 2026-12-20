@@ -49,6 +49,80 @@ EXPORT void *RtlPcToFileHeader(const void *pc, void **base) {
     return image;
 }
 
+// Snapshot registration IDs, not callback addresses. An earlier handler may
+// unregister itself or a later handler while we run it without holding a lock.
+enum { VECTOR_LIMIT = 64 };
+static struct { U64 id; Filter callback; } vectors[VECTOR_LIMIT];
+static U32 vector_count;
+static U64 next_vector;
+static Byte vector_busy;
+
+static void lock_vectors(void) {
+    while (__atomic_test_and_set(&vector_busy, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+}
+
+static void unlock_vectors(void) {
+    __atomic_clear(&vector_busy, __ATOMIC_RELEASE);
+}
+
+EXPORT void *AddVectoredExceptionHandler(U32 first, Filter callback) {
+    if (!callback)
+        return NULL;
+    lock_vectors();
+    if (vector_count == VECTOR_LIMIT) {
+        unlock_vectors();
+        return NULL;
+    }
+    U32 pos = first ? 0 : vector_count;
+    for (U32 i = vector_count; i > pos; --i)
+        vectors[i] = vectors[i - 1];
+    U64 id = ++next_vector;
+    vectors[pos].id = id;
+    vectors[pos].callback = callback;
+    ++vector_count;
+    unlock_vectors();
+    return (void *)id;
+}
+
+EXPORT U32 RemoveVectoredExceptionHandler(void *handle) {
+    lock_vectors();
+    for (U32 i = 0; i < vector_count; ++i) {
+        if (vectors[i].id != (U64)handle)
+            continue;
+        --vector_count;
+        for (; i < vector_count; ++i)
+            vectors[i] = vectors[i + 1];
+        unlock_vectors();
+        return 1;
+    }
+    unlock_vectors();
+    return 0;
+}
+
+static int dispatch_vectors(Pointers *info) {
+    U64 ids[VECTOR_LIMIT];
+    lock_vectors();
+    U32 count = vector_count;
+    for (U32 i = 0; i < count; ++i)
+        ids[i] = vectors[i].id;
+    unlock_vectors();
+    for (U32 i = 0; i < count; ++i) {
+        Filter callback = NULL;
+        lock_vectors();
+        for (U32 j = 0; j < vector_count; ++j) {
+            if (vectors[j].id == ids[i]) {
+                callback = vectors[j].callback;
+                break;
+            }
+        }
+        unlock_vectors();
+        if (callback && callback(info) == -1)
+            return 1;
+    }
+    return 0;
+}
+
 static Filter top_filter;
 
 EXPORT Filter SetUnhandledExceptionFilter(Filter next) {
@@ -657,7 +731,9 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
         fatal(0xc0000017u);
     Dispatch *crossed = NULL;
     const char *stage = "dispatch";
-    int resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
+    int resume = dispatch_vectors(&info);
+    if (!resume)
+        resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
     HeapFree(GetProcessHeap(), 0, frames);
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;
