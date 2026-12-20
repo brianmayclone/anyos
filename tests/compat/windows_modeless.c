@@ -91,6 +91,9 @@ static H callback(H hwnd, U message, H w, H l) {
     return 0;
 }
 
+API int SetDlgItemTextW(H, int, const uint16_t *);
+API U GetDlgItemTextW(H, int, uint16_t *, int);
+API H DialogBoxParamW(H, H, H, Proc, H);
 API H DialogBoxIndirectParamW(H, const void *, H, Proc, H);
 API int EndDialog(H, H);
 API int PostMessageW(H, U, H, H);
@@ -99,6 +102,12 @@ static H owner;
 static H modal_proc(H h, U msg, H w, H l) {
     if (msg == 0x110) {
         if (IsWindowEnabled(owner)) ExitProcess(27);
+        if (l == 0x100000006ull) {
+            uint16_t text[5];
+            if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
+                text[0] != 'T' || text[3] != 't' || text[4] || SetDlgItemTextW(h, 999, L"bad"))
+                ExitProcess(34);
+        }
         if (l == 77) {
             int rect[4];
             if (!GetWindowRect(GetDlgItem(h, 10), rect) ||
@@ -155,6 +164,10 @@ void mainCRTStartup(void) {
     };
     if (DialogBoxIndirectParamW(module, warning, first, modal_proc, 77) != 77 ||
         cancelled != 3 || disabled != 3 || enabled != 3) ExitProcess(31);
+    if (DialogBoxParamW(module, 77, first, modal_proc, 0x100000006ull) != 0x100000006ull ||
+        !IsWindowEnabled(first) || cancelled != 4 || disabled != 4 || enabled != 4 ||
+        DialogBoxParamW(module, 99, first, modal_proc, 0) != UINTPTR_MAX || !IsWindowEnabled(first))
+        ExitProcess(33);
     H menu = check_helpers(first);
     H second = CreateDialogParamW(module, 77, first, callback, 0x600000123ull);
     if (!second || first == second || count != 2)
