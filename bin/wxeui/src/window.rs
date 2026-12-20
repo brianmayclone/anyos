@@ -394,7 +394,21 @@ pub fn run(args: &str) {
             }
         }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
+        if visible && first_show && moved_while_hidden && !custom_frame && !desktop_client
+            && desktop_popup(
+                style,
+                surface.window_ex_style.load(Ordering::Acquire),
+                surface.window_owned.load(Ordering::Acquire) != 0,
+                surface.window_position.load(Ordering::Acquire),
+                (dpi::logical_size(dimensions.0, scale), dpi::logical_size(dimensions.1, scale)),
+                ui::screen_size(),
+            )
+        {
+            desktop_client = true;
+            pending_fullscreen = !fullscreen;
+        }
         if visible && pending_fullscreen {
+            first_show = false;
             pending_fullscreen = false;
             win.set_fullscreen_capable(true);
         }
