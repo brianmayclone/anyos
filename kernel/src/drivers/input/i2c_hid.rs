@@ -6,8 +6,9 @@ mod event;
 pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
 use crate::arch::x86::{ioapic, pad_aml, pit};
-use crate::drivers::{pci, pci_msi};
+use crate::drivers::{hal, pci, pci_msi};
 use crate::arch::x86::pad_host::DeviceMapping;
+use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -27,16 +28,28 @@ pub(crate) fn has_controller() -> bool {
     })
 }
 
+fn unclaimed_controller(slot: u8, function: u8) -> Option<pci::PciDevice> {
+    let device = pci::devices().into_iter().find(|p| {
+        p.bus == 0 && p.device == slot && p.function == function
+            && designware::intel_i2c(p.vendor_id, p.device_id)
+    })?;
+    // Optional PCI drivers are loaded before the deferred AML worker starts.
+    // Never access a controller already owned by another driver.
+    if hal::bound_pci_devices().iter().any(|p| {
+        (p.bus, p.device, p.function) == (device.bus, device.device, device.function)
+    }) {
+        return None;
+    }
+    Some(device)
+}
+
 /// Called by the AML candidate scan before invoking device power methods.
 #[no_mangle]
 extern "C" fn anyos_pad_bus_supported(slot: u8, function: u8) -> u8 {
     if cfg!(feature = "acpi-pad-guest-test") {
         return 1;
     }
-    u8::from(pci::devices().iter().any(|p| {
-        p.bus == 0 && p.device == slot && p.function == function
-            && designware::intel_i2c(p.vendor_id, p.device_id)
-    }))
+    u8::from(unclaimed_controller(slot, function).is_some())
 }
 
 struct Controller(DeviceMapping);
@@ -52,11 +65,7 @@ impl designware::Registers for Controller {
     }
 }
 
-fn controller(target: &pad_aml::Device) -> Option<Controller> {
-    let devices = pci::devices();
-    let p = devices
-        .iter()
-        .find(|p| p.bus == 0 && p.device == target.slot && p.function == target.function)?;
+fn controller(p: &pci::PciDevice) -> Option<Controller> {
     // Intel LPSS I2C, already powered and memory decoding enabled.
     // No PCI writes, no reset of a shared LPSS block and no bus mastering.
     if !designware::intel_i2c(p.vendor_id, p.device_id)
@@ -74,6 +83,36 @@ fn controller(target: &pad_aml::Device) -> Option<Controller> {
         return None;
     }
     Some(Controller(DeviceMapping::new(address, 4096)?))
+}
+
+/// The worker owns the controller exclusively. Input arrives via the existing
+/// pointer event path; exposing unrestricted bus transactions here would
+/// interfere with HID command and report handling.
+struct HidBusDriver;
+
+impl hal::Driver for HidBusDriver {
+    fn name(&self) -> &str {
+        "Intel LPSS I2C HID"
+    }
+    fn driver_type(&self) -> hal::DriverType {
+        hal::DriverType::Bus
+    }
+    fn init(&mut self) -> Result<(), hal::DriverError> {
+        if is_available() {
+            Ok(())
+        } else {
+            Err(hal::DriverError::NotInitialized)
+        }
+    }
+    fn read(&self, _offset: usize, _buf: &mut [u8]) -> Result<usize, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
+    }
+    fn write(&self, _offset: usize, _buf: &[u8]) -> Result<usize, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
+    }
+    fn ioctl(&mut self, _cmd: u32, _arg: u32) -> Result<u32, hal::DriverError> {
+        Err(hal::DriverError::NotSupported)
+    }
 }
 
 fn irq(_: u8) {
@@ -162,7 +201,8 @@ fn run(t: pad_aml::Device) -> Option<()> {
         crate::serial_println!("I2C-HID: synthetic AML discovery complete");
         return None;
     }
-    let mut bus = controller(&t)?;
+    let pci_device = unclaimed_controller(t.slot, t.function)?;
+    let mut bus = controller(&pci_device)?;
     let mut transfer = |tx: &[u8], rx: &mut [u8]| {
         designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
     };
@@ -182,9 +222,11 @@ fn run(t: pad_aml::Device) -> Option<()> {
         return None;
     }
     let line = InputLine::claim(&t.interrupt)?;
-    let result = run_device(&line, &hid, &mut transfer);
+    let result = run_device(&line, &hid, &mut transfer, &pci_device);
     line.mask();
-    ONLINE.store(false, Ordering::Release);
+    if ONLINE.swap(false, Ordering::AcqRel) {
+        hal::unregister_pci_binding(&pci_device);
+    }
     let [lo, hi] = command.to_le_bytes();
     // Return to HID sleep state if initialization or event handling failed.
     let _ = transfer(&[lo, hi, 1, 8], &mut []);
@@ -195,6 +237,7 @@ fn run_device(
     line: &InputLine,
     hid: &[u8; 30],
     transfer: &mut impl FnMut(&[u8], &mut [u8]) -> Option<()>,
+    pci_device: &pci::PciDevice,
 ) -> Option<()> {
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
     let rd_len = usize::from(word(4));
@@ -237,6 +280,7 @@ fn run_device(
         None
     };
     ONLINE.store(true, Ordering::Release);
+    hal::register_pci_binding(Box::new(HidBusDriver), pci_device.clone());
     crate::serial_println!("[OK] I2C-HID touchpad initialized");
     let mut buttons = 0;
     let mut errors = 0;
