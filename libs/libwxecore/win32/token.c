@@ -436,6 +436,14 @@ int WIN(CreateWellKnownSid, 16) CreateWellKnownSid(u32 kind, const u8 *domain, u
     return CopySid(available, (u8 *)out, (const u8 *)tmp);
 }
 
+// Classify a SID by its bytes alone. This is independent of the current
+// principal and does not consult or alter token membership.
+int WIN(IsWellKnownSid, 8) IsWellKnownSid(const u8 *value, u32 kind) {
+    u32 expected[4], bytes = sizeof expected;
+    return IsValidSid(value) && CreateWellKnownSid(kind, NULL, expected, &bytes) &&
+           EqualSid(value, (const u8 *)expected);
+}
+
 int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *group, int *member) {
     if (!member)
         return error(87);

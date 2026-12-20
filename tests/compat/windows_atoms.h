@@ -56,7 +56,20 @@ static int test_global_atoms(void) {
     return test_atoms(0) && test_atoms(1);
 }
 
+static int test_known_sid(void) {
+    uintptr_t module = GetModuleHandleA("advapi32.dll");
+    int (__stdcall *known)(const void *, unsigned) = GetProcAddress(module, "IsWellKnownSid");
+    static const unsigned system[] = {0x101, 0x05000000, 18};
+    static const unsigned everyone[] = {0x101, 0x01000000, 0};
+    static const unsigned admin[] = {0x201, 0x05000000, 32, 544};
+    static const unsigned invalid[] = {0x1001, 0x05000000, 0};
+    return known && known(system, 22) && known(everyone, 1) && known(admin, 26) &&
+           !known(admin, 27) && !known(system, 23) && !known(everyone, 99) &&
+           !known(invalid, 1) && !known(NULL, 22);
+}
+
 static int test_join_information(void) {
+    if (!test_known_sid()) return 0;
 #ifdef _WIN64
     uintptr_t net = LoadLibraryA("netapi32.dll");
     unsigned (*dav)(const uint16_t *, uint16_t *, unsigned *) =
