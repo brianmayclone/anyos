@@ -56,7 +56,34 @@ static void messages(unsigned package) {
         MsiSetExternalUIW(NULL, 0, NULL) != on_text || MsiCloseHandle(record))
         ExitProcess(25);
 }
+API MsiGetProductInfoW(const W *, const W *, W *, unsigned *);
+__declspec(dllimport) int __stdcall MsiQueryProductStateW(const W *);
+static void product_info(void) {
+    W value[64];
+    unsigned n = 64;
+    const W *missing = L"{948A50A0-F8FF-41BE-B512-BB217101D335}";
+    if (MsiGetProductInfoW(L"bad", L"State", value, &n) != 87 ||
+        MsiQueryProductStateW(L"bad") != -2 ||
+        MsiGetProductInfoW(missing, L"State", value, &n) != 1605 ||
+        MsiQueryProductStateW(missing) != -1)
+        ExitProcess(26);
+#ifdef WXE_INSTALLED_MSI_DEMO
+    // Run after installing windows_msi_payload.wxs in the same guest.
+    const W *product = L"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
+    n = 1;
+    if (MsiQueryProductStateW(product) != 5 ||
+        MsiGetProductInfoW(product, L"InstalledProductName", value, &n) != 234 || n != 14)
+        ExitProcess(27);
+    n = 64;
+    if (MsiGetProductInfoW(product, L"InstalledProductName", value, &n) || n != 14)
+        ExitProcess(28);
+    for (unsigned i = 0; i <= n; ++i)
+        if (value[i] != L"anyOS MSI Demo"[i])
+            ExitProcess(29);
+#endif
+}
 void mainCRTStartup(void) {
+    product_info();
     unsigned package, db, n = 0;
     unsigned status = MsiOpenPackageW(L"C:\\Session.msi", &package);
     if (status)

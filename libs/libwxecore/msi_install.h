@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 // The transaction worker accepts only package bytes or a validated product
 // code. Never pass a path, an executable or a native command line to it.
+#ifdef _M_IX86
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#define WxePipe(fds, flags) wxe_call(0x2a3, (uintptr_t)(fds), flags, 0, 0)
+#define WxeMsiStart(in, out) wxe_call(0x303, in, out, 0, 0)
+#else
 IMPORT void OutputDebugStringA(const char *);
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
 // AppSearch and value publication stay in the caller's registry context.
@@ -107,11 +112,17 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 }
 
 #include "msi_schedule.h"
+#endif
 
 static unsigned worker_request(unsigned action, const Byte *data, unsigned size, Unit *local,
                                const Unit *properties, unsigned length, unsigned session,
                                unsigned revision) {
     unsigned in[2], out[2], header[2] = {action | (length << 16), size};
+#ifdef _M_IX86
+    // PE32 only sends a read-only product lookup to the transaction worker.
+    if (action != 3 || size != 38 || !local || properties || length || session || revision)
+        return NOT_SUPPORTED;
+#endif
     if (WxePipe(in, 0x10))
         return 1601;
     if (WxePipe(out, 0x10)) {
@@ -125,7 +136,9 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     int ok = tid && send_bytes(in[1], (const Byte *)header, sizeof(header)) &&
              send_bytes(in[1], data, size) &&
              send_bytes(in[1], (const Byte *)properties, length * 2);
-    unsigned status = 1601, n = 0, live = 0;
+    unsigned status = 1601;
+#ifdef _M_X64
+    unsigned live = 0;
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
@@ -147,9 +160,13 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         ok = registry_request(out[0], in[1], status);
     }
+#else
+    ok = ok && read_bytes(out[0], &status, sizeof status);
+#endif
     CloseHandle(in[1]);
     if (!ok)
         status = 1601;
+#ifdef _M_X64
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {
@@ -157,17 +174,11 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         status = read_bytes(out[0], &units, sizeof units)
                      ? receive_changes(session, out[0], units, revision) : 1601;
     }
+#endif
     if (!status && local) {
         Byte path[256];
-        unsigned got = 0;
-        while (got < sizeof(path)) {
-            if (!ReadFile(out[0], path + got, sizeof(path) - got, &n, NULL) || !n ||
-                n > sizeof(path) - got) {
-                status = 1601;
-                break;
-            }
-            got += n;
-        }
+        if (!read_bytes(out[0], path, sizeof path))
+            status = 1601;
         if (!status) {
             for (unsigned i = 0; i < sizeof(path); ++i)
                 local[i] = path[i];
@@ -175,11 +186,14 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
     }
     CloseHandle(out[0]);
+#ifdef _M_X64
     if (live)
         MsiCloseHandle(live);
+#endif
     return status;
 }
 
+#ifdef _M_X64
 static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit *local,
                          const Unit *properties) {
     unsigned length = 0;
@@ -282,11 +296,13 @@ int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
     return MsiGetComponentPathW(product, component, out, size);
 }
 
+#endif
+
 static unsigned local_package(const Unit *product, Unit *path) {
     Byte code[38];
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
-    return transact(3, code, sizeof(code), path, NULL);
+    return worker_request(3, code, sizeof code, path, NULL, 0, 0, 0);
 }
 static int indexed_product(const Unit *product) {
     struct Index index;
@@ -399,7 +415,6 @@ done:
     FindClose(search);
     return missing;
 }
-#endif
 
 int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (!guid(product) || !feature || !*feature)
@@ -408,13 +423,10 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
     unsigned status;
-#ifdef _M_X64
     if (missing_local_package(product))
         status = UNKNOWN_PRODUCT;
     else
-#endif
         status = transact(4, code, sizeof(code), NULL, feature);
-#ifdef _M_X64
     if (status == UNKNOWN_PRODUCT) {
         struct Index index;
         if (!load(&index)) {
@@ -423,7 +435,6 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
             return state;
         }
     }
-#endif
     return status == 0 ? STATE_LOCAL : status == 1 ? 1 /* INSTALLSTATE_ADVERTISED */ :
            status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
 }
@@ -440,6 +451,8 @@ int API MsiUseFeatureExW(const Unit *product, const Unit *feature, unsigned mode
 int API MsiUseFeatureW(const Unit *product, const Unit *feature) {
     return MsiQueryFeatureStateW(product, feature);
 }
+
+#endif
 
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,
                                 unsigned *size) {
