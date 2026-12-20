@@ -112,3 +112,26 @@ fn full_size_run_respects_the_aperture_and_absolute_caps() {
     assert_eq!(a.reserve(&mut busy, window, 256 * MIB), Some(16 * MIB));
     assert_eq!(busy.count_ones(), 16);
 }
+
+#[test]
+fn multi_gib_windows_keep_tails_and_ownership_disjoint() {
+    for slot in [32 * MIB, 64 * MIB] {
+        let window = 128 * slot;
+        let (mut a, mut b, mut busy) = (Aperture::default(), Aperture::default(), 0);
+        assert_eq!(a.reserve(&mut busy, window, 4096), Some(slot));
+        assert_eq!(b.reserve(&mut busy, window, slot), Some(2 * slot));
+        assert_eq!(a.reserve(&mut busy, window, slot - 4096), Some(slot + 4096));
+        for n in 0..63 {
+            assert_eq!(a.reserve(&mut busy, window, slot), Some((n + 3) * slot));
+        }
+        assert_eq!(a.reserve(&mut busy, window, 4096), None);
+        for n in 0..62 {
+            assert_eq!(b.reserve(&mut busy, window, slot), Some((n + 66) * slot));
+        }
+        assert_eq!(busy, u128::MAX - 1);
+        a.release(&mut busy);
+        assert_eq!(b.reserve(&mut busy, window, slot), Some(slot));
+        b.release(&mut busy);
+        assert_eq!(busy, 0);
+    }
+}

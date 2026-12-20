@@ -58,3 +58,6 @@ x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
     -DTEST_BUFFER_MIB=256u "$here/../../tests/graphics/windows_venus_present.c" \
     -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/large256.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
+    -DTEST_BUFFER_MIB=256u -DTEST_HIGH_MAPPING "$here/../../tests/graphics/windows_venus_present.c" \
+    -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/high.exe

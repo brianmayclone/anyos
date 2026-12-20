@@ -295,9 +295,10 @@ storage with `void *WxeVenusMap(unsigned bytes, unsigned *resource)`.
 The call returns a process-local non-executable pointer and a resource ID.
 Failure returns null. A mapping requires 1 byte to 4 MiB. Sizes round up to
 4 KiB. Each process can own at most 256 resources. The driver tracks up
-to 128 complete 16 MiB slots (2 GiB) in the host-visible window. A process
-can reserve up to sixteen slots on windows up to 512 MiB and up to half
-the tracked slots, rounded down, on larger windows.
+to 128 complete slots in the host-visible window. Slot size is 16 MiB
+by default, 32 MiB for windows of at least 4 GiB and 64 MiB from 8 GiB
+upwards. A process can reserve up to sixteen slots on windows up to
+512 MiB and up to half the tracked slots, rounded down, on larger windows.
 The driver packs smaller allocations into unused tails and
 requires a contiguous run for larger ones. The first slot is reserved
 for kernel diagnostics. A fragmented or smaller aperture can reject a
@@ -336,7 +337,9 @@ eighth of the host-visible window, with a minimum of 64 MiB and a maximum
 of 256 MiB. Exported objects keep the 64 MiB limit. The optional provider's
 `large.exe` and `large256.exe` check 128 MiB and 256 MiB mappings by
 verifying every word after a GPU fill. Run them with `hostmem=2G` and
-the matching rebuilt provider.
+the matching rebuilt provider. With `hostmem=8G`, run `high.exe` to hold
+eight 256 MiB allocations while checking a ninth buffer above the 2 GiB
+boundary. It verifies both ends of each earlier allocation after the fill.
 The separate 4 MiB limit still applies to command storage. A
 device-memory mapping cannot serve as command ring storage. The Mesa
 backend maps only host-coherent allocations and disables asynchronous

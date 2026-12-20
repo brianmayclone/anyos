@@ -237,6 +237,20 @@ void mainCRTStartup(void) {
         .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .buffer = buf, .pNext = &exp};
     ai.pNext = &dedicated;
 #endif
+#ifdef TEST_HIGH_MAPPING
+    // Keep eight 256 MiB allocations live so the GPU fill must address
+    // memory beyond the first two GiB of the host-visible window.
+    static VkDeviceMemory prefix[8];
+    static volatile unsigned *edge[8];
+    for (unsigned j = 0; j < 8; ++j) {
+        void *base = NULL;
+        CHECK(AllocateMemory, dev, &ai, NULL, &prefix[j]);
+        CHECK(MapMemory, dev, prefix[j], 0, req.size, 0, &base);
+        edge[j] = base;
+        edge[j][0] = j + 1;
+        edge[j][words - 1] = ~j;
+    }
+#endif
     VkDeviceMemory memory;
     CHECK(AllocateMemory, dev, &ai, NULL, &memory);
     CHECK(BindBufferMemory, dev, buf, memory, 0);
@@ -418,6 +432,15 @@ void mainCRTStartup(void) {
         if (((volatile unsigned *)ptr)[j] != 0x56ca002a)
             ExitProcess(19);
     logcode("PROBE verified ", words);
+#ifdef TEST_HIGH_MAPPING
+    for (unsigned j = 0; j < 8; ++j) {
+        if (edge[j][0] != j + 1 || edge[j][words - 1] != ~j)
+            ExitProcess(60);
+        VK(UnmapMemory)(dev, prefix[j]);
+        VK(FreeMemory)(dev, prefix[j], NULL);
+    }
+    logcode("PROBE prefix intact ", 8);
+#endif
 #ifdef TEST_EXTERNAL_MEMORY
     VK(DestroyCommandPool)(dev, pool, NULL);
     VK(DestroyBuffer)(dev, buf, NULL);
