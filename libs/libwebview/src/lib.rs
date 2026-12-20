@@ -3124,7 +3124,7 @@ impl WebView {
         self.dispatch_click(hit, vx, vy, scroll_y)
     }
 
-    fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
+    pub fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
         let Some(id) = self.mouse_target(hit) else { return true };
         if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
             return false;
@@ -3164,8 +3164,6 @@ impl WebView {
         Some((x, doc_y - scroll, scroll))
     }
 
-    /// Deliver mouse down/up once the document is available. Only a
-    /// release over the pressed element may activate a button or link.
     pub fn handle_mouse_button_at_viewport(
         &mut self,
         x: i32,
@@ -3173,13 +3171,53 @@ impl WebView {
         scroll: i32,
         down: bool,
     ) -> bool {
-        let target = self.mouse_target(self.hit_test_node_viewport(x, y, scroll));
-        let mut clicked = !down && target.is_some() && self.selector_state.active_node == target;
-        if down {
-            self.selection_press(x, scroll + y);
-        } else if self.selection_release() {
-            clicked = false;
+        self.mouse_button_click_target(x, y, scroll, down).is_some()
+    }
+
+    /// Keep a press within a button when its feedback layer hides or moves.
+    /// Never turn a drag between two different controls into an activation.
+    fn release_target(&self, released: usize) -> Option<usize> {
+        let pressed = self.selector_state.active_node?;
+        if pressed == released {
+            return Some(pressed);
         }
+        let dom = self.dom_val.as_ref()?;
+        let path_to_button = |mut id: usize| {
+            let mut path = Vec::new();
+            for _ in 0..dom.nodes.len() {
+                path.push(id);
+                if dom.tag(id) == Some(dom::Tag::Button) {
+                    return Some(path);
+                }
+                id = dom.nodes.get(id)?.parent?;
+            }
+            None
+        };
+        let down = path_to_button(pressed)?;
+        let up = path_to_button(released)?;
+        down.iter().rev().zip(up.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .last().map(|(id, _)| *id)
+    }
+
+    /// Resolve the click before releasing :active. The resulting relayout
+    /// can immediately reveal a different element under the same point.
+    pub fn mouse_button_click_target(
+        &mut self,
+        x: i32,
+        y: i32,
+        scroll: i32,
+        down: bool,
+    ) -> Option<usize> {
+        let target = self.mouse_target(self.hit_test_node_viewport(x, y, scroll));
+        let clicked = if down {
+            self.selection_press(x, scroll + y);
+            None
+        } else if self.selection_release() {
+            None
+        } else {
+            target.and_then(|id| self.release_target(id))
+        };
         let active = if down { target } else { None };
         if self.selector_state.active_node != active || self.selector_state.hovered_node != target {
             self.selector_state.active_node = active;

@@ -44,3 +44,25 @@ fn highlight_is_painted() {
     eprintln!("blue before={before} after={after}");
     assert!(after > before + 100);
 }
+
+#[test]
+fn button_activation_survives_a_hidden_press_decoration() {
+    let mut v = WebView::new_headless(400, 300);
+    v.set_html_no_js(r#"<style>body{margin:0}button{position:relative;display:block;
+      width:90px;height:40px;padding:0;border:0}span{position:absolute;inset:0}
+      span:active{display:none}</style><body><button id="first"><span id="fill"></span></button>
+      <button id="second"></button></body>"#);
+    let at = |v: &WebView, y| {
+        let surface = v.hit_test_node_viewport(10, y, 0).unwrap();
+        v.dom().unwrap().attr(surface, "id").unwrap().to_string()
+    };
+    assert_eq!(at(&v, 10), "fill");
+    assert!(!v.handle_mouse_button_at_viewport(10, 10, 0, true));
+    assert_eq!(at(&v, 10), "first");
+    let button = v.hit_test_node_viewport(10, 10, 0);
+    assert_eq!(v.mouse_button_click_target(10, 10, 0, false), button);
+    assert_eq!(at(&v, 10), "fill");
+    assert!(!v.handle_mouse_button_at_viewport(10, 10, 0, true));
+    assert_eq!(at(&v, 50), "second");
+    assert!(!v.handle_mouse_button_at_viewport(10, 50, 0, false));
+}

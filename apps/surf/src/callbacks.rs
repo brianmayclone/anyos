@@ -36,10 +36,10 @@ pub(crate) fn drain_pointer(index: usize) {
         let Some(input) = tab.pending_pointer.pop_front() else { return };
         let (x, y, scroll) = input.point;
         if let Some(down) = input.down {
-            let activate = tab.webview.handle_mouse_button_at_viewport(x, y, scroll, down);
+            let activate = tab.webview.mouse_button_click_target(x, y, scroll, down);
             crate::ensure_anim_timer();
-            if activate {
-                handle_page_click(input.ctrl_id, Some(input.point));
+            if let Some(target) = activate {
+                handle_page_click(input.ctrl_id, Some((input.point, target)));
             }
         } else if tab.webview.handle_mouse_move_at_viewport(x, y, scroll) {
             crate::ensure_anim_timer();
@@ -164,7 +164,8 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
     handle_page_click(ctrl_id, None);
 }
 
-fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
+fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
+    let point = canvas.map(|(point, _)| point);
     let st = crate::state();
     let tab = &mut st.tabs[st.active_tab];
     // DevTools element-picker mode: route the click to the inspector instead
@@ -183,10 +184,10 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
     let tab_index = st.active_tab;
     st.tabs[tab_index].video_activation = Some(anyos_std::sys::uptime_ms());
     let view = &mut st.tabs[tab_index].webview;
-    let (clicked_submit_node, allowed) = match point {
-        Some((x, y, scroll)) => (
+    let (clicked_submit_node, allowed) = match canvas {
+        Some(((x, y, scroll), target)) => (
             view.hit_test_submit_viewport(x, y, scroll),
-            view.dispatch_click_at_viewport(x, y, scroll),
+            view.dispatch_click(Some(target), x, y, scroll),
         ),
         None => (
             view.submit_node_for_control(ctrl_id),
