@@ -1657,3 +1657,21 @@ fn absolute_shrink_to_fit_reserves_outer_margins_for_flex_badge() {
     assert_eq!(x + 8, tx);
     assert_eq!(tx + tw + 4, 374);
 }
+
+#[test]
+fn nowrap_inline_block_overflows_clipped_row_without_wrapping_its_items() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} header {display:flex; width:420px; height:56px; align-items:center}
+        #bar {flex:1; min-width:0; overflow:hidden}
+        #strip {display:inline-block; white-space:nowrap; overflow:hidden}
+        #strip span {display:inline-flex; margin:8px 8px 8px 0; width:100px; height:32px}
+        #other {width:160px; height:40px}
+        </style><body><header><div id="bar"><div id="strip"><span id="one"></span><span></span><span id="last"></span></div></div><div id="other"></div></header></body>"#,
+    );
+    assert_eq!(rect(&view, "bar").2, 260);
+    assert_eq!(rect(&view, "one").1, rect(&view, "last").1);
+    assert_eq!(rect(&view, "strip").2, 324);
+    assert_eq!(rect(&view, "other").1, 8);
+}

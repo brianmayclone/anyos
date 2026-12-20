@@ -1885,11 +1885,20 @@ fn collect_inline_fragments(
                 let stf_w = if style.width.is_some() || style.width_pct.is_some() {
                     available_width // explicit width → honour it
                 } else {
-                    super::flex::measure_max_content(
+                    let preferred = super::flex::measure_max_content(
                         dom, styles, pseudo, node_id, images, viewport_w,
-                    )
-                    .min(available_width)
-                    .max(1)
+                    ).max(1);
+                    // When a run cannot wrap, its minimum and preferred
+                    // widths coincide. Let the outer scrollport clip the
+                    // strip instead of wrapping its inline children.
+                    if style.display == Display::InlineBlock
+                        && style.white_space == WhiteSpace::Nowrap
+                        && style.width_calc.is_none()
+                    {
+                        preferred
+                    } else {
+                        preferred.min(available_width).max(1)
+                    }
                 };
                 let layout_width = if style.width.is_some() || style.width_pct.is_some() {
                     stf_w
