@@ -10,6 +10,10 @@ Open **Traceroute** and start a trace. On the flat map and globe, orange
 dashes show a possible submarine crossing. Hover over a corridor to see its
 cable and hop numbers, or over the legend to inspect the candidates together.
 
+During the automatic globe tour, a green ring marks the current stop. The
+route diagram and hop table highlight the corresponding hops in the same
+colour. A stop can represent several hops in one location.
+
 Matching uses two consecutive responding hops. Both need a city near a known
 landing in the corresponding country, at least one city must come from a
 router hostname, and the increase in minimum RTT must be plausible for the

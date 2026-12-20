@@ -52,6 +52,18 @@ impl Camera {
         Some((stop(k), stop(k + 1), progress))
     }
 
+    /// Active stop during a tour: switch to the destination halfway along
+    /// each leg, where the eased camera target is equidistant from both stops.
+    pub fn tour_focus(&self, stops: usize) -> Option<usize> {
+        if self.manual() || stops == 0 {
+            return None;
+        }
+        match self.leg(stops) {
+            Some((from, to, progress)) => Some(if progress < 0.5 { from } else { to }),
+            None => Some(0),
+        }
+    }
+
     pub fn ease_zoom(&mut self, target: f32, dt: f32) {
         if !self.manual() {
             self.zoom += (target - self.zoom) * (dt * 1.5).clamp(0.0, 1.0);
@@ -112,6 +124,28 @@ mod tests {
             assert_eq!(c.leg(3), Some((a, b, 0.0)));
             c.tick(0, 4000, false);
         }
+    }
+
+    #[test]
+    fn active_stop_tracks_tour_progress_and_manual_pause() {
+        let mut c = Camera::new();
+        assert_eq!(c.tour_focus(0), None);
+        assert_eq!(c.tour_focus(1), Some(0));
+        assert_eq!(c.tour_focus(3), Some(0));
+        c.tick(2699, 2699, false);
+        assert_eq!(c.tour_focus(3), Some(0));
+        c.tick(2700, 1, false);
+        assert_eq!(c.tour_focus(3), Some(1));
+        c.tick(4000, 1300, false);
+        assert_eq!(c.tour_focus(3), Some(1));
+        c.tick(8000, 4000, false);
+        assert_eq!(c.tour_focus(3), Some(2));
+        c.tick(10700, 2700, false);
+        assert_eq!(c.tour_focus(3), Some(1));
+        c.pause(10700);
+        assert_eq!(c.tour_focus(3), None);
+        c.tick(20700, 10000, false);
+        assert_eq!(c.tour_focus(3), Some(1));
     }
 
     #[test]
