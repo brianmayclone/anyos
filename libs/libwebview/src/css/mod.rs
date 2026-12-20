@@ -25,3 +25,6 @@ include!("shorthand_grid.rs");
 include!("color.rs");
 include!("color_named.rs");
 include!("primitives.rs");
+
+mod urls;
+pub use urls::rewrite_urls;

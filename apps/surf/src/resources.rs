@@ -136,64 +136,7 @@ fn mark_image_requested(tab_index: usize, request_key: &str, src: &str) -> bool 
 }
 
 pub(crate) fn resolve_css_resource_urls(css: &str, css_url: &crate::http::Url) -> String {
-    let bytes = css.as_bytes();
-    let mut out = String::with_capacity(css.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if !rest_starts_with_ci(bytes, i, b"url(") {
-            out.push(bytes[i] as char);
-            i += 1;
-            continue;
-        }
-
-        out.push_str("url(");
-        i += 4;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-
-        let quote = match bytes.get(i).copied() {
-            Some(b'"') | Some(b'\'') => {
-                let q = bytes[i];
-                out.push(q as char);
-                i += 1;
-                Some(q)
-            }
-            _ => None,
-        };
-
-        let url_start = i;
-        while i < bytes.len() {
-            if let Some(q) = quote {
-                if bytes[i] == q {
-                    break;
-                }
-            } else if bytes[i] == b')' || bytes[i].is_ascii_whitespace() {
-                break;
-            }
-            i += 1;
-        }
-
-        let raw_url = &css[url_start..i];
-        out.push_str(&resolve_css_url(css_url, raw_url));
-
-        if let Some(q) = quote {
-            if i < bytes.len() && bytes[i] == q {
-                out.push(q as char);
-                i += 1;
-            }
-        }
-        while i < bytes.len() && bytes[i] != b')' {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-        if i < bytes.len() {
-            out.push(')');
-            i += 1;
-        }
-    }
-    out
+    libwebview::css::rewrite_urls(css, |raw| resolve_css_url(css_url, raw))
 }
 
 fn resolve_css_url(css_url: &crate::http::Url, raw_url: &str) -> String {
@@ -210,12 +153,6 @@ fn resolve_css_url(css_url: &crate::http::Url, raw_url: &str) -> String {
     }
     let resolved = crate::http::resolve_url(css_url, trimmed);
     crate::ui::format_url(&resolved)
-}
-
-fn rest_starts_with_ci(haystack: &[u8], pos: usize, needle: &[u8]) -> bool {
-    haystack
-        .get(pos..pos.saturating_add(needle.len()))
-        .is_some_and(|slice| slice.eq_ignore_ascii_case(needle))
 }
 
 fn starts_with_ignore_case(value: &str, prefix: &str) -> bool {

@@ -1487,3 +1487,20 @@ fn intrinsic_header_does_not_consume_scroll_body_shrinkage() {
     assert!(view.scroll_overflow_at(160, 110, 900));
     assert_eq!(view.current_scroll_offsets_for_node(id).0, 410);
 }
+
+#[test]
+fn generated_content_preserves_utf8_separators() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        #line::before { content:"•" }
+        #line::after { content:"\2022" }
+        #mixed::before { content:"Ä" "•" "動画" }
+    </style><span id="line">A</span><span id="mixed">B</span>"#);
+    let dom = view.dom().unwrap();
+    let pseudo = &view.resolved_pseudo_styles;
+    let id = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
+    let before = |name| pseudo.before[id(name)].as_ref().and_then(|s| s.content.as_deref());
+    assert_eq!(before("line"), Some("•"));
+    assert_eq!(pseudo.after[id("line")].as_ref().and_then(|s| s.content.as_deref()), Some("•"));
+    assert_eq!(before("mixed"), Some("Ä•動画"));
+}
