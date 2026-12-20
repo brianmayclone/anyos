@@ -282,7 +282,9 @@ static int notify_window(uintptr_t h, intptr_t data) {
     return 1;
 }
 
+#include "power_notify.h"
 static int notify_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
+    if (power_message(h, m, w)) return power_deliver((u32)w, wide);
     // System messages carrying caller-owned buffers cannot outlive this call.
     switch (m) {
     case 1: case 0x0c: case 0x0d: case 0x1a: case 0x1b: case 0x24:
@@ -305,9 +307,11 @@ int WIN(SendNotifyMessageA, 16) SendNotifyMessageA(uintptr_t h, u32 m, uintptr_t
 }
 
 uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    if (power_message(h, m, w)) return power_deliver((u32)w, 1);
     return control_message(h, m, w, l, 1);
 }
 uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    if (power_message(h, m, w)) return power_deliver((u32)w, 0);
     return control_message(h, m, w, l, 0);
 }
 

@@ -20,7 +20,29 @@ static uintptr_t subclass_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t
         data_events |= 4;
     return call_previous(previous_proc, h, msg, w, l);
 }
+static unsigned power_window, power_callback;
+static unsigned power_notify(void *context, unsigned type, void *setting) {
+    if (context == &power_callback && !setting) power_callback = type;
+    return 0;
+}
+static int test_power_notifications(uintptr_t user, uintptr_t h) {
+    uintptr_t (*subscribe)(uintptr_t, unsigned) = GetProcAddress(user, "RegisterSuspendResumeNotification");
+    int (*cancel)(uintptr_t) = GetProcAddress(user, "UnregisterSuspendResumeNotification");
+    uintptr_t (*send)(uintptr_t, unsigned, uintptr_t, uintptr_t) = GetProcAddress(user, "SendMessageW");
+    if (!subscribe || !cancel || !send || subscribe(0, 0) || subscribe(h, 1)) return 0;
+    uintptr_t args[] = {(uintptr_t)power_notify, (uintptr_t)&power_callback};
+    uintptr_t window = subscribe(h, 0), callback = subscribe((uintptr_t)args, 2);
+    if (!window || !callback || window == callback) return 0;
+    args[0] = args[1] = 0;
+    power_callback = power_window = 0;
+    if (!send(0xffff, 0x218, 4, 0) || power_callback != 4 || power_window != 4 ||
+        !cancel(callback) || cancel(callback) || GetLastError() != 6 ||
+        !send(0xffff, 0x218, 18, 0) || power_window != 18 || power_callback != 4 ||
+        !cancel(window)) return 0;
+    return 1;
+}
 static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
+    if (msg == 0x218) { power_window = (unsigned)w; return 1; }
     if (msg == 0x403 && w == field_value)
         ++dialog_dispatches;
     if (msg == 0x400) // DM_GETDEFID
@@ -268,6 +290,7 @@ static int test_window_data(int visible) {
     for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
+        if (!test_power_notifications(user, h)) ExitProcess(3310);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
         uintptr_t (*find)(uintptr_t, const uint16_t *) = GetProcAddress(user, "FindWindowW");
         uintptr_t (*find_a)(const char *, const char *) = GetProcAddress(user, "FindWindowA");

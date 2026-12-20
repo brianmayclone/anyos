@@ -138,7 +138,9 @@ static Caret carets[THREADS];
 static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
 static int cursor_offset[2];
+static void power_release_window(uintptr_t h);
 static void release_binding(Window64 *b) {
+    power_release_window(b->h);
     unsigned q = queue_slot(b->tid);
     if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
     if (capture_window == b->h) {
