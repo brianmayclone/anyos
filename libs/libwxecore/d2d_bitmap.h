@@ -9,6 +9,7 @@ Hr WxeCreateSoftwareSurface(const SurfaceDesc *, void **);
 // caller writes. Only the visible bytes are copied from each padded row.
 static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned pitch,
                              const BitmapDesc *desc, Target **out) {
+    GFX_COUNT(GS_D2D_MEMORY);
     if (!out) return POINTER;
     *out = NULL;
     if (!desc || !size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE ||
@@ -49,6 +50,7 @@ static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned
 static Hr bitmap_from_wic(Target *t, WicObject *source, const BitmapDesc *props, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
+    GFX_COUNT(GS_D2D_WIC);
     if (!source) return BAD_ARG;
     Size size;
     unsigned alpha;
@@ -139,6 +141,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         fail(t, BAD_FORMAT);
         return;
     }
+    GFX_COUNT(GS_D2D_MAPPED);
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
     for (int y = r.t; y < r.b; ++y) {
@@ -171,6 +174,7 @@ static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity
 // bitmap mapping and blend path without stretching the selected subregion.
 static void context_draw_image(Target *t, Target *image, const Point *offset,
                                const Box *source, unsigned mode, unsigned composite) {
+    GFX_COUNT(GS_D2D_IMAGE);
     if (composite || (image && image->base.methods != bitmap_methods)) {
         unsupported_draw(t);
         return;

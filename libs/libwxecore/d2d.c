@@ -508,6 +508,7 @@ static Hr resize(Target *t, const Size *size) {
 
 static void fail(Target *t, Hr error) {
     if (!t->error) {
+        GFX_COUNT(GS_D2D_FAILURE);
         t->error = error;
         t->error_tags[0] = t->tags[0];
         t->error_tags[1] = t->tags[1];
@@ -857,6 +858,7 @@ static void fill_ellipse(Target *t, const Ellipse *e, Brush *p) {
 // Unsupported creation methods must clear the actual output for each ABI
 // slot. Unsupported void drawing methods report failure at Flush/EndDraw.
 static Hr absent(void *self, void **out) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_CREATE);
     (void)self;
     if (!out) return POINTER;
     *out = NULL;
@@ -875,9 +877,14 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void)d; return absent3(self, a, b, c, out);
 }
 static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
+static Hr unsupported_bitmap(void *self) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_BITMAP);
+    return no_effect(self);
+}
 #include "d2d_effects.h"
 #include "d2d_graph.h"
 static void unsupported_draw(Target *t) {
+    GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
     LOCK(t->base.owner);
     fail(t, UNSUPPORTED);
 }
@@ -1105,8 +1112,8 @@ static void set_units(Target *t, unsigned units) {
 }
 static const void *const bitmap_methods[] = {
     query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,
-    no_effect, no_effect, no_effect, no_color_context, image_options, image_surface,
-    no_effect, no_effect
+    unsupported_bitmap, unsupported_bitmap, unsupported_bitmap, no_color_context, image_options, image_surface,
+    unsupported_bitmap, unsupported_bitmap
 };
 static const void *const context_methods[] = {
     TARGET_METHODS,

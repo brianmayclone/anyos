@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 WIC in-memory bitmaps. Sources may be foreign COM objects.
 // Keep locks alive independently of the caller's reference to a bitmap.
+#include "graphics_stats.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -90,7 +91,10 @@ static Hr query(Object *o, const Guid *id, void **out) {
     *out = o;
     return 0;
 }
-static Hr unsupported(void) { return 0x80004001u; }
+static Hr unsupported(void) {
+    GFX_COUNT(GS_WIC_UNSUPPORTED);
+    return 0x80004001u;
+}
 static Hr palette(void) { return 0x88982f45u; }
 static Hr size(Bitmap *b, unsigned *w, unsigned *h) {
     if (!w || !h) return POINTER;
@@ -271,6 +275,7 @@ static Hr decoder_from_stream(Object *f, void *stream, const Guid *vendor, unsig
     static const Guid bgra = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,15}};
     if (!out) return POINTER;
     *out = NULL;
+    GFX_COUNT(GS_WIC_DECODE);
     if (!stream || cache > 1) return INVALID;
     if (vendor && !same(vendor, &microsoft)) return 0x88982f50u;
     uint8_t *bytes;
@@ -288,6 +293,7 @@ static Hr decoder_from_stream(Object *f, void *stream, const Guid *vendor, unsig
     Decoder *decoder = create(decoder_methods,sizeof *decoder);
     if (!decoder) { release(&frame->base); return MEMORY; }
     decoder->frame = frame;
+    GFX_COUNT(GS_WIC_DECODED);
     *out = decoder;
     return 0;
 }
@@ -328,6 +334,7 @@ static const void *const factory_methods[] = {
 __declspec(dllexport) Hr WICCreateImagingFactory_Proxy(unsigned version, Object **out) {
     if (!out) return POINTER;
     *out = NULL;
+    GFX_COUNT(GS_WIC_FACTORY);
     if (version != 0x236 && version != 0x237) return INVALID;
     *out = create(factory_methods,sizeof(Object));
     return *out ? 0 : MEMORY;
