@@ -15,6 +15,8 @@ EXPORTS
     FreeAddrInfoW
     GetAddrInfoW
     InetNtopW
+    inet_ntop
+    inet_pton
     freeaddrinfo
     getaddrinfo
     accept @1

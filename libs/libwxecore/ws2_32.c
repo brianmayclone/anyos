@@ -492,6 +492,41 @@ static int widen_ascii(Unit *out, const char *input, size_t cap) {
     return 0;
 }
 
+#ifndef _M_IX86
+// Numeric conversion has no resolver or process startup dependency.
+// Invalid text must leave the caller's address unchanged.
+int API inet_pton(int family, const char *text, uint8_t *out) {
+    if (family != INET && family != INET6) {
+        SetLastError(WSAEAFNOSUPPORT);
+        return -1;
+    }
+    if (!text || !out) {
+        SetLastError(WSAEFAULT);
+        return -1;
+    }
+    Unit input[46];
+    uint8_t addr[16];
+    if (!widen_ascii(input, text, 46) ||
+        !(family == INET ? parse4(input, addr) : parse6(input, addr)))
+        return 0;
+    for (unsigned i = 0; i < (family == INET ? 4u : 16u); ++i)
+        out[i] = addr[i];
+    return 1;
+}
+
+const char *API inet_ntop(int family, const uint8_t *addr, char *out, size_t cap) {
+    Unit text[46];
+    if (!InetNtopW(family, addr, out ? text : NULL, cap))
+        return NULL;
+    for (unsigned i = 0; i < 46; ++i) {
+        out[i] = (char)text[i];
+        if (!text[i])
+            return out;
+    }
+    return NULL;
+}
+#endif
+
 int API getaddrinfo(const char *node, const char *service, const struct Info *hints,
                     struct Info **result) {
     Unit host[255], port[32];

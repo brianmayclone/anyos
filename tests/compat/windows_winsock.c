@@ -97,6 +97,29 @@ static void test_wsa_events(uintptr_t dll, int (*error)(void)) {
         ExitProcess(2958);
 }
 
+static void test_numeric_addresses(uintptr_t dll, int (*error)(void)) {
+    int (*pton)(int, const char *, uint8_t *) = GetProcAddress(dll, "inet_pton");
+    const char *(*ntop)(int, const uint8_t *, char *, size_t) = GetProcAddress(dll, "inet_ntop");
+    uint8_t addr[17];
+    char text[46];
+    addr[4] = addr[16] = 77;
+    text[0] = 123;
+    if (!pton || !ntop || pton(2, "192.0.2.45", addr) != 1 || addr[0] != 192 ||
+        addr[1] || addr[2] != 2 || addr[3] != 45 || addr[4] != 77 ||
+        pton(2, "10.0.2.999", addr) || addr[0] != 192 || pton(2, "localhost", addr) ||
+        ntop(2, addr, text, 10) || text[0] != 123 || ntop(2, addr, text, 11) != text)
+        ExitProcess(2959);
+    for (unsigned i = 0; i < sizeof "192.0.2.45"; ++i)
+        if (text[i] != "192.0.2.45"[i]) ExitProcess(2960);
+    if (pton(23, "2001:0db8::1", addr) != 1 || addr[0] != 32 || addr[1] != 1 ||
+        addr[15] != 1 || addr[16] != 77 || pton(23, "::1::2", addr) ||
+        ntop(23, addr, text, sizeof text) != text || pton(99, "::1", addr) != -1 ||
+        error() != 10047)
+        ExitProcess(2961);
+    for (unsigned i = 0; i < sizeof "2001:db8::1"; ++i)
+        if (text[i] != "2001:db8::1"[i]) ExitProcess(2962);
+}
+
 void test_winsock(void) {
     uintptr_t dll = LoadLibraryA("WS2_32.dll");
     if (!dll)
@@ -112,6 +135,7 @@ void test_winsock(void) {
         start != GetProcAddress(dll, "WSAStartup") || stop != GetProcAddress(dll, "WSACleanup") ||
         GetProcAddress(dll, (const char *)113))
         ExitProcess(71);
+    test_numeric_addresses(dll, error);
     Unit text[48];
     uint8_t v4[4] = {192, 0, 2, 45};
     text[0] = 123;
