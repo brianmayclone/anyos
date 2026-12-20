@@ -10,6 +10,9 @@ API H CreateDialogIndirectParamW(H, const void *, H, H (*)(H,U,H,H), H);
 API int DestroyWindow(H);
 API int SetWindowPlacement(H, const Placement *);
 API int GetWindowPlacement(H, Placement *);
+#ifdef TEST_OPEN
+#include "windows_open_dialog.h"
+#endif
 static int destroyed;
 static H proc(H h, U msg, H w, H l) {
     (void)w; (void)l;
@@ -33,6 +36,9 @@ void mainCRTStartup(void) {
     Placement actual = {.length=sizeof p};
     if (!GetWindowPlacement(h,&actual) || actual.x0 != 38 || actual.y0 != 60 ||
         actual.x1 != 238 || actual.y1 != 170 || actual.show != 1) ExitProcess(5);
+#ifdef TEST_OPEN
+    check_open(h);
+#endif
     p.x1 = p.x0;
     if (SetWindowPlacement(h,&p)) ExitProcess(6);
     actual.show = 0;

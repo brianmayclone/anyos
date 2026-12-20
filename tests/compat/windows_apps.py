@@ -66,10 +66,15 @@ def image(args, work, apps):
         root = Path(tmp) / "fixtures"
         (root / "System/bin").mkdir(parents=True)
         for app in apps:
-            stage(getattr(args, app), root / f"System/bin/{app}.exe")
+            dest = root / f"System/bin/{app}.exe"
+            if app == "openprobe":
+                subprocess.run(["bash", Path(__file__).with_name("build-pe-placement.sh"),
+                                dest, "--open"], check=True)
+            else:
+                stage(getattr(args, app), dest)
         if args.documents or args.file_dialogs:
             (root / "wxe.txt").write_bytes(b"original text")
-        if args.file_dialogs:
+        if args.file_dialogs or args.open_dialog:
             # Both editors start in the native picker's Desktop folder.
             (root / "Desktop").mkdir()
             (root / "Desktop/zzx.txt").write_bytes(b"original text")
@@ -326,6 +331,20 @@ def check_rejected_document(guest, app, path, mode):
     print(f"PASS {app} rejected {path} remains intact", flush=True)
 
 
+def check_open_dialog(guest):
+    """Cancel, select the only Desktop file, then verify its bytes in the PE."""
+    guest.enter("wxe run /system/bin/openprobe.exe")
+    pattern = rb"first_present tid=\d+ win=\d+ size=784x494\b"
+    for tag in ("cancel", "select"):
+        check(re.search(pattern, guest.wait(pattern + b"|" + FINISHED, 30)),
+              f"missing FileOpenDialog for {tag}")
+        if tag == "select":
+            guest.key("end")
+        guest.screenshot(tag)
+        guest.key("esc" if tag == "cancel" else "ret")
+    wait_for_exit(guest)
+
+
 def run_app(args, disk, app):
     log = disk.with_name(f"{app}.log")
     with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +377,9 @@ def run_app(args, disk, app):
                         check_rejected_document(guest, app, "rich.rtf", 9)
                 if args.wide_documents and editor:
                     check_wide_document(guest, app)
-                if app == "minipaint":
+                if app == "openprobe":
+                    check_open_dialog(guest)
+                elif app == "minipaint":
                     from windows_paint import exercise
                     exercise(guest, path + ".qmp", launch, close_window)
                 else:
@@ -387,6 +408,8 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--memory-mib", type=int, default=1536, help="RAM for each VM in MiB")
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--open-dialog", action="store_true",
+                        help="test Win64 IFileOpenDialog with a standalone PE probe")
     parser.add_argument("--documents", action="store_true",
                         help="also save and reopen a disposable text file in each editor")
     parser.add_argument("--file-dialogs", action="store_true",
@@ -399,8 +422,10 @@ def main():
         parser.add_argument("--" + app, type=Path, metavar="PROGRAM.EXE")
     args = parser.parse_args()
     apps = [name for name in APPS if getattr(args, name)]
+    if args.open_dialog:
+        apps.append("openprobe")
     if not apps:
-        parser.error("supply at least one external x86-64 executable")
+        parser.error("supply an external x86-64 executable or --open-dialog")
     edit_tests = args.documents or args.file_dialogs or args.wide_documents or args.guard_documents
     if edit_tests and not (args.notepad or args.wordpad):
         parser.error("document checks require --notepad or --wordpad")

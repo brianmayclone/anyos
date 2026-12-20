@@ -31,10 +31,20 @@ SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mas
     unsigned n = 0;
     while (n < ITEM_LIMIT && name[n]) ++n;
     if (n == ITEM_LIMIT) return 0x800700ceu;
-    if (n < 3 || (name[2] != '\\' && name[2] != '/')) return 0x8007007bu;
+    int native = name[0] == '/';
+    if (!native && (n < 3 || (name[2] != '\\' && name[2] != '/'))) return 0x8007007bu;
     uint16_t buf[ITEM_LIMIT * 2 + 1];
     unsigned used = 0, start = 0;
-    for (unsigned i = 0; i <= n; ++i) {
+    // Native file pickers return absolute guest paths. Keep '/' as its
+    // own root item so these can never be reinterpreted as drive C.
+    if (native) {
+        buf[used++] = 6;
+        buf[used++] = ITEM_TAG;
+        buf[used++] = '/';
+        start = 1;
+    }
+    for (unsigned i = start; i <= n; ++i) {
+        if (native && name[i] == '\\') return 0x8007007bu;
         if (i < n && name[i] != '\\' && name[i] != '/') continue;
         if (i == n && start == n) break;
         unsigned count = i - start;
@@ -117,17 +127,23 @@ SHGetPathFromIDListEx(const uint16_t *list, uint16_t *path, uint32_t capacity, u
     if (!list || !*list || (options & ~2u)) return 0;
     uint16_t buf[ITEM_LIMIT];
     unsigned n = 0;
+    int native = *list == 6 && list[1] == ITEM_TAG && list[2] == '/';
+    if (native) {
+        buf[n++] = '/';
+        list += 3;
+    }
     while (*list) {
         if ((*list & 1) || *list < 6 || *list > ITEM_LIMIT * 2 + 4 || list[1] != ITEM_TAG)
             return 0;
         unsigned count = *list / 2 - 2;
-        if (n + !!n + count >= ITEM_LIMIT || !item_component(list + 2, count, !n))
+        int sep = native ? n > 1 : n != 0;
+        if (n + sep + count >= ITEM_LIMIT || !item_component(list + 2, count, !n))
             return 0;
-        if (n) buf[n++] = '\\';
+        if (sep) buf[n++] = native ? '/' : '\\';
         for (unsigned i = 0; i < count; ++i) buf[n++] = list[i+2];
         list += count + 2;
     }
-    if (n == 2) buf[n++] = '\\';
+    if (!native && n == 2) buf[n++] = '\\';
     if (n >= capacity) return 0;
     buf[n] = 0;
     for (unsigned i = 0; i <= n; ++i) path[i] = buf[i];
@@ -250,7 +266,8 @@ static uint32_t API desktop_parse(DesktopFolder *self, uintptr_t owner, void *ct
             return INVALID_ARG;
         unsigned n = 0;
         while (full[n]) ++n;
-        if (full[n-1] != '\\') full[n++] = '\\';
+        uint16_t sep = full[0] == '/' ? '/' : '\\';
+        if (full[n-1] != sep) full[n++] = sep;
         for (unsigned i = 0; ; ++i) {
             if (n >= ITEM_LIMIT) return 0x800700ceu;
             if (!(full[n++] = name[i])) break;
@@ -310,7 +327,7 @@ static uint32_t API desktop_display(DesktopFolder *self, const uint16_t *list,
     if (!desktop_path(self, list, path)) return INVALID_ARG;
     unsigned start = 0, end = 0;
     while (path[end]) {
-        if (path[end] == '\\' && path[end+1] && ((flags & 1) || !(flags & 0x8000)))
+        if ((path[end] == '\\' || path[end] == '/') && path[end+1] && ((flags & 1) || !(flags & 0x8000)))
             start = end + 1;
         ++end;
     }

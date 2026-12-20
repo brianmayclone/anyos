@@ -18,6 +18,15 @@ python3 tests/compat/windows_apps.py --file-dialogs --documents \
     --wordpad /path/to/wordpad.exe
 ```
 
+For a standalone Win64 COM test with no external executable, run
+`python3 tests/compat/windows_apps.py --open-dialog`. This builds a PE with
+Clang, llvm-dlltool and lld-link. The probe creates an owner window,
+cancels the first native Open dialog, then selects the staged Desktop
+file. It releases the dialog before querying the selected shell item
+and verifies the parent path, filter index and bytes read through
+`CreateFileW`. This covers one existing filesystem file. Folder selection,
+multi-selection, custom controls and event sinks remain unsupported.
+
 `--file-dialogs` and `--documents` run independently or together.
 Add `--wide-documents` to test a longer UTF-16LE document and
 `--guard-documents` to test rejected content. These optional cases

@@ -265,6 +265,17 @@ static U test_shell_item(const uint16_t *path, const B *folder) {
     static const B handler[16] = {0x24,0xe2,0x81,0x39,0x59,0xf5,0xd3,0x11,
                                   0x8e,0x3a,0x00,0xc0,0x4f,0x68,0x37,0xd5};
     Item **a, **b, **parent;
+    // The WXE picker returns native guest paths. Keep this namespace
+    // distinct from a backslash-prefixed path relative to the drive.
+    static const uint16_t native[] = L"/System/bin/wxe";
+    if (SHCreateItemFromParsingName(native, NULL, id, &a)) return 130;
+    uint16_t *native_name;
+    if ((*a)->name(a, 0x80058000, &native_name) || !native_name) return 131;
+    for (U i = 0; i < sizeof native/2; ++i)
+        if (native_name[i] != native[i]) return 132;
+    CoTaskMemFree(native_name);
+    (*a)->release(a);
+    if (!SHCreateItemFromParsingName(L"/System/../System", NULL, id, &a) || a) return 133;
     uint16_t *list = ILCreateFromPathW(path);
     if (!list || SHCreateItemFromIDList(list, id, &a)) return 120;
     ILFree(list);
