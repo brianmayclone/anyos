@@ -1582,6 +1582,17 @@ impl WebView {
         changes
     }
 
+    /// Traverse an adjacent route only if this document created both entries.
+    pub fn traverse_document_history(&mut self, url: &str, forward: bool) -> bool {
+        if self.dom_val.is_none()
+            || !self.js_runtime.traverse_history(&self.current_url, url, forward)
+        {
+            return false;
+        }
+        self.current_url = String::from(url);
+        true
+    }
+
     /// Take pending JavaScript-initiated page navigations.
     pub fn take_pending_navigation_requests(&mut self) -> Vec<js::PendingNavigationRequest> {
         self.js_runtime.take_pending_navigation_requests()

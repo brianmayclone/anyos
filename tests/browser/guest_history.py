@@ -14,15 +14,21 @@ from common_base import ROOT, overlay
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        colors = {"/home": "5b93ab", "/results": "b97a4e", "/video": "598277"}
-        if self.path not in colors:
+        if self.path != "/home":
             self.send_error(404)
             return
-        html = f'<title>History</title><body style="background:#{colors[self.path]}">'
-        if self.path == "/home":
-            html += """<script>
-                history.replaceState(null, "", "/results");
-                history.pushState(null, "", "/video");
+        html = """<title>History</title><body>
+            <div id="panel" style="width:700px;height:370px;background-color:#5b93ab"></div>
+            <script>
+                const marker = document.getElementById("panel");
+                history.replaceState({color:"#b97a4e"}, "", "/results");
+                history.pushState({color:"#598277"}, "", "/video");
+                window.addEventListener("popstate", e => {
+                    if (document.getElementById("panel") === marker && history.state === e.state) {
+                        document.title = location.pathname;
+                        marker.style.backgroundColor = e.state.color;
+                    }
+                });
             </script>"""
         body = (html + "</body>").encode()
         self.send_response(200)

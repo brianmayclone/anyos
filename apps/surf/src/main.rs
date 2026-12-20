@@ -865,6 +865,7 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     media::drain_commands(tab_index);
     apply_title_changes(tab_index);
     apply_history_changes(tab_index);
+    if tab::resume_traversal(tab_index) { return true; }
     let st = state();
     if tab_index >= st.tabs.len() {
         return false;

@@ -980,13 +980,8 @@ pub struct PendingHttpRequest {
     pub body: Option<String>,
 }
 
-/// Public location objects are mutable, so only the host and validated
-/// same-document updates may supply the base URL for the next history entry.
-#[derive(Default)]
-struct History {
-    url: String,
-    changes: Vec<PendingNavigationRequest>,
-}
+mod history;
+use history::History;
 
 /// A page navigation requested by JavaScript.
 #[derive(Clone)]
@@ -2395,7 +2390,7 @@ impl JsRuntime {
     /// * `url`     — current page URL (populates `window.location`).
     /// * `cookies` — cookie string for this domain (populates `document.cookie`).
     fn setup_native_api(&mut self, dom: &Dom, url: &str, cookies: &str) {
-        *self.history.borrow_mut() = History { url: String::from(url), ..Default::default() };
+        *self.history.borrow_mut() = History::new(url);
         let vm = self.engine.vm();
         js_trace!("[js] setup native api: event-callbacks begin");
 

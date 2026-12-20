@@ -551,6 +551,8 @@ pub(crate) struct TabState {
     pub(crate) history: Vec<String>,
     /// Current position within `history` (0 = oldest entry).
     pub(crate) history_pos: usize,
+    /// Defer toolbar traversal until the worker returns the originating DOM.
+    pending_traversal: Option<bool>,
     /// Short status string shown in the status bar.
     pub(crate) status_text: String,
     /// Whether this tab is currently loading (navigation in progress).
@@ -631,6 +633,7 @@ impl TabState {
             requested_favicon_url: String::new(),
             history: Vec::new(),
             history_pos: 0,
+            pending_traversal: None,
             status_text: String::from("Ready"),
             is_loading: false,
             script_navigation: None,
@@ -759,6 +762,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
     st.tabs[st.active_tab].pending_submit = None;
+    st.tabs[st.active_tab].pending_traversal = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -813,6 +817,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
     st.tabs[st.active_tab].pending_submit = None;
+    st.tabs[st.active_tab].pending_traversal = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -846,6 +851,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].pending_pointer.clear();
     st.tabs[tab_idx].pending_submit = None;
     st.tabs[tab_idx].load_state.begin_navigation(generation, replace);
+    st.tabs[tab_idx].pending_traversal = None;
     st.tabs[tab_idx].js_worker_busy = false;
     st.tabs[tab_idx].js_console_logged_len = 0;
     st.tabs[tab_idx].favicon_pixels.clear();
@@ -1063,28 +1069,48 @@ fn navigate_file(path: &str, replace: bool) {
     crate::surf_log!("[surf] loaded local file: {}", path);
 }
 
-/// Navigate the active tab one step back in its history.
 pub(crate) fn go_back() {
-    let st = crate::state();
-    let tab = &st.tabs[st.active_tab];
-    if tab.can_go_back() {
-        let new_pos = tab.history_pos - 1;
-        let url = tab.history[new_pos].clone();
-        st.tabs[st.active_tab].history_pos = new_pos;
-        navigate(&url);
-    }
+    traverse(false);
 }
 
-/// Navigate the active tab one step forward in its history.
 pub(crate) fn go_forward() {
+    traverse(true);
+}
+
+pub(crate) fn resume_traversal(index: usize) -> bool {
     let st = crate::state();
-    let tab = &st.tabs[st.active_tab];
-    if tab.can_go_forward() {
-        let new_pos = tab.history_pos + 1;
-        let url = tab.history[new_pos].clone();
-        st.tabs[st.active_tab].history_pos = new_pos;
-        navigate(&url);
+    let Some(tab) = st.tabs.get_mut(index) else { return false };
+    if tab.js_worker_busy { return false; }
+    let Some(forward) = tab.pending_traversal.take() else { return false };
+    if index != st.active_tab { return false; }
+    traverse(forward);
+    true
+}
+
+fn traverse(forward: bool) {
+    let st = crate::state();
+    let tab = &mut st.tabs[st.active_tab];
+    let Some(pos) = tab.history_pos.checked_add_signed(if forward { 1 } else { -1 }) else { return };
+    let Some(url) = tab.history.get(pos) else { return };
+    if tab.js_worker_busy {
+        tab.pending_traversal = Some(forward);
+        return;
     }
+    let url = url.clone();
+    tab.history_pos = pos;
+    if tab.load_state.phase != PageLoadPhase::FetchingDocument {
+        if let Ok(parsed) = crate::http::parse_url(&url) {
+            if tab.webview.traverse_document_history(&url, forward) {
+                tab.current_url = Some(parsed);
+                tab.url_text = libwebview::url_privacy::display_url(&url);
+                st.url_field.set_text(&tab.url_text);
+                crate::ui::update_status();
+                crate::schedule_js_runtime_timer();
+                return;
+            }
+        }
+    }
+    navigate(&url);
 }
 
 /// Reload the current page in the active tab.

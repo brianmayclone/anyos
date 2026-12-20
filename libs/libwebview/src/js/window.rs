@@ -1087,6 +1087,7 @@ pub fn make_window(
     obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", win_style_sheet_ctor, None));
 
     obj.set("onhashchange".into(), JsValue::Null);
+    obj.set("onpopstate".into(), JsValue::Null);
 
     // Set document.defaultView = window (after creation).
     let win = JsValue::Object(Rc::new(RefCell::new(obj)));
@@ -1182,6 +1183,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
     let Some(history) = get_bridge(vm).map(|b| b.history.clone()) else {
         return JsValue::Undefined;
     };
+    let state = args.first().cloned().unwrap_or(JsValue::Null);
     let href = {
         let mut history = history.borrow_mut();
         let raw = raw.as_deref().unwrap_or("").trim();
@@ -1201,22 +1203,18 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
                 vm.throw_native(error);
                 return JsValue::Undefined;
             }
-            history.url.clone_from(&target);
-            history.changes.push(super::PendingNavigationRequest { url: target.clone(), replace });
         }
+        let Some(snapshot) = super::history::snapshot(&state) else {
+            let error = vm.make_type_error("Unsupported history state");
+            error.set_property("name".into(), JsValue::String("DataCloneError".into()));
+            vm.throw_native(error);
+            return JsValue::Undefined;
+        };
+        history.record(&target, snapshot, replace);
+        vm.current_this.set_property("length".into(), JsValue::Number(history.length() as f64));
         target
     };
-    let state = args.first().cloned().unwrap_or(JsValue::Null);
-    vm.current_this
-        .set_property(String::from("state"), state.clone());
-
-    if !replace {
-        let len = vm.current_this.get_property("length").to_number();
-        vm.current_this.set_property(
-            String::from("length"),
-            JsValue::Number((len + 1.0).max(1.0)),
-        );
-    }
+    vm.current_this.set_property("state".into(), state);
 
     let location = vm.get_global("window").get_property("location");
     update_location_object(&location, &href);
