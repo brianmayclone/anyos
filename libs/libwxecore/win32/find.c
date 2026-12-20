@@ -525,3 +525,39 @@ too_long:
 #endif
 
 #include "profile_write.h"
+
+#ifndef _M_IX86
+DISPATCH_IMPORT int *_errno(void);
+
+int WIN(MoveFileExA, 12) MoveFileExA(const char *from, const char *to, u32 flags) {
+    if (!from) {
+        SetLastError(87);
+        return 0;
+    }
+    u16 *paths = HeapAlloc(GetProcessHeap(), 0, 2 * PATH_CAP * sizeof(u16));
+    if (!paths) {
+        SetLastError(8);
+        return 0;
+    }
+    u16 *dest = to ? paths + PATH_CAP : NULL;
+    int ok = MultiByteToWideChar(0, 0, from, -1, paths, PATH_CAP) &&
+             (!to || MultiByteToWideChar(0, 0, to, -1, dest, PATH_CAP)) &&
+             MoveFileExW(paths, dest, flags);
+    u32 error = GetLastError();
+    HeapFree(GetProcessHeap(), 0, paths);
+    SetLastError(error);
+    return ok;
+}
+
+__declspec(dllexport) int remove(const char *path) {
+    u16 name[1024];
+    if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {
+        *_errno() = 22;
+        return -1;
+    }
+    if (DeleteFileW(name)) return 0;
+    u32 error = GetLastError();
+    *_errno() = error == 2 || error == 3 ? 2 : error == 87 ? 22 : 13;
+    return -1;
+}
+#endif

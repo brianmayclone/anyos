@@ -53,6 +53,16 @@ static void test_msvcrt_files(void) {
     s = wide_open(path, (const Unit *)L"rb");
     if (!s || read(data, 2, 2, s) != 2 || data[0] != 'A' || data[1] != '\r' ||
         data[2] != '\n' || data[3] != 'B' || setpos(s, &pos) || get(s) != 'B' ||
-        push('C', s) != 'C' || get(s) != 'C' || close(s) || !remove(path))
+        push('C', s) != 'C' || get(s) != 'C' || close(s))
         ExitProcess(2805);
+    int (*move)(const char *, const char *, unsigned) = GetProcAddress(k, "MoveFileExA");
+    int (*unlink_file)(const char *) = GetProcAddress(crt, "remove");
+    char target[260];
+    if (!move || !unlink_file || !create(dir, "OLD", 0, target) ||
+        move(name, target, 0) || GetLastError() != 183 || !move(name, target, 9) ||
+        remove(path))
+        ExitProcess(2816);
+    s = open(target, "rb");
+    if (!s || get(s) != 'A' || close(s) || unlink_file(target) || !unlink_file(target))
+        ExitProcess(2817);
 }
