@@ -122,6 +122,16 @@ static int test_ucrt_format(void) {
         __stdio_common_vsnprintf_s(0, narrow, 10, SIZE_MAX, "%02u", NULL, args + 1) != 2 ||
         narrow[0] != '4' || narrow[1] != '2' || narrow[2])
         return 245;
+    // 2.5, 999.5, 1e-4, 1e-5, zero, 12.5, -2.5, 1e120 as binary64.
+    static const uintptr_t numbers[] = {
+        0x4004000000000000, 0x408f3c0000000000, 0x3f1a36e2eb1c432d, 0x3ee4f8b588e368f1,
+        0x0000000000000000, 0x4029000000000000, 0xc004000000000000, 0x58d8c8dac6a0342a
+    };
+    static const Unit printed[] = L"2.5 1E+03 0.0001 1e-05 0.00 1.25e+01 -002.5 1E+120";
+    if (__stdio_common_vswprintf_s(4, buf, 80, L"%g %.3G %g %g %#.3g %.2e %06g %G", NULL,
+                                   numbers) != sizeof(printed) / 2 - 1 ||
+        wcsncmp(buf, printed, 80))
+        return 623;
     unsigned major = 0, minor = 0;
     uint64_t build = 0;
     const uintptr_t versions[] = {(uintptr_t)&major, (uintptr_t)&minor, (uintptr_t)&build,

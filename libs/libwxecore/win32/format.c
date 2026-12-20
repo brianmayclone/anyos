@@ -212,12 +212,15 @@ static int string(Buffer *b, const void *src, int wide, int one, int precision, 
     return 1;
 }
 
-// Fixed-point formatting without x87/SSE state or a host CRT. A binary64
+// Decimal formatting without x87/SSE state or a host CRT. A binary64
 // value is an integer times 2^e. For negative e, multiply by 5^(-e) and
 // shift the decimal point. Even the smallest subnormal needs at most
 // 53 binary digits times 5^1074, under 770 decimal digits before rounding.
-static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width, int left,
-                 int zero, int plus, int space, int alt, int upper) {
+static int decimal(Buffer *b, uint64_t raw, u32 options, int precision, int width, int left,
+                 int zero, int plus, int space, int alt, int conversion) {
+    int upper = conversion >= 'A' && conversion <= 'Z';
+    int general = conversion == 'g' || conversion == 'G';
+    int scientific = conversion == 'e' || conversion == 'E';
     unsigned exponent = (raw >> 52) & 2047;
     uint64_t significand = raw & ((UINT64_C(1) << 52) - 1);
     char sign = raw >> 63 ? '-' : plus ? '+' : space ? ' ' : 0;
@@ -258,7 +261,13 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
     }
     if (precision < 0)
         precision = 6;
-    int cut = places - precision;
+    // General format counts significant digits, scientific format counts
+    // digits after the leading digit. Round before choosing the %g notation
+    // because carrying into a new decade can change that choice.
+    if (general && !precision)
+        precision = 1;
+    int cut = general ? count - precision
+                      : scientific ? count - 1 - precision : places - precision;
     if (cut > 0 && cut <= count) {
         int next = digits[cut - 1];
         // STANDARD_ROUNDING selects ties-to-even. Older UCRT callers
@@ -279,11 +288,31 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
                 ++digits[j];
         }
     }
+    int exp10 = count - places - 1;
+    if (general)
+        scientific = exp10 < -4 || exp10 >= precision;
+    if (scientific)
+        places = count - 1;
+    if (general) {
+        if (!alt) {
+            int first = cut > 0 ? cut : 0;
+            while (first < places && first < count && !digits[first])
+                ++first;
+            precision = places > first ? places - first : 0;
+        } else {
+            int64_t fraction = (int64_t)precision - (scientific ? 0 : exp10) - 1;
+            if (fraction >= INT32_MAX)
+                return 0;
+            precision = (int)fraction;
+        }
+    }
+    int magnitude = exp10 < 0 ? -exp10 : exp10;
+    int suffix = scientific ? (magnitude >= 100 || (options & 0x10) ? 5 : 4) : 0;
     int point = precision || alt;
     int whole = count > places ? count - places : 1;
-    if (precision >= INT32_MAX - whole - point - !!sign)
+    if (precision >= INT32_MAX - whole - point - !!sign - suffix)
         return 0;
-    int length = whole + point + !!sign + precision;
+    int length = whole + point + !!sign + precision + suffix;
     int padding = width > length ? width - length : 0;
     if (b->used >= (u32)(INT32_MAX - length - padding))
         return 0;
@@ -303,6 +332,14 @@ static int fixed(Buffer *b, uint64_t raw, u32 options, int precision, int width,
     }
     if (precision > places)
         pad(b, '0', precision - places);
+    if (scientific) {
+        put(b, b->used++, upper ? 'E' : 'e');
+        put(b, b->used++, exp10 < 0 ? '-' : '+');
+        if (suffix == 5)
+            put(b, b->used++, '0' + magnitude / 100);
+        put(b, b->used++, '0' + magnitude / 10 % 10);
+        put(b, b->used++, '0' + magnitude % 10);
+    }
     if (left)
         pad(b, ' ', padding);
     return 1;
@@ -391,9 +428,9 @@ static int render(Buffer *b, const void *fmt, const Arg *args, u32 options) {
         }
         ch = CUR;
         pos++;
-        if (ch == 'f' || ch == 'F') {
+        if (ch == 'f' || ch == 'F' || ch == 'g' || ch == 'G' || ch == 'e' || ch == 'E') {
             uint64_t raw = next64(&args);
-            if (!fixed(b, raw, options, precision, width, left, zero, plus, space, alt, ch == 'F'))
+            if (!decimal(b, raw, options, precision, width, left, zero, plus, space, alt, ch))
                 return 0;
             continue;
         }
