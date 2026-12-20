@@ -79,7 +79,7 @@ static u32 check_schema(XmlTree *tree) {
     for (u32 i = xs_next(n, n[tree->root].first); i; i = xs_next(n, n[i].next)) {
         if (!XS_TAG(n, i, "element") && !XS_TAG(n, i, "attribute") &&
             !XS_TAG(n, i, "simpleType") && !XS_TAG(n, i, "complexType") &&
-            !XS_TAG(n, i, "import"))
+            !XS_TAG(n, i, "group") && !XS_TAG(n, i, "import"))
             return UNSUPPORTED;
     }
     // Never open schemaLocation or consult a system catalog. Only explicitly
@@ -114,7 +114,21 @@ static u32 check_schema(XmlTree *tree) {
                 return UNSUPPORTED;
             if ((n[i].parent == tree->root) != !!xs_attr(n, i, L"name").len)
                 return INVALID;
-        } else if (XS_TAG(n, i, "sequence") || XS_TAG(n, i, "all")) {
+        } else if (XS_TAG(n, i, "group") && n[i].parent == tree->root) {
+            u32 content = xs_next(n, n[i].first);
+            if (!xs_fields(n, i, "name") || !xs_attr(n, i, L"name").len || !content ||
+                xs_next(n, n[content].next) ||
+                (!XS_TAG(n, content, "sequence") && !XS_TAG(n, content, "choice")))
+                return UNSUPPORTED;
+        } else if (XS_TAG(n, i, "sequence") || XS_TAG(n, i, "choice") || XS_TAG(n, i, "group")) {
+            int group = XS_TAG(n, i, "group");
+            if (!xs_fields(n, i, group ? "ref minOccurs maxOccurs" : "minOccurs maxOccurs"))
+                return UNSUPPORTED;
+            u32 min, max;
+            if (xs_occurs(n, i, &min, &max) ||
+                (group && (!xs_attr(n, i, L"ref").len || xs_next(n, n[i].first))))
+                return INVALID;
+        } else if (XS_TAG(n, i, "all")) {
             if (!xs_fields(n, i, "maxOccurs"))
                 return UNSUPPORTED;
         } else if (!XS_TAG(n, i, "restriction") && !XS_TAG(n, i, "enumeration") &&
@@ -485,6 +499,82 @@ static u32 xs_simple(Validation *v, u32 type, XmlSlice value) {
     return enumerated && !match;
 }
 
+// Match in document order. Only publish the cursor after a complete match.
+// Both group recursion and trial alternatives consume the validation budget.
+static u32 xs_child(const XmlNode *x, u32 child) {
+    while (child && x[child].type != XML_ELEMENT) child = x[child].next;
+    return child;
+}
+
+static u32 xs_particle(Validation *v, u32 d, u32 *cursor, u32 depth);
+
+static u32 xs_once(Validation *v, u32 d, u32 *cursor, u32 depth) {
+    const XmlNode *x = v->xml, *n = v->xsd;
+    if (depth > 64 || !v->budget--) return UNSUPPORTED;
+    if (XS_TAG(n, d, "group")) {
+        XmlSlice name = xs_attr(n, d, L"ref"), prefix;
+        if (!split_name(&name, &prefix)) return INVALID;
+        if (!namespace_matches(n, d, prefix, v->uri)) return UNSUPPORTED;
+        for (u32 g = xs_next(n, n[v->root].first); g; g = xs_next(n, n[g].next)) {
+            if (!v->budget--) return UNSUPPORTED;
+            if (XS_TAG(n, g, "group") && xml_equal(xs_attr(n, g, L"name"), name))
+                return xs_particle(v, xs_next(n, n[g].first), cursor, depth + 1);
+        }
+        return INVALID;
+    }
+    if (XS_TAG(n, d, "element")) {
+        XmlSlice name = xs_attr(n, d, L"name"), uri = {0};
+        if (!name.len) return UNSUPPORTED;
+        if (xml_equal(xs_attr(n, v->root, L"elementFormDefault"), XS_LITERAL("qualified")))
+            uri = v->uri;
+        u32 child = *cursor;
+        if (!child || !expanded_equal(x, child, name, uri)) return 1;
+        u32 hr = xs_element(v, d, child, depth + 1);
+        if (!hr) *cursor = xs_child(x, x[child].next);
+        return hr;
+    }
+    int choice = XS_TAG(n, d, "choice");
+    if (!choice && !XS_TAG(n, d, "sequence")) return UNSUPPORTED;
+    int empty = 0;
+    for (u32 p = xs_next(n, n[d].first); p; p = xs_next(n, n[p].next)) {
+        u32 next = *cursor;
+        u32 hr = xs_particle(v, p, &next, depth + 1);
+        if (hr > 1 || (!choice && hr)) return hr;
+        if (!hr) {
+            if (choice && next == *cursor) {
+                empty = 1;
+                continue;
+            }
+            *cursor = next;
+            if (choice) return 0;
+        }
+    }
+    return choice && !empty;
+}
+
+static u32 xs_particle(Validation *v, u32 d, u32 *cursor, u32 depth) {
+    u32 min, max;
+    if (!d || xs_occurs(v->xsd, d, &min, &max)) return INVALID;
+    u32 count = 0, pos = *cursor;
+    while (count < max) {
+        u32 next = pos;
+        u32 hr = xs_once(v, d, &next, depth);
+        if (hr > 1) return hr;
+        if (hr) break;
+        // A nullable group can satisfy remaining occurrences without
+        // consuming another element. Never spin on an unbounded repeat.
+        if (pos == next) {
+            count = min;
+            break;
+        }
+        pos = next;
+        ++count;
+    }
+    if (count < min) return 1;
+    *cursor = pos;
+    return 0;
+}
+
 static u32 xs_complex(Validation *v, u32 type, u32 i, u32 depth) {
     const XmlNode *x = v->xml, *n = v->xsd;
     if (x[i].type != XML_ELEMENT)
@@ -505,7 +595,7 @@ static u32 xs_complex(Validation *v, u32 type, u32 i, u32 depth) {
         element_uri = v->uri;
     if (xml_equal(xs_attr(n, v->root, L"attributeFormDefault"), XS_LITERAL("qualified")))
         attribute_uri = v->uri;
-    u32 matched = 0, used = 0, last = 0;
+    u32 matched = 0, used = 0, model = 0;
     for (u32 part = xs_next(n, n[type].first); part; part = xs_next(n, n[part].next)) {
         if (XS_TAG(n, part, "attribute")) {
             XmlSlice name = xs_attr(n, part, L"name"), use = xs_attr(n, part, L"use");
@@ -529,8 +619,15 @@ static u32 xs_complex(Validation *v, u32 type, u32 i, u32 depth) {
                 return 1;
             continue;
         }
-        int sequence = XS_TAG(n, part, "sequence");
-        if ((!sequence && !XS_TAG(n, part, "all")) || named_attribute(n, part, L"maxOccurs"))
+        if (model++) return INVALID;
+        if (!XS_TAG(n, part, "all")) {
+            u32 cursor = xs_child(x, x[i].first);
+            u32 hr = xs_particle(v, part, &cursor, depth + 1);
+            if (hr || cursor) return hr ? hr : 1;
+            matched = children;
+            continue;
+        }
+        if (named_attribute(n, part, L"maxOccurs"))
             return UNSUPPORTED;
         for (u32 d = xs_next(n, n[part].first); d; d = xs_next(n, n[d].next)) {
             if (!XS_TAG(n, d, "element"))
@@ -551,9 +648,8 @@ static u32 xs_complex(Validation *v, u32 type, u32 i, u32 depth) {
                     return UNSUPPORTED;
                 if (x[c].type != XML_ELEMENT || !expanded_equal(x, c, name, uri))
                     continue;
-                if (++count > max || (sequence && c <= last))
+                if (++count > max)
                     return 1;
-                last = c;
                 ++matched;
                 u32 hr = xs_element(v, d, c, depth+1);
                 if (hr)
