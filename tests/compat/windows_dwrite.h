@@ -270,6 +270,32 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
         D2_FN(hard,17,unsigned,void *,D2Object **)(hard,saved,&returned) ||
         returned != ellipsis || saved[0] != 1 || D2_DROP(returned) != 1 ||
         D2_FN(hard,9,unsigned,void *,D2Object *)(hard,trim_opts,NULL)) return 0;
+    // A replacement character must use the supplied object's measured
+    // advance and draw callback, never the missing glyph of the font.
+    D2Object *embedded;
+    typedef struct { unsigned first, length; } Span;
+    Span region = {0, 1}, actual;
+    if (D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
+            (f,L"\ufffc",1,fmt,64.f,40.f,&embedded) ||
+        D2_FN(f,20,unsigned,D2Object *,D2Object **)(f,fmt,&ellipsis) ||
+        D2_FN(embedded,39,unsigned,D2Object *,Span)(embedded,ellipsis,region) ||
+        D2_DROP(ellipsis) != 1 ||
+        D2_FN(embedded,54,unsigned,unsigned,D2Object **,Span *)(embedded,0,&returned,&actual) ||
+        returned != ellipsis || actual.first || actual.length != 1 || D2_DROP(returned) != 1 ||
+        D2_FN(embedded,62,unsigned,void *,unsigned,unsigned *)(embedded,clusters,6,&count) ||
+        count != 1 || clusters[0].length != 1 || clusters[0].width != em.width) return 0;
+    D2Object *split;
+    Span tail = {3, 1};
+    float inline_width;
+    if (D2_FN(embedded,63,unsigned,float *)(embedded,&inline_width) || inline_width != em.width ||
+        D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
+            (f,L"A\r\n\ufffc",4,fmt,64.f,64.f,&split) ||
+        D2_FN(split,39,unsigned,D2Object *,Span)(split,ellipsis,tail) ||
+        D2_FN(split,59,unsigned,void *,unsigned,unsigned *)(split,details,3,&count) ||
+        count != 2 || details[0].length != 3 || details[0].newline != 2 ||
+        details[1].length != 1 || details[1].newline || details[1].height < em.height ||
+        D2_FN(split,54,unsigned,unsigned,D2Object **,Span *)(split,0,&returned,&actual) ||
+        returned || actual.first || actual.length != 3 || D2_DROP(split)) return 0;
     D2Object *short_line;
     if (D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
             (f,L"Unicode \u20ac label",15,fmt,50.f,50.f,&short_line) ||
@@ -312,6 +338,8 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     D2_BEGIN(target);
     D2_FN(target, 47, void, float *)(target, blue);
     D2_FN(target, 28, void, Origin, D2Object *, D2Object *, unsigned)
+        (target, (Origin){208, 80}, embedded, brush, 0);
+    D2_FN(target, 28, void, Origin, D2Object *, D2Object *, unsigned)
         (target, (Origin){8, 8}, l, brush, 2);
     D2_FN(target, 27, void, const void *, unsigned, D2Object *, void *, D2Object *, unsigned, unsigned)
         (target, L"Text", 4, l, area, brush, 0, 0);
@@ -329,6 +357,14 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     D2_FN(target, 29, void, Origin, void *, D2Object *, unsigned)
         (target, (Origin){112, 128}, &run, brush, 0);
     if (D2_END(target, NULL, NULL)) return 0;
+    unsigned dots = 0;
+    for (int y = 80; y < 112; ++y)
+        for (int x = 208; x < 240; ++x)
+            dots += pixel(dc, x, y) != 0xff0000;
+    if (!dots || dots > 64 ||
+        D2_FN(embedded,39,unsigned,D2Object *,Span)(embedded,NULL,region) ||
+        D2_FN(embedded,54,unsigned,unsigned,D2Object **,Span *)(embedded,0,&returned,NULL) ||
+        returned || D2_DROP(embedded)) return 0;
     // Both glyphs are identical after accounting for the explicit advance
     // and offset. The intermediate area must retain the clear color.
     unsigned ink = 0;

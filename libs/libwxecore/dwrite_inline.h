@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Base DirectWrite inline object for the single installed face. Snapshot
 // metrics at creation, since a trimming sign can outlive the text format.
-typedef struct { float width, height, baseline; int sideways; } DwInlineMetrics;
 typedef struct { Object base; DwInlineMetrics metrics; float size; uint16_t glyph; } DwEllipsis;
 static const Guid dw_inline_id = {0x8339fde3,0x106f,0x47ab,{0x83,0x73,0x1c,0x62,0x95,0xeb,0x10,0xb3}};
 static Hr dw_inline_query(Object *o, const Guid *iid, void **out) {

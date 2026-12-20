@@ -4,6 +4,8 @@ static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
 static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
 static const void *const dw_factory[24], *const dw_format[28], *const dw_layout[67];
+typedef struct { float width, height, baseline; int sideways; } DwInlineMetrics;
+typedef struct { unsigned first, length; } DwRange;
 typedef struct { unsigned granularity, delimiter, count; } DwTrim;
 typedef struct {
     Object base;
@@ -11,7 +13,9 @@ typedef struct {
     float size, tab;
     unsigned align, paragraph, wrap, reading, flow;
     DwTrim trim;
-    Object *sign;
+    Object *sign, *embedded;
+    DwInlineMetrics inline_metrics;
+    DwRange span;
     unsigned line_mode;
     float line, baseline;
     unsigned family_len, locale_len;
@@ -91,6 +95,7 @@ static Hr dw_set_tab(DwFormat *f, float v) {
 static unsigned dw_format_release(DwFormat *f) {
     unsigned left = __atomic_sub_fetch(&f->base.refs, 1, __ATOMIC_ACQ_REL);
     if (left) return left;
+    if (f->embedded) ((unsigned (*)(Object *))f->embedded->methods[2])(f->embedded);
     if (f->sign) ((unsigned (*)(Object *))f->sign->methods[2])(f->sign);
     HeapFree(GetProcessHeap(), 0, f);
     return 0;
