@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GlobalAlloc GlobalSize ExitProcess Sleep CreateThread WaitForSingleObject CloseHandle >"$tmp/kernel32.def"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExA CreateWindowExA InvalidateRect ValidateRect RedrawWindow SetWindowRgn GetWindowRgn GetUpdateRgn GetUpdateRect BeginPaint EndPaint GetDC GetWindowDC ReleaseDC \
-    GetCursorInfo GetCursorPos GetCursor ShowCursor \
+    GetCursorInfo GetCursorPos SetCursorPos ClipCursor GetCursor ShowCursor \
     GetCaretPos SetCaretPos ShowCaret HideCaret DestroyCaret CreateCaret \
     GetCapture SetCapture ReleaseCapture SendNotifyMessageW SendNotifyMessageA \
     SetClipboardData GetClipboardData EmptyClipboard IsClipboardFormatAvailable GetClipboardSequenceNumber GetClipboardOwner GetOpenClipboardWindow OpenClipboard CloseClipboard \

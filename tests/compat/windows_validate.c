@@ -64,6 +64,8 @@ API int CloseHandle(H);
 
 API int GetCursorInfo(void *);
 API int GetCursorPos(int *);
+API int SetCursorPos(int, int);
+API int ClipCursor(const int *);
 API H GetCursor(void);
 API int ShowCursor(int);
 API H GetCapture(void);
@@ -239,6 +241,13 @@ void mainCRTStartup(void) {
         ExitProcess(20);
     if (GetCapture() || SetCapture(h) || GetCapture() != h || SetCapture(h) != h || releases)
         ExitProcess(23);
+    int bounds[4] = {20, 30, 120, 130};
+    if (GetCursorPos(pos)) {
+        if (!ClipCursor(bounds) || !SetCursorPos(74, 81) || !GetCursorPos(pos) ||
+            pos[0] != 74 || pos[1] != 81 || !SetCursorPos(18, 199) ||
+            !GetCursorPos(pos) || pos[0] != 20 || pos[1] != 129 || !ClipCursor(0))
+            ExitProcess(42);
+    }
     H worker = CreateThread(0, 0, sender, h, 0, 0);
     if (!worker || WaitForSingleObject(worker, 5000) || !CloseHandle(worker) ||
         !CloseClipboard() || notices != 1 || PeekMessageW(message, h, 0x8004, 0x8004, 1) ||

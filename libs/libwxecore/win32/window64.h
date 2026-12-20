@@ -137,10 +137,14 @@ typedef struct {
 static Caret carets[THREADS];
 static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
+static int cursor_offset[2];
 static void release_binding(Window64 *b) {
     unsigned q = queue_slot(b->tid);
     if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
-    if (capture_window == b->h) capture_window = 0;
+    if (capture_window == b->h) {
+        capture_window = 0;
+        cursor_offset[0] = cursor_offset[1] = 0;
+    }
     if (clipboard_window == b->h) clipboard_window = 0;
     if (clipboard_owner == b->h) clipboard_owner = 0;
     if (b->system_menu)

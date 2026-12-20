@@ -697,6 +697,9 @@ int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
     }
     enter();
     cursor_limited = rect != NULL;
+#ifndef _M_IX86
+    cursor_offset[0] = cursor_offset[1] = 0;
+#endif
     if (rect)
         for (unsigned i = 0; i < 4; ++i) cursor_area[i] = area[i];
     leave();
@@ -729,6 +732,17 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
         if (!limited || area[2] - area[0] != 1 || area[3] - area[1] != 1) return 0;
         pt[0] = area[0]; pt[1] = area[1];
     }
+#ifndef _M_IX86
+    if (available && limited) {
+        enter();
+        Window64 *b = capture_window ? binding(capture_window) : NULL;
+        if (b && b->tid == me()) {
+            pt[0] += cursor_offset[0];
+            pt[1] += cursor_offset[1];
+        }
+        leave();
+    }
+#endif
     if (limited) confine_point(pt, area);
     return 1;
 }
@@ -736,6 +750,22 @@ int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
 int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
     int pos[2], target[] = {x, y}, area[4];
     if (cursor_bounds(area)) confine_point(target, area);
+#ifndef _M_IX86
+    // Recenter only this thread's captured, clipped pointer. Keep the
+    // physical pointer intact so subsequent motion produces a fresh delta.
+    if (WxeNativeCursorPos(pos)) {
+        enter();
+        Window64 *b = capture_window ? binding(capture_window) : NULL;
+        if (cursor_limited && b && b->tid == me()) {
+            confine_point(target, cursor_area);
+            cursor_offset[0] = target[0] - pos[0];
+            cursor_offset[1] = target[1] - pos[1];
+            leave();
+            return 1;
+        }
+        leave();
+    }
+#endif
     if (GetCursorPos(pos) && pos[0] == target[0] && pos[1] == target[1]) return 1;
     return fail(5);
 }
@@ -1092,6 +1122,7 @@ uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
         return fail(1400);
     }
     uintptr_t previous = capture_window;
+    if (previous != h) cursor_offset[0] = cursor_offset[1] = 0;
     capture_window = h;
     leave();
     if (previous && previous != h)
@@ -1103,7 +1134,10 @@ int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
     enter();
     Window64 *b = capture_window ? binding(capture_window) : NULL;
     uintptr_t h = b && b->tid == me() ? capture_window : 0;
-    if (h) capture_window = 0;
+    if (h) {
+        capture_window = 0;
+        cursor_offset[0] = cursor_offset[1] = 0;
+    }
     leave();
     if (h) SendMessageW(h, 0x215, 0, 0);
     return 1;
