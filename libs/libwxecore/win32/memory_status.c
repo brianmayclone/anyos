@@ -2,6 +2,24 @@
 // Shared PE32/PE32+ processor and memory queries. The kernel reports KiB.
 #include "dispatcher.h"
 
+DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
+
+// Only the current-process pseudo handle can reach this data allocator.
+// Preserve the native reservation, ownership and page protection checks.
+typedef void *DataPage;
+DataPage WIN(VirtualAllocEx, 20) VirtualAllocEx(uintptr_t process, void *address, uintptr_t size,
+                                          u32 type, u32 protection) {
+    if (process != UINTPTR_MAX) {
+        SetLastError(6);
+        return NULL;
+    }
+    if (protection != 1 && protection != 2 && protection != 4) {
+        SetLastError(50);
+        return NULL;
+    }
+    return VirtualAlloc(address, size, type, protection);
+}
+
 typedef struct {
     uint64_t installed, managed, free, used, load;
 } Stats;

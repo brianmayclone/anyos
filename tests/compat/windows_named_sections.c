@@ -15,6 +15,7 @@ API int UnmapViewOfFile(const volatile void *);
 typedef struct { H base, allocation; U initial; H size; U state, protection, kind; } Info;
 API H VirtualQuery(const volatile void *, Info *, H);
 API volatile U *VirtualAlloc(volatile void *, H, U, U);
+API volatile U *VirtualAllocEx(H, volatile void *, H, U, U);
 API int VirtualFree(volatile void *, H, U);
 API U GetLastError(void);
 API H CreateEventW(void *, int, int, const W *);
@@ -122,6 +123,15 @@ void mainCRTStartup(void) {
     for (const W *arg = GetCommandLineW(); *arg; ++arg)
         if (*arg == ' ' && arg[1] == '#') child();
     mandatory_label();
+    volatile U *data = VirtualAllocEx(~(H)0, NULL, 65536, 0x2000, 1);
+    if (!data || VirtualAllocEx(~(H)0, data, 4096, 0x1000, 4) != data || *data)
+        ExitProcess(72);
+    *data = 42;
+    if (VirtualAllocEx(0, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
+        VirtualAllocEx(37, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
+        VirtualAllocEx(~(H)0, NULL, 4096, 0x3000, 0x40) || GetLastError() != 50 ||
+        *data != 42 || !VirtualFree(data, 0, 0x8000))
+        ExitProcess(73);
     volatile U *alloc = VirtualAlloc(NULL, 65536, 0x2000, 1);
     Info info;
     if (!alloc || ((H)alloc & 65535) ||
