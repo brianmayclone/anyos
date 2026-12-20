@@ -142,13 +142,15 @@ on a 1600×1200 desktop with the following options. Substitute the actual
 executable path in the guest.
 
 ```sh
-wxe run /zero/binaries/system/pyrogenesis.exe -nosound -quickstart -conf=windowed:true -conf=borderless.window:true -conf=xres:1280 -conf=yres:800 -conf=overlay.fps:true
+wxe run /zero/binaries/system/pyrogenesis.exe -conf=windowed:true -conf=borderless.window:true -conf=xres:1280 -conf=yres:800 -conf=overlay.fps:true
 ```
 
 Choose **Single-player → Matches → Start Game**. Select the civic centre,
 queue a worker and check the population and resource counters. This test
-excludes audio, uses a borderless client area and requires the complete
-installed game data. Decorated window sizing is tracked in #1295.
+uses a borderless client area and requires the complete installed game data.
+With an AC97 output device, OpenAL Soft plays stereo audio via WinMM in
+the menu and during gameplay. See [the audio test](../../tests/audio/README.md)
+for WAV capture checks. Decorated window sizing is tracked in #1295.
 
 ## Planned handle model
 
