@@ -7,6 +7,11 @@ EXPORTS
     WSASetLastError @112
     WSAStartup @115
     WSACleanup @116
+    WSACreateEvent
+    WSASetEvent
+    WSAResetEvent
+    WSACloseEvent
+    WSAWaitForMultipleEvents
     FreeAddrInfoW
     GetAddrInfoW
     InetNtopW

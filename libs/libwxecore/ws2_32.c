@@ -79,6 +79,40 @@ static unsigned references;
 #include "win32/winsock32.h"
 #endif
 
+#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+// Winsock events are ordinary unnamed manual-reset events. Keep the handle
+// pointer-sized so socket and non-socket waiters can share the dispatcher.
+IMPORT uintptr_t CreateEventW(void *, int, int, const Unit *);
+IMPORT int ResetEvent(uintptr_t);
+IMPORT int CloseHandle(uintptr_t);
+IMPORT unsigned WaitForMultipleObjectsEx(unsigned, const uintptr_t *, int, unsigned, int);
+
+uintptr_t WSACreateEvent(void) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return 0;
+    }
+    return CreateEventW(NULL, 1, 0, NULL);
+}
+
+int WSASetEvent(uintptr_t event) { return SetEvent(event); }
+int WSAResetEvent(uintptr_t event) { return ResetEvent(event); }
+int WSACloseEvent(uintptr_t event) { return CloseHandle(event); }
+
+unsigned WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int all,
+                                  unsigned timeout, int alertable) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
+        SetLastError(WSANOTINITIALISED);
+        return UINT32_MAX;
+    }
+    if (!count || count > 64 || !events) {
+        SetLastError(WSAEINVAL);
+        return UINT32_MAX;
+    }
+    return WaitForMultipleObjectsEx(count, events, all, timeout, alertable);
+}
+#endif
+
 int API WSAGetLastError(void) { return (int)GetLastError(); }
 void API WSASetLastError(int error) { SetLastError(error); }
 

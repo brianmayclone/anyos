@@ -74,6 +74,29 @@ static void test_host_entry(uintptr_t dll) {
         if (!text || text[i] != "192.0.2.45"[i]) ExitProcess(2955);
 }
 
+static void test_wsa_events(uintptr_t dll, int (*error)(void)) {
+    uintptr_t (*create)(void) = GetProcAddress(dll, "WSACreateEvent");
+    int (*set)(uintptr_t) = GetProcAddress(dll, "WSASetEvent");
+    int (*reset)(uintptr_t) = GetProcAddress(dll, "WSAResetEvent");
+    int (*close)(uintptr_t) = GetProcAddress(dll, "WSACloseEvent");
+    unsigned (*wait)(unsigned, const uintptr_t *, int, unsigned, int) =
+        GetProcAddress(dll, "WSAWaitForMultipleEvents");
+    if (!create || !set || !reset || !close || !wait)
+        ExitProcess(2956);
+    uintptr_t events[2] = {create(), create()};
+    if (!events[0] || !events[1] || events[0] == events[1] ||
+        wait(2, events, 0, 0, 0) != 258 || !set(events[1]) ||
+        wait(2, events, 0, 0, 0) != 1 || wait(2, events, 0, 0, 0) != 1 ||
+        wait(2, events, 1, 0, 0) != 258 || !set(events[0]) ||
+        wait(2, events, 1, 0, 0) || !reset(events[1]) ||
+        wait(1, events + 1, 0, 0, 0) != 258 || wait(1, events, 0, 0, 0))
+        ExitProcess(2957);
+    if (wait(65, events, 0, 0, 0) != UINT32_MAX || error() != 10022 ||
+        wait(1, NULL, 0, 0, 0) != UINT32_MAX || error() != 10022 ||
+        !close(events[0]) || !close(events[1]) || set(events[0]))
+        ExitProcess(2958);
+}
+
 void test_winsock(void) {
     uintptr_t dll = LoadLibraryA("WS2_32.dll");
     if (!dll)
@@ -103,6 +126,7 @@ void test_winsock(void) {
         start(0x201, data) || data[0] != 0x101 || data[1] != 0x202 || start(0x202, data) ||
         data[0] != 0x202 || data[204] != 123 || stop())
         ExitProcess(73);
+    test_wsa_events(dll, error);
     test_host_entry(dll);
     test_ansi_lookup(dll);
     static struct Info hints = {.flags = 4, .family = 23, .type = 1};
