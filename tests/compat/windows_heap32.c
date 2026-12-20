@@ -131,5 +131,22 @@ void mainCRTStartup(void) {
     for (U i = 0; i < chars; ++i)
         if (wide[i] != L"\\Device\\HarddiskVolume1\0"[i])
             ExitProcess(25);
+    // Keep a small allocation alive after each temporary workspace.
+    // Advancing the allocation hint monotonically strands large gaps
+    // between these records and eventually blocks a larger workspace.
+    uint8_t *records[82];
+    for (U i = 0; i < 82; ++i) {
+        uint8_t *workspace = HeapAlloc(heap, 0, 16u << 20);
+        records[i] = HeapAlloc(heap, 0, 4096);
+        if (!workspace || !records[i] || !HeapFree(heap, 0, workspace))
+            ExitProcess(26);
+        records[i][0] = (uint8_t)i;
+    }
+    void *next = HeapAlloc(heap, 0, 64u << 20);
+    if (!next || !HeapFree(heap, 0, next))
+        ExitProcess(27);
+    for (U i = 0; i < 82; ++i)
+        if (records[i][0] != i || !HeapFree(heap, 0, records[i]))
+            ExitProcess(28);
     ExitProcess(0);
 }

@@ -67,8 +67,14 @@ pub(super) fn wxe_heap_alloc(size: u64) -> u64 {
 
 fn unmap(base: u64, total: u64) {
     if is_pe32() {
-        if base <= u32::MAX as u64 {
-            let _ = crate::syscall::handlers::sys_munmap(base as u32, total as u32);
+        if base <= u32::MAX as u64
+            && crate::syscall::handlers::sys_munmap(base as u32, total as u32) == 0
+        {
+            // Reuse temporary workspaces before advancing through PE32
+            // address space and interleaving them with long-lived records.
+            if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+                crate::memory::vma::reconsider_low_gap(pd, base as u32);
+            }
         }
     } else {
         let _ = crate::syscall::handlers::sys_munmap_u64(base, total);
