@@ -1940,6 +1940,16 @@ pub fn apply_declaration(
             if matches!(decl.value, CssValue::Auto) {
                 style.color_scheme = ColorSchemeVal::Auto;
             } else if let CssValue::Keyword(ref kw) = decl.value {
+                let offers_light = kw.split_whitespace().any(|part| part == "light");
+                let offers_dark = kw.split_whitespace().any(|part| part == "dark");
+                if offers_light && offers_dark {
+                    style.color_scheme = if crate::prefers_dark_color_scheme() {
+                        ColorSchemeVal::Dark
+                    } else {
+                        ColorSchemeVal::Light
+                    };
+                    return;
+                }
                 let mut resolved = ColorSchemeVal::Auto;
                 for part in kw.split_whitespace() {
                     match part {

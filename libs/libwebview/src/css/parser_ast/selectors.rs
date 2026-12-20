@@ -390,6 +390,7 @@ fn parse_pseudo_class_ast_from_name(
         "disabled" => Some(CssPseudoClassAst::Disabled),
         "enabled" => Some(CssPseudoClassAst::Enabled),
         "root" => Some(CssPseudoClassAst::Root),
+        "host" if input.as_bytes().get(*i) != Some(&b'(') => Some(CssPseudoClassAst::Host),
         "focus-visible" => Some(CssPseudoClassAst::FocusVisible),
         "focus-within" => Some(CssPseudoClassAst::FocusWithin),
         "placeholder-shown" => Some(CssPseudoClassAst::PlaceholderShown),

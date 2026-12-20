@@ -1468,11 +1468,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
             vm.current_this.set_property("content".into(), fragment);
             return JsValue::Undefined;
         }
-        // Detached component builders traverse and move children immediately.
-        // Materialize the fragment once and commit those same node identities.
-        if nid < 0 && get_bridge(vm).is_some_and(|bridge| {
-            bridge.resolve_node_id(nid).is_none() && bridge.get_virtual(nid).is_some()
-        }) && !matches!(tag.as_str(), "SCRIPT" | "STYLE" | "TITLE" | "TEXTAREA") {
+        // Document queries and child collections must see the replacement
+        // during this JS turn. Commit the same nodes that those queries return.
+        if !matches!(tag.as_str(), "SCRIPT" | "STYLE" | "TITLE" | "TEXTAREA") {
             let fragment = components::parse_template(vm, &value.to_js_string());
             return el_replace_children(vm, &[fragment]);
         }
@@ -5797,6 +5795,23 @@ mod external_script_tests {
         assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "A");
         runtime.tick_with_budget(&dom, 1, 10);
         assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABLEE");
+    }
+
+    #[test]
+    fn head_inner_html_replacement_is_queryable_before_commit() {
+        let mut dom = html::parse("<html><head><link rel=icon href='old'></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "http://example.test/", &[String::from(r#"
+            const old = document.querySelector('link');
+            document.head.innerHTML += '<meta name="viewport">';
+            const link = document.querySelector("link[rel~='icon']");
+            link.setAttribute('href', 'new');
+            globalThis.replaced = link !== old && link === document.head.firstChild &&
+                document.head.lastChild.getAttribute('name') === 'viewport';
+        "#)]);
+        assert!(runtime.eval_with_dom("replaced", &dom).to_boolean());
+        runtime.apply_mutations(&mut dom);
+        assert!(runtime.eval_with_dom("document.querySelector('link') === link && link.getAttribute('href') === 'new'", &dom).to_boolean());
     }
 
     #[test]

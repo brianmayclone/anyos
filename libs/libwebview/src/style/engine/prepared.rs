@@ -125,6 +125,20 @@ impl AttrRecalcFeatures {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RuleOwner {
+    UserAgent,
+    Author(Option<usize>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RuleScope {
+    UserAgent,
+    Document,
+    Shadow(usize),
+    Inactive,
+}
+
 #[derive(Clone)]
 pub struct PreparedStylesheets {
     has_utility_css: bool,
@@ -133,6 +147,7 @@ pub struct PreparedStylesheets {
     /// containing sheet and must not extend document.styleSheets.
     pub(crate) sheet_owners: Vec<usize>,
     rules: Vec<(Rule, usize)>,
+    rule_owners: Vec<RuleOwner>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
     layer_count: usize,
@@ -154,7 +169,8 @@ impl PreparedStylesheets {
         }
 
         let mut rules: Vec<(Rule, usize)> = Vec::new();
-        let mut append = |rule: &Rule| {
+        let mut rule_owners = Vec::new();
+        let mut append = |rule: &Rule, owner: RuleOwner| {
             let mut prepared_rule = rule.clone();
             prepared_rule.layer_index = prepared_rule.layer_name.as_ref().and_then(|name| {
                 global_layer_order
@@ -162,25 +178,31 @@ impl PreparedStylesheets {
                     .position(|existing| existing == name)
             });
             rules.push((prepared_rule, rules.len()));
+            rule_owners.push(owner);
         };
         // Apply matching media blocks where they occurred. Appending them
         // after the sheet would override later rules of equal specificity.
         for sheet in stylesheets {
+            let owner = if sheet.user_agent {
+                RuleOwner::UserAgent
+            } else {
+                RuleOwner::Author(sheet.source_order.first().copied())
+            };
             let mut cursor = 0;
             for mr in &sheet.media_rules {
                 let at = mr.insert_at.clamp(cursor, sheet.rules.len());
                 for rule in &sheet.rules[cursor..at] {
-                    append(rule);
+                    append(rule, owner);
                 }
                 cursor = at;
                 if crate::css::evaluate_media_query(&mr.query, viewport_width, viewport_height) {
                     for rule in &mr.rules {
-                        append(rule);
+                        append(rule, owner);
                     }
                 }
             }
             for rule in &sheet.rules[cursor..] {
-                append(rule);
+                append(rule, owner);
             }
         }
         let refs: Vec<(&Rule, usize)> = rules.iter().map(|(rule, order)| (rule, *order)).collect();
@@ -232,6 +254,7 @@ impl PreparedStylesheets {
                 rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke))
             }),
             rules,
+            rule_owners,
             rule_index,
             pseudo_index,
             layer_count: global_layer_order.len(),
@@ -247,9 +270,10 @@ impl PreparedStylesheets {
 
     /// Reuse the active media rules, selector index and cascade priorities.
     /// HTML keeps SVG contents as raw markup instead of HTML layout nodes.
-    pub(crate) fn svg_paints(&self, dom: &Dom, start: usize) -> Vec<[Option<&CssValue>; 2]> {
+    pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<[Option<&CssValue>; 2]> {
         let state = SelectorState::default();
         let context = SelectorContext::new(dom, &state, &self.attr_features, false);
+        let rule_scopes = self.rule_scopes(source, |root| ancestors.iter().position(|id| *id == root));
         let mut candidates = Vec::new();
         let mut paints = Vec::new();
         for (id, node) in dom.nodes.iter().enumerate().skip(start) {
@@ -270,12 +294,13 @@ impl PreparedStylesheets {
                         };
                         let key = (
                             d.important,
+                            scope_rank(rule_scopes[item.rule], &context, id, d.important),
                             cascade_layer_key(rule.layer_index, d.important, self.layer_count),
                             item.specificity,
                             *order,
                         );
                         if winner.as_ref().is_some_and(|(best, _)| key < *best)
-                            || !selector_matches(&rule.selectors[item.branch], dom, id, &context)
+                            || !context.matches_scoped(&rule.selectors[item.branch], dom, id, rule_scopes[item.rule], false)
                         {
                             continue;
                         }
@@ -286,6 +311,34 @@ impl PreparedStylesheets {
             paints.push(winners.map(|item| item.map(|(_, value)| value)));
         }
         paints
+    }
+
+
+    fn rule_scopes(&self, dom: &Dom, map_root: impl Fn(usize) -> Option<usize>) -> Vec<RuleScope> {
+        let mut owners = BTreeMap::new();
+        self.rule_owners.iter().map(|owner| match *owner {
+            RuleOwner::UserAgent => RuleScope::UserAgent,
+            RuleOwner::Author(None) => RuleScope::Document,
+            RuleOwner::Author(Some(id)) => *owners.entry(id).or_insert_with(|| {
+                // Detached style elements (including old component trees)
+                // may remain in the arena after replacement.
+                let mut current = Some(id);
+                for _ in 0..dom.nodes.len() {
+                    let Some(node) = current else { break };
+                    if node == 0 {
+                        break;
+                    }
+                    current = dom.nodes.get(node).and_then(|n| n.parent);
+                }
+                if current != Some(0) {
+                    return RuleScope::Inactive;
+                }
+                match shadow_root(dom, id) {
+                    Some(root) => map_root(root).map_or(RuleScope::Inactive, RuleScope::Shadow),
+                    None => RuleScope::Document,
+                }
+            }),
+        }).collect()
     }
 
     fn as_rule_refs(&self) -> Vec<(&Rule, usize)> {
@@ -423,11 +476,26 @@ fn cascade_layer_key(layer_index: Option<usize>, important: bool, layer_count: u
     }
 }
 
+// On a host, outer-tree normal rules take priority over shadow rules,
+// while important declarations reverse that order.
+fn scope_rank(scope: RuleScope, context: &SelectorContext, node: NodeId, important: bool) -> u8 {
+    match scope {
+        RuleScope::UserAgent => if important { 3 } else { 0 },
+        RuleScope::Shadow(root) if context.scopes.get(node).copied().flatten() != Some(root) => {
+            if important { 2 } else { 1 }
+        }
+        _ => if important { 1 } else { 2 },
+    }
+}
+
 fn sort_matches_for_phase(
     matches: &mut Vec<((u32, u32, u32), usize)>,
     all_rules: &[(&Rule, usize)],
     important: bool,
     layer_count: usize,
+    rule_scopes: &[RuleScope],
+    context: &SelectorContext,
+    node: NodeId,
 ) {
     if matches.len() < 2 {
         return;
@@ -435,12 +503,10 @@ fn sort_matches_for_phase(
     matches.sort_by(|a, b| {
         let (rule_a, order_a) = all_rules[a.1];
         let (rule_b, order_b) = all_rules[b.1];
-        cascade_layer_key(rule_a.layer_index, important, layer_count)
-            .cmp(&cascade_layer_key(
-                rule_b.layer_index,
-                important,
-                layer_count,
-            ))
+        scope_rank(rule_scopes[a.1], context, node, important)
+            .cmp(&scope_rank(rule_scopes[b.1], context, node, important))
+            .then_with(|| cascade_layer_key(rule_a.layer_index, important, layer_count)
+                .cmp(&cascade_layer_key(rule_b.layer_index, important, layer_count)))
             .then(a.0.cmp(&b.0))
             .then(order_a.cmp(&order_b))
     });
@@ -455,6 +521,8 @@ fn resolve_pseudo_matches(
     all_rules: &[(&Rule, usize)],
     layer_count: usize,
     root_fs: i32,
+    rule_scopes: &[RuleScope],
+    selector_context: &SelectorContext,
 ) -> Option<alloc::sync::Arc<ComputedStyle>> {
     // A pseudo-element is a child. Cloning the originating element also
     // copied its positioning, insets, transforms and percentage sizes.
@@ -469,7 +537,7 @@ fn resolve_pseudo_matches(
     }) {
         local = custom_props[node_id].clone();
         for important in [false, true] {
-            sort_matches_for_phase(matches, all_rules, important, layer_count);
+            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
             for &(_, idx) in matches.iter() {
                 apply_custom_props_from_decls(&all_rules[idx].0.declarations, important, &mut local);
             }
@@ -480,7 +548,7 @@ fn resolve_pseudo_matches(
     };
     let mut flags = 0;
     for important in [false, true] {
-        sort_matches_for_phase(matches, all_rules, important, layer_count);
+        sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
         for &(_, idx) in matches.iter() {
             for decl in all_rules[idx].0.declarations.iter() {
                 if decl.important == important {
@@ -660,3 +728,53 @@ fn keyed_bucket<'a>(
 }
 
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[test]
+fn shadow_style_rules_keep_their_own_tree_scope() {
+    let mut dom = crate::html::parse(r#"
+        <html><head><style id="outer-style"></style></head><body>
+        <p id="outer">Outer</p>
+        <first-component id="first">
+            <div id="first-shadow">
+                <style id="first-style"></style><p id="one">One</p>
+                <second-component id="second">
+                    <div id="second-shadow"><style id="second-style"></style><p id="two">Two</p></div>
+                </second-component>
+            </div>
+        </first-component>
+        </body></html>
+    "#);
+    let id = |name: &str| (0..dom.nodes.len()).find(|&i| dom.attr(i, "id") == Some(name)).unwrap();
+    let (outer_style, first_style, second_style, outer, first, second, one, two, first_shadow, second_shadow) =
+        (id("outer-style"), id("first-style"), id("second-style"), id("outer"),
+         id("first"), id("second"), id("one"), id("two"), id("first-shadow"), id("second-shadow"));
+    dom.set_attr(first_shadow, "\0shadow", "open");
+    dom.set_attr(second_shadow, "\0shadow", "closed");
+    let mut outer_css = crate::css::parse_stylesheet("p { color: #ff0000; } body p { background-color: black; } first-component { color: #112233; background-color: black !important; }");
+    outer_css.source_order = vec![outer_style, usize::MAX];
+    let mut first_css = crate::css::parse_stylesheet(
+        ":host { display:block; color: #00ff00; background-color: white !important; } :host > p { background-color: white; } p { color: #00ff00; } body p { background-color: red; }"
+    );
+    first_css.source_order = vec![first_style, usize::MAX];
+    let mut second_css = crate::css::parse_stylesheet(
+        ":host { display:block; } p { color: #0000ff; background-color: silver; } first-component p { background-color: red; }"
+    );
+    second_css.source_order = vec![second_style, usize::MAX];
+    let (styles, _) = resolve_styles(&dom, &[&outer_css, &first_css, &second_css], 800, 600, &mut Vec::new());
+    assert_eq!(styles[outer].color, 0xffff0000);
+    assert_eq!(styles[first].display, Display::Block);
+    assert_eq!(styles[first].color, 0xff112233);
+    assert_eq!(styles[first].background_color, 0xffffffff);
+    assert_eq!(styles[second].display, Display::Block);
+    assert_eq!(styles[one].color, 0xff00ff00);
+    assert_eq!(styles[one].background_color, 0xffffffff);
+    assert_eq!(styles[two].color, 0xff0000ff);
+    assert_eq!(styles[two].background_color, 0xffc0c0c0);
+
+    dom.remove_child(first, first_shadow);
+    let (styles, _) = resolve_styles(&dom, &[&outer_css, &first_css, &second_css], 800, 600, &mut Vec::new());
+    assert_eq!(styles[outer].color, 0xffff0000);
+    assert_eq!(styles[first].color, 0xff112233);
+    assert_eq!(styles[first].background_color, 0xff000000);
+}

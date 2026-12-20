@@ -24,6 +24,8 @@ mod selection;
 mod storage;
 mod transport;
 pub mod websocket;
+pub mod event_source;
+pub use event_source::PendingEventSourceConnect;
 mod window;
 mod intersection;
 mod xhr;
@@ -751,6 +753,7 @@ struct DomBridge {
     pending_ws_closes: Vec<PendingWsClose>,
     /// Live WebSocket objects: (ws_id → JsValue clone) for callback delivery.
     ws_registry: Vec<(u64, JsValue)>,
+    event_sources: Rc<RefCell<event_source::EventSources>>,
     /// Pending removeEventListener requests: (node_id, event_name, callback, capture).
     remove_listeners: Vec<(usize, String, JsValue, bool)>,
 }
@@ -1638,6 +1641,7 @@ pub struct JsRuntime {
     pub pending_ws_closes: Vec<PendingWsClose>,
     /// Registry of live WebSocket JS objects: (id, JsValue) for callback delivery.
     ws_registry: Vec<(u64, JsValue)>,
+    event_sources: Rc<RefCell<event_source::EventSources>>,
     /// Currently running `@keyframes` animations.
     pub active_animations: Vec<ActiveAnimation>,
     /// Avoid restarting a finite animation on each restyle. Only forward
@@ -1832,6 +1836,7 @@ impl JsRuntime {
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
+            event_sources: Rc::default(),
             active_animations: Vec::new(),
             completed_animations: Vec::new(),
             active_transitions: Vec::new(),
@@ -2109,6 +2114,7 @@ impl JsRuntime {
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
+            event_sources: self.event_sources.clone(),
             remove_listeners: Vec::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -2694,6 +2700,9 @@ impl JsRuntime {
         vm.set_global("alert", native_fn("alert", window::native_alert));
         vm.set_global("fetch", native_fn("fetch", fetch::native_fetch));
         vm.set_global("WebSocket", websocket::make_ws_constructor());
+        let event_source = event_source::constructor(vm);
+        win.set_property("EventSource".into(), event_source.clone());
+        vm.set_global("EventSource", event_source);
         vm.set_global("Headers", fetch::make_headers_constructor());
         vm.set_global("Request", fetch::make_request_constructor());
         vm.set_global(
@@ -2797,6 +2806,7 @@ impl JsRuntime {
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
+            event_sources: self.event_sources.clone(),
             remove_listeners: Vec::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -2889,6 +2899,7 @@ impl JsRuntime {
         self.pending_ws_sends.clear();
         self.pending_ws_closes.clear();
         self.ws_registry.clear();
+        self.event_sources = Rc::default();
         self.active_animations.clear();
         self.completed_animations.clear();
         self.active_transitions.clear();
@@ -3573,6 +3584,7 @@ impl JsRuntime {
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
+            event_sources: self.event_sources.clone(),
             remove_listeners: Vec::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -3776,6 +3788,7 @@ impl JsRuntime {
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
+            event_sources: self.event_sources.clone(),
             remove_listeners: Vec::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -3998,6 +4011,7 @@ impl JsRuntime {
                     pending_ws_sends: Vec::new(),
                     pending_ws_closes: Vec::new(),
                     ws_registry: Vec::new(),
+                    event_sources: self.event_sources.clone(),
                     remove_listeners: Vec::new(),
                     pending_style_animations: Vec::new(),
                     motion_final_styles: Vec::new(),
@@ -5682,7 +5696,7 @@ mod tests {
             xhr.open("GET", "../data.json");
             xhr.send();
             window.xhrOK = xhr.status === 200 && JSON.parse(xhr.responseText).ok;
-            fetch("/data.json").then(r => r.json()).then(data => window.fetchOK = data.ok);
+            fetch(" /data.json ").then(r => r.json()).then(data => window.fetchOK = data.ok);
             window.rejected = 0;
             for (const address of ["https://another.test/", "http://example.test/",
                                     "https://example.test:444/", "https://user@example.test/"]) {

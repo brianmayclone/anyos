@@ -261,7 +261,7 @@ pub(super) fn measure_max_content(
         }
     }
 
-    if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id, Some(viewport_w)) {
+    if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id) {
         let pad_border = st.padding_left + st.padding_right
             + st.border_left.width + st.border_right.width;
         return clamp_intrinsic_outer_width(st, w, pad_border, viewport_w);

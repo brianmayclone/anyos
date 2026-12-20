@@ -14,6 +14,8 @@ use crate::deflate;
 
 #[path = "http/target.rs"]
 mod target;
+mod event_stream;
+pub(crate) use event_stream::event_stream;
 pub(crate) use target::form_get_url;
 #[path = "http/script_cache.rs"]
 mod script_cache;

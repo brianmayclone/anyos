@@ -1,11 +1,58 @@
 // Selector matching
 // ---------------------------------------------------------------------------
 
+// The renderer stores each shadow root as a private container. Its marker
+// defines CSS tree scope even though layout traverses it as a normal box.
+fn shadow_root(dom: &Dom, mut node: NodeId) -> Option<NodeId> {
+    for _ in 0..dom.nodes.len() {
+        let current = dom.nodes.get(node)?;
+        if dom.attr(node, "\0shadow").is_some() {
+            return Some(node);
+        }
+        node = current.parent?;
+    }
+    None
+}
+
+/// Compute scope from parent links once. Node IDs need not follow tree order.
+fn tree_scopes(dom: &Dom) -> Vec<Option<NodeId>> {
+    if !(0..dom.nodes.len()).any(|id| dom.attr(id, "\0shadow").is_some()) {
+        return Vec::new();
+    }
+    let mut scopes = vec![None; dom.nodes.len()];
+    let mut visited = vec![false; dom.nodes.len()];
+    let mut pending = Vec::new();
+    for id in 0..dom.nodes.len() {
+        if visited[id] {
+            continue;
+        }
+        let mut cursor = Some(id);
+        let scope = loop {
+            let Some(node) = cursor.filter(|&node| node < dom.nodes.len()) else { break None };
+            if visited[node] {
+                break scopes[node];
+            }
+            visited[node] = true;
+            pending.push(node);
+            if dom.attr(node, "\0shadow").is_some() {
+                break Some(node);
+            }
+            cursor = dom.nodes[node].parent;
+        };
+        for node in pending.drain(..) {
+            scopes[node] = scope;
+        }
+    }
+    scopes
+}
+
 // Only live during one pass over an immutable DOM, selector tree and event
 // state. No entry survives a mutation, a focus change or a new stylesheet.
 struct SelectorContext<'a> {
     state: &'a SelectorState,
     positions: Vec<ElementPosition>,
+    scopes: Vec<Option<NodeId>>,
+    scope: core::cell::Cell<RuleScope>,
     chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
 }
 
@@ -58,10 +105,54 @@ impl<'a> SelectorContext<'a> {
         } else {
             Vec::new()
         };
+        let scopes = tree_scopes(dom);
         Self {
             state,
             positions,
+            scopes,
+            scope: core::cell::Cell::new(RuleScope::Document),
             chains,
+        }
+    }
+
+    fn matches_scoped(&self, selector: &Selector, dom: &Dom, node: NodeId, scope: RuleScope, pseudo: bool) -> bool {
+        self.scope.set(scope);
+        if pseudo {
+            selector_matches_base(selector, dom, node, self)
+        } else {
+            selector_matches(selector, dom, node, self)
+        }
+    }
+
+    fn host(&self, dom: &Dom) -> Option<NodeId> {
+        if let RuleScope::Shadow(root) = self.scope.get() {
+            dom.nodes[root].parent
+        } else {
+            None
+        }
+    }
+
+    fn allows(&self, node: NodeId) -> bool {
+        let scope = self.scopes.get(node).copied().flatten();
+        match self.scope.get() {
+            RuleScope::UserAgent => true,
+            RuleScope::Document => scope.is_none(),
+            RuleScope::Shadow(root) => scope == Some(root) && node != root,
+            RuleScope::Inactive => false,
+        }
+    }
+
+    fn parent(&self, dom: &Dom, node: NodeId) -> Option<NodeId> {
+        if self.host(dom) == Some(node) {
+            return None;
+        }
+        let parent = dom.nodes[node].parent?;
+        if self.scope.get() == RuleScope::Shadow(parent) {
+            self.host(dom)
+        } else if self.allows(parent) {
+            Some(parent)
+        } else {
+            None
         }
     }
 
@@ -85,7 +176,7 @@ impl<'a> SelectorContext<'a> {
     ) -> bool {
         let previous = |id: usize| {
             if ancestors {
-                dom.nodes.get(id).and_then(|n| n.parent)
+                self.parent(dom, id)
             } else {
                 self.previous(dom, id)
             }
@@ -149,7 +240,7 @@ fn selector_matches_base(
     }
     match selector {
         Selector::Universal => {
-            matches!(dom.nodes[node_id].node_type, NodeType::Element { .. })
+            selector_state.allows(node_id) && matches!(dom.nodes[node_id].node_type, NodeType::Element { .. })
         }
         Selector::Simple(simple) => simple_matches(simple, dom, node_id, selector_state),
         Selector::Descendant(ancestor_sel, leaf) => {
@@ -162,7 +253,7 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
-            if let Some(pid) = dom.nodes[node_id].parent {
+            if let Some(pid) = selector_state.parent(dom, node_id) {
                 if pid >= dom.nodes.len() {
                     return false;
                 }
@@ -212,6 +303,14 @@ fn simple_matches(
     selector_state: &SelectorContext,
 ) -> bool {
     if node_id >= dom.nodes.len() {
+        return false;
+    }
+    let host = sel.pseudo_classes.iter().any(|pc| matches!(pc, PseudoClass::Host));
+    if host {
+        if selector_state.host(dom) != Some(node_id) {
+            return false;
+        }
+    } else if !selector_state.allows(node_id) {
         return false;
     }
     let node = &dom.nodes[node_id];
@@ -349,6 +448,7 @@ fn pseudo_class_matches(
     selector_state: &SelectorContext,
 ) -> bool {
     match pc {
+        PseudoClass::Host => selector_state.host(dom) == Some(node_id),
         PseudoClass::Root => {
             // Root is the <html> element (no parent or parent is document root)
             dom.nodes[node_id].parent.is_none() || dom.nodes[node_id].parent == Some(0)
@@ -734,6 +834,9 @@ fn relative_matches(
         }
         let (axis, selector) = &steps[index];
         let mut candidate = |child| {
+            if !state.allows(child) {
+                return false;
+            }
             if simple_matches(selector, dom, child, state) {
                 if index + 1 == steps.len() {
                     return true;

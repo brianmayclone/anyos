@@ -86,6 +86,19 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use libanyui_client::{self as ui};
 
+// The embedder supplies its platform appearance preference. Headless callers
+// retain the light default without needing a compositor connection.
+static PREFER_DARK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Set the platform color scheme preference for subsequently evaluated media queries.
+pub fn set_preferred_color_scheme(dark: bool) {
+    PREFER_DARK.store(dark, Ordering::Relaxed);
+}
+
+pub(crate) fn prefers_dark_color_scheme() -> bool {
+    PREFER_DARK.load(Ordering::Relaxed)
+}
+
 pub use layout::{FormFieldKind, LayoutBox};
 pub use renderer::{FormControl, HitKind, ImageCache, ImageEntry};
 #[cfg(target_os = "none")]
@@ -196,6 +209,19 @@ impl JsExecutionState {
     pub fn run_timers_with_budget(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
         self.runtime
             .tick_with_budget(&self.dom, delta_ms, callback_budget)
+    }
+
+    /// Route server-sent events through the detached document and JS realm.
+    pub fn event_source_opened(&mut self, id: u64) {
+        self.runtime.event_source_opened(&self.dom, id);
+    }
+
+    pub fn event_source_bytes(&mut self, id: u64, bytes: &[u8]) {
+        self.runtime.event_source_bytes(&self.dom, id, bytes);
+    }
+
+    pub fn event_source_error(&mut self, id: u64, retry: bool) {
+        self.runtime.event_source_error(&self.dom, id, retry);
     }
 
     /// Process up to six additional short HTTP completions on a detached
@@ -482,16 +508,15 @@ fn resolve_root_background_color(dom: &dom::Dom, styles: &[style::ComputedStyle]
         return body_bg;
     }
 
-    let html_bg = dom
-        .find_html()
-        .and_then(|html_id| styles.get(html_id))
-        .map(|s| s.background_color)
-        .unwrap_or(0);
-    if html_bg != 0 {
-        html_bg
-    } else {
-        0xFFFFFFFF
+    if let Some(html_style) = dom.find_html().and_then(|id| styles.get(id)) {
+        if html_style.background_color != 0 {
+            return html_style.background_color;
+        }
+        if html_style.color_scheme == style::ColorSchemeVal::Dark {
+            return 0xFF1C1B22;
+        }
     }
+    0xFFFFFFFF
 }
 
 fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
@@ -6230,6 +6255,30 @@ impl WebView {
         &mut self.js_runtime
     }
 
+    /// Deliver a server-sent event stream notification in the document context.
+    pub fn event_source_opened(&mut self, id: u64) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_opened(dom, id))
+    }
+
+    pub fn event_source_bytes(&mut self, id: u64, bytes: &[u8]) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_bytes(dom, id, bytes))
+    }
+
+    pub fn event_source_error(&mut self, id: u64, retry: bool) -> bool {
+        self.deliver_event_source(|runtime, dom| runtime.event_source_error(dom, id, retry))
+    }
+
+    fn deliver_event_source(&mut self, deliver: impl FnOnce(&mut js::JsRuntime, &dom::Dom)) -> bool {
+        let Some(mut dom) = self.dom_val.take() else { return false; };
+        deliver(&mut self.js_runtime, &dom);
+        let changed = !self.js_runtime.mutations.is_empty();
+        if changed {
+            self.flush_pending_mutations(&mut dom);
+        }
+        self.dom_val = Some(dom);
+        changed
+    }
+
     /// Get console output from JavaScript execution.
     pub fn js_console(&self) -> &[String] {
         self.js_runtime.get_console()
@@ -7046,6 +7095,35 @@ mod tests {
     }
 
     #[test]
+    fn dark_canvas_restyles_default_body_text() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js("<html><body><h1 id='heading'>Heading</h1><p id='explicit' style='color:#123456'>Explicit</p></body></html>");
+        view.execute_js(&[String::from("document.documentElement.style.setProperty('color-scheme', 'dark')")]);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let heading = find_node_by_id(dom, "heading");
+        let explicit = find_node_by_id(dom, "explicit");
+        assert_eq!(view.resolved_style_ref(heading).unwrap().color, 0xFFFFFFFF);
+        assert_eq!(view.resolved_style_ref(explicit).unwrap().color, 0xFF123456);
+    }
+
+    #[test]
+    fn dark_canvas_defaults_preserve_author_colors() {
+        let dom = html::parse(
+            "<html style='color-scheme:dark'><body><p id='plain'>plain</p><p id='colored' style='color:#123456'>colored</p></body></html>",
+        );
+        let (styles, _) = style::resolve_styles(&dom, &[], 640, 480, &mut Vec::new());
+        assert_eq!(resolve_root_background_color(&dom, &styles), 0xFF1C1B22);
+        assert_eq!(styles[find_node_by_id(&dom, "plain")].color, 0xFFFFFFFF);
+        assert_eq!(styles[find_node_by_id(&dom, "colored")].color, 0xFF123456);
+
+        let dom = html::parse("<html style='color-scheme:dark;color:black;background:white'><body><p id='plain'>plain</p></body></html>");
+        let (styles, _) = style::resolve_styles(&dom, &[], 640, 480, &mut Vec::new());
+        assert_eq!(resolve_root_background_color(&dom, &styles), 0xFFFFFFFF);
+        assert_eq!(styles[find_node_by_id(&dom, "plain")].color, 0xFF000000);
+    }
+
+    #[test]
     fn navigation_drops_old_styles_and_per_node_effects() {
         let mut view = WebView::new_headless(640, 480);
         view.set_html_dom_only("<div id='card' style='width:100px;height:20px'>first</div>");
@@ -7587,6 +7665,7 @@ mod tests {
 
 fn default_stylesheet() -> css::Stylesheet {
     let mut sheet = css::parse_stylesheet(DEFAULT_CSS);
+    sheet.user_agent = true;
     const UA_LAYER: &str = "__anyos_ua_default";
     if !sheet.layer_order.iter().any(|name| name == UA_LAYER) {
         sheet.layer_order.insert(0, String::from(UA_LAYER));
@@ -7608,7 +7687,7 @@ fn default_stylesheet() -> css::Stylesheet {
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title { display: none; }
 html, body { display: block; }
-body { margin: 8px; font-size: 16px; color: #000; }
+body { margin: 8px; font-size: 16px; }
 h1 { font-size: 32px; font-weight: bold; margin: 21px 0; }
 h2 { font-size: 24px; font-weight: bold; margin: 19px 0; }
 h3 { font-size: 19px; font-weight: bold; margin: 18px 0; }

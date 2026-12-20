@@ -48,6 +48,7 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         imports.len()
     );
     Stylesheet {
+        user_agent: false,
         source_order: Vec::new(),
         rules,
         layer_order,

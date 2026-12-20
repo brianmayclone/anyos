@@ -155,7 +155,10 @@ pub fn evaluate_media_query(query: &MediaQuery, viewport_width: i32, viewport_he
             MediaCondition::MaxWidth(w) => viewport_width <= *w,
             MediaCondition::MinHeight(h) => viewport_height >= *h,
             MediaCondition::MaxHeight(h) => viewport_height <= *h,
-            MediaCondition::PrefersColorScheme(scheme) => scheme == "light",
+            MediaCondition::PrefersColorScheme(scheme) => {
+                let preferred = if crate::prefers_dark_color_scheme() { "dark" } else { "light" };
+                scheme == preferred
+            },
             MediaCondition::Landscape(wide) => *wide == (viewport_width > viewport_height),
             MediaCondition::Known(v) => *v,
             MediaCondition::Unsupported => false,

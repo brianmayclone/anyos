@@ -139,6 +139,7 @@ fn tab_bar_label(tab: &crate::tab::TabState) -> String {
 
 /// Apply the current theme palette to Surf's chrome controls.
 pub(crate) fn apply_theme() {
+    libwebview::set_preferred_color_scheme(!ui::theme::is_light());
     let st = crate::state();
     let tc = ui::theme::colors();
 
