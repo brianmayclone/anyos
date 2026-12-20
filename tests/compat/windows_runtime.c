@@ -446,7 +446,7 @@ static void test_cpu_times(void) {
     uintptr_t real, private_copy;
     unsigned flags;
     if (!DuplicateHandle(process, thread, process, &real, 0, 1, 2) ||
-        real <= UINT32_MAX || real == thread ||
+        !real || real > INT32_MAX || real == thread ||
         !GetHandleInformation(real, &flags) || flags != 1 ||
         !DuplicateHandle(process, real, process, &private_copy, 0, 0, 2) ||
         !GetHandleInformation(private_copy, &flags) || flags ||

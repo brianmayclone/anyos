@@ -107,7 +107,7 @@ int test_section_child(const Unit *arg) {
 void test_section_inheritance(void *section) {
     uintptr_t h = (uintptr_t)section;
     unsigned flags;
-    if (h <= UINT32_MAX || !GetHandleInformation(h, &flags) || flags != 1 ||
+    if (!h || h > INT32_MAX || !GetHandleInformation(h, &flags) || flags != 1 ||
         GetHandleInformation(0x100000001ull, &flags) || GetLastError() != 6)
         ExitProcess(240);
     for (unsigned pass = 0; pass < 3; ++pass) {
