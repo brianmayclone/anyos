@@ -46,9 +46,58 @@ pub(super) struct Region {
     pub(super) releasing: bool,
     pub(super) initial: u32,
     shared: Option<SharedView>,
+    // Sorted protection changes within private regions. Never allocate one
+    // entry per page of a large, sparsely committed address reservation.
+    changes: Vec<(u64, u32)>,
+}
+
+fn access(protection: u32) -> u8 {
+    match protection {
+        2 => 1,
+        4 => 3,
+        0x20 => 5,
+        0x40 => 7,
+        _ => 0,
+    }
 }
 
 impl Region {
+    fn protection(&self, addr: u64) -> (u32, u64) {
+        let i = self.changes.partition_point(|&(base, _)| base <= addr);
+        let current = if i == 0 { self.initial } else { self.changes[i - 1].1 };
+        (current, self.changes.get(i).map_or(self.end, |entry| entry.0))
+    }
+
+    fn set_protection(&mut self, start: u64, end: u64, value: u32) -> bool {
+        let (old, limit) = self.protection(start);
+        if old == value && limit >= end {
+            return true;
+        }
+        if self.changes.try_reserve(2).is_err() {
+            return false;
+        }
+        // Keep the registry lock across the PTE update so demand faults
+        // cannot install a page with stale permissions in the meantime.
+        #[cfg(target_arch = "x86_64")]
+        if self.committed.next(start).is_some_and(|(lo, _)| lo < end)
+            && !crate::memory::virtual_mem::protect_user_pages(start, end, access(value) as u64)
+        {
+            return false;
+        }
+        let after = self.protection(end).0;
+        let i = self.changes.partition_point(|&(base, _)| base < start);
+        let j = self.changes.partition_point(|&(base, _)| base <= end);
+        self.changes.drain(i..j);
+        if end < self.end && after != value {
+            self.changes.insert(i, (end, after));
+        }
+        let before = if i == 0 { self.initial } else { self.changes[i - 1].1 };
+        if before != value {
+            self.changes.insert(i, (start, value));
+        }
+        true
+    }
+
     #[cfg(target_arch = "x86_64")]
     pub(super) fn fault(&self, addr: u64) -> Option<(u8, Option<PhysAddr>)> {
         if self.releasing {
@@ -58,7 +107,7 @@ impl Region {
             return self
                 .committed
                 .contains(addr)
-                .then_some((if self.initial == 0x40 { 7 } else { 3 }, None));
+                .then_some((access(self.protection(addr).0), None));
         };
         use crate::memory::{physical, virtual_mem};
         let index = view.offset + ((addr - self.base) / 4096) as usize;
@@ -178,6 +227,7 @@ fn reserve_region(
             releasing: false,
             initial,
             shared,
+            changes: Vec::new(),
         },
     );
     if narrow {
@@ -188,7 +238,7 @@ fn reserve_region(
     Some(base)
 }
 
-pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
+pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> bool {
     if start >= end || (start | end) & 4095 != 0 {
         return false;
     }
@@ -207,7 +257,7 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
         return false;
     }
     if let Some(view) = &r.shared {
-        if r.initial != 4 {
+        if r.initial != 4 || protection != 4 {
             return false;
         }
         let first = view.offset + ((start - r.base) / 4096) as usize;
@@ -219,7 +269,7 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
         }
         return true;
     }
-    if r.committed.0.try_reserve(2).is_err() {
+    if r.committed.0.try_reserve(2).is_err() || !r.set_protection(start, end, protection) {
         return false;
     }
     // A repeat or overlapping commit preserves already resident frames.
@@ -227,7 +277,23 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64) -> bool {
     r.committed.insert(start, end)
 }
 
-pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, bool, bool)> {
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Option<u32> {
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    let r = proc.reservations.iter_mut().find(|r| r.base <= start && end <= r.end)?;
+    if r.releasing || r.shared.is_some() || !matches!(protection, 2 | 4 | 0x20) {
+        return None;
+    }
+    let (lo, hi) = r.committed.next(start)?;
+    if lo > start || hi < end {
+        return None;
+    }
+    let old = r.protection(start).0;
+    r.set_protection(start, end, protection).then_some(old)
+}
+
+pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, u32, bool)> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
     let r = proc
@@ -247,7 +313,7 @@ pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, bool, boo
             r.base,
             page + count as u64 * 4096,
             r.initial,
-            !reserved,
+            if reserved { 0 } else { r.initial },
             true,
         ));
     }
@@ -256,7 +322,8 @@ pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, bool, boo
         Some((lo, _)) => (lo, false),
         None => (r.end, false),
     };
-    Some((r.base, end, r.initial, committed, false))
+    let (protection, limit) = if committed { r.protection(page) } else { (0, end) };
+    Some((r.base, end.min(limit), r.initial, protection, false))
 }
 
 pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {

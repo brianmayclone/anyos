@@ -1108,7 +1108,7 @@ fn nt_allocate_virtual_memory(
         return STATUS_INVALID_PARAMETER;
     }
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
-        (kind & 0x1000 != 0 && protect != 4 && !(kind == 0x3000 && protect == 0x40)) ||
+        (kind & 0x1000 != 0 && !matches!(protect, 4 | 0x20) && !(kind == 0x3000 && protect == 0x40)) ||
         (kind == 0x2000 && protect == 0x40) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1132,7 +1132,7 @@ fn nt_allocate_virtual_memory(
             return STATUS_NO_MEMORY;
         };
         addr
-    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned) {
+    } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned, protect) {
         start
     } else {
         return STATUS_INVALID_PARAMETER;
@@ -1254,7 +1254,7 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
     let page = address & !(PAGE_SIZE - 1);
-    if let Some((allocation, end, initial, committed, mapped)) = crate::task::scheduler::current_thread_page_directory()
+    if let Some((allocation, end, initial, protection, mapped)) = crate::task::scheduler::current_thread_page_directory()
         .and_then(|pd| crate::memory::vma::reservation::query(pd, page)) {
         if len < 48 { return 0; }
         let mut info = [0; 48];
@@ -1262,8 +1262,8 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[8..16].copy_from_slice(&allocation.to_le_bytes());
         info[16..20].copy_from_slice(&initial.to_le_bytes());
         info[24..32].copy_from_slice(&(end - page).to_le_bytes());
-        info[32..36].copy_from_slice(&(if committed { 0x1000u32 } else { 0x2000 }).to_le_bytes());
-        if committed { info[36] = if mapped || initial == 0x40 { initial as u8 } else { 4 }; }
+        info[32..36].copy_from_slice(&(if protection != 0 { 0x1000u32 } else { 0x2000 }).to_le_bytes());
+        info[36..40].copy_from_slice(&protection.to_le_bytes());
         info[40..44].copy_from_slice(&(if mapped { 0x40000u32 } else { 0x20000 }).to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
@@ -1348,6 +1348,31 @@ fn nt_protect_virtual_memory(
         }
         if !crate::memory::virtual_mem::protect_user_pages(start, end, prot) {
             return STATUS_ACCESS_DENIED;
+        }
+    } else if crate::task::scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386 {
+        use crate::memory::vma::reservation;
+        let start = addr & !(PAGE_SIZE - 1);
+        let Some(end) = addr.checked_add(size).filter(|&v| v <= 1 << 47) else {
+            return STATUS_INVALID_PARAMETER;
+        };
+        let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
+            return STATUS_INVALID_HANDLE;
+        };
+        if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
+            if size == 0 || !matches!(new_protect, 2 | 4 | 0x20) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if bad_pointer(old_protect_ptr, 4, true) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            let Some(old) = reservation::protect(pd, start, align_up(end, PAGE_SIZE), new_protect as u32) else {
+                return STATUS_ACCESS_DENIED;
+            };
+            if !write_user_u32(old_protect_ptr, old) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+        } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
+            return STATUS_ACCESS_VIOLATION;
         }
     } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
         return STATUS_ACCESS_VIOLATION;

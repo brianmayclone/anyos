@@ -83,5 +83,27 @@ void mainCRTStartup(void) {
         VirtualAlloc(first, 4096, 0x1000, 4) != first || first[0] ||
         !VirtualFree(first, 0, 0x8000))
         ExitProcess(14);
+    // Lazy RX pages and resident protection transitions in a private
+    // reservation. Check permissions and contents without executing data.
+    p = VirtualAlloc(0, 65536, 0x2000, 1);
+    if (!p || VirtualAlloc(p, 12288, 0x1000, 0x20) != p ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 12288 ||
+        info.initial != 1 || info.protection != 0x20 || p[4096] ||
+        !IsBadWritePtr(p + 4096, 1) || IsBadReadPtr(p + 4096, 1))
+        ExitProcess(17);
+    if (!VirtualProtect(p + 4097, 1, 4, &old) || old != 0x20 ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 4096 || info.protection != 0x20 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.size != 4096 || info.protection != 4 ||
+        IsBadWritePtr(p + 4096, 1) || !IsBadWritePtr(p + 8192, 1))
+        ExitProcess(18);
+    p[4096] = 123;
+    if (VirtualProtect(p, 12289, 4, &old) || VirtualProtect(p, 4096, 0x40, &old) ||
+        !VirtualProtect(p + 4096, 4096, 0x20, &old) || old != 4 ||
+        !IsBadWritePtr(p + 4096, 1) || p[4096] != 123 ||
+        !VirtualQuery(p, &info, sizeof info) || info.size != 12288 || info.protection != 0x20 ||
+        VirtualAlloc(p, 12288, 0x1000, 4) != p || IsBadWritePtr(p + 4096, 1) ||
+        VirtualAlloc(p, 12288, 0x1000, 0x20) != p || !IsBadWritePtr(p + 4096, 1) ||
+        p[4096] != 123 || !VirtualFree(p, 0, 0x8000))
+        ExitProcess(19);
     ExitProcess(0);
 }
