@@ -115,24 +115,61 @@ client dimensions for its canvas and synchronizes the window origin
 with the compositor.
 
 Import resolution alone does not demonstrate a working API. General
-control coverage, full GDI raster operations,
-hardware OpenGL and complex application frameworks remain outside this tested
+control coverage, full GDI raster operations and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
 
-## Win64 software OpenGL
+## Win64 OpenGL and WGL
 
 An application can load its own Win64 OpenGL provider. GDI forwards pixel
 format selection and buffer swaps to the loaded `opengl32.dll`. The WXE
 window host presents the resulting DIB surface on a successful swap.
 WXE does not install a provider or search the working directory on behalf
-of GDI. This path uses software rendering.
+of GDI.
 
-The tested configuration used the MSVC x64 build of
+### Native VirGL
+
+Build the optional [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
+a Linux host with Meson, Ninja, MinGW-w64 x86-64 POSIX GCC and G++, Python
+Mako, Bison, Flex, m4, curl, tar, xz and patch. The script downloads the
+pinned Mesa 25.0.7 source archive, verifies its SHA-256 digest and builds
+the two DLLs in a private directory. Use a new directory when changing the
+patch. No third-party binaries are part of the system image.
+
+```sh
+bash scripts/wxe-mesa/build.sh build/wxe-mesa
+bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.exe
+```
+
+Place the files in `build/wxe-mesa/provider` together in an application
+directory on a private overlay. Run `wxe setup` with the matching kernel,
+wxe and wxeui binaries. With an accelerated VirtIO GPU, WGL uses Mesa's
+virgl Gallium driver. Each PE can open one screen through
+`user32!WxeVirglOpen`. Two 1 MiB queues carry vtest v0 requests and replies.
+The native windowless host owns an isolated context and passes the stream
+through [the common VirGL decoder](../../libs/libvirpipe/src/lib.rs).
+It validates framing, relocates resource handles and submits through the
+native anyOS 3D API. Shared file descriptors and persistent mappings are
+disabled on this transport. Window formats are limited to BGRA/BGRX8.
+Presentation uses a readback followed by a GDI copy. A lost connection
+after context creation is fatal to the provider.
+
+Check the renderer printed by the WGL probe. Expect `virgl` and the physical
+GPU name on a hardware-backed host. Without an isolated context the provider
+can choose `softpipe`. A successful pixel test alone cannot identify the
+renderer. For separate Direct3D 11 and DXGI coverage see [DirectX](directx.md).
+
+### Software provider
+
+This configuration uses software rendering.
+
+The software comparison used the MSVC x64 build of
 [Mesa-dist-win 26.3.2](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2)
 and the [Microsoft VC x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 In a private test overlay, place `opengl32.dll`, `libgallium_wgl.dll` and
 `vcruntime140_1.dll` beside the executable. Keep third-party binaries out
 of the source tree and system directories.
+
+### Verification
 
 Build the standalone probe with `bash tests/compat/build-pe-wgl.sh build/wgl.exe`.
 Run it in the guest with `wxe run /path/to/wgl.exe`. The probe clears a
@@ -154,6 +191,24 @@ queue a worker and check the population and resource counters. Press
 **Alt+F** to toggle the frame counter. **Alt+Enter** switches between
 fullscreen and a window. The host scales the desktop-mode image to the
 available area and translates pointer coordinates back to game pixels.
+
+For a repeatable scene use the following arguments on both providers.
+The Windows client also needs the separate VC runtime dependency described
+above. Keep the desktop resolution, VM configuration and WXE build fixed.
+
+```text
+-autostart=skirmishes/acropolis_bay_2p -autostart-seed=42 -autostart-aiseed=42 -autostart-civ=1:athen -autostart-civ=2:spart -autostart-ai=2:petra -conf=overlay.fps:true
+```
+
+On the 06f15fd3c489 overlay with the WXE updates, AC97 and a 1600×1200
+desktop, selecting the Athenian civic centre gave the following in-game
+counter readings. Each run sampled 11 values two seconds apart. The runs
+share the initial game state, with slightly different simulation times.
+
+| Win64 renderer | Mean FPS | Range |
+| --- | ---: | ---: |
+| VirGL on GeForce RTX 5090 | 39.91 | 34–48 |
+| llvmpipe with LLVM 23.1.7 | 4.00 | 4–4 |
 
 To test a decorated 1280×800 client area instead, append
 `-conf=windowed:true -conf=xres:1280 -conf=yres:800` to the launch command.
