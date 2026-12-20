@@ -46,6 +46,7 @@ struct Child {
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
     button_type: u32,
+    wrap: bool,
     face: Option<ui::ImageView>,
     pushed: bool,
     caption: Option<String>,
@@ -54,6 +55,17 @@ struct Child {
 }
 
 impl Child {
+    fn reflow(&self) {
+        if self.wrap {
+            if let Some(source) = &self.caption {
+                let text = caption(source).0;
+                let width = self.ctrl.get_size().0;
+                let font = self.ctrl.get_font_size().max(1) as u16;
+                self.ctrl.set_text(&crate::draw_text::wrap_label(&text, width, font));
+            }
+        }
+    }
+
     // Reserve the backing image before attaching nested HWNDs. The native
     // view paints in insertion order, even when the parent draws last.
     fn backing_view(&mut self) -> ui::ImageView {
@@ -114,6 +126,17 @@ pub struct Controls {
 }
 
 impl Controls {
+    fn refresh_list(child: &Child) {
+        let grid = ui::DataGrid::from_id(child.ctrl.id());
+        let mut data = Vec::new();
+        for (i, (text, ..)) in child.items.iter().enumerate() {
+            if i != 0 { data.push(0x1e); }
+            data.extend(text.bytes().map(|b| if matches!(b, 0x1e | 0x1f) { b' ' } else { b }));
+        }
+        grid.set_row_count(child.items.len() as u32);
+        grid.set_data_raw(&data);
+    }
+
     // Native edit widgets handle their own input. Registered child HWNDs
     // receive key messages through the PE message queue.
     pub fn focused_window(&self) -> u32 {
@@ -472,6 +495,13 @@ impl Controls {
             let text = if source.is_some() { display.as_str() } else { text };
             let ctrl = match kind {
                 REBAR | SYSLINK | CUSTOM_CHILD | TOOLTIP => **ui::View::new(),
+                LIST_VIEW => {
+                    let grid = ui::DataGrid::new(size(e), size(f));
+                    grid.set_columns(&[ui::ColumnDef::new("").width(size(e).saturating_sub(16))]);
+                    grid.set_header_height(0);
+                    grid.set_row_height(20);
+                    *grid
+                }
                 TAB_CONTROL => {
                     let tabs = ui::TabBar::new("");
                     tabs.show_plus(false);
@@ -505,6 +535,7 @@ impl Controls {
                     *label
                 }
                 PROGRESS => *ui::ProgressBar::new(0),
+                BUTTON if button_type == 7 => **ui::GroupBox::new(text),
                 BUTTON if button_type == 9 => {
                     let radio = ui::RadioButton::new(text);
                     radio.on_checked_changed(move |_| surface.push(WM_COMMAND, b & 0xffff, hwnd));
@@ -552,6 +583,15 @@ impl Controls {
             } else {
                 win.add(&ctrl);
             }
+            // A group box frames sibling controls even if the template
+            // creates the frame last. Keep the edit and browse button above it.
+            if kind == BUTTON && button_type == 7 {
+                for ch in &self.children {
+                    if ch.parent == target && !(ch.kind == BUTTON && ch.button_type == 7) {
+                        ch.ctrl.bring_to_front();
+                    }
+                }
+            }
             let mut links = (kind == SYSLINK).then(|| crate::syslink::Links::new(text, 13));
             if let Some(links) = &mut links {
                 links.render(ctrl, hwnd, surface);
@@ -569,6 +609,7 @@ impl Controls {
             self.children.push(Child {
                 z_order,
                 button_type,
+                wrap: kind == STATIC && (a >> 16) & 31 <= 2,
                 face: None,
                 pushed: false,
                 caption: source,
@@ -594,6 +635,7 @@ impl Controls {
                 progress: (0, 100, 0, 10),
                 label_color: 0,
             });
+            self.children.last()?.reflow();
             return Some(hwnd);
         }
         if target == self.parent {
@@ -789,6 +831,7 @@ impl Controls {
                         ctrl.set_text(text);
                     }
                 }
+                child.reflow();
                 child.modified.set(false);
                 if child.incomplete {
                     child.edit?.set_read_only(child.read_only);
@@ -813,10 +856,41 @@ impl Controls {
             FONT_SIZE if (1..=256).contains(&a) => {
                 let font = size(a).max(1);
                 ctrl.set_font_size(font);
+                child.reflow();
                 if let Some(links) = &mut child.links {
                     links.font = font;
                     links.render(ctrl, target, surface);
                 }
+            }
+            SEND_W if child.kind == LIST_VIEW => {
+                let grid = ui::DataGrid::from_id(ctrl.id());
+                let index = b as usize;
+                let items = &mut child.items;
+                match a {
+                    LVM_GETITEMCOUNT => return Some(items.len() as u32),
+                    LVM_GETITEMTEXTW => return Some(cmd.set_text(&items.get(index)?.0) as u32),
+                    LVM_DELETEALLITEMS => items.clear(),
+                    LVM_DELETEITEM if index < items.len() => { items.remove(index); }
+                    LVM_ENSUREVISIBLE if index < items.len() => {
+                        grid.set_scroll_offset(b);
+                        return Some(1);
+                    }
+                    LVM_INSERTITEMW | LVM_SETITEMTEXTW => {
+                        let text = cmd.read_text(&mut self.buf)?;
+                        if a == LVM_INSERTITEMW {
+                            if items.len() >= 65536 { return Some(u32::MAX); }
+                            let at = index.min(items.len());
+                            items.insert(at, (String::from(text), 0, 0));
+                        } else {
+                            items.get_mut(index)?.0 = String::from(text);
+                        }
+                    }
+                    _ => return None,
+                }
+                if child.visible {
+                    Self::refresh_list(child);
+                }
+                return Some(if a == LVM_INSERTITEMW { b.min(child.items.len() as u32 - 1) } else { 1 });
             }
             SEND_W if child.kind == TAB_CONTROL => {
                 let items = &mut child.items;
@@ -1044,6 +1118,7 @@ impl Controls {
                         ctrl.set_size(size(c), child.tab_height.min(TAB_ROW_HEIGHT));
                     } else {
                         ctrl.set_size(size(c), size(d));
+                        child.reflow();
                         if let Some(face) = &child.face {
                             face.set_size(size(c), size(d));
                         }
@@ -1054,6 +1129,7 @@ impl Controls {
                 }
             }
             SHOW => {
+                if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
                 ctrl.set_visible(a != 0);
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }

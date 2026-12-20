@@ -412,6 +412,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "msctls_progress32" => PROGRESS,
         "syslink" => SYSLINK,
         "systabcontrol32" => TAB_CONTROL,
+        "syslistview32" => LIST_VIEW,
         _ if parent == s.shm || (parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
@@ -778,6 +779,38 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                     }
                 }
                 send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
+            }
+            LVM_GETITEMCOUNT | LVM_DELETEITEM | LVM_DELETEALLITEMS | LVM_ENSUREVISIBLE
+                if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                send(SEND_W, &[a as u32, b as u32], "")
+            }
+            LVM_INSERTITEMA | LVM_INSERTITEMW | LVM_SETITEMTEXTA | LVM_SETITEMTEXTW
+            | LVM_GETITEMTEXTA | LVM_GETITEMTEXTW if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+                let msg = a as u32;
+                let wide = matches!(msg, LVM_INSERTITEMW | LVM_SETITEMTEXTW | LVM_GETITEMTEXTW);
+                let insert = matches!(msg, LVM_INSERTITEMA | LVM_INSERTITEMW);
+                // LVITEM has the same first five fields on both architectures.
+                // Only marshal a primary text item. Never forward a PE pointer.
+                if read_user_u32(c.checked_add(8)?)? != 0 {
+                    return Some(if insert { u64::MAX } else { 0 });
+                }
+                let index = if insert { read_user_u32(c.checked_add(4)?)? } else { b as u32 };
+                let ptr = || if compat {
+                    read_user_u32(c.checked_add(20)?).map(u64::from)
+                } else {
+                    read_user_u64(c.checked_add(24)?)
+                };
+                if matches!(msg, LVM_GETITEMTEXTA | LVM_GETITEMTEXTW) {
+                    if send(SEND_W, &[LVM_GETITEMTEXTW, index], "")? == 0 { return Some(0); }
+                    let cap = read_user_u32(c.checked_add(if compat { 24 } else { 32 })?)?;
+                    return command_text(surface, wide, Some((ptr()?, cap)));
+                }
+                let text = if !insert || read_user_u32(c)? & 1 != 0 {
+                    read_control_text(ptr()?, wide)?
+                } else { String::new() };
+                let op = if insert { LVM_INSERTITEMW } else { LVM_SETITEMTEXTW };
+                send(SEND_W, &[op, index], &text).map(|v| v as i32 as i64 as u64)
             }
             TCM_GETITEMRECT if send(CONTROL_KIND, &[], "")? == TAB_CONTROL as u64 => {
                 if c == 0 || send(SEND_W, &[TCM_GETITEMRECT, b as u32], "")? == 0 {

@@ -60,6 +60,14 @@ fn layout(text: &str, flags: u32, width: u32, measure: impl Fn(&str) -> u32) -> 
     lines
 }
 
+/// Static controls preserve explicit newlines and wrap their display text
+/// independently of the caption returned to GetWindowText.
+pub fn wrap_label(source: &str, width: u32, font: u16) -> String {
+    let text = normalize(source, WORDBREAK);
+    let lines = layout(&text, WORDBREAK, width, |s| libanyui_client::measure_text(s, 0, font).0);
+    lines.iter().map(|(line, _)| *line).collect::<Vec<_>>().join("\n")
+}
+
 // WXE-private multiline query. Reuse the bounded byte reply of DRAW_TEXT
 // for UTF-16 line starts instead of issuing a font request for every word.
 // The high bit alone must never change how a normal DrawText call behaves.
