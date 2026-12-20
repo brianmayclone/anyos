@@ -20,6 +20,12 @@ enum {
     POINTER = 0x80004003, NO_INTERFACE = 0x80004002, NO_MEMORY = 0x8007000e,
     INVALID_CALL = 0x887a0001, NOT_FOUND = 0x887a0002, UNSUPPORTED = 0x887a0004,
 };
+// Both formats use four raw bytes per pixel. Only typed clears and
+// presentation interpret their channel order. D2D still requires BGRA8.
+enum { DX_RGBA8 = 28, DX_BGRA8 = 87 };
+static int dx_color_format(unsigned format) {
+    return format == DX_RGBA8 || format == DX_BGRA8;
+}
 static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid object = {0xaec22fb8,0x76f3,0x4639,{0x9b,0xe0,0x28,0xeb,0x43,0xa6,0x7a,0x2e}};
 static const Guid factory = {0x7b7166ec,0x21c7,0x44ae,{0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69}};
@@ -144,7 +150,7 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
     *out = NULL;
     if (!desc || !desc->width || !desc->height || desc->width > 8192 || desc->height > 8192)
         return INVALID_CALL;
-    if (desc->format != 87 || desc->samples != 1 || desc->quality)
+    if (!dx_color_format(desc->format) || desc->samples != 1 || desc->quality)
         return UNSUPPORTED;
     unsigned pitch = (desc->width * 4 + 63) & ~63u;
     CpuSurface *s = HeapAlloc(GetProcessHeap(), 8, sizeof(*s) + (size_t)pitch * desc->height);

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // D3D10.1 has device commands and texture Map, unlike D3D11's context.
 #pragma once
-static int test_d3d10(unsigned (*create)(void *, unsigned, uintptr_t, unsigned,
-                                        unsigned, unsigned, void **)) {
+typedef unsigned (*D310Create)(void *, unsigned, uintptr_t, unsigned, unsigned, unsigned, void **);
+static int test_d3d10_format(D310Create create, unsigned format) {
     static const unsigned device_id[4] = {0x9b7e4c8f,0x4106342c,0x274f9fa1,0xf089f604};
     static const unsigned tex_id[4] = {0x9b7e4c04,0x4106342c,0x274f9fa1,0xf089f604};
     static const unsigned thread_id[4] = {0x9b7e4e00,0x4106342c,0x274f9fa1,0xf089f604};
@@ -11,7 +11,7 @@ static int test_d3d10(unsigned (*create)(void *, unsigned, uintptr_t, unsigned,
     for (unsigned i = 0; i < 11; i++) desc[i] = 0;
     desc[0] = 259; desc[1] = 145;
     desc[2] = desc[3] = desc[5] = 1;
-    desc[4] = 87; desc[8] = 0x20;
+    desc[4] = format; desc[8] = 0x20;
     void *result = NULL;
     if (create(NULL, 5, 0, 0x30, 0x9100, 32, &result) || !result) return 0;
     D2Object *dev = result, *copy, *tex, *staging, *target;
@@ -54,9 +54,13 @@ static int test_d3d10(unsigned (*create)(void *, unsigned, uintptr_t, unsigned,
     unsigned (*map)(D2Object *, unsigned, unsigned, unsigned, void *) =
         D2_FN(staging, 10, unsigned, unsigned, unsigned, unsigned, void *);
     if (map(staging, 0, 1, 0, &mapped) || !mapped.data || mapped.pitch < desc[0] * 4 ||
-        *(unsigned *)mapped.data != 0xffff0000 || ((unsigned *)mapped.data)[1] != pixel ||
+        *(unsigned *)mapped.data != (format == 28 ? 0xff0000ff : 0xffff0000) || ((unsigned *)mapped.data)[1] != pixel ||
         *(unsigned *)(mapped.data + 144 * mapped.pitch + 258 * 4) != pixel)
         return 0;
     D2_FN(staging, 11, void, unsigned)(staging, 0);
     return D2_DROP(staging) == 0;
+}
+
+static int test_d3d10(D310Create create) {
+    return test_d3d10_format(create, 87) && test_d3d10_format(create, 28);
 }

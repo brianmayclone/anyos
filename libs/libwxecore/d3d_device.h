@@ -95,13 +95,13 @@ static Hr device_format(Object *dev, unsigned format, unsigned *out) {
     (void)dev;
     if (!out) return 0x80070057;
     // TEXTURE2D, RENDER_TARGET and CPU_LOCKABLE. No shaders or blending.
-    *out = format == 87 ? 0x24020 : 0;
+    *out = dx_color_format(format) ? 0x24020 : 0;
     return 0;
 }
 static Hr device_samples(Object *dev, unsigned format, unsigned samples, unsigned *out) {
     (void)dev;
     if (!out || !samples || samples > 32) return 0x80070057;
-    *out = format == 87 && samples == 1;
+    *out = dx_color_format(format) && samples == 1;
     return 0;
 }
 static unsigned device_level(Object *dev) { (void)dev; return 0x9100; }

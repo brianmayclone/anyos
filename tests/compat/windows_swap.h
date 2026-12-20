@@ -35,8 +35,8 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         D2_FN(s,13,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
     if (resize(s,0,64,32,0,0)!=0x887a0001) return 148;
     D2_DROP(view);
-    if (resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
-        desc.w!=64 || desc.h!=32) return 149;
+    if (resize(s,0,64,32,28,0) || resize(s,0,64,32,0,0) || D2_FN(s,12,unsigned,Desc *)(s,&desc) ||
+        desc.w!=64 || desc.h!=32 || desc.format!=28) return 149;
     // The replacement buffer must still target the original device and DC.
     // TEST leaves the previously displayed red frame and frame count intact.
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
