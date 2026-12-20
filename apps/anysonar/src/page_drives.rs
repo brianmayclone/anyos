@@ -62,6 +62,59 @@ static STATE: Lock<State> = Lock::new(State {
     shares: Vec::new(),
     busy: false,
 });
+// Names resolved by the current discovery round; no lookup is needed when drawing.
+static SERVER_NAMES: Lock<Vec<(String, core::net::IpAddr)>> = Lock::new(Vec::new());
+
+fn record_server_name(host: &str, ip: core::net::IpAddr) {
+    if host.parse::<core::net::IpAddr>().is_ok() {
+        return;
+    }
+    let mut names = SERVER_NAMES.lock();
+    if let Some(entry) = names.iter_mut().find(|entry| entry.0.eq_ignore_ascii_case(host)) {
+        entry.1 = ip;
+    } else if names.len() < 2048 {
+        names.push((host.into(), ip));
+    }
+}
+
+fn endpoint(source: &str, link: &str) -> crate::drive_endpoint::Endpoint {
+    let mut endpoint = crate::drive_endpoint::parse(source);
+    {
+        let names = SERVER_NAMES.lock();
+        if endpoint.ip.is_none() && !endpoint.name.is_empty() {
+            endpoint.ip = names.iter().find(|(name, _)| name.eq_ignore_ascii_case(&endpoint.name))
+                .map(|(_, ip)| *ip);
+        }
+        if endpoint.name.is_empty() {
+            if let Some((name, _)) = names.iter().find(|(_, ip)| Some(*ip) == endpoint.ip) {
+                endpoint.name = name.clone();
+            }
+        }
+    }
+    let inventory = crate::scan::ST.lock();
+    if let Some(ip) = endpoint.ip {
+        let mut devices = inventory.devices.iter().filter(|d| d.link == link);
+        let device = devices.clone().find(|d| d.ip == ip)
+            .or_else(|| devices.find(|d| d.addresses.iter().any(|a| a.target.ip == ip)));
+        if let Some(device) = device {
+            if !device.alias.is_empty() {
+                endpoint.name = device.alias.clone();
+            } else if !device.name.is_empty() {
+                endpoint.name = device.name.clone();
+            }
+        }
+    } else if !endpoint.name.is_empty() {
+        let mut matches = inventory.devices.iter().filter(|d|
+            d.link == link && !d.name.is_empty() && d.name.eq_ignore_ascii_case(&endpoint.name));
+        if let Some(device) = matches.next() {
+            if matches.next().is_none() {
+                endpoint.ip = Some(device.ip);
+            }
+        }
+    }
+    endpoint
+}
+
 pub fn mount(app: &mut App) {
     start(app, 0)
 }
@@ -446,7 +499,8 @@ pub fn draw(app: &mut App, area: Rect) {
     y += 34;
     let view = app.drives.view;
     let row_width = if view == 0 { (body.w - 104).max(100) } else { body.w };
-    let candidates = servers();
+    let candidates = if view == 3 { servers() } else { Vec::new() };
+    let link = if view == 1 && !s.shares.is_empty() { crate::util::active_link() } else { String::new() };
     let len = match view {
         0 => s.saved.len(),
         1 => s.shares.len(),
@@ -483,7 +537,8 @@ pub fn draw(app: &mut App, area: Rect) {
     // Use the same widths for the header and each row, including when resized.
     let (headers, percentages): (&[&str], &[i32]) = match view {
         0 => (&["FREIGABE", "BENUTZER", "MOUNTPUNKT"], &[40, 25, 35]),
-        1 => (&["PROTOKOLL", "ADRESSE / FREIGABE", "STATUS"], &[20, 43, 37]),
+        1 => (&["PROTOKOLL", "SERVER-IP", "NAME", "PORT", "ADRESSE / FREIGABE", "STATUS"],
+              &[13, 21, 13, 9, 25, 19]),
         2 => (&["MOUNTPUNKT", "BELEGT", "FREI (MiB)", "GESAMT (MiB)"], &[49, 13, 19, 19]),
         _ => (&["SERVER", "DATEIDIENSTE"], &[38, 62]),
     };
@@ -504,7 +559,7 @@ pub fn draw(app: &mut App, area: Rect) {
                 let account = saved["account"].as_str().unwrap_or("");
                 let mount = saved["mountpoint"].as_str().unwrap_or("");
                 let cells = [source, if account.is_empty() { "Gast" } else { account }, mount];
-                list_row(&mut app.ui, r, &cells, &widths, Act::DriveSaved(index), vi,
+                list_row(&mut app.ui, r, &cells, &widths, &[], Act::DriveSaved(index), vi,
                     source == selected_source.as_str(), !s.busy);
                 ui::button(
                     &mut app.ui,
@@ -518,7 +573,15 @@ pub fn draw(app: &mut App, area: Rect) {
             1 => {
                 let source = &s.shares[index];
                 let (protocol, status) = share_columns(source);
-                list_row(&mut app.ui, r, &[protocol, source.as_str(), status], &widths,
+                let server = endpoint(source, &link);
+                let ip = server.ip.map(|ip| format!("{}", ip));
+                let port = server.port.map(|port| format!("{}", port));
+                let name = if server.name.is_empty() { "—" } else { &server.name };
+                let cells = [protocol, ip.as_deref().unwrap_or("—"), name,
+                    port.as_deref().unwrap_or("—"), source.as_str(), status];
+                let links = [None, server.ip.map(Act::DriveDevice), None,
+                    server.ip.zip(server.port).map(|(ip, port)| Act::DrivePort(ip, port))];
+                list_row(&mut app.ui, r, &cells, &widths, &links,
                     Act::DriveShare(index), vi, *source == selected_source, !s.busy);
             }
             2 => {
@@ -526,12 +589,12 @@ pub fn draw(app: &mut App, area: Rect) {
                 let percent = format!("{} %", drive_rules::used_percent(*total, *used));
                 let free = format!("{}", free / 1048576);
                 let total = format!("{}", total / 1048576);
-                list_row(&mut app.ui, r, &[path.as_str(), &percent, &free, &total], &widths,
+                list_row(&mut app.ui, r, &[path.as_str(), &percent, &free, &total], &widths, &[],
                     Act::DriveMounted(index), vi, *path == s.active, !s.busy);
             }
             _ => {
                 let (source, services) = &candidates[index];
-                list_row(&mut app.ui, r, &[source.trim_start_matches("//"), services.as_str()], &widths,
+                list_row(&mut app.ui, r, &[source.trim_start_matches("//"), services.as_str()], &widths, &[],
                     Act::DriveServer(index), vi, *source == selected_source, !s.busy);
             }
         }
@@ -546,7 +609,7 @@ pub fn draw(app: &mut App, area: Rect) {
 
 /// Alternating rows with the same selection and hover states as Sonar/Traceroute.
 fn list_row(
-    ui: &mut ui::Ui, r: Rect, cells: &[&str], widths: &[i32], action: Act,
+    ui: &mut ui::Ui, r: Rect, cells: &[&str], widths: &[i32], links: &[Option<Act>], action: Act,
     index: usize, selected: bool, enabled: bool,
 ) {
     let hovered = enabled && ui.hovered(&r);
@@ -563,14 +626,26 @@ fn list_row(
     } else if index % 2 == 1 {
         fb.rrect(r.x, r.y, r.w, r.h, 8, ui::PANEL_HI, 50);
     }
-    let mut x = r.x + 8;
-    for (i, (cell, width)) in cells.iter().zip(widths).enumerate() {
-        let color = if i == 0 || selected { ui::TEXT } else { ui::TEXT_DIM };
-        fb.text_fit(x, r.y + 8, 13, FONT_REG, color, cell, *width - 16);
-        x += width;
-    }
+    // The most recently registered hit wins. Links stay usable as new results arrive.
     if enabled {
         ui.hit(r, action);
+    }
+    let mut x = r.x;
+    for (i, (cell, width)) in cells.iter().zip(widths).enumerate() {
+        let color = if let Some(&Some(link)) = links.get(i) {
+            let rect = Rect::new(x, r.y, *width, r.h);
+            ui.hit(rect, link);
+            if ui.hovered(&rect) {
+                ui.fb.rrect(rect.x, rect.y, rect.w, rect.h, 6, ui::CYAN_DIM, 55);
+            }
+            ui::CYAN
+        } else if i == 0 || selected {
+            ui::TEXT
+        } else {
+            ui::TEXT_DIM
+        };
+        ui.fb.text_fit(x + 8, r.y + 8, 13, FONT_REG, color, cell, *width - 16);
+        x += width;
     }
 }
 
@@ -874,7 +949,10 @@ fn enumerate(job: &mut Job) -> Result<String, &'static str> {
             shares.push(format!("//{}/{}", host, share));
         }
     }
-    STATE.lock().shares = shares;
+    let mut state = STATE.lock();
+    SERVER_NAMES.lock().clear();
+    record_server_name(host, ip.into());
+    state.shares = shares;
     Ok(String::new())
 }
 pub fn share(app: &mut App, index: usize) {
@@ -1408,6 +1486,7 @@ pub fn scan(app: &mut App) {
     let (mut ips,names)=match crate::targets::parse(&app.field_text(crate::TF_DRIVE_SEARCH)) { Ok(v)=>v, Err(e)=>{STATE.lock().status=e;return;} };
     let total=ips.len()+names.len();
     // Resolution happens in the workers, keeping the UI responsive.
+    SERVER_NAMES.lock().clear();
     *SCAN_NAMES.lock()=names;
     ips.sort_unstable(); ips.dedup();
     *SCAN.lock()=ScanState{ips,next:0,active:4,done:0,cancel:false,seen:Vec::new(),started:anyos_std::sys::uptime_ms(),total};
@@ -1424,7 +1503,7 @@ fn scan_worker() {
     loop {
         {let mut scan=SCAN.lock();if anyos_std::sys::uptime_ms().wrapping_sub(scan.started)>=120_000+scan.total.min(1024)as u32*1000 {scan.cancel=true;}if scan.cancel {break;}}
         let name=SCAN_NAMES.lock().pop();
-        let ip=if let Some(name)=name {match crate::util::resolve(&name){Some(ip)=>Some(ip),None=>{SCAN.lock().done+=1;continue;}}} else {
+        let ip=if let Some(name)=name {match crate::util::resolve(&name){Some(ip)=>{record_server_name(&name, ip.into());Some(ip)},None=>{SCAN.lock().done+=1;continue;}}} else {
             let mut scan=SCAN.lock();
             if scan.next>=scan.ips.len(){None}else{let ip=scan.ips[scan.next];scan.next+=1;Some(ip)}
         };
@@ -1471,7 +1550,7 @@ fn enumerate_scan(job:&mut Job)->Result<(),()> {
 
 pub fn discovery_selftest() {
     *SCAN.lock()=ScanState{ips:crate::targets::parse("10.0.2.100-102").unwrap().0,next:0,active:4,done:0,cancel:false,seen:Vec::new(),started:anyos_std::sys::uptime_ms(),total:3};
-    SCAN_NAMES.lock().clear(); STATE.lock().shares.clear();
+    SCAN_NAMES.lock().clear(); SERVER_NAMES.lock().clear(); STATE.lock().shares.clear();
     let mut pool=Pool::new(); for _ in 0..4 {if !pool.spawn(scan_worker,"drive-test"){finish_scan_worker();}}
     while SCAN.lock().active>0 {crate::util::sleep(10);}
     pool.reap();
@@ -1499,7 +1578,7 @@ fn remote_credential_key(source: &str, account: &str) -> Option<String> {
     Some(hashed_credential_key("remote/", &[scheme, &host, &format!("{}", port), account]))
 }
 
-fn list_remote(job: &mut Job) -> Result<Vec<String>, String> {
+fn list_remote(job: &mut Job) -> Result<(Vec<String>, core::net::IpAddr), String> {
     let key = remote_credential_key(&job.source, &job.login);
     let save_password = job.remember && !job.password.is_empty();
     if let Some(key) = &key {
@@ -1538,7 +1617,12 @@ fn remote_inspect(job:&mut Job) {
     };
     let mut state=STATE.lock();
     match result {
-        Ok(rows) => {
+        Ok((rows, ip)) => {
+            SERVER_NAMES.lock().clear();
+            let endpoint = crate::drive_endpoint::parse(&job.source);
+            if !endpoint.name.is_empty() {
+                record_server_name(&endpoint.name, ip);
+            }
             let storage = block_source(&job.source);
             state.shares = if storage { rows } else {
                 rows.into_iter().filter_map(|row|crate::remote_paths::child(&job.source,&row)).collect()
@@ -1560,7 +1644,7 @@ fn remote_inspect(job:&mut Job) {
 pub fn protocol_selftest(){
  let ip=[10,0,2,110];let mut rows=crate::file_discovery::discover(ip);rows.extend(crate::storage_discovery::discover(ip));
  for needed in ["ftp://10.0.2.110:21/","webdav://10.0.2.110:80/","iscsi://10.0.2.110:3260/iqn.2026-01.org.anyos:fixture","nvme+tcp://10.0.2.110:4420/nqn.2026-01.org.anyos:fixture"] {if !rows.iter().any(|r|r==needed){anyos_std::println!("PROTOCOL_SELFTEST_FAIL missing {} {:?}",needed,rows);return;}}
- for source in ["ftp://10.0.2.110:21/","ftps://10.0.2.110:21/","webdav://10.0.2.110:80/","webdavs://10.0.2.110:443/"] {match crate::file_discovery::list(source,"",b""){Ok(items)if !items.is_empty()=>{},other=>{anyos_std::println!("PROTOCOL_SELFTEST_FAIL listing {} {:?}",source,other);return;}}}
+ for source in ["ftp://10.0.2.110:21/","ftps://10.0.2.110:21/","webdav://10.0.2.110:80/","webdavs://10.0.2.110:443/"] {match crate::file_discovery::list(source,"",b""){Ok((items,_))if !items.is_empty()=>{},other=>{anyos_std::println!("PROTOCOL_SELFTEST_FAIL listing {} {:?}",source,other);return;}}}
  if crate::file_discovery::list("webdavs://10.0.2.111:443/","fixture",b"never-send").is_ok(){anyos_std::println!("PROTOCOL_SELFTEST_FAIL wrong-host accepted");return;}
  anyos_std::println!("ANYSONAR_PROTOCOL_DISCOVERY_OK");
 }

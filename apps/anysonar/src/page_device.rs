@@ -315,6 +315,27 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
 
 pub fn draw(app: &mut App, area: Rect) {
     let mut devs = scan::ST.lock().devices.clone();
+    let fallback_ip = app.drive_device.as_ref().and_then(|requested| {
+        let known = devs.iter().find(|d| d.link == requested.link && d.ip == requested.ip)
+            .or_else(|| devs.iter().find(|d| d.link == requested.link &&
+                d.addresses.iter().any(|a| a.target == requested.addresses[0].target)));
+        let selected = known.map(|d| d.ip).unwrap_or(requested.ip);
+        let fallback = known.is_none();
+        if app.selected != Some(selected) {
+            app.selected = Some(selected);
+            app.dev_reveal = util::now_ms().wrapping_add(2500);
+            app.mon_scroll = 0;
+        }
+        // Only the selected current-link device can represent this IP in a
+        // monitor whose selection and actions are keyed by primary address.
+        devs.retain(|d| d.ip != selected || d.link == requested.link);
+        if fallback {
+            devs.push(requested.clone());
+            Some(selected)
+        } else {
+            None
+        }
+    });
     devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, d.ip));
     let body = crate::page_sonar::header(app, area, "Gerätemonitor", "Alles, was über ein Gerät bekannt ist – fehlende Daten lassen sich direkt nachholen");
 
@@ -332,6 +353,18 @@ pub fn draw(app: &mut App, area: Rect) {
     let row_h = 44;
     let list = Rect::new(lc.x - 6, lc.y + 8, lc.w + 12, lc.bottom() - lc.y - 4);
     let visible = (list.h / row_h).max(1) as usize;
+    if app.dev_reveal != 0 && (app.dev_reveal.wrapping_sub(util::now_ms()) as i32) < 0 {
+        app.dev_reveal = 0;
+    }
+    if app.dev_reveal != 0 {
+        if let Some(pos) = app.selected.and_then(|ip| devs.iter().position(|d| d.ip == ip)) {
+            if pos < app.dev_scroll {
+                app.dev_scroll = pos;
+            } else if pos >= app.dev_scroll + visible {
+                app.dev_scroll = pos + 1 - visible;
+            }
+        }
+    }
     app.dev_scroll = app.dev_scroll.min(devs.len().saturating_sub(visible));
     app.ui.scrolls.push((list, 0));
     for (vi, d) in devs.iter().skip(app.dev_scroll).take(visible).enumerate() {
@@ -364,6 +397,13 @@ pub fn draw(app: &mut App, area: Rect) {
         app.ui.fb.text_fit(c.x, c.y + 20, 13, FONT_REG, ui::TEXT_FAINT, "Kein Gerät ausgewählt", c.w);
         return;
     };
+    if Some(d.ip) == fallback_ip {
+        let c = ui::card(&mut app.ui, detail_r, "GERÄTEDATEN");
+        app.ui.fb.text_fit(c.x, c.y + 6, 20, FONT_BOLD, ui::TEXT, &d.address_label(), c.w);
+        app.ui.fb.text_fit(c.x, c.y + 36, 13, FONT_REG, ui::TEXT_DIM,
+            "Server aus der Netzlaufwerkliste · noch kein Eintrag im Geräteinventar", c.w);
+        return;
+    }
     let mut d = d;
     crate::devdata::restore(&mut d);
     let card = ui::card(&mut app.ui, detail_r, "GERÄTEDATEN");

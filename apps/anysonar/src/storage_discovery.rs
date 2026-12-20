@@ -385,7 +385,7 @@ fn nvme_discover(ip: [u8; 4], port: u16) -> Vec<String> {
 }
 
 /// Re-query the selected discovery endpoint. No normal I/O session is opened.
-pub fn inspect(source: &str) -> Result<Vec<String>, String> {
+pub fn inspect(source: &str) -> Result<(Vec<String>, core::net::IpAddr), String> {
     if source.chars().any(|c| c.is_control()) {
         return Err("Ungültige Storage-Adresse".into());
     }
@@ -421,6 +421,6 @@ pub fn inspect(source: &str) -> Result<Vec<String>, String> {
     if out.is_empty() {
         Err("Discovery fehlgeschlagen. Protokoll, Port oder Zugriff prüfen. Kein Blockgerät eingebunden.".into())
     } else {
-        Ok(out)
+        Ok((out, ip.into()))
     }
 }

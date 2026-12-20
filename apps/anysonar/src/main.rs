@@ -19,6 +19,7 @@ mod drive_transport;
 mod remote_paths;
 mod remote_credentials;
 mod drive_rules;
+mod drive_endpoint;
 mod speed;
 mod page_speed;
 mod subnet;
@@ -195,11 +196,13 @@ pub struct App {
     /// the list still reorders while a scan runs.
     pub dev_reveal: u32,
     pub mon_scroll: usize,
+    pub drive_device: Option<scan::Device>,
     pub mon_tab: u8,
     pub mon_range: u8,
     sample_at: u32,
     // Port scanner.
     pub ports_mode: u8,
+    pub drive_port_target: Option<core::net::IpAddr>,
     pub ports_expert: bool,
     pub ports_settings: bool,
     pub port_detail: Option<(core::net::IpAddr, ports::PortResult)>,
@@ -320,6 +323,8 @@ impl App {
 
     pub fn goto(&mut self, page: usize) {
         if self.page != page {
+            if self.page == 7 { self.drive_device = None; }
+            if self.page == 1 { self.drive_port_target = None; }
             self.page = page;
             self.page_since = util::now_ms();
             if page == 5 {
@@ -683,6 +688,19 @@ impl App {
         if let Some(result)=result { self.port_detail=Some((ip.into(),result)); self.detail_scroll=0; }
     }
 
+    fn open_drive_device(&mut self, ip: core::net::IpAddr) {
+        // Keep the requested address and link for the monitor. It can resolve
+        // the inventory entry again as new addresses and devices are found.
+        let mut d = scan::Device::new(ip, [0; 6]);
+        d.online = false;
+        self.drive_device = Some(d);
+        self.selected = Some(ip);
+        self.dev_reveal = util::now_ms().wrapping_add(2500);
+        self.mon_tab = 0;
+        self.mon_scroll = 0;
+        self.goto(7);
+    }
+
     fn open_port_service(&mut self,ip:impl Into<core::net::IpAddr>,port:u16,service:&str) {
         let ip = ip.into();
         if ip.is_ipv4() && (service.eq_ignore_ascii_case("SSH") || port==22) {
@@ -745,6 +763,24 @@ impl App {
             Act::DriveScanStop => page_drives::scan_stop(self),
             Act::DriveDiscover => page_drives::discover(self),
             Act::DriveShare(index) => page_drives::share(self,index),
+            Act::DriveDevice(ip) => self.open_drive_device(ip),
+            Act::DrivePort(ip, port) => {
+                // Prepare the next scan without interrupting an active one.
+                if matches!(self.pending, Some((Act::PortsStart, _))) {
+                    self.pending = None;
+                }
+                self.drive_port_target = Some(ip);
+                self.ports_tab = 0;
+                self.ports_expert = true;
+                self.ports_mode = 1;
+                self.ports_proto = 0;
+                self.set_field(TF_PORTS_TARGET, &util::target_for_ip(ip).display());
+                self.set_field(TF_PORTS_RANGE, &format!("{}", port));
+                self.goto(1);
+                if ports::RUN.load(Ordering::Acquire) || self.ports_pool.busy() {
+                    self.toast("Laufender Scan bleibt aktiv · Ziel und Port für den nächsten Scan gewählt");
+                }
+            }
             Act::DriveRefresh => page_drives::refresh(self),
             Act::DriveChoosePath => {
                 if let Some(path) = anyui::FileDialog::open_folder() {
@@ -832,6 +868,7 @@ impl App {
             }
             Act::EditCancel => self.editor=None,
             Act::DeviceAddress(ip,index)=>{
+                self.drive_device = None;
                 let target={let st=scan::ST.lock();st.devices.iter().find(|d|d.ip==ip).and_then(|d|d.addresses.get(index)).map(|a|a.target.clone())};
                 if let Some(target)=target{
                     if let Err(e)=util::validate_target(&target){self.toast(&e);}
@@ -846,6 +883,7 @@ impl App {
                 }
             }
             Act::Family(ping) => {
+                if !ping { self.drive_port_target = None; }
                 let value=if ping{&util::PING_FAMILY}else{&util::PORT_FAMILY};
                 value.store((value.load(Ordering::Acquire)+1)%3,Ordering::Release);
             }
@@ -857,7 +895,7 @@ impl App {
                     self.perform(Act::DeviceTool(ip, 1), false);
                 }
             }
-            Act::DeviceOpen(ip) => { self.selected = Some(ip); self.mon_scroll = 0; self.goto(7); }
+            Act::DeviceOpen(ip) => { self.drive_device = None; self.selected = Some(ip); self.mon_scroll = 0; self.goto(7); }
             Act::DeviceTool(ip, tool) => {
                 let s = util::target_for_ip(ip).display();
                 match tool {
@@ -894,7 +932,7 @@ impl App {
             Act::MonCheck(ip, port, udp) => { if let Err(e) = portcheck::start(&mut self.check_pool, ip, port, udp) { self.toast(&e); } }
             Act::MonTab(t) => { self.mon_tab = t.min(1); self.mon_scroll = 0; }
             Act::MonRange(r) => { self.mon_range = r.min(1); }
-            Act::MonSelect(ip) => { self.selected = Some(ip); self.mon_scroll = 0; }
+            Act::MonSelect(ip) => { if self.selected != Some(ip) { self.drive_device = None; } self.selected = Some(ip); self.mon_scroll = 0; }
             Act::MonJump(ip, what) => match what {
                 page_device::J_PORTS => self.perform(Act::DeviceTool(ip, 1), false),
                 page_device::J_PING => self.perform(Act::DeviceTool(ip, 2), false),
@@ -1290,9 +1328,9 @@ fn main() {
             tf,
             tf_want: [None; TF_COUNT],
             tf_applied: [Some(Rect::new(-1, -1, 0, 0)); TF_COUNT],
-            selected: None,
+            selected: None, drive_device: None,
             dev_scroll: 0, dev_hover: None, dev_reveal: 0,
-            ports_mode: 0,
+            ports_mode: 0, drive_port_target: None,
             ports_expert:false, ports_settings:false, port_detail:None, detail_scroll:0, ssh_target:None,
             ports_proto: 0,
             port_scroll: 0,
