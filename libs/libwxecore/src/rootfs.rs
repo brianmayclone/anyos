@@ -105,6 +105,7 @@ shcore.dll
 api-ms-win-shcore-scaling-l1-1-1.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
+hid.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -1527,6 +1528,7 @@ kernel32.dll!GetSystemWindowsDirectoryA=forward:wxegdi.dll!GetWindowsDirectoryA
 kernel32.dll!GetSystemWindowsDirectoryW=forward:wxegdi.dll!GetWindowsDirectoryW
 kernel32.dll!GetSystemWow64DirectoryA=forward:wxegdi.dll!GetSystemWow64DirectoryA
 kernel32.dll!GetSystemWow64DirectoryW=forward:wxegdi.dll!GetSystemWow64DirectoryW
+hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
 psapi.dll!GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA
 psapi.dll!GetModuleFileNameExW=forward:kernel32.dll!K32GetModuleFileNameExW
 psapi.dll!GetProcessImageFileNameA=forward:kernel32.dll!K32GetProcessImageFileNameA
@@ -2857,6 +2859,7 @@ const BASE_DLLS: &[&str] = &[
     "api-ms-win-core-threadpool-l1-1-0.dll",
     "api-ms-win-core-util-l1-1-0.dll",
     "psapi.dll",
+    "hid.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

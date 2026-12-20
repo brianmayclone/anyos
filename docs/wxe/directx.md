@@ -18,6 +18,15 @@ including its connection to WXE. A native building block can exist independently
 | DirectInput and XInput | Missing | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_raw_input.h covers adjacent USER APIs only |
 | DirectSound and XAudio2 | Missing | Missing | Win64 WinMM waveOut streams PCM into the kernel mixer | Need sound buffers, voices, routing and timing callbacks | tests/audio/winmm.c covers the underlying path only |
 
+## Input device identity
+
+On Win64, [HidD_GetHidGuid](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_gethidguid)
+returns the [HID interface class](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/guid-devinterface-hid).
+This value is independent of which devices are attached. The Win64 probe
+checks all 16 bytes and a guard word in `windows_process.h`. DirectInput
+would still need native per-device enumeration and report descriptors.
+Window key events alone cannot identify multiple keyboards or gamepads.
+
 ## How to interpret acceleration
 
 [GpuDrv](../../libs/libgpu/src/lib.rs) has array and indexed drawing, shader

@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Included by messages.c on both ABIs. Only native foreground events
 // enter this path. Posted messages are never interpreted as device data.
+#ifndef _M_IX86
+// GUID_DEVINTERFACE_HID identifies the interface class independently of
+// attached devices. Report descriptors and device handles need a native API.
+void WIN(HidD_GetHidGuid, 4) HidD_GetHidGuid(void *guid) {
+    static const unsigned char hid_class[16] = {
+        0xb2, 0x55, 0x1e, 0x4d, 0x6f, 0xf1, 0xcf, 0x11,
+        0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30
+    };
+    if (guid) __builtin_memcpy(guid, hid_class, sizeof hid_class);
+}
+#endif
+
 typedef struct {
     u16 page, usage;
     u32 flags;

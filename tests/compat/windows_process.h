@@ -120,6 +120,14 @@ static void test_process(void) {
     for (unsigned i = 0; i <= n; ++i)
         if (wide[i] != path[i] || (unsigned char)ansi[i] != path[i])
             ExitProcess(181);
+    uintptr_t hid = LoadLibraryA("hid.dll");
+    void (*hid_guid)(void *) = hid ? GetProcAddress(hid, "HidD_GetHidGuid") : NULL;
+    unsigned guid[5] = {0, 0, 0, 0, 42};
+    if (!hid_guid) ExitProcess(1832);
+    hid_guid(guid);
+    if (guid[0] != 0x4d1e55b2 || guid[1] != 0x11cff16f ||
+        guid[2] != 0x1100cb88 || guid[3] != 0x30000011 || guid[4] != 42)
+        ExitProcess(1833);
     uintptr_t psapi = LoadLibraryA("psapi.dll");
     unsigned (*module_name)(uintptr_t, uintptr_t, Unit *, unsigned) =
         psapi ? GetProcAddress(psapi, "GetModuleFileNameExW") : NULL;
