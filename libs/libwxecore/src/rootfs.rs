@@ -590,6 +590,7 @@ gdiplus.dll!GdipSaveImageToFile=forward:wxegdi.dll!GdipSaveImageToFile
 gdiplus.dll!GdipLoadImageFromFile=forward:wxegdi.dll!GdipLoadImageFromFile
 gdiplus.dll!GdipCreateBitmapFromFile=forward:wxegdi.dll!GdipCreateBitmapFromFile
 gdiplus.dll!GdipCreateBitmapFromHBITMAP=forward:wxegdi.dll!GdipCreateBitmapFromHBITMAP
+gdiplus.dll!GdipCreateHBITMAPFromBitmap=forward:wxegdi.dll!GdipCreateHBITMAPFromBitmap
 gdiplus.dll!GdipCloneImage=forward:wxegdi.dll!GdipCloneImage
 gdiplus.dll!GdipGetImageWidth=forward:wxegdi.dll!GdipGetImageWidth
 gdiplus.dll!GdipGetImageHeight=forward:wxegdi.dll!GdipGetImageHeight

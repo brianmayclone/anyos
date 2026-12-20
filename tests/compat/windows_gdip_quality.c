@@ -6,6 +6,7 @@ API int GdiplusStartup(uintptr_t *, uint32_t *, void *);
 API void GdiplusShutdown(uintptr_t);
 API int GdipCreateBitmapFromScan0(int, int, int, int, uint32_t *, void **);
 API int GdipCreateBitmapFromHBITMAP(uintptr_t, uintptr_t, void **);
+API int GdipCreateHBITMAPFromBitmap(void *, uintptr_t *, uint32_t);
 API int GdipBitmapGetPixel(void *, int, int, uint32_t *);
 API uintptr_t CreateDIBSection(uintptr_t, const uint32_t *, unsigned, uint32_t **, uintptr_t, unsigned);
 API int DeleteObject(uintptr_t);
@@ -151,6 +152,21 @@ void mainCRTStartup(void) {
         GdipCreateSolidFill(0x80ffffff, &brush))
         ExitProcess(1);
     test_dc();
+    {
+        uint32_t src[] = {0x00112233, 0x80ff0000, 0xff123456}, color;
+        uintptr_t bitmap = 1;
+        void *copy, *original;
+        if (GdipCreateHBITMAPFromBitmap(0, &bitmap, 0) != 2 || bitmap ||
+            GdipCreateBitmapFromScan0(1, 3, -4, 0x26200a, src + 2, &original) ||
+            GdipCreateHBITMAPFromBitmap(original, &bitmap, 0xff0000ff) || !bitmap ||
+            GdipDisposeImage(original)) ExitProcess(71);
+        src[2] = 0;
+        if (GdipCreateBitmapFromHBITMAP(bitmap, 0, &copy) || !DeleteObject(bitmap) ||
+            GdipBitmapGetPixel(copy, 0, 0, &color) || color != 0xff123456 ||
+            GdipBitmapGetPixel(copy, 0, 1, &color) || color != 0xff80007f ||
+            GdipBitmapGetPixel(copy, 0, 2, &color) || color != 0xff0000ff ||
+            GdipDisposeImage(copy)) ExitProcess(72);
+    }
     for (int h = -2; h <= 2; h += 4) {
         uint32_t header[10] = {40, 1, (uint32_t)h, 0x200001};
         uint32_t *bits, color;

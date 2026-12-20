@@ -552,6 +552,30 @@ typedef struct {
 } Adjustment;
 typedef struct { Adjustment category[5]; } ImageAttributes;
 #ifndef _M_IX86
+int WIN(GdipCreateHBITMAPFromBitmap, 12)
+    GdipCreateHBITMAPFromBitmap(const Bitmap *b, uintptr_t *out, u32 background) {
+    if (!out) return INVALID;
+    *out = 0;
+    if (!b) return INVALID;
+    if (b->locked) return BUSY;
+    // Export independent, top-down rows even for a negative source stride.
+    u32 header[10] = {40, (u32)b->width, (u32)-b->height, 0x200001};
+    void *bits = NULL;
+    uintptr_t handle = CreateDIBSection(0, header, 0, &bits, 0, 0);
+    if (!handle || !bits) {
+        if (handle) DeleteObject(handle);
+        return NO_MEMORY;
+    }
+    u32 *dst = bits;
+    for (int y = 0; y < b->height; ++y) {
+        const u32 *src = pixel(b, 0, y);
+        for (int x = 0; x < b->width; ++x)
+            *dst++ = b->rgb ? src[x] | 0xff000000u : over(src[x], background, 0);
+    }
+    *out = handle;
+    return OK;
+}
+
 int WIN(GdipCreateImageAttributes, 4) GdipCreateImageAttributes(ImageAttributes **out) {
     if (!out) return INVALID;
     *out = NULL;
