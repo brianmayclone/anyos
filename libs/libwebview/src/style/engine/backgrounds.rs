@@ -5,7 +5,15 @@
 fn css_image_url_and_tail(s: &str) -> Option<(&str, &str)> {
     let s = s.trim();
     if let Some(quote @ ('"' | '\'')) = s.chars().next() {
-        return s[1..].split_once(quote);
+        let mut chars = s[1..].char_indices();
+        while let Some((pos, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == quote {
+                return Some((&s[1..pos + 1], &s[pos + 2..]));
+            }
+        }
+        return None;
     }
     if !s.get(..4)?.eq_ignore_ascii_case("url(") {
         return None;
@@ -16,6 +24,10 @@ fn css_image_url_and_tail(s: &str) -> Option<(&str, &str)> {
     let mut depth: i32 = 1;
     while i < bytes.len() {
         let b = bytes[i];
+        if b == b'\\' {
+            i += 2;
+            continue;
+        }
         if let Some(q) = quote {
             if b == q {
                 quote = None;
@@ -84,11 +96,12 @@ fn css_image_set(s: &str) -> Option<String> {
             let d = css_image_density(&tail.to_ascii_lowercase())?;
             // A declared MIME type determines support. If absent, prefer
             // recognized extensions but keep a URL for unknown server formats.
-            let unsupported = !crate::dom::supports_image_url(url);
+            let url = unescape_css_string(url);
+            let unsupported = !crate::dom::supports_image_url(&url);
             Some(((unsupported, crate::dom::density_rank(d)), url))
         })
         .min_by_key(|&(rank, _)| rank)
-        .map(|(_, url)| String::from(url))
+        .map(|(_, url)| url)
 }
 
 /// Parse `background-image` value: `url(...)`, `image-set(...)`, or CSS gradients.
@@ -100,7 +113,7 @@ fn parse_background_image_val(s: &str) -> Option<BackgroundImageVal> {
     }
     if lower.starts_with("url(") {
         return css_image_url_and_tail(trimmed)
-            .map(|(url, _)| BackgroundImageVal::Url(String::from(url)));
+            .map(|(url, _)| BackgroundImageVal::Url(unescape_css_string(url)));
     }
     if lower.starts_with("image-set(") || lower.starts_with("-webkit-image-set(") {
         return css_image_set(trimmed).map(BackgroundImageVal::Url);
@@ -920,6 +933,24 @@ mod declaration_tests {
                 assert_eq!(stops[1].color, 0xFF47BFFF);
             }
             _ => panic!("expected modern color-space gradient"),
+        }
+    }
+
+    #[test]
+    fn background_url_decodes_css_escapes_once() {
+        for (css, expected) in [
+            (r#"url("data:image/svg+xml,\00003csvg fill='%23abc'/>")"#, "data:image/svg+xml,<svg fill='%23abc'/>"),
+            (r"url(img\29 .png)", "img).png"),
+            (r"url(hello\)world.png)", "hello)world.png"),
+            (r#"url("A\"B).png")"#, "A\"B).png"),
+            (r#"image-set("caf\e9.png" 1x)"#, "café.png"),
+            (r#"url("pic\n\t.png")"#, "picnt.png"),
+            (r"url(\0 \d800 \110000)", "���"),
+        ] {
+            let Some(BackgroundImageVal::Url(actual)) = parse_background_image_val(css) else {
+                panic!("expected image URL for {css}");
+            };
+            assert_eq!(actual, expected, "{css}");
         }
     }
 
