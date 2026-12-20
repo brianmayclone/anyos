@@ -1621,6 +1621,22 @@ pub(super) fn blit_image_buf_clipped(
     radii: [i32; 4],
     image: &super::ImageEntry,
 ) {
+    blit_fitted_image(buf, stride, buf_h, dx, dy, dw, dh, clip, (dx, dy, dw, dh), radii, image);
+}
+
+pub(super) fn blit_fitted_image(
+    buf: *mut u32,
+    stride: u32,
+    buf_h: u32,
+    dx: i32,
+    dy: i32,
+    dw: i32,
+    dh: i32,
+    clip: (i32, i32, i32, i32),
+    mask_rect: (i32, i32, i32, i32),
+    radii: [i32; 4],
+    image: &super::ImageEntry,
+) {
     let (src, src_w, src_h) = (&image.pixels, image.width, image.height);
     if dw <= 0 || dh <= 0 || src.is_empty() || src_w == 0 || src_h == 0 || buf.is_null() {
         return;
@@ -1636,8 +1652,11 @@ pub(super) fn blit_image_buf_clipped(
         return;
     }
 
+    // A fitted bitmap can extend outside the element or occupy only its center.
+    // Keep the corner mask anchored to the original box across tile boundaries.
+    let (bx, by, bw, bh_mask) = mask_rect;
     let radius = radii.iter().copied().max().unwrap_or(0)
-        .clamp(0, dw.min(dh).saturating_add(1) / 2);
+        .clamp(0, bw.min(bh_mask).saturating_add(1) / 2);
     if src_w as u64 * src_h as u64 > src.len() as u64 { return; }
     let scaled = dw as u32 != src_w || dh as u32 != src_h;
     // Large reductions need an area filter. A single bilinear texture lookup
@@ -1653,7 +1672,7 @@ pub(super) fn blit_image_buf_clipped(
                 dest.add((row - y0) as usize * pitch as usize), (x1-x0) as usize);
             let sy = (row - dy) as u32;
             let origin = sy as usize * src_w as usize + (x0 - dx) as usize;
-            let corners = (row - dy).min(dh - 1 - (row - dy)) < radius;
+            let corners = (row - by).min(bh_mask - 1 - (row - by)) < radius;
             if !scaled && image.opaque && !corners {
                 output.copy_from_slice(&src[origin..origin + output.len()]);
                 continue;
@@ -1661,8 +1680,8 @@ pub(super) fn blit_image_buf_clipped(
             let vertical = span(sy, src_h, dh as u32);
             for (i, dst) in output.iter_mut().enumerate() {
                 let x = x0 + i as i32;
-                let coverage = if corners && (x - dx).min(dw - 1 - (x - dx)) < radius {
-                    rounded_rect_coverage(x, row, dx, dy, dw, dh, radii)
+                let coverage = if corners && (x - bx).min(bw - 1 - (x - bx)) < radius {
+                    rounded_rect_coverage(x, row, bx, by, bw, bh_mask, radii)
                 } else { 4 };
                 if coverage == 0 { continue; }
                 let pixel = if scaled {

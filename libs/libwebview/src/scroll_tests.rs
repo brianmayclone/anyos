@@ -206,6 +206,28 @@ fn nested_flex_rows_have_no_trailing_gap() {
 }
 
 #[test]
+fn background_radius_clips_the_box_independently_of_the_bitmap_size() {
+    let mut view = WebView::new(96, 64);
+    view.set_html_no_js(
+        "<style>body{margin:0;background:#204080}
+         div{width:32px;height:32px;border-radius:16px;background-image:url(icon);
+             background-repeat:no-repeat;background-position:center}
+         </style><body><div></div></body>",
+    );
+    for size in [50, 12, 32] {
+        view.add_image("icon", vec![0xffff0000; (size * size) as usize], size, size);
+        view.relayout();
+        let mut pixels = vec![0; 96 * 64];
+        view.snapshot_viewport_pixels(&mut pixels, 96, 64, 0);
+        for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert_eq!(pixels[y * 96 + x], 0xff204080, "size {size}, corner {x},{y}");
+        }
+        assert_eq!(pixels[16 * 96 + 16], 0xffff0000);
+        assert_eq!(pixels[10 * 96 + 10], 0xffff0000, "inner corner of size {size}");
+    }
+}
+
+#[test]
 fn gradient_inside_rounded_window_retains_alpha_and_corner_clip() {
     let mut view = WebView::new(96, 80);
     view.set_html_no_js(
