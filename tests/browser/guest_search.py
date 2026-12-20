@@ -48,6 +48,34 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        elif self.path == "/scripts":
+            status = 200
+            body = b"""<!doctype html><head></head><body><script>
+                window.runs = 0;
+                let good = document.createElement('script');
+                let bad = document.createElement('script');
+                document.head.appendChild(good);
+                document.head.appendChild(bad);
+                good.addEventListener('load', () => {
+                    if (window.runs === 1) console.log('SCRIPT_LOADED_ONCE');
+                });
+                bad.onerror = () => console.log('SCRIPT_MIME_REFUSED');
+                setTimeout(() => {
+                    good.src = '/late.js';
+                    good.src = '/repeat.js';
+                    bad.setAttribute('src', '/wrong.js');
+                }, 50);
+                </script>"""
+        elif self.path in ("/late.js", "/wrong.js"):
+            body = b"window.runs++"
+            self.send_response(200)
+            mime = "text/javascript" if self.path == "/late.js" else "text/html"
+            self.send_header("Content-Type", mime)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         elif self.path == "/busy":
             status = 200
             body = b"""<!doctype html><form action="/busyfind">
@@ -213,6 +241,14 @@ def exercise(args):
                 guest.wait(rb"BUSY_SUBMITTED", 8)
                 check(server.requests.count("/busyfind?q=rust") == 1, "expected exactly one submit")
                 print("PASS Enter during worker callback submits once after DOM handoff")
+                mouse((395, 73), "left-down", "left-up")
+                guest.key("ctrl-a")
+                enter(guest, f"http://10.0.2.2:{server.server_port}/scripts")
+                guest.wait(rb"SCRIPT_LOADED_ONCE", 10)
+                guest.wait(rb"SCRIPT_MIME_REFUSED", 10)
+                scripts = [p for p in server.requests if p.endswith(".js")]
+                check(sorted(scripts) == ["/late.js", "/wrong.js"], f"script requests: {scripts}")
+                print("PASS connected script assigned src once and refused non-JavaScript MIME")
         finally:
             server.shutdown()
             thread.join()

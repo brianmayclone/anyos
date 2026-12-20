@@ -1408,6 +1408,9 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    if name == "src" {
+        prepare_connected_script(vm);
+    }
     JsValue::Undefined
 }
 
@@ -1808,6 +1811,9 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         ensure_iframe_browsing_context(vm, &frame);
         iframe_queue_load_event(vm, frame);
+    }
+    if name.eq_ignore_ascii_case("src") {
+        prepare_connected_script(vm);
     }
     components::attribute_changed(vm,&name,old,JsValue::String(value));
     JsValue::Undefined
@@ -5320,6 +5326,16 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
     }
 }
 
+/// A script inserted without a source remains eligible until src is set.
+/// Reuse the insertion path so a detached or already started script stays inert.
+fn prepare_connected_script(vm: &mut Vm) {
+    let script = vm.current_this.clone();
+    if script.get_property("__freshScript").to_boolean() {
+        let parent = script.get_property("parentNode");
+        prepare_classic_script(vm, &parent, &script);
+    }
+}
+
 /// A connected classic inline script runs before appendChild/insertBefore
 /// returns. Its currentScript and exception scope are distinct from those
 /// of the script making the insertion.
@@ -5358,12 +5374,20 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         return;
     }
     let id = extract_node_id(script);
-    if !read_attribute(vm, id, "nomodule").is_null() || script.get_property("noModule").to_boolean() {
+    // A connected node can have pending mutations not yet reflected in
+    // the committed DOM. Include them when checking the script's policy.
+    let attrs = node_attributes(vm, id);
+    let attr = |name: &str| {
+        attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| JsValue::String(v.clone()))
+            .unwrap_or(JsValue::Null)
+    };
+    if !attr("nomodule").is_null() || script.get_property("noModule").to_boolean() {
         return;
     }
     let mut kind = script.get_property("__dom_prop_type");
     if kind.is_undefined() {
-        kind = read_attribute(vm, id, "type");
+        kind = attr("type");
     }
     if let JsValue::String(mime) = kind {
         if !matches!(
@@ -5378,16 +5402,16 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     }
     let mut source = script.get_property("__dom_prop_src");
     if source.is_undefined() {
-        source = read_attribute(vm, id, "src");
+        source = attr("src");
     }
     if let JsValue::String(url) = source {
         // An external script is a separate task, never an inline fallback.
         // Capture the source now. Moving the node must not execute it twice.
-        let requires_integrity = !read_attribute(vm, id, "integrity").is_null()
+        let requires_integrity = !attr("integrity").is_null()
             || script.get_property("integrity").to_boolean();
         let credentials = script.get_property("crossOrigin").to_js_string()
             .eq_ignore_ascii_case("use-credentials")
-            || read_attribute(vm, id, "crossorigin").to_js_string()
+            || attr("crossorigin").to_js_string()
                 .eq_ignore_ascii_case("use-credentials");
         script.delete_property("__freshScript");
         if let Some(bridge) = get_bridge(vm) {
@@ -5713,6 +5737,50 @@ fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 #[cfg(all(test, feature = "host"))]
 mod external_script_tests {
     use crate::{html, js::{JsRuntime, ScriptRequest, ScriptResponse}};
+
+    #[test]
+    fn connected_scripts_start_when_their_first_source_is_set() {
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let url = "https://example.test/";
+        runtime.set_script_transport(url, |req| {
+            assert!(req.url.ends_with("/ok.js") || req.url.ends_with("/bad.js"));
+            let mime = if req.url.ends_with("/bad.js") {
+                "text/html"
+            } else {
+                "application/javascript"
+            };
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![("Content-Type".into(), mime.into())],
+                body: "window.log += 'B'".into(),
+                ..Default::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = "A";
+            function script() {
+                const s = document.createElement('script');
+                s.addEventListener('load', () => window.log += 'L');
+                s.onerror = () => window.log += 'E';
+                document.head.appendChild(s);
+                return s;
+            }
+            var good = script(), bad = script(), integrity = script();
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        runtime.eval_with_dom(r#"
+            good.src = '/ok.js';
+            good.src = '/repeat.js';
+            bad.setAttribute('src', '/bad.js');
+            integrity.setAttribute('integrity', 'required');
+            integrity.src = '/protected.js';
+        "#, &dom);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "A");
+        runtime.tick_with_budget(&dom, 1, 10);
+        assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABLEE");
+    }
 
     #[test]
     fn inserted_scripts_run_once_on_a_later_turn_with_response_checks() {
