@@ -536,6 +536,12 @@ void mainCRTStartup(void) {
       scale_binary(1.0, -1074) != 0x1p-1074 || scale_binary(0x1p-1074, 1074) != 1.0 ||
       !__builtin_isinf(scale_binary(1, 1024)) || !__builtin_signbit(scale_binary(-0., 8)))
     ExitProcess(630);
+  char *(*copy_string)(char *, const char *) = GetProcAddress(ucrt_case, "strcpy");
+  char copy_text[5] = {'x', 'x', 'x', 'x', 'x'};
+  if (!copy_string || copy_string(copy_text, "abc") != copy_text || copy_text[0] != 'a' ||
+      copy_text[2] != 'c' || copy_text[3] || copy_text[4] != 'x' ||
+      copy_string(copy_text, "") != copy_text || copy_text[0] || copy_text[1] != 'b')
+    ExitProcess(631);
   float (*log_float)(float) = GetProcAddress(ucrt_case, "logf");
   if (!log_float || log_float(1) != 0 || log_float(2) != 0.6931471805599453f ||
       log_float(0) != -__builtin_inff() || !__builtin_isnan(log_float(-1)))
