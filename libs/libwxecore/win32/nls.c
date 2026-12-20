@@ -16,6 +16,30 @@ __declspec(dllimport) void SetLastError(u32);
 #endif
 extern int __stdcall GetVersionExW(u32 *);
 
+#ifdef _M_IX86
+#define LEGACY_STRINGS(T, S) \
+    T *WIN(lstrcpyn##S, 12) lstrcpyn##S(T *out, const T *src, int count) { \
+        if (!out || !src || count <= 0) return NULL; \
+        int n = 0; \
+        while (n < count - 1 && src[n]) { out[n] = src[n]; ++n; } \
+        out[n] = 0; \
+        return out; \
+    } \
+    T *WIN(lstrcpy##S, 8) lstrcpy##S(T *out, const T *src) { \
+        return lstrcpyn##S(out, src, INT32_MAX); \
+    } \
+    T *WIN(lstrcat##S, 8) lstrcat##S(T *out, const T *src) { \
+        if (!out || !src) return NULL; \
+        T *end = out; \
+        while (*end) ++end; \
+        lstrcpy##S(end, src); \
+        return out; \
+    }
+LEGACY_STRINGS(char, A)
+LEGACY_STRINGS(u16, W)
+#undef LEGACY_STRINGS
+#endif
+
 int WIN(lstrlenA, 4) lstrlenA(const char *s) {
     if (!s)
         return 0;

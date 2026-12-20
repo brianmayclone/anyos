@@ -253,6 +253,13 @@ u32 WIN(CreateSolidBrush, 4) CreateSolidBrush(u32 color) {
     SetLastError(8);
     return 0;
 }
+u32 WIN(CreateBrushIndirect, 4) CreateBrushIndirect(const u32 *spec) {
+    if (!spec || spec[0] != 0) { // BS_SOLID
+        SetLastError(spec ? 50 : 87);
+        return 0;
+    }
+    return CreateSolidBrush(spec[1]);
+}
 static int get_brush(u32 h, int size, u8 *out) {
     if (!stock_brush(h) && !brush(h)) {
         SetLastError(6);
@@ -679,6 +686,31 @@ int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, i
 
 // The shared rasterizer takes ARGB values. Win32 supplies COLORREFs.
 static u32 opaque_color(u32 value) { return 0xff000000 | swap_rb(value); }
+int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
+    Context *d = context(dc);
+    if (!d || !rect)
+        return 0;
+    u32 color;
+    if (handle && handle <= 31)
+        color = GetSysColor(handle - 1);
+    else {
+        u32 value[3];
+        if (!get_brush(handle, sizeof value, (u8 *)value))
+            return 0;
+        if (value[0])
+            return 1; // NULL_BRUSH
+        color = handle == STOCK + 18 ? d->dc_brush : value[1];
+    }
+    int w, h;
+    u32 *pixels = wxe_dc_pixels(dc, &w, &h);
+    if (!pixels)
+        return 0;
+    Image im = {pixels, w, h, 0};
+    fill(&im, rect->left, rect->top, rect->right, rect->bottom, opaque_color(color));
+    wxe_dc_dirty();
+    return 1;
+}
+
 int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     Context *d = context(dc);
     if (!d || l >= r || t >= b || !limited(l) || !limited(t) || !limited(r) || !limited(b))

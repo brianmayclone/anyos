@@ -1177,24 +1177,51 @@ static void system_info(u32 *out, int native) {
 }
 void WIN(GetNativeSystemInfo, 4) GetNativeSystemInfo(u32 *out) { system_info(out, 1); }
 void WIN(GetSystemInfo, 4) GetSystemInfo(u32 *out) { system_info(out, 0); }
-static u32 system_dir(void *out, u32 cap, int wide) {
-    static const char name[] = "C:\\Windows\\SysWOW64";
-    if (cap < sizeof name)
-        return sizeof name;
+static u32 system_dir(void *out, u32 cap, int wide, int windows) {
+    static const char system_dir[] = "C:\\Windows\\SysWOW64";
+    static const char windows_dir[] = "C:\\Windows";
+    const char *name = windows ? windows_dir : system_dir;
+    u32 size = windows ? sizeof windows_dir : sizeof system_dir;
+    if (cap < size)
+        return size;
     if (!out) {
         SetLastError(87);
         return 0;
     }
-    for (u32 i = 0; i < sizeof name; i++) {
+    for (u32 i = 0; i < size; i++) {
         if (wide)
             ((u16 *)out)[i] = name[i];
         else
             ((char *)out)[i] = name[i];
     }
-    return sizeof name - 1;
+    return size - 1;
 }
-u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1); }
-u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0); }
+u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
+u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
+
+u32 WIN(GetWindowsDirectoryW, 8) GetWindowsDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 1); }
+u32 WIN(GetWindowsDirectoryA, 8) GetWindowsDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 1); }
+
+// MSGBOXPARAMS on x86 has ten DWORD fields. Resource IDs need to be
+// resolved in the caller's module before passing text to the UI service.
+extern int __stdcall LoadStringW(u32, u32, u16 *, int);
+int WIN(MessageBoxIndirectW, 4) MessageBoxIndirectW(const u32 *p) {
+    if (!p || p[0] != 40) {
+        SetLastError(87);
+        return 0;
+    }
+    const u16 *text = PTR(p[3]), *caption = PTR(p[4]);
+    u16 message[1024], title[256];
+    if (p[3] && p[3] < 65536) {
+        if (!LoadStringW(p[2], p[3], message, 1024)) return 0;
+        text = message;
+    }
+    if (p[4] && p[4] < 65536) {
+        if (!LoadStringW(p[2], p[4], title, 256)) return 0;
+        caption = title;
+    }
+    return MessageBoxW(p[1], text, caption, p[5]);
+}
 
 CRT void *memcpy(void *dst, const void *src, size_t count) {
     for (size_t i = 0; i < count; i++)

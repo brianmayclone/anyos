@@ -32,10 +32,9 @@ int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t menu) {
     return 0;
 }
 
-#ifdef _M_X64
 // Store generation and command flags together so a stale menu cannot
 // mutate a newly allocated slot. Ordinary empty menus have no such entry.
-static uint64_t system_state[256];
+static _Alignas(8) uint64_t system_state[256];
 static const u32 commands[] = {0xf120, 0xf010, 0xf000, 0xf020, 0xf030, 0, 0xf060};
 #define COMMANDS (sizeof commands / sizeof commands[0])
 
@@ -47,7 +46,7 @@ void wxe_init_system_menu(uintptr_t menu, u32 style) {
     if (!(style & 0x40000) || (style & 0x21000000)) state |= 3 << 4;
     if (!(style & 0x20000) || (style & 0x20000000)) state |= 3 << 6;
     if (!(style & 0x10000) || (style & 0x01000000)) state |= 3 << 8;
-    __atomic_store_n(&system_state[menu & 255], (menu << 32) | state, __ATOMIC_RELEASE);
+    __atomic_store_n(&system_state[menu & 255], ((uint64_t)menu << 32) | state, __ATOMIC_RELEASE);
 }
 
 static int is_system_menu(uintptr_t menu) {
@@ -76,13 +75,10 @@ int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t menu, u32 command, u32 flag
     }
     return -1;
 }
-#endif
 
 int WIN(GetMenuItemCount, 4) GetMenuItemCount(uintptr_t menu) {
     if (IsMenu(menu)) {
-#ifdef _M_X64
         if (is_system_menu(menu)) return COMMANDS;
-#endif
         return 0;
     }
     SetLastError(1401);

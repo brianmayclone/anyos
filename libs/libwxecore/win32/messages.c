@@ -23,6 +23,9 @@ typedef struct {
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 static u32 last_message_time[THREADS], last_device[THREADS];
+#ifdef _M_IX86
+static u32 last_position[THREADS];
+#endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
 static unsigned char attached[THREADS][THREADS];
@@ -31,7 +34,7 @@ static unsigned char attached[THREADS][THREADS];
 extern void *calloc(size_t, size_t);
 extern void free(void *);
 typedef struct {
-    u32 h, tid, root, user, dialog_user, dialog_result;
+    u32 h, tid, root, user, dialog_user, dialog_result, system_menu;
     WindowInfo info;
     int owner_button, drawing;
     u8 *extra;
@@ -148,6 +151,9 @@ static int ensure_queue(void) {
     if (free_slot >= 0) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
+#ifdef _M_IX86
+        last_position[free_slot] = 0;
+#endif
     }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
@@ -169,6 +175,59 @@ static Owner *find_window(u32 h) {
 static u32 raw_owner(uintptr_t h) {
     Owner *o = find_window(h);
     return o ? o->tid : 0;
+}
+
+extern u32 __stdcall CreateMenu(void);
+extern int __stdcall IsMenu(u32);
+extern int __stdcall DestroyMenu(u32);
+extern void wxe_init_system_menu(u32 menu, u32 style);
+
+u32 WIN(GetSystemMenu, 8) GetSystemMenu(u32 h, int revert) {
+    enter();
+    Owner *owner = find_window(h);
+    if (!owner || !(owner->info.style & 0x80000)) {
+        leave();
+        return owner ? 0 : fail(1400);
+    }
+    if (revert) {
+        if (owner->system_menu)
+            DestroyMenu(owner->system_menu);
+        owner->system_menu = 0;
+    } else if (!IsMenu(owner->system_menu)) {
+        owner->system_menu = CreateMenu();
+        if (owner->system_menu)
+            wxe_init_system_menu(owner->system_menu, owner->info.style);
+    }
+    u32 menu = owner->system_menu;
+    leave();
+    return menu;
+}
+
+int WIN(IsWindow, 4) IsWindow(u32 h) {
+    enter();
+    int valid = h && raw_owner(h) != 0;
+    leave();
+    return valid;
+}
+
+typedef u32 (__stdcall *WindowProc32)(u32, u32, u32, u32);
+u32 WIN(CallWindowProcW, 20) CallWindowProcW(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
+    return proc ? proc(h, m, w, l) : fail(87);
+}
+u32 WIN(CallWindowProcA, 20) CallWindowProcA(WindowProc32 proc, u32 h, u32 m, u32 w, u32 l) {
+    return CallWindowProcW(proc, h, m, w, l);
+}
+
+u32 WIN(GetMessagePos, 0) GetMessagePos(void) {
+    u32 tid = me(), point = 0;
+    enter();
+    for (int i = 0; i < THREADS; ++i)
+        if (threads[i] == tid) {
+            point = last_position[i];
+            break;
+        }
+    leave();
+    return point;
 }
 #else
 static u32 raw_owner(uintptr_t h);
@@ -540,6 +599,8 @@ static void discard(u32 tid, uintptr_t h) {
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
     raw_destroy(owner->h);
+    if (owner->system_menu)
+        DestroyMenu(owner->system_menu);
     free_properties(owner->properties);
     wxe_acc_destroy(owner->annotations);
     wxe_release_window_dc(owner->h);
@@ -1296,6 +1357,9 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;
+#ifdef _M_IX86
+                    last_position[j] = (u16)out->x | ((u32)out->y << 16);
+#endif
                     // Posted messages, including posted key codes, are
                     // not evidence of an input device.
                     last_device[j] = m->category == 1 ? 1 :

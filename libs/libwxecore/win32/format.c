@@ -498,6 +498,25 @@ static int format(uint64_t options, void *dst, size_t cap, size_t limit, const v
     return -1;
 }
 
+#ifdef _M_IX86
+#include <stdarg.h>
+// USER32 variadic functions use cdecl, unlike their va_list counterparts.
+CRT int wsprintfW(u16 *dst, const u16 *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = format(4, dst, 1024, 0, fmt, (const Arg *)ap, 1, 0);
+    va_end(ap);
+    return n;
+}
+CRT int wsprintfA(char *dst, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = format(0, dst, 1024, 0, fmt, (const Arg *)ap, 0, 0);
+    va_end(ap);
+    return n;
+}
+#endif
+
 #define FORMAT(name, type, wide)                                                                            \
     CRT int __stdio_common_v##name(uint64_t opts, type *dst, size_t cap, const type *fmt, void *locale,     \
                                    const Arg *args) {                                                       \
