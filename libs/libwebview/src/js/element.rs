@@ -1174,6 +1174,7 @@ fn make_dataset(vm: &mut Vm, node_id: i64) -> JsValue {
 }
 
 const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
+    "lang",
     "className",
     "innerHTML",
     "outerHTML",

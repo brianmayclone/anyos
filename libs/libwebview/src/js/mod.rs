@@ -4945,14 +4945,15 @@ mod tests {
     #[test]
     fn script_bootstrap_can_locate_its_configuration_by_partial_url() {
         let dom = html::parse(
-            r#"<html><head><script src="/other.js"></script>
+            r#"<html lang="de_CH"><head><script src="/other.js"></script>
             <script src="https://cdn.example/notice.js?v=2" data-config="de-CH" class="one two"></script>
             </head><body></body></html>"#,
         );
         let mut runtime = JsRuntime::new();
         let script = r#"
             const node = document.querySelector("script[src*='notice.js']");
-            var found = node && node.hasAttribute('data-config')
+            var found = document.documentElement.lang.replace("_", "-") === "de-CH"
+                && node && node.hasAttribute('data-config')
                 && node.matches("script[SRC^='HTTPS' i][src$='?v=2'][class~='two'][data-config|=de]")
                 && !node.matches("[src^='HTTPS']") && !node.matches("[src*='']")
                 && !node.matches("[src$='']") && !node.matches("[src^='']")
