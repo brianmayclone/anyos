@@ -5,7 +5,7 @@ out=${1:-.}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 exports=(GetEnvironmentStringsW@0 FreeEnvironmentStringsW@4
-    GetCommandLineW@0 GetModuleFileNameW@12 GetEnvironmentVariableW@12
+    GetCommandLineW@0 GetModuleFileNameW@12 GetEnvironmentVariableW@12 SetEnvironmentVariableW@8
     GetLastError@0 GetProcessShutdownParameters@8 SetProcessShutdownParameters@8 GetPriorityClass@4 GetThreadPriority@4 SetThreadPriority@8
     CreateProcessW@40 WaitForSingleObject@8 GetExitCodeProcess@8 CloseHandle@4 ExitProcess@4)
 for bits in 32 64; do

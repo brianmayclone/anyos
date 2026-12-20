@@ -2434,6 +2434,28 @@ fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
     }
 }
 
+/// A null lpEnvironment copies the caller's current Windows variables,
+/// including SetEnvironmentVariable updates since the PEB was created.
+/// Take a single snapshot and enforce the same limits as an explicit block.
+#[cfg(target_arch = "x86_64")]
+fn inherited_environment() -> Option<Vec<String>> {
+    let mut buffer = alloc::vec![0u8; 4096];
+    let len = crate::task::env::list(current_process_pd()?, &mut buffer);
+    if len >= buffer.len() {
+        return None;
+    }
+    let mut entries = Vec::new();
+    let mut units = 1;
+    for entry in core::str::from_utf8(&buffer[..len]).ok()?.split_terminator('\0') {
+        units += entry.encode_utf16().count() + 1;
+        if units > 2048 || entries.len() >= 63 || !entry.trim_start_matches('=').contains('=') {
+            return None;
+        }
+        entries.push(entry.to_string());
+    }
+    Some(entries)
+}
+
 /// Create a new WXE address space. The regular Windows loader enforces
 /// file access, PE validation, identity and capabilities for the child.
 #[cfg(target_arch = "x86_64")]
@@ -2472,7 +2494,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
             else { return 0 };
         Some(entries)
     } else {
-        None
+        let Some(entries) = inherited_environment() else { return 0 };
+        Some(entries)
     };
     let directory = if mode & 2 != 0 {
         let Some(dir) = options.checked_add(8).and_then(read_user_u64) else { return 0 };

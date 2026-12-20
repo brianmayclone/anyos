@@ -21,6 +21,7 @@ API int GetExitCodeProcess(H, U *);
 API __declspec(noreturn) void ExitProcess(U);
 API W *GetEnvironmentStringsW(void);
 API int FreeEnvironmentStringsW(W *);
+API int SetEnvironmentVariableW(const W *, const W *);
 API U GetEnvironmentVariableW(const W *, W *, U);
 
 void mainCRTStartup(void) {
@@ -38,6 +39,14 @@ void mainCRTStartup(void) {
     W environment[] = L"FIRST=\x03a9\0LAST=7\0";
     W value[16];
     for (const W *arg = GetCommandLineW(); *arg; ++arg) {
+        if (*arg == ' ' && arg[1] == '+') {
+            if (GetEnvironmentVariableW(L"first", value, 16) != 1 || value[0] != 0x3a9 ||
+                GetEnvironmentVariableW(L"last", value, 16) != 1 || value[0] != '8' ||
+                GetEnvironmentVariableW(L"ProgramFiles", value, 16) ||
+                !SetEnvironmentVariableW(L"last", L"9"))
+                ExitProcess(14);
+            ExitProcess(0);
+        }
         if (*arg != ' ' || arg[1] != '#') continue;
         H thread = UINTPTR_MAX - 1;
         if (GetPriorityClass(UINTPTR_MAX) != 0x8000 || GetThreadPriority(thread) ||
@@ -52,7 +61,17 @@ void mainCRTStartup(void) {
             GetEnvironmentVariableW(L"last", value, 16) != 1 || value[0] != '7' ||
             GetEnvironmentVariableW(L"ProgramFiles", value, 16))
             ExitProcess(1);
-        ExitProcess(0);
+        W child[260], cmd[] = L"probe.exe +";
+        static H info[17] = {sizeof(H) == 4 ? 68 : 104};
+        H proc[4];
+        U status;
+        if (!SetEnvironmentVariableW(L"last", L"8") || !GetModuleFileNameW(0, child, 260) ||
+            !CreateProcessW(child, cmd, NULL, NULL, 0, 0, NULL, NULL, info, proc) ||
+            !CloseHandle(proc[1]) || WaitForSingleObject(proc[0], 5000) ||
+            !GetExitCodeProcess(proc[0], &status) || !CloseHandle(proc[0]) ||
+            GetEnvironmentVariableW(L"last", value, 16) != 1 || value[0] != '8')
+            ExitProcess(15);
+        ExitProcess(status);
     }
     W path[260], line[] = L"probe.exe #";
     static W oversized[2050] = L"OVER=";
