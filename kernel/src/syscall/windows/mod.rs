@@ -168,7 +168,12 @@ pub struct WxeProcessModuleInit {
     pub size: u32,
 }
 
+// Keep the exact export addresses of the PE32 runtime mapped at launch.
+// The count tracks occupied missing-import slots in its shared process block.
+pub(crate) type Pe32Imports = (alloc::sync::Arc<alloc::collections::BTreeMap<String, u32>>, usize);
+
 pub struct WxeProcessInit {
+    pub(crate) pe32_imports: Option<Pe32Imports>,
     pub pd: u64,
     pub peb_base: u64,
     pub teb_base: u64,
@@ -196,6 +201,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     created_filetime: u64,
     pd: u64,
@@ -252,6 +258,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        pe32_imports: init.pe32_imports,
         identity: None,
         created_filetime,
         pd: init.pd,
@@ -1485,6 +1492,38 @@ fn load_plugin(name: &str, callback: u64) -> Option<u64> {
             return None;
         }
     };
+    let pe32 = {
+        let table = WXE_PROCESSES.lock();
+        let process = table.iter().find(|p| p.pd == pd)?;
+        if process.modules.len() >= MAX_WXE_MODULES_PER_PROCESS {
+            return None;
+        }
+        process.pe32_imports.clone().map(|imports| {
+            let end = process.modules.iter().filter(|m| m.base < 0x6100_0000)
+                .map(|m| m.base + u64::from(m.size)).max().unwrap_or(0);
+            (imports, end)
+        })
+    };
+    if let Some((mut imports, end)) = pe32 {
+        // PE32 system imports are supplied by the already mapped runtime.
+        // Dynamic plug-ins must name an explicit application file on drive C.
+        if !path.starts_with("/System/var/wxe/drive_c/") || !dll.ends_with(".dll")
+            || !name.contains(['/', '\\']) {
+            return None;
+        }
+        let (module, entry) = crate::task::loader::load_windows_plugin32(&path, end, &mut imports)
+            .map_err(|err| crate::serial_verbose_println!("wxe pe32: LoadLibrary failed ({})", err))
+            .ok()?;
+        let base = module.base;
+        let mut table = WXE_PROCESSES.lock();
+        let process = table.iter_mut().find(|p| p.pd == pd)?;
+        process.pe32_imports = Some(imports);
+        process.modules.push(WxeProcessModule {
+            explicit_refs: 1, pinned: false, name: dll, path: module.name, size: module.size, base,
+        });
+        drop(table);
+        return write_user_u64(callback, entry).then_some(base);
+    }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
     let mut pending = alloc::vec![(dll, path)];

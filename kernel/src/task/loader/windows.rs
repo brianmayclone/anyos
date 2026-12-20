@@ -8,6 +8,8 @@ pub(crate) use args::split as split_command_line;
 mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use pe32::load_plugin32;
 
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
@@ -592,6 +594,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
+        pe32_imports: None,
         pd: pd_phys.as_u64(),
         peb_base: WXE_PEB_BASE,
         teb_base: WXE_TEB_BASE,

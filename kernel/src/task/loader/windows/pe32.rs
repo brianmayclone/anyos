@@ -163,7 +163,7 @@ fn link(
     pd: PhysAddr,
     data: &[u8],
     info: &PeImageInfo,
-    block: &mut Vec<u8>,
+    mut block: Option<&mut Vec<u8>>,
     exports: &BTreeMap<String, u32>,
     modules: &[modules::Module],
     missing: &mut usize,
@@ -281,13 +281,27 @@ fn link(
                 }
                 // Keep the existing DLL/name pointer ABI. Each unresolved
                 // ordinal adds at most seven bytes ("#65535" plus NUL).
-                if symbol == 0 {
-                    symbol = TEB + block.len() as u64;
-                    let label = alloc::format!("#{}\0", raw as u16);
-                    block.extend_from_slice(label.as_bytes());
+                let slot = MISSING + *missing * 8;
+                let library = info.image_base + name as u64;
+                if let Some(block) = block.as_deref_mut() {
+                    if symbol == 0 {
+                        symbol = TEB + block.len() as u64;
+                        let label = alloc::format!("#{}\0", raw as u16);
+                        block.extend_from_slice(label.as_bytes());
+                    }
+                    word(block, slot, library);
+                    word(block, slot + 4, symbol);
+                } else {
+                    // The initial TEB is live. Check the user mapping and never
+                    // append strings beyond its original allocation. A null
+                    // name is the runtime's existing unnamed ordinal fallback.
+                    let record = (library | (symbol << 32)).to_le_bytes();
+                    if !crate::syscall::handlers::helpers::copy_to_user_bytes(
+                        TEB + slot as u64, &record, 8,
+                    ) {
+                        return Err(BAD);
+                    }
                 }
-                word(block, MISSING + *missing * 8, info.image_base + name as u64);
-                word(block, MISSING + *missing * 8 + 4, symbol);
                 let target = *exports.get("Wxe32Missing").ok_or(BAD)? + 5 * *missing as u32;
                 *missing += 1;
                 target
@@ -457,7 +471,7 @@ pub(super) fn load(
         pd,
         &data,
         &info,
-        &mut block,
+        Some(&mut block),
         &symbols,
         &modules,
         &mut missing,
@@ -476,7 +490,7 @@ pub(super) fn load(
             pd,
             &dll.data,
             m,
-            &mut block,
+            Some(&mut block),
             &symbols,
             &modules,
             &mut missing,
@@ -578,6 +592,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
+        pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
         teb_base: TEB,
@@ -632,4 +647,53 @@ pub(super) fn load(
         user_pages: pages,
         stack_top: stack - 4,
     })
+}
+
+/// Map a runtime-linked PE32 plug-in. The caller serializes load operations
+/// and invokes the resulting entry point from the Windows thread in ring 3.
+pub(crate) fn load_plugin32(
+    path: &str,
+    end: u64,
+    imports: &mut crate::syscall::windows::Pe32Imports,
+) -> Result<(WxeProcessModuleInit, u64), &'static str> {
+    use crate::fs::{permissions, vfs};
+    let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
+    let stat = vfs::lstat(path).map_err(|_| "wxe: plugin missing")?;
+    if stat.is_symlink || stat.file_type != crate::fs::file::FileType::Regular
+        || stat.size > 128 << 20
+        || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
+    {
+        return Err("wxe: PE32 plugin access denied");
+    }
+    let mut data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
+    let mut info = inspect_pe(&data, true)?;
+    if !info.i386 || !info.is_dll || info.size_of_image > 128 << 20
+        || info.tls_rva != 0 || info.tls_size != 0
+    {
+        return Err("wxe: unsupported PE32 plugin or static TLS");
+    }
+    rebase_at(&mut data, &mut info, align_up(end.max(0x3000_0000), 65536))?;
+    let base = info.image_base;
+    if base + u64::from(info.size_of_image) > RUNTIME
+        || (info.entry_rva != 0
+            && !tls::section_contains(&data, &info, info.entry_rva, 1, IMAGE_SCN_MEM_EXECUTE))
+    {
+        return Err(INVALID_ENTRY);
+    }
+    let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
+    if let Err(error) = link(pd, &data, &info, None, &imports.0, &[], &mut imports.1)
+        .and_then(|_| protect_pe_image(pd, &data, &info))
+    {
+        let size = u64::from(pages) * PAGE_SIZE;
+        crate::syscall::handlers::discard_process_pages(base, base + size);
+        crate::memory::vma::free_region64(pd, base, size);
+        return Err(error);
+    }
+    crate::task::scheduler::adjust_current_user_pages(pages as i32);
+    let entry = if info.entry_rva == 0 { 0 } else { base + u64::from(info.entry_rva) };
+    Ok((WxeProcessModuleInit {
+        name: native_to_windows_image_path(path),
+        base,
+        size: info.size_of_image,
+    }, entry))
 }
