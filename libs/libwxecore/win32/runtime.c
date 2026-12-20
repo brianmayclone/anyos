@@ -38,6 +38,18 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
 }
 // NT I/O services use the 64-bit IO_STATUS_BLOCK even when the caller
 // enters through the i386 gate. Synchronous Win32 counts are DWORDs.
+u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
+                                     u32 *io, const void *buf, u32 len,
+                                     const int64_t *offset, const u32 *key) {
+    if (!io || (!buf && len)) return 0xc000000d;
+    if (event || apc || context || key || (offset && *offset != -2))
+        return 0xc00000bb; // No APC completion or positioned I/O in this gate.
+    uint64_t native[2] = {0};
+    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, 0);
+    io[0] = status;
+    io[1] = (u32)native[1];
+    return status;
+}
 static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
     if (done)
         *done = 0;

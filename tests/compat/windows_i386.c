@@ -1848,6 +1848,15 @@ static int pipe_test(void) {
         !SetHandleInformation(thread, 1, 0) || !GetHandleInformation(thread, &flags) || flags ||
         !CloseHandle(copy) || !CloseHandle(thread))
         return 0;
+    u32 (__stdcall *nt_write)(u32, u32, void *, void *, u32 *, const void *, u32,
+                              const int64_t *, const u32 *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtWriteFile");
+    u32 io[3] = {1, 0, 123};
+    if (!nt_write || !CreatePipe(&r, &w, attrs, 0) ||
+        nt_write(w, 1, NULL, NULL, io, &word, 4, NULL, NULL) != 0xc00000bb ||
+        nt_write(w, 0, NULL, NULL, io, &word, 4, NULL, NULL) || io[0] || io[1] != 4 ||
+        io[2] != 123 || !ReadFile(r, &buf, 4, &n, 0) || n != 4 || buf != word ||
+        !CloseHandle(w) || !CloseHandle(r)) return 0;
     if (!CreatePipe(&r, &w, attrs, 0) || r == w || r < 3 || GetFileType(r) != 3 ||
         !GetHandleInformation(r, &flags) || flags != 1 || !SetHandleInformation(r, 1, 0) ||
         !GetHandleInformation(r, &flags) || flags || !WriteFile(w, &word, 4, &n, 0) || n != 4 ||
