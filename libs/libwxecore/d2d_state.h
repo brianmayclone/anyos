@@ -90,14 +90,16 @@ static int state_valid(Target *t, StateBlock *s) {
 static void save_state(Target *t, StateBlock *s) {
     LOCK(t->base.owner);
     if (!state_valid(t, s)) return;
-    s->desc = (StateDesc1){.base = {t->aa, t->text_aa, {t->tags[0], t->tags[1]}, t->matrix}};
+    s->desc = (StateDesc1){.base = {t->aa, t->text_aa, {t->tags[0], t->tags[1]}, t->matrix},
+                            .units = t->units};
     state_set_params(s, t->text_params);
 }
 static void restore_state(Target *t, StateBlock *s) {
     LOCK(t->base.owner);
     if (!state_valid(t, s)) return;
-    if (s->desc.blend || s->desc.units) { fail(t, UNSUPPORTED); return; }
+    if (s->desc.blend || s->desc.units > 1) { fail(t, UNSUPPORTED); return; }
     StateDesc *d = &s->desc.base;
+    t->units = s->desc.units;
     t->aa = d->aa;
     t->text_aa = d->text_aa;
     t->tags[0] = d->tags[0];

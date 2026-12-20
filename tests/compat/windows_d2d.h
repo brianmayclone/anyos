@@ -50,6 +50,22 @@ static int test_context_target(D2Object *device, D2Object *d) {
     D2_BEGIN(ctx);
     D2_FN(ctx,82,void,uint64_t,void *,void *,void *,unsigned)(ctx,0,NULL,NULL,NULL,0);
     if (D2_END(ctx, NULL, NULL) != 0x80070057) return 0;
+    // Pixel drawing units must survive state restoration. Leave the DPI
+    // doubled while drawing the 3x3 texture checked below.
+    D2Object *factory, *state;
+    D2_FN(ctx,3,void,D2Object **)(ctx,&factory);
+    if (D2_FN(factory,20,unsigned,void *,void *,D2Object **)(factory,NULL,NULL,&state)) return 0;
+    D2_DROP(factory);
+    D2_FN(ctx,51,void,float,float)(ctx,192,192);
+    D2_FN(ctx,80,void,unsigned)(ctx,1);
+    D2_FN(ctx,43,void,D2Object *)(ctx,state);
+    D2_FN(ctx,80,void,unsigned)(ctx,0);
+    if (D2_FN(ctx,81,unsigned)(ctx)) return 0;
+    D2_FN(ctx,44,void,D2Object *)(ctx,state);
+    D2_DROP(state);
+    float xdpi, ydpi;
+    D2_FN(ctx,52,void,float *,float *)(ctx,&xdpi,&ydpi);
+    if (D2_FN(ctx,81,unsigned)(ctx) != 1 || xdpi != 192 || ydpi != 192) return 0;
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
     D2_FN(ctx,47,void,const float *)(ctx, color);

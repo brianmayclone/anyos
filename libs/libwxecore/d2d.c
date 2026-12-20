@@ -112,7 +112,7 @@ typedef struct Target {
     Format format;
     Point dpi;
     Matrix matrix;
-    unsigned depth, aa, text_aa;
+    unsigned depth, aa, text_aa, units;
     int drawing;
     Hr error;
     uint64_t tags[2], error_tags[2];
@@ -635,9 +635,14 @@ static void get_dpi(Target *t, float *x, float *y) {
     if (x) *x = t->dpi.x;
     if (y) *y = t->dpi.y;
 }
+// Pixel units affect the coordinate conversion, never the configured DPI.
+static Point drawing_dpi(const Target *t) {
+    return t->units ? (Point){96,96} : t->dpi;
+}
 static Point *get_size(Target *t, Point *p) {
     LOCK(t->base.owner);
-    *p = (Point){t->size.w * 96.f / t->dpi.x, t->size.h * 96.f / t->dpi.y};
+    Point dpi = drawing_dpi(t);
+    *p = (Point){t->size.w * 96.f / dpi.x, t->size.h * 96.f / dpi.y};
     return p;
 }
 static Size *get_pixels(Target *t, Size *s) { LOCK(t->base.owner); *s = t->size; return s; }
@@ -683,7 +688,8 @@ static Rect bounds(Target *t, Box box) {
     Matrix m = t->matrix;
     Point a = transform(m, box.l, box.t), b = transform(m, box.r, box.t);
     Point c = transform(m, box.l, box.b), d = transform(m, box.r, box.b);
-    float x = t->dpi.x / 96, y = t->dpi.y / 96;
+    Point dpi = drawing_dpi(t);
+    float x = dpi.x / 96, y = dpi.y / 96;
     float l = lower(lower(a.x,b.x),lower(c.x,d.x))*x;
     float r = upper(upper(a.x,b.x),upper(c.x,d.x))*x;
     float top = lower(lower(a.y,b.y),lower(c.y,d.y))*y;
@@ -804,10 +810,11 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     Matrix m = t->matrix;
     float det = m.a*m.d - m.b*m.c;
     if (t->error || det == 0 || !__builtin_isfinite(det)) return;
+    Point dpi = drawing_dpi(t);
     // A fully covered, opaque rectangle needs no sampling or blending.
     // Avoid changing edge coverage for scaled or fractional geometry.
     if (!stroke && kind == RECTANGLE && unit(b->color.a) == 1 && b->props.opacity == 1 &&
-        t->dpi.x == 96 && t->dpi.y == 96 &&
+        dpi.x == 96 && dpi.y == 96 &&
         m.a == 1 && !m.b && !m.c && m.d == 1 && !m.x && !m.y &&
         box.l <= r.l && box.t <= r.t && box.r >= r.r && box.b >= r.b) {
         solid_fill(t, r, pack(b->color, 1, 0));
@@ -824,9 +831,9 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
         for (int x = r.l; x < r.r; ++x) {
             unsigned samples = 0;
             for (unsigned j = 0; j < steps; ++j) {
-                float v = (y+(j+.5f)/steps)*96/t->dpi.y - m.y;
+                float v = (y+(j+.5f)/steps)*96/dpi.y - m.y;
                 for (unsigned i = 0; i < steps; ++i) {
-                    float u = (x+(i+.5f)/steps)*96/t->dpi.x - m.x;
+                    float u = (x+(i+.5f)/steps)*96/dpi.x - m.x;
                     Point p = {(m.d*u-m.c*v)/det, (m.a*v-m.b*u)/det};
                     samples += kind == LINE ? on_line(box, p, half)
                                : inside(shape, p, half) && (!stroke || !inside(shape, p, -half));
@@ -1117,7 +1124,13 @@ static void set_primitive(Target *t, unsigned blend) {
 static unsigned get_default(Target *t) { (void)t; return 0; }
 static void set_units(Target *t, unsigned units) {
     LOCK(t->base.owner);
-    if (units) { GFX_COUNT(GS_PIXEL_UNITS); fail(t, UNSUPPORTED); }
+    if (units > 1) { fail(t, BAD_ARG); return; }
+    if (units) GFX_COUNT(GS_PIXEL_UNITS);
+    t->units = units;
+}
+static unsigned get_units(Target *t) {
+    LOCK(t->base.owner);
+    return t->units;
 }
 static const void *const bitmap_methods[] = {
     query, retain, release, get_factory, get_size, get_pixels, get_format, get_dpi,
@@ -1132,7 +1145,7 @@ static const void *const context_methods[] = {
     no_effect, no_effect, no_effect,
     // Device, target and rendering state (73..81).
     context_device, set_target, get_target, set_render_controls, get_render_controls,
-    set_primitive, get_default, set_units, get_default,
+    set_primitive, get_default, set_units, get_units,
     // Draw and invalidation (82..91).
     dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw

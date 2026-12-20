@@ -227,10 +227,10 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
             Box band = {origin.x, y0 + first/l->scale, origin.x + w/l->scale, y0 + last/l->scale};
             Rect rect = bounds(t, band);
             for (int y = rect.t; y < rect.b; ++y) {
-                float v = (y+.5f)*96/t->dpi.y - m.y;
+                float v = (y+.5f)*96/drawing_dpi(t).y - m.y;
                 Pixel *row = t->pixels + y*t->pitch;
                 for (int x = rect.l; x < rect.r; ++x) {
-                    float u = (x+.5f)*96/t->dpi.x - m.x;
+                    float u = (x+.5f)*96/drawing_dpi(t).x - m.x;
                     float px = (m.d*u-m.c*v)/det, py = (m.a*v-m.b*u)/det;
                     if ((flags & 2) && (py < origin.y || py >= origin.y+l->height)) continue;
                     float sx = (px-origin.x)*l->scale, sy = (py-y0)*l->scale;
@@ -368,7 +368,7 @@ static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b
     DwFormat *l = create(NULL, dw_layout, sizeof *l + 5 * sizeof(uint16_t));
     if (!l) { fail(t, NO_MEMORY); return; }
     l->size = run->size;
-    l->scale = lower(t->dpi.y / 96, 256.f / l->size);
+    l->scale = lower(drawing_dpi(t).y / 96, 256.f / l->size);
     l->width = l->height = l->line = 2 * l->size;
     l->wrap = l->line_mode = 1;
     for (unsigned i = 0; i < run->count && !t->error; ++i) {
@@ -402,7 +402,7 @@ static void dw_draw_text(Target *t, const uint16_t *text, unsigned n, DwFormat *
     if (!rect || mode > 2) { fail(t, BAD_ARG); return; }
     DwFormat *layout;
     Hr hr = dw_gdi_layout(NULL, text, n, f, rect->r-rect->l, rect->b-rect->t,
-                          t->dpi.y/96, NULL, mode != 1, &layout);
+                          drawing_dpi(t).y/96, NULL, mode != 1, &layout);
     if (hr) { fail(t, hr); return; }
     dw_draw_layout(t, (Point){rect->l, rect->t}, layout, b, flags);
     release(&layout->base);

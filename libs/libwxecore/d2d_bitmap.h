@@ -251,9 +251,9 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y * t->pitch;
-        float v = (y + .5f) * 96 / t->dpi.y - m.y;
+        float v = (y + .5f) * 96 / drawing_dpi(t).y - m.y;
         for (int x = r.l; x < r.r; ++x) {
-            float u = (x + .5f) * 96 / t->dpi.x - m.x;
+            float u = (x + .5f) * 96 / drawing_dpi(t).x - m.x;
             float a = (m.d*u - m.c*v) / det, b = (m.a*v - m.b*u) / det;
             float ix = (src.l + (a - dst.l) * sx) * image->dpi.x / 96;
             float iy = (src.t + (b - dst.t) * sy) * image->dpi.y / 96;
