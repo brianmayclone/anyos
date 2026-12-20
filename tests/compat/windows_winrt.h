@@ -251,6 +251,9 @@ static __declspec(noinline) int test_winrt(void) {
         Header web = URI_TEXT("HTTPS://Example.org:8443/docs/a b.html?key=one#two");
         Header bad = URI_TEXT("https://example.org:65536/");
         Header empty = URI_TEXT("https:///page");
+        Header asset = URI_TEXT("ms-appx:///assets/My Icon.png?size=16#light");
+        Header ported = URI_TEXT("ms-appx://Sample.App:80/file");
+        Header external = URI_TEXT("ms-appx-web://Sample.App/index.html");
 #undef URI_TEXT
         typedef unsigned (*Create)(void *,Header *,void **);
         typedef unsigned (*Field)(void *,void **);
@@ -275,6 +278,27 @@ static __declspec(noinline) int test_winrt(void) {
             if (fields[i].expected[n] || WindowsDeleteString(string)) return 3483;
         }
         if ((*(Release **)uri)[2](uri)) return 3484;
+        if (RoGetActivationFactory(&name,uri_factory,&factory) ||
+            (*(Create **)factory)[6](factory,&ported,&uri) != 0x80070057 || uri ||
+            (*(Create **)factory)[6](factory,&asset,&uri) ||
+            (*(Port **)uri)[19](uri,&port) || port != -1) return 3490;
+        static const struct { unsigned slot; const Unit *expected; } assets[] = {
+            {6,L"ms-appx:///assets/My%20Icon.png?size=16#light"},
+            {9,L".png"},{10,L"#light"},{11,L""},{13,L"/assets/My%20Icon.png"},
+            {14,L"?size=16"},{17,L"ms-appx"}
+        };
+        for (unsigned i = 0; i < sizeof assets/sizeof *assets; ++i) {
+            if ((*(Field **)uri)[assets[i].slot](uri,&string)) return 3491;
+            const Unit *text = WindowsGetStringRawBuffer(string,&n);
+            for (unsigned j = 0; j < n; ++j)
+                if (!assets[i].expected[j] || text[j] != assets[i].expected[j]) return 3492;
+            if (assets[i].expected[n] || WindowsDeleteString(string)) return 3493;
+        }
+        if ((*(Release **)uri)[2](uri) || (*(Create **)factory)[6](factory,&external,&uri) ||
+            (*(Field **)uri)[11](uri,&string) || (*(Release **)factory)[2](factory)) return 3494;
+        const Unit *host = WindowsGetStringRawBuffer(string,&n);
+        if (n != 10 || host[0] != 's' || host[6] != '.' || host[7] != 'a' ||
+            WindowsDeleteString(string) || (*(Release **)uri)[2](uri)) return 3495;
     }
     Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
     static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};

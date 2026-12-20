@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Local drive paths and absolute HTTP(S) URIs. No filesystem operations, host resolution or
+// Local drive paths, HTTP(S) and package asset URIs. No filesystem operations, host resolution or
 // deployment side effects. Keep the original and canonical URI in one object.
 typedef struct {
     Object base;
@@ -11,15 +11,21 @@ typedef struct {
 static int uri_hex(u16 c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
-// Restricted to ASCII DNS authorities. Do not silently drop userinfo,
+// ASCII DNS or package identity authorities. Do not silently drop userinfo,
 // invalid ports or ambiguous separators when normalizing an address.
-static u32 web_uri(const u16 *s, u32 n, u32 scheme, void **out) {
+static u32 absolute_uri(const u16 *s, u32 n, u32 scheme, void **out) {
+    // A package authority may be omitted. Parsing a reference does not
+    // resolve its package or give the caller access to package files.
+    int package = scheme == 7 || scheme == 11;
     u32 start = scheme + 3;
     if (n <= start || s[scheme+1] != '/' || s[scheme+2] != '/') return BAD_ARG;
     u32 i = start, label = 0;
     while (i < n && s[i] != ':' && s[i] != '/' && s[i] != '?' && s[i] != '#') {
         u16 c = wxe_uppercase(s[i]);
-        if (c == '.') {
+        if (package) {
+            if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
+                c != '-' && c != '.') return BAD_ARG;
+        } else if (c == '.') {
             if (!label || s[i-1] == '-') return BAD_ARG;
             label = 0;
         } else {
@@ -29,7 +35,10 @@ static u32 web_uri(const u16 *s, u32 n, u32 scheme, void **out) {
         }
         ++i;
     }
-    if (!label || s[i-1] == '-' || i - start > 253) return BAD_ARG;
+    if (package) {
+        if (i - start > 50 || (i != start && i - start < 3) || (i < n && s[i] == ':'))
+            return BAD_ARG;
+    } else if (!label || s[i-1] == '-' || i - start > 253) return BAD_ARG;
     u32 end = i, default_port = scheme == 5 ? 443 : 80, port = default_port;
     if (i < n && s[i] == ':') {
         ++i;
@@ -46,7 +55,7 @@ static u32 web_uri(const u16 *s, u32 n, u32 scheme, void **out) {
     u->raw_len = n;
     u->scheme = scheme;
     u->host_len = end - start;
-    u->port = port;
+    u->port = package ? -1 : (int)port;
     for (u32 j = 0; j < n; ++j) u->text[j] = s[j];
     u16 *dst = u->text + n;
     for (u32 j = 0; j < end; ++j)
@@ -100,8 +109,13 @@ static u32 __stdcall create_uri(Object *factory, void *input, void **out) {
     if (!s || n < 3 || n > 32767) return BAD_ARG;
     if (n >= 5 && wxe_uppercase(s[0]) == 'H' && wxe_uppercase(s[1]) == 'T' &&
         wxe_uppercase(s[2]) == 'T' && wxe_uppercase(s[3]) == 'P') {
-        if (s[4] == ':') return web_uri(s, n, 4, out);
-        if (n >= 6 && wxe_uppercase(s[4]) == 'S' && s[5] == ':') return web_uri(s, n, 5, out);
+        if (s[4] == ':') return absolute_uri(s, n, 4, out);
+        if (n >= 6 && wxe_uppercase(s[4]) == 'S' && s[5] == ':') return absolute_uri(s, n, 5, out);
+    }
+    if (n >= 8 && wxe_uppercase(s[0]) == 'M') {
+        u32 i = 0;
+        while (i < n && i < 11 && wxe_uppercase(s[i]) == L"MS-APPX-WEB"[i]) ++i;
+        if ((i == 7 || i == 11) && i < n && s[i] == ':') return absolute_uri(s, n, i, out);
     }
     u32 start = 0;
     if (n >= 8 && s[4] == ':') {
