@@ -20,26 +20,25 @@ pub(super) struct Body {
     pub content_type: Option<String>,
 }
 
+/// Snapshot only the bytes visible through the supplied BufferSource.
+pub(super) fn buffer_bytes(value: &JsValue) -> Option<Vec<u8>> {
+    use libjs::vm::native_typed_array::{data_view_info, get_buffer, get_typed_array_info};
+    let view = get_typed_array_info(value)
+        .map(|(buf, offset, length, _)| (buf, offset, length))
+        .or_else(|| data_view_info(value));
+    if let Some((buf, offset, length)) = view {
+        return Some(buf.borrow().get(offset..offset.checked_add(length)?)?.to_vec());
+    }
+    get_buffer(value).map(|buf| buf.borrow().clone())
+}
+
 impl Body {
     pub fn from_js(value: &JsValue) -> Self {
-        use libjs::vm::native_typed_array::{data_view_info, get_buffer, get_typed_array_info};
         if value.is_nullish() {
             return Self::default();
         }
-        let view = get_typed_array_info(value)
-            .map(|(buf, offset, length, _)| (buf, offset, length))
-            .or_else(|| data_view_info(value));
-        if let Some((buf, offset, length)) = view {
-            return Self {
-                bytes: buf.borrow()[offset..offset + length].to_vec(),
-                content_type: None,
-            };
-        }
-        if let Some(buf) = get_buffer(value) {
-            return Self {
-                bytes: buf.borrow().clone(),
-                content_type: None,
-            };
+        if let Some(bytes) = buffer_bytes(value) {
+            return Self { bytes, content_type: None };
         }
         if let Some(text) = super::window::serialize_search_params(value) {
             return Self {
@@ -47,10 +46,10 @@ impl Body {
                 content_type: Some("application/x-www-form-urlencoded;charset=UTF-8".into()),
             };
         }
-        if let JsValue::String(text) = value.get_property("__blobText") {
+        if let Some(data) = super::window::blob_data(value) {
             let mime = value.get_property("type").to_js_string();
             return Self {
-                bytes: text.into_bytes(),
+                bytes: data.borrow().clone(),
                 content_type: (!mime.is_empty()).then_some(mime),
             };
         }
@@ -882,5 +881,35 @@ mod tests {
         assert_eq!(win.get_property("opaque").to_js_string(), "opaque/0//true");
         assert_eq!(win.get_property("opaqueBody").to_js_string(), "");
         assert_eq!(win.get_property("rejected").to_number(), 10.);
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn binary_blob_roundtrip_preserves_parts_offsets_slices_and_consumption() {
+    let mut page = crate::WebView::new(320, 200);
+    page.set_url("https://example.test/");
+    page.set_html_no_js("<main>Blob</main>");
+    page.execute_js(&[String::from(r#"
+        const bytes = new Uint8Array([9, 255, 0, 7, 8]);
+        const file = new Blob([bytes.subarray(1,3), new DataView(bytes.buffer,3,1), "Ä"], {type:"Video/WebM"});
+        bytes[1] = 77;
+        const copy = new Blob([file.slice(0,-1), file.slice(-1)], {type:file.type});
+        const resp = new Response(copy);
+        resp.blob().then(b => {
+            console.log(b instanceof Blob, b.size, b.type, resp.bodyUsed);
+            b.arrayBuffer().then(a => {
+                const v = new Uint8Array(a);
+                console.log(v[0], v[1], v[2], v[3], v[4]);
+                v[0] = 99;
+                b.arrayBuffer().then(c => console.log("copy", new Uint8Array(c)[0]));
+            });
+        });
+        resp.blob().catch(() => console.log("consumed"));
+        file.slice(3,4).text().then(v => console.log("lossy", v));
+    "#)]);
+    let log = page.js_console().join(" ");
+    for expected in ["true 5 video/webm true", "255 0 7 195 132", "copy 255", "consumed", "lossy �"] {
+        assert!(log.contains(expected), "{log}");
     }
 }

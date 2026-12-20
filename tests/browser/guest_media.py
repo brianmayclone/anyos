@@ -87,7 +87,7 @@ def check_audio(path, seek, stall, volume, silent_autoplay):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen, blob):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -163,6 +163,12 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         load('audio/webm; codecs="opus"', '/audio.webm');
                     });
                     </script>"""
+                    if blob:
+                        body = body.replace(b"r => r.arrayBuffer()", b"""r => r.blob().then(file => {
+                            if (!(file instanceof Blob) || !file.size) throw Error("missing binary Blob");
+                            const half = Math.floor(file.size / 2);
+                            return new Blob([file.slice(0, half), file.slice(half)]).arrayBuffer();
+                        })""")
                     if progressive:
                         body = body.replace(b"r => r.arrayBuffer()", b"""r => {
                             const reader = r.body.getReader();
@@ -294,6 +300,7 @@ def main():
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
     parser.add_argument("--fullscreen", action="store_true", help="Exercise F11 and Escape during playback")
+    parser.add_argument("--blob", action="store_true", help="Append tracks after a binary Blob round-trip")
     parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
     parser.add_argument("--progressive", action="store_true",
                         help="Withhold the last 20 percent of each track until playback advances")
@@ -308,6 +315,9 @@ def main():
     parser.add_argument("--page-fullscreen", action="store_true",
                         help="Enter an already playing video through a trusted DOM click")
     args = parser.parse_args()
+    if args.blob and (args.progressive or args.stall):
+        parser.error("--blob reads complete responses")
+    args.mse |= args.blob
     args.fullscreen |= args.page_fullscreen
     if args.silent_autoplay and any((args.volume, args.fullscreen, args.seek, args.stall,
                                      args.mse, args.late_end, args.progressive)):
@@ -327,7 +337,7 @@ def main():
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
                              args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
-                             args.page_fullscreen)
+                             args.page_fullscreen, args.blob)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}

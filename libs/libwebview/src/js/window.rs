@@ -3116,138 +3116,69 @@ fn win_abort_controller(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     ctrl
 }
 
-fn win_blob(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let parts = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let opts = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let typ = blob_type_from_options(&opts);
-    let text = collect_blob_parts(&parts);
-    make_blob_object(text, typ)
+fn win_blob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let typ = args.get(1).map(|opts| opts.get_property("type"))
+        .filter(|t| !t.is_undefined()).map(|t| t.to_js_string()).unwrap_or_default();
+    let mut bytes = Vec::new();
+    if let Some(JsValue::Array(parts)) = args.first() {
+        let parts = parts.borrow();
+        for index in 0..parts.len() {
+            let part = parts.elements.get(&index).unwrap_or(&JsValue::Undefined);
+            if let Some(data) = blob_data(part) {
+                bytes.extend_from_slice(&data.borrow());
+            } else if let Some(data) = super::http::buffer_bytes(part) {
+                bytes.extend_from_slice(&data);
+            } else {
+                bytes.extend_from_slice(part.to_js_string().as_bytes());
+            }
+        }
+    }
+    make_blob_object(vm, bytes, typ)
 }
 
-fn blob_type_from_options(opts: &JsValue) -> String {
-    if opts.is_nullish() {
-        return String::new();
+pub(super) fn blob_data(value: &JsValue) -> Option<Rc<RefCell<Vec<u8>>>> {
+    let JsValue::Object(obj) = value else { return None };
+    obj.borrow().tagged_bytes("__blob__")
+}
+
+pub(super) fn make_blob_object(vm: &mut Vm, bytes: Vec<u8>, mut typ: String) -> JsValue {
+    if !typ.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        typ.clear();
     }
-    let type_value = opts.get_property("type");
-    if type_value.is_nullish() {
-        return String::new();
-    }
-    let mut typ = type_value.to_js_string();
     typ.make_ascii_lowercase();
-    typ
-}
-
-fn collect_blob_parts(parts: &JsValue) -> String {
-    let mut text = String::new();
-    if let JsValue::Array(arr) = parts {
-        let arr = arr.borrow();
-        for idx in 0..arr.len() {
-            if let Some(part) = arr.elements.get(&idx) {
-                text.push_str(&blob_part_to_text(part));
-            }
-        }
+    let size = bytes.len();
+    let mut obj = JsObject::with_tagged_bytes("__blob__", bytes);
+    if let JsValue::Function(ctor) = vm.get_global("Blob") {
+        obj.prototype = ctor.borrow().prototype.clone();
     }
-    text
-}
-
-fn blob_part_to_text(part: &JsValue) -> String {
-    if let JsValue::String(text) = part.get_property("__blobText") {
-        return text;
-    }
-
-    if let Some(buf) = libjs::vm::native_typed_array::get_buffer(part) {
-        let bytes = buf.borrow();
-        return string_from_utf8_bytes(&bytes);
-    }
-
-    if let JsValue::Array(arr) = part {
-        let arr = arr.borrow();
-        let byte_length = part.get_property("byteLength");
-        if let JsValue::Number(n) = byte_length {
-            let byte_len = n.max(0.0) as usize;
-            if byte_len == arr.len() {
-                let mut bytes = Vec::new();
-                for idx in 0..byte_len {
-                    if let Some(JsValue::Number(byte)) = arr.elements.get(&idx) {
-                        bytes.push(byte.clamp(0.0, 255.0) as u8);
-                    } else {
-                        bytes.clear();
-                        break;
-                    }
-                }
-                if bytes.len() == byte_len {
-                    return string_from_utf8_bytes(&bytes);
-                }
-            }
-        }
-    }
-
-    part.to_js_string()
-}
-
-fn string_from_utf8_bytes(bytes: &[u8]) -> String {
-    match core::str::from_utf8(bytes) {
-        Ok(text) => String::from(text),
-        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
-    }
-}
-
-fn make_blob_object(text: String, typ: String) -> JsValue {
-    let size = text.as_bytes().len();
-    let blob = JsValue::new_object();
-    if let JsValue::Object(obj) = &blob {
-        obj.borrow_mut().internal_tag = Some(String::from("__blob__"));
-    }
-    blob.set_property(String::from("size"), JsValue::Number(size as f64));
-    blob.set_property(String::from("type"), JsValue::String(typ));
-    blob.set_hidden_property(String::from("__blobText"), JsValue::String(text));
-    blob.set_property(String::from("text"), native_fn("text", win_blob_text));
-    blob.set_property(
-        String::from("arrayBuffer"),
-        native_fn("arrayBuffer", win_blob_array_buffer),
-    );
-    blob.set_property(String::from("slice"), native_fn("slice", win_blob_slice));
-    blob
-}
-
-fn current_blob_text(vm: &Vm) -> String {
-    if let JsValue::String(text) = vm.current_this.get_property("__blobText") {
-        text
-    } else {
-        String::new()
-    }
+    obj.set("size".into(), JsValue::Number(size as f64));
+    obj.set("type".into(), JsValue::String(typ));
+    obj.set("text".into(), native_fn("text", win_blob_text));
+    obj.set("arrayBuffer".into(), native_fn("arrayBuffer", win_blob_array_buffer));
+    obj.set("slice".into(), native_fn("slice", win_blob_slice));
+    JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
 fn win_blob_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::String(current_blob_text(vm)))
+    let data = blob_data(&vm.current_this).unwrap_or_default();
+    let bytes = data.borrow();
+    let text = String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes));
+    promise_resolve_value(vm, JsValue::String(text.into_owned()))
 }
 
 fn win_blob_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let text = current_blob_text(vm);
-    let buf = libjs::vm::native_typed_array::create_arraybuffer(vm, text.as_bytes().len());
-    if let Some(bytes) = libjs::vm::native_typed_array::get_buffer(&buf) {
-        bytes.borrow_mut().copy_from_slice(text.as_bytes());
-    }
-    promise_resolve_value(vm, buf)
+    let data = blob_data(&vm.current_this).unwrap_or_default();
+    let copy = fetch::snapshot_buffer(vm, &data.borrow());
+    promise_resolve_value(vm, copy)
 }
 
 fn win_blob_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let text = current_blob_text(vm);
-    let len = text.len();
-    let start = blob_slice_index(args.first(), len, 0);
-    let end = blob_slice_index(args.get(1), len, len);
-    let content_type = args
-        .get(2)
-        .map(|v| v.to_js_string())
-        .unwrap_or_else(String::new);
-    let begin = byte_boundary_at_or_after(&text, start.min(len));
-    let finish = byte_boundary_at_or_after(&text, end.min(len));
-    let sliced = if finish > begin {
-        String::from(&text[begin..finish])
-    } else {
-        String::new()
-    };
-    make_blob_object(sliced, content_type)
+    let data = blob_data(&vm.current_this).unwrap_or_default();
+    let bytes = data.borrow();
+    let start = blob_slice_index(args.first(), bytes.len(), 0);
+    let end = blob_slice_index(args.get(1), bytes.len(), bytes.len());
+    let typ = args.get(2).filter(|v| !v.is_undefined()).map(JsValue::to_js_string).unwrap_or_default();
+    make_blob_object(vm, bytes[start..end.max(start)].to_vec(), typ)
 }
 
 fn blob_slice_index(value: Option<&JsValue>, len: usize, default: usize) -> usize {
@@ -3258,23 +3189,11 @@ fn blob_slice_index(value: Option<&JsValue>, len: usize, default: usize) -> usiz
         return default;
     }
     let n = value.to_number();
-    if !n.is_finite() {
-        return 0;
-    }
-    if n < 0.0 {
-        let from_end = len as isize + n as isize;
-        from_end.max(0) as usize
+    if n <= -1.0 {
+        len.saturating_sub((-n) as usize)
     } else {
         (n as usize).min(len)
     }
-}
-
-fn byte_boundary_at_or_after(text: &str, mut idx: usize) -> usize {
-    idx = idx.min(text.len());
-    while idx < text.len() && !text.is_char_boundary(idx) {
-        idx += 1;
-    }
-    idx
 }
 
 fn win_url_create_object_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {

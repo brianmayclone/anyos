@@ -319,6 +319,20 @@ fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
     Ok(())
 }
 
+fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Err(rejected) = consume_response(vm) {
+        return rejected;
+    }
+    let bytes = http::Body::from_js(&vm.current_this.get_property("__body")).bytes;
+    let mime = vm.current_this.get_property("headers").get_property("_headers").get_property("content-type");
+    let typ = match mime {
+        JsValue::String(s) if s.contains('/') => s,
+        _ => String::new(),
+    };
+    let blob = super::window::make_blob_object(vm, bytes, typ);
+    wrap_promise_resolve(vm, blob)
+}
+
 fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Err(rejected) = consume_response(vm) {
         return rejected;
@@ -343,17 +357,22 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         200.0
     };
     let status_text = request_property_string(&init, "statusText", "");
-    let bytes = (!body.is_nullish()).then(|| http::Body::from_js(&body).bytes);
+    let snapshot = (!body.is_nullish()).then(|| http::Body::from_js(&body));
+    let bytes = snapshot.as_ref().map(|b| b.bytes.as_slice());
     let resp = make_response(_vm, status, &status_text, "", bytes.as_deref());
     let headers_init = if let JsValue::Object(_) = &init {
         init.get_property("headers")
     } else {
         JsValue::Undefined
     };
-    resp.set_property(
-        String::from("headers"),
-        native_headers_ctor(_vm, &[headers_init]),
-    );
+    let headers = native_headers_ctor(_vm, &[headers_init]);
+    let fields = headers.get_property("_headers");
+    if let Some(mime) = snapshot.and_then(|body| body.content_type)
+        .filter(|_| fields.get_property("content-type").is_undefined())
+    {
+        append_header(&fields, "content-type".into(), mime);
+    }
+    resp.set_property("headers".into(), headers);
     resp
 }
 
@@ -421,7 +440,7 @@ fn make_response(vm: &mut Vm, status: f64, status_text: &str, url: &str, body: O
     // Body methods — return the stored __body wrapped in Promise.resolve.
     obj.set(String::from("text"), native_fn("text", resp_text));
     obj.set(String::from("json"), native_fn("json", resp_json));
-    obj.set(String::from("blob"), native_fn("blob", resp_text));
+    obj.set(String::from("blob"), native_fn("blob", body_blob));
     obj.set(
         String::from("arrayBuffer"),
         native_fn("arrayBuffer", body_array_buffer),

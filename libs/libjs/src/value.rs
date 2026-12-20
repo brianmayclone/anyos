@@ -589,6 +589,21 @@ impl JsObject {
         }
     }
 
+    /// Store native binary payloads outside the JavaScript property table.
+    pub fn with_tagged_bytes(tag: &str, bytes: Vec<u8>) -> Self {
+        let mut object = Self::with_tag(tag);
+        object.buffer_data = Some(Rc::new(RefCell::new(bytes)));
+        object
+    }
+
+    pub fn tagged_bytes(&self, tag: &str) -> Option<Rc<RefCell<Vec<u8>>>> {
+        if self.internal_tag.as_deref() == Some(tag) {
+            self.buffer_data.clone()
+        } else {
+            None
+        }
+    }
+
     pub fn with_tag(tag: &str) -> Self {
         JsObject {
             properties: BTreeMap::new(),
