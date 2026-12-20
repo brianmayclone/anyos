@@ -1175,6 +1175,7 @@ fn make_dataset(vm: &mut Vm, node_id: i64) -> JsValue {
 
 const INSTANCE_REFLECTED_PROPERTIES: &[&str] = &[
     "lang",
+    "dir",
     "className",
     "innerHTML",
     "outerHTML",
@@ -1277,6 +1278,17 @@ fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
+    if name == "dir" {
+        // Reflect the enumerated attribute, not the inherited CSS direction.
+        let raw = el_get_attribute(vm, &[JsValue::String(name)]);
+        if let JsValue::String(value) = raw {
+            let lower = value.to_ascii_lowercase();
+            if matches!(lower.as_str(), "ltr" | "rtl" | "auto") {
+                return JsValue::String(lower);
+            }
+        }
+        return JsValue::String(String::new());
+    }
     if name == "noModule" {
         return el_has_attribute(vm, &[JsValue::String("nomodule".into())]);
     }
@@ -1339,7 +1351,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name == "className" {
         return el_set_attribute(vm, &[JsValue::String("class".into()), value]);
     }
-    if name == "id" {
+    if name == "id" || name == "dir" {
         return el_set_attribute(vm, &[JsValue::String(name), value]);
     }
     if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
@@ -1717,6 +1729,13 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let name = arg_string(args, 0);
+    if name.eq_ignore_ascii_case("dir") {
+        let pending = vm.current_this.get_property("__dirAttribute");
+        if !pending.is_undefined() {
+            return pending;
+        }
+        return read_attribute(vm, nid, "dir");
+    }
     if name.eq_ignore_ascii_case("hidden") {
         let pending = vm.current_this.get_property("__hiddenAttribute");
         if !pending.is_undefined() { return pending; }
@@ -1780,6 +1799,10 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::String(value.clone()));
+    }
+    if name.eq_ignore_ascii_case("dir") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::String(value.clone()));
     }
     if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
@@ -2589,6 +2612,9 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
         cache_id(&vm.current_this, JsValue::Null);
+    } else if name.eq_ignore_ascii_case("dir") {
+        name.make_ascii_lowercase();
+        vm.current_this.set_hidden_property("__dirAttribute".into(), JsValue::Null);
     } else if name.eq_ignore_ascii_case("hidden") {
         name.make_ascii_lowercase();
         vm.current_this.set_hidden_property("__hiddenAttribute".into(), JsValue::Null);
@@ -5744,6 +5770,37 @@ fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         native_fn("addColorStop", ctx_noop),
     );
     grad
+}
+
+#[cfg(all(test, feature = "host"))]
+mod direction_tests {
+    use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn search_input_direction_reflects_only_known_local_values() {
+        let mut dom = html::parse(
+            r#"<html dir="rtl"><body><input id="q" type="search"><textarea dir="Auto"></textarea>"#,
+        );
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const q = document.getElementById("q");
+            const r = [q.dir.length, document.querySelector("textarea").dir];
+            q.dir = "RTL";
+            r.push(q.dir, q.getAttribute("dir"));
+            q.setAttribute("DIR", "other");
+            r.push(q.dir, q.getAttribute("dir"));
+            q.setAttribute("dir", " LTR ");
+            r.push(q.dir);
+            q.removeAttribute("dir");
+            r.push(q.dir, q.hasAttribute("dir"));
+            window.values = r.join("/");
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(
+            runtime.eval_with_dom("window.values", &dom).to_js_string(),
+            "0/auto/rtl/RTL//other///false"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "host"))]

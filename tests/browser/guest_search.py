@@ -51,6 +51,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/scripts":
             status = 200
             body = b"""<!doctype html><head></head><body><script>
+                const input = document.createElement('input');
+                const missing = input.dir.length === 0;
+                input.dir = 'RTL';
+                if (missing && input.dir === 'rtl' && input.getAttribute('dir') === 'RTL')
+                    console.log('DIRECTION_REFLECTED');
                 window.runs = 0;
                 let good = document.createElement('script');
                 let bad = document.createElement('script');
@@ -244,6 +249,8 @@ def exercise(args):
                 mouse((395, 73), "left-down", "left-up")
                 guest.key("ctrl-a")
                 enter(guest, f"http://10.0.2.2:{server.server_port}/scripts")
+                guest.wait(rb"DIRECTION_REFLECTED", 10)
+                print("PASS input.dir defaults to an empty string and reflects known values")
                 guest.wait(rb"SCRIPT_LOADED_ONCE", 10)
                 guest.wait(rb"SCRIPT_MIME_REFUSED", 10)
                 scripts = [p for p in server.requests if p.endswith(".js")]
