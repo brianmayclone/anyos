@@ -31,6 +31,49 @@ pub const GET2: u32 = 13;
 pub const PUT2: u32 = 14;
 pub const CREATE_BLOB: u32 = 18;
 
+/// A vtest v0 display download is sent immediately after its fence reply.
+/// Keep the pixels in the DMA destination through partial stream writes.
+#[derive(Default)]
+pub struct DisplayReply {
+    pixels: alloc::vec::Vec<u8>,
+    waiting: bool,
+    offset: usize,
+}
+
+impl DisplayReply {
+    pub fn prepare(&mut self, size: usize, packed: bool) -> &mut [u8] {
+        // A packed DMA overwrites every byte. Never reuse padding from a
+        // previous frame when copying rows with a different pitch.
+        if !packed {
+            self.pixels.clear();
+        }
+        self.pixels.resize(size, 0);
+        self.offset = 0;
+        self.waiting = true;
+        &mut self.pixels
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub fn release(&mut self) {
+        self.waiting = false;
+    }
+
+    pub fn remaining(&self) -> &[u8] {
+        if self.waiting {
+            &[]
+        } else {
+            &self.pixels[self.offset..]
+        }
+    }
+
+    pub fn advance(&mut self, n: usize) {
+        self.offset += n;
+    }
+}
+
 pub struct Caps {
     pub legacy: [u32; 77],
     pub storage: bool,

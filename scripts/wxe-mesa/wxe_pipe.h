@@ -24,6 +24,7 @@ static int xfer(bool sending, void *buf, int size)
    struct ring *r = sending ? &pipe_state->send : &pipe_state->recv;
    unsigned done = 0;
    DWORD stalled = 0;
+   unsigned spins = 0;
    if (size < 0)
       return -1;
    while (done < (unsigned)size) {
@@ -36,6 +37,14 @@ static int xfer(bool sending, void *buf, int size)
       n = MIN2(n, sizeof(r->bytes) - pos);
       n = MIN2(n, size - done);
       if (!n) {
+         // The producer often publishes the next chunk on a second CPU
+         // while this thread reads the previous one. Bound the short
+         // handoff spin, then yield and enforce the usual stall timeout.
+         if (!sending && spins++ < 250) {
+            __builtin_ia32_pause();
+            continue;
+         }
+         spins = 0;
          DWORD now = GetTickCount();
          if (!stalled)
             stalled = now;
@@ -45,10 +54,14 @@ static int xfer(bool sending, void *buf, int size)
          continue;
       }
       stalled = 0;
+      spins = 0;
       if (sending) {
          memcpy(&r->bytes[pos], (char *)buf + done, n);
          __atomic_store_n(&r->head, h + n, __ATOMIC_RELEASE);
       } else {
+         // Return space as each chunk is consumed, including when a full
+         // display target is received in a single virgl_block_read call.
+         n = MIN2(n, 64 * 1024);
          memcpy((char *)buf + done, &r->bytes[pos], n);
          __atomic_store_n(&r->tail, t + n, __ATOMIC_RELEASE);
       }

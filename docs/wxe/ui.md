@@ -150,8 +150,13 @@ through [the common VirGL decoder](../../libs/libvirpipe/src/lib.rs).
 It validates framing, relocates resource handles and submits through the
 native anyOS 3D API. Shared file descriptors and persistent mappings are
 disabled on this transport. Window formats are limited to BGRA/BGRX8.
-Presentation uses a readback followed by a GDI copy. A lost connection
-after context creation is fatal to the provider.
+Presentation reads pixels into a reusable native buffer. The vtest fence
+reply precedes the pixels even on partial writes. The producer and consumer
+publish progress in chunks of up to 64 KiB so they can work concurrently.
+Packed rows go directly to the Mesa display target. GDI copies unscaled
+32-bit rows to the clipped destination and retains their coverage bytes.
+Padded transfers and format conversion still use the corresponding row or
+pixel paths. A lost connection after context creation is fatal to the provider.
 
 Check the renderer printed by the WGL probe. Expect `virgl` and the physical
 GPU name on a hardware-backed host. Without an isolated context the provider

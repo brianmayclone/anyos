@@ -257,6 +257,16 @@
 -      vws->protocol_version = virgl_vtest_negotiate_version(vws, 2);
 -   }
 
+@@ -530,2 +369,9 @@
+
++   /* Pack complete rows directly into the display target. Preserve the
++    * existing row staging for padded or partial rectangles. */
++   if (hblocks > 0 && stride == util_format_get_stride(format, box->width) &&
++       (uint64_t)hblocks * stride == data_size && data_size <= INT_MAX) {
++      virgl_block_read(vws->sock_fd, data, data_size);
++      return 0;
++   }
+    line = malloc(stride);
 --- a/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
 +++ b/src/gallium/winsys/virgl/vtest/virgl_vtest_winsys.c
 @@ -30,3 +30,3 @@

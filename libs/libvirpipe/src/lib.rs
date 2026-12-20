@@ -63,7 +63,7 @@ struct Client<T> {
     output: Vec<u8>,
     sent: usize,
     stalls: u8,
-    front: Vec<u8>,
+    front: DisplayReply,
     inline: InlineUpload,
     upload: Vec<u8>,
 }
@@ -211,7 +211,7 @@ impl<T: Stream> Client<T> {
             output: Vec::new(),
             sent: 0,
             stalls: 0,
-            front: Vec::new(),
+            front: DisplayReply::default(),
             inline: InlineUpload::new(submit_words),
             upload: Vec::new(),
         }
@@ -221,15 +221,25 @@ impl<T: Stream> Client<T> {
         let mut busy = false;
         for _ in 0..64 {
             let client = &self.client;
-            if self.sent < self.output.len() {
-                let written = client.write(&self.output[self.sent..]);
+            let header = self.sent < self.output.len();
+            let reply = if header {
+                &self.output[self.sent..]
+            } else {
+                self.front.remaining()
+            };
+            if !reply.is_empty() {
+                let written = client.write(reply);
                 if written == -11 || written == -4 {
                     break;
                 }
-                if written <= 0 {
+                if written <= 0 || written as usize > reply.len() {
                     return Err("Mesa write failed");
                 }
-                self.sent += written as usize;
+                if header {
+                    self.sent += written as usize;
+                } else {
+                    self.front.advance(written as usize);
+                }
                 busy = true;
                 continue;
             }
@@ -278,7 +288,7 @@ impl<T: Stream> Client<T> {
                 }
                 if read == 0 {
                     self.closed = true;
-                    if !self.input.is_empty() || !self.front.is_empty() || self.blob.is_some() {
+                    if !self.input.is_empty() || self.front.waiting() || self.blob.is_some() {
                         return Err("truncated Mesa stream");
                     }
                     break;
@@ -290,7 +300,10 @@ impl<T: Stream> Client<T> {
         if busy {
             self.stalls = 0;
         }
-        if !busy && self.sent < self.output.len() && self.stalls < 4 {
+        if !busy
+            && (self.sent < self.output.len() || !self.front.remaining().is_empty())
+            && self.stalls < 4
+        {
             self.stalls += 1;
             // A full pipe means the peer must run before the next write.
             anyos_std::process::yield_cpu();
@@ -303,7 +316,7 @@ impl<T: Stream> Client<T> {
         if !self.initialized && op != INIT {
             return Err("expected Mesa handshake");
         }
-        if !self.front.is_empty() && op != WAIT {
+        if self.front.waiting() && op != WAIT {
             return Err("expected front-buffer fence");
         }
         if self.blob.is_some() && op != CREATE_BLOB {
@@ -336,7 +349,7 @@ impl<T: Stream> Client<T> {
                     gpu::gpu_3d_sync();
                 }
                 append(&mut self.output, &[1, WAIT, 0]);
-                self.output.append(&mut self.front);
+                self.front.release();
             }
             CREATE | CREATE2 if self.shared == (op == CREATE2) => {
                 let bytes = words.get(10).copied().unwrap_or(0);
@@ -516,11 +529,7 @@ impl<T: Stream> Client<T> {
             }
         } else {
             self.transfer(GET, &args, &[])?;
-            let bytes = if self.front.is_empty() {
-                &mut self.output
-            } else {
-                &mut self.front
-            };
+            let bytes = &mut self.output;
             if bytes.len() != size as usize {
                 return Err("unexpected shared download size");
             }
@@ -626,14 +635,14 @@ impl<T: Stream> Client<T> {
         }
         // Mesa waits for the display fence before it reads the image.
         let scanout = op == GET && res.bind & ((1 << 7) | (1 << 18)) != 0 && full;
-        let result = if scanout {
-            &mut self.front
+        let result = if scanout && !self.shared {
+            self.front.prepare(size as usize, packed)
         } else {
-            &mut self.output
+            if op == GET {
+                self.output.resize(size as usize, 0);
+            }
+            self.output.as_mut_slice()
         };
-        if op == GET {
-            result.resize(size as usize, 0);
-        }
         if packed {
             let rc = if op == GET {
                 gpu::gpu_3d_surface_dma_read(res.id, result, w, h)

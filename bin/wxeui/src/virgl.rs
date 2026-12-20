@@ -42,7 +42,9 @@ impl Stream for Pipe<'_> {
             return -11;
         }
         let offset = head as usize % SIZE;
-        let n = (SIZE - used).min(data.len()).min(SIZE - offset);
+        // Publish display data in chunks so the PE can start consuming
+        // one while the producer copies the next into the same ring.
+        let n = (SIZE - used).min(data.len()).min(SIZE - offset).min(64 * 1024);
         unsafe {
             core::ptr::copy_nonoverlapping(data.as_ptr(), ring.bytes[offset].as_ptr(), n);
         }

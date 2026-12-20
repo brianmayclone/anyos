@@ -11,6 +11,27 @@ fn bytes(data: &[u32]) -> Vec<u8> {
 }
 
 #[test]
+fn display_download_waits_for_fence_and_preserves_partial_writes() {
+    let mut reply = DisplayReply::default();
+    assert!(!reply.waiting() && reply.remaining().is_empty());
+    reply.prepare(6, true).copy_from_slice(b"pixels");
+    assert!(reply.waiting() && reply.remaining().is_empty());
+    reply.release();
+    assert_eq!(reply.remaining(), b"pixels");
+    reply.advance(2);
+    assert_eq!(reply.remaining(), b"xels");
+    reply.advance(4);
+    assert!(reply.remaining().is_empty());
+    // A non-display wait must not resend a previous frame.
+    reply.release();
+    assert!(reply.remaining().is_empty());
+    let cropped = reply.prepare(5, false);
+    cropped[..3].copy_from_slice(b"RGB");
+    reply.release();
+    assert_eq!(reply.remaining(), b"RGB\0\0");
+}
+
+#[test]
 fn partial_name_and_coalesced_requests() {
     let mut name = bytes(&[5, INIT]);
     name.extend_from_slice(b"test\0");
