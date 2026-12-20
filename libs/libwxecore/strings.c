@@ -860,6 +860,32 @@ EXPORT int _wstat64(const Unit *path, Stat64 *out) {
 // Use the calling thread's LC_CTYPE, independent of the process ANSI page.
 // Win64 wchar_t holds one UTF-16 unit, so mbtowc cannot return a surrogate pair.
 IMPORT int ___mb_cur_max_func(void);
+// A byte converts only if it encodes one complete LC_CTYPE character.
+// The C locale uses a single byte. UTF-8 only has ASCII single-byte units.
+EXPORT Unit btowc(int byte) {
+    if (byte == -1) return 0xffff;
+    unsigned char c = (unsigned char)byte;
+    return c < 128 || ___mb_cur_max_func() == 1 ? c : 0xffff;
+}
+EXPORT int wctob(Unit ch) {
+    return ch < 128 || (ch <= 255 && ___mb_cur_max_func() == 1) ? (int)ch : -1;
+}
+
+EXPORT Unit wctype(const char *name) {
+    static const struct { const char *name; Unit mask; } classes[] = {
+        {"alnum", 0x107}, {"alpha", 0x103}, {"blank", 0x40}, {"cntrl", 0x20},
+        {"digit", 4}, {"graph", 0x117}, {"lower", 2}, {"print", 0x157},
+        {"punct", 0x10}, {"space", 8}, {"upper", 1}, {"xdigit", 0x80},
+    };
+    if (!name) return 0;
+    for (unsigned i = 0; i < sizeof classes / sizeof classes[0]; i++) {
+        const char *s = name, *t = classes[i].name;
+        while (*s && *s == *t) { ++s; ++t; }
+        if (*s == *t) return classes[i].mask;
+    }
+    return 0;
+}
+
 static int invalid_sequence(void) {
     *_errno() = 42; // EILSEQ
     return -1;

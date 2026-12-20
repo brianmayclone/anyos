@@ -66,3 +66,30 @@ static int test_legacy_msvcrt(HANDLE lib) {
            buf[0] == 'G' && buf[1] == 'L' && buf[2] == ':' && buf[3] == '1' &&
            buf[4] == '3' && buf[5] == '!' && render(buf, 4, "%s:%d", args) == -1;
 }
+
+// C++ locale facets in MinGW providers initialize single-byte conversion
+// tables before creating the first GPU device.
+static int test_graphics_ctype(HANDLE crt) {
+    HANDLE convert = LoadLibraryA("api-ms-win-crt-convert-l1-1-0.dll");
+    HANDLE strings = LoadLibraryA("api-ms-win-crt-string-l1-1-0.dll");
+    HANDLE priv = LoadLibraryA("api-ms-win-crt-private-l1-1-0.dll");
+    HANDLE io = LoadLibraryA("api-ms-win-crt-stdio-l1-1-0.dll");
+    const char *(*locale)(unsigned, const char *) = GetProcAddress(crt, "setlocale");
+    Unit (*wide)(int) = GetProcAddress(convert, "btowc");
+    int (*byte)(Unit) = GetProcAddress(convert, "wctob");
+    Unit (*mask)(const char *) = GetProcAddress(strings, "wctype");
+    const char *(*find)(const char *, int) = GetProcAddress(priv, "strchr");
+    const void *(*scan)(const void *, int, size_t) = GetProcAddress(priv, "memchr");
+    int (*fd)(void *) = GetProcAddress(io, "_fileno");
+    void *(*stream)(unsigned) = GetProcAddress(LoadLibraryA("ucrtbase.dll"), "__acrt_iob_func");
+    const char sample[] = "X:\0Y";
+    if (!locale || !wide || !byte || !mask || !find || !scan || !fd || !stream ||
+        find(sample, ':') != sample + 1 || find(sample, 'Y') ||
+        scan(sample, 'Y', 4) != sample + 3 || fd(stream(2)) != 2 ||
+        mask("upper") != 1 || mask("alnum") != 0x107 || mask("other") ||
+        !locale(0, "C") || wide(-1) != 0xffff || byte(0xffff) != -1) return 0;
+    for (int i = 0; i < 256; ++i)
+        if (wide(i) != i || byte(i) != i) return 0;
+    return locale(0, ".utf8") && wide('A') == 'A' && byte('x') == 'x' &&
+        wide(0xc3) == 0xffff && byte(0xc4) == -1 && locale(0, "C");
+}

@@ -380,6 +380,7 @@ void mainCRTStartup(void) {
 
   HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
   if (!test_legacy_msvcrt(crtlib)) ExitProcess(2546);
+  if (!test_graphics_ctype(crtlib)) ExitProcess(2547);
   unsigned short (*upcase)(unsigned short) = GetProcAddress(ntlib, "RtlUpcaseUnicodeChar");
   if (!upcase || upcase(0xfc) != 0xdc || upcase(0xd800) != 0xd800) ExitProcess(109);
   DWORD (*begin)(HANDLE *, DWORD, HANDLE *) = GetProcAddress(ntlib, "RtlRunOnceBeginInitialize");
