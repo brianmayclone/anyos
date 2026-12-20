@@ -113,6 +113,41 @@ static void options(Handle client) {
         ExitProcess(69);
 }
 #ifndef _M_IX86
+API U GetAdaptersAddresses(U, U, void *, void *, U *);
+static void adapters(void) {
+    U n = 0;
+    Handle buffer[256];
+    buffer[0] = 123;
+    if (GetAdaptersAddresses(2, 0, 0, 0, &n) != 111 || n < 448 || n > sizeof buffer ||
+        GetAdaptersAddresses(2, 0, 0, buffer, 0) != 87 ||
+        GetAdaptersAddresses(1, 0, 0, buffer, &n) != 87 ||
+        GetAdaptersAddresses(2, 0, buffer, buffer, &n) != 87)
+        ExitProcess(85);
+    U short_len = n - 1;
+    if (GetAdaptersAddresses(0, 0, 0, buffer, &short_len) != 111 ||
+        short_len != n || buffer[0] != 123 ||
+        GetAdaptersAddresses(0, 0x90, 0, buffer, &n))
+        ExitProcess(86);
+    uintptr_t base = (uintptr_t)buffer, end = base + n;
+    if ((U)buffer[0] != 448 || !(buffer[0] >> 32) || buffer[1] ||
+        !buffer[2] || !buffer[8] || !buffer[9] || (U)buffer[11] != 6 ||
+        !(buffer[11] >> 32 & 0x80) || buffer[12] >> 32 != 6 || (U)buffer[13] != 1)
+        ExitProcess(87);
+    // Inspect unicast, DNS, prefix and gateway via their SDK offsets.
+    unsigned offsets[] = {3, 6, 22, 26};
+    for (unsigned i = 0; i < 4; ++i) {
+        Handle address = buffer[offsets[i]];
+        if (address < base || address > end - 32) ExitProcess(88);
+        Handle *node = (Handle *)address;
+        if (node[1] || node[2] < base || node[2] > end - 16 || (U)node[3] != 16)
+            ExitProcess(89);
+        Address *ip = (Address *)node[2];
+        if (ip->family != 2 || ip->port || !ip->address) ExitProcess(90);
+    }
+    if (GetAdaptersAddresses(2, 0x29, 0, buffer, &n) ||
+        buffer[3] || buffer[6] || buffer[9] || buffer[22] || buffer[26])
+        ExitProcess(91);
+}
 API int AcceptEx(Handle, Handle, void *, U, U, U, U *, Handle *);
 API void GetAcceptExSockaddrs(void *, U, U, U, Address **, int *, Address **, int *);
 static Handle accept_into(Handle server, Handle client, Handle event, Handle *ov, Address *addr) {
@@ -201,6 +236,8 @@ void mainCRTStartup(void) {
         ExitProcess(1);
 #ifdef _M_IX86
     test_ansi_lookup();
+#else
+    adapters();
 #endif
     exchange(2);
     exchange(1);

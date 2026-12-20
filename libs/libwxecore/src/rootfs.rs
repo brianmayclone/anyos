@@ -1292,6 +1292,7 @@ kernel32.dll!WxeLicenseStart=win32:license:start
 kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
 kernel32.dll!WxeNetworkInfo=win32:net:info
+iphlpapi.dll!GetAdaptersAddresses=forward:wxegdi.dll!GetAdaptersAddresses
 iphlpapi.dll!GetAdaptersInfo=forward:wxegdi.dll!GetAdaptersInfo
 xmllite.dll!CreateXmlReader=forward:wxegdi.dll!CreateXmlReader
 xmllite.dll!CreateXmlReaderInputWithEncodingName=forward:wxegdi.dll!CreateXmlReaderInputWithEncodingName

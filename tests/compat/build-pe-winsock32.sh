@@ -43,7 +43,9 @@ if [[ ${2:-} == x64 || ${2:-} == x64-legacy ]]; then
     link=x64
     printf '%s\n' 'LIBRARY MSWSOCK.dll' EXPORTS AcceptEx GetAcceptExSockaddrs >"$work/mswsock.def"
     llvm-dlltool -m "$machine" -d "$work/mswsock.def" -l "$work/mswsock.lib"
-    extra+=("$work/mswsock.lib")
+    printf '%s\n' 'LIBRARY IPHLPAPI.dll' EXPORTS GetAdaptersAddresses >"$work/iphelper.def"
+    llvm-dlltool -m "$machine" -d "$work/iphelper.def" -l "$work/iphelper.lib"
+    extra+=("$work/mswsock.lib" "$work/iphelper.lib")
     sed -i -E 's/([[:alnum:]_])@[0-9]+/\1/g' "$work"/*.def
 fi
 if [[ ${2:-} == x64-legacy ]]; then
