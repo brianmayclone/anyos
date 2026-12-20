@@ -83,7 +83,7 @@ typedef struct {
     Object base;
     Surface *dxgi;
     uint64_t cache_limit;
-    int surface_domain;
+    int surface_domain, wic_domain;
 } Device;
 // Explicit ID2D1Device instances each own a domain. Legacy DXGI render
 // targets instead share resources on the same underlying Direct3D device.
@@ -480,6 +480,7 @@ static Hr bind_context_image(Factory *f, Surface *owner, Target *image, Target *
     if (!hr) {
         image->base.methods = bitmap_methods;
         device->surface_domain = image->surface != NULL;
+        device->wic_domain = image->wic != NULL;
         image->options = 3; // TARGET | CANNOT_DRAW
         image->device = device;
         hr = create_context(device, 0, out);
@@ -596,6 +597,18 @@ static Hr end_draw(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b
 static Hr flush(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b, 0); }
 
 static float unit(float x) { return x > 0 ? (x < 1 ? x : 1) : 0; }
+#ifdef WXE_GRAPHICS_STATS
+static void report_resource_domain(Target *t, Target *source) {
+    if (t->base.owner != source->base.owner) GFX_COUNT(GS_OTHER_FACTORY);
+    Device *a = t->device, *b = source->device;
+    if (!a || !b) GFX_COUNT(GS_DOMAIN_DC);
+    else if (a->wic_domain || b->wic_domain) GFX_COUNT(GS_DOMAIN_WIC);
+    else if (a->surface_domain || b->surface_domain) GFX_COUNT(GS_DOMAIN_SURFACE);
+    else GFX_COUNT(GS_DOMAIN_EXPLICIT);
+}
+#else
+#define report_resource_domain(t, source) ((void)0)
+#endif
 static int valid_brush(Target *t, Brush *b) {
     return b && b->base.methods == brush_methods &&
            (b->target == t || shared_device(b->target->device, t->device));

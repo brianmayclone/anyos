@@ -175,7 +175,10 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     if (!l || l->base.methods != dw_layout || (flags & ~15u)) { fail(t, BAD_ARG); return; }
     if (!valid_brush(t, b)) {
         GFX_COUNT(GS_BAD_TEXT_BRUSH);
-        if (b && b->base.methods == brush_methods) GFX_COUNT(GS_FOREIGN_BRUSH);
+        if (b && b->base.methods == brush_methods) {
+            GFX_COUNT(GS_FOREIGN_BRUSH);
+            report_resource_domain(t, b->target);
+        }
         fail(t, WRONG_DOMAIN);
         return;
     }

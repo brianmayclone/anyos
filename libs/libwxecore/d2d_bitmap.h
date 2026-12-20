@@ -207,6 +207,10 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             atlas = fx->values[0].v;
             GFX_COUNT(GS_ATLAS_INPUT);
         } else {
+            if (fx->type == &builtin[FX_FLOOD]) GFX_COUNT(GS_EFFECT_FLOOD);
+            if (fx->type == &builtin[FX_TILE]) GFX_COUNT(GS_EFFECT_TILE);
+            if (fx->type == &builtin[FX_TRANSFORM]) GFX_COUNT(GS_EFFECT_TRANSFORM);
+            if (!fx->type) GFX_COUNT(GS_EFFECT_CUSTOM);
             GFX_COUNT(fx->type == &builtin[FX_MATRIX] ? GS_OTHER_MATRIX :
                       fx->type == &builtin[FX_SCALE] ? GS_OTHER_SCALE : GS_OTHER_EFFECT);
             GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
@@ -217,7 +221,10 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     }
     if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
         GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
-        if (image && image->base.methods == bitmap_methods) GFX_COUNT(GS_FOREIGN_IMAGE);
+        if (image && image->base.methods == bitmap_methods) {
+            GFX_COUNT(GS_FOREIGN_IMAGE);
+            report_resource_domain(t, image);
+        }
         fail(t, WRONG_DOMAIN);
         return;
     }
