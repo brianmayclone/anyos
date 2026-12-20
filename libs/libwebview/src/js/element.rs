@@ -774,7 +774,10 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         for (name, attr) in [("required", "required"), ("readOnly", "readonly"), ("multiple", "multiple")] {
             obj.set(name.into(), JsValue::Bool(!read_attribute(vm, node_id, attr).is_null()));
         }
-        for name in ["placeholder", "min", "max", "step", "pattern", "accept", "autocomplete"] {
+        if matches!(tag_name.as_str(), "INPUT" | "TEXTAREA") {
+            install_reflected_accessors(&mut obj, &["placeholder"]);
+        }
+        for name in ["min", "max", "step", "pattern", "accept", "autocomplete"] {
             obj.set(name.into(), JsValue::String(attr_or_empty(vm, name)));
         }
         for (name, attr) in [("maxLength", "maxlength"), ("minLength", "minlength")] {
@@ -1327,6 +1330,12 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
+    if name == "placeholder" {
+        return match super::live_attribute(vm, this_node_id(vm), "placeholder") {
+            JsValue::String(text) => JsValue::String(text),
+            _ => JsValue::String(String::new()),
+        };
+    }
     if name == "dir" {
         // Reflect the enumerated attribute, not the inherited CSS direction.
         let raw = el_get_attribute(vm, &[JsValue::String(name)]);
@@ -1408,7 +1417,7 @@ fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     if name == "className" {
         return el_set_attribute(vm, &[JsValue::String("class".into()), value]);
     }
-    if name == "id" || name == "dir" {
+    if matches!(name.as_str(), "id" | "dir" | "placeholder") {
         return el_set_attribute(vm, &[JsValue::String(name), value]);
     }
     if matches!(name.as_str(), "data" | "nodeValue" | "textContent" | "innerText")
@@ -5822,8 +5831,31 @@ fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 #[cfg(all(test, feature = "host"))]
-mod direction_tests {
+mod input_attribute_tests {
     use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn placeholder_reads_pending_writes_and_removal() {
+        let mut dom = html::parse(r#"<input placeholder="Old"><textarea></textarea>"#);
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const input = document.querySelector("input");
+            const r = [input.placeholder];
+            input.placeholder = "Search";
+            r.push(input.getAttribute("placeholder"));
+            input.setAttribute("placeholder", "Type");
+            r.push(input.placeholder);
+            input.removeAttribute("placeholder");
+            r.push(input.placeholder.length);
+            document.querySelector("textarea").placeholder = "Notes";
+            window.values = r.join("/");
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(runtime.eval_with_dom(
+            "window.values + '/' + document.querySelector('textarea').getAttribute('placeholder')",
+            &dom,
+        ).to_js_string(), "Old/Search/Type/0/Notes");
+    }
 
     #[test]
     fn search_input_direction_reflects_only_known_local_values() {

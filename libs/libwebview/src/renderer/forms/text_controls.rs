@@ -29,6 +29,7 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_font_size(font_size);
+            ctrl.set_textfield_placeholder(bx.form_placeholder.as_deref().unwrap_or(""));
             if let Some(ref val) = bx.form_value {
                 let mut buf = [0u8; 8];
                 if ctrl.get_text(&mut buf) == 0 && !val.is_empty() {
