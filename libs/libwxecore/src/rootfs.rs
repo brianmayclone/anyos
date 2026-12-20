@@ -121,6 +121,8 @@ ncrypt.dll
 wsock32.dll
 imagehlp.dll
 mswsock.dll
+dbghelp.dll
+dhcpcsvc.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -1809,6 +1811,20 @@ ncrypt.dll!NCryptFreeObject=forward:wxegdi.dll!NCryptFreeObject
 ncrypt.dll!NCryptFreeBuffer=forward:wxegdi.dll!NCryptFreeBuffer
 mswsock.dll!AcceptEx=forward:ws2_32.dll!WxeAcceptEx
 mswsock.dll!GetAcceptExSockaddrs=forward:ws2_32.dll!WxeGetAcceptExSockaddrs
+dbghelp.dll!SymInitialize=forward:wxegdi.dll!SymInitialize
+dbghelp.dll!SymSetOptions=forward:wxegdi.dll!SymSetOptions
+dbghelp.dll!SymGetOptions=forward:wxegdi.dll!SymGetOptions
+dbghelp.dll!SymCleanup=forward:wxegdi.dll!SymCleanup
+dbghelp.dll!SymGetModuleBase64=forward:wxegdi.dll!SymGetModuleBase64
+dbghelp.dll!SymFromAddr=forward:wxegdi.dll!SymFromAddr
+dbghelp.dll!SymFunctionTableAccess64=forward:wxegdi.dll!SymFunctionTableAccess64
+dbghelp.dll!SymGetSearchPathW=forward:wxegdi.dll!SymGetSearchPathW
+dbghelp.dll!SymSetSearchPathW=forward:wxegdi.dll!SymSetSearchPathW
+dbghelp.dll!SymGetLineFromAddr64=forward:wxegdi.dll!SymGetLineFromAddr64
+dbghelp.dll!StackWalk64=forward:wxegdi.dll!StackWalk64
+dhcpcsvc.dll!DhcpCApiInitialize=forward:wxegdi.dll!DhcpCApiInitialize
+dhcpcsvc.dll!DhcpCApiCleanup=forward:wxegdi.dll!DhcpCApiCleanup
+dhcpcsvc.dll!DhcpRequestParams=forward:wxegdi.dll!DhcpRequestParams
 imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
@@ -3316,6 +3332,8 @@ const BASE_DLLS: &[&str] = &[
     "wsock32.dll",
     "imagehlp.dll",
     "mswsock.dll",
+    "dbghelp.dll",
+    "dhcpcsvc.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

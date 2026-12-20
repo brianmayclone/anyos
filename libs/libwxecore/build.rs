@@ -227,6 +227,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/directory_watch.h");
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");
+    println!("cargo:rerun-if-changed=dbghelp.h");
     println!("cargo:rerun-if-changed=cxxframe.h");
     println!("cargo:rerun-if-changed=rtti64.h");
     let gate = dir.join("exception64.obj");

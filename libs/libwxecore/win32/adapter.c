@@ -276,3 +276,88 @@ GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, 
     return 0;
 }
 #endif
+
+#ifndef _M_IX86
+// Win64 DHCP client queries share the same capability checks and live
+// interface as IP Helper. No persistent requests or outbound DHCPINFORM.
+typedef struct {
+    u32 flags, option, vendor;
+    unsigned char *data;
+    u32 size;
+} DhcpParameter;
+typedef struct {
+    u32 count;
+    DhcpParameter *parameters;
+} DhcpArray;
+_Static_assert(sizeof(DhcpParameter) == 32 && sizeof(DhcpArray) == 16, "DHCP API");
+static u32 dhcp_users;
+
+u32 WIN(DhcpCApiInitialize, 4) DhcpCApiInitialize(u32 *version) {
+    if (!version)
+        return 87;
+    *version = 1;
+    __atomic_add_fetch(&dhcp_users, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+void WIN(DhcpCApiCleanup, 0) DhcpCApiCleanup(void) {
+    u32 users = __atomic_load_n(&dhcp_users, __ATOMIC_RELAXED);
+    while (users && !__atomic_compare_exchange_n(&dhcp_users, &users, users - 1, 0,
+                                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+static const unsigned char *dhcp_value(const unsigned char *live, const DhcpParameter *p) {
+    if (p->vendor || p->flags)
+        return NULL;
+    unsigned off = p->option == 1 ? 4 : p->option == 3 ? 8 : p->option == 6 ? 12 : 0;
+    if (!off || !(live[off] | live[off+1] | live[off+2] | live[off+3]))
+        return NULL;
+    return live + off;
+}
+u32 WIN(DhcpRequestParams, 36)
+DhcpRequestParams(u32 flags, void *reserved, const uint16_t *name, void *class_id,
+                  DhcpArray send, DhcpArray receive, unsigned char *buffer,
+                  u32 *size, const uint16_t *request_id) {
+    if (!__atomic_load_n(&dhcp_users, __ATOMIC_RELAXED))
+        return 21; // ERROR_NOT_READY
+    if (!size || !name || reserved || !receive.count || !receive.parameters || receive.count > 256)
+        return 87;
+    if (flags != 2 || class_id || send.count || request_id)
+        return 50;
+    Adapter adapter;
+    unsigned char live[24];
+    u32 n = sizeof adapter;
+    u32 result = adapter_info(&adapter, &n, live);
+    if (result)
+        return result;
+    for (unsigned i = 0; i < sizeof adapter.name; i++) {
+        if (name[i] != (unsigned char)adapter.name[i])
+            return 1168;
+        if (!name[i])
+            break;
+    }
+    if (!adapter.dhcp)
+        return 232;
+    u32 available = *size, required = 0;
+    for (u32 i = 0; i < receive.count; i++) {
+        DhcpParameter *p = &receive.parameters[i];
+        p->data = NULL;
+        p->size = 0;
+        if (dhcp_value(live, p))
+            required += 4;
+    }
+    *size = required;
+    if (required && (!buffer || available < required))
+        return 234;
+    for (u32 i = 0; i < receive.count; i++) {
+        DhcpParameter *p = &receive.parameters[i];
+        const unsigned char *src = dhcp_value(live, p);
+        if (!src)
+            continue;
+        for (u32 j = 0; j < 4; j++)
+            buffer[j] = src[j];
+        p->data = buffer;
+        p->size = 4;
+        buffer += 4;
+    }
+    return 0;
+}
+#endif
