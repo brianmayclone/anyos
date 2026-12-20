@@ -297,7 +297,7 @@ u32 WIN(BCryptGenRandom, 16) BCryptGenRandom(uintptr_t h, void *out, u32 count, 
     if (flags & 2) { // BCRYPT_USE_SYSTEM_PREFERRED_RNG
         if (h)
             return INVALID_PARAMETER;
-    } else {
+    } else if (h != 0x81) { // BCRYPT_RNG_ALG_HANDLE needs no provider allocation.
         lock();
         Algorithm a = algorithms[h & 31];
         unlock();

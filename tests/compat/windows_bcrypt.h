@@ -54,6 +54,19 @@ static int test_bcrypt(void) {
         return 209;
     U a = BCryptGenRandom(provider, digest, 32, 0);
     U b = BCryptGenRandom(0, object, 32, 2);
+    // BCRYPT_RNG_ALG_HANDLE is a predefined algorithm, not an open provider.
+    U c = BCryptGenRandom(0x81, object + 32, 32, 0);
+    if ((c && c != 0xc0000001) || !BCryptCloseAlgorithmProvider(0x81, 0) ||
+        BCryptGenRandom(0x81, object, 32, 2) != 0xc000000d ||
+        BCryptGenRandom(0x82, object, 32, 0) != 0xc0000008)
+        return 212;
+    if (!b && !c) {
+        U i = 0;
+        while (i < 32 && object[i] == object[i + 32])
+            ++i;
+        if (i == 32)
+            return 213;
+    }
     // Systems without a strong entropy source must fail explicitly.
     if ((a && a != 0xc0000001) || (b && b != 0xc0000001) || BCryptCloseAlgorithmProvider(provider, 0))
         return 210;
