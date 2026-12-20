@@ -97,6 +97,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=msix_catalog.rs");
     println!("cargo:rerun-if-changed=win32/desktop_package.h");
     println!("cargo:rerun-if-changed=win32/property_value.h");
+    println!("cargo:rerun-if-changed=win32/app_settings.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");

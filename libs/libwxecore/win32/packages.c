@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -204,9 +204,15 @@ static const Guid iid[] = {
     {0xd45156a6, 0x1e24, 0x5ddd, {0xab, 0xb4, 0x61, 0x88, 0xab, 0xa4, 0xd5, 0xbf}},
     {0x629bdbc8, 0xd932, 0x4ff4, {0x96, 0xb9, 0x8d, 0x96, 0xc5, 0xc1, 0xe8, 0x58}},
     {0x4bd682dd, 0x7554, 0x40e9, {0x9a, 0x9b, 0x82, 0x65, 0x4e, 0xde, 0x7e, 0x62}},
+    {0x5612147b, 0xe843, 0x45e3, {0x94, 0xd8, 0x06, 0x16, 0x9e, 0x3c, 0x8e, 0x17}},
+    {0xc3da6fb7, 0xb744, 0x4b45, {0xb0, 0xb8, 0x22, 0x3a, 0x09, 0x38, 0xd0, 0xdc}},
+    {0xc5aefd1e, 0xf467, 0x40ba, {0x85, 0x66, 0xab, 0x64, 0x0a, 0x44, 0x1e, 0x1d}},
+    {0x8a43ed9f, 0xf4e6, 0x4421, {0xac, 0xf9, 0x1d, 0xab, 0x29, 0x86, 0x82, 0x0c}},
+    {0x1b0d3570, 0x0877, 0x5ec2, {0x8a, 0x2c, 0x3b, 0x95, 0x39, 0x50, 0x6a, 0xca}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 app_data_name[] = L"Windows.Storage.ApplicationData";
 static const u16 property_name[] = L"Windows.Foundation.PropertyValue";
 static const u16 limited_name[] = L"Windows.ApplicationModel.LimitedAccessFeatures";
 static const u16 stage_name[] = L"Windows.Management.Deployment.StagePackageOptions";
@@ -226,6 +232,8 @@ u32 __stdcall WindowsDuplicateString(void *, void **);
 u32 __stdcall WindowsDeleteString(void *);
 static void *const *methods(u32 kind);
 #include "property_value.h"
+static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
+#include "app_settings.h"
 static void free_matches(Match *head) {
     while (head) {
         Match *next = head->next;
@@ -237,6 +245,8 @@ static u32 __stdcall retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, 
 static u32 __stdcall release(Object *o) {
     u32 refs = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
+        if (o->kind == APP_DATA)
+            RegCloseKey(((Settings *)o)->key);
         if (o->kind == BOXED_VALUE)
             clear_box(o);
         if (o->kind == FEATURE_RESULT)
@@ -270,6 +280,7 @@ static int same_guid(const void *p, u32 kind) {
     return 1;
 }
 static int supports(u32 kind, const void *which) {
+    if (kind == LOCAL_VALUES && same_guid(which, VALUE_MAP)) return 1;
     return same_guid(which, UNKNOWN) || same_guid(which, INSPECTABLE) || same_guid(which, kind);
 }
 static u32 __stdcall query(Object *o, const void *which, void **out) {
@@ -298,6 +309,9 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == APP_STATICS || o->kind == APP_DATA ? app_data_name
+                   : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
+                   : o->kind == LOCAL_VALUES ? L"Windows.Foundation.Collections.PropertySet"
                    : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
                    : o->kind == LIMITED ? limited_name
                    : o->kind == FEATURE_RESULT ? L"Windows.ApplicationModel.LimitedAccessFeatureRequestResult"
@@ -322,6 +336,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 }
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof app_data_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != app_data_name[j]) return UNREGISTERED;
+        if (!which || !supports(APP_STATICS, which)) return NO_INTERFACE;
+        return make(APP_STATICS, NULL, NULL, out);
+    }
     if (length == sizeof property_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != property_name[j]) return UNREGISTERED;
@@ -702,9 +722,17 @@ static void *const *methods(u32 kind) {
         unbox_long, unbox_ulong, unbox_float, unbox_double, unbox_char, unbox_bool, unbox_string,
         unbox_guid, unbox_date, unbox_span, unbox_point, unbox_size, unbox_rect, ARRAYS(unbox_array)};
 #undef ARRAYS
+    static void *const app_statics[] = {INSPECT, app_current};
+    static void *const app_data[] = {
+        INSPECT, local_zero, unsupported4, unavailable, unsupported3, local_settings, unavailable,
+        unavailable, unavailable, unavailable, unsupported3, remove_changed, settings_unsupported, unsupported_quota};
+    static void *const local[] = {INSPECT, settings_name, local_zero, settings_values,
+                                  unavailable, unsupported4, unsupported_delete};
+    static void *const values[] = {INSPECT, settings_lookup, settings_count, settings_has, unavailable,
+                                   settings_insert, settings_remove, settings_unsupported};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
-                                         limited, result, property_statics, boxed};
+                                         limited, result, property_statics, boxed, app_statics, app_data, local, values};
 #undef INSPECT
     return tables[kind];
 }
