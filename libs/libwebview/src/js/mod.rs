@@ -535,6 +535,17 @@ fn window_event_receiver(vm: &mut Vm) -> bool {
     vm.current_this.is_nullish() || vm.current_this.strict_eq(&window)
 }
 
+// The Document wrapper has no element __nodeId. Its event path uses the
+// root key, including calls made through EventTarget.prototype.
+fn event_target_node_id(vm: &mut Vm) -> i64 {
+    let id = this_node_id(vm);
+    if id == -9999 && vm.current_this.clone().strict_eq(&vm.get_global("document")) {
+        0
+    } else {
+        id
+    }
+}
+
 fn event_listener_node_key(node_id: i64) -> usize {
     if node_id >= 0 {
         return node_id as usize;
@@ -5186,12 +5197,23 @@ fn native_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let node_id = if window_event_receiver(vm) {
         usize::MAX
     } else {
-        event_listener_node_key(this_node_id(vm))
+        event_listener_node_key(event_target_node_id(vm))
     };
     if let Some(bridge) = get_bridge(vm) {
-        bridge
-            .remove_listeners
-            .push((node_id, event, callback, capture));
+        // A subsequent dispatch in this script must observe removal even
+        // before the runtime merges its new and previously installed lists.
+        let matches = |l: &EventListener| {
+            l.node_id == node_id && l.event == event
+                && l.capture == capture && l.callback.strict_eq(&callback)
+        };
+        bridge.event_listeners.retain(|l| !matches(l));
+        if bridge.installed_event_listeners().iter().any(matches)
+            && !bridge.remove_listeners.iter().any(|(id, name, cb, cap)| {
+                *id == node_id && *name == event && *cap == capture && cb.strict_eq(&callback)
+            })
+        {
+            bridge.remove_listeners.push((node_id, event, callback, capture));
+        }
     }
     JsValue::Undefined
 }

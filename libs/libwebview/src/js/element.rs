@@ -2924,7 +2924,7 @@ fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if update_local_listener(vm, args, false) {
         return JsValue::Undefined;
     }
-    let nid = this_node_id(vm);
+    let nid = super::event_target_node_id(vm);
     let event = arg_string(args, 0);
     #[cfg(feature="host")]
     if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some(){
@@ -3025,7 +3025,7 @@ fn el_blur(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = vm.current_this.clone();
     let table = target.get_property("__eventTargetListeners");
     if table.is_object() {
@@ -3046,7 +3046,7 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.current_this = vm.get_global("window");
         usize::MAX
     } else {
-        super::event_listener_node_key(this_node_id(vm))
+        super::event_listener_node_key(super::event_target_node_id(vm))
     };
     let event = args.first().cloned().unwrap_or(JsValue::Undefined);
     let event_name = match event.get_property("type") {
@@ -3292,6 +3292,10 @@ pub(super) fn synthetic_event_callbacks(
         bridge
             .installed_event_listeners()
             .iter()
+            .filter(|listener| !bridge.remove_listeners.iter().any(|(id, name, cb, capture)| {
+                listener.node_id == *id && listener.event == *name
+                    && listener.capture == *capture && listener.callback.strict_eq(cb)
+            }))
             .chain(bridge.event_listeners.iter())
             .filter(|listener| {
                 listener.node_id == node_id

@@ -474,7 +474,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     obj.set(
         String::from("dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
+        native_fn("dispatchEvent", super::element::el_dispatch_event),
     );
     // W3C DOM: activeElement defaults to <body>.
     obj.properties.insert(
@@ -1300,4 +1300,52 @@ fn live_title_updates_document_and_caption_without_using_svg_titles() {
     assert!(page.js_console().join(" ").contains("Next"));
     page.execute_js(&[String::from(r#"document.head.querySelector("title").remove()"#)]);
     assert_eq!(page.take_changed_title().as_deref(), Some(""));
+}
+
+#[test]
+fn document_dispatch_preserves_target_cancellation_and_removal() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<body></body>");
+    page.execute_js(&[String::from(r#"
+        const seq = [];
+        const onDocument = ev => {
+            seq.push(ev.target === document && ev.currentTarget === document ? ev.detail : "bad");
+            ev.preventDefault();
+        };
+        window.addEventListener("route", () => seq.push("capture"), true);
+        document.addEventListener("route", onDocument);
+        window.addEventListener("route", () => seq.push("bubble"));
+        seq.push(document.dispatchEvent(new CustomEvent("route", {
+            detail: "target", bubbles: true, cancelable: true
+        })));
+        document.removeEventListener("route", onDocument);
+        seq.push(document.dispatchEvent(new CustomEvent("route")));
+        console.log(seq.join(","));
+    "#)]);
+    let log = page.js_console().join(" ");
+    assert!(log.contains("capture,target,bubble,false,capture,true"), "{log}");
+}
+
+#[test]
+fn document_listener_removal_between_turns_allows_one_new_registration() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<body></body>");
+    page.execute_js(&[String::from(r#"
+        window.count = 0;
+        window.increment = () => window.count++;
+        document.addEventListener("route", window.increment);
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        document.removeEventListener("route", window.increment);
+        document.dispatchEvent(new Event("route"));
+        document.addEventListener("route", window.increment);
+        document.dispatchEvent(new Event("route"));
+        console.log("before=" + window.count);
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        document.dispatchEvent(new Event("route"));
+        console.log("after=" + window.count);
+    "#)]);
+    let log = page.js_console().join(" ");
+    assert!(log.contains("before=1") && log.contains("after=2"), "{log}");
 }
