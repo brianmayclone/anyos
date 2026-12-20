@@ -239,7 +239,7 @@ impl Policy {
         if header[0] != 1 || header[1] != 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        if control & 0x8000 == 0 && matches!(kind, Kind::Section | Kind::Event) {
+        if control & 0x8000 == 0 && matches!(kind, Kind::Section | Kind::Event | Kind::Mutex) {
             // Absolute SECURITY_DESCRIPTOR stores four native pointers
             // after the aligned header. Copy once before following the DACL.
             let narrow = crate::task::scheduler::current_thread_abi()

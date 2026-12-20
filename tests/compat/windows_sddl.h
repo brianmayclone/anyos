@@ -128,7 +128,29 @@ static int test_mutex_acl(void) {
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(cases[i].text, 1, &sa.descriptor, NULL))
             return 254;
         creator = CreateMutexExW(&sa, name, 0, full);
-        if (!creator || LocalFree(sa.descriptor))
+        if (!creator)
+            return 254;
+        other = OpenMutexW(sync, 0, name);
+        if (!!other != cases[i].allowed || (other ? !CloseHandle(other) : GetLastError() != 5) ||
+            !CloseHandle(creator))
+            return 254;
+
+        // The same ACL in a native-width absolute SECURITY_DESCRIPTOR must
+        // produce the same result after the caller frees the backing bytes.
+        uint32_t *relative = sa.descriptor;
+        struct {
+            uint32_t header;
+            void *owner, *group, *sacl, *dacl;
+        } absolute;
+        absolute.header = 1;
+        absolute.owner = absolute.group = absolute.sacl = NULL;
+        absolute.dacl = relative[4] ? (void *)((uint8_t *)relative + relative[4]) : NULL;
+        sa.descriptor = &absolute;
+        if (absolute.dacl && (CreateMutexW(&sa, 0, name) || GetLastError() != 1338))
+            return 255;
+        absolute.header = 0x00040001;
+        creator = CreateMutexW(&sa, 0, name);
+        if (!creator || LocalFree(relative))
             return 254;
         other = OpenMutexW(sync, 0, name);
         if (!!other != cases[i].allowed || (other ? !CloseHandle(other) : GetLastError() != 5) ||
