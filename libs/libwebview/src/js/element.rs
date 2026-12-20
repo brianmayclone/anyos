@@ -2002,6 +2002,12 @@ fn iframe_load_event_timer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if args.first().is_some_and(|doc| !vm.current_this.get_property("contentDocument").strict_eq(doc)) {
         return JsValue::Undefined;
     }
+    if let Some(JsValue::String(src)) = args.get(1) {
+        let id = extract_node_id(&vm.current_this);
+        if id < 0 || !get_bridge(vm).is_some_and(|b| live_frame::valid_frame_target(b.dom(), id as usize, src)) {
+            return JsValue::Undefined;
+        }
+    }
     iframe_fire_load_event(vm, vm.current_this.clone());
     JsValue::Undefined
 }

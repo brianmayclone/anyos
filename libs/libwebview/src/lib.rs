@@ -1489,7 +1489,7 @@ impl WebView {
             changed = true;
         }
         for (id, src, requested, frame) in core::mem::take(&mut self.waiting_frames) {
-            self.attach_child_frame(id, &src, &requested, frame);
+            self.complete_frame_navigation(id, &src, &requested, frame);
         }
         self.update_child_pixels() || changed
     }

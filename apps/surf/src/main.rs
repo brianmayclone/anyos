@@ -2129,8 +2129,8 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             if changed {
                 if let Some(frame) = child_frame {
                     let requested = ui::format_url(&url);
-                    if state().tabs[tab_index].webview.attach_child_frame(node_id, &src, &requested, frame) {
-                        crate::surf_log!("[surf] attached same-origin frame tab={} node={}", tab_index, node_id);
+                    if state().tabs[tab_index].webview.complete_frame_navigation(node_id, &src, &requested, frame) {
+                        crate::surf_log!("[surf] completed frame navigation tab={} node={}", tab_index, node_id);
                         schedule_js_runtime_timer();
                     }
                 }
