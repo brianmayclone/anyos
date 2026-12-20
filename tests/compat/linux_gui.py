@@ -48,10 +48,12 @@ def _build_disk(root, disk, args, prepare, shared=False):
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
                           ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
                           ("linux_clone_detached", "checkdetached"),
+                          ("linux_seqpacket", "checkseq"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
                           ("linux_proc_exe", "exetest"), ("linux_execveat", "execat"),
                           ("linux_seccomp_tsync", "tsync"), ("linux_devices", "devtest")]:
-        subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / f"{name}.c", "-o", opt / program],
+        subprocess.run(["cc", "-static", "-O2", "-pthread", *(["-DLXE_LIMIT_TEST"] if name == "linux_seqpacket" else []),
+                        HERE / f"{name}.c", "-o", opt / program],
                        check=True)
     subprocess.run(["cc", "-O2", HERE / "elf_reserve.c", "-o", opt / "reserve"], check=True)
     if getattr(args, "startup_test", False):
@@ -364,6 +366,8 @@ def main():
                   "LXE clone3 and pthread test failed")
             check(b"legacy clone and clone3 detached checks passed" in guest.command("lxe run /opt/checkdetached"),
                   "LXE legacy detached thread test failed")
+            check(b"large seqpacket and packet pipe checks passed" in guest.command("lxe run /opt/checkseq"),
+                  "LXE packet size or descriptor transfer failed")
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")

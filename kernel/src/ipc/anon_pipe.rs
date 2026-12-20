@@ -22,6 +22,11 @@ const MAX_RIGHTS_VISITS: usize = 64;
 /// Pipe buffer capacity in bytes.
 pub const PIPE_BUF_SIZE: usize = 4096;
 
+/// Local socket records carry an entire IPC request including launch arguments.
+/// Keep the queue bounded and each length representable in PacketInfo::len.
+pub(crate) const UNIX_PACKET_MAX: usize = 16 * 1024;
+const _: () = assert!(UNIX_PACKET_MAX <= u16::MAX as usize);
+
 /// Maximum blocked TIDs per side (readers or writers).
 const MAX_BLOCKED: usize = 64;
 
@@ -132,13 +137,13 @@ pub(crate) fn packet_mode(id: u32) -> bool {
 /// Unix stream sockets accept short writes, whereas pipes must preserve
 /// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
 pub(crate) fn create_socket(packet: bool) -> u32 {
-    allocate(packet, !packet, PIPE_BUF_SIZE, None)
+    allocate(packet, !packet, if packet { UNIX_PACKET_MAX } else { PIPE_BUF_SIZE }, None)
 }
 
 const SERVICE_CAPACITY: usize = 60 * 1024;
 
 pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool, service: bool) -> u32 {
-    let capacity = if service && !packet { SERVICE_CAPACITY } else { PIPE_BUF_SIZE };
+    let capacity = if packet { UNIX_PACKET_MAX } else if service { SERVICE_CAPACITY } else { PIPE_BUF_SIZE };
     allocate(packet, !packet, capacity, Some(Box::new(Endpoint::Destination(address))))
 }
 
@@ -667,7 +672,13 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
             // Write as much as we can fit — batch extend instead of byte-by-byte
             let space = pipe.capacity.saturating_sub(pipe.buffer.len());
             let room = if let Some(packets) = &pipe.packets {
-                if data.len() > PIPE_BUF_SIZE { return u32::MAX; }
+                // O_DIRECT pipes retain their own PIPE_BUF record limit.
+                let max_record = if matches!(pipe.endpoint.as_deref(), Some(Endpoint::Anonymous(_))) {
+                    PIPE_BUF_SIZE
+                } else {
+                    UNIX_PACKET_MAX
+                };
+                if data.len() > max_record { return u32::MAX; }
                 packets.len() < MAX_PACKETS && data.len() <= space
             } else {
                 if data.is_empty() { return 0; }

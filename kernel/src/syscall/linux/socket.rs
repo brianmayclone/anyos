@@ -1003,8 +1003,8 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
     if msg.count == 0 {
         return 0;
     }
-    if let LinuxSocketState::UnixPair { rx, .. } = entry.state {
-        return rights::receive(fd, rx, &msg, flags, entry.passcred).unwrap_or_else(linux_err);
+    if let LinuxSocketState::UnixPair { rx, packet, .. } = entry.state {
+        return rights::receive(fd, rx, &msg, flags, entry.passcred, packet).unwrap_or_else(linux_err);
     }
     if matches!(entry.state, LinuxSocketState::Route(_)) && entry.protocol == 0 {
         return route::recv(fd, id, 0, 0, flags, msg.name, msg.namelen_ptr(), Some(&msg));
@@ -1238,7 +1238,12 @@ pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
 
 fn pair_read_info(rx: u32, ptr: u64, len: u64, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if len == 0 { return 0; }
-    let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    let limit = if len > anon_pipe::PIPE_BUF_SIZE as u64 && anon_pipe::packet_mode(rx) {
+        anon_pipe::UNIX_PACKET_MAX
+    } else {
+        anon_pipe::PIPE_BUF_SIZE
+    };
+    let n = len.min(limit as u64) as usize;
     pair_read_bounded(rx, ptr, n, nonblock, info)
 }
 
@@ -1268,16 +1273,17 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
             len: 0,
         }
     } else { anon_pipe::PacketInfo::default() };
-    if packet && len > anon_pipe::PIPE_BUF_SIZE as u64 { return linux_err(90); } // EMSGSIZE
+    if packet && len > anon_pipe::UNIX_PACKET_MAX as u64 { return linux_err(90); } // EMSGSIZE
     if len == 0 {
         if packet && anon_pipe::write_with_info(tx, &[], nonblock, true, info) == u32::MAX {
             return linux_err(32);
         }
         return 0;
     }
-    // A native service stream can carry a full command burst. Keep
-    // ordinary pipes and packet sockets at their original atomic limit.
-    let limit = if !packet && len > anon_pipe::PIPE_BUF_SIZE as u64 {
+    // A packet must fit whole. Only streams may return a short write.
+    let limit = if packet {
+        anon_pipe::UNIX_PACKET_MAX as u64
+    } else if len > anon_pipe::PIPE_BUF_SIZE as u64 {
         anon_pipe::capacity(tx).unwrap_or(anon_pipe::PIPE_BUF_SIZE as u32).min(256 * 1024) as u64
     } else {
         anon_pipe::PIPE_BUF_SIZE as u64
