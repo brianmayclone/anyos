@@ -197,6 +197,7 @@ struct Display {
     pixels: Vec<u32>,
     reduced: Vec<u32>,
     dirty: bool,
+    image_start: Option<u32>,
     dock_artwork: Option<dock_icon::Published>,
 }
 
@@ -899,6 +900,14 @@ impl Display {
     fn present(&mut self) {
         if !self.dirty {
             return;
+        }
+        // Never postpone a lone partial update indefinitely. Subsequent
+        // strips cannot move this deadline while the producer is active.
+        if let Some(start) = self.image_start {
+            if sys::uptime_ms().wrapping_sub(start) < 12 {
+                return;
+            }
+            self.image_start = None;
         }
         let selected = self.tree.top;
         for (&xid, view) in &self.views {
@@ -1797,6 +1806,13 @@ impl Display {
                 let gc = requester.map_or(&self.gc, |other| &other.gc).get(&id(b, 8)).ok_or("missing graphics context")?;
                 let s = self.tree.get_mut(id(b, 4))?;
                 s.put_image(b, gc)?;
+                if s.mapped {
+                    if protocol::image_strip(b, s.w, s.h) {
+                        self.image_start.get_or_insert_with(sys::uptime_ms);
+                    } else {
+                        self.image_start = None;
+                    }
+                }
                 self.dirty |= s.mapped;
             }
             70 if b.len() >= 12 => {
@@ -2096,6 +2112,7 @@ pub(super) fn serve(
     let mut idle_ms = 5;
     let mut buf = alloc::vec![0u8; 65536];
     let mut last_frame = sys::uptime_ms();
+    let mut mesa_retries = 0u8;
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
     loop {
@@ -2136,6 +2153,12 @@ pub(super) fn serve(
             Some(server) => server.poll(&mut buf)?,
             None => false,
         };
+        // Virpipe alternates short synchronous requests with replies.
+        // Let Mesa run and retry briefly before paying a full timer tick.
+        // Only actual GPU traffic rearms the budget. Idle windows sleep.
+        if pending {
+            mesa_retries = 6;
+        }
         let mut index = 0;
         while index < clients.len() {
             let (before, remaining) = clients.split_at_mut(index);
@@ -2211,6 +2234,9 @@ pub(super) fn serve(
         } else if clients.is_empty() {
             process::sleep(idle_ms);
             idle_ms = (idle_ms * 2).min(100);
+        } else if mesa_retries > 0 {
+            mesa_retries -= 1;
+            process::yield_cpu();
         } else if now.wrapping_sub(last_traffic) < 32 {
             // Mesa and GTK alternate synchronous queries and X11 writes.
             // Avoid an entire idle interval between messages of a hot frame.

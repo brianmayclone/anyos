@@ -1592,3 +1592,12 @@ pub(super) fn downsample(
     }
     true
 }
+
+/// A ZPixmap may include extra columns from the client's aligned row pitch.
+/// Presenting every strip would copy a full window for each partial update.
+/// A small update or the strip covering the last row flushes immediately.
+pub fn image_strip(request: &[u8], width: u16, height: u16) -> bool {
+    request.len() >= 65536 && request[1] == 2 && coord(request, 16) == 0
+        && word(request, 12) >= width
+        && coord(request, 18) + i32::from(word(request, 14)) < i32::from(height)
+}

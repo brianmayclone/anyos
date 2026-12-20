@@ -2065,3 +2065,22 @@ fn canvas_reduction_keeps_one_pixel_strokes_and_channels() {
     assert_eq!(out, [0xff008080, 0xffff8080]);
     assert!(!protocol::downsample(&src, (2, 2), &mut out, (3, 1)));
 }
+
+#[test]
+fn padded_zpixmap_strips_wait_for_the_last_row() {
+    let mut image = vec![0; 24 + 1376 * 47 * 4];
+    image[0] = 72;
+    image[1] = 2;
+    put16(&mut image, 12, 1376);
+    put16(&mut image, 14, 47);
+    assert!(protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 799);
+    assert!(protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 803);
+    assert!(!protocol::image_strip(&image, 1366, 850));
+    put16(&mut image, 18, 0);
+    assert!(!protocol::image_strip(&image[..24], 1366, 850));
+    assert!(!protocol::image_strip(&image, 1600, 850));
+    put16(&mut image, 16, 5);
+    assert!(!protocol::image_strip(&image, 1366, 850));
+}
