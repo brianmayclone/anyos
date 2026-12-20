@@ -223,7 +223,7 @@ void     fat16_populate_sysroot(Fat16 *fs, const char *sysroot_path);
 /* ── exFAT directory tree node (for incremental updates) ──────────────── */
 
 typedef struct ExFatNode {
-    char          name[256];       /* UTF-8 filename */
+    char          name[3 * 255 + 1]; /* UTF-8, at most three bytes per UTF-16 unit */
     uint16_t      attrs;           /* EXFAT_ATTR_* (dir/archive/symlink) */
     uint32_t      first_cluster;
     uint64_t      data_length;

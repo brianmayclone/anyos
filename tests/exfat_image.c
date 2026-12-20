@@ -7,7 +7,55 @@
 #undef main
 #include "../buildsystem/mkimage/src/exfat.c"
 
+static void filename_limits(void) {
+    char name[3 * 255 + 1], decoded[sizeof(name)];
+    uint16_t units[255];
+    for (unsigned i = 0; i < 255; ++i) memcpy(name + 3*i, "界", 3);
+    name[3*255] = 0;
+    assert(exfat_encode_name(name, units) == 255);
+    assert(exfat_decode_name(units, 255, decoded) && !strcmp(decoded, name));
+    memset(name, 'x', 254);
+    strcpy(name + 254, "🚀");
+    assert(exfat_encode_name(name, units) == -1);
+    strcpy(name + 253, "🚀");
+    assert(exfat_encode_name(name, units) == 255);
+    assert(exfat_decode_name(units, 255, decoded) && !strcmp(decoded, name));
+    assert(!exfat_decode_name(units, 254, decoded));
+    assert(!exfat_decode_name(units + 254, 1, decoded));
+    assert(exfat_encode_name("\xe2\x82", units) == -1);
+    assert(exfat_encode_name("\xc0\xaf", units) == -1);
+    assert(exfat_encode_name("\xed\xa0\x80", units) == -1);
+    assert(exfat_encode_name("\xf4\x90\x80\x80", units) == -1);
+}
+
+static void filename_roundtrip(void) {
+    // The rocket spans two FileName entries (UTF-16 units 14 and 15).
+    const char *name = "Grüße aus Köln🚀";
+    const uint16_t expected[] = {'G','r',0xfc,0xdf,'e',' ','a','u','s',' ','K',0xf6,'l','n',0xd83d,0xde80};
+    uint8_t *image = calloc(1, 16 * 1024 * 1024);
+    assert(image);
+    ExFat fs;
+    exfat_init(&fs, image, 0, 32768, 8);
+    exfat_init_fs(&fs);
+    exfat_add_file(&fs, fs.root_cluster, name, (const uint8_t *)"ok", 2, 0, 0, 0644, 0);
+    uint8_t *entry = image + exfat_abs_offset(&fs, exfat_cluster_to_sector(&fs, fs.root_cluster));
+    while (entry < image + 16 * 1024 * 1024 && *entry != EXFAT_ENTRY_FILE) entry += 32;
+    assert(entry < image + 16 * 1024 * 1024);
+    assert(entry[1] == 3 && entry[35] == 16);
+    assert(read_le16(entry + 36) == exfat_name_hash(expected, 16));
+    assert(read_le16(entry + 2) == exfat_entry_set_checksum(entry, 128));
+    for (unsigned i = 0; i < 16; ++i)
+        assert(read_le16(entry + 66 + (i / 15) * 32 + (i % 15) * 2) == expected[i]);
+    ExFatNode *tree = exfat_read_dir_tree(&fs, fs.root_cluster);
+    assert(tree->child_count == 1 && exfat_find_child(tree, name));
+    exfat_free_tree(tree);
+    exfat_free(&fs);
+    free(image);
+}
+
 int main(void) {
+    filename_limits();
+    filename_roundtrip();
     const size_t high = (size_t)8 << 30;
     const size_t length = high + 8192;
     uint8_t *image = mmap(NULL, length, PROT_READ | PROT_WRITE,

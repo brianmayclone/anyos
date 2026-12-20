@@ -263,6 +263,75 @@ static uint16_t exfat_entry_set_checksum(const uint8_t *data, uint32_t len)
     return checksum;
 }
 
+/* exFAT limits a component to 255 UTF-16 code units, not UTF-8 bytes.
+ * Reject unrepresentable names rather than truncating two names to one. */
+static int exfat_encode_name(const char *name, uint16_t *out)
+{
+    const unsigned char *p = (const unsigned char *)name;
+    int n = 0;
+    while (*p) {
+        uint32_t cp = *p++;
+        unsigned extra;
+        uint32_t minimum;
+        if (cp < 0x80) {
+            extra = 0; minimum = 0;
+        } else if (cp >= 0xc2 && cp <= 0xdf) {
+            extra = 1; minimum = 0x80; cp &= 31;
+        } else if (cp >= 0xe0 && cp <= 0xef) {
+            extra = 2; minimum = 0x800; cp &= 15;
+        } else if (cp >= 0xf0 && cp <= 0xf4) {
+            extra = 3; minimum = 0x10000; cp &= 7;
+        } else {
+            return -1;
+        }
+        for (unsigned j = 0; j < extra; ++j) {
+            if ((*p & 0xc0) != 0x80) return -1;
+            cp = (cp << 6) | (*p++ & 63);
+        }
+        if (cp < minimum || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+            return -1;
+        if (n + (cp > 0xffff ? 2 : 1) > 255) return -1;
+        if (cp > 0xffff) {
+            cp -= 0x10000;
+            out[n++] = (uint16_t)(0xd800 + (cp >> 10));
+            cp = 0xdc00 + (cp & 1023);
+        }
+        out[n++] = (uint16_t)cp;
+    }
+    return n;
+}
+
+/* Keep pairs intact even if the two units straddle FileName entries. */
+static int exfat_decode_name(const uint16_t *units, unsigned count, char *out)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t cp = units[i];
+        if (!cp) return 0;
+        if (cp >= 0xd800 && cp <= 0xdbff) {
+            if (++i == count || units[i] < 0xdc00 || units[i] > 0xdfff) return 0;
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (units[i] - 0xdc00);
+        } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+            return 0;
+        }
+        if (cp < 0x80) {
+            *out++ = (char)cp;
+            continue;
+        }
+        if (cp >= 0x10000) {
+            *out++ = (char)(0xf0 | (cp >> 18));
+            *out++ = (char)(0x80 | ((cp >> 12) & 63));
+        } else if (cp >= 0x800) {
+            *out++ = (char)(0xe0 | (cp >> 12));
+        } else {
+            *out++ = (char)(0xc0 | (cp >> 6));
+        }
+        if (cp >= 0x800) *out++ = (char)(0x80 | ((cp >> 6) & 63));
+        *out++ = (char)(0x80 | (cp & 63));
+    }
+    *out = 0;
+    return 1;
+}
+
 /*
  * Compute exFAT name hash over UTF-16 characters (upper-cased ASCII range).
  * Mirrors ExFatFormatter._name_hash().
@@ -304,9 +373,8 @@ static void exfat_build_entry_set(const char *name, uint16_t attrs,
                                   time_t mtime,
                                   uint8_t *out_buf, uint32_t *out_len)
 {
-    /* Build UTF-16 array from name (ASCII only) */
-    uint16_t utf16[256];
-    uint32_t name_len = 0;
+    uint16_t utf16[255];
+    int name_len = exfat_encode_name(name, utf16);
     uint32_t fn_entries;
     uint32_t secondary;
     uint32_t total;
@@ -315,12 +383,8 @@ static void exfat_build_entry_set(const char *name, uint16_t attrs,
     uint16_t checksum;
     uint8_t  flags;
 
-    {
-        uint32_t i;
-        for (i = 0; name[i] && i < 255; ++i)
-            utf16[i] = (uint16_t)(unsigned char)name[i];
-        name_len = i;
-    }
+    if (name_len <= 0)
+        fatal("exFAT: invalid UTF-8 or name outside 1..255 UTF-16 units: %s", name);
 
     fn_entries = (name_len + 14) / 15;
     secondary  = 1 + fn_entries;   /* Stream + FileName(s) */
@@ -363,7 +427,7 @@ static void exfat_build_entry_set(const char *name, uint16_t attrs,
         out_buf[f] = EXFAT_ENTRY_FILENAME;
         for (j = 0; j < 15; ++j) {
             uint32_t ci = fi * 15 + j;
-            uint16_t ch = (ci < name_len) ? utf16[ci] : 0x0000;
+            uint16_t ch = (ci < (uint32_t)name_len) ? utf16[ci] : 0x0000;
             write_le16(out_buf + f + 2 + j * 2, ch);
         }
     }
@@ -1455,6 +1519,7 @@ ExFatNode *exfat_read_dir_tree(ExFat *fs, uint32_t dir_cluster)
                 uint32_t entry_set_len = (1 + secondary_count) * 32;
 
                 /* Ensure we have enough data in this cluster */
+                if (secondary_count < 2) fatal("exFAT: incomplete file entry set");
                 if (off + entry_set_len > fs->cluster_size) {
                     /* Entry set spans cluster boundary — skip this entry,
                      * continue to next cluster via FAT chain */
@@ -1475,23 +1540,19 @@ ExFatNode *exfat_read_dir_tree(ExFat *fs, uint32_t dir_cluster)
                 uint64_t data_len   = read_le64(dir_data + stream_off + 24);
 
                 /* Parse filename entries */
-                char name[256];
-                uint32_t name_pos = 0;
-                for (uint8_t fi = 0; fi < secondary_count - 1 && fi < 17; fi++) {
+                uint16_t units[255];
+                unsigned pos = 0;
+                for (unsigned fi = 0; fi + 1 < secondary_count && pos < name_len; ++fi) {
                     uint32_t fn_off = off + (2 + fi) * 32;
                     if (dir_data[fn_off] != EXFAT_ENTRY_FILENAME) break;
-                    for (int j = 0; j < 15 && name_pos < name_len; j++) {
-                        uint16_t ch = read_le16(dir_data + fn_off + 2 + j * 2);
-                        if (ch == 0) break;
-                        name[name_pos++] = (char)(ch & 0xFF); /* ASCII only */
-                    }
+                    for (int j = 0; j < 15 && pos < name_len; ++j)
+                        units[pos++] = read_le16(dir_data + fn_off + 2 + j * 2);
                 }
-                name[name_pos] = '\0';
 
-                /* Create node */
                 ExFatNode *node = (ExFatNode *)calloc(1, sizeof(ExFatNode));
                 if (!node) fatal("exfat_read_dir_tree: calloc node failed");
-                strncpy(node->name, name, sizeof(node->name) - 1);
+                if (!name_len || pos != name_len || !exfat_decode_name(units, pos, node->name))
+                    fatal("exFAT: invalid UTF-16 filename in directory cluster %u", cluster);
                 node->attrs         = attrs;
                 node->first_cluster = first_cl;
                 node->data_length   = data_len;
