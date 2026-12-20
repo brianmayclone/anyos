@@ -34,6 +34,16 @@ EXPORT u32 WaitForSingleObject(DispatchHandle h, u32 ms) {
     return dispatch_wait(h, ms);
 }
 
+EXPORT u32 SleepEx(u32 ms, int alertable) {
+    // WXE has no APC producers yet. Use the same scheduler path as Sleep
+    // and repeat an infinite interval instead of reporting finite expiry.
+    (void)alertable;
+    do {
+        Sleep(ms);
+    } while (ms == UINT32_MAX);
+    return 0;
+}
+
 EXPORT u32 WaitForSingleObjectEx(DispatchHandle h, u32 ms, int alertable) {
     // With no APC producers the queue is empty, just as on PE32.
     // Alertable callers must still observe signalled objects and timeouts.

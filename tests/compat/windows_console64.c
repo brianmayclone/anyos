@@ -5,6 +5,9 @@ typedef int (*Handler)(unsigned);
 #define API __declspec(dllimport)
 API int SetConsoleCtrlHandler(Handler, int);
 API unsigned GetLastError(void);
+API unsigned SleepEx(unsigned, int);
+API unsigned GetTickCount(void);
+API int PathCanonicalizeA(char *, const char *);
 API __declspec(noreturn) void ExitProcess(unsigned);
 API uint16_t *PathFindExtensionW(const uint16_t *);
 API void PathRemoveExtensionW(uint16_t *);
@@ -36,5 +39,17 @@ void mainCRTStartup(void) {
     PathRemoveExtensionW(path);
     if (path[18] || PathFindExtensionW(path) != path + 14)
         ExitProcess(5);
+    static char name[260] = "C:\\test\\..\\book";
+    if (!PathCanonicalizeA(name, name) || name[3] != 'b' || name[6] != 'k' || name[7] ||
+        PathCanonicalizeA(name, 0) || PathCanonicalizeA(0, name))
+        ExitProcess(6);
+    static char too_long[261];
+    for (unsigned i = 0; i < 260; ++i)
+        too_long[i] = 'a';
+    if (PathCanonicalizeA(name, too_long))
+        ExitProcess(7);
+    unsigned start = GetTickCount();
+    if (SleepEx(0, 0) || SleepEx(25, 1) || GetTickCount() - start < 24)
+        ExitProcess(8);
     ExitProcess(0);
 }

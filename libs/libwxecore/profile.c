@@ -368,6 +368,16 @@ EXPORT unsigned GetTickCount(void) { return (unsigned)GetTickCount64(); }
 #include "win32/muldiv.h"
 #include "system_parameters.h"
 #include "dos_path.h"
+
+// Convert into a separate buffer before writing so an aliased source is safe.
+EXPORT int PathCanonicalizeA(char *out, const char *src) {
+  Unit path[PATH_CAP];
+  if (!out || !src || !MultiByteToWideChar(0, 0, src, -1, path, PATH_CAP) ||
+      !PathCanonicalizeW(path, path))
+    return 0;
+  return WideCharToMultiByte(0, 0, path, -1, out, PATH_CAP, NULL, NULL) > 0;
+}
+
 #include "keyboard.h"
 #include "shell_folders.h"
 
