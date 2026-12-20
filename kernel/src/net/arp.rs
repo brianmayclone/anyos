@@ -56,6 +56,42 @@ pub fn entries() -> alloc::vec::Vec<(Ipv4Addr, MacAddr)> {
     result
 }
 
+/// Get all ARP entries with the ticks elapsed since each was last refreshed.
+/// Every ARP packet from a host refreshes its entry, so a small age means the
+/// host answered recently (used by the network scanner after a sweep).
+pub fn entries_with_age() -> alloc::vec::Vec<(Ipv4Addr, MacAddr, u32)> {
+    let now = crate::arch::hal::timer_current_ticks();
+    let t = table().lock();
+    let mut result = alloc::vec::Vec::new();
+    if let Some(map) = t.as_ref() {
+        for (&ip_u32, &(mac, tick)) in map.iter() {
+            result.push((Ipv4Addr::from_u32(ip_u32), mac, now.wrapping_sub(tick)));
+        }
+    }
+    result
+}
+
+/// Broadcast ARP requests for `count` consecutive addresses starting at
+/// `start`. Only addresses inside the local subnet (excluding our own) are
+/// probed. Does not wait for replies. Returns the number of requests sent.
+pub fn sweep(start: Ipv4Addr, count: u32) -> u32 {
+    let cfg = super::config();
+    if cfg.ip == Ipv4Addr::ZERO {
+        return 0;
+    }
+    let mut sent = 0;
+    let base = start.to_u32();
+    for i in 0..count {
+        let ip = Ipv4Addr::from_u32(base.wrapping_add(i));
+        if ip == cfg.ip || !cfg.is_local(ip) {
+            continue;
+        }
+        request(ip);
+        sent += 1;
+    }
+    sent
+}
+
 /// Send an ARP request for the given IP
 pub fn request(target_ip: Ipv4Addr) {
     let cfg = super::config();

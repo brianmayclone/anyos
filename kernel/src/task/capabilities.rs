@@ -190,6 +190,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_SMB_DFS
         | syscall::SYS_NET_DNS6
         | syscall::SYS_NET_ARP
+        | syscall::SYS_WIFI
         | syscall::SYS_NET_POLL => CAP_NETWORK,
 
         // TCP

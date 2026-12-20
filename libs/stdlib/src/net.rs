@@ -231,6 +231,224 @@ pub fn arp(buf: &mut [u8]) -> u32 {
     syscall2(SYS_NET_ARP, buf.as_mut_ptr() as u64, buf.len() as u64)
 }
 
+/// Answer to a single traceroute probe.
+#[derive(Clone, Copy)]
+pub struct TraceHop {
+    /// Address of the router or host that answered.
+    pub from: [u8; 4],
+    /// 0 = destination reached, 1 = TTL expired in transit, 2 = unreachable.
+    pub kind: u8,
+    /// Round-trip time in microseconds.
+    pub rtt_us: u32,
+}
+
+/// Send one ICMP echo with the given TTL (traceroute probe).
+/// `seq` must be unique among probes in flight. Returns None on timeout.
+pub fn trace_probe(ip: &[u8; 4], ttl: u8, seq: u16, timeout_ms: u32) -> Option<TraceHop> {
+    let mut buf = [0u8; 12];
+    buf[0..4].copy_from_slice(ip);
+    buf[4] = ttl;
+    buf[6..8].copy_from_slice(&seq.to_le_bytes());
+    buf[8..12].copy_from_slice(&timeout_ms.to_le_bytes());
+    if syscall2(SYS_NET_CONFIG, 22, buf.as_mut_ptr() as u64) != 0 {
+        return None;
+    }
+    Some(TraceHop {
+        from: [buf[0], buf[1], buf[2], buf[3]],
+        kind: buf[4],
+        rtt_us: u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]),
+    })
+}
+
+// =========================================================================
+// OS fingerprinting (net_config ops 25-27)
+// =========================================================================
+
+/// Size of one fingerprint record on the syscall boundary.
+pub const OSFP_OBS_SIZE: usize = 56;
+/// Raw TCP option bytes kept per record.
+pub const OSFP_OPT_CAP: usize = 28;
+/// TCP flag bits of [`OsObs::tcp_flags`].
+pub const OSFP_SYN: u8 = 0x02;
+pub const OSFP_RST: u8 = 0x04;
+pub const OSFP_ACK: u8 = 0x10;
+
+/// Header features of one SYN, SYN-ACK or RST segment.
+#[derive(Clone, Copy)]
+pub struct OsObs {
+    pub ip: [u8; 4],
+    pub ttl: u8,
+    /// bit0 = Don't Fragment, bit1 = options truncated.
+    pub ip_flags: u8,
+    pub ip_id: u16,
+    pub window: u16,
+    /// TCP source port of the observed segment.
+    pub port: u16,
+    pub ip_len: u16,
+    pub tcp_flags: u8,
+    /// True length of the TCP options (may exceed `OSFP_OPT_CAP`).
+    pub opt_len: u8,
+    pub seq: u32,
+    pub ack: u32,
+    pub ms: u32,
+    pub opts: [u8; OSFP_OPT_CAP],
+}
+
+impl OsObs {
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() < OSFP_OBS_SIZE {
+            return None;
+        }
+        let mut opts = [0u8; OSFP_OPT_CAP];
+        opts.copy_from_slice(&b[28..28 + OSFP_OPT_CAP]);
+        Some(Self {
+            ip: [b[0], b[1], b[2], b[3]],
+            ttl: b[4],
+            ip_flags: b[5],
+            ip_id: u16::from_le_bytes([b[6], b[7]]),
+            window: u16::from_le_bytes([b[8], b[9]]),
+            port: u16::from_le_bytes([b[10], b[11]]),
+            ip_len: u16::from_le_bytes([b[12], b[13]]),
+            tcp_flags: b[14],
+            opt_len: b[15],
+            seq: u32::from_le_bytes([b[16], b[17], b[18], b[19]]),
+            ack: u32::from_le_bytes([b[20], b[21], b[22], b[23]]),
+            ms: u32::from_le_bytes([b[24], b[25], b[26], b[27]]),
+            opts,
+        })
+    }
+
+    /// The option bytes that were kept.
+    pub fn options(&self) -> &[u8] {
+        &self.opts[..(self.opt_len as usize).min(OSFP_OPT_CAP)]
+    }
+}
+
+/// Why an active fingerprint probe returned nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OsProbeError {
+    /// Rate limit reached; wait and retry.
+    Throttled,
+    /// The kernel does not allow probing this target for this user.
+    Denied,
+    /// No SYN-ACK or RST came back (silent or filtered).
+    NoAnswer,
+    /// Bad arguments, NIC down, or syscall refused.
+    Failed,
+}
+
+/// Send one crafted SYN (`variant` 0..=3) to `ip:port` and return the first
+/// SYN-ACK or RST. Users may probe the local subnet only, at a low rate.
+pub fn osfp_probe(ip: &[u8; 4], port: u16, variant: u8, timeout_ms: u32) -> Result<OsObs, OsProbeError> {
+    let mut buf = [0u8; OSFP_OBS_SIZE];
+    buf[0..4].copy_from_slice(ip);
+    buf[4..6].copy_from_slice(&port.to_le_bytes());
+    buf[6] = variant;
+    buf[8..12].copy_from_slice(&timeout_ms.to_le_bytes());
+    match syscall2(SYS_NET_CONFIG, 25, buf.as_mut_ptr() as u64) {
+        0 => OsObs::from_bytes(&buf).ok_or(OsProbeError::Failed),
+        x if x == u32::MAX - 1 => Err(OsProbeError::Throttled),
+        x if x == u32::MAX - 2 => Err(OsProbeError::Denied),
+        x if x == u32::MAX - 3 => Err(OsProbeError::NoAnswer),
+        _ => Err(OsProbeError::Failed),
+    }
+}
+
+/// Switch passive SYN collection on or off (root only). Off also forgets
+/// everything collected so far.
+pub fn osfp_passive_set(on: bool) -> bool {
+    let mut b = [on as u8];
+    syscall2(SYS_NET_CONFIG, 26, b.as_mut_ptr() as u64) == 0
+}
+
+/// Whether passive collection is running (false for non-root callers).
+pub fn osfp_passive_enabled() -> bool {
+    let mut b = [2u8];
+    syscall2(SYS_NET_CONFIG, 26, b.as_mut_ptr() as u64) == 1
+}
+
+/// Take up to 16 passive records and clear them (root only).
+pub fn osfp_passive_read() -> alloc::vec::Vec<OsObs> {
+    let mut buf = [0u8; OSFP_OBS_SIZE * 16];
+    let n = syscall2(SYS_NET_CONFIG, 27, buf.as_mut_ptr() as u64);
+    let mut out = alloc::vec::Vec::new();
+    if n == u32::MAX {
+        return out;
+    }
+    for i in 0..(n as usize).min(16) {
+        if let Some(o) = OsObs::from_bytes(&buf[i * OSFP_OBS_SIZE..]) {
+            out.push(o);
+        }
+    }
+    out
+}
+
+/// Result of one SYN-scan probe.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SynResult {
+    /// SYN-ACK came back: a service listens.
+    Open,
+    /// RST came back: nothing listens.
+    Closed,
+    /// No answer within the timeout: filtered, dropped or host down.
+    Filtered,
+}
+
+/// SYN-scan one TCP port without completing a connection (net_config 28).
+/// Users may probe the local subnet only, root any unicast address.
+/// `Err(Throttled)` means the kernel rate limit was hit; retry shortly.
+pub fn syn_probe(ip: &[u8; 4], port: u16, timeout_ms: u32) -> Result<SynResult, OsProbeError> {
+    let mut buf = [0u8; 12];
+    buf[0..4].copy_from_slice(ip);
+    buf[4..6].copy_from_slice(&port.to_le_bytes());
+    buf[8..12].copy_from_slice(&timeout_ms.to_le_bytes());
+    match syscall2(SYS_NET_CONFIG, 28, buf.as_mut_ptr() as u64) {
+        0 => Ok(SynResult::Open),
+        1 => Ok(SynResult::Closed),
+        x if x == u32::MAX - 1 => Err(OsProbeError::Throttled),
+        x if x == u32::MAX - 2 => Err(OsProbeError::Denied),
+        x if x == u32::MAX - 3 => Ok(SynResult::Filtered),
+        _ => Err(OsProbeError::Failed),
+    }
+}
+
+/// Broadcast ARP requests for up to 256 consecutive addresses starting at
+/// `start` (local subnet only). Does not wait; read replies with
+/// [`arp_table_aged`]. Returns the number of requests sent or u32::MAX.
+pub fn arp_sweep(start: &[u8; 4], count: u32) -> u32 {
+    let mut buf = [0u8; 8];
+    buf[0..4].copy_from_slice(start);
+    buf[4..8].copy_from_slice(&count.min(256).to_le_bytes());
+    syscall2(SYS_NET_CONFIG, 23, buf.as_ptr() as u64)
+}
+
+/// ARP cache entry with the time since the host was last heard from.
+#[derive(Clone, Copy)]
+pub struct ArpEntry {
+    pub ip: [u8; 4],
+    pub mac: [u8; 6],
+    pub age_ms: u32,
+}
+
+/// Read the ARP cache including entry ages (at most 256 entries).
+pub fn arp_table_aged() -> alloc::vec::Vec<ArpEntry> {
+    let mut buf = alloc::vec![0u8; 256 * 16];
+    let n = syscall2(SYS_NET_CONFIG, 24, buf.as_mut_ptr() as u64);
+    let mut out = alloc::vec::Vec::new();
+    if n == u32::MAX {
+        return out;
+    }
+    for i in 0..(n as usize).min(256) {
+        let e = &buf[i * 16..i * 16 + 16];
+        out.push(ArpEntry {
+            ip: [e[0], e[1], e[2], e[3]],
+            mac: [e[4], e[5], e[6], e[7], e[8], e[9]],
+            age_ms: u32::from_le_bytes([e[12], e[13], e[14], e[15]]),
+        });
+    }
+    out
+}
+
 // =========================================================================
 // TCP
 // =========================================================================
@@ -401,6 +619,9 @@ pub fn udp_unbind(port: u16) -> u32 {
 /// Send a UDP datagram. Returns bytes sent or u32::MAX on error.
 /// flags: bit 0 = force broadcast (bypass SO_BROADCAST check).
 pub fn udp_sendto(dst_ip: &[u8; 4], dst_port: u16, src_port: u16, data: &[u8], flags: u32) -> u32 {
+    // The kernel ABI carries a 32-bit data pointer; flag bit 31
+    // (UDP_SEND_PTR64) appends its upper half so heap buffers above 4 GiB
+    // are sent intact.
     #[repr(C)]
     struct UdpSendParams {
         dst_ip: [u8; 4],
@@ -409,14 +630,17 @@ pub fn udp_sendto(dst_ip: &[u8; 4], dst_port: u16, src_port: u16, data: &[u8], f
         data_ptr: u32,
         data_len: u32,
         flags: u32,
+        data_ptr_hi: u32,
     }
+    let ptr = data.as_ptr() as u64;
     let params = UdpSendParams {
         dst_ip: *dst_ip,
         dst_port,
         src_port,
-        data_ptr: data.as_ptr() as u32,
+        data_ptr: ptr as u32,
         data_len: data.len() as u32,
-        flags,
+        flags: flags | 0x8000_0000,
+        data_ptr_hi: (ptr >> 32) as u32,
     };
     syscall1(SYS_UDP_SENDTO, &params as *const _ as u64)
 }
@@ -430,13 +654,17 @@ pub fn udp_sendto_v6(dst_ip: &[u8; 16], dst_port: u16, src_port: u16, data: &[u8
         src_port: u16,
         data_ptr: u32,
         data_len: u32,
+        data_ptr_hi: u32,
     }
+    // Bit 31 of data_len announces data_ptr_hi (see udp_sendto).
+    let ptr = data.as_ptr() as u64;
     let params = UdpSendV6Params {
         dst_ip: *dst_ip,
         dst_port,
         src_port,
-        data_ptr: data.as_ptr() as u32,
-        data_len: data.len() as u32,
+        data_ptr: ptr as u32,
+        data_len: data.len() as u32 | 0x8000_0000,
+        data_ptr_hi: (ptr >> 32) as u32,
     };
     syscall1(SYS_UDP_SENDTO_V6, &params as *const _ as u64)
 }

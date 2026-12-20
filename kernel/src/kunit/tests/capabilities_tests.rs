@@ -8,7 +8,7 @@ use crate::task::capabilities::{
     parse_capabilities, required_cap, CAP_ALL, CAP_AUDIO, CAP_AUTO_GRANTED, CAP_COMPOSITOR,
     CAP_DEBUG, CAP_DEFAULT, CAP_DEVICE, CAP_DISPLAY, CAP_DLL, CAP_EVENT, CAP_FILESYSTEM,
     CAP_HYPERVISOR, CAP_MANAGE_PERMS, CAP_NETWORK, CAP_PIPE, CAP_PROCESS, CAP_SHM, CAP_SYSTEM,
-    CAP_PRINT, CAP_THREAD,
+    CAP_CAMERA, CAP_PRINT, CAP_THREAD,
 };
 
 pub static SUITE: TestSuite = TestSuite {
@@ -112,7 +112,7 @@ fn test_parse_multiple(ctx: &mut TestContext) {
     );
 
     let all_str = "filesystem,network,audio,display,device,process,pipe,shm,event,\
-                   compositor,system,dll,thread,manage_perms,debug,hypervisor,print";
+                   compositor,system,dll,thread,manage_perms,debug,hypervisor,print,camera";
     ctx.expect_eq(
         parse_capabilities(all_str),
         CAP_ALL,
@@ -139,7 +139,7 @@ fn test_parse_empty(ctx: &mut TestContext) {
 // ── Capability constants ──────────────────────────────────────────────────────
 
 fn test_cap_all(ctx: &mut TestContext) {
-    ctx.expect_eq(CAP_ALL, (1u32 << 17) - 1, "all capability bits");
+    ctx.expect_eq(CAP_ALL, (1u32 << 18) - 1, "all capability bits");
     // Every individual cap must be a subset of CAP_ALL.
     for (name, cap) in &[
         ("filesystem", CAP_FILESYSTEM),
@@ -159,6 +159,7 @@ fn test_cap_all(ctx: &mut TestContext) {
         ("debug", CAP_DEBUG),
         ("hypervisor", CAP_HYPERVISOR),
         ("print", CAP_PRINT),
+        ("camera", CAP_CAMERA),
     ] {
         ctx.expect_eq(*cap & CAP_ALL, *cap, name);
     }

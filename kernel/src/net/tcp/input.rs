@@ -21,6 +21,8 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
         None => return,
     };
     stack.segments_recv.fetch_add(1, Ordering::Relaxed);
+    // OS-fingerprint observer: header features only, never alters handling.
+    crate::net::osfp::on_tcp(stack, pkt);
 
     // Process segment under lock, collect deferred sends and wake TIDs.
     let mut wake_tid: u32 = 0;

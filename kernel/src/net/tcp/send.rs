@@ -130,6 +130,36 @@ pub(crate) fn send_syn_segment(
     tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], flags)
 }
 
+/// Send a crafted SYN for the OS-fingerprint probe (`net::osfp`).
+///
+/// `opts` must already be padded to a multiple of four bytes and hold at
+/// most 40 bytes. The source port lies in the probe range, so no real
+/// connection can match the answer.
+pub(crate) fn send_probe_syn(
+    stack: &NetworkNamespace,
+    local_port: u16,
+    remote_ip: Ipv4Addr,
+    remote_port: u16,
+    seq: u32,
+    window: u16,
+    opts: &[u8],
+) -> bool {
+    if opts.len() > 40 || opts.len() % 4 != 0 {
+        return false;
+    }
+    let tcp_len = TCP_HEADER_LEN + opts.len();
+    let mut segment = [0u8; TCP_HEADER_LEN + 40];
+    segment[0..2].copy_from_slice(&local_port.to_be_bytes());
+    segment[2..4].copy_from_slice(&remote_port.to_be_bytes());
+    segment[4..8].copy_from_slice(&seq.to_be_bytes());
+    segment[12] = ((tcp_len / 4) as u8) << 4;
+    segment[13] = SYN;
+    segment[14..16].copy_from_slice(&window.to_be_bytes());
+    segment[TCP_HEADER_LEN..tcp_len].copy_from_slice(opts);
+    let local_ip = stack.config().ip;
+    tcp_checksum_and_send(stack, local_ip, remote_ip, &mut segment[..tcp_len], SYN)
+}
+
 /// Compute TCP checksum and send via IPv4.
 fn tcp_checksum_and_send(
     stack: &NetworkNamespace,

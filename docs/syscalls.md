@@ -190,7 +190,7 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 40 | `net_config` | cmd, buf_ptr | status | cmd: 0=get, 1=set, 2=disable, 3=enable, 4=query_enabled, 5=query_available, 6=reload_hosts, 13=flush_dns_cache. Buffer: 24 bytes [ip:4, mask:4, gw:4, dns:4, mac:6, link:1, pad:1] |
+| 40 | `net_config` | cmd, buf_ptr | status | Capability `network`. Root only: 1, 2, 3, 6, 8, 11, 13, 14–17, 26, 27 (a user gets 0xFFFFFFFF); everything else is open to users within the limits below. cmd: 0=get, 1=set (root), 2=disable (root), 3=enable (root), 4=query_enabled, 5=query_available, 6=reload_hosts (root), 13=flush_dns_cache (root), 14–17=packet trace on/off/clear/read (root), 22=traceroute probe (12-byte in/out: [ip:4, ttl:u8, pad, seq:u16, timeout_ms:u32] → [from:4, kind:u8 0=reached/1=ttl expired/2=unreachable, pad:3, rtt_us:u32]; returns 0, 0xFFFFFFFF on timeout/error, 0xFFFFFFFE throttled; the echo identifier is a random kernel-chosen value per probe, so answers are only delivered to the probing thread and unsolicited answers are dropped; limits: users 40 probes/s and 4 in flight, root 200/s and 16; never the host itself, loopback, multicast or broadcast), 23=ARP sweep ([start_ip:4, count:u32≤256], returns requests sent; budget of 768 requests per 10 s for users and 3072 for root, a sweep is cut short when it is used up and returns 0 once exhausted), 24=ARP table with ages (256×16 bytes [ip:4, mac:6, pad:2, age_ms:u32], returns count). 25=OS-fingerprint probe (56-byte in/out: [ip:4, port:u16, variant:u8 0..=3, pad, timeout_ms:u32] → one record [ip:4, ttl, ip_flags (bit0 DF, bit1 options truncated), ip_id:u16, window:u16, src_port:u16, ip_len:u16, tcp_flags, opt_len, seq:u32, ack:u32, ms:u32, options:28]; returns 0, or 0xFFFFFFFE throttled / 0xFFFFFFFD target not allowed / 0xFFFFFFFC no answer / 0xFFFFFFFF error; users may probe the local subnet at 8 per second, root any unicast address at 32 per second, nobody broadcast, multicast, loopback or the host itself), 26=passive OS-fingerprint control (1 byte: 0 off and forget, 1 on, 2 query; root only), 27=read and clear passive records (16×56 bytes, returns count; root only). 28=SYN scan of one port (12-byte in: [ip:4, port:u16, pad:2, timeout_ms:u32]; returns 0 open (SYN-ACK), 1 closed (RST), 0xFFFFFFFE throttled, 0xFFFFFFFD target not allowed, 0xFFFFFFFC no answer (filtered), 0xFFFFFFFF error; same target rules as 25, own rate bucket of 200 per second for users and 1000 for root, no connection is established). 22-28 only in the initial namespace. Buffer: 24 bytes [ip:4, mask:4, gw:4, dns:4, mac:6, link:1, pad:1] |
 | 41 | `net_ping` | ip_ptr, seq, timeout_ticks | rtt_ticks or 0xFFFFFFFF | ICMP echo request; returns round-trip time in PIT ticks |
 | 42 | `net_dhcp` | buf_ptr | 0 or error | DHCP discovery and auto-configuration |
 | 43 | `net_dns` | hostname_ptr, result_ptr | 0 or error | DNS name resolution; writes 4-byte IPv4 address to result_ptr |
@@ -208,7 +208,7 @@ status layout as the adapter descriptor.
 | 104 | `tcp_status` | socket_id | state_enum | Get TCP connection state |
 | 130 | `tcp_recv_available` | socket_id | bytes or 0xFFFFFFFE (EOF) | Check bytes available without blocking |
 | 131 | `tcp_shutdown_wr` | socket_id | 0 | Half-close: send FIN, can still receive |
-| 132 | `tcp_listen` | port, backlog | listener_id or 0xFFFFFFFF | Listen for incoming TCP connections on port |
+| 132 | `tcp_listen` | port, backlog | listener_id or 0xFFFFFFFF | Listen for incoming TCP connections on port. Ports below 1024 need root |
 | 133 | `tcp_accept` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept connection. Writes to result_ptr: [socket_id:u32, ip:u8[4], port:u16, pad:u16] |
 | 134 | `tcp_list` | buf_ptr, buf_size | entry_count | List all active TCP connections. Each entry: 16 bytes [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid:u8, recv_buf_len:u16] |
 | 136 | `tcp_accept_nowait` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Non-blocking accept. Returns immediately: connection if pending, or 0xFFFFFFFF if none ready. Same result format as `tcp_accept` |
@@ -217,9 +217,9 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue |
+| 150 | `udp_bind` | port | 0 or error | Bind to UDP port, create receive queue. Ports below 1024 need root; port 68 (kernel DHCP client) is refused for everyone |
 | 151 | `udp_unbind` | port | 0 | Release UDP port binding |
-| 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u32, src_port:u32, data_ptr:u32, data_len:u32] |
+| 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32]; flags bit 0 = force broadcast, bit 31 (`UDP_SEND_PTR64`) = 24-byte block with the upper 32 bits of data_ptr at offset 20 |
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |
 | 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16] |
@@ -229,7 +229,7 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 158 | `wifi` | cmd, buf_ptr, buf_len | varies | WiFi management. cmd: 0=is_available (returns 1/0), 1=get_state (0=disconnected, 1=scanning, 2=associating, 3=authenticating, 4=connected), 2=start_scan, 3=read_scan_results (each entry 48 bytes: [bssid:6, ssid:32, ssid_len:1, channel:1, rssi:1, security:1, pad:6]), 4=connect (buf: [ssid_len:1, ssid:32, pw_len:1, pw:64]), 5=disconnect, 6=get_connection_status (48-byte struct), 7=radio availability, 8=join, 9=security capability, 10=Intel diagnostics (zero-based index in buf_ptr, zero if absent, model in bits 0–15, packaged digest and layout valid in bit 16, switch in bits 17–18 with 0 unknown, 1 unblocked, 2 blocked) |
+| 158 | `wifi` | cmd, buf_ptr, buf_len | varies | WiFi management. Capability `network` for every command; 4=connect, 5=disconnect and 8=join are root only (they change connectivity for all users). cmd: 0=is_available (returns 1/0), 1=get_state (0=disconnected, 1=scanning, 2=associating, 3=authenticating, 4=connected), 2=start_scan, 3=read_scan_results (each entry 48 bytes: [bssid:6, ssid:32, ssid_len:1, channel:1, rssi:1, security:1, pad:6]), 4=connect (buf: [ssid_len:1, ssid:32, pw_len:1, pw:64]), 5=disconnect, 6=get_connection_status (48-byte struct), 7=radio availability, 8=join, 9=security capability, 10=Intel diagnostics (zero-based index in buf_ptr, zero if absent, model in bits 0–15, packaged digest and layout valid in bit 16, switch in bits 17–18 with 0 unknown, 1 unblocked, 2 blocked) |
 
 ## Pipes / Named IPC
 
