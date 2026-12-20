@@ -141,3 +141,35 @@ fn property_sites_respect_current_descriptors_and_inheritance() {
         3. + 6. + 9. + 32. + 4.
     );
 }
+
+#[test]
+fn short_native_calls_keep_order_across_nested_callbacks() {
+    let mut engine = JsEngine::new();
+    let value = engine.eval(r#"
+        const sub = Math.pow.bind(null, 2);
+        let text = [Math.max(7), Math.pow(2, 5), sub(3),
+            'abcdef'.slice(1, 4), String.fromCharCode(65,66,67),
+            String.fromCharCode(68,69,70,71), Number('42'),
+            [1,2].map(n => Math.pow(n,2)).join('-')].join(':');
+        try { (123).toFixed(999); } catch (e) { text += ':caught'; }
+        text
+    "#);
+    assert_eq!(value.to_js_string(), "7:32:8:bcd:ABC:DEFG:42:1-4:caught");
+}
+
+#[test]
+#[ignore = "release timing for native call overhead"]
+fn short_native_calls_timing() {
+    let mut engine = JsEngine::new();
+    engine.set_step_limit(100_000_000);
+    engine.eval("function work() { let n=0; for(let i=0;i<50000;i++) n += Math.max(i,1)+Math.abs(-1)+Math.min(3,2,1); return n; }");
+    let mut times = Vec::new();
+    for _ in 0..9 {
+        let start = std::time::Instant::now();
+        let value = engine.eval("work()");
+        times.push(start.elapsed().as_micros());
+        assert_eq!(value.to_number(), 1_250_075_001.);
+    }
+    times.sort_unstable();
+    eprintln!("150000 native calls median {} us", times[4]);
+}
