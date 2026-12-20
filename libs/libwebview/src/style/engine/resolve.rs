@@ -595,6 +595,7 @@ fn resolve_styles_prepared_impl(
             }
             if before_content {
                 pseudo.before[id] = resolve_pseudo_matches(
+                    dom, id, &custom_props,
                     &styles[id],
                     &mut matches,
                     &all_rules,
@@ -604,6 +605,7 @@ fn resolve_styles_prepared_impl(
             }
             if after_content {
                 pseudo.after[id] = resolve_pseudo_matches(
+                    dom, id, &custom_props,
                     &styles[id],
                     &mut after_matches,
                     &all_rules,
@@ -1418,6 +1420,22 @@ fn resolve_nested_vars(
     node_cp: &[(String, String)],
     ancestors_cp: &[Vec<(String, String)>],
 ) -> String {
+    // Bound recursive expansion of cyclic or repeatedly nested references.
+    resolve_nested_vars_inner(&mut 32, value, dom, node_id, node_cp, ancestors_cp)
+}
+
+fn resolve_nested_vars_inner(
+    budget: &mut usize,
+    value: &str,
+    dom: &Dom,
+    node_id: NodeId,
+    node_cp: &[(String, String)],
+    ancestors_cp: &[Vec<(String, String)>],
+) -> String {
+    if *budget == 0 {
+        return String::new();
+    }
+    *budget -= 1;
     let mut result = String::with_capacity(value.len());
     let bytes = value.as_bytes();
     let mut i = 0;
@@ -1452,7 +1470,7 @@ fn resolve_nested_vars(
                 if use_fallback {
                     if let Some(fb) = fallback {
                         let resolved_fb =
-                            resolve_nested_vars(fb, dom, node_id, node_cp, ancestors_cp);
+                            resolve_nested_vars_inner(budget, fb, dom, node_id, node_cp, ancestors_cp);
                         result.push_str(&resolved_fb);
                     } else {
                         let stop = (end + 1).min(bytes.len());
@@ -1460,7 +1478,7 @@ fn resolve_nested_vars(
                     }
                 } else {
                     let resolved_val = if val.contains("var(") {
-                        resolve_nested_vars(val, dom, node_id, node_cp, ancestors_cp)
+                        resolve_nested_vars_inner(budget, val, dom, node_id, node_cp, ancestors_cp)
                     } else {
                         String::from(val)
                     };
@@ -1468,7 +1486,7 @@ fn resolve_nested_vars(
                 }
             } else if let Some(fb) = fallback {
                 // Recursively resolve vars in fallback too
-                let resolved_fb = resolve_nested_vars(fb, dom, node_id, node_cp, ancestors_cp);
+                let resolved_fb = resolve_nested_vars_inner(budget, fb, dom, node_id, node_cp, ancestors_cp);
                 result.push_str(&resolved_fb);
             } else {
                 // No value, no fallback — keep original
@@ -1477,8 +1495,9 @@ fn resolve_nested_vars(
             }
             i = (end + 1).min(bytes.len()); // skip past closing )
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let next = value[i..].find("var(").map_or(value.len(), |offset| i + offset);
+            result.push_str(&value[i..next]);
+            i = next;
         }
     }
     result

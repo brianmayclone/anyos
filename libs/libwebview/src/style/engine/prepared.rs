@@ -447,6 +447,9 @@ fn sort_matches_for_phase(
 }
 
 fn resolve_pseudo_matches(
+    dom: &Dom,
+    node_id: NodeId,
+    custom_props: &[Vec<(String, String)>],
     base: &ComputedStyle,
     matches: &mut Vec<RuleMatch>,
     all_rules: &[(&Rule, usize)],
@@ -458,12 +461,33 @@ fn resolve_pseudo_matches(
     let mut ps = default_style();
     ps.display = Display::Inline;
     inherit_unset(&mut ps, base, 0);
+    // The pseudo-element inherits its originating element's computed custom
+    // properties. Never let local overrides leak back to siblings or the host.
+    let mut local;
+    let vars = if matches.iter().any(|&(_, idx)| {
+        all_rules[idx].0.declarations.iter().any(|decl| matches!(decl.property, Property::CustomProperty(_)))
+    }) {
+        local = custom_props[node_id].clone();
+        for important in [false, true] {
+            sort_matches_for_phase(matches, all_rules, important, layer_count);
+            for &(_, idx) in matches.iter() {
+                apply_custom_props_from_decls(&all_rules[idx].0.declarations, important, &mut local);
+            }
+        }
+        &local
+    } else {
+        &custom_props[node_id]
+    };
+    let mut flags = 0;
     for important in [false, true] {
         sort_matches_for_phase(matches, all_rules, important, layer_count);
         for &(_, idx) in matches.iter() {
             for decl in all_rules[idx].0.declarations.iter() {
                 if decl.important == important {
-                    apply_declaration(&mut ps, decl, Some(base), base.font_size, root_fs);
+                    apply_decl_with_vars(
+                        &mut ps, decl, Some(base), dom, node_id,
+                        vars, custom_props, base.font_size, root_fs, &mut flags,
+                    );
                 }
             }
         }
@@ -481,7 +505,7 @@ fn apply_decl_with_vars(
     parent_style: Option<&ComputedStyle>,
     dom: &Dom,
     node_id: usize,
-    node_cp: &mut Vec<(String, String)>,
+    node_cp: &[(String, String)],
     ancestors_cp: &[Vec<(String, String)>],
     parent_fs: i32,
     root_fs: i32,

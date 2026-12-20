@@ -1504,3 +1504,23 @@ fn generated_content_preserves_utf8_separators() {
     assert_eq!(pseudo.after[id("line")].as_ref().and_then(|s| s.content.as_deref()), Some("•"));
     assert_eq!(before("mixed"), Some("Ä•動画"));
 }
+
+#[test]
+fn pseudo_content_uses_local_and_inherited_custom_properties() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body { --label: "Ω"; }
+        #line { --dot: "•"; }
+        #line::before { content:"Ä" var(--dot) "動画" var(--label) }
+        #line::after { content: var(--dot); --dot: "≠" }
+        #next::before { content: var(--dot, "∅") }
+        #next::after { content: var(--label) }
+    </style><body><span id="line">A</span><span id="next">B</span>"#);
+    let dom = view.dom().unwrap();
+    let pseudo = &view.resolved_pseudo_styles;
+    let id = |name| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(name)).unwrap();
+    for (name, before, after) in [("line", "Ä•動画Ω", "≠"), ("next", "∅", "Ω")] {
+        assert_eq!(pseudo.before[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(before));
+        assert_eq!(pseudo.after[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(after));
+    }
+}
