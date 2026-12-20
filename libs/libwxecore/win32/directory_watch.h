@@ -7,6 +7,8 @@ DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
 DISPATCH_IMPORT int FindClose(uintptr_t);
 DISPATCH_IMPORT int GetFileAttributesExW(const u16 *, u32, void *);
 DISPATCH_IMPORT u32 GetLastError(void);
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+DISPATCH_IMPORT u32 GetFileType(uintptr_t);
 
 typedef struct {
     u32 attrs[9], reserved[2];
@@ -25,7 +27,7 @@ typedef struct {
 } Snapshot;
 typedef struct {
     uintptr_t file, port, key, *op;
-    u32 *out, capacity, mask, checked;
+    u32 *out, capacity, mask, checked, owner;
     int recursive;
     Snapshot *before;
 } Watch;
@@ -206,7 +208,7 @@ __declspec(dllexport) int ReadDirectoryChangesW(uintptr_t file, u32 *buf, u32 by
         unlock_watches();
         return fail(8);
     }
-    Watch w = {file, binding[0], binding[1], op, buf, bytes, mask, GetTickCount(), subtree, NULL};
+    Watch w = {file, binding[0], binding[1], op, buf, bytes, mask, GetTickCount(), GetCurrentThreadId(), subtree, NULL};
     u32 error = snapshot(&w, &w.before);
     if (!error && op[3] && !ResetEvent(op[3])) {
         discard(w.before);
@@ -230,6 +232,32 @@ static void finish_watch(Watch *w, u32 bytes, u32 error) {
     post_packet(w->port, bytes, w->key, (uintptr_t)w->op, error);
     discard(w->before);
     w->op = NULL;
+}
+
+static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_only) {
+    if (GetFileType(file) != 1)
+        return fail(6);
+    u32 tid = GetCurrentThreadId();
+    int found = 0;
+    lock_watches();
+    for (unsigned i = 0; i < 32; ++i) {
+        Watch *w = &watches[i];
+        if (!w->op || w->file != file || (op && w->op != op) ||
+            (current_thread_only && tid != w->owner))
+            continue;
+        finish_watch(w, 0, 995);
+        found = 1;
+    }
+    unlock_watches();
+    // CancelIo also succeeds when the issuing thread has no pending I/O.
+    return (found || current_thread_only) ? 1 : fail(1168);
+}
+
+__declspec(dllexport) int CancelIo(uintptr_t file) {
+    return cancel_requests(file, NULL, 1);
+}
+__declspec(dllexport) int CancelIoEx(uintptr_t file, uintptr_t *op) {
+    return cancel_requests(file, op, 0);
 }
 
 void cancel_watches(uintptr_t handle) {

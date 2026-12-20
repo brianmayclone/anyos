@@ -19,6 +19,8 @@ EXPORTS
  WriteFile
  GetOverlappedResult
  ReadDirectoryChangesW
+ CancelIo
+ CancelIoEx
  FlushFileBuffers
  LockFile
  UnlockFile

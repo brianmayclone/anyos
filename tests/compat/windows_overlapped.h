@@ -68,6 +68,8 @@ static void test_file_dispositions(Unit *path) {
     }
 }
 
+IMPORT int CancelIo(uintptr_t);
+IMPORT int CancelIoEx(uintptr_t, void *);
 IMPORT int ReadDirectoryChangesW(uintptr_t, void *, unsigned, int, unsigned, unsigned *, void *, void *);
 
 static void test_directory_completion(void) {
@@ -94,6 +96,14 @@ static void test_directory_completion(void) {
         !DeleteFileW(file) || !GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
         bytes != 20 || buf[1] != 2 || address != (uintptr_t)&op || key != test_key)
         ExitProcess(225);
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+            !(i ? CancelIo(h) : CancelIoEx(h, &op)) || WaitForSingleObject(op.event, 0) ||
+            GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+            GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
+            CancelIoEx(h, &op) || GetLastError() != 1168 || !CancelIo(h))
+            ExitProcess(227);
+    }
     if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
         !CloseHandle(h) || GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
         GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
