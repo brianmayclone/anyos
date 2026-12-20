@@ -109,6 +109,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/visual.h");
     println!("cargo:rerun-if-changed=win32/composition_device.h");
     println!("cargo:rerun-if-changed=win32/composition_surface.h");
+    println!("cargo:rerun-if-changed=win32/surface_brush.h");
     println!("cargo:rerun-if-changed=win32/core_application.h");
     println!("cargo:rerun-if-changed=win32/api_information.h");
     println!("cargo:rerun-if-changed=win32/ro_error.h");

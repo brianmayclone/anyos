@@ -279,6 +279,8 @@ static void check_print(H root, H module, const W *name) {
 
 #ifdef TEST_COMPOSITION
 int _fltused = 0;
+API H LoadLibraryA(const char *);
+API void *GetProcAddress(H,const char *);
 API U RoInitialize(U);
 API void RoUninitialize(void);
 API U RoActivateInstance(const void *, void **);
@@ -378,10 +380,52 @@ static void test_composition(H hwnd) {
     (*(Release **)again)[2](again);
     (*(Release **)mask)[2](mask);
     (*(Release **)overlay)[2](overlay);
-    (*(Release **)masked)[2](masked);
     Sleep(1800); // Half mask times half opacity yields quarter blue over red.
     if ((*(Color **)alpha)[7](alpha, 0xff00ff00)) ExitProcess(82);
     Sleep(1800); // Zero mask alpha reveals red, without repainting the child.
+    static const U bridge[] = {0x25297d5c,0x4c9c3ad4,0x6ae3cfb5,0x30235138};
+    static const U factory1[] = {0xbb12d362,0x4b9adaee,0xba141daa,0x1ffa1c40};
+    static const U dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
+    static const U surface_id[] = {0x1527540d,0x47a642c7,0x8f6608a4,0xfb0da979};
+    static const U draw_id[] = {0xfd04e6e3,0x4c3cfe0c,0x76a019ab,0xee76a501};
+    static const U context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
+    typedef U (*CreateDevice)(void *,void *,void **);
+    typedef U (*CreateSurface)(void *,Size,U,U,void **);
+    typedef U (*Begin)(void *,void *,const U *,void **,U *);
+    typedef void (*Clear)(void *,const float *);
+    U (*d3d)(void *,U,H,U,const U *,U,U,void **,U *,void **) =
+        GetProcAddress(LoadLibraryA("d3d11.dll"),"D3D11CreateDevice");
+    U (*d2d)(U,const U *,const void *,void **) =
+        GetProcAddress(LoadLibraryA("d2d1.dll"),"D2D1CreateFactory");
+    void *dev, *factory, *dx, *device, *interop, *graphics, *drawing, *surface, *draw;
+    if (!d3d || !d2d || d3d(NULL,5,0,0x20,NULL,0,7,&dev,NULL,NULL) ||
+        d2d(0,factory1,NULL,&factory) || (*(Query **)dev)[0](dev,dxgi,&dx) ||
+        (*(CreateDevice **)factory)[17](factory,dx,&device) ||
+        (*(Query **)owner)[0](owner,bridge,&interop) ||
+        (*(CreateDevice **)interop)[5](interop,device,&graphics) ||
+        (*(CreateSurface **)graphics)[6](graphics,(Size){28,17},87,1,&drawing) ||
+        (*(Query **)drawing)[0](drawing,surface_id,&surface) ||
+        (*(Query **)drawing)[0](drawing,draw_id,&draw)) ExitProcess(83);
+    void *image, *image_brush;
+    if ((*(CreateDevice **)owner)[24](owner,surface,&image) ||
+        (*(Root **)image)[12](image,&again) || again != surface ||
+        (*(Query **)image)[0](image,brush_id,&image_brush) ||
+        (*(Set **)masked)[7](masked,image_brush)) ExitProcess(84);
+    (*(Release **)again)[2](again);
+    (*(Release **)image_brush)[2](image_brush);
+    (*(Release **)image)[2](image);
+    for (U i = 0; i < 2; ++i) {
+        U point[2];
+        void *ctx;
+        if ((*(Begin **)draw)[3](draw,NULL,context_id,&ctx,point)) ExitProcess(85);
+        (*(Clear **)ctx)[47](ctx,(const float[]){0,1,0,i ? 1.0f : 0.5f});
+        (*(Release **)ctx)[2](ctx);
+        if ((*(Release **)draw)[4](draw)) ExitProcess(86);
+        Sleep(1800); // The same surface masks blue first at half, then at full alpha.
+    }
+    void *objects[] = {draw,surface,drawing,graphics,interop,device,dx,factory,dev};
+    for (U i = 0; i < sizeof objects/sizeof objects[0]; ++i) (*(Release **)objects[i])[2](objects[i]);
+    (*(Release **)masked)[2](masked);
     (*(Release **)alpha)[2](alpha);
     (*(Release **)base_brush)[2](base_brush);
     (*(Release **)brush)[2](brush);

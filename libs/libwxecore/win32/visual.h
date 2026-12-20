@@ -30,6 +30,10 @@ struct CompositionBrush {
     Visual *users;
     BrushInput *dependents; // Non-owning links for mask and source changes.
     BrushInput mask, source;
+    Object *surface;
+    CompositionBrush *next_surface;
+    u32 interpolation, stretch;
+    float horizontal, vertical;
 };
 static void unlink_input(BrushInput *input) {
     if (!input->value) return;
@@ -58,6 +62,7 @@ typedef struct {
 _Static_assert(sizeof(SpritePacket) == 44, "CHILD_SPRITES packet");
 void wxe_publish_visual(uintptr_t, void *, uintptr_t, const void *);
 
+static int surface_packet(CompositionBrush *, SpritePacket *, u32 *);
 static void refresh_visual(Visual *node) {
     while (node->parent) node = node->parent;
     DesktopTarget *target = node->target;
@@ -71,23 +76,24 @@ static void refresh_visual(Visual *node) {
     u32 n = 0, parent = 0;
     int painted = 0;
     while (node && n < 256) {
-        u32 color = 0;
+        u32 index = ++n;
+        SpritePacket *item = &items[index - 1];
+        *item = (SpritePacket){parent, node->offset.x, node->offset.y,
+            node->relative_offset.x, node->relative_offset.y, node->size.x, node->size.y,
+            node->relative_size.x, node->relative_size.y, node->visible ? node->opacity : 0, 0};
         if (node->brush) {
             CompositionBrush *b = (CompositionBrush *)node->brush->snapshot;
-            color = __builtin_bswap32(brush_pixel(b));
-            painted |= color >> 24;
+            if (!surface_packet(b, item, &n)) break;
+            painted |= (item->color >> 24) | (item->parent >> 31);
         }
-        items[n++] = (SpritePacket){parent, node->offset.x, node->offset.y,
-            node->relative_offset.x, node->relative_offset.y, node->size.x, node->size.y,
-            node->relative_size.x, node->relative_size.y, node->visible ? node->opacity : 0, color};
         if (node->bottom) {
-            parent = n;
+            parent = index;
             node = node->bottom;
             continue;
         }
         while (node && !node->next) {
             node = node->parent;
-            if (parent) parent = items[parent - 1].parent;
+            if (parent) parent = items[parent - 1].parent & 0xffff;
         }
         if (node) node = node->next;
     }

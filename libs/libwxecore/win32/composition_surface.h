@@ -13,11 +13,13 @@ typedef struct {
 typedef struct {
     Object base;
     GraphicsDevice *graphics;
+    CompositionBrush *users;
     DrawPoint size;
     u32 format, alpha;
     void *renderer, *bitmap, *context;
 } DrawingSurface;
 
+static void surface_changed(DrawingSurface *);
 #define DRAW_FN(o,slot,result,...) ((result (*)(void *, ##__VA_ARGS__))(*(void ***)(o))[slot])
 static void draw_drop(void *o) {
     if (o) (*(RendererRef **)o)[2](o);
@@ -114,7 +116,10 @@ static u32 drawing_begin(Object *link, const DrawRect *rect, const Guid *id,
 static u32 drawing_end(Object *link) {
     DrawingSurface *s = (DrawingSurface *)link->snapshot;
     if (((Compositor *)s->base.snapshot)->thread != GetCurrentThreadId()) return 0x8001010e;
-    return s->context ? draw_finish(s) : 0x88990001;
+    if (!s->context) return 0x88990001;
+    u32 hr = draw_finish(s);
+    if (!hr) surface_changed(s);
+    return hr;
 }
 static u32 drawing_resize(Object *link, DrawPoint size) {
     DrawingSurface *s = (DrawingSurface *)link->snapshot;
@@ -124,6 +129,7 @@ static u32 drawing_resize(Object *link, DrawPoint size) {
     if (size.x != s->size.x || size.y != s->size.y) {
         draw_clear(s);
         s->size = size;
+        surface_changed(s);
     }
     return 0;
 }

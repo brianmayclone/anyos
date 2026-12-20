@@ -12,7 +12,7 @@ imports() {
     } > "$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle
+imports kernel32 LoadLibraryA GetProcAddress GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
     SetLayeredWindowAttributes GetLayeredWindowAttributes AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \

@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, COMPOSITOR2, MASK_BRUSH, DRAWING_SURFACE, SURFACE_LINK, DRAWING_INTEROP, SURFACE_BRUSH, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -249,6 +249,7 @@ static const Guid iid[] = {
     {0xa166c300, 0xfad0, 0x4d11, {0x9e, 0x67, 0xe4, 0x33, 0x16, 0x2f, 0xf4, 0x9e}},
     {0x1527540d, 0x42c7, 0x47a6, {0xa4, 0x08, 0x66, 0x8f, 0x79, 0xa9, 0x0d, 0xfb}},
     {0xfd04e6e3, 0xfe0c, 0x4c3c, {0xab, 0x19, 0xa0, 0x76, 0x01, 0xa5, 0x76, 0xee}},
+    {0xad016d79, 0x1e4c, 0x4c0d, {0x9c, 0x29, 0x83, 0x33, 0x8c, 0x87, 0xc1, 0x62}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -295,6 +296,7 @@ u32 wxe_bind_target(uintptr_t, int, void *, int);
 #include "visual.h"
 #include "composition_device.h"
 #include "composition_surface.h"
+static void unlink_surface(CompositionBrush *);
 #endif
 static void free_matches(Match *head) {
     while (head) {
@@ -313,6 +315,7 @@ static u32 __stdcall release(Object *o) {
         }
 #ifdef _WIN64
         if (o->kind == CONTAINER || o->kind == SPRITE) visual_cleanup((Visual *)o);
+        if (o->kind == SURFACE_BRUSH) unlink_surface((CompositionBrush *)o);
         if (o->kind == MASK_BRUSH) {
             unlink_input(&((CompositionBrush *)o)->mask);
             unlink_input(&((CompositionBrush *)o)->source);
@@ -389,7 +392,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
         return NO_INTERFACE;
     if ((o->kind == CONTAINER || o->kind == SPRITE || o->kind == COLOR_BRUSH || o->kind == MASK_BRUSH ||
-         o->kind == DRAWING_SURFACE || o->kind == GRAPHICS_DEVICE || o->kind == DEVICE_REPLACED || o->kind == DESKTOP_TARGET) &&
+         o->kind == SURFACE_BRUSH || o->kind == DRAWING_SURFACE || o->kind == GRAPHICS_DEVICE || o->kind == DEVICE_REPLACED || o->kind == DESKTOP_TARGET) &&
         same_guid(which, COMPOSITION_OBJECT))
         return make(COMPOSITION_OBJECT, o, NULL, out);
     if ((o->kind == CONTAINER || o->kind == SPRITE) && same_guid(which, VISUAL2))
@@ -412,7 +415,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return make(DESKTOP_INTEROP, o, NULL, out);
     if (o->kind == DESKTOP_TARGET && same_guid(which, COMPOSITION_TARGET))
         return make(COMPOSITION_TARGET, o, NULL, out);
-    if ((o->kind == COLOR_BRUSH || o->kind == MASK_BRUSH) && same_guid(which, BASE_BRUSH))
+    if ((o->kind == COLOR_BRUSH || o->kind == MASK_BRUSH || o->kind == SURFACE_BRUSH) && same_guid(which, BASE_BRUSH))
         return make(BASE_BRUSH, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_SOURCE))
         return make(UI_SOURCE, o, NULL, out);
@@ -453,6 +456,7 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind >= UI_FACTORY && o->kind <= UI_SCALING ? ui_name
                    : o->kind == DESKTOP_TARGET || o->kind == COMPOSITION_TARGET ? L"Windows.UI.Composition.Desktop.DesktopWindowTarget"
                    : o->kind == COMPOSITOR_FACTORY || o->kind == COMPOSITOR ? compositor_name
+                   : o->kind == SURFACE_BRUSH ? L"Windows.UI.Composition.CompositionSurfaceBrush"
                    : o->kind == MASK_BRUSH ? L"Windows.UI.Composition.CompositionMaskBrush"
                    : o->kind == COLOR_BRUSH ? L"Windows.UI.Composition.CompositionColorBrush"
                    : o->kind == INTERACTIVE_SESSION ? session_name
@@ -889,6 +893,7 @@ static u32 __stdcall feature_removal(StringObject *r, void **out) {
 #include "network_profile.h"
 #ifdef _WIN64
 #include "composition.h"
+#include "surface_brush.h"
 #endif
 static u32 __stdcall session_remote(Object *o, unsigned char *out) {
     (void)o;
@@ -989,8 +994,10 @@ static void *const *methods(u32 kind) {
     // ICompositor v1, in WinRT metadata order.
     static void *const compositor[] = {INSPECT, unavailable, empty_brush, color_brush, create_container,
         no_bezier, unsupported3, unsupported4, unavailable, unsupported3, unavailable, no_insets,
-        unavailable, unavailable, unavailable, unavailable, unsupported3, create_sprite, unavailable,
-        unsupported3, unavailable, unavailable, unavailable, unavailable, unsupported3};
+        unavailable, unavailable, unavailable, unavailable, unsupported3, create_sprite, empty_surface_brush,
+        surface_brush, unavailable, unavailable, unavailable, unavailable, unsupported3};
+    static void *const texture[] = {INSPECT, get_interpolation, put_interpolation, get_horizontal,
+        put_horizontal, get_stretch, put_stretch, get_surface, put_surface, get_vertical, put_vertical};
     static void *const brush[] = {INSPECT, get_brush_color, set_brush_color};
     static void *const interop[] = {query, retain, release, create_target, ensure_thread};
     static void *const desktop_target[] = {INSPECT, target_top};
@@ -1020,7 +1027,7 @@ static void *const *methods(u32 kind) {
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,
                                          comp_interop, graphics, graphics_interop, metadata, base_brush, comp2, mask,
-                                         drawing, base_brush, drawing_interop,
+                                         drawing, base_brush, drawing_interop, texture,
 #endif
                                          };
 #undef INSPECT

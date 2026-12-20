@@ -22,11 +22,14 @@ static void refresh_brush(CompositionBrush *brush) {
     for (Visual *node = brush->users; node; node = node->next_user)
         refresh_visual(node);
 }
-static u32 __stdcall set_brush_color(CompositionBrush *brush, u32 color) {
-    __atomic_store_n(&brush->color, color, __ATOMIC_RELEASE);
+static void brush_changed(CompositionBrush *brush) {
     refresh_brush(brush);
     for (BrushInput *p = brush->dependents; p; p = p->next)
         refresh_brush(p->owner);
+}
+static u32 __stdcall set_brush_color(CompositionBrush *brush, u32 color) {
+    __atomic_store_n(&brush->color, color, __ATOMIC_RELEASE);
+    brush_changed(brush);
     return 0;
 }
 static u32 create_mask_brush(Object *link, void **out) {
@@ -51,8 +54,11 @@ static u32 put_input(CompositionBrush *brush, BrushInput *input, Object *value) 
     if (value) {
         if (value->table != methods(BASE_BRUSH) || value->snapshot->snapshot != brush->base.snapshot)
             return BAD_ARG;
-        // Only solid-color inputs are rasterized. Reject recursive mask graphs.
-        if (value->snapshot->kind != COLOR_BRUSH) return BAD_ARG;
+        // Keep the mask graph acyclic. One input may be a texture.
+        if (value->snapshot->kind == MASK_BRUSH) return BAD_ARG;
+        Object *other = input == &brush->mask ? brush->source.value : brush->mask.value;
+        if (other && other->snapshot->kind == SURFACE_BRUSH && value->snapshot->kind == SURFACE_BRUSH)
+            return NOT_IMPL;
         retain(value);
     }
     unlink_input(input);
