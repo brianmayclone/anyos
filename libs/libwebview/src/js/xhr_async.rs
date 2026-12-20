@@ -267,6 +267,33 @@ mod tests {
     }
 
     #[test]
+    fn composed_and_request_signals_follow_the_first_abort() {
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let base = "https://example.test/";
+        rt.execute_script_sources(&dom, base, &[String::from(r#"
+            const a = new AbortController(), b = new AbortController();
+            const t = AbortSignal.any([a.signal, b.signal, a.signal]);
+            const u = AbortSignal.any([t, b.signal]);
+            const r = new Request('/test', {signal: u});
+            const copy = r.clone(), reason = {why: 'done'};
+            window.log = "";
+            a.signal.onabort = () => window.log += copy.signal.aborted ? "A" : "bad";
+            t.onabort = () => window.log += "T";
+            u.onabort = () => window.log += "U";
+            r.signal.onabort = () => window.log += "R";
+            copy.signal.onabort = () => window.log += "C";
+            a.abort(reason);
+            b.abort(2);
+            window.log += [t.reason === reason, u.reason === reason, r.signal !== u,
+                copy.signal !== r.signal, copy.signal.reason === reason,
+                new Request("/").signal instanceof AbortSignal,
+                AbortSignal.any([b.signal, a.signal]).reason === 2].every(Boolean);
+        "#)]);
+        assert_eq!(rt.eval_with_dom("window.log", &dom).to_js_string(), "ATURCtrue");
+    }
+
+    #[test]
     fn fetch_runs_off_thread_and_settles_only_on_the_document_loop() {
         std::thread_local! {
             static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };

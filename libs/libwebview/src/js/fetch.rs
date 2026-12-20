@@ -272,7 +272,10 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("mode"), option("mode", "cors"));
     obj.set(String::from("redirect"), option("redirect", "follow"));
     obj.set(String::from("referrer"), option("referrer", "about:client"));
-    obj.set(String::from("signal"), request_signal(&input, &init));
+    let source = request_signal(&input, &init);
+    let sources = if source.is_nullish() { &[][..] } else { core::slice::from_ref(&source) };
+    let signal = super::window::abort::dependent(_vm, sources);
+    obj.properties.insert("signal".into(), libjs::value::Property::readonly(signal));
     obj.set(String::from("headers"), headers);
     set_request_instance_prototype(_vm, &mut obj);
     obj.set(String::from("clone"), native_fn("clone", request_clone));

@@ -725,6 +725,7 @@ struct DomBridge {
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
+    abort_links: Rc<RefCell<window::abort::Links>>,
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1623,6 +1624,7 @@ pub struct JsRuntime {
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
+    abort_links: Rc<RefCell<window::abort::Links>>,
     intersections: Rc<RefCell<intersection::Observers>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1824,6 +1826,7 @@ impl JsRuntime {
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             history: Rc::default(),
+            abort_links: Rc::default(),
             intersections: Rc::default(),
             observers: Rc::default(),
             canvases: Rc::default(),
@@ -2117,6 +2120,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
@@ -2812,6 +2816,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
@@ -2911,6 +2916,7 @@ impl JsRuntime {
         self.video_events.clear();
         self.media.borrow_mut().reset();
         self.history = Rc::default();
+        self.abort_links = Rc::default();
         self.intersections = Rc::default();
         self.observers = Rc::default();
         self.image_events.clear();
@@ -3590,6 +3596,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
@@ -3794,6 +3801,7 @@ impl JsRuntime {
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             history: self.history.clone(),
+            abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
@@ -4017,6 +4025,7 @@ impl JsRuntime {
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
                     history: self.history.clone(),
+                    abort_links: self.abort_links.clone(),
                     intersections: self.intersections.clone(),
                     observers: self.observers.clone(),
                     canvases: self.canvases.clone(),

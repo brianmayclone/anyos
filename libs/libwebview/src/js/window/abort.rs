@@ -1,7 +1,12 @@
 //! Document-owned cancellation signals. No JS references cross to network workers.
 use super::{event_instance, get_bridge, illegal_constructor, make_native_constructor};
 use crate::js::{self, element, xhr_async};
-use alloc::{rc::Rc, vec};
+use alloc::{
+    collections::BTreeSet,
+    rc::{Rc, Weak},
+    vec,
+    vec::Vec,
+};
 use core::cell::RefCell;
 use libjs::{
     value::{JsObject, Property},
@@ -61,6 +66,9 @@ fn readonly(target: &JsValue, key: &str, value: JsValue) {
 
 fn signal(vm: &mut Vm, reason: Option<JsValue>) -> JsValue {
     let sig = event_instance(vm, "AbortSignal");
+    if let JsValue::Object(obj) = &sig {
+        obj.borrow_mut().internal_tag = Some("AbortSignal".into());
+    }
     sig.set_hidden_property("__eventTargetListeners".into(), JsValue::new_object());
     sig.set_hidden_property("__handler".into(), JsValue::Null);
     readonly(&sig, "aborted", JsValue::Bool(reason.is_some()));
@@ -113,18 +121,108 @@ fn set_handler(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+type WeakSignal = Weak<RefCell<JsObject>>;
+
+/// Each document maintains weak edges from original signals to dependents.
+/// Flattening chains at construction keeps cancellation iterative and allows
+/// temporary intermediate signals to be dropped before a source fires.
+#[derive(Default)]
+pub(in crate::js) struct Links {
+    edges: Vec<(WeakSignal, WeakSignal)>,
+    sweep_at: usize,
+}
+
+impl Links {
+    fn follow(&mut self, sources: &[JsValue], target: &JsValue) {
+        let JsValue::Object(target) = target else {
+            return;
+        };
+        if self.edges.len() >= self.sweep_at {
+            self.edges.retain(|(source, target)| {
+                source.strong_count() != 0 && target.strong_count() != 0
+            });
+            self.sweep_at = self.edges.len().saturating_mul(2).max(64);
+        }
+        let mut composed = BTreeSet::new();
+        let mut roots = BTreeSet::new();
+        let mut pending = Vec::new();
+        for source in sources {
+            let JsValue::Object(source) = source else {
+                continue;
+            };
+            if source.borrow().internal_tag.as_deref() == Some("DependentAbortSignal") {
+                composed.insert(Rc::as_ptr(source));
+            } else if roots.insert(Rc::as_ptr(source)) {
+                pending.push(Rc::downgrade(source));
+            }
+        }
+        // Only composite inputs require a lookup. Edges already refer
+        // directly to original sources, even for nested compositions.
+        if !composed.is_empty() {
+            for (root, dep) in &self.edges {
+                if composed.contains(&dep.as_ptr())
+                    && root.strong_count() != 0
+                    && roots.insert(root.as_ptr())
+                {
+                    pending.push(root.clone());
+                }
+            }
+        }
+        self.edges.extend(
+            pending
+                .into_iter()
+                .map(|root| (root, Rc::downgrade(target))),
+        );
+    }
+
+    fn take(&mut self, source: &JsValue) -> Vec<JsValue> {
+        let mut targets = Vec::new();
+        if let JsValue::Object(source) = source {
+            self.edges.retain(|(root, dependent)| {
+                if root.as_ptr() == Rc::as_ptr(source) {
+                    if let Some(obj) = dependent.upgrade() {
+                        let target = JsValue::Object(obj);
+                        if !target.get_property("aborted").to_boolean() {
+                            targets.push(target);
+                        }
+                    }
+                    false
+                } else {
+                    root.strong_count() != 0 && dependent.strong_count() != 0
+                }
+            });
+        }
+        targets
+    }
+}
+
 fn abort(vm: &mut Vm, sig: JsValue, reason: JsValue) {
     if sig.get_property("aborted").to_boolean() {
         return;
     }
-    readonly(&sig, "aborted", JsValue::Bool(true));
-    readonly(&sig, "reason", reason.clone());
-    xhr_async::abort_fetches(vm, &sig, &reason);
-    let event =
-        js::build_event_object(vm, "abort", &js::EventData::None, sig.clone(), false, false);
-    let previous = core::mem::replace(&mut vm.current_this, sig);
-    element::el_dispatch_event(vm, &[event]);
-    vm.current_this = previous;
+    let dependents = get_bridge(vm)
+        .map(|b| b.abort_links.borrow_mut().take(&sig))
+        .unwrap_or_default();
+    // Listeners on the source can observe every dependent's reason. Never
+    // retain a link-table borrow across reentrant listener calls.
+    for target in core::iter::once(&sig).chain(dependents.iter()) {
+        readonly(target, "aborted", JsValue::Bool(true));
+        readonly(target, "reason", reason.clone());
+    }
+    for target in core::iter::once(sig).chain(dependents) {
+        xhr_async::abort_fetches(vm, &target, &reason);
+        let event = js::build_event_object(
+            vm,
+            "abort",
+            &js::EventData::None,
+            target.clone(),
+            false,
+            false,
+        );
+        let previous = core::mem::replace(&mut vm.current_this, target);
+        element::el_dispatch_event(vm, &[event]);
+        vm.current_this = previous;
+    }
 }
 
 fn controller(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -184,12 +282,45 @@ fn timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn any(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(JsValue::Array(arr)) = args.first() {
-        for source in arr.borrow().elements.values() {
-            if source.get_property("aborted").to_boolean() {
-                return signal(vm, Some(source.get_property("reason")));
-            }
+    let Some(JsValue::Array(arr)) = args.first() else {
+        vm.throw_native(vm.make_type_error("AbortSignal.any requires an array of signals"));
+        return JsValue::Undefined;
+    };
+    let sources = arr.borrow().values_vec();
+    if !sources.iter().all(|s| matches!(s, JsValue::Object(obj) if matches!(obj.borrow().internal_tag.as_deref(), Some("AbortSignal" | "DependentAbortSignal")))) {
+        vm.throw_native(vm.make_type_error("AbortSignal.any requires signals"));
+        return JsValue::Undefined;
+    }
+    dependent(vm, &sources)
+}
+
+pub(in crate::js) fn dependent(vm: &mut Vm, sources: &[JsValue]) -> JsValue {
+    for source in sources {
+        if source.get_property("aborted").to_boolean() {
+            return signal(vm, Some(source.get_property("reason")));
         }
     }
-    signal(vm, None)
+    let sig = signal(vm, None);
+    if let JsValue::Object(obj) = &sig {
+        obj.borrow_mut().internal_tag = Some("DependentAbortSignal".into());
+    }
+    if !sources.is_empty() {
+        if let Some(b) = get_bridge(vm) {
+            b.abort_links.borrow_mut().follow(sources, &sig);
+        }
+    }
+    sig
+}
+
+#[test]
+fn abandoned_compositions_do_not_retain_their_targets() {
+    let source = JsValue::new_object();
+    let mut links = Links::default();
+    for _ in 0..1024 {
+        let target = JsValue::new_object();
+        links.follow(core::slice::from_ref(&source), &target);
+    }
+    assert!(links.edges.len() <= 64);
+    assert!(links.take(&source).is_empty());
+    assert!(links.edges.is_empty());
 }

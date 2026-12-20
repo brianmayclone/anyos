@@ -2958,7 +2958,7 @@ fn win_text_decoder_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     stream
 }
 
-mod abort;
+pub(super) mod abort;
 
 fn win_blob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let typ = args.get(1).map(|opts| opts.get_property("type"))
