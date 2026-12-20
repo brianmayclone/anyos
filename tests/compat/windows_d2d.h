@@ -332,6 +332,31 @@ int test_d2d(int visible) {
                 }
             if (!ink) return 2464;
         }
+        typedef int (*Extended)(uintptr_t,int,int,unsigned,const int *,const void *,unsigned,const int *);
+        Extended ext_w = GetProcAddress(gdi,"ExtTextOutW"), ext_a = GetProcAddress(gdi,"ExtTextOutA");
+        unsigned (*indices)(uintptr_t,const uint16_t *,int,uint16_t *,unsigned) =
+            GetProcAddress(gdi,"GetGlyphIndicesW");
+        unsigned (*background)(uintptr_t,unsigned) = GetProcAddress(gdi,"SetBkColor");
+        int (*bk_mode)(uintptr_t,int) = GetProcAddress(gdi,"SetBkMode");
+        int clip[4] = {0,0,100,64}, whole[4] = {0,0,160,128};
+        if (!ext_w || !ext_a || !indices || !background || !bk_mode ||
+            background(canvas,0x3366aa) == ~0u || !bk_mode(canvas,1) ||
+            !ext_w(canvas,0,0,2,whole,0,0,0) || pixel(canvas,159,127) != 0x3366aa) return 2466;
+        uint16_t ids[2];
+        int advances[] = {50,0,30,0};
+        if (indices(canvas,wide,2,ids,0) != 2 ||
+            !ext_w(canvas,3,0,0x2014,clip,ids,2,advances) ||
+            !ext_a(canvas,3,32,4,clip,ansi,2,advances) ||
+            ext_w(canvas,0,0,4,NULL,wide,2,0)) return 2467;
+        unsigned second = 0;
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 100; ++x) {
+                unsigned c = pixel(canvas,x,y);
+                if (c != pixel(canvas,x,y+32)) return 2468;
+                if (x >= 53 && c != 0x3366aa) ++second;
+            }
+        if (!second || !ext_w(canvas,100,0,4,clip,wide,2,0) ||
+            pixel(canvas,103,10) != 0x3366aa || !text_w(canvas,110,80,wide,2)) return 2469;
         if (select(canvas, prior) != sheet || !del(sheet) || !del_dc(canvas)) return 2465;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};

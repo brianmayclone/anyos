@@ -261,7 +261,7 @@ _Static_assert(sizeof(DwGlyphRun) == 48, "DWRITE_GLYPH_RUN ABI");
 
 // The mask service accepts UTF-16. Only map IDs which round-trip through
 // the installed face's cmap. Shaped alternates have no such mapping.
-static unsigned dw_glyph_text(unsigned id, uint16_t *out) {
+unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
     if (!id) return 0;
     for (unsigned i = 0; i < sizeof dw_map / sizeof *dw_map; ++i) {
         const DwGlyphRange *r = dw_map + i;
@@ -292,7 +292,7 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     unsigned id = flags & 0x80 ? ch : dw_glyph_index(ch);
     if (id >= dw_glyph_count(NULL)) return UINT32_MAX;
     uint16_t text[2];
-    unsigned n = dw_glyph_text(id, text);
+    unsigned n = wxe_glyph_text(id, text);
     unsigned size = wxe_font_height(font);
     Handle surface = WxeGetSurface(0);
     if (!n || !size || size > 256 || !surface || surface == UINT32_MAX) return UINT32_MAX;
@@ -367,7 +367,7 @@ static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b
     for (unsigned i = 0; i < run->count && !t->error; ++i) {
         unsigned id = run->ids[i];
         if (id >= dw_glyph_count(run->face)) { fail(t, BAD_ARG); break; }
-        l->length = dw_glyph_text(id, l->names + 2);
+        l->length = wxe_glyph_text(id, l->names + 2);
         if (!l->length) { fail(t, dw_unsupported()); break; }
         float advance = run->advances ? run->advances[i] : dw_glyphs[id].width * l->size / 2048;
         Point p = origin;

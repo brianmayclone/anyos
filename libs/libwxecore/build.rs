@@ -52,6 +52,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d3d_adapter.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
+    println!("cargo:rerun-if-changed=gdi_ext_text.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=folder_paths.h");
     println!("cargo:rerun-if-changed=known_folder_data.h");

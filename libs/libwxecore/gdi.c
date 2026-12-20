@@ -2563,6 +2563,9 @@ EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
   if (text != local) free(text);
   return result;
 }
+#ifndef WXE_HOST_TEST
+#include "gdi_ext_text.h"
+#endif
 EXPORT int GetTextExtentPoint32W(Handle id, const void *s, int len, Point *p) {
   if (!context(id) || !p || len < 0 || len > 65535 || !s)
     return 0;
