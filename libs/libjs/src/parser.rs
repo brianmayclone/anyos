@@ -13,6 +13,7 @@ use crate::ast::*;
 use crate::token::{Token, TokenKind};
 
 pub struct Parser {
+    pub(crate) debug_script: Option<u32>,
     tokens: Vec<Token>,
     matching_rbrace: Vec<Option<usize>>,
     pos: usize,
@@ -57,6 +58,7 @@ impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         let matching_rbrace = build_matching_rbrace(&tokens);
         Parser {
+            debug_script: None,
             tokens,
             matching_rbrace,
             pos: 0,
@@ -102,6 +104,10 @@ impl Parser {
                 0
             };
             if let Some(stmt) = self.parse_statement() {
+                if let Some(point) = self.debug_point(&stmt, line) {
+                    body.push(point);
+                    stmt_lines.push(line);
+                }
                 body.push(stmt);
                 stmt_lines.push(line);
             }
@@ -555,12 +561,29 @@ impl Parser {
         body
     }
 
+    // Instrument statement lists only when explicitly requested. Preserve
+    // directive prologues and declaration hoisting, and never wrap statements
+    // in synthetic scopes or rewrite the original script.
+    fn debug_point(&self, stmt: &Stmt, line: u32) -> Option<Stmt> {
+        let script = self.debug_script?;
+        match stmt {
+            Stmt::FunctionDecl { .. } | Stmt::Empty | Stmt::Import { .. }
+            | Stmt::Expr(Expr::String(_)) | Stmt::Block(_) => None,
+            _ => Some(Stmt::DebugPoint(script, line)),
+        }
+    }
+
     fn parse_block_body(&mut self) -> Vec<Stmt> {
         let mut stmts = Vec::new();
         let entry_pos = self.pos;
         while !matches!(self.peek(), TokenKind::RBrace | TokenKind::Eof) {
             let before = self.pos;
             if let Some(stmt) = self.parse_statement() {
+                if self.debug_script.is_some() {
+                    if let Some(point) = self.debug_point(&stmt, self.tokens[before].span.line) {
+                        stmts.push(point);
+                    }
+                }
                 stmts.push(stmt);
             }
             if self.pos == before {
@@ -702,6 +725,11 @@ impl Parser {
         while self.pos < close_pos && !matches!(self.peek(), TokenKind::Eof) {
             let before = self.pos;
             if let Some(stmt) = self.parse_statement() {
+                if self.debug_script.is_some() {
+                    if let Some(point) = self.debug_point(&stmt, self.tokens[before].span.line) {
+                        stmts.push(point);
+                    }
+                }
                 stmts.push(stmt);
             }
             if self.pos > close_pos {

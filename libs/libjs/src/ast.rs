@@ -112,6 +112,8 @@ pub enum Stmt {
 
     /// Debugger: `debugger;`
     Debugger,
+    /// Opt-in statement boundary (script token, one-based source line).
+    DebugPoint(u32, u32),
 
     /// With statement: `with (expr) stmt`
     With { object: Expr, body: Box<Stmt> },
@@ -618,6 +620,7 @@ pub fn stmt_variant_name(stmt: &Stmt) -> &'static str {
         Stmt::Labeled { .. } => "Labeled",
         Stmt::Empty => "Empty",
         Stmt::Debugger => "Debugger",
+        Stmt::DebugPoint(..) => "DebugPoint",
         Stmt::Import { .. } => "Import",
         Stmt::Export(_) => "Export",
         Stmt::With { .. } => "With",

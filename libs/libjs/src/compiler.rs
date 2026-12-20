@@ -1583,6 +1583,10 @@ impl Compiler {
                 self.patch_jump(end_jump);
                 self.with_depth -= 1;
             }
+            Stmt::DebugPoint(script, line) => {
+                self.scope_mut().chunk.current_line = *line;
+                self.emit(Op::Debugger(*script));
+            }
             Stmt::Empty | Stmt::Debugger => {
                 self.emit(Op::Nop);
             }

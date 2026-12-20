@@ -265,7 +265,7 @@ pub enum Op {
     GeneratorStart,
 
     // ── Debugger ──
-    Debugger,
+    Debugger(u32),
 
     // ── Async ──
     /// Await a value: if it's a fulfilled Promise, push its resolved value.

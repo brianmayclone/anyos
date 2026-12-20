@@ -193,7 +193,12 @@ impl JsExecutionState {
     }
 
     pub fn execute_script_at(&mut self, slot: Option<usize>, script: String) {
-        self.runtime.execute_indexed_sources(
+        self.execute_script_with_hook(slot, script, None);
+    }
+
+    pub fn execute_script_with_hook(&mut self, slot: Option<usize>, script: String,
+        hook: Option<libjs::StatementHook>) {
+        self.runtime.execute_with_hook(
             &self.dom,
             &self.url,
             &[script],
@@ -203,6 +208,7 @@ impl JsExecutionState {
                 step_limit: None,
             },
             &[slot],
+            hook,
         );
     }
 

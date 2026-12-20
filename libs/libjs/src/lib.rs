@@ -27,6 +27,10 @@
 
 extern crate alloc;
 
+/// One-based source line and zero-based call depth. Invoked synchronously
+/// on the interpreter thread, never via JavaScript-visible bindings.
+pub type StatementHook = alloc::boxed::Box<dyn FnMut(u32, usize) + Send>;
+
 pub mod ast;
 pub mod bytecode;
 pub mod compiler;
@@ -73,6 +77,14 @@ impl JsEngine {
         self.execute_source(source, name, false)
     }
 
+    /// Evaluate with statement callbacks confined to this compilation.
+    pub fn eval_debug(&mut self, source: &str, script: u32, hook: StatementHook) -> JsValue {
+        let previous = self.vm.debug_hook.replace((script, hook));
+        let result = self.execute_source(source, None, true);
+        self.vm.debug_hook = previous;
+        result
+    }
+
     fn execute_source(&mut self, source: &str, name: Option<&str>, is_eval: bool) -> JsValue {
         // Tokenize
         let tokens = lexer::Lexer::tokenize(source);
@@ -91,6 +103,7 @@ impl JsEngine {
 
         // Parse
         let mut parser = parser::Parser::new(tokens);
+        parser.debug_script = self.vm.debug_hook.as_ref().map(|(id, _)| *id);
         let program = parser.parse_program();
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_PARSE").is_some() {
@@ -2724,4 +2737,21 @@ mod tests {
         assert_eq!(engine.vm().get_global("finished").to_number() as i32, 1);
         assert_eq!(engine.vm().get_global("resolved").to_number() as i32, 1);
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn debugger_observes_nested_lines_and_preserves_execution() {
+    use std::sync::{Arc, Mutex};
+    let mut engine = JsEngine::new();
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let output = trace.clone();
+    let script = "'use strict';\nfunction add(v) {\n  let result = v + 1;\n  return result;\n}\nvar x = add(41);\nx;";
+    let result = engine.eval_debug(script, 7, Box::new(move |line, depth| {
+        output.lock().unwrap().push((line, depth));
+    }));
+    assert_eq!(result.to_number(), 42.0);
+    assert_eq!(*trace.lock().unwrap(), [(6, 0), (3, 1), (4, 1), (7, 0)]);
+    assert_eq!(engine.eval("add(2)").to_number(), 3.0);
+    assert_eq!(trace.lock().unwrap().len(), 4);
 }

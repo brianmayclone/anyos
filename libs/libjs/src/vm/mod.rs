@@ -250,6 +250,7 @@ pub struct Vm {
     #[cfg(feature = "host")]
     debug_stack_ops: bool,
     pub step_limit: u64,
+    pub(crate) debug_hook: Option<(u32, crate::StatementHook)>,
     cancellation: Option<Arc<AtomicBool>>,
     pub steps: u64,
     pub userdata: *mut u8,
@@ -384,6 +385,7 @@ impl Vm {
             #[cfg(feature = "host")]
             debug_stack_ops: std::env::var_os("LIBJS_DEBUG_STACK_OPS").is_some(),
             step_limit: u64::MAX,
+            debug_hook: None,
             cancellation: None,
             steps: 0,
             userdata: core::ptr::null_mut(),
@@ -3950,7 +3952,15 @@ impl Vm {
                     return self.stack.pop().unwrap_or(JsValue::Undefined);
                 }
 
-                Op::Debugger | Op::Nop => {}
+                Op::Debugger(script) => {
+                    if let Some((target, hook)) = &mut self.debug_hook {
+                        if *target == script {
+                            hook(self.frames[frame_idx].chunk.line_map[ip], frame_idx);
+                            if self.cancelled() { return JsValue::Undefined; }
+                        }
+                    }
+                }
+                Op::Nop => {}
 
                 Op::RequireObjectCoercible => {
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);

@@ -2052,6 +2052,18 @@ impl JsRuntime {
         limits: ScriptExecutionLimits,
         slots: &[Option<usize>],
     ) {
+        self.execute_with_hook(dom, url, scripts, limits, slots, None);
+    }
+
+    pub(crate) fn execute_with_hook(
+        &mut self,
+        dom: &Dom,
+        url: &str,
+        scripts: &[String],
+        limits: ScriptExecutionLimits,
+        slots: &[Option<usize>],
+        mut hook: Option<libjs::StatementHook>,
+    ) {
         if scripts.is_empty() {
             return;
         }
@@ -2236,7 +2248,10 @@ impl JsRuntime {
                 _ => JsValue::Null,
             };
             doc.set_property(String::from("currentScript"), current);
-            let result = self.engine.eval(script);
+            let result = match (hook.take(), slot) {
+                (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
+                _ => self.engine.eval(script),
+            };
             doc.set_property(String::from("currentScript"), JsValue::Null);
 
             // --- Per-script diagnostics ---
