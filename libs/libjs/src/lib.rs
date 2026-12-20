@@ -568,6 +568,24 @@ mod tests {
     }
 
     #[test]
+    fn iterable_collections_can_be_cloned_by_their_inherited_constructor() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            function clone(source) {
+                const entries = [];
+                for (const item of source) entries.push(item);
+                return new source.constructor(entries);
+            }
+            const set = clone(new Set([4, 8]));
+            const map = clone(new Map([["foo", 42]]));
+            [set.constructor === Set, map.constructor === Map, set.has(8), map.get("foo"),
+             Object.keys(Set.prototype).includes("constructor"),
+             Object.keys(Map.prototype).includes("constructor")].join("|")
+        "#);
+        assert_eq!(value.to_js_string(), "true|true|true|42|false|false");
+    }
+
+    #[test]
     fn map_iterators_expose_a_real_prototype_with_next() {
         let mut engine = JsEngine::new();
         let result = engine.eval(

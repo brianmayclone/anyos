@@ -902,6 +902,7 @@ impl Vm {
                 native_fn("[Symbol.iterator]", native_map::map_entries),
             );
             if let JsValue::Object(proto_obj) = &proto {
+                proto_obj.borrow_mut().set_hidden("constructor".into(), ctor.clone());
                 proto_obj.borrow_mut().properties.insert(
                     String::from("size"),
                     Property::accessor(Some(native_fn("get size", native_map::map_size_get)), None),
@@ -979,6 +980,7 @@ impl Vm {
                 native_fn("isDisjointFrom", native_map::set_is_disjoint_from),
             );
             if let JsValue::Object(proto_obj) = &proto {
+                proto_obj.borrow_mut().set_hidden("constructor".into(), ctor.clone());
                 proto_obj.borrow_mut().properties.insert(
                     String::from("size"),
                     Property::accessor(Some(native_fn("get size", native_map::set_size_get)), None),
