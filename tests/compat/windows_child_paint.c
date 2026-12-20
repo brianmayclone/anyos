@@ -324,6 +324,22 @@ static void test_composition(H hwnd) {
         (*(GetSize **)leaf)[35](leaf, &size) || size.x != 28 || size.y != 17 ||
         (*(Set **)base)[7](base, v) || (*(Root **)base)[6](base, &again) || again != v) ExitProcess(73);
     (*(Release **)again)[2](again);
+    static const U visual2_id[] = {0x3052b611, 0x4c3e56c3, 0xe1f6f38b, 0x063f47ad};
+    typedef struct { float x, y, z; } Offset;
+    typedef U (*PutOffset)(void *, Offset);
+    typedef U (*GetOffset)(void *, Offset *);
+    Offset offset;
+    void *layout;
+    if ((*(Query **)v)[0](v, visual2_id, &layout) ||
+        (*(GetSize **)layout)[10](layout, &size) || size.x || size.y ||
+        (*(PutSize **)layout)[11](layout, (Size){1.0f, 0.5f}) ||
+        (*(GetSize **)layout)[10](layout, &size) || size.x != 1.0f || size.y != 0.5f ||
+        (*(PutOffset **)layout)[9](layout, (Offset){0, 0.25f, -1.0f}) ||
+        (*(GetOffset **)layout)[8](layout, &offset) || offset.x || offset.y != 0.25f || offset.z != -1.0f ||
+        (*(Query **)layout)[0](layout, unknown, &again) || again != box)
+        ExitProcess(75);
+    (*(Release **)again)[2](again);
+    (*(Release **)layout)[2](layout);
     if ((*(Set **)base)[7](base, NULL) || (*(Set **)list)[11](list, leaf) ||
         (*(Count **)list)[6](list, &count) || count) ExitProcess(74);
     (*(Release **)list)[2](list);

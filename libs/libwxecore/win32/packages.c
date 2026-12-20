@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -235,6 +235,7 @@ static const Guid iid[] = {
     {0x02f6bc74, 0xed20, 0x4773, {0xaf, 0xe6, 0xd4, 0x9b, 0x4a, 0x93, 0xdb, 0x32}},
     {0x117e202d, 0xa859, 0x4c89, {0x87, 0x3b, 0xc2, 0xaa, 0x56, 0x67, 0x88, 0xe3}},
     {0x8b745505, 0xfd3e, 0x4a98, {0x84, 0xa8, 0xe9, 0x49, 0x46, 0x8c, 0x6b, 0xcb}},
+    {0x3052b611, 0x56c3, 0x4c3e, {0x8b, 0xf3, 0xf6, 0xe1, 0xad, 0x47, 0x3f, 0x06}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -358,10 +359,12 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
          o->kind == UI_SCALING || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
          o->kind == DESKTOP_INTEROP || o->kind == COMPOSITION_TARGET || o->kind == VISUAL ||
-         o->kind == SPRITE_CONTAINER) && !same_guid(which, o->kind))
+         o->kind == SPRITE_CONTAINER || o->kind == VISUAL2) && !same_guid(which, o->kind))
         return query(o->snapshot, which, out);
     if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
         return NO_INTERFACE;
+    if ((o->kind == CONTAINER || o->kind == SPRITE) && same_guid(which, VISUAL2))
+        return make(VISUAL2, o, NULL, out);
     if ((o->kind == CONTAINER || o->kind == SPRITE) && same_guid(which, VISUAL))
         return make(VISUAL, o, NULL, out);
     if (o->kind == SPRITE && same_guid(which, CONTAINER))
@@ -402,7 +405,7 @@ static u32 __stdcall interfaces(Object *o, u32 *count, Guid **out) {
 static u32 __stdcall classname(Object *o, void **out) {
     if (!out)
         return POINTER;
-    if (o->kind == VISUAL || o->kind == SPRITE_CONTAINER) o = o->snapshot;
+    if (o->kind == VISUAL || o->kind == VISUAL2 || o->kind == SPRITE_CONTAINER) o = o->snapshot;
     const u16 *s = o->kind == SPRITE ? L"Windows.UI.Composition.SpriteVisual"
                    : o->kind == CONTAINER ? L"Windows.UI.Composition.ContainerVisual"
                    : o->kind == VISUAL_LIST ? L"Windows.UI.Composition.VisualCollection"
@@ -925,6 +928,8 @@ static void *const *methods(u32 kind) {
         UNSUPPORTED_PAIR, UNSUPPORTED_PAIR, get_visible, put_visible, get_offset, put_offset,
         get_opacity, put_opacity, UNSUPPORTED_PAIR, visual_parent, UNSUPPORTED_PAIR,
         UNSUPPORTED_PAIR, UNSUPPORTED_PAIR, UNSUPPORTED_PAIR, get_size, put_size, UNSUPPORTED_PAIR};
+    static void *const visual2[] = {INSPECT, UNSUPPORTED_PAIR, get_relative_offset, put_relative_offset,
+                                    get_relative_size, put_relative_size};
 #undef UNSUPPORTED_PAIR
 #endif
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
@@ -933,7 +938,7 @@ static void *const *methods(u32 kind) {
                                          values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session,
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
-                                         container, sprite, container, visual, children,
+                                         container, sprite, container, visual, children, visual2,
 #endif
                                          };
 #undef INSPECT

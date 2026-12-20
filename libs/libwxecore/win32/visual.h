@@ -9,8 +9,8 @@ struct Visual {
     Visual *parent, *prev, *next, *bottom, *top;
     DesktopTarget *target;
     Object *brush;
-    Size2 size;
-    Vec3 offset;
+    Size2 size, relative_size;
+    Vec3 offset, relative_offset;
     float opacity;
     u32 count;
     u8 visible;
@@ -20,7 +20,7 @@ static Visual *visual_node(Object *iface) {
     if (!iface) return NULL;
     // IContainerVisual is the primary interface on a container and a
     // secondary interface on a sprite. They share the same method table.
-    if (iface->table == methods(VISUAL) ||
+    if (iface->table == methods(VISUAL) || iface->table == methods(VISUAL2) ||
         (iface->table == methods(SPRITE_CONTAINER) && iface->kind == SPRITE_CONTAINER))
         iface = iface->snapshot;
     if (!iface || (iface->table != methods(CONTAINER) && iface->table != methods(SPRITE))) return NULL;
@@ -139,6 +139,8 @@ VISUAL_PROPERTY(visible, u8, value <= 1)
 VISUAL_PROPERTY(opacity, float, value >= 0 && value <= 1)
 VISUAL_PROPERTY(size, Size2, value.x >= 0 && value.y >= 0 && __builtin_isfinite(value.x) && __builtin_isfinite(value.y))
 VISUAL_PROPERTY(offset, Vec3, __builtin_isfinite(value.x) && __builtin_isfinite(value.y) && __builtin_isfinite(value.z))
+VISUAL_PROPERTY(relative_size, Size2, __builtin_isfinite(value.x) && __builtin_isfinite(value.y))
+VISUAL_PROPERTY(relative_offset, Vec3, __builtin_isfinite(value.x) && __builtin_isfinite(value.y) && __builtin_isfinite(value.z))
 #undef VISUAL_PROPERTY
 static u32 unsupported_visual(Object *o, ...) { (void)o; return NOT_IMPL; }
 
