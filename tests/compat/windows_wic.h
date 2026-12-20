@@ -75,6 +75,30 @@ static int test_wic_target(D2Object *factory) {
     if (D2_END(t,NULL,NULL) || D2_DROP(image) || read(bitmap,NULL,12,24,pixels) ||
         pixels[0] != 0xff112233 || pixels[1] != source[1] || pixels[2] != 0x80800000 ||
         pixels[3] != source[3] || pixels[4] != source[4]) return 0;
+    // Import both classic and device-context snapshots. Clearing the WIC
+    // target afterwards must leave each independently owned image intact.
+    D2Object *old, *modern, *memory;
+    struct { unsigned format, alpha; float x,y; unsigned options; void *color; }
+        props1 = {87,1,96,96,0,NULL};
+    if (D2_FN(t,5,unsigned,D2Object *,void *,D2Object **)(t,bitmap,NULL,&old) ||
+        D2_FN(t,58,unsigned,D2Object *,void *,D2Object **)(t,bitmap,&props1,&modern)) return 0;
+    props1.options = 1;
+    if (D2_FN(t,57,unsigned,D2Size,const void *,unsigned,void *,D2Object **)(
+            t,size,source,12,&props1,&memory) || D2_FN(memory,12,unsigned)(memory) != 1)
+        return 0;
+    props1.options = 4;
+    if (!D2_FN(t,58,unsigned,D2Object *,void *,D2Object **)(t,bitmap,&props1,&image) || image)
+        return 0;
+    D2_BEGIN(t);
+    D2_FN(t,47,void,const float *)(t,NULL);
+    const float top[] = {0,0,3,1}, bottom[] = {0,1,3,2}, offset[] = {0,1};
+    D2_FN(t,83,void,D2Object *,void *,const float *,unsigned,unsigned)(t,old,NULL,top,0,0);
+    D2_FN(t,83,void,D2Object *,const float *,const float *,unsigned,unsigned)(
+        t,modern,offset,bottom,0,0);
+    if (D2_END(t,NULL,NULL) || read(bitmap,NULL,12,24,pixels) || pixels[0] != 0xff112233 ||
+        pixels[1] != source[1] || pixels[2] != 0x80800000 || pixels[3] != source[3] ||
+        pixels[4] != source[4] || pixels[5] != 0x80800000 ||
+        D2_DROP(memory) || D2_DROP(old) || D2_DROP(modern)) return 0;
     if (D2_FN(bitmap,8,unsigned,const int *,unsigned,D2Object **)(bitmap,NULL,1,&lock)) return 0;
     D2_BEGIN(t);
     if (D2_END(t,NULL,NULL) != 0x88982f0d || D2_DROP(lock)) return 0;

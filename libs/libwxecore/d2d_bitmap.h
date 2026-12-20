@@ -44,6 +44,37 @@ static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned
     return 0;
 }
 
+// Copy a WIC source directly into a private mapped surface. Unlike a WIC
+// render target this snapshot does not keep a lock or a source reference.
+static Hr bitmap_from_wic(Target *t, WicObject *source, const BitmapDesc *props, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!source) return BAD_ARG;
+    Size size;
+    unsigned alpha;
+    Hr hr = wic_description(source, &size, &alpha);
+    if (hr) return hr;
+    BitmapDesc desc = props ? *props : (BitmapDesc){0};
+    if (desc.format.alpha && desc.format.alpha != alpha) return BAD_FORMAT;
+    desc.format.alpha = alpha;
+    desc.format.dxgi = desc.format.dxgi ? desc.format.dxgi : BGRA8;
+    Target *image;
+    hr = bitmap_from_memory(t, size, NULL, 0, &desc, &image);
+    if (hr) return hr;
+    MappedRect dst;
+    Surface *surface = image->surface;
+    hr = SURFACE_FN(surface, 9, MappedRect *, unsigned)(surface, &dst, MAP_WRITE);
+    if (!hr) {
+        hr = WIC_CALL(source, 7, const void *, unsigned, unsigned, void *)(
+            source, NULL, dst.pitch, dst.pitch * size.h, dst.bits);
+        Hr unmap = SURFACE_FN(surface, 10)(surface);
+        if (!hr) hr = unmap;
+    }
+    if (hr) release(&image->base);
+    else *out = image;
+    return hr;
+}
+
 static Pixel bitmap_lerp(Pixel a, Pixel b, unsigned weight) {
     if (!weight || a == b) return a;
     Pixel result = 0;

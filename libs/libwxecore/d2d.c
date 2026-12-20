@@ -400,16 +400,10 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
 Hr D3D11CreateDevice(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
                      unsigned, void **, unsigned *, void **);
 static Hr bind_context_image(Factory *, Surface *, Target *, Target **);
-static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
-    if (!out) return POINTER;
-    *out = NULL;
-    if (!bitmap) return BAD_ARG;
-    Hr hr = check_properties(p, 0, 0);
-    if (hr) return hr;
-    if (p->usage) return UNSUPPORTED;
+static Hr wic_description(WicObject *bitmap, Size *dimensions, unsigned *mode) {
     Size size = {0};
     Guid format = {0};
-    hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
+    Hr hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
     if (hr) return hr;
     if (!size.w || !size.h || size.w > MAX_EDGE || size.h > MAX_EDGE) return BAD_ARG;
     hr = WIC_CALL(bitmap, 4, Guid *)(bitmap, &format);
@@ -417,7 +411,23 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     static const Guid pbgra = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,16}};
     static const Guid bgr = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,14}};
     unsigned alpha = same(&format, &pbgra) ? PREMULTIPLIED : same(&format, &bgr) ? IGNORE_ALPHA : 0;
-    if (!alpha || (p->format.alpha && p->format.alpha != alpha)) return BAD_FORMAT;
+    if (!alpha) return BAD_FORMAT;
+    *dimensions = size;
+    *mode = alpha;
+    return 0;
+}
+static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!bitmap) return BAD_ARG;
+    Hr hr = check_properties(p, 0, 0);
+    if (hr) return hr;
+    if (p->usage) return UNSUPPORTED;
+    Size size;
+    unsigned alpha;
+    hr = wic_description(bitmap, &size, &alpha);
+    if (hr) return hr;
+    if (p->format.alpha && p->format.alpha != alpha) return BAD_FORMAT;
     Target *t = create(f, wic_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     WIC_CALL(bitmap, 1)(bitmap);
@@ -434,7 +444,6 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     if (hr) { release(&t->base); return hr; }
     return bind_context_image(f, owner, t, out);
 }
-#undef WIC_CALL
 static Hr create_device(Factory *, Surface *, Device **);
 static Hr create_context(Device *, unsigned, Target **);
 static void set_target(Target *, Target *);
@@ -866,6 +875,7 @@ static void unsupported_draw(Target *t) {
     fail(t, UNSUPPORTED);
 }
 #include "d2d_bitmap.h"
+#undef WIC_CALL
 static void text_params(Target *t, Object *p) {
     LOCK(t->base.owner);
     if (p) ((unsigned (*)(Object *))p->methods[1])(p);
@@ -947,7 +957,7 @@ static const void *const brush_methods[] = {
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, absent2, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
+    bitmap_from_memory, bitmap_from_wic, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
@@ -974,6 +984,27 @@ typedef struct {
 } BitmapProperties;
 _Static_assert(sizeof(BitmapProperties) == 32, "D2D1_BITMAP_PROPERTIES1 ABI");
 
+static Hr context_memory(Target *t, Size size, const uint8_t *data, unsigned pitch,
+                         const BitmapProperties *props, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!props) return BAD_ARG;
+    if ((props->options & ~3u) || props->color_context) return UNSUPPORTED;
+    BitmapDesc desc = {props->format, props->dpi};
+    Hr hr = bitmap_from_memory(t, size, data, pitch, &desc, out);
+    if (!hr) (*out)->options = props->options;
+    return hr;
+}
+static Hr context_wic(Target *t, WicObject *source, const BitmapProperties *props, Target **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!props) return bitmap_from_wic(t, source, NULL, out);
+    if ((props->options & ~3u) || props->color_context) return UNSUPPORTED;
+    BitmapDesc desc = {props->format, props->dpi};
+    Hr hr = bitmap_from_wic(t, source, &desc, out);
+    if (!hr) (*out)->options = props->options;
+    return hr;
+}
 static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properties, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -1073,7 +1104,7 @@ static const void *const bitmap_methods[] = {
 static const void *const context_methods[] = {
     TARGET_METHODS,
     // Creation (57..67), queries (68..72).
-    absent4, absent2, absent3, absent1, absent1, context_bitmap, create_effect,
+    context_memory, context_wic, absent3, absent1, absent1, context_bitmap, create_effect,
     no_effect, absent3, absent3, absent, context_format, context_precision,
     no_effect, no_effect, no_effect,
     // Device, target and rendering state (73..81).
