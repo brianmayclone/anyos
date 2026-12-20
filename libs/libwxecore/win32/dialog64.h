@@ -74,6 +74,21 @@ DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
 
+uintptr_t WIN(SendDlgItemMessageW, 20)
+SendDlgItemMessageW(uintptr_t dialog, int id, u32 message, uintptr_t w, uintptr_t l) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    return child ? SendMessageW(child, message, w, l) : 0;
+}
+u32 WIN(IsDlgButtonChecked, 8) IsDlgButtonChecked(uintptr_t dialog, int id) {
+    return (u32)SendDlgItemMessageW(dialog, id, 0xf0, 0, 0); // BM_GETCHECK
+}
+int WIN(CheckDlgButton, 12) CheckDlgButton(uintptr_t dialog, int id, u32 state) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    if (!child || state > 2) return 0;
+    SendMessageW(child, 0xf1, state, 0); // BM_SETCHECK
+    return SendMessageW(child, 0xf0, 0, 0) == state;
+}
+
 // The native bridge owns built-in widgets. Registered classes retain
 // their current style locally, separate from the creation snapshot.
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(uintptr_t h) {

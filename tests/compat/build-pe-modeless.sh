@@ -15,6 +15,7 @@ imports() {
 imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree
 imports user32 SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
+    SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked \
     SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \
     GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem DeleteMenu
 imports comctl32 SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc
@@ -25,6 +26,7 @@ CAPTION "Modeless"
 FONT 8, "MS Shell Dlg"
 BEGIN
     DEFPUSHBUTTON "OK", 10, 10, 10, 60, 16
+    AUTOCHECKBOX "Check", 11, 10, 34, 60, 16
 END
 EOF
 llvm-rc /fo "$work/test.res" "$work/test.rc"

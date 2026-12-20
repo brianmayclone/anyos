@@ -12,6 +12,9 @@ API __declspec(noreturn) void ExitProcess(U);
 API H CreateDialogIndirectParamW(H, const void *, H, Proc, H);
 API H CreateDialogParamW(H, H, H, Proc, H);
 API H GetDlgItem(H, int);
+API H SendDlgItemMessageW(H, int, U, H, H);
+API int CheckDlgButton(H, int, U);
+API U IsDlgButtonChecked(H, int);
 API int DestroyWindow(H);
 API H GetWindowLongPtrW(H, int);
 API H SetWindowLongPtrW(H, int, H);
@@ -108,6 +111,10 @@ static H modal_proc(H h, U msg, H w, H l) {
     if (msg == 0x110) {
         if (IsWindowEnabled(owner)) ExitProcess(27);
         if (l == 0x100000006ull) {
+            if (IsDlgButtonChecked(h, 11) || !CheckDlgButton(h, 11, 1) ||
+                IsDlgButtonChecked(h, 11) != 1 || SendDlgItemMessageW(h, 11, 0xf0, 0, 0) != 1 ||
+                !CheckDlgButton(h, 11, 0) || IsDlgButtonChecked(h, 11) ||
+                CheckDlgButton(h, 99, 0) || IsDlgButtonChecked(h, 99)) ExitProcess(35);
             uint16_t text[5];
             if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
                 text[0] != 'T' || text[3] != 't' || text[4] || SetDlgItemTextW(h, 999, L"bad"))
