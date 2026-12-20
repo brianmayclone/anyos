@@ -1,12 +1,15 @@
-/// Bare zero is a length in the generic parser. For alpha values, preserve
-/// the number type so that "opacity: 0" interpolates with 1 or 100%.
+/// The generic dimension parser treats bare zero as a length. Keep it
+/// numeric for integer properties and alpha interpolation.
 fn property_dimension(property: &Property, raw: &str) -> Option<CssValue> {
     let v = try_parse_dimension(raw)?;
     match (property, v) {
         (Property::Opacity, CssValue::Percentage(p)) =>
             Some(CssValue::Number(p.clamp(0, 10000) / 100)),
-        (Property::Opacity, CssValue::Length(0, Unit::Px)) if !raw.ends_with("px") =>
-            Some(CssValue::Number(0)),
+        (Property::Opacity | Property::Order | Property::ZIndex, CssValue::Length(0, Unit::Px))
+            if !raw.trim_end().as_bytes().last().is_some_and(u8::is_ascii_alphabetic) =>
+        {
+            Some(CssValue::Number(0))
+        }
         (Property::Opacity, CssValue::Number(n)) => Some(CssValue::Number(n.clamp(0, 100))),
         (_, other) => Some(other),
     }

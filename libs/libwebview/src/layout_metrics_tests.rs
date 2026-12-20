@@ -1093,3 +1093,22 @@ fn explicit_radius_inheritance_preserves_corners() {
     assert_eq!(pixels[0], 0xff123456);
     assert_eq!(pixels[26 * 900 + 110], 0xffffffff);
 }
+
+#[test]
+fn integer_zero_resets_flex_order_and_establishes_stacking_level() {
+    let html = r#"<style>body{margin:0}footer{display:flex}
+        footer div{width:80px;height:20px}
+        #left{order:1}#center{order:2;position:relative;z-index:5}#right{order:3}
+        @media only screen and (max-width:1210px){#center{order:0;z-index:0}}
+        </style><body><footer><div id=left></div><div id=center></div><div id=right></div></footer>"#;
+    for (width, x, z) in [(900, 0, 0), (1300, 80, 5)] {
+        let mut view = WebView::new_headless(width, 547);
+        view.set_html_no_js(html);
+        assert_eq!(rect(&view, "center").0, x);
+        let dom = view.dom().unwrap();
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("center")).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        assert_eq!(style.z_index, z);
+        assert!(!style.z_index_auto);
+    }
+}
