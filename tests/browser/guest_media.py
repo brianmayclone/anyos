@@ -98,6 +98,14 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                     body = body.replace(b'v.play()', b'v.src = URL.createObjectURL(ms); v.play()')
                     body += b"""<script>
                     const ms = new MediaSource();
+                    const all = ms.sourceBuffers, active = ms.activeSourceBuffers;
+                    let added = 0, activated = 0;
+                    all.addEventListener("addsourcebuffer", () => added++);
+                    active.addEventListener("addsourcebuffer", () => activated++);
+                    v.addEventListener("ended", () => {
+                        console.log("clip-buffers", all === ms.sourceBuffers,
+                            active === ms.activeSourceBuffers, all.length, active.length, added, activated);
+                    });
                     let completed = 0;
                     function load(type, url) {
                         const b = ms.addSourceBuffer(type);
@@ -278,6 +286,9 @@ def main():
                 guest.wait(rb"clip-end true 6", 5)
                 log = guest.log.read_bytes()
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
+                if args.mse:
+                    check(b"clip-buffers true true 2 2 2 2" in log,
+                          "missing live source buffers or track activation events")
                 if args.seek:
                     check(b"clip-paused true 1" in log and b"clip-seeked true 3" in log
                           and b"clip-resumed false" in log, "pause/seek/resume failed")
