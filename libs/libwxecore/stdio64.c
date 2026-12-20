@@ -238,12 +238,15 @@ CRT int _write(int fd, const void *src, unsigned count) { return transfer(fd, (v
 // Legacy Win64 MSVCRT callers share the UCRT unbuffered streams. Narrow
 // paths use the process ANSI code page, including its terminating NUL.
 IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-CRT Stream *fopen(const char *path, const char *mode) {
+CRT Stream *_fsopen(const char *path, const char *mode, int sharing) {
     u16 name[1024], flags[64];
     if (!path || !mode || !MultiByteToWideChar(0, 0, path, -1, name, 1024) ||
         !MultiByteToWideChar(0, 0, mode, -1, flags, 64))
         return open_failed(22);
-    return _wfopen(name, flags);
+    return _wfsopen(name, flags, sharing);
+}
+CRT Stream *fopen(const char *path, const char *mode) {
+    return _fsopen(path, mode, 0x40); // _SH_DENYNO
 }
 
 CRT int _fileno(Stream *s) {

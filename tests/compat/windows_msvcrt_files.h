@@ -62,6 +62,16 @@ static void test_msvcrt_files(void) {
     int64_t end;
     if (save_pos(s, &end) || end != 4 || restore_pos(s, &pos) || get(s) != 'B' || close(s))
         ExitProcess(2822);
+    void *(*shared)(const char *, const char *, int) = GetProcAddress(stdio, "_fsopen");
+    void *(*legacy)(const char *, const char *, int) = GetProcAddress(crt, "_fsopen");
+    if (!shared || !legacy || shared(name, "rb", 123) || shared(NULL, "rb", 0x40))
+        ExitProcess(2823);
+    s = shared(name, "rb", 0x10);
+    if (!s || get(s) != 'A' || open(name, "rb") || close(s))
+        ExitProcess(2824);
+    s = legacy(name, "rb", 0x20);
+    if (!s || open(name, "wb") || get(s) != 'A' || close(s))
+        ExitProcess(2825);
     int (*sopen)(const char *, int, int, ...) = GetProcAddress(crt, "_sopen");
     int (*duplicate)(int) = GetProcAddress(crt, "_dup");
     int (*raw_close)(int) = GetProcAddress(crt, "_close");
