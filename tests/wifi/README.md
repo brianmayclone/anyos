@@ -11,14 +11,19 @@ A detected device is shown separately from an operational radio.
   prefers a connected AP or the strongest signal in a group. It displays
   unsupported profiles without offering an unusable password prompt.
 * A successful personal association with auto-join enabled creates an
-  in-memory session profile. The profile is indexed by SSID and mode. Each
+  session profile and attempts to save it to the system keyring. The tray
+  looks up profiles by observed SSID and security mode. Each
   attempt selects an observed BSSID. Failure, an open network with the
   same name and stale driver events cannot create a saved profile.
-* A lost connection triggers a new scan. Failed attempts have a 30-second
+* With the tray closed and no known network in memory, a disconnected
+  radio retries every 30 seconds. Opening the tray or having a known
+  profile reduces the interval to 15 seconds. The tray never scans over
+  an active association. A lost connection triggers a new scan. Failed attempts have a 30-second
   backoff. Explicit disconnect disables auto-join until a deliberate
   reconnect or a Wi-Fi off/on cycle. Forget removes the session entry.
   Passwords are never written to the registry by the tray. Closing the
-  session clears the profiles. Persistent secret storage remains open.
+  session clears the in-memory profiles. Forget also requests removal
+  from the keyring.
 * The radio management API is in `kernel/src/net/wifi.rs`. A driver must
   provide unique static adapter state, send nonblocking work to its worker,
   and carry the generation through all callbacks. The worker must cancel
@@ -54,7 +59,9 @@ python3 tests/graphics/terminal_tabs.py
 
 The panel test builds a temporary copy of netmon with
 `--cfg netmon_test_radio` in a separate target directory. Only a disposable
-copy of the sysroot receives this executable. The test drives the desktop
+overlay on the shared UEFI baseline receives this executable. The first
+scan returns no networks. The test waits for the next scan to discover
+networks before opening the menu. It then drives the desktop
 via QMP, checks eight identical password dots, waits for a successful join
 and a simulated link loss, then requires a second confirmed association.
 After a manual disconnect it requests a scan and checks that no third join

@@ -11,6 +11,7 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 static PHASE: AtomicU32 = AtomicU32::new(0);
 static START: AtomicU32 = AtomicU32::new(0);
 static INDEX: AtomicU32 = AtomicU32::new(0);
+static SCANS: AtomicU32 = AtomicU32::new(0);
 static COUNT: AtomicU32 = AtomicU32::new(0);
 
 pub fn wifi_detected() -> bool {
@@ -27,6 +28,15 @@ pub fn wifi_supports(mode: Security) -> bool {
 }
 
 pub fn wifi_scan_results(_: usize) -> Vec<BssInfo> {
+    if SCANS.load(Relaxed) < 2 {
+        anyos_std::println!("NETMON_TEST empty scan");
+        return Vec::new();
+    }
+    anyos_std::println!("NETMON_TEST networks visible");
+    access_points()
+}
+
+fn access_points() -> Vec<BssInfo> {
     [
         ("Studio", Security::Wpa3Personal, -46),
         ("Workshop", Security::Wpa2Personal, -62),
@@ -54,6 +64,7 @@ pub fn wifi_scan_results(_: usize) -> Vec<BssInfo> {
     .collect()
 }
 pub fn wifi_scan() -> bool {
+    SCANS.fetch_add(1, Relaxed);
     anyos_std::println!("NETMON_TEST scanning");
     START.store(uptime_ms(), Relaxed);
     PHASE.store(1, Relaxed);
@@ -99,7 +110,7 @@ pub fn wifi_status() -> WifiStatus {
         4 => WifiState::Connected,
         _ => WifiState::Disconnected,
     };
-    let ap = &wifi_scan_results(8)[INDEX.load(Relaxed) as usize];
+    let ap = &access_points()[INDEX.load(Relaxed) as usize];
     let connected = state == WifiState::Connected;
     WifiStatus {
         state,

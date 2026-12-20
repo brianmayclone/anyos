@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,40 +11,41 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
-from compat.desktop import desktop, options
+sys.path.insert(0, str(ROOT / "tests/compat"))
+from compat.desktop import Mouse, options
+from common_base import overlay
+from linux_gui import boot
 from compat.run import check
 
 
 def stage(build, work):
     target = build / "netmon-test"
-    root = work / "sysroot"
-    image = work / "test.img"
+    image = work / "test.qcow2"
     env = os.environ.copy()
     env.update(RUSTFLAGS="--cfg netmon_test_radio", ANYOS_VERSION=(ROOT / "VERSION").read_text().strip())
     subprocess.run(["cargo", "build", "--locked", "--offline", "--quiet", "--release",
                     "-p", "netmon", "--target", ROOT / "x86_64-anyos-user.json",
                     "--target-dir", target, "-Zbuild-std=core,alloc",
                     "-Zbuild-std-features=compiler-builtins-mem"], cwd=ROOT, env=env, check=True)
-    shutil.copytree(build / "sysroot", root, symlinks=True)
-    check(not (root / "System").is_symlink(), "unexpected System link")
-    binary = root / "System/netmon"
-    check(b"NETMON_TEST" not in binary.read_bytes(), "test fixture present in production")
-    binary.unlink()
+    binary = work / "netmon"
     subprocess.run([build / "buildsystem/anyelf", "bin",
                     target / "x86_64-anyos-user/release/netmon.elf", binary], check=True)
-    subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
-                    build / "bootx64.efi", "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                    "--output", image, "--image-size", "4096", "--sysroot", root],
-                   check=True, stdout=subprocess.DEVNULL)
+    overlay(build / "common-base/current", image, [(binary, "/System/netmon")])
     return image
 
 
 def verify(guest, mouse):
     def shot(name):
         guest.screenshot(name)
-        with Image.open(guest.log.with_name(f"guest-{name}.png")) as im:
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as im:
             return im.convert("RGB")
 
+    # The first scan is empty. Do not trigger a scan by opening the tray.
+    guest.wait(rb"NETMON_TEST networks visible", 42)
+    trace = guest.log.read_bytes()
+    check(b"NETMON_TEST empty scan" in trace, "first scan was not empty")
+    check(trace.count(b"NETMON_TEST scanning") == 2, "unexpected background scan count")
+    print("PASS rediscovery after empty startup scan with closed tray", flush=True)
     guest.enter("/system/wifimon")
     guest.wait(rb"first_present tid=\d+ win=\d+ size=320x412", 12)
     menu = shot("networks")
@@ -86,5 +86,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         args.image = stage(ROOT / "build", Path(work))
-        with desktop(args) as pair:
-            verify(*pair)
+        args.output.mkdir(parents=True, exist_ok=True)
+        qmp = Path(work) / "qmp"
+        with boot(args, args.image, fresh=True, qmp=qmp) as guest:
+            verify(guest, Mouse(qmp))

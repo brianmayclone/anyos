@@ -84,7 +84,7 @@ pub struct Wireless {
     known: Vec<Profile>,
     pending: Option<Profile>,
     auto: bool,
-    last_scan: u32,
+    last_scan: Option<u32>,
     last_attempt: Option<u32>,
 }
 
@@ -103,7 +103,7 @@ impl Wireless {
             known: Vec::new(),
             pending: None,
             auto: true,
-            last_scan: 0,
+            last_scan: None,
             last_attempt: None,
         };
         if available && wifi.status.connected {
@@ -135,7 +135,7 @@ impl Wireless {
             && self.status.state == WifiState::Disconnected
             && !self.busy()
         {
-            self.last_scan = now;
+            self.last_scan = Some(now);
             if radio::wifi_scan() {
                 self.status.state = WifiState::Scanning;
             }
@@ -340,6 +340,7 @@ impl Wireless {
                 self.detected = detected;
             }
             self.cancel();
+            self.last_scan = None;
             self.pending = None;
             self.networks.clear();
             return changed;
@@ -356,7 +357,7 @@ impl Wireless {
         }
         if old == WifiState::Connected && self.status.state == WifiState::Disconnected && self.auto
         {
-            self.last_scan = 0;
+            self.last_scan = None;
         }
         if matches!(old, WifiState::Authenticating | WifiState::Associating)
             && self.status.state == WifiState::Disconnected
@@ -390,8 +391,12 @@ impl Wireless {
                     }
                 }
             }
-            if (open || self.auto && !self.known.is_empty())
-                && (self.last_scan == 0 || now.wrapping_sub(self.last_scan) >= 15000)
+            // The keyring is queried by observed SSID. When the machine
+            // boots away from home, no local profile is known until a
+            // later scan sees it. Keep probing even with the tray closed.
+            let interval = if open || !self.known.is_empty() { 15_000 } else { 30_000 };
+            if (open || self.auto)
+                && self.last_scan.is_none_or(|t| now.wrapping_sub(t) >= interval)
             {
                 self.scan(now);
                 changed = true;
