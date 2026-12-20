@@ -277,6 +277,41 @@ static void check_print(H root, H module, const W *name) {
 }
 #endif
 
+#ifdef TEST_COMPOSITION
+API U RoInitialize(U);
+API void RoUninitialize(void);
+API U RoActivateInstance(const void *, void **);
+static void test_composition(H hwnd) {
+    struct { U flags, length, opaque[2]; const W *name; } comp =
+        {1, 33, {0, 0}, L"Windows.UI.Composition.Compositor"};
+    static const U bridge_id[] = {0x29e691fa, 0x4dca4567, 0xf2d019b3, 0x0768eb07};
+    static const U target_id[] = {0xa1bea8ba, 0x4663d726, 0x5e6b2981, 0xa6ff2779};
+    static const U unknown[] = {0, 0, 0xc0, 0x46000000};
+    typedef U (*Query)(void *, const void *, void **);
+    typedef U (*Release)(void *);
+    typedef U (*Create)(void *, H, int, void **);
+    typedef U (*Thread)(void *, U);
+    typedef U (*Top)(void *, unsigned char *);
+    typedef U (*Root)(void *, void **);
+    void *owner, *link, *target, *base, *same, *root;
+    unsigned char top = 0;
+    if (RoInitialize(0) > 1 || RoActivateInstance(&comp, &owner) ||
+        (*(Query **)owner)[0](owner, bridge_id, &link)) ExitProcess(70);
+    if ((*(Thread **)link)[4](link, GetCurrentThreadId()) ||
+        (*(Thread **)link)[4](link, GetCurrentThreadId() + 1) != 0x8001010e ||
+        (*(Create **)link)[3](link, 0, 1, &target) != 0x80070578 || target ||
+        (*(Create **)link)[3](link, hwnd, 1, &target) || !target ||
+        (*(Top **)target)[6](target, &top) || top != 1) ExitProcess(71);
+    if ((*(Query **)target)[0](target, target_id, &base) ||
+        (*(Query **)base)[0](base, unknown, &same) || same != target ||
+        (*(Root **)base)[6](base, &root) || root ||
+        (*(Release **)same)[2](same) != 2 || (*(Release **)base)[2](base) ||
+        (*(Release **)target)[2](target) || (*(Release **)link)[2](link) ||
+        (*(Release **)owner)[2](owner)) ExitProcess(72);
+    RoUninitialize();
+}
+#endif
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"PaintTest", 0};
@@ -303,6 +338,11 @@ void mainCRTStartup(void) {
     child = CreateWindowExW(child_ex, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
     if (!child)
         ExitProcess(2);
+#ifdef TEST_COMPOSITION
+    test_composition(child);
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
     int bounds[4];
     suppress = 1;
     if (!MoveWindow(host, 0, 0, 150, 70, 1) || changes != 1 || sizes || moves)

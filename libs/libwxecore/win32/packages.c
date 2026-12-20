@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -227,6 +227,9 @@ static const Guid iid[] = {
     {0xb403ca50, 0x7f8c, 0x4e83, {0x98, 0x5f, 0xcc, 0x45, 0x06, 0x00, 0x36, 0xd8}},
     {0x2b264c5e, 0xbf35, 0x4831, {0x86, 0x42, 0xcf, 0x70, 0xc2, 0x0f, 0xff, 0x2f}},
     {0xab0d7608, 0x30c0, 0x40e9, {0xb5, 0x68, 0xb6, 0x0a, 0x6b, 0xd1, 0xfb, 0x46}},
+    {0x29e691fa, 0x4567, 0x4dca, {0xb3, 0x19, 0xd0, 0xf2, 0x07, 0xeb, 0x68, 0x07}},
+    {0x6329d6ca, 0x3366, 0x490e, {0x9d, 0xb3, 0x25, 0x31, 0x29, 0x29, 0xac, 0x51}},
+    {0xa1bea8ba, 0xd726, 0x4663, {0x81, 0x29, 0x6b, 0x5e, 0x79, 0x27, 0xff, 0xa6}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -264,6 +267,11 @@ static u32 __stdcall retain(Object *o);
 static u32 __stdcall query(Object *o, const void *which, void **out);
 u32 wxe_network_state(u32 values[3], u16 *name);
 #include "view_settings.h"
+typedef struct { Object base; u32 thread; } Compositor;
+typedef struct { Object base; uintptr_t hwnd; int top; Object *root; } DesktopTarget;
+#ifdef _WIN64
+u32 wxe_bind_target(uintptr_t, int, void *, int);
+#endif
 static void free_matches(Match *head) {
     while (head) {
         Match *next = head->next;
@@ -279,6 +287,13 @@ static u32 __stdcall release(Object *o) {
             view_expire((ViewSettings *)o);
             ui_disconnect(o, 0, 0);
         }
+#ifdef _WIN64
+        if (o->kind == DESKTOP_TARGET) {
+            DesktopTarget *target = (DesktopTarget *)o;
+            wxe_bind_target(target->hwnd, target->top, target, 0);
+            if (target->root) release(target->root);
+        }
+#endif
         if (o->kind == APP_DATA)
             RegCloseKey(((Settings *)o)->key);
         if (o->kind == BOXED_VALUE)
@@ -297,13 +312,15 @@ static u32 make(u32 kind, Object *snapshot, Match *item, void **out) {
     if (!out)
         return POINTER;
     *out = NULL;
-    Object *o = malloc(kind == UI_SETTINGS ? sizeof(ViewSettings) : sizeof *o);
+    Object *o = malloc(kind == UI_SETTINGS ? sizeof(ViewSettings) :
+                       kind == COMPOSITOR ? sizeof(Compositor) : sizeof *o);
     if (!o)
         return NOMEM;
     if (snapshot)
         retain(snapshot);
     *o = (Object){methods(kind), 1, kind, snapshot, item};
     if (kind == UI_SETTINGS) ((ViewSettings *)o)->weak = NULL;
+    if (kind == COMPOSITOR) ((Compositor *)o)->thread = GetCurrentThreadId();
     *out = o;
     return 0;
 }
@@ -332,10 +349,15 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     *out = NULL;
     // Secondary interfaces share IUnknown with the owning object.
     if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
-         o->kind == UI_SCALING || o->kind == UI_SOURCE || o->kind == BASE_BRUSH) && !same_guid(which, o->kind))
+         o->kind == UI_SCALING || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
+         o->kind == DESKTOP_INTEROP || o->kind == COMPOSITION_TARGET) && !same_guid(which, o->kind))
         return query(o->snapshot, which, out);
     if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
         return NO_INTERFACE;
+    if (o->kind == COMPOSITOR && same_guid(which, DESKTOP_INTEROP))
+        return make(DESKTOP_INTEROP, o, NULL, out);
+    if (o->kind == DESKTOP_TARGET && same_guid(which, COMPOSITION_TARGET))
+        return make(COMPOSITION_TARGET, o, NULL, out);
     if (o->kind == COLOR_BRUSH && same_guid(which, BASE_BRUSH))
         return make(BASE_BRUSH, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_SOURCE))
@@ -370,6 +392,7 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind >= UI_FACTORY && o->kind <= UI_SCALING ? ui_name
+                   : o->kind == DESKTOP_TARGET || o->kind == COMPOSITION_TARGET ? L"Windows.UI.Composition.Desktop.DesktopWindowTarget"
                    : o->kind == COMPOSITOR_FACTORY || o->kind == COMPOSITOR ? compositor_name
                    : o->kind == COLOR_BRUSH || o->kind == BASE_BRUSH ? L"Windows.UI.Composition.CompositionColorBrush"
                    : o->kind == INTERACTIVE_SESSION ? session_name
@@ -864,6 +887,9 @@ static void *const *methods(u32 kind) {
         unavailable, unavailable, unavailable, unavailable, unsupported3, unavailable, unavailable,
         unsupported3, unavailable, unavailable, unavailable, unavailable, unsupported3};
     static void *const brush[] = {INSPECT, get_brush_color, set_brush_color};
+    static void *const interop[] = {query, retain, release, create_target, ensure_thread};
+    static void *const desktop_target[] = {INSPECT, target_top};
+    static void *const composition_target[] = {INSPECT, target_root, set_target_root};
     static void *const base_brush[] = {INSPECT};
     static void *const session[] = {INSPECT, session_remote};
     static void *const network[] = {INSPECT, unavailable, network_preferred, unavailable, unavailable,
@@ -874,7 +900,7 @@ static void *const *methods(u32 kind) {
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
                                          values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session,
-                                         factory, compositor, brush, base_brush};
+                                         factory, compositor, brush, base_brush, interop, desktop_target, composition_target};
 #undef INSPECT
     return tables[kind];
 }

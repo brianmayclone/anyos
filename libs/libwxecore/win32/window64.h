@@ -24,6 +24,7 @@ typedef struct {
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
     u32 layer_flags, color_key, alpha;
+    void *composition[2];
     u32 caption, caption_press;
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
@@ -173,6 +174,22 @@ Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
 }
 
 void wxe_acc_unlock(void) { leave(); }
+
+// A desktop target owns its slot until release or HWND destruction.
+// Compare the owner pointer on detach so a reused HWND stays untouched.
+u32 wxe_bind_target(uintptr_t hwnd, int top, void *target, int attach) {
+    enter();
+    Window64 *window = hwnd ? binding(hwnd) : NULL;
+    u32 error = 0;
+    if (!window) error = 0x80070578;
+    else if (!attach) {
+        if (window->composition[!!top] == target) window->composition[!!top] = NULL;
+    } else if (window->tid != me()) error = 0x8001010e;
+    else if (window->composition[!!top]) error = 0x88980800; // DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED
+    else window->composition[!!top] = target;
+    leave();
+    return error;
+}
 
 DISPATCH_IMPORT int WxeChildLayer(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 void wxe_repaint_layer(uintptr_t);
