@@ -865,6 +865,13 @@ impl State {
         for name in [b"_NET_SYSTEM_TRAY_S0".as_slice(), b"_NET_SYSTEM_TRAY_OPCODE", b"_NET_SYSTEM_TRAY_MESSAGE_DATA", b"_XEMBED"] {
             self.intern(name);
         }
+        // XEmbed clients query the tray selection owner for the visual to
+        // use before creating their icon. Prefer the alpha-preserving visual.
+        let visual = self.intern(b"_NET_SYSTEM_TRAY_VISUAL");
+        self.properties.insert(
+            (ROOT, visual),
+            Property { kind: 32, format: 32, bytes: ARGB_VISUAL.to_le_bytes().to_vec() },
+        );
         let atom = self.intern(b"_XSETTINGS_SETTINGS");
         self.settings_serial = self.settings_serial.wrapping_add(1);
         let serial = self.settings_serial.to_le_bytes();

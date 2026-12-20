@@ -199,6 +199,7 @@ struct Display {
     dirty: bool,
     image_start: Option<u32>,
     dock_artwork: Option<dock_icon::Published>,
+    tray_artwork: Option<Rc<[u32; 256]>>,
 }
 
 impl Display {
@@ -462,6 +463,7 @@ impl Display {
 
     fn publish_icon(&mut self, xid: u32) {
         if let Some((w, h, pixels)) = self.state.window_icon(xid, dock_icon::MAX_EDGE) {
+            self.tray_artwork = Some(Rc::new(protocol::tray::application_icon(w, h, pixels)));
             if let Some(lease) = dock_icon::publish(w, h, pixels) {
                 self.dock_artwork = Some(lease);
             }
@@ -897,7 +899,7 @@ impl Display {
                 .any(|id| self.tree.get(*id).is_ok_and(|s| s.mapped))
     }
 
-    fn present(&mut self) {
+    fn present(&mut self, artwork: Option<&[u32; 256]>) {
         if !self.dirty {
             return;
         }
@@ -931,6 +933,12 @@ impl Display {
             }
             if let Some(frame) = self.tree.compose(&mut self.pixels) {
                 let pixels = protocol::tray::icon(frame, s.w as usize, s.h as usize, s.depth);
+                let pixels = if pixels == [0xff000000; 256] {
+                    let Some(&app) = artwork else { continue };
+                    app
+                } else {
+                    pixels
+                };
                 if let Some(icon) = &item.native {
                     if pixels != item.pixels {
                         icon.set_pixels(&pixels);
@@ -1095,6 +1103,11 @@ impl Display {
                             });
                             let edge = dpi::scale_size(16, self.desktop.scale);
                             self.tree.resize(xid, edge, edge)?;
+                            // A docked client is not a normal window at the X root
+                            // origin. GTK would treat the initial pointer as a hover.
+                            let icon = self.tree.get_mut(xid)?;
+                            icon.x = self.desktop.screen.0.saturating_sub(edge as u32) as i32;
+                            icon.y = 0;
                             let mut event = self.state.embedded(xid, sys::uptime_ms());
                             put16(&mut event, 2, seq);
                             send(fd, &event)?;
@@ -2121,6 +2134,7 @@ pub(super) fn serve(
     let mut next = 1u32;
     let mut idle_ms = 5;
     let mut buf = alloc::vec![0u8; 65536];
+    let mut tray_artwork: Option<Rc<[u32; 256]>> = None;
     let mut last_frame = sys::uptime_ms();
     let mut mesa_retries = 0u8;
     let mut last_traffic = last_frame;
@@ -2224,8 +2238,15 @@ pub(super) fn serve(
         }
         let visible = clients.iter().any(|c| c.display.visible());
         if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
+            // The toolkit may use a separate X connection for its tray.
+            let artwork = clients.iter().find_map(|c| c.display.tray_artwork.clone());
+            let changed = artwork.as_ref().map(Rc::as_ptr) != tray_artwork.as_ref().map(Rc::as_ptr);
+            tray_artwork = artwork;
             for client in &mut clients {
-                client.display.present();
+                if changed && !client.display.tray.is_empty() {
+                    client.display.dirty = true;
+                }
+                client.display.present(tray_artwork.as_deref());
             }
             if !ui::run_once() {
                 return Ok(());

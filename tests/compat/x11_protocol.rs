@@ -2105,3 +2105,29 @@ fn image_copy_sets_storage_alpha_and_preserves_masked_planes() {
     dst.put_image(&put, &gc).unwrap();
     assert_eq!(dst.pixels, [0xff34bb78, 0xff11ee33]);
 }
+
+#[test]
+fn tray_advertises_argb_and_scales_straight_alpha_window_art() {
+    use protocol::tray::application_icon;
+    let mut state = State::default();
+    state.set_dpi(96);
+    let visual = intern(&mut state, b"_NET_SYSTEM_TRAY_VISUAL", true);
+    assert_ne!(visual, 0);
+    let mut q = req(20, 0, 24);
+    put32(&mut q, 4, 1);
+    put32(&mut q, 8, visual);
+    put32(&mut q, 12, 32); // VISUALID
+    put32(&mut q, 20, 1);
+    let value = reply(&mut state, &q);
+    assert_eq!(id(&value, 8), 32);
+    assert_eq!(id(&value, 32), protocol::ARGB_VISUAL);
+    let mut art = vec![0u8; 32 * 16 * 4];
+    for pair in art.chunks_exact_mut(8) {
+        pair.copy_from_slice(&[0, 0, 255, 255, 255, 0, 0, 0]);
+    }
+    let pixels = application_icon(32, 16, &art);
+    assert_eq!(pixels[0], 0);
+    assert_eq!(pixels[128], 0x80ff0000);
+    assert_eq!(pixels.iter().filter(|&&p| p!=0).count(), 128);
+    assert_eq!(application_icon(32, 16, &art[4..]), [0; 256]);
+}

@@ -109,3 +109,37 @@ pub(crate) fn icon(pixels: &[u32], w: usize, h: usize, depth: u8) -> [u32; 256] 
     }
     out
 }
+
+/// _NET_WM_ICON contains straight-alpha ARGB, unlike the XRender surface.
+/// Average covered pixels in premultiplied space to preserve fine edges.
+pub(crate) fn application_icon(w: u32, h: u32, bytes: &[u8]) -> [u32; 256] {
+    let mut out = [0; 256];
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || w.max(h) > 512 || bytes.len() != 4 * w * h {
+        return out;
+    }
+    let extent = w.max(h);
+    let dw = ((16 * w + extent / 2) / extent).max(1);
+    let dh = ((16 * h + extent / 2) / extent).max(1);
+    for y in 0..dh {
+        for x in 0..dw {
+            let (mut a, mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for row in y * h / dh..((y + 1) * h).div_ceil(dh) {
+                for col in x * w / dw..((x + 1) * w).div_ceil(dw) {
+                    let p = &bytes[4 * (row * w + col)..];
+                    let alpha = p[3] as u32;
+                    a += alpha;
+                    r += p[2] as u32 * alpha;
+                    g += p[1] as u32 * alpha;
+                    b += p[0] as u32 * alpha;
+                    n += 1;
+                }
+            }
+            if a != 0 {
+                out[(y + (16 - dh) / 2) * 16 + x + (16 - dw) / 2] =
+                    ((a + n / 2) / n) << 24 | (r / a) << 16 | (g / a) << 8 | b / a;
+            }
+        }
+    }
+    out
+}
