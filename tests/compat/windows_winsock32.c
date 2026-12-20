@@ -81,6 +81,36 @@ static void exchange(int kind) {
 API Handle CreateEventW(void *, int, int, void *);
 API U WaitForSingleObject(Handle, U);
 API int CloseHandle(Handle);
+static void tcp_buffers(void) {
+    Handle server = socket(2, 1, 0), second = socket(2, 1, 0), client = socket(2, 1, 0);
+    Address addr = {2, 0, 0x0100007f, {0}};
+    int len = sizeof(addr), on = 1, v = 0, n = 4;
+    if (setsockopt(server, 0xffff, 4, &on, 4) ||
+        getsockopt(server, 0xffff, 4, &v, &n) || v != 1) ExitProcess(94);
+    if (bind(server, &addr, len) || getsockname(server, &addr, &len) ||
+        bind(second, &addr, len) != -1 || WSAGetLastError() != 10048 ||
+        setsockopt(second, 0xffff, 4, &on, 4) || bind(second, &addr, len) ||
+        closesocket(second) || listen(server, 1)) ExitProcess(95);
+    second = socket(2, 1, 0);
+    if (setsockopt(second, 0xffff, 4, &on, 4) ||
+        bind(second, &addr, len) != -1 || WSAGetLastError() != 10048 ||
+        closesocket(second)) ExitProcess(96);
+    int limit = 4096, bad = -1;
+    if (setsockopt(client, 0xffff, 0x1001, &limit, 4) ||
+        setsockopt(client, 0xffff, 0x1001, &bad, 4) != -1 || WSAGetLastError() != 10022 ||
+        connect(client, &addr, len) || getsockopt(client, 0xffff, 0x1001, &v, &n) ||
+        v != limit) ExitProcess(97);
+    Handle peer = accept(server, 0, 0);
+    static char packet[8192];
+    U mode = 1;
+    if (peer == UINTPTR_MAX || ioctlsocket(client, 0x8004667e, &mode) ||
+        send(client, packet, sizeof packet, 0) != limit) ExitProcess(98);
+    limit = 8192;
+    if (setsockopt(client, 0xffff, 0x1001, &limit, 4) ||
+        getsockopt(client, 0xffff, 0x1001, &v, &n) || v != limit ||
+        closesocket(client) || closesocket(peer) || closesocket(server)) ExitProcess(99);
+}
+
 static void options(Handle client) {
     int len = 4, value = 0;
     for (int i = 0; i < 2; ++i) {
@@ -263,6 +293,7 @@ void mainCRTStartup(void) {
 #else
     adapters();
 #endif
+    tcp_buffers();
     exchange(2);
     exchange(1);
     extensions();

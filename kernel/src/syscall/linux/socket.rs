@@ -43,6 +43,7 @@ const IPPROTO_UDP: u64 = 17;
 const SOL_SOCKET: u64 = 1;
 const SO_TYPE: u64 = 3;
 const SO_ERROR: u64 = 4;
+const SO_REUSEADDR: u64 = 2;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
 const SO_PASSCRED: u64 = 16;
@@ -424,9 +425,17 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
         if !matches!(table[index].state, LinuxSocketState::New) {
             return linux_err(EINVAL);
         }
-        if table.iter().any(|s| s.in_use && s.network == table[index].network && matches!(s.state,
-            LinuxSocketState::TcpBound { local_port, .. } | LinuxSocketState::TcpListener { local_port, .. }
-            if local_port == port)) {
+        // An explicitly shared bind can overlap another unlistened bind
+        // owned by the same user. Never replace a live listener, share an
+        // ephemeral allocation or relax a socket that did not opt in.
+        let current = &table[index];
+        if table.iter().any(|s| s.in_use && s.network == current.network && match s.state {
+            LinuxSocketState::TcpBound { local_port, .. } => local_port == port &&
+                !(requested != 0 && current.tcp_options.reuse_address &&
+                  s.tcp_options.reuse_address && s.owner_uid == current.owner_uid),
+            LinuxSocketState::TcpListener { local_port, .. } => local_port == port,
+            _ => false,
+        }) {
             if requested != 0 { break; }
             continue;
         }
@@ -1287,7 +1296,7 @@ fn set_tcp_option(id: u32, level: u64, opt: u64, ptr: u64, len: u64) -> Result<u
     if !matches!(
         (level, opt),
         (IPPROTO_TCP, TCP_NODELAY | TCP_KEEPIDLE | TCP_KEEPINTVL | TCP_KEEPCNT | TCP_USER_TIMEOUT)
-            | (SOL_SOCKET, SO_KEEPALIVE)
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_REUSEADDR | SO_SNDBUF)
     ) {
         return Err(ENOPROTOOPT);
     }
@@ -1322,6 +1331,13 @@ fn apply_tcp_option(id: u32, level: u64, opt: u64, value: i32, timers: Option<(u
     let mut options = socket.tcp_options;
     match (level, opt) {
         (IPPROTO_TCP, TCP_NODELAY) => options.no_delay = value != 0,
+        (SOL_SOCKET, SO_REUSEADDR) => options.reuse_address = value != 0,
+        (SOL_SOCKET, SO_SNDBUF) if value >= 0 => {
+            // Retain at least one segment for retransmission. A reduction
+            // only limits fresh writes, never discards unacknowledged data.
+            use crate::net::tcp::tcb;
+            options.send_capacity = (value as usize).clamp(tcb::MSS, tcb::MAX_SEND_BUF) as u32;
+        }
         (IPPROTO_TCP, TCP_KEEPIDLE) if (1..=32767).contains(&value) =>
             options.keep_idle_secs = value as u16,
         (IPPROTO_TCP, TCP_KEEPINTVL) if (1..=32767).contains(&value) =>
@@ -1426,7 +1442,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let Some(socket) = socket_entry(socket_id) else {
         return linux_err(EBADF);
     };
-    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
+    let value = if level == IPPROTO_TCP || (level == SOL_SOCKET && matches!(optname, SO_KEEPALIVE | SO_REUSEADDR)) {
         if !matches!(socket.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream) {
             return linux_err(ENOPROTOOPT);
         }
@@ -1437,6 +1453,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             (IPPROTO_TCP, TCP_KEEPCNT) => socket.tcp_options.keep_count as u32,
             (IPPROTO_TCP, TCP_USER_TIMEOUT) => socket.tcp_options.user_timeout_ms,
             (SOL_SOCKET, SO_KEEPALIVE) => socket.tcp_options.keepalive as u32,
+            (SOL_SOCKET, SO_REUSEADDR) => socket.tcp_options.reuse_address as u32,
             _ => return linux_err(ENOPROTOOPT),
         }
     } else if level == 0 && optname == ipv4_errors::IP_RECVERR {
@@ -1468,7 +1485,7 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             {
                 use crate::net::tcp::tcb;
                 if send {
-                    tcb::MAX_SEND_BUF as u32
+                    socket.tcp_options.send_capacity
                 } else {
                     tcb::RECV_BUF_SIZE as u32
                 }
@@ -2568,6 +2585,9 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
         7 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
             | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF)) =>
             linux_getsockopt(fd, a, b, c, d),
+        7 if a == SOL_SOCKET && b == SO_REUSEADDR && tcp => linux_getsockopt(fd, a, b, c, d),
+        21 if a == SOL_SOCKET && matches!(b, SO_REUSEADDR | SO_SNDBUF) =>
+            set_tcp_option(socket_id, a, b, c, d).unwrap_or_else(linux_err),
         24 if tcp => set_tcp_keepalive(socket_id, a, b, c).unwrap_or_else(linux_err),
         21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
             linux_setsockopt(fd, a, b, c, d),

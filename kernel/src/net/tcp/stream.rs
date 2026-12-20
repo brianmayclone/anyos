@@ -11,6 +11,8 @@ use crate::arch::hal::timer_current_ticks;
 #[derive(Clone, Copy)]
 pub(crate) struct Options {
     pub no_delay: bool,
+    pub reuse_address: bool,
+    pub send_capacity: u32,
     pub keepalive: bool,
     pub keep_idle_secs: u16,
     pub keep_interval_secs: u16,
@@ -21,6 +23,8 @@ pub(crate) struct Options {
 impl Options {
     pub(crate) const DEFAULT: Self = Self {
         no_delay: false,
+        reuse_address: false,
+        send_capacity: MAX_SEND_BUF as u32,
         keepalive: false,
         keep_idle_secs: 7200,
         keep_interval_secs: 75,
@@ -108,7 +112,7 @@ pub(crate) fn writable(id: u32, key: u64) -> Result<bool, SendError> {
         .and_then(Option::as_ref)
         .filter(|t| t.stream.key == key && connected(t) && !t.stream.closing)
         .ok_or(SendError::Closed)?;
-    Ok(t.send_buf.len() < MAX_SEND_BUF)
+    Ok(t.send_buf.len() < t.stream.options.send_capacity as usize)
 }
 
 /// Accept local bytes exactly once. A return value counts bytes retained
@@ -130,7 +134,7 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
                 .ok_or(SendError::Closed)?;
             let n = data
                 .len()
-                .min(MAX_SEND_BUF.saturating_sub(t.send_buf.len()));
+                .min((t.stream.options.send_capacity as usize).saturating_sub(t.send_buf.len()));
             if n > 0 {
                 t.send_buf.try_reserve(n).map_err(|_| SendError::NoMemory)?;
                 if t.send_buf.is_empty() {

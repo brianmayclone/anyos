@@ -159,10 +159,11 @@ int API getsockname(Socket h, void *addr, int *len) {
 static unsigned socket_option(int level, int name, int write) {
     if (level == TCP && name == 1) return 1; // TCP_NODELAY
     if (level != 0xffff) return 0;
+    if (name == 4) return 2; // SO_REUSEADDR
     if (name == 8) return 9; // SO_KEEPALIVE
+    if (name == 0x1001) return 7; // SO_SNDBUF
     if (!write) {
         if (name == 0x1007) return 4; // SO_ERROR
-        if (name == 0x1001) return 7; // SO_SNDBUF
         if (name == 0x1002) return 8; // SO_RCVBUF
     }
     return 0;
