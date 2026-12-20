@@ -857,6 +857,11 @@ pub fn gpu_venus_open() -> bool {
     syscall1(SYS_GPU_VENUS, 0) == 1
 }
 
+/// Vulkan instance version queried through Venus. Zero means unavailable.
+pub fn gpu_venus_instance_version() -> u32 {
+    syscall1(SYS_GPU_VENUS, 1) as u32
+}
+
 /// Maximum VirGL payload in words, or zero on older kernels.
 pub fn gpu_3d_virgl_submit_words() -> u32 {
     syscall1(SYS_GPU_3D_QUERY, 5) as u32

@@ -3,9 +3,13 @@
 #ifndef EXPECT_VENUS
 #define EXPECT_VENUS 0
 #endif
+#ifndef EXPECT_RENDERER
+#define EXPECT_RENDERER EXPECT_VENUS
+#endif
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned WxeVenusCaps(unsigned *, unsigned);
 IMPORT unsigned WxeVenusOpen(void);
+IMPORT unsigned WxeVenusInstanceVersion(void);
 IMPORT void *GetStdHandle(unsigned);
 IMPORT int WriteFile(void *, const char *, unsigned, unsigned *, void *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -24,16 +28,18 @@ void mainCRTStartup(void) {
         if (a[i] != b[i]) ExitProcess(4);
     for (unsigned i = bytes / 4; i < 65; ++i)
         if (a[i] != 0xabcdef01) ExitProcess(5);
-    char text[] = "VENUS bytes=00000000 wire=00000000 xml=00000000\n";
-    unsigned fields[] = { bytes, bytes ? a[0] : 0, bytes ? a[1] : 0 };
-    unsigned offsets[] = { 12, 26, 39 };
-    for (unsigned i = 0; i < 3; ++i)
+    unsigned version = WxeVenusInstanceVersion();
+    char text[] = "VENUS bytes=00000000 wire=00000000 xml=00000000 version=00000000\n";
+    unsigned fields[] = { bytes, bytes ? a[0] : 0, bytes ? a[1] : 0, version };
+    unsigned offsets[] = { 12, 26, 39, 56 };
+    for (unsigned i = 0; i < 4; ++i)
         for (unsigned j = 0; j < 8; ++j)
             text[offsets[i] + j] = "0123456789abcdef"[(fields[i] >> (28 - j * 4)) & 15];
     unsigned written = 0;
     WriteFile(GetStdHandle(-11), text, sizeof(text) - 1, &written, 0);
     if (!!bytes != EXPECT_VENUS) ExitProcess(6);
     for (unsigned i = 0; i < 4; ++i)
-        if (WxeVenusOpen() != EXPECT_VENUS) ExitProcess(7);
+        if (WxeVenusOpen() != EXPECT_RENDERER) ExitProcess(7);
+    if (!!version != EXPECT_RENDERER || version != WxeVenusInstanceVersion()) ExitProcess(8);
     ExitProcess(0);
 }

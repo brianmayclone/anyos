@@ -239,14 +239,25 @@ do not establish device availability, Vulkan API support or an installed ICD.
 the caller already owns one. Contexts are separate from VirGL and automatically
 released at process teardown. No raw submissions or host pointers are exposed.
 
+`unsigned WxeVenusInstanceVersion(void)` reads GPU operation 1. This is the
+cached result of a fixed `vkEnumerateInstanceVersion` request over a temporary
+4 KiB HOST3D blob. The probe checks the response and releases the mapping and
+context. A missing render server can still yield a valid protocol capset and a
+context acknowledgement. In that case the version and context open both return
+zero. A Vulkan instance version does not identify a physical device.
+
 For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
 run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
-Venus-capable host and build `bash tests/compat/build-pe-venus.sh positive.exe
+Venus-capable host with a matching virglrenderer render server. Set
+`RENDER_SERVER_EXEC_PATH` for QEMU if that server is in a private location.
+Build `bash tests/compat/build-pe-venus.sh positive.exe
 -DEXPECT_VENUS=1`. Both tests check bounds, repeated reads and the expected
 presence of protocol data and four repeated context requests. Success is exit
 code zero. Run the positive test twice and check for two distinct context IDs,
-each followed by a successful destroy in the verbose serial log.
+each followed by a successful destroy in the verbose serial log. For a third
+control without the render server but with Venus enabled use
+`-DEXPECT_VENUS=1 -DEXPECT_RENDERER=0`.
 
 ## Planned handle model
 

@@ -4,7 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetStdHandle WriteFile >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS WxeVenusCaps WxeVenusOpen >"$work/user32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS WxeVenusCaps WxeVenusOpen WxeVenusInstanceVersion >"$work/user32.def"
 for dll in kernel32 user32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done

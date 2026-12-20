@@ -419,6 +419,11 @@ pub trait GpuDriver: Send {
         &[]
     }
 
+    /// Result of a completed vkEnumerateInstanceVersion, or zero.
+    fn venus_version(&self) -> u32 {
+        0
+    }
+
     /// Ensure an independent Venus context exists for the current process.
     fn open_venus(&mut self) -> bool {
         false

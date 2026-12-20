@@ -8,6 +8,7 @@
 //! QEMU: `-vga virtio` (virtio-vga with VGA BIOS compat) or `-device virtio-gpu-pci`.
 
 mod grid;
+mod venus;
 use super::GpuDriver;
 use crate::drivers::pci::PciDevice;
 use crate::drivers::virtio::virtqueue::VirtQueue;
@@ -502,6 +503,7 @@ pub struct VirtioGpu {
     virgl_capable: bool,
     venus_caps: Vec<u8>,
     venus_negotiated: bool,
+    venus_version: u32,
     venus_contexts: super::contexts::Contexts,
     grid_capable: bool,
     grid_cache: Option<grid::CachedGrid>,
@@ -1624,8 +1626,14 @@ impl GpuDriver for VirtioGpu {
         self.virgl_capable
     }
 
+    fn venus_version(&self) -> u32 {
+        self.venus_version
+    }
+
     fn open_venus(&mut self) -> bool {
-        if !self.venus_negotiated || !self.venus_caps.starts_with(&1u32.to_le_bytes()) {
+        // CTX_CREATE alone can be acknowledged even with no render server.
+        // Require a previously completed anonymous Vulkan version request.
+        if self.venus_version == 0 {
             return false;
         }
         let owner = Self::current_owner();
@@ -2998,6 +3006,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         edid_capable,
         virgl_capable,
         venus_caps: Vec::new(),
+        venus_version: 0,
         venus_negotiated: negotiated & VENUS_FEATURES == VENUS_FEATURES,
         venus_contexts: super::contexts::Contexts::default(),
         grid_capable: false,
@@ -3012,6 +3021,15 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     if virgl_capable {
         gpu.venus_caps = gpu.read_venus_caps().unwrap_or_default();
         crate::serial_verbose_println!("  VirtIO GPU: Venus protocol capset bytes={}", gpu.venus_caps.len());
+        if let Some(bar) = caps.shared_bar_1 {
+            if gpu.venus_negotiated && gpu.venus_caps.get(16..20) == Some(&1u32.to_le_bytes()) {
+                let base = virtio::map_bar(pci_dev, bar);
+                if base != 0 {
+                    gpu.venus_version = gpu.probe_venus_version(base).unwrap_or_default();
+                }
+            }
+        }
+        crate::serial_verbose_println!("  VirtIO GPU: Venus instance version {:#x}", gpu.venus_version);
         gpu.grid_capable = gpu.probe_grid();
         crate::serial_println!("  VirtIO GPU: compute grid verified={}", gpu.grid_capable);
     }
