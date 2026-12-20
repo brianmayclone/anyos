@@ -177,6 +177,7 @@ EXPORTS
  CreateIoCompletionPort
  PostQueuedCompletionStatus
  GetQueuedCompletionStatus
+ GetQueuedCompletionStatusEx
  CreateWaitableTimerA
  CreateWaitableTimerW
  CreateTimerQueueTimer

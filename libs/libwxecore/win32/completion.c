@@ -151,11 +151,9 @@ int close_port(DispatchHandle h) {
     return 1;
 }
 
-int WIN(GetQueuedCompletionStatus, 20)
-    GetQueuedCompletionStatus(DispatchHandle h, u32 *bytes, uintptr_t *key, uintptr_t *overlapped, u32 ms) {
-    if (!overlapped || !bytes || !key)
-        return fail(87);
-    *overlapped = 0;
+// Detach one FIFO batch under the port lock. Packet payloads and caller
+// buffers are processed after unlocking, independently of port lifetime.
+static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
     u32 start = GetTickCount();
 #ifndef _M_IX86
     poll_watches(h);
@@ -203,13 +201,28 @@ int WIN(GetQueuedCompletionStatus, 20)
             return fail(result == 258 ? 258 : 6);
         }
     }
-    Packet *packet = p->head;
-    p->head = packet->next;
+    *batch = p->head;
+    Packet *last = p->head;
+    while (--limit && last->next)
+        last = last->next;
+    p->head = last->next;
+    last->next = NULL;
     if (!p->head) {
         p->tail = NULL;
         ResetEvent(p->ready);
     }
     leave();
+    return 1;
+}
+
+int WIN(GetQueuedCompletionStatus, 20)
+    GetQueuedCompletionStatus(DispatchHandle h, u32 *bytes, uintptr_t *key, uintptr_t *overlapped, u32 ms) {
+    if (!overlapped || !bytes || !key)
+        return fail(87);
+    *overlapped = 0;
+    Packet *packet;
+    if (!dequeue(h, ms, 1, &packet))
+        return 0;
     *bytes = packet->bytes;
     *key = packet->key;
     *overlapped = packet->overlapped;
@@ -217,3 +230,38 @@ int WIN(GetQueuedCompletionStatus, 20)
     packet_free(packet);
     return error ? fail(error) : 1;
 }
+
+#ifndef _M_IX86
+typedef struct {
+    uintptr_t key, overlapped, internal;
+    u32 bytes;
+} CompletionEntry;
+_Static_assert(sizeof(CompletionEntry) == 32, "Win64 OVERLAPPED_ENTRY");
+
+int WIN(GetQueuedCompletionStatusEx, 24)
+    GetQueuedCompletionStatusEx(DispatchHandle h, CompletionEntry *entries, u32 capacity,
+                                u32 *removed, u32 ms, int alertable) {
+    // WXE currently has no APC producers, matching WaitForSingleObjectEx.
+    (void)alertable;
+    if (!removed)
+        return fail(87);
+    *removed = 0;
+    if (!entries || !capacity)
+        return fail(87);
+    Packet *packet;
+    if (!dequeue(h, ms, capacity, &packet))
+        return 0;
+    u32 n = 0;
+    while (packet) {
+        Packet *next = packet->next;
+        // Match finish_watch's OVERLAPPED.Internal. Posted pointers are
+        // opaque tokens, never dereference them to look up the status.
+        entries[n++] = (CompletionEntry){packet->key, packet->overlapped,
+                                          packet->error ? 0xc0000120u : 0, packet->bytes};
+        packet_free(packet);
+        packet = next;
+    }
+    *removed = n;
+    return 1;
+}
+#endif

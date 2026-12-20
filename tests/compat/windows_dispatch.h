@@ -4,6 +4,11 @@ IMPORT void Sleep(unsigned);
 IMPORT uint64_t GetTickCount64(void);
 IMPORT uintptr_t CreateIoCompletionPort(uintptr_t, uintptr_t, uintptr_t, unsigned);
 IMPORT int PostQueuedCompletionStatus(uintptr_t, unsigned, uintptr_t, uintptr_t);
+typedef struct {
+    uintptr_t key, overlapped, internal;
+    unsigned bytes;
+} CompletionEntry;
+IMPORT int GetQueuedCompletionStatusEx(uintptr_t, CompletionEntry *, unsigned, unsigned *, unsigned, int);
 IMPORT int GetQueuedCompletionStatus(uintptr_t, unsigned *, uintptr_t *, uintptr_t *, unsigned);
 IMPORT uintptr_t CreateWaitableTimerA(const void *, int, const char *);
 IMPORT uintptr_t CreateWaitableTimerW(const void *, int, const Unit *);
@@ -112,6 +117,21 @@ static void test_dispatch(void) {
         bytes != 7 || key != test_key || overlapped != test_overlapped ||
         !GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, 0) || bytes || key || overlapped)
         ExitProcess(171);
+
+    CompletionEntry batch[2];
+    unsigned removed = 9;
+    if (GetQueuedCompletionStatusEx(port, batch, 0, &removed, 0, 0) || GetLastError() != 87 ||
+        GetQueuedCompletionStatusEx(port, NULL, 1, &removed, 0, 0) || GetLastError() != 87 ||
+        GetQueuedCompletionStatusEx(port, batch, 2, &removed, 1, 1) || removed || GetLastError() != 258 ||
+        !PostQueuedCompletionStatus(port, 7, test_key, test_overlapped) ||
+        !PostQueuedCompletionStatus(port, 0, 0, 0) ||
+        !PostQueuedCompletionStatus(port, 9, test_key, 1) ||
+        !GetQueuedCompletionStatusEx(port, batch, 2, &removed, 0, 0) || removed != 2 ||
+        batch[0].bytes != 7 || batch[0].key != test_key || batch[0].overlapped != test_overlapped ||
+        batch[0].internal || batch[1].bytes || batch[1].key || batch[1].overlapped || batch[1].internal ||
+        !GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, 0) ||
+        bytes != 9 || key != test_key || overlapped != 1)
+        ExitProcess(1711);
 
     struct { unsigned length; void *descriptor; int inherit; } attrs = {sizeof attrs, NULL, 0};
     uintptr_t timer = CreateWaitableTimerW(&attrs, 0, NULL);
