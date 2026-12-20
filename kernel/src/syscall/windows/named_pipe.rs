@@ -50,7 +50,7 @@ fn publish(end: Arc<End>, inherit: bool) -> Result<u64, u32> {
 }
 
 pub(super) fn lookup(h: u64) -> Option<Arc<End>> {
-    if h < 0x2_0000_0000 {
+    if !handles::is_object_handle(h) {
         return None;
     }
     match handles::lookup(h)? {

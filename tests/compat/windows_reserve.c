@@ -187,6 +187,15 @@ void mainCRTStartup(void) {
     if (!DuplicateHandle(~(H)0, section, ~(H)0, &reduced, 4, 0, 0) ||
         NtQuerySection(reduced, 0, &section_info, 24, 0) != 0xc0000022 || !CloseHandle(reduced))
         ExitProcess(33);
+    // A native Win64 handle survives a signed 32-bit IPC field, including
+    // slot zero. Truncating to a bare slot index must not alias an object.
+    if ((H)(int32_t)section != section ||
+        !DuplicateHandle(~(H)0, section, ~(H)0, &reduced, 7, 0, 0) ||
+        (H)(int32_t)reduced != reduced ||
+        NtQuerySection((H)(int32_t)reduced, 0, &section_info, 24, 0) ||
+        NtQuerySection(reduced & 0xfff, 0, &section_info, 24, 0) != 0xc0000008 ||
+        !CloseHandle((H)(int32_t)reduced))
+        ExitProcess(35);
     p[0] = 8;
     if (!DiscardVirtualMemory(p, 4096) || p[0] != 8 || !UnmapViewOfFile(p) ||
         !CloseHandle(section)) ExitProcess(31);

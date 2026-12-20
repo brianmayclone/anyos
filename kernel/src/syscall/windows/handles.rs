@@ -21,18 +21,24 @@ pub(super) const TLS_FREE: u32 = 0x0276;
 pub(super) const TLS_GET: u32 = 0x0277;
 pub(super) const TLS_SET: u32 = 0x0278;
 
-// Keep handles distinct from file descriptors and pseudo-handles.
-// Win32 and Win64 share the same slots. The PE32 gate returns only EAX,
-// so a Win64 base would truncate slot zero to NULL and alias other FDs.
-pub(super) const BASE32: u64 = 0x5200_0000;
-pub(super) const MAX_SLOTS: usize = 4096;
+// Windows permits kernel handles to round-trip through a signed 32-bit
+// field, even in a 64-bit process. Keep separate positive tags for the two
+// ABIs, outside the descriptor and pseudo-handle ranges.
+const BASE32: u64 = 0x5200_0000;
+const MAX_SLOTS: usize = 4096;
+const BASE64: u64 = BASE32 + MAX_SLOTS as u64;
+
+pub(super) fn is_object_handle(handle: u64) -> bool {
+    (BASE32..BASE64 + MAX_SLOTS as u64).contains(&handle)
+}
+
 fn base() -> u64 {
     if crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386
     {
         BASE32
     } else {
-        0x2_0000_0000
+        BASE64
     }
 }
 const TIMEOUT: u64 = 258;
