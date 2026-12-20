@@ -132,6 +132,7 @@ fn system(dll: &str) -> bool {
             | "oleacc.dll"
             | "combase.dll"
             | "bcrypt.dll"
+            | "bcryptprimitives.dll"
             | "msdelta.dll"
             | "rstrtmgr.dll"
             | "wtsapi32.dll"

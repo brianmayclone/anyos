@@ -696,7 +696,12 @@ static int test_random(void) {
         return 0;
     for (unsigned j = 1; j <= 513; ++j)
         seen |= data[j];
-    return !!seen;
+    u32 module = LoadLibraryExA("bcryptprimitives.dll", 0, 0x800);
+    int (__stdcall *prng)(void *, u32) = GetProcAddress(module, "ProcessPrng");
+    if (!seen || !module || !prng || !prng(0, 0) || prng(0, 3) ||
+        prng((void *)0xfffffff0, 64) || !prng(data + 1, 513) || data[0] != 17 || data[514] != 91)
+        return 0;
+    return 1;
 }
 static unsigned init_count, destroy_count, paint_count;
 static int paint_border(u32 dc) {

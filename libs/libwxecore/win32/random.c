@@ -10,7 +10,7 @@ DISPATCH_IMPORT u32 WxeRandomStrong(void *, u32);
 #endif
 DISPATCH_IMPORT int *_errno(void);
 
-uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+int WIN(ProcessPrng, 8) ProcessPrng(void *buffer, size_t size) {
     uintptr_t start = (uintptr_t)buffer;
     if (size && (!start || size - 1 > UINTPTR_MAX - start))
         return 0;
@@ -22,6 +22,10 @@ uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
         size -= n;
     }
     return 1;
+}
+
+uint8_t WIN(SystemFunction036, 8) SystemFunction036(void *buffer, u32 size) {
+    return ProcessPrng(buffer, size);
 }
 
 CRT int rand_s(u32 *out) {

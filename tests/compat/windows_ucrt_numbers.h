@@ -33,6 +33,7 @@ IMPORT double exp(double);
 IMPORT double strtod(const char *, char **);
 IMPORT double wcstod(const Unit *, Unit **);
 IMPORT int rand_s(unsigned *);
+IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT unsigned char SystemFunction036(void *, unsigned);
 
 static int test_crt_numbers(void) {
@@ -119,6 +120,19 @@ static int test_crt_numbers(void) {
     if (!SystemFunction036(bytes + 1, 300) || bytes[0] || bytes[301])
         return 2269;
     unsigned tail = 0;
+    for (unsigned i = 257; i < 301; ++i)
+        tail |= bytes[i];
+    if (!tail) return 2270;
+    uintptr_t module = LoadLibraryA("bcryptprimitives.dll");
+    int (*prng)(void *, uintptr_t) = GetProcAddress(module, "ProcessPrng");
+    if (!module || !prng || !prng(NULL, 0) || prng(NULL, (uintptr_t)1 << 32) ||
+        prng((void *)(UINTPTR_MAX - 8), 32))
+        return 2269;
+    for (unsigned i = 1; i < 301; ++i)
+        bytes[i] = 0;
+    if (!prng(bytes + 1, 300) || bytes[0] || bytes[301])
+        return 2269;
+    tail = 0;
     for (unsigned i = 257; i < 301; ++i)
         tail |= bytes[i];
     return tail ? 0 : 2270;

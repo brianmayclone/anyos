@@ -21,6 +21,7 @@ oleacc.dll
 uiautomationcore.dll
 netapi32.dll
 bcrypt.dll
+bcryptprimitives.dll
 msdelta.dll
 rstrtmgr.dll
 wtsapi32.dll
@@ -1842,6 +1843,7 @@ kernel32.dll!WxeLocalUserName=win32:security:local-user
 kernel32.dll!WxeLocalHostName=win32:security:local-host
 kernel32.dll!GetComputerNameA=forward:secur32.dll!GetComputerNameA
 kernel32.dll!GetComputerNameW=forward:secur32.dll!GetComputerNameW
+bcryptprimitives.dll!ProcessPrng=forward:wxegdi.dll!ProcessPrng
 bcrypt.dll!BCryptOpenAlgorithmProvider=forward:wxegdi.dll!BCryptOpenAlgorithmProvider
 bcrypt.dll!BCryptCloseAlgorithmProvider=forward:wxegdi.dll!BCryptCloseAlgorithmProvider
 bcrypt.dll!BCryptCreateHash=forward:wxegdi.dll!BCryptCreateHash
@@ -2885,6 +2887,7 @@ const BASE_DLLS: &[&str] = &[
     "uiautomationcore.dll",
     "netapi32.dll",
     "bcrypt.dll",
+    "bcryptprimitives.dll",
     "msdelta.dll",
     "rstrtmgr.dll",
     "wtsapi32.dll",
