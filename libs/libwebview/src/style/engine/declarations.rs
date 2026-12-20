@@ -721,7 +721,13 @@ pub fn apply_declaration(
             style.border_left.style = sv;
         }
         Property::BorderRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_radius = parent_style.map_or(0, |p| p.border_radius);
+                style.border_top_left_radius = parent_style.map_or(0, |p| p.border_top_left_radius);
+                style.border_top_right_radius = parent_style.map_or(0, |p| p.border_top_right_radius);
+                style.border_bottom_right_radius = parent_style.map_or(0, |p| p.border_bottom_right_radius);
+                style.border_bottom_left_radius = parent_style.map_or(0, |p| p.border_bottom_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_radius = px;
                 style.border_top_left_radius = px;
                 style.border_top_right_radius = px;
@@ -1441,22 +1447,30 @@ pub fn apply_declaration(
         }
         // Per-corner border radius
         Property::BorderTopLeftRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_top_left_radius = parent_style.map_or(0, |p| p.border_top_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_top_left_radius = px;
             }
         }
         Property::BorderTopRightRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_top_right_radius = parent_style.map_or(0, |p| p.border_top_right_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_top_right_radius = px;
             }
         }
         Property::BorderBottomRightRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_bottom_right_radius = parent_style.map_or(0, |p| p.border_bottom_right_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_bottom_right_radius = px;
             }
         }
         Property::BorderBottomLeftRadius => {
-            if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.border_bottom_left_radius = parent_style.map_or(0, |p| p.border_bottom_left_radius);
+            } else if let Some(px) = resolve_border_radius(&decl.value, parent_fs, root_fs) {
                 style.border_bottom_left_radius = px;
             }
         }

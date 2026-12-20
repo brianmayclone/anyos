@@ -1068,3 +1068,28 @@ fn has_relative_selectors_match_the_complete_chain() {
     assert_eq!(rect(&view, "middle").2, 50);
     assert_eq!(rect(&view, "after").2, 900);
 }
+
+#[test]
+fn explicit_radius_inheritance_preserves_corners() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0;background:#123456}
+        section{border-radius:26px 18px 15px 11px;background:white;width:220px}
+        #inner{height:52px;background:inherit;border-radius:inherit}
+        #top{height:40px;border-top-right-radius:inherit}
+        #plain{height:24px}
+        </style><body><section><div id=inner></div><div id=top></div><div id=plain></div></section>"#);
+    let dom = view.dom().unwrap();
+    let radii = |id| {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        [style.border_top_left_radius, style.border_top_right_radius,
+         style.border_bottom_right_radius, style.border_bottom_left_radius]
+    };
+    assert_eq!(radii("inner"), [26, 18, 15, 11]);
+    assert_eq!(radii("top"), [0, 18, 0, 0]);
+    assert_eq!(radii("plain"), [0; 4]);
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    assert_eq!(pixels[0], 0xff123456);
+    assert_eq!(pixels[26 * 900 + 110], 0xffffffff);
+}
