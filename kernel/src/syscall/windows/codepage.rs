@@ -31,14 +31,18 @@ pub(super) fn encode(
     strict: bool,
     fallback: u8,
 ) -> Option<(Vec<u8>, bool)> {
+    if cp == UTF8 {
+        return match String::from_utf16(units) {
+            Ok(text) => Some((text.into_bytes(), false)),
+            Err(_) if strict => None,
+            Err(_) => Some((String::from_utf16_lossy(units).into_bytes(), true)),
+        };
+    }
     let text = if strict {
         String::from_utf16(units).ok()?
     } else {
         String::from_utf16_lossy(units)
     };
-    if cp == UTF8 {
-        return Some((text.into_bytes(), false));
-    }
     if !matches!(cp, 0 | 1 | 3 | 1252) {
         return None;
     }

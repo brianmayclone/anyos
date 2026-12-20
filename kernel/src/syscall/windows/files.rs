@@ -652,11 +652,13 @@ pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
     let cap = usize::try_from(stack_arg(regs, 6)? as i32).ok()?;
     let default = stack_arg(regs, 7)?;
     let used = stack_arg(regs, 8)?;
-    if cp == 65001 && (default != 0 || used != 0) {
-        write_user_u32(last_error_address(), 87); // ERROR_INVALID_PARAMETER
+    // Windows 10 1709+ permits both optional arguments for CP_UTF8.
+    // No scalar needs a fallback byte, so leave that pointer untouched.
+    if cp == 65001 && flags & !0x6f0 != 0 {
+        write_user_u32(last_error_address(), 1004); // ERROR_INVALID_FLAGS
         return None;
     }
-    let fallback = if default == 0 {
+    let fallback = if cp == 65001 || default == 0 {
         b'?'
     } else {
         helpers::copy_user_bytes(default, 1, 1)?[0]
@@ -665,11 +667,19 @@ pub(super) fn convert(regs: &SyscallRegs, to_wide: bool) -> Option<u64> {
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
-    let (bytes, replaced) = codepage::encode(cp, &units, flags & 0x80 != 0, fallback)?;
+    let Some((bytes, replaced)) = codepage::encode(cp, &units, flags & 0x80 != 0, fallback) else {
+        write_user_u32(last_error_address(), if cp == 65001 { 1113 } else { 87 });
+        return None;
+    };
     if used != 0 && !write_user_u32(used, replaced as u32) {
         return None;
     }
-    if cap != 0 && (bytes.len() > cap || !helpers::copy_to_user_bytes(dst, &bytes, 2 * MAX_CONVERSION)) {
+    if cap != 0 && bytes.len() > cap {
+        write_user_u32(last_error_address(), 122); // ERROR_INSUFFICIENT_BUFFER
+        return None;
+    }
+    if cap != 0 && !helpers::copy_to_user_bytes(dst, &bytes, 2 * MAX_CONVERSION) {
+        write_user_u32(last_error_address(), 87);
         return None;
     }
     Some(bytes.len() as u64)

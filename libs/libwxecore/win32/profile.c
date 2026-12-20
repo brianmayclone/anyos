@@ -74,23 +74,14 @@ int WIN(MultiByteToWideChar, 24)
 }
 int WIN(WideCharToMultiByte, 32) WideCharToMultiByte(u32 cp, u32 flags, const u16 *src, int len, char *dst,
                                                      int cap, const char *def, int *used) {
-    // Legacy callers may supply a default byte and ask whether it was
-    // used for CP_ACP, CP_OEMCP or CP_THREAD_ACP. WXE maps these aliases
-    // to UTF-8, where every valid Unicode scalar is representable.
     u32 resolved = code_page(cp);
-    int implicit_utf8 = cp != 65001 && resolved == 65001;
-    if (!IsValidCodePage(resolved) || !src || !len || len < -1 || cap < 0 || (cap && !dst) ||
-        (cp == 65001 && (def || used))) {
+    if (!IsValidCodePage(resolved) || !src || !len || len < -1 || cap < 0 || (cap && !dst)) {
         SetLastError(87);
         return 0;
     }
-    int n = wxe_call8(0x265, resolved, flags, U(src), len, U(dst), cap,
-                      implicit_utf8 ? 0 : U(def), implicit_utf8 ? 0 : U(used));
-    if (n && implicit_utf8 && used)
-        *used = 0;
-    if (!n)
-        SetLastError(cap ? 122 : 1113);
-    return n;
+    // The converter reports substitutions and failures for both explicit
+    // CP_UTF8 and the PE32 ACP aliases, including unpaired surrogates.
+    return wxe_call8(0x265, resolved, flags, U(src), len, U(dst), cap, U(def), U(used));
 }
 CRT char *setlocale(int category, const char *name) {
     if (category < 0 || category > 5)

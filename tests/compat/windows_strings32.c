@@ -80,12 +80,33 @@ void mainCRTStartup(void) {
             ExitProcess(4);
     }
 #endif
-    SetLastError(0);
-    if (WideCharToMultiByte(65001, 0, pair, -1, bytes, 8, 0, &used) || GetLastError() != 87)
+    // Windows 10 1709+ permits these optional arguments for CP_UTF8.
+    // The MSVC locale facet requests the substitution flag for each unit.
+    used = 1;
+    if (WideCharToMultiByte(65001, 0, L"\u20ac", 1, bytes, 4, 0, &used) != 3 || used ||
+        (unsigned char)bytes[0] != 0xe2 || (unsigned char)bytes[1] != 0x82 || (unsigned char)bytes[2] != 0xac)
         ExitProcess(5);
-    SetLastError(0);
-    if (WideCharToMultiByte(65001, 0, pair, -1, bytes, 8, "?", 0) || GetLastError() != 87)
+    if (WideCharToMultiByte(65001, 0, pair, -1, bytes, 8, "?", 0) != 6 || bytes[0] != 'A' ||
+        (unsigned char)bytes[1] != 0xf0 || (unsigned char)bytes[2] != 0x9f ||
+        (unsigned char)bytes[3] != 0x98 || (unsigned char)bytes[4] != 0x80 || bytes[5])
         ExitProcess(7);
+    used = 1;
+    if (WideCharToMultiByte(65001, 0, pair, -1, 0, 0, "?", &used) != 6 || used)
+        ExitProcess(8);
+    SetLastError(0);
+    if (WideCharToMultiByte(65001, 0x100, pair, -1, bytes, 8, 0, &used) || GetLastError() != 1004)
+        ExitProcess(9);
+    static const uint16_t lone[] = {0xd800};
+    used = 0;
+    if (WideCharToMultiByte(65001, 0, lone, 1, bytes, 4, "?", &used) != 3 || !used ||
+        (unsigned char)bytes[0] != 0xef || (unsigned char)bytes[1] != 0xbf || (unsigned char)bytes[2] != 0xbd)
+        ExitProcess(16);
+    SetLastError(0);
+    if (WideCharToMultiByte(65001, 0x80, lone, 1, bytes, 4, 0, &used) || GetLastError() != 1113)
+        ExitProcess(17);
+    SetLastError(0);
+    if (WideCharToMultiByte(65001, 0, pair, -1, bytes, 4, 0, &used) || GetLastError() != 122)
+        ExitProcess(18);
     if (WideCharToMultiByte(1252, 0, L"\u4e00", -1, bytes, 8, "!", &used) != 2 || !used ||
         bytes[0] != '!' || bytes[1])
         ExitProcess(6);
