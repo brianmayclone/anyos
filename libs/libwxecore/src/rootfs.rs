@@ -124,7 +124,7 @@ mswsock.dll
 ";
 
 const DLL_ROUTES: &str = "\
-# WXE DLL route manifest v3
+# WXE DLL route manifest v4 (relocatable Win64 profile images)
 # format: dll!export=route
 api-ms-win-core-fibers-l1-1-1.dll!FlsAlloc=forward:kernelbase.dll!FlsAlloc
 api-ms-win-core-fibers-l1-1-1.dll!FlsFree=forward:kernelbase.dll!FlsFree

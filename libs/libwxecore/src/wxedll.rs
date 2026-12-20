@@ -83,6 +83,14 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
         text.push(0xC3);
     }
 
+    // Generated thunks use RVAs or process-wide ABI addresses. There
+    // are no image-relative absolute pointers to adjust. Emit one empty
+    // relocation block so the loader can move the DLL without treating a
+    // genuinely fixed third-party image as position independent.
+    let reloc_offset = align_up_u32(text.len() as u32, 4);
+    text.resize(reloc_offset as usize, 0);
+    text.extend_from_slice(&TEXT_RVA.to_le_bytes());
+    text.extend_from_slice(&8u32.to_le_bytes());
     let text_virtual_size = text.len() as u32;
     let text_raw_size = align_up_u32(text_virtual_size, FILE_ALIGNMENT);
     let edata_rva = TEXT_RVA + align_up_u32(text_virtual_size, SECTION_ALIGNMENT);
@@ -1155,12 +1163,15 @@ fn write_headers(
     put_u32(out, opt + 56, size_of_image);
     put_u32(out, opt + 60, HEADER_SIZE as u32);
     put_u16(out, opt + 68, IMAGE_SUBSYSTEM_WINDOWS_CUI);
-    put_u16(out, opt + 70, 0x0100); // NX compatible
+    put_u16(out, opt + 70, 0x0140); // NX compatible, dynamic base
     put_u64(out, opt + 72, 0x100000);
     put_u64(out, opt + 80, 0x1000);
     put_u64(out, opt + 88, 0x100000);
     put_u64(out, opt + 96, 0x1000);
     put_u32(out, opt + 108, DATA_DIR_COUNT as u32);
+    let reloc_dir = opt + 112 + 5 * 8; // IMAGE_DIRECTORY_ENTRY_BASERELOC
+    put_u32(out, reloc_dir, TEXT_RVA + text_virtual_size - 8);
+    put_u32(out, reloc_dir + 4, 8);
     let export_dir = opt + 112 + EXPORT_DIR_INDEX * 8;
     put_u32(out, export_dir, edata_rva);
     put_u32(out, export_dir + 4, edata_virtual_size);
