@@ -1788,3 +1788,18 @@ fn linear_masks_follow_css_angles_and_pixel_stops_on_the_full_box() {
         assert_eq!(sample(x, 130), 0);
     }
 }
+
+#[test]
+fn svg_percentage_dimensions_preserve_viewbox_ratio() {
+    let mut view = WebView::new_headless(400, 200);
+    view.set_html_no_js(r#"<style>div {width:68px;height:48px}</style>
+        <div><svg id="inline" width="100%" height="100%" viewBox="0 0 68 48"></svg></div>
+        <div><svg id="block" style="display:block" width="100%" height="100%" viewBox="0 0 68 48"></svg></div>
+        <div><svg id="fixed" width="36" height="22" viewBox="0 0 68 48"></svg></div>"#);
+    for id in ["inline", "block"] {
+        let (_, _, w, h) = rect(&view, id);
+        assert_eq!((w, h), (68, 48), "{id}");
+    }
+    let (_, _, w, h) = rect(&view, "fixed");
+    assert_eq!((w, h), (36, 22));
+}

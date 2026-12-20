@@ -980,8 +980,15 @@ pub(super) fn svg_intrinsic_dimensions(
         .attr(node_id, "viewBox")
         .or_else(|| dom.attr(node_id, "viewbox"))
         .and_then(parse_svg_viewbox_size);
-    let attr_w = dom.attr(node_id, "width").and_then(parse_attr_int);
-    let attr_h = dom.attr(node_id, "height").and_then(parse_attr_int);
+    // A percentage depends on the containing block. It cannot provide
+    // an intrinsic pixel length or override the viewBox aspect ratio.
+    let intrinsic_length = |name| {
+        dom.attr(node_id, name)
+            .filter(|value| !value.trim_end().ends_with('%'))
+            .and_then(parse_attr_int)
+    };
+    let attr_w = intrinsic_length("width");
+    let attr_h = intrinsic_length("height");
     let ratio = viewbox.or(natural);
 
     let width = attr_w
