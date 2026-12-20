@@ -289,6 +289,8 @@ pub fn build() {
                 "/export:sendto=_sendto@24",
                 "/export:shutdown=_shutdown@8",
                 "/export:socket=_socket@12",
+                "/export:WSASocketA=_WSASocketA@24",
+                "/export:WSASocketW=_WSASocketW@24",
                 "/export:WSAIoctl=_WSAIoctl@36",
                 "/export:WSAGetLastError=_WSAGetLastError@0,@111",
                 "/export:WSASetLastError=_WSASetLastError@4,@112",

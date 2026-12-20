@@ -108,6 +108,21 @@ Socket API socket(int family, int kind, int protocol) {
     return publish_socket(inet_call(23, 0, kind, protocol, 0, 0), kind);
 }
 
+// Default provider only. Tagged process-local handles cannot be inherited.
+// Overlapped extension calls complete inline through complete_io below.
+Socket API WSASocketA(int family, int kind, int protocol, const void *info, unsigned group,
+                      unsigned flags) {
+    enum { OVERLAPPED_IO = 1, NO_HANDLE_INHERIT = 0x80 };
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
+    if (info || group || (flags & ~(OVERLAPPED_IO | NO_HANDLE_INHERIT))) return socket_error(10045);
+    return socket(family, kind, protocol);
+}
+
+Socket API WSASocketW(int family, int kind, int protocol, const void *info, unsigned group,
+                      unsigned flags) {
+    return WSASocketA(family, kind, protocol, info, group, flags);
+}
+
 int API closesocket(Socket h) { return socket_op(h, 3, 0, 0, 0, 0); }
 int API bind(Socket h, const void *addr, int len) {
     return socket_op(h, 2, (uintptr_t)addr, len, 0, 0);

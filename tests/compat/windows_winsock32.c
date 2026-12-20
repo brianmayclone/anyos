@@ -9,6 +9,8 @@ API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API int WSAGetLastError(void);
 API U socket(int, int, int);
+API U WSASocketA(int, int, int, const void *, U, U);
+API U WSASocketW(int, int, int, const void *, U, U);
 API int closesocket(U);
 API int ioctlsocket(U, U, U *);
 API int WSAIoctl(U, U, void *, U, void *, U, U *, void *, void *);
@@ -55,7 +57,10 @@ API U CreateEventW(void *, int, int, void *);
 API U WaitForSingleObject(U, U);
 API int CloseHandle(U);
 static void extensions(void) {
-    U client = socket(2, 1, 0), server = socket(2, 1, 0);
+    U client = WSASocketA(2, 1, 0, 0, 0, 0x81), server = WSASocketW(2, 1, 6, 0, 0, 0);
+    if (WSASocketA(2, 1, 6, 0, 1, 0) != UINT32_MAX || WSAGetLastError() != 10045 ||
+        WSASocketW(2, 2, 17, 0, 0, 2) != UINT32_MAX || WSAGetLastError() != 10045)
+        ExitProcess(49);
     uint8_t open_id[16] = {0xb9,0x07,0xa2,0x25,0xf3,0xdd,0x60,0x46,0x8e,0xe9,0x76,0xe5,0x8c,0x74,0x06,0x3e};
     uint8_t close_id[16] = {0x11,0x2e,0xda,0x7f,0x30,0x86,0x6f,0x43,0xa0,0x31,0xf5,0x36,0xa6,0xee,0xc1,0x57};
     int (__stdcall *open_ex)(U, Address *, int, void *, U, U *, U *);
