@@ -9,13 +9,17 @@ use crate::net::icmp::kunit_hooks as trace;
 use crate::net::osfp::{self, CLASS_ARP, CLASS_TRACE};
 use crate::net::types::Ipv4Addr;
 use crate::syscall;
-use crate::syscall::handlers::net::{bind_allowed, net_config_needs_root};
+use crate::syscall::handlers::net::{
+    bind_allowed, desktop_user_allowed, net_config_needs_desktop_user, net_config_needs_root,
+};
 use crate::task::capabilities::{required_cap, CAP_NETWORK};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "net::hardening",
     cases: &[
         TestCase { name: "config_changes_need_root", run: test_config_root },
+        TestCase { name: "nic_switch_is_for_root_or_desktop_user", run: test_nic_switch },
+        TestCase { name: "desktop_user_is_the_session_owner_only", run: test_desktop_user },
         TestCase { name: "read_only_commands_stay_open", run: test_config_open },
         TestCase { name: "trace_and_passive_need_root", run: test_trace_root },
         TestCase { name: "unknown_commands_are_not_root_gated", run: test_unknown_cmd },
@@ -32,9 +36,27 @@ pub static SUITE: TestSuite = TestSuite {
 };
 
 fn test_config_root(ctx: &mut TestContext) {
-    for cmd in [1u32, 2, 3, 6, 8, 11, 13] {
+    for cmd in [1u32, 6, 8, 11, 13] {
         ctx.expect_true(net_config_needs_root(cmd), "state-changing command needs root");
     }
+}
+
+fn test_nic_switch(ctx: &mut TestContext) {
+    ctx.expect_true(net_config_needs_desktop_user(2), "NIC off is for root or the desktop user");
+    ctx.expect_true(net_config_needs_desktop_user(3), "NIC on is for root or the desktop user");
+    ctx.expect_false(net_config_needs_root(2), "and not root only");
+    ctx.expect_false(net_config_needs_desktop_user(1), "IP configuration is never delegated");
+    ctx.expect_false(net_config_needs_desktop_user(8), "interface configuration is never delegated");
+}
+
+fn test_desktop_user(ctx: &mut TestContext) {
+    let session = (7u32 << 16) | 1000;
+    ctx.expect_true(desktop_user_allowed(1000, session), "owner of the active session");
+    ctx.expect_false(desktop_user_allowed(1001, session), "another user");
+    ctx.expect_false(desktop_user_allowed(1000, 0), "login screen: no desktop user");
+    ctx.expect_true(desktop_user_allowed(0, 0), "root always");
+    ctx.expect_true(desktop_user_allowed(0, session), "root with a session");
+    ctx.expect_false(desktop_user_allowed(1000, 7 << 16), "session of uid 0 gives nothing to others");
 }
 
 fn test_config_open(ctx: &mut TestContext) {

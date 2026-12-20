@@ -47,7 +47,27 @@ pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands that only root may use.
 pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
-    matches!(cmd, 1 | 2 | 3 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27)
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27)
+}
+
+/// `SYS_NET_CONFIG` commands for root or the active desktop user.
+pub(crate) fn net_config_needs_desktop_user(cmd: u32) -> bool {
+    matches!(cmd, 2 | 3)
+}
+
+/// Radio and adapter switches (WiFi connect/disconnect, NIC on/off) are
+/// open to root and to the user who owns the active desktop session, like
+/// the "network-control" action of a Linux desktop. Other users and the
+/// login screen stay locked out; IP configuration remains root only.
+fn caller_may_switch_network() -> bool {
+    let uid = crate::task::scheduler::current_thread_uid();
+    desktop_user_allowed(uid, super::sys_desktop_session(0))
+}
+
+/// Policy behind [`caller_may_switch_network`]: `session` is the id from
+/// `sys_desktop_session(0)` (generation << 16 | uid, 0 = no desktop).
+pub(crate) fn desktop_user_allowed(uid: u16, session: u32) -> bool {
+    uid == 0 || (session != 0 && session & 0xFFFF == uid as u32)
 }
 
 /// Result for a denied privileged operation.
@@ -72,6 +92,9 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
     // needs root (1/2/3 config + NIC, 6/13 hosts + DNS cache, 8/11 interface
     // and IPv6 config, 14-17 packet trace, 26/27 passive fingerprinting).
     if net_config_needs_root(cmd) && !caller_is_root() {
+        return DENIED;
+    }
+    if net_config_needs_desktop_user(cmd) && !caller_may_switch_network() {
         return DENIED;
     }
     match cmd {
@@ -1306,9 +1329,10 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
 
         // Command 8 extends 4 with the exact selected BSSID and security
         // profile. Do not select a different network by SSID on failure.
-        // Joining a network changes connectivity for every user: root only.
+        // Joining a network changes connectivity for every user: root or
+        // the owner of the active desktop session.
         4 | 8 => {
-            if !caller_is_root() {
+            if !caller_may_switch_network() {
                 return DENIED;
             }
             let len = if cmd == 4 {98} else {105};
@@ -1337,9 +1361,9 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         }
         9 if buf_ptr <= 255 => crate::net::wifi::supports(libwifi::WifiSecurity::from_wire(buf_ptr as u8)) as u32,
 
-        // 5 — disconnect (root only, affects every user)
+        // 5 — disconnect (root or the active desktop user)
         5 => {
-            if !caller_is_root() {
+            if !caller_may_switch_network() {
                 return DENIED;
             }
             crate::net::wifi::disconnect();
