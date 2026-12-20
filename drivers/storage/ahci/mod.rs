@@ -13,6 +13,7 @@ use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, Ordering}
 pub(crate) mod hotplug;
 mod media;
 mod polled_slot;
+mod serial_gate;
 use polled_slot::PolledSlot;
 
 // AHCI MMIO virtual base — after E1000 (0xD000_0000) and VMware SVGA FIFO (0xD002_0000)
@@ -282,7 +283,7 @@ static AHCI_SLOT_SUBMITTED: AtomicU32 = AtomicU32::new(0);
 static AHCI_SLOT_IRQ_FIRED: AtomicU32 = AtomicU32::new(0);
 static AHCI_SLOT_WAITERS: [AtomicU32; AHCI_MAX_COMMAND_SLOTS] =
     [const { AtomicU32::new(0) }; AHCI_MAX_COMMAND_SLOTS];
-static AHCI_SERIAL_GATE: AtomicBool = AtomicBool::new(false);
+static AHCI_SERIAL_GATE: serial_gate::SerialGate = serial_gate::SerialGate::new();
 
 // ── MMIO Helpers ────────────────────────────────────
 
@@ -404,22 +405,45 @@ fn active_slot_mask(ahci: &AhciController) -> u32 {
     (1u32 << count) - 1
 }
 
-struct PrimarySerialGate;
+// Keep slow-device diagnostics at the port that owns the command. No
+// global storage lock is needed for either direct or bounced non-NCQ I/O.
+static SLOW_GATE_LOGS: AtomicU32 = AtomicU32::new(0);
+
+struct PrimarySerialGate {
+    start: u32,
+    acquired: u32,
+    command: u8,
+    lba: u64,
+}
 
 impl Drop for PrimarySerialGate {
     fn drop(&mut self) {
-        AHCI_SERIAL_GATE.store(false, Ordering::Release);
+        let end = crate::arch::hal::timer_current_ticks();
+        AHCI_SERIAL_GATE.leave(end);
+        let hz = crate::arch::hal::timer_frequency_hz().max(1);
+        let wait = u64::from(self.acquired.wrapping_sub(self.start)) * 1000 / hz;
+        let held = u64::from(end.wrapping_sub(self.acquired)) * 1000 / hz;
+        if (wait >= 50 || held >= 250) && SLOW_GATE_LOGS.fetch_add(1, Ordering::Relaxed) < 64 {
+            crate::serial_println!(
+                "[ahci] slow primary command={:#x} lba={} wait_ms={} held_ms={}",
+                self.command, self.lba, wait, held
+            );
+        }
     }
 }
 
-fn acquire_primary_serial_gate() -> PrimarySerialGate {
+fn acquire_primary_serial_gate(command: u8, lba: u64) -> PrimarySerialGate {
+    let start = crate::arch::hal::timer_current_ticks();
+    let tid = crate::task::scheduler::current_tid();
     let mut attempts = 0u32;
     loop {
-        if AHCI_SERIAL_GATE
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            return PrimarySerialGate;
+        if AHCI_SERIAL_GATE.try_enter(tid, crate::arch::hal::timer_current_ticks()) {
+            return PrimarySerialGate {
+                start,
+                acquired: crate::arch::hal::timer_current_ticks(),
+                command,
+                lba,
+            };
         }
         if crate::task::scheduler::current_tid() > 0 {
             crate::task::scheduler::contention_backoff(&mut attempts);
@@ -442,7 +466,7 @@ fn acquire_primary_slot(ahci: &AhciController, owns_serial_gate: bool) -> usize 
     let usable = active_slot_mask(ahci);
     let mut attempts = 0u32;
     loop {
-        while !owns_serial_gate && AHCI_SERIAL_GATE.load(Ordering::Acquire) {
+        while !owns_serial_gate && AHCI_SERIAL_GATE.held() {
             if crate::task::scheduler::current_tid() > 0 {
                 crate::task::scheduler::contention_backoff(&mut attempts);
             } else {
@@ -461,7 +485,7 @@ fn acquire_primary_slot(ahci: &AhciController, owns_serial_gate: bool) -> usize 
             {
                 // A flush/recovery may have closed admission between
                 // the initial gate check and the successful slot claim.
-                if !owns_serial_gate && AHCI_SERIAL_GATE.load(Ordering::Acquire) {
+                if !owns_serial_gate && AHCI_SERIAL_GATE.held() {
                     release_primary_slot(slot);
                     continue;
                 }
@@ -488,7 +512,7 @@ unsafe fn issue_command_prdt_with_slot(
 ) -> bool {
     let serialized = !is_ncq_command(command);
     let serial_gate = if serialized {
-        Some(acquire_primary_serial_gate())
+        Some(acquire_primary_serial_gate(command, lba))
     } else {
         None
     };
@@ -1409,7 +1433,7 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         } else {
             let serialized = !is_ncq_command(command);
             let serial_gate = if serialized {
-                Some(acquire_primary_serial_gate())
+                Some(acquire_primary_serial_gate(command, cur_lba))
             } else {
                 None
             };
@@ -1505,7 +1529,7 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
             note_write_path(false);
             let serialized = !is_ncq_command(command);
             let serial_gate = if serialized {
-                Some(acquire_primary_serial_gate())
+                Some(acquire_primary_serial_gate(command, cur_lba))
             } else {
                 None
             };
@@ -2579,11 +2603,7 @@ pub fn disk_total_sectors() -> u64 {
     unsafe { AHCI.as_ref().map_or(0, |a| a.total_sectors) }
 }
 
-/// True when the primary AHCI disk can accept multiple outstanding commands.
-///
-/// AHCI command lists have many slots, but plain ATA READ/WRITE DMA EXT is
-/// not queueable. We only let the storage layer bypass its legacy I/O lock
-/// when IDENTIFY reports NCQ and the driver has at least two command slots.
+/// Queue depth is independent of whether the controller owns its lock.
 pub fn supports_parallel_io() -> bool {
     unsafe {
         AHCI.as_ref()

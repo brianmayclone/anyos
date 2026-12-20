@@ -624,11 +624,30 @@ I/O is routed to the active backend, auto-detected at boot:
 | Backend | Description |
 |---------|-------------|
 | **ATA PIO** | 28-bit LBA, sector read/write via I/O ports (legacy IDE) |
-| **AHCI DMA** | SATA DMA transfers via MMIO + bounce buffer (ICH9 AHCI) |
+| **AHCI DMA** | SATA DMA with direct scatter/gather, per-slot bounce buffers and optional NCQ |
 | **NVMe** | PCIe NVMe controller (submission/completion queue pairs) |
 | **ATAPI** | CD-ROM / ISO 9660 access |
 | **LSI SCSI** | LSI MegaRAID SCSI controller |
 | **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, PIO mode, Realtek/O2 Micro/Genesys Logic) |
+
+The primary AHCI port serializes non-queued commands and cache flushes
+inside the driver. This keeps unrelated devices using the legacy `IO_LOCK`
+available while SATA waits for an interrupt. A single-slot port still uses
+one asynchronous worker so foreground requests remain visible to the queue.
+When a command completes, the first waiting thread gets two timer ticks to
+claim the port. Only this preference expires. An active command always keeps
+exclusive ownership until completion or driver recovery.
+
+For slow commands, `wait_ms` measures time before acquiring the port and
+`held_ms` covers the interval from acquisition to release. Both include time
+when the guest thread was descheduled. Neither measures pure hardware latency.
+
+Run `python3 tests/storage/unpack_latency.py --output build/unpack-test` with
+a fresh output directory to measure 4 KiB foreground reads while extracting
+64 MiB on a disposable exFAT overlay. The test copies the payload, syncs and
+verifies both sets of files after a cold boot. Add `--slow-read` to throttle
+the virtual disk to 1 MiB/s for reads during the first boot. The foreground
+probe repeatedly opens the same file, so it includes cache hits.
 
 ### Virtual File System (VFS)
 

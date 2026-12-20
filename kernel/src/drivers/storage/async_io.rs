@@ -285,7 +285,7 @@ static WORKER_TIDS: [AtomicU32; WORKER_COUNT] = [const { AtomicU32::new(0) }; WO
 static QUEUE: Spinlock<AsyncQueue> = Spinlock::new(AsyncQueue::new());
 
 // A second worker on a serialized controller would remove the next
-// foreground request from the priority queue before sleeping on IO_LOCK.
+// foreground request from the priority queue before waiting for the controller.
 // This hides demand from the prefetch loop and can strand a writer behind
 // speculative reads. Keep serialization in the queue, where priority and
 // overlapping ranges are still visible.
@@ -315,7 +315,7 @@ pub fn init() {
         }
     }
     let mut spawned = 0usize;
-    let limit = worker_limit(super::io_lock_required(0, super::IO_OP_READ));
+    let limit = worker_limit(super::primary_serialized());
     for slot in &WORKER_TIDS[..limit] {
         let tid = crate::task::scheduler::spawn(async_io_worker, WORKER_PRIORITY, "aio_blk");
         if tid != 0 {
@@ -658,7 +658,7 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
         }
     }
 
-    ctx.expect_eq(worker_limit(true), 1, "one worker for IO_LOCK controllers");
+    ctx.expect_eq(worker_limit(true), 1, "one worker for serialized controllers");
     ctx.expect_eq(
         worker_limit(false),
         WORKER_COUNT,

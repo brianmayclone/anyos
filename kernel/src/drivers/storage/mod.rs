@@ -3,10 +3,9 @@
 //! Routes read/write requests to the active storage backend (ATA PIO or AHCI DMA).
 //! The backend is selected at boot based on hardware detection.
 //!
-//! I/O backends that cannot safely overlap requests are serialized via
-//! `IO_LOCK` — a yielding lock that gives up the CPU time slice instead of
-//! busy-spinning when contended. Reads are accelerated by the global block
-//! cache (`fs::blockcache`).
+//! AHCI owns command admission per port, including single-slot devices.
+//! Legacy backends without private serialization use the yielding IO_LOCK.
+//! Reads are accelerated by the global block cache (`fs::blockcache`).
 
 #[path = "../../../../drivers/storage/ahci/mod.rs"]
 pub mod ahci;
@@ -525,6 +524,15 @@ fn io_lock_release() {
     }
 }
 
+/// Keep foreground demand visible in the queue on single-slot controllers,
+/// even if the driver serializes commands internally.
+fn primary_serialized() -> bool {
+    match unsafe { BACKEND } {
+        StorageBackend::Ahci => !ahci::supports_parallel_io(),
+        _ => io_lock_required(0, IO_OP_READ),
+    }
+}
+
 fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     // Each network session has its own yielding mutex and private buffers.
     if network_block::owns(disk_id) {return false;}
@@ -541,10 +549,10 @@ fn io_lock_required(disk_id: u8, op_kind: u32) -> bool {
     ) {
         return true;
     }
-    match unsafe { BACKEND } {
-        StorageBackend::Ahci => !ahci::supports_parallel_io(),
-        _ => true,
-    }
+    // AHCI serializes non-NCQ commands, bounce buffers and cache barriers
+    // at its own port gate. Holding IO_LOCK as well would stall independent
+    // legacy controllers for the entire DMA wait and any recovery.
+    !matches!(unsafe { BACKEND }, StorageBackend::Ahci)
 }
 
 #[inline]
