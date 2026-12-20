@@ -104,6 +104,44 @@ static int identity_ansi(char *out, u32 *size, int user) {
     *size = bytes - !user;
     return 1;
 }
+#ifdef _WIN64
+// WXE has one machine name and no cluster alias. Physical formats 4..7
+// therefore select the same fields as the corresponding logical names.
+int WIN(GetComputerNameExW, 12) GetComputerNameExW(u32 format, u16 *out, u32 *size) {
+    if (format > 7 || !size) return identity_error(87);
+    format &= 3;
+    if (!format) {
+        u16 local[257];
+        u32 n = 257;
+        if (!identity_name(local, &n, 0, 0)) return 0;
+        if (!out || *size <= n) {
+            *size = n + 1;
+            return identity_error(234);
+        }
+        for (u32 i = 0; i <= n; ++i) out[i] = local[i];
+        *size = n;
+        return 1;
+    }
+    char host[257];
+    u32 length = WxeLocalHostName(host, 256);
+    if (!length || length > 256) return identity_error(1355);
+    host[length] = 0;
+    u32 dot = 0;
+    while (dot < length && host[dot] != '.') ++dot;
+    if (format == 1) host[dot] = 0;
+    // A standalone host can have an empty DNS suffix.
+    const char *part = format == 2 ? host + dot + (dot < length) : host;
+    int units = MultiByteToWideChar(65001, 0, part, -1, NULL, 0);
+    if (!units) return 0;
+    if (!out || *size < (u32)units) {
+        *size = (u32)units;
+        return identity_error(234);
+    }
+    if (!MultiByteToWideChar(65001, 0, part, -1, out, units)) return 0;
+    *size = (u32)units - 1;
+    return 1;
+}
+#endif
 int WIN(GetComputerNameA, 8) GetComputerNameA(char *out, u32 *size) { return identity_ansi(out, size, 0); }
 int WIN(GetUserNameA, 8) GetUserNameA(char *out, u32 *size) { return identity_ansi(out, size, 1); }
 int WIN(GetComputerNameW, 8) GetComputerNameW(u16 *out, u32 *size) { return identity_name(out, size, 0, 0); }

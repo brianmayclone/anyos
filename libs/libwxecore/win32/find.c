@@ -145,6 +145,11 @@ DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, voi
 DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
 DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
+#ifdef _WIN64
+int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) {
+    return MoveFileExW(from, to, 2); // MOVEFILE_COPY_ALLOWED, no replacement
+}
+#endif
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
 DISPATCH_IMPORT u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 DISPATCH_IMPORT u32 __stdcall GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);

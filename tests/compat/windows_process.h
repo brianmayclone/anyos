@@ -36,6 +36,21 @@ static void test_identity(void) {
     required = bytes;
     if (!GetUserNameA(buf, &bytes) || bytes != required || !buf[0] || buf[bytes - 1])
         ExitProcess(189);
+    {
+        int (*name)(unsigned, Unit *, unsigned *) =
+            GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetComputerNameExW");
+        unsigned count = 0;
+        if (!name || name(8, NULL, &count) || GetLastError() != 87) ExitProcess(3370);
+        for (unsigned kind = 0; kind < 4; ++kind) {
+            static Unit normal[257], physical[257];
+            unsigned n = 0, m = 257;
+            if (name(kind, NULL, &n) || GetLastError() != 234 || !n || n > 257 ||
+                !name(kind, normal, &n) || normal[n] ||
+                !name(kind + 4, physical, &m) || n != m || physical[m]) ExitProcess(3371);
+            for (unsigned i = 0; i < n; ++i)
+                if (normal[i] != physical[i]) ExitProcess(3372);
+        }
+    }
     // Check the relationship between the names without logging them.
     Unit computer[257], user[257], qualified[515];
     unsigned a = 257, b = 257, n = 0;

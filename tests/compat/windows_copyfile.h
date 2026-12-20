@@ -176,6 +176,16 @@ static int test_copy_file(void) {
         DeleteFileW(src);
         return 212;
     }
+#ifdef _WIN64
+    int (*move)(const uint16_t *, const uint16_t *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "MoveFileW");
+    if (!move || move(src, dst) || GetLastError() != 183 ||
+        !DeleteFileW(dst) || !move(src, dst) || !move(dst, src) || !CopyFileW(src, dst, 1)) {
+        DeleteFileW(src);
+        DeleteFileW(dst);
+        return 3360;
+    }
+#endif
     int code = 213;
     if (!DeleteFileW(dst) || !CopyFileW(src, dst, 1) || !copy_contents(dst, 0))
         goto cleanup;
