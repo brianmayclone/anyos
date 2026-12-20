@@ -18,6 +18,7 @@ static const MetaMember api_members[] = {
     READ(core_name,"Id"), READ(core_name,"Properties"),
     METHOD(compositor_name,"CreateContainerVisual",0), METHOD(compositor_name,"CreateSpriteVisual",0),
     METHOD(compositor_name,"CreateColorBrush",0), METHOD(compositor_name,"CreateColorBrush",1),
+    EVENT(L"Windows.UI.Composition.CompositionGraphicsDevice","RenderingDeviceReplaced"),
     READ(L"Windows.UI.Composition.CompositionObject","Compositor"),
     READ(L"Windows.UI.Composition.ContainerVisual","Children"),
     WRITE(L"Windows.UI.Composition.SpriteVisual","Brush"),

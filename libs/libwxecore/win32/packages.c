@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, DEVICE_REPLACED, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -243,6 +243,7 @@ static const Guid iid[] = {
     {0xfb22c6e1, 0x80a2, 0x4667, {0x99, 0x36, 0xdb, 0xea, 0xf6, 0xee, 0xfe, 0x95}},
     {0xa116ff71, 0xf8bf, 0x4c8a, {0x9c, 0x98, 0x70, 0x77, 0x9a, 0x32, 0xa9, 0xc8}},
     {0x997439fe, 0xf681, 0x4a11, {0xb4, 0x16, 0xc1, 0x3a, 0x47, 0xe8, 0xba, 0x36}},
+    {0x3a31ac7d, 0x28bf, 0x4e7a, {0x85, 0x24, 0x71, 0x67, 0x9d, 0x48, 0x0f, 0x38}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -376,7 +377,7 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
         return NO_INTERFACE;
     if ((o->kind == CONTAINER || o->kind == SPRITE || o->kind == COLOR_BRUSH ||
-         o->kind == GRAPHICS_DEVICE || o->kind == DESKTOP_TARGET) &&
+         o->kind == GRAPHICS_DEVICE || o->kind == DEVICE_REPLACED || o->kind == DESKTOP_TARGET) &&
         same_guid(which, COMPOSITION_OBJECT))
         return make(COMPOSITION_OBJECT, o, NULL, out);
     if ((o->kind == CONTAINER || o->kind == SPRITE) && same_guid(which, VISUAL2))
@@ -444,6 +445,7 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
                    : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
                    : o->kind == GRAPHICS_DEVICE ? L"Windows.UI.Composition.CompositionGraphicsDevice"
+                   : o->kind == DEVICE_REPLACED ? L"Windows.UI.Composition.RenderingDeviceReplacedEventArgs"
                    : o->kind == API_INFO ? metadata_name
                    : o->kind == CORE_APP ? core_name
                    : o->kind == LOCAL_VALUES || o->kind == CORE_PROPERTIES ? L"Windows.Foundation.Collections.PropertySet"
@@ -955,7 +957,7 @@ static void *const *methods(u32 kind) {
     static void *const properties[] = {INSPECT, core_lookup, core_size, core_has, unavailable,
                                        core_insert, core_remove, core_clear};
     static void *const comp_interop[] = {query, retain, release, unsupported3, unsupported3, graphics_create};
-    static void *const graphics[] = {INSPECT, graphics_no_surface, core_unsupported, core_unsupported};
+    static void *const graphics[] = {INSPECT, graphics_no_surface, graphics_subscribe, graphics_unsubscribe};
     static void *const graphics_interop[] = {query, retain, release, graphics_get, graphics_set};
     // ICompositor v1, in WinRT metadata order.
     static void *const compositor[] = {INSPECT, unavailable, empty_brush, color_brush, create_container,
@@ -990,7 +992,7 @@ static void *const *methods(u32 kind) {
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,
-                                         comp_interop, graphics, graphics_interop, metadata,
+                                         comp_interop, graphics, graphics_interop, metadata, base_brush,
 #endif
                                          };
 #undef INSPECT

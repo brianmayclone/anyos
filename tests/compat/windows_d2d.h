@@ -259,6 +259,26 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     return 1;
 }
 
+typedef struct {
+    void **v;
+    unsigned refs, calls;
+    D2Object *sender, *access, *expected;
+    int64_t token;
+} D2Listener;
+static unsigned d2_listener_ref(D2Listener *o) { return ++o->refs; }
+static unsigned d2_listener_drop(D2Listener *o) { return --o->refs; }
+static unsigned d2_listener_event(D2Listener *o, D2Object *sender, D2Object *args) {
+    static const unsigned changed[] = {0x3a31ac7d,0x4e7a28bf,0x67712485,0x380f489d};
+    D2Object *copy;
+    if (sender != o->sender || !args || D2_QUERY(args,changed,&copy)) return 1;
+    D2_DROP(copy);
+    if (D2_FN(o->access,3,unsigned,D2Object **)(o->access,&copy) || copy != o->expected) return 1;
+    D2_DROP(copy);
+    if (D2_FN(sender,8,unsigned,int64_t)(sender,o->token)) return 1;
+    ++o->calls;
+    return 0;
+}
+
 static __declspec(noinline) int test_composition_device(D2Object *first, D2Object *second) {
     static const unsigned bridge[] = {0x25297d5c,0x4c9c3ad4,0x6ae3cfb5,0x30235138};
     static const unsigned interop[] = {0xa116ff71,0x4c8af8bf,0x7770989c,0xc8a9329a};
@@ -279,9 +299,15 @@ static __declspec(noinline) int test_composition_device(D2Object *first, D2Objec
     D2_DROP(copy);
     if (D2_FN(access,3,unsigned,D2Object **)(access,&copy) || copy != first) return 0;
     D2_DROP(copy);
-    if (D2_FN(access,4,unsigned,D2Object *)(access,second) ||
+    void *handler[] = {0,d2_listener_ref,d2_listener_drop,d2_listener_event};
+    D2Listener observer = {handler,1,0,device,access,second,0};
+    if (D2_FN(device,7,unsigned,void *,int64_t *)(device,&observer,&observer.token) ||
+        !observer.token || observer.refs != 2 ||
+        D2_FN(access,4,unsigned,D2Object *)(access,second) ||
+        observer.calls != 1 || observer.refs != 1 ||
         D2_FN(access,3,unsigned,D2Object **)(access,&copy) || copy != second) return 0;
     D2_DROP(copy);
+    if (D2_FN(access,4,unsigned,D2Object *)(access,first) || observer.calls != 1) return 0;
     if (D2_DROP(access) || D2_DROP(device) || D2_DROP(link) || D2_DROP(owner)) return 0;
     leave();
     return 1;
