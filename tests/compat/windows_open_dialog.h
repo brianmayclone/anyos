@@ -39,10 +39,15 @@ typedef struct {
 typedef struct {
     void *unknown[2];
     U (*release)(void *);
-    void *bind;
+    U (*bind)(void *, void *, const B *, const B *, void **);
     U (*parent)(void *, void **);
     U (*name)(void *, U, W **);
 } Item;
+typedef struct {
+    void *unknown[2];
+    U (*release)(void *);
+    U (*read)(void *, void *, U, U *);
+} ItemStream;
 static void check_open(H owner) {
     static const B cls[] = {0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
                             0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7};
@@ -81,6 +86,14 @@ static void check_open(H owner) {
     W *path;
     if ((*selected)->name(selected, 0x80058000, &path) ||
         (*selected)->parent(selected, (void **)&parent)) ExitProcess(16);
+    static const B stream_handler[] = {0xab,0xb3,0xeb,0x1c,0x10,0x7c,0x9a,0x49,
+                                       0xa4,0x17,0x92,0xca,0x16,0xc4,0xcb,0x83};
+    static const B stream_iid[16] = {0x0c, [8] = 0xc0, [15] = 0x46};
+    ItemStream **stream;
+    if (!(*parent)->bind(parent, 0, stream_handler, stream_iid, (void **)&stream) || stream ||
+        !(*selected)->bind(selected, 0, stream_handler, dialog, (void **)&stream) || stream ||
+        (*selected)->bind(selected, 0, stream_handler, stream_iid, (void **)&stream))
+        ExitProcess(24);
     (*selected)->release(selected);
     W *dir;
     if ((*parent)->name(parent, 0x80058000, &dir)) ExitProcess(17);
@@ -92,6 +105,10 @@ static void check_open(H owner) {
     CoTaskMemFree(path);
     char data[16];
     U count;
+    if ((*stream)->read(stream, data, 13, &count) || count != 13 ||
+        (*stream)->release(stream)) ExitProcess(25);
+    for (U i = 0; i < count; ++i)
+        if (data[i] != "original text"[i]) ExitProcess(26);
     if (f == (H)-1 || !ReadFile(f, data, sizeof data, &count, 0) || count != 13 ||
         !CloseHandle(f)) ExitProcess(19);
     for (U i = 0; i < count; ++i)

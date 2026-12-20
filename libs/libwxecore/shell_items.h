@@ -454,6 +454,26 @@ static uint32_t API item_query(ShellItem *self, const Guid *iid, void **out) {
     *out = self;
     return 0;
 }
+#ifdef _M_X64
+typedef struct Stream Stream;
+uint32_t SHCreateStreamOnFileEx(const uint16_t *, uint32_t, uint32_t, int, Stream *, Stream **);
+static uint32_t item_stream(ShellItem *self, void *ctx, const Guid *iid, void **out) {
+    static const Guid stream_iid = {{0x0c, [8] = 0xc0, [15] = 0x46}};
+    if (!equal_id(iid, &stream_iid)) return 0x80004002u;
+    // A binding context can request different storage modes. Only the
+    // default read-only stream is supported.
+    if (ctx) return NOT_IMPL;
+    uint16_t path[ITEM_LIMIT];
+    if (!SHGetPathFromIDListW(self->base, path)) return INVALID_ARG;
+    uint32_t attrs = GetFileAttributesW(path);
+    if (attrs == UINT32_MAX) return 0x80070002u;
+    if (attrs & 16) return 0x80070005u;
+    Stream *stream;
+    uint32_t hr = SHCreateStreamOnFileEx(path, 0x40, 0, 0, NULL, &stream);
+    if (!hr) *out = stream;
+    return hr;
+}
+#endif
 static uint32_t API item_bind(ShellItem *self, void *ctx, const Guid *handler,
                               const Guid *iid, void **out) {
     // BHID_SFObject asks for the IShellFolder represented by this item.
@@ -462,6 +482,11 @@ static uint32_t API item_bind(ShellItem *self, void *ctx, const Guid *handler,
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!handler || !iid) return INVALID_ARG;
+#ifdef _M_X64
+    static const Guid stream = {{0xab,0xb3,0xeb,0x1c,0x10,0x7c,0x9a,0x49,
+                                 0xa4,0x17,0x92,0xca,0x16,0xc4,0xcb,0x83}};
+    if (equal_id(handler, &stream)) return item_stream(self, ctx, iid, out);
+#endif
     if (!equal_id(handler, &folder)) return 0x800401e6u;
     DesktopFolder *root;
     uint32_t hr = SHGetDesktopFolder(&root);
