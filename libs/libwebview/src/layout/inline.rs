@@ -723,7 +723,7 @@ pub fn layout_inline_content_with_pseudo(
                 continue;
             }
             // Calculate used width of content in this line.
-            let used: i32 = ln.children.last().map(|c| c.x + c.width).unwrap_or(0);
+            let used = ln.children.last().map(|c| c.x + c.width + c.margin.right).unwrap_or(0);
             let free = available_width - used;
             if free > 0 {
                 match text_align {

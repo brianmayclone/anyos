@@ -2531,7 +2531,13 @@ pub(super) fn layout_children_ex_with_budget(
 
                 let total_w = placed.width + placed.margin.left + placed.margin.right;
                 let total_h = placed.height + placed.margin.top + placed.margin.bottom;
-                let place_y = float_ctx.find_y_for_float(float_val, total_w, total_h, cursor_y);
+                let container = &styles[_parent_node];
+                let place_y = parent.children.last_mut()
+                    .filter(|_| style.clear == ClearVal::None && container.text_indent == 0)
+                    .and_then(|line| float_ctx.fit_on_line(
+                        line, cursor_y, float_val, total_w, total_h, container.text_align,
+                    ))
+                    .unwrap_or_else(|| float_ctx.find_y_for_float(float_val, total_w, total_h, cursor_y));
                 let relative_x = placed.x;
                 let relative_y = placed.y;
 
@@ -3328,6 +3334,41 @@ impl FloatContext {
             }
         }
         max_bottom
+    }
+
+    /// A float following inline content can occupy the remaining space of
+    /// that line. If no wrapping is needed, realign the fragments in place.
+    fn fit_on_line(
+        &self, line: &mut LayoutBox, cursor: i32, side: FloatVal,
+        width: i32, height: i32, align: TextAlignVal,
+    ) -> Option<i32> {
+        if line.box_type != BoxType::LineBox || line.y + line.height != cursor
+            || width <= 0 || height <= 0 || line.height <= 0
+            || self.available_width_at(line.y, height) != line.width
+        {
+            return None;
+        }
+        let first = line.children.first()?;
+        let last = line.children.last()?;
+        let start = first.x - first.margin.left;
+        let end = last.x + last.width + last.margin.right;
+        let remaining = line.width - width - (end - start);
+        if remaining < 0 || start < 0 || end > line.width {
+            return None;
+        }
+        let offset = match align {
+            TextAlignVal::Right => remaining,
+            TextAlignVal::Center => remaining / 2,
+            _ => 0,
+        };
+        if side == FloatVal::Left {
+            line.x += width;
+        }
+        line.width -= width;
+        for child in &mut line.children {
+            child.x += offset - start;
+        }
+        Some(line.y)
     }
 
     /// Find the Y position where a float of `width` can be placed.

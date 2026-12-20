@@ -1380,3 +1380,22 @@ fn column_flex_zero_shrink_preserves_fixed_header_and_footer() {
         assert_eq!((style.flex_grow, style.flex_shrink), (grow, shrink), "{id}");
     }
 }
+
+#[test]
+fn float_shares_the_preceding_line_where_it_fits() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flow-root;width:540px;text-align:right}
+        span{display:inline-block;width:135px;margin-right:11px;height:42px;vertical-align:top}
+        aside{float:right;width:270px;height:58px}#narrow{width:400px}
+        #left{text-align:center}#left aside{float:left}
+        </style><body><section><span id=a></span><aside id=b></aside></section>
+        <section id=narrow><span id=c></span><aside id=d></aside></section>
+        <section id=left><span id=e></span><aside id=f></aside></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    for (id, x, y) in [("a", 124, 0), ("b", 270, 0), ("c", 254, 58),
+                       ("d", 130, 100), ("e", 332, 158), ("f", 0, 158)] {
+        let bounds = rect(&view, id);
+        assert_eq!((bounds.0, bounds.1), (x, y), "{id}");
+    }
+}
