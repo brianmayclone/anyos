@@ -71,3 +71,38 @@ ImageDirectoryEntryToData(uintptr_t base, uint8_t mapped, u16 index, u32 *size) 
     if (data) *size = bytes;
     return data;
 }
+
+DISPATCH_IMPORT uintptr_t GetCurrentProcess(void);
+typedef struct {
+    uintptr_t base;
+    u32 size;
+    uintptr_t entry;
+} ModuleInfo;
+_Static_assert(sizeof(ModuleInfo) == 24, "Win64 MODULEINFO");
+
+WIN(K32GetModuleInformation, 16) int
+K32GetModuleInformation(uintptr_t process, uintptr_t base, ModuleInfo *out, u32 bytes) {
+    if (process != GetCurrentProcess()) {
+        SetLastError(6);
+        return 0;
+    }
+    if (!out || bytes < sizeof(*out)) {
+        SetLastError(out ? 122 : 87);
+        return 0;
+    }
+    if (!base)
+        base = image();
+    const uint8_t *nt = ImageNtHeader(base);
+    if (!nt) {
+        SetLastError(6);
+        return 0;
+    }
+    u32 size = image_u32(nt + 24 + 56);
+    u32 entry = image_u32(nt + 24 + 16);
+    if (!size || entry >= size || base > UINTPTR_MAX - size) {
+        SetLastError(193);
+        return 0;
+    }
+    *out = (ModuleInfo){base, size, entry ? base + entry : 0};
+    return 1;
+}
