@@ -131,6 +131,11 @@ static u32 check_schema(XmlTree *tree) {
         } else if (XS_TAG(n, i, "all")) {
             if (!xs_fields(n, i, "maxOccurs"))
                 return UNSUPPORTED;
+        } else if (XS_TAG(n, i, "minInclusive") || XS_TAG(n, i, "maxInclusive")) {
+            u32 number;
+            if (!XS_TAG(n, n[i].parent, "restriction") || !xs_fields(n, i, "value") ||
+                !xs_number(xs_attr(n, i, L"value"), &number))
+                return UNSUPPORTED;
         } else if (!XS_TAG(n, i, "restriction") && !XS_TAG(n, i, "enumeration") &&
                    !XS_TAG(n, i, "minLength") && !XS_TAG(n, i, "maxLength") &&
                    !XS_TAG(n, i, "pattern") && !XS_TAG(n, i, "extension") &&
@@ -448,6 +453,13 @@ static u32 xs_builtin(XmlSlice type, XmlSlice value) {
     }
     while (value.len && xs_blank(value.p[value.len - 1]))
         --value.len;
+    if (xml_equal(type, XS_LITERAL("integer"))) {
+        u32 i = value.len && (value.p[0] == '+' || value.p[0] == '-');
+        if (i == value.len) return 1;
+        for (; i < value.len; ++i)
+            if (value.p[i] < '0' || value.p[i] > '9') return 1;
+        return 0;
+    }
     if (xml_equal(type, XS_LITERAL("boolean")))
         return !(xml_equal(value, XS_LITERAL("true")) || xml_equal(value, XS_LITERAL("false")) ||
                  xml_equal(value, XS_LITERAL("1")) || xml_equal(value, XS_LITERAL("0")));
@@ -462,9 +474,27 @@ static u32 xs_simple(Validation *v, u32 type, XmlSlice value) {
     if (!restriction || !XS_TAG(n, restriction, "restriction") || xs_next(n, n[restriction].next))
         return UNSUPPORTED;
     XmlSlice base = xs_attr(n, restriction, L"base"), prefix;
-    if (!split_name(&base, &prefix) || !namespace_matches(n, restriction, prefix, XS_URI) ||
-        !xml_equal(base, XS_LITERAL("string")))
+    if (!split_name(&base, &prefix) || !namespace_matches(n, restriction, prefix, XS_URI))
         return UNSUPPORTED;
+    if (xml_equal(base, XS_LITERAL("unsignedInt"))) {
+        u32 low = 0, high = UINT32_MAX, number;
+        for (u32 r = xs_next(n, n[restriction].first); r; r = xs_next(n, n[r].next)) {
+            if (!v->budget--) return UNSUPPORTED;
+            if (!xs_number(xs_attr(n, r, L"value"), &number)) return INVALID;
+            if (XS_TAG(n, r, "minInclusive")) {
+                if (number > low) low = number;
+            } else if (XS_TAG(n, r, "maxInclusive")) {
+                if (number < high) high = number;
+            } else return UNSUPPORTED;
+        }
+        if (low > high) return INVALID;
+        while (value.len && xs_blank(value.p[0])) { ++value.p; --value.len; }
+        while (value.len && xs_blank(value.p[value.len - 1])) --value.len;
+        int negative = value.len && value.p[0] == '-';
+        if (negative || (value.len && value.p[0] == '+')) { ++value.p; --value.len; }
+        return !xs_number(value, &number) || (negative && number) || number < low || number > high;
+    }
+    if (!xml_equal(base, XS_LITERAL("string"))) return UNSUPPORTED;
     int enumerated = 0, match = 0, pattern = 0;
     u32 len = 0;
     for (u32 i = 0; i < value.len; ++i)
@@ -524,8 +554,21 @@ static u32 xs_once(Validation *v, u32 d, u32 *cursor, u32 depth) {
     }
     if (XS_TAG(n, d, "element")) {
         XmlSlice name = xs_attr(n, d, L"name"), uri = {0};
-        if (!name.len) return UNSUPPORTED;
-        if (xml_equal(xs_attr(n, v->root, L"elementFormDefault"), XS_LITERAL("qualified")))
+        if (!name.len) {
+            XmlSlice prefix;
+            name = xs_attr(n, d, L"ref");
+            if (!split_name(&name, &prefix)) return INVALID;
+            if (!namespace_matches(n, d, prefix, v->uri) ||
+                xs_attr(n, d, L"type").len || xs_next(n, n[d].first))
+                return UNSUPPORTED;
+            for (d = xs_next(n, n[v->root].first); d; d = xs_next(n, n[d].next)) {
+                if (!v->budget--) return UNSUPPORTED;
+                if (XS_TAG(n, d, "element") && xml_equal(xs_attr(n, d, L"name"), name))
+                    break;
+            }
+            if (!d) return INVALID;
+            uri = v->uri;
+        } else if (xml_equal(xs_attr(n, v->root, L"elementFormDefault"), XS_LITERAL("qualified")))
             uri = v->uri;
         u32 child = *cursor;
         if (!child || !expanded_equal(x, child, name, uri)) return 1;

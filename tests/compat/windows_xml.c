@@ -839,6 +839,23 @@ static int schema_test(Dom *doc) {
         !validation_is(doc, 1) || !parse_is(doc, L"<root xmlns='urn:example'><ok>x</ok></root>", 1) ||
         !validation_is(doc, 1))
         return 122;
+    if (!parse_is(doc,
+                  L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' xmlns:t='urn:example' "
+                  L"targetNamespace='urn:example'><xs:element name='amount'><xs:simpleType>"
+                  L"<xs:restriction base='xs:unsignedInt'><xs:minInclusive value='8'/>"
+                  L"<xs:maxInclusive value='40'/></xs:restriction></xs:simpleType></xs:element>"
+                  L"<xs:element name='root'><xs:complexType><xs:sequence>"
+                  L"<xs:element ref='t:amount'/><xs:element name='x' type='xs:integer'/>"
+                  L"</xs:sequence></xs:complexType></xs:element></xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src))
+        return 123;
+    if (!parse_is(doc, L"<t:root xmlns:t='urn:example'><t:amount> +8 </t:amount><x>-5</x></t:root>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<amount xmlns='urn:example'>40</amount>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<amount xmlns='urn:example'>41</amount>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<amount xmlns='urn:example'>7</amount>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<amount xmlns='urn:example'>4294967305</amount>", 1) ||
+        !validation_is(doc, 1))
+        return 124;
     // A caller can use an empty collection key for a schema that declares
     // a target namespace. Instance matching must still use that namespace.
     W *empty = SysAllocString(L"");
