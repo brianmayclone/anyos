@@ -996,11 +996,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt.set_property(String::from("timeStamp"), JsValue::Number(0.0));
     evt.set_property(
         String::from("preventDefault"),
-        native_fn("preventDefault", |vm, _| {
-            vm.current_this
-                .set_property(String::from("defaultPrevented"), JsValue::Bool(true));
-            JsValue::Undefined
-        }),
+        native_fn("preventDefault", super::native_prevent_default),
     );
     evt.set_property(
         String::from("stopPropagation"),

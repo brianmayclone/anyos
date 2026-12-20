@@ -3137,10 +3137,9 @@ pub(super) fn dispatch_synthetic_event(
     // Propagation flags are scoped to this event. A listener may dispatch
     // another event while the outer event is still being delivered.
     let saved = get_bridge(vm).map(|b| {
-        let saved = (b.propagation_stopped, b.immediate_stopped, b.prevented);
+        let saved = (b.propagation_stopped, b.immediate_stopped);
         b.propagation_stopped = false;
         b.immediate_stopped = false;
-        b.prevented = false;
         saved
     });
     evt.set_property("composedPath".into(), native_fn("composedPath", composed_path));
@@ -3157,7 +3156,6 @@ pub(super) fn dispatch_synthetic_event(
         let mut direct_inline_called = false;
         for cb in callbacks {
             super::call_event_listener(vm, &cb, &evt, &target);
-            synthetic_sync_default_prevented(vm, &evt);
             if synthetic_event_listener_matches_property(vm, &target, event_name, &cb) {
                 direct_inline_called = true;
             }
@@ -3171,7 +3169,6 @@ pub(super) fn dispatch_synthetic_event(
             let inline = vm.get_property_invoking_getter(&target, &inline_name);
             if matches!(inline, JsValue::Function(_) | JsValue::Object(_)) {
                 super::call_event_listener(vm, &inline, &evt, &target);
-                synthetic_sync_default_prevented(vm, &evt);
             }
         }
     }
@@ -3186,17 +3183,11 @@ pub(super) fn dispatch_synthetic_event(
     }
 
     clear_event_path(&evt, &path);
-    let default_prevented = evt.get_property("defaultPrevented").to_boolean();
-    let bridge_prevented = get_bridge(vm).is_some_and(|b| {
-        let prevented = b.prevented;
-        if let Some((stopped, immediate, previous)) = saved {
-            b.propagation_stopped = stopped;
-            b.immediate_stopped = immediate;
-            b.prevented = previous;
-        }
-        prevented
-    });
-    !(default_prevented || bridge_prevented)
+    if let (Some(b), Some((stopped, immediate))) = (get_bridge(vm), saved) {
+        b.propagation_stopped = stopped;
+        b.immediate_stopped = immediate;
+    }
+    !evt.get_property("defaultPrevented").to_boolean()
 }
 
 fn synthetic_event_bubbles(event_name: &str) -> bool {
@@ -3301,7 +3292,6 @@ fn dispatch_ancestor(vm: &mut Vm, evt: &JsValue, path: &[EventPathEntry], entry:
     expose_event_path(evt, path, entry, phase);
     for cb in callbacks {
         super::call_event_listener(vm, &cb, evt, &entry.node);
-        synthetic_sync_default_prevented(vm, evt);
         if synthetic_event_immediate_stopped(vm) {
             break;
         }
@@ -3344,15 +3334,6 @@ fn synthetic_event_listener_matches_property(
     let inline_name = alloc::format!("on{}", event_name);
     let inline = vm.get_property_invoking_getter(target, &inline_name);
     matches!(inline, JsValue::Function(_) | JsValue::Object(_)) && inline.strict_eq(callback)
-}
-
-fn synthetic_sync_default_prevented(vm: &mut Vm, evt: &JsValue) {
-    if get_bridge(vm)
-        .map(|bridge| bridge.prevented)
-        .unwrap_or(false)
-    {
-        evt.set_property(String::from("defaultPrevented"), JsValue::Bool(true));
-    }
 }
 
 fn synthetic_event_stopped(vm: &mut Vm) -> bool {

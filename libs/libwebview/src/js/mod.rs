@@ -755,8 +755,6 @@ struct DomBridge {
     /// Set by `stopImmediatePropagation()` — halts all further listeners,
     /// including remaining ones on the current node.
     immediate_stopped: bool,
-    /// Set by `preventDefault()` — signals that the default action is cancelled.
-    prevented: bool,
     /// Pending WebSocket connect requests from `new WebSocket(url)`.
     pending_ws_connects: Vec<PendingWsConnect>,
     /// Pending WebSocket send requests from `ws.send(data)`.
@@ -1051,10 +1049,10 @@ fn call_ready_listener(
     evt.set_property("eventPhase".into(), JsValue::Number(phase));
     evt.set_property("composed".into(), JsValue::Bool(false));
     // Keep nested dispatch independent from a surrounding click or key event.
-    let saved = get_bridge(vm).map(|b| (b.propagation_stopped, b.immediate_stopped, b.prevented));
+    let saved = get_bridge(vm).map(|b| (b.propagation_stopped, b.immediate_stopped));
     call_event_listener(vm, callback, &evt, &current);
     if let (Some(b), Some(flags)) = (get_bridge(vm), saved) {
-        (b.propagation_stopped, b.immediate_stopped, b.prevented) = flags;
+        (b.propagation_stopped, b.immediate_stopped) = flags;
     }
     evt.set_property("currentTarget".into(), JsValue::Null);
     evt.set_property("eventPhase".into(), JsValue::Number(0.));
@@ -2152,7 +2150,6 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            prevented: false,
             pending_ws_connects: Vec::new(),
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
@@ -2851,7 +2848,6 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            prevented: false,
             pending_ws_connects: Vec::new(),
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
@@ -3631,7 +3627,6 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            prevented: false,
             pending_ws_connects: Vec::new(),
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
@@ -3659,7 +3654,6 @@ impl JsRuntime {
                 element::expose_event_path(&evt, &entries, entry, phase as f64);
                 for listener in matching {
                     call_event_listener(self.engine.vm(), &listener.callback, &evt, &entry.node);
-                    evt.set_property("defaultPrevented".into(), JsValue::Bool(bridge.prevented));
                     if bridge.immediate_stopped {
                         break;
                     }
@@ -3677,6 +3671,7 @@ impl JsRuntime {
             }
         }
         element::clear_event_path(&evt, &entries);
+        let allowed = !evt.get_property("defaultPrevented").to_boolean();
 
         // Preserve the child bridge through the microtask checkpoint.
         self.engine.vm().drain_microtasks();
@@ -3705,8 +3700,7 @@ impl JsRuntime {
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.engine.vm().userdata = core::ptr::null_mut();
 
-        // Return true when preventDefault() was NOT called (default action proceeds).
-        !bridge.prevented
+        allowed
     }
 
     pub fn has_event_listener_for_node_path(
@@ -3836,7 +3830,6 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            prevented: false,
             pending_ws_connects: Vec::new(),
             pending_ws_sends: Vec::new(),
             pending_ws_closes: Vec::new(),
@@ -4069,7 +4062,6 @@ impl JsRuntime {
                     next_timer_id: self.next_timer_id,
                     propagation_stopped: false,
                     immediate_stopped: false,
-                    prevented: false,
                     pending_ws_connects: Vec::new(),
                     pending_ws_sends: Vec::new(),
                     pending_ws_closes: Vec::new(),
@@ -5205,13 +5197,11 @@ pub(super) fn build_event_object(
 // Native event control functions
 // ═══════════════════════════════════════════════════════════
 
-/// `event.preventDefault()` — marks the event as cancelled.
-///
-/// Sets `DomBridge.prevented = true` so `dispatch_event` returns `false`
-/// and the caller knows not to execute the default browser action.
+/// Cancellation belongs to the event, even before dispatch. A listener can
+/// cancel another event without changing the enclosing click's default action.
 fn native_prevent_default(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.prevented = true;
+    if vm.current_this.get_property("cancelable").to_boolean() {
+        vm.current_this.set_property("defaultPrevented".into(), JsValue::Bool(true));
     }
     JsValue::Undefined
 }
@@ -6738,6 +6728,36 @@ mod tests {
             runtime.engine.vm().get_global("observed").to_js_string(),
             "true/true/true/true/true/true/4/1/progress,GET,1"
         );
+    }
+
+    #[test]
+    fn prevent_default_is_immediate_cancelable_and_local_to_the_event() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[r#"
+            const e=document.createElement('button'),trace=[];
+            e.addEventListener('test',x=>{
+                const side=new Event('side',{cancelable:true});
+                side.preventDefault();
+                trace.push(side.defaultPrevented,x.defaultPrevented);
+                x.preventDefault();
+                trace.push(x.defaultPrevented);
+            });
+            for (const cancelable of [false,true]) {
+                const x=new Event('test',{cancelable});
+                trace.push(e.dispatchEvent(x),x.defaultPrevented);
+            }
+            globalThis.result=trace.join(',');
+            document.body.addEventListener('click',ev=>{
+                const other = new Event('side',{cancelable:true});
+                other.preventDefault();
+                globalThis.canceled=ev.defaultPrevented;
+            });
+        "#.into()]);
+        assert_eq!(runtime.engine.vm().get_global("result").to_js_string(),
+                   "true,false,false,true,false,true,false,true,false,true");
+        assert!(runtime.dispatch_event(&dom, dom.find_body().unwrap(), "click", &super::EventData::None));
+        assert!(matches!(runtime.engine.vm().get_global("canceled"), JsValue::Bool(false)));
     }
 
     #[test]
