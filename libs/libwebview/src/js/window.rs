@@ -1353,6 +1353,20 @@ fn install_html_element_constructor(
                 }
                 "HTMLVideoElement" => {
                     super::element::install_reflected_accessors_value(&proto_val, &["poster"]);
+                    if let JsValue::Object(o) = &proto_val {
+                        for (key, getter) in [
+                            ("videoWidth", native_fn("videoWidth", super::media::width)),
+                            ("videoHeight", native_fn("videoHeight", super::media::height)),
+                        ] {
+                            o.borrow_mut().properties.insert(
+                                key.into(), Property::accessor(Some(getter), None),
+                            );
+                        }
+                    }
+                    proto_val.set_property(
+                        "getVideoPlaybackQuality".into(),
+                        native_fn("getVideoPlaybackQuality", super::media::playback_quality),
+                    );
                 }
                 "HTMLMediaElement" => {
                     super::element::install_reflected_accessors_value(
@@ -3383,7 +3397,7 @@ fn monotonic_ms() -> f64 {
     { anyos_std::sys::uptime_ms() as f64 }
 }
 
-fn win_performance_now(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+pub(super) fn win_performance_now(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let origin = performance_target(vm).get_property("__clockOrigin").to_number();
     let elapsed = monotonic_ms() - origin;
     // Guest uptime wraps every 2^32 milliseconds.

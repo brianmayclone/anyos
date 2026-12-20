@@ -47,6 +47,52 @@ pub struct VideoUpdate {
     pub event: VideoEvent,
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub frames: VideoFrames,
+}
+
+/// Decoder snapshots travel with each media event across the JS worker boundary.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VideoFrames {
+    pub width: u32,
+    pub height: u32,
+    pub displayed: u64,
+    pub dropped: u64,
+}
+
+impl VideoFrames {
+    fn apply(self, video: &JsValue) {
+        for (key, value) in [
+            ("__videoWidth", self.width as f64),
+            ("__videoHeight", self.height as f64),
+            ("__videoTotal", (self.displayed + self.dropped) as f64),
+            ("__videoDropped", self.dropped as f64),
+        ] {
+            video.set_hidden_property(key.into(), JsValue::Number(value));
+        }
+    }
+}
+
+fn metric(vm: &Vm, key: &str) -> JsValue {
+    match vm.current_this.get_property(key) {
+        n @ JsValue::Number(_) => n,
+        _ => JsValue::Number(0.),
+    }
+}
+
+pub(super) fn width(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    metric(vm, "__videoWidth")
+}
+
+pub(super) fn height(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    metric(vm, "__videoHeight")
+}
+
+pub(super) fn playback_quality(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let quality = JsValue::new_object();
+    quality.set_property("creationTime".into(), super::window::win_performance_now(vm, &[]));
+    quality.set_property("totalVideoFrames".into(), metric(vm, "__videoTotal"));
+    quality.set_property("droppedVideoFrames".into(), metric(vm, "__videoDropped"));
+    quality
 }
 
 pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
@@ -203,6 +249,7 @@ impl JsRuntime {
             return;
         }
         if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+            update.frames.apply(video);
             video.set_property(
                 "currentTime".into(),
                 JsValue::Number(update.position_ms as f64 / 1000.),
@@ -258,6 +305,7 @@ mod tests {
         assert_eq!(page.take_video_seek(id), Some(2500));
         page.queue_video_update(VideoUpdate {
             id, event: VideoEvent::Seeked { paused: true }, position_ms: 2500, duration_ms: 6000,
+            frames: VideoFrames::default(),
         });
         let mut worker = page.take_js_execution_state().unwrap();
         worker.run_timers_with_budget(5, 8);
@@ -275,7 +323,17 @@ mod tests {
         page.execute_js(&[String::from(
             r#"
            var v = document.querySelector("video");
-           v.addEventListener("ended", () => console.log("ended",v.paused,v.currentTime));
+           const before = v.getVideoPlaybackQuality();
+           const initial = [v.videoWidth, v.videoHeight, before.totalVideoFrames];
+           v.addEventListener("ended", () => {
+               const q = v.getVideoPlaybackQuality();
+               console.log("ended",v.paused,v.currentTime);
+               console.log("frames",initial.join(","), v.videoWidth,v.videoHeight,
+                   q.totalVideoFrames,q.droppedVideoFrames,q.creationTime >= before.creationTime,
+                   before.totalVideoFrames);
+               v.src = "other.webm";
+               console.log("reset",v.videoWidth,v.videoHeight,v.getVideoPlaybackQuality().totalVideoFrames);
+           });
            v.play().then(() => console.log("started",v.paused), () => console.log("failed"));
         "#,
         )]);
@@ -289,6 +347,7 @@ mod tests {
             event: VideoEvent::Playing,
             position_ms: 0,
             duration_ms: 6000,
+            frames: VideoFrames { width: 480, height: 270, displayed: 178, dropped: 2 },
         };
         page.queue_video_update(update);
         let mut worker = page.take_js_execution_state().unwrap();
@@ -304,7 +363,9 @@ mod tests {
         page.finish_js_execution_state(worker);
         let out = page.js_console().join(" ");
         assert!(
-            out.contains("started false") && out.contains("ended true 6"),
+            out.contains("started false") && out.contains("ended true 6")
+                && out.contains("frames 0,0,0 480 270 180 2 true 0")
+                && out.contains("reset 0 0 0"),
             "{out}"
         );
     }

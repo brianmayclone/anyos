@@ -90,7 +90,12 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
                     v.addEventListener("timeupdate", () => console.log("clip-time", v.currentTime));
-                    v.addEventListener("ended", () => console.log("clip-end", v.paused, v.currentTime));
+                    v.addEventListener("ended", () => {
+                        const q = v.getVideoPlaybackQuality();
+                        console.log("clip-frames", v.videoWidth, v.videoHeight,
+                                    q.totalVideoFrames, q.droppedVideoFrames);
+                        console.log("clip-end", v.paused, v.currentTime);
+                    });
                     console.log("clip-ready", v.canPlayType("video/webm"));
                     </script>"""
                 if mse:
@@ -294,6 +299,9 @@ def main():
             if args.javascript:
                 guest.wait(rb"clip-end true 6", 5)
                 log = guest.log.read_bytes()
+                shown, dropped = map(int, match.groups()[:2])
+                check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
+                      "decoder dimensions or frame counters disagree with the native clock")
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
                 if args.mse:
                     check(b"clip-error 4 3 0 true" in log, "missing media initialization error")

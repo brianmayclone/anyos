@@ -123,6 +123,12 @@ impl Player {
                 event,
                 position_ms: self.clock.position,
                 duration_ms: self.clock.duration,
+                frames: libwebview::js::media::VideoFrames {
+                    width: self.decoder.width(),
+                    height: self.decoder.height(),
+                    displayed: self.clock.displayed,
+                    dropped: self.clock.dropped,
+                },
             });
         }
     }
@@ -489,6 +495,7 @@ fn signal(view: &mut WebView, id: usize, event: VideoEvent) {
         event,
         position_ms: 0,
         duration_ms: 0,
+        frames: Default::default(),
     });
 }
 
