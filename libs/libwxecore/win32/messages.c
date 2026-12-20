@@ -41,6 +41,7 @@ typedef struct {
     u32 serial;
     struct WindowProperty *properties;
     u32 touch_policy;
+    u32 bitmap, resource_bitmap;
     Annotation *annotations;
 } Owner;
 static u32 generation;
@@ -170,6 +171,34 @@ static Owner *find_window(u32 h) {
         if (owners[i].h == h)
             return &owners[i];
     return NULL;
+}
+
+// STM_SETIMAGE returns the old handle. Only bitmaps loaded by the dialog
+// template are owned by the control, and replacing one transfers ownership.
+extern int wxe_present_bitmap(u32 hwnd, u32 bitmap);
+extern int wxe_delete_bitmap(u32 bitmap);
+u32 wxe_bitmap_message(u32 hwnd, u32 message, u32 bitmap, int from_template) {
+    enter();
+    Owner *o = find_window(hwnd);
+    if (!o || o->tid != me() || (o->info.style & 31) != 14) {
+        leave();
+        return 0;
+    }
+    u32 old = o->bitmap, serial = o->serial;
+    leave();
+    if (message == 0x173)
+        return old;
+    if (!wxe_present_bitmap(hwnd, bitmap))
+        return 0;
+    enter();
+    o = find_window(hwnd);
+    int ok = o && o->serial == serial;
+    if (ok) {
+        o->bitmap = bitmap;
+        o->resource_bitmap = from_template ? bitmap : 0;
+    }
+    leave();
+    return from_template ? ok : old;
 }
 
 static u32 raw_owner(uintptr_t h) {
@@ -647,6 +676,8 @@ static void discard(u32 tid, uintptr_t h) {
 #ifdef _M_IX86
 static void release_owner(Owner *owner) {
     raw_destroy(owner->h);
+    if (owner->resource_bitmap)
+        wxe_delete_bitmap(owner->resource_bitmap);
     if (owner->system_menu)
         DestroyMenu(owner->system_menu);
     free_properties(owner->properties);

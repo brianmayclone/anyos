@@ -780,7 +780,7 @@ impl Controls {
         match op {
             CONTROL_PIXELS if child.kind == CUSTOM_CHILD
                 || (child.kind == BUTTON && child.button_type == 11)
-                || (child.kind == STATIC && child.button_type == 3) => {
+                || (child.kind == STATIC && matches!(child.button_type, 3 | 14)) => {
                 // GDI surfaces use BGRX. SS_ICON supplies an ARGB image
                 // with transparency, including the legacy AND mask.
                 let bytes = cmd.read_bytes(&mut self.buf)?;

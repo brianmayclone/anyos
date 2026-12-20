@@ -51,6 +51,9 @@ static u16 WxeLookupClassW(const u16 *key, Handle instance) {
     return wxe_call(0x15d, U(key), instance, 0, 0);
 }
 #include "class_fields.h"
+extern u32 __stdcall LoadBitmapW(u32, const u16 *);
+extern u32 wxe_bitmap_message(u32, u32, u32, int);
+extern int wxe_delete_bitmap(u32);
 extern void wxe_static_icon(u32 child, u32 instance, u32 id);
 extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
@@ -302,6 +305,8 @@ int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
     DialogProc proc = window_proc(hwnd);
     if (proc && (proc != forward || msg >= 0x400))
         return proc(hwnd, msg, w, l);
+    if ((msg == 0x172 || msg == 0x173) && w == 0)
+        return wxe_bitmap_message(hwnd, msg, l, 0);
     return wxe_call(0x12a, hwnd, msg, w, l);
 }
 u32 __stdcall GetWindowLongW(u32, int);
@@ -429,15 +434,20 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
         int width = MulDiv(i->w, unit, 8), height = MulDiv(i->h, unit, 8);
-        if (i->icon_id && !(i->style & 0x40)) // SS_REALSIZECONTROL
+        if (i->image_id && (i->style & 31) == 3 && !(i->style & 0x40)) // SS_REALSIZECONTROL
             width = height = 32;
         u32 child = create_window(1, i->extended, U(i->class_name), U(i->title), i->style | 0x40000000,
                                   MulDiv(i->x, unit, 8), MulDiv(i->y, unit, 8), width, height,
                                   window, i->id, instance, 0);
         if (!child)
             return -1;
-        if (i->icon_id)
-            wxe_static_icon(child, instance, i->icon_id);
+        if (i->image_id && (i->style & 31) == 3)
+            wxe_static_icon(child, instance, i->image_id);
+        else if (i->image_id) {
+            u32 bitmap = LoadBitmapW(instance, (const u16 *)i->image_id);
+            if (bitmap && !wxe_bitmap_message(child, 0x172, bitmap, 1))
+                wxe_delete_bitmap(bitmap);
+        }
         if ((i->style & 0x18010000) == 0x10010000 && !focus)
             focus = child;
         if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))

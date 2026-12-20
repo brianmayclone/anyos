@@ -317,8 +317,8 @@ int WIN(ImageList_Destroy, 4) ImageList_Destroy(uintptr_t h) {
 
 // BITMAPINFOHEADER with a bottom-up color bitmap followed by the AND
 // bitmap. A nonzero alpha plane takes precedence over the legacy mask.
-static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
-    if (n >= 8 && dword(p) == 0x474e5089) {
+static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap, u32 bits_offset) {
+    if (!bitmap && n >= 8 && dword(p) == 0x474e5089) {
         u32 pw, ph, *pixels;
         if (wxe_png(p, n, 256, &pw, &ph, &pixels))
             goto invalid;
@@ -341,7 +341,7 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
         free(pixels);
         return icon;
     }
-    if (n < 40 || dword(p) != 40 || dword(p + 4) != sw || dword(p + 8) != sh * 2 || word(p + 12) != 1 ||
+    if (n < 40 || dword(p) != 40 || dword(p + 4) != sw || (!bitmap && dword(p + 8) != sh * 2) || word(p + 12) != 1 ||
         dword(p + 16))
         goto invalid;
     u32 bits = word(p + 14), colors = dword(p + 32);
@@ -354,16 +354,22 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
         goto invalid;
     }
     u32 offset = 40 + colors * 4;
-    // The directory bounds sw and sh to [1, 256].
+    if (bits_offset) {
+        if (bits_offset < offset || bits_offset > n)
+            goto invalid;
+        offset = bits_offset;
+    }
+    // Icon directory limits each dimension to 256. BMP input is bounded
+    // to 8192 per dimension and 16 MiB of source data before decoding.
     u32 stride = ((sw * bits + 31) / 32) * 4, mask_stride = ((sw + 31) / 32) * 4;
-    if (offset + stride * sh > n)
+    if (offset > n || stride * sh > n - offset)
         goto invalid;
     const u8 *bottom = p + offset, *mask = bottom + stride * sh;
     u32 alpha = 0;
-    if (bits == 32)
+    if (!bitmap && bits == 32)
         for (u32 j = 3; j < stride * sh; j += 4)
             alpha |= bottom[j];
-    if (!alpha && offset + (stride + mask_stride) * sh > n)
+    if (!bitmap && !alpha && offset + (stride + mask_stride) * sh > n)
         goto invalid;
     Icon *i = malloc(sizeof(Icon) + 4 * w * h);
     if (!i) {
@@ -374,7 +380,9 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
     i->height = h;
     i->refs = 1;
     for (u32 y = 0; y < h; y++) {
-        u32 row = sh - 1 - y * sh / h;
+        u32 row = y * sh / h;
+        if (!bitmap || !(dword(p + 8) >> 31))
+            row = sh - 1 - row;
         for (u32 x = 0; x < w; x++) {
             u32 col = x * sw / w;
             const u8 *src = bottom + row * stride;
@@ -390,7 +398,7 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh) {
             } else {
                 src += col * (bits / 8);
             }
-            u32 a = alpha ? src[3] : (mask[row * mask_stride + col / 8] & (128 >> (col % 8)) ? 0 : 255);
+            u32 a = bitmap ? 255 : alpha ? src[3] : (mask[row * mask_stride + col / 8] & (128 >> (col % 8)) ? 0 : 255);
             i->pixels[y * w + x] = a << 24 | src[2] << 16 | word(src);
         }
     }
@@ -462,7 +470,7 @@ static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags)
         SetLastError(13);
         return 0;
     }
-    Icon *i = decode((const u8 *)data->address, data->length, w, h, sw, sh);
+    Icon *i = decode((const u8 *)data->address, data->length, w, h, sw, sh, 0, 0);
     return i ? publish(i, (flags & 0x8000) ? group->address : 0) : 0;
 }
 #ifndef _M_IX86
@@ -482,8 +490,14 @@ u32 __stdcall LoadIconWithScaleDown(uintptr_t module, const u16 *name, int w, in
     return error ? 0x80070000u | (error & 0xffffu) : 0x80004005u;
 }
 
+#ifdef _M_IX86
+#include "bitmap32.h"
+#endif
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
-#ifndef _M_IX86
+#ifdef _M_IX86
+    if (kind == 0)
+        return load_bitmap(module, name, w, h, flags);
+#else
     if (!module && kind == 0 && (uintptr_t)name == 32759 && !w && !h && !flags) {
         extern uintptr_t wxe_checkbox_bitmap(void);
         return wxe_checkbox_bitmap();
@@ -512,7 +526,6 @@ uintptr_t WIN(LoadImageA, 24) LoadImageA(uintptr_t module, const char *name, u32
         return 0;
     return LoadImageW(module, (uintptr_t)name > 65535 ? label : (const u16 *)name, kind, w, h, flags);
 }
-#ifndef _M_IX86
 // Each call returns an independently owned bitmap at the resource's natural size.
 uintptr_t WIN(LoadBitmapW, 8) LoadBitmapW(uintptr_t module, const u16 *name) {
     return LoadImageW(module, name, 0, 0, 0, 0);
@@ -520,7 +533,6 @@ uintptr_t WIN(LoadBitmapW, 8) LoadBitmapW(uintptr_t module, const u16 *name) {
 uintptr_t WIN(LoadBitmapA, 8) LoadBitmapA(uintptr_t module, const char *name) {
     return LoadImageA(module, name, 0, 0, 0, 0);
 }
-#endif
 uintptr_t WIN(LoadIconW, 8) LoadIconW(uintptr_t module, const u16 *key) { return load(module, key, 0, 0, 0x8040); }
 uintptr_t WIN(LoadIconA, 8) LoadIconA(uintptr_t module, const char *key) {
     return LoadImageA(module, key, 1, 0, 0, 0x8040);

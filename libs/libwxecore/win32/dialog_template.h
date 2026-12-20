@@ -10,7 +10,7 @@ typedef struct {
     const u16 *class_name, *title;
     u32 style, extended, id;
 #ifdef _M_IX86
-    u32 icon_id;
+    u32 image_id;
 #endif
     int x, y, w, h;
 } Item;
@@ -111,7 +111,7 @@ static int parse(Reader r, Template *t) {
         }
         i->title = field(&r);
 #ifdef _M_IX86
-        i->icon_id = 0;
+        i->image_id = 0;
 #endif
         if ((uintptr_t)i->title <= 65535) {
 #ifdef _M_X64
@@ -133,8 +133,8 @@ static int parse(Reader r, Template *t) {
             if (i->class_name[6]) return 0;
             // Keep ordinals away from the string marshaler. The control
             // receives the resource after it has a native child handle.
-            if ((i->style & 31) != 3) return 0;
-            i->icon_id = (u32)(uintptr_t)i->title;
+            if ((i->style & 31) != 3 && (i->style & 31) != 14) return 0;
+            i->image_id = (u32)(uintptr_t)i->title;
             i->title = L"";
 #endif
         }

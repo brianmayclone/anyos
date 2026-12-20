@@ -323,6 +323,10 @@ u32 WIN(CreatePen, 12) CreatePen(int style, int width, u32 color) {
 }
 
 static int get_object(u32 h, int size, u8 *out, int wide) {
+    if ((h >> 24) == 0x57) {
+        extern int wxe_bitmap_info(u32, int, u8 *);
+        return wxe_bitmap_info(h, size, out);
+    }
     const Pen *pen = pen_object(h);
     if (pen) {
         if (!out)
@@ -386,6 +390,10 @@ static int delete_object(u32 h) {
     return __atomic_compare_exchange_n(font_ids + (h & 63), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 int WIN(DeleteObject, 4) DeleteObject(u32 h) {
+    if ((h >> 24) == 0x57) {
+        extern int wxe_delete_bitmap(u32);
+        return wxe_delete_bitmap(h);
+    }
     enter_dc();
     int ok = delete_object(h);
     leave_dc();
