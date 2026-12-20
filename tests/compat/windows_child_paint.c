@@ -340,6 +340,13 @@ static void test_composition(H hwnd) {
         ExitProcess(75);
     (*(Release **)again)[2](again);
     (*(Release **)layout)[2](layout);
+    static const U object_id[] = {0xbcb4ad45, 0x45507609, 0x00164f93, 0xedfd682a};
+    void *composition_object;
+    if ((*(Query **)v)[0](v, object_id, &composition_object) ||
+        (*(Root **)composition_object)[6](composition_object, &again) || again != owner)
+        ExitProcess(76);
+    (*(Release **)again)[2](again);
+    (*(Release **)composition_object)[2](composition_object);
     if ((*(Set **)base)[7](base, NULL) || (*(Set **)list)[11](list, leaf) ||
         (*(Count **)list)[6](list, &count) || count) ExitProcess(74);
     (*(Release **)list)[2](list);

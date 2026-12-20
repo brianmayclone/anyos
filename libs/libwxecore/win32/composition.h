@@ -77,3 +77,11 @@ static u32 __stdcall target_root(Object *link, Object **out) {
     if (*out) retain(*out);
     return 0;
 }
+
+// Secondary interface -> owning visual, brush or target -> compositor.
+static u32 __stdcall composition_owner(Object *link, Object **out) {
+    if (!out) return POINTER;
+    *out = link->snapshot->snapshot;
+    retain(*out);
+    return 0;
+}
