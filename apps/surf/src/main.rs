@@ -2686,6 +2686,9 @@ fn handle_nav_done(
     log_tab_load_state(tab_idx, "after_queue_images");
 
     if pending_stylesheet_count == 0 {
+        // With only inline CSS there is no stylesheet completion callback.
+        // Discover CSS images after the first style resolution in this case.
+        st.tabs[tab_idx].css_background_scan_pending = true;
         request_render(tab_idx, RenderWork::Layout, RenderSchedule::Immediate);
     }
 

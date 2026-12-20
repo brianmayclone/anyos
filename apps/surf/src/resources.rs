@@ -1179,14 +1179,7 @@ pub(crate) fn queue_images(
         let st = crate::state();
         if tab_index < st.tabs.len() {
             let webview = &st.tabs[tab_index].webview;
-            for i in 0..dom.nodes.len() {
-                let Some(style) = webview.resolved_style_ref(i) else {
-                    continue;
-                };
-                let bg_src = match &style.background_image {
-                    libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
-                    _ => continue,
-                };
+            for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
                 if bg_src.starts_with("data:") {
                     if webview.has_decoded_image(bg_src)
                         || st.tabs[tab_index]
@@ -1197,18 +1190,16 @@ pub(crate) fn queue_images(
                     {
                         continue;
                     }
-                    bg_data_uri_decodes.push(bg_src.clone());
+                    bg_data_uri_decodes.push(String::from(bg_src));
                     continue;
                 }
-                if deferred.iter().any(|(_, req)| req.src == *bg_src) {
+                if deferred.iter().any(|(_, req)| req.src == bg_src) {
                     continue;
                 }
                 let img_url = crate::http::resolve_url(base_url, bg_src);
                 let request_key = image_request_key_for_url(&img_url);
                 let priority = crate::net_worker::ImagePriority::Viewport;
-                let (width, height) = webview.node_bounds(i)
-                    .map(|(_, _, w, h)| (Some(w), Some(h)))
-                    .unwrap_or((None, None));
+                let (width, height) = size.map_or((None, None), |(w, h)| (Some(w), Some(h)));
                 if !mark_image_requested(tab_index, &request_key, bg_src) {
                     continue;
                 }
@@ -1218,7 +1209,7 @@ pub(crate) fn queue_images(
                     crate::tab::DeferredImageRequest {
                         node_id: i,
                         dom_index: i,
-                        src: bg_src.clone(),
+                        src: String::from(bg_src),
                         url: img_url,
                         priority,
                         width,
@@ -1270,6 +1261,28 @@ pub(crate) fn queue_images(
     }
 }
 
+/// A pseudo-element can use one small part of a larger image sheet. Request
+/// its intrinsic pixels first so a background sharing the URL cannot shrink it.
+fn css_images(
+    view: &libwebview::WebView,
+    node_count: usize,
+) -> impl Iterator<Item = (usize, &str, Option<(i32, i32)>)> {
+    let generated = view.generated_image_urls()
+        .filter(|(_, src)| !src.is_empty())
+        .map(|(id, src)| (id, src, None));
+    let backgrounds = (0..node_count).filter_map(move |id| {
+        let style = view.resolved_style_ref(id)?;
+        match &style.background_image {
+            libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => {
+                let size = view.node_bounds(id).map(|(_, _, w, h)| (w, h));
+                Some((id, src.as_str(), size))
+            }
+            _ => None,
+        }
+    });
+    generated.chain(backgrounds)
+}
+
 pub(crate) fn queue_background_images(
     base_url: &crate::http::Url,
     tab_index: usize,
@@ -1287,14 +1300,7 @@ pub(crate) fn queue_background_images(
             return 0;
         };
         let webview = &st.tabs[tab_index].webview;
-        for i in 0..dom.nodes.len() {
-            let Some(style) = webview.resolved_style_ref(i) else {
-                continue;
-            };
-            let bg_src = match &style.background_image {
-                libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
-                _ => continue,
-            };
+        for (i, bg_src, size) in css_images(webview, dom.nodes.len()) {
             if bg_src.starts_with("data:") {
                 if webview.has_decoded_image(bg_src)
                     || st.tabs[tab_index]
@@ -1305,23 +1311,20 @@ pub(crate) fn queue_background_images(
                 {
                     continue;
                 }
-                data_uri_decodes.push(bg_src.clone());
+                data_uri_decodes.push(String::from(bg_src));
                 continue;
             }
             if webview.has_decoded_image(bg_src)
-                || candidates.iter().any(|req| req.src == *bg_src)
+                || candidates.iter().any(|req| req.src == bg_src)
             {
                 continue;
             }
             let img_url = crate::http::resolve_url(base_url, bg_src);
-            let (width, height) = webview
-                .node_bounds(i)
-                .map(|(_, _, w, h)| (Some(w), Some(h)))
-                .unwrap_or((None, None));
+            let (width, height) = size.map_or((None, None), |(w, h)| (Some(w), Some(h)));
             candidates.push(crate::tab::DeferredImageRequest {
                 node_id: i,
                 dom_index: i,
-                src: bg_src.clone(),
+                src: String::from(bg_src),
                 url: img_url,
                 priority: crate::net_worker::ImagePriority::Viewport,
                 width,

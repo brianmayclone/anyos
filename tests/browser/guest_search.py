@@ -38,9 +38,23 @@ class Handler(BaseHTTPRequestHandler):
             });
             console.log("SEARCH_READY");
             </script>"""
+        elif self.path == "/sheet.svg":
+            body = b"""<svg xmlns="http://www.w3.org/2000/svg" width="128" height="36">
+                <rect width="128" height="36" fill="#ff0000"/>
+                <rect x="48" width="36" height="36" fill="#0000ff"/></svg>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         elif self.path == "/repeat":
             status = 200
-            body = b"""<!doctype html><form method="get" action="/find?q=prior">
+            body = b"""<!doctype html><style>
+                #logo{position:absolute;left:450px;top:0;width:18px;height:18px;overflow:hidden}
+                #logo::after{display:inline-block;position:relative;content:url(/sheet.svg);
+                    transform-origin:-48px 0;transform:scale(.5)}
+                </style><div id="logo"></div><form method="get" action="/find?q=prior">
                 <input type="search" name="q" style="width:360px;height:60px"></form>
                 <script>console.log("REPEAT_READY")</script>"""
         elif self.path.startswith("/find?"):
@@ -149,7 +163,16 @@ def exercise(args):
                 guest.key("ctrl-a")
                 enter(guest, f"http://10.0.2.2:{server.server_port}/repeat")
                 guest.wait(rb"REPEAT_READY", 8)
-                time.sleep(.5)
+                for _ in range(12):
+                    time.sleep(.25)
+                    capture(guest, "generated")
+                    with Image.open(args.output / "generated.png") as screen:
+                        if screen.getpixel((521, 132))[:3] == (0, 0, 255):
+                            break
+                else:
+                    raise AssertionError("generated image did not show the scaled blue region")
+                check(server.requests.count("/sheet.svg") == 1, "expected one CSS image request")
+                print("PASS generated image discovered after first layout and scaled before clipping")
                 mouse((215, 155), "left-down", "left-up")
                 time.sleep(.5)
                 enter(guest, "rust")

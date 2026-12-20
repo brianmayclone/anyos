@@ -1178,3 +1178,28 @@ fn legacy_clip_rect_applies_to_positioned_paint_and_hits() {
         assert_eq!(hit.and_then(|n| view.dom().unwrap().attr(n, "id")), id, "hit ({x},{y})");
     }
 }
+
+#[test]
+fn generated_sprite_keeps_intrinsic_size_before_scale_and_clip() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<!doctype html><style>
+        body{margin:0}
+        #frame{width:18px;height:18px;overflow:hidden}
+        #frame::after{display:inline-block;position:relative;content:url(generated.svg);
+            transform-origin:-48px 0;transform:scale(.5)}
+        </style><body><div id=frame></div></body>"#);
+    let mut sprite = vec![0xffff0000; 128 * 36];
+    for row in sprite.chunks_mut(128) {
+        row[48..84].fill(0xff0000ff);
+    }
+    let id = view.generated_image_urls().find(|(_, url)| *url == "generated.svg").unwrap().0;
+    assert_eq!(view.dom().unwrap().attr(id, "id"), Some("frame"));
+    assert!(view.image_requires_layout_refresh("generated.svg"));
+    assert!(view.add_image_and_get_layout_effect("generated.svg", sprite, 128, 36));
+    view.relayout();
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    assert_eq!(pixels[2 * 900 + 2], 0xff0000ff);
+    assert_eq!(pixels[15 * 900 + 15], 0xff0000ff);
+    assert_eq!(pixels[19 * 900 + 19], 0xffffffff);
+}

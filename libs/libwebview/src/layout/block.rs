@@ -1741,9 +1741,16 @@ pub(super) fn build_pseudo_element_box(
                 .peek(url.as_str())
                 .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32))
                 .unwrap_or((16, 16));
-            ib.width = sz.0.min(available_w);
+            // The generated image keeps its intrinsic size, even if its
+            // parent is a small overflow clip exposing a scaled sprite.
+            ib.width = sz.0;
             ib.height = sz.1;
             ib.bg_color = ps.background_color;
+            if !matches!(ps.display, Display::Inline) {
+                super::apply_transform_rotation(&mut ib, ps);
+                ib.transform_sx = ps.transform_sx;
+                ib.transform_sy = ps.transform_sy;
+            }
             return Some(ib);
         }
     }
