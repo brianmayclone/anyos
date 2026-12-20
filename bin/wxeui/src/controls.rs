@@ -576,6 +576,8 @@ impl Controls {
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
+            // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
+            let aligned_edit = read_only && (a >> 16) & 0x84 == 4 && matches!((a >> 16) & 3, 1 | 2);
             let button_type = (a >> 16) & 15;
             let source = (kind == BUTTON || (kind == STATIC && (a >> 16) & 0x80 == 0))
                 .then(|| String::from(text));
@@ -607,8 +609,12 @@ impl Controls {
                 EDIT | RICHEDIT => {
                     let area = ui::TextArea::new();
                     area.set_max_length(TEXT_CAP as u32 - 1);
-                    area.set_text(text);
                     area.set_read_only(read_only);
+                    if aligned_edit {
+                        area.set_state(button_type & 3);
+                        area.set_color(0);
+                    }
+                    area.set_text(text);
                     let dirty = modified.clone();
                     area.on_text_changed(move |_| dirty.set(true));
                     edit = Some(area);
