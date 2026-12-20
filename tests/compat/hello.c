@@ -442,6 +442,37 @@ void mainCRTStartup(void) {
       copymb(bounded, letters, 2) != bounded || bounded[0] != 'a' || bounded[1] ||
       bounded[2] != '!' || setcp(0))
     ExitProcess(606);
+  HANDLE drive_kernel = LoadLibraryA("kernel32.dll");
+  DWORD (*drives)(void) = GetProcAddress(drive_kernel, "GetLogicalDrives");
+  DWORD (*roots_a)(DWORD, char *) = GetProcAddress(drive_kernel, "GetLogicalDriveStringsA");
+  DWORD (*roots_w)(DWORD, Unit *) = GetProcAddress(drive_kernel, "GetLogicalDriveStringsW");
+  if (!drives || !roots_a || !roots_w)
+    ExitProcess(634);
+  static char ansi_roots[106];
+  static Unit wide_roots[106];
+  DWORD root_mask = drives(), capacity = roots_w(0, 0);
+  ansi_roots[0] = 123;
+  if (!(root_mask & 4) || capacity < 5 || capacity > 105 || capacity % 4 != 1 ||
+      roots_a(capacity - 1, ansi_roots) != capacity || ansi_roots[0] != 123)
+    ExitProcess(635);
+  ansi_roots[capacity] = wide_roots[capacity] = 123;
+  if (roots_a(capacity, ansi_roots) != capacity - 1 ||
+      roots_w(capacity, wide_roots) != capacity - 1 ||
+      ansi_roots[capacity] != 123 || wide_roots[capacity] != 123 ||
+      ansi_roots[capacity - 1] || wide_roots[capacity - 1])
+    ExitProcess(636);
+  for (DWORD i = 0; i < capacity - 1; i += 4) {
+    char letter = ansi_roots[i];
+    if (letter < 'A' || letter > 'Z' || !(root_mask & (1u << (letter - 'A'))) ||
+        ansi_roots[i + 1] != ':' || ansi_roots[i + 2] != 92 || ansi_roots[i + 3])
+      ExitProcess(637);
+    root_mask &= ~(1u << (letter - 'A'));
+    for (DWORD j = i; j < i + 4; ++j)
+      if (ansi_roots[j] != wide_roots[j])
+        ExitProcess(638);
+  }
+  if (root_mask)
+    ExitProcess(639);
   HANDLE display_user = LoadLibraryA("user32.dll");
   DWORD (*map_key)(DWORD, DWORD) = GetProcAddress(display_user, "MapVirtualKeyW");
   if (!map_key || map_key(27, 0) != 1 || map_key(1, 1) != 27 ||

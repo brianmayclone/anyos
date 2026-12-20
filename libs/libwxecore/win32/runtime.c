@@ -1630,33 +1630,7 @@ u32 WIN(GetLogicalDrives, 0) GetLogicalDrives(void) {
     return mask;
 }
 
-static u32 drive_strings(u32 cap, void *out, int wide) {
-    u32 mask = GetLogicalDrives(), count = 0;
-    char roots[26 * 4 + 1];
-    for (unsigned i = 0; i < 26; ++i) {
-        if (mask & (1u << i)) {
-            roots[count++] = 'A' + i;
-            roots[count++] = ':';
-            roots[count++] = '\\';
-            roots[count++] = 0;
-        }
-    }
-    roots[count] = 0;
-    // Success excludes the last terminator. Buffer sizing includes it.
-    if (cap <= count)
-        return count + 1;
-    if (!out) {
-        SetLastError(87);
-        return 0;
-    }
-    for (u32 i = 0; i <= count; ++i) {
-        if (wide)
-            ((u16 *)out)[i] = roots[i];
-        else
-            ((char *)out)[i] = roots[i];
-    }
-    return count;
-}
+#include "drive_strings.h"
 u32 WIN(GetLogicalDriveStringsW, 8) GetLogicalDriveStringsW(u32 cap, u16 *out) {
     return drive_strings(cap, out, 1);
 }

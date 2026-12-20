@@ -16,6 +16,16 @@ IMPORT uintptr_t CreateFileW(const Unit *, unsigned, unsigned, void *, unsigned,
 IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int CloseHandle(uintptr_t);
 IMPORT void SetLastError(unsigned);
+#ifndef WXE_HOST_TEST
+IMPORT unsigned GetLogicalDrives(void);
+#include "win32/drive_strings.h"
+EXPORT unsigned GetLogicalDriveStringsA(unsigned cap, char *out) {
+    return drive_strings(cap, out, 0);
+}
+EXPORT unsigned GetLogicalDriveStringsW(unsigned cap, Unit *out) {
+    return drive_strings(cap, out, 1);
+}
+#endif
 #include "win32/product_info.h"
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT int RtlGetVersion(unsigned *);
