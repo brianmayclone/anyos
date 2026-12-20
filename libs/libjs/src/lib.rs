@@ -1311,6 +1311,22 @@ mod tests {
     }
 
     #[test]
+    fn omitted_promise_handlers_take_a_reaction_job() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = '', resolve, reject;
+            Promise.resolve('a').then().then(v => trace += v);
+            Promise.reject('b').then(0, null).catch(v => trace += v);
+            new Promise(r => resolve = r).then(null).then(v => trace += v);
+            new Promise((_, r) => reject = r).then().catch(v => trace += v);
+            resolve('c');
+            reject('d');
+            Promise.resolve().then(() => trace += 'x');
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "xabcd");
+    }
+
+    #[test]
     fn await_defers_even_settled_values_without_reentering_siblings() {
         let mut engine = JsEngine::new();
         let initial = engine.eval(r#"

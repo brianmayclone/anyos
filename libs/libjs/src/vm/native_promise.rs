@@ -265,8 +265,12 @@ fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) 
             "__catch_cbs"
         };
         let cbs = {
-            let o = obj.borrow();
-            o.get(cb_key)
+            let mut o = obj.borrow_mut();
+            let callbacks = o.get(cb_key);
+            // Settled promises no longer need to retain either branch.
+            o.set(String::from("__then_cbs"), JsValue::Undefined);
+            o.set(String::from("__catch_cbs"), JsValue::Undefined);
+            callbacks
         };
         if let JsValue::Array(arr) = cbs {
             let entries = arr.borrow().to_dense_vec();
@@ -277,17 +281,10 @@ fn settle_promise(vm: &mut Vm, promise: &JsValue, state: &str, value: &JsValue) 
                     let cb = eo.get("cb");
                     let chained = eo.get("promise");
                     drop(eo);
-                    if cb.is_function() {
-                        enqueue_promise_reaction(
-                            vm,
-                            cb,
-                            value.clone(),
-                            chained,
-                            state == "fulfilled",
-                        );
-                    } else if !matches!(chained, JsValue::Undefined) {
-                        // Pass value through to chained promise
-                        settle_promise(vm, &chained, state, value);
+                    // Missing handlers still perform identity or thrower
+                    // reactions in their own jobs, never inline.
+                    if !matches!(chained, JsValue::Undefined) {
+                        enqueue_promise_reaction(vm, cb, value.clone(), chained, state == "fulfilled");
                     }
                 } else if entry.is_function() {
                     // Legacy format: bare callback function
@@ -317,17 +314,9 @@ pub fn promise_then(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let new_promise = make_pending_promise(vm);
 
         if state == "fulfilled" {
-            if on_fulfilled.is_function() {
-                enqueue_promise_reaction(vm, on_fulfilled, value, new_promise.clone(), true);
-            } else {
-                settle_promise(vm, &new_promise, "fulfilled", &value);
-            }
+            enqueue_promise_reaction(vm, on_fulfilled, value, new_promise.clone(), true);
         } else if state == "rejected" {
-            if on_rejected.is_function() {
-                enqueue_promise_reaction(vm, on_rejected, value, new_promise.clone(), false);
-            } else {
-                settle_promise(vm, &new_promise, "rejected", &value);
-            }
+            enqueue_promise_reaction(vm, on_rejected, value, new_promise.clone(), false);
         } else {
             // Still pending — queue callbacks for later settlement
             let o = obj.borrow();
