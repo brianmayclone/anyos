@@ -20,6 +20,12 @@ static unsigned loader_probe_worker(void *arg) {
 
 static void test_loader_lock(void) {
     uintptr_t module = GetModuleHandleA("ntdll.dll");
+    uintptr_t kernel = GetModuleHandleA("kernel32.dll");
+    int (*select_a)(const char *) = GetProcAddress(kernel, "SetDllDirectoryA");
+    int (*select_w)(const Unit *) = GetProcAddress(kernel, "SetDllDirectoryW");
+    if (!select_a || !select_w || !select_a("bin64") || LoadLibraryA("wxe_missing_probe.dll") ||
+        GetLastError() != 126 || !select_w(L"") || !select_a(NULL))
+        ExitProcess(2613);
     LoaderProbe p;
     p.lock = GetProcAddress(module, "LdrLockLoaderLock");
     p.unlock = GetProcAddress(module, "LdrUnlockLoaderLock");

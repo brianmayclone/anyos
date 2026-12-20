@@ -49,6 +49,61 @@ u32 WIN(LdrUnlockLoaderLock, 8) LdrUnlockLoaderLock(u32 flags, uintptr_t cookie)
     return 0;
 }
 
+DISPATCH_IMPORT u32 GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+
+// Only explicitly selected locations are searched. A relative directory is
+// resolved once, before publication under the same lock as LoadLibrary.
+static u16 dll_directory[1024];
+static u32 directory_length;
+int WIN(SetDllDirectoryW, 4) SetDllDirectoryW(const u16 *name) {
+    u16 path[1024];
+    u32 n = 0;
+    if (name && *name) {
+        n = GetFullPathNameW(name, 1024, path, NULL);
+        if (!n || n >= 1024) {
+            SetLastError(n ? 206 : 87);
+            return 0;
+        }
+    }
+    uintptr_t cookie;
+    if (LdrLockLoaderLock(0, NULL, &cookie)) {
+        SetLastError(8);
+        return 0;
+    }
+    for (u32 i = 0; i < n; ++i) dll_directory[i] = path[i];
+    directory_length = n;
+    LdrUnlockLoaderLock(0, cookie);
+    return 1;
+}
+
+int WIN(SetDllDirectoryA, 4) SetDllDirectoryA(const char *name) {
+    u16 path[1024];
+    if (!name || !*name) return SetDllDirectoryW(NULL);
+    if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
+    return SetDllDirectoryW(path);
+}
+
+static uintptr_t directory_load(unsigned op, const void *name) {
+    u16 full[1280];
+    u32 n = directory_length;
+    for (u32 i = 0; i < n; ++i) full[i] = dll_directory[i];
+    if (full[n - 1] != '\\') full[n++] = '\\';
+    if (!op) {
+        if (!MultiByteToWideChar(0, 0, name, -1, full + n, 256)) return 0;
+    } else {
+        const u16 *src = name;
+        u32 i = 0;
+        for (; i < 256 && src[i]; ++i) full[n + i] = src[i];
+        if (i == 256) return 0;
+        full[n + i] = 0;
+    }
+    if (!full[n]) return 0;
+    for (u32 i = n; full[i]; ++i)
+        if (full[i] == ':' || full[i] == '/' || full[i] == '\\') return 0;
+    return WxeLoadLibraryW(full, 0, 0);
+}
+
 static uintptr_t library_operation(unsigned op, const void *name, uintptr_t file, u32 flags) {
     uintptr_t cookie;
     if (LdrLockLoaderLock(0, NULL, &cookie)) {
@@ -59,6 +114,12 @@ static uintptr_t library_operation(unsigned op, const void *name, uintptr_t file
                      : op == 1 ? WxeLoadLibraryW(name, file, flags)
                                : (uintptr_t)WxeFreeLibrary(file);
     u32 error = GetLastError();
+    // Give system and application providers priority. Never redirect a
+    // failed explicit path or a request with restricted loader flags.
+    if (!result && error == 126 && op < 2 && !flags && !file && name && directory_length) {
+        result = directory_load(op, name);
+        if (result) error = GetLastError();
+    }
     LdrUnlockLoaderLock(0, cookie);
     SetLastError(error);
     return result;
