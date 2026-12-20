@@ -951,6 +951,11 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if matches!(args.first(), None | Some(JsValue::Null | JsValue::Undefined)) {
+        let err = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
     match args.first() {
         Some(v @ JsValue::Object(obj)) => {
             // Proxy receivers must dispatch through the getPrototypeOf trap
@@ -1400,6 +1405,11 @@ fn fn_get_own_property_descriptor(fn_rc: &Rc<RefCell<JsFunction>>, key: &str) ->
 
 /// `Object.getOwnPropertyDescriptors(obj)`.
 pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if matches!(args.first(), None | Some(JsValue::Null | JsValue::Undefined)) {
+        let err = vm.make_type_error("Cannot convert undefined or null to object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
     let result = JsValue::new_object();
     match args.first() {
         Some(JsValue::Object(obj)) => {

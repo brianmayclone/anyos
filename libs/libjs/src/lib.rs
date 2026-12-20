@@ -317,6 +317,21 @@ mod tests {
     }
 
     #[test]
+    fn nullish_reflection_throws_instead_of_repeating_the_end_of_a_chain() {
+        let mut engine = JsEngine::new();
+        for method in ["getPrototypeOf", "getOwnPropertyDescriptors"] {
+            for arg in ["null", "undefined", ""] {
+                let script = alloc::format!(
+                    "try {{ Object.{method}({arg}); }} catch (e) {{ globalThis.caught = e.name; }} caught"
+                );
+                assert_eq!(engine.eval("globalThis.caught = 'none'").to_js_string(), "none");
+                assert_eq!(engine.eval(&script).to_js_string(), "TypeError", "{script}");
+            }
+        }
+        assert!(engine.eval("Object.getPrototypeOf(Object.prototype) === null").to_boolean());
+    }
+
+    #[test]
     fn reentrant_bytecode_preserves_the_native_caller_receiver() {
         let mut engine = JsEngine::new();
         let callback = engine.eval("(function(){ const f = () => 1; f(...[]); return this; })");
