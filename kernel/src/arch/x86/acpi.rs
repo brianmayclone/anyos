@@ -29,14 +29,7 @@ pub struct IsoInfo {
     pub flags: u16,
 }
 
-/// PCIe ECAM segment information (from MCFG table).
-#[derive(Debug, Clone, Copy)]
-pub struct McfgSegment {
-    pub base_address: u64,
-    pub segment_group: u16,
-    pub start_bus: u8,
-    pub end_bus: u8,
-}
+pub use crate::drivers::pci_msi::ecam::McfgSegment;
 
 /// A malformed or ambiguous table must not be interpreted as absent.
 pub(crate) type Vfct = Option<Result<Vec<u8>, &'static str>>;
@@ -214,6 +207,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         let capacity = ACPI_MAP_PAGES * 4096 - (table_phys as usize & 4095);
         if !(header_size as usize..=capacity).contains(&(table_len as usize)) {
             if &table_sig == b"MCFG" {
+                mcfg_segments.clear();
                 mcfg_trusted = Some(false);
             } else if &table_sig == b"DMAR" {
                 dmar = Some(Err("invalid DMAR length"));
@@ -289,14 +283,14 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             let bytes = unsafe {
                 core::slice::from_raw_parts(mcfg_virt as *const u8, table_len as usize)
             };
-            mcfg_trusted = Some(mcfg_trusted.is_none()
-                && bytes.len() == 60
-                && bytes.iter().fold(0u8, |n, b| n.wrapping_add(*b)) == 0
-                && bytes[36..44] == [0; 8]
-                && bytes[56..60] == [0; 4]);
-            if table_len >= 44 {
-                mcfg_segments = parse_mcfg(mcfg_virt, table_len);
-            }
+            // Duplicate tables are ambiguous, including a malformed second table.
+            mcfg_segments = if mcfg_trusted.is_none() {
+                crate::drivers::pci_msi::ecam::parse(bytes).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            mcfg_trusted = Some(matches!(mcfg_segments.as_slice(),
+                [McfgSegment { segment_group: 0, start_bus: 0, .. }]));
         }
 
         acpi_unmap(ACPI_MAP_PAGES);
@@ -529,43 +523,4 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         vfct: None,
         tpm_crb: false,
     })
-}
-
-/// Parse MCFG (Memory-mapped Configuration Space) ACPI table.
-/// Returns a list of PCIe ECAM segments with base addresses and bus ranges.
-fn parse_mcfg(mcfg_virt: u64, table_len: u32) -> Vec<McfgSegment> {
-    let header_size = core::mem::size_of::<AcpiSdtHeader>() as u64;
-    let mut segments = Vec::new();
-
-    // MCFG has 8 bytes of reserved space after the SDT header, then
-    // 16-byte entries: [base_address(8), segment_group(2), start_bus(1), end_bus(1), reserved(4)]
-    let entries_start = header_size + 8; // Skip reserved
-    let entry_size = 16u64;
-    let data_len = table_len as u64 - entries_start;
-    let num_entries = data_len / entry_size;
-
-    for i in 0..num_entries {
-        let entry_base = mcfg_virt + entries_start + i * entry_size;
-        let base_address = unsafe { (entry_base as *const u64).read_unaligned() };
-        let segment_group = unsafe { ((entry_base + 8) as *const u16).read_unaligned() };
-        let start_bus = unsafe { *((entry_base + 10) as *const u8) };
-        let end_bus = unsafe { *((entry_base + 11) as *const u8) };
-
-        crate::serial_println!(
-            "  PCIe ECAM segment {}: base={:#014x} buses {}-{}",
-            segment_group,
-            base_address,
-            start_bus,
-            end_bus
-        );
-
-        segments.push(McfgSegment {
-            base_address,
-            segment_group,
-            start_bus,
-            end_bus,
-        });
-    }
-
-    segments
 }

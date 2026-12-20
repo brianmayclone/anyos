@@ -350,107 +350,59 @@ pub fn disable_msi(dev: &PciDevice, vector: u8) {
 
 // ── PCIe ECAM (Extended Configuration Access Mechanism) ─────────────────────
 
-/// ECAM base address discovered from the MCFG ACPI table.
-static ECAM_BASE: AtomicU64 = AtomicU64::new(0);
-/// Bus range covered by ECAM (start_bus in low 8 bits, end_bus in high 8 bits).
-static ECAM_BUS_RANGE: AtomicU64 = AtomicU64::new(0);
-/// Virtual base address where ECAM is mapped.
-static ECAM_VIRT_BASE: AtomicU64 = AtomicU64::new(0);
+#[path = "pci_ecam.rs"]
+pub(crate) mod ecam;
 
-/// ECAM virtual mapping area (after other MMIO regions).
 const ECAM_MAP_VIRT: u64 = 0xFFFF_FFFF_E000_0000;
+static BUS_BASE: [AtomicU64; 256] = [const { AtomicU64::new(0) }; 256];
 
-/// Set the ECAM base address (called from ACPI MCFG parsing).
-pub fn set_ecam_base(phys_base: u64, start_bus: u8, end_bus: u8) {
-    ECAM_BASE.store(phys_base, Ordering::Release);
-    ECAM_BUS_RANGE.store(
-        (start_bus as u64) | ((end_bus as u64) << 8),
-        Ordering::Release,
-    );
-
-    // Map the ECAM region: each bus needs 256 KiB (32 devices × 8 functions × 4 KiB)
-    let bus_count = (end_bus as u64 - start_bus as u64 + 1) as usize;
-    let total_bytes = bus_count * 256 * 1024; // 256 KiB per bus
-    let total_pages = (total_bytes + 0xFFF) / 0x1000;
-
-    // Limit mapping to avoid excessive page table usage
-    let max_pages = 4096; // 16 MiB max (covers 64 buses)
-    let pages_to_map = total_pages.min(max_pages);
-
+/// Called once on the BSP. Publish a bus only after mapping all 256 functions.
+pub(crate) fn init_ecam(segments: &[ecam::McfgSegment]) {
     use crate::memory::address::{PhysAddr, VirtAddr};
-    use crate::memory::virtual_mem;
-    for i in 0..pages_to_map {
-        let virt = ECAM_MAP_VIRT + (i as u64) * 0x1000;
-        let phys = phys_base + (i as u64) * 0x1000;
-        virtual_mem::map_page(
-            VirtAddr::new(virt),
-            PhysAddr::new(phys),
-            0x03, // PAGE_PRESENT | PAGE_WRITE
-        );
-    }
+    use crate::memory::virtual_mem::{map_page, unmap_page};
 
-    ECAM_VIRT_BASE.store(ECAM_MAP_VIRT, Ordering::Release);
-    crate::serial_println!(
-        "  PCIe ECAM: phys={:#014x} buses {}-{} ({} pages mapped)",
-        phys_base,
-        start_bus,
-        end_bus,
-        pages_to_map
-    );
+    for (slot, (bus, phys)) in ecam::buses(segments).enumerate() {
+        let base = ECAM_MAP_VIRT + slot as u64 * ecam::BUS_BYTES;
+        for off in (0..ecam::BUS_BYTES).step_by(4096) {
+            // Present, writable, cache disabled (MMIO).
+            if !map_page(VirtAddr::new(base + off), PhysAddr::new(phys + off), 0x13) {
+                for prev in (0..off).step_by(4096) {
+                    unmap_page(VirtAddr::new(base + prev));
+                }
+                crate::serial_println!("  PCIe ECAM: mapping failed on bus {}", bus);
+                return;
+            }
+        }
+        BUS_BASE[bus as usize].store(base, Ordering::Release);
+        crate::serial_verbose_println!("  PCIe ECAM: bus {} phys={:#014x}", bus, phys);
+    }
 }
 
-/// Read from PCIe extended config space (offsets 0-4095) via ECAM.
-/// Falls back to legacy I/O port access for offsets 0-255 if ECAM is not available.
+/// Keep legacy access to the first 256 bytes even without MCFG.
 pub fn pcie_config_read32(bus: u8, device: u8, function: u8, offset: u16) -> u32 {
+    let Some(off) = ecam::offset(device, function, offset) else { return u32::MAX };
     if offset < 256 {
-        // Legacy access works for the first 256 bytes
         return pci_config_read32(bus, device, function, offset as u8);
     }
-
-    let virt_base = ECAM_VIRT_BASE.load(Ordering::Acquire);
-    if virt_base == 0 {
-        return 0xFFFFFFFF; // ECAM not available
+    let base = BUS_BASE[bus as usize].load(Ordering::Acquire);
+    if base == 0 {
+        return u32::MAX;
     }
-
-    let bus_range = ECAM_BUS_RANGE.load(Ordering::Acquire);
-    let start_bus = (bus_range & 0xFF) as u8;
-
-    let addr = virt_base
-        + ((bus - start_bus) as u64) * 256 * 1024  // 256 KiB per bus
-        + (device as u64) * 8 * 4096               // 4 KiB per function, 8 functions
-        + (function as u64) * 4096                  // 4 KiB per function
-        + (offset as u64);
-
-    unsafe { core::ptr::read_volatile(addr as *const u32) }
+    unsafe { core::ptr::read_volatile((base + off) as *const u32) }
 }
 
-/// Write to PCIe extended config space via ECAM.
 pub fn pcie_config_write32(bus: u8, device: u8, function: u8, offset: u16, value: u32) {
+    let Some(off) = ecam::offset(device, function, offset) else { return };
     if offset < 256 {
         pci_config_write32(bus, device, function, offset as u8, value);
         return;
     }
-
-    let virt_base = ECAM_VIRT_BASE.load(Ordering::Acquire);
-    if virt_base == 0 {
-        return;
-    }
-
-    let bus_range = ECAM_BUS_RANGE.load(Ordering::Acquire);
-    let start_bus = (bus_range & 0xFF) as u8;
-
-    let addr = virt_base
-        + ((bus - start_bus) as u64) * 256 * 1024
-        + (device as u64) * 8 * 4096
-        + (function as u64) * 4096
-        + (offset as u64);
-
-    unsafe {
-        core::ptr::write_volatile(addr as *mut u32, value);
+    let base = BUS_BASE[bus as usize].load(Ordering::Acquire);
+    if base != 0 {
+        unsafe { core::ptr::write_volatile((base + off) as *mut u32, value) }
     }
 }
 
-/// Check if ECAM is available.
 pub fn ecam_available() -> bool {
-    ECAM_VIRT_BASE.load(Ordering::Acquire) != 0
+    BUS_BASE.iter().any(|base| base.load(Ordering::Acquire) != 0)
 }

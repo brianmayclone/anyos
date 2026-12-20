@@ -72,9 +72,7 @@ pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::Acp
         arch::x86::smp::register_resched_ipi();
         arch::x86::syscall_msr::init_bsp();
 
-        for seg in &info.mcfg_segments {
-            drivers::pci_msi::set_ecam_base(seg.base_address, seg.start_bus, seg.end_bus);
-        }
+        drivers::pci_msi::init_ecam(&info.mcfg_segments);
     } else {
         serial_println!("  ACPI not found, using legacy PIC");
     }
