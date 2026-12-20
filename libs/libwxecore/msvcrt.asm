@@ -1340,3 +1340,66 @@ function GetCPInfo
     xor eax,eax
     ret
 endfunction
+
+; Dynamic TLS is unrelated to the PE loader's static TLS array at gs:58.
+; The kernel remains authoritative. Cache successful Win64 reads for low
+; indices in private TEB storage (900..cff). PEB c00..dff holds a generation
+; per slot so freeing a slot invalidates all threads, including when a later
+; allocation reuses its index. Unused TEB entries are initially zero.
+function TlsGetValue
+    mov r10d,ecx
+    cmp ecx,64
+    jae .slow
+    mov rax,[gs:0x60]
+    mov rdx,[rax+r10*8+0xc00]
+    inc rdx
+    cmp rdx,[gs:r10*8+0x900]
+    jne .miss
+    mov rax,[gs:r10*8+0xb00]
+    mov dword [gs:0x68],0
+    ret
+.miss:
+    mov [rsp+8],r10
+    mov [rsp+16],rdx
+    mov eax,0x277
+    syscall
+    cmp dword [gs:0x68],0
+    jne .done
+    mov r10,[rsp+8]
+    mov rdx,[rsp+16]
+    mov [gs:r10*8+0xb00],rax
+    mov [gs:r10*8+0x900],rdx
+.done:
+    ret
+.slow:
+    mov eax,0x277
+    syscall
+    ret
+endfunction
+
+function TlsSetValue
+    mov r10d,ecx
+    cmp ecx,64
+    jae .slow
+    mov qword [gs:r10*8+0x900],0
+.slow:
+    mov eax,0x278
+    syscall
+    ret
+endfunction
+
+function TlsFree
+    mov r10d,ecx
+    mov [rsp+8],r10
+    mov eax,0x276
+    syscall
+    test eax,eax
+    jz .done
+    mov r10,[rsp+8]
+    cmp r10d,64
+    jae .done
+    mov rdx,[gs:0x60]
+    lock inc qword [rdx+r10*8+0xc00]
+.done:
+    ret
+endfunction

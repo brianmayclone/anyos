@@ -203,6 +203,12 @@ void mainCRTStartup(void) {
     if (a == ~0u || b == ~0u || a == b || TlsGetValue(a) || !TlsSetValue(a, &slot)
         || TlsGetValue(a) != &slot || TlsGetValue(b) || !TlsFree(a) || !TlsFree(b))
         ExitProcess(11);
+    // Recycle a slot which still has a previous read in this thread.
+    if (TlsGetValue(a) || GetLastError() != 87 || TlsAlloc() != a ||
+        TlsGetValue(a) || GetLastError() || !TlsSetValue(a, &stage) ||
+        TlsGetValue(a) != &stage || TlsGetValue(a) != &stage ||
+        !TlsSetValue(a, 0) || TlsGetValue(a) || GetLastError() || !TlsFree(a))
+        ExitProcess(44);
     Handle event = CreateEventW(0, 0, 0, 0), copy = 0;
     if (!event || WaitForSingleObject(event, 0) != 258
         || !DuplicateHandle((Handle)-1, event, (Handle)-1, &copy, 0, 0, 2)
