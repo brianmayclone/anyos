@@ -53,7 +53,63 @@ static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
     return indexed(dc,a,1,NULL,i) && i[0] == w[0] && i[1] == w[1] && i[2] == w[2] &&
            !indexed(dc,0xffff,1,NULL,i) && !abc(dc,'B','A',w);
 }
-static int test_dw_file(D2Object *face) {
+typedef struct {
+    D2Object base;
+    unsigned refs, cursor;
+    D2Object *factory, *loader;
+    const void *key;
+    unsigned bytes;
+} DwTestLoader;
+static unsigned dw_test_add(DwTestLoader *it) { return ++it->refs; }
+static unsigned dw_test_drop(DwTestLoader *it) { return --it->refs; }
+static unsigned dw_test_move(DwTestLoader *it, int *more) {
+    *more = !it->cursor++;
+    return 0;
+}
+static unsigned dw_test_current(DwTestLoader *it, D2Object **file) {
+    return D2_FN(it->factory,8,unsigned,const void *,unsigned,D2Object *,D2Object **)
+        (it->factory,it->key,it->bytes,it->loader,file);
+}
+static unsigned dw_test_enum(DwTestLoader *loader, D2Object *factory, const unsigned *key,
+                             unsigned bytes, D2Object **out) {
+    static void *methods[] = {0,dw_test_add,dw_test_drop,dw_test_move,dw_test_current};
+    static DwTestLoader it;
+    if (it.refs || factory != loader->factory || bytes != 4 || *key != 123) return 0x80070057;
+    it.base.v = methods;
+    it.refs = 1;
+    it.cursor = 0;
+    it.factory = factory;
+    it.key = loader->key;
+    it.bytes = loader->bytes;
+    it.loader = loader->loader;
+    *out = &it.base;
+    return 0;
+}
+static int dw_test_custom(D2Object *factory, D2Object *loader, const void *key, unsigned bytes) {
+    static void *methods[] = {0,dw_test_add,dw_test_drop,dw_test_enum};
+    static DwTestLoader test;
+    test.base.v = methods;
+    test.refs = 1;
+    test.factory = factory;
+    test.loader = loader;
+    test.key = key;
+    test.bytes = bytes;
+    unsigned id = 123;
+    D2Object *fonts;
+    unsigned (*load)(D2Object *,D2Object *,const void *,unsigned,D2Object **) =
+        D2_FN(factory,4,unsigned,D2Object *,const void *,unsigned,D2Object **);
+    if (!load(factory,&test.base,&id,4,&fonts) ||
+        D2_FN(factory,5,unsigned,D2Object *)(factory,&test.base) || test.refs != 2 ||
+        !D2_FN(factory,5,unsigned,D2Object *)(factory,&test.base) || test.refs != 2 ||
+        !load(factory,&test.base,&id,4,&fonts) ||
+        D2_FN(factory,13,unsigned,D2Object *)(factory,loader) ||
+        load(factory,&test.base,&id,4,&fonts) || !fonts ||
+        D2_FN(fonts,3,unsigned)(fonts) != 1) return 0;
+    D2_DROP(fonts);
+    return !D2_FN(factory,14,unsigned,D2Object *)(factory,loader) &&
+           !D2_FN(factory,6,unsigned,D2Object *)(factory,&test.base) && test.refs == 1;
+}
+static int test_dw_file(D2Object *factory, D2Object *face) {
     const unsigned local_id[] = {0xb2d9f3ec,0x4a11c9fe,0x62d8eca2,0xa2c0f708};
     static const uint16_t expected[] = L"C:\\Windows\\Fonts\\wxe-sfpro.ttf";
     uint16_t path[64];
@@ -88,6 +144,7 @@ static int test_dw_file(D2Object *face) {
         data[0] || data[1] != 1 || data[2] || data[3]) return 0;
     D2_FN(stream,4,void,void *)(stream,ctx);
     D2_DROP(stream);
+    if (!dw_test_custom(factory,loader,key,bytes)) return 0;
     D2_DROP(local);
     D2_DROP(loader);
     D2_DROP(file);
@@ -143,7 +200,7 @@ static int test_dwrite_services(D2Object *f) {
         D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
         D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
         D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face)) return 0;
-    if (!test_dw_file(face)) return 0;
+    if (!test_dw_file(f,face)) return 0;
     const unsigned chars[] = {'A',0x110000};
     uint16_t ids[2];
     int glyph[7];

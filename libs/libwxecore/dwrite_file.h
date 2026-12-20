@@ -5,6 +5,7 @@ static const Guid dw_file_id = {0x739d886a,0xcef5,0x47dc,{0x87,0x69,0x1a,0x8b,0x
 static const Guid dw_loader_id = {0x727cad4e,0xd6af,0x4c9e,{0x8a,0x08,0xd6,0x95,0xb1,0x1c,0xaa,0x49}};
 static const Guid dw_local_id = {0xb2d9f3ec,0xc9fe,0x4a11,{0xa2,0xec,0xd8,0x62,0x08,0xf7,0xc0,0xa2}};
 static const Guid dw_stream_id = {0x6d4865fe,0x0ab8,0x4d91,{0x8f,0x62,0x5d,0xd6,0xbe,0x34,0xa3,0xe0}};
+static const void *const dw_custom_methods[6];
 static const void *const dw_file_methods[6], *const dw_loader_methods[7], *const dw_stream_methods[7];
 static Object dw_file = {dw_file_methods, 1, NULL};
 static Object dw_loader = {dw_loader_methods, 1, NULL};
@@ -16,7 +17,7 @@ static Hr dw_file_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
-    if (same(iid, &unknown) || (o == &dw_file && same(iid, &dw_file_id)) ||
+    if (same(iid, &unknown) || ((o == &dw_file || o->methods == dw_custom_methods) && same(iid, &dw_file_id)) ||
         (o == &dw_loader && (same(iid, &dw_loader_id) || same(iid, &dw_local_id))) ||
         (o == &dw_stream && same(iid, &dw_stream_id))) return dw_return_object(o, out);
     return NO_INTERFACE;

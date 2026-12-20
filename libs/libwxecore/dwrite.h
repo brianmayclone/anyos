@@ -25,6 +25,7 @@ typedef struct {
 } DwFormat;
 static Hr dw_unsupported(void) { return 0x80004001; }
 #include "dwrite_fonts.h"
+#include "dwrite_custom.h"
 static int dw_factory_interface(const Guid *iid) {
     static const Guid versions[] = {
         {0x30572f99,0xdac6,0x41db,{0xa1,0x6e,0x04,0x86,0x30,0x7e,0x60,0x6a}},
@@ -214,8 +215,9 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
 #include "dwrite_inline.h"
 #define DW_U dw_unsupported
 static const void *const dw_factory[] = {
-    dw_query, retain, release, dw_system_fonts, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
-    dw_default_params, dw_monitor_params, dw_custom_params, DW_U, DW_U,
+    dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
+    DW_U, dw_reference, DW_U,
+    dw_default_params, dw_monitor_params, dw_custom_params, dw_add_file, dw_remove_file,
     dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, DW_U, DW_U,
     // Factory1, Factory2 and Factory3 append methods to the base ABI.
     DW_U, DW_U,
@@ -230,12 +232,12 @@ __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, voi
     if (!iid || mode > 1) return BAD_ARG;
     if (!dw_factory_interface(iid) && !same(iid, &unknown)) return NO_INTERFACE;
     // Keep a single permanent process reference for the shared factory.
-    static Object shared = { dw_factory, 1, NULL };
+    static DwRegistry shared = { .base = { dw_factory, 1, NULL } };
     if (!mode) {
-        retain(&shared);
+        retain(&shared.base);
         *out = &shared;
     } else {
-        *out = create(NULL, dw_factory, sizeof(Object));
+        *out = create(NULL, dw_factory, sizeof(DwRegistry));
     }
     return *out ? 0 : NO_MEMORY;
 }

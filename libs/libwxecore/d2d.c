@@ -219,9 +219,11 @@ static Hr begin_wic(Target *t) {
 }
 
 static void release_registry(Factory *);
+static void dw_cleanup(Object *o);
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
+    dw_cleanup(o);
     Factory *f = o->owner;
     if (o->methods == window_methods || o->methods == dc_methods || o->methods == wic_methods ||
         o->methods == surface_methods || o->methods == context_methods) {
