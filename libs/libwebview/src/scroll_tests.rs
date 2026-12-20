@@ -501,3 +501,16 @@ fn later_nested_dialog_paints_and_hits_above_equal_backdrop() {
     let id = view.hit_test_node_viewport(30, 30, 0).unwrap();
     assert_eq!(view.dom().unwrap().attr(id, "id"), Some("panel"));
 }
+
+#[test]
+fn only_visible_full_viewport_modal_owns_the_outer_scroll_area() {
+    for (extra, locked) in [("", true), ("opacity:0", false), ("width:100px", false),
+        ("visibility:hidden", false), ("position:absolute", false)] {
+        let mut view = WebView::new(480, 240);
+        view.set_html_no_js(&alloc::format!(r#"<body style="margin:0">
+            <div style="height:1500px"></div>
+            <div role="dialog" aria-modal="true" style="position:fixed;top:0;left:0;width:100%;height:100%;{extra}">
+              <iframe></iframe></div></body>"#));
+        assert_eq!(view.total_height() <= 240, locked, "{extra}");
+    }
+}

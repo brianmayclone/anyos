@@ -20,6 +20,7 @@ pub(crate) struct LiveFrame {
     // timer callbacks or pixel updates) invalidate synchronous layout reuse.
     page: Box<WebView>,
     isolated: bool,
+    scroll_y: i32,
     owner_origin: String,
     document: JsValue,
     target: JsValue,
@@ -352,6 +353,7 @@ impl WebView {
         let mut frame = LiveFrame {
             page: child,
             isolated: false,
+            scroll_y: 0,
             owner_origin: String::new(),
             document: document.clone(),
             target: target.clone(),
@@ -486,8 +488,9 @@ impl LiveFrame {
             view.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
             core::mem::swap(&mut view.images, &mut self.page.images);
         } else {
-            self.page.render_viewport_at(0);
-            self.page.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, 0);
+            self.scroll_y = self.scroll_y.clamp(0, (self.page.total_height() - h as i32).max(0));
+            self.page.render_viewport_at(self.scroll_y);
+            self.page.snapshot_viewport_pixels(&mut pixels, w as usize, h as usize, self.scroll_y);
         }
         self.prepared = ImageEntry::prepare(crate::iframe_snapshot_key(id), pixels, w, h);
         self.dirty = false;

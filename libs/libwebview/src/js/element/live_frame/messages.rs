@@ -193,8 +193,15 @@ impl WebView {
 
     pub(crate) fn dispatch_frame_scroll(&mut self, id: usize, x: i32, y: i32, pixels: i32) -> bool {
         let Some((frame, x, y)) = self.frame_at(id, x, y) else { return false };
-        if !frame.page.scroll_overflow_at(x, y, pixels) {
-            return false;
+        // Scroll the innermost overflow area first, then the frame's own
+        // document. The parent viewport remains independent of both.
+        if !frame.page.scroll_overflow_at(x, y.saturating_add(frame.scroll_y), pixels) {
+            let limit = (frame.page.total_height() - frame.page.viewport_height as i32).max(0);
+            let next = frame.scroll_y.saturating_add(pixels).clamp(0, limit);
+            if next == frame.scroll_y {
+                return false;
+            }
+            frame.scroll_y = next;
         }
         frame.dirty = true;
         self.update_child_pixels();
@@ -203,7 +210,7 @@ impl WebView {
 
     pub(crate) fn dispatch_frame_click(&mut self, id: usize, x: i32, y: i32) -> bool {
         let Some((frame, x, y)) = self.frame_at(id, x, y) else { return false };
-        frame.page.dispatch_click_at_viewport(x, y, 0);
+        frame.page.dispatch_click_at_viewport(x, y, frame.scroll_y);
         frame.dirty = true;
         self.update_child_pixels();
         true
@@ -228,6 +235,7 @@ impl WebView {
         let frame = LiveFrame {
             page: child,
             isolated: true,
+            scroll_y: 0,
             owner_origin: js::extract_origin(&self.current_url),
             document: target.get_property("contentDocument"),
             target,
@@ -351,4 +359,68 @@ fn frame_resize_reports_new_dimensions_after_layout() {
     child.resize(900, 547);
     child.run_timers_with_budget(16, 8);
     assert_eq!(child.js_runtime.engine.vm().get_global("calls").to_number(), 1.0);
+}
+
+#[test]
+fn scrolled_frame_choice_reaches_only_the_owners_cookie_queue() {
+    let (mut owner, id) = super::tests::parent();
+    owner.eval_js_for_devtools(
+        "f.onload=null; window.addEventListener('message',e=>{
+            if(e.origin==='https://other.test' && e.data==='optional-off')
+                document.cookie='optional=off; Path=/';
+        });",
+    );
+    owner.relayout();
+    let mut child = WebView::new_headless(300, 150);
+    let url = "https://other.test/input.html";
+    child.set_url(url);
+    child.set_html_dom_only(r#"<body style="margin:0">
+        <div style="overflow:auto;width:150px;height:80px">
+          <div style="height:140px"></div>
+          <button id="choice" style="display:block;width:120px;height:40px">Decline</button>
+        </div></body>"#);
+    child.enable_frame_messaging();
+    child.execute_js(&[String::from(
+        "document.getElementById('choice').addEventListener('click',()=>parent.postMessage('optional-off','https://site.test'))",
+    )]);
+    child.relayout();
+    assert!(owner.complete_frame_navigation(id, "input.html", url, Box::new(child)));
+    let (x, y, _, _) = owner.node_bounds(id).unwrap();
+    assert!(owner.scroll_overflow_at(x + 25, y + 60, 120));
+    owner.dispatch_click_at_viewport(x + 25, y + 60, 0);
+    for _ in 0..4 {
+        owner.run_timers_with_budget(16, 8);
+    }
+    assert!(owner.js_runtime.take_mutations().iter().any(|m| {
+        matches!(m, js::DomMutation::SetCookie { value } if value == "optional=off; Path=/")
+    }));
+}
+
+#[test]
+fn frame_document_scroll_reaches_below_fold_button() {
+    let (mut owner, id) = super::tests::parent();
+    owner.eval_js_for_devtools(
+        "f.onload=null; window.addEventListener('message',e=>{globalThis.choice=e.data;});",
+    );
+    owner.relayout();
+    let mut child = WebView::new_headless(300, 150);
+    let url = "https://other.test/input.html";
+    child.set_url(url);
+    child.set_html_dom_only(r#"<body style="margin:0">
+        <div style="height:300px"></div>
+        <button id="manage" style="display:block;width:120px;height:40px">Settings</button>
+        </body>"#);
+    child.enable_frame_messaging();
+    child.execute_js(&[String::from(
+        "document.getElementById('manage').addEventListener('click',()=>parent.postMessage('settings','https://site.test'))",
+    )]);
+    child.relayout();
+    assert!(owner.complete_frame_navigation(id, "input.html", url, Box::new(child)));
+    let (x, y, _, h) = owner.node_bounds(id).unwrap();
+    assert!(owner.scroll_overflow_at(x + 25, y + 60, 500));
+    owner.dispatch_click_at_viewport(x + 25, y + h - 20, 0);
+    for _ in 0..4 {
+        owner.run_timers_with_budget(16, 8);
+    }
+    assert_eq!(owner.js_runtime.engine.vm().get_global("choice").to_js_string(), "settings");
 }

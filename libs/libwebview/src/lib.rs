@@ -6618,6 +6618,26 @@ fn viewport_style<'a>(dom: &dom::Dom, styles: &'a [style::ComputedStyle]) -> Opt
     }).or_else(|| dom.find_body().and_then(|id| styles.get(id)))
 }
 
+// A full-viewport fixed modal owns wheel input. Keep the outer native
+// ScrollView stationary so it forwards wheel events to the modal canvas.
+// A smaller, hidden or non-modal overlay must not disable page scrolling.
+fn viewport_modal(dom: &dom::Dom, bx: &LayoutBox, width: i32, height: i32) -> bool {
+    if !bx.subtree_has_viewport_positioned || bx.opacity == 0 {
+        return false;
+    }
+    if bx.is_fixed && !bx.visibility_hidden && bx.x <= 0 && bx.y <= 0
+        && bx.x.saturating_add(bx.width) >= width && bx.y.saturating_add(bx.height) >= height
+        && bx.node_id.is_some_and(|id| {
+            dom.attr(id, "aria-modal").is_some_and(|s| s.eq_ignore_ascii_case("true"))
+                && (dom.tag(id) == Some(dom::Tag::Dialog)
+                    || matches!(dom.attr(id, "role"), Some("dialog" | "alertdialog")))
+        })
+    {
+        return true;
+    }
+    bx.children.iter().any(|child| viewport_modal(dom, child, width, height))
+}
+
 fn document_height(
     dom: &dom::Dom,
     styles: &[style::ComputedStyle],
@@ -6625,7 +6645,9 @@ fn document_height(
     viewport_height: u32,
 ) -> i32 {
     use style::OverflowVal;
-    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden)) {
+    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden))
+        || viewport_modal(dom, root, root.width, viewport_height as i32)
+    {
         return viewport_height.max(1) as i32;
     }
     calc_total_height(root)
@@ -6652,6 +6674,11 @@ fn calc_total_height(root: &LayoutBox) -> i32 {
 fn child_total_height(bx: &LayoutBox, parent_y: i32) -> i32 {
     let abs_y = parent_y + bx.y;
     let bottom = abs_y + bx.height;
+    // Clipped descendants belong to the nested scroll area. Counting
+    // them again makes the outer document move at the inner boundary.
+    if bx.overflow_hidden {
+        return bottom;
+    }
     let mut max = bottom;
     for child in &bx.children {
         if child.is_fixed {
