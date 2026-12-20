@@ -3151,16 +3151,10 @@ impl Compiler {
         // Restore strict mode state
         self.is_strict = prev_strict;
 
-        if is_async {
-            // Async functions: wrap implicit return undefined in Promise.resolve().
-            self.emit(Op::LoadUndefined);
-            self.emit(Op::Await);
-            self.emit(Op::Return);
-        } else {
-            // Implicit return undefined
-            self.emit(Op::LoadUndefined);
-            self.emit(Op::Return);
-        }
+        // Return already wraps async results in a promise. An implicit
+        // return must not create an extra await checkpoint.
+        self.emit(Op::LoadUndefined);
+        self.emit(Op::Return);
 
         let func_scope = self.scopes.pop().unwrap();
         let mut func_chunk = func_scope.chunk;

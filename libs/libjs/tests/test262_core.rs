@@ -2669,7 +2669,7 @@ fn async_promise_all_settled() {
 #[test]
 fn async_await_resolved_promise() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         async function run() {
@@ -2678,7 +2678,9 @@ fn async_await_resolved_promise() {
         }
         run();
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "got:42"
     );
@@ -2687,7 +2689,7 @@ fn async_await_resolved_promise() {
 #[test]
 fn async_await_chain() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = [];
         async function step(n) {
@@ -2701,7 +2703,9 @@ fn async_await_chain() {
         }
         run();
         out.join(",")
-    "#
+    "#,
+            "out.join(',')",
+            "",
         ),
         "6,12"
     );
@@ -2710,7 +2714,7 @@ fn async_await_chain() {
 #[test]
 fn async_await_rejected_promise_try_catch() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         async function run() {
@@ -2723,7 +2727,9 @@ fn async_await_rejected_promise_try_catch() {
         }
         run();
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "caught:boom"
     );
@@ -2868,7 +2874,7 @@ fn async_promise_constructor_with_async_resolve() {
 #[test]
 fn async_multiple_awaits() {
     assert_eq!(
-        eval_str(
+        promise_result(
             r#"
         var out = "pending";
         async function fetchA() { return "A"; }
@@ -2880,7 +2886,9 @@ fn async_multiple_awaits() {
         }
         main();
         out
-    "#
+    "#,
+            "out",
+            "pending",
         ),
         "AB"
     );

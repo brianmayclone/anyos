@@ -299,7 +299,8 @@ pub struct Vm {
     /// Needed because native built-ins like `String` are callable both as
     /// functions and constructors, so `current_this` alone is not enough.
     pub native_constructor_depth: usize,
-    async_continuations: Vec<Option<AsyncContinuation>>,
+    async_continuations: BTreeMap<usize, AsyncContinuation>,
+    next_continuation_id: usize,
 }
 
 impl Vm {
@@ -393,7 +394,8 @@ impl Vm {
             module_sources: BTreeMap::new(),
             module_base_stack: Vec::new(),
             native_constructor_depth: 0,
-            async_continuations: Vec::new(),
+            async_continuations: BTreeMap::new(),
+            next_continuation_id: 0,
         };
         vm.init_prototypes();
         vm.init_globals();
@@ -451,21 +453,19 @@ impl Vm {
         try_handlers: Vec<TryHandler>,
         target_promise: JsValue,
     ) -> usize {
-        let id = self.async_continuations.len();
-        self.async_continuations.push(Some(AsyncContinuation {
+        let id = self.next_continuation_id;
+        self.next_continuation_id = id.wrapping_add(1);
+        self.async_continuations.insert(id, AsyncContinuation {
             frame,
             stack_snapshot,
             try_handlers,
             target_promise,
-        }));
+        });
         id
     }
 
     fn resume_async_continuation(&mut self, id: usize, value: JsValue, rejected: bool) {
-        let Some(slot) = self.async_continuations.get_mut(id) else {
-            return;
-        };
-        let Some(mut cont) = slot.take() else {
+        let Some(mut cont) = self.async_continuations.remove(&id) else {
             return;
         };
 
@@ -3850,127 +3850,51 @@ impl Vm {
 
                 // ── Async ──
                 Op::Await => {
-                    // Await: if the value is a promise, drain microtasks until
-                    // it settles (or a safety limit is hit).  This implements
-                    // the ECMAScript AwaitExpression semantics for our
-                    // single-threaded VM: microtasks queued by the promise
-                    // executor or `.then` chains are processed, which may
-                    // resolve the awaited promise.
-                    let mut val = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let is_internal_promise = matches!(
-                        &val,
-                        JsValue::Object(obj)
-                            if obj.borrow().internal_tag.as_deref() == Some("__promise__")
-                    );
-                    if !is_internal_promise
-                        && matches!(
-                            &val,
-                            JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)
-                        )
-                        && self.get_property_with_proto(&val, "then").is_function()
-                    {
-                        val = native_promise::promise_resolve(self, &[val.clone()]);
-                    }
-                    if let JsValue::Object(ref obj) = val {
-                        let is_promise =
-                            obj.borrow().internal_tag.as_deref() == Some("__promise__");
-                        if is_promise {
-                            // Drain microtasks — this may settle the promise.
-                            self.drain_microtasks();
-
-                            // Also run a few timer ticks for promises that
-                            // resolve via setTimeout(resolve, 0) patterns.
-                            let mut await_rounds = 0u32;
-                            while obj.borrow().get("__state").to_js_string() == "pending"
-                                && await_rounds < 100
-                            {
-                                let fired = self.event_loop.tick(1);
-                                if fired.is_empty() {
-                                    break; // No timers can advance this further
-                                }
-                                for task in fired {
-                                    self.call_value(&task.callback, &task.args, JsValue::Undefined);
-                                }
-                                self.drain_microtasks();
-                                await_rounds += 1;
-                            }
-
-                            let state = obj.borrow().get("__state").to_js_string();
-                            if state == "fulfilled" {
-                                let resolved = obj.borrow().get("__value");
-                                self.stack.push(resolved);
-                            } else if state == "rejected" {
-                                let reason = obj.borrow().get("__value");
-                                if !self.handle_exception(reason) {
-                                    return JsValue::Undefined;
-                                }
-                            } else {
-                                // Suspend async functions at real asynchronous
-                                // boundaries. Continuing with `undefined` here
-                                // corrupts modern promise-heavy apps: `await`
-                                // would skip iframe loads, timers, fetches, and
-                                // benchmark/test state machines.
-                                let current_frame_is_async = self
-                                    .frames
-                                    .last()
-                                    .map(|frame| frame.chunk.is_async)
-                                    .unwrap_or(false);
-                                if current_frame_is_async {
-                                    let target_promise = native_promise::make_pending_promise(self);
-                                    let Some(mut frame) = self.frames.pop() else {
-                                        self.stack.push(JsValue::Undefined);
-                                        continue;
-                                    };
-                                    let original_stack_base = frame.stack_base;
-                                    frame.stack_base = 0;
-                                    let stack_snapshot = if original_stack_base <= self.stack.len()
-                                    {
-                                        self.stack.split_off(original_stack_base)
-                                    } else {
-                                        Vec::new()
-                                    };
-                                    let continuation_id = self.register_async_continuation(
-                                        frame,
-                                        stack_snapshot,
-                                        self.try_handlers.clone(),
-                                        target_promise.clone(),
-                                    );
-                                    let id_arg = JsValue::Number(continuation_id as f64);
-                                    let on_fulfilled = Self::make_bound_native_callback(
-                                        "__async_await_fulfill__",
-                                        async_await_fulfill_runner,
-                                        vec![id_arg.clone()],
-                                    );
-                                    let on_rejected = Self::make_bound_native_callback(
-                                        "__async_await_reject__",
-                                        async_await_reject_runner,
-                                        vec![id_arg],
-                                    );
-                                    let then_fn = self.get_property_with_proto(&val, "then");
-                                    if then_fn.is_function() {
-                                        let _ = self.call_value(
-                                            &then_fn,
-                                            &[on_fulfilled, on_rejected],
-                                            val.clone(),
-                                        );
-                                    }
-                                    self.stack.push(target_promise.clone());
-                                    if self.frames.is_empty()
-                                        || self.frames.len() <= self.run_target_depth
-                                    {
-                                        return target_promise;
-                                    }
-                                } else {
-                                    self.stack.push(JsValue::Undefined);
-                                }
-                            }
+                    let value = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let promise = native_promise::promise_resolve(self, &[value]);
+                    // The script runner has no asynchronous module evaluation
+                    // record. Preserve its direct result for settled top-level
+                    // expressions without running arbitrary jobs in this frame.
+                    if !self.frames[frame_idx].chunk.is_async {
+                        let value = promise.get_property("__value");
+                        if promise.get_property("__state").to_js_string() == "rejected" {
+                            self.pending_exception = Some(value);
                         } else {
-                            self.stack.push(val);
+                            self.stack.push(value);
                         }
-                    } else {
-                        // Non-object value — pass through unchanged.
-                        self.stack.push(val);
+                        continue;
                     }
+
+                    // Even an already-fulfilled promise resumes in a later job.
+                    // Running sibling jobs here recursively enters the renderer
+                    // and can exhaust the call stack on a flat list of items.
+                    let target = native_promise::make_pending_promise(self);
+                    let mut frame = self.frames.pop().unwrap();
+                    let stack = self.stack.split_off(frame.stack_base);
+                    let base = self.try_handlers.partition_point(|h| h.frame_depth <= frame_idx);
+                    let mut handlers = self.try_handlers.split_off(base);
+                    for handler in &mut handlers {
+                        handler.frame_depth = 1;
+                        handler.stack_depth -= frame.stack_base;
+                    }
+                    frame.stack_base = 0;
+                    let id = self.register_async_continuation(frame, stack, handlers, target.clone());
+                    let id = JsValue::Number(id as f64);
+                    let fulfilled = Self::make_bound_native_callback(
+                        "__async_await_fulfill__", async_await_fulfill_runner, vec![id.clone()],
+                    );
+                    let rejected = Self::make_bound_native_callback(
+                        "__async_await_reject__", async_await_reject_runner, vec![id],
+                    );
+                    // Await uses the internal reaction operation, independent
+                    // of user changes to Promise.prototype.then.
+                    let saved_this = core::mem::replace(&mut self.current_this, promise);
+                    native_promise::promise_then(self, &[fulfilled, rejected]);
+                    self.current_this = saved_this;
+                    if self.frames.len() <= self.run_target_depth {
+                        return target;
+                    }
+                    self.stack.push(target);
                 }
 
                 Op::Yield | Op::YieldDelegate => {

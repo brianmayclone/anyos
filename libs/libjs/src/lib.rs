@@ -1191,7 +1191,7 @@ mod tests {
              run(); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "7");
+        assert_eq!(result.to_js_string(), "pending");
         let result = engine.eval("seen");
         assert_eq!(result.to_js_string(), "7");
     }
@@ -1249,7 +1249,7 @@ mod tests {
              run(); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "11");
+        assert_eq!(result.to_js_string(), "pending");
         let result = engine.eval("seen");
         assert_eq!(result.to_js_string(), "11");
     }
@@ -1306,7 +1306,83 @@ mod tests {
              run(); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "13");
+        assert_eq!(result.to_js_string(), "pending");
+        assert_eq!(engine.eval("seen").to_js_string(), "13");
+    }
+
+    #[test]
+    fn await_defers_even_settled_values_without_reentering_siblings() {
+        let mut engine = JsEngine::new();
+        let initial = engine.eval(r#"
+            var trace = '', depth = 0, peak = 0;
+            async function render(n) {
+                depth++;
+                peak = Math.max(peak, depth);
+                if (n) Promise.resolve().then(() => render(n - 1));
+                trace += 'a';
+                const value = await Promise.resolve(n);
+                trace += 'b';
+                return value;
+            }
+            function mount(n) {
+                render(n);
+                depth--;
+            }
+            async function plain() { trace += 'x'; await 0; trace += 'y'; }
+            plain();
+            mount(1);
+            trace += 'z';
+            trace
+        "#);
+        assert_eq!(initial.to_js_string(), "xaz");
+        assert_eq!(engine.eval("trace + '/' + peak").to_js_string(), "xazyabb/1");
+    }
+
+    #[test]
+    fn await_preserves_nested_catches_without_capturing_caller() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = '';
+            async function child() {
+                try { await 1; await Promise.reject('child'); }
+                catch (e) { trace += e; }
+            }
+            try { child(); throw 'caller'; } catch (e) { trace += e; }
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "callerchild");
+    }
+
+    #[test]
+    fn await_never_advances_timers_or_calls_an_overridden_then() {
+        let mut engine = JsEngine::new();
+        let initial = engine.eval(r#"
+            var trace = '';
+            const value = Promise.resolve('ready');
+            value.then = function() { trace += 'wrong'; };
+            async function run() {
+                trace += await value;
+                const delayed = new Promise(resolve => setTimeout(() => resolve('timer'), 5));
+                trace += await delayed;
+            }
+            run();
+            trace
+        "#);
+        assert_eq!(initial.to_js_string(), "");
+        assert_eq!(engine.eval("trace").to_js_string(), "ready");
+        engine.vm().tick(5);
+        assert_eq!(engine.eval("trace").to_js_string(), "readytimer");
+    }
+
+    #[test]
+    fn implicit_async_return_settles_without_an_extra_await() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = '';
+            async function empty() {}
+            empty().then(() => trace += 'a');
+            Promise.resolve().then(() => trace += 'b');
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "ab");
     }
 
     #[test]
@@ -1692,7 +1768,7 @@ mod tests {
              Sr(); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "function");
+        assert_eq!(result.to_js_string(), "pending");
         let result = engine.eval("seen");
         assert_eq!(result.to_js_string(), "function");
     }
@@ -1735,7 +1811,7 @@ mod tests {
              Ga(hook, { marker: 'called' }, ctx => ctx).catch(err => { seen = err.message; }); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "ok");
+        assert_eq!(result.to_js_string(), "called");
         let result = engine.eval("seen");
         assert_eq!(result.to_js_string(), "ok");
     }
@@ -1828,7 +1904,7 @@ mod tests {
              run().catch(function(err) { seen = err.message; }); \
              seen",
         );
-        assert_eq!(result.to_js_string(), "true|1|undefined");
+        assert_eq!(result.to_js_string(), "called");
         let result = engine.eval("seen");
         assert_eq!(result.to_js_string(), "true|1|undefined");
     }
