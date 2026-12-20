@@ -114,6 +114,13 @@ pub struct Controls {
 }
 
 impl Controls {
+    // Native edit widgets handle their own input. Registered child HWNDs
+    // receive key messages through the PE message queue.
+    pub fn focused_window(&self) -> u32 {
+        self.children.iter().find(|c| c.hwnd == self.focus && c.kind == CUSTOM_CHILD)
+            .map_or(0, |c| c.hwnd)
+    }
+
     pub fn new(parent: u32, title: &str, scale: u32, control_base: u32) -> Self {
         Self {
             scale,

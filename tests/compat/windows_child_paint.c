@@ -49,6 +49,30 @@ API int GetDeviceCaps(H, int);
 API int InvalidateRect(H, const int *, int);
 API int PeekMessageW(void *, H, U, U, U);
 API H DispatchMessageW(const void *);
+#ifdef TEST_KEYBOARD
+API int TranslateMessage(const void *);
+// Send a single A key after the green child appears. The native key
+// and translated character must stay with the moved window. Send A again
+// after it is destroyed to verify routing returns to the root.
+static void key_probe(H expected) {
+    U seen = 0;
+    for (U attempts = 0; attempts < 800 && seen != 7; ++attempts) {
+        H message[6];
+        if (!PeekMessageW(message, 0, 0x100, 0x102, 1)) {
+            Sleep(10);
+            continue;
+        }
+        if (message[0] != expected) ExitProcess(29);
+        if (message[1] == 0x100 && message[2] == 'A') {
+            seen |= 1;
+            if (!TranslateMessage(message)) ExitProcess(30);
+        }
+        if (message[1] == 0x101 && message[2] == 'A') seen |= 2;
+        if (message[1] == 0x102 && message[2] == 'a') seen |= 4;
+    }
+    if (seen != 7) ExitProcess(31);
+}
+#endif
 API H BeginPaint(H, void *);
 API int EndPaint(H, const void *);
 API H CreateSolidBrush(U);
@@ -217,9 +241,16 @@ void mainCRTStartup(void) {
     H green = CreateSolidBrush(0xff00);
     if (!dc || !green || !FillRect(dc, parent_rect, green) || !DeleteObject(green) ||
         !ReleaseDC(replacement, dc)) ExitProcess(27);
+#ifdef TEST_KEYBOARD
+    key_probe(replacement);
+#else
     Sleep(2000);
+#endif
     if (!DestroyWindow(panel) || GetParent(replacement) || GetFocus() == replacement ||
         GetDC(replacement)) ExitProcess(28);
+#ifdef TEST_KEYBOARD
+    key_probe(root);
+#endif
     DestroyWindow(root);
     ExitProcess(0);
 }

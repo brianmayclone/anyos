@@ -16,9 +16,11 @@ imports kernel32 GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProc
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
     AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
-    ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW DispatchMessageW BeginPaint EndPaint FillRect
+    ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW TranslateMessage DispatchMessageW BeginPaint EndPaint FillRect
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject
-clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+extra=()
+if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi
+clang "${extra[@]}" --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_child_paint.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
     "$work/test.obj" "$work"/*.lib

@@ -37,8 +37,8 @@ pub(super) struct WindowState {
     session_watch: bool,
     clipboard_seen: Option<u32>,
     pointers: Option<pointer_devices::Watch>,
-    key: Option<(u32, u32, u32)>,
-    pending_char: Option<u32>,
+    key: Option<(u32, u32, u32, u32)>,
+    pending_char: Option<(u32, u32)>,
     staged_paint: bool,
     last_polled: bool,
     modifiers: u32,
@@ -1371,12 +1371,22 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
     // PE32 and blocking callers consume the event immediately.
     let stage = !consume
         && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
+    let mut target = s.shm;
+    let registered_child = |hwnd: u32| {
+        hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && desktop(pd, |d| d.children.iter().any(|c| c.hwnd == hwnd && c.owner == s.owner))
+                .unwrap_or(false)
+    };
     let (message, w, l) = loop {
         if let Some(code) = s.quit {
             break (0x12, code, 0);
         }
-        if let Some(ch) = s.pending_char {
+        if let Some((ch, hwnd)) = s.pending_char {
             state(pd, s.shm, |s| s.pending_char = None);
+            if hwnd != s.shm && !registered_child(hwnd) {
+                return 2;
+            }
+            target = hwnd;
             break (WM_CHAR, ch, 1);
         }
         if s.close_sent {
@@ -1388,7 +1398,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             return u32::MAX as u64;
         }
         let surface = unsafe { &*(s.address as *const Surface) };
-        if let Some((message, w, l)) = surface.pop() {
+        if let Some((hwnd, message, w, l)) = surface.pop_target() {
             if message == NATIVE_RESIZE {
                 let (width, height) = (l & 0xffff, l >> 16);
                 if !surface_size(width, height).is_some_and(|len| len <= s.capacity) {
@@ -1402,6 +1412,12 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
                 record_input(pd);
+            }
+            if matches!(message, WM_KEYDOWN | WM_KEYUP) && hwnd != 0 {
+                if !registered_child(hwnd) {
+                    continue;
+                }
+                target = hwnd;
             }
             if message == WM_KEYDOWN {
                 // Check *at dequeue*. The user may already have pressed
@@ -1424,7 +1440,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     continue;
                 }
                 state(pd, s.shm, |s| {
-                    s.key = Some((w & 0xffff, l, flags));
+                    s.key = Some((w & 0xffff, l, flags, target));
                     s.modifiers = flags;
                 });
                 break (message, w & 0xffff, 1);
@@ -1496,7 +1512,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
         }
         crate::syscall::handlers::sys_sleep(5);
     };
-    let result = copy_message(ptr, s.shm, message, w, l);
+    let result = copy_message(ptr, target, message, w, l);
     if result == 1 && stage && message == WM_PAINT {
         state(pd, s.shm, |window| window.staged_paint = true);
     }
@@ -2331,11 +2347,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         WINDOW_DPI if arg == s.shm as u64 => s.metrics((0, 0)).dpi as u64,
         TRANSLATE_ACCEL if arg == s.shm as u64 => {
-            let Some((vk, _, flags)) = s.key else {
+            let Some((vk, _, flags, hwnd)) = s.key else {
                 return 0;
             };
             let msg = regs.r8;
-            if read_user_u64(msg) != Some(arg)
+            if read_user_u64(msg) != Some(hwnd as u64)
                 || msg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
                 || msg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
@@ -2348,12 +2364,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             (1 << 16) | command as u64
         }
         TRANSLATE => {
-            let Some((vk, ch, _)) = s.key else {
+            let Some((vk, ch, _, hwnd)) = s.key else {
                 return 0;
             };
             if ch == 0
                 || ch > 0xffff
-                || read_user_u64(arg) != Some(s.shm as u64)
+                || read_user_u64(arg) != Some(hwnd as u64)
                 || arg.checked_add(8).and_then(read_user_u32) != Some(WM_KEYDOWN)
                 || arg.checked_add(16).and_then(read_user_u32) != Some(vk)
             {
@@ -2361,7 +2377,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             state(pd, s.shm, |s| {
                 s.key = None;
-                s.pending_char = Some(ch);
+                s.pending_char = Some((ch, hwnd));
             });
             1
         }

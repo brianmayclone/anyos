@@ -116,7 +116,7 @@ pub fn run(args: &str) {
     canvas.on_mouse_move(move |x, y| {
         surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
     });
-    let key_event = move |k: &ui::KeyEvent, down: bool| {
+    let key_event = move |k: &ui::KeyEvent, down: bool, target: u32| {
         surface.keys.update(0x10, k.shift());
         surface.keys.update(0x11, k.ctrl());
         surface.keys.update(0x12, k.alt());
@@ -155,9 +155,9 @@ pub fn run(args: &str) {
         // current state after a delayed dequeue loses short key chords.
         let flags = (k.shift() as u32) << 2 | (k.ctrl() as u32) << 3 | (k.alt() as u32) << 4;
         if down {
-            surface.push(WM_KEYDOWN, vk | (flags << 16), ch);
+            surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
         } else {
-            surface.push(WM_KEYUP, vk, 0xc0000001);
+            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
         }
     };
     let shortcuts = controls.clone();
@@ -169,9 +169,12 @@ pub fn run(args: &str) {
                 }
             }
         }
-        key_event(k, true);
+        key_event(k, true, shortcuts.try_borrow().map_or(0, |c| c.focused_window()));
     });
-    win.on_key_up(move |k| key_event(k, false));
+    let releases = controls.clone();
+    win.on_key_up(move |k| {
+        key_event(k, false, releases.try_borrow().map_or(0, |c| c.focused_window()));
+    });
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);
     });
