@@ -75,7 +75,8 @@ const PACKAGES: &[Package] = &[
         launcher: "claude-desktop",
         dependencies: "libgtk-3-0 libnotify4 libnss3 xdg-utils libatspi2.0-0 libdrm2 libgbm1 \
             libxcb-dri3-0 libsecret-1-0 libglib2.0-bin libc6 libxtst6 libuuid1 libpipewire-0.3-0 \
-            xdg-desktop-portal xdg-desktop-portal-gtk libasound2 libx11-xcb1",
+            xdg-desktop-portal xdg-desktop-portal-gtk libasound2 libx11-xcb1 \
+            libgl1 libglx-mesa0 libgl1-mesa-dri",
     },
     Package {
         name: "chatgpt",
@@ -214,6 +215,14 @@ mod tests {
                     "{expected}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn claude_has_gl_dispatch_and_mesa() {
+        let packages = lookup("claude-desktop").unwrap().packages();
+        for required in ["libgl1", "libglx-mesa0", "libgl1-mesa-dri"] {
+            assert!(packages.iter().any(|name| name == required), "{required}");
         }
     }
 
