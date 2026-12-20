@@ -31,6 +31,7 @@ struct NodeMapping {
 
 static mut BM_WIN_ID: u32 = 0;
 static mut BM_TREE_ID: u32 = 0;
+static mut BM_SELECTION_BUTTONS: [u32; 2] = [0; 2];
 static mut BM_SELECTED: i32 = -1;
 static mut BM_NODE_MAP: Option<Vec<NodeMapping>> = None;
 
@@ -45,6 +46,12 @@ fn selected_idx() -> i32 {
 fn set_selected(idx: i32) {
     unsafe {
         BM_SELECTED = idx;
+        // The root row and an empty selection are never actionable.
+        for button in BM_SELECTION_BUTTONS {
+            if button != 0 {
+                ui_lib::Control::from_id(button).set_enabled(idx > 0);
+            }
+        }
     }
 }
 
@@ -171,19 +178,15 @@ fn open_add_dialog(is_folder: bool) {
 
     let panel = ui_lib::View::new();
     panel.set_dock(ui_lib::DOCK_FILL);
-    panel.set_padding(16, 16, 16, 16);
-    panel.set_color(0xFF1E1E1E);
-    win.add(&panel);
 
     let lbl_name = ui_lib::Label::new("Name:");
-    lbl_name.set_position(0, 10);
+    lbl_name.set_position(16, 22);
     lbl_name.set_size(60, 22);
-    lbl_name.set_text_color(0xFFCCCCCC);
     panel.add(&lbl_name);
 
     let name_field = ui_lib::TextField::new();
-    name_field.set_position(65, 8);
-    name_field.set_size(340, 24);
+    name_field.set_position(84, 16);
+    name_field.set_size(340, 28);
     if !is_folder {
         // Pre-fill with current page title.
         let tab = &st.tabs[st.active_tab];
@@ -193,14 +196,13 @@ fn open_add_dialog(is_folder: bool) {
 
     let url_field = if !is_folder {
         let lbl_url = ui_lib::Label::new("URL:");
-        lbl_url.set_position(0, 46);
+        lbl_url.set_position(16, 60);
         lbl_url.set_size(60, 22);
-        lbl_url.set_text_color(0xFFCCCCCC);
         panel.add(&lbl_url);
 
         let uf = ui_lib::TextField::new();
-        uf.set_position(65, 44);
-        uf.set_size(340, 24);
+        uf.set_position(84, 54);
+        uf.set_size(340, 28);
         // Pre-fill with current page URL.
         uf.set_text(&st.tabs[st.active_tab].url_text);
         panel.add(&uf);
@@ -212,17 +214,16 @@ fn open_add_dialog(is_folder: bool) {
     let btn_bar = ui_lib::View::new();
     btn_bar.set_dock(ui_lib::DOCK_BOTTOM);
     btn_bar.set_size(0, 44);
-    btn_bar.set_color(0xFF252525);
-    btn_bar.set_padding(8, 8, 8, 8);
     win.add(&btn_bar);
+    win.add(&panel);
 
     let btn_ok = ui_lib::Button::new("Add");
-    btn_ok.set_position(260, 4);
+    btn_ok.set_position(344, 8);
     btn_ok.set_size(80, 28);
     btn_bar.add(&btn_ok);
 
     let btn_cancel = ui_lib::Button::new("Cancel");
-    btn_cancel.set_position(348, 4);
+    btn_cancel.set_position(256, 8);
     btn_cancel.set_size(80, 28);
     btn_bar.add(&btn_cancel);
 
@@ -270,11 +271,11 @@ fn open_add_dialog(is_folder: bool) {
 
         config::save(&st.config, &st.bookmarks);
         refresh_tree();
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     btn_cancel.on_click(move |_| {
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     win.on_close(|_| {});
@@ -311,32 +312,27 @@ fn open_edit_dialog() {
 
     let panel = ui_lib::View::new();
     panel.set_dock(ui_lib::DOCK_FILL);
-    panel.set_padding(16, 16, 16, 16);
-    panel.set_color(0xFF1E1E1E);
-    win.add(&panel);
 
     let lbl_name = ui_lib::Label::new("Name:");
-    lbl_name.set_position(0, 10);
+    lbl_name.set_position(16, 22);
     lbl_name.set_size(60, 22);
-    lbl_name.set_text_color(0xFFCCCCCC);
     panel.add(&lbl_name);
 
     let name_field = ui_lib::TextField::new();
-    name_field.set_position(65, 8);
-    name_field.set_size(340, 24);
+    name_field.set_position(84, 16);
+    name_field.set_size(340, 28);
     name_field.set_text(&title);
     panel.add(&name_field);
 
     let url_field = if !is_folder {
         let lbl_url = ui_lib::Label::new("URL:");
-        lbl_url.set_position(0, 46);
+        lbl_url.set_position(16, 60);
         lbl_url.set_size(60, 22);
-        lbl_url.set_text_color(0xFFCCCCCC);
         panel.add(&lbl_url);
 
         let uf = ui_lib::TextField::new();
-        uf.set_position(65, 44);
-        uf.set_size(340, 24);
+        uf.set_position(84, 54);
+        uf.set_size(340, 28);
         uf.set_text(&url);
         panel.add(&uf);
         Some(uf)
@@ -347,17 +343,16 @@ fn open_edit_dialog() {
     let btn_bar = ui_lib::View::new();
     btn_bar.set_dock(ui_lib::DOCK_BOTTOM);
     btn_bar.set_size(0, 44);
-    btn_bar.set_color(0xFF252525);
-    btn_bar.set_padding(8, 8, 8, 8);
     win.add(&btn_bar);
+    win.add(&panel);
 
     let btn_ok = ui_lib::Button::new("Save");
-    btn_ok.set_position(260, 4);
+    btn_ok.set_position(344, 8);
     btn_ok.set_size(80, 28);
     btn_bar.add(&btn_ok);
 
     let btn_cancel = ui_lib::Button::new("Cancel");
-    btn_cancel.set_position(348, 4);
+    btn_cancel.set_position(256, 8);
     btn_cancel.set_size(80, 28);
     btn_bar.add(&btn_cancel);
 
@@ -386,11 +381,11 @@ fn open_edit_dialog() {
 
         config::save(&st.config, &st.bookmarks);
         refresh_tree();
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     btn_cancel.on_click(move |_| {
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     win.on_close(|_| {});
@@ -516,34 +511,31 @@ pub fn open_bookmark_manager() {
     let toolbar = ui_lib::View::new();
     toolbar.set_dock(ui_lib::DOCK_TOP);
     toolbar.set_size(0, 36);
-    toolbar.set_color(0xFF2A2A2C);
-    toolbar.set_padding(4, 4, 4, 4);
     win.add(&toolbar);
 
     let btn_add = ui_lib::Button::new("Add Bookmark");
-    btn_add.set_position(4, 2);
+    btn_add.set_position(8, 4);
     btn_add.set_size(110, 28);
     toolbar.add(&btn_add);
 
     let btn_folder = ui_lib::Button::new("New Folder");
-    btn_folder.set_position(120, 2);
+    btn_folder.set_position(124, 4);
     btn_folder.set_size(90, 28);
     toolbar.add(&btn_folder);
 
     let btn_edit = ui_lib::Button::new("Edit");
-    btn_edit.set_position(216, 2);
+    btn_edit.set_position(220, 4);
     btn_edit.set_size(60, 28);
     toolbar.add(&btn_edit);
 
     let btn_delete = ui_lib::Button::new("Delete");
-    btn_delete.set_position(282, 2);
+    btn_delete.set_position(286, 4);
     btn_delete.set_size(60, 28);
     toolbar.add(&btn_delete);
 
     // ── TreeView ──
     let tree = ui_lib::TreeView::new(650, 400);
     tree.set_dock(ui_lib::DOCK_FILL);
-    win.add(&tree);
 
     // ── Context menu ──
     let ctx = ui_lib::ContextMenu::new("Open|Open in New Tab|-|Edit|Delete|-|New Folder");
@@ -553,11 +545,10 @@ pub fn open_bookmark_manager() {
     let status = ui_lib::Label::new("");
     status.set_dock(ui_lib::DOCK_BOTTOM);
     status.set_size(0, 24);
-    status.set_color(0xFF252525);
-    status.set_text_color(0xFF969696);
     status.set_font_size(12);
     status.set_padding(8, 4, 0, 0);
     win.add(&status);
+    win.add(&tree);
 
     let win_id = win.id();
     let tree_id = tree.id();
@@ -566,6 +557,7 @@ pub fn open_bookmark_manager() {
     unsafe {
         BM_WIN_ID = win_id;
         BM_TREE_ID = tree_id;
+        BM_SELECTION_BUTTONS = [btn_edit.id(), btn_delete.id()];
     }
 
     // Populate tree.
@@ -623,5 +615,6 @@ pub fn open_bookmark_manager() {
     win.on_close(move |_| unsafe {
         BM_WIN_ID = 0;
         BM_TREE_ID = 0;
+        BM_SELECTION_BUTTONS = [0; 2];
     });
 }

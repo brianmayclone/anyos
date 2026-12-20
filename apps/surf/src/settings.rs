@@ -3,6 +3,7 @@
 
 //! Settings dialog for Surf.
 
+use anyos_std::i18n;
 use libanyui_client as ui_lib;
 use ui_lib::Widget;
 
@@ -12,52 +13,45 @@ use crate::state;
 pub fn open_settings() {
     let st = state();
 
-    let win = ui_lib::Window::new("Settings", -1, -1, 460, 240);
+    let win = ui_lib::Window::new(i18n::t("Settings"), -1, -1, 460, 240);
 
     // ── General section ──
     let panel = ui_lib::View::new();
     panel.set_dock(ui_lib::DOCK_FILL);
-    panel.set_padding(16, 16, 16, 16);
-    panel.set_color(0xFF1E1E1E);
-    win.add(&panel);
 
-    let lbl_homepage = ui_lib::Label::new("Homepage:");
-    lbl_homepage.set_position(0, 10);
+    let lbl_homepage = ui_lib::Label::new(i18n::t("Homepage:"));
+    lbl_homepage.set_position(16, 22);
     lbl_homepage.set_size(90, 22);
-    lbl_homepage.set_text_color(0xFFCCCCCC);
     panel.add(&lbl_homepage);
 
     let homepage_field = ui_lib::TextField::new();
-    homepage_field.set_position(95, 8);
-    homepage_field.set_size(330, 24);
+    homepage_field.set_position(110, 16);
+    homepage_field.set_size(334, 28);
     homepage_field.set_placeholder("https://www.example.com");
     homepage_field.set_text(&st.config.homepage);
     panel.add(&homepage_field);
 
-    let lbl_hint = ui_lib::Label::new("Shown as suggestion in the URL bar on startup.");
-    lbl_hint.set_position(95, 38);
+    let lbl_hint = ui_lib::Label::new(i18n::t("Shown in the address bar when it is empty."));
+    lbl_hint.set_position(110, 50);
     lbl_hint.set_size(330, 18);
-    lbl_hint.set_text_color(0xFF888888);
     lbl_hint.set_font_size(11);
     panel.add(&lbl_hint);
 
-    // ── Inhalte section ──
-    let lbl_section = ui_lib::Label::new("Inhalte");
-    lbl_section.set_position(0, 72);
+    // ── Content section ──
+    let lbl_section = ui_lib::Label::new(i18n::t("Content"));
+    lbl_section.set_position(16, 86);
     lbl_section.set_size(425, 22);
-    lbl_section.set_text_color(0xFFCCCCCC);
     panel.add(&lbl_section);
 
-    let chk_js = ui_lib::Checkbox::new("JavaScript aktivieren");
-    chk_js.set_position(0, 100);
+    let chk_js = ui_lib::Checkbox::new(i18n::t("Enable JavaScript"));
+    chk_js.set_position(16, 111);
     chk_js.set_size(425, 22);
     chk_js.set_state(if st.config.js_enabled { 1 } else { 0 });
     panel.add(&chk_js);
 
-    let lbl_js_hint = ui_lib::Label::new("Wenn deaktiviert, werden Skripte nicht ausgeführt.");
-    lbl_js_hint.set_position(20, 124);
+    let lbl_js_hint = ui_lib::Label::new(i18n::t("Changes take effect on the next page load."));
+    lbl_js_hint.set_position(42, 140);
     lbl_js_hint.set_size(405, 18);
-    lbl_js_hint.set_text_color(0xFF888888);
     lbl_js_hint.set_font_size(11);
     panel.add(&lbl_js_hint);
 
@@ -65,17 +59,16 @@ pub fn open_settings() {
     let btn_bar = ui_lib::View::new();
     btn_bar.set_dock(ui_lib::DOCK_BOTTOM);
     btn_bar.set_size(0, 44);
-    btn_bar.set_color(0xFF252525);
-    btn_bar.set_padding(8, 8, 8, 8);
     win.add(&btn_bar);
+    win.add(&panel);
 
-    let btn_save = ui_lib::Button::new("Save");
-    btn_save.set_position(270, 4);
+    let btn_save = ui_lib::Button::new(i18n::t("Save"));
+    btn_save.set_position(364, 8);
     btn_save.set_size(80, 28);
     btn_bar.add(&btn_save);
 
-    let btn_cancel = ui_lib::Button::new("Cancel");
-    btn_cancel.set_position(358, 4);
+    let btn_cancel = ui_lib::Button::new(i18n::t("Cancel"));
+    btn_cancel.set_position(276, 8);
     btn_cancel.set_size(80, 28);
     btn_bar.add(&btn_cancel);
 
@@ -90,16 +83,16 @@ pub fn open_settings() {
 
         // Update URL bar placeholder.
         if new_homepage.is_empty() {
-            st.url_field.set_placeholder("Enter URL...");
+            st.url_field.set_placeholder(i18n::t("Enter URL..."));
         } else {
             st.url_field.set_placeholder(&new_homepage);
         }
 
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     btn_cancel.on_click(move |_| {
-        ui_lib::Control::from_id(win_id).set_visible(false);
+        ui_lib::Window::from_id(win_id).destroy();
     });
 
     win.on_close(|_| {});
