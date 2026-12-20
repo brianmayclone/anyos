@@ -140,6 +140,8 @@ struct NvmeController {
     model: [u8; 40],
     /// Sector size (usually 512)
     sector_size: u32,
+    /// Maximum number of 512-byte sectors per I/O command.
+    max_transfer_sectors: u32,
 }
 
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -157,6 +159,21 @@ const PRP_LIST_ENTRIES: usize = 512; // one 4 KiB page of u64 PRP entries
 const MAX_DIRECT_PRP_PAGES: usize = PRP_LIST_ENTRIES + 1;
 const NVME_IO_QUEUE_DEPTH: usize = 8;
 const NVME_QUEUED_CMD_SECTORS: u32 = 32;
+// CDW12.NLB is a 16-bit zero-based block count.
+const MAX_COMMAND_SECTORS: u32 = 65536;
+
+/// MDTS is measured in units of the controller's minimum memory page
+/// size (CAP.MPSMIN), even when the configured page size is different.
+fn max_transfer_sectors(mdts: u8, mpsmin: u8) -> u32 {
+    if mdts == 0 {
+        return MAX_COMMAND_SECTORS;
+    }
+    // All registered namespaces use 512-byte sectors: 2^(12 + MPSMIN)
+    // bytes per minimum memory page gives 2^(3 + MPSMIN) sectors.
+    1u32.checked_shl(3 + u32::from(mpsmin) + u32::from(mdts))
+        .unwrap_or(u32::MAX)
+        .min(MAX_COMMAND_SECTORS)
+}
 
 #[derive(Clone, Copy)]
 struct NvmeInflight {
@@ -405,6 +422,12 @@ unsafe fn setup_data_prps(
     true
 }
 
+/// PRP1 allows an offset within the first page, but its low two bits
+/// must be zero. Unaligned buffers must use the aligned bounce buffer.
+fn direct_prp1(start: usize) -> Option<u64> {
+    virtual_mem::virt_to_phys(VirtAddr::new(start as u64)).filter(|phys| phys & 3 == 0)
+}
+
 unsafe fn setup_data_prps_from_virt(
     cmd: &mut NvmeCommand,
     ptr: *const u8,
@@ -417,7 +440,7 @@ unsafe fn setup_data_prps_from_virt(
     }
 
     let start = ptr as usize;
-    let first_phys = match virtual_mem::virt_to_phys(VirtAddr::new(start as u64)) {
+    let first_phys = match direct_prp1(start) {
         Some(phys) => phys,
         None => return false,
     };
@@ -484,7 +507,7 @@ fn direct_prps_mappable(ptr: *const u8, byte_count: usize) -> bool {
     }
 
     let start = ptr as usize;
-    if virtual_mem::virt_to_phys(VirtAddr::new(start as u64)).is_none() {
+    if direct_prp1(start).is_none() {
         return false;
     }
 
@@ -512,12 +535,36 @@ fn direct_prps_mappable(ptr: *const u8, byte_count: usize) -> bool {
     true
 }
 
+#[cfg(feature = "kunit")]
+pub(crate) fn test_prp_alignment(ctx: &mut crate::kunit::TestContext) {
+    let buffer = [0u32; 130];
+    for offset in 0..8 {
+        let ptr = unsafe { buffer.as_ptr().cast::<u8>().add(offset) };
+        let aligned = offset % 4 == 0;
+        ctx.expect_eq(
+            direct_prps_mappable(ptr, 512),
+            aligned,
+            "direct preflight requires DWORD alignment",
+        );
+        let mut cmd = NvmeCommand::zeroed();
+        ctx.expect_eq(
+            unsafe { setup_data_prps_from_virt(&mut cmd, ptr, 512, 0, 0) },
+            aligned,
+            "direct PRP construction requires DWORD alignment",
+        );
+        if aligned {
+            ctx.expect_eq(cmd.prp1 & 3, 0, "PRP1 reserved low bits are zero");
+        }
+    }
+}
+
 fn queued_direct_range_mappable(
     ctrl: &NvmeController,
     ptr: *const u8,
     len: usize,
     count: u32,
 ) -> bool {
+    let batch_limit = NVME_QUEUED_CMD_SECTORS.min(ctrl.max_transfer_sectors);
     if ctrl.io_depth < 2 || count <= NVME_QUEUED_CMD_SECTORS {
         return false;
     }
@@ -525,7 +572,7 @@ fn queued_direct_range_mappable(
     let mut offset = 0usize;
     let mut remaining = count;
     while remaining > 0 {
-        let batch = remaining.min(NVME_QUEUED_CMD_SECTORS);
+        let batch = remaining.min(batch_limit);
         let byte_count = batch as usize * ctrl.sector_size as usize;
         if offset + byte_count > len {
             return false;
@@ -562,6 +609,7 @@ unsafe fn queued_direct_transfer(
     let mut offset = 0usize;
     let mut cur_lba = lba as u64;
     let mut remaining = count;
+    let batch_limit = NVME_QUEUED_CMD_SECTORS.min(ctrl.max_transfer_sectors);
 
     while remaining > 0 || outstanding > 0 {
         while remaining > 0 && outstanding < depth {
@@ -570,7 +618,7 @@ unsafe fn queued_direct_transfer(
                 None => break,
             };
 
-            let batch = remaining.min(NVME_QUEUED_CMD_SECTORS);
+            let batch = remaining.min(batch_limit);
             let byte_count = batch as usize * ctrl.sector_size as usize;
             if offset + byte_count > len {
                 return false;
@@ -656,7 +704,9 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         let mut cmd = NvmeCommand::zeroed();
         let direct_max_batch =
             ((MAX_DIRECT_PRP_PAGES * 4096) / ctrl.sector_size as usize).max(1) as u32;
-        let mut batch = remaining.min(direct_max_batch);
+        let mut batch = remaining
+            .min(direct_max_batch)
+            .min(ctrl.max_transfer_sectors);
         let mut byte_count = batch as usize * ctrl.sector_size as usize;
         if offset + byte_count > buf.len() {
             return false;
@@ -674,7 +724,7 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         };
         if !direct {
             let max_batch = (BOUNCE_SIZE / ctrl.sector_size as usize).max(1) as u32;
-            batch = remaining.min(max_batch);
+            batch = remaining.min(max_batch).min(ctrl.max_transfer_sectors);
             byte_count = batch as usize * ctrl.sector_size as usize;
             if offset + byte_count > buf.len() {
                 return false;
@@ -740,7 +790,9 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
         let mut cmd = NvmeCommand::zeroed();
         let direct_max_batch =
             ((MAX_DIRECT_PRP_PAGES * 4096) / ctrl.sector_size as usize).max(1) as u32;
-        let mut batch = remaining.min(direct_max_batch);
+        let mut batch = remaining
+            .min(direct_max_batch)
+            .min(ctrl.max_transfer_sectors);
         let mut byte_count = batch as usize * ctrl.sector_size as usize;
         if offset + byte_count > buf.len() {
             return false;
@@ -757,7 +809,7 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
             )
         } {
             let max_batch = (BOUNCE_SIZE / ctrl.sector_size as usize).max(1) as u32;
-            batch = remaining.min(max_batch);
+            batch = remaining.min(max_batch).min(ctrl.max_transfer_sectors);
             byte_count = batch as usize * ctrl.sector_size as usize;
             if offset + byte_count > buf.len() {
                 return false;
@@ -1025,6 +1077,7 @@ pub fn init_and_register(pci: &PciDevice) {
         ns1_sectors: 0,
         model: [0; 40],
         sector_size: 512,
+        max_transfer_sectors: MAX_COMMAND_SECTORS,
     };
 
     // Identify Controller (admin command)
@@ -1051,7 +1104,7 @@ pub fn init_and_register(pci: &PciDevice) {
     cmd.prp1 = identify_phys;
     cmd.cdw10 = 1; // CNS=1 → Identify Controller
 
-    if unsafe { admin_submit(&mut ctrl, &cmd) }.is_none() {
+    if !unsafe { admin_submit(&mut ctrl, &cmd) }.is_some_and(|cqe| cqe_status(&cqe) == 0) {
         crate::serial_verbose_println!("  NVMe: Identify Controller failed");
         return;
     }
@@ -1068,6 +1121,15 @@ pub fn init_and_register(pci: &PciDevice) {
         core::str::from_utf8(&slice[..end]).unwrap_or("NVMe")
     };
     crate::serial_verbose_println!("  NVMe: Controller: {}", model);
+    let mdts = unsafe { core::ptr::read_volatile((identify_phys + 77) as *const u8) };
+    let mpsmin = ((cap >> 48) & 0xf) as u8;
+    ctrl.max_transfer_sectors = max_transfer_sectors(mdts, mpsmin);
+    crate::serial_verbose_println!(
+        "  NVMe: MDTS={} MPSMIN={}, maximum transfer={} sectors",
+        mdts,
+        mpsmin,
+        ctrl.max_transfer_sectors
+    );
 
     // Identify Namespace 1 (CNS=0, NSID=1)
     unsafe {

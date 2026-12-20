@@ -43,6 +43,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "nvme_direct_prp_alignment",
+            run: crate::drivers::storage::nvme::test_prp_alignment,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "block_dma_requires_whole_sectors",
             run: test_sector_range,
         },

@@ -229,9 +229,12 @@ const READAHEAD_TRIGGER_MAX: u32 = 128; // larger callers already batch sequenti
 const READAHEAD_POOL_SIZE: usize = 4;
 const READAHEAD_BUF_BYTES: usize = (READAHEAD_MAX as usize + READAHEAD_TRIGGER_MAX as usize) * 512;
 
+// NVMe direct DMA needs a DWORD-aligned first address. Keep the buffer at
+// offset zero and align every slot, including consecutive array elements.
+#[repr(C, align(4))]
 struct ReadaheadSlot {
-    in_use: AtomicBool,
     buf: core::cell::UnsafeCell<[u8; READAHEAD_BUF_BYTES]>,
+    in_use: AtomicBool,
 }
 
 // Safety: the `in_use` flag provides exclusive access to the UnsafeCell.
