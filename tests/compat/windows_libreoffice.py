@@ -36,11 +36,19 @@ def run(args):
         check(re.search(rb"wxe run: process \d+ exited with 0\b", output), "unexpected PE exit")
         print("PASS LibreOffice", version[1].decode(), "version probe", flush=True)
         if args.capture:
+            start = guest.log.stat().st_size
             guest.enter("wxe libreoffice --" + args.capture)
             for i in range(1, 13):
                 time.sleep(5)
                 guest.screenshot(f"{args.capture}-{5*i}")
-                check(b"KERNEL PANIC" not in guest.log.read_bytes(), "guest panic")
+                with guest.log.open("rb") as stream:
+                    stream.seek(start)
+                    trace = stream.read()
+                check(b"KERNEL PANIC" not in trace, "guest panic")
+                exited = re.search(rb"wxe run: process \d+ exited with (\d+)", trace)
+                if exited:
+                    raise RuntimeError(f"{args.capture} exited during startup with {int(exited[1]):#010x}")
+                check(b"[FATAL]" not in trace, "WXE launch failed")
             print("UI captures require manual inspection")
 
 
