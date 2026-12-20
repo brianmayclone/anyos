@@ -953,6 +953,13 @@ ONE(no_layer, GS_LAYER)
 COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
 ONE(no_color_source, GS_COLOR_CONTEXT)
 THREE(no_color_space, GS_COLOR_CONTEXT)
+THREE(no_shared_bitmap, GS_SHARED_BITMAP)
+ONE(no_subproperties, GS_SUBPROPERTIES)
+ONE(no_gdi_metafile, GS_METAFILE)
+COUNT_MISSING(no_mesh, GS_MESH, absent, (void *s, void **out), s, out)
+THREE(no_group, GS_GEOMETRY)
+COUNT_MISSING(no_transformed_shape, GS_GEOMETRY, absent2,
+    (void *s, uintptr_t a, uintptr_t b, void **out), s, a, b, out)
 #undef ONE
 #undef THREE
 #undef FOUR
@@ -1041,10 +1048,10 @@ static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
     MISSING(no_shape, absent1), MISSING(no_shape, absent1), MISSING(no_shape, absent1),
-    absent3, absent2, MISSING(no_path, absent), MISSING(no_stroke, absent3), create_state,
+    MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), MISSING(no_path, absent), MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, MISSING(no_stroke, absent3), MISSING(no_path, absent), create_state1, absent1,
+    create_device, MISSING(no_stroke, absent3), MISSING(no_path, absent), create_state1, MISSING(no_gdi_metafile, absent1),
     register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
@@ -1056,9 +1063,9 @@ static const void *const brush_methods[] = {
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, bitmap_from_wic, absent3, MISSING(no_bitmap_brush, absent3), create_brush, \
+    bitmap_from_memory, bitmap_from_wic, MISSING(no_shared_bitmap, absent3), MISSING(no_bitmap_brush, absent3), create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
-    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), absent, \
+    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), MISSING(no_mesh, absent), \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \

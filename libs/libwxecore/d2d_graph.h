@@ -253,7 +253,7 @@ static void fx_output(Effect *e, Surface **out) {
 }
 static const void *const fx_methods[] = {
     fx_query, retain, fx_release, fx_count, fx_copy_name, fx_length, fx_type, fx_index,
-    fx_set_named, fx_set, fx_get_named, fx_get, fx_size, absent1,
+    fx_set_named, fx_set, fx_get_named, fx_get, fx_size, MISSING(no_subproperties, absent1),
     fx_input, fx_set_count, fx_get_input, fx_inputs, fx_output
 };
 
