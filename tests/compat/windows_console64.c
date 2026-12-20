@@ -54,7 +54,9 @@ static void check_loader(void) {
 static int handler(unsigned event) { return event == 0; }
 static Handler volatile relocated = handler;
 
+#include "windows_path_prefix.h"
 void mainCRTStartup(void) {
+    if (!test_path_prefix()) ExitProcess(22);
     if (relocated != handler || (uintptr_t)relocated < 0x08000000)
         ExitProcess(1);
     if (!SetConsoleCtrlHandler(relocated, 1) || !SetConsoleCtrlHandler(handler, 1) ||

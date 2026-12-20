@@ -36,6 +36,33 @@ int DOS_PATH(PathIsUNCW, 4) PathIsUNCW(const uint16_t *path) {
     return path && path[0] == '\\' && path[1] == '\\';
 }
 
+extern uint16_t wxe_uppercase(uint16_t);
+
+// Compare whole DOS components while preserving the original spelling.
+// Two UNC introducers alone do not identify a common server.
+int DOS_PATH(PathCommonPrefixW, 12)
+PathCommonPrefixW(const uint16_t *a, const uint16_t *b, uint16_t *out) {
+    unsigned length = 0;
+    if (a && b && PathIsUNCW(a) == PathIsUNCW(b)) {
+        unsigned start = PathIsUNCW(a) ? 2 : 0;
+        for (unsigned i = start; i < 260; ++i) {
+            uint16_t x = a[i], y = b[i];
+            if (i > start && (!x || x == '\\') && (!y || y == '\\'))
+                length = i;
+            if (!x || !y || wxe_uppercase(x) != wxe_uppercase(y))
+                break;
+            if (i == 2 && x == '\\' && a[1] == ':' && PathGetDriveNumberW(a) >= 0)
+                length = 3;
+        }
+    }
+    if (out) {
+        for (unsigned i = 0; i < length; ++i)
+            out[i] = a[i];
+        out[length] = 0;
+    }
+    return (int)length;
+}
+
 int DOS_PATH(PathIsNetworkPathW, 4) PathIsNetworkPathW(const uint16_t *path) {
     // WXE currently exposes local drive letters. The extended namespace
     // can address either a local volume or an explicit UNC share.
