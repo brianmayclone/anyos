@@ -13,7 +13,13 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 `kernel/src/drivers/network/rtw89/rf_tables.rs` contains converted register
 tables from [Linux v6.8 `rtw8852b_table.c`](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/realtek/rtw89/rtw8852b_table.c).
 The Realtek BSD-3-Clause copyright notice and license conditions are retained
-in that source file. No firmware binary is vendored with these tables.
+in that source file. The tables contain no firmware binary.
+
+The image build downloads `System/Drivers/wifi/rtw8852b_fw-1.bin` from the
+unmodified [linux-firmware 20250917 release](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/rtw89/rtw8852b_fw-1.bin)
+(SHA-256 `95076d6d128695b29830e8a0e5efbd0af60a5590ad37bbd8591a0281952a61de`).
+Its redistributable binary license is included as
+`sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
 
 ## FFmpeg
 
