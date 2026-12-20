@@ -2581,6 +2581,7 @@ fn handle_nav_done(
     st.tabs[tab_idx].load_state.begin_parse();
     log_tab_load_state(tab_idx, "begin_parse");
     st.tabs[tab_idx].webview.set_html_dom_only(&body_text);
+    st.tabs[tab_idx].webview.js_runtime().own_document_realm();
     st.tabs[tab_idx].webview.js_runtime().set_same_origin_get(&url_str, http::script_get);
     st.tabs[tab_idx].webview.js_runtime().set_cacheable_same_origin_get(http::cached_script_get);
     st.tabs[tab_idx].webview.js_runtime().set_script_transport(&url_str, http::script_request);

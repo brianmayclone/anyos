@@ -229,7 +229,7 @@ impl WebView {
         target: JsValue,
         mut child: Box<WebView>,
     ) {
-        child.js_runtime.engine.vm().track_realm_allocations();
+        child.js_runtime.own_document_realm();
         let proxy = target.get_property("contentWindow");
         proxy.set_property("postMessage".into(), native_fn("postMessage", post_child));
         let frame = LiveFrame {

@@ -12,6 +12,7 @@ mod document;
 mod node_iterator;
 mod element;
 mod measurement;
+mod realm;
 mod mutation_observer;
 mod event_target;
 mod fetch;
@@ -1649,6 +1650,7 @@ pub struct JsRuntime {
     /// Viewport dimensions exposed to `window`.
     viewport_width: u32,
     viewport_height: u32,
+    owns_realm: bool,
     native_api_initialized: bool,
     native_api_url: String,
 }
@@ -1828,6 +1830,7 @@ impl JsRuntime {
             total_elapsed_ms: 0,
             viewport_width: 1024,
             viewport_height: 768,
+            owns_realm: false,
             native_api_initialized: false,
             native_api_url: String::new(),
         }
@@ -2835,6 +2838,7 @@ impl JsRuntime {
     /// Creates a fresh JS engine and clears all accumulated state
     /// (timers, event listeners, WebSocket connections, animations).
     pub fn reset(&mut self) {
+        self.release_document_realm();
         self.engine = core::cell::LazyCell::new(JsEngine::new);
         self.total_elapsed_ms = 0;
         self.console.clear();
@@ -7065,6 +7069,34 @@ mod tests {
         assert_eq!(runtime.eval_with_dom("hits", &dom).to_js_string(), "");
         runtime.tick(&dom, 1);
         assert_eq!(runtime.eval_with_dom("hits", &dom).to_js_string(), "LE");
+    }
+
+    #[test]
+    fn discarded_document_releases_wrappers_and_unreachable_closures() {
+        let dom = html::parse("<main></main>");
+        for reset in [true, false] {
+            let mut runtime = JsRuntime::new();
+            runtime.own_document_realm();
+            runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+                "const node = document.querySelector('main'); node.ref = node;",
+            )]);
+            let weak = |value| {
+                let JsValue::Object(obj) = value else { panic!("expected an object") };
+                alloc::rc::Rc::downgrade(&obj)
+            };
+            let node = weak(runtime.eval_with_dom("node", &dom));
+            let orphan = weak(runtime.eval_with_dom(
+                "(() => { const detached = {}; detached.render = () => detached; return detached; })()",
+                &dom,
+            ));
+            assert!(node.upgrade().is_some() && orphan.upgrade().is_some());
+            if reset {
+                runtime.reset();
+            } else {
+                drop(runtime);
+            }
+            assert!(node.upgrade().is_none() && orphan.upgrade().is_none());
+        }
     }
 
     #[test]

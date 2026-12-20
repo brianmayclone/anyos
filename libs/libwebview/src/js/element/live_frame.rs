@@ -5,7 +5,7 @@ use super::super::{push_pending_timer, EventData, HookScope, PendingTimer};
 use super::{get_bridge, iframe_set_attribute_on, make_array};
 use crate::{
     dom::{Dom, NodeType, Tag},
-    js::selector,
+    js::{realm::is_scalar, selector},
     renderer::ImageEntry,
     JsExecutionState, WebView,
 };
@@ -62,93 +62,6 @@ fn proxy_prototype() -> JsValue {
         }
     }
     proto
-}
-
-/// A live frame owns a distinct JS realm. Unlink rooted reference cycles
-/// before dropping that realm, including DOM sibling links and closures
-/// capturing their own environment. The parent only holds proxy nodes and
-/// scalar results, so no value from this graph is visible after navigation.
-/// Visiting iteratively also avoids recursing on a long sibling chain.
-impl Drop for LiveFrame {
-    fn drop(&mut self) {
-        use core::mem::{replace, take};
-        let runtime = &mut self.page.js_runtime;
-        if !runtime.native_api_initialized {
-            return;
-        }
-        let vm = runtime.engine.vm();
-        let mut pending = alloc::vec![JsValue::Object(vm.globals.clone())];
-        vm.take_realm_allocations(&mut pending);
-        pending.extend(take(&mut vm.module_registry).into_values());
-        pending.extend(take(&mut runtime.element_wrappers).into_values());
-        pending.extend(
-            take(&mut runtime.event_listeners)
-                .into_iter()
-                .map(|l| l.callback),
-        );
-        for timer in take(&mut runtime.timers) {
-            pending.push(timer.callback);
-            pending.push(timer.this_arg);
-            pending.extend(timer.args);
-        }
-        while let Some(value) = pending.pop() {
-            let properties = match value {
-                JsValue::Object(obj) => {
-                    let Ok(mut obj) = obj.try_borrow_mut() else {
-                        continue;
-                    };
-                    if let Some(proto) = obj.prototype.take() {
-                        pending.push(JsValue::Object(proto));
-                    }
-                    take(&mut obj.properties)
-                }
-                JsValue::Array(a) => {
-                    let Ok(mut a) = a.try_borrow_mut() else {
-                        continue;
-                    };
-                    pending.extend(
-                        take(&mut a.elements)
-                            .into_values()
-                            .filter(|v| !is_scalar(v)),
-                    );
-                    take(&mut a.properties)
-                }
-                JsValue::Function(f) => {
-                    let Ok(mut f) = f.try_borrow_mut() else {
-                        continue;
-                    };
-                    pending.extend(f.object_proto.take());
-                    pending.extend(f.this_binding.take());
-                    pending.extend(f.bound_target.take().map(JsValue::Function));
-                    pending.extend(f.super_class.take());
-                    if let Some(proto) = f.prototype.take() {
-                        pending.push(JsValue::Object(proto));
-                    }
-                    pending.extend(take(&mut f.bound_args));
-                    pending.extend(take(&mut f.with_scopes).into_iter().map(JsValue::Object));
-                    pending.extend(
-                        take(&mut f.own_props)
-                            .into_values()
-                            .filter(|v| !is_scalar(v)),
-                    );
-                    for cell in take(&mut f.upvalues) {
-                        if let Ok(mut value) = cell.try_borrow_mut() {
-                            pending.push(replace(&mut *value, JsValue::Undefined));
-                        }
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            for property in properties.into_values() {
-                if !is_scalar(&property.value) {
-                    pending.push(property.value);
-                }
-                pending.extend(property.getter);
-                pending.extend(property.setter);
-            }
-        }
-    }
 }
 
 /// JS node IDs are stable even after a subtree is removed. Avoid allocating
@@ -349,7 +262,7 @@ impl WebView {
             return false;
         };
         let mut child = child;
-        child.js_runtime.engine.vm().track_realm_allocations();
+        child.js_runtime.own_document_realm();
         let mut frame = LiveFrame {
             page: child,
             isolated: false,
@@ -870,18 +783,6 @@ fn proxy_id(nodes: &BTreeMap<usize, JsValue>, value: &JsValue) -> Option<usize> 
     let JsValue::Number(raw) = value.get_property("__childNode") else { return None };
     let id = raw as usize;
     nodes.get(&id)?.strict_eq(value).then_some(id)
-}
-
-fn is_scalar(value: &JsValue) -> bool {
-    matches!(
-        value,
-        JsValue::Undefined
-            | JsValue::Null
-            | JsValue::Bool(_)
-            | JsValue::Number(_)
-            | JsValue::String(_)
-            | JsValue::BigInt(_)
-    )
 }
 
 fn call_child_window(vm: &mut Vm, args: &[JsValue]) -> JsValue {
