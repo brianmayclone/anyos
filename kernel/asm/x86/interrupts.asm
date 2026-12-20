@@ -222,6 +222,9 @@ IRQ 23, 55      ; Reserved APIC slot
 ; Common ISR stub - saves all GPRs, calls Rust isr_handler, restores state
 ; =============================================================================
 isr_common_stub:
+    ; The CPU saved the interrupted flags for IRETQ. All paths into Rust,
+    ; including stack recovery, require the System V direction flag convention.
+    cld
     ; If the CPU entered this stub on a user/low stack, do not push anything.
     ; A push at RSP=...f000 would fault at RSP-8 and turn the original fault
     ; into a double fault before Rust can recover.
@@ -278,7 +281,6 @@ isr_common_stub:
     mov es, ax
 
     ; Pass pointer to InterruptFrame as first arg (System V ABI: RDI)
-    cld                           ; System V code requires DF clear, IRET restores user flags
     mov rdi, rsp
     call isr_handler
 
@@ -348,6 +350,9 @@ isr_common_stub:
 ; Common IRQ stub - saves all GPRs, calls Rust irq_handler, restores state
 ; =============================================================================
 irq_common_stub:
+    ; An IRQ can interrupt a backwards copy. Clear only the live DF before
+    ; entering the dispatcher or scheduler, preserving the saved RFLAGS.
+    cld
     ; Same early guard as ISR: recover before the first push can fault on a
     ; user/low stack.
     test rsp, rsp
