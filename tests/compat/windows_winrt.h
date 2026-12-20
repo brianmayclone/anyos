@@ -198,6 +198,16 @@ static int test_winrt(void) {
             return 3301;
     }
     {
+        Header session = {1, 47, {0, 0}, L"Windows.System.RemoteDesktop.InteractiveSession"};
+        static const unsigned session_id[] = {0x60884631, 0x4576dd3a, 0x02e88d9c, 0xcebd1876};
+        typedef unsigned (*IsRemote)(void *, unsigned char *);
+        unsigned char remote[] = {1, 42};
+        if (RoGetActivationFactory(&session, session_id, &factory) ||
+            (*(IsRemote **)factory)[6](factory, NULL) != 0x80004003 ||
+            (*(IsRemote **)factory)[6](factory, remote) || remote[0] || remote[1] != 42 ||
+            (*(Release **)factory)[2](factory)) return 3380;
+    }
+    {
         Header net = {1, 50, {0, 0}, L"Windows.Networking.Connectivity.NetworkInformation"};
         static const unsigned network_id[] = {0x5074f851, 0x4165950d, 0x5636159c, 0xea1e4819};
         static void *const events[] = {NULL, view_addref, view_release, network_changed};

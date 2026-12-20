@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -222,10 +222,12 @@ static const Guid iid[] = {
     {0x37, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0x5074f851, 0x950d, 0x4165, {0x9c, 0x15, 0x36, 0x56, 0x19, 0x48, 0x1e, 0xea}},
     {0x71ba143c, 0x598e, 0x49d0, {0x84, 0xeb, 0x8f, 0xeb, 0xae, 0xdc, 0xc1, 0x95}},
+    {0x60884631, 0xdd3a, 0x4576, {0x9c, 0x8d, 0xe8, 0x02, 0x76, 0x18, 0xbd, 0xce}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 session_name[] = L"Windows.System.RemoteDesktop.InteractiveSession";
 static const u16 network_name[] = L"Windows.Networking.Connectivity.NetworkInformation";
 static const u16 ui_name[] = L"Windows.UI.ViewManagement.UISettings";
 static const u16 prefs_name[] = L"Windows.System.UserProfile.GlobalizationPreferences";
@@ -311,7 +313,8 @@ static int supports(u32 kind, const void *which) {
     // These stateless factories have atomic reference counts. Objects
     // created through them have independent threading contracts.
     if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS || kind == PREFS || kind == STRING_VIEW ||
-         kind == UI_FACTORY || kind == UI_SETTINGS || kind == NETWORK_INFO || kind == NETWORK_PROFILE) &&
+         kind == UI_FACTORY || kind == UI_SETTINGS || kind == NETWORK_INFO || kind == NETWORK_PROFILE ||
+         kind == INTERACTIVE_SESSION) &&
         same_guid(which, AGILE))
         return 1;
     if (kind == LOCAL_VALUES && same_guid(which, VALUE_MAP)) return 1;
@@ -359,6 +362,7 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind >= UI_FACTORY && o->kind <= UI_SCALING ? ui_name
+                   : o->kind == INTERACTIVE_SESSION ? session_name
                    : o->kind == NETWORK_INFO ? network_name
                    : o->kind == NETWORK_PROFILE ? L"Windows.Networking.Connectivity.ConnectionProfile"
                    : o->kind == PREFS ? prefs_name
@@ -391,6 +395,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 }
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof session_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != session_name[j]) return UNREGISTERED;
+        if (!which || !supports(INTERACTIVE_SESSION, which)) return NO_INTERFACE;
+        return make(INTERACTIVE_SESSION, NULL, NULL, out);
+    }
     if (length == sizeof network_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != network_name[j]) return UNREGISTERED;
@@ -758,6 +768,12 @@ static u32 __stdcall feature_removal(StringObject *r, void **out) {
 }
 #include "globalization.h"
 #include "network_profile.h"
+static u32 __stdcall session_remote(Object *o, unsigned char *out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = GetSystemMetrics(0x1000) != 0; // SM_REMOTESESSION
+    return 0;
+}
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -822,6 +838,7 @@ static void *const *methods(u32 kind) {
     static void *const scaling[] = {INSPECT, ui_text_scale, ui_subscribe, ui_unsubscribe};
     static void *const source[] = {query, retain, release, view_get_weak};
     static void *const weak[] = {query, retain, release, view_resolve};
+    static void *const session[] = {INSPECT, session_remote};
     static void *const network[] = {INSPECT, unavailable, network_preferred, unavailable, unavailable,
                                     unsupported3, network_sort, ui_subscribe, ui_unsubscribe};
     static void *const profile[] = {INSPECT, network_label, network_level, unavailable, unavailable,
@@ -829,7 +846,7 @@ static void *const *methods(u32 kind) {
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
-                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile};
+                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session};
 #undef INSPECT
     return tables[kind];
 }
