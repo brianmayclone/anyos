@@ -465,3 +465,5 @@ too_long:
     return 0x800700ceu;
 }
 #endif
+
+#include "profile_write.h"

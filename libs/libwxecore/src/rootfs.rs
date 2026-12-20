@@ -1386,6 +1386,7 @@ kernel32.dll!GetProfileIntA=forward:wxegdi.dll!GetProfileIntA
 kernel32.dll!GetProfileIntW=forward:wxegdi.dll!GetProfileIntW
 kernel32.dll!GetPrivateProfileIntA=forward:wxegdi.dll!GetPrivateProfileIntA
 kernel32.dll!GetPrivateProfileIntW=forward:wxegdi.dll!GetPrivateProfileIntW
+kernel32.dll!WritePrivateProfileStringW=forward:wxegdi.dll!WritePrivateProfileStringW
 kernel32.dll!CompareStringEx=forward:wxegdi.dll!CompareStringEx
 kernel32.dll!CompareStringW=forward:wxegdi.dll!CompareStringW
 kernel32.dll!CompareStringOrdinal=forward:wxegdi.dll!CompareStringOrdinal
