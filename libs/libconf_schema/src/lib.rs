@@ -19,6 +19,13 @@ pub fn profile(client: &str) -> ServiceSchema<'_> {
     ServiceSchema::new(client, &PROFILE)
 }
 
+/// Current user's mouse overrides. Missing keys inherit system defaults.
+pub fn mouse_profile(client: &str) -> ServiceSchema<'_> {
+    const MOUSE: RegistryManifest<'static> =
+        manifest("profiles/input", RegistryScope::User, 1, &[], &[], &[]);
+    ServiceSchema::new(client, &MOUSE)
+}
+
 /// Shared per-user policy for the built-in MCP model.
 pub fn mcp_model(client: &str) -> ServiceSchema<'_> {
     const POLICY: RegistryManifest<'static> = manifest("mcp/model", RegistryScope::User,

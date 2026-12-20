@@ -242,8 +242,8 @@ impl Desktop {
                         last_dx = 0;
                         last_dy = 0;
                     }
-                    last_dx += dx;
-                    last_dy += dy;
+                    last_dx = last_dx.saturating_add(dx);
+                    last_dy = last_dy.saturating_add(dy);
                     cursor_moved = true;
                 }
                 INPUT_MOUSE_MOVE_ABSOLUTE => {
@@ -313,7 +313,7 @@ impl Desktop {
                             absolute_move = false;
                             absolute_translated = false;
                         } else {
-                            self.apply_mouse_move(last_dx, last_dy);
+                            self.apply_relative_move(last_dx, last_dy);
                         }
                         last_dx = 0;
                         last_dy = 0;
@@ -322,9 +322,13 @@ impl Desktop {
                     let dx = evt[3] as i32;
                     let dy = evt[4] as i32;
                     if dx != 0 || dy != 0 {
-                        self.apply_mouse_move(dx, dy);
+                        self.apply_relative_move(dx, dy);
                     }
-                    let buttons = evt[1];
+                    let buttons = if crate::config::left_handed_enabled() {
+                        (evt[1] & !3) | ((evt[1] & 1) << 1) | ((evt[1] & 2) >> 1)
+                    } else {
+                        evt[1]
+                    };
                     let down = evt[2] != 0;
                     if self.approval.is_some() {
                         if down && buttons & 1 != 0 { self.approval_input(None); }
@@ -360,12 +364,28 @@ impl Desktop {
                     self.apply_mouse_move_absolute(abs_x, abs_y);
                 }
             } else {
-                self.apply_mouse_move(last_dx, last_dy);
+                self.apply_relative_move(last_dx, last_dy);
             }
             needs_compose = true;
         }
 
         needs_compose
+    }
+
+    fn apply_relative_move(&mut self, dx: i32, dy: i32) {
+        let speed = crate::config::pointer_speed_percent() as i64;
+        if speed == 100 || self.pointer_locked_window().is_some() {
+            self.mouse_remainder = [0; 2];
+            return self.apply_mouse_move(dx, dy);
+        }
+        let scale = |delta: i32, remainder: &mut i32| {
+            let scaled = delta as i64 * speed + *remainder as i64;
+            *remainder = (scaled % 100) as i32;
+            (scaled / 100).clamp(i32::MIN as i64, i32::MAX as i64) as i32
+        };
+        let dx = scale(dx, &mut self.mouse_remainder[0]);
+        let dy = scale(dy, &mut self.mouse_remainder[1]);
+        self.apply_mouse_move(dx, dy);
     }
 
     pub(crate) fn apply_mouse_move(&mut self, dx: i32, dy: i32) {
@@ -387,8 +407,8 @@ impl Desktop {
         // For pure single-output setups virtual_desktop_bounds() returns
         // (0, 0, screen_width, screen_height) so the behaviour is identical.
         let (vmin_x, vmin_y, vmax_x, vmax_y) = self.compositor.virtual_desktop_bounds();
-        let new_x = (self.mouse_x + dx).clamp(vmin_x, vmax_x - 1);
-        let new_y = (self.mouse_y + dy).clamp(vmin_y, vmax_y - 1);
+        let new_x = self.mouse_x.saturating_add(dx).clamp(vmin_x, vmax_x - 1);
+        let new_y = self.mouse_y.saturating_add(dy).clamp(vmin_y, vmax_y - 1);
         self.mouse_x = new_x;
 
         // Per-output Y-clamp: with mismatched output sizes the

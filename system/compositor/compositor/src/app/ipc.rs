@@ -187,6 +187,10 @@ pub(crate) fn handle_ipc_commands(
                 }
                 i += 1;
             }
+            ipc_protocol::CMD_REFRESH_INPUT => {
+                config::refresh_input_settings();
+                i += 1;
+            }
             ipc_protocol::CMD_REFRESH_MOTION => {
                 let mode = libconf_schema::profile("compositor")
                     .read_i64("motion_mode").unwrap_or(0).clamp(0, 2) as u32;
@@ -298,6 +302,7 @@ pub(crate) fn handle_ipc_commands(
                         | ipc_protocol::CMD_RESIZE_SHM
                         | ipc_protocol::CMD_LIST_WINDOW_TIDS
                         | ipc_protocol::CMD_SET_THEME
+                        | ipc_protocol::CMD_REFRESH_INPUT
                         | ipc_protocol::CMD_REFRESH_MOTION
                         | ipc_protocol::CMD_SET_FONT_SMOOTHING
                         | ipc_protocol::CMD_SET_SCALE => break,

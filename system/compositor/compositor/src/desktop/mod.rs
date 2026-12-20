@@ -104,6 +104,7 @@ pub struct Desktop {
     /// against the right scanout.
     pub(crate) last_cursor_output: Option<u32>,
     pub(crate) mouse_buttons: u32,
+    mouse_remainder: [i32; 2],
     /// Implicit mouse-button capture target. Set when a primary button goes
     /// down on a content area; the matching MOUSE_UP is routed back to this
     /// window even if focus shifted in the meantime (e.g. the click opened
@@ -284,6 +285,7 @@ impl Desktop {
             last_absolute_mouse_y: None,
             last_cursor_output: None,
             mouse_buttons: 0,
+            mouse_remainder: [0; 2],
             mouse_down_capture: None,
             current_modifiers: 0,
             cursor_save: vec![0u32; (CURSOR_W * CURSOR_H) as usize],

@@ -276,10 +276,7 @@ pub fn run() {
         }
         println!("compositor: restored DPI scale: {}%", scale);
 
-        // Prime the natural-scroll cell so the very first wheel event
-        // already honours the saved setting (otherwise it would behave
-        // as default-off until the management loop's first refresh).
-        config::refresh_natural_scroll();
+        config::select_input_profile(false);
         if config::natural_scroll_enabled() {
             println!("compositor: natural scrolling enabled");
         }

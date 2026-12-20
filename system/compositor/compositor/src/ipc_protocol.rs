@@ -311,6 +311,8 @@ pub const CMD_SET_TASK_VISIBILITY: u32 = 0x103C;
 pub const CMD_SET_TASK_FRAME: u32 = 0x103D;
 /// Reload the current user's animation preference. No caller-supplied policy.
 pub const CMD_REFRESH_MOTION: u32 = 0x103E;
+/// Reload input preferences from the signed-in profile. No payload.
+pub const CMD_REFRESH_INPUT: u32 = 0x103F;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

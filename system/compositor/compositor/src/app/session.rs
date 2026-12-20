@@ -65,6 +65,7 @@ pub(crate) fn perform_logout(
     }
     signal_render();
 
+    crate::config::select_input_profile(false);
     super::ipc::apply_theme(crate::config::system_theme());
     let new_tid = process::spawn("/System/login", "");
     if new_tid != u32::MAX {
