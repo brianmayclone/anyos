@@ -696,7 +696,7 @@ struct DomBridge {
     real_node_ids: BTreeMap<i64, usize>,
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
-    geometry: Arc<Vec<Option<[i32; 4]>>>,
+    geometry: Arc<Geometry>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1563,7 +1563,7 @@ pub struct JsRuntime {
     real_node_ids: BTreeMap<i64, usize>,
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
-    pub(super) geometry: Arc<Vec<Option<[i32; 4]>>>,
+    pub(super) geometry: Arc<Geometry>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1667,10 +1667,23 @@ fn js_exception_summary(exc: &JsValue) -> String {
     }
 }
 
+/// Keep the inexpensive per-node CSS display values with the corresponding
+/// bounds so that worker handoff and frame history cannot mix revisions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Geometry {
+    rects: Vec<Option<[i32; 4]>>,
+    displays: Vec<crate::style::Display>,
+}
+
+impl core::ops::Deref for Geometry {
+    type Target = [Option<[i32; 4]>];
+    fn deref(&self) -> &Self::Target { &self.rects }
+}
+
 impl JsRuntime {
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle]) {
         fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, out: &mut [Option<[i32; 4]>]) {
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
@@ -1681,7 +1694,10 @@ impl JsRuntime {
                 visit(child, x, y, out);
             }
         }
-        let out = Arc::make_mut(&mut self.geometry);
+        let snapshot = Arc::make_mut(&mut self.geometry);
+        snapshot.displays.clear();
+        snapshot.displays.extend(styles.iter().map(|style| style.display));
+        let out = &mut snapshot.rects;
         out.clear();
         out.resize(node_count, None);
         visit(root, 0, 0, out);
@@ -1735,7 +1751,7 @@ impl JsRuntime {
             virtual_nodes: Vec::new(),
             next_virtual_id: -1,
             real_node_ids: BTreeMap::new(),
-            geometry: Arc::new(Vec::new()),
+            geometry: Arc::new(Geometry::default()),
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             canvases: Rc::default(),
@@ -2701,7 +2717,7 @@ impl JsRuntime {
         self.virtual_nodes.clear();
         self.next_virtual_id = -1;
         self.real_node_ids.clear();
-        Arc::make_mut(&mut self.geometry).clear();
+        self.geometry = Arc::new(Geometry::default());
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
         self.element_wrappers.clear();

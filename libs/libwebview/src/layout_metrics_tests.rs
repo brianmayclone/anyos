@@ -1338,3 +1338,22 @@ fn stylesheet_sized_text_buttons_use_their_css_boxes() {
     assert_eq!((w, h), (140, 40));
     assert_eq!(rect(&view, "plain").3, 28);
 }
+
+#[test]
+fn computed_display_uses_committed_styles_for_dynamic_nodes() {
+    let mut page = WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>.hidden{display:none}section{display:flex}</style><main></main>");
+    page.execute_js(&[String::from(r#"
+        const panel = document.createElement('section');
+        panel.setAttribute('class','hidden');
+        document.body.appendChild(panel);
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        console.log(getComputedStyle(panel).getPropertyValue('display'));
+        panel.removeAttribute('class');
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        console.log(getComputedStyle(panel).display);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "none flex");
+}

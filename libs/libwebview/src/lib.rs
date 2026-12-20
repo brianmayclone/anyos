@@ -5239,7 +5239,7 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        self.js_runtime.update_geometry(root, dom.nodes.len());
+        self.js_runtime.update_geometry(root, dom.nodes.len(), styles);
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -6027,7 +6027,7 @@ impl WebView {
         if !paint {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles);
-            self.js_runtime.update_geometry(&root, d.nodes.len());
+            self.js_runtime.update_geometry(&root, d.nodes.len(), &styles);
             self.layout_root = Some(root);
             return;
         }
@@ -6103,7 +6103,7 @@ impl WebView {
             debug_heap_pos()
         );
 
-        self.js_runtime.update_geometry(&root, d.nodes.len());
+        self.js_runtime.update_geometry(&root, d.nodes.len(), &styles);
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }

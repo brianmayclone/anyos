@@ -109,7 +109,7 @@ struct Previous {
     root: LayoutBox,
     styles: Arc<Vec<ComputedStyle>>,
     pseudo: PseudoStyles,
-    geometry: Arc<Vec<Option<[i32; 4]>>>,
+    geometry: Arc<crate::js::Geometry>,
     background: u32,
     height: i32,
 }

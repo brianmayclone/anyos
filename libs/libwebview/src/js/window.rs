@@ -1654,6 +1654,32 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    if obj.get("display").is_undefined() {
+        let display = get_bridge(vm).and_then(|bridge| {
+            let id = bridge.resolve_node_id(node_id)?;
+            bridge.geometry.displays.get(id).copied()
+        });
+        if let Some(display) = display {
+            use crate::style::Display;
+            let name = match display {
+                Display::Block => "block",
+                Display::Inline => "inline",
+                Display::InlineBlock => "inline-block",
+                Display::ListItem => "list-item",
+                Display::TableRow => "table-row",
+                Display::TableCell => "table-cell",
+                Display::Flex => "flex",
+                Display::InlineFlex => "inline-flex",
+                Display::Grid => "grid",
+                Display::InlineGrid => "inline-grid",
+                Display::FlowRoot => "flow-root",
+                Display::Contents => "contents",
+                Display::None => "none",
+            };
+            obj.set("display".into(), JsValue::String(name.into()));
+        }
+    }
+
     // Computed width/height resolve auto and percentages after layout,
     // including wrappers created by JS before they were attached to the DOM.
     if let Some([_, _, w, h]) = super::element::committed_rect(vm, node_id) {
