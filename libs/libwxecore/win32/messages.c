@@ -1635,9 +1635,18 @@ int WIN(GetInputState, 0) GetInputState(void) {
     return queue_status(1 | 4, 0) != 0; // QS_KEY | QS_MOUSEBUTTON
 }
 
-static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask, int waiting) {
+// COM modal waits can leave input for the outer attached queue while
+// reaching a posted command behind it. Ordinary peeks always pass zero.
+static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask,
+                int waiting, u32 modal) {
     u32 tid = me();
     enter();
+    if (modal) {
+        unsigned slot = queue_slot(tid), other = 0;
+        if (slot < THREADS)
+            while (other < THREADS && !attached[slot][other]) other++;
+        if (slot == THREADS || other == THREADS) modal = 0;
+    }
     // A filtered peek observes QS_POSTMESSAGE but leaves the independent
     // QS_ALLPOSTMESSAGE bit set until an unfiltered peek.
     if (!waiting)
@@ -1664,6 +1673,8 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             i = 0;
             continue;
         }
+        if ((modal & 4) && (m->category & 0x407)) continue;
+        if ((modal & 0x80) && m->data.msg >= 0x241 && m->data.msg <= 0x24f) continue;
         if (m->data.msg != 0x12) {
             if (h && m->data.h != (h == UINTPTR_MAX ? 0 : h))
                 continue;
@@ -1717,7 +1728,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 }
 extern u32 wxe_view_observers;
 void wxe_view_poll(u32 thread, u32 ticks);
-int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
+static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 modal) {
     if (!out)
         return fail(87);
     if (!ensure_queue())
@@ -1726,11 +1737,11 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         wxe_view_poll(me(), GetTickCount());
     for (;;) {
         while (dispatch_sent()) {}
-        if (!find(out, h, low, high, flags, flags >> 16, 0)) {
+        if (!find(out, h, low, high, flags, flags >> 16, 0, modal)) {
             poll_native(0);
-            if (!find(out, h, low, high, flags, flags >> 16, 0) &&
+            if (!find(out, h, low, high, flags, flags >> 16, 0, modal) &&
                 !(stage_user_timer(h, low, high, flags >> 16) &&
-                  find(out, h, low, high, flags, flags >> 16, 0)))
+                  find(out, h, low, high, flags, flags >> 16, 0, modal)))
                 return 0;
         }
 #ifdef _M_X64
@@ -1744,6 +1755,9 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
 #endif
         return 1;
     }
+}
+int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
+    return peek_filtered(out, h, low, high, flags, 0);
 }
 #ifdef _M_X64
 DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
@@ -1852,9 +1866,9 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return n;
         if (mask) {
             poll_native(0);
-            if (find(NULL, 0, 0, 0, flags, mask, 1) ||
+            if (find(NULL, 0, 0, 0, flags, mask, 1, 0) ||
                 ((mask & QS_TIMER) && stage_user_timer(0, 0, 0, mask) &&
-                 find(NULL, 0, 0, 0, flags, mask, 1)))
+                 find(NULL, 0, 0, 0, flags, mask, 1, 0)))
                 return n;
         }
         if (ms != UINT32_MAX && GetTickCount() - start >= ms)

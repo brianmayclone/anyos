@@ -69,11 +69,15 @@ static int test_global_options(void) {
     void *obj = NULL;
     if (CoCreateInstance(cls, NULL, 1, iid, &obj) || !obj) return 1;
     const OptionsTable *vt = *(const OptionsTable **)obj;
-    uintptr_t original, value;
+    uintptr_t original, value, ro;
+    if (vt->get(obj, 4, &ro) || vt->get(obj, 4, NULL) != 0x80004003 ||
+        vt->set(obj, 4, 0x84) || vt->set(obj, 4, 0x10) != 0x80070057 ||
+        vt->get(obj, 4, &value) || value != 0x84) return 5;
     if (vt->get(obj, 1, &original) || vt->set(obj, 1, 2) ||
         vt->set(obj, 1, 3) != 0x80070057 || vt->release(obj)) return 2;
     if (CoCreateInstance(cls, NULL, 1, iid, &obj) || !obj) return 3;
     vt = *(const OptionsTable **)obj;
+    if (vt->get(obj, 4, &value) || value != 0x84 || vt->set(obj, 4, ro)) return 6;
     if (vt->get(obj, 1, &value) || value != 2 || vt->set(obj, 1, original) ||
         vt->release(obj)) return 4;
     return 0;

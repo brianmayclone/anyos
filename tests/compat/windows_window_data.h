@@ -41,7 +41,48 @@ static int test_power_notifications(uintptr_t user, uintptr_t h) {
         !cancel(window)) return 0;
     return 1;
 }
+static unsigned modal_peer(void *context) {
+    uintptr_t *events = context;
+    ProbeMessage m;
+    PeekMessageW(&m, 0, 0, 0, 0);
+    return !SetEvent(events[0]) || WaitForSingleObject(events[1], 5000);
+}
+
+static void test_modal_input(uintptr_t user, uintptr_t h) {
+    static const uint8_t cls[16] = {0x4b, 3, [8] = 0xc0, [15] = 0x46};
+    static const uint8_t iid[16] = {0x5b, 1, [8] = 0xc0, [15] = 0x46};
+    int (*attach)(unsigned, unsigned, int) = GetProcAddress(user, "AttachThreadInput");
+    unsigned (*wait)(unsigned, unsigned, unsigned, const uintptr_t *, unsigned *) =
+        GetProcAddress(LoadLibraryA("ole32.dll"), "CoWaitForMultipleHandles");
+    typedef unsigned (*SetOption)(void *, unsigned, uintptr_t);
+    typedef unsigned (*Release)(void *);
+    uintptr_t events[3];
+    for (unsigned i = 0; i < 3; ++i)
+        if (!(events[i] = CreateEventExW(NULL, NULL, 0, 0x100002))) ExitProcess(3320);
+    void *obj;
+    unsigned peer, self = GetCurrentThreadId(), index;
+    uintptr_t worker = CreateThread(NULL, 0, modal_peer, events, 0, &peer);
+    if (!worker || !attach || !wait || WaitForSingleObject(events[0], 5000) ||
+        !attach(self, peer, 1) || CoInitializeEx(NULL, 2) > 1 ||
+        CoCreateInstance(cls, NULL, 1, iid, &obj) || (*(SetOption **)obj)[3](obj, 4, 0x84))
+        ExitProcess(3321);
+    // The modal wait must reach a command behind WM_POINTERDOWN. The
+    // outer message loop should still receive that pointer message once.
+    ProbeMessage msg;
+    if (!PostMessageW(h, 0x246, 17, 0) || !PostMessageW(h, 0x407, events[2], 0) ||
+        wait(16, 500, 1, &events[2], &index) || index ||
+        !PeekMessageW(&msg, h, 0x246, 0x246, 1) || msg.w != 17 ||
+        PeekMessageW(&msg, h, 0x246, 0x246, 1))
+        ExitProcess(3322);
+    if ((*(SetOption **)obj)[3](obj, 4, 0) || (*(Release **)obj)[2](obj) ||
+        !attach(self, peer, 0) || !SetEvent(events[1]) || WaitForSingleObject(worker, 5000) ||
+        !CloseHandle(worker)) ExitProcess(3323);
+    CoUninitialize();
+    for (unsigned i = 0; i < 3; ++i)
+        if (!CloseHandle(events[i])) ExitProcess(3324);
+}
 static uintptr_t data_proc(uintptr_t h, unsigned msg, uintptr_t w, uintptr_t l) {
+    if (msg == 0x407) return SetEvent(w);
     if (msg == 0x218) { power_window = (unsigned)w; return 1; }
     if (msg == 0x403 && w == field_value)
         ++dialog_dispatches;
@@ -290,6 +331,7 @@ static int test_window_data(int visible) {
     for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
+        if (!visible && !i) test_modal_input(user, h);
         if (!test_power_notifications(user, h)) ExitProcess(3310);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
         uintptr_t (*find)(uintptr_t, const uint16_t *) = GetProcAddress(user, "FindWindowW");

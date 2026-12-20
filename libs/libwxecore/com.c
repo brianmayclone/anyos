@@ -170,6 +170,10 @@ static int equal_id(const Guid *a, const Guid *b) {
 static const Guid options_class = {{0x4b, 3, [8] = 0xc0, [15] = 0x46}};
 static const Guid options_iid = {{0x5b, 1, [8] = 0xc0, [15] = 0x46}};
 static uint32_t exception_policy;
+static uint32_t ro_settings;
+uint32_t wxe_com_ro_settings(void) {
+    return __atomic_load_n(&ro_settings, __ATOMIC_ACQUIRE);
+}
 typedef struct {
     const void *const *vt;
     uint32_t refs;
@@ -219,6 +223,16 @@ static uint32_t API options_lock(GlobalOptions *obj, int lock) {
 }
 static uint32_t API options_set(GlobalOptions *obj, uint32_t property, uintptr_t value) {
     (void)obj;
+    if (property == 4) {
+        // COMGLB_RO_SETTINGS. WXE can preserve input and temporarily mask
+        // pointer messages in attached STA queues. Other modes need their
+        // own dispatch policies and are not silently accepted.
+        if (value & ~(uintptr_t)0x8f) return INVALID_ARG;
+        if ((value & 6) == 6) return INVALID_ARG;
+        if (value & ~(uintptr_t)0x84) return NOT_IMPL;
+        __atomic_store_n(&ro_settings, (uint32_t)value, __ATOMIC_RELEASE);
+        return 0;
+    }
     if (property != 1) return NOT_IMPL;
     if (value > 2) return INVALID_ARG;
     __atomic_store_n(&exception_policy, (uint32_t)value, __ATOMIC_RELEASE);
@@ -227,8 +241,9 @@ static uint32_t API options_set(GlobalOptions *obj, uint32_t property, uintptr_t
 static uint32_t API options_get(GlobalOptions *obj, uint32_t property, uintptr_t *out) {
     (void)obj;
     if (!out) return BAD_PTR;
-    if (property != 1) return NOT_IMPL;
-    *out = __atomic_load_n(&exception_policy, __ATOMIC_ACQUIRE);
+    if (property != 1 && property != 4) return NOT_IMPL;
+    *out = property == 4 ? wxe_com_ro_settings()
+                         : __atomic_load_n(&exception_policy, __ATOMIC_ACQUIRE);
     return 0;
 }
 static const void *const options_factory[] = {

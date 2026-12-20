@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // COM waits use the regular dispatcher so auto-reset objects are consumed
 // exactly once. An STA must also service synchronous calls while it waits.
+extern u32 wxe_com_ro_settings(void);
 extern u32 CoGetApartmentType(int *, int *);
 DISPATCH_IMPORT u32 GetLastError(void);
 
@@ -25,8 +26,9 @@ u32 WIN(CoWaitForMultipleHandles, 20)
         if (flags & 16) {
             // Leave WM_QUIT and thread messages for the outer loop.
             WinMessage m;
-            if (PeekMessageW(&m, 0, 0, 0, 0) && m.h && m.msg != 0x12 &&
-                PeekMessageW(&m, m.h, m.msg, m.msg, 1)) {
+            u32 modal = wxe_com_ro_settings();
+            if (peek_filtered(&m, 0, 0, 0, 0, modal) && m.h && m.msg != 0x12 &&
+                peek_filtered(&m, m.h, m.msg, m.msg, 1, modal)) {
                 DispatchMessageW(&m);
                 continue;
             }
