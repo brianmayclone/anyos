@@ -42,11 +42,17 @@ The service is started by `svc` from `/System/etc/svc/keyringd`.
 
 ## anyMail migration
 
-anyMail stores incoming and SMTP passwords under its own application namespace.
+anyMail stores incoming and SMTP passwords and OAuth refresh tokens under its own application namespace.
 When it finds an old plaintext confd value, it writes the value to the keyring,
 reads it back, and only then replaces the plaintext with `keyring:v1`. New
-credentials fail closed: if `keyringd` is unavailable, no new plaintext value is
-written. JSON exports always omit passwords.
+credentials require successful keyring storage and readback. A failed
+migration keeps the legacy confd account list available for a later retry.
+Saving preferences while the keyring is unavailable preserves existing keyring
+references. Reopen anyMail after the service recovers before editing those
+accounts. JSON exports omit passwords and refresh tokens.
+
+Run `python3 tests/anymail/migration.py --output build/mail-migration` in a
+fresh directory to exercise both outages and the export in a disposable guest.
 
 ## anyMail mail keys
 

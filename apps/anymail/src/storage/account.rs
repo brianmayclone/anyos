@@ -36,6 +36,8 @@ pub enum Security {
 pub struct Account {
     /// Set only on entries discovered via the Internet Accounts broker.
     pub system_id: Option<String>,
+    // A locked keyring is not a request to erase an existing credential.
+    unavailable: [bool; 3],
     pub id: String,
     pub display_name: String,
     pub email: String,
@@ -88,9 +90,14 @@ pub struct Account {
 }
 
 impl Account {
+    pub fn credentials_unavailable(&self) -> bool {
+        self.unavailable.iter().any(|missing| *missing)
+    }
+
     pub fn new() -> Self {
         Self {
             system_id: None,
+            unavailable: [false; 3],
             id: String::new(),
             display_name: String::new(),
             email: String::new(),
@@ -325,7 +332,6 @@ impl MailConfig {
         }
         if let Some(config) = load_legacy_blob_from_confd() {
             config.save();
-            delete_legacy_accounts_blob();
             return config;
         }
         let config = Self::load_from_path(legacy_path);
@@ -371,20 +377,38 @@ impl MailConfig {
 
     /// Save the authoritative config to confd.
     pub fn save(&self) {
-        let _ = schema().register();
-        let _ = schema().write_bool("config/check_on_startup", self.check_on_startup);
-        let _ = schema().write_i64("config/check_interval_minutes", self.check_interval_minutes as i64);
-        let _ = schema().write_string("config/theme", &self.theme);
-        let _ = schema().write_bool("config/notify_new_mail", self.notify_new_mail);
-        let _ = schema().write_i64("config/remote_images", self.remote_images as i64);
-        let _ = schema().write_string("config/image_senders", &self.image_senders);
-        let _ = schema().write_bool("config/filter_fetch_bodies", self.filter_fetch_bodies);
-        let _ = schema().write_i64("config/active_account", self.local_active_index() as i64);
-        let _ = schema().write_i64("config/accounts_schema_version", 1);
+        let _ = self.try_save();
+    }
+
+    pub fn try_save(&self) -> Option<()> {
+        schema().register().ok()?;
         let local: Vec<&Account> = self.accounts.iter().filter(|a| a.system_id.is_none()).collect();
-        let _ = schema().write_i64("config/accounts_count", local.len() as i64);
-        save_accounts_to_confd(&local);
+        // Keep the legacy blob authoritative until every credential and
+        // every structured account field has been acknowledged.
+        save_accounts_to_confd(&local)?;
+        schema().write_bool("config/check_on_startup", self.check_on_startup).ok()?;
+        schema().write_i64("config/check_interval_minutes", self.check_interval_minutes as i64).ok()?;
+        schema().write_string("config/theme", &self.theme).ok()?;
+        schema().write_bool("config/notify_new_mail", self.notify_new_mail).ok()?;
+        schema().write_i64("config/remote_images", self.remote_images as i64).ok()?;
+        schema().write_string("config/image_senders", &self.image_senders).ok()?;
+        schema().write_bool("config/filter_fetch_bodies", self.filter_fetch_bodies).ok()?;
+        schema().write_i64("config/active_account", self.local_active_index() as i64).ok()?;
+        schema().write_i64("config/accounts_count", local.len() as i64).ok()?;
+        schema().write_i64("config/accounts_schema_version", 1).ok()?;
+        // An unavailable value is still referenced. Only explicitly cleared
+        // fields may release their old keyring entry after the marker commit.
+        for account in local {
+            for (i, (kind, secret)) in credentials(account).into_iter().enumerate() {
+                if secret.is_empty() && !account.unavailable[i] {
+                    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
+                        let _ = keyring.delete(&secret_name(&account.id, kind));
+                    }
+                }
+            }
+        }
         delete_legacy_accounts_blob();
+        Some(())
     }
 
     /// Save JSON to a file for export compatibility.
@@ -625,6 +649,9 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .unwrap_or_default();
     acc.email = schema().read_string(&join_path(&prefix, "email"))?;
 
+    if acc.id.is_empty() {
+        acc.id = Account::generate_id(&acc.email);
+    }
     let proto = schema()
         .read_string(&join_path(&prefix, "incoming_protocol"))
         .unwrap_or_else(|| String::from("imap"));
@@ -653,6 +680,7 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_string(&join_path(&prefix, "incoming_pass"))
         .unwrap_or_default();
     acc.incoming_pass = resolve_secret(index, &acc.id, "incoming", &incoming_stored);
+    acc.unavailable[0] = incoming_stored == KEYRING_MARKER && acc.incoming_pass.is_empty();
     acc.smtp_host = schema()
         .read_string(&join_path(&prefix, "smtp_host"))
         .unwrap_or_default();
@@ -671,6 +699,7 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_string(&join_path(&prefix, "smtp_pass"))
         .unwrap_or_default();
     acc.smtp_pass = resolve_secret(index, &acc.id, "smtp", &smtp_stored);
+    acc.unavailable[1] = smtp_stored == KEYRING_MARKER && acc.smtp_pass.is_empty();
     acc.oauth_provider = schema()
         .read_string(&join_path(&prefix, "oauth_provider"))
         .unwrap_or_default();
@@ -678,6 +707,7 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_string(&join_path(&prefix, "oauth_pass"))
         .unwrap_or_default();
     acc.oauth_refresh = resolve_secret(index, &acc.id, "oauth", &oauth_stored);
+    acc.unavailable[2] = oauth_stored == KEYRING_MARKER && acc.oauth_refresh.is_empty();
     acc.check_interval_secs = normalize_interval(
         schema()
             .read_i64(&join_path(&prefix, "check_interval_secs"))
@@ -723,18 +753,32 @@ fn load_structured_account(index: usize) -> Option<Account> {
         .read_bool(&join_path(&prefix, "leave_on_server"))
         .unwrap_or(true);
 
-    if acc.id.is_empty() {
-        acc.id = Account::generate_id(&acc.email);
-    }
     Some(acc)
 }
 
-fn save_accounts_to_confd(accounts: &[&Account]) {
-    let mut client = match ConfClient::connect("anymail") {
-        Ok(client) => client,
-        Err(_) => return,
-    };
-
+fn save_accounts_to_confd(accounts: &[&Account]) -> Option<()> {
+    let mut client = ConfClient::connect("anymail").ok()?;
+    // Verify secrets before changing any indexed account metadata. A
+    // failed migration must leave the previous account list readable.
+    for (index, account) in accounts.iter().enumerate() {
+        if account.id.is_empty() || accounts[..index].iter().any(|a| a.id == account.id) {
+            return None;
+        }
+    }
+    for account in accounts {
+        for (kind, secret) in credentials(account) {
+            if !secret.is_empty() {
+                let name = secret_name(&account.id, kind);
+                let mut keyring = libkeyring::Keyring::connect().ok()?;
+                if keyring.load(&name).ok().as_deref() != Some(secret.as_bytes()) {
+                    keyring.store(&name, secret.as_bytes()).ok()?;
+                    if keyring.load(&name).ok().as_deref() != Some(secret.as_bytes()) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
     let scope = RegistryScope::User;
     let root = schema().full_path("config/accounts");
     let _ = client.mkdir(scope, &root);
@@ -742,77 +786,78 @@ fn save_accounts_to_confd(accounts: &[&Account]) {
     for (index, account) in accounts.iter().enumerate() {
         let prefix = schema().full_path(&account_prefix(index));
         let _ = client.mkdir(scope, &prefix);
-        write_account_field(index, "id", &account.id);
-        write_account_field(index, "display_name", &account.display_name);
-        write_account_field(index, "email", &account.email);
+        write_account_field(index, "id", &account.id)?;
+        write_account_field(index, "display_name", &account.display_name)?;
+        write_account_field(index, "email", &account.email)?;
         write_account_field(
             index,
             "incoming_protocol",
             account.protocol_id(),
-        );
-        write_account_field(index, "incoming_host", &account.incoming_host);
-        let _ = schema().write_i64(
+        )?;
+        write_account_field(index, "incoming_host", &account.incoming_host)?;
+        schema().write_i64(
             &join_path(&account_prefix(index), "incoming_port"),
             account.incoming_port as i64,
-        );
+        ).ok()?;
         write_account_field(
             index,
             "incoming_security",
             security_str(account.incoming_security),
-        );
-        write_account_field(index, "incoming_user", &account.incoming_user);
-        persist_secret(index, &account.id, "incoming", &account.incoming_pass);
-        write_account_field(index, "smtp_host", &account.smtp_host);
-        let _ = schema().write_i64(
+        )?;
+        write_account_field(index, "incoming_user", &account.incoming_user)?;
+        write_account_field(index, "smtp_host", &account.smtp_host)?;
+        schema().write_i64(
             &join_path(&account_prefix(index), "smtp_port"),
             account.smtp_port as i64,
-        );
-        write_account_field(index, "smtp_security", security_str(account.smtp_security));
-        write_account_field(index, "smtp_user", &account.smtp_user);
-        persist_secret(index, &account.id, "smtp", &account.smtp_pass);
-        write_account_field(index, "oauth_provider", &account.oauth_provider);
-        persist_secret(index, &account.id, "oauth", &account.oauth_refresh);
-        let _ = schema().write_i64(
+        ).ok()?;
+        write_account_field(index, "smtp_security", security_str(account.smtp_security))?;
+        write_account_field(index, "smtp_user", &account.smtp_user)?;
+        write_account_field(index, "oauth_provider", &account.oauth_provider)?;
+        schema().write_i64(
             &join_path(&account_prefix(index), "check_interval_secs"),
             account.check_interval_secs as i64,
-        );
-        write_account_field(index, "signature", &account.signature);
-        let _ = schema().write_bool(
+        ).ok()?;
+        write_account_field(index, "signature", &account.signature)?;
+        schema().write_bool(
             &join_path(&account_prefix(index), "leave_on_server"),
             account.leave_on_server,
-        );
-        write_account_field(index, "folder_sent", &account.folder_sent);
-        write_account_field(index, "folder_drafts", &account.folder_drafts);
-        write_account_field(index, "folder_trash", &account.folder_trash);
-        write_account_field(index, "folder_archive", &account.folder_archive);
-        write_account_field(index, "folder_junk", &account.folder_junk);
-        write_account_field(index, "reply_to", &account.reply_to);
-        write_account_field(index, "auto_bcc", &account.auto_bcc);
-        write_account_field(index, "identities", &account.identities);
-        let _ = schema().write_bool(
+        ).ok()?;
+        write_account_field(index, "folder_sent", &account.folder_sent)?;
+        write_account_field(index, "folder_drafts", &account.folder_drafts)?;
+        write_account_field(index, "folder_trash", &account.folder_trash)?;
+        write_account_field(index, "folder_archive", &account.folder_archive)?;
+        write_account_field(index, "folder_junk", &account.folder_junk)?;
+        write_account_field(index, "reply_to", &account.reply_to)?;
+        write_account_field(index, "auto_bcc", &account.auto_bcc)?;
+        write_account_field(index, "identities", &account.identities)?;
+        schema().write_bool(
             &join_path(&account_prefix(index), "reply_below"),
             account.reply_below,
-        );
-        let _ = schema().write_bool(
+        ).ok()?;
+        schema().write_bool(
             &join_path(&account_prefix(index), "notify"),
             account.notify,
-        );
-        let _ = schema().write_bool(
+        ).ok()?;
+        schema().write_bool(
             &join_path(&account_prefix(index), "headers_only"),
             account.headers_only,
-        );
-        let _ = schema().write_i64(
+        ).ok()?;
+        schema().write_i64(
             &join_path(&account_prefix(index), "max_local_mb"),
             account.max_local_mb as i64,
-        );
-        let _ = schema().write_i64(
+        ).ok()?;
+        schema().write_i64(
             &join_path(&account_prefix(index), "keep_days"),
             account.keep_days as i64,
-        );
-        let _ = schema().write_bool(
+        ).ok()?;
+        schema().write_bool(
             &join_path(&account_prefix(index), "full_sync"),
             account.full_sync,
-        );
+        ).ok()?;
+        for (i, (kind, secret)) in credentials(account).into_iter().enumerate() {
+            let marker = if !secret.is_empty() || account.unavailable[i] { KEYRING_MARKER } else { "" };
+            write_account_field(index, &format!("{}_pass", kind), marker)?;
+        }
     }
 
     if let Ok(children) = client.list_children(scope, &root) {
@@ -825,10 +870,16 @@ fn save_accounts_to_confd(accounts: &[&Account]) {
             }
         }
     }
+    Some(())
 }
 
-fn write_account_field(index: usize, field: &str, value: &str) {
-    let _ = schema().write_string(&join_path(&account_prefix(index), field), value);
+fn credentials(account: &Account) -> [(&'static str, &str); 3] {
+    [("incoming", &account.incoming_pass), ("smtp", &account.smtp_pass), ("oauth", &account.oauth_refresh)]
+}
+
+fn write_account_field(index: usize, field: &str, value: &str) -> Option<()> {
+    schema().write_string(&join_path(&account_prefix(index), field), value).ok()?;
+    Some(())
 }
 
 const KEYRING_MARKER: &str = "keyring:v1";
@@ -863,35 +914,10 @@ fn resolve_secret(index: usize, account_id: &str, kind: &str, stored: &str) -> S
         if keyring.store(&name, stored.as_bytes()).is_ok()
             && keyring.load(&name).ok().as_deref() == Some(stored.as_bytes())
         {
-            write_account_field(index, &format!("{}_pass", kind), KEYRING_MARKER);
+            let _ = write_account_field(index, &format!("{}_pass", kind), KEYRING_MARKER);
         }
     }
     String::from(stored)
-}
-
-fn persist_secret(index: usize, account_id: &str, kind: &str, secret: &str) {
-    let field = format!("{}_pass", kind);
-    let name = secret_name(account_id, kind);
-    if secret.is_empty() {
-        if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-            let _ = keyring.delete(&name);
-        }
-        write_account_field(index, &field, "");
-        return;
-    }
-    if let Ok(mut keyring) = libkeyring::Keyring::connect() {
-        if keyring.store(&name, secret.as_bytes()).is_ok()
-            && keyring.load(&name).ok().as_deref() == Some(secret.as_bytes())
-        {
-            write_account_field(index, &field, KEYRING_MARKER);
-            return;
-        }
-    }
-    // Fail closed: never create a new plaintext credential when keyringd is
-    // unavailable. Existing plaintext remains untouched until migration works.
-    if schema().read_string(&join_path(&account_prefix(index), &field)).as_deref() != Some(secret) {
-        write_account_field(index, &field, "");
-    }
 }
 
 /// Delete every keyring secret that belongs to `account_id`.

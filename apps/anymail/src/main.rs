@@ -3081,8 +3081,8 @@ fn remove_account(idx: usize) {
             .store(true, core::sync::atomic::Ordering::Release);
     }
 
+    let previous = a.current_account;
     let removed = a.config.accounts.remove(idx);
-    delete_secrets(&removed.id);
 
     a.current_account = if a.config.accounts.is_empty() {
         0
@@ -3090,8 +3090,15 @@ fn remove_account(idx: usize) {
         idx.min(a.config.accounts.len() - 1)
     };
     a.config.active_account = a.current_account;
+    if a.config.try_save().is_none() {
+        a.config.accounts.insert(idx, removed);
+        a.current_account = previous;
+        a.config.active_account = previous;
+        set_status(anyos_std::i18n::t("Could not save accounts. Check the keyring and try again."));
+        return;
+    }
+    delete_secrets(&removed.id);
     a.current_folder = String::from("INBOX");
-    a.config.save();
 
     populate_folder_tree();
     a.all_messages.clear();
@@ -3826,6 +3833,14 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                     return;
                 }
                 let is_new_account = target_idx.is_none() || convert.is_some();
+                if target_idx.and_then(|idx| a.config.accounts.get(idx))
+                    .is_some_and(Account::credentials_unavailable)
+                {
+                    set_status(anyos_std::i18n::t("Some credentials could not be loaded. Reopen anyMail before editing this account."));
+                    return;
+                }
+                let previous = a.current_account;
+                let old_account = target_idx.map(|idx| a.config.accounts[idx].clone());
                 if let Some(idx) = target_idx {
                     a.config.accounts[idx] = acc.clone();
                     a.current_account = idx;
@@ -3833,9 +3848,19 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                     a.config.accounts.push(acc.clone());
                     a.current_account = a.config.accounts.len().saturating_sub(1);
                 }
-                a.current_folder = String::from("INBOX");
                 a.config.active_account = a.current_account;
-                a.config.save();
+                if a.config.try_save().is_none() {
+                    if let Some(old) = old_account {
+                        a.config.accounts[a.current_account] = old;
+                    } else {
+                        a.config.accounts.pop();
+                    }
+                    a.current_account = previous;
+                    a.config.active_account = previous;
+                    set_status(anyos_std::i18n::t("Could not save accounts. Check the keyring and try again."));
+                    return;
+                }
+                a.current_folder = String::from("INBOX");
                 maildir::ensure_dirs(&a.base_dir, &acc.id);
                 populate_folder_tree();
                 load_folder_messages();
