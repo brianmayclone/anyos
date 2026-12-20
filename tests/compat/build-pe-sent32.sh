@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetCurrentThreadId@0 GetModuleHandleA@4 CreateThread@24 \
     WaitForSingleObject@8 CloseHandle@4 ExitProcess@4 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageA@16 SendMessageW@16 GetWindow@8 GetTopWindow@4 GetDlgItem@8 \
-    EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
+    EndDialog@8 DialogBoxParamW@20 IsWindowVisible@4 >"$work/user32.def"
 for dll in kernel32 user32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done

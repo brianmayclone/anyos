@@ -13,6 +13,7 @@ API int CloseHandle(U);
 API __declspec(noreturn) void ExitProcess(U);
 API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
 API int EndDialog(U, int);
+API int IsWindowVisible(U);
 API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
@@ -42,6 +43,8 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         return 1;
     }
     if (msg == 0x401 || msg == 0x402) {
+        // The modal template lacks WS_VISIBLE. DialogBox must show it after initialization.
+        if (!IsWindowVisible(dialog)) ExitProcess(11);
         U bar = GetDlgItem(dialog, 1000);
         U label = GetDlgItem(dialog, 1001);
         if (!label || GetWindow(dialog, 5) != bar || GetWindow(bar, 2) != label ||

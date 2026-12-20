@@ -416,6 +416,10 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         SetFocus(focus);
     if (s == &modeless)
         return (int)window;
+    // DialogBox displays the initialized modal window even when the
+    // resource omits WS_VISIBLE. A modeless dialog keeps its template style.
+    if (!s->done && !IsWindowVisible(window))
+        ShowWindow(window, 5);
     while (!s->done) {
         // UpdateWindow may already have staged input in the thread queue.
         u32 msg[7];
