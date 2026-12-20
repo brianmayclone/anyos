@@ -277,6 +277,7 @@ fn build_graphics() {
         "strings",
         "services",
         "registry",
+        "cfgmgr32",
         "once",
         "aligned",
         "stdio64",

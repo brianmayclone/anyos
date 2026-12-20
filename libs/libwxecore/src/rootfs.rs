@@ -14,6 +14,7 @@ vcruntime140.dll
 advapi32.dll
 shell32.dll
 setupapi.dll
+cfgmgr32.dll
 shlwapi.dll
 ole32.dll
 oleaut32.dll
@@ -1172,6 +1173,8 @@ ole32.dll!CoTaskMemAlloc=ucrt:malloc
 ole32.dll!CoGetMalloc=forward:wxegdi.dll!CoGetMalloc
 ole32.dll!CoTaskMemRealloc=forward:wxegdi.dll!CoTaskMemRealloc
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
+cfgmgr32.dll!CM_Get_Device_ID_List_SizeW=forward:wxegdi.dll!CM_Get_Device_ID_List_SizeW
+cfgmgr32.dll!CM_Get_Device_ID_ListW=forward:wxegdi.dll!CM_Get_Device_ID_ListW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
 shell32.dll!DragAcceptFiles=forward:wxegdi.dll!DragAcceptFiles
 shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
@@ -3003,6 +3006,7 @@ const BASE_DLLS: &[&str] = &[
     "advapi32.dll",
     "shell32.dll",
     "setupapi.dll",
+    "cfgmgr32.dll",
     "shlwapi.dll",
     "ole32.dll",
     "oleaut32.dll",
