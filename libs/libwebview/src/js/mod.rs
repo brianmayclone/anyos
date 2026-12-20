@@ -6533,6 +6533,25 @@ mod tests {
     }
 
     #[test]
+    fn text_content_descriptor_outlives_the_invoking_property_name() {
+        let dom = html::parse("<main></main>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const pair = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+            const host = document.createElement('test-box');
+            host.appendChild(document.createTextNode('first'));
+            window.trace = String(pair.get.call(host));
+            pair.set.call(host, 'next');
+            window.trace += ':' + host.textContent;
+            const wrapper = {};
+            Object.defineProperty(wrapper, 'text', {get: () => pair.get.call(host)});
+            window.trace += ':' + wrapper.text;
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("trace").to_js_string(), "first:next:next");
+    }
+
+    #[test]
     fn content_attribute_reads_and_toggles_see_pending_writes() {
         let dom = html::parse("<p data-state='old'>text</p>");
         let mut runtime = JsRuntime::new();

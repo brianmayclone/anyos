@@ -1228,6 +1228,22 @@ fn install_reflected_accessors(obj: &mut JsObject, names: &[&str]) {
     let get = native_fn("get reflected DOM property", el_reflected_property_get);
     let set = native_fn("set reflected DOM property", el_reflected_property_set);
     for name in names {
+        // A saved descriptor can be called directly or under a different
+        // accessor. In both cases the VM's current property name is unrelated.
+        if *name == "textContent" {
+            obj.properties.insert(
+                String::from(*name),
+                Property::accessor(
+                    Some(native_fn("get textContent", |vm, _| {
+                        reflected_get(vm, "textContent".into())
+                    })),
+                    Some(native_fn("set textContent", |vm, args| {
+                        reflected_set(vm, args, "textContent".into())
+                    })),
+                ),
+            );
+            continue;
+        }
         obj.properties.insert(
             String::from(*name),
             Property::accessor(Some(get.clone()), Some(set.clone())),
@@ -1296,7 +1312,10 @@ fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let name = vm.current_property_name.clone();
+    reflected_get(vm, vm.current_property_name.clone())
+}
+
+fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     if name == "dir" {
         // Reflect the enumerated attribute, not the inherited CSS direction.
         let raw = el_get_attribute(vm, &[JsValue::String(name)]);
@@ -1359,7 +1378,10 @@ fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = vm.current_property_name.clone();
+    reflected_set(vm, args, vm.current_property_name.clone())
+}
+
+fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
     if name == "src" {
         super::media::source::attach(vm, &value.to_js_string());
