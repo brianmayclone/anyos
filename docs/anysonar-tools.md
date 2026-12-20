@@ -4,6 +4,19 @@ Issue #1381 covers the four new tool areas. The implementation uses existing
 anyOS capabilities and established SMB/TLS implementations. Application and
 kernel changes must be deployed together for share enumeration and capacity.
 
+## Traceroute map and submarine cables
+
+Open **Traceroute** and start a trace. On the flat map and globe, orange
+dashes show a possible submarine crossing. Hover over a corridor to see its
+cable and hop numbers, or over the legend to inspect the candidates together.
+
+Matching uses two consecutive responding hops. Both need a city near a known
+landing in the corresponding country, at least one city must come from a
+router hostname, and the increase in minimum RTT must be plausible for the
+crossing. The search uses a small offline catalogue. Several cables may fit,
+and an unmarked ocean crossing can still use a submarine cable. The lines
+show schematic routes. [Catalogue sources and methodology](../apps/anysonar/resources/sea-cables-sources.md)
+
 ## NAS and network drives
 
 

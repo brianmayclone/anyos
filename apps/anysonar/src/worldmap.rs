@@ -6,6 +6,8 @@
 //! address, not where a router really stands.
 
 use crate::geo;
+use crate::geo_city::Src;
+use crate::sea_cables::{self, Candidate};
 use crate::map_camera::{Camera, leg_zoom};
 use crate::geo_db::{Stop, World};
 use crate::gfx::{self, rgb, Fb, FONT_BOLD, FONT_REG};
@@ -90,11 +92,27 @@ pub struct MapView {
     pub marks: Vec<(usize, f32, f32)>,
     /// Stop under the cursor (index into the stops of the last frame).
     pub hover: Option<usize>,
+    cable_key: Vec<(u8, Option<(f32, f32, [u8; 2], Src)>, Option<u32>)>,
+    pub cables: Vec<Candidate>,
+    pub cable_hover: Option<usize>,
+    pub cable_legend_hover: bool,
 }
 
 impl MapView {
     pub const fn new() -> Self {
-        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), camera: Camera::new(), rect: None, drag: None, marks: Vec::new(), hover: None }
+        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), camera: Camera::new(), rect: None, drag: None, marks: Vec::new(), hover: None, cable_key: Vec::new(), cables: Vec::new(), cable_hover: None, cable_legend_hover: false }
+    }
+
+    /// Only evaluate cable candidates when the traceroute evidence changes.
+    pub fn update_cables(&mut self, hops: &[sea_cables::Hop<'_>]) {
+        let key: Vec<_> = hops.iter().map(|h| {
+            let place = h.located.map(|l| (l.place.lon, l.place.lat, l.place.cc, l.src));
+            (h.ttl, place, h.rtt)
+        }).collect();
+        if self.cable_key != key {
+            self.cables = sea_cables::infer(hops);
+            self.cable_key = key;
+        }
     }
 
     // ── Input: 3D drag rotates the globe, 2D drag pans; the wheel zooms ────
@@ -288,6 +306,8 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     view.rect = Some(m);
     view.marks.clear();
     view.hover = None;
+    view.cable_hover = None;
+    view.cable_legend_hover = false;
     let guard = geo::WORLD.lock();
     let Some(w) = guard.as_ref() else {
         if geo::world_load_finished() {
@@ -323,7 +343,9 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     }
     // Markers report the stop under the cursor while they are drawn
     // (positions move every frame); a drag suppresses hovering.
-    let hl = Hl { sel, linked, mouse: if view.dragging() { (-10_000, -10_000) } else { mouse } };
+    let footer = if any_hops { 34 } else { 16 };
+    let interactive = Rect::new(m.x, m.y, m.w, m.h - footer);
+    let hl = Hl { sel, linked, mouse: if view.dragging() || !interactive.contains(mouse.0, mouse.1) { (-10_000, -10_000) } else { mouse } };
     fb.set_clip(m.x, m.y, m.w, m.h);
     let mut hover = None;
     if three_d {
@@ -334,6 +356,7 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     fb.reset_clip();
     // Marks/hover refer to indices into `stops`, not into the located nodes.
     view.hover = hover.map(|i: usize| nodes[i].idx);
+    view.marks.retain(|&(_, x, y)| interactive.contains(x as i32, y as i32));
     for mk in view.marks.iter_mut() {
         mk.0 = nodes[mk.0].idx;
     }
@@ -349,8 +372,29 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
             "Für diese Länder ist keine Position bekannt"
         };
         let tw = (Fb::text_w(msg, 12, FONT_REG) + 24).min(m.w);
-        fb.rrect(m.x + (m.w - tw) / 2, m.y + m.h - 54, tw, 24, 12, ui::PANEL, 220);
-        fb.text_fit(m.x + (m.w - tw) / 2 + 12, m.y + m.h - 49, 12, FONT_REG, ui::TEXT_DIM, msg, tw - 24);
+        let y = m.bottom() - 54 - if any_hops { 18 } else { 0 };
+        fb.rrect(m.x + (m.w - tw) / 2, y, tw, 24, 12, ui::PANEL, 220);
+        fb.text_fit(m.x + (m.w - tw) / 2 + 12, y + 5, 12, FONT_REG, ui::TEXT_DIM, msg, tw - 24);
+    }
+    if any_hops {
+        let y = m.bottom() - 34;
+        fb.blend_rect(m.x, y, m.w, 18, ui::PANEL, 225);
+        let caption = if view.cables.is_empty() {
+            String::from("Keine passenden Seekabel im Katalog")
+        } else if view.cables.len() == 1 {
+            format!("Seekabel-Kandidat: {} · schematisch", view.cables[0].name)
+        } else {
+            format!("{} Seekabel-Kandidaten · schematisch", view.cables.len())
+        };
+        let color = if view.cables.is_empty() { ui::TEXT_FAINT } else { ui::ORANGE };
+        let inset = if view.cables.is_empty() { 4 } else {
+            fb.hline(m.x + 4, y + 9, 6, ui::ORANGE, 235);
+            fb.hline(m.x + 14, y + 9, 6, ui::ORANGE, 235);
+            24
+        };
+        fb.text_fit(m.x + inset, y + 2, 11, FONT_REG, color, &caption, m.w - inset - 4);
+        view.cable_legend_hover = !view.cables.is_empty()
+            && !view.dragging() && Rect::new(m.x, y, m.w, 18).contains(mouse.0, mouse.1);
     }
     fb.blend_rect(m.x, m.bottom() - 16, m.w, 16, ui::PANEL, 190);
     fb.text_fit(m.x + 4, m.bottom() - 14, 10, FONT_REG, ui::TEXT_FAINT, &geo::attribution_short(), m.w - 8);
@@ -537,6 +581,10 @@ fn globe(fb: &mut Fb, m: Rect, t: f32, dt: f32, view: &mut MapView, w: &World, n
             (p.0, p.1, p.3)
         }, ui::latency_color(nodes[i + 1].stop.rtt));
     }
+    view.cable_hover = draw_cables(fb, m, &view.cables, hl.mouse, None, &|lon, lat| {
+        let (x, y, z, _) = o.p(vec3(lon, lat), 1.0);
+        (x, y, z > 0.0)
+    });
     // Stops: markers first, then labels above everything.
     let mut shown = Vec::new();
     let mut best = f32::MAX;
@@ -561,7 +609,8 @@ fn globe(fb: &mut Fb, m: Rect, t: f32, dt: f32, view: &mut MapView, w: &World, n
         }
     }
     view.marks = shown.clone();
-    labels(fb, w, &m, nodes, &shown);
+    let area = Rect::new(m.x, m.y, m.w, m.h - 18);
+    labels(fb, w, &area, nodes, &shown);
 }
 
 // ── 2D map ──────────────────────────────────────────────────────────────────
@@ -673,6 +722,10 @@ fn flat(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, w: &World, nodes: &[No
         }
         packets(fb, t, i, &at, ui::latency_color(nodes[i + 1].stop.rtt));
     }
+    view.cable_hover = draw_cables(fb, m, &view.cables, hl.mouse, Some(lonc), &|lon, lat| {
+        let (x, y) = to_xy(lon, lat);
+        (x, y, true)
+    });
     let mut shown = Vec::new();
     let mut best = f32::MAX;
     for (i, n) in nodes.iter().enumerate() {
@@ -695,10 +748,89 @@ fn flat(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, w: &World, nodes: &[No
         }
     }
     view.marks = shown.clone();
-    labels(fb, w, &m, nodes, &shown);
+    let area = Rect::new(m.x, m.y, m.w, m.h - 18);
+    labels(fb, w, &area, nodes, &shown);
 }
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
+
+/// Approximate landing-to-landing corridors, drawn on the surface. Dashes
+/// distinguish inferred cable candidates from the animated hop arcs.
+fn draw_cables(fb: &mut Fb, area: Rect, cables: &[Candidate], mouse: (i32, i32), seam: Option<f32>, project: &dyn Fn(f32, f32) -> (f32, f32, bool)) -> Option<usize> {
+    let mut hover = None;
+    let mut best = 7.0 * 7.0;
+    let hoverable = Rect::new(area.x, area.y, area.w, area.h - 34).contains(mouse.0, mouse.1);
+    for (i, cable) in cables.iter().enumerate() {
+        let mut phase = 0.0f32;
+        for seg in cable.path.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let (dlon, dlat) = (wrap(b.0 - a.0), b.1 - a.1);
+            // Subdivide sparse waypoints for the globe's curvature, limb
+            // and map seam. Use wrapped longitude across the antimeridian.
+            let n = (gfx::abs(dlon).max(gfx::abs(dlat)) / 2.0) as usize + 1;
+            let mut prev = project(a.0, a.1);
+            let mut plon = a.0;
+            for k in 1..=n {
+                let f = k as f32 / n as f32;
+                let (lon, lat) = (wrap(a.0 + dlon * f), a.1 + dlat * f);
+                let next = project(lon, lat);
+                let crosses_seam = seam.map(|c| gfx::abs(wrap(plon - c) - wrap(lon - c)) > 180.0).unwrap_or(false);
+                let (x0, y0, vis0) = prev;
+                let (x1, y1, vis1) = next;
+                prev = next;
+                plon = lon;
+                if crosses_seam || !vis0 || !vis1 {
+                    phase = 0.0;
+                    continue;
+                }
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let len2 = dx * dx + dy * dy;
+                if len2 < 0.01 {
+                    continue;
+                }
+                if hoverable {
+                    let (mx, my) = (mouse.0 as f32 - x0, mouse.1 as f32 - y0);
+                    let p = ((mx * dx + my * dy) / len2).clamp(0.0, 1.0);
+                    let (ex, ey) = (mx - dx * p, my - dy * p);
+                    let d = ex * ex + ey * ey;
+                    if d < best {
+                        hover = Some(i);
+                        best = d;
+                    }
+                }
+                let len = gfx::sqrt(len2);
+                if x0.max(x1) < area.x as f32 || x0.min(x1) > area.right() as f32
+                    || y0.max(y1) < area.y as f32 || y0.min(y1) > area.bottom() as f32 {
+                    phase = (phase + len) % 10.0;
+                    continue;
+                }
+                // Screen-space 6 px dash, 4 px gap continuous across vertices.
+                let mut offset = 0.0;
+                while offset + 0.001 < len {
+                    let drawing = phase < 6.0;
+                    let boundary = if drawing { 6.0 } else { 10.0 };
+                    let step = (boundary - phase).min(len - offset);
+                    if step > 0.001 && drawing {
+                        let (start, end) = (offset / len, (offset + step) / len);
+                        fb.line(x0 + dx * start, y0 + dy * start, x0 + dx * end, y0 + dy * end, 2.0, ui::ORANGE, 235, false);
+                    }
+                    offset += step;
+                    phase += step;
+                    if phase >= boundary - 0.001 {
+                        phase = boundary % 10.0;
+                    }
+                }
+            }
+        }
+        for landing in [cable.path.first(), cable.path.last()].into_iter().flatten() {
+            let (x, y, visible) = project(landing.0, landing.1);
+            if visible {
+                fb.disc(x, y, 2.7, ui::ORANGE, 235);
+            }
+        }
+    }
+    hover
+}
 
 /// Packets travelling along arc `i`; `at(s)` gives the screen point at s∈[0,1].
 fn packets(fb: &mut Fb, t: f32, i: usize, at: &dyn Fn(f32) -> (f32, f32, bool), color: u32) {
