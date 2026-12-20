@@ -180,23 +180,35 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
 }
 
 fn register_input_irqs(has_acpi: bool) {
-    let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed)
-        || arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false);
+    let disabled = crate::boot::NO_PS2.load(core::sync::atomic::Ordering::Relaxed);
+    let firmware_absent =
+        arch::x86::acpi_pm::get_fadt().and_then(|f| f.i8042_present) == Some(false);
     let mut keyboard = false;
     let mut mouse = false;
-    if disabled {
+    if disabled || firmware_absent {
         drivers::rsod::stage(&"Skipping legacy PS/2 input");
-        serial_println!("[BOOT] PS/2 controller skipped");
+        serial_println!(
+            "[BOOT] PS/2 controller skipped ({})",
+            if disabled { "boot option" } else { "ACPI reports absent" }
+        );
     } else {
         drivers::rsod::stage(&"PS/2 controller status");
-        if unsafe { arch::x86::port::inb(0x64) } != 0xff {
-            drain_ps2_controller();
-            keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
-            if drivers::input::mouse::init() {
+        let devices = drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage);
+        if let Some(devices) = devices {
+            if devices.keyboard {
+                keyboard = arch::x86::irq::register_irq(1, drivers::input::keyboard::irq_handler);
+                crate::serial_verbose_println!("[OK] PS/2 keyboard initialized (translated set 1)");
+            } else {
+                serial_println!("[BOOT] PS/2 keyboard unavailable, leaving IRQ1 masked");
+            }
+            if let Some(id) = devices.mouse {
+                drivers::input::mouse::set_device_id(id);
                 mouse = arch::x86::irq::register_irq(12, drivers::input::mouse::irq_handler);
             } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
             }
+        } else {
+            serial_println!("[BOOT] PS/2 controller unavailable, leaving IRQ1/12 masked");
         }
     }
 
@@ -220,14 +232,23 @@ fn register_input_irqs(has_acpi: bool) {
     }
 }
 
-fn drain_ps2_controller() {
-    unsafe {
-        for _ in 0..64 {
-            if arch::x86::port::inb(0x64) & 0x01 == 0 {
-                break;
-            }
-            let _ = arch::x86::port::inb(0x60);
-        }
+struct Ps2Io;
+
+impl drivers::input::ps2::Io for Ps2Io {
+    fn status(&mut self) -> u8 {
+        unsafe { arch::x86::port::inb(0x64) }
+    }
+
+    fn read_data(&mut self) -> u8 {
+        unsafe { arch::x86::port::inb(0x60) }
+    }
+
+    fn write_command(&mut self, byte: u8) {
+        unsafe { arch::x86::port::outb(0x64, byte) }
+    }
+
+    fn write_data(&mut self, byte: u8) {
+        unsafe { arch::x86::port::outb(0x60, byte) }
     }
 }
 

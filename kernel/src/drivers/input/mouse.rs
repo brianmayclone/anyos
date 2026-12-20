@@ -3,7 +3,6 @@
 //! Processes IRQ12 byte streams into [`MouseEvent`]s with button state tracking.
 //! Supports 3-byte standard packets and 4-byte IntelliMouse packets (scroll wheel).
 
-use crate::arch::x86::port::{inb, outb};
 use crate::sync::spinlock::Spinlock;
 use alloc::collections::VecDeque;
 
@@ -82,88 +81,10 @@ struct MouseState {
     pending_release: Option<MouseButtons>,
 }
 
-// Before IRQ delivery both ports share one data register. Never interpret
-// stale keyboard bytes as the controller configuration or a mouse reply.
-fn send(port: u16, byte: u8) -> Option<()> {
-    for _ in 0..10_000 {
-        let status = unsafe { inb(0x64) };
-        if status == 0xff {
-            return None;
-        }
-        if status & 2 == 0 {
-            unsafe { outb(port, byte) };
-            return Some(());
-        }
-        core::hint::spin_loop();
-    }
-    None
-}
-
-fn receive(aux: bool) -> Option<u8> {
-    for _ in 0..10_000 {
-        let status = unsafe { inb(0x64) };
-        if status & 0xc0 != 0 {
-            return None;
-        }
-        if status & 1 != 0 {
-            let byte = unsafe { inb(0x60) };
-            if (status & 0x20 != 0) == aux {
-                return Some(byte);
-            }
-        }
-        core::hint::spin_loop();
-    }
-    None
-}
-
-fn command(byte: u8) -> Option<()> {
-    for _ in 0..3 {
-        send(0x64, 0xd4)?;
-        send(0x60, byte)?;
-        match receive(true)? {
-            0xfa => return Some(()),
-            0xfe => continue, // RESEND
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// Probe only while both legacy IRQ lines are masked.
-pub fn init() -> bool {
-    use crate::drivers::rsod::stage;
-    fn probe() -> Option<u8> {
-        stage(&"PS/2 auxiliary port");
-        send(0x64, 0xa8)?;
-        send(0x64, 0x20)?;
-        let config = receive(false)?;
-        if config & 0x20 != 0 {
-            return None; // AUX clock still disabled
-        }
-        stage(&"PS/2 mouse defaults");
-        command(0xf6)?;
-        stage(&"PS/2 mouse identification");
-        for rate in [200, 100, 80] {
-            command(0xf3)?;
-            command(rate)?;
-        }
-        command(0xf2)?;
-        let id = receive(true)?;
-        if !matches!(id, 0 | 3 | 4) {
-            return None;
-        }
-        stage(&"PS/2 mouse reporting");
-        command(0xf4)?;
-        if config & 2 == 0 {
-            send(0x64, 0x60)?;
-            send(0x60, config | 2)?;
-        }
-        Some(id)
-    }
-    let Some(id) = probe() else { return false };
+/// Record the packet format negotiated by the shared i8042 boot probe.
+pub(crate) fn set_device_id(id: u8) {
     MOUSE_STATE.lock().device_id = id;
     crate::serial_verbose_println!("[OK] PS/2 mouse initialized (ID {})", id);
-    true
 }
 
 /// Called from IRQ12 handler

@@ -1,0 +1,232 @@
+//! Run from the repository root with rustc --edition 2021 --test.
+#[path = "../../kernel/src/drivers/input/ps2.rs"]
+mod ps2;
+
+use std::collections::VecDeque;
+
+// Model the shared i8042 data register, its two clocks, and device replies.
+// Start from firmware that has disabled both clocks and interrupts, with the
+// keyboard no longer scanning and its scan-code set left at 1.
+struct Controller {
+    config: u8,
+    output: VecDeque<(bool, u8)>,
+    next_config: bool,
+    next_aux: bool,
+    keyboard_present: bool,
+    mouse_present: bool,
+    aux_port_present: bool,
+    scanning: bool,
+    scan_set: u8,
+    next_scan_set: bool,
+    next_sample_rate: bool,
+    keyboard_resend: bool,
+    stray_aux_ack: bool,
+    reject_scan_set: bool,
+    stuck: bool,
+    disconnected: bool,
+    polls: usize,
+}
+
+impl Controller {
+    fn new() -> Self {
+        Self {
+            config: 0x34,
+            output: VecDeque::from([(false, 0x1e), (true, 0x08)]),
+            next_config: false,
+            next_aux: false,
+            keyboard_present: true,
+            mouse_present: true,
+            aux_port_present: true,
+            scanning: false,
+            scan_set: 1,
+            next_scan_set: false,
+            next_sample_rate: false,
+            keyboard_resend: false,
+            stray_aux_ack: false,
+            reject_scan_set: false,
+            stuck: false,
+            disconnected: false,
+            polls: 0,
+        }
+    }
+
+    fn probe(&mut self) -> Option<ps2::Devices> {
+        ps2::probe(self, |_| {})
+    }
+}
+
+impl ps2::Io for Controller {
+    fn status(&mut self) -> u8 {
+        self.polls += 1;
+        assert!(self.polls < 1_000_000, "unbounded controller polling");
+        if self.disconnected {
+            return 0xff;
+        }
+        if self.stuck {
+            return 2;
+        }
+        match self.output.front() {
+            Some((true, _)) => 0x21,
+            Some((false, _)) => 1,
+            None => 0,
+        }
+    }
+
+    fn read_data(&mut self) -> u8 {
+        self.output
+            .pop_front()
+            .expect("read with no pending data")
+            .1
+    }
+
+    fn write_command(&mut self, byte: u8) {
+        assert!(!self.stuck && !self.disconnected);
+        match byte {
+            0xad => self.config |= 0x10,
+            0xae => self.config &= !0x10,
+            0xa7 => self.config |= 0x20,
+            0xa8 if self.aux_port_present => self.config &= !0x20,
+            0xa8 => (),
+            0x20 => {
+                assert_ne!(self.config & 0x10, 0, "config read with active keyboard");
+                self.output.push_back((false, self.config));
+            }
+            0x60 => self.next_config = true,
+            0xd4 => self.next_aux = true,
+            _ => panic!("unexpected controller command {byte:#x}"),
+        }
+    }
+
+    fn write_data(&mut self, byte: u8) {
+        assert!(!self.stuck && !self.disconnected);
+        if self.next_config {
+            self.next_config = false;
+            self.config = byte;
+            return;
+        }
+        if self.next_aux {
+            self.next_aux = false;
+            assert_eq!(self.config & 0x20, 0, "AUX clock disabled");
+            if !self.mouse_present {
+                return;
+            }
+            self.output.push_back((true, 0xfa));
+            if self.next_sample_rate {
+                self.next_sample_rate = false;
+                assert!(matches!(byte, 200 | 100 | 80));
+                return;
+            }
+            match byte {
+                0xf3 => self.next_sample_rate = true,
+                0xf2 => self.output.push_back((true, 3)),
+                0xf6 | 0xf4 => (),
+                _ => panic!("unexpected AUX command {byte:#x}"),
+            }
+            return;
+        }
+        assert_eq!(self.config & 0x10, 0, "keyboard clock disabled");
+        if self.stray_aux_ack {
+            self.output.push_back((true, 0xfa));
+        }
+        if !self.keyboard_present {
+            return;
+        }
+        if self.keyboard_resend {
+            self.keyboard_resend = false;
+            self.output.push_back((false, 0xfe));
+            return;
+        }
+        if self.reject_scan_set && byte == 0xf0 {
+            self.output.push_back((false, 0xfc));
+            return;
+        }
+        self.output.push_back((false, 0xfa));
+        if self.next_scan_set {
+            self.next_scan_set = false;
+            self.scan_set = byte;
+            return;
+        }
+        match byte {
+            0xf5 => self.scanning = false,
+            0xf0 => self.next_scan_set = true,
+            0xf4 => self.scanning = true,
+            _ => panic!("unexpected keyboard command {byte:#x}"),
+        }
+    }
+}
+
+#[test]
+fn enables_both_ports_even_when_firmware_disabled_them() {
+    let mut io = Controller::new();
+    let devices = io.probe().unwrap();
+    assert!(devices.keyboard);
+    assert_eq!(devices.mouse, Some(3));
+    assert_eq!(io.config, 0x47);
+    assert_eq!(io.scan_set, 2);
+    assert!(io.scanning);
+    assert!(io.output.is_empty());
+}
+
+#[test]
+fn keyboard_remains_available_without_aux_device() {
+    let mut io = Controller::new();
+    io.mouse_present = false;
+    let devices = io.probe().unwrap();
+    assert!(devices.keyboard);
+    assert_eq!(devices.mouse, None);
+    assert_eq!(io.config, 0x65);
+    assert!(io.scanning);
+}
+
+#[test]
+fn mouse_remains_available_without_keyboard() {
+    let mut io = Controller::new();
+    io.keyboard_present = false;
+    io.stray_aux_ack = true;
+    let devices = io.probe().unwrap();
+    assert!(!devices.keyboard);
+    assert_eq!(devices.mouse, Some(3));
+    assert_eq!(io.config & 0x33, 0x12);
+}
+
+#[test]
+fn retries_keyboard_resend() {
+    let mut io = Controller::new();
+    io.keyboard_resend = true;
+    assert!(io.probe().unwrap().keyboard);
+    assert_eq!(io.scan_set, 2);
+    assert!(io.scanning);
+}
+
+#[test]
+fn stuck_and_missing_controller_are_bounded() {
+    let mut io = Controller::new();
+    io.stuck = true;
+    assert!(io.probe().is_none());
+    io.disconnected = true;
+    assert!(io.probe().is_none());
+}
+
+#[test]
+fn restores_reporting_when_firmware_keyboard_rejects_scan_set_change() {
+    let mut io = Controller::new();
+    io.scan_set = 2;
+    io.scanning = true;
+    io.reject_scan_set = true;
+    let devices = io.probe().unwrap();
+    assert!(devices.keyboard);
+    assert_eq!(io.scan_set, 2);
+    assert!(io.scanning);
+    assert_eq!(io.config & 0x51, 0x41);
+}
+
+#[test]
+fn keyboard_remains_available_on_single_port_controller() {
+    let mut io = Controller::new();
+    io.aux_port_present = false;
+    let devices = io.probe().unwrap();
+    assert!(devices.keyboard);
+    assert_eq!(devices.mouse, None);
+    assert_eq!(io.config, 0x65);
+    assert!(io.scanning);
+}
