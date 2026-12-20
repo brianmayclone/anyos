@@ -1,14 +1,8 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Developer Tools window — Firefox-style multi-tab inspector.
-//!
-//! Tabs (left to right):
-//!   0 — "Auswählen" (element picker toggle, no own panel)
-//!   1 — Inspektor   (DOM tree + computed styles)
-//!   2 — Konsole     (JS console output + REPL eval)
-//!   3 — Debugger    (placeholder, see C3 plan)
-//!   4 — Netzwerkanalyse (request log)
+//! Surf developer tools. One live widget tree moves between the page split
+//! and the standalone window, retaining the current selection and input.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -24,8 +18,6 @@ const COLOR_TEXT: u32 = 0xFFCCCCCC;
 const COLOR_DIM: u32 = 0xFF888888;
 const COLOR_FILTER_ACTIVE: u32 = 0xFF0E639C;
 const COLOR_FILTER_INACTIVE: u32 = 0xFF333333;
-
-const NET_COLS: u32 = 20;
 
 const STATUS_OK: u32 = 0xFF6BB36B; // green
 const STATUS_CACHE: u32 = 0xFF4EA1D3; // blue
@@ -112,15 +104,27 @@ pub struct NetEntry {
 }
 
 pub struct DevTools {
-    pub win: ui_lib::Window,
+    win: Option<ui_lib::Window>,
     pub open: bool,
 
-    pub tab_bar: ui_lib::TabBar,
-    /// Top-level panel views in tab order. Visibility is toggled in
-    /// `on_active_changed` (we cannot use `tab_bar.connect_panels` because the
-    /// underlying libanyui `on_change` callback only supports a single
-    /// registration and we already need it for picker-mode handling).
-    pub panels: [u32; 5],
+    pub workspace: ui_lib::View,
+    page_split: ui_lib::SplitView,
+    root: ui_lib::View,
+    docked: bool,
+    picker: ui_lib::IconButton,
+    dock_btn: ui_lib::IconButton,
+    pub tab_bar: ui_lib::SegmentedControl,
+    panels: [u32; 4],
+    sources: ui_lib::TreeView,
+    source_ids: Vec<usize>,
+    source_code: ui_lib::TextEditor,
+    console_filter: ui_lib::TextField,
+    history: Vec<String>,
+    history_pos: usize,
+    draft: String,
+    net_rows: Vec<u32>,
+    net_detail: ui_lib::TextArea,
+    net_selection: Option<u32>,
 
     /// Maps a TreeView index to the libwebview DOM node id.
     pub dom_tree: ui_lib::TreeView,
@@ -138,8 +142,6 @@ pub struct DevTools {
     pub net_paused: bool,
     pub net_pause_btn: ui_lib::IconButton,
     pub net_clear_btn: ui_lib::IconButton,
-    pub net_block_btn: ui_lib::IconButton,
-    pub net_disable_cache: ui_lib::Checkbox,
     pub net_filter_btns: Vec<(String, ui_lib::Button)>, // kind id → button
     pub net_status_label: ui_lib::Label,
     pub nav_start_ms: u32, // for the timeline column
@@ -152,49 +154,117 @@ pub struct DevTools {
     pub picker_active: bool,
 }
 
+fn tool(bar: &ui_lib::View, icon: &str, hint: &str, side: u32) -> ui_lib::IconButton {
+    let b = ui_lib::IconButton::new("");
+    b.set_dock(side);
+    b.set_size(32, 26);
+    b.set_system_icon(icon, ui_lib::IconType::Outline, COLOR_TEXT, 17);
+    b.set_tooltip(hint);
+    bar.add(&b);
+    b
+}
+
+fn split(ratio: u32) -> ui_lib::SplitView {
+    let view = ui_lib::SplitView::new();
+    view.set_dock(ui_lib::DOCK_FILL);
+    view.set_min_split(20);
+    view.set_max_split(80);
+    view.set_split_ratio(ratio);
+    view
+}
+
 pub fn build() -> DevTools {
-    let win = ui_lib::Window::new("Werkzeuge für Webentwickler", 9999, 9999, 1100, 560);
-    win.set_visible(false);
+    let workspace = ui_lib::View::new();
+    workspace.set_dock(ui_lib::DOCK_FILL);
+    let page_split = split(53);
+    page_split.set_orientation(ui_lib::ORIENTATION_VERTICAL);
+    page_split.set_max_split(67);
+    page_split.set_visible(false);
+    page_split.on_split_changed(|_| crate::schedule_active_webview_resize(40));
+    workspace.add(&page_split);
 
-    let tab_bar = ui_lib::TabBar::new("Auswählen|Inspektor|Konsole|Debugger|Netzwerkanalyse");
-    tab_bar.set_dock(ui_lib::DOCK_TOP);
-    tab_bar.set_size(0, 30);
-    win.add(&tab_bar);
-
-    // ── Picker placeholder panel ────────────────────────────────────────────
-    let picker_panel = ui_lib::View::new();
-    picker_panel.set_color(COLOR_BG);
-    picker_panel.set_padding(16, 16, 16, 16);
-    let picker_lbl = ui_lib::Label::new(
-        "Element-Auswahl aktiv — klicke ein Element im Webview an, um es im Inspektor zu öffnen. Erneuter Klick auf den Tab beendet den Modus.",
+    let root = ui_lib::View::new();
+    root.set_dock(ui_lib::DOCK_FILL);
+    root.set_color(COLOR_BG);
+    root.set_visible(false);
+    workspace.add(&root);
+    let bar = ui_lib::View::new();
+    bar.set_dock(ui_lib::DOCK_TOP);
+    bar.set_size(0, 36);
+    bar.set_padding(5, 5, 5, 5);
+    bar.set_color(COLOR_BG);
+    let picker = tool(
+        &bar,
+        "pointer",
+        "Element auf der Seite auswählen",
+        ui_lib::DOCK_LEFT,
     );
-    picker_lbl.set_dock(ui_lib::DOCK_FILL);
-    picker_lbl.set_text_color(COLOR_TEXT);
-    picker_panel.add(&picker_lbl);
+    picker.on_click(|_| set_picker_active(!crate::state().devtools.picker_active));
+    let refresh = tool(&bar, "refresh", "Ansicht aktualisieren", ui_lib::DOCK_LEFT);
+    refresh.on_click(|_| refresh_all());
+    let close = tool(&bar, "x", "DevTools schließen (F12)", ui_lib::DOCK_RIGHT);
+    close.on_click(|_| toggle());
+    let dock_btn = tool(
+        &bar,
+        "external-link",
+        "In eigenem Fenster öffnen",
+        ui_lib::DOCK_RIGHT,
+    );
+    dock_btn.on_click(|_| {
+        let tools = &mut crate::state().devtools;
+        tools.docked = !tools.docked;
+        place();
+    });
+    let tab_bar = ui_lib::SegmentedControl::new("Elemente|Konsole|Quellen|Netzwerk");
+    tab_bar.set_dock(ui_lib::DOCK_FILL);
+    bar.add(&tab_bar);
+    root.add(&bar);
 
     // ── Inspector panel ─────────────────────────────────────────────────────
     let insp_panel = ui_lib::View::new();
     insp_panel.set_color(COLOR_BG);
 
+    let inspector = split(52);
+    insp_panel.add(&inspector);
     let dom_tree = ui_lib::TreeView::new(450, 460);
-    dom_tree.set_dock(ui_lib::DOCK_LEFT);
+
     dom_tree.set_size(450, 460);
     dom_tree.set_indent_width(14);
     dom_tree.set_row_height(20);
-    insp_panel.add(&dom_tree);
+    inspector.add(&dom_tree);
 
     let style_pane = ui_lib::TextArea::new();
-    style_pane.set_dock(ui_lib::DOCK_FILL);
+
     style_pane.set_read_only(true);
     style_pane.set_color(COLOR_PANE);
     style_pane.set_text_color(COLOR_TEXT);
     style_pane.set_padding(8, 8, 8, 8);
     style_pane.set_text("(kein Element ausgewählt)");
-    insp_panel.add(&style_pane);
+    inspector.add(&style_pane);
 
     // ── Console panel ───────────────────────────────────────────────────────
     let console_panel = ui_lib::View::new();
     console_panel.set_color(COLOR_BG);
+
+    let console_bar = ui_lib::View::new();
+    console_bar.set_dock(ui_lib::DOCK_TOP);
+    console_bar.set_size(0, 32);
+    console_bar.set_padding(4, 3, 4, 3);
+    console_bar.set_color(COLOR_PANE);
+    let clear = tool(&console_bar, "trash", "Konsole leeren", ui_lib::DOCK_LEFT);
+    clear.on_click(|_| {
+        let st = crate::state();
+        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+            tab.webview.clear_js_console();
+        }
+        refresh_console();
+    });
+    let console_filter = ui_lib::TextField::new();
+    console_filter.set_placeholder("Meldungen filtern");
+    console_filter.set_dock(ui_lib::DOCK_FILL);
+    console_filter.on_text_changed(|_| refresh_console());
+    console_bar.add(&console_filter);
+    console_panel.add(&console_bar);
 
     let input_bar = ui_lib::View::new();
     input_bar.set_dock(ui_lib::DOCK_BOTTOM);
@@ -204,6 +274,33 @@ pub fn build() -> DevTools {
     let console_input = ui_lib::TextField::new();
     console_input.set_dock(ui_lib::DOCK_FILL);
     console_input.set_placeholder(">  JavaScript-Ausdruck — Enter zum Auswerten");
+    console_input.set_max_length(4095);
+    console_input.on_key_down(|e| {
+        if e.keycode == ui_lib::KEY_UP || e.keycode == ui_lib::KEY_DOWN {
+            recall(e.keycode == ui_lib::KEY_UP);
+        }
+    });
+    let run = tool(
+        &input_bar,
+        "player-play",
+        "Ausführen (Enter)",
+        ui_lib::DOCK_RIGHT,
+    );
+    run.on_click(|_| eval_console_input());
+    let next = tool(
+        &input_bar,
+        "chevron-down",
+        "Nächste Eingabe",
+        ui_lib::DOCK_RIGHT,
+    );
+    next.on_click(|_| recall(false));
+    let previous = tool(
+        &input_bar,
+        "chevron-up",
+        "Vorherige Eingabe",
+        ui_lib::DOCK_RIGHT,
+    );
+    previous.on_click(|_| recall(true));
     input_bar.add(&console_input);
     console_panel.add(&input_bar);
 
@@ -215,22 +312,21 @@ pub fn build() -> DevTools {
     console_output.set_padding(8, 8, 8, 8);
     console_panel.add(&console_output);
 
-    // ── Debugger placeholder ────────────────────────────────────────────────
-    let dbg_panel = ui_lib::View::new();
-    dbg_panel.set_color(COLOR_BG);
-    dbg_panel.set_padding(16, 16, 16, 16);
-    let dbg_lbl = ui_lib::Label::new(
-        "Debugger — folgt in einer späteren Phase. Geplant: Source-Liste, Pause, Schrittweise-Ausführung, Breakpoints, Watch-Expressions (benötigt libjs-Hooks).",
-    );
-    dbg_lbl.set_dock(ui_lib::DOCK_FILL);
-    dbg_lbl.set_text_color(COLOR_DIM);
-    dbg_panel.add(&dbg_lbl);
+    let source_panel = split(28);
+    let sources = ui_lib::TreeView::new(220, 320);
+    sources.set_row_height(23);
+    sources.on_selection_changed(|_| show_source());
+    source_panel.add(&sources);
+    let source_code = ui_lib::TextEditor::new(600, 320);
+    source_code.set_show_line_numbers(true);
+    source_code.set_read_only(true);
+    source_panel.add(&source_code);
 
     // ── Network panel ───────────────────────────────────────────────────────
     let net_panel = ui_lib::View::new();
     net_panel.set_color(COLOR_BG);
 
-    // Toolbar row: clear, search, pause, block, cache toggle.
+    // Toolbar row: clear, pause, search.
     let toolbar = ui_lib::View::new();
     toolbar.set_dock(ui_lib::DOCK_TOP);
     toolbar.set_size(0, 32);
@@ -245,30 +341,17 @@ pub fn build() -> DevTools {
     toolbar.add(&net_clear_btn);
 
     let net_search = ui_lib::TextField::new();
-    net_search.set_dock(ui_lib::DOCK_LEFT);
-    net_search.set_size(280, 24);
+    net_search.set_dock(ui_lib::DOCK_FILL);
     net_search.set_placeholder("Adressen durchsuchen");
-    toolbar.add(&net_search);
 
     let net_pause_btn = ui_lib::IconButton::new("");
     net_pause_btn.set_dock(ui_lib::DOCK_LEFT);
     net_pause_btn.set_size(28, 24);
-    net_pause_btn.set_system_icon("pause", ui_lib::IconType::Outline, COLOR_TEXT, 16);
+    net_pause_btn.set_system_icon("player-pause", ui_lib::IconType::Outline, COLOR_TEXT, 16);
     net_pause_btn.set_tooltip("Aufzeichnung pausieren");
     toolbar.add(&net_pause_btn);
 
-    let net_block_btn = ui_lib::IconButton::new("");
-    net_block_btn.set_dock(ui_lib::DOCK_LEFT);
-    net_block_btn.set_size(28, 24);
-    net_block_btn.set_system_icon("block", ui_lib::IconType::Outline, COLOR_TEXT, 16);
-    net_block_btn.set_tooltip("Blockierte Anfragen werden in der Liste markiert");
-    toolbar.add(&net_block_btn);
-
-    let net_disable_cache = ui_lib::Checkbox::new("Cache deaktivieren");
-    net_disable_cache.set_dock(ui_lib::DOCK_RIGHT);
-    net_disable_cache.set_size(160, 24);
-    toolbar.add(&net_disable_cache);
-
+    toolbar.add(&net_search);
     net_panel.add(&toolbar);
 
     // Filter row: Alles, HTML, CSS, JS, XHR, Schriften, Grafiken, Medien, WebSockets, Sonstiges.
@@ -285,16 +368,16 @@ pub fn build() -> DevTools {
         ("css", "CSS"),
         ("js", "JS"),
         ("xhr", "XHR"),
-        ("font", "Schriften"),
-        ("img", "Grafiken"),
+        ("font", "Font"),
+        ("img", "Bild"),
         ("media", "Medien"),
-        ("ws", "WebSockets"),
-        ("other", "Sonstiges"),
+        ("ws", "WS"),
+        ("other", "Mehr"),
     ];
     for (id, label) in kinds {
         let b = ui_lib::Button::new(label);
         b.set_dock(ui_lib::DOCK_LEFT);
-        let w = (label.len() as u32 * 9 + 24).max(50);
+        let w = (label.len() as u32 * 7 + 16).max(38);
         b.set_size(w, 24);
         b.set_text_color(if id.is_empty() { COLOR_TEXT } else { COLOR_DIM });
         b.set_color(if id.is_empty() {
@@ -317,104 +400,61 @@ pub fn build() -> DevTools {
     net_status_label.set_padding(8, 4, 0, 0);
     net_panel.add(&net_status_label);
 
-    // Grid takes the rest.
-    let net_grid = ui_lib::DataGrid::new(1100, 460);
-    net_grid.set_dock(ui_lib::DOCK_FILL);
+    let requests = split(61);
+    let net_grid = ui_lib::DataGrid::new(530, 320);
     net_grid.set_columns(&[
-        ui_lib::ColumnDef::new("Status")
-            .width(70)
-            .align(ui_lib::ALIGN_CENTER),
-        ui_lib::ColumnDef::new("Methode").width(70),
-        ui_lib::ColumnDef::new("Host").width(180),
-        ui_lib::ColumnDef::new("Datei").width(280),
-        ui_lib::ColumnDef::new("Initiator").width(160),
-        ui_lib::ColumnDef::new("Typ").width(70),
-        ui_lib::ColumnDef::new("Übertragen")
-            .width(90)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Größe")
-            .width(80)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Dauer (ms)")
-            .width(90)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Queue")
-            .width(70)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("DNS")
-            .width(60)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("TCP")
-            .width(60)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("TLS")
-            .width(60)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Senden")
-            .width(70)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Warten")
-            .width(75)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Body")
-            .width(65)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Dec")
-            .width(55)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Enq")
-            .width(55)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("UI")
-            .width(50)
-            .align(ui_lib::ALIGN_RIGHT)
-            .numeric(),
-        ui_lib::ColumnDef::new("Conn").width(60),
+        ui_lib::ColumnDef::new("Name").width(176),
+        ui_lib::ColumnDef::new("Status").width(68),
+        ui_lib::ColumnDef::new("Typ").width(58),
+        ui_lib::ColumnDef::new("Größe").width(90),
+        ui_lib::ColumnDef::new("Dauer").width(83),
     ]);
-    net_panel.add(&net_grid);
-
-    picker_panel.set_dock(ui_lib::DOCK_FILL);
-    insp_panel.set_dock(ui_lib::DOCK_FILL);
-    console_panel.set_dock(ui_lib::DOCK_FILL);
-    dbg_panel.set_dock(ui_lib::DOCK_FILL);
-    net_panel.set_dock(ui_lib::DOCK_FILL);
-
-    win.add(&picker_panel);
-    win.add(&insp_panel);
-    win.add(&console_panel);
-    win.add(&dbg_panel);
-    win.add(&net_panel);
-
-    // Initial visibility: only the first tab's panel is visible. Switching is
-    // handled in main.rs via `tab_bar.on_active_changed`.
-    insp_panel.set_visible(false);
-    console_panel.set_visible(false);
-    dbg_panel.set_visible(false);
-    net_panel.set_visible(false);
+    net_grid.on_selection_changed(|_| {
+        let t = &mut crate::state().devtools;
+        t.net_selection = t.net_rows.get(t.net_grid.selected_row() as usize).copied();
+        show_request();
+    });
+    requests.add(&net_grid);
+    let net_detail = ui_lib::TextArea::new();
+    net_detail.set_read_only(true);
+    net_detail.set_color(COLOR_PANE);
+    net_detail.set_text_color(COLOR_TEXT);
+    net_detail.set_padding(10, 8, 10, 8);
+    requests.add(&net_detail);
+    net_panel.add(&requests);
 
     let panels = [
-        picker_panel.id(),
         insp_panel.id(),
         console_panel.id(),
-        dbg_panel.id(),
+        source_panel.id(),
         net_panel.id(),
     ];
+    for (i, &id) in panels.iter().enumerate() {
+        let panel = ui_lib::Control::from_id(id);
+        panel.set_dock(ui_lib::DOCK_FILL);
+        panel.set_visible(i == 0);
+        root.add(&panel);
+    }
 
     DevTools {
-        win,
+        win: None,
         open: false,
+        workspace,
+        page_split,
+        root,
+        picker,
+        dock_btn,
+        docked: true,
+        sources,
+        source_code,
+        source_ids: Vec::new(),
+        console_filter,
+        history: Vec::new(),
+        history_pos: 0,
+        draft: String::new(),
+        net_rows: Vec::new(),
+        net_detail,
+        net_selection: None,
         tab_bar,
         panels,
         dom_tree,
@@ -429,8 +469,6 @@ pub fn build() -> DevTools {
         net_paused: false,
         net_pause_btn,
         net_clear_btn,
-        net_block_btn,
-        net_disable_cache,
         net_filter_btns,
         net_status_label,
         nav_start_ms: 0,
@@ -447,6 +485,9 @@ pub fn build() -> DevTools {
 pub fn reset_for_navigation() {
     let st = crate::state();
     st.devtools.net_entries.clear();
+    st.devtools.net_selection = None;
+    st.devtools.net_rows.clear();
+    st.devtools.net_detail.set_text("");
     st.devtools.net_next_request_id = 1;
     st.devtools.nav_start_ms = anyos_std::sys::uptime_ms();
     st.devtools.net_dirty = false;
@@ -454,6 +495,9 @@ pub fn reset_for_navigation() {
         st.devtools.net_grid.set_row_count(0);
         st.devtools.net_grid.set_data_raw(&[]);
         st.devtools.net_grid.set_cell_colors(&[]);
+        st.devtools.source_ids.clear();
+        st.devtools.sources.clear();
+        st.devtools.source_code.set_text("");
         st.devtools.dom_tree.clear();
         st.devtools.tree_to_dom.clear();
         st.devtools.style_pane.set_text("(kein Element ausgewählt)");
@@ -462,33 +506,105 @@ pub fn reset_for_navigation() {
     }
 }
 
-/// Toggle the DevTools window open/closed; refresh on open.
-pub fn toggle() {
+fn place() {
     let st = crate::state();
-    st.devtools.open = !st.devtools.open;
-    if st.devtools.open {
-        st.devtools.win.move_to(120, 120);
-        flush_deferred_network_refresh();
-        refresh_all();
+    let t = &mut st.devtools;
+    let dock = t.open && t.docked;
+    // add() reparents the entire subtree. remove_child() would destroy it.
+    t.root.set_visible(t.open);
+    if dock {
+        t.page_split.add(&st.content_view);
+        t.page_split.add(&t.root);
+        t.page_split.set_visible(true);
+    } else {
+        t.workspace.add(&st.content_view);
+        t.page_split.set_visible(false);
+        if t.open {
+            let win = ui_lib::Window::new("Surf · DevTools", 68, 96, 880, 500);
+            win.set_min_size(540, 280);
+            win.on_close_request(|_| {
+                if crate::state().devtools.open {
+                    toggle();
+                }
+            });
+            win.on_key_down(|e| {
+                if e.keycode == ui_lib::KEY_F12 {
+                    toggle();
+                }
+            });
+            win.add(&t.root);
+            t.win = Some(win);
+        } else {
+            t.workspace.add(&t.root);
+        }
     }
-    st.devtools.win.set_visible(st.devtools.open);
+    if dock || !t.open {
+        if let Some(win) = t.win.take() {
+            win.destroy();
+        }
+    }
+    t.dock_btn.set_system_icon(
+        if dock {
+            "external-link"
+        } else {
+            "layout-bottombar"
+        },
+        ui_lib::IconType::Outline,
+        COLOR_TEXT,
+        17,
+    );
+    t.dock_btn.set_tooltip(if dock {
+        "In eigenem Fenster öffnen"
+    } else {
+        "Unten andocken"
+    });
+    crate::schedule_active_webview_resize(45);
 }
 
-/// Refresh every panel — called when the window opens or after navigation.
+pub fn toggle() {
+    let t = &mut crate::state().devtools;
+    t.open = !t.open;
+    if !t.open {
+        set_picker_active(false);
+    }
+    place();
+    refresh_all();
+}
+
+pub fn open_console() {
+    if !crate::state().devtools.open {
+        toggle();
+    }
+    crate::state().devtools.tab_bar.set_state(1);
+    switch_panel(1);
+    crate::state().devtools.console_input.focus();
+}
+
 pub fn refresh_all() {
-    refresh_inspector();
-    refresh_console();
-    refresh_network();
+    let t = &crate::state().devtools;
+    if !t.open {
+        return;
+    }
+    match t.tab_bar.get_state() {
+        0 => refresh_inspector(),
+        1 => refresh_console(),
+        2 => refresh_sources(),
+        3 => refresh_network(),
+        _ => {}
+    }
 }
 
 /// Rebuild the DOM tree for the active tab.
 pub fn refresh_inspector() {
     let st = crate::state();
-    if !st.devtools.open {
+    if !st.devtools.open || st.devtools.tab_bar.get_state() != 0 {
         return;
     }
     st.devtools.dom_tree.clear();
     st.devtools.tree_to_dom.clear();
+    st.devtools
+        .style_pane
+        .set_text("Element auswählen, um Layout und CSS zu prüfen.");
 
     if st.active_tab >= st.tabs.len() {
         return;
@@ -542,6 +658,17 @@ pub fn refresh_inspector() {
         } else {
             tree.add_child(parent_tree, &label)
         };
+        let color = match &node.node_type {
+            libwebview::dom::NodeType::Element { .. } => {
+                if ui_lib::theme::is_light() {
+                    0xFF175A99
+                } else {
+                    0xFF9ACBFF
+                }
+            }
+            _ => ui_lib::theme::colors().text_secondary,
+        };
+        tree.set_node_text_color(idx, color);
         map.push(node_id);
         debug_assert_eq!(map.len() as u32, idx + 1);
         if depth < 3 {
@@ -578,7 +705,11 @@ pub fn refresh_console() {
     } else {
         0
     };
+    let filter = field_text(&st.devtools.console_filter).to_ascii_lowercase();
     for line in &lines[start..] {
+        if !filter.is_empty() && !line.to_ascii_lowercase().contains(&filter) {
+            continue;
+        }
         text.push_str(line);
         text.push('\n');
     }
@@ -603,6 +734,7 @@ pub fn refresh_network() {
     let mut buf: Vec<u8> = Vec::new();
     let mut cell_colors: Vec<u32> = Vec::new();
     let mut shown = 0u32;
+    st.devtools.net_rows.clear();
 
     for e in st.devtools.net_entries.iter() {
         if !filter_kind.is_empty() && !kind_matches(&filter_kind, &e.kind) {
@@ -619,56 +751,49 @@ pub fn refresh_network() {
             buf.push(0x1E);
         }
         let dur_ms = e.end_ms.wrapping_sub(e.start_ms);
-        let cells: [String; 20] = [
-            e.status.label(),
-            e.method.clone(),
-            e.host.clone(),
+        st.devtools.net_rows.push(e.id);
+        let cells = [
             e.file.clone(),
-            e.initiator.clone(),
+            e.status.label(),
             e.kind.clone(),
-            humanize_size(e.transferred),
             humanize_size(e.size),
-            format!("{}", dur_ms),
-            phase_label(e.phases.queue_ms),
-            phase_label(e.phases.dns_ms),
-            phase_label(e.phases.connect_ms),
-            phase_label(e.phases.tls_ms),
-            phase_label(e.phases.send_ms),
-            phase_label(e.phases.wait_ms),
-            phase_label(e.phases.body_ms),
-            phase_label(e.phases.decode_ms),
-            phase_label(e.phases.enqueue_ms),
-            phase_label(e.phases.ui_ms),
-            if e.phases.reused_connection {
-                String::from("reuse")
+            if matches!(e.status, NetStatus::Pending) {
+                String::from("…")
             } else {
-                String::from("neu")
+                format!("{} ms", dur_ms)
             },
         ];
         for (j, c) in cells.iter().enumerate() {
             if j > 0 {
                 buf.push(0x1F);
             }
-            buf.extend_from_slice(c.as_bytes());
+            buf.extend(c.bytes().map(|b| if b < 32 { b' ' } else { b }));
         }
         // Per-cell text colours: only the Status cell gets a coloured tint;
         // other cells default to 0 (theme default).
-        cell_colors.push(e.status.color());
-        for _ in 1..NET_COLS {
-            cell_colors.push(0);
-        }
+        cell_colors.extend_from_slice(&[0, e.status.color(), 0, 0, 0]);
         shown += 1;
     }
+    let selected = st.devtools.net_selection;
     st.devtools.net_grid.set_row_count(shown);
     st.devtools.net_grid.set_data_raw(&buf);
     st.devtools.net_grid.set_cell_colors(&cell_colors);
+    let row = selected.and_then(|id| st.devtools.net_rows.iter().position(|&n| n == id));
+    st.devtools.net_selection = row.map(|r| st.devtools.net_rows[r]);
+    st.devtools
+        .net_grid
+        .set_selected_row(row.map_or(u32::MAX, |r| r as u32));
+    show_request();
     update_net_status_label();
 }
 
 fn schedule_network_refresh() {
     let st = crate::state();
     st.devtools.net_dirty = true;
-    if !st.devtools.open || st.devtools.net_refresh_timer != 0 {
+    if !st.devtools.open
+        || st.devtools.tab_bar.get_state() != 3
+        || st.devtools.net_refresh_timer != 0
+    {
         return;
     }
     st.devtools.net_refresh_timer = ui_lib::set_timer(100, || {
@@ -678,10 +803,10 @@ fn schedule_network_refresh() {
 
 fn flush_deferred_network_refresh() {
     let st = crate::state();
-    if st.devtools.net_dirty && st.devtools.open {
+    if st.devtools.net_dirty && st.devtools.open && st.devtools.tab_bar.get_state() == 3 {
         refresh_network();
     }
-    if !st.devtools.net_dirty && st.devtools.net_refresh_timer != 0 {
+    if st.devtools.net_refresh_timer != 0 {
         let timer_id = st.devtools.net_refresh_timer;
         st.devtools.net_refresh_timer = 0;
         crate::defer_kill_timer(timer_id);
@@ -954,6 +1079,7 @@ pub fn show_selected_node_styles() {
         .devtools_inspector_report(dom_id)
         .unwrap_or_else(|| String::from("(kein Inspector-Report verfügbar)"));
     st.devtools.style_pane.set_text(&report);
+    st.devtools.style_pane.set_cursor(0);
 }
 
 /// Evaluate the console input text as JavaScript in the active tab.
@@ -971,9 +1097,19 @@ pub fn eval_console_input() {
     if st.active_tab >= st.tabs.len() {
         return;
     }
-    crate::surf_log!("[devtools] eval: {}", expr);
-    let script = alloc::format!("(function(){{return ({});}})()", expr);
-    let changed = st.tabs[st.active_tab].webview.eval_js_for_devtools(&script);
+    if expr.trim().is_empty() {
+        return;
+    }
+    let t = &mut st.devtools;
+    if t.history.last() != Some(&expr) {
+        if t.history.len() == 100 {
+            t.history.remove(0);
+        }
+        t.history.push(expr.clone());
+    }
+    t.history_pos = t.history.len();
+    t.draft.clear();
+    let changed = st.tabs[st.active_tab].webview.eval_js_for_devtools(&expr);
     st.devtools.console_input.set_text("");
     refresh_console();
     if changed {
@@ -981,37 +1117,28 @@ pub fn eval_console_input() {
     }
 }
 
-/// Toggle picker mode on/off — wired to the "Auswählen" tab activation.
+/// Capture the next page click without activating the underlying link.
 pub fn set_picker_active(on: bool) {
     let st = crate::state();
     st.devtools.picker_active = on;
-    crate::surf_log!("[devtools] picker_active = {}", on);
+    st.devtools.picker.set_system_icon(
+        "pointer",
+        ui_lib::IconType::Outline,
+        if on { 0xFF58BAFF } else { COLOR_TEXT },
+        17,
+    );
 }
 
-/// Switch the visible top-level panel inside the DevTools window.
-///
-/// Called from the `on_active_changed` handler — combines panel visibility
-/// switching with picker-mode toggling because libanyui's `on_change`
-/// callback only supports a single registration per control.
 pub fn switch_panel(index: u32) {
-    let st = crate::state();
-    let n = st.devtools.panels.len() as u32;
-    if index >= n {
+    let t = &crate::state().devtools;
+    if index >= t.panels.len() as u32 {
         return;
     }
-    for (i, &pid) in st.devtools.panels.iter().enumerate() {
-        ui_lib::Control::from_id(pid).set_visible(i as u32 == index);
+    for (i, &id) in t.panels.iter().enumerate() {
+        ui_lib::Control::from_id(id).set_visible(i as u32 == index);
     }
-    st.devtools.picker_active = index == 0;
-    if index == 4 {
-        // Repaint the network grid in case entries arrived while another tab
-        // was active.
-        refresh_network();
-    } else if index == 1 {
-        refresh_inspector();
-    } else if index == 2 {
-        refresh_console();
-    }
+    set_picker_active(false);
+    refresh_all();
 }
 
 /// Activate one of the kind filters by id (`""`, `"html"`, `"css"`, …) — also
@@ -1038,9 +1165,9 @@ pub fn toggle_pause() {
     let st = crate::state();
     st.devtools.net_paused = !st.devtools.net_paused;
     let icon = if st.devtools.net_paused {
-        "play"
+        "player-play"
     } else {
-        "pause"
+        "player-pause"
     };
     st.devtools
         .net_pause_btn
@@ -1051,6 +1178,9 @@ pub fn toggle_pause() {
 pub fn clear_network() {
     let st = crate::state();
     st.devtools.net_entries.clear();
+    st.devtools.net_selection = None;
+    st.devtools.net_rows.clear();
+    st.devtools.net_detail.set_text("");
     st.devtools.net_next_request_id = 1;
     st.devtools.nav_start_ms = anyos_std::sys::uptime_ms();
     st.devtools.net_dirty = false;
@@ -1063,33 +1193,118 @@ pub fn clear_network() {
 /// to the Inspektor tab and disable picker mode. Called from the click hook
 /// in `callbacks::on_link_click` when picker mode is active.
 pub fn select_dom_node(dom_id: usize) {
+    if !crate::state().devtools.open {
+        toggle();
+    }
+    crate::state().devtools.tab_bar.set_state(0);
+    switch_panel(0);
     let st = crate::state();
-    if !st.devtools.open {
-        st.devtools.open = true;
-        st.devtools.win.move_to(120, 120);
-        st.devtools.win.set_visible(true);
-        refresh_all();
-    }
-    let mut found: Option<u32> = None;
-    for (i, &mapped) in st.devtools.tree_to_dom.iter().enumerate() {
-        if mapped == dom_id {
-            found = Some(i as u32);
-            break;
-        }
-    }
-    if let Some(idx) = found {
-        st.devtools.dom_tree.set_selected(idx);
-        show_selected_node_styles();
-    } else {
-        refresh_inspector();
-        for (i, &mapped) in st.devtools.tree_to_dom.iter().enumerate() {
-            if mapped == dom_id {
-                st.devtools.dom_tree.set_selected(i as u32);
-                show_selected_node_styles();
-                break;
+    let t = &st.devtools;
+    if let Some(index) = t.tree_to_dom.iter().position(|&id| id == dom_id) {
+        if let Some(dom) = st.tabs[st.active_tab].webview.dom() {
+            let mut parent = dom.nodes[dom_id].parent;
+            while let Some(id) = parent {
+                if let Some(row) = t.tree_to_dom.iter().position(|&node| node == id) {
+                    t.dom_tree.set_expanded(row as u32, true);
+                }
+                parent = dom.nodes[id].parent;
             }
         }
+        t.dom_tree.set_selected(index as u32);
+        show_selected_node_styles();
     }
-    st.devtools.tab_bar.set_state(1);
-    st.devtools.picker_active = false;
+}
+
+fn field_text(field: &ui_lib::TextField) -> String {
+    let mut buf = [0; 4096];
+    let len = field.get_text(&mut buf) as usize;
+    String::from_utf8_lossy(&buf[..len.min(buf.len())]).into_owned()
+}
+
+fn recall(previous: bool) {
+    let t = &mut crate::state().devtools;
+    if t.history_pos == t.history.len() {
+        t.draft = field_text(&t.console_input);
+    }
+    t.history_pos = if previous {
+        t.history_pos.saturating_sub(1)
+    } else {
+        (t.history_pos + 1).min(t.history.len())
+    };
+    let value = t.history.get(t.history_pos).unwrap_or(&t.draft);
+    t.console_input.set_text(value);
+    t.console_input.set_cursor(value.len() as u32);
+    t.console_input.focus();
+}
+
+fn refresh_sources() {
+    use libwebview::dom::{NodeType, Tag};
+    let st = crate::state();
+    let t = &mut st.devtools;
+    t.sources.clear();
+    t.source_ids.clear();
+    t.source_code
+        .set_text("Keine eingebetteten Skripte oder Stylesheets.");
+    let Some(dom) = st.tabs.get(st.active_tab).and_then(|tab| tab.webview.dom()) else {
+        return;
+    };
+    for (id, node) in dom.nodes.iter().enumerate() {
+        let label = match &node.node_type {
+            NodeType::Element {
+                tag: Tag::Script, ..
+            } => match dom.attr(id, "src") {
+                Some(src) => last_segment(src),
+                None => format!("Inline {}.js", t.source_ids.len() + 1),
+            },
+            NodeType::Element {
+                tag: Tag::Style, ..
+            } => format!("Inline {}.css", t.source_ids.len() + 1),
+            _ => continue,
+        };
+        t.sources.add_root(&label);
+        t.source_ids.push(id);
+    }
+    if !t.source_ids.is_empty() {
+        t.sources.set_selected(0);
+        show_source();
+    }
+}
+
+fn show_source() {
+    let st = crate::state();
+    let t = &st.devtools;
+    let Some(&id) = t.source_ids.get(t.sources.selected() as usize) else {
+        return;
+    };
+    let Some(dom) = st.tabs.get(st.active_tab).and_then(|tab| tab.webview.dom()) else {
+        return;
+    };
+    if id >= dom.nodes.len() {
+        return;
+    }
+    if let Some(src) = dom.attr(id, "src") {
+        t.source_code
+            .set_text(&format!("// Externes Skript\n{}", src));
+    } else {
+        t.source_code.set_text(&dom.text_content(id));
+    }
+}
+
+fn show_request() {
+    let t = &crate::state().devtools;
+    let Some(e) = t.net_entries.iter().find(|e| Some(e.id) == t.net_selection) else {
+        t.net_detail
+            .set_text("Anfrage auswählen, um Details und Zeitablauf zu prüfen.");
+        t.net_detail.set_cursor(0);
+        return;
+    };
+    let p = &e.phases;
+    t.net_detail.set_text(&format!(
+        "{}  {}{}\n{} · {} · {} übertragen\nInitiator  {}\n\nZeitablauf\nQueue  {}    DNS  {}    TCP  {}\nTLS  {}    Senden  {}    Warten  {}\nBody  {}    Decode  {}    UI  {}\nÜbergabe  {}    Verbindung  {}",
+        e.method, e.host, e.path, e.status.label(), e.kind, humanize_size(e.transferred), e.initiator,
+        phase_label(p.queue_ms), phase_label(p.dns_ms), phase_label(p.connect_ms), phase_label(p.tls_ms),
+        phase_label(p.send_ms), phase_label(p.wait_ms), phase_label(p.body_ms), phase_label(p.decode_ms),
+        phase_label(p.ui_ms), phase_label(p.enqueue_ms), if p.reused_connection { "wiederverwendet" } else { "neu" }
+    ));
+    t.net_detail.set_cursor(0);
 }
