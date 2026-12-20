@@ -1079,7 +1079,7 @@ pub(super) fn build_block_internal(
         }
         return bx;
     }
-    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id) {
+    if tag == Some(Tag::Button) && super::button_uses_native_control(dom, node_id, &styles[node_id]) {
         let btn_h = if let Some(h) = style.height { h } else { 45 };
         bx.height = btn_h + bx.padding.top + bx.padding.bottom + vertical_border;
         // Extract button text from children.

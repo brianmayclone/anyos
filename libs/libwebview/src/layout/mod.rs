@@ -1149,7 +1149,20 @@ fn resolve_form_control_width(
     fallback.max(1)
 }
 
-fn button_uses_native_control(dom: &Dom, node_id: NodeId) -> bool {
+fn button_uses_native_control(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
+    // ID, attribute and ancestor selectors can size otherwise plain buttons.
+    // The intrinsic native widget does not implement these CSS constraints.
+    if style.width.is_some() || style.height.is_some()
+        || style.width_pct.is_some() || style.height_pct.is_some()
+        || style.width_calc.is_some() || style.height_calc.is_some()
+        || style.min_width > 0 || style.min_height > 0
+        || style.max_width.is_some() || style.max_height.is_some()
+        || style.min_width_calc.is_some() || style.min_height_calc.is_some()
+        || style.max_width_calc.is_some() || style.max_height_calc.is_some()
+    {
+        return false;
+    }
+
     // Modern sites style even text-only <button>s through classes. Treating
     // those as fixed native controls gives them the wrong intrinsic height and
     // ignores CSS padding/line-height (CoreVM nav, Speedometer start button).
@@ -1260,7 +1273,7 @@ pub(super) fn intrinsic_form_control_width(
                 ),
             }
         }
-        Tag::Button if button_uses_native_control(dom, node_id) => {
+        Tag::Button if button_uses_native_control(dom, node_id, &styles[node_id]) => {
             let text = dom.visible_text_content(node_id);
             let label = text.trim();
             let label = if label.is_empty() { "Button" } else { label };

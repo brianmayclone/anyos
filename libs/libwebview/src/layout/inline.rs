@@ -1461,7 +1461,7 @@ fn collect_inline_fragments(
 
             // Render only plain-text buttons as native form controls.
             // Rich buttons with SVG/text children should keep their DOM content.
-            if *tag == Tag::Button && super::button_uses_native_control(dom, node_id) {
+            if *tag == Tag::Button && super::button_uses_native_control(dom, node_id, &styles[node_id]) {
                 emit_button_fragment(dom, styles, node_id, out);
                 return;
             }

@@ -1323,3 +1323,18 @@ fn nested_float_extends_nearest_formatting_context_only() {
     assert_eq!(rect(&view, "outer"), (0, 0, 400, 40));
     assert_eq!(rect(&view, "next"), (0, 40, 400, 12));
 }
+
+#[test]
+fn stylesheet_sized_text_buttons_use_their_css_boxes() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}section{width:270px}
+        section button{display:inline-block;width:50%;height:42px;padding:12px 10px}
+        #block{display:block;width:140px;height:40px;padding:2px}
+        </style><section><button id="inline">Details</button></section><button id="block">Next</button><button id="plain">OK</button>"#);
+    let (_, _, w, h) = rect(&view, "inline");
+    assert_eq!((w, h), (135, 42));
+    let (_, _, w, h) = rect(&view, "block");
+    assert_eq!((w, h), (140, 40));
+    assert_eq!(rect(&view, "plain").3, 28);
+}
