@@ -637,6 +637,7 @@ pub fn make_window(
     if let Some(proto) = &event_target_proto {
         super::element::install_event_target(&mut proto.borrow_mut());
     }
+    super::element::animation::install(vm, &mut obj, &document, event_target_proto.clone());
     super::media::source::install(vm, &mut obj, event_target_proto.clone());
     xhr::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("Range"), super::selection::range_constructor(vm));

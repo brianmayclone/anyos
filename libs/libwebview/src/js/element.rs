@@ -4596,122 +4596,12 @@ fn el_scroll_by(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-/// Minimal Web Animations API implementation for compositor-friendly
-/// properties. Supports `element.animate([{ opacity, transform }, ...], opts)`.
-fn el_animate(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let node_id = this_node_id(vm);
-    let Some(keyframes) = args.first() else {
-        #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_ANIMATIONS").is_some() {
-            eprintln!(
-                "[js-dom-debug] Element.animate node={} without keyframes",
-                node_id
-            );
-        }
-        return make_animation_object();
-    };
-
-    let from_opacity = read_keyframe_number(keyframes, "opacity", false);
-    let to_opacity = read_keyframe_number(keyframes, "opacity", true);
-    let from_transform = read_keyframe_string(keyframes, "transform", false);
-    let to_transform = read_keyframe_string(keyframes, "transform", true);
-    if from_opacity.is_none()
-        && to_opacity.is_none()
-        && from_transform.is_none()
-        && to_transform.is_none()
-    {
-        #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_ANIMATIONS").is_some() {
-            eprintln!(
-                "[js-dom-debug] Element.animate node={} unsupported keyframes",
-                node_id
-            );
-        }
-        return make_animation_object();
-    }
-
-    let (duration_ms, delay_ms, iterations, fill_forwards) = parse_animation_options(args.get(1));
-    let style = inline_style::cached(&vm.current_this);
-    let current_opacity = match style.get_property("opacity") {
-        JsValue::Number(n) => Some(n as f32),
-        JsValue::String(s) => s.parse::<f32>().ok(),
-        _ => None,
-    };
-    let current_transform = match style.get_property("transform") {
-        JsValue::String(s) if !s.is_empty() => Some(s),
-        _ => None,
-    };
-
-    let anim = StyleAnimation {
-        node_id,
-        duration_ms,
-        delay_ms,
-        elapsed_ms: 0,
-        iterations,
-        fill_forwards,
-        from_opacity: from_opacity.or(current_opacity).or(to_opacity),
-        to_opacity: to_opacity.or(from_opacity).or(current_opacity),
-        from_transform: from_transform
-            .clone()
-            .or(current_transform.clone())
-            .or_else(|| to_transform.clone()),
-        to_transform: to_transform.or(from_transform).or(current_transform),
-    };
-
-    #[cfg(feature = "host")]
-    if std::env::var_os("SURF_DEBUG_ANIMATIONS").is_some() {
-        eprintln!(
-            "[js-dom-debug] Element.animate node={} duration={} delay={} iterations={} fill={} opacity={:?}->{:?} transform={:?}->{:?}",
-            anim.node_id,
-            anim.duration_ms,
-            anim.delay_ms,
-            anim.iterations,
-            anim.fill_forwards,
-            anim.from_opacity,
-            anim.to_opacity,
-            anim.from_transform,
-            anim.to_transform
-        );
-    }
-
-    if let Some(bridge) = get_bridge(vm) {
-        if let Some(v) = anim.from_opacity {
-            bridge.mutations.push(DomMutation::SetStyleProperty {
-                node_id,
-                property: String::from("opacity"),
-                value: alloc::format!("{}", v.clamp(0.0, 1.0)),
-            });
-        }
-        if let Some(v) = &anim.from_transform {
-            bridge.mutations.push(DomMutation::SetStyleProperty {
-                node_id,
-                property: String::from("transform"),
-                value: v.clone(),
-            });
-        }
-        bridge.pending_style_animations.push(anim);
-    }
-
-    make_animation_object()
-}
-
-fn make_animation_object() -> JsValue {
-    let obj = JsValue::new_object();
-    obj.set_property(
-        String::from("playState"),
-        JsValue::String(String::from("running")),
-    );
-    obj.set_property(String::from("play"), native_fn("play", el_noop));
-    obj.set_property(String::from("pause"), native_fn("pause", el_noop));
-    obj.set_property(String::from("cancel"), native_fn("cancel", el_noop));
-    obj.set_property(String::from("finish"), native_fn("finish", el_noop));
-    obj.set_property(String::from("finished"), JsValue::Undefined);
-    obj
-}
+pub(super) mod animation;
+use animation::animate as el_animate;
 
 fn parse_animation_options(options: Option<&JsValue>) -> (u64, u64, u32, bool) {
     match options {
-        Some(JsValue::Number(n)) => (n.max(0.0) as u64, 0, 1, true),
+        Some(JsValue::Number(n)) => (n.max(0.0) as u64, 0, 1, false),
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             let duration = o.get("duration").to_number().max(0.0) as u64;
@@ -4725,13 +4615,12 @@ fn parse_animation_options(options: Option<&JsValue>) -> (u64, u64, u32, bool) {
                 iterations_val.to_number().max(1.0) as u32
             };
             let fill_forwards = match o.get("fill") {
-                JsValue::String(s) => s == "forwards" || s == "both" || s == "auto",
-                JsValue::Undefined => true,
-                _ => true,
+                JsValue::String(s) => s == "forwards" || s == "both",
+                _ => false,
             };
             (duration, delay, iterations, fill_forwards)
         }
-        _ => (0, 0, 1, true),
+        _ => (0, 0, 1, false),
     }
 }
 
@@ -4739,7 +4628,7 @@ fn read_keyframe_number(keyframes: &JsValue, name: &str, last: bool) -> Option<f
     match read_keyframe_value(keyframes, name, last)? {
         JsValue::Number(n) => Some(n as f32),
         JsValue::String(s) => s.parse::<f32>().ok(),
-        other => Some(other.to_number() as f32),
+        other => Some(other.to_number() as f32).filter(|n| n.is_finite()),
     }
 }
 

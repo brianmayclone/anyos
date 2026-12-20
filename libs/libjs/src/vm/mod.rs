@@ -336,6 +336,13 @@ impl Vm {
         });
     }
 
+    /// Track native objects whose asynchronous results can refer back to them.
+    pub fn track_realm_object(&mut self, value: &JsValue) {
+        if let (Some(realm), JsValue::Object(object)) = (&mut self.realm_allocations, value) {
+            realm.objects.remember(object);
+        }
+    }
+
     /// Hand off remaining cycles for unlinking by the owning realm at
     /// destruction. This never invalidates user-visible handles by itself.
     pub fn take_realm_allocations(&mut self, roots: &mut Vec<JsValue>) {

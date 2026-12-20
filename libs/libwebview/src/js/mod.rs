@@ -952,6 +952,10 @@ pub enum DomMutation {
 
 #[derive(Clone)]
 pub struct StyleAnimation {
+    handle: JsValue,
+    promise: JsValue,
+    original_opacity: String,
+    original_transform: String,
     pub node_id: i64,
     pub duration_ms: u64,
     pub delay_ms: u64,
@@ -2603,6 +2607,8 @@ impl JsRuntime {
             "UIEvent",
             "Event",
             "AnimationEvent",
+            "Animation",
+            "KeyframeEffect",
             "TransitionEvent",
             "MouseEvent",
             "KeyboardEvent",
@@ -3602,6 +3608,7 @@ impl JsRuntime {
         drop(hooks);
 
         // Collect all side-effects from the dispatch.
+        self.active_style_animations.extend(bridge.pending_style_animations);
         self.collect_engine_console();
         self.mutations.extend(bridge.mutations);
         self.virtual_nodes = bridge.virtual_nodes;
@@ -3846,6 +3853,10 @@ impl JsRuntime {
         &mut self, dom: &Dom, delta_ms: u64, max_callbacks: usize, extra_http: usize,
     ) -> usize {
         self.total_elapsed_ms = self.total_elapsed_ms.saturating_add(delta_ms);
+        let document = self.engine.vm().get_global("document");
+        document.get_property("timeline").set_property(
+            "currentTime".into(), JsValue::Number(self.total_elapsed_ms as f64),
+        );
         for frame in self.live_frames.values_mut() {
             if frame.has_pending_js_work() {
                 frame.run_timers(delta_ms, max_callbacks);
@@ -3980,6 +3991,10 @@ impl JsRuntime {
                 self.engine
                     .set_step_limit(configured_timer_callback_step_limit());
                 self.engine.vm().steps = 0;
+                // Native rendering steps (e.g. Animation.finished) may have
+                // settled promises between tasks. Run their reactions with a
+                // live DOM bridge before the next task can dispatch events.
+                self.engine.vm().drain_microtasks();
                 // rAF callbacks receive a DOMHighResTimeStamp (W3C spec).
                 let frame_time = [JsValue::Number(self.total_elapsed_ms as f64)];
                 if option_env!("SURF_TRACE_FRAMES").is_some() && !bridge.live_frames.is_empty() {
@@ -4259,6 +4274,17 @@ impl JsRuntime {
         let mut keep = Vec::new();
         let animations = core::mem::take(&mut self.active_style_animations);
         for mut anim in animations {
+            let state = anim.handle.get_property("playState").to_js_string();
+            let cancelled = !anim.promise.strict_eq(&anim.handle.get_property("finished"));
+            if !cancelled && state == "paused" {
+                keep.push(anim);
+                continue;
+            }
+            if anim.node_id < 0 {
+                if let Some(real) = self.real_node_ids.get(&anim.node_id) {
+                    anim.node_id = *real as i64;
+                }
+            }
             anim.elapsed_ms = anim.elapsed_ms.saturating_add(delta_ms);
             let active_elapsed = anim.elapsed_ms.saturating_sub(anim.delay_ms);
             let duration = anim.duration_ms.max(1);
@@ -4268,19 +4294,49 @@ impl JsRuntime {
             } else {
                 anim.iterations as u64
             };
-            let finished = iteration >= iteration_count;
+            let finished = cancelled || state == "finished" || iteration >= iteration_count;
+            if !cancelled && state != "finished" {
+                let elapsed = if finished {
+                    anim.delay_ms.saturating_add(anim.duration_ms.saturating_mul(iteration_count))
+                } else { anim.elapsed_ms };
+                anim.handle.set_property("currentTime".into(), JsValue::Number(elapsed as f64));
+                if finished {
+                    anim.handle.set_property("playState".into(), JsValue::String("finished".into()));
+                    libjs::vm::native_promise::settle_host_promise(
+                        self.engine.vm(), &anim.promise, Ok(anim.handle.clone()),
+                    );
+                    let id = self.next_timer_id;
+                    self.next_timer_id += 1;
+                    push_pending_timer(&mut self.timers,
+                        element::animation::event_task(id, anim.handle.clone(), "finish"));
+                }
+            }
             let local_elapsed = if finished {
                 duration
             } else {
                 active_elapsed % duration
             };
-            let t = if anim.elapsed_ms < anim.delay_ms {
+            let t = if !finished && anim.elapsed_ms < anim.delay_ms {
                 0.0
             } else {
                 (local_elapsed as f32 / duration as f32).clamp(0.0, 1.0)
             };
 
-            if !finished || anim.fill_forwards {
+            if cancelled || (finished && !anim.fill_forwards) {
+                for (property, enabled, value) in [
+                    ("opacity", anim.from_opacity.is_some(), &anim.original_opacity),
+                    ("transform", anim.from_transform.is_some(), &anim.original_transform),
+                ] {
+                    if enabled {
+                        self.mutations.push(DomMutation::SetStyleProperty {
+                            node_id: anim.node_id,
+                            property: String::from(property),
+                            value: value.clone(),
+                        });
+                        changed += 1;
+                    }
+                }
+            } else {
                 if let (Some(from), Some(to)) = (anim.from_opacity, anim.to_opacity) {
                     let value = from + (to - from) * t;
                     self.mutations.push(DomMutation::SetStyleProperty {
@@ -5171,6 +5227,44 @@ mod tests {
     use crate::html;
     use alloc::string::String;
     use libjs::JsValue;
+
+    #[test]
+    fn web_animation_handles_drive_frames_and_signal_completion() {
+        let dom = html::parse("<main id='box'></main>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            var box = document.getElementById('box'), trace = '';
+            var effect = new KeyframeEffect(box, [{opacity:0}, {opacity:1}], {duration:100,fill:'forwards'});
+            var a = new Animation(effect, document.timeline);
+            a.finished.then(v => { if (v === a) trace += 'p'; });
+            a.onfinish = e => { if (e.target === a) trace += 'f'; };
+            a.play();
+        "#)]);
+        assert_eq!(runtime.eval_with_dom(
+            "a instanceof Animation && a.effect instanceof KeyframeEffect && a.effect.target === box && a.timeline === document.timeline && a.playState",
+            &dom).to_js_string(), "running");
+        assert_eq!(runtime.advance_style_animations(25), 1);
+        assert!(matches!(runtime.mutations.last(), Some(super::DomMutation::SetStyleProperty { property, value, .. })
+            if property == "opacity" && value == "0.25"));
+        runtime.eval_with_dom("a.pause()", &dom);
+        assert_eq!(runtime.advance_style_animations(50), 0);
+        assert_eq!(runtime.eval_with_dom("a.currentTime", &dom).to_js_string(), "25");
+        runtime.eval_with_dom("a.play()", &dom);
+        assert_eq!(runtime.advance_style_animations(75), 1);
+        runtime.tick(&dom, 16);
+        assert_eq!(runtime.eval_with_dom("a.playState + ':' + trace", &dom).to_js_string(), "finished:pf");
+        runtime.eval_with_dom(r#"
+            var b = box.animate([{opacity:0}, {opacity:1}], 200);
+            b.finished.catch(e => trace += e.name);
+            b.addEventListener('cancel', () => trace += 'c');
+            b.cancel();
+        "#, &dom);
+        runtime.advance_style_animations(16);
+        runtime.tick(&dom, 16);
+        assert_eq!(runtime.eval_with_dom(
+            "(b instanceof Animation) + ':' + b.playState + ':' + trace", &dom
+        ).to_js_string(), "true:idle:pfAbortErrorc");
+    }
 
     #[test]
     fn strict_assignment_can_replace_a_callback_created_through_a_window_alias() {
