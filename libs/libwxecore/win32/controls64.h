@@ -98,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button) {
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit) {
     if (!h || !(style & 0x40000000))
         return h;
     enter();
@@ -113,7 +113,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button};
+                        .owner_button = owner_button, .edit = edit};
     }
     leave();
     if (b) {
@@ -125,6 +125,19 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
     return fail(8);
 }
 
+static int edit_class(uintptr_t cls, int wide) {
+    if (cls <= 65535) return cls == 0x81;
+    const char *names[] = {"edit", "richedit20a", "richedit20w", "richedit50w"};
+    for (unsigned j = 0; j < sizeof names / sizeof *names; ++j) {
+        for (unsigned i = 0; ; ++i) {
+            unsigned c = wide ? ((const u16 *)cls)[i] : ((const uint8_t *)cls)[i];
+            if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned)names[j][i]) break;
+            if (!c) return 1;
+        }
+    }
+    return 0;
+}
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -134,7 +147,8 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
         return remember_control(h, parent, id, module, style, ex, \
-            h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W')); \
+            h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
+            h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W')); \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
@@ -144,6 +158,50 @@ DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
+
+DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
+DISPATCH_IMPORT u32 GetSysColor(int);
+int SaveDC(uintptr_t);
+int RestoreDC(uintptr_t, int);
+int IntersectClipRect(uintptr_t, int, int, int, int);
+u32 SetBkColor(uintptr_t, u32);
+u32 SetTextColor(uintptr_t, u32);
+u32 SetTextAlign(uintptr_t, u32);
+int SetBkMode(uintptr_t, int);
+int ExtTextOutW(uintptr_t, int, int, unsigned, const void *, const u16 *, unsigned, const int *);
+int DrawTextW(uintptr_t, const u16 *, int, void *, unsigned);
+
+// WM_PRINT uses the caller's HDC, including its mapping and clip. Query the
+// native edit for its current text without exposing the HDC to the host.
+static void print_edit(uintptr_t h, uintptr_t dc, u32 flags, u32 style, uintptr_t font) {
+    int r[4];
+    if (!dc || !(flags & 12) || ((flags & 1) && !IsWindowVisible(h)) ||
+        !GetClientRect(h, r) || r[2] <= 0 || r[3] <= 0) return;
+    int level = SaveDC(dc);
+    if (!level) return;
+    if (IntersectClipRect(dc, 0, 0, r[2], r[3]) == 2) {
+        int disabled = !!(style & 0x08000000);
+        SetBkColor(dc, GetSysColor(disabled || (style & 0x800) ? 15 : 5));
+        ExtTextOutW(dc, 0, 0, 2, r, NULL, 0, NULL);
+        if (flags & 4) {
+            // Bound the viewport copy to the GDI text request limit.
+            u16 *text = malloc(4097 * sizeof *text);
+            uintptr_t count = text ? WxeSendMessageW(h, 13, 4097, (uintptr_t)text) : 0;
+            if (count && count <= 4096) {
+                if (style & 32)
+                    for (uintptr_t i = 0; i < count; ++i) text[i] = 0x2022;
+                if (font) SelectObject(dc, font);
+                SetTextColor(dc, GetSysColor(disabled ? 17 : 8));
+                SetBkMode(dc, 1);
+                SetTextAlign(dc, 0);
+                unsigned format = 0x800 | (style & 3) | ((style & 4) ? 0x10 : 0x24);
+                DrawTextW(dc, text, (int)count, r, format);
+            }
+            if (text) free(text);
+        }
+    }
+    RestoreDC(dc, level);
+}
 
 typedef Window64 SendBinding;
 static SendBinding *send_binding(uintptr_t h) { return binding(h); }
@@ -172,6 +230,13 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
                 leave();
                 return 0;
             }
+        }
+        if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
+            uintptr_t font = b->font;
+            u32 style = b->style;
+            leave();
+            print_edit(h, w, m == 0x318 ? 4 : (u32)l, style, font);
+            return 0;
         }
         if (b && !b->proc && (m == 0x30 || m == 0x31)) {
             uintptr_t font = b->font;

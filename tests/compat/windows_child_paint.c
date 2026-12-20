@@ -232,6 +232,46 @@ static void check_tracking(H root) {
 }
 #endif
 
+#ifdef TEST_PRINT
+API H SendMessageW(H,U,H,H);
+API H CreateCompatibleDC(H);
+API H CreateDIBSection(H,const U *,U,U **,H,U);
+API H SelectObject(H,H);
+API U SetTextColor(H,U);
+API U GetTextColor(H);
+API int IntersectClipRect(H,int,int,int,int);
+API int DeleteDC(H);
+
+static void check_print(H root, H module, const W *name) {
+    H edit = CreateWindowExW(0,(H)name,L"Grüße €",0x40000000,0,0,120,24,root,12,module,0);
+    H dc = CreateCompatibleDC(0);
+    U header[10] = {40,120,(U)-24,0x200001};
+    U *bits = NULL;
+    H bmp = CreateDIBSection(dc,header,0,&bits,0,0);
+    if (!edit || !dc || !bmp || !bits || !SelectObject(dc,bmp) ||
+        IntersectClipRect(dc,0,0,108,24) != 2) ExitProcess(81);
+    SetTextColor(dc,0x123456);
+    for (U i=0;i<120*24;i++) bits[i]=0x123456;
+    SendMessageW(edit,0x317,dc,5);
+    if (bits[0]!=0x123456) ExitProcess(82);
+    for (U m=0x317; m<=0x318; ++m) {
+        for (U i=0;i<120*24;i++) bits[i]=0x123456;
+        SendMessageW(edit,m,dc,m==0x317 ? 12 : 0);
+        U ink=0;
+        for (U i=0;i<120*24;i++) {
+            U rgb=bits[i]&0xffffff;
+            if (i%120>=108) {
+                if (rgb!=0x123456) ExitProcess(83);
+            } else if (rgb==0x123456) ExitProcess(84);
+            else if (rgb!=0xffffff) ink++;
+        }
+        if (ink<8 || ink>=108*24 || GetTextColor(dc)!=0x123456) ExitProcess(85);
+    }
+    if (!DeleteDC(dc) || !DeleteObject(bmp)) ExitProcess(86);
+    DestroyWindow(edit);
+}
+#endif
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H wc[10] = {80, (H)proc, 0, module, 0, 0, 0, 0, (H)L"PaintTest", 0};
@@ -239,6 +279,13 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
+#ifdef TEST_PRINT
+    check_print(root,module,L"EDIT");
+    check_print(root,module,L"RichEdit20W");
+    check_print(root,module,L"RICHEDIT50W");
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
 #ifdef TEST_MOUSE
     check_tracking(root);
 #endif

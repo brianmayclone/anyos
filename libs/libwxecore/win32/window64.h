@@ -25,7 +25,7 @@ typedef struct {
     u32 style, extended, tid, serial, size;
     u32 caption, caption_press;
     uintptr_t caption_point;
-    int owner_button, drawing, reparented;
+    int owner_button, drawing, reparented, edit;
     int modal_state;
     uintptr_t modal_result;
     unsigned char *extra;
