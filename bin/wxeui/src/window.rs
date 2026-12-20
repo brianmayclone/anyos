@@ -182,6 +182,7 @@ pub fn run(args: &str) {
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
     let mut moved_while_hidden = false;
+    let mut first_show = true;
     let mut native_position = win.get_position();
     let desktop_scale = ui::theme::get_scale_factor();
     let project = move |(x, y): (i32, i32)| {
@@ -268,13 +269,28 @@ pub fn run(args: &str) {
             let current = win.get_position();
             if moved_while_hidden {
                 let pos = surface.window_position.load(Ordering::Acquire);
-                win.move_to(dpi::logical_edge(pos as i32, scale), dpi::logical_edge((pos >> 32) as i32, scale));
+                let x = dpi::logical_edge(pos as i32, scale);
+                let mut y = dpi::logical_edge((pos >> 32) as i32, scale);
+                // Keep a newly shown caption reachable above the client area.
+                // Preserve off-screen helpers and later explicit moves.
+                if first_show && flags & ui::WIN_FLAG_BORDERLESS == 0 && x >= 0 && y >= 0 {
+                    let (left, top, width, _) = ui::work_area();
+                    if (left..left.saturating_add(width)).contains(&(x as u32)) && y < top as i32 {
+                        y = top as i32;
+                        let adjusted = (pos & 0xffff_ffff) | ((dpi::edge(y, scale) as u64) << 32);
+                        let _ = surface.window_position.compare_exchange(
+                            pos, adjusted, Ordering::AcqRel, Ordering::Acquire,
+                        );
+                    }
+                }
+                win.move_to(x, y);
                 moved_while_hidden = false;
             } else if current != native_position {
                 let _ = surface.window_position.compare_exchange(
                     project(native_position), project(current), Ordering::AcqRel, Ordering::Acquire,
                 );
             }
+            first_show = false;
             native_position = current;
         }
         let frame = surface.frame_ready.load(Ordering::Acquire);
