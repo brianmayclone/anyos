@@ -158,6 +158,7 @@ pub fn render_thread_entry() {
                 if let Some((gpu_us, frame_ms, transformed)) = previous_frame.take() {
                     desktop.frame_budget.sample(gpu_us, frame_ms, transformed);
                 }
+                desktop.compositor.glass.set_motion(desktop.frame_budget.controls_enabled());
                 let has_animations = desktop.tick_transition() | desktop.tick_animations();
                 desktop.raise_authorization();
                 desktop.update_clock();

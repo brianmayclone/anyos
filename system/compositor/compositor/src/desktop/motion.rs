@@ -9,15 +9,41 @@ pub(crate) struct FrameBudget {
     late: u8,
     recovering: bool,
     ready: bool,
+    mode: u32,
+    slow_frames: u8,
+    fast_frames: u8,
+    reduced: bool,
 }
 
 impl FrameBudget {
     pub fn enabled(&self) -> bool {
-        self.ready
+        self.ready && self.controls_enabled()
+    }
+
+    pub fn set_mode(&mut self, mode: u32) {
+        self.mode = if mode <= 2 { mode } else { 0 };
+    }
+
+    /// Simple colour and position tweens need no GPU shader. Measure
+    /// actual frame cost even on software outputs. Hysteresis keeps a
+    /// single expensive redraw from changing the user's interaction.
+    pub fn controls_enabled(&self) -> bool {
+        match self.mode {
+            1 => false,
+            2 => true,
+            _ => !self.reduced,
+        }
     }
 
     pub fn sample(&mut self, gpu_us: Option<u32>, frame_ms: u32, transformed: bool) {
         let cost = frame_ms.saturating_mul(1000).max(gpu_us.unwrap_or(0));
+        self.slow_frames = if cost >= 20_000 { self.slow_frames.saturating_add(1) } else { 0 };
+        self.fast_frames = if cost <= 12_000 { self.fast_frames.saturating_add(1) } else { 0 };
+        if self.slow_frames >= 3 {
+            self.reduced = true;
+        } else if self.fast_frames >= 24 {
+            self.reduced = false;
+        }
         if transformed && gpu_us.is_none() || cost >= 24_000 {
             self.suspend();
         } else if cost >= LIMIT_US {

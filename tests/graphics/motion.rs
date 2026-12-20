@@ -59,3 +59,26 @@ fn rows_are_ordered_and_bound_the_texture_at_every_step() {
         }
     }
 }
+
+#[test]
+fn controls_use_frame_cost_and_respect_the_user_override() {
+    let mut b = FrameBudget::default();
+    for _ in 0..2 { b.sample(Some(21_000), 1, false); }
+    assert!(b.controls_enabled());
+    b.sample(Some(23_000), 2, false);
+    assert!(!b.controls_enabled());
+    b.set_mode(2);
+    assert!(b.controls_enabled());
+    b.set_mode(0);
+    for _ in 0..23 { b.sample(None, 8, false); }
+    assert!(!b.controls_enabled());
+    b.sample(None, 8, false);
+    assert!(b.controls_enabled());
+    b.set_mode(1);
+    for _ in 0..30 { b.sample(Some(1_000), 2, false); }
+    assert!(!b.controls_enabled() && !b.enabled());
+    b.set_mode(0);
+    assert!(b.controls_enabled());
+    for _ in 0..3 { b.sample(None, 32, false); }
+    assert!(!b.controls_enabled());
+}

@@ -309,6 +309,8 @@ pub const CMD_SET_TASK_VISIBILITY: u32 = 0x103C;
 /// Show 1 restores, 2 maximizes, 3 starts a held pointer drag, 4 toggles zoom.
 /// Zero leaves the corresponding property unchanged.
 pub const CMD_SET_TASK_FRAME: u32 = 0x103D;
+/// Reload the current user's animation preference. No caller-supplied policy.
+pub const CMD_REFRESH_MOTION: u32 = 0x103E;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 
