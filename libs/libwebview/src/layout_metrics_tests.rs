@@ -1129,3 +1129,23 @@ fn block_inside_inline_uses_its_margin_box_instead_of_line_height() {
     assert_eq!(rect(&view, "thin"), (18, 103, 50, 3));
     assert_eq!(rect(&view, "tail"), (18, 106, 22, 30));
 }
+
+#[test]
+fn single_line_flex_centers_items_within_minimum_height() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}a{display:inline-flex;align-items:center;min-height:44px;vertical-align:top}
+        span{width:24px;height:18px}#pad,#border{padding:4px;border:2px solid}
+        #border{box-sizing:border-box}#tall{height:60px}</style>
+        <body><a id=plain><span id=label></span></a><a id=pad><span id=padded></span></a><a id=border><span id=bounded></span></a><a id=large><span id=tall></span></a></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    for (container, label, height, y) in [
+        ("plain", "label", 44, 13),
+        ("pad", "padded", 56, 19),
+        ("border", "bounded", 44, 13),
+        ("large", "tall", 60, 0),
+    ] {
+        assert_eq!(rect(&view, container).3, height, "{container}");
+        assert_eq!(rect(&view, label).1, y, "{label}");
+    }
+}

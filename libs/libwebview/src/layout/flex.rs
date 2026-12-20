@@ -988,6 +988,18 @@ pub fn layout_flex(
         } else {
             0
         };
+        // Flexbox §9.4: clamp a single line to the container's inner
+        // minimum cross size. This is an alignment constraint, not a
+        // definite height for resolving percentages on descendants.
+        if single_line && is_row && parent_style.min_height > 0 {
+            let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+                parent.padding.top + parent.padding.bottom
+                    + parent.border_top_width + parent.border_bottom_width
+            } else {
+                0
+            };
+            cross_max = cross_max.max(parent_style.min_height - edges);
+        }
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_main = main_sizes[idx];
             let st = &styles[items[i].node_id];
