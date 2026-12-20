@@ -486,28 +486,32 @@ pub fn run(args: &str) {
     };
     surface.push(WM_SIZE, 0, width | (height << 16));
     surface.push(WM_PAINT, 0, 0);
-    // A native command is synchronous. During a burst, service the next
-    // request without waiting a whole frame for each individual query.
-    // Yield to the PE and return to the idle interval after a short gap.
+    // A synchronous PE call can immediately issue another request. Coalesce
+    // short bursts without a complete event-loop pass (or a full timer
+    // tick) per query. Never poll speculatively on an idle window. Return
+    // to input and composition after at most 5ms or 128 commands.
+    let pending = || surface.command.op.load(Ordering::Acquire) != 0;
     let mut busy = 0;
     while ui::run_once() {
-        let command = surface.command.op.load(Ordering::Acquire) != 0;
+        let command = pending();
         if command || surface.frame_ready.load(Ordering::Acquire) != 0 {
             busy = 5;
         }
+        let start = anyos_std::sys::uptime_ms();
         pump();
         if command {
-            // Give the caller a chance to publish its next synchronous
-            // request before going back to the timer-driven event loop.
-            for _ in 0..16 {
-                if surface.command.op.load(Ordering::Acquire) != 0 {
-                    break;
+            'batch: for _ in 0..128 {
+                let since = anyos_std::sys::uptime_ms();
+                if since.wrapping_sub(start) >= 5 { break; }
+                while !pending() {
+                    for _ in 0..64 { core::hint::spin_loop(); }
+                    if anyos_std::sys::uptime_ms() != since { break 'batch; }
                 }
-                anyos_std::process::yield_cpu();
+                pump();
             }
-            if surface.command.op.load(Ordering::Acquire) != 0 {
-                continue;
-            }
+        }
+        if pending() || surface.frame_ready.load(Ordering::Acquire) != 0 {
+            continue;
         }
         if busy != 0 {
             busy -= 1;

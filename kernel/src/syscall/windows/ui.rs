@@ -290,6 +290,14 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
     cmd.target.store(target, Ordering::Relaxed);
     cmd.set_args(args);
     cmd.op.store(op, Ordering::Release);
+    // A reply from a concurrently running window host is usually available
+    // before a scheduler round trip. Keep this speculative wait bounded.
+    for _ in 0..4096 {
+        if cmd.op.load(Ordering::Acquire) == 0 {
+            return Some(cmd.result.load(Ordering::Relaxed));
+        }
+        core::hint::spin_loop();
+    }
     // Let a running host acknowledge short operations without imposing a
     // fixed two-tick latency on every text measurement. Keep the existing
     // two-second budget for a sleeping or unresponsive host.
@@ -1673,7 +1681,15 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
             !w.close_sent && w.quit.is_none())?;
         Some((*w, c.bounds))
     })??;
-    if root.owner == scheduler::current_tid() { return None; }
+    if root.owner == scheduler::current_tid() {
+        // The owner can use the same single-publication path for large
+        // custom child images instead of synchronously staging every strip.
+        // Leave small images and older hosts on the existing command path.
+        if nr == CONTROL_PIXELS && regs.rdx.saturating_mul(regs.r8) > (TEXT_CAP / 4) as u64 {
+            return publish_child_frame(pd, root, hwnd, regs);
+        }
+        return None;
+    }
     match nr {
         GET_DC => Some(regs.r10),
         GET_RECT => Some(copy_rect(regs.rdx, 0, 0, bounds[2] as u32, bounds[3] as u32)),
