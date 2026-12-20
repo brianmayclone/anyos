@@ -13,6 +13,12 @@ API H DefWindowProcW(H, U, H, H);
 API H SendMessageW(H, U, H, H);
 API int DestroyWindow(H);
 API int GetClientRect(H, int *);
+API int GetWindowRect(H, int *);
+API int AdjustWindowRectEx(int *, U, int, U);
+API int SetWindowPos(H, H, int, int, int, int, U);
+API int ClientToScreen(H, int *);
+API int ScreenToClient(H, int *);
+API int GetMessageW(void *, H, U, U);
 API H GetDC(H);
 API int ReleaseDC(H, H);
 
@@ -31,6 +37,24 @@ API U GetPixel(H, int, int);
 API void Sleep(U);
 int _fltused;
 
+static void check_size(H h, int *frame, int width, int height) {
+    int r[4], p[2] = {6, 9};
+    if (!GetClientRect(h, r) || r[0] || r[1] || r[2] != width || r[3] != height)
+        ExitProcess(15);
+    if (!GetWindowRect(h, r) || r[0] != 50 || r[1] != 60 ||
+        r[2] != 50 + width + frame[2] - frame[0] ||
+        r[3] != 60 + height + frame[3] - frame[1])
+        ExitProcess(16);
+    if (!ClientToScreen(h, p) || p[0] != 56 - frame[0] || p[1] != 69 - frame[1] ||
+        !ScreenToClient(h, p) || p[0] != 6 || p[1] != 9)
+        ExitProcess(17);
+    H msg[8];
+    do {
+        if (GetMessageW(msg, h, 0, 0) <= 0) ExitProcess(18);
+    } while ((U)msg[1] != 5); // WM_SIZE
+    if ((U)msg[3] != ((U)width | (U)height << 16)) ExitProcess(19);
+}
+
 void mainCRTStartup(void) {
     H module = GetModuleHandleA(NULL);
     H driver = LoadLibraryA("opengl32.dll");
@@ -46,7 +70,14 @@ void mainCRTStartup(void) {
         ExitProcess(2);
     H wc[10] = {80 | ((H)0x20 << 32), (H)proc, 0, module, 0, 0, 0, 0, (H)L"WXEGL", 0};
     W atom = RegisterClassExW(wc);
-    H h = CreateWindowExW(0, atom, L"WXE OpenGL", 0x90000000, 50, 60, 320, 200, 0, 0, module, 0);
+    const U style = 0x10cf0000;
+    int frame[4] = {0, 0, 0, 0};
+    if (!AdjustWindowRectEx(frame, style, 0, 0)) ExitProcess(14);
+    int w = 320 + frame[2] - frame[0], height = 200 + frame[3] - frame[1];
+    H h = CreateWindowExW(0, atom, L"WXE OpenGL", style, 50, 60, w + 40, height + 40, 0, 0, module, 0);
+    check_size(h, frame, 360, 240);
+    if (!SetWindowPos(h, 0, 0, 0, w, height, 6)) ExitProcess(20);
+    check_size(h, frame, 320, 200);
     H dc = GetDC(h);
     if (!atom || !h || !dc || WindowFromDC(dc) != h)
         ExitProcess(3);

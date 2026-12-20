@@ -31,6 +31,7 @@ pub(super) struct WindowState {
     address: u64,
     width: u32,
     height: u32,
+    frame: Frame,
     capacity: usize,
     dpi_policy: Option<u32>,
     quit: Option<u32>,
@@ -699,7 +700,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 return None;
             }
             let [x, y, w, h, ..] = surface.command.args();
-            let origin = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
+            let origin = if nr == GET_RECT { 0 } else { s.client_origin(surface) };
             Some(copy_rect(a, x.wrapping_add(origin as u32), y.wrapping_add((origin >> 32) as u32), w, h))
         }
         IS_VISIBLE => surface.child_visibility(target).map(u64::from).or_else(|| send(nr, &[], "")),
@@ -714,7 +715,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             } else {
                 (a, b, c, stack_arg(regs, 5)?, 0)
             };
-            let (w, h) = if flags & 1 == 0 { (w as u32, h as u32) } else { (s.width, s.height) };
+            let (w, h) = if flags & 1 == 0 { s.frame.client(w as u32, h as u32) } else { (s.width, s.height) };
             if surface_size(w.max(1), h.max(1))? > s.capacity {
                 return None;
             }
@@ -1103,7 +1104,47 @@ fn window_context(pd: u64, hwnd: u64) -> Option<u64> {
     Some(awareness_context(root.dpi_policy))
 }
 
+// Win32 exposes the outer bounds for overlapped windows, while anyUI
+// allocates and resizes only the drawable area. Keep the two separate.
+// Dialog templates and popups use their own client-sized creation path.
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    side: u32,
+    top: u32,
+    bottom: u32,
+}
+
+impl Frame {
+    fn overlapped(metrics: DisplayMetrics, style: u32, ex: u32, menu: bool) -> Self {
+        const CAPTION: u32 = 0x00c0_0000;
+        if style & (0xc000_0000 | CAPTION) != CAPTION {
+            return Self::default();
+        }
+        // Match AdjustWindowRectEx at the caller's DPI, including the
+        // sunken client edge and small caption on tool windows.
+        let metric = |index| metrics.metric(index, metrics.dpi);
+        let sizing = style & WS_THICKFRAME != 0;
+        let edge = ex & 0x200 != 0;
+        let side = metric(if sizing { 32 } else { 7 }) + if edge { metric(45) } else { 0 };
+        let bottom = metric(if sizing { 33 } else { 8 }) + if edge { metric(46) } else { 0 };
+        let top = bottom + metric(if ex & 0x80 != 0 { 51 } else { 4 })
+            + if menu { metric(15) } else { 0 };
+        Self { side, top, bottom }
+    }
+
+    fn client(self, width: u32, height: u32) -> (u32, u32) {
+        (width.saturating_sub(2 * self.side), height.saturating_sub(self.top + self.bottom))
+    }
+}
+
 impl WindowState {
+    fn client_origin(&self, surface: &Surface) -> u64 {
+        let pos = surface.window_position.load(Ordering::Acquire);
+        let x = (pos as u32).wrapping_add(self.frame.side);
+        let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
+        x as u64 | ((y as u64) << 32)
+    }
+
     fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
         DisplayMetrics::new(
             screen,
@@ -1273,6 +1314,8 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
+    let frame = Frame::overlapped(s.metrics((0, 0)), regs.r9 as u32, regs.r10 as u32, creation[2] != 0);
+    let (width, height) = frame.client(width, height);
     let mut size = window_capacity(width, height)?;
     // Reserve room only for roots which can be resized interactively. The
     // kernel and host both bound future frames by this actual mapping.
@@ -1333,7 +1376,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     };
     let mut window = WindowState {
         control_base, class_atom, procedure, creation, host, owner, shm: region,
-        address, width, height, capacity: size, ..WindowState::default()
+        address, width, height, frame, capacity: size, ..WindowState::default()
     };
     let installed = desktop(pd, |d| {
         if d.captions.try_reserve(1).is_err() {
@@ -1909,13 +1952,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
                 let surface = unsafe { &*(w.address as *const Surface) };
                 if !child {
-                    return Some(surface.window_position.load(Ordering::Acquire));
+                    return Some(w.client_origin(surface));
                 }
                 if request(surface, handle as u32, GET_WINDOW_RECT, &[], "")? == 0 {
                     return None;
                 }
                 let [x, y, ..] = surface.command.args();
-                let base = surface.window_position.load(Ordering::Acquire);
+                let base = w.client_origin(surface);
                 Some(x.wrapping_add(base as u32) as u64
                     | ((y.wrapping_add((base >> 32) as u32) as u64) << 32))
             })
@@ -2168,8 +2211,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             SHOW => return show_window(surface, regs.rdx as u32 != 0),
             IS_VISIBLE => return (surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0) as u64,
             GET_RECT | GET_WINDOW_RECT => {
-                let pos = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
-                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, target.width, target.height);
+                if nr == GET_RECT {
+                    return copy_rect(regs.rdx, 0, 0, target.width, target.height);
+                }
+                let pos = surface.window_position.load(Ordering::Acquire);
+                let width = target.width + 2 * target.frame.side;
+                let height = target.height + target.frame.top + target.frame.bottom;
+                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, width, height);
             }
             SET_POS => {
                 let Some(flags) = stack_arg(regs, 7) else { return 0 };
@@ -2322,7 +2370,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // as exposed by GetWindowRect. Report queue-relative coordinates.
         CURSOR_POS => {
             let Some((xy, _)) = s.pointer else { return 0 };
-            let origin = surface.window_position.load(Ordering::Acquire);
+            let origin = s.client_origin(surface);
             let x = (xy as i16 as u32).wrapping_add(origin as u32);
             let y = ((xy >> 16) as i16 as u32).wrapping_add((origin >> 32) as u32);
             write_user_u64(arg, x as u64 | ((y as u64) << 32)) as u64
