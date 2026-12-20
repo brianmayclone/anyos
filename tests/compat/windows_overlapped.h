@@ -9,6 +9,7 @@ typedef struct {
 } TestOverlapped;
 _Static_assert(sizeof(TestOverlapped) == 32, "Win64 OVERLAPPED");
 IMPORT int FlushFileBuffers(uintptr_t);
+IMPORT int SetEndOfFile(uintptr_t);
 IMPORT int LockFile(uintptr_t, unsigned, unsigned, unsigned, unsigned);
 IMPORT int UnlockFile(uintptr_t, unsigned, unsigned, unsigned, unsigned);
 IMPORT int LockFileEx(uintptr_t, unsigned, unsigned, unsigned, unsigned, void *);
@@ -26,6 +27,20 @@ static void test_ranges(Unit *path) {
         !UnlockFileEx(b, 0, 2, 0, &op) || LockFile(b, 1, 0, 2, 0) || GetLastError() != 33 ||
         UnlockFile(a, 0, 0, 1, 0) || GetLastError() != 158 || !UnlockFile(a, 0, 0, 2, 0))
         ExitProcess(209);
+    // A WAL writer holds a separate exclusive lock while extending the
+    // index through a shared lock. Neither lock may be lost on growth.
+    TestOverlapped beyond = {0, 0, 128, 0};
+    if (!LockFileEx(a, 1, 0, 1, 0, &beyond) ||
+        !LockFile(b, 120, 0, 1, 0) ||
+        !SetFilePointerEx(a, 32768, NULL, 0) || !SetEndOfFile(a) ||
+        !SetFilePointerEx(a, 120, NULL, 0) || ReadFile(a, &data, 1, &n, NULL) ||
+        GetLastError() != 33 || !UnlockFile(b, 120, 0, 1, 0) ||
+        !SetFilePointerEx(b, 128, NULL, 0) || WriteFile(b, "x", 1, &n, NULL) ||
+        GetLastError() != 33 || !SetFilePointerEx(a, 128, NULL, 0) ||
+        WriteFile(a, "x", 1, &n, NULL) || GetLastError() != 33 ||
+        SetEndOfFile(a) || GetLastError() != 33 ||
+        !UnlockFileEx(a, 0, 1, 0, &beyond) || !SetFilePointerEx(b, 0, NULL, 0))
+        ExitProcess(2954);
     if (!LockFileEx(a, 3, 0, 1, 0, &op) || ReadFile(b, &data, 1, &n, NULL) ||
         GetLastError() != 33 || !LockFile(b, 1, 0, 1, 0) || !LockFile(b, 0, 1, 1, 0) ||
         !CloseHandle(a) || !LockFile(b, 0, 0, 1, 0) || !CloseHandle(b))

@@ -76,22 +76,47 @@ pub(in crate::syscall::windows) fn denied(
     len: impl Into<u64>,
     write: bool,
 ) -> bool {
-    let len = len.into();
+    conflicts(state, start, len.into(), if write { Access::Write } else { Access::Read })
+}
+
+enum Access {
+    Read,
+    Write,
+    Extend,
+}
+
+pub(in crate::syscall::windows) fn resize_denied(
+    state: &Arc<FileIo>, size: u64, new_size: u64,
+) -> bool {
+    // Growing EOF does not overwrite existing data. A process can hold
+    // beyond-EOF locks on multiple handles while sizing a WAL index.
+    // Keep other processes' ranges protected and check shrink as a write.
+    let access = if new_size > size { Access::Extend } else { Access::Write };
+    conflicts(state, size.min(new_size), size.abs_diff(new_size), access)
+}
+
+fn conflicts(state: &Arc<FileIo>, start: u64, len: u64, access: Access) -> bool {
     if len == 0 || !state.has_ranges() {
         return false;
     }
     let table = WXE_PROCESSES.lock();
-    let entries = || table.iter().flat_map(|p| p.open_files.iter().flatten());
+    let entries = || table.iter().flat_map(|p| {
+        p.open_files.iter().flatten().map(move |f| (p.pd, f))
+    });
     let own = |f: &Open| f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, state));
-    let Some(owner) = entries().find(|f| own(f)) else {
+    let Some((owner_pd, owner)) = entries().find(|(_, f)| own(f)) else {
         return true;
     };
-    let denied = entries().any(|f| {
+    let denied = entries().any(|(pd, f)| {
         !f.ranges.is_empty()
             && Arc::ptr_eq(&f.range_count, &owner.range_count)
             && f.ranges.iter().any(|r| {
                 r.overlaps(start, start.saturating_add(len))
-                    && if r.exclusive { !own(f) } else { write }
+                    && match access {
+                        Access::Read => r.exclusive && !own(f),
+                        Access::Write => !r.exclusive || !own(f),
+                        Access::Extend => pd != owner_pd,
+                    }
             })
     });
     denied

@@ -27,6 +27,7 @@ EXPORTS
  LockFileEx
  UnlockFileEx
  SetFilePointerEx
+ SetEndOfFile
  ReadFile
  CreatePipe
  CreateNamedPipeW
