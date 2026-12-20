@@ -30,4 +30,17 @@ static void test_file_version(void) {
         if (((char *)result)[i] != "WXE fixture"[i]) ExitProcess(219);
     if (VerQueryValueW(block, L"\\NoSuchValue", &result, &n) || GetLastError() != 1814 || result || n)
         ExitProcess(220);
+    const Unit *runtime[] = {L"kernel32.dll", L"kernelbase.dll", L"C:\\Windows\\System32\\kernel32.dll"};
+    for (unsigned i = 0; i < 3; i++) {
+        bytes = GetFileVersionInfoSizeExW(0, runtime[i], NULL);
+        if (!bytes || bytes > sizeof(block) ||
+            !GetFileVersionInfoExW(0, runtime[i], 0, bytes, block) ||
+            !VerQueryValueW(block, L"\\", &result, &n) || n != 52 ||
+            ((unsigned *)result)[2] != 10u << 16 || ((unsigned *)result)[3] != 19041u << 16 ||
+            !VerQueryValueW(block, L"\\VarFileInfo\\Translation", &result, &n) || n != 4 ||
+            ((Unit *)result)[0] != 0x409 || ((Unit *)result)[1] != 1200)
+            ExitProcess(1796);
+    }
+    if (GetFileVersionInfoSizeExW(0, L"C:\\Windows\\Temp\\kernel32.dll", NULL))
+        ExitProcess(1797);
 }

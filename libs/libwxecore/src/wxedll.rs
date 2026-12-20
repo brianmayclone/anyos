@@ -95,7 +95,18 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
     let text_raw_size = align_up_u32(text_virtual_size, FILE_ALIGNMENT);
     let edata_rva = TEXT_RVA + align_up_u32(text_virtual_size, SECTION_ALIGNMENT);
     let edata_raw = TEXT_RAW + text_raw_size;
-    let edata = build_export_section(dll_name, &exports, edata_rva, &mut function_rvas);
+    let mut edata = build_export_section(dll_name, &exports, edata_rva, &mut function_rvas);
+    let export_size = edata.len() as u32;
+    // Keep resources in the read-only section, outside the range that
+    // loaders interpret as export forwarder strings.
+    let mut resources = (0, 0);
+    if dll_name.eq_ignore_ascii_case("kernel32.dll") || dll_name.eq_ignore_ascii_case("kernelbase.dll") {
+        let start = align_up_u32(export_size, 4);
+        let rva = edata_rva + start;
+        edata.resize(start as usize, 0);
+        append_profile_version(&mut edata, rva);
+        resources = (rva, edata.len() as u32 - start);
+    }
     let edata_virtual_size = edata.len() as u32;
     let edata_raw_size = align_up_u32(edata_virtual_size, FILE_ALIGNMENT);
     let size_of_image = align_up_u32(edata_rva + edata_virtual_size, SECTION_ALIGNMENT);
@@ -112,10 +123,33 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
         edata_raw,
         edata_raw_size,
         size_of_image,
+        export_size,
+        resources,
     );
     copy_at(&mut image, TEXT_RAW as usize, &text);
     copy_at(&mut image, edata_raw as usize, &edata);
     image
+}
+
+/// llvm-rc produces a null header followed by one ordinal resource.
+/// Use exactly the same VS_VERSION_INFO bytes as the PE32 runtime.
+fn append_profile_version(out: &mut Vec<u8>, rva: u32) {
+    const RES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/profile32.res"));
+    const SIZE: usize = u32::from_le_bytes([RES[32], RES[33], RES[34], RES[35]]) as usize;
+    const _: () = assert!(RES[4] == 32 && RES[36] == 32 && RES[42] == 16 && RES[46] == 1
+        && SIZE >= 52 && SIZE + 64 <= RES.len());
+    let lang = u16::from_le_bytes([RES[54], RES[55]]);
+    // RT_VERSION -> resource 1 -> language -> IMAGE_RESOURCE_DATA_ENTRY.
+    let mut tree = [0u8; 88];
+    for (offset, id, child) in [(0, 16, 0x80000018), (24, 1, 0x80000030), (48, lang as u32, 72)] {
+        put_u16(&mut tree, offset + 14, 1);
+        put_u32(&mut tree, offset + 16, id);
+        put_u32(&mut tree, offset + 20, child);
+    }
+    put_u32(&mut tree, 72, rva + 88);
+    put_u32(&mut tree, 76, SIZE as u32);
+    out.extend_from_slice(&tree);
+    out.extend_from_slice(&RES[64..64 + SIZE]);
 }
 
 fn collect_exports(dll_name: &str, manifests: &[&str]) -> Vec<ExportDef> {
@@ -1159,6 +1193,8 @@ fn write_headers(
     edata_raw: u32,
     edata_raw_size: u32,
     size_of_image: u32,
+    export_size: u32,
+    resources: (u32, u32),
 ) {
     put_u16(out, 0, IMAGE_DOS_SIGNATURE);
     put_u32(out, 0x3C, PE_OFFSET as u32);
@@ -1200,7 +1236,10 @@ fn write_headers(
     put_u32(out, reloc_dir + 4, 8);
     let export_dir = opt + 112 + EXPORT_DIR_INDEX * 8;
     put_u32(out, export_dir, edata_rva);
-    put_u32(out, export_dir + 4, edata_virtual_size);
+    put_u32(out, export_dir + 4, export_size);
+    let resource_dir = opt + 112 + 2 * 8;
+    put_u32(out, resource_dir, resources.0);
+    put_u32(out, resource_dir + 4, resources.1);
 
     let section = opt + OPTIONAL_HEADER_SIZE;
     write_section_name(out, section, ".text");
