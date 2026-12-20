@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <stdint.h>
+int _fltused;
 #define API __declspec(dllimport)
 API int GdiplusStartup(uintptr_t *, uint32_t *, void *);
 API void GdiplusShutdown(uintptr_t);
@@ -33,6 +34,52 @@ API int GdipDeleteBrush(void *);
 API int GdipDeleteGraphics(void *);
 API int GdipDisposeImage(void *);
 API __declspec(noreturn) void ExitProcess(unsigned);
+
+typedef struct {
+    unsigned width, height;
+    int stride, format;
+    uint32_t *pixels;
+    uintptr_t reserved;
+} BitmapData;
+API int GdipBitmapLockBits(void *, const int *, unsigned, int, BitmapData *);
+API int GdipBitmapUnlockBits(void *, BitmapData *);
+API int GdipBitmapSetPixel(void *, int, int, uint32_t);
+API int GdipGetImagePixelFormat(void *, int *);
+API int GdipGetImageDimension(void *, float *, float *);
+API int GdipGetImageType(void *, int *);
+API int GdipDrawImageI(void *, void *, int, int);
+API int GdipDrawImageRectRectI(void *, void *, int, int, int, int, int, int, int, int,
+                              int, void *, void *, void *);
+
+static void bitmap_region(void) {
+    enum { argb = 0x26200a };
+    uint32_t pixels[] = {0,0xff123456,0,0,0xff789abc,0};
+    void *src, *dst, *g;
+    int kind = 0, format = 0;
+    float w, h;
+    if (GdipCreateBitmapFromScan0(2,2,12,argb,pixels,&src) ||
+        GdipGetImagePixelFormat(src,&format) || format != argb ||
+        GdipGetImageType(src,&kind) || kind != 1 ||
+        GdipGetImageDimension(src,&w,&h) || w != 2 || h != 2) ExitProcess(30);
+    int area[] = {1,0,1,2};
+    BitmapData data, other;
+    if (GdipBitmapLockBits(src,area,3,argb,&data) ||
+        data.width != 1 || data.height != 2 || data.format != argb ||
+        data.stride != 12 || data.pixels[0] != pixels[1] || data.pixels[3] != pixels[4] ||
+        GdipBitmapLockBits(src,area,1,argb,&other) != 4 ||
+        GdipBitmapUnlockBits(src,&other) != 2 || GdipDisposeImage(src) != 4) ExitProcess(31);
+    data.pixels[0] = 0xff224466;
+    if (GdipBitmapUnlockBits(src,&data) || GdipBitmapUnlockBits(src,&data) != 2 ||
+        GdipBitmapSetPixel(src,1,1,0xffabcdef) || pixels[1] != 0xff224466 ||
+        GdipBitmapSetPixel(src,2,1,0) != 2) ExitProcess(32);
+    uint32_t out[4];
+    if (GdipCreateBitmapFromScan0(2,2,8,argb,out,&dst) || GdipGetImageGraphicsContext(dst,&g) ||
+        GdipSetCompositingMode(g,1) || GdipDrawImageI(g,src,0,0) || out[3] != 0xffabcdef ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,0,0,0) ||
+        out[0] != 0xff224466 || out[2] != 0xffabcdef ||
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,2,2,2,0,0,0) != 2 ||
+        GdipDeleteGraphics(g) || GdipDisposeImage(dst) || GdipDisposeImage(src)) ExitProcess(33);
+}
 
 void mainCRTStartup(void) {
     uint32_t input[6] = {1};
@@ -117,6 +164,7 @@ void mainCRTStartup(void) {
         ExitProcess(27);
     if (GdipDisposeImage(decoded))
         ExitProcess(26);
+    bitmap_region();
     GdiplusShutdown(token);
     ExitProcess(0);
 }

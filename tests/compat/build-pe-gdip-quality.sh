@@ -10,6 +10,8 @@ printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdipSaveImageToFile GdipLoadImageFro
     GdipCreateBitmapFromHBITMAP GdipBitmapGetPixel GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
     GdipGetImageGraphicsContext GdipCreateSolidFill GdipFillRectangleI GdipSetCompositingQuality \
     GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
+    GdipBitmapLockBits GdipBitmapUnlockBits GdipBitmapSetPixel GdipGetImagePixelFormat GdipGetImageDimension \
+    GdipGetImageType GdipDrawImageI GdipDrawImageRectRectI \
     GdipFillEllipseI GdipDrawImageRectI GdipGetCompositingQuality GdipDeleteBrush GdipDeleteGraphics GdipDisposeImage >"$work/gdiplus.def"
 for dll in kernel32 gdiplus gdi32 ole32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
