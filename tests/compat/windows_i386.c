@@ -579,6 +579,28 @@ static int test_system_file_version(const u32 *profile) {
            fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
            fixed[3] >> 16 == profile[3] && fixed[9] == 2;
 }
+static int test_stage_options(void) {
+    static const uint16_t name[] = L"Windows.Management.Deployment.StagePackageOptions";
+    static const u32 factory_id[] = {0x35, 0, 0xc0, 0x46000000};
+    typedef u32(__stdcall *SetFlag)(u32, unsigned char);
+    typedef u32(__stdcall *SetNumber)(u32, u32);
+    u32 cls, factory, first, second, mode = ~0u;
+    unsigned char flag[2] = {2, 73};
+    if (WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, factory_id, &factory) ||
+        PKG_CALL(factory, 6, ObjectMethod)(factory, &first) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) || RoActivateInstance(cls, &second) ||
+        WindowsDeleteString(cls) || PKG_CALL(first, 15, SetNumber)(first, 2) ||
+        PKG_CALL(first, 14, ObjectMethod)(first, &mode) || mode != 2 ||
+        PKG_CALL(first, 19, SetFlag)(first, 1) ||
+        PKG_CALL(first, 18, ObjectMethod)(first, flag) || flag[0] != 1 || flag[1] != 73 ||
+        PKG_CALL(second, 18, ObjectMethod)(second, flag) || flag[0] ||
+        PKG_CALL(first, 27, SetFlag)(first, 1) != 0x80004001 ||
+        PKG_CALL(first, 26, ObjectMethod)(first, flag) || flag[0] ||
+        PKG_CALL(first, 2, ReleaseObject)(first) || PKG_CALL(second, 2, ReleaseObject)(second))
+        return 0;
+    return 1;
+}
 static int test_local_uri(void) {
     static const u32 iid[] = {0x44a9796f, 0x4fdf723e, 0x3e0318a2, 0x84c0b075};
     static const uint16_t name[] = L"Windows.Foundation.Uri";
@@ -636,7 +658,7 @@ static int test_desktop_version(void) {
 static int package_manager(const uint16_t *family, const uint16_t *full, u32 units) {
     static const u32 factory_iid[4] = {0x35, 0, 0xc0, 0x46000000};
     u32 cls, filter, factory, manager, list, iter, pkg, id, result, length;
-    if (RoInitialize(1) || !test_desktop_version() || !test_local_uri() ||
+    if (RoInitialize(1) || !test_desktop_version() || !test_local_uri() || !test_stage_options() ||
         WindowsCreateString(L"Windows.Management.Deployment.PackageManager", 44, &cls) ||
         WindowsCreateString(family, 24, &filter) ||
         RoGetActivationFactory(cls, factory_iid, &factory) ||
