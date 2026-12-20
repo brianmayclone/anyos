@@ -85,9 +85,11 @@ static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
 }
 
 #include "windows_station.h"
+#include "windows_loader_lock.h"
 #include "windows_ansi_queries.h"
 
 static void test_process(void) {
+    test_loader_lock();
     test_identity();
     unsigned pid = GetCurrentProcessId(), session = UINT32_MAX;
     if (!ProcessIdToSessionId(pid, &session) || session == UINT32_MAX ||

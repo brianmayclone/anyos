@@ -16,6 +16,9 @@ DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
 #endif
 DISPATCH_IMPORT u32 __stdcall GetCurrentProcessId(void);
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+#ifndef _M_IX86
+#include "loader_lock.h"
+#endif
 DISPATCH_IMPORT u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
 
 typedef struct {
