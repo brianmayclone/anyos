@@ -516,6 +516,7 @@ struct HostBuffer {
     uint8_t *addresses[2];
     uint8_t ip[4];
     char name[255];
+    char dotted[16];
 };
 
 static void free_host(void *buffer) {
@@ -544,6 +545,22 @@ static struct HostBuffer *host_buffer(void) {
         return NULL;
     }
     return buffer;
+}
+
+// The by-value in_addr already has its octets in network order in memory.
+// Keep the result independent of gethostbyname in the calling thread.
+char *API inet_ntoa(uint32_t address) {
+    struct HostBuffer *buffer = host_buffer();
+    if (!buffer) {
+        SetLastError(10055); // WSAENOBUFS
+        return NULL;
+    }
+    Unit value[16];
+    Unit *end = format4(value, (const uint8_t *)&address);
+    *end = 0;
+    for (Unit *p = value; p <= end; ++p)
+        buffer->dotted[p - value] = (char)*p;
+    return buffer->dotted;
 }
 
 struct HostEntry *gethostbyname(const char *node) {

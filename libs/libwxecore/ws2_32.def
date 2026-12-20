@@ -2,6 +2,7 @@ LIBRARY WS2_32.dll
 EXPORTS
     gethostbyname @52
     inet_addr @11
+    inet_ntoa @12
     WSAGetLastError @111
     WSASetLastError @112
     WSAStartup @115

@@ -38,13 +38,22 @@ IMPORT int GetExitCodeThread(uintptr_t, unsigned *);
 IMPORT int CloseHandle(uintptr_t);
 static struct HostEntry *(*legacy_lookup)(const char *);
 
+static char *(*legacy_text)(uint32_t);
 static unsigned lookup_thread(void *other) {
+    char *text = legacy_text(0xffffffff);
+    for (unsigned i = 0; i < sizeof "255.255.255.255"; ++i)
+        if (!text || text[i] != "255.255.255.255"[i]) return 1;
     struct HostEntry *own = legacy_lookup("192.0.2.45");
     return !own || own == other || own->addresses[0][3] != 45;
 }
 
 static void test_host_entry(uintptr_t dll) {
     uintptr_t legacy = LoadLibraryA("wsock32.dll");
+    legacy_text = GetProcAddress(dll, "inet_ntoa");
+    if (!legacy_text || legacy_text != GetProcAddress(dll, (const char *)12) ||
+        legacy_text != GetProcAddress(legacy, "inet_ntoa"))
+        ExitProcess(2954);
+    char *text = legacy_text(0x2d0200c0);
     legacy_lookup = GetProcAddress(dll, "gethostbyname");
     if (!legacy_lookup || legacy_lookup != GetProcAddress(dll, (const char *)52) ||
         legacy_lookup != GetProcAddress(legacy, "gethostbyname"))
@@ -61,6 +70,8 @@ static void test_host_entry(uintptr_t dll) {
         !GetExitCodeThread(thread, &code) || code || !CloseHandle(thread) ||
         entry->addresses[0][3] != 1 || legacy_lookup("::1"))
         ExitProcess(2953);
+    for (unsigned i = 0; i < sizeof "192.0.2.45"; ++i)
+        if (!text || text[i] != "192.0.2.45"[i]) ExitProcess(2955);
 }
 
 void test_winsock(void) {
