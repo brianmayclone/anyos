@@ -1889,6 +1889,10 @@ fn run_global_chunk(vm: &mut Vm, chunk: crate::bytecode::Chunk, name: &str) -> J
 /// `BigInt(value)` — converts a value to BigInt (ES2020 §21.2.1.1).
 fn bigint_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let val = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let val = vm.to_primitive_for_op(val, "number");
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
     match &val {
         JsValue::BigInt(_) => val,
         JsValue::Number(n) => {
@@ -2337,4 +2341,21 @@ fn iterator_next(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 /// `iterator[Symbol.iterator]()` — returns itself.
 fn iterator_self(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     vm.current_this.clone()
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn bigint_uses_numeric_hint_for_object_arguments() {
+    let mut engine = crate::JsEngine::new();
+    let value = engine.eval(
+        r#"
+        const seq = [];
+        seq.push(String(BigInt({valueOf() {return "42";}})));
+        seq.push(String(BigInt({[Symbol.toPrimitive](hint) {seq.push(hint); return 13;}})));
+        const boom = {};
+        try { BigInt({valueOf() {throw boom;}}); } catch (e) { seq.push(e === boom); }
+        seq.join(',');
+        "#,
+    );
+    assert_eq!(value.to_js_string(), "42,number,13,true");
 }
