@@ -299,6 +299,25 @@ void mainCRTStartup(void) {
     VkCommandBuffer cb;
     CHECK(AllocateCommandBuffers, dev, &alloc, &cb);
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+#ifdef TEST_COMMAND_REUSE
+    // Each recording consumes at least 16 KiB in Venus command stream
+    // storage. The total exceeds the aperture even with no in-flight work.
+    PFN_vkBeginCommandBuffer start_cmd = VK(BeginCommandBuffer);
+    PFN_vkEndCommandBuffer finish_cmd = VK(EndCommandBuffer);
+    PFN_vkResetCommandPool reset_cmd = VK(ResetCommandPool);
+    if (!start_cmd || !finish_cmd || !reset_cmd) ExitProcess(61);
+    for (unsigned j = 0; j < 32768; ++j) {
+        r = start_cmd(cb, &begin);
+        if (!r) r = finish_cmd(cb);
+        if (!r) r = reset_cmd(dev, pool, 0);
+        if (r) {
+            logcode("PROBE recording failed at ", j);
+            logcode("PROBE result ", r);
+            ExitProcess(62);
+        }
+    }
+    logcode("PROBE successful recordings ", 32768);
+#endif
     CHECK(BeginCommandBuffer, cb, &begin);
     VK(CmdFillBuffer)(cb, buf, 0, bi.size, 0x56ca002a);
     VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,

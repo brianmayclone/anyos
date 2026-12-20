@@ -9,20 +9,28 @@ static volatile LONG active;
 
 struct wxe_renderer {
     struct vn_renderer base;
+    struct vn_renderer_shmem_cache cache;
     HMODULE user32;
     void *(*map)(unsigned, unsigned *);
     unsigned (*control)(const void *, unsigned);
     void *(*memory)(unsigned, unsigned *, uint64_t);
 };
-// Resource lifetime is tied to process teardown. Releasing a Mesa wrapper
-// cannot make its address refer to another process's resource.
+// Mapping lifetime is tied to the owning process. Reuse command and reply
+// storage only after the last in-flight Venus reference has been dropped.
+// Device-memory objects and shared handles never enter this renderer cache.
 static struct vn_renderer_shmem *wxe_create(struct vn_renderer *r, size_t size) {
     if (!size || size > 4194304)
         return NULL;
-    struct vn_renderer_shmem *m = calloc(1, sizeof(*m));
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
+    struct vn_renderer_shmem *m = vn_renderer_shmem_cache_get(&w->cache, size);
+    if (m) {
+        m->refcount = VN_REFCOUNT_INIT(1);
+        return m;
+    }
+    m = calloc(1, sizeof(*m));
     if (!m)
         return NULL;
-    m->mmap_ptr = ((struct wxe_renderer *)r)->map(size, &m->res_id);
+    m->mmap_ptr = w->map(size, &m->res_id);
     if (!m->mmap_ptr) {
         free(m);
         return NULL;
@@ -31,7 +39,11 @@ static struct vn_renderer_shmem *wxe_create(struct vn_renderer *r, size_t size) 
     m->refcount = VN_REFCOUNT_INIT(1);
     return m;
 }
-static void wxe_free(struct vn_renderer *r, struct vn_renderer_shmem *m) { free(m); }
+static void wxe_discard(struct vn_renderer *r, struct vn_renderer_shmem *m) { free(m); }
+static void wxe_free(struct vn_renderer *r, struct vn_renderer_shmem *m) {
+    if (!vn_renderer_shmem_cache_add(&((struct wxe_renderer *)r)->cache, m))
+        wxe_discard(r, m);
+}
 static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_object_id id,
                               VkMemoryPropertyFlags flags, VkExternalMemoryHandleTypeFlags handles,
                               struct vn_renderer_bo **out) {
@@ -83,6 +95,7 @@ static VkResult wxe_sync_create(struct vn_renderer *r, uint64_t initial, uint32_
     return VK_ERROR_FEATURE_NOT_PRESENT;
 }
 static void wxe_destroy(struct vn_renderer *r, const VkAllocationCallbacks *a) {
+    vn_renderer_shmem_cache_fini(&((struct wxe_renderer *)r)->cache);
     FreeLibrary(((struct wxe_renderer *)r)->user32);
     vk_free(a, r);
     InterlockedExchange(&active, 0);
@@ -141,6 +154,7 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     r->bo_ops.invalidate = wxe_coherent_barrier;
     r->ops.wait = wxe_wait;
     r->sync_ops.create = wxe_sync_create;
+    vn_renderer_shmem_cache_init(&w->cache, r, wxe_discard);
     r->shmem_ops.create = wxe_create;
     r->shmem_ops.destroy = wxe_free;
     *out = r;

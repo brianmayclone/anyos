@@ -46,3 +46,6 @@ x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
     -DTEST_EXTERNAL_MEMORY "$here/../../tests/graphics/windows_venus_present.c" \
     -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/sharing.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
+    -DTEST_COMMAND_REUSE "$here/../../tests/graphics/windows_venus_present.c" \
+    -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/reuse.exe
