@@ -70,7 +70,7 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
         return None;
     }
     let bytes = input.as_bytes();
-    let mut parts: Vec<(Option<CssCombinatorAst>, CssSimpleSelectorAst)> = Vec::new();
+    let mut parts: Vec<(Option<Combinator>, CssSimpleSelectorAst)> = Vec::new();
     let mut start = 0usize;
     let mut i = 0usize;
     let mut paren_depth = 0i32;
@@ -126,16 +126,16 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
                     } else if let Some(comb) = pending_combinator.take() {
                         Some(comb)
                     } else if pending_space {
-                        Some(CssCombinatorAst::Descendant)
+                        Some(Combinator::Descendant)
                     } else {
                         None
                     };
                     parts.push((combinator, simple));
                 }
                 let comb = match ch {
-                    b'>' => CssCombinatorAst::Child,
-                    b'+' => CssCombinatorAst::AdjacentSibling,
-                    _ => CssCombinatorAst::GeneralSibling,
+                    b'>' => Combinator::Child,
+                    b'+' => Combinator::AdjacentSibling,
+                    _ => Combinator::GeneralSibling,
                 };
                 i += 1;
                 while i < bytes.len()
@@ -158,7 +158,7 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
                     } else if let Some(comb) = pending_combinator.take() {
                         Some(comb)
                     } else {
-                        Some(CssCombinatorAst::Descendant)
+                        Some(Combinator::Descendant)
                     };
                     parts.push((combinator, simple));
                 }
@@ -185,7 +185,7 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
         } else if let Some(comb) = pending_combinator.take() {
             Some(comb)
         } else if pending_space {
-            Some(CssCombinatorAst::Descendant)
+            Some(Combinator::Descendant)
         } else {
             None
         };
@@ -201,7 +201,7 @@ fn parse_selector_ast(input: &str) -> Option<CssSelectorAst> {
     let (_, first) = iter.next()?;
     let mut rest = Vec::new();
     for (comb, raw) in iter {
-        rest.push((comb.unwrap_or(CssCombinatorAst::Descendant), raw));
+        rest.push((comb.unwrap_or(Combinator::Descendant), raw));
     }
     Some(CssSelectorAst { first, rest })
 }
@@ -426,7 +426,7 @@ fn parse_pseudo_class_ast_from_name(
         ),
         "has" => Some(
             parse_pseudo_has_arg(input, i)
-                .map(|selector| CssPseudoClassAst::Has(Box::new(selector)))
+                .map(CssPseudoClassAst::Has)
                 .unwrap_or(CssPseudoClassAst::Unsupported),
         ),
         "-moz-focusring" => Some(CssPseudoClassAst::FocusVisible),
@@ -454,14 +454,24 @@ fn parse_pseudo_selector_list_arg(input: &str, i: &mut usize) -> Option<Vec<CssS
     }
 }
 
-fn parse_pseudo_has_arg(input: &str, i: &mut usize) -> Option<CssSimpleSelectorAst> {
-    if *i >= input.len() || input.as_bytes()[*i] != b'(' {
+fn parse_pseudo_has_arg(input: &str, i: &mut usize) -> Option<Vec<(Combinator, CssSelectorAst)>> {
+    if input.as_bytes().get(*i) != Some(&b'(') {
         return None;
     }
     let start = *i + 1;
     skip_balanced_parens(input, i);
-    let end = i.saturating_sub(1);
-    parse_simple_selector_ast(input[start..end].trim())
+    let args = input.get(start..*i)?.strip_suffix(')')?;
+    let mut list = Vec::new();
+    for arg in split_selector_list_text(args) {
+        let (axis, rest) = match arg.as_bytes().first() {
+            Some(b'>') => (Combinator::Child, &arg[1..]),
+            Some(b'+') => (Combinator::AdjacentSibling, &arg[1..]),
+            Some(b'~') => (Combinator::GeneralSibling, &arg[1..]),
+            _ => (Combinator::Descendant, arg.as_str()),
+        };
+        list.push((axis, parse_selector_ast(rest.trim())?));
+    }
+    (!list.is_empty()).then_some(list)
 }
 
 fn parse_simple_selector_list_ast(input: &str) -> Vec<CssSimpleSelectorAst> {

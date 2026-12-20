@@ -152,6 +152,17 @@ pub enum PseudoElement {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combinator {
+    Descendant,
+    Child,
+    AdjacentSibling,
+    GeneralSibling,
+}
+
+/// Steps from the :has() subject to a matching element, in source order.
+pub type RelativeSelector = Vec<(Combinator, SimpleSelector)>;
+
 #[derive(Clone)]
 pub enum PseudoClass {
     Hover,
@@ -167,7 +178,7 @@ pub enum PseudoClass {
     Not(Vec<SimpleSelector>),
     Is(Vec<SimpleSelector>),
     Where(Vec<SimpleSelector>),
-    Has(Box<SimpleSelector>),
+    Has(Vec<RelativeSelector>),
     Empty,
     Checked,
     Disabled,
@@ -456,10 +467,24 @@ impl Selector {
 impl SimpleSelector {
     fn specificity(&self) -> (u32, u32, u32) {
         let ids = if self.id.is_some() { 1 } else { 0 };
-        let classes =
-            self.classes.len() as u32 + self.attrs.len() as u32 + self.pseudo_classes.len() as u32;
+        let classes = self.classes.len() as u32 + self.attrs.len() as u32;
         let tags = if self.tag.is_some() { 1 } else { 0 }
             + if self.pseudo_element.is_some() { 1 } else { 0 };
-        (ids, classes, tags)
+        let mut result = (ids, classes, tags);
+        for pseudo in &self.pseudo_classes {
+            let weight = match pseudo {
+                PseudoClass::Has(list) => list.iter().map(|chain| {
+                    chain.iter().fold((0, 0, 0), |(a, b, c), (_, step)| {
+                        let (x, y, z) = step.specificity();
+                        (a + x, b + y, c + z)
+                    })
+                }).max().unwrap_or_default(),
+                _ => (0, 1, 0),
+            };
+            result.0 += weight.0;
+            result.1 += weight.1;
+            result.2 += weight.2;
+        }
+        result
     }
 }

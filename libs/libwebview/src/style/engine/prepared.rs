@@ -101,7 +101,11 @@ impl AttrRecalcFeatures {
                         self.collect_simple(inner);
                     }
                 }
-                PseudoClass::Has(inner) => self.collect_simple(inner),
+                PseudoClass::Has(list) => {
+                    for (_, step) in list.iter().flatten() {
+                        self.collect_simple(step);
+                    }
+                }
                 PseudoClass::NthChild(_) | PseudoClass::NthLastChild(_) => {
                     self.needs_positions = true
                 }

@@ -1038,3 +1038,33 @@ fn grid_tracks_start_inside_padding_and_border() {
     assert_eq!(rect(&view, "nested"), (15, 109, 858, 39));
     assert_eq!(rect(&view, "tile"), (22, 113, 32, 27));
 }
+
+#[test]
+fn has_relative_selectors_match_the_complete_chain() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>body{margin:0}
+        section{display:flex;min-height:50px;border:1px solid black}
+        .tray{display:none;height:106px}
+        .tray:has(.items :first-child){display:block}
+        article{height:10px}
+        article:has(> .direct, > .box > .child){height:20px}
+        aside{height:11px}
+        aside:has(+ .next){height:23px}
+        aside:has(~ .last){width:50px}
+        </style><body>
+        <section id=empty><div class=tray><div class=items></div></div></section>
+        <section id=full><div class=tray><div class=items><span>X</span></div></div></section>
+        <article id=one><div class=direct></div></article>
+        <article id=two><div class=box><div class=child></div></div></article>
+        <article id=deep><div><div class=direct></div></div></article>
+        <aside id=before></aside> <div class=next></div>
+        <aside id=middle></aside><div></div><div class=last></div>
+        <aside id=after></aside></body>"#);
+    for (id, h) in [("empty", 52), ("full", 108), ("one", 20), ("two", 20), ("deep", 10),
+                    ("before", 23), ("middle", 11), ("after", 11)] {
+        assert_eq!(rect(&view, id).3, h, "height of {id}");
+    }
+    assert_eq!(rect(&view, "before").2, 50);
+    assert_eq!(rect(&view, "middle").2, 50);
+    assert_eq!(rect(&view, "after").2, 900);
+}
