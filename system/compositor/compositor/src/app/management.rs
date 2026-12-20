@@ -623,6 +623,7 @@ fn load_profile(uid: u16) {
     use alloc::string::String;
     let profile = libconf_schema::profile("compositor");
     let _ = profile.register();
+    super::ipc::apply_theme(config::profile_theme());
     let migrate = |key: &str, legacy: &str| {
         profile.read_string(key).or_else(|| {
             let text = anyos_std::fs::read_to_string(legacy).ok()?;

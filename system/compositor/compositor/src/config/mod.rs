@@ -19,4 +19,4 @@ pub use input::{
 pub use launch::{launch_autostart, launch_login_services};
 pub use resolution::{read_resolution, save_resolution, SavedResolution};
 pub use shortcuts::{read_shortcuts, KeyboardShortcut, ShortcutAction};
-pub use theme::{read_theme, save_theme, SavedTheme};
+pub use theme::{profile_theme, read_theme, save_theme, system_theme, SavedTheme};

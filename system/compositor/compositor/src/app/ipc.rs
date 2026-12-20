@@ -9,6 +9,20 @@ use crate::desktop::{self, AppIpcTarget};
 use crate::ipc_protocol;
 use crate::render::{acquire_lock, desktop_ref, release_lock, signal_render};
 
+/// Apply a palette without writing preferences during login or logout.
+pub(super) fn apply_theme(new_theme: u32) {
+    let old_theme = unsafe { core::ptr::read_volatile(0x0400_000C as *const u32) };
+    if new_theme == old_theme {
+        return;
+    }
+    desktop::set_theme(new_theme);
+    acquire_lock();
+    unsafe { desktop_ref() }.on_theme_change();
+    release_lock();
+    emit_to_registered_apps(&[ipc_protocol::EVT_THEME_CHANGED, new_theme, old_theme, 0, 0]);
+    signal_render();
+}
+
 pub(crate) fn emit_to_target(target: AppIpcTarget, event: &[u32; 5]) {
     ipc::evt_chan_emit_to(target.channel_id, target.sub_id, event);
 }
@@ -207,23 +221,8 @@ pub(crate) fn handle_ipc_commands(
             }
             ipc_protocol::CMD_SET_THEME => {
                 let new_theme = cmd[1].min(1);
-                let old_theme = unsafe { core::ptr::read_volatile(0x0400_000C as *const u32) };
-                if new_theme != old_theme {
-                    desktop::set_theme(new_theme);
-                    config::save_theme(if new_theme == 0 { "dark" } else { "light" }, "");
-                    acquire_lock();
-                    let desktop = unsafe { desktop_ref() };
-                    desktop.on_theme_change();
-                    release_lock();
-                    emit_to_registered_apps(&[
-                        ipc_protocol::EVT_THEME_CHANGED,
-                        new_theme,
-                        old_theme,
-                        0,
-                        0,
-                    ]);
-                    signal_render();
-                }
+                apply_theme(new_theme);
+                config::save_theme(new_theme);
                 i += 1;
             }
             ipc_protocol::CMD_SET_SCALE => {
