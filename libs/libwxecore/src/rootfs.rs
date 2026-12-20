@@ -775,6 +775,7 @@ msvcrt.dll!strtoul=forward:wxegdi.dll!strtoul
 msvcrt.dll!_strtoi64=forward:wxegdi.dll!_strtoi64
 msvcrt.dll!_strtoui64=forward:wxegdi.dll!_strtoui64
 msvcrt.dll!atoi=forward:wxegdi.dll!atoi
+msvcrt.dll!bsearch=forward:wxegdi.dll!bsearch
 msvcrt.dll!qsort_s=forward:wxegdi.dll!qsort_s
 msvcrt.dll!_aligned_realloc=forward:wxegdi.dll!_aligned_realloc
 msvcrt.dll!_vscprintf=forward:wxegdi.dll!_vscprintf

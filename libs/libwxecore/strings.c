@@ -766,6 +766,28 @@ EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
 }
 
 #ifndef _M_IX86
+EXPORT void *bsearch(const void *key, const void *base, size_t count, size_t width, Compare cmp) {
+    if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
+        (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
+        *_errno() = 22;
+        return NULL;
+    }
+    const unsigned char *p = base;
+    while (count) {
+        size_t mid = count / 2;
+        const unsigned char *item = p + mid * width;
+        int order = cmp(key, item);
+        if (!order) return (void *)item;
+        if (order < 0) {
+            count = mid;
+        } else {
+            p = item + width;
+            count -= mid + 1;
+        }
+    }
+    return NULL;
+}
+
 EXPORT void qsort_s(void *base, size_t count, size_t width, CompareCtx cmp, void *ctx) {
     sort_items(base, count, width, (SortOrder){NULL, cmp, ctx});
 }

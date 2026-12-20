@@ -4,6 +4,10 @@ static int compare_scaled(void *order, const void *left, const void *right) {
     return *(int *)order * (*(const int *)left - *(const int *)right);
 }
 
+static int descending(const void *key, const void *item) {
+    return *(const int *)item - *(const int *)key;
+}
+
 static int test_legacy_msvcrt(HANDLE lib) {
     void *(*resize)(void *, size_t, size_t) = GetProcAddress(lib, "_aligned_realloc");
     void (*sort)(void *, size_t, size_t, int (*)(void *, const void *, const void *), void *) =
@@ -25,6 +29,11 @@ static int test_legacy_msvcrt(HANDLE lib) {
     int values[] = {2, 1, 3, 2}, order = -1;
     sort(values, 4, sizeof(int), compare_scaled, &order);
     if (values[0] != 3 || values[1] != 2 || values[2] != 2 || values[3] != 1) return 0;
+    void *(*find)(const void *, const void *, size_t, size_t, int (*)(const void *, const void *)) =
+        GetProcAddress(lib, "bsearch");
+    int missing = 4;
+    if (!find || find(&values[3], values, 4, sizeof(int), descending) != &values[3] ||
+        find(&missing, values, 4, sizeof(int), descending)) return 0;
     const uintptr_t args[] = {(uintptr_t)"GL", 13};
     char buf[6] = {'?', '?', '?', '?', '?', '!'};
     return measure("%s:%d", args) == 5 && render(buf, 5, "%s:%d", args) == 5 &&
