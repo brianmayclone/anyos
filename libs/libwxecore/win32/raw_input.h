@@ -218,16 +218,7 @@ static void raw_release_thread(u32 tid) {
 // Never run an application callback under the message queue lock.
 void wxe_gdi_destroy(uintptr_t);
 DISPATCH_IMPORT int WxeDestroyWindow(uintptr_t);
-int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
-    if (!WxeDestroyWindow(h))
-        return 0;
-    wxe_gdi_destroy(h);
-    enter();
-    raw_destroy(h);
-    release_children(h);
-    leave();
-    return 1;
-}
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static void child_placed(uintptr_t, uintptr_t);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;

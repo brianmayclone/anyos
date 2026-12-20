@@ -403,14 +403,6 @@ int WIN(EndDeferWindowPos, 4) EndDeferWindowPos(uintptr_t handle) {
     return ok;
 }
 
-// Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
-// The current desktop has one work area and no independent icon positions.
-typedef struct {
-    u32 length, flags, show;
-    int min_x, min_y, max_x, max_y;
-    int left, top, right, bottom;
-} Placement64;
-_Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
 int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
     if (!state) return fail(87);
     // The WXE desktop has no orientation sensor or automatic rotation.
@@ -449,12 +441,43 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
     if (!placement || placement->length != sizeof(*placement))
         return fail(87);
     int r[4];
-    if (!GetWindowRect(h, r))
-        return fail(1400);
+    if (!GetWindowRect(h, r)) {
+        enter();
+        Window64 *b = h ? binding(h) : NULL;
+        int saved = b && b->destroying.length;
+        if (saved) *placement = b->destroying;
+        leave();
+        return saved ? 1 : fail(1400);
+    }
     *placement = (Placement64){sizeof(*placement), 0, IsWindowVisible(h) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
 }
+// The native thunk detaches the surface before dispatching WM_DESTROY.
+// Preserve the final placement until WM_NCDESTROY releases this binding.
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
+    leave();
+    Placement64 last = {.length = sizeof last};
+    if (serial && GetWindowPlacement(h, &last)) {
+        enter();
+        if (b->serial == serial) b->destroying = last;
+        leave();
+    }
+    int ok = WxeDestroyWindow(h);
+    if (ok) wxe_gdi_destroy(h);
+    enter();
+    if (serial && b->serial == serial) b->destroying.length = 0;
+    if (ok) {
+        raw_destroy(h);
+        release_children(h);
+    }
+    leave();
+    return ok;
+}
+
 int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64 *p) {
     if (!p || p->length != sizeof(*p))
         return fail(87);

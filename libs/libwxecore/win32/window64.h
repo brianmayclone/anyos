@@ -11,7 +11,16 @@ typedef struct {
     int min, max, pos;
     u32 page;
 } ScrollState;
+// Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
+// The current desktop has one work area and no independent icon positions.
 typedef struct {
+    u32 length, flags, show;
+    int min_x, min_y, max_x, max_y;
+    int left, top, right, bottom;
+} Placement64;
+_Static_assert(sizeof(Placement64) == 44, "WINDOWPLACEMENT");
+typedef struct {
+    Placement64 destroying;
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
     int owner_button, drawing, reparented;
