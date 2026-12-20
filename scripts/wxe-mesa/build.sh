@@ -21,10 +21,17 @@ if [[ ! -d $source_dir ]]; then
     rmdir unpack
 fi
 cp "$here/wxe_pipe.h" "$source_dir/src/gallium/winsys/virgl/vtest/"
-meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
-    -Dgallium-drivers=virgl,softpipe -Dplatforms=windows -Dglx=disabled \
+# Applications can preload another Gallium implementation (e.g. Zink).
+# Keep the WGL dispatch library linked to its own backend in that case.
+setup=()
+if [[ -f out/meson-private/coredata.dat ]]; then
+    setup+=(--reconfigure)
+fi
+meson setup "${setup[@]}" out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
+    -Dgallium-drivers=virgl,softpipe -Dgallium-wgl-dll-name=wxe_gallium_wgl \
+    -Dplatforms=windows -Dglx=disabled \
     -Dvulkan-drivers= -Dllvm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled \
     -Dzlib=disabled -Dzstd=disabled -Dshared-glapi=disabled -Dbuild-tests=false --wrap-mode=nofallback
 ninja -C out -j "${JOBS:-8}" src/gallium/targets/libgl-gdi/opengl32.dll
 mkdir -p provider
-cp out/src/gallium/targets/{libgl-gdi/opengl32.dll,wgl/libgallium_wgl.dll} provider/
+cp out/src/gallium/targets/{libgl-gdi/opengl32.dll,wgl/wxe_gallium_wgl.dll} provider/

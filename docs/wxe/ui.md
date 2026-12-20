@@ -140,8 +140,10 @@ bash scripts/wxe-mesa/build.sh build/wxe-mesa
 bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.exe
 ```
 
-Place the files in `build/wxe-mesa/provider` together in an application
-directory on a private overlay. Run `wxe setup` with the matching kernel,
+Place `opengl32.dll`, `wxe_gallium_wgl.dll` and `wgl.exe` together in
+an application directory on a private overlay. The provider-specific name
+keeps the WGL dispatcher linked to VirGL when another Gallium implementation
+is already loaded. Leave any application-supplied `libgallium_wgl.dll` intact. Run `wxe setup` with the matching kernel,
 wxe and wxeui binaries. With an accelerated VirtIO GPU, WGL uses Mesa's
 virgl Gallium driver. Each PE can open one screen through
 `user32!WxeVirglOpen`. Two 1 MiB queues carry vtest v0 requests and replies.
