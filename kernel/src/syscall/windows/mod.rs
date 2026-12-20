@@ -1119,6 +1119,17 @@ fn nt_allocate_virtual_memory(
         !matches!(protect, 1 | 2 | 4)) {
         return STATUS_INVALID_PARAMETER;
     }
+    if kind == 0x80000 { // MEM_RESET is mutually exclusive with allocation flags.
+        if !matches!(protect, 1 | 2 | 4 | 8 | 0x10 | 0x20 | 0x40 | 0x80) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        let Some((start, length)) = reservation::reset(pd, base, size) else {
+            return STATUS_INVALID_PARAMETER;
+        };
+        return if write_user_u64(base_address_ptr, start) && write_user_u64(region_size_ptr, length) {
+            STATUS_SUCCESS
+        } else { STATUS_ACCESS_VIOLATION };
+    }
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
         (kind & 0x1000 != 0 && !matches!(protect, 4 | 0x20) && !(kind == 0x3000 && protect == 0x40)) ||
         (kind == 0x2000 && protect == 0x40) {

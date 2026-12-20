@@ -132,5 +132,19 @@ void mainCRTStartup(void) {
         !VirtualFree(p, 0, 0x4000) || !VirtualQuery(p, &info, sizeof info) ||
         info.state != 0x2000 || info.size != 16384 || !VirtualFree(p, 0, 0x8000))
         ExitProcess(23);
+    // Discard the middle pages, without decommitting or making them writable.
+    p = VirtualAlloc(0, 16384, 0x3000, 4);
+    if (!p) ExitProcess(24);
+    p[0] = 9;
+    p[8191] = 37;
+    p[8192] = 42;
+    p[12288] = 10;
+    if (!VirtualProtect(p + 4096, 8192, 2, &old) ||
+        VirtualAlloc(p, 0, 0x80000, 4) || VirtualAlloc(p, 1, 0x81000, 4) ||
+        VirtualAlloc(p + 8191, 2, 0x80000, 4) != p + 4096 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.state != 0x1000 ||
+        info.protection != 2 || info.size != 8192 || !IsBadWritePtr(p + 4096, 1) ||
+        p[8191] || p[8192] || p[0] != 9 || p[12288] != 10 ||
+        !VirtualFree(p, 0, 0x8000)) ExitProcess(25);
     ExitProcess(0);
 }

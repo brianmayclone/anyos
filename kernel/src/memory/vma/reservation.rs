@@ -287,6 +287,7 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
     // An executable allocation may restore its original write permission.
     // Do not grant simultaneous write and execute to any other reservation.
     if r.releasing || r.shared.is_some()
+        || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi)
         || !(matches!(protection, 2 | 4 | 0x20) || protection == 0x40 && r.initial == 0x40)
     {
         return None;
@@ -335,6 +336,17 @@ pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, u32, bool
 /// Discard complete pages but keep the private address reservation. For a
 /// zero length Windows requires the original base and discards all pages.
 pub(crate) fn decommit(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)> {
+    discard(pd, base, size, false)
+}
+
+/// MEM_RESET releases resident frames without changing commit or protection.
+/// A later fault repopulates each page from the private zero-fill path.
+pub(crate) fn reset(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)> {
+    if size == 0 { return None; }
+    discard(pd, base, size, true)
+}
+
+fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)> {
     let start = base & !4095;
     let end = {
         let mut reg = VMA_REGISTRY.lock();
@@ -347,15 +359,20 @@ pub(crate) fn decommit(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)>
         if end > r.end || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
             return None;
         }
-        if !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
+        if reset {
+            let (lo, hi) = r.committed.next(start)?;
+            if lo > start || hi < end { return None; }
+        } else if !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
             return Some((start, end - start));
         }
-        // Block faults and overlapping commits until the TLB shootdown is
-        // complete. Disjoint pages remain accessible while the lock is free.
+        // Exclude overlapping range changes until shootdown completes.
+        // Only decommit removes the right to fault pages back in.
         r.discarding.try_reserve(1).ok()?;
-        r.committed.0.try_reserve(1).ok()?;
+        if !reset {
+            r.committed.0.try_reserve(1).ok()?;
+            r.committed.remove(start, end);
+        }
         r.discarding.push((start, end));
-        r.committed.remove(start, end);
         end
     };
     let freed = crate::syscall::handlers::discard_process_pages(start, end);

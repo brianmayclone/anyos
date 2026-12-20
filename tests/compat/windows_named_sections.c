@@ -83,6 +83,11 @@ void mainCRTStartup(void) {
         VirtualAlloc(alloc, 0, 0x1000, 4) || VirtualAlloc(alloc, 4096, 0x1000, 0) ||
         VirtualAlloc(alloc, 4096, 0x1000, 4) != alloc || *alloc) ExitProcess(37);
     *alloc = 37;
+    if (VirtualAlloc(alloc, 8192, 0x80000, 4) || *alloc != 37 ||
+        VirtualAlloc(alloc, 4096, 0x80000, 4) != alloc || *alloc ||
+        VirtualQuery(alloc, &info, sizeof info) != sizeof info ||
+        info.state != 0x1000 || info.protection != 4) ExitProcess(39);
+    *alloc = 37;
     if (VirtualFree(alloc, 1, 0x8000) || *alloc != 37 || !VirtualFree(alloc, 0, 0x8000) ||
         VirtualFree(alloc, 0, 0x8000) || VirtualAlloc(alloc, 65536, 0x3000, 4) != alloc ||
         *alloc || !VirtualFree(alloc, 0, 0x8000)) ExitProcess(38);
@@ -94,6 +99,7 @@ void mainCRTStartup(void) {
     if (!v || *v || MapViewOfFile(h, 0x24, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(3);
     *v = 42;
+    if (VirtualAlloc(v, 1, 0x80000, 4) || *v != 42) ExitProcess(40);
     H other = CreateFileMappingA(~(H)0, NULL, 4, 0, 512, alias);
     if (!other || GetLastError() != 183 || !CloseHandle(other)) ExitProcess(4);
     if (CreateEventW(NULL, 0, 0, name) || GetLastError() != 6 ||
