@@ -1621,3 +1621,22 @@ fn row_flex_shrink_freezes_successive_minima_with_gaps() {
     assert_eq!(rect(&view, "last").2, 50);
     assert_eq!(rect(&view, "last").0, 180);
 }
+
+#[test]
+fn centered_flex_column_heading_uses_fit_width_for_line_alignment() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} section {display:flex; width:616px; flex-direction:column;
+            align-items:center; text-align:center}
+        #fixed {width:180px} #stretch {align-self:stretch}
+        </style><body><section><h2 id="title"><span>Heading</span></h2>
+        <div id="fixed">Fixed</div><div id="stretch">Wide</div></section></body>"#,
+    );
+    for text in ["Heading", "Fixed", "Wide"] {
+        let (x, _, w, _) = text_rect(view.layout_root_ref().unwrap(), text).unwrap();
+        assert!((x + w / 2 - 308).abs() <= 1, "{text}: x={x}, w={w}");
+    }
+    assert_eq!(rect(&view, "fixed").2, 180);
+    assert_eq!(rect(&view, "stretch").2, 616);
+}

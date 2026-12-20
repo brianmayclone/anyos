@@ -22,6 +22,7 @@ struct FlexItem {
     order: i32,
     main_base: i32,
     cross_base: i32,
+    column_available: i32,
     layout: Option<LayoutBox>,
     /// True when the item has `flex-basis: auto`, `width: auto`, and its content
     /// (or a descendant) uses a percentage main-axis size (e.g. a table with
@@ -647,6 +648,7 @@ pub fn layout_flex(
             order: st.order,
             main_base: 0,
             cross_base: 0,
+            column_available: available_width,
             layout: None,
             needs_definite_main,
         });
@@ -717,6 +719,16 @@ pub fn layout_flex(
         }
 
         let st = &styles[item.node_id];
+        // A non-stretched auto-width column child uses its fit-content
+        // width for line layout too. Narrowing only the outer box after
+        // layout leaves centered or right-aligned text offset twice.
+        if !is_row && st.width.is_none() && st.width_pct.is_none()
+            && st.width_calc.is_none() && !matches!(resolve_align(align, st), AlignItems::Stretch)
+        {
+            let fit = measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+            item.column_available = fit.saturating_add(st.margin_left)
+                .saturating_add(st.margin_right).clamp(0, available_width.max(0));
+        }
         let main_margins = if is_row {
             st.margin_left + st.margin_right
         } else {
@@ -748,7 +760,7 @@ pub fn layout_flex(
                         styles,
                         pseudo,
                         item.node_id,
-                        available_width,
+                        item.column_available,
                         images,
                         viewport_w,
                         0,
@@ -804,7 +816,7 @@ pub fn layout_flex(
                     styles,
                     pseudo,
                     item.node_id,
-                    available_width,
+                    item.column_available,
                     images,
                     viewport_w,
                     definite_container_height.unwrap_or(0),
@@ -1088,7 +1100,7 @@ pub fn layout_flex(
             let child_avail = if is_row {
                 (item_main - item_margins).max(0)
             } else {
-                available_width
+                items[i].column_available
             };
             let forced_child_outer_width = if is_row { Some(child_avail) } else { None };
             let forced_child_outer_height = if is_row {
@@ -1218,23 +1230,6 @@ pub fn layout_flex(
             // build_block may have set auto margins for block-centering — reset them.
             // The flex positioning code will distribute auto margins later.
             let st = &styles[items[i].node_id];
-            if !is_row && !matches!(dom.get(items[i].node_id).node_type, NodeType::Text(_)) {
-                let item_align = resolve_align(align, st);
-                let auto_cross_size =
-                    st.width.is_none() && st.width_pct.is_none() && st.width_calc.is_none();
-                if auto_cross_size && !matches!(item_align, AlignItems::Stretch) {
-                    let fit_w = measure_max_content(
-                        dom,
-                        styles,
-                        pseudo,
-                        items[i].node_id,
-                        images,
-                        viewport_w,
-                    )
-                    .max(0);
-                    child_box.width = fit_w.min(available_width.max(0));
-                }
-            }
             if is_row {
                 // Cross axis = vertical for row flex.
                 // (vertical auto margins are rare, skip for now)
