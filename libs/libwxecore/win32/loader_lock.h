@@ -139,3 +139,37 @@ WIN(WxeLockedLoadExW, 12) uintptr_t WxeLockedLoadExW(const u16 *name, uintptr_t 
 WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {
     return (int)library_operation(2, NULL, module, 0);
 }
+
+// Both startup imports and bare-name LoadLibrary searches in Win64 WXE
+// already prefer System32. That loader invariant cannot be switched off.
+// Do not report other mitigation flags unless the loader enforces them.
+enum { IMAGE_LOAD_POLICY = 10, PREFER_SYSTEM32_IMAGES = 4 };
+int WIN(GetProcessMitigationPolicy, 16)
+GetProcessMitigationPolicy(uintptr_t process, u32 kind, u32 *state, size_t bytes) {
+    if (process != UINTPTR_MAX || !state || bytes != sizeof *state) {
+        SetLastError(87);
+        return 0;
+    }
+    if (kind != IMAGE_LOAD_POLICY) {
+        SetLastError(50);
+        return 0;
+    }
+    *state = PREFER_SYSTEM32_IMAGES;
+    return 1;
+}
+int WIN(SetProcessMitigationPolicy, 12)
+SetProcessMitigationPolicy(u32 kind, const u32 *state, size_t bytes) {
+    if (!state || bytes != sizeof *state) {
+        SetLastError(87);
+        return 0;
+    }
+    if (kind != IMAGE_LOAD_POLICY || (*state & ~PREFER_SYSTEM32_IMAGES)) {
+        SetLastError(50);
+        return 0;
+    }
+    if (!(*state & PREFER_SYSTEM32_IMAGES)) {
+        SetLastError(5);
+        return 0;
+    }
+    return 1;
+}

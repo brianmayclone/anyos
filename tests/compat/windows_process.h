@@ -102,6 +102,19 @@ static void test_process(void) {
     if (!test_thread_yield() || !test_thread_power()) ExitProcess(245);
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
     uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (*get_policy)(uintptr_t, unsigned, unsigned *, size_t) =
+        GetProcAddress(module, "GetProcessMitigationPolicy");
+    int (*set_policy)(unsigned, const unsigned *, size_t) =
+        GetProcAddress(module, "SetProcessMitigationPolicy");
+    unsigned image = 0, unsupported = 7, clear = 0;
+    if (!get_policy || !set_policy || !get_policy(self, 10, &image, 4) || image != 4 ||
+        !set_policy(10, &image, 4) || set_policy(10, &clear, 4) || GetLastError() != 5 ||
+        set_policy(10, &unsupported, 4) || GetLastError() != 50 ||
+        get_policy(self, 10, &image, (1ull << 32) + 4) || GetLastError() != 87 ||
+        get_policy(0, 10, &image, 4) || GetLastError() != 87 ||
+        get_policy(self, 8, &image, 4) || GetLastError() != 50 ||
+        !get_policy(self, 10, &image, 4) || image != 4)
+        ExitProcess(1837);
     uintptr_t (*open_process)(unsigned, int, unsigned) = GetProcAddress(module, "OpenProcess");
     unsigned (*process_id)(uintptr_t) = GetProcAddress(module, "GetProcessId");
     if (!open_process || !process_id || process_id(self) != pid ||
