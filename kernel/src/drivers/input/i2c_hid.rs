@@ -13,19 +13,30 @@ use acpi::Target;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static CANDIDATE: Spinlock<Option<Target>> = Spinlock::new(None);
+static AMBIGUOUS: AtomicBool = AtomicBool::new(false);
 static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
 static LINE: event::Line = event::Line::new();
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn discover(table: &[u8]) {
-    let candidate = acpi::discover(table);
-    if candidate.is_none() {
+    let candidate = acpi::discover_table(table);
+    if candidate == Ok(None) {
         crate::serial_verbose_println!("I2C-HID: no unambiguous static ACPI interrupt and bus");
     }
-    *CANDIDATE.lock() = candidate;
+    let mut selected = CANDIDATE.lock();
+    match candidate {
+        Ok(Some(target)) if selected.is_none() && !AMBIGUOUS.load(Ordering::Relaxed) => {
+            *selected = Some(target);
+        }
+        Ok(Some(_)) | Err(_) => {
+            *selected = None;
+            AMBIGUOUS.store(true, Ordering::Relaxed);
+        }
+        Ok(None) => {}
+    }
 }
 pub(crate) fn has_candidate() -> bool {
-    CANDIDATE.lock().is_some()
+    !AMBIGUOUS.load(Ordering::Relaxed) && CANDIDATE.lock().is_some()
 }
 pub fn is_available() -> bool {
     ONLINE.load(Ordering::Acquire)

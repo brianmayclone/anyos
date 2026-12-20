@@ -179,7 +179,7 @@ pub fn init(rsdp_hint: u32) {
                 u64::from(fadt.dsdt)
             };
             *FADT.lock() = Some(fadt);
-            inspect_aml_table(dsdt, true);
+            inspect_aml_table(dsdt);
         }
         None => {
             crate::serial_verbose_println!("  ACPI PM: FADT not found or parse failed");
@@ -238,7 +238,10 @@ fn parse_fadt(rsdp_hint: u32) -> Option<Fadt> {
         pm_unmap(1);
 
         if &tbl_sig == b"SSDT" {
-            inspect_aml_table(table_phys.into(), false);
+            // A repeated RSDT entry refers to the same table.
+            if !table_addrs[..i].contains(&table_phys) {
+                inspect_aml_table(table_phys.into());
+            }
         } else if &tbl_sig == b"FACP" && found.is_none() {
             // Found the FADT; remap with enough pages for the full table
             let full_virt = pm_map(table_phys, 0x400);
@@ -910,7 +913,7 @@ unsafe fn wrmsr(msr: u32, value: u64) {
 
 /// Borrow the boot-only mapping before SMP. The DSDT can start near a
 /// page boundary. Neither the header nor the table may exceed this window.
-fn inspect_aml_table(phys: u64, dsdt: bool) {
+fn inspect_aml_table(phys: u64) {
     if phys == 0 || phys > u32::MAX as u64 - 36 {
         return;
     }
@@ -924,7 +927,7 @@ fn inspect_aml_table(phys: u64, dsdt: bool) {
     let va = pm_map(phys as u32, len as u32);
     let data = unsafe { core::slice::from_raw_parts(va as *const u8, len) };
     SUPPLIES.lock().discover(data);
-    if dsdt { crate::drivers::input::i2c_hid::discover(data); }
+    crate::drivers::input::i2c_hid::discover(data);
     pm_unmap((off + len).div_ceil(4096));
 }
 
