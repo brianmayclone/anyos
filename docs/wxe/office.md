@@ -18,7 +18,32 @@ Excel and PowerPoint report resource errors before opening a workbook or
 presentation. Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
 [Teams](https://github.com/brianmayclone/anyos/issues/1407) uses a separate MSIX.
 The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
-starts logging and initializes COM. No Teams window has appeared yet.
+starts logging and initializes COM. With offline package metadata, it reaches
+[ApplicationData](https://github.com/brianmayclone/anyos/issues/1553) and
+[PropertyValue](https://github.com/brianmayclone/anyos/issues/1552). No Teams
+window has appeared yet.
+
+### Isolated desktop MSIX test
+
+For a private compatibility guest, stage a locally supplied, licensed x64 MSIX
+with `tests/compat/msix.py`. Its `--help` describes the required certificates
+and application ID. Supply independently trusted CA bundles and an expected
+signing certificate. Use a fresh output directory and pass `--receipt` with
+a separate private output path. The tool verifies the signature, publisher and
+signed block map before publishing the expanded files.
+
+Set `WXE_MSIX_CATALOG` to the absolute receipt path when building the private
+WXE binary. Place the payload under `C:\Program Files\WindowsApps\<full name>`
+using the full name from receipt line seven. Launch the executable from line
+one using `wxe run --` and its native path. Use a fresh overlay on the current
+compatibility baseline. Keep the receipt and generated test binary private.
+
+This mode exposes read-only identity for one full-trust desktop application.
+The first AppModel query checks the image path and hashes the executable and
+manifest on disk. The result is cached in that process. These checks do not
+provide kernel code integrity, package authorization, capability grants or a
+deployment service. Default builds have no catalog. For a synthetic regression,
+see `tests/compat/build-pe-desktop-package.sh`.
 
 ## Installation evidence
 

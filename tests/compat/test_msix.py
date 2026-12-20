@@ -60,7 +60,7 @@ class MSIXTest(unittest.TestCase):
         (self.root / "example.exe").touch()
         (self.root / "AppxManifest.xml").write_text(f"""
           <Package xmlns="{msix.MANIFEST[1:-1]}">
-            <Identity ProcessorArchitecture="x64" Publisher="CN=Example, S=State"/>
+            <Identity ProcessorArchitecture="x64" Name="Example.App" Version="1.2.3.4" Publisher="CN=Example, S=State"/>
             <Applications>
               <Application Id="Desktop" Executable="example.exe"
                            EntryPoint="Windows.FullTrustApplication"/>
@@ -70,6 +70,11 @@ class MSIXTest(unittest.TestCase):
           </Package>""")
         subject = "CN=Example,ST=State"
         self.assertEqual(msix.application(self.root, "Desktop", subject), "example.exe")
+        fields = msix.receipt(self.root, "Desktop", "example.exe").splitlines()
+        self.assertEqual(len(fields), 11)
+        self.assertTrue(fields[0].endswith(fields[6] + r"\example.exe"))
+        self.assertEqual(fields[7], fields[5] + "!Desktop")
+        self.assertEqual(fields[9], hashlib.sha256(b"").hexdigest())
         with self.assertRaisesRegex(ValueError, "publisher"):
             msix.application(self.root, "Desktop", "CN=Other")
         with self.assertRaisesRegex(ValueError, "full trust"):

@@ -10,6 +10,7 @@ use std::{env, path::PathBuf, process::Command};
 #[path = "win32/build.rs"]
 mod win32;
 mod keyboard_tables;
+mod msix_catalog;
 mod root_certificates;
 #[path = "../libhttps/anchors.rs"]
 mod anchors;
@@ -92,6 +93,9 @@ fn main() {
 // exports. Neither a Windows SDK nor any Microsoft DLLs are involved.
 fn build_graphics() {
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    msix_catalog::generate(&dir);
+    println!("cargo:rerun-if-changed=msix_catalog.rs");
+    println!("cargo:rerun-if-changed=win32/desktop_package.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");
@@ -319,7 +323,7 @@ fn build_graphics() {
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "exception" => &["-funwind-tables"],
-                "wintrust" | "authenticode" | "bcrypt" => &[
+                "wintrust" | "authenticode" | "bcrypt" | "packages" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],

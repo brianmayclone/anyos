@@ -128,8 +128,26 @@ int WIN(GetPackagesByPackageFamily, 20)
     }
     return err;
 }
+#ifndef _M_IX86
+#include "msix_catalog.h"
+#endif
+#ifdef WXE_DESKTOP_PACKAGE
+#include "desktop_package.h"
 int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
-    // All current WXE launches are unpackaged. A registered package
+    return current_app_id(len, buffer);
+}
+int WIN(GetCurrentPackageFamilyName, 8) GetCurrentPackageFamilyName(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_family, sizeof msix_family / 2);
+}
+int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_full, sizeof msix_full / 2);
+}
+int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
+    return current_app_string(len, name, msix_aumid, sizeof msix_aumid / 2);
+}
+#else
+int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
+    // Without offline provisioning, a registered package
     // or an App-V manifest does not give a process an MSIX identity.
     (void)buffer;
     return len ? NO_PACKAGE : INVALID;
@@ -143,6 +161,8 @@ int WIN(GetCurrentPackageFullName, 8) GetCurrentPackageFullName(u32 *len, u16 *n
 int WIN(GetCurrentApplicationUserModelId, 8) GetCurrentApplicationUserModelId(u32 *len, u16 *name) {
     return !len || (*len && !name) ? INVALID : NO_PACKAGE;
 }
+
+#endif
 
 // Windows.Management.Deployment.PackageManager. This projection exposes
 // read-only snapshots, with one cursor per iterator. No deployment method
