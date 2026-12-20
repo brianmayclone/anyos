@@ -549,6 +549,9 @@ pub fn drain_commands(index: usize) {
     if tab.js_worker_busy || tab.webview.dom().is_none() {
         return;
     }
+    if let Some((node, enter)) = tab.webview.take_video_fullscreen_request() {
+        fullscreen::request(index, node, enter);
+    }
     let commands = tab.webview.take_video_commands();
     if let Some(waiting) = tab.deferred_video.take() {
         received(

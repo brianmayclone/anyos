@@ -3049,7 +3049,10 @@ impl WebView {
         if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
             return false;
         }
-        self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false))
+        self.set_video_click_activation(true);
+        let allowed = self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false));
+        self.set_video_click_activation(false);
+        allowed
     }
 
     /// Find the topmost DOM node hit on a tile canvas control.

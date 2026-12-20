@@ -87,7 +87,7 @@ def check_audio(path, seek, stall, volume, silent_autoplay):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay, page_fullscreen):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -220,6 +220,17 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         v.volume = v.currentTime >= 2 && v.currentTime < 4 ? 0.5 : 1;
                     });
                     </script>"""
+                if page_fullscreen:
+                    body = body.replace(b'v.addEventListener("click", () => {', b"""
+                        v.requestFullscreen().catch(e => console.log("clip-denied", e.name));
+                        v.addEventListener("fullscreenchange", () =>
+                            console.log("clip-full", document.fullscreenElement === v));
+                        v.addEventListener("click", () => {
+                            if (!v.paused) {
+                                v.requestFullscreen().then(() => console.log("clip-entered"));
+                                return;
+                            }
+                    """)
                 if silent_autoplay:
                     body += b"""<script>
                     v.muted = true;
@@ -294,7 +305,10 @@ def main():
     parser.add_argument("--volume", action="store_true", help="Verify live mute and gain on AC97")
     parser.add_argument("--silent-autoplay", action="store_true",
                         help="Ensure a script cannot unmute a playing clip without a user click")
+    parser.add_argument("--page-fullscreen", action="store_true",
+                        help="Enter an already playing video through a trusted DOM click")
     args = parser.parse_args()
+    args.fullscreen |= args.page_fullscreen
     if args.silent_autoplay and any((args.volume, args.fullscreen, args.seek, args.stall,
                                      args.mse, args.late_end, args.progressive)):
         parser.error("--silent-autoplay is a separate embedded-player check")
@@ -312,7 +326,8 @@ def main():
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
-                             args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay)
+                             args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay,
+                             args.page_fullscreen)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -327,7 +342,13 @@ def main():
                         mouse((400, 400), "left-down", "left-up")
             if args.fullscreen:
                 guest.wait(rb"clip-start false", 15)
-                guest.key("f11")
+                if args.page_fullscreen:
+                    check(b"clip-denied TypeError" in guest.log.read_bytes(), "untrusted fullscreen request")
+                    time.sleep(.25)
+                    with pointer(guest, qmp) as mouse:
+                        mouse((340, 365), "left-down", "left-up")
+                else:
+                    guest.key("f11")
                 guest.wait(rb"fullscreen=true", 5)
                 time.sleep(.35)
                 guest.screenshot("fullscreen")
@@ -335,6 +356,10 @@ def main():
                 guest.screenshot("fullscreen-later")
                 guest.key("esc")
                 guest.wait(rb"fullscreen=false", 5)
+                if args.page_fullscreen:
+                    guest.wait(rb"clip-full false", 5)
+                    log = guest.log.read_bytes()
+                    check(b"clip-full true" in log and b"clip-entered" in log, "missing fullscreen reply")
                 time.sleep(.3)
                 guest.screenshot("windowed")
                 with pointer(guest, qmp) as mouse:

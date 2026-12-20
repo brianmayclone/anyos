@@ -274,6 +274,7 @@ pub(crate) fn debug_heap() -> u64 {
 struct AppState {
     win: ui_lib::Window,
     fullscreen: bool,
+    video_fullscreen_request: Option<(usize, usize, u32)>,
     toolbar: ui_lib::View,
     nav_group: ui_lib::View,
     actions: ui_lib::View,
@@ -3600,6 +3601,7 @@ fn main() {
         STATE = Some(AppState {
             win,
             fullscreen: false,
+            video_fullscreen_request: None,
             toolbar,
             nav_group,
             actions,

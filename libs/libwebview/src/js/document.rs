@@ -309,6 +309,11 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     }
 
     // Properties.
+    obj.properties.insert(
+        "fullscreenElement".into(),
+        Property::accessor(Some(native_fn("fullscreenElement", super::media::fullscreen::current)), None),
+    );
+    obj.set("exitFullscreen".into(), native_fn("exitFullscreen", super::media::fullscreen::exit));
     obj.set(String::from("nodeType"), JsValue::Number(9.0));
     obj.set(
         String::from("nodeName"),

@@ -1352,6 +1352,8 @@ fn install_html_element_constructor(
                     super::element::install_reflected_accessors_value(&proto_val, &["src"]);
                 }
                 "HTMLVideoElement" => {
+                    proto_val.set_property("requestFullscreen".into(),
+                        native_fn("requestFullscreen", super::media::fullscreen::enter));
                     super::element::install_reflected_accessors_value(&proto_val, &["poster"]);
                     if let JsValue::Object(o) = &proto_val {
                         for (key, getter) in [

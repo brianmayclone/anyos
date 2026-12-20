@@ -2,6 +2,7 @@
 //! Commands move from the page to the native media player at a script
 //! checkpoint. Replies and callbacks return on the JS worker.
 pub mod source;
+pub(super) mod fullscreen;
 use super::{get_bridge, this_node_id, EventData, JsRuntime};
 use crate::{dom::Dom, WebView};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
@@ -10,6 +11,7 @@ use libjs::{vm::native_promise, JsValue, Vm};
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
+    fullscreen: fullscreen::State,
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
     seeks: BTreeMap<i64, u64>,
@@ -19,6 +21,7 @@ pub(super) struct Queue {
 impl Queue {
     pub(super) fn reset(&mut self) {
         self.store = Default::default();
+        self.fullscreen = Default::default();
         self.requests.clear();
         self.seeks.clear();
         self.pending.clear();
@@ -39,6 +42,7 @@ pub enum VideoEvent {
     Seeked { paused: bool },
     Ended,
     Failed,
+    Fullscreen(Option<bool>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -239,6 +243,10 @@ impl JsRuntime {
     pub(super) fn dispatch_video_update(&mut self, dom: &Dom, update: VideoUpdate) {
         let id = update.id;
         let event = update.event;
+        if let VideoEvent::Fullscreen(active) = event {
+            self.fullscreen_reply(dom, id, active);
+            return;
+        }
         if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::Seeked { .. }) {
             let keys: Vec<_> = self
                 .media
@@ -288,6 +296,7 @@ impl JsRuntime {
             }
             VideoEvent::Ended => "ended",
             VideoEvent::Failed => "error",
+            VideoEvent::Fullscreen(_) => return,
         };
         self.dispatch_event(dom, id, name, &EventData::None);
     }
