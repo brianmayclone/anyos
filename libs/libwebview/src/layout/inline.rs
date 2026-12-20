@@ -1898,6 +1898,15 @@ fn collect_inline_fragments(
                     0,
                 );
                 block_box.box_type = BoxType::InlineBlock;
+                // Inline-level boxes use zero for horizontal auto margins.
+                // Alignment is controlled by the enclosing line, not by the
+                // block layout used to measure the contents.
+                if style.margin_left_auto {
+                    block_box.margin.left = 0;
+                }
+                if style.margin_right_auto {
+                    block_box.margin.right = 0;
+                }
                 block_box.x = block_box.margin.left;
                 block_box.y = block_box.margin.top;
                 let w = block_box.width + block_box.margin.left + block_box.margin.right;

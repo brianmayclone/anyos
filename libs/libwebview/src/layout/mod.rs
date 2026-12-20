@@ -2128,7 +2128,10 @@ fn resolve_absolute_alignment_rec(
                         static_size_x,
                         style.width.is_none()
                             && style.width_pct.is_none()
-                            && style.width_calc.is_none(),
+                            && style.width_calc.is_none()
+                            && !style.width_fit_content
+                            && !style.width_min_content
+                            && !style.width_max_content,
                         true,
                         child.padding.left
                             + child.padding.right
@@ -3419,6 +3422,17 @@ fn measure_min_content(
             continue;
         }
         let cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
+        // A capped child cannot force a fit-content parent to the width of
+        // its overflowing descendants. Percentage caps need a definite basis.
+        let cw = if let Some(maximum) = child.max_width.filter(|&v| v >= 0) {
+            let edges = if child.box_sizing == BoxSizing::BorderBox { 0 } else {
+                child.padding_left + child.padding_right
+                    + child.border_left.width + child.border_right.width
+            };
+            cw.min(maximum.max(child.min_width).saturating_add(edges))
+        } else {
+            cw
+        };
         if row {
             if !first {
                 width = width.saturating_add(st.column_gap);
@@ -3617,5 +3631,25 @@ fn absolute_flex_uses_positioned_ancestor_through_narrow_wrapper() {
     for (id, x, width) in [("nav", 380, 172), ("login", 380, 80), ("menu", 472, 80)] {
         let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
         assert_eq!(view.node_bounds(node), Some((x, 6, width, 40)), "{id}");
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn fit_content_preserves_inline_auto_margins_and_capped_child() {
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        section { position:fixed; left:0; right:0; margin:auto;
+                  width:fit-content; min-width:506px; max-width:800px }
+        form { display:inline-flex; margin:auto; width:100%; max-width:400px; height:52px }
+        span { width:900px }
+        </style>
+        <section id="panel"><form id="query"><span></span></form></section>"#);
+    let dom = view.dom().unwrap();
+    for (id, width) in [("panel", 506), ("query", 400)] {
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let (x, _, w, _) = view.node_bounds(node).unwrap();
+        assert_eq!((x, w), (197, width), "{id}");
     }
 }
