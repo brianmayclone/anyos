@@ -54,6 +54,7 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_services.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=dwrite_face.h");
+    println!("cargo:rerun-if-changed=dwrite_file.h");
     println!("cargo:rerun-if-changed=uniscribe.h");
     println!("cargo:rerun-if-changed=../libfont/src/ttf.rs");
     println!("cargo:rerun-if-changed=../libfont/src/cff.rs");

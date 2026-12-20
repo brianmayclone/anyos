@@ -53,6 +53,46 @@ static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
     return indexed(dc,a,1,NULL,i) && i[0] == w[0] && i[1] == w[1] && i[2] == w[2] &&
            !indexed(dc,0xffff,1,NULL,i) && !abc(dc,'B','A',w);
 }
+static int test_dw_file(D2Object *face) {
+    const unsigned local_id[] = {0xb2d9f3ec,0x4a11c9fe,0x62d8eca2,0xa2c0f708};
+    static const uint16_t expected[] = L"C:\\Windows\\Fonts\\wxe-sfpro.ttf";
+    uint16_t path[64];
+    D2Object *file, *loader, *local, *stream;
+    unsigned n = 0, bytes, len, type, kind;
+    int supported;
+    const void *key;
+    if (D2_FN(face,4,unsigned,unsigned *,void *)(face,&n,NULL) || n != 1 ||
+        D2_FN(face,4,unsigned,unsigned *,D2Object **)(face,&n,&file) || !file ||
+        D2_FN(file,5,unsigned,int *,unsigned *,unsigned *,unsigned *)(file,&supported,&type,&kind,&n) ||
+        !supported || type != 2 || kind != 1 || n != 1 ||
+        D2_FN(file,3,unsigned,const void **,unsigned *)(file,&key,&bytes) || !key || !bytes ||
+        D2_FN(file,4,unsigned,D2Object **)(file,&loader) || !loader ||
+        D2_QUERY(loader,local_id,&local) || local != loader ||
+        !D2_FN(local,4,unsigned,const void *,unsigned,unsigned *)(local,key,bytes-1,&len) ||
+        D2_FN(local,4,unsigned,const void *,unsigned,unsigned *)(local,key,bytes,&len) ||
+        len + 1 != sizeof expected / sizeof *expected ||
+        D2_FN(local,5,unsigned,const void *,unsigned,uint16_t *,unsigned)(local,key,bytes,path,len)
+            != 0x8007007a ||
+        D2_FN(local,5,unsigned,const void *,unsigned,uint16_t *,unsigned)(local,key,bytes,path,len+1))
+        return 0;
+    for (unsigned j = 0; j <= len; ++j) if (path[j] != expected[j]) return 0;
+    uint64_t size;
+    const unsigned char *data;
+    void *ctx;
+    if (D2_FN(loader,3,unsigned,const void *,unsigned,D2Object **)(loader,key,bytes,&stream) ||
+        !stream || D2_FN(stream,5,unsigned,uint64_t *)(stream,&size) || size < 12 ||
+        !D2_FN(stream,3,unsigned,const void **,uint64_t,uint64_t,void **)
+            (stream,(const void **)&data,size,1,&ctx) || data || ctx ||
+        D2_FN(stream,3,unsigned,const void **,uint64_t,uint64_t,void **)
+            (stream,(const void **)&data,0,12,&ctx) || !data || !ctx ||
+        data[0] || data[1] != 1 || data[2] || data[3]) return 0;
+    D2_FN(stream,4,void,void *)(stream,ctx);
+    D2_DROP(stream);
+    D2_DROP(local);
+    D2_DROP(loader);
+    D2_DROP(file);
+    return 1;
+}
 static int test_dwrite_services(D2Object *f) {
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
     D2Object *gdi, *target, *analyzer, *copy;
@@ -62,6 +102,8 @@ static int test_dwrite_services(D2Object *f) {
     uint16_t name[7];
     if (D2_FN(f,3,unsigned,D2Object **,int)(f,&fonts,0) || !fonts ||
         D2_FN(fonts,3,unsigned)(fonts) != 1 ||
+        D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"Sans",&index,&exists) ||
+        index || !exists ||
         D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"sf PRO",&index,&exists) ||
         index || !exists ||
         D2_FN(fonts,4,unsigned,unsigned,D2Object **)(fonts,index,&family) || !family ||
@@ -101,6 +143,7 @@ static int test_dwrite_services(D2Object *f) {
         D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
         D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
         D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face)) return 0;
+    if (!test_dw_file(face)) return 0;
     const unsigned chars[] = {'A',0x110000};
     uint16_t ids[2];
     int glyph[7];

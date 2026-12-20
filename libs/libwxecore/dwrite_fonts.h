@@ -58,7 +58,11 @@ static Hr dw_font_family(Object *obj, unsigned index, void **out) {
 }
 static Hr dw_find_name(Object *obj, const uint16_t *name, unsigned *index, int *exists) {
     if (!name || !index || !exists) return BAD_ARG;
+    // Resolve the generic Sans family to the installed system sans face.
+    // Keep its actual family name in the returned localized strings.
     const uint16_t *expected = obj == &dw_fonts ? L"sf pro" : L"en-us";
+    if (obj == &dw_fonts && (name[0] == 's' || name[0] == 'S') &&
+        (name[1] == 'a' || name[1] == 'A')) expected = L"sans";
     *index = UINT32_MAX;
     *exists = 0;
     for (; *expected; expected++, name++) {
