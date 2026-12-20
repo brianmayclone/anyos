@@ -95,6 +95,19 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     if (share(ctx,surface_id,input,props,&alias) || D2_DROP(alias)) return 0;
     D2_DROP(input);
     D2_DROP(atlas);
+    // Image bounds are independent of the clip or size of the bound target.
+    // Rotating the image swaps the two extents and reverses the x axis.
+    unsigned (*local_bounds)(D2Object *,D2Object *,float *) =
+        D2_FN(ctx,70,unsigned,D2Object *,float *);
+    unsigned (*world_bounds)(D2Object *,D2Object *,float *) =
+        D2_FN(ctx,71,unsigned,D2Object *,float *);
+    const float rotate[] = {0,1,-1,0,9,-2}, reset[] = {1,0,0,1,0,0};
+    float box[4];
+    D2_FN(ctx,30,void,const float *)(ctx,rotate);
+    if (local_bounds(ctx,image,box) || box[0] || box[1] || box[2]!=2 || box[3]!=1 ||
+        world_bounds(ctx,image,box) || box[0]!=8 || box[1]!=-2 || box[2]!=9 || box[3])
+        return 0;
+    D2_FN(ctx,30,void,const float *)(ctx,reset);
     const float dst[] = {1,1,3,2}, src[] = {0,0,2,1}, last[] = {0,2,1,3};
     D2_FN(ctx,85,void,D2Object *,const float *,float,unsigned,const float *,void *)
         (ctx, image, dst, 1, 0, src, NULL);
@@ -185,6 +198,8 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     D2_DROP(solid);
     D2_DROP(flood);
     D2_DROP(slice);
+    if (local_bounds(ctx,output,box) || box[0]!=2 || box[1]!=.8f ||
+        box[2]!=3.2f || box[3]!=3) return 0;
     draw_image(ctx,output,top_right,region,0,9);
     D2_DROP(output);
     D2_DROP(image);

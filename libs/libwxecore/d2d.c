@@ -1272,7 +1272,7 @@ static const void *const context_methods[] = {
     MISSING(no_color_source, absent1), MISSING(no_color_source, absent1), context_bitmap, create_effect,
     no_effect, MISSING(no_image_brush, absent3), MISSING(no_bitmap_brush, absent3),
     MISSING(no_command_list, absent), context_format, context_precision,
-    no_effect, no_effect, no_effect,
+    local_image_bounds, world_image_bounds, no_effect,
     // Device, target and rendering state (73..81).
     context_device, set_target, get_target, set_render_controls, get_render_controls,
     set_primitive, get_default, set_units, get_units,

@@ -214,15 +214,23 @@ static int project_plane(const float *m, float width, float height, Box *bounds,
     return 1;
 }
 
-static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
-                          unsigned linear, const Box *source, const Point *offset, unsigned composite) {
-    LOCK(t->base.owner);
-    if (!ready(t)) return;
-    if (composite > 12) {
-        GFX_COUNT(GS_COMPOSITE_REJECT);
-        fail(t, UNSUPPORTED);
-        return;
-    }
+typedef struct {
+    Target *bitmap;
+    Effect *matrix;
+    int flood, hard_border;
+    Pixel solid;
+    const float *atlas, *plane;
+    unsigned linear;
+    Point crop;
+    float width, height;
+    Box output;
+    ImagePlane inverse;
+} ResolvedImage;
+
+// Bounds queries share the drawing path's effect coordinates. They may also
+// inspect a bitmap that is bound as a target, without entering BeginDraw.
+static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned linear,
+                        int draw, ResolvedImage *result) {
     Effect *matrix = NULL;
     int flood = 0, hard_border = 0;
     Pixel solid = 0;
@@ -231,7 +239,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     // Visiting each stage once bounds traversal even for a cyclic graph.
     while (image && image->base.methods == output_methods) {
         Effect *fx = image_effect((Surface *)image);
-        if (!shared_device(fx->device, t->device)) { fail(t, WRONG_DOMAIN); return; }
+        if (!shared_device(fx->device, t->device)) { return WRONG_DOMAIN; }
         if (!matrix && fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
             matrix = fx;
         } else if (!plane && !atlas && fx->type == &builtin[FX_TRANSFORM]) {
@@ -258,8 +266,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             GFX_COUNT(fx->type == &builtin[FX_MATRIX] ? GS_OTHER_MATRIX :
                       fx->type == &builtin[FX_SCALE] ? GS_OTHER_SCALE : GS_OTHER_EFFECT);
             GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
-            fail(t, UNSUPPORTED);
-            return;
+            return UNSUPPORTED;
         }
         image = (Target *)fx->inputs[0];
     }
@@ -270,13 +277,12 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                 GFX_COUNT(GS_FOREIGN_IMAGE);
                 report_resource_domain(t, image);
             }
-            fail(t, WRONG_DOMAIN);
-            return;
+            return WRONG_DOMAIN;
         }
-        if (image->options & 2) { fail(t, 0x88990021); return; } // D2DERR_BITMAP_CANNOT_DRAW
-        if (image->surface == t->surface) { fail(t, 0x88990025); return; } // D2DERR_BITMAP_BOUND_AS_TARGET
+        if (draw && (image->options & 2)) { return 0x88990021; } // D2DERR_BITMAP_CANNOT_DRAW
+        if (draw && image->surface == t->surface) { return 0x88990025; } // D2DERR_BITMAP_BOUND_AS_TARGET
     }
-    if (linear > 1) { GFX_COUNT(GS_FILTER); fail(t, UNSUPPORTED); return; }
+    if (draw && linear > 1) { GFX_COUNT(GS_FILTER); return UNSUPPORTED; }
     float width = flood ? 0 : image->size.w * 96.f / image->dpi.x;
     float height = flood ? 0 : image->size.h * 96.f / image->dpi.y;
     Point crop = {0, 0};
@@ -286,16 +292,71 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         width = flood ? atlas[2] : lower(width - crop.x, atlas[2]);
         height = flood ? atlas[3] : lower(height - crop.y, atlas[3]);
         if (!__builtin_isfinite(crop.x + crop.y + width + height)) {
-            fail(t, BAD_NUMBER);
-            return;
+            return BAD_NUMBER;
         }
     }
     Box output = {0, 0, width, height};
-    ImagePlane inverse;
+    ImagePlane inverse = {0};
     if (plane && !project_plane(plane, width, height, &output, &inverse)) {
+        return UNSUPPORTED;
+    }
+    *result = (ResolvedImage){image, matrix, flood, hard_border, solid, atlas, plane,
+                              linear, crop, width, height, output, inverse};
+    return 0;
+}
+
+static Hr local_image_bounds(Target *t, Target *image, Box *box) {
+    if (!box || !image) return BAD_ARG;
+    LOCK(t->base.owner);
+    ResolvedImage info;
+    Hr hr = resolve_image(t, image, NULL, 0, 0, &info);
+    if (!hr) *box = info.output;
+    return hr;
+}
+
+static Hr world_image_bounds(Target *t, Target *image, Box *box) {
+    if (!box || !image) return BAD_ARG;
+    LOCK(t->base.owner);
+    ResolvedImage info;
+    Hr hr = resolve_image(t, image, NULL, 0, 0, &info);
+    if (hr) return hr;
+    Box src = info.output;
+    for (unsigned i = 0; i < 4; ++i) {
+        Point p = transform(t->matrix, i & 1 ? src.r : src.l, i & 2 ? src.b : src.t);
+        if (!__builtin_isfinite(p.x) || !__builtin_isfinite(p.y)) return BAD_NUMBER;
+        if (!i) *box = (Box){p.x, p.y, p.x, p.y};
+        else {
+            box->l = lower(box->l, p.x);
+            box->t = lower(box->t, p.y);
+            box->r = upper(box->r, p.x);
+            box->b = upper(box->b, p.y);
+        }
+    }
+    return 0;
+}
+
+static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
+                          unsigned linear, const Box *source, const Point *offset, unsigned composite) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (composite > 12) {
+        GFX_COUNT(GS_COMPOSITE_REJECT);
         fail(t, UNSUPPORTED);
         return;
     }
+    ResolvedImage info;
+    Hr hr = resolve_image(t, image, source, linear, 1, &info);
+    if (hr) { fail(t, hr); return; }
+    image = info.bitmap;
+    linear = info.linear;
+    Effect *matrix = info.matrix;
+    int flood = info.flood, hard_border = info.hard_border;
+    Pixel solid = info.solid;
+    const float *atlas = info.atlas, *plane = info.plane;
+    Point crop = info.crop;
+    float width = info.width, height = info.height;
+    Box output = info.output;
+    ImagePlane inverse = info.inverse;
     Box src = source ? *source : output;
     Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
     if (offset) {
