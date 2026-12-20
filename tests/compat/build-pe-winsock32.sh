@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 CreateEventW@16 WaitForSingleObject@8 CloseHandle@4 >"$work/kernel32.def"
 cat >"$work/ws.def" <<'DEF'
 LIBRARY WS2_32.dll
 EXPORTS

@@ -4,7 +4,7 @@
 extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
 typedef unsigned Socket;
 enum { SOCKET_COUNT = 128 };
-typedef struct { Socket handle; unsigned fd; } Endpoint;
+typedef struct { Socket handle; unsigned fd; int kind, nonblock; } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
 static uint8_t endpoint_lock;
@@ -48,14 +48,14 @@ static int inet_call(unsigned op, unsigned fd, unsigned a, unsigned b, unsigned 
     }
 }
 
-static Socket publish_socket(int fd) {
+static Socket publish_socket(int fd, int kind) {
     if (fd < 0) return UINT32_MAX;
     enter_endpoints();
     if (__atomic_load_n(&references, __ATOMIC_RELAXED)) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
             if (endpoints[i].handle) continue;
             Socket h = 0x4e000000 | ((++endpoint_serial & 0x1ffff) << 7) | i;
-            endpoints[i] = (Endpoint){h, (unsigned)fd};
+            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0};
             leave_endpoints();
             return h;
         }
@@ -77,7 +77,15 @@ static int socket_op(Socket h, unsigned op, unsigned a, unsigned b, unsigned c, 
     unsigned fd = s->fd;
     if (op == 3) s->handle = 0;
     leave_endpoints();
-    return inet_call(op, fd, a, b, c, d);
+    if (fd == UINT32_MAX)
+        return op == 3 ? 0 : socket_error(10057);
+    int status = inet_call(op, fd, a, b, c, d);
+    if (!status && op == 12) {
+        enter_endpoints();
+        if (s->handle == h) s->nonblock = !!a;
+        leave_endpoints();
+    }
+    return status;
 }
 
 static void close_endpoints(void) {
@@ -85,7 +93,7 @@ static void close_endpoints(void) {
     enter_endpoints();
     for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
         if (!endpoints[i].handle) continue;
-        pending[n++] = endpoints[i].fd;
+        if (endpoints[i].fd != UINT32_MAX) pending[n++] = endpoints[i].fd;
         endpoints[i].handle = 0;
     }
     leave_endpoints();
@@ -97,7 +105,7 @@ Socket API socket(int family, int kind, int protocol) {
     if (family != INET) return socket_error(WSAEAFNOSUPPORT);
     if (kind != STREAM && kind != DGRAM) return socket_error(WSAESOCKTNOSUPPORT);
     if (protocol && protocol != (kind == STREAM ? TCP : UDP)) return socket_error(WSAEPROTONOSUPPORT);
-    return publish_socket(inet_call(23, 0, kind, protocol, 0, 0));
+    return publish_socket(inet_call(23, 0, kind, protocol, 0, 0), kind);
 }
 
 int API closesocket(Socket h) { return socket_op(h, 3, 0, 0, 0, 0); }
@@ -111,7 +119,7 @@ int API listen(Socket h, int backlog) {
     return socket_op(h, 13, backlog > 0 ? backlog : 1, 0, 0, 0);
 }
 Socket API accept(Socket h, void *addr, int *len) {
-    return publish_socket(socket_op(h, 1, (uintptr_t)addr, (uintptr_t)len, 0, 0));
+    return publish_socket(socket_op(h, 1, (uintptr_t)addr, (uintptr_t)len, 0, 0), STREAM);
 }
 int API getpeername(Socket h, void *addr, int *len) {
     return socket_op(h, 5, (uintptr_t)addr, (uintptr_t)len, 0, 0);
@@ -127,11 +135,101 @@ int API ioctlsocket(Socket h, unsigned cmd, unsigned *value) {
     if (!value) return socket_error(WSAEFAULT);
     return socket_op(h, 12, *value, 0, 0, 0);
 }
+// Extensions can complete inline. A successful call records the actual
+// byte count and publishes it before waking the OVERLAPPED event.
+int API send(Socket, const void *, int, int);
+extern int API SetEvent(unsigned);
+static int complete_io(unsigned *overlap, unsigned bytes) {
+    if (overlap) {
+        overlap[1] = bytes;
+        __atomic_store_n(overlap, 0, __ATOMIC_RELEASE);
+        unsigned event = overlap[4] & ~1u;
+        if (event) return SetEvent(event);
+    }
+    return 1;
+}
+
+static int tcp_endpoint(Socket h) {
+    enter_endpoints();
+    Endpoint s = endpoints[h & (SOCKET_COUNT - 1)];
+    leave_endpoints();
+    if (!h || h != s.handle) return !socket_error(10038);
+    if (s.kind != STREAM || s.nonblock) return !socket_error(10045);
+    return 1;
+}
+
+static int API connect_ex(Socket h, const void *addr, int size, const void *data, unsigned count,
+                          unsigned *sent, unsigned *overlap) {
+    if (!overlap || (count && !data)) return !socket_error(WSAEFAULT);
+    if (!tcp_endpoint(h)) return 0;
+    unsigned local[4];
+    int length = sizeof(local);
+    if (getsockname(h, local, &length)) return 0;
+    if (!(local[0] >> 16)) return !socket_error(WSAEINVAL);
+    if (connect(h, addr, size)) return 0;
+    unsigned done = 0;
+    while (done < count) {
+        int n = send(h, (const uint8_t *)data + done, count - done, 0);
+        if (n <= 0) return 0;
+        done += n;
+    }
+    if (sent) *sent = done;
+    return complete_io(overlap, done);
+}
+
+static int API disconnect_ex(Socket h, unsigned *overlap, unsigned flags, unsigned reserved) {
+    if (reserved || (flags & ~2u)) return !socket_error(WSAEINVAL);
+    if (!tcp_endpoint(h)) return 0;
+    unsigned remote[4];
+    int length = sizeof(remote);
+    if (getpeername(h, remote, &length)) return 0;
+    int replacement = -1;
+    if ((flags & 2) && (replacement = inet_call(23, 0, STREAM, TCP, 0, 0)) < 0)
+        return 0;
+    // TF_REUSE_SOCKET retains the SOCKET identity but starts with a new
+    // unbound TCP endpoint. Otherwise only closesocket remains valid.
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    unsigned old = h == s->handle ? s->fd : UINT32_MAX;
+    if (old != UINT32_MAX) s->fd = replacement;
+    leave_endpoints();
+    if (old == UINT32_MAX) {
+        if (replacement >= 0) inet_call(3, replacement, 0, 0, 0, 0);
+        return !socket_error(10038);
+    }
+    if (inet_call(3, old, 0, 0, 0, 0)) return 0;
+    return complete_io(overlap, 0);
+}
+
+static int extension(Socket h, const void *input, unsigned in_size, void *output,
+                     unsigned out_size, unsigned *bytes) {
+    static const unsigned ids[][4] = {
+        {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c},
+        {0x7fda2e11, 0x436f8630, 0x36f531a0, 0x57c1eea6}
+    };
+    if (!input || in_size != 16 || !output || out_size < 4)
+        return socket_error(WSAEFAULT);
+    enter_endpoints();
+    int valid = h && endpoints[h & (SOCKET_COUNT - 1)].handle == h;
+    leave_endpoints();
+    if (!valid) return socket_error(10038);
+    for (unsigned i = 0; i < 2; ++i) {
+        if (__builtin_memcmp(ids[i], input, 16)) continue;
+        uintptr_t fn = i ? (uintptr_t)disconnect_ex : (uintptr_t)connect_ex;
+        __builtin_memcpy(output, &fn, sizeof(fn));
+        *bytes = sizeof(fn);
+        return 0;
+    }
+    return socket_error(10045);
+}
+
 int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
                  void *output, unsigned out_size, unsigned *bytes, void *overlapped, void *callback) {
     if (overlapped || callback) return socket_error(10045);
     if (!bytes) return socket_error(WSAEFAULT);
     *bytes = 0;
+    if (code == 0xc8000006) // SIO_GET_EXTENSION_FUNCTION_POINTER
+        return extension(h, input, in_size, output, out_size, bytes);
     if (code == 0x8004667e)
         return in_size >= 4 ? ioctlsocket(h, code, input) : socket_error(WSAEFAULT);
     if (code == 0x4004667f) {

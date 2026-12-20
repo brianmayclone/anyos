@@ -51,6 +51,41 @@ static void exchange(int kind) {
         closesocket(client) != -1 || WSAGetLastError() != 10038) ExitProcess(40 + kind);
 }
 
+API U CreateEventW(void *, int, int, void *);
+API U WaitForSingleObject(U, U);
+API int CloseHandle(U);
+static void extensions(void) {
+    U client = socket(2, 1, 0), server = socket(2, 1, 0);
+    uint8_t open_id[16] = {0xb9,0x07,0xa2,0x25,0xf3,0xdd,0x60,0x46,0x8e,0xe9,0x76,0xe5,0x8c,0x74,0x06,0x3e};
+    uint8_t close_id[16] = {0x11,0x2e,0xda,0x7f,0x30,0x86,0x6f,0x43,0xa0,0x31,0xf5,0x36,0xa6,0xee,0xc1,0x57};
+    int (__stdcall *open_ex)(U, Address *, int, void *, U, U *, U *);
+    int (__stdcall *close_ex)(U, U *, U, U);
+    U bytes = 0;
+    if (WSAIoctl(client, 0xc8000006, open_id, 16, &open_ex, 4, &bytes, 0, 0) || bytes != 4 ||
+        WSAIoctl(client, 0xc8000006, close_id, 16, &close_ex, 4, &bytes, 0, 0) || bytes != 4)
+        ExitProcess(50);
+    open_id[15] ^= 1;
+    U other;
+    if (WSAIoctl(client, 0xc8000006, open_id, 16, &other, 4, &bytes, 0, 0) != -1 || bytes)
+        ExitProcess(51);
+    Address addr = {2, 0, 0x0100007f, {0}}, any = {2, 0, 0, {0}};
+    int len = sizeof(addr);
+    if (bind(server, &addr, len) || listen(server, 2) || getsockname(server, &addr, &len))
+        ExitProcess(52);
+    U event = CreateEventW(0, 0, 0, 0), ov[5] = {0, 0, 0, 0, event};
+    if (!event || open_ex(client, &addr, len, 0, 0, &bytes, ov)) ExitProcess(53);
+    for (U i = 1; i <= 2; ++i) {
+        if (bind(client, &any, sizeof(any)) || !open_ex(client, &addr, len, &i, 4, &bytes, ov) ||
+            bytes != 4 || ov[0] || ov[1] != 4 || WaitForSingleObject(event, 1000))
+            ExitProcess(54);
+        U peer = accept(server, 0, 0), got = 0;
+        if (peer == UINT32_MAX || recv(peer, &got, 4, 0) != 4 || got != i) ExitProcess(55);
+        if (!close_ex(client, ov, i == 1 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||
+            ov[0] || ov[1] || closesocket(peer)) ExitProcess(56);
+    }
+    if (closesocket(server) || closesocket(client) || !CloseHandle(event)) ExitProcess(57);
+}
+
 void mainCRTStartup(void) {
     U data[100];
     if (socket(2, 1, 0) != UINT32_MAX || WSAGetLastError() != 10093 ||
@@ -58,6 +93,7 @@ void mainCRTStartup(void) {
         ExitProcess(1);
     exchange(2);
     exchange(1);
+    extensions();
     U h = socket(2, 1, 0);
     if (h == UINT32_MAX || WSACleanup() || WSAStartup(0x202, data) ||
         closesocket(h) != -1 || WSAGetLastError() != 10038 || WSACleanup()) ExitProcess(2);
