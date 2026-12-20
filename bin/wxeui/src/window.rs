@@ -427,12 +427,24 @@ pub fn run(args: &str) {
     // Yield to the PE and return to the idle interval after a short gap.
     let mut busy = 0;
     while ui::run_once() {
-        if surface.command.op.load(Ordering::Acquire) != 0
-            || surface.frame_ready.load(Ordering::Acquire) != 0
-        {
+        let command = surface.command.op.load(Ordering::Acquire) != 0;
+        if command || surface.frame_ready.load(Ordering::Acquire) != 0 {
             busy = 5;
         }
         pump();
+        if command {
+            // Give the caller a chance to publish its next synchronous
+            // request before going back to the timer-driven event loop.
+            for _ in 0..16 {
+                if surface.command.op.load(Ordering::Acquire) != 0 {
+                    break;
+                }
+                anyos_std::process::yield_cpu();
+            }
+            if surface.command.op.load(Ordering::Acquire) != 0 {
+                continue;
+            }
+        }
         if busy != 0 {
             busy -= 1;
             anyos_std::process::sleep(1);

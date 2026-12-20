@@ -288,14 +288,21 @@ fn request_bytes(surface: &Surface, target: u32, op: u32, args: &[u32], data: &[
     cmd.target.store(target, Ordering::Relaxed);
     cmd.set_args(args);
     cmd.op.store(op, Ordering::Release);
-    for _ in 0..1000 {
+    // Let a running host acknowledge short operations without imposing a
+    // fixed two-tick latency on every text measurement. Keep the existing
+    // two-second budget for a sleeping or unresponsive host.
+    for attempt in 0..2016 {
         if cmd.op.load(Ordering::Acquire) == 0 {
             return Some(cmd.result.load(Ordering::Relaxed));
         }
         if surface.closed.load(Ordering::Acquire) != 0 {
             return None;
         }
-        crate::syscall::handlers::sys_sleep(2);
+        if attempt < 16 {
+            scheduler::schedule();
+        } else {
+            crate::syscall::handlers::sys_sleep(1);
+        }
     }
     None
 }
