@@ -37,6 +37,7 @@ API int MoveWindow(H, int, int, int, int, int);
 API int SetWindowPos(H, H, int, int, int, int, U);
 API int ShowWindow(H, int);
 API int IsWindowVisible(H);
+API H GetWindowLongPtrW(H, int);
 API int GetClientRect(H, int *);
 API int GetWindowRect(H, int *);
 API H GetDC(H);
@@ -379,9 +380,11 @@ void mainCRTStartup(void) {
     int from[2] = {0, 0}, to[2] = {0, 0};
     if (!IsWindowVisible(replacement)) ExitProcess(38);
     ShowWindow(replacement, 0);
-    if (IsWindowVisible(replacement) ||
+    if (IsWindowVisible(replacement) || (GetWindowLongPtrW(replacement, -16) & 0x10000000) ||
         !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x57) || !IsWindowVisible(replacement) ||
-        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x97) || IsWindowVisible(replacement))
+        !(GetWindowLongPtrW(replacement, -16) & 0x10000000) ||
+        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x97) || IsWindowVisible(replacement) ||
+        (GetWindowLongPtrW(replacement, -16) & 0x10000000))
         ExitProcess(39);
     ShowWindow(replacement, 5);
     if (!IsWindowVisible(replacement)) ExitProcess(40);

@@ -159,7 +159,6 @@ DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
 
-DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 DISPATCH_IMPORT u32 GetSysColor(int);
 int SaveDC(uintptr_t);
 int RestoreDC(uintptr_t, int);
@@ -487,7 +486,6 @@ int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
 
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 
-DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 // anyOS composites native host windows. There is no DWM redirection
 // surface, timing queue, or independent DWM cloaking state in WXE.
 u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {

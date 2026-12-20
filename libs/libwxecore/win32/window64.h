@@ -171,6 +171,7 @@ Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
 
 void wxe_acc_unlock(void) { leave(); }
 
+DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -198,6 +199,12 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -20:
     case -16: {
         u32 style = index == -20 ? b->extended : b->style;
+        // The native child visibility bit follows ShowWindow, SetWindowPos
+        // and rebar changes. Query it outside the message queue lock.
+        if (!write && index == -16 && child_parent(b) && b->tid == me()) {
+            leave();
+            return (style & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
+        }
         // A resizable top-level window may switch between its decorated
         // style and a borderless popup for desktop fullscreen. SetWindowPos
         // applies the new layout. Keep ownership and child bindings fixed.
