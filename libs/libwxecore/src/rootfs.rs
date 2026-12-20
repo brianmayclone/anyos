@@ -2562,6 +2562,7 @@ user32.dll!GetDlgItem=anyui:window:child
 user32.dll!SendDlgItemMessageW=forward:wxegdi.dll!SendDlgItemMessageW
 user32.dll!IsDlgButtonChecked=forward:wxegdi.dll!IsDlgButtonChecked
 user32.dll!CheckDlgButton=forward:wxegdi.dll!CheckDlgButton
+user32.dll!ChangeWindowMessageFilterEx=forward:wxegdi.dll!ChangeWindowMessageFilterEx
 user32.dll!WxeWindowRegion=anyui:window:region
 user32.dll!SetWindowRgn=forward:wxegdi.dll!SetWindowRgn
 user32.dll!GetWindowRgn=forward:wxegdi.dll!GetWindowRgn

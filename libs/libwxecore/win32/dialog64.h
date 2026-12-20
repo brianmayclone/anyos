@@ -74,6 +74,24 @@ DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
 
+int WIN(ChangeWindowMessageFilterEx, 16)
+ChangeWindowMessageFilterEx(uintptr_t h, u32 message, u32 action, u32 *filter) {
+    (void)message;
+    if (action > 2 || (filter && filter[0] != 8)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (filter) filter[1] = 0;
+    if (!IsWindow(h)) {
+        SetLastError(1400);
+        return 0;
+    }
+    // WXE has no configurable cross-integrity message delivery. Never
+    // report that a requested exception to the filter was installed.
+    SetLastError(50);
+    return 0;
+}
+
 uintptr_t WIN(SendDlgItemMessageW, 20)
 SendDlgItemMessageW(uintptr_t dialog, int id, u32 message, uintptr_t w, uintptr_t l) {
     uintptr_t child = GetDlgItem(dialog, id);

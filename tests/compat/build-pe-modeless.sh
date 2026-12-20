@@ -12,10 +12,10 @@ imports() {
     } > "$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree
+imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree GetLastError
 imports user32 SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
-    SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked \
+    SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked ChangeWindowMessageFilterEx \
     SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \
     GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem DeleteMenu
 imports comctl32 SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc

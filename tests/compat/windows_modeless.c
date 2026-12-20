@@ -15,6 +15,8 @@ API H GetDlgItem(H, int);
 API H SendDlgItemMessageW(H, int, U, H, H);
 API int CheckDlgButton(H, int, U);
 API U IsDlgButtonChecked(H, int);
+API int ChangeWindowMessageFilterEx(H, U, U, U *);
+API U GetLastError(void);
 API int DestroyWindow(H);
 API H GetWindowLongPtrW(H, int);
 API H SetWindowLongPtrW(H, int, H);
@@ -145,6 +147,13 @@ void mainCRTStartup(void) {
     H first = CreateDialogIndirectParamW(module, classic, 0, callback, 0x1234567880000000ull);
     if (!first || count != 1 || IsIconic(first) || IsZoomed(first))
         ExitProcess(1);
+    U filter[] = {4, 17};
+    if (ChangeWindowMessageFilterEx(first, 0x401, 1, filter) || GetLastError() != 87 ||
+        filter[1] != 17) ExitProcess(36);
+    filter[0] = 8;
+    if (ChangeWindowMessageFilterEx(first, 0x401, 1, filter) || GetLastError() != 50 ||
+        filter[1] || ChangeWindowMessageFilterEx(0, 0x401, 1, 0) || GetLastError() != 1400)
+        ExitProcess(37);
     int rect[4], points[4] = {-13, 17, 7, 25};
     if (!GetWindowRect(first, rect) ||
         MapWindowPoints(first, 0, points, 2) != (((U)rect[0] & 0xffff) | ((U)rect[1] << 16)) ||
