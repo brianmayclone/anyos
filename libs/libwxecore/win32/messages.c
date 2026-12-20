@@ -18,6 +18,7 @@ typedef struct {
 _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG ABI");
 typedef struct {
     u32 tid, category, seen, hook, sender;
+    u32 internal_paint;
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
@@ -839,7 +840,7 @@ static int enqueue(u32 tid, uintptr_t h, u32 msg, uintptr_t w, uintptr_t l, u32 
         leave();
         return fail(1816);
     }
-    queue[count++] = (Message){.tid = tid, .category = category,
+    queue[count++] = (Message){.tid = tid, .category = category, .internal_paint = category == 32,
                                .data = {.h = h, .msg = msg, .w = w, .l = l, .ticks = ticks}};
     leave();
     return 1;
@@ -1235,12 +1236,14 @@ DISPATCH_IMPORT int WxeValidateRect(uintptr_t, const int *);
 
 // Only consume native QS_PAINT events. A posted WM_PAINT, a pending
 // WM_QUIT and all input must remain available to the message loop.
+enum { REMOVE_INTERNAL_PAINT = 2 };
 static int native_paint(uintptr_t h, int remove) {
     u32 tid = me();
     enter();
     for (u32 i = 0; i < count; ++i) {
         Message *m = queue + i;
         if (m->tid == tid && m->data.h == h && m->category == 32 && m->data.msg == 15) {
+            if (remove == REMOVE_INTERNAL_PAINT && !m->internal_paint) continue;
             if (remove)
                 remove_event(i);
             leave();
@@ -1340,6 +1343,38 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     wxe_draw_buttons(h, 0);
     return 1;
 }
+
+int WIN(ValidateRect, 8) ValidateRect(u32 h, const int *rect) {
+    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    int status = wxe_call(0x16c, h, U(rect), 0, 0);
+    if (status == 1) native_paint(h, 1);
+    return status != 0;
+}
+
+int WIN(RedrawWindow, 16) RedrawWindow(u32 h, const int *rect, u32 region, u32 flags) {
+    enum { INVALIDATE = 1, INTERNALPAINT = 2, ERASE = 4, VALIDATE = 8,
+           NOINTERNALPAINT = 16, NOERASE = 32, UPDATENOW = 256 };
+    if (flags & ~0xfffu) return fail(87);
+    if (!h || GetWindowThreadProcessId(h, NULL) != me()) return fail(1400);
+    if (region) return fail(50); // No PE32 GDI region decomposition yet.
+    // Native controls share the PE32 top-level surface. UpdateWindow
+    // stages unrelated input and calls the window procedure without locks.
+    int erase = (flags & ERASE) && !(flags & NOERASE);
+    if (flags & INVALIDATE) {
+        native_paint(h, REMOVE_INTERNAL_PAINT);
+        if (!InvalidateRect(h, rect, erase)) return 0;
+    }
+    if ((flags & VALIDATE) && !ValidateRect(h, rect)) return 0;
+    if (flags & NOINTERNALPAINT) native_paint(h, REMOVE_INTERNAL_PAINT);
+    else if ((flags & INTERNALPAINT) && !native_paint(h, 0)) {
+        u32 unused;
+        int status = wxe_call(0x16e, h, U(&unused), 0, 0);
+        if (!status) return 0;
+        if (status == 1 && (!ensure_queue() || !enqueue(me(), h, 15, 0, 0, 32))) return 0;
+    }
+    return !(flags & UPDATENOW) || UpdateWindow(h);
+}
+
 #endif
 
 // Queue inspection and sent messages do not advance the last removal time.

@@ -134,6 +134,7 @@ API u32 SetWindowLongW(u32, int, u32);
 API u32 SetWindowLongA(u32, int, u32);
 API int InvalidateRect(u32, const int *, int);
 API int UpdateWindow(u32);
+API int RedrawWindow(u32, const int *, u32, u32);
 API int PeekMessageW(u32 *, u32, u32, u32, u32);
 API int PostMessageW(u32, u32, u32, u32);
 API int GdipCreateBitmapFromHICON(u32, u32 *);
@@ -734,7 +735,15 @@ static int paint_test(u32 h) {
         msg[2] != 123 || msg[3] != 456 || !PeekMessageW(msg, h, 0x100, 0x100, 1) || msg[2] != 'A' ||
         !InvalidateRect(h, empty, 0) || !UpdateWindow(h) || paint_count != 1 || !InvalidateRect(h, area, 0) ||
         !InvalidateRect(h, 0, 0) || !PeekMessageW(msg, h, 15, 15, 0) || !UpdateWindow(h) ||
-        paint_count != 2 || !UpdateWindow(h) || paint_count != 2 || PeekMessageW(msg, h, 15, 15, 1))
+        paint_count != 2 || !UpdateWindow(h) || paint_count != 2 || PeekMessageW(msg, h, 15, 15, 1) ||
+        !RedrawWindow(h, empty, 0, 0x101) || paint_count != 2 ||
+        !RedrawWindow(h, area, 0, 1) || !RedrawWindow(h, 0, 0, 0x108) || paint_count != 2 ||
+        !RedrawWindow(h, area, 0, 0x105) || paint_count != 3 ||
+        !RedrawWindow(h, 0, 0, 0x102) || paint_count != 4 ||
+        !RedrawWindow(h, 0, 0, 2) || !RedrawWindow(h, 0, 0, 0x110) || paint_count != 4 ||
+        !InvalidateRect(h, area, 0) || !PeekMessageW(msg, h, 15, 15, 0) ||
+        !RedrawWindow(h, 0, 0, 0x110) || paint_count != 5 ||
+        RedrawWindow(~0u, 0, 0, 1) || GetLastError() != 1400)
         return 0;
     return 1;
 }
