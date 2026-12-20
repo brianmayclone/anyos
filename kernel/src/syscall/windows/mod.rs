@@ -1247,8 +1247,14 @@ fn nt_allocate_virtual_memory(
             STATUS_SUCCESS
         } else { STATUS_ACCESS_VIOLATION };
     }
+    // Win64 runtimes can seal initialized private pages by re-committing
+    // them as PAGE_READONLY. The reservation layer updates both resident
+    // page permissions and the policy used on subsequent demand faults.
+    let can_commit = matches!(protect, 4 | 0x20)
+        || (!narrow && protect == 2)
+        || (kind == 0x3000 && protect == 0x40);
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) ||
-        (kind & 0x1000 != 0 && !matches!(protect, 4 | 0x20) && !(kind == 0x3000 && protect == 0x40)) ||
+        (kind & 0x1000 != 0 && !can_commit) ||
         (kind == 0x2000 && protect == 0x40) {
         return STATUS_INVALID_PARAMETER;
     }

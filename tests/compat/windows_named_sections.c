@@ -122,6 +122,30 @@ static void mandatory_label(void) {
 void mainCRTStartup(void) {
     for (const W *arg = GetCommandLineW(); *arg; ++arg)
         if (*arg == ' ' && arg[1] == '#') child();
+#ifdef _WIN64
+    // Recommit an initialized page and an untouched demand-zero page.
+    // The optional 'seal' mode deliberately writes the sealed page. A guest
+    // supervisor should see a write fault, never exit 78.
+    volatile U *sealed = VirtualAlloc(NULL, 12288, 0x3000, 4);
+    if (!sealed) ExitProcess(74);
+    sealed[0] = 123;
+    Info region;
+    if (VirtualAlloc(sealed, 8192, 0x1000, 2) != sealed ||
+        VirtualQuery(sealed, &region, sizeof region) != sizeof region ||
+        region.protection != 2 || region.size != 8192 ||
+        sealed[0] != 123 || sealed[1024] != 0)
+        ExitProcess(75);
+    sealed[2048] = 45;
+    for (const W *arg = GetCommandLineW(); *arg; ++arg)
+        if (*arg == ' ' && arg[1] == 's' && arg[2] == 'e' && arg[3] == 'a' && arg[4] == 'l') {
+            sealed[0] = 123;
+            ExitProcess(78);
+        }
+    if (VirtualAlloc(sealed, 4096, 0x1000, 4) != sealed || sealed[0] != 123)
+        ExitProcess(76);
+    sealed[0] = 456;
+    if (sealed[2048] != 45 || !VirtualFree(sealed, 0, 0x8000)) ExitProcess(77);
+#endif
     mandatory_label();
     volatile U *data = VirtualAllocEx(~(H)0, NULL, 65536, 0x2000, 1);
     if (!data || VirtualAllocEx(~(H)0, data, 4096, 0x1000, 4) != data || *data)
