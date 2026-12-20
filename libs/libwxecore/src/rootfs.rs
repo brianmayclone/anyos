@@ -1752,6 +1752,7 @@ kernelbase.dll!SetEvent=win32:event:set
 kernelbase.dll!ResetEvent=win32:event:reset
 kernelbase.dll!DuplicateHandle=forward:wxegdi.dll!WxeDispatchDuplicate
 kernel32.dll!WxeNativeDuplicate=win32:handle:duplicate
+kernel32.dll!WxeSendSection=win32:child:send-section
 kernel32.dll!WxeWaitForSingleObject=win32:handle:wait
 kernel32.dll!WxeWaitAll=win32:handle:wait-all
 kernelbase.dll!WaitForSingleObject=forward:wxegdi.dll!WaitForSingleObject

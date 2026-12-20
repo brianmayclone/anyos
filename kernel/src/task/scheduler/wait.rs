@@ -561,6 +561,20 @@ pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<
     Some(index)
 }
 
+/// Validate direct ownership and the PE ABI at the point of a section
+/// transfer. The caller also pins the child's WXE process identity across
+/// this check so that a recycled address space cannot receive a handle.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn owns_windows64_child(tid: u32, pd: u64) -> bool {
+    use crate::task::abi::AbiPersonality::WindowsX86_64;
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let Some(index) = owned_windows_child(sched, tid) else { return false };
+    let child = &sched.threads[index];
+    child.abi == WindowsX86_64 && child.state != ThreadState::Terminated
+        && child.page_directory.is_some_and(|p| p.as_u64() == pd)
+}
+
 /// Poll an owned PE child without conflating a DWORD exit code with a
 /// waitpid sentinel. The WXE runtime caches the result for both handles.
 #[cfg(target_arch = "x86_64")]

@@ -19,6 +19,43 @@ API U GetLastError(void);
 API int GetExitCodeProcess(H, U *);
 API __declspec(noreturn) void ExitProcess(U);
 
+#ifdef _WIN64
+API H CreateFileMappingW(H, void *, U, U, U, const W *);
+API H OpenFileMappingW(U, int, const W *);
+API volatile H *MapViewOfFile(H, U, U, U, size_t);
+API int UnmapViewOfFile(const volatile void *);
+API int DuplicateHandle(H, H, H, H *, U, int, U);
+static const W exchange[] = L"Local\\WXEChildHandleExchange";
+static void check_received(void) {
+    H channel = OpenFileMappingW(4, 0, exchange);
+    volatile H *box = MapViewOfFile(channel, 4, 0, 0, 0);
+    if (!box || !CloseHandle(channel)) ExitProcess(10);
+    H h = *box;
+    if (!UnmapViewOfFile(box) || !h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
+        ExitProcess(11);
+    volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
+    if (!data || !CloseHandle(h) || *data != 0x1234abcd || !UnmapViewOfFile(data)) ExitProcess(12);
+}
+static H send_readonly(H child, H event) {
+    H channel = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, exchange);
+    H full = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, NULL);
+    volatile H *box = MapViewOfFile(channel, 2, 0, 0, 0);
+    volatile H *data = MapViewOfFile(full, 2, 0, 0, 0);
+    if (!box || !data) ExitProcess(13);
+    *data = 0x1234abcd;
+    H reduced, target;
+    if (!UnmapViewOfFile(data) || !DuplicateHandle(UINTPTR_MAX, full, UINTPTR_MAX, &reduced, 4, 0, 0) ||
+        !CloseHandle(full) || DuplicateHandle(UINTPTR_MAX, event, child, &target, 0, 0, 2) ||
+        DuplicateHandle(child, reduced, UINTPTR_MAX, &target, 0, 0, 2) ||
+        DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 2, 0, 0) ||
+        !DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 0, 0, 3) || CloseHandle(reduced))
+        ExitProcess(14);
+    *box = target;
+    if (!UnmapViewOfFile(box)) ExitProcess(15);
+    return channel;
+}
+#endif
+
 static W path[260];
 static const W name[] = L"Local\\WxeWorkerChildBarrier";
 static H process[4];
@@ -50,6 +87,9 @@ void mainCRTStartup(void) {
         if (p[2] == 'w') {
             H ev = OpenEventW(0x100000, 0, name);
             if (!ev || WaitForSingleObject(ev, 10000) || !CloseHandle(ev)) ExitProcess(2);
+#ifdef _WIN64
+            check_received();
+#endif
             ExitProcess(43);
         }
         // No process handles were inherited from the parent.
@@ -70,8 +110,14 @@ void mainCRTStartup(void) {
     if (!spawn(line, sibling) || WaitForSingleObject(sibling[0], 5000) ||
         !GetExitCodeProcess(sibling[0], &status) || status != 44 ||
         !CloseHandle(sibling[0]) || !CloseHandle(sibling[1])) ExitProcess(6);
+#ifdef _WIN64
+    H channel = send_readonly(process[0], ev);
+#endif
     if (!SetEvent(ev)) ExitProcess(7);
     worker(wait_child);
+#ifdef _WIN64
+    if (!CloseHandle(channel)) ExitProcess(16);
+#endif
     if (status != 43 || !GetExitCodeProcess(process[0], &status) || status != 43 ||
         !CloseHandle(process[0]) || !CloseHandle(process[1]) || !CloseHandle(ev)) ExitProcess(8);
     ExitProcess(0);

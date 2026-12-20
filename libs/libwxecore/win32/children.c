@@ -76,9 +76,33 @@ static Child *lookup(uintptr_t h) {
 }
 
 #ifdef _WIN64
+DISPATCH_IMPORT uintptr_t WxeSendSection(uintptr_t, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
+    if ((dst & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
+        if (src != UINTPTR_MAX || inherit || (flags & ~1u) != 2 ||
+            (object & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
+            SetLastError(50);
+            return 0;
+        }
+        if (!out || (dst & 1)) {
+            SetLastError(out ? 6 : 87);
+            return 0;
+        }
+        enter();
+        Child *child = lookup(dst);
+        if (!child || child->done) {
+            leave();
+            SetLastError(6);
+            return 0;
+        }
+        uintptr_t h = WxeSendSection(child->tid, object, flags);
+        leave();
+        if (!h) return 0;
+        *out = h;
+        return 1;
+    }
     if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
         return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
     if (!out || (flags & ~3u)) {

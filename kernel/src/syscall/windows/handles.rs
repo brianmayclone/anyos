@@ -303,6 +303,52 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
+/// Copy only an existing section, with the exact source access mask, to
+/// a direct Win64 child. No remote handle lookup or arbitrary PID access.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
+    let Ok(pid) = u32::try_from(target) else { return fail(87) };
+    if base() != BASE64 || !matches!(flags, 2 | 3) {
+        return fail(50);
+    }
+    let Some(index) = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64) else {
+        return fail(6);
+    };
+    let Some(pd) = current_process_pd() else { return fail(6) };
+    let uid = crate::task::scheduler::current_thread_uid();
+    let identity = Some((pid, uid));
+    let child = {
+        let table = WXE_PROCESSES.lock();
+        table.iter().find(|p| p.identity == identity && p.pd != pd)
+            .map(|p| (p.pd, p.handles.status.clone()))
+    };
+    let Some((child_pd, token)) = child else { return fail(5) };
+    if !crate::task::scheduler::owns_windows64_child(pid, child_pd) {
+        return fail(5);
+    }
+    // Never call into the scheduler, copy to userspace, or release a
+    // file-backed section's last reference under WXE_PROCESSES.
+    let transfer = || -> Result<_, u32> {
+        let mut table = WXE_PROCESSES.lock();
+        let src = table.iter().position(|p| p.pd == pd).ok_or(6u32)?;
+        let slot = table[src].handles.slots.get(index as usize)
+            .and_then(Option::as_ref).ok_or(6u32)?;
+        if !matches!(slot.object, Object::Section(..)) {
+            return Err(50);
+        }
+        let copy = Slot { object: slot.object.clone(), inherit: Some(false) };
+        let dst = table.iter_mut().find(|p| p.identity == identity && p.pd == child_pd
+            && Arc::ptr_eq(&p.handles.status, &token)).ok_or(5u32)?;
+        let id = insert(&mut dst.handles.slots, copy, MAX_SLOTS).ok_or(4u32)?;
+        let removed = if flags & 1 != 0 { table[src].handles.slots[index as usize].take() } else { None };
+        Ok((BASE64 + id as u64, removed))
+    };
+    match transfer() {
+        Ok((h, _)) => h,
+        Err(error) => fail(error),
+    }
+}
+
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
     // The PE32 gate zero-extends its 32-bit pseudo-handles.
     let pseudo = |h: u64| match h {

@@ -487,6 +487,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        #[cfg(target_arch = "x86_64")]
+        0x0311 => return handles::send_section(a1, a2, a3),
         0x0310 => {
             if !super::syscall_capability_allowed(super::SYS_STAT) {
                 return 5;
