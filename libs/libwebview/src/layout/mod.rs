@@ -379,6 +379,7 @@ impl LayoutBox {
             || self.opacity != 255
             || self.transform_rotate != 0
             || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
+            || (self.is_out_of_flow && self.clip_rect.is_some())
             || !matches!(self.clip_path, crate::style::ClipPathVal::None)
     }
 

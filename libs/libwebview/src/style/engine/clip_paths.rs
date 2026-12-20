@@ -6,23 +6,24 @@
 fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
     let s = s.trim();
     // Must start with "rect("
-    let inner = s.strip_prefix("rect(")?.trim_end_matches(')').trim();
+    let inner = s.strip_prefix("rect(")?.strip_suffix(')')?.trim();
     // Values can be comma- or space-separated.
     let parts: Vec<&str> = if inner.contains(',') {
         inner.split(',').map(|p| p.trim()).collect()
     } else {
         inner.split_whitespace().collect()
     };
-    if parts.len() < 4 {
+    if parts.len() != 4 {
         return None;
     }
     let mut vals = [0i32; 4];
     for (i, p) in parts[..4].iter().enumerate() {
-        vals[i] = if *p == "auto" {
-            0
+        vals[i] = if p.eq_ignore_ascii_case("auto") {
+            // Right and bottom depend on the used dimensions after layout.
+            if i == 1 || i == 2 { i32::MIN } else { 0 }
         } else {
             let cv = crate::css::parse_value(&crate::css::Property::Top, p);
-            resolve_length(&cv, parent_fs, root_fs).unwrap_or(0)
+            resolve_length(&cv, parent_fs, root_fs)?
         };
     }
     Some(vals)

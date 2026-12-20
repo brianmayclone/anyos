@@ -1149,3 +1149,32 @@ fn single_line_flex_centers_items_within_minimum_height() {
         assert_eq!(rect(&view, label).1, y, "{label}");
     }
 }
+
+#[test]
+fn legacy_clip_rect_applies_to_positioned_paint_and_hits() {
+    let html = r#"<!doctype html><style>
+        body{margin:0;background:white}
+        section,article{width:80px;height:60px;background:#ff0000}
+        #plain,#skip:not(:focus){clip:rect(1px,1px,1px,1px)}
+        #plain{background:#0000ff}
+        #skip{position:absolute;top:0;left:0}
+        #box{position:absolute;top:70px;left:10px;clip:rect(5px,auto,auto,10px)}
+        #child{background:#00ff00}
+        </style><body><section id=plain></section><section id=skip></section><section id=box><article id=child></article></section></body>"#;
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(html);
+    let mut pixels = vec![0; 900 * 547];
+    view.snapshot_viewport_pixels(&mut pixels, 900, 547, 0);
+    for (x, y, id, color) in [
+        (20, 20, Some("plain"), 0xff0000ff),
+        (19, 75, None, 0xffffffff),
+        (20, 74, None, 0xffffffff),
+        (20, 75, Some("child"), 0xff00ff00),
+        (89, 129, Some("child"), 0xff00ff00),
+        (90, 130, None, 0xffffffff),
+    ] {
+        assert_eq!(pixels[y * 900 + x], color, "pixel ({x},{y})");
+        let hit = view.hit_test_node_viewport(x as i32, y as i32, 0);
+        assert_eq!(hit.and_then(|n| view.dom().unwrap().attr(n, "id")), id, "hit ({x},{y})");
+    }
+}

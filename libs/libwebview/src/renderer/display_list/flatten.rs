@@ -380,7 +380,9 @@ impl DisplayList {
         // A clip path applies to the element itself (including its background)
         // and all its descendants. Cull empty paths before changing any stacks.
         let path = inset_clip(bx, abs_x, abs_y, draw_w, draw_h);
-        if path.is_some_and(|clip| clip.rect.2 == 0 || clip.rect.3 == 0) {
+        let positioned = positioned_clip(bx, abs_x, abs_y, draw_w, draw_h);
+        let empty = |clip: RoundedClip| clip.rect.2 == 0 || clip.rect.3 == 0;
+        if path.is_some_and(empty) || positioned.is_some_and(empty) {
             return;
         }
 
@@ -404,6 +406,9 @@ impl DisplayList {
             let oy = origin(abs_y, draw_h, bx.transform_origin_y, bx.transform_origin_y_is_percent);
             let parent = self.rotation_stack.last().copied();
             self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.transform_rotate));
+        }
+        if let Some(clip) = positioned {
+            self.push_clip(clip.rect, clip.radii);
         }
         if let Some(clip) = path {
             self.push_clip(clip.rect, clip.radii);
@@ -1143,6 +1148,9 @@ impl DisplayList {
             self.rotation_stack.pop();
         }
         if path.is_some() {
+            self.pop_clip();
+        }
+        if positioned.is_some() {
             self.pop_clip();
         }
     }

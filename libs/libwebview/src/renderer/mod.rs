@@ -79,9 +79,32 @@ fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedC
     })
 }
 
+/// CSS 2.1 §11.1.2: rect() edges are coordinates from the top left
+/// of the border box, unlike the distances in clip-path: inset().
+fn positioned_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
+    let [top, right, bottom, left] = bx.clip_rect?;
+    if !bx.is_out_of_flow && !bx.is_fixed {
+        return None;
+    }
+    let right = if right == i32::MIN { w } else { right };
+    let bottom = if bottom == i32::MIN { h } else { bottom };
+    Some(RoundedClip {
+        inverse: None,
+        rect: (
+            x.saturating_add(left),
+            y.saturating_add(top),
+            right.saturating_sub(left).max(0),
+            bottom.saturating_sub(top).max(0),
+        ),
+        radii: [0; 4],
+    })
+}
+
 pub(crate) fn clip_path_contains(bx: &LayoutBox, x: i32, y: i32) -> bool {
-    inset_clip(bx, 0, 0, bx.width, bx.height)
+    positioned_clip(bx, 0, 0, bx.width, bx.height)
         .is_none_or(|clip| raster::rounded_clip_contains(clip, x, y))
+        && inset_clip(bx, 0, 0, bx.width, bx.height)
+            .is_none_or(|clip| raster::rounded_clip_contains(clip, x, y))
 }
 
 pub(crate) struct Renderer {
