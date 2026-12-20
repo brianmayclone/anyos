@@ -192,9 +192,14 @@ impl Glass {
         }
     }
 
+    pub(crate) fn refresh_ui_hints(&mut self) {
+        self.publish(self.published.unwrap_or(0) & 3);
+    }
+
     // This word is a UI hint only. The render path never trusts it.
     fn publish(&mut self, state: u32) {
-        let state = state | ((self.reduce_motion as u32) << 2);
+        let state = state | ((self.reduce_motion as u32) << 2)
+            | (crate::config::double_click_ms() << 16);
         if self.published != Some(state)
             && anyos_std::dll::set_dll_u32(0x0400_0000, 0x1C, state) == 0
         {

@@ -658,6 +658,7 @@ fn load_profile(uid: u16) {
     acquire_lock();
     let desktop = unsafe { desktop_ref() };
     desktop.frame_budget.set_mode(motion);
+    desktop.compositor.glass.refresh_ui_hints();
     desktop.compositor.glass.set_motion(desktop.frame_budget.controls_enabled());
     desktop.compositor.set_glass_policy(Some(glass_mode), Some(blur));
     if &desktop.wallpaper_path[..desktop.wallpaper_path_len] != path.as_bytes() {

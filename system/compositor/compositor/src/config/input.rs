@@ -73,6 +73,11 @@ pub fn left_handed_enabled() -> bool {
 const DOUBLE_CLICK_MIN: i64 = 100;
 const DOUBLE_CLICK_MAX: i64 = 1000;
 const DOUBLE_CLICK_DEFAULT: i64 = 400;
+static DOUBLE_CLICK_MS: AtomicU32 = AtomicU32::new(DOUBLE_CLICK_DEFAULT as u32);
+
+pub fn double_click_ms() -> u32 {
+    DOUBLE_CLICK_MS.load(Ordering::Relaxed)
+}
 
 pub fn read_double_click_ms() -> u32 {
     let raw = read_i64("double_click_ms").unwrap_or(DOUBLE_CLICK_DEFAULT);
@@ -81,7 +86,9 @@ pub fn read_double_click_ms() -> u32 {
 
 pub fn save_double_click_ms(value: u32) {
     let clamped = (value as i64).clamp(DOUBLE_CLICK_MIN, DOUBLE_CLICK_MAX);
-    let _ = write_i64("double_click_ms", clamped);
+    if write_i64("double_click_ms", clamped) {
+        DOUBLE_CLICK_MS.store(clamped as u32, Ordering::Relaxed);
+    }
 }
 
 const POINTER_SPEED_MIN: i64 = 25;
@@ -142,6 +149,7 @@ pub fn refresh_input_settings() {
     LEFT_HANDED.store(read_left_handed(), Ordering::Relaxed);
     POINTER_SPEED_PCT.store(read_pointer_speed(), Ordering::Relaxed);
     CURSOR_SIZE_IDX.store(read_cursor_size(), Ordering::Relaxed);
+    DOUBLE_CLICK_MS.store(read_double_click_ms(), Ordering::Relaxed);
 }
 
 /// Keep the login screen independent of the last session's button mapping.

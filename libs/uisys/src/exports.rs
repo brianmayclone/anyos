@@ -19,7 +19,8 @@ pub struct UisysExports {
     /// Font smoothing mode: 0 = none, 1 = greyscale AA (default), 2 = subpixel LCD.
     /// Written by compositor, read by libfont via volatile pointer.
     pub font_smoothing: u32,
-    /// Shared words at 0x14 (DPI), 0x18 (desktop insets), 0x1C (Glassy bits 0–1, reduced motion bit 2).
+    /// Shared words at 0x14 (DPI), 0x18 (desktop insets), 0x1C (Glassy bits 0–1, reduced motion bit 2,
+    /// double-click interval in milliseconds in bits 16–31, zero for the default).
     pub _reserved: [u32; 3],
 
     // --- Label (4) ---

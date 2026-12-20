@@ -189,6 +189,9 @@ pub(crate) fn handle_ipc_commands(
             }
             ipc_protocol::CMD_REFRESH_INPUT => {
                 config::refresh_input_settings();
+                acquire_lock();
+                unsafe { desktop_ref() }.compositor.glass.refresh_ui_hints();
+                release_lock();
                 i += 1;
             }
             ipc_protocol::CMD_REFRESH_MOTION => {

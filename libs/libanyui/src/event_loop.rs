@@ -22,11 +22,13 @@ use crate::control::{self, Callback, Control, ControlId, ControlKind};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// Double-click threshold (standard: 400ms). Phase-2 confd-backed
-/// override was reverted because every read blocks up to 5 s when
-/// confd is unreachable, which froze the entire UI hot-path on every
-/// click. A confd-watch-based path will replace this once available.
-const DOUBLE_CLICK_MS: u32 = 400;
+/// The compositor publishes the current interval alongside the motion
+/// flags. An older desktop leaves the high half zero. Never call ConfD here.
+fn double_click_ms() -> u32 {
+    let ms = unsafe { core::ptr::read_volatile(0x0400_001c as *const u32) } >> 16;
+    if (100..=1000).contains(&ms) { ms } else { 400 }
+}
+
 const FRAME_ACK_TIMEOUT_MS: u32 = 100;
 
 enum InputSample {
@@ -1425,7 +1427,7 @@ pub fn run_once() -> u32 {
                                         let now_ms = crate::syscall::uptime_ms();
                                         if st.last_click_id == Some(target_id)
                                             && now_ms.wrapping_sub(st.last_click_tick)
-                                                <= DOUBLE_CLICK_MS
+                                                <= double_click_ms()
                                         {
                                             st.click_count += 1;
                                             st.last_click_tick = now_ms;

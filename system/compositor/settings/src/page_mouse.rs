@@ -3,7 +3,7 @@
 //! Settings page: Mouse — pointer behaviour and ergonomics.
 //!
 //! Store mouse preferences in the current user's ConfD profile.
-//! Cursor size and double-click timing still require renderer and AnyUI support.
+//! Cursor size still requires renderer support.
 
 use alloc::format;
 use alloc::string::String;
