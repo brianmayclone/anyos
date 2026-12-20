@@ -531,6 +531,11 @@ void mainCRTStartup(void) {
   if (!exp_float || exp_float(0) != 1 || exp_float(1) != 2.718281828459045f ||
       exp_float(-__builtin_inff()) != 0 || !__builtin_isinf(exp_float(90)))
     ExitProcess(629);
+  double (*scale_binary)(double, int) = GetProcAddress(ucrt_case, "ldexp");
+  if (!scale_binary || scale_binary(-7.0, -3) != -0.875 ||
+      scale_binary(1.0, -1074) != 0x1p-1074 || scale_binary(0x1p-1074, 1074) != 1.0 ||
+      !__builtin_isinf(scale_binary(1, 1024)) || !__builtin_signbit(scale_binary(-0., 8)))
+    ExitProcess(630);
   float (*log_float)(float) = GetProcAddress(ucrt_case, "logf");
   if (!log_float || log_float(1) != 0 || log_float(2) != 0.6931471805599453f ||
       log_float(0) != -__builtin_inff() || !__builtin_isnan(log_float(-1)))

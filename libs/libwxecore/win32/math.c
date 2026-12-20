@@ -101,6 +101,17 @@ static float narrow_result(double value) {
 CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
 #ifndef _M_IX86
 CRT float expf(float x) { return narrow_result(exp(x)); }
+
+CRT double ldexp(double x, int n) {
+    if (x == 0 || !__builtin_isfinite(x))
+        return x;
+    // FSCALE applies the exact integral power of two, including for
+    // subnormal inputs. Store once at double precision for rounding.
+    double out;
+    __asm__ volatile("fildl %2; fldl %1; fscale; fstp %%st(1); fstpl %0"
+                     : "=m"(out) : "m"(x), "m"(n) : "st", "st(1)");
+    return out == 0 || __builtin_isinf(out) ? range(out) : out;
+}
 #endif
 
 static double logarithm(double x, int decimal) {
