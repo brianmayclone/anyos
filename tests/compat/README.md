@@ -101,6 +101,20 @@ Schreib-/Lesepaar mit 32 Byte bzw. 64 KiB Nutzdaten. Zeitwerte lassen
 sich bei gleicher VM-Konfiguration vergleichen. Die Funktionsprüfung
 verwendet keine Zeitschwellen.
 
+## Verzeichniswachstum unter exFAT
+
+[Native-directory](native-directory.c) wird wie der native VFS-Test gebaut.
+Beide Varianten vorab in ein separates, beschreibbares Test-Overlay legen.
+Der erste Lauf erzeugt 470 Dateien mit unterschiedlich langen Namen unter
+`/Users/Shared/growth-test`. Nach `GROWTH_OK` mit `sync` schreiben und den
+Gast herunterfahren. Das gestoppte Overlay mit `qemu-img convert -O raw`
+in eine separate Datei umwandeln. Dann die Datei mit
+`python3 tests/compat/check-directory.py disk.raw` prüfen. Der Leser stoppt
+am ersten Endmarker und kontrolliert Dateinamen, Prüfsummen und beide
+Längenangaben gegen die FAT-Kette. Nach dem Neustart öffnet die zweite
+Variante (mit `-DREOPEN` gebaut) alle Dateien ohne Anlegen erneut.
+Beide Varianten müssen `GROWTH_OK` melden.
+
 ## Das UEFI-Image innerhalb von LXE bauen
 
 ```bash
