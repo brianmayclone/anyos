@@ -913,6 +913,26 @@ pub fn layout_flex(
         };
 
         let total_grow: i32 = items[line.start..line.end].iter().map(|it| it.grow).sum();
+        // A non-scrolling auto-height column item at its intrinsic minimum
+        // cannot absorb negative free space. Freeze it before distributing
+        // shrinkage, so its share reaches siblings with overflow:auto.
+        if !is_row && free_space < 0 {
+            for item in &mut items[line.start..line.end] {
+                let st = &styles[item.node_id];
+                if st.min_height_auto
+                    && st.overflow_y == crate::style::OverflowVal::Visible
+                    && st.overflow_x == crate::style::OverflowVal::Visible
+                    && st.height.is_none()
+                    && st.height_pct.is_none()
+                    && st.height_calc.is_none()
+                    && st.flex_basis.is_none()
+                    && st.flex_basis_pct.is_none()
+                    && item.layout.is_some()
+                {
+                    item.shrink = 0;
+                }
+            }
+        }
         let total_scaled_shrink: i64 = items[line.start..line.end]
             .iter()
             .map(|it| it.main_base.max(0) as i64 * it.shrink.max(0) as i64)
@@ -992,22 +1012,6 @@ pub fn layout_flex(
                 s
             } else {
                 let mut s = final_size;
-                // CSS Flexbox §4.5. The auto basis of a non-scrolling
-                // column item was measured at the resolved cross width.
-                // Preserve that content height unless the author permits
-                // shrinking it (e.g. min-height:0 or overflow:auto).
-                if st.min_height_auto
-                    && st.overflow_y == crate::style::OverflowVal::Visible
-                    && st.overflow_x == crate::style::OverflowVal::Visible
-                    && st.height.is_none()
-                    && st.height_pct.is_none()
-                    && st.height_calc.is_none()
-                    && st.flex_basis.is_none()
-                    && st.flex_basis_pct.is_none()
-                    && items[i].layout.is_some()
-                {
-                    s = s.max(base);
-                }
                 if st.min_height > 0 {
                     s = s.max(st.min_height + main_margins);
                 }

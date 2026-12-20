@@ -3930,7 +3930,11 @@ impl WebView {
                         let extent = if child.overflow_hidden { child.height } else { child.subtree_bottom };
                         child.y.saturating_add(extent)
                     }).max().unwrap_or(0);
-                    let limit = bottom.saturating_sub(bx.height).max(0);
+                    // Child coordinates already include the start padding.
+                    // Preserve the end padding when reaching the final line.
+                    let limit = bottom.saturating_add(bx.padding.bottom)
+                        .saturating_add(bx.border_bottom_width)
+                        .saturating_sub(bx.height).max(0);
                     let top = bx.scroll_top.saturating_add(pixels).clamp(0, limit);
                     if top != bx.scroll_top {
                         let left = bx.scroll_left;

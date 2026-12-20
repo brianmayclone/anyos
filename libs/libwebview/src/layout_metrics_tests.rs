@@ -1470,3 +1470,20 @@ fn max_height_constrains_only_overflowing_flex_columns() {
     assert!(view.scroll_overflow_at(160, 110, 120));
     assert!(!view.scroll_overflow_at(160, 310, 120));
 }
+
+#[test]
+fn intrinsic_header_does_not_consume_scroll_body_shrinkage() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;max-height:240px;padding:8px;box-sizing:border-box}
+        header div{height:50px}main{overflow:auto;padding:12px}article{height:560px}
+        </style><body><section><header id=h><div></div></header>
+        <main id=m><article id=item></article></main></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "h").3, 50);
+    assert_eq!(rect(&view, "m").3, 174);
+    let id = (0..view.dom().unwrap().nodes.len())
+        .find(|&n| view.dom().unwrap().attr(n, "id") == Some("m")).unwrap();
+    assert!(view.scroll_overflow_at(160, 110, 900));
+    assert_eq!(view.current_scroll_offsets_for_node(id).0, 410);
+}
