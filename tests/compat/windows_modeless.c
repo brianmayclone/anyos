@@ -23,6 +23,7 @@ API int GetWindowSubclass(H, Subclass, H, H *);
 API int RemoveWindowSubclass(H, Subclass, H);
 API H DefSubclassProc(H, U, H, H);
 API H GetSystemMenu(H, int);
+API int DeleteMenu(H, U, U);
 API int IsMenu(H);
 API int IsIconic(H);
 API int GetAutoRotationState(U *);
@@ -56,7 +57,11 @@ static H check_helpers(H h) {
     H data, menu = GetSystemMenu(h, 0);
     if (!IsMenu(menu) || GetSystemMenu(h, 0) != menu || GetMenuItemCount(menu) != 7 ||
         GetMenuItemID(menu, 6) != 0xf060 || EnableMenuItem(menu, 0xf060, 2) ||
-        EnableMenuItem(menu, 6, 0x400) != 2 || GetSystemMenu(h, 1) || IsMenu(menu))
+        EnableMenuItem(menu, 6, 0x400) != 2 || !DeleteMenu(menu, 0xf010, 0) ||
+        DeleteMenu(menu, 0xf010, 0) || GetMenuItemCount(menu) != 6 ||
+        GetMenuItemID(menu, 1) != 0xf000 || !DeleteMenu(menu, 4, 0x400) ||
+        GetMenuItemID(menu, 4) != 0xf060 || DeleteMenu(menu, 5, 0x400) ||
+        GetMenuItemCount(menu) != 5 || GetSystemMenu(h, 1) || IsMenu(menu))
         ExitProcess(12);
     if (!SetWindowSubclass(h, subclass, 1, 0) || !SetWindowSubclass(h, subclass, 2, 0) ||
         !SetWindowSubclass(h, subclass, 1, 0x100000002ull) ||

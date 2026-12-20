@@ -2595,6 +2595,7 @@ user32.dll!GetSystemMenu=forward:wxegdi.dll!GetSystemMenu
 user32.dll!GetMenuItemID=forward:wxegdi.dll!GetMenuItemID
 user32.dll!EnableMenuItem=forward:wxegdi.dll!EnableMenuItem
 user32.dll!DestroyMenu=forward:wxegdi.dll!DestroyMenu
+user32.dll!DeleteMenu=forward:wxegdi.dll!DeleteMenu
 user32.dll!GetMenuItemCount=forward:wxegdi.dll!GetMenuItemCount
 user32.dll!GetMenuCheckMarkDimensions=forward:wxegdi.dll!GetMenuCheckMarkDimensions
 user32.dll!GetDoubleClickTime=anyui:profile:double-click-time
