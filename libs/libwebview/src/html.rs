@@ -1004,7 +1004,7 @@ pub fn parse(html: &str) -> Dom {
                 // wrong for that auto-body case (body is always on the stack)
                 // and caused metadata to be inserted into body instead.
                 let is_head_element =
-                    matches!(tag, Tag::Title | Tag::Meta | Tag::Link | Tag::Style)
+                    matches!(tag, Tag::Title | Tag::Base | Tag::Meta | Tag::Link | Tag::Style)
                         && (in_implicit_head_mode || !stack_has(&dom, &stack, Tag::Body));
                 // Any non-head start tag means we are now in body content;
                 // subsequent whitespace text is real body content.

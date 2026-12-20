@@ -1174,6 +1174,9 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
         return JsValue::Undefined;
     };
     let source = args.first().unwrap_or(&JsValue::Null);
+    if raw.is_some() {
+        super::document::base_uri(vm, &[]);
+    }
     let (href, state) = {
         let mut history = history.borrow_mut();
         let raw = raw.as_deref().unwrap_or("").trim();

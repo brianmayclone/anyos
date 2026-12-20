@@ -305,6 +305,11 @@ fn has_child_nodes(vm:&mut Vm,_:&[JsValue])->JsValue {
 }
 
 pub fn populate_node_prototype(proto: &JsValue) {
+    if let JsValue::Object(o) = proto {
+        o.borrow_mut().properties.insert("baseURI".into(), Property::accessor(
+            Some(native_fn("get baseURI", super::document::base_uri)), None,
+        ));
+    }
     proto.set_property("compareDocumentPosition".into(), native_fn("compareDocumentPosition", position::compare));
     proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
     install_tree_getters(proto, false);
@@ -5225,7 +5230,7 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
     };
     let parent = get_bridge(vm)
         .and_then(|b| b.element_wrappers.get(&id).cloned())
-        .unwrap_or(link);
+        .unwrap_or_else(|| if id >= 0 { make_element(vm, id) } else { link });
     if !parent.is_null() && !parent.is_undefined() {
         ensure_children(vm, &parent);
         js_remove_child(&parent, child_id);

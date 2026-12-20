@@ -398,6 +398,9 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(String::from("referrer"), JsValue::String(String::new()));
     obj.set(String::from("domain"), JsValue::String(hostname.clone()));
     obj.set(String::from("URL"), JsValue::String(href.clone()));
+    obj.properties.insert("documentURI".into(), Property::accessor(
+        Some(native_fn("get documentURI", |vm, _| vm.current_this.get_property("URL"))), None,
+    ));
     obj.set(
         String::from("characterSet"),
         JsValue::String(String::from("UTF-8")),
@@ -622,6 +625,46 @@ fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 pub(super) mod stylesheets;
 mod query;
 use query::Query;
+
+// Resolve the first connected base against the document URL. Keep a relative
+// href frozen across history changes, independently of the security origin.
+pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let fallback = vm.get_global("document").get_property("URL");
+    let Some(bridge) = get_bridge(vm) else { return fallback };
+    let history = bridge.history.clone();
+    let dom = bridge.dom();
+    let mut first = None;
+    if (0..dom.nodes.len()).any(|i| dom.tag(i) == Some(Tag::Base))
+        || bridge.virtual_nodes.iter().any(|node| node.tag.eq_ignore_ascii_case("base"))
+    {
+        Query::Css(selector::Selector::new("base[href]")).visit(bridge, None, |id| {
+            first = Some(id);
+            false
+        });
+    }
+    let mut history = history.borrow_mut();
+    let Some(id) = first else {
+        history.frozen_base = None;
+        return fallback;
+    };
+    let canonical = |id| bridge.resolve_node_id(id).map_or(id, |n| n as i64);
+    let same = history.frozen_base.as_ref().is_some_and(|(old, _, _)| canonical(*old) == canonical(id));
+    let JsValue::String(raw) = super::live_attribute(vm, id, "href") else {
+        return fallback;
+    };
+    if let Some((_, href, url)) = &history.frozen_base {
+        if same && href == &raw {
+            return JsValue::String(url.clone());
+        }
+    }
+    let url = super::http::resolve_from_base(&fallback.to_js_string(), raw.trim());
+    if super::http::serialized_origin(&url).is_none() {
+        history.frozen_base = None;
+        return fallback;
+    }
+    history.frozen_base = Some((id, raw, url.clone()));
+    JsValue::String(url)
+}
 
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     Query::Id(&arg_string(args, 0)).document(vm, false)

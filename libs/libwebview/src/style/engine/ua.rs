@@ -152,6 +152,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         Tag::Head
         | Tag::Title
+        | Tag::Base
         | Tag::Meta
         | Tag::Link
         | Tag::Style

@@ -12,6 +12,7 @@ use libjs::{JsValue, Vm};
 #[derive(Default)]
 pub(super) struct History {
     pub(super) url: String,
+    pub(super) frozen_base: Option<(i64, String, String)>,
     pub(super) changes: Vec<PendingNavigationRequest>,
     entries: Vec<(String, JsValue)>,
     index: usize,
@@ -171,6 +172,7 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let state = snapshot(saved).unwrap_or(JsValue::Null);
     let win = vm.get_global("window");
+    super::document::base_uri(vm, &[]);
     window::update_location_object(&win.get_property("location"), url);
     vm.get_global("document")
         .set_property("URL".into(), JsValue::String(url.clone()));
@@ -336,4 +338,64 @@ fn push_state_distinguishes_entries_at_the_same_url() {
     }
     page.execute_js(&["console.log(trace.join(','))".into()]);
     assert!(page.js_console().join(" ").contains("2,3,2,1,2"));
+}
+
+#[test]
+fn base_uri_follows_the_first_connected_base_and_preserves_document_identity() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_url("https://example.test/section/list");
+    page.set_html_no_js("<head><base></head><body><main>Routes</main></body>");
+    page.execute_js(&[String::from(r#"
+        const el=document.createElement('a');
+        const base=document.createElement('base');
+        base.setAttribute('href','assets/');
+        const trace=[document.documentURI,document.baseURI,el.baseURI,new URL('a',document.baseURI).href];
+        document.head.appendChild(base);
+        trace.push(document.baseURI);
+        history.pushState(null,'','/new/page');
+        trace.push(document.baseURI,el.baseURI,document.documentURI);
+        base.setAttribute('href','https://static.example.test/items/');
+        trace.push(el.baseURI,location.origin);
+        base.remove();
+        trace.push(document.baseURI);
+        console.log(trace.join('|'));
+    "#)]);
+    let expected = [
+        "https://example.test/section/list", "https://example.test/section/list",
+        "https://example.test/section/list", "https://example.test/section/a",
+        "https://example.test/section/assets/", "https://example.test/section/assets/",
+        "https://example.test/section/assets/", "https://example.test/new/page",
+        "https://static.example.test/items/", "https://example.test", "https://example.test/new/page",
+    ];
+    assert!(page.js_console().join(" ").contains(&expected.join("|")), "{:?}", page.js_console());
+}
+
+#[test]
+fn parsed_and_inserted_bases_survive_history_and_dom_commits() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_url("https://example.test/section/list");
+    page.set_html_no_js(r#"<head><base href="first/"><base href="second/"></head><body><main>Routes</main></body>"#);
+    page.execute_js(&[String::from(r#"
+        const t=[document.baseURI];
+        document.querySelector("base").remove();
+        t.push(document.baseURI);
+        document.querySelector("base").remove();
+        const dynamic=document.createElement("base");
+        dynamic.setAttribute("href","assets/");
+        document.head.appendChild(dynamic);
+        history.pushState(null, "", "/new/page");
+    "#)]);
+    page.execute_js(&[String::from(r#"
+        t.push(document.baseURI);
+        dynamic.remove();
+        t.push(document.baseURI);
+        console.log(t.join('|'));
+    "#)]);
+    let expected = [
+        "https://example.test/section/first/",
+        "https://example.test/section/second/",
+        "https://example.test/section/assets/",
+        "https://example.test/new/page",
+    ];
+    assert!(page.js_console().join(" ").contains(&expected.join("|")), "{:?}", page.js_console());
 }

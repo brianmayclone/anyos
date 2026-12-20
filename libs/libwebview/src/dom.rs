@@ -57,6 +57,7 @@ pub enum Tag {
     Style,
     Link,
     Meta,
+    Base,
     Script,
     Noscript,
     Template,
@@ -203,6 +204,7 @@ impl Tag {
             b"style" => Tag::Style,
             b"link" => Tag::Link,
             b"meta" => Tag::Meta,
+            b"base" => Tag::Base,
             b"script" => Tag::Script,
             b"noscript" => Tag::Noscript,
             b"template" => Tag::Template,
@@ -334,6 +336,7 @@ impl Tag {
                 | Tag::Hr
                 | Tag::Img
                 | Tag::Input
+                | Tag::Base
                 | Tag::Meta
                 | Tag::Link
                 | Tag::Col
@@ -410,6 +413,7 @@ impl Tag {
             Tag::Style => "STYLE",
             Tag::Link => "LINK",
             Tag::Meta => "META",
+            Tag::Base => "BASE",
             Tag::Script => "SCRIPT",
             Tag::Noscript => "NOSCRIPT",
             Tag::Template => "TEMPLATE",
