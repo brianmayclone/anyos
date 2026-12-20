@@ -33,7 +33,9 @@ def preview_details(log):
         return None
     label = os.getenv("ANYOS_VM_PREVIEW_LABEL")
     if label is not None:
-        group, separator, name = label.partition("/")
+        # Test runners use typographic separators between titles and run IDs.
+        # Keep the LAN metadata ASCII and validate both components as usual.
+        group, separator, name = label.replace("·", "-").partition("/")
         label = group.rstrip(" ") + separator + name.lstrip(" ")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}/[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}", label):
             return None

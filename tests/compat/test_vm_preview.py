@@ -31,6 +31,11 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL="Agent 3 / Steam WXE s6"),
                          {"group": "Agent 3", "name": "Steam WXE s6"})
 
+    def test_middle_dot_in_explicit_label(self):
+        label = "0 A.D./Windows · Acropolis Bay · gpu78"
+        self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL=label),
+                         {"group": "0 A.D.", "name": "Windows - Acropolis Bay - gpu78"})
+
     def test_disabled_wins(self):
         self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW="0", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis"))
 
