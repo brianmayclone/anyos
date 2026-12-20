@@ -249,5 +249,23 @@ static int test_wic_target(D2Object *factory) {
     if (D2_END(t,NULL,NULL) != 0x88982f0d || D2_DROP(lock)) return 0;
     D2_BEGIN(t);
     if (D2_DROP(t) || read(bitmap,NULL,12,24,pixels) || D2_DROP(bitmap)) return 0;
+
+    // The full 2048x2049 backing store exceeds a single compute grid.
+    // The clip spans only 128 rows and leaves neighboring pixels intact.
+    if (make(0x236, &wic) ||
+        D2_FN(wic,17,unsigned,unsigned,unsigned,const void *,unsigned,D2Object **)(
+            wic,2048,2049,pbgra,2,&bitmap) || D2_DROP(wic)) return 0;
+    props.type = 0;
+    if (target(factory,bitmap,&props,&t)) return 0;
+    static const float strip[] = {7,1920,135,2048};
+    D2_BEGIN(t);
+    D2_FN(t,45,void,const float *,unsigned)(t,strip,1);
+    D2_FN(t,47,void,const float *)(t,green);
+    D2_FN(t,46,void)(t);
+    int before[] = {6,1919,2,2}, after[] = {134,2047,2,2};
+    if (D2_END(t,NULL,NULL) || read(bitmap,before,8,16,pixels) ||
+        pixels[0] || pixels[1] || pixels[2] || pixels[3] != 0xff00ff00 ||
+        read(bitmap,after,8,16,pixels) || pixels[0] != 0xff00ff00 ||
+        pixels[1] || pixels[2] || pixels[3] || D2_DROP(t) || D2_DROP(bitmap)) return 0;
     return 1;
 }

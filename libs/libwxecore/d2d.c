@@ -777,27 +777,30 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
 // through EndDraw. Default targets can fall back to a complete CPU fill.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
-    if (t->require_gpu) {
-        // The compute ABI bounds each submission. Rebase the rectangle
-        // onto each strip and keep the original padded row stride.
+    int eligible = (!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 &&
+                   (r.r - r.l) * (r.b - r.t) >= 16384;
+    if (t->require_gpu || eligible) {
+        // Validate and transfer only the touched rows. Preserve the actual
+        // surface stride, including padding. Split tall targets at the grid
+        // byte limit and repaint the entire rectangle on software fallback.
         unsigned stride = (unsigned)t->pitch * 4;
-        int rows = (4u << 20) / stride;
-        for (int y = r.t; y < r.b; y += rows) {
+        int rows = stride ? (16u << 20) / stride : 0;
+        int y = r.t;
+        while (rows && y < r.b) {
             int height = r.b - y < rows ? r.b - y : rows;
-            Rect strip = {r.l, 0, r.r, height};
-            if (WxeGpuFill(t->pixels + y * t->pitch, stride, height, &strip, p) != 1) {
-                fail(t, LOST);
-                return;
-            }
+            Rect strip = {r.l,0,r.r,height};
+            if (WxeGpuFill(t->pixels + (size_t)y * t->pitch,stride,height,&strip,p) != 1)
+                break;
+            y += height;
         }
-        GFX_COUNT(GS_D2D_GPU);
-        return;
-    }
-    if ((!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
-        (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
-        WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1) {
-        GFX_COUNT(GS_D2D_GPU);
-        return;
+        if (y == r.b) {
+            GFX_COUNT(GS_D2D_GPU);
+            return;
+        }
+        if (t->require_gpu) {
+            fail(t, LOST);
+            return;
+        }
     }
     GFX_COUNT(GS_D2D_CPU);
     for (int y = r.t; y < r.b; ++y) {
