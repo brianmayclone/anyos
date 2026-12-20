@@ -19,8 +19,12 @@ REPORT = bytes.fromhex(Path(__file__).with_suffix('.hex').read_text())
 DEVICE = bytes([18, 1, 0, 2, 0, 0, 0, 64, 0xfe, 0xca, 4, 0, 0, 1, 0, 0, 0, 1])
 
 
-def serve(listener, send_motion, reject_mode, signed):
+def serve(listener, send_motion, reject_mode, signed, keyboard=False):
     report = REPORT
+    if keyboard:
+        report = bytes.fromhex("05 01 09 06 a1 01 85 03 05 07 19 e0 29 e7 15 00 25 01 "
+                               "75 01 95 08 81 02 95 01 75 08 81 01 95 06 75 08 15 00 "
+                               "25 65 05 07 19 00 29 65 81 00 c0")
     if signed:
         # Keep the original axis span but move zero into the middle.
         report = report.replace(bytes.fromhex("26 ff 0f"), bytes.fromhex("16 00 f8 26 ff 07"))
@@ -28,6 +32,8 @@ def serve(listener, send_motion, reject_mode, signed):
     config = bytes([9, 2, 34, 0, 1, 1, 0, 128, 50, 9, 4, 0, 0, 1, 3, 1, 2, 0]) + hid + bytes([
         7, 5, 129, 3, 16, 0, 8,
     ])
+    if keyboard:
+        config = config[:15] + bytes(2) + config[17:]
     # Private USB redirection socket. Only the emulated HID endpoint is used.
     with listener.accept()[0] as sock, sock.makefile('rb') as f:
         sock.settimeout(70)
@@ -46,6 +52,17 @@ def serve(listener, send_motion, reject_mode, signed):
             while not send_motion.wait(.1):
                 if finished.is_set():
                     return
+            if keyboard:
+                if not poll.wait(3):
+                    return
+                # A stray report ID must not type a prefix in the launcher.
+                sequence = [(2, 4)] + [(3, ord(k)-93) for k in "terminal"] + [(3, 40)]
+                for ident, (rid, key) in enumerate(sequence):
+                    # Unplug with Enter held so detach exercises the release path.
+                    for code in ((key,) if key == 40 else (key, 0)):
+                        send(103, pack('<BBH', 129, 0, 9) + bytes([rid,0,0,code]) + bytes(5), ident)
+                        time.sleep(.095)
+                return
             ready = fallback if reject_mode else precision
             if not (requested.wait(3) and ready.wait(3) and poll.wait(3)):
                 return
@@ -126,6 +143,8 @@ def serve(listener, send_motion, reject_mode, signed):
         finally:
             finished.set()
             thread.join(4)
+        if keyboard:
+            return True
         return requested.is_set() and (fallback if reject_mode else precision).is_set()
 
 
@@ -156,6 +175,17 @@ def run(args, work, send_motion):
             sock.connect(str(monitor))
             guest = Guest(proc, sock, log, False)
             guest.login(False, standard_user=True)
+            if args.keyboard:
+                assert b'registered Keyboard' in log.read_bytes()
+                guest.key("alt-r")
+                guest.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b")
+                time.sleep(.3)
+                send_motion.set()
+                guest.wait(rb"spawn: '/Applications/Terminal.app' -> T", 12)
+                guest.send('device_del pad')
+                guest.wait(rb'USB: removed device .*cafe:0004', 6)
+                print("PASS HID report keyboard typed terminal command and detached")
+                return
             registered = b'registered Mouse' if args.reject_mode else b'registered Touchpad'
             if registered not in log.read_bytes():
                 raise RuntimeError(f'missing registration marker {registered}')
@@ -186,6 +216,7 @@ def run(args, work, send_motion):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--keyboard', action='store_true', help='numbered report keyboard, no boot protocol')
     mode.add_argument('--signed', action='store_true', help='cross zero with signed coordinates')
     mode.add_argument('--reject-mode', action='store_true', help='stall SET_REPORT and require boot fallback')
     parser.add_argument('--disk', type=Path, required=True)
@@ -200,7 +231,7 @@ if __name__ == '__main__':
         listener.settimeout(10)
         trigger = threading.Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fixture = pool.submit(serve, listener, trigger, args.reject_mode, args.signed)
+            fixture = pool.submit(serve, listener, trigger, args.reject_mode, args.signed, args.keyboard)
             try:
                 run(args, Path(tmp), trigger)
             finally:

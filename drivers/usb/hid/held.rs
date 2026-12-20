@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Contributions of a single keyboard and a reference count across devices.
 #[derive(Default)]
-pub(super) struct Keyboard {
+pub(crate) struct Keyboard {
     keys: [u8; 6],
     modifiers: u8,
 }

@@ -1,4 +1,4 @@
-//! USB HID boot keyboards and mice plus descriptor-based pointers.
+//! USB HID boot and report keyboards, mice and descriptor-based pointers.
 //! Interrupt IN supplies reports. Only transfer sizes may be logged.
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 use crate::sync::spinlock::Spinlock;
@@ -10,13 +10,14 @@ use alloc::vec::Vec;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum HidType {
     Keyboard, // boot protocol=1, 8-byte reports
+    ReportKeyboard(keyboard::Report),
     Mouse,    // boot protocol=2, 3-4 byte relative reports
     Pointer,  // report protocol mouse, tablet or touchpad
 }
 
 use crate::drivers::input::pointer::{Kind, Pointer};
 
-fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize) -> Option<Pointer> {
+fn report_descriptor(dev: &UsbDevice, iface: &UsbInterface) -> Option<Vec<u8>> {
     let mut raw = dev.config_raw.as_slice();
     let mut selected = false;
     while !raw.is_empty() {
@@ -53,37 +54,49 @@ fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize) -> Option<P
             if desc.len() != len as usize {
                 return None;
             }
-            let layout = Pointer::parse(&desc)?;
-            if layout.bytes() > max {
-                return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
-            }
-            if let Some(id) = layout.mode_id {
-                let set_mode = SetupPacket {
-                    bm_request_type: 0x21,
-                    b_request: 9,
-                    w_value: 0x0300 | id as u16,
-                    w_index: iface.number as u16,
-                    w_length: 2,
-                };
-                let result = match dev.controller {
-                    ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
-                    ControllerType::Ohci => super::ohci::class_control_out(
-                        dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
-                    ),
-                    _ => Err("class control OUT unavailable"),
-                };
-                if result.is_err() {
-                    return Pointer::mouse(&desc).filter(|m| m.bytes() <= max);
-                }
-            }
-            return Some(layout);
+            return Some(desc);
         }
         raw = &raw[n..];
     }
     None
 }
 
+fn report_pointer(dev: &UsbDevice, iface: &UsbInterface, max: usize, desc: &[u8]) -> Option<Pointer> {
+    let layout = Pointer::parse(desc)?;
+    if layout.bytes() > max {
+        return Pointer::mouse(desc).filter(|m| m.bytes() <= max);
+    }
+    if let Some(id) = layout.mode_id {
+        let set_mode = SetupPacket {
+            bm_request_type: 0x21,
+            b_request: 9,
+            w_value: 0x0300 | id as u16,
+            w_index: iface.number as u16,
+            w_length: 2,
+        };
+        let result = match dev.controller {
+            ControllerType::Xhci => super::xhci::class_control_out(dev.address, &set_mode, &[id, 3]),
+            ControllerType::Ohci => super::ohci::class_control_out(
+                dev.address, dev.speed, dev.max_packet_size, &set_mode, &[id, 3],
+            ),
+            _ => Err("class control OUT unavailable"),
+        };
+        if result.is_err() {
+            return Pointer::mouse(desc).filter(|m| m.bytes() <= max);
+        }
+    }
+    Some(layout)
+}
+
+mod keyboard;
 mod held;
+pub(crate) use held::Keyboard as ExternalKeyboard;
+
+/// Share key ownership with other transports. Pass an all-zero report on detach.
+pub(crate) fn external_keyboard(state: &mut ExternalKeyboard, keys: &[u8]) {
+    HELD.lock().update(state, keys, emit_key);
+}
+
 static HELD: Spinlock<held::Held> = Spinlock::new(held::Held([0; 256]));
 
 struct HidDevice {
@@ -136,7 +149,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         (1, 2) if int_ep.max_packet_size >= 3 => {
             // A precision touchpad can advertise a boot mouse for firmware.
             // Retain boot protocol for conventional mice and failed upgrades.
-            pointer = report_pointer(dev, iface, int_ep.max_packet_size as usize)
+            pointer = report_descriptor(dev, iface)
+                .and_then(|desc| report_pointer(dev, iface, int_ep.max_packet_size as usize, &desc))
                 .filter(|p| p.kind == Kind::Touchpad);
             if pointer.is_some() {
                 HidType::Pointer
@@ -145,14 +159,16 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             }
         }
         (0, 0) => {
-            let Some(layout) = report_pointer(dev, iface, int_ep.max_packet_size as usize) else {
-                return false;
-            };
-            if layout.bytes() > usize::from(int_ep.max_packet_size) {
+            let Some(desc) = report_descriptor(dev, iface) else { return false };
+            let max = usize::from(int_ep.max_packet_size);
+            if let Some(keys) = keyboard::Report::parse(&desc, max) {
+                HidType::ReportKeyboard(keys)
+            } else if let Some(layout) = report_pointer(dev, iface, max, &desc) {
+                pointer = Some(layout);
+                HidType::Pointer
+            } else {
                 return false;
             }
-            pointer = Some(layout);
-            HidType::Pointer
         }
         _ => {
             crate::serial_verbose_println!(
@@ -165,7 +181,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     };
 
     let type_name = match hid_type {
-        HidType::Keyboard => "Keyboard",
+        HidType::Keyboard | HidType::ReportKeyboard(_) => "Keyboard",
         HidType::Mouse => "Mouse",
         HidType::Pointer if pointer.as_ref().is_some_and(|p| p.kind == Kind::Touchpad) => {
             "Touchpad"
@@ -256,7 +272,7 @@ pub(super) fn disconnect(dev: &UsbDevice) {
         if keep(d) {
             return true;
         }
-        if d.hid_type == HidType::Keyboard {
+        if matches!(d.hid_type, HidType::Keyboard | HidType::ReportKeyboard(_)) {
             HELD.lock().update(&mut d.keyboard, &[0; 8], emit_key);
         }
         false
@@ -346,6 +362,11 @@ pub fn poll_all() {
                 match dev.hid_type {
                     HidType::Keyboard if n >= 8 => {
                         HELD.lock().update(&mut dev.keyboard, &buf[..n], emit_key);
+                    }
+                    HidType::ReportKeyboard(layout) => {
+                        if let Some(keys) = layout.input(&buf[..n]) {
+                            HELD.lock().update(&mut dev.keyboard, keys, emit_key);
+                        }
                     }
                     HidType::Mouse => {
                         if n >= 3 {

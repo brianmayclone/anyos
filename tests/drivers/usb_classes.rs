@@ -421,3 +421,42 @@ fn ncm_limits_aggregation_and_preserves_input_order() {
         }
     }
 }
+
+#[path = "../../drivers/usb/hid/keyboard.rs"]
+mod keyboard;
+
+#[test]
+fn report_keyboard_rejects_truncation_wrong_ids_and_non_keyboards() {
+    let descriptor = [
+        5, 1, 9, 6, 0xa1, 1, 0x85, 3, 5, 7, 0x19, 224, 0x29, 231, 0x15, 0, 0x25, 1, 0x75, 1, 0x95,
+        8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 1, 0x95, 5, 0x75, 1, 5, 8, 0x19, 1, 0x29, 5, 0x91, 2,
+        0x95, 1, 0x75, 3, 0x91, 1, 0x95, 6, 0x75, 8, 0x15, 0, 0x25, 101, 5, 7, 0x19, 0, 0x29, 101,
+        0x81, 0, 0xc0,
+    ];
+    let k = keyboard::Report::parse(&descriptor, 9).unwrap();
+    let data = [3, 2, 0, 4, 0, 0, 0, 0, 0];
+    assert_eq!(k.input(&data), Some(&data[1..]));
+    assert_eq!(k.input(&data[..8]), None);
+    assert_eq!(k.input(&[4; 9]), None);
+    assert!(keyboard::Report::parse(&descriptor, 8).is_none());
+    for end in 0..descriptor.len() {
+        assert!(keyboard::Report::parse(&descriptor[..end], 9).is_none());
+    }
+    let plain = [&descriptor[..6], &descriptor[8..]].concat();
+    assert_eq!(
+        keyboard::Report::parse(&plain, 8)
+            .unwrap()
+            .input(&data[1..]),
+        Some(&data[1..])
+    );
+    for (offset, value) in [(3, 2), (7, 0), (9, 9), (11, 223), (19, 2), (23, 3)] {
+        let mut bad = descriptor;
+        bad[offset] = value;
+        assert!(keyboard::Report::parse(&bad, 9).is_none());
+    }
+    let mut composite = descriptor.to_vec();
+    composite.extend_from_slice(&[5, 12, 9, 1, 0xa1, 1, 0x85, 5, 0x81, 2, 0xc0]);
+    assert_eq!(keyboard::Report::parse(&composite, 9), Some(k));
+    composite[descriptor.len() + 7] = 3;
+    assert!(keyboard::Report::parse(&composite, 9).is_none());
+}
