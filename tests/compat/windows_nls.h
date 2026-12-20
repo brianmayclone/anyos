@@ -125,6 +125,26 @@ static void test_locale(void) {
         GetLocaleInfoEx(L"zh-TW", 0x70, units, 2) != 2 || units[0] != '2' || units[1] ||
         GetLocaleInfoEx(L"zz-ZZ", 0x70, units, 2) || GetLastError() != 87)
         ExitProcess(3170);
+    static const struct { const Unit *locale; unsigned field; const Unit *value; } patterns[] = {
+        {L"en-US", 0x79, L"h:mm tt"}, {L"en-GB", 0x79, L"HH:mm"},
+        {L"de-DE", 0x1003, L"HH:mm:ss"}, {L"de-DE", 0x1f, L"dd.MM.yyyy"},
+        {L"en-GB", 0x20, L"dd MMMM yyyy"}, {L"en-US", 0x1006, L"MMMM yyyy"},
+        {L"de-DE", 0x78, L"d. MMMM"}, {L"en-US", 0x2a, L"Monday"},
+        {L"de-DE", 0x37, L"So"}, {L"en-US", 0x60, L"Mo"},
+        {L"de-DE", 0x3a, L"März"}, {L"en-GB", 0x4f, L"Dec"},
+        {L"en-US", 0x100e, L""}, {L"de-DE", 0x100f, L""},
+    };
+    for (unsigned i = 0; i < sizeof patterns / sizeof *patterns; ++i) {
+        const Unit *locale = patterns[i].locale, *expected = patterns[i].value;
+        unsigned field = patterns[i].field;
+        int n = 1;
+        while (expected[n - 1]) ++n;
+        if (GetLocaleInfoEx(locale, field, NULL, 0) != n ||
+            (n > 1 && (GetLocaleInfoEx(locale, field, units, n - 1) || GetLastError() != 122)) ||
+            GetLocaleInfoEx(locale, field, units, n) != n)
+            ExitProcess(3180 + i);
+        for (int j = 0; j < n; ++j) if (units[j] != expected[j]) ExitProcess(3200 + i);
+    }
     units[4] = 0xcafe;
     if (!GetStringTypeA(0x407, 1, "A3 \xdf", 4, units) || !(units[0] & 1) || !(units[1] & 4) ||
         !(units[2] & 8) || !(units[3] & 2) || units[4] != 0xcafe ||

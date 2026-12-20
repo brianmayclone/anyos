@@ -485,6 +485,26 @@ int WIN(EnumSystemLocalesEx, 16)
 
 // A locale name is independent of the keyboard layout and the process ACP.
 // Only advertise regional formatting data for profiles we actually supply.
+#include "calendar.h"
+
+// Locale names and calendar names share their text but use different
+// field numbers. Both index weekdays from Monday and months from January.
+static u32 locale_calendar_field(u32 field) {
+    if (field >= 0x2a && field <= 0x37) return 7 + field - 0x2a;
+    if (field >= 0x38 && field <= 0x43) return 0x15 + field - 0x38;
+    if (field >= 0x44 && field <= 0x4f) return 0x22 + field - 0x44;
+    if (field >= 0x60 && field <= 0x66) return 0x31 + field - 0x60;
+    switch (field) {
+    case 0x1f: return 5;       // short date
+    case 0x20: return 6;       // long date
+    case 0x1006: return 0x2f;  // year and month
+    case 0x78: return 0x38;    // month and day
+    case 0x100e: return 0x21;  // month 13
+    case 0x100f: return 0x2e;  // abbreviated month 13
+    default: return 0;
+    }
+}
+
 static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     u16 name[6], number[12];
     if (cap < 0 || (cap && !out)) {
@@ -500,9 +520,26 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     int n = LCIDToLocaleName(id, name, 6, 0x08000000);
     if (!n)
         return 0;
+    u32 calendar = locale_calendar_field(field);
+    if (calendar) {
+        const u16 *pattern = calendar_text(id, calendar);
+        if (!pattern || numeric) goto invalid;
+        int len = 0;
+        while (pattern[len]) ++len;
+        return locale_copy(pattern, len, out, cap);
+    }
     const u16 *text = NULL;
     int value = -1;
     switch (field) {
+    case 0x79:   // LOCALE_SSHORTTIME
+    case 0x1003: // LOCALE_STIMEFORMAT
+        if (id == 0x409 || id == 9)
+            text = field == 0x79 ? L"h:mm tt" : L"h:mm:ss tt";
+        else if (id == 0x809 || id == 0x407 || id == 7 || id == 0x7f)
+            text = field == 0x79 ? L"HH:mm" : L"HH:mm:ss";
+        else
+            goto invalid;
+        break;
     case 1:
     case 9:
         value = id;
@@ -660,15 +697,6 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
             case 0x100d:
                 value = 0;
                 break;
-            case 0x1f:
-                text = L"M/d/yyyy";
-                break;
-            case 0x20:
-                text = L"dddd, MMMM d, yyyy";
-                break;
-            case 0x1003:
-                text = L"h:mm:ss tt";
-                break;
             case 0x100c:
                 value = 6;
                 break;
@@ -708,7 +736,6 @@ invalid:
     SetLastError(1004);
     return 0;
 }
-#include "calendar.h"
 int WIN(GetLocaleInfoEx, 16) GetLocaleInfoEx(const u16 *name, u32 type, u16 *out, int cap) {
     u32 id = LocaleNameToLCID(name, 0x08000000);
     return id ? locale_info(id, type, out, cap) : 0;
