@@ -99,6 +99,7 @@ api-ms-win-core-threadpool-l1-1-0.dll
 api-ms-win-core-util-l1-1-0.dll
 api-ms-win-core-libraryloader-l1-2-0.dll
 api-ms-win-core-heap-l1-1-0.dll
+api-ms-win-core-heap-obsolete-l1-1-0.dll
 api-ms-win-core-timezone-l1-1-0.dll
 api-ms-win-core-sysinfo-l1-2-1.dll
 api-ms-win-core-profile-l1-1-0.dll
@@ -2494,6 +2495,9 @@ api-ms-win-core-libraryloader-l1-2-0.dll!GetProcAddress=forward:kernelbase.dll!G
 api-ms-win-core-libraryloader-l1-2-0.dll!LoadLibraryW=forward:kernelbase.dll!LoadLibraryW
 api-ms-win-core-libraryloader-l1-2-0.dll!LoadLibraryExW=forward:kernelbase.dll!LoadLibraryExW
 api-ms-win-core-libraryloader-l1-2-0.dll!LoadLibraryExA=forward:kernelbase.dll!LoadLibraryExA
+api-ms-win-core-heap-obsolete-l1-1-0.dll!GlobalLock=forward:kernel32.dll!GlobalLock
+api-ms-win-core-heap-obsolete-l1-1-0.dll!GlobalUnlock=forward:kernel32.dll!GlobalUnlock
+api-ms-win-core-heap-obsolete-l1-1-0.dll!GlobalSize=forward:kernel32.dll!GlobalSize
 api-ms-win-core-heap-l1-1-0.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 api-ms-win-core-heap-l1-1-0.dll!HeapAlloc=forward:kernelbase.dll!HeapAlloc
 api-ms-win-core-heap-l1-1-0.dll!HeapSize=forward:kernelbase.dll!HeapSize
@@ -3170,6 +3174,7 @@ const BASE_DLLS: &[&str] = &[
     "combase.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
     "api-ms-win-core-winrt-error-l1-1-0.dll",
+    "api-ms-win-core-heap-obsolete-l1-1-0.dll",
     "api-ms-win-core-winrt-string-l1-1-0.dll",
     "api-ms-win-appmodel-runtime-l1-1-0.dll",
     "user32.dll",

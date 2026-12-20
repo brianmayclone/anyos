@@ -480,6 +480,21 @@ static int test_profile_integers(void) {
     return remove(path) && ok;
 }
 
+static __declspec(noinline) void test_obsolete_heap(void) {
+    uintptr_t heap = LoadLibraryA("api-ms-win-core-heap-obsolete-l1-1-0.dll");
+    if (!heap) ExitProcess(3420);
+    uintptr_t kernel = GetModuleHandleA("kernel32.dll");
+    void *(*alloc)(unsigned, size_t) = GetProcAddress(kernel, "GlobalAlloc");
+    void *(*drop)(void *) = GetProcAddress(kernel, "GlobalFree");
+    void *(*lock)(void *) = GetProcAddress(heap, "GlobalLock");
+    int (*unlock)(void *) = GetProcAddress(heap, "GlobalUnlock");
+    size_t (*size)(void *) = GetProcAddress(heap, "GlobalSize");
+    if (!alloc || !drop || !lock || !unlock || !size) ExitProcess(3421);
+    void *handle = alloc(0x42, 27);
+    if (!handle || !lock(handle) || size(handle) != 27 ||
+        unlock(handle) || GetLastError() || drop(handle)) ExitProcess(3422);
+}
+
 void test_runtime(void) {
     if (!test_profile_integers()) ExitProcess(2336);
     test_cpu_times();
@@ -626,6 +641,7 @@ void test_runtime(void) {
         bytes = sizeof entry;
         if (connections(entry, &bytes, &count) != 632) ExitProcess(3342);
     }
+    test_obsolete_heap();
     int winrt_error = test_winrt();
     if (winrt_error)
         ExitProcess(winrt_error);
