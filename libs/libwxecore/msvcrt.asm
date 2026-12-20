@@ -20,6 +20,57 @@ bits 64
     %pop
 %endmacro
 
+; Ordinary C nonlocal returns, using the Win64 256-byte _JUMP_BUFFER.
+; Frame is preserved for ABI consumers. There is no SEH unwind pass here.
+function _setjmp
+    mov [rcx],rdx
+    mov [rcx+8],rbx
+    lea rax,[rsp+8]
+    mov [rcx+16],rax
+    mov [rcx+24],rbp
+    mov [rcx+32],rsi
+    mov [rcx+40],rdi
+    mov [rcx+48],r12
+    mov [rcx+56],r13
+    mov [rcx+64],r14
+    mov [rcx+72],r15
+    mov rax,[rsp]
+    mov [rcx+80],rax
+    stmxcsr [rcx+88]
+    fnstcw [rcx+92]
+    mov word [rcx+94],0
+%assign i 6
+%rep 10
+    movdqu [rcx+i*16],xmm%+i
+%assign i i+1
+%endrep
+    xor eax,eax
+    ret
+endfunction
+
+function longjmp
+    mov eax,edx
+    cmp eax,1
+    adc eax,0
+    mov rbx,[rcx+8]
+    mov rbp,[rcx+24]
+    mov rsi,[rcx+32]
+    mov rdi,[rcx+40]
+    mov r12,[rcx+48]
+    mov r13,[rcx+56]
+    mov r14,[rcx+64]
+    mov r15,[rcx+72]
+    ldmxcsr [rcx+88]
+    fldcw [rcx+92]
+%assign i 6
+%rep 10
+    movdqu xmm%+i,[rcx+i*16]
+%assign i i+1
+%endrep
+    mov rsp,[rcx+16]
+    jmp [rcx+80]
+endfunction
+
 ; HRESULT zero would incorrectly tell applications that a COM interface
 ; was returned. Clear the output and fail before they dereference it.
 function CoCreateInstance

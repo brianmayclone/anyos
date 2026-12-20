@@ -8,7 +8,29 @@ static int descending(const void *key, const void *item) {
     return *(const int *)item - *(const int *)key;
 }
 
+static __declspec(noinline) void jump_nested(void (*restore)(void *, int), void *buf, int code) {
+    restore(buf, code);
+}
+
 static int test_legacy_msvcrt(HANDLE lib) {
+    int (*save)(void *, void *) = GetProcAddress(lib, "_setjmp");
+    void (*restore)(void *, int) = GetProcAddress(lib, "longjmp");
+    if (!save || !restore) return 0;
+    __declspec(align(16)) uintptr_t env[33];
+    env[32] = 123;
+    volatile int step = 0;
+    int result = save(env, env);
+    if (!step && !result) {
+        step = 1;
+        jump_nested(restore, env, 0);
+        return 0;
+    }
+    if (step == 1 && result == 1) {
+        step = 2;
+        restore(env, -7);
+        return 0;
+    }
+    if (step != 2 || result != -7 || env[0] != (uintptr_t)env || env[32] != 123) return 0;
     void *(*resize)(void *, size_t, size_t) = GetProcAddress(lib, "_aligned_realloc");
     void (*sort)(void *, size_t, size_t, int (*)(void *, const void *, const void *), void *) =
         GetProcAddress(lib, "qsort_s");

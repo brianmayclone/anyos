@@ -541,6 +541,8 @@ msvcrt.dll!_wtof=crt:leaf
 msvcrt.dll!memcpy=ucrt:memcpy
 msvcrt.dll!memmove=ucrt:memmove
 msvcrt.dll!memcmp=ucrt:memcmp
+msvcrt.dll!_setjmp=crt:leaf
+msvcrt.dll!longjmp=crt:leaf
 msvcrt.dll!memchr=crt:leaf
 msvcrt.dll!memset=ucrt:memset
 # Direct2D software targets use the native WXE GDI surfaces.
