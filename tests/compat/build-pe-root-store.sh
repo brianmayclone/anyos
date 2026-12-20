@@ -5,6 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 GetLastError@0 >"$tmp/kernel.def"
 printf '%s\n' 'LIBRARY CRYPT32.dll' EXPORTS CertOpenStore@20 CertCloseStore@8 \
+    CertCreateCertificateContext@12 CertAddEncodedCertificateToStore@24 CertAddCertificateContextToStore@16 \
     CertEnumCertificatesInStore@8 CertDuplicateCertificateContext@4 CertFreeCertificateContext@4 >"$tmp/crypt.def"
 for target in i686 x86_64; do
     arch=i386

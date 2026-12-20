@@ -6,13 +6,15 @@ static const Bytes root_certificates[] = {
 };
 extern int wxe_certificate_time(Bytes *, AuthTime *);
 
-static int root_metadata(Bytes bytes, AuthCertificate *cert) {
-    Bytes outer, tbs, version, v, validity, extensions;
+static int certificate_metadata(Bytes bytes, AuthCertificate *cert) {
+    Bytes outer, tbs, version, v, validity, extensions, signature;
     cert->encoded = bytes;
     return der(&bytes, 0x30, &outer, NULL) && !bytes.n &&
-           der(&outer, 0x30, &tbs, NULL) && der(&tbs, 0xa0, &version, NULL) &&
+           der(&outer, 0x30, &tbs, NULL) && algorithm(&outer, NULL) &&
+           der(&outer, 3, &signature, NULL) && signature.n >= 2 && !*signature.p && !outer.n &&
+           der(&tbs, 0xa0, &version, NULL) &&
            der(&version, 2, &v, NULL) && v.n == 1 && *v.p == 2 &&
-           serial_number(&tbs, &cert->serial) && der(&tbs, 0x30, &cert->algorithm, NULL) &&
+           serial_number(&tbs, &cert->serial) && algorithm(&tbs, &cert->algorithm) &&
            der(&tbs, 0x30, NULL, &cert->issuer) && der(&tbs, 0x30, &validity, NULL) &&
            wxe_certificate_time(&validity, &cert->start) &&
            wxe_certificate_time(&validity, &cert->end) && !validity.n &&
@@ -24,6 +26,14 @@ static int root_metadata(Bytes bytes, AuthCertificate *cert) {
 uintptr_t WIN(CertOpenStore, 20)
 CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, const void *name) {
     (void)encoding;
+    if (provider == 2) { // CERT_STORE_PROV_MEMORY
+        if (crypt || name || (flags & ~0x2001u)) return error(50);
+        Object *obj = malloc(sizeof *obj);
+        if (!obj) return error(NO_MEMORY);
+        obj->bytes = NULL;
+        uintptr_t handle;
+        return publish(obj, &handle, NULL, 2) ? handle : 0;
+    }
     // CERT_STORE_PROV_SYSTEM_A/W, CURRENT_USER and LOCAL_MACHINE.
     u32 location = flags >> 16;
     if ((provider != 9 && provider != 10) || !name || crypt ||
@@ -38,24 +48,24 @@ CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, cons
     if (!obj) return error(NO_MEMORY);
     obj->bytes = NULL;
     uintptr_t store;
-    return publish(obj, &store, NULL) ? store : 0;
+    return publish(obj, &store, NULL, 10) ? store : 0;
 }
 
-typedef struct RootContext {
+typedef struct StoreContext {
     WxeCertContext value;
-    struct RootContext *next;
+    struct StoreContext *next;
     uintptr_t owner;
     u32 index, refs;
-} RootContext;
-static RootContext *root_contexts;
+} StoreContext;
+static StoreContext *contexts;
 
 // Do not dereference an unrecognized pointer. Contexts own their DER and
 // CERT_INFO allocations independently of the lifetime of the store handle.
 static int context_ref(const WxeCertContext *value, int add, uintptr_t owner, u32 *index) {
     lock();
-    RootContext **slot = &root_contexts;
+    StoreContext **slot = &contexts;
     while (*slot && &(*slot)->value != value) slot = &(*slot)->next;
-    RootContext *c = *slot;
+    StoreContext *c = *slot;
     if (!c || (add && c->refs == UINT32_MAX)) {
         unlock();
         return error(BAD_ARGUMENT);
@@ -75,34 +85,20 @@ int WIN(CertFreeCertificateContext, 4) CertFreeCertificateContext(const WxeCertC
     return !value || context_ref(value, 0, 0, NULL);
 }
 
-typedef const WxeCertContext *RootPointer;
-RootPointer WIN(CertDuplicateCertificateContext, 4)
+typedef const WxeCertContext *ContextPointer;
+ContextPointer WIN(CertDuplicateCertificateContext, 4)
 CertDuplicateCertificateContext(const WxeCertContext *value) {
     return value && context_ref(value, 1, 0, NULL) ? value : NULL;
 }
 
-RootPointer WIN(CertEnumCertificatesInStore, 8)
-CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
-    u32 index = 0;
-    if (previous && !context_ref(previous, 0, handle, &index)) return NULL;
-    Object *store = acquire(handle, 1, 0);
-    if (!store) {
-        error(INVALID_HANDLE);
-        return NULL;
-    }
-    int roots = store->roots;
-    drop(store);
-    if (!roots || index >= sizeof root_certificates / sizeof root_certificates[0]) {
-        error(roots ? 0x80092004u : 50); // CRYPT_E_NOT_FOUND
-        return NULL;
-    }
+static StoreContext *new_context(Bytes data) {
     AuthCertificate cert;
     Buffer b = {NULL, 0};
-    if (!root_metadata(root_certificates[index], &cert) || !put_certificate(&b, NULL, &cert)) {
+    if (!certificate_metadata(data, &cert) || !put_certificate(&b, NULL, &cert)) {
         error(BAD_MSG);
         return NULL;
     }
-    RootContext *c = malloc(sizeof *c + b.used);
+    StoreContext *c = malloc(sizeof *c + b.used);
     if (!c) {
         error(NO_MEMORY);
         return NULL;
@@ -114,13 +110,119 @@ CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
         error(BAD_MSG);
         return NULL;
     }
+    return c;
+}
+
+static ContextPointer expose(StoreContext *c, uintptr_t handle, u32 index) {
     c->value.store = (const void *)handle;
     c->owner = handle;
     c->index = index;
     c->refs = 1;
     lock();
-    c->next = root_contexts;
-    root_contexts = c;
+    c->next = contexts;
+    contexts = c;
     unlock();
     return &c->value;
+}
+
+ContextPointer WIN(CertEnumCertificatesInStore, 8)
+CertEnumCertificatesInStore(uintptr_t handle, const WxeCertContext *previous) {
+    u32 index = 0;
+    if (previous && !context_ref(previous, 0, handle, &index)) return NULL;
+    Object *store = acquire(handle, 1, 0);
+    if (!store) {
+        error(INVALID_HANDLE);
+        return NULL;
+    }
+    Bytes data = {0};
+    u32 provider = store->provider;
+    if (provider == 10 && index < sizeof root_certificates / sizeof root_certificates[0])
+        data = root_certificates[index];
+    if (provider == 2) {
+        lock();
+        if (index < store->count)
+            data = (Bytes){store->entries[index].data, store->entries[index].count};
+        unlock();
+    }
+    StoreContext *c = data.p ? new_context(data) : NULL;
+    drop(store);
+    if (!data.p) error(provider ? 0x80092004u : 50); // CRYPT_E_NOT_FOUND
+    return c ? expose(c, handle, index) : NULL;
+}
+
+// The decoder and both marshalling passes operate on a private snapshot.
+// Memory stores hold untrusted inputs separately from the TLS anchors.
+static StoreContext *copy_context(u32 encoding, const u8 *data, u32 bytes, u8 **copy) {
+    if ((encoding & 0xffff) != 1 || !data || !bytes || bytes > 65536) {
+        error(BAD_ARGUMENT);
+        return NULL;
+    }
+    *copy = malloc(bytes);
+    if (!*copy) {
+        error(NO_MEMORY);
+        return NULL;
+    }
+    memcpy(*copy, data, bytes);
+    StoreContext *c = new_context((Bytes){*copy, bytes});
+    if (!c) free(*copy);
+    return c;
+}
+
+ContextPointer WIN(CertCreateCertificateContext, 12)
+CertCreateCertificateContext(u32 encoding, const u8 *data, u32 bytes) {
+    u8 *copy;
+    StoreContext *c = copy_context(encoding, data, bytes, &copy);
+    if (!c) return NULL;
+    free(copy);
+    return expose(c, 0, 0);
+}
+
+int WIN(CertAddEncodedCertificateToStore, 24)
+CertAddEncodedCertificateToStore(uintptr_t handle, u32 encoding, const u8 *data, u32 bytes,
+                                 u32 disposition, ContextPointer *out) {
+    if (out) *out = NULL;
+    if (disposition != 1 && disposition != 2 && disposition != 4) return error(50);
+    Object *store = acquire(handle, 1, 0);
+    if (!store) return error(INVALID_HANDLE);
+    if (store->provider != 2) {
+        drop(store);
+        return error(5);
+    }
+    u8 *copy;
+    StoreContext *c = copy_context(encoding, data, bytes, &copy);
+    if (!c) {
+        drop(store);
+        return 0;
+    }
+    lock();
+    u32 index = store->count;
+    if (disposition != 4) {
+        for (u32 i = 0; i < store->count; ++i) {
+            Blob b = store->entries[i];
+            if (b.count == bytes && !__builtin_memcmp(b.data, copy, bytes)) {
+                index = i;
+                break;
+            }
+        }
+    }
+    u32 code = 0;
+    if (index < store->count) {
+        if (disposition == 1) code = 0x80092005u; // CRYPT_E_EXISTS
+    } else if (index >= 32) code = NO_MEMORY;
+    else {
+        store->entries[store->count++] = (Blob){bytes, copy};
+        copy = NULL;
+    }
+    unlock();
+    drop(store);
+    free(copy);
+    if (out && !code) *out = expose(c, handle, index);
+    else free(c);
+    return code ? error(code) : 1;
+}
+
+int WIN(CertAddCertificateContextToStore, 16)
+CertAddCertificateContextToStore(uintptr_t handle, ContextPointer c, u32 disposition, ContextPointer *out) {
+    if (!c) return error(BAD_ARGUMENT);
+    return CertAddEncodedCertificateToStore(handle, c->encoding, c->encoded, c->size, disposition, out);
 }
