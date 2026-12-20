@@ -941,8 +941,10 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
 #define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
-COUNT_MISSING(no_path, GS_GEOMETRY, absent, (void *s, void **out), s, out)
-ONE(no_shape, GS_GEOMETRY)
+COUNT_MISSING(no_path, GS_GEOMETRY_PATH, absent, (void *s, void **out), s, out)
+ONE(no_rect, GS_GEOMETRY_RECT)
+ONE(no_round, GS_GEOMETRY_ROUNDED)
+ONE(no_ellipse, GS_GEOMETRY_ELLIPSE)
 THREE(no_stroke, GS_STROKE)
 THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
 THREE(no_image_brush, GS_BRUSH_IMAGE)
@@ -1046,7 +1048,7 @@ static const void *const device_methods[] = {
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    MISSING(no_shape, absent1), MISSING(no_shape, absent1), MISSING(no_shape, absent1),
+    MISSING(no_rect, absent1), MISSING(no_round, absent1), MISSING(no_ellipse, absent1),
     MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), MISSING(no_path, absent), MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
@@ -1158,7 +1160,9 @@ static Hr shared_bitmap(Target *t, const Guid *iid, void *data, const BitmapDesc
             props.format = desc->format;
             props.dpi = desc->dpi;
         }
-        return context_bitmap(t,data,&props,out);
+        Hr hr = context_bitmap(t,data,&props,out);
+        if (!hr) GFX_COUNT(GS_SHARED_CREATED);
+        return hr;
     }
     if (!same(iid,&bitmap_id) && !same(iid,&bitmap1_id)) return absent(t,(void **)out);
     Target *src = data;
@@ -1178,6 +1182,7 @@ static Hr shared_bitmap(Target *t, const Guid *iid, void *data, const BitmapDesc
     image->options = src->options;
     image->device = t->device;
     retain(&image->device->base);
+    GFX_COUNT(GS_SHARED_CREATED);
     return 0;
 }
 static void context_device(Target *t, Device **out) {

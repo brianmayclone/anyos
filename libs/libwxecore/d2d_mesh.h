@@ -115,6 +115,7 @@ static void fill_mesh(Target *t, Mesh *mesh, Brush *brush) {
     }
     if (!mesh->closed || !t->aa) { fail(t,WRONG_STATE); return; }
     if (mesh->error) { fail(t,mesh->error); return; }
+    GFX_COUNT(GS_MESH_FILL);
     Pixel color = pack(brush->color,brush->props.opacity,0);
     Point dpi = drawing_dpi(t);
     for (unsigned i = 0; i < mesh->count; ++i) {

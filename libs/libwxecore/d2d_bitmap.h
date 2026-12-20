@@ -309,8 +309,10 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         fail(t, BAD_NUMBER);
         return;
     }
-    if (dst.r <= dst.l || dst.b <= dst.t || src.r <= src.l || src.b <= src.t || opacity <= 0)
+    if (dst.r <= dst.l || dst.b <= dst.t || src.r <= src.l || src.b <= src.t || opacity <= 0) {
+        GFX_COUNT(GS_EMPTY_IMAGE);
         return;
+    }
     Rect r = bounds(t, dst);
     Matrix m = t->matrix;
     float det = m.a * m.d - m.b * m.c;
@@ -320,7 +322,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     int unbounded = composite == 2 || composite == 3 || composite == 4 ||
                     composite == 7 || composite == 10;
     if (unbounded) r = t->clip[t->depth];
-    if (r.l >= r.r || r.t >= r.b) return;
+    if (r.l >= r.r || r.t >= r.b) { GFX_COUNT(GS_CLIPPED_IMAGE); return; }
     MappedRect map;
     if (!flood) {
         Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :

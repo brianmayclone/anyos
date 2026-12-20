@@ -274,7 +274,7 @@ static Hr make_effect(Factory *f, Device *device, Point dpi, const Guid *id, Eff
     if (!id) return BAD_ARG;
     const FxClass *type = builtin_class(id);
     Registration *r = type ? NULL : find_registration(f,id);
-    if (!type && !r) return FX_NOT_REGISTERED;
+    if (!type && !r) { GFX_COUNT(GS_EFFECT_MISSING); return FX_NOT_REGISTERED; }
     unsigned count = type ? type->count : r->count;
     Effect *e = create(f,fx_methods,sizeof *e + count * sizeof(FxValue));
     if (!e) { if (r) drop_registration(r); return NO_MEMORY; }
@@ -291,7 +291,7 @@ static Hr make_effect(Factory *f, Device *device, Point dpi, const Guid *id, Eff
                 e->values[i].bytes[j] = type->defaults[i].value.bytes[j];
     } else if (device) {
         Hr hr = initialize_effect(e,dpi);
-        if (hr) { fx_release(e); return hr; }
+        if (hr) { GFX_COUNT(GS_EFFECT_INIT_FAILED); fx_release(e); return hr; }
     }
     *out = e;
     return 0;
