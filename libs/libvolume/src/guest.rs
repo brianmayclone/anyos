@@ -1,11 +1,58 @@
 //! anyOS adapter. Never treat a physical disk number as a block device ID.
 use super::*;
-use anyos_std::{fs, process, sys};
+use anyos_std::{fs, ipc, process, sys};
 use table::{Edit, Table};
 
 const CHANGED: &str = "The device changed. Refresh and try again.";
 const LIVE: &str = "Unmount every volume on this disk before editing.";
 const RESCAN: &str = "Saved. Disk rescan failed. Reboot before using this disk.";
+
+/// Run a partition formatter and return its diagnostic to Disk Utility or Setup.
+pub fn run_formatter(fs: &str, device_id: u32, label: &str) -> core::result::Result<(), String> {
+    let path = match fs {
+        "exfat" => "/System/sbin/mkfs.exfat",
+        "corefs" => "/System/sbin/mkfs.corefs",
+        _ => return Err(String::from("Unknown filesystem.")),
+    };
+    let pipe = ipc::pipe_create(&format!("mkfs-{}", process::getpid()));
+    if pipe == 0 || pipe == u32::MAX {
+        return Err(String::from("Could not open formatter output."));
+    }
+    let args = format!("{path} --device {device_id} --label {label}");
+    let tid = process::spawn_piped(path, &args, pipe);
+    if tid == 0 || tid == u32::MAX {
+        ipc::pipe_close(pipe);
+        return Err(format!("Could not start mkfs.{fs}."));
+    }
+
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 512];
+    let status = loop {
+        let status = process::try_waitpid(tid);
+        loop {
+            let n = ipc::pipe_read(pipe, &mut buffer) as usize;
+            if n == 0 || n > buffer.len() {
+                break;
+            }
+            output.extend_from_slice(&buffer[..n]);
+            if output.len() > 2048 {
+                output.drain(..output.len() - 2048);
+            }
+        }
+        if status != process::STILL_RUNNING && status != process::STOPPED {
+            break status;
+        }
+        process::sleep(20);
+    };
+    ipc::pipe_close(pipe);
+    if status == 0 {
+        return Ok(());
+    }
+    let output = String::from_utf8_lossy(&output);
+    Err(output.lines().rev().find(|line| line.starts_with("mkfs."))
+        .map(String::from)
+        .unwrap_or_else(|| format!("mkfs.{fs} exited with status {status}.")))
+}
 
 pub fn inventory() -> Result<Vec<Device>> {
     let mut records = vec![0; RECORD * MAX_DEVICES];

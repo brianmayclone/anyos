@@ -255,7 +255,7 @@ pub fn install_worker() {
                 let part_id = match format_target(reviewed) {
                     Ok(id) => id,
                     Err(message) => {
-                        fail(message);
+                        fail(&message);
                         return;
                     }
                 };
@@ -522,7 +522,11 @@ fn installed_files_exist(prefix: &str) -> bool {
 
 static TARGET_MOUNTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 fn mount_target(id: u32) -> bool {
-    let mounted = fs::mount("/mnt/target", &format!("{}", id), FS_TYPE_EXFAT) == 0;
+    let result = fs::mount("/mnt/target", &format!("{}", id), FS_TYPE_EXFAT);
+    let mounted = result == 0;
+    if !mounted {
+        log(&format!("  Mount exFAT dev={} failed (status {})", id, result));
+    }
     TARGET_MOUNTED.store(mounted, Ordering::Release);
     mounted
 }
@@ -546,14 +550,14 @@ fn install_efi(
     libvolume::table::installer::prepare_install(&raw, dest, esp, ids)?.apply(&mut raw)
 }
 
-fn format_target(d: &crate::target::DiskEntry) -> Result<u32, &'static str> {
+fn format_target(d: &crate::target::DiskEntry) -> Result<u32, String> {
     let dual = d.supports_corefs() && SYSTEM_FS.load(Ordering::Acquire) == SYSTEM_FS_COREFS;
     let (id, extra) = if d.partition_index.is_some() {
         (d.device_id, None)
     } else {
         fs::sync();
         if sys::partition_rescan(d.disk_id as u32) == u32::MAX {
-            return Err("Could not read the new partition table.");
+            return Err(String::from("Could not read the new partition table."));
         }
         let parts = devices();
         if let Some(dest) = d.efi {
@@ -599,17 +603,11 @@ fn format_target(d: &crate::target::DiskEntry) -> Result<u32, &'static str> {
             (id, extra)
         }
     };
-    let run = |path: &str, id: u8, label: &str| {
-        let tid = process::spawn(path, &format!("{} --device {} --label {}", path, id, label));
-        tid != u32::MAX && process::waitpid(tid) == 0
-    };
-    if !run("/System/sbin/mkfs.exfat", id, "anyOS") {
-        return Err("Could not format the system partition.");
-    }
+    log(&format!("  Formatting exFAT dev={}", id));
+    libvolume::guest::run_formatter("exfat", id as u32, "anyOS")?;
     if let Some(extra) = extra {
-        if !run("/System/sbin/mkfs.corefs", extra, "system") {
-            return Err("Could not format the CoreFS partition.");
-        }
+        log(&format!("  Formatting CoreFS dev={}", extra));
+        libvolume::guest::run_formatter("corefs", extra as u32, "system")?;
     }
     fs::sync();
     Ok(id as u32)
