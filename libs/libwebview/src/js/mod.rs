@@ -2554,6 +2554,9 @@ impl JsRuntime {
             "structuredClone",
             "DOMParser",
             "performance",
+            "PerformanceEntry",
+            "PerformanceResourceTiming",
+            "PerformanceNavigationTiming",
             "history",
             "location",
             "localStorage",
@@ -5635,6 +5638,35 @@ mod tests {
                 JsValue::Bool(true)
             ),
             "browser global functions were not visible through window/globalThis"
+        );
+    }
+
+    #[test]
+    fn navigation_timing_entries_have_their_own_interface_chain() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let script = r#"
+            const nav = performance.getEntriesByType("navigation")[0];
+            const mark = performance.mark("m");
+            const measurement = performance.measure("elapsed", "m");
+            const seq = [
+                nav instanceof PerformanceNavigationTiming,
+                nav instanceof PerformanceResourceTiming,
+                nav instanceof PerformanceEntry,
+                nav.constructor === PerformanceNavigationTiming,
+                nav.initiatorType === "navigation",
+                nav.name === document.URL,
+                mark instanceof PerformanceEntry,
+                measurement instanceof PerformanceEntry,
+                !(mark instanceof PerformanceResourceTiming)
+            ];
+            try { new PerformanceNavigationTiming(); } catch (e) { seq.push(e instanceof TypeError); }
+            globalThis.observed = seq.join(",");
+        "#;
+        runtime.execute_script_sources(&dom, "https://example.test/one", &[script.to_string()]);
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true,true,true,true,true,true,true,true,true,true"
         );
     }
 

@@ -485,7 +485,23 @@ pub fn make_window(
 
     // Performance (W3C Performance Timeline §4).
     let perf = JsValue::new_object();
-    let navigation_entry = make_navigation_timing_entry(viewport_w, viewport_h);
+    let mut parent = None;
+    for name in ["PerformanceEntry", "PerformanceResourceTiming", "PerformanceNavigationTiming"] {
+        let ctor = make_native_constructor(vm, name, illegal_constructor, parent.take());
+        if let JsValue::Function(func) = &ctor {
+            parent = func.borrow().prototype.clone();
+        }
+        if name == "PerformanceEntry" {
+            if let Some(proto) = &parent {
+                perf.set_hidden_property("\0entryPrototype".into(), JsValue::Object(proto.clone()));
+            }
+        }
+        obj.set(name.into(), ctor);
+    }
+    let navigation_entry = make_navigation_timing_entry(document.get_property("URL").to_js_string());
+    if let JsValue::Object(entry) = &navigation_entry {
+        entry.borrow_mut().prototype = parent;
+    }
     perf.set_hidden_property(
         String::from("__surfPerformanceEntries"),
         JsValue::new_array(vec![navigation_entry]),
@@ -518,7 +534,7 @@ pub fn make_window(
         "loadEventStart",
         "loadEventEnd",
     ] {
-        timing.set_property(String::from(key), JsValue::Number(1.0));
+        timing.set_property(String::from(key), JsValue::Number(0.0));
     }
     perf.set_property(String::from("timing"), timing);
     let navigation = JsValue::new_object();
@@ -3406,17 +3422,11 @@ fn performance_entry(name: String, entry_type: &str, start_time: f64, duration: 
     entry
 }
 
-fn make_navigation_timing_entry(viewport_w: u32, viewport_h: u32) -> JsValue {
-    let entry = performance_entry(
-        String::from("document"),
-        "navigation",
-        0.0,
-        anyos_std::sys::uptime_ms() as f64,
-    );
-    entry.set_property(
-        String::from("initiatorType"),
-        JsValue::String(String::new()),
-    );
+fn make_navigation_timing_entry(url: String) -> JsValue {
+    // The bridge currently receives no main-resource phase measurements.
+    // Do not report guest uptime as load duration or assume HTTP/2.
+    let entry = performance_entry(url, "navigation", 0.0, 0.0);
+    entry.set_property("initiatorType".into(), JsValue::String("navigation".into()));
     entry.set_property(
         String::from("type"),
         JsValue::String(String::from("navigate")),
@@ -3430,43 +3440,40 @@ fn make_navigation_timing_entry(viewport_w: u32, viewport_h: u32) -> JsValue {
     entry.set_property(String::from("connectEnd"), JsValue::Number(0.0));
     entry.set_property(String::from("secureConnectionStart"), JsValue::Number(0.0));
     entry.set_property(String::from("requestStart"), JsValue::Number(0.0));
-    entry.set_property(String::from("responseStart"), JsValue::Number(1.0));
-    entry.set_property(String::from("responseEnd"), JsValue::Number(1.0));
-    entry.set_property(String::from("domInteractive"), JsValue::Number(1.0));
+    entry.set_property(String::from("responseStart"), JsValue::Number(0.0));
+    entry.set_property(String::from("responseEnd"), JsValue::Number(0.0));
+    entry.set_property(String::from("domInteractive"), JsValue::Number(0.0));
     entry.set_property(
         String::from("domContentLoadedEventStart"),
-        JsValue::Number(1.0),
+        JsValue::Number(0.0),
     );
     entry.set_property(
         String::from("domContentLoadedEventEnd"),
-        JsValue::Number(1.0),
+        JsValue::Number(0.0),
     );
-    entry.set_property(String::from("domComplete"), JsValue::Number(1.0));
-    entry.set_property(String::from("loadEventStart"), JsValue::Number(1.0));
-    entry.set_property(String::from("loadEventEnd"), JsValue::Number(1.0));
+    entry.set_property(String::from("domComplete"), JsValue::Number(0.0));
+    entry.set_property(String::from("loadEventStart"), JsValue::Number(0.0));
+    entry.set_property(String::from("loadEventEnd"), JsValue::Number(0.0));
     entry.set_property(String::from("transferSize"), JsValue::Number(0.0));
     entry.set_property(String::from("encodedBodySize"), JsValue::Number(0.0));
     entry.set_property(String::from("decodedBodySize"), JsValue::Number(0.0));
     entry.set_property(
         String::from("nextHopProtocol"),
-        JsValue::String(String::from("h2")),
+        JsValue::String(String::new()),
     );
     entry.set_property(
         String::from("renderBlockingStatus"),
         JsValue::String(String::from("blocking")),
     );
-    entry.set_property(
-        String::from("__viewportWidth"),
-        JsValue::Number(viewport_w as f64),
-    );
-    entry.set_property(
-        String::from("__viewportHeight"),
-        JsValue::Number(viewport_h as f64),
-    );
     entry
 }
 
 fn push_performance_entry(perf: &JsValue, entry: JsValue) {
+    if let (JsValue::Object(value), JsValue::Object(proto)) =
+        (&entry, perf.get_property("\0entryPrototype"))
+    {
+        value.borrow_mut().prototype = Some(proto);
+    }
     let entries = performance_entries(perf);
     if let JsValue::Array(arr) = entries {
         arr.borrow_mut().push(entry);
