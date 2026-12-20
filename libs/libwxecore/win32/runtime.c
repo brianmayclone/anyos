@@ -252,6 +252,16 @@ int WIN(IsWow64Process, 8) IsWow64Process(u32 handle, int *out) {
     *out = 1;
     return 1;
 }
+int WIN(IsWow64Process2, 12) IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
+    int wow;
+    if (!IsWow64Process(process, machine ? &wow : NULL))
+        return 0;
+    *machine = wow ? 0x014c : 0;
+    if (native)
+        *native = 0x8664;
+    return 1;
+}
+
 CRT void *malloc(size_t n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
 CRT void free(void *p) { wxe_call(0x201, U(p), 0, 0, 0); }
 // Classic i386 MSVCRT exports the scalar and vector C++ allocation

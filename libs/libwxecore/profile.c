@@ -84,6 +84,16 @@ EXPORT int IsWow64Process(uintptr_t process, int *wow64) {
   return 1;
 }
 
+EXPORT int IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
+  int wow;
+  if (!IsWow64Process(process, machine ? &wow : NULL))
+    return 0;
+  *machine = wow ? 0x014c : 0;
+  if (native)
+    *native = 0x8664;
+  return 1;
+}
+
 // Use the WXE loader including its TLS and DllMain callbacks. Do not treat
 // unsupported data-file or resource mappings as executable code.
 EXPORT uintptr_t LoadLibraryExA(const char *name, uintptr_t file, unsigned flags) {

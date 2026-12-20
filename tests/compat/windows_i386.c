@@ -2037,6 +2037,15 @@ int mainCRTStartup(void) {
     if (!test_thread_yield() || !test_thread_power()) return 245;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
+    int (__stdcall *wow2)(u32, uint16_t *, uint16_t *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process2");
+    uint16_t process_machine = 1, native_machine = 0;
+    if (!wow2 || !wow2(~0u, &process_machine, &native_machine) ||
+        process_machine != 0x14c || native_machine != 0x8664 ||
+        !wow2(~0u, &process_machine, NULL) ||
+        wow2(~0u, NULL, NULL) || GetLastError() != 87 ||
+        wow2(0, &process_machine, &native_machine) || GetLastError() != 6)
+        return 212;
     int wow = 0;
     if (!IsWow64Process(~0u, &wow) || !wow || !IsProcessorFeaturePresent(10))
         return 4;

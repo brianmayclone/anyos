@@ -764,6 +764,15 @@ void test_runtime(void) {
 
     if (!IsProcessorFeaturePresent(10) || IsProcessorFeaturePresent(~0u))
         ExitProcess(64);
+    int (*wow2)(uintptr_t, uint16_t *, uint16_t *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process2");
+    uint16_t process_machine = 1, native_machine = 0;
+    if (!wow2 || !wow2(GetCurrentProcess(), &process_machine, &native_machine) ||
+        process_machine != 0 || native_machine != 0x8664 ||
+        !wow2(GetCurrentProcess(), &process_machine, NULL) ||
+        wow2(GetCurrentProcess(), NULL, NULL) || GetLastError() != 87 ||
+        wow2(0, &process_machine, &native_machine) || GetLastError() != 6)
+        ExitProcess(629);
     int wow = 1;
     unsigned version[71];
     version[0] = 4;
