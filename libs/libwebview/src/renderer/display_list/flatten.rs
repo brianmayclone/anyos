@@ -420,43 +420,38 @@ impl DisplayList {
                 let sy = abs_y + shadow.offset_y - shadow.spread;
                 let sw = draw_w + shadow.spread * 2;
                 let sh = draw_h + shadow.spread * 2;
-                // Multi-pass blur approximation: draw progressively larger/fainter rects.
-                if shadow.blur > 0 {
-                    let steps = (shadow.blur / 2).max(1).min(6);
-                    for s in 0..steps {
-                        let ext = (s + 1) * shadow.blur / steps;
-                        let alpha_frac = 255 / (steps + 1) / (s + 1);
-                        let c = alpha_blend(shadow.color, alpha_frac as u32);
-                        self.push(
-                            sx - ext,
-                            sy - ext,
-                            sw + ext * 2,
-                            sh + ext * 2,
-                            DrawKind::Rect { color: c },
-                        );
-                    }
-                }
-                if has_radius {
-                    self.push(
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        DrawKind::RoundedRect {
-                            color: shadow.color,
-                            radii,
-                        },
-                    );
+                // Approximate a Gaussian (sigma = blur / 2) with nested
+                // contours. Distribute opacity across both sides of the edge
+                // instead of placing a hard opaque silhouette under the blur.
+                let offsets: &[i32] = if shadow.blur > 0 {
+                    &[88, 52, 24, 0, -24, -52, -88]
                 } else {
-                    self.push(
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        DrawKind::Rect {
-                            color: shadow.color,
-                        },
-                    );
+                    &[0]
+                };
+                let mut accumulated = 0;
+                for (i, &offset) in offsets.iter().enumerate() {
+                    let ext = shadow.blur.saturating_mul(offset) / 100;
+                    let width = sw.saturating_add(ext * 2);
+                    let height = sh.saturating_add(ext * 2);
+                    if width <= 0 || height <= 0 { continue; }
+                    let target = ((shadow.color >> 24) * (i as u32 + 1)
+                        + offsets.len() as u32 / 2) / offsets.len() as u32;
+                    if target <= accumulated { continue; }
+                    let remaining = 255 - accumulated;
+                    let alpha = ((target - accumulated) * 255 + remaining / 2) / remaining;
+                    accumulated = target;
+                    let color = (shadow.color & 0x00ff_ffff) | (alpha << 24);
+                    let delta = shadow.spread.saturating_add(ext);
+                    let kind = if has_radius || ext > 0 {
+                        DrawKind::RoundedRect {
+                            color,
+                            radii: radii.map(|r| if r == 0 { ext.max(0) }
+                                else { r.saturating_add(delta).max(0) }),
+                        }
+                    } else {
+                        DrawKind::Rect { color }
+                    };
+                    self.push(sx.saturating_sub(ext), sy.saturating_sub(ext), width, height, kind);
                 }
             }
         }

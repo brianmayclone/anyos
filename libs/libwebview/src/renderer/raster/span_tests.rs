@@ -136,9 +136,9 @@ fn raster_card_timing() {
 
 // Independent scalar reference. Test all four corners by distance from the
 // nearest pixel edge. In particular, do not call the span or blend kernels.
-fn contains(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> bool {
+fn coverage(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> u32 {
     if x < 0 || y < 0 || x >= w || y >= h {
-        return false;
+        return 0;
     }
     for ((dx, dy), radius) in [
         (x, y),
@@ -150,10 +150,16 @@ fn contains(x: i32, y: i32, w: i32, h: i32, radii: [i32; 4]) -> bool {
     .zip(radii)
     {
         if dx < radius && dy < radius {
-            return (radius - dx).pow(2) + (radius - dy).pow(2) <= radius.pow(2);
+            return (0..64)
+                .filter(|i| {
+                    let u = (radius - dx) * 16 - 2 * (i % 8) - 1;
+                    let v = (radius - dy) * 16 - 2 * (i / 8) - 1;
+                    u * u + v * v <= (radius * 16).pow(2)
+                })
+                .count() as u32;
         }
     }
-    true
+    64
 }
 
 fn reference_pixel(fg: u32, bg: u32, opacity: u8) -> u32 {
@@ -249,17 +255,22 @@ fn clipped_panels_and_borders_match_scalar_composition() {
                 && py >= clip.1
                 && px < clip.0 + clip.2
                 && py < clip.1 + clip.3;
-            let inside = contains(px - x, py - y, w, h, radii);
-            let hole = trial % 5 >= 3
-                && contains(
+            let inside = coverage(px - x, py - y, w, h, radii);
+            let hole = if trial % 5 >= 3 {
+                coverage(
                     px - x - left,
                     py - y - top,
                     w - left - right,
                     h - top - bottom,
                     inner,
-                );
-            let expected = if visible && inside && !hole {
-                reference_pixel(color, base[i], opacity)
+                )
+            } else {
+                0
+            };
+            let n = inside.saturating_sub(hole);
+            let expected = if visible && n > 0 {
+                let alpha = ((color >> 24) * n + 32) / 64;
+                reference_pixel((color & 0xffffff) | (alpha << 24), base[i], opacity)
             } else {
                 base[i]
             };
