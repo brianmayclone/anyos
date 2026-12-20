@@ -18,6 +18,7 @@ typedef struct {
 } Header;
 #define IMPORT __declspec(dllimport)
 IMPORT U waveOutGetNumDevs(void);
+IMPORT U waveOutGetDevCapsW(Handle, void *, U);
 IMPORT U waveOutOpen(Handle *, U, Format *, Handle, Handle, U);
 IMPORT U waveOutPrepareHeader(Handle, Header *, U);
 IMPORT U waveOutUnprepareHeader(Handle, Header *, U);
@@ -33,6 +34,20 @@ static Header a = {pcm, sizeof pcm}, b = {pcm, sizeof pcm};
         if (!(c))                                                                                            \
             ExitProcess(__LINE__);                                                                           \
     } while (0)
+static volatile U notifications;
+static void notify(Handle id, U msg, Handle instance, Handle header, Handle unused) {
+    CHECK(id && instance == 123 && !unused);
+    if (msg == 0x3bb)
+        CHECK(!notifications && !header);
+    else if (msg == 0x3bc)
+        CHECK(notifications == 3 && !header);
+    else {
+        CHECK(msg == 0x3bd && (notifications == 1 || notifications == 2));
+        CHECK(header == (Handle)(notifications == 1 ? &a : &b));
+        CHECK((((Header *)header)->flags & 17) == 1);
+    }
+    ++notifications;
+}
 void start(void) {
     for (U i = 0; i < 48000; ++i) {
         for (U c = 0; c < 2; ++c) {
@@ -43,11 +58,18 @@ void start(void) {
     Handle id;
     Format f = {1, 2, 48000, 192000, 4, 16, 0};
     CHECK(waveOutGetNumDevs() == 1);
+    static uint16_t caps[43];
+    caps[42] = 123;
+    CHECK(waveOutGetDevCapsW(1, caps, sizeof caps) == 2);
+    CHECK(!waveOutGetDevCapsW(0, caps, sizeof caps) && caps[4] == 'a' &&
+          caps[36] == 0x8000 && caps[38] == 2 && caps[42] == 123);
     CHECK(!waveOutOpen(0, ~0u, &f, 0, 0, 1));
     f.rate = 44100;
     CHECK(waveOutOpen(0, ~0u, &f, 0, 0, 1) == 32);
     f.rate = 48000;
     CHECK(!waveOutOpen(&id, ~0u, &f, 0, 0, 0));
+    CHECK(!waveOutClose(id));
+    CHECK(!waveOutOpen(&id, ~0u, &f, (Handle)notify, 123, 0x30000) && notifications == 1);
     CHECK(waveOutWrite(id, &a, sizeof a) == 34);
     CHECK(!waveOutPrepareHeader(id, &a, sizeof a));
     CHECK(!waveOutPrepareHeader(id, &b, sizeof b));
@@ -55,13 +77,13 @@ void start(void) {
     CHECK(!waveOutWrite(id, &b, sizeof b));
     CHECK(waveOutClose(id) == 33);
     CHECK(waveOutUnprepareHeader(id, &a, sizeof a) == 33);
-    for (U i = 0; !(b.flags & 1) && i < 1000; ++i)
+    for (U i = 0; notifications != 3 && i < 1000; ++i)
         Sleep(5);
     CHECK((a.flags & 17) == 1 && (b.flags & 17) == 1);
     CHECK(!waveOutReset(id));
     CHECK(!waveOutUnprepareHeader(id, &a, sizeof a));
     CHECK(!waveOutUnprepareHeader(id, &b, sizeof b));
     CHECK(!waveOutClose(id));
-    CHECK(waveOutClose(id) == 5);
+    CHECK(notifications == 4 && waveOutClose(id) == 5);
     ExitProcess(0);
 }

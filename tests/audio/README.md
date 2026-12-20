@@ -192,8 +192,10 @@ der Zeilennummer. Nach dem Beenden der VM mit
 Kanäle auf Frequenz, Dauer, Aussetzer und Übersteuerung prüfen.
 
 Unterstützt werden ein waveOut-Gerät pro Prozess, Stereo-PCM mit 16 Bit
-bei 48 kHz, Polling und CALLBACK_EVENT. Das Programm prüft Polling,
-zwei aufeinanderfolgende Puffer, Formatabfrage, Fehlercodes und Freigabe.
+bei 48 kHz, Polling, CALLBACK_EVENT und CALLBACK_FUNCTION. Das Programm
+prüft die Gerätebeschreibung, die Formatabfrage, Fehlercodes und Freigabe.
+Es prüft außerdem die Reihenfolge der Rückrufe beim Öffnen, nach jedem
+der beiden Puffer und beim Schließen sowie den Status der Puffer.
 
 ## Parallele Wiedergabe mit LXE und WXE
 
