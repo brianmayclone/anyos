@@ -82,7 +82,7 @@ pub(crate) fn early_wake(ctx: &mut TestContext) {
         "wake on owner",
     );
     ctx.expect_true(
-        sched.pick_from_queue(0, true).is_none(),
+        sched.pick_from_queue(0, 1).is_none(),
         "live stack cannot migrate",
     );
     let next = sched.select_for_switch(0, Some(idx), &mut None);
@@ -255,7 +255,7 @@ pub(crate) fn steal_past_pinned(ctx: &mut TestContext) {
     let tid = movable.tid;
     insert(&mut sched, movable);
     ctx.expect_true(
-        sched.pick_from_queue(0, true) == Some(tid),
+        sched.pick_from_queue(0, 1) == Some(tid),
         "steal movable work",
     );
     ctx.expect_true(
