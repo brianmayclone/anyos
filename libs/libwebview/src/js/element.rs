@@ -1430,11 +1430,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             }
             "contentWindow" | "contentDocument" => {}
             _ => {
-                bridge.mutations.push(DomMutation::SetAttribute {
-                    node_id: nid,
-                    name: String::from(reflected_attribute_name(&name)),
-                    value: value.to_js_string(),
-                });
+                queue_attribute(bridge, nid, reflected_attribute_name(&name).into(), value.to_js_string());
             }
         }
     }
@@ -1775,6 +1771,19 @@ fn cache_id(element: &JsValue, value: JsValue) {
     element.set_hidden_property(reflected_storage_name("id"), id);
 }
 
+// Keep the virtual selector tree in sync for both reflected properties and
+// setAttribute before the UI thread receives the mutation batch.
+fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value: String) {
+    if let Some(node) = bridge.get_virtual_mut(nid) {
+        if let Some(attr) = node.attrs.iter_mut().find(|(k, _)| k == &name) {
+            attr.1 = value.clone();
+        } else {
+            node.attrs.push((name.clone(), value.clone()));
+        }
+    }
+    bridge.mutations.push(DomMutation::SetAttribute { node_id: nid, name, value });
+}
+
 fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
@@ -1815,21 +1824,7 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Update virtual node if applicable.
     if let Some(bridge) = get_bridge(vm) {
-        if nid < 0 {
-            if let Some(vn) = bridge.get_virtual_mut(nid) {
-                // Update or insert attribute.
-                if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == &name) {
-                    attr.1 = value.clone();
-                } else {
-                    vn.attrs.push((name.clone(), value.clone()));
-                }
-            }
-        }
-        bridge.mutations.push(DomMutation::SetAttribute {
-            node_id: nid,
-            name: name.clone(),
-            value: value.clone(),
-        });
+        queue_attribute(bridge, nid, name.clone(), value.clone());
     }
 
     // Update cached properties on `this`.

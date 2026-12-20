@@ -635,39 +635,16 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
-    if let Some(query) = Query::simple(&sel) {
-        return query.document(vm, false);
-    }
-    if sel.is_empty() {
-        return JsValue::Null;
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        if let Some(id) = selector::find_first(dom, &sel) {
-            return element::make_element(vm, id as i64);
-        }
-    }
-    JsValue::Null
+    Query::simple(&sel)
+        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
+        .document(vm, false)
 }
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(args, 0);
-    if let Some(query) = Query::simple(&sel) {
-        return query.document(vm, true);
-    }
-    if sel.is_empty() {
-        return make_array(Vec::new());
-    }
-    if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let ids = selector::find_all(dom, &sel);
-        let elems: Vec<JsValue> = ids
-            .iter()
-            .map(|&id| element::make_element(vm, id as i64))
-            .collect();
-        return make_array(elems);
-    }
-    make_array(Vec::new())
+    Query::simple(&sel)
+        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
+        .document(vm, true)
 }
 
 fn doc_write(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {

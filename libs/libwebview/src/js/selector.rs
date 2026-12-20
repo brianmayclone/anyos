@@ -76,7 +76,7 @@ pub(super) fn tree_order(
 /// Per-query scratch data. Only requests for positions in wide lists need
 /// the index. Never reuse positions after a move, attribute edit or removal.
 #[derive(Default)]
-struct Query {
+pub(super) struct Query {
     scope: usize,
     positions: Vec<[u32; 2]>,
 }
@@ -162,22 +162,35 @@ impl<'a> Selector<'a> {
             while let Some((current, i)) = pending.pop() {
                 if i == 0 { return true; }
                 if !seen.insert((current.id, i)) { continue; }
-                let Some(parent) = current.parent_id.and_then(|id| bridge.get_virtual(id)) else {
-                    continue;
-                };
+                // Moves and fragment transfers update wrapper links
+                // immediately. Unmaterialized nodes use the parser links.
+                let wrapper = bridge.element_wrappers.get(&current.id);
+                let live_link = |key| wrapper.and_then(|obj| {
+                    let link = obj.get_property(key);
+                    (!link.is_undefined()).then(|| super::element::extract_node_id_pub(&link))
+                });
                 let relation = parts[i].combinator.unwrap_or(Combinator::Descendant);
                 let candidate = match relation {
-                    Combinator::Descendant | Combinator::Child => parent,
+                    Combinator::Descendant | Combinator::Child => {
+                        live_link("parentNode").or(current.parent_id).and_then(|id| bridge.get_virtual(id))
+                    }
                     Combinator::Adjacent | Combinator::General => {
-                        let Some(pos) = parent.child_ids.iter().position(|&id| id == current.id) else {
-                            continue;
-                        };
-                        let Some(prev) = parent.child_ids[..pos].iter().rev()
-                            .filter_map(|&id| bridge.get_virtual(id))
-                            .find(|n| !n.tag.starts_with('#')) else { continue };
-                        prev
+                        if let Some(id) = live_link("previousElementSibling") {
+                            bridge.get_virtual(id)
+                        } else {
+                            let Some(parent) = current.parent_id.and_then(|id| bridge.get_virtual(id)) else {
+                                continue;
+                            };
+                            let Some(pos) = parent.child_ids.iter().position(|&id| id == current.id) else {
+                                continue;
+                            };
+                            parent.child_ids[..pos].iter().rev()
+                                .filter_map(|&id| bridge.get_virtual(id))
+                                .find(|n| !n.tag.starts_with('#'))
+                        }
                     }
                 };
+                let Some(candidate) = candidate else { continue };
                 if matches!(relation, Combinator::Descendant | Combinator::General) {
                     pending.push((candidate, i));
                 }
@@ -189,7 +202,7 @@ impl<'a> Selector<'a> {
         })
     }
 
-    fn matches(&self, dom: &Dom, node: usize, query: &mut Query) -> bool {
+    pub(super) fn matches(&self, dom: &Dom, node: usize, query: &mut Query) -> bool {
         self.0
             .iter()
             .any(|parts| matches_parsed(dom, node, parts, query))
