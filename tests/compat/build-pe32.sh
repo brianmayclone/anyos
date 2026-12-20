@@ -66,6 +66,7 @@ EXPORTS
  PeekNamedPipe@24
  SetHandleInformation@12
  GetHandleInformation@8
+ DuplicateHandle@28
  RaiseException@16
  RtlUnwind@16
  InitializeSListHead@4

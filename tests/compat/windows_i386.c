@@ -258,6 +258,7 @@ API int PeekNamedPipe(u32, void *, u32, u32 *, u32 *, u32 *);
 API int CreatePipe(u32 *, u32 *, const u32 *, u32);
 API int SetHandleInformation(u32, u32, u32);
 API int GetHandleInformation(u32, u32 *);
+API int DuplicateHandle(u32, u32, u32, u32 *, u32, int, u32);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API void WSASetLastError(int);
@@ -1733,6 +1734,14 @@ static int format_test(void) {
 }
 static int pipe_test(void) {
     u32 r, w, flags = 0, n = 0, buf = 0, word = 12345678, attrs[] = {12, 0, 1};
+    u32 thread = 0, copy = 0;
+    if (!DuplicateHandle(~0u, ~1u, ~0u, &thread, 0, 1, 2) ||
+        !GetHandleInformation(thread, &flags) || flags != 1 ||
+        !DuplicateHandle(~0u, thread, ~0u, &copy, 0, 0, 2) ||
+        !GetHandleInformation(copy, &flags) || flags ||
+        !SetHandleInformation(thread, 1, 0) || !GetHandleInformation(thread, &flags) || flags ||
+        !CloseHandle(copy) || !CloseHandle(thread))
+        return 0;
     if (!CreatePipe(&r, &w, attrs, 0) || r == w || r < 3 || GetFileType(r) != 3 ||
         !GetHandleInformation(r, &flags) || flags != 1 || !SetHandleInformation(r, 1, 0) ||
         !GetHandleInformation(r, &flags) || flags || !WriteFile(w, &word, 4, &n, 0) || n != 4 ||

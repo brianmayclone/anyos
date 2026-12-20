@@ -341,8 +341,13 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         if flags as u32 & !3 != 0 {
             return fail(87);
         }
-        if stack_arg(regs, 6).map(|n| n as u32) != Some(0) {
-            return fail(50); // No inheritable handles.
+        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
+        if kind == Kind::Thread && base() == BASE32 {
+            // The same-ABI child handle table retains the original thread
+            // identity, worker status and access mask, including reductions.
+            inheritance = Some(inherit as u32 != 0);
+        } else if inherit as u32 != 0 {
+            return fail(50);
         }
         if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
             let Some(desired) = stack_arg(regs, 5).and_then(|n| kind.access(n as u32)) else {
