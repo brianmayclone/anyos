@@ -237,7 +237,8 @@ impl WebView {
             if let Some(id) = self.js_runtime.resolve_style_node(key) {
                 commands.push((id, play));
             } else {
-                self.js_runtime.settle_video(key, VideoEvent::Failed);
+                let pending = self.js_runtime.take_play_promises(key);
+                self.js_runtime.settle_video(pending, VideoEvent::Failed);
             }
         }
         commands
@@ -262,13 +263,11 @@ impl WebView {
 }
 
 impl JsRuntime {
-    fn settle_video(&mut self, key: i64, event: VideoEvent) {
-        let promises = self
-            .media
-            .borrow_mut()
-            .pending
-            .remove(&key)
-            .unwrap_or_default();
+    fn take_play_promises(&self, key: i64) -> Vec<JsValue> {
+        self.media.borrow_mut().pending.remove(&key).unwrap_or_default()
+    }
+
+    fn settle_video(&mut self, promises: Vec<JsValue>, event: VideoEvent) {
         for promise in promises {
             let result = match event {
                 VideoEvent::Playing => Ok(JsValue::Undefined),
@@ -286,6 +285,9 @@ impl JsRuntime {
             self.fullscreen_reply(dom, id, active);
             return;
         }
+        // Snapshot before invoking page code. A playing listener can start
+        // another playback whose promise belongs to a later decoder update.
+        let mut pending = Vec::new();
         if !matches!(event, VideoEvent::TimeUpdate | VideoEvent::Seeked { .. }) {
             let keys: Vec<_> = self
                 .media
@@ -296,10 +298,11 @@ impl JsRuntime {
                 .filter(|&key| self.resolve_style_node(key) == Some(id))
                 .collect();
             for key in keys {
-                self.settle_video(key, event);
+                pending.extend(self.take_play_promises(key));
             }
         }
         if dom.nodes.get(id).is_none() || dom.tag(id) != Some(crate::dom::Tag::Video) {
+            self.settle_video(pending, VideoEvent::Failed);
             return;
         }
         let ready = update.frames.ready_state(update.position_ms, event);
@@ -351,6 +354,7 @@ impl JsRuntime {
             VideoEvent::Fullscreen(_) => return,
         };
         self.dispatch_event(dom, id, name, &EventData::None);
+        self.settle_video(pending, event);
     }
 }
 
@@ -414,6 +418,35 @@ mod tests {
     }
 
     #[test]
+    fn play_requested_by_a_playing_listener_waits_for_its_own_update() {
+        let mut page = WebView::new_headless(256, 200);
+        page.set_html_no_js("<video src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[r#"
+            const video = document.querySelector("video");
+            let first = true;
+            video.addEventListener("playing", () => {
+                if (first) {
+                    first = false;
+                    video.play().then(() => console.log("second"));
+                }
+            });
+            video.play().then(() => console.log("first"));
+        "#.into()]);
+        let id = page.take_video_commands()[0].0;
+        for expected in ["first", "first second"] {
+            page.queue_video_update(VideoUpdate {
+                id, event: VideoEvent::Playing, position_ms: 0, duration_ms: 6000,
+                frames: VideoFrames { width: 480, height: 270, displayed: 1, ..Default::default() },
+            });
+            let mut worker = page.take_js_execution_state().unwrap();
+            worker.run_timers_with_budget(5, 8);
+            page.finish_js_execution_state(worker);
+            assert_eq!(page.js_console().join(" "), expected);
+        }
+    }
+
+    #[test]
     fn media_play_promise_waits_for_decoder_and_reports_end() {
         let mut page = WebView::new(256, 200);
         page.set_html_no_js("<video id=v src='clip.webm'></video>");
@@ -437,7 +470,10 @@ mod tests {
                v.src = "other.webm";
                console.log("reset",v.videoWidth,v.videoHeight,v.getVideoPlaybackQuality().totalVideoFrames);
            });
-           v.play().then(() => console.log("started",v.paused), () => console.log("failed"));
+           v.play().then(() => {
+               events.push("resolved");
+               console.log("started",v.paused);
+           }, () => console.log("failed"));
         "#,
         )]);
         let commands = page.take_video_commands();
@@ -467,7 +503,7 @@ mod tests {
         let out = page.js_console().join(" ");
         assert!(
             out.contains("started false") && out.contains("ended true 6 true")
-                && out.contains("loadedmetadata,loadeddata,canplay,playing true")
+                && out.contains("loadedmetadata,loadeddata,canplay,playing,resolved true")
                 && out.contains("frames 0,0,0 480 270 180 2 true 0")
                 && out.contains("reset 0 0 0"),
             "{out}"

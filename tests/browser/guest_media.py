@@ -410,6 +410,8 @@ def main():
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
                       "decoder metadata or readiness event missing before playing")
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
+                check(log.index(b"clip-loaded ") < log.index(b"clip-start false"),
+                      "play promise settled before the playing event")
                 if args.mse:
                     check(b"clip-error 4 3 0 true" in log, "missing media initialization error")
                     check(b"clip-buffers true true 2 2 2 2" in log,
