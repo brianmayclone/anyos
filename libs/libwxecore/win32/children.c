@@ -469,8 +469,15 @@ void release_children(void) {
 }
 
 #ifndef _M_IX86
+// DLL clients use this during final object release to decide whether
+// blocking on worker threads is still safe. Thread exits leave it clear.
+static unsigned char process_shutdown;
+__declspec(dllexport) unsigned char RtlDllShutdownInProgress(void) {
+    return __atomic_load_n(&process_shutdown, __ATOMIC_ACQUIRE);
+}
 DISPATCH_IMPORT __declspec(noreturn) void WxeExitProcess(u32);
 __declspec(dllexport) __declspec(noreturn) void WxeDispatchExit(u32 code) {
+    __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     release_children();
     WxeExitProcess(code);
 }

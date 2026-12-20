@@ -122,3 +122,25 @@ x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -DTEST_PROVIDER_CHILD 
 ```
 
 Run `wxe run c:/game/provider.exe` and check for exit 0.
+
+### Hardware readback and release
+
+For the optional Direct3D GPU probe, use a private guest with Venus
+enabled. Put the matching Win64 Vulkan loader, `venus.json`, Venus ICD,
+and the `x64` pair from [DXVK 2.7.1](https://github.com/doitsujin/dxvk/releases/tag/v2.7.1)
+in `C:\game`. Leave the WXE System32 providers intact. The test selects
+the external libraries by absolute path inside its process and requests
+the adapter's real NVIDIA identifier when applicable.
+
+```sh
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib \
+  tests/graphics/windows_d3d11_venus.c -Wl,-e,mainCRTStartup \
+  -lkernel32 -o direct.exe
+```
+
+Run `wxe run c:/game/direct.exe`. Check the reported vendor and device,
+feature level `0000b100` (11.1), and `00000400` matching RGBA pixels.
+The probe copies a cleared render target to staging memory, maps every
+row using the returned pitch, and releases the context, device, adapter
+and factory. Expect exit 0. This verifies the optional Vulkan-backed
+provider independently of WXE's built-in offscreen D3D11 renderer.

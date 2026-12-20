@@ -354,6 +354,7 @@ ntdll.dll!RtlCaptureContext=forward:wxegdi.dll!RtlCaptureContext
 ntdll.dll!RtlCaptureStackBackTrace=forward:wxegdi.dll!RtlCaptureStackBackTrace
 ntdll.dll!RtlPcToFileHeader=forward:wxegdi.dll!RtlPcToFileHeader
 ntdll.dll!NtTerminateProcess=nt:0x0001
+ntdll.dll!RtlDllShutdownInProgress=forward:wxegdi.dll!RtlDllShutdownInProgress
 ntdll.dll!ZwTerminateProcess=nt:0x0001
 ntdll.dll!NtTerminateThread=nt:0x0002
 ntdll.dll!ZwTerminateThread=nt:0x0002
