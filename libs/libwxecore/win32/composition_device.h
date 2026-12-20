@@ -119,9 +119,3 @@ static u32 graphics_set(Object *link, void *source) {
     release(&device->base);
     return 0;
 }
-static u32 graphics_no_surface(Object *o, Size2 size, u32 format, u32 alpha, void **out) {
-    (void)o; (void)size; (void)format; (void)alpha;
-    if (!out) return POINTER;
-    *out = NULL;
-    return NOT_IMPL;
-}

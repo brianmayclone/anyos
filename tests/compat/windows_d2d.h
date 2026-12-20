@@ -279,6 +279,42 @@ static unsigned d2_listener_event(D2Listener *o, D2Object *sender, D2Object *arg
     return 0;
 }
 
+static __declspec(noinline) int test_drawing_surface(D2Object *device) {
+    typedef struct { float w, h; } Dimensions;
+    static const unsigned surface_id[] = {0x1527540d,0x47a642c7,0x8f6608a4,0xfb0da979};
+    static const unsigned interop_id[] = {0xfd04e6e3,0x4c3cfe0c,0x76a019ab,0xee76a501};
+    static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
+    D2Object *drawing, *surface, *link, *ctx, *target, *pixels;
+    Dimensions size = {3,2};
+    D2Size offset;
+    unsigned value;
+    if (D2_FN(device,6,unsigned,Dimensions,unsigned,unsigned,D2Object **)(device,size,87,1,&drawing) ||
+        D2_QUERY(drawing,surface_id,&surface) || D2_QUERY(surface,interop_id,&link) ||
+        D2_FN(drawing,6,unsigned,unsigned *)(drawing,&value) || value != 1 ||
+        D2_FN(drawing,7,unsigned,unsigned *)(drawing,&value) || value != 87 ||
+        !D2_FN(link,4,unsigned)(link)) return 0;
+    unsigned (*begin)(D2Object *,int *,const unsigned *,D2Object **,D2Size *) =
+        D2_FN(link,3,unsigned,int *,const unsigned *,D2Object **,D2Size *);
+    int outside[] = {0,0,4,2};
+    if (!begin(link,outside,context_id,&ctx,&offset) || ctx ||
+        begin(link,NULL,context_id,&ctx,&offset) || offset.width || offset.height ||
+        !begin(link,NULL,context_id,&target,&offset) || target) return 0;
+    D2_FN(ctx,47,void,const float *)(ctx,(const float[]){0,1,0,1});
+    D2_FN(ctx,75,void,D2Object **)(ctx,&target);
+    if (!target || D2_FN(link,4,unsigned)(link) ||
+        D2_FN(target,13,unsigned,D2Object **)(target,&pixels)) return 0;
+    struct { int pitch; unsigned char *data; } map;
+    if (D2_FN(pixels,9,unsigned,void *,unsigned)(pixels,&map,1) || map.pitch < 12 ||
+        *(unsigned *)(map.data + map.pitch + 8) != 0xff00ff00 ||
+        D2_FN(pixels,10,unsigned)(pixels)) return 0;
+    D2_DROP(pixels);
+    D2_DROP(target);
+    D2_DROP(ctx);
+    if (D2_FN(link,5,unsigned,D2Size)(link,(D2Size){5,4}) ||
+        D2_FN(drawing,8,unsigned,Dimensions *)(drawing,&size) || size.w != 5 || size.h != 4) return 0;
+    return !D2_DROP(link) && !D2_DROP(surface) && !D2_DROP(drawing);
+}
+
 static __declspec(noinline) int test_composition_device(D2Object *first, D2Object *second) {
     static const unsigned bridge[] = {0x25297d5c,0x4c9c3ad4,0x6ae3cfb5,0x30235138};
     static const unsigned interop[] = {0xa116ff71,0x4c8af8bf,0x7770989c,0xc8a9329a};
@@ -299,6 +335,7 @@ static __declspec(noinline) int test_composition_device(D2Object *first, D2Objec
     D2_DROP(copy);
     if (D2_FN(access,3,unsigned,D2Object **)(access,&copy) || copy != first) return 0;
     D2_DROP(copy);
+    if (!test_drawing_surface(device)) return 0;
     void *handler[] = {0,d2_listener_ref,d2_listener_drop,d2_listener_event};
     D2Listener observer = {handler,1,0,device,access,second,0};
     if (D2_FN(device,7,unsigned,void *,int64_t *)(device,&observer,&observer.token) ||
