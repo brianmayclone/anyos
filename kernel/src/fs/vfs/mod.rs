@@ -3449,10 +3449,20 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
                 .ok_or(FsError::BadFd)?;
             file.refcount -= 1;
         } else {
-            if was_writable && (fs_id == 3 || fs_id == 6) && result.is_ok() {
-                match snapshot_open_exfat_commit(state, slot_id as usize, true) {
+            if was_writable && (fs_id == 3 || fs_id == 6) {
+                // A failed final append leaves the logical size ahead of the
+                // written prefix. Publish only that prefix so unlink can find
+                // its FAT chain. Other references retain the buffer for retry.
+                let slot = slot_id as usize;
+                if result.is_err() {
+                    let file = state.open_files[slot].as_mut().ok_or(FsError::BadFd)?;
+                    if !file.append_buffer.is_empty() {
+                        file.size = file.append_buffer_offset;
+                    }
+                }
+                match snapshot_open_exfat_commit(state, slot, true) {
                     Ok(commit) => exfat_commit = commit,
-                    Err(err) => result = Err(err),
+                    Err(err) => result = result.and(Err(err)),
                 }
                 do_writeback = true;
             }
@@ -3489,7 +3499,7 @@ pub fn close(slot_id: FileDescriptor) -> Result<(), FsError> {
     if let Some(commit) = exfat_commit {
         match finish_detached_exfat_commit(&commit) {
             Ok(disk_id) => queue_disk_flush(&mut disks_to_flush, disk_id),
-            Err(err) => result = Err(err),
+            Err(err) => result = result.and(Err(err)),
         }
     }
     if free_after_commit {
