@@ -74,16 +74,25 @@ typedef int (__stdcall *DllEntry)(void *, u32, void *);
 typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
 _Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
 enum { MAX_DLL_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord) };
+typedef struct {
+    u32 debug;
+    int lock, depth;
+    u32 owner, sem, spin;
+} CS;
+void __stdcall EnterCriticalSection(CS *);
+void __stdcall LeaveCriticalSection(CS *);
+static CS loader_lock = {.lock = -1};
 static u8 no_thread_calls[MAX_DLL_RECORDS];
 static u32 attached;
 static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
 static u32 record_count(void) {
     u32 count = 0;
-    while (count < MAX_DLL_RECORDS && records()[count].base)
+    while (count < MAX_DLL_RECORDS && __atomic_load_n(&records()[count].base, __ATOMIC_ACQUIRE))
         ++count;
     return count;
 }
 static int application_module(u32 base) {
+    if (!base || base == UINT32_MAX) return 0;
     for (u32 i = 0, n = record_count(); i < n; ++i)
         if (U(records()[i].base) == base)
             return 1;
@@ -101,7 +110,7 @@ int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
             __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
     return 1;
 }
-static int dll_notify(u32 reason) {
+static int dll_notify_locked(u32 reason) {
     int attach = reason == 1 || reason == 2;
     u32 n = reason == 1 ? record_count() : attached;
     if (!reason)
@@ -115,10 +124,16 @@ static int dll_notify(u32 reason) {
             dll->tls(dll->base, reason, NULL);
         if (dll->entry && !dll->entry(dll->base, reason, NULL) && reason == 1)
             return 0;
-        if (reason == 1)
+        if (reason == 1 && attached <= i)
             attached = i + 1;
     }
     return 1;
+}
+static int dll_notify(u32 reason) {
+    EnterCriticalSection(&loader_lock);
+    int ok = dll_notify_locked(reason);
+    LeaveCriticalSection(&loader_lock);
+    return ok;
 }
 void release_children(void);
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
@@ -488,11 +503,6 @@ CRT __declspec(noreturn) void abort(void) {
     ExitProcess(3);
 }
 
-typedef struct {
-    u32 debug;
-    int lock, depth;
-    u32 owner, sem, spin;
-} CS;
 int WIN(InitializeCriticalSectionEx, 12) InitializeCriticalSectionEx(CS *c, u32 spin, u32 flags) {
     if (!c || (flags & ~0x01000000u)) {
         SetLastError(87);
@@ -762,15 +772,52 @@ int WIN(GetProcessMitigationPolicy, 16)
     *policy = image_policy;
     return 1;
 }
+// Use the kernel mapper only for explicit DOS paths. System API aliases
+// remain in wxe32.dll. Keep mapped modules pinned like static dependencies.
+static u32 map_plugin(const void *s, int wide) {
+    if ((wide ? ((const u16 *)s)[0] : ((const u8 *)s)[0]) == 0 ||
+        (wide ? ((const u16 *)s)[1] : ((const u8 *)s)[1]) != ':')
+        return 0;
+    u32 index = record_count();
+    if (index >= MAX_DLL_RECORDS)
+        return 0;
+    uint64_t callback = 0;
+    u32 base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, 0, U(&callback));
+    if (!base || application_module(base))
+        return base;
+    DllRecord *record = &records()[index];
+    record->tls = NULL;
+    record->entry = PTR((u32)callback);
+    __atomic_store_n(&record->base, PTR(base), __ATOMIC_RELEASE);
+    if (record->entry && !record->entry(PTR(base), 1, NULL)) {
+        // Keep indices stable if DllMain loaded another plug-in recursively.
+        record->entry = NULL;
+        __atomic_store_n(&record->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+        wxe_call(0x279, base, 0, 0, 0);
+        SetLastError(1114);
+        return 0;
+    }
+    if (attached <= index) attached = index + 1;
+    return base;
+}
+
 static u32 load(const void *s, int wide, u32 file, u32 flags) {
-    if (!s || file || (flags & ~0x1f00u)) {
+    // LOAD_WITH_ALTERED_SEARCH_PATH is mutually exclusive with SEARCH_*.
+    // The PE32 mapper accepts explicit drive paths and core imports only.
+    if (!s || file || (flags != 8 && (flags & ~0x1f00u))) {
         SetLastError(87);
         return 0;
     }
-    u32 search = flags ? flags : directories;
+    u32 search = flags == 8 ? 0xa00 : (flags ? flags : directories);
     if (search & 0x1000)
         search |= 0xe00;
+    EnterCriticalSection(&loader_lock);
     u32 loaded = lookup(s, wide, search, image_policy & 4);
+    if (!loaded && (search & 0x300))
+        loaded = map_plugin(s, wide);
+    LeaveCriticalSection(&loader_lock);
+    if (!loaded && GetLastError() == 1114)
+        return 0;
     if (!loaded) {
         // Only report simple module names. Never print paths or arguments.
         char line[164] = "WXE32: unresolved module ";
