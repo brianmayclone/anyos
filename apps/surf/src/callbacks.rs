@@ -399,11 +399,7 @@ pub(crate) fn submit_form_data(
             encoded.push('=');
             url_encode_into(&mut encoded, value);
         }
-        let mut url = resolved_action;
-        if !encoded.is_empty() {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&encoded);
-        }
+        let url = crate::http::form_get_url(&resolved_action, &encoded);
         crate::tab::navigate(&url);
     }
 }

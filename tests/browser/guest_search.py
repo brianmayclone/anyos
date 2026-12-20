@@ -38,6 +38,14 @@ class Handler(BaseHTTPRequestHandler):
             });
             console.log("SEARCH_READY");
             </script>"""
+        elif self.path == "/repeat":
+            status = 200
+            body = b"""<!doctype html><form method="get" action="/find?q=prior">
+                <input type="search" name="q" style="width:360px;height:60px"></form>
+                <script>console.log("REPEAT_READY")</script>"""
+        elif self.path.startswith("/find?"):
+            status = 200
+            body = b"""<!doctype html><script>console.log("REPEAT_DONE")</script>"""
         elif self.path == "/form":
             status = 200
             body = b"""<!doctype html><form id="form" action="/post" method="post">
@@ -137,6 +145,18 @@ def exercise(args):
                 guest.wait(rb"rejecting incomplete form response", 8)
                 check(server.requests.count("/post") == 1, "unexpected form retry")
                 print("PASS incomplete form response did not replay POST")
+                mouse((395, 73), "left-down", "left-up")
+                guest.key("ctrl-a")
+                enter(guest, f"http://10.0.2.2:{server.server_port}/repeat")
+                guest.wait(rb"REPEAT_READY", 8)
+                time.sleep(.5)
+                mouse((215, 155), "left-down", "left-up")
+                time.sleep(.5)
+                enter(guest, "rust")
+                guest.wait(rb"REPEAT_DONE", 8)
+                queries = [p for p in server.requests if p.startswith("/find?")]
+                check(queries == ["/find?q=rust"], f"GET form retained an old query: {queries}")
+                print("PASS GET form replaced previous query")
         finally:
             server.shutdown()
             thread.join()

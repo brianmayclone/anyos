@@ -14,6 +14,7 @@ use crate::deflate;
 
 #[path = "http/target.rs"]
 mod target;
+pub(crate) use target::form_get_url;
 #[path = "http/script_cache.rs"]
 mod script_cache;
 pub(crate) use script_cache::days_from_civil;
