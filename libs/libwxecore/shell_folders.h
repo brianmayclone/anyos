@@ -75,6 +75,14 @@ SHCreateDirectory(uintptr_t hwnd, const uint16_t *path) {
     return 3;
 }
 
+int SHELL(SHCreateDirectoryExW, 12)
+SHCreateDirectoryExW(uintptr_t hwnd, const uint16_t *path, const void *security) {
+    // Don't silently ignore explicit security or inheritance settings.
+    if (security)
+        return 50;
+    return SHCreateDirectory(hwnd, path);
+}
+
 #include "folder_paths.h"
 static int folder_exists(uint16_t *path, int create) {
     for (unsigned i = 3;; i++) {

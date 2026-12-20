@@ -318,7 +318,11 @@ static int shell_directory_test(void) {
         create(0, L"relative") != 161 || create(0, long_name) != 206)
         return 0;
     const uint16_t *leaf = L"C:\\Windows\\Temp\\wxe-folder-test\\child";
-    if (create(0, leaf))
+    typedef int (__stdcall *CreateEx)(uintptr_t, const uint16_t *, const void *);
+    CreateEx create_ex = GetProcAddress(shell, "SHCreateDirectoryExW");
+    if (!create_ex || create_ex(0, L"relative", 0) != 161 ||
+        create_ex(0, leaf, long_name) != 50 || create_ex(0, leaf, 0) ||
+        create_ex(0, leaf, 0) != 183)
         return 0;
 #ifdef _M_IX86
     int exists = SHCreateDirectory(0, leaf); // linked by ordinal 165
