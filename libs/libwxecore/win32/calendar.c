@@ -137,11 +137,21 @@ __declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
 }
 #ifndef _M_IX86
 // WXE local time follows UTC, without daylight saving transitions.
-__declspec(dllexport) char **__tzname(void) {
-    static char standard[] = "UTC", daylight[] = "UTC";
-    static char *names[] = {standard, daylight};
-    return names;
+static long zone_offset;
+static int zone_daylight;
+static char standard_name[] = "UTC", daylight_name[] = "UTC";
+static char *zone_names[] = {standard_name, daylight_name};
+
+__declspec(dllexport) long *__timezone(void) { return &zone_offset; }
+__declspec(dllexport) int *__daylight(void) { return &zone_daylight; }
+__declspec(dllexport) char **__tzname(void) { return zone_names; }
+__declspec(dllexport) void _tzset(void) {
+    zone_offset = 0;
+    zone_daylight = 0;
+    zone_names[0] = standard_name;
+    zone_names[1] = daylight_name;
 }
+
 __declspec(dllexport) double _difftime64(int64_t end, int64_t start) {
     if (end < 0 || start < 0) {
         *_errno() = 22;
@@ -195,6 +205,24 @@ u32 WIN(GetTimeZoneInformation, 4) GetTimeZoneInformation(Zone *out) {
     *out = (Zone){.standard = L"UTC", .daylight = L"UTC"};
     return 0; // TIME_ZONE_ID_UNKNOWN, no daylight adjustment
 }
+#ifndef _M_IX86
+typedef struct {
+    Zone zone;
+    u16 key[128];
+    uint8_t disabled;
+} DynamicZone;
+_Static_assert(sizeof(DynamicZone) == 432, "DYNAMIC_TIME_ZONE_INFORMATION");
+
+__declspec(dllexport) u32 GetDynamicTimeZoneInformation(DynamicZone *out) {
+    if (!out) {
+        invalid();
+        return UINT32_MAX;
+    }
+    *out = (DynamicZone){.zone = {.standard = L"UTC", .daylight = L"UTC"},
+                         .key = L"UTC", .disabled = 1};
+    return 0;
+}
+#endif
 static int adjust(const Zone *zone, const Calendar *in, Calendar *out, int direction) {
     int64_t ticks;
     if (!SystemTimeToFileTime(in, &ticks))

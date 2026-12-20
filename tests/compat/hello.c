@@ -500,6 +500,21 @@ void mainCRTStartup(void) {
       tz_names()[0][0] != 'U' || !tz_names()[1] || diff_seconds(42, 44) != -2 ||
       double_sign(-0.0) != 0x8000 || double_sign(42.0) || truncate_double(-2.75) != -2.0)
     ExitProcess(614);
+  long *(*zone_offset)(void) = GetProcAddress(ucrt_case, "__timezone");
+  int *(*zone_daylight)(void) = GetProcAddress(ucrt_case, "__daylight");
+  void (*zone_reset)(void) = GetProcAddress(ucrt_case, "_tzset");
+  DWORD (*dynamic_zone)(void *) = GetProcAddress(LoadLibraryA("kernel32.dll"), "GetDynamicTimeZoneInformation");
+  static Unit zone_data[217];
+  zone_data[216] = 77;
+  if (!zone_offset || !zone_daylight || !zone_reset || !dynamic_zone ||
+      dynamic_zone(zone_data) || zone_data[2] != 'U' || zone_data[86] != 'U' ||
+      zone_data[87] != 'T' || zone_data[88] != 'C' || zone_data[89] ||
+      zone_data[216] != 77 || dynamic_zone(0) != (DWORD)-1 || GetLastError() != 87)
+    ExitProcess(617);
+  *zone_offset() = 3600;
+  *zone_daylight() = 1;
+  zone_reset();
+  if (*zone_offset() || *zone_daylight()) ExitProcess(618);
   single_test.x = read_float("1.0000000596046447753906250001px", &unit_end);
   if (single_test.bits != 0x3f800001 || !unit_end || *unit_end != 'p' ||
       read_float("1.000000059604644775390625", 0) != 1.0f)
