@@ -212,6 +212,8 @@ static int test_dwm(uintptr_t hwnd) {
 }
 
 int test_d2d(int visible) {
+    int icons = test_icon_pixels();
+    if (icons) return 2400 + icons;
     if (!test_dwrite()) return 232;
     if (!test_wic()) return 2350;
     if (!test_dxgi())

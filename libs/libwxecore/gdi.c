@@ -1119,6 +1119,44 @@ static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, i
   }
 }
 
+// USER32 icons carry straight ARGB pixels. Clip in device coordinates
+// without shifting the original sampling origin, as for StretchBlt.
+int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
+                  unsigned planes, const Color *pixels, unsigned sw, unsigned sh) {
+  Context *d = context(id);
+  Image *im = image(d);
+  Object *b = brush ? object(brush) : NULL;
+  if (!im || !pixels || !sw || !sh || (brush && (!b || b->kind != BRUSH)) ||
+      width <= 0 || height <= 0 || !limited(x) || !limited(y) ||
+      !limited(width) || !limited(height))
+    return 0;
+  Rect r = {x, y, x + width, y + height};
+  if (!map_bounds(d, &r, 0) || r.left >= r.right || r.top >= r.bottom)
+    return 0;
+  Rect clip = restrict_bounds(r, dc_bounds(d, image_bounds(im)));
+  if (clip.left >= clip.right || clip.top >= clip.bottom)
+    return 1;
+  if (b && b->style != 5)
+    brush_fill(d, im, b, clip, r.left, r.top, r.right, r.bottom);
+  for (int j = clip.top; j < clip.bottom; ++j) {
+    Color *dst = row(im, j);
+    unsigned sy = ((int64_t)j - r.top) * sh / ((int64_t)r.bottom - r.top);
+    for (int i = clip.left; i < clip.right; ++i) {
+      unsigned sx = ((int64_t)i - r.left) * sw / ((int64_t)r.right - r.left);
+      Color src = pixels[sy * sw + sx];
+      unsigned alpha = src >> 24;
+      if (planes == 1) dst[i] = alpha ? 0 : 0xffffff;
+      else if (planes == 2) dst[i] = src;
+      else if (alpha) {
+        unsigned a = alpha + ((dst[i] >> 24) * (255 - alpha) + 127) / 255;
+        dst[i] = (a << 24) | blend(src, dst[i], alpha, 0);
+      }
+    }
+  }
+  changed(d);
+  return 1;
+}
+
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   Image *im = image(d);

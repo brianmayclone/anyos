@@ -277,6 +277,34 @@ uintptr_t WIN(ImageList_GetIcon, 12) ImageList_GetIcon(uintptr_t h, int index, u
     unlock();
     return i ? publish(i, 0) : 0;
 }
+#ifdef _M_X64
+int wxe_draw_icon(uintptr_t, int, int, int, int, uintptr_t, u32, const u32 *, u32, u32);
+int WIN(DrawIconEx, 36) DrawIconEx(uintptr_t dc, int x, int y, uintptr_t h, int w, int v,
+                                 u32 step, uintptr_t brush, u32 flags) {
+    if (step || !(flags & 3) || (flags & ~0x1fu)) {
+        SetLastError(87);
+        return 0;
+    }
+    Icon *i = acquire(h);
+    if (!i) return 0;
+    if (!w) w = flags & 8 ? GetSystemMetrics(11) : (int)i->width;
+    if (!v) v = flags & 8 ? GetSystemMetrics(12) : (int)i->height;
+    int ok = wxe_draw_icon(dc, x, y, w, v, brush, flags & 3, i->pixels, i->width, i->height);
+    release(i);
+    return ok;
+}
+int WIN(DrawIcon, 16) DrawIcon(uintptr_t dc, int x, int y, uintptr_t h) {
+    return DrawIconEx(dc, x, y, h, 0, 0, 0, 0, 3 | 8);
+}
+int WIN(ImageList_Draw, 24) ImageList_Draw(uintptr_t list, int index, uintptr_t dc,
+                                          int x, int y, u32 style) {
+    uintptr_t h = ImageList_GetIcon(list, index, style);
+    if (!h) return 0;
+    int ok = DrawIconEx(dc, x, y, h, 0, 0, 0, 0, 3);
+    DestroyIcon(h);
+    return ok;
+}
+#endif
 int WIN(ImageList_Remove, 8) ImageList_Remove(uintptr_t h, int index) {
     lock();
     ImageList *list = lookup_list(h);
