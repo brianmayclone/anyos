@@ -22,7 +22,7 @@ fn text_rect(b: &LayoutBox, text: &str) -> Option<(i32, i32, i32, i32)> {
 fn explicit_table_width_bounds_auto_columns_with_percentage_controls() {
     let mut view = WebView::new_headless(1280, 720);
     view.set_html_no_js(r#"<style>
-        table { width: 520px; border-collapse: collapse }
+        table { width: 350px; border-collapse: collapse }
         input { width: calc(100% - 2rem); min-width: 5rem }
     </style><table id="table"><tr>
         <td>A label with several words</td><td>A longer description to wrap in the middle column</td>
