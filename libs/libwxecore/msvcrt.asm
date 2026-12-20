@@ -843,6 +843,53 @@ function memmove
     ret
 endfunction
 
+function memset
+    push rdi
+    mov rdi,rcx
+    mov r9,rcx
+    mov rcx,r8
+    mov eax,edx
+    rep stosb
+    mov rax,r9
+    pop rdi
+    ret
+endfunction
+
+; Never access past either end, including when a string ends at a page boundary.
+function memcmp
+    xor eax,eax
+.block:
+    cmp r8,16
+    jb .tail
+    movdqu xmm0,[rcx]
+    movdqu xmm1,[rdx]
+    pcmpeqb xmm0,xmm1
+    pmovmskb r9d,xmm0
+    xor r9d,0xffff
+    jnz .diff
+    add rcx,16
+    add rdx,16
+    sub r8,16
+    jmp .block
+.diff:
+    bsf r9d,r9d
+    add rcx,r9
+    add rdx,r9
+.tail:
+    test r8,r8
+    jz .done
+    movzx eax,byte [rcx]
+    movzx r9d,byte [rdx]
+    sub eax,r9d
+    jnz .done
+    inc rcx
+    inc rdx
+    dec r8
+    jmp .tail
+.done:
+    ret
+endfunction
+
 function memchr
     test r8,r8
     jz .missing

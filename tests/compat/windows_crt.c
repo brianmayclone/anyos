@@ -32,6 +32,8 @@ static void LeaveCriticalSection(void *section) {
 WIN64 void test_D2D1MakeRotateMatrix(float, uint64_t, float *);
 WIN64 void *test_memchr(const void *, int, size_t);
 WIN64 void *test_memcpy(void *, const void *, size_t);
+WIN64 void *test_memset(void *, int, size_t);
+WIN64 int test_memcmp(const void *, const void *, size_t);
 WIN64 void *test_memmove(void *, const void *, size_t);
 WIN64 char *test_strchr(const char *, int);
 WIN64 char *test_strrchr(const char *, int);
@@ -61,6 +63,20 @@ int main(void) {
     unsigned char src[257], expected[257], actual[257];
     for (unsigned i = 0; i < sizeof src; i++) src[i] = (unsigned char)(i * 43);
     for (unsigned n = 0; n <= 223; n++) {
+        memcpy(expected, src, sizeof src);
+        memcpy(actual, src, sizeof src);
+        memset(expected + 3, 0x1af, n);
+        assert(test_memset(actual + 3, 0x1af, n) == actual + 3);
+        assert(!memcmp(expected, actual, sizeof expected));
+        assert(!test_memcmp(expected + 3, actual + 3, n));
+        // Each mismatch position, unsigned ordering and exact end of range.
+        for (unsigned j = 0; j < n; ++j) {
+            actual[3 + j] ^= 0x80;
+            assert(test_memcmp(actual + 3, expected + 3, n) < 0);
+            assert(test_memcmp(expected + 3, actual + 3, n) > 0);
+            assert(!test_memcmp(expected + 3, actual + 3, j));
+            actual[3 + j] ^= 0x80;
+        }
         for (int delta = -15; delta <= 15; delta++) {
             unsigned to = 16 + delta;
             memcpy(expected, src, sizeof src);
