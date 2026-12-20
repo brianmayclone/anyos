@@ -14,6 +14,13 @@ static int item_component(const uint16_t *name, unsigned n, int drive) {
     }
     return 1;
 }
+static uint32_t item_attributes(uint32_t flags) {
+    uint32_t available = 0x40000000u; // SFGAO_FILESYSTEM
+    if (flags & 16) available |= 0x20000000u;
+    if (flags & 1) available |= 0x00040000u;
+    if (flags & 2) available |= 0x00080000u;
+    return available;
+}
 uint32_t WIN(SHParseDisplayName, 20)
 SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mask, uint32_t *attrs) {
     (void)ctx;
@@ -44,26 +51,70 @@ SHParseDisplayName(const uint16_t *name, void *ctx, uint16_t **out, uint32_t mas
     if (!list) return 0x8007000eu;
     for (unsigned i = 0; i < used; ++i) list[i] = buf[i];
     *out = list;
-    if (attrs) {
-        uint32_t available = 0x40000000u; // SFGAO_FILESYSTEM
-        if (flags & 16) available |= 0x20000000u;
-        if (flags & 1) available |= 0x00040000u;
-        if (flags & 2) available |= 0x00080000u;
-        *attrs = mask & available;
-    }
+    if (attrs) *attrs = mask & item_attributes(flags);
     return 0;
 }
 typedef uint16_t *ItemList;
+// Shell item lists can contain opaque, odd-sized records. Read each
+// length without assuming alignment and copy just one final terminator.
+static int item_bytes(const uint8_t *list, size_t *len, const uint8_t **last) {
+    *len = 0;
+    while (list) {
+        size_t cb = list[0] | ((size_t)list[1] << 8);
+        if (!cb) break;
+        if (cb < 2 || *len > UINT32_MAX - cb - 2) return 0;
+        if (last) *last = list;
+        *len += cb;
+        list += cb;
+    }
+    return 1;
+}
+ItemList WIN(ILCombine, 8) ILCombine(const void *first, const void *second) {
+    size_t a, b;
+    if ((!first && !second) || !item_bytes(first, &a, NULL) || !item_bytes(second, &b, NULL) ||
+        a > UINT32_MAX - 2 - b) return NULL;
+    uint8_t *out = CoTaskMemAlloc(a + b + 2);
+    if (!out) return NULL;
+    if (a) __builtin_memcpy(out, first, a);
+    if (b) __builtin_memcpy(out + a, second, b);
+    out[a+b] = out[a+b+1] = 0;
+    return (ItemList)out;
+}
+ItemList WIN(ILClone, 4) ILClone(const void *list) {
+    return ILCombine(list, NULL);
+}
+ItemList WIN(ILFindLastID, 4) ILFindLastID(const uint8_t *list) {
+    const uint8_t *last = list;
+    size_t bytes;
+    return item_bytes(list, &bytes, &last) ? (ItemList)last : NULL;
+}
+int WIN(ILRemoveLastID, 4) ILRemoveLastID(void *list) {
+    uint8_t *last = (uint8_t *)ILFindLastID(list);
+    if (!last || !(last[0] | last[1])) return 0;
+    last[0] = last[1] = 0;
+    return 1;
+}
+ItemList WIN(ILCloneFirst, 4) ILCloneFirst(const uint8_t *list) {
+    if (!list) return NULL;
+    size_t cb = list[0] | ((size_t)list[1] << 8);
+    if (cb == 1) return NULL;
+    uint8_t *copy = CoTaskMemAlloc(cb + 2);
+    if (!copy) return NULL;
+    __builtin_memcpy(copy, list, cb);
+    copy[cb] = copy[cb+1] = 0;
+    return (ItemList)copy;
+}
 ItemList WIN(ILCreateFromPathW, 4) ILCreateFromPathW(const uint16_t *name) {
     uint16_t *list;
     return SHParseDisplayName(name, NULL, &list, 0, NULL) ? NULL : list;
 }
 void WIN(ILFree, 4) ILFree(void *list) { CoTaskMemFree(list); }
-int WIN(SHGetPathFromIDListW, 8)
-SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
-    if (!path) return 0;
+int WIN(SHGetPathFromIDListEx, 16)
+SHGetPathFromIDListEx(const uint16_t *list, uint16_t *path, uint32_t capacity, uint32_t options) {
+    if (!path || !capacity) return 0;
     path[0] = 0;
-    if (!list || !*list) return 0;
+    // WXE has filesystem PIDLs, but no alternate 8.3 names or printer namespace.
+    if (!list || !*list || (options & ~2u)) return 0;
     uint16_t buf[ITEM_LIMIT];
     unsigned n = 0;
     while (*list) {
@@ -77,9 +128,15 @@ SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
         list += count + 2;
     }
     if (n == 2) buf[n++] = '\\';
+    if (n >= capacity) return 0;
     buf[n] = 0;
     for (unsigned i = 0; i <= n; ++i) path[i] = buf[i];
     return 1;
+}
+
+int WIN(SHGetPathFromIDListW, 8)
+SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
+    return SHGetPathFromIDListEx(list, path, ITEM_LIMIT, 0);
 }
 
 uint32_t API SHGetFolderPathW(uintptr_t, uint32_t, uintptr_t, uint32_t, uint16_t *);
@@ -135,5 +192,131 @@ GetCurrentProcessExplicitAppUserModelID(uint16_t **out) {
     *out = CoTaskMemAlloc((n + 1) * 2);
     if (!*out) return 0x8007000eu;
     __builtin_memcpy(*out, copy, (n + 1) * 2);
+    return 0;
+}
+
+// The desktop is the root of the shell namespace. Filesystem PIDLs
+// relative to it are absolute, so share the existing path codec.
+typedef struct {
+    const void *const *vt;
+    uint32_t refs;
+} DesktopFolder;
+static uint32_t API desktop_add(DesktopFolder *self) {
+    return __atomic_add_fetch(&self->refs, 1, __ATOMIC_RELAXED);
+}
+static uint32_t API desktop_release(DesktopFolder *self) {
+    uint32_t refs = __atomic_sub_fetch(&self->refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) CoTaskMemFree(self);
+    return refs;
+}
+static uint32_t API desktop_query(DesktopFolder *self, const Guid *iid, void **out) {
+    static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}};
+    static const Guid shell_folder = {{0xe6,0x14,0x02,0,[8] = 0xc0,[15] = 0x46}};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return INVALID_ARG;
+    if (!equal_id(iid, &shell_folder) && !equal_id(iid, &unknown)) return 0x80004002u;
+    desktop_add(self);
+    *out = self;
+    return 0;
+}
+static uint32_t API desktop_parse(DesktopFolder *self, uintptr_t owner, void *ctx,
+        const uint16_t *name, uint32_t *eaten, ItemList *out, uint32_t *attrs) {
+    (void)self; (void)owner;
+    if (eaten) *eaten = 0;
+    uint32_t hr = SHParseDisplayName(name, ctx, out, attrs ? *attrs : 0, attrs);
+    if (!hr && eaten) while (name[*eaten]) ++*eaten;
+    return hr;
+}
+static uint32_t API desktop_attributes(DesktopFolder *self, uint32_t count,
+        const ItemList *lists, uint32_t *attrs) {
+    (void)self;
+    if (!attrs) return BAD_PTR;
+    uint32_t mask = *attrs;
+    *attrs = 0;
+    if (count && !lists) return INVALID_ARG;
+    if (!count) mask &= 0x20000000u;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint16_t path[ITEM_LIMIT];
+        if (!SHGetPathFromIDListW(lists[i], path)) return INVALID_ARG;
+        uint32_t flags = GetFileAttributesW(path);
+        if (flags == UINT32_MAX) return 0x80070002u;
+        mask &= item_attributes(flags);
+    }
+    *attrs = mask;
+    return 0;
+}
+typedef struct { uint32_t type; uint16_t *text; } ShellString;
+static uint32_t API desktop_display(DesktopFolder *self, const uint16_t *list,
+        uint32_t flags, ShellString *out) {
+    (void)self;
+    if (!out) return BAD_PTR;
+    out->type = 0; // STRRET_WSTR
+    out->text = NULL;
+    uint16_t path[ITEM_LIMIT];
+    if (!SHGetPathFromIDListW(list, path)) return INVALID_ARG;
+    unsigned start = 0, end = 0;
+    while (path[end]) {
+        if (path[end] == '\\' && path[end+1] && ((flags & 1) || !(flags & 0x8000)))
+            start = end + 1;
+        ++end;
+    }
+    unsigned bytes = (end - start + 1) * sizeof(uint16_t);
+    out->text = CoTaskMemAlloc(bytes);
+    if (!out->text) return 0x8007000eu;
+    __builtin_memcpy(out->text, path + start, bytes);
+    return 0;
+}
+static uint32_t API desktop_enum(DesktopFolder *self, uintptr_t owner, uint32_t flags, void **out) {
+    (void)self; (void)owner; (void)flags;
+    if (out) *out = NULL;
+    return NOT_IMPL;
+}
+static uint32_t API desktop_bind(DesktopFolder *self, ItemList list, void *ctx,
+        const Guid *iid, void **out) {
+    (void)self; (void)list; (void)ctx; (void)iid;
+    if (out) *out = NULL;
+    return NOT_IMPL;
+}
+static uint32_t API desktop_compare(DesktopFolder *self, uintptr_t sort, ItemList a, ItemList b) {
+    (void)self;
+    if (sort & 0xffff) return INVALID_ARG;
+    uint16_t first[ITEM_LIMIT], second[ITEM_LIMIT];
+    if (!SHGetPathFromIDListW(a, first) || !SHGetPathFromIDListW(b, second)) return INVALID_ARG;
+    for (unsigned i = 0; ; ++i) {
+        uint16_t x = first[i], y = second[i];
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return x < y ? 0xffffu : 1;
+        if (!x) return 0;
+    }
+}
+static uint32_t API desktop_view(DesktopFolder *self, uintptr_t owner, const Guid *iid, void **out) {
+    (void)self; (void)owner; (void)iid;
+    if (out) *out = NULL;
+    return NOT_IMPL;
+}
+static uint32_t API desktop_ui(DesktopFolder *self, uintptr_t owner, uint32_t count,
+        const ItemList *items, const Guid *iid, uint32_t *reserved, void **out) {
+    (void)count; (void)items; (void)reserved;
+    return desktop_view(self, owner, iid, out);
+}
+static uint32_t API desktop_rename(DesktopFolder *self, uintptr_t owner, ItemList item,
+        const uint16_t *name, uint32_t flags, ItemList *out) {
+    (void)self; (void)owner; (void)item; (void)name; (void)flags;
+    if (out) *out = NULL;
+    return NOT_IMPL;
+}
+uint32_t WIN(SHGetDesktopFolder, 4) SHGetDesktopFolder(DesktopFolder **out) {
+    static const void *const vt[] = {
+        desktop_query, desktop_add, desktop_release, desktop_parse, desktop_enum,
+        desktop_bind, desktop_bind, desktop_compare, desktop_view, desktop_attributes,
+        desktop_ui, desktop_display, desktop_rename
+    };
+    if (!out) return BAD_PTR;
+    *out = CoTaskMemAlloc(sizeof **out);
+    if (!*out) return 0x8007000eu;
+    (*out)->vt = vt;
+    (*out)->refs = 1;
     return 0;
 }

@@ -1051,14 +1051,33 @@ fn build_export_section(
     let eat_off = 40usize;
     // Keep names sorted while reserving the documented import ordinals.
     // The PE ordinal base is one, so the EAT slot is ordinal minus one.
-    let reserved = [("shell32.dll", "SHCreateDirectory", 164usize),
-                    ("comctl32.dll", "LoadIconWithScaleDown", 380usize)]
-        .iter()
-        .find(|(dll, _, _)| dll_name.eq_ignore_ascii_case(dll))
-        .and_then(|(_, name, slot)| {
-            exports.iter().position(|e| e.name == *name).map(|original| (original, *slot))
-        });
-    let functions = reserved.map_or(n, |(_, slot)| n.max(slot + 1));
+    // SHELL32 callers also import private helpers by ordinal. Never let a
+    // missing helper resolve to a sorted name with a different signature.
+    let shell = dll_name.eq_ignore_ascii_case("shell32.dll");
+    let mut slots: Vec<usize> = (0..n).collect();
+    if shell {
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "ILFindLastID" => 16,
+                "ILRemoveLastID" => 17,
+                "ILClone" => 18,
+                "ILCloneFirst" => 19,
+                "ILCombine" => 25,
+                "ILFree" => 155,
+                "SHCreateDirectory" => 165,
+                _ => 4096 + idx,
+            } - 1;
+        }
+    } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
+        if let Some(idx) = exports.iter().position(|e| e.name == "LoadIconWithScaleDown") {
+            if n > 380 {
+                slots.swap(idx, 380);
+            } else {
+                slots[idx] = 380;
+            }
+        }
+    }
+    let functions = slots.iter().max().map_or(0, |slot| *slot + 1);
     let name_ptrs_off = eat_off + functions * 4;
     let ordinals_off = name_ptrs_off + n * 4;
     let mut edata = vec![0u8; ordinals_off + n * 2];
@@ -1084,11 +1103,7 @@ fn build_export_section(
     put_u32(&mut edata, 36, edata_rva + ordinals_off as u32);
 
     for (idx, rva) in function_rvas.iter().enumerate() {
-        let slot = match reserved {
-            Some((original, slot)) if idx == original => slot,
-            Some((original, slot)) if idx == slot => original,
-            _ => idx,
-        };
+        let slot = slots[idx];
         put_u32(&mut edata, eat_off + slot * 4, *rva);
         put_u32(
             &mut edata,

@@ -174,11 +174,105 @@ static U test_monikers(void) {
 IMPORT SHGetFolderLocation(void *, U, void *, U, uint16_t **);
 IMPORT SHGetSpecialFolderLocation(void *, U, uint16_t **);
 IMPORT SHParseDisplayName(const uint16_t *, void *, uint16_t **, U, U *);
+IMPORT SHGetPathFromIDListEx(const uint16_t *, uint16_t *, U, U);
 IMPORT SHGetPathFromIDListW(const uint16_t *, uint16_t *);
 __declspec(dllimport) uint16_t *API ILCreateFromPathW(const uint16_t *);
 __declspec(dllimport) void API ILFree(void *);
 IMPORT GetCurrentProcessExplicitAppUserModelID(uint16_t **);
 IMPORT SetCurrentProcessExplicitAppUserModelID(const uint16_t *);
+typedef struct { U type; uint16_t *text; } ShellString;
+typedef struct {
+    U (API *query)(void *, const B *, void **);
+    U (API *add)(void *);
+    U (API *release)(void *);
+    U (API *parse)(void *, void *, void *, const uint16_t *, U *, uint16_t **, U *);
+    void *unneeded[3];
+    U (API *compare)(void *, uintptr_t, uint16_t *, uint16_t *);
+    void *view;
+    U (API *attributes)(void *, U, uint16_t **, U *);
+    void *ui;
+    U (API *display)(void *, uint16_t *, U, ShellString *);
+} Desktop;
+IMPORT SHGetDesktopFolder(Desktop ***);
+__declspec(dllimport) uint16_t *API ILCombine(const void *, const void *);
+__declspec(dllimport) uint16_t *API ILClone(const void *);
+__declspec(dllimport) uint16_t *API ILFindLastID(const void *);
+__declspec(dllimport) uint16_t *API ILCloneFirst(const void *);
+IMPORT ILRemoveLastID(void *);
+#ifdef _WIN64
+__declspec(dllimport) void *API GetModuleHandleA(const char *);
+__declspec(dllimport) void *API GetProcAddress(void *, const char *);
+#endif
+static U test_combine(const uint16_t *path, uint16_t *list) {
+#ifdef _WIN64
+    void *module = GetModuleHandleA("shell32.dll");
+    static const char *names[] = {"ILFindLastID", "ILRemoveLastID", "ILClone", "ILCloneFirst",
+                                  "ILCombine", "ILFree", "SHCreateDirectory"};
+    static const U ordinals[] = {16, 17, 18, 19, 25, 155, 165};
+    if (!module || GetProcAddress(module, (const char *)22)) return 100;
+    for (U i = 0; i < sizeof ordinals/sizeof ordinals[0]; ++i) {
+        void *fn = GetProcAddress(module, names[i]);
+        if (!fn || fn != GetProcAddress(module, (const char *)(uintptr_t)ordinals[i]))
+            return 101 + i;
+    }
+#endif
+    const B odd[] = {3,0,9,0,0}, invalid[] = {1,0,0,0};
+    uint16_t root = 0, text[260];
+    if (ILCombine(NULL, NULL) || ILCombine(invalid, NULL)) return 105;
+    B *joined = (B *)ILCombine(odd, odd);
+    if (!joined || joined[2] != 9 || joined[3] != 3 || joined[5] != 9 ||
+        joined[6] || joined[7]) return 106;
+    if ((B *)ILFindLastID(joined) != joined + 3 || !ILRemoveLastID(joined) ||
+        (B *)ILFindLastID(joined) != joined || !ILRemoveLastID(joined) ||
+        ILRemoveLastID(joined)) return 110;
+    ILFree(joined);
+    uint16_t *drive = ILCloneFirst(list);
+    if (!drive || !SHGetPathFromIDListW(drive, text) || text[0] != 'C' || text[3]) return 111;
+    ILFree(drive);
+    uint16_t *base = ILCreateFromPathW(L"C:\\");
+    if (!base) return 107;
+    uint16_t *items[] = {ILCombine(base, (B *)list + *list), ILCombine(&root, list),
+                         ILCombine(NULL, list), ILClone(list)};
+    ILFree(base);
+    for (U i = 0; i < 4; ++i) {
+        if (!items[i] || items[i] == list || !SHGetPathFromIDListW(items[i], text)) return 108;
+        for (U j = 0; ; ++j) {
+            if (path[j] != text[j]) return 109;
+            if (!text[j]) break;
+        }
+        ILFree(items[i]);
+    }
+    return 0;
+}
+static U test_desktop(const uint16_t *path) {
+    static const B folder[16] = {0xe6,0x14,0x02,0,[8] = 0xc0,[15] = 0x46};
+    Desktop **d;
+    void *other;
+    if (!SHGetDesktopFolder(NULL) || SHGetDesktopFolder(&d) || !d ||
+        (*d)->query(d, folder, &other) || other != d || (*d)->release(other) != 1 ||
+        (*d)->query(d, iid, &other) != 0x80004002 || other) return 92;
+    uint16_t *list;
+    U attrs = 0x60000000, used;
+    if ((*d)->parse(d, NULL, NULL, path, &used, &list, &attrs) || !list ||
+        attrs != 0x40000000 || !used || path[used]) return 93;
+    U code = test_combine(path, list);
+    if (code) return code;
+    attrs = 0x60000000;
+    if ((*d)->attributes(d, 1, &list, &attrs) || attrs != 0x40000000 ||
+        (*d)->compare(d, 0, list, list)) return 94;
+    ShellString name;
+    if ((*d)->display(d, list, 0x8000, &name) || name.type || !name.text) return 95;
+    for (U i = 0; i <= used; ++i) if (path[i] != name.text[i]) return 96;
+    CoTaskMemFree(name.text);
+    if ((*d)->display(d, list, 1, &name) || name.type || !name.text) return 97;
+    for (U i = 0; i < sizeof L"kernel32.dll"/2; ++i)
+        if (L"kernel32.dll"[i] != name.text[i]) return 98;
+    CoTaskMemFree(name.text);
+    ILFree(list);
+    if (!(*d)->parse(d, NULL, NULL, L"invalid", &used, &list, &attrs) ||
+        list || used || attrs || (*d)->release(d)) return 99;
+    return 0;
+}
 static U test_items(void) {
     static const uint16_t path[] = L"C:\\Windows\\System32\\kernel32.dll";
     uint16_t *list, *copy, text[260];
@@ -203,6 +297,11 @@ static U test_items(void) {
         attrs != 0x40000000 || !SHGetPathFromIDListW(list, text)) return 18;
     for (U i = 0; i < sizeof(path)/sizeof(*path); ++i)
         if (path[i] != text[i]) return 19;
+    U cap = sizeof(path) / sizeof(*path);
+    text[cap-1] = '!';
+    if (SHGetPathFromIDListEx(list, text, 0, 0) || *text != 'C' ||
+        SHGetPathFromIDListEx(list, text, cap-1, 0) || *text || text[cap-1] != '!' ||
+        !SHGetPathFromIDListEx(list, text, cap, 0) || text[cap-1]) return 112;
     list[0] = 3;
     if (SHGetPathFromIDListW(list, text) || *text) return 20;
     CoTaskMemFree(list);
@@ -214,7 +313,7 @@ static U test_items(void) {
     ILFree(list);
     if (!SHParseDisplayName(L"C:\\Windows\\..\\missing", NULL, &list, 0, &attrs) ||
         list || attrs) return 23;
-    return 0;
+    return test_desktop(path);
 }
 
 IMPORT CoIncrementMTAUsage(void **);
