@@ -621,18 +621,17 @@ u32 WIN(GetHGlobalFromStream, 8) GetHGlobalFromStream(Stream *s, void **out) {
     return 0;
 }
 
-#ifndef _M_IX86
 // A clone shares the native handle and its share reservation. Logical
 // cursors are independent. Serialize seek + I/O, never foreign COM calls.
-DISPATCH_IMPORT Handle CreateFileW(const u16 *, u32, u32, const void *, u32, u32, Handle);
-DISPATCH_IMPORT int CloseHandle(Handle);
-DISPATCH_IMPORT int ReadFile(Handle, void *, u32, u32 *, void *);
-DISPATCH_IMPORT int WriteFile(Handle, const void *, u32, u32 *, void *);
-DISPATCH_IMPORT int GetFileSizeEx(Handle, int64_t *);
-DISPATCH_IMPORT int SetFilePointerEx(Handle, int64_t, U64 *, u32);
-DISPATCH_IMPORT int SetEndOfFile(Handle);
-DISPATCH_IMPORT int FlushFileBuffers(Handle);
-DISPATCH_IMPORT u32 GetLastError(void);
+DISPATCH_IMPORT Handle __stdcall CreateFileW(const u16 *, u32, u32, const u32 *, u32, u32, Handle);
+DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
+DISPATCH_IMPORT int __stdcall ReadFile(Handle, void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT int __stdcall GetFileSizeEx(Handle, int64_t *);
+DISPATCH_IMPORT int __stdcall SetFilePointerEx(Handle, int64_t, int64_t *, u32);
+DISPATCH_IMPORT int __stdcall SetEndOfFile(Handle);
+DISPATCH_IMPORT int __stdcall FlushFileBuffers(Handle);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 
 typedef struct {
     Block shared;
@@ -646,7 +645,7 @@ static u32 io_error(void) {
     u32 e = GetLastError();
     return e ? 0x80070000u | (e & 0xffff) : 0x80004005u;
 }
-static u32 disk_release(Stream *s) {
+static u32 __stdcall disk_release(Stream *s) {
     u32 refs = __atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
         Block *b = s->block;
@@ -690,11 +689,11 @@ static u32 disk_transfer(Stream *s, void *data, u32 n, u32 *done, int writing) {
         *done = total;
     return result;
 }
-static u32 disk_read(Stream *s, void *p, u32 n, u32 *done) { return disk_transfer(s,p,n,done,0); }
-static u32 disk_write(Stream *s, const void *p, u32 n, u32 *done) {
+static u32 __stdcall disk_read(Stream *s, void *p, u32 n, u32 *done) { return disk_transfer(s,p,n,done,0); }
+static u32 __stdcall disk_write(Stream *s, const void *p, u32 n, u32 *done) {
     return disk_transfer(s,(void *)p,n,done,1);
 }
-static u32 disk_seek(Stream *s, int64_t delta, u32 origin, U64 *pos) {
+static u32 __stdcall disk_seek(Stream *s, int64_t delta, u32 origin, U64 *pos) {
     Block *b = s->block;
     lock(b);
     int64_t end = 0;
@@ -714,7 +713,7 @@ static u32 disk_seek(Stream *s, int64_t delta, u32 origin, U64 *pos) {
     unlock(b);
     return 0;
 }
-static u32 disk_resize(Stream *s, U64 size) {
+static u32 __stdcall disk_resize(Stream *s, U64 size) {
     if (!(disk(s)->mode & 3))
         return 0x80030005u;
     Block *b = s->block;
@@ -723,7 +722,7 @@ static u32 disk_resize(Stream *s, U64 size) {
     unlock(b);
     return ok ? 0 : MEDIUM_FULL;
 }
-static u32 disk_stat(Stream *s, Stat *out, u32 flags) {
+static u32 __stdcall disk_stat(Stream *s, Stat *out, u32 flags) {
     if (!out || (flags & ~3u))
         return INVALID_ARG;
     int64_t size;
@@ -739,7 +738,7 @@ static u32 disk_stat(Stream *s, Stat *out, u32 flags) {
     }
     return 0;
 }
-static u32 disk_copy(Stream *s, Stream *dst, U64 n, U64 *read, U64 *written) {
+static u32 __stdcall disk_copy(Stream *s, Stream *dst, U64 n, U64 *read, U64 *written) {
     if (read)
         *read = 0;
     if (written)
@@ -753,11 +752,11 @@ static u32 disk_copy(Stream *s, Stream *dst, U64 n, U64 *read, U64 *written) {
     U64 available = pos < info.size ? info.size - pos : 0;
     return copy_bytes(s,dst,n < available ? n : available,read,written);
 }
-static u32 disk_commit(Stream *s, u32 flags) {
+static u32 __stdcall disk_commit(Stream *s, u32 flags) {
     (void)flags;
     return !(disk(s)->mode & 3) || FlushFileBuffers(s->block->handle) ? 0 : io_error();
 }
-static u32 disk_clone(Stream *s, Stream **out) {
+static u32 __stdcall disk_clone(Stream *s, Stream **out) {
     if (!out)
         return BAD_POINTER;
     *out = allocate(sizeof(Stream));
@@ -827,6 +826,7 @@ SHCreateStreamOnFileEx(const u16 *name, u32 mode, u32 attrs, int create, Stream 
     return 0;
 }
 
+#ifndef _M_IX86
 // SHCore WinRT projection. Keep the original COM object alive and use its
 // public vtable even when the caller supplied its own IStream implementation.
 typedef struct {

@@ -18,6 +18,27 @@ static u32 __stdcall shell_addref(void *self) {
 
 #include "windows_dos_paths.h"
 
+static __declspec(noinline) int test_disk_stream(u32 lib) {
+    u32 (__stdcall *open)(const uint16_t *, u32, u32, int, MemoryStream *, MemoryStream **) =
+        GetProcAddress(lib, "SHCreateStreamOnFileEx");
+    MemoryStream *(__stdcall *make)(const void *, u32) = GetProcAddress(lib, "SHCreateMemStream");
+    uint16_t path[260], dir[260];
+    MemoryStream *disk, *clone, *memory;
+    uint64_t read, written;
+    char data[4];
+    u32 count;
+    if (!open || !make || !GetTempPathW(260, dir) || !GetTempFileNameW(dir, L"STM", 0, path) ||
+        open(path, 0x1012, 0x80, 1, 0, &disk) || !(memory = make("abcd", 4)) ||
+        memory->v->copy(memory, disk, 4, &read, &written) || read != 4 || written != 4 ||
+        memory->v->release(memory) || disk->v->seek(disk, -3, 2, 0) || disk->v->clone(disk, &clone) ||
+        clone->v->read(clone, data, 1, &count) || count != 1 || data[0] != 'b' ||
+        disk->v->read(disk, data, 3, &count) || count != 3 || data[0] != 'b' || data[2] != 'd' ||
+        disk->v->release(disk) || clone->v->set_size(clone, 2) ||
+        clone->v->commit(clone, 0) || clone->v->release(clone)) return 0;
+    return !open(path, 0x40, 0, 0, 0, &disk) &&
+        disk->v->read(disk, data, 4, &count) == 1 && count == 2 && data[1] == 'b' &&
+        disk->v->write(disk, "x", 1, 0) && !disk->v->release(disk) && DeleteFileW(path);
+}
 static int test_shlwapi(void) {
     u32 lib = LoadLibraryExA("sHlWaPi", 0, 0x800);
     void *qi = GetProcAddress(lib, "QISearch");
@@ -38,7 +59,7 @@ static int test_shlwapi(void) {
     stream = make(0, 0);
     if (!stream || stream->v->read(stream, data, 1, &count) != 1 || count ||
         stream->v->release(stream)) return 0;
-    if (!test_dos_paths())
+    if (!test_disk_stream(lib) || !test_dos_paths())
         return 0;
     const u32 first[4] = {1}, second[4] = {2}, other[4] = {3}, unknown[4] = {0,0,0xc0,0x46000000};
     const struct { const u32 *iid; int offset; } table[] = {{first, 4}, {second, 8}, {0, 0}};
