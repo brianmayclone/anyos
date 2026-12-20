@@ -1196,6 +1196,34 @@ fn history_replace_state(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue {
+    let raw = args.get(2).filter(|v| !v.is_nullish()).map(JsValue::to_js_string);
+    let Some(history) = get_bridge(vm).map(|b| b.history.clone()) else {
+        return JsValue::Undefined;
+    };
+    let href = {
+        let mut history = history.borrow_mut();
+        let raw = raw.as_deref().unwrap_or("").trim();
+        let target = if raw.is_empty() {
+            history.url.clone()
+        } else {
+            super::http::resolve_from_base(&history.url, raw)
+        };
+        if target != history.url {
+            if target.len() > 8192 || target.contains('\\')
+                || target.chars().any(char::is_control)
+                || !super::element::live_frame::same_origin(&history.url, &target)
+                || history.changes.len() >= 128
+            {
+                let error = vm.make_type_error("Invalid history URL");
+                error.set_property("name".into(), JsValue::String("SecurityError".into()));
+                vm.throw_native(error);
+                return JsValue::Undefined;
+            }
+            history.url.clone_from(&target);
+            history.changes.push(super::PendingNavigationRequest { url: target.clone(), replace });
+        }
+        target
+    };
     let state = args.first().cloned().unwrap_or(JsValue::Null);
     vm.current_this
         .set_property(String::from("state"), state.clone());
@@ -1208,21 +1236,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
         );
     }
 
-    let Some(url_arg) = args.get(2) else {
-        return JsValue::Undefined;
-    };
-    if url_arg.is_undefined() || url_arg.is_null() {
-        return JsValue::Undefined;
-    }
-
-    let window = vm.get_global("window");
-    let location = window.get_property("location");
-    let current_href = location.get_property("href").to_js_string();
-    let href = resolve_history_url(&current_href, &url_arg.to_js_string());
-    if href.is_empty() {
-        return JsValue::Undefined;
-    }
-
+    let location = vm.get_global("window").get_property("location");
     update_location_object(&location, &href);
     let document = vm.get_global("document");
     if !document.is_undefined() {
@@ -1258,32 +1272,39 @@ fn set_location_data(location: &JsValue, key: &str, value: JsValue) {
     }
 }
 
-fn resolve_history_url(current_href: &str, raw_url: &str) -> String {
-    let raw = raw_url.trim();
-    if raw.is_empty() {
-        return String::from(current_href);
-    }
-    if raw.starts_with("http://") || raw.starts_with("https://") {
-        return String::from(raw);
-    }
-
-    let (_, _, _, _, pathname, search, _, origin) =
-        super::document::parse_location_fields(current_href);
-    if raw.starts_with('/') {
-        return alloc::format!("{}{}", origin, raw);
-    }
-    if raw.starts_with('?') {
-        return alloc::format!("{}{}{}", origin, pathname, raw);
-    }
-    if raw.starts_with('#') {
-        return alloc::format!("{}{}{}{}", origin, pathname, search, raw);
-    }
-
-    let base_dir = match pathname.rfind('/') {
-        Some(pos) => &pathname[..pos + 1],
-        None => "/",
-    };
-    alloc::format!("{}{}{}", origin, base_dir, raw)
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn same_document_history_keeps_the_runtime_and_rejects_origin_changes() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_url("https://example.test/a/index");
+    page.set_html_no_js("<main>history</main>");
+    page.execute_js(&[String::from(r#"
+        window.marker = 5;
+        history.replaceState(1, "", "?q=one");
+        history.pushState(2, "", "../video?id=2");
+        history.replaceState(3, "", '#here');
+        console.log(location.pathname, location.search, location.hash, history.length);
+    "#)]);
+    let changes = page.take_history_changes();
+    assert_eq!(changes.len(), 3);
+    assert_eq!(changes[0].url, "https://example.test/a/index?q=one");
+    assert!(changes[0].replace);
+    assert_eq!(changes[1].url, "https://example.test/video?id=2");
+    assert!(!changes[1].replace);
+    assert_eq!(changes[2].url, "https://example.test/video?id=2#here");
+    assert!(changes[2].replace);
+    assert!(page.take_pending_navigation_requests().is_empty());
+    page.execute_js(&[String::from(r#"
+        for (const bad of ["//different.test", "https://example.test:444/", "http://example.test/",
+                           "javascript:void(0)", "https://example.test@other.test/"]) {
+            try { history.pushState(4, "", bad); } catch (e) { console.log(e.name); }
+        }
+        console.log(window.marker, history.state, history.length, document.URL);
+    "#)]);
+    assert!(page.take_history_changes().is_empty());
+    let log = page.js_console().join(" ");
+    assert_eq!(log.matches("SecurityError").count(), 5, "{log}");
+    assert!(log.contains("5 3 2 https://example.test/video?id=2#here"), "{log}");
 }
 
 #[cfg(all(test, feature = "host"))]

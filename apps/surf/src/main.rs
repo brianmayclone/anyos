@@ -816,8 +816,39 @@ pub(crate) fn queue_iframe_snapshots_for_tab(tab_index: usize) -> usize {
     queued
 }
 
+/// Synchronize URL changes without tearing down the document, rerunning its
+/// scripts or dropping earlier entries made in the same JavaScript turn.
+fn apply_history_changes(index: usize) {
+    let st = state();
+    let Some(tab) = st.tabs.get_mut(index) else { return };
+    let changes = tab.webview.take_history_changes();
+    if changes.is_empty() || tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
+        return;
+    }
+    for change in changes {
+        let Ok(url) = http::parse_url(&change.url) else { continue };
+        let Some(base) = &tab.current_url else { continue };
+        if url.scheme != base.scheme || !url.host.eq_ignore_ascii_case(&base.host)
+            || url.port != base.port
+        {
+            continue;
+        }
+        if !libwebview::url_privacy::sign_in(&change.url) {
+            tab.update_history(&change.url, change.replace);
+        }
+        tab.current_url = Some(url);
+        tab.url_text = libwebview::url_privacy::display_url(&change.url);
+    }
+    if index == st.active_tab {
+        st.url_field.set_text(&tab.url_text);
+        ui::update_status();
+    }
+    ui::update_tab_labels();
+}
+
 fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     media::drain_commands(tab_index);
+    apply_history_changes(tab_index);
     let st = state();
     if tab_index >= st.tabs.len() {
         return false;

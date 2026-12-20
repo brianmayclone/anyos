@@ -143,7 +143,11 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
 
     let location = vm.get_global("location");
     let base_href = location.get_property("href").to_js_string();
-    if base_href.is_empty() || base_href == "undefined" {
+    resolve_from_base(&base_href, url)
+}
+
+pub(super) fn resolve_from_base(base_href: &str, url: &str) -> String {
+    if has_url_scheme(url) || base_href.is_empty() || base_href == "undefined" {
         return String::from(url);
     }
 
@@ -152,8 +156,8 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
     }
     let (origin, base_dir) = split_base_url(&base_href);
     if url.starts_with("//") {
-        let protocol = location.get_property("protocol").to_js_string();
-        return alloc::format!("{}{}", protocol, url);
+        let scheme = base_href.split(':').next().unwrap_or("");
+        return alloc::format!("{scheme}:{url}");
     }
     if url.starts_with('/') {
         return alloc::format!("{}{}", origin, normalize_path(url));

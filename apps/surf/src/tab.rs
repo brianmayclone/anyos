@@ -662,11 +662,15 @@ impl TabState {
     }
 
     pub(crate) fn record_history(&mut self, url: &str) {
+        self.update_history(url, self.load_state.replace_history);
+    }
+
+    pub(crate) fn update_history(&mut self, url: &str, replace: bool) {
         if let Some(current) = self.history.get_mut(self.history_pos) {
             if current == url {
                 return;
             }
-            if self.load_state.replace_history {
+            if replace {
                 *current = String::from(url);
                 return;
             }

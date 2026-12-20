@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Check Surf's native tab history after same-document navigation in a fresh guest."""
+import argparse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import threading
+import time
+
+from PIL import Image
+
+from guest_navigation import boot, capture, check, enter, pointer
+from common_base import ROOT, overlay
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        colors = {"/home": "5b93ab", "/results": "b97a4e", "/video": "598277"}
+        if self.path not in colors:
+            self.send_error(404)
+            return
+        html = f'<title>History</title><body style="background:#{colors[self.path]}">'
+        if self.path == "/home":
+            html += """<script>
+                history.replaceState(null, "", "/results");
+                history.pushState(null, "", "/video");
+            </script>"""
+        body = (html + "</body>").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def exercise(args, port):
+    disk = args.output / "guest.qcow2"
+    files = [(args.surf, "/Applications/Surf.app/Surf")] if args.surf else []
+    overlay(ROOT / "current", disk, files)
+    qmp = str(args.output / "qmp")
+    with boot(args, disk, fresh=True, online=True, standard_user=True, qmp=qmp) as guest, \
+            pointer(guest, qmp) as mouse:
+        guest.open_terminal()
+        enter(guest, f"/Applications/Surf.app http://10.0.2.2:{port}/home")
+        time.sleep(2)
+        for name, button, color, states in [
+            ("initial", None, (91, 147, 171), (True, False)),
+            ("back", 86, (185, 122, 78), (False, True)),
+            ("forward", 122, (89, 130, 119), (True, False)),
+        ]:
+            if button:
+                mouse((button, 73), "left-down", "left-up")
+            mouse((480, 360))
+            time.sleep(1)
+            capture(guest, name)
+            frame = Image.open(args.output / f"{name}.png").convert("RGB")
+            check(frame.getpixel((340, 300)) == color, f"unexpected document on {name}")
+            active = tuple(frame.crop((x-10, 63, x+10, 83)).convert("L").getextrema()[1] > 160
+                           for x in (86, 122))
+            check(active == states, f"toolbar state on {name}")
+    print("PASS replaceState, pushState, native Back and Forward")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--surf", type=Path)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            exercise(args, server.server_port)
+        finally:
+            server.shutdown()

@@ -709,6 +709,7 @@ struct DomBridge {
     sheet_cache: Option<(usize, Vec<i64>)>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
+    history: Rc<RefCell<History>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
@@ -970,6 +971,14 @@ pub struct PendingHttpRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+}
+
+/// Public location objects are mutable, so only the host and validated
+/// same-document updates may supply the base URL for the next history entry.
+#[derive(Default)]
+struct History {
+    url: String,
+    changes: Vec<PendingNavigationRequest>,
 }
 
 /// A page navigation requested by JavaScript.
@@ -1597,6 +1606,7 @@ pub struct JsRuntime {
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
+    history: Rc<RefCell<History>>,
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
@@ -1788,6 +1798,7 @@ impl JsRuntime {
             measurement_css: None,
             mouse_pointer: Rc::default(),
             media: Rc::default(),
+            history: Rc::default(),
             observers: Rc::default(),
             canvases: Rc::default(),
             element_wrappers: BTreeMap::new(),
@@ -2022,6 +2033,7 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            history: self.history.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -2322,6 +2334,7 @@ impl JsRuntime {
     /// * `url`     — current page URL (populates `window.location`).
     /// * `cookies` — cookie string for this domain (populates `document.cookie`).
     fn setup_native_api(&mut self, dom: &Dom, url: &str, cookies: &str) {
+        *self.history.borrow_mut() = History { url: String::from(url), ..Default::default() };
         let vm = self.engine.vm();
         js_trace!("[js] setup native api: event-callbacks begin");
 
@@ -2703,6 +2716,7 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            history: self.history.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -2798,6 +2812,7 @@ impl JsRuntime {
         self.window_load_fired = false;
         self.video_events.clear();
         self.media.borrow_mut().reset();
+        self.history = Rc::default();
         self.observers = Rc::default();
         self.image_events.clear();
         self.image_outcomes.clear();
@@ -2884,6 +2899,14 @@ impl JsRuntime {
 
     pub fn take_pending_http_requests(&mut self) -> Vec<PendingHttpRequest> {
         core::mem::take(&mut self.pending_http_requests)
+    }
+
+    pub(crate) fn take_history_changes(&mut self) -> Vec<PendingNavigationRequest> {
+        let changes = core::mem::take(&mut self.history.borrow_mut().changes);
+        if let Some(last) = changes.last() {
+            self.native_api_url.clone_from(&last.url);
+        }
+        changes
     }
 
     pub fn take_pending_navigation_requests(&mut self) -> Vec<PendingNavigationRequest> {
@@ -3466,6 +3489,7 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            history: self.history.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -3666,6 +3690,7 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
+            history: self.history.clone(),
             observers: self.observers.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
@@ -3876,6 +3901,7 @@ impl JsRuntime {
                     sheet_cache: None,
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
+                    history: self.history.clone(),
                     observers: self.observers.clone(),
                     canvases: self.canvases.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),

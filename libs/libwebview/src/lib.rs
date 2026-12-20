@@ -1570,6 +1570,15 @@ impl WebView {
         self.js_runtime.take_pending_http_requests()
     }
 
+    /// Same-document History API changes in insertion order, without a new fetch.
+    pub fn take_history_changes(&mut self) -> Vec<js::PendingNavigationRequest> {
+        let changes = self.js_runtime.take_history_changes();
+        if let Some(last) = changes.last() {
+            self.current_url.clone_from(&last.url);
+        }
+        changes
+    }
+
     /// Take pending JavaScript-initiated page navigations.
     pub fn take_pending_navigation_requests(&mut self) -> Vec<js::PendingNavigationRequest> {
         self.js_runtime.take_pending_navigation_requests()
