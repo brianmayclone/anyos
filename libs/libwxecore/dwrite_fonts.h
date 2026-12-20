@@ -130,13 +130,14 @@ static void dw_font_metrics(Object *obj, int16_t *out) {
 static unsigned dw_normal_weight(Object *obj) { (void)obj; return 400; }
 static unsigned dw_normal_stretch(Object *obj) { (void)obj; return 5; }
 static unsigned dw_zero(Object *obj) { (void)obj; return 0; }
+#include "dwrite_face.h"
 static const void *const dw_font_methods[] = {
     dw_font_query, retain, release, dw_font_parent, dw_normal_weight, dw_normal_stretch,
     dw_zero, dw_zero, dw_style_names, dw_font_info, dw_zero, dw_font_metrics,
-    dw_unsupported, dw_unsupported
+    dw_has_character, dw_create_face
 };
 static const void *const dw_fonts_methods[] = {
-    dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_unsupported
+    dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_font_from_face
 };
 static const void *const dw_family_methods[] = {
     dw_font_query, retain, release, dw_fonts_collection, dw_one, dw_family_font, dw_font_names,

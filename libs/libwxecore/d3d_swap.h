@@ -2,8 +2,10 @@
 // Windowed DXGI discard and sequential presentation. The texture and window DC
 // use independent strides. Presentation always targets the owning HWND.
 #pragma once
-__declspec(dllimport) uintptr_t GetDC(uintptr_t);
+__declspec(dllimport) uintptr_t WxeGetSurface(uintptr_t);
 uint32_t *wxe_dc_pixels(uintptr_t, int *, int *, int *);
+void *wxe_begin_present(uintptr_t);
+void wxe_end_present(void *);
 void wxe_dc_dirty(uintptr_t);
 int wxe_dc_present(uintptr_t);
 
@@ -69,8 +71,8 @@ static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;
     Hr hr = device_error((D3DDevice *)s->device);
     int w,h,pitch;
-    uint32_t *dst = GetDC(s->desc.window) == s->dc ?
-        wxe_dc_pixels(s->dc,&w,&h,&pitch) : NULL;
+    void *token = WxeGetSurface(s->desc.window) == s->dc ? wxe_begin_present(s->dc) : NULL;
+    uint32_t *dst = token ? wxe_dc_pixels(s->dc,&w,&h,&pitch) : NULL;
     if (!dst || w <= 0 || h <= 0) hr = INVALID_CALL;
     if (!hr && !(flags & 1)) {
         CpuSurface *src = s->texture->storage;
@@ -89,6 +91,7 @@ static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
             if (!hr) __atomic_add_fetch(&s->frames,1,__ATOMIC_RELEASE);
         }
     }
+    wxe_end_present(token);
     __atomic_clear(&s->busy,__ATOMIC_RELEASE);
     return hr;
 }
@@ -155,7 +158,7 @@ static Hr swapchain(Object *f, void *raw, void *desc, void **out) {
     // the sequential model's content guarantee without a buffer rotation.
     if (!d->windowed || d->format != 87 || d->effect > 1 || d->flags || d->samples != 1 ||
         d->quality || d->buffers != 1 || (d->usage & ~0x10u) != 0x20) return UNSUPPORTED;
-    uintptr_t dc = GetDC(d->window);
+    uintptr_t dc = WxeGetSurface(d->window);
     if (!dc) return INVALID_CALL;
     Swap *s = HeapAlloc(GetProcessHeap(),8,sizeof(*s));
     if (!s) return NO_MEMORY;

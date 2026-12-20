@@ -12,8 +12,10 @@ imports() {
     } > "$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-imports kernel32 GetModuleHandleA ExitProcess
+imports kernel32 GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
+    AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint \
+    SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
     ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW DispatchMessageW BeginPaint EndPaint FillRect
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \

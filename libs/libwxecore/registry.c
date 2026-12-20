@@ -52,6 +52,7 @@ enum {
     ACCESS_SET = 2,
     ACCESS_CREATE = 4,
     ACCESS_ENUMERATE = 8,
+    ACCESS_NOTIFY = 16,
     VIEW_64 = 0x100,
     VIEW_32 = 0x200,
     BASE = 0x53000000,
@@ -175,6 +176,11 @@ static int publish(const Key *key, Handle *out) {
     }
     return 4;
 }
+#ifdef _M_IX86
+#define signal_watches(closed, thread, path, change) ((void)0)
+#else
+static void signal_watches(Handle, unsigned, const Unit *, unsigned);
+#endif
 long API(RegCloseKey, 4) RegCloseKey(Handle h) {
     if (root_id(h))
         return 0;
@@ -189,6 +195,7 @@ long API(RegCloseKey, 4) RegCloseKey(Handle h) {
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
+    signal_watches(h, 0, NULL, 0);
     return 0;
 }
 
@@ -331,6 +338,7 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
     if (key->temporary && create != VOLATILE)
         return 1021; // ERROR_CHILD_MUST_BE_VOLATILE
     if (CreateDirectoryW(path, NULL)) {
+        signal_watches(0, 0, path, 1);
         *disposition = 1;
         return 0;
     }
@@ -441,7 +449,7 @@ static int value_path(Key *key, const Unit *name, unsigned need) {
         return DENIED;
     if (!key->path[0])
         return need == ACCESS_QUERY ? MISSING : UNSUPPORTED;
-    if (key->system && need != ACCESS_QUERY)
+    if ((key->system || key->package) && need != ACCESS_QUERY)
         return DENIED;
     if (!name)
         name = L"";
@@ -461,6 +469,10 @@ static int resolve(Handle h, Key *key, unsigned need) {
     RegCloseKey(opened);
     return err;
 }
+
+#ifndef _M_IX86
+#include "registry_notify.h"
+#endif
 
 // WIN32_FIND_DATAW has no pointer-sized fields.
 typedef struct {
@@ -734,14 +746,16 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
     if (key.package) {
         if (!(key.access & ACCESS_QUERY))
             return DENIED;
-        if (is_server(&key)) {
+        unsigned class_bytes;
+        const Unit *class_value = class_default(&key, &class_bytes);
+        if (class_value) {
             if (name && *name) return MISSING;
             if (filtered && (err = value_filter(1, flags))) return err;
             unsigned cap = data ? *bytes : 0;
             if (type) *type = 1;
-            if (bytes) *bytes = server_bytes;
-            if (data && cap < server_bytes) return MORE;
-            if (data) copy(data, server_exe, server_bytes);
+            if (bytes) *bytes = class_bytes;
+            if (data && cap < class_bytes) return MORE;
+            if (data) copy(data, class_value, class_bytes);
             return 0;
         }
         if (filtered && (err = value_filter(4, flags)))
@@ -927,6 +941,8 @@ long API(RegSetValueExW, 24) RegSetValueExW(Handle h, const Unit *name, unsigned
         err = DENIED;
     if (err)
         DeleteFileW(temp);
+    else
+        signal_watches(0, 0, key.path, 4);
     return err;
 }
 // Use only names from the registry inventory. Traversal stays in
@@ -972,6 +988,7 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
                 return err;
             if (!DeleteFileW(key->path))
                 return GetLastError() ? (long)GetLastError() : DENIED;
+            signal_watches(0, 0, key->path, 4);
             key->path[n] = 0;
             continue;
         }
@@ -981,6 +998,7 @@ static int remove_contents(Key *key, int tree, int keep, int can_set) {
             unsigned error = GetLastError();
             return error == 3 ? MISSING : error ? (int)error : DENIED;
         }
+        signal_watches(0, 0, key->path, 1);
         if (n == start)
             return 0;
         while (n > start && key->path[n] != '\\')
@@ -1043,7 +1061,9 @@ long API(RegDeleteValueW, 8) RegDeleteValueW(Handle h, const Unit *name) {
     int err = resolve(h, &key, ACCESS_SET);
     if (err || (err = value_path(&key, name, ACCESS_SET)))
         return err;
-    return DeleteFileW(key.path) ? 0 : (long)GetLastError();
+    if (!DeleteFileW(key.path)) return GetLastError();
+    signal_watches(0, 0, key.path, 4);
+    return 0;
 }
 
 long API(RegGetValueW, 28) RegGetValueW(Handle h, const Unit *path, const Unit *name, unsigned flags,
@@ -1206,6 +1226,34 @@ long API(RegQueryValueExA, 24) RegQueryValueExA(Handle h, const char *name, unsi
         return INVALID;
     return from_ansi(name, label)
                ? query_ansi(h, NULL, name ? label : NULL, 0, type, data, bytes, 0) : TOO_LONG;
+}
+// Legacy queries distinguish a missing key from an existing key with no
+// unnamed value. In the latter case the default string is empty.
+static long legacy_query(Handle h, const Unit *path, void *data, unsigned *size, int ansi) {
+    if (data && !size) return INVALID;
+    Handle opened = 0;
+    if (path && *path) {
+        long err = open_key(h, path, ACCESS_QUERY, 0, &opened, NULL);
+        if (err) return err;
+        h = opened;
+    }
+    unsigned cap = data ? *size : 0;
+    long err = ansi ? RegQueryValueExA(h, NULL, NULL, NULL, data, size)
+                    : RegQueryValueExW(h, NULL, NULL, NULL, data, size);
+    if (opened) RegCloseKey(opened);
+    if (err != MISSING) return err;
+    unsigned required = ansi ? 1 : sizeof(Unit);
+    if (size) *size = required;
+    if (data && cap < required) return MORE;
+    if (data) __builtin_memset(data, 0, required);
+    return 0;
+}
+long API(RegQueryValueW, 16) RegQueryValueW(Handle h, const Unit *path, Unit *value, unsigned *size) {
+    return legacy_query(h, path, value, size, 0);
+}
+long API(RegQueryValueA, 16) RegQueryValueA(Handle h, const char *path, char *value, unsigned *size) {
+    Unit key[MAX_PATH_UNITS];
+    return from_ansi(path, key) ? legacy_query(h, path ? key : NULL, value, size, 1) : TOO_LONG;
 }
 long API(RegDeleteValueA, 8) RegDeleteValueA(Handle h, const char *name) {
     Unit label[MAX_PATH_UNITS];

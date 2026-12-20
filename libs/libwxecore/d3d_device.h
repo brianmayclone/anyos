@@ -140,7 +140,7 @@ static const void *const d3d_context_methods[115] = {
     [110] = clear_state, [111 ... 113] = d3d_zero, [114] = d3d_unsupported
 };
 
-static int d3d_gpu_available(void) {
+int d3d_gpu_available(void) {
     // Exercise submission and readback through the active kernel adapter.
     const int rect[4] = {0, 0, 1, 1};
     uint32_t pixel = 0;

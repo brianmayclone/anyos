@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+// Win64 Uniscribe for simple horizontal runs on the installed system font.
+// The script numbers are local indices into ScriptGetProperties.
+#define USP_EXPORT __declspec(dllexport) Hr
+typedef struct { uint16_t flags, state; } UspAnalysis;
+typedef struct { int offset; UspAnalysis analysis; } UspItem;
+typedef struct { unsigned language, flags; } UspProperties;
+typedef struct {
+    int bytes;
+    uint16_t blank, missing, invalid, kashida;
+    int kashida_width;
+} UspFont;
+enum { USP_PENDING = 0x8000000a, USP_NO_FONT = 0x80040200 };
+static const UspProperties usp_properties[] = {
+    {0,0}, {9,0}, {8 | (161u << 20),0}, {25 | (204u << 20),0}
+};
+static const UspProperties *const usp_list[] = {
+    usp_properties, usp_properties + 1, usp_properties + 2, usp_properties + 3
+};
+static const unsigned usp_tags[] = {0,0x6e74616c,0x6b657267,0x6c727963}; // latn, grek, cyrl
+USP_EXPORT ScriptGetProperties(const UspProperties *const **out, int *count) {
+    if (!out && !count) return BAD_ARG;
+    if (out) *out = usp_list;
+    if (count) *count = sizeof usp_list / sizeof *usp_list;
+    return 0;
+}
+
+// CMap and font properties are immutable. They remain valid even after
+// the application releases its HDC and uses the cache alone.
+static Hr usp_cache(Handle dc, Object **cache) {
+    if (!cache) return BAD_ARG;
+    if (*cache) return *cache == &dw_face ? 0 : BAD_ARG;
+    if (!dc) return USP_PENDING;
+    if (!GetCurrentObject(dc, 6)) return BAD_ARG;
+    *cache = &dw_face;
+    return 0;
+}
+USP_EXPORT ScriptFreeCache(Object **cache) {
+    if (!cache || (*cache && *cache != &dw_face)) return BAD_ARG;
+    *cache = NULL;
+    return 0;
+}
+USP_EXPORT ScriptGetFontProperties(Handle dc, Object **cache, UspFont *out) {
+    if (!out || out->bytes != sizeof *out) return BAD_ARG;
+    Hr status = usp_cache(dc, cache);
+    if (status) return status;
+    *out = (UspFont){sizeof *out, dw_glyph_index(' '), 0, dw_glyph_index(0xfffd), 0xffff, 0};
+    return 0;
+}
+USP_EXPORT ScriptGetCMap(Handle dc, Object **cache, const uint16_t *text, int n,
+                         unsigned flags, uint16_t *out) {
+    if (!text || !out || n < 0 || flags & ~1u) return BAD_ARG;
+    Hr status = usp_cache(dc, cache);
+    if (status) return status;
+    for (int i = 0; i < n; ++i) {
+        uint16_t c = text[i];
+        if (flags & 1) {
+            switch (c) {
+            case '(': c = ')'; break; case ')': c = '('; break;
+            case '<': c = '>'; break; case '>': c = '<'; break;
+            case '[': c = ']'; break; case ']': c = '['; break;
+            case '{': c = '}'; break; case '}': c = '{'; break;
+            }
+        }
+        out[i] = dw_glyph_index(c);
+        if (!out[i]) status = 1; // S_FALSE, unsupported character
+    }
+    return status;
+}
+
+// UAX #9 rule L2. Reverse contiguous ranges, highest level first.
+USP_EXPORT ScriptLayout(int n, const uint8_t *levels, int *visual, int *logical) {
+    if (!levels || n <= 0 || n > 0x1000000 || (!visual && !logical) || visual == logical)
+        return BAD_ARG;
+    int high = 0, low = 127;
+    for (int i = 0; i < n; ++i) {
+        if (levels[i] > 126) return BAD_ARG;
+        if (levels[i] > high) high = levels[i];
+        if ((levels[i] & 1) && levels[i] < low) low = levels[i];
+    }
+    int *order = visual ? visual : HeapAlloc(GetProcessHeap(), 0, n * sizeof(int));
+    if (!order) return NO_MEMORY;
+    for (int i = 0; i < n; ++i) order[i] = i;
+    for (int level = high; level >= low; --level) {
+        for (int i = 0; i < n;) {
+            if (levels[i] < level) { ++i; continue; }
+            int a = i;
+            while (i < n && levels[i] >= level) ++i;
+            for (int b = i - 1; a < b; ++a, --b) {
+                int v = order[a];
+                order[a] = order[b];
+                order[b] = v;
+            }
+        }
+    }
+    if (logical)
+        for (int i = 0; i < n; ++i) logical[order[i]] = i;
+    if (!visual) HeapFree(GetProcessHeap(), 0, order);
+    return 0;
+}
+
+static int usp_space(uint16_t c) {
+    return c == 32 || (c >= 9 && c <= 13) || (c >= 0x2000 && c <= 0x200a);
+}
+static int usp_mark(uint16_t c) {
+    return (c >= 0x300 && c <= 0x36f) || (c >= 0xdc00 && c <= 0xdfff) ||
+           (c >= 0xfe00 && c <= 0xfe0f);
+}
+USP_EXPORT ScriptBreak(const uint16_t *text, int n, const UspAnalysis *analysis, uint8_t *out) {
+    if (!text || !out || !analysis || n < 0) return BAD_ARG;
+    for (int i = 0; i < n; ++i) {
+        int space = usp_space(text[i]);
+        int after = i && (usp_space(text[i - 1]) || text[i - 1] == '-');
+        int stop = !usp_mark(text[i]) && !(i && text[i - 1] == 13 && text[i] == 10);
+        out[i] = (space ? 2 : 0) | (stop ? 4 : 0) | (stop && after && !space ? 9 : 0);
+    }
+    return 0;
+}
+static unsigned usp_script(uint16_t c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= 0xc0 && c <= 0x24f) || (c >= 0x1e00 && c <= 0x1eff)) return 1;
+    if (c >= 0x370 && c <= 0x3ff) return 2;
+    if (c >= 0x400 && c <= 0x52f) return 3;
+    return 0;
+}
+USP_EXPORT ScriptItemizeOpenType(const uint16_t *text, int n, int capacity,
+                                 const unsigned *control, const uint16_t *state,
+                                 UspItem *items, unsigned *tags, int *count) {
+    if (!text || !items || n < 1 || capacity < 2) return BAD_ARG;
+    if ((state && (*state & 1)) || (control && (*control & 0x7fff0000))) return dw_unsupported();
+    int used = 0;
+    unsigned current = 0;
+    for (int i = 0; i < n; ++i) {
+        unsigned script = usp_script(text[i]);
+        if (used && (!script || script == current || !current)) {
+            if (current || !script) continue;
+            --used;
+        } else {
+            if (used + 1 >= capacity) return NO_MEMORY;
+            items[used].offset = i;
+        }
+        current = script;
+        items[used].analysis = (UspAnalysis){script, state ? *state : 0};
+        if (tags) tags[used] = usp_tags[script];
+        ++used;
+    }
+    items[used] = (UspItem){n,{0,0}};
+    if (count) *count = used;
+    return 0;
+}
+USP_EXPORT ScriptItemize(const uint16_t *text, int n, int capacity, const unsigned *control,
+                         const uint16_t *state, UspItem *items, int *count) {
+    return ScriptItemizeOpenType(text, n, capacity, control, state, items, NULL, count);
+}
+
+// The build-time TrueType index is sorted by script, language, feature.
+static Hr usp_get_tags(Handle dc, Object **cache, const UspAnalysis *a,
+                       unsigned script, unsigned lang, unsigned field,
+                       int capacity, uint32_t *tags, int *count) {
+    if (!count || capacity < 0 || (capacity && !tags)) return BAD_ARG;
+    *count = 0;
+    Hr hr = usp_cache(dc, cache);
+    if (hr) return hr;
+    unsigned engine = a ? a->flags & 1023 : 0;
+    if (engine >= sizeof usp_tags / sizeof *usp_tags) return BAD_ARG;
+    if (lang == 0x746c6664) lang = 0; // dflt
+    unsigned previous = 0;
+    for (unsigned i = 0; i < sizeof dw_layout_tags / sizeof *dw_layout_tags; ++i) {
+        const uint32_t *row = dw_layout_tags[i];
+        if ((engine && row[0] != usp_tags[engine]) || (field && row[0] != script) ||
+            (field == 2 && row[1] != lang) || !row[field] || row[field] == previous) continue;
+        previous = row[field];
+        if (*count < capacity) tags[*count] = previous;
+        ++*count;
+    }
+    return *count > capacity ? NO_MEMORY : 0;
+}
+USP_EXPORT ScriptGetFontScriptTags(Handle dc, Object **cache, const UspAnalysis *a,
+                                   int capacity, uint32_t *tags, int *count) {
+    return usp_get_tags(dc, cache, a, 0, 0, 0, capacity, tags, count);
+}
+USP_EXPORT ScriptGetFontLanguageTags(Handle dc, Object **cache, const UspAnalysis *a,
+                                     unsigned script, int capacity, uint32_t *tags, int *count) {
+    return usp_get_tags(dc, cache, a, script, 0, 1, capacity, tags, count);
+}
+USP_EXPORT ScriptGetFontFeatureTags(Handle dc, Object **cache, const UspAnalysis *a,
+                                    unsigned script, unsigned lang, int capacity,
+                                    uint32_t *tags, int *count) {
+    return usp_get_tags(dc, cache, a, script, lang, 2, capacity, tags, count);
+}
+#undef USP_EXPORT

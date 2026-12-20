@@ -1,3 +1,10 @@
+extern crate alloc;
+#[path = "../libfont/src/cff.rs"]
+mod cff;
+#[allow(mismatched_lifetime_syntaxes)]
+#[path = "../libfont/src/ttf.rs"]
+mod ttf;
+mod font_tables;
 use std::{env, path::PathBuf, process::Command};
 
 #[path = "win32/build.rs"]
@@ -6,6 +13,9 @@ mod keyboard_tables;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
+    println!("cargo:rerun-if-changed=registry_notify.h");
+    println!("cargo:rerun-if-changed=running_table.h");
+    println!("cargo:rerun-if-changed=bind_context.h");
     println!("cargo:rerun-if-changed=keyboard.h");
     println!("cargo:rerun-if-changed=appv_registry.h");
     println!("cargo:rerun-if-changed=appv_files.h");
@@ -20,10 +30,15 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_effects.h");
     println!("cargo:rerun-if-changed=d2d_graph.h");
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
+    println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
+    println!("cargo:rerun-if-changed=dwrite_face.h");
+    println!("cargo:rerun-if-changed=uniscribe.h");
+    println!("cargo:rerun-if-changed=../libfont/src/ttf.rs");
+    println!("cargo:rerun-if-changed=../libfont/src/cff.rs");
     println!("cargo:rerun-if-changed=d2d_author.h");
     println!("cargo:rerun-if-changed=dxgi_surface.h");
     println!("cargo:rerun-if-changed=d3d_surface.h");
@@ -65,6 +80,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");
     build_msi_host(&dir);
+    font_tables::generate(&dir);
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");
     let nls = Command::new("python3")
@@ -119,9 +135,9 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "DuplicateHandle GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetSysColor GetForegroundWindow WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW GetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem IsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi GetDC GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
+        ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent GetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow ShowWindow WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
@@ -245,6 +261,7 @@ fn build_graphics() {
         "com",
         "accprop",
         "xml_parser",
+        "xmllite",
         "xml_dom",
         "automation",
         "secur32",
@@ -259,7 +276,7 @@ fn build_graphics() {
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
-            | "xml_parser" | "xml_dom" | "automation" | "window_class" | "accprop" => {
+            | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

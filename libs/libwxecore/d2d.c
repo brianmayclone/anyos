@@ -8,6 +8,7 @@
 typedef uintptr_t Handle;
 typedef uint32_t Hr;
 int wxe_d3d_backend(Surface *, unsigned);
+int d3d_gpu_available(void);
 Hr wxe_d3d_draw(Surface *, MappedRect *);
 typedef uint32_t Pixel;
 typedef struct { int32_t l, t, r, b; } Rect;
@@ -30,7 +31,7 @@ _Static_assert(sizeof(Properties) == 28 && sizeof(Window) == 24 && sizeof(BrushP
 IMPORT Handle GetProcessHeap(void);
 IMPORT void *HeapAlloc(Handle, unsigned, size_t);
 IMPORT int HeapFree(Handle, unsigned, void *);
-IMPORT Handle GetDC(Handle);
+IMPORT Handle WxeGetSurface(Handle);
 IMPORT unsigned GetDpiForSystem(void);
 IMPORT unsigned WxeGpuFill(Pixel *, unsigned, unsigned, const Rect *, Pixel);
 IMPORT void EnterCriticalSection(void *);
@@ -102,7 +103,7 @@ typedef struct Target {
     unsigned options, controls[3];
     Handle hwnd, dest, dc, bitmap;
     Surface *surface;
-    int d3d_backend;
+    int d3d_backend, require_gpu;
     Pixel *pixels;
     int pitch;
     Size size;
@@ -209,9 +210,13 @@ static unsigned release(Object *o) {
         release(&((Brush *)o)->target->base);
     } else if (o->methods == context_methods || o->methods == bitmap_methods) {
         Target *t = (Target *)o;
-        if (t->pixels) unmap_surface(t);
+        if (t->wic) finish_wic(t);
+        else if (t->pixels) unmap_surface(t);
         if (t->bound) release(&t->bound->base);
-        if (o->methods == bitmap_methods) SURFACE_FN(t->surface, 2)(t->surface);
+        if (o->methods == bitmap_methods) {
+            if (t->wic) WIC_CALL(t->wic, 2)(t->wic);
+            else SURFACE_FN(t->surface, 2)(t->surface);
+        }
         release(&t->device->base);
     } else if (o->methods == wic_methods) {
         Target *t = (Target *)o;
@@ -289,9 +294,9 @@ static void desktop_dpi(Factory *f, float *x, float *y) {
     if (y) *y = dpi;
 }
 
-static Hr check_properties(const Properties *p, int dc) {
+static Hr check_properties(const Properties *p, int dc, int gpu) {
     if (!p || p->type > 2 || p->usage & ~3u || p->format.alpha > 3) return BAD_ARG;
-    if (p->type == 2 || p->level) return NO_HARDWARE;
+    if ((p->type == 2 && !gpu) || p->level) return NO_HARDWARE;
     if ((p->format.dxgi != BGRA8 && (dc || p->format.dxgi)) ||
         (p->format.alpha != PREMULTIPLIED && p->format.alpha != IGNORE_ALPHA &&
          (dc || p->format.alpha))) return BAD_FORMAT;
@@ -326,11 +331,11 @@ static Hr resize_buffer(Target *t, Size s) {
 static Hr make_target(Factory *f, const Properties *p, const Window *w, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
-    Hr result = check_properties(p, !w);
+    Hr result = check_properties(p, !w, 0);
     if (result) return result;
     LOCK(f);
     Handle dest = 0;
-    if (w && (!w->hwnd || w->present & ~3u || !(dest = GetDC(w->hwnd)))) return BAD_ARG;
+    if (w && (!w->hwnd || w->present & ~3u || !(dest = WxeGetSurface(w->hwnd)))) return BAD_ARG;
     Target *t = create(f, w ? window_methods : dc_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     t->dc = CreateCompatibleDC(0);
@@ -360,7 +365,13 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
     if (!out) return POINTER;
     *out = NULL;
     if (!s) return BAD_ARG;
-    Hr result = check_properties(p, 0);
+    // WXE owns a CPU-visible backing store even for GPU textures.
+    // An explicit D2D hardware renderer can submit to the GPU and read
+    // back into a WARP texture under the same exclusive TEX_D2D_MAP.
+    // This leaves the D3D adapter and its own rendering path unchanged.
+    int backend = wxe_d3d_backend(s, options);
+    int gpu = backend == 2 || (backend == 1 && p && p->type == 2 && d3d_gpu_available());
+    Hr result = check_properties(p, 0, gpu);
     if (result) return result;
     if (p->usage) return UNSUPPORTED;
     SurfaceDesc desc;
@@ -371,13 +382,13 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
     if (!desc.width || !desc.height || desc.width > MAX_EDGE || desc.height > MAX_EDGE)
         return BAD_ARG;
 
-    int backend = wxe_d3d_backend(s, options);
     if (backend < 0) return UNSUPPORTED;
     Target *t = create(f, surface_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     SURFACE_FN(s, 1)(s);
     t->surface = s;
     t->d3d_backend = backend;
+    t->require_gpu = p->type == 2;
     t->size = (Size){desc.width, desc.height};
     t->format = (Format){BGRA8, p->format.alpha ? p->format.alpha : PREMULTIPLIED};
     t->clip[0] = (Rect){0, 0, (int)desc.width, (int)desc.height};
@@ -386,11 +397,14 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
     *out = t;
     return 0;
 }
+Hr D3D11CreateDevice(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
+                     unsigned, void **, unsigned *, void **);
+static Hr bind_context_image(Factory *, Surface *, Target *, Target **);
 static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!bitmap) return BAD_ARG;
-    Hr hr = check_properties(p, 0);
+    Hr hr = check_properties(p, 0, 0);
     if (hr) return hr;
     if (p->usage) return UNSUPPORTED;
     Size size = {0};
@@ -413,12 +427,52 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     t->clip[0] = (Rect){0, 0, (int)size.w, (int)size.h};
     t->matrix = identity;
     t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};
-    *out = t;
-    return 0;
+    // A WIC target uses a software device. Keep the original IWICBitmap
+    // and lock it only between BeginDraw and EndDraw, without a pixel copy.
+    void *owner = NULL;
+    hr = D3D11CreateDevice(NULL, 5, 0, 0x20, NULL, 0, 7, &owner, NULL, NULL);
+    if (hr) { release(&t->base); return hr; }
+    return bind_context_image(f, owner, t, out);
 }
 #undef WIC_CALL
+static Hr create_device(Factory *, Surface *, Device **);
+static Hr create_context(Device *, unsigned, Target **);
+static void set_target(Target *, Target *);
 static Hr create_surface(Factory *f, Surface *s, const Properties *p, Target **out) {
-    return surface_target(f, s, p, 3, out);
+    Hr hr = surface_target(f, s, p, 3, out);
+    if (hr || !(*out)->d3d_backend) return hr;
+
+    // D3D texture targets expose the render target and device context
+    // through one COM object. The initial bitmap retains the DXGI surface.
+    Target *image = *out;
+    *out = NULL;
+    Surface *owner = NULL;
+    hr = SURFACE_FN(s, 7, const Guid *, Surface **)(s, &dxgi_id, &owner);
+    if (hr || !owner) {
+        release(&image->base);
+        return hr ? hr : NO_INTERFACE;
+    }
+    return bind_context_image(f, owner, image, out);
+}
+// Consume the references to the device owner and the initial image.
+static Hr bind_context_image(Factory *f, Surface *owner, Target *image, Target **out) {
+    Device *device = NULL;
+    Hr hr = create_device(f, owner, &device);
+    SURFACE_FN(owner, 2)(owner);
+    if (!hr) {
+        image->base.methods = bitmap_methods;
+        image->options = 3; // TARGET | CANNOT_DRAW
+        image->device = device;
+        hr = create_context(device, 0, out);
+        if (!hr) {
+            Target *ctx = *out;
+            ctx->dpi = image->dpi;
+            ctx->require_gpu = image->require_gpu;
+            set_target(ctx, image);
+        }
+    }
+    release(&image->base);
+    return hr;
 }
 static Hr bind_dc(Target *t, Handle dc, const Rect *r) {
     LOCK(t->base.owner);
@@ -434,7 +488,7 @@ static Hr bind_dc(Target *t, Handle dc, const Rect *r) {
     }
     return result;
 }
-static unsigned check_window(Target *t) { return GetDC(t->hwnd) != t->dest; }
+static unsigned check_window(Target *t) { return WxeGetSurface(t->hwnd) != t->dest; }
 static Handle get_hwnd(Target *t) { return t->hwnd; }
 static Hr resize(Target *t, const Size *size) {
     LOCK(t->base.owner);
@@ -574,7 +628,7 @@ static Size *get_pixels(Target *t, Size *s) { LOCK(t->base.owner); *s = t->size;
 static Format *get_format(Target *t, Format *p) { *p = t->format; return p; }
 static unsigned maximum(Target *t) { (void)t; return MAX_EDGE; }
 static int supported(Target *t, const Properties *p) {
-    if (check_properties(p, t->base.methods == dc_methods)) return 0;
+    if (check_properties(p, t->base.methods == dc_methods, t->d3d_backend == 2 || t->require_gpu)) return 0;
     return !t->surface || !p->usage;
 }
 static void set_aa(Target *t, unsigned mode) {
@@ -657,10 +711,25 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
         p |= (((dst >> shift & 255)*inv + 127)/255 + (src >> shift & 255)) << shift;
     return p;
 }
-// A completed kernel operation includes readback. On rejection or a
-// partial failure overwrite the entire rectangle with the same pixels.
+// Hardware-only surfaces submit even small clears and report failure
+// through EndDraw. Default targets can fall back to a complete CPU fill.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
+    if (t->require_gpu) {
+        // The compute ABI bounds each submission. Rebase the rectangle
+        // onto each strip and keep the original padded row stride.
+        unsigned stride = (unsigned)t->pitch * 4;
+        int rows = (4u << 20) / stride;
+        for (int y = r.t; y < r.b; y += rows) {
+            int height = r.b - y < rows ? r.b - y : rows;
+            Rect strip = {r.l, 0, r.r, height};
+            if (WxeGpuFill(t->pixels + y * t->pitch, stride, height, &strip, p) != 1) {
+                fail(t, LOST);
+                return;
+            }
+        }
+        return;
+    }
     if ((!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
         (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
         WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
@@ -859,13 +928,14 @@ static const void *const device_methods[] = {
     query, retain, release, get_factory, create_context, absent3,
     set_texture_limit, get_texture_limit, purge_resources
 };
+#include "d2d_state.h"
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    absent1, absent1, absent1, absent3, absent2, absent, absent3, absent2,
+    absent1, absent1, absent1, absent3, absent2, absent, absent3, create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, absent3, absent, absent2, absent1,
+    create_device, absent3, absent, create_state1, absent1,
     register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
@@ -873,17 +943,18 @@ static const void *const brush_methods[] = {
     get_opacity, get_brush_matrix, set_color, get_color
 };
 #include "dwrite.h"
+#include "uniscribe.h"
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    absent4, absent2, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
+    bitmap_from_memory, absent2, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
     draw_bitmap, dw_draw_text, dw_draw_layout, unsupported_draw, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
-    set_tags, get_tags, unsupported_draw, unsupported_draw, flush, unsupported_draw, unsupported_draw, \
+    set_tags, get_tags, unsupported_draw, unsupported_draw, flush, save_state, restore_state, \
     push_clip, pop_clip, \
     /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
     clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
@@ -957,6 +1028,7 @@ static void set_target(Target *t, Target *image) {
     if (t->bound) release(&t->bound->base);
     t->bound = image;
     t->surface = image ? image->surface : NULL;
+    t->wic = image ? image->wic : NULL;
     t->d3d_backend = image ? image->d3d_backend : 0;
     t->size = image ? image->size : (Size){0,0};
     t->format = image ? image->format : (Format){0,0};
@@ -965,6 +1037,7 @@ static void set_target(Target *t, Target *image) {
 static Hr image_surface(Target *image, Surface **out) {
     if (!out) return POINTER;
     *out = image->surface;
+    if (!*out) return UNSUPPORTED;
     SURFACE_FN(*out, 1)(*out);
     return 0;
 }

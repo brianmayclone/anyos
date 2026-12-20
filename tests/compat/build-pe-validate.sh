@@ -3,10 +3,16 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess Sleep >"$tmp/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExA CreateWindowExA InvalidateRect ValidateRect GetUpdateRgn GetUpdateRect BeginPaint EndPaint \
-    PeekMessageW PostMessageW PostQuitMessage >"$tmp/user32.def"
-printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS CreateRectRgn PtInRegion GetRgnBox DeleteObject >"$tmp/gdi32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GlobalAlloc GlobalSize ExitProcess Sleep CreateThread WaitForSingleObject CloseHandle >"$tmp/kernel32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS RegisterClassExA CreateWindowExA InvalidateRect ValidateRect RedrawWindow SetWindowRgn GetWindowRgn GetUpdateRgn GetUpdateRect BeginPaint EndPaint GetDC GetWindowDC ReleaseDC \
+    GetCursorInfo GetCursorPos GetCursor ShowCursor \
+    GetCaretPos SetCaretPos ShowCaret HideCaret DestroyCaret CreateCaret \
+    GetCapture SetCapture ReleaseCapture SendNotifyMessageW SendNotifyMessageA \
+    SetClipboardData GetClipboardData EmptyClipboard IsClipboardFormatAvailable GetClipboardSequenceNumber GetClipboardOwner GetOpenClipboardWindow OpenClipboard CloseClipboard \
+    GetCurrentInputMessageSource GetQueueStatus PeekMessageW PostMessageW PostQuitMessage >"$tmp/user32.def"
+printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS GetFontData GetOutlineTextMetricsW GetOutlineTextMetricsA GetTextFaceW GetTextFaceA \
+    GetCharWidth32A GetCharWidth32W GetTextExtentPoint32W \
+    RectVisible PtVisible GetClipBox SetTextColor GetTextColor CreateRectRgn PtInRegion GetRgnBox GetRegionData CombineRgn DeleteObject >"$tmp/gdi32.def"
 for dll in kernel32 user32 gdi32; do
     llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
 done

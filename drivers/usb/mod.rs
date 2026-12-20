@@ -2,7 +2,7 @@
 //!
 //! Supports UHCI and OHCI (USB 1.x), EHCI (USB 2.0, MMIO based),
 //! and xHCI (USB 3.x/2.0/1.x, MMIO based).
-//! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, UAC1/UAC2 playback.
+//! Class drivers: HID, Mass Storage, Hub, CDC-ACM, CDC-ECM, CDC-NCM, UAC1/UAC2 playback.
 
 mod class;
 pub mod audio;
@@ -130,7 +130,7 @@ pub fn register_device(mut dev: UsbDevice) {
         }
         let bound = match Class::identify(iface.class, iface.subclass, iface.protocol) {
             Class::Serial => cdc_acm::probe(&dev, iface),
-            Class::Ethernet => cdc_ecm::probe(&dev, iface),
+            Class::Ethernet | Class::Ncm => cdc_ecm::probe(&dev, iface),
             Class::Hid => hid::probe(&dev, iface),
             Class::Storage => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),

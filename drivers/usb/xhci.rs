@@ -776,7 +776,7 @@ impl XhciController {
         let desc = unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const DeviceDescriptor) };
         let mut config_raw = self.configuration(idx, 0)?;
         let mut interfaces = parse_config(&config_raw);
-        // Some USB network functions put RNDIS first and CDC ECM in a
+        // Some USB network functions put RNDIS first and CDC Ethernet in a
         // second configuration. Never turn a network function into a UART.
         // Leave composites with other usable functions on the default.
         if interfaces.iter().any(|i| {
@@ -796,8 +796,11 @@ impl XhciController {
                 if choices.iter().any(|i| {
                     i.alternate == 0
                         && i.class == 2
-                        && i.subclass == 6
-                        && super::cdc_ecm::layout::select(&candidate, i.number).is_some()
+                        && match i.subclass {
+                            6 => super::cdc_ecm::layout::select(&candidate, i.number).is_some(),
+                            13 => super::cdc_ecm::layout::ncm(&candidate, i.number).is_some(),
+                            _ => false,
+                        }
                 }) {
                     interfaces = choices;
                     config_raw = candidate;

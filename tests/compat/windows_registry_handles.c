@@ -15,17 +15,45 @@ API int __stdcall ReadFile(H, void *, unsigned, unsigned *, void *);
 API int __stdcall WriteFile(H, const void *, unsigned, unsigned *, void *);
 API int __stdcall DeleteFileW(const W *);
 API long __stdcall RegSetValueExW(H, const W *, unsigned, unsigned, const void *, unsigned);
+API long __stdcall RegQueryValueW(H, const W *, W *, unsigned *);
+API long __stdcall RegQueryValueA(H, const char *, char *, unsigned *);
 API long __stdcall RegQueryValueExW(H, const W *, unsigned *, unsigned *, void *, unsigned *);
 API long __stdcall RegDeleteValueW(H, const W *);
 API long __stdcall RegCreateKeyExW(H, const W *, unsigned, W *, unsigned, unsigned, void *, H *, unsigned *);
 API long __stdcall RegDeleteKeyW(H, const W *);
 
+#ifdef _WIN64
+API H CreateEventW(void *, int, int, const W *);
+API unsigned WaitForSingleObject(H, unsigned);
+API long RegNotifyChangeKeyValue(H, int, unsigned, H, int);
+static void check_notifications(H user, const W *path, H key) {
+    H event = CreateEventW(0, 0, 0, 0), watch, child;
+    if (!event || RegNotifyChangeKeyValue(key, 0, 4, event, 1) != 5 ||
+        RegOpenKeyExW(user, path, 0, 0x14, &watch) ||
+        RegNotifyChangeKeyValue(watch, 0, 1, event, 1) ||
+        RegCreateKeyExW(key, L"Child", 0, 0, 0, 3, 0, &child, 0) ||
+        WaitForSingleObject(event, 0) != 0)
+        ExitProcess(21);
+    if (RegNotifyChangeKeyValue(watch, 0, 4, event, 1) ||
+        RegSetValueExW(child, L"Data", 0, 1, L"x", 4) ||
+        WaitForSingleObject(event, 0) != 258 ||
+        RegSetValueExW(key, L"Data", 0, 1, L"a", 4) || WaitForSingleObject(event, 0) ||
+        RegSetValueExW(key, L"Data", 0, 1, L"b", 4) || WaitForSingleObject(event, 0) != 258)
+        ExitProcess(22);
+    if (RegNotifyChangeKeyValue(watch, 1, 0x10000004, event, 1) ||
+        RegDeleteValueW(child, L"Data") || WaitForSingleObject(event, 0) ||
+        RegCloseKey(child) || RegDeleteKeyW(user, L"Software\\WXERegistryWriteProbe\\Child") ||
+        RegNotifyChangeKeyValue(watch, 0, 4, event, 1) || RegCloseKey(watch) ||
+        WaitForSingleObject(event, 0) || !CloseHandle(event))
+        ExitProcess(23);
+}
+#endif
 static void check_writes(void) {
     const H user = 0x80000001u;
     const W *path = L"Software\\WXERegistryWriteProbe";
     H key;
     unsigned disposition;
-    if (RegCreateKeyExW(user, path, 0, 0, 0, 3, 0, &key, &disposition) || disposition != 1)
+    if (RegCreateKeyExW(user, path, 0, 0, 0, 7, 0, &key, &disposition) || disposition != 1)
         ExitProcess(10);
     // Keep an unrelated file at the first candidate name. A collision
     // must not truncate, modify or remove it.
@@ -51,6 +79,25 @@ static void check_writes(void) {
     unsigned value = 0;
     if (probe == (H)-1 || !ReadFile(probe, &value, 4, &count, 0) || count != 4 ||
         value != sentinel || !CloseHandle(probe)) ExitProcess(17);
+    W wide[4] = {7, 7, 7, 7};
+    char narrow[4] = {8, 8, 8, 8};
+    unsigned bytes = sizeof wide;
+    if (RegQueryValueW(key, 0, wide, &bytes) || bytes != 2 || wide[0] || wide[1] != 7 ||
+        RegQueryValueW(key, L"Missing", 0, &bytes) != 2 ||
+        RegSetValueExW(key, 0, 0, 1, L"abc", 8) ||
+        RegQueryValueW(user, path, 0, &bytes) || bytes != 8)
+        ExitProcess(18);
+    bytes = 4;
+    if (RegQueryValueW(key, L"", wide, &bytes) != 234 || bytes != 8 ||
+        RegQueryValueW(user, path, wide, &bytes) || bytes != 8 || wide[2] != 'c' || wide[3])
+        ExitProcess(19);
+    bytes = sizeof narrow;
+    if (RegQueryValueA(key, 0, narrow, &bytes) || bytes != 4 ||
+        narrow[0] != 'a' || narrow[2] != 'c' || narrow[3] || RegDeleteValueW(key, 0))
+        ExitProcess(20);
+#ifdef _WIN64
+    check_notifications(user, path, key);
+#endif
     if (!DeleteFileW(name) || RegDeleteValueW(key, L"Data") || RegCloseKey(key) ||
         RegDeleteKeyW(user, path)) ExitProcess(16);
 }

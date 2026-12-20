@@ -48,6 +48,11 @@ static int test_wic_target(D2Object *factory) {
         D2_FN(factory,13,unsigned,D2Object *,D2Props *,D2Object **);
     if (!target(factory,NULL,&props,&t) || t || target(factory,bitmap,&props,&t) || !t)
         return 0;
+    static const unsigned ctx_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
+    D2Object *ctx, *image;
+    if (D2_QUERY(t,ctx_id,&ctx) || ctx != t) return 0;
+    D2_FN(ctx,75,void,D2Object **)(ctx,&image);
+    if (!image || D2_DROP(image) != 1 || D2_DROP(ctx) != 1) return 0;
     unsigned pixels[6];
     unsigned (*read)(D2Object *,const int *,unsigned,unsigned,void *) =
         D2_FN(bitmap,7,unsigned,const int *,unsigned,unsigned,void *);
@@ -57,6 +62,19 @@ static int test_wic_target(D2Object *factory) {
     if (read(bitmap,NULL,12,24,pixels) != 0x88982f0d || D2_END(t,NULL,NULL) ||
         read(bitmap,NULL,12,24,pixels) || pixels[0] != 0x80800000 || pixels[5] != pixels[0])
         return 0;
+    unsigned source[5] = {0xff112233,0xff445566,0,0xff123456,0xffabcdef};
+    struct { unsigned format, alpha; float x,y; } desc = {87,1,96,96};
+    D2Size size = {2,2};
+    unsigned (*create)(D2Object *,D2Size,const void *,unsigned,const void *,D2Object **) =
+        D2_FN(t,4,unsigned,D2Size,const void *,unsigned,const void *,D2Object **);
+    if (!create(t,size,source,4,&desc,&image) || image ||
+        create(t,size,source,12,&desc,&image) || !image) return 0;
+    source[0] = 0;
+    D2_BEGIN(t);
+    D2_FN(t,26,void,D2Object *,void *,float,unsigned,void *)(t,image,NULL,1.f,0,NULL);
+    if (D2_END(t,NULL,NULL) || D2_DROP(image) || read(bitmap,NULL,12,24,pixels) ||
+        pixels[0] != 0xff112233 || pixels[1] != source[1] || pixels[2] != 0x80800000 ||
+        pixels[3] != source[3] || pixels[4] != source[4]) return 0;
     if (D2_FN(bitmap,8,unsigned,const int *,unsigned,D2Object **)(bitmap,NULL,1,&lock)) return 0;
     D2_BEGIN(t);
     if (D2_END(t,NULL,NULL) != 0x88982f0d || D2_DROP(lock)) return 0;

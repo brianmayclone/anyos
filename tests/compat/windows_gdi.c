@@ -20,6 +20,15 @@ unsigned WxePrimaryInsets(void) { return insets; }
 
 // Only ASCII faces are used by this host raster fixture. The guest probe
 // exercises the actual Windows code page converter.
+int MultiByteToWideChar(unsigned page, unsigned flags, const char *src, int n,
+                        uint16_t *dst, int cap) {
+  assert(!page && !flags && n > 0 && cap >= n);
+  for (int i = 0; i < n; ++i) {
+    assert((unsigned char)src[i] < 128);
+    dst[i] = src[i];
+  }
+  return n;
+}
 int WideCharToMultiByte(unsigned page, unsigned flags, const uint16_t *src, int n,
                         char *dst, int cap, const char *fallback, int *used) {
   assert(!page && !flags && !fallback && !used && (!dst || cap >= n));
@@ -52,8 +61,8 @@ int WxeUpdateRegion(Handle hwnd, void *rect, unsigned capacity) {
 int ValidateRect(Handle hwnd, const int *area) { return hwnd && !area; }
 Handle GetProcessHeap(void) { return 1; }
 void *HeapAlloc(Handle heap, unsigned flags, size_t bytes) {
-  assert(heap == 1 && flags == 8);
-  return calloc(1, bytes);
+  assert(heap == 1 && (flags == 8 || flags == 0));
+  return flags ? calloc(1, bytes) : malloc(bytes);
 }
 int HeapFree(Handle heap, unsigned flags, void *p) {
   assert(heap == 1 && !flags);
@@ -66,7 +75,7 @@ int WxeWindowRegion(Handle hwnd, unsigned flags, uint64_t tl, uint64_t br) {
   if (hwnd != visible)
     return 0;
   if (flags == 1)
-    return tl == 6 && br == 0x0000000200000009ull;
+    return (!tl && !br) || (tl == 6 && br == 0x0000000200000009ull);
   if (flags == 3)
     return tl == 0x00000001fffffffeull && br == 0x0000000500000003ull;
   return !flags && !tl && !br;
@@ -77,7 +86,8 @@ Handle wxe_class_background(Handle id) {
 Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
 static const Handle child_dc_id = 0x40000005;
 static unsigned child_frames;
-Handle GetDC(Handle id) {
+unsigned GetCurrentThreadId(void) { return 1; }
+Handle WxeGetSurface(Handle id) {
   if (!id) return visible;
   return id == child_dc_id || id == sibling || id == visible ? id : 0;
 }
@@ -141,6 +151,31 @@ static void check_borders(void) {
 }
 
 int main(void) {
+  Handle outer = GetDC(0), inner = GetDC(0);
+  assert(outer && inner && outer != inner && !DeleteDC(outer));
+  union { OutlineW w; OutlineA a; char bytes[320]; } outline;
+  assert(GetOutlineTextMetricsW(outer, 0, NULL) == 290);
+  assert(GetOutlineTextMetricsW(outer, 232, &outline) == 232 && !outline.w.names[0]);
+  assert(GetOutlineTextMetricsW(outer, 320, &outline) == 290 && outline.w.size == 290);
+  assert(outline.w.body.em == 2048 && outline.w.body.descent < 0 && outline.w.body.ascent > 0);
+  assert(outline.w.names[0] == 232 && !memcmp(outline.bytes + outline.w.names[2], u"Regular", 16));
+  assert(GetOutlineTextMetricsA(outer, 320, &outline) == 261 && outline.a.size == 261);
+  assert(outline.a.body.em == 2048 && !strcmp(outline.bytes + outline.a.names[1], "SF Pro"));
+  uint16_t face_out[8] = {0};
+  char short_face[4] = "!!!";
+  assert(GetTextFaceW(outer, 0, NULL) == 7 && GetTextFaceW(outer, 8, face_out) == 7);
+  assert(!memcmp(face_out, u"SF Pro", 14) && !GetTextFaceW(0, 8, face_out));
+  assert(GetTextFaceA(outer, 3, short_face) == 2 && !strcmp(short_face, "SF"));
+  assert(SetTextColor(outer, 0x9876) == 0 && !GetTextColor(inner));
+  assert(ReleaseDC(0, inner) && !ReleaseDC(0, inner));
+  assert(GetTextColor(outer) == 0x9876 && ReleaseDC(0, outer));
+  Color caret_bits[4] = {0, 0xff00, 0, 0};
+  Surface caret = {.bitmap.image = {caret_bits, 2, 2, 0}, .caret_x = -1,
+                   .caret_width = 3, .caret_height = 2, .gray = 1};
+  invert_caret(&caret);
+  assert(caret_bits[0] == 0xffffff && caret_bits[1] == 0xff00 && !caret_bits[2] && caret_bits[3] == 0xffffff);
+  invert_caret(&caret);
+  assert(!caret_bits[0] && caret_bits[1] == 0xff00 && !caret_bits[2] && !caret_bits[3]);
   check_borders();
   AppBarData bar = { .size = sizeof bar };
   assert(SHAppBarMessage(5, &bar) && bar.edge == 1 && bar.rect[2] == 1024 && bar.rect[3] == 38);
@@ -165,6 +200,12 @@ int main(void) {
   assert(!MonitorFromPoint((Point){-1, 200}, 0));
   assert(MonitorFromPoint((Point){1023, 767}, 0) == 1);
   assert(MonitorFromWindow(42, 0) == 1);
+  assert(MonitorFromRect(&(Rect){-1, -3, 1, 1}, 0) == 1);
+  assert(!MonitorFromRect(&(Rect){-2, 0, 0, 8}, 0));
+  assert(!MonitorFromRect(&(Rect){1024, 0, 1200, 8}, 0));
+  assert(!MonitorFromRect(&(Rect){10, 0, 10, 8}, 0));
+  assert(MonitorFromRect(&(Rect){1024, 0, 1200, 8}, 1) == 1);
+  assert(MonitorFromRect(&(Rect){1024, 0, 1200, 8}, 2) == 1);
   const uint16_t monitor[] = {'D','I','S','P','L','A','Y',0};
   Handle screen = CreateDCA("display", NULL, NULL, NULL);
   Handle other = CreateDCW(monitor, NULL, NULL, NULL);
@@ -280,11 +321,23 @@ int main(void) {
   Rect bounds;
   Handle mask = CreateRectRgn(-2, 1, 3, 5);
   assert(mask && !SetWindowRgn(43, mask, 1) && PtInRegion(mask, 2, 4));
+  Handle shape_copy = CreateRectRgn(1, 1, 2, 2);
+  assert(!GetWindowRgn(42, shape_copy) && PtInRegion(shape_copy, 1, 1));
   assert(SetWindowRgn(42, mask, 1) && !DeleteObject(mask));
+  assert(!GetWindowRgn(43, shape_copy) && !GetWindowRgn(42, mask));
+  assert(GetWindowRgn(42, shape_copy) == 2 && GetRgnBox(shape_copy, &bounds) == 2);
+  assert(bounds.left == -2 && bounds.top == 1 && bounds.right == 3 && bounds.bottom == 5);
+  assert(SetRectRgn(shape_copy, 0, 0, 0, 0) && GetWindowRgn(42, shape_copy) == 2);
   assert(GetClipBox(window, &clip_bounds) == 2 && !clip_bounds.left && clip_bounds.top == 1 && clip_bounds.bottom == 4 && clip_bounds.right == 3);
+  assert(PtVisible(window, 2, 1) && !PtVisible(window, 3, 1) && PtVisible(0, 2, 1) == -1);
+  assert(RectVisible(window, &(Rect){-1,0,1,2}) && !RectVisible(window, &(Rect){0,0,2,1}));
   assert(SetWindowRgn(42, CreateRectRgn(6, 0, 9, 2), 0));
   assert(GetClipBox(window, &clip_bounds) == 1 && !clip_bounds.left && !clip_bounds.right && !clip_bounds.top && !clip_bounds.bottom);
+  assert(!PtVisible(window, 0, 0) && !RectVisible(window, &(Rect){-1,-1,2,2}));
+  assert(SetWindowRgn(42, CreateRectRgn(0, 0, 0, 0), 0));
+  assert(GetWindowRgn(42, shape_copy) == 1 && GetRgnBox(shape_copy, &bounds) == 1);
   assert(SetWindowRgn(42, 0, 0));
+  assert(!GetWindowRgn(42, shape_copy) && DeleteObject(shape_copy));
   assert(GetClipBox(window, &clip_bounds) == 2 && clip_bounds.right == 6 && clip_bounds.bottom == 4);
   assert(!GetClipBox(screen, &clip_bounds) && clip_bounds.right == 6 && !GetClipBox(window, NULL));
   assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 1 && clip_bounds.bottom == 1);
@@ -298,6 +351,29 @@ int main(void) {
   assert(SetRectRgn(r, 3, -1, 3, 8) && OffsetRgn(r, 1, 0) == 1 && !RectInRegion(r, &bounds));
   assert(GetRgnBox(r, &bounds) == 1 && !bounds.left && !bounds.bottom);
   assert(DeleteObject(other_region) && DeleteObject(r) && !GetRgnBox(r, &bounds));
+  // Overlap, aliasing and horizontal/vertical coalescing.
+  Handle ring = CreateRectRgn(0, 0, 10, 10), hole = CreateRectRgn(3, 3, 7, 7);
+  Handle clone = CreateRectRgn(0, 0, 0, 0);
+  assert(CombineRgn(ring, ring, hole, 4) == 3 && !PtInRegion(ring, 4, 4));
+  assert(CombineRgn(clone, ring, 0, 5) == 3 && EqualRgn(clone, ring));
+  assert(CombineRgn(ring, hole, ring, 2) == 2 && PtInRegion(ring, 4, 4));
+  assert(CombineRgn(ring, clone, ring, 3) == 2 && EqualRgn(ring, hole));
+  assert(!CombineRgn(ring, hole, 0, 1) && EqualRgn(ring, hole));
+  assert(!CombineRgn(ring, hole, hole, 0) && EqualRgn(ring, hole));
+  assert(CombineRgn(ring, ring, clone, 1) == 1);
+  assert(CombineRgn(clone, clone, clone, 3) == 1);
+  for (int i = 0; i < 30; ++i) {
+    assert(SetRectRgn(hole, 2*i, 0, 2*i+1, 50));
+    assert(CombineRgn(ring, ring, hole, 2) == (i ? 3 : 2));
+    assert(SetRectRgn(hole, 0, 2*i, 50, 2*i+1));
+    assert(CombineRgn(clone, clone, hole, 2) == (i ? 3 : 2));
+  }
+  assert(CombineRgn(ring, ring, clone, 1) == 3 && GetRgnBox(ring, &bounds) == 3);
+  assert(bounds.right == 49 && bounds.bottom == 49);
+  for (int y = 0; y < 50; ++y)
+    for (int x = 0; x < 50; ++x)
+      assert(PtInRegion(ring, x, y) == !(x%2 || y%2));
+  assert(DeleteObject(ring) && DeleteObject(clone) && DeleteObject(hole));
   Handle small = CreateCompatibleBitmap(window, 3, 2);
   assert(GetCurrentObject(a, 1) == GetStockObject(7) && GetCurrentObject(a, 2) == GetStockObject(0));
   assert(GetCurrentObject(a, 6) == GetStockObject(13) && !GetCurrentObject(a, 3));
@@ -307,6 +383,18 @@ int main(void) {
   assert(original && a0 == original && GetCurrentObject(a, 7) == small && GetCurrentObject(b, 7) == original);
   assert(GetClipBox(a, &clip_bounds) == 2 && clip_bounds.right == 3 && clip_bounds.bottom == 2);
   assert(a0 && !DeleteObject(small) && !SelectObject(b, small));
+  assert(!GetLayout(a) && !SetLayout(a, 0) && SetLayout(a, 1) == UINT32_MAX &&
+         GetLayout(0) == UINT32_MAX && GetLayout(a) == 0);
+  assert(!RestoreDC(a, -1) && SaveDC(a) == 1 && !SetTextAlign(a, 6));
+  assert(SaveDC(a) == 2 && SetTextAlign(a, 2) == 6 && !RestoreDC(a, -3));
+  assert(!RestoreDC(a, 0) && RestoreDC(a, -1) && GetTextAlign(a) == 6);
+  assert(SaveDC(a) == 2 && !SetTextColor(a, 0xabcdef) && RestoreDC(a, 1) &&
+         !GetTextColor(a) && !RestoreDC(a, 1));
+  assert(GetTextAlign(0) == UINT32_MAX && GetTextAlign(a) == 0);
+  assert(!SetTextAlign(a, 2 | 8) && GetTextAlign(a) == 10 && !GetTextAlign(b));
+  assert(GetBkMode(a) == 2 && GetBkColor(a) == 0xffffff && GetTextColor(a) == 0);
+  assert(TextOutA(a, 1, 16, " ", 1) && GetPixel(a, 0, 0) == 0xffffff && !GetPixel(a, 1, 0));
+  assert(SetPixel(a, 0, 0, 0) == 0 && SetPixel(a, 0, 1, 0) == 0 && SetTextAlign(a, 0) == 10);
   Handle red = CreateSolidBrush(255);
   Handle sub = CreateRectRgn(1, 0, 2, 1), out_mask = CreateRectRgn(0, 0, 0, 0);
   assert(!GetClipRgn(a, out_mask) && SelectClipRgn(a, sub) == 2 && DeleteObject(sub));
@@ -461,5 +549,13 @@ int main(void) {
   visible = 42;
   assert(pixels == 24 && GetPixel(42, 3, 2) == 0xff0000);
   wxe_gdi_destroy(42);
+  LogicalFont lf = {.height = -17, .weight = 600, .face = u"Test"};
+  Handle wide_font = CreateFontIndirectW(&lf);
+  unsigned char narrow[60];
+  assert(wide_font && GetObjectA(wide_font, 60, narrow) == 60);
+  Handle ansi_font = CreateFontIndirectA(narrow);
+  assert(ansi_font && GetObjectW(ansi_font, sizeof lf, &lf) == sizeof lf);
+  assert(lf.height == -17 && lf.weight == 600 && lf.face[0] == 'T');
+  assert(DeleteObject(ansi_font) && DeleteObject(wide_font));
   assert(!pixels);
 }

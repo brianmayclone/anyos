@@ -610,6 +610,35 @@ EXPORT int wcscpy_s(Unit *out, size_t cap, const Unit *src) {
 }
 #endif
 
+#ifdef _M_X64
+// Win64 CRT controls SSE2 only. Preserve pending status, the denormal
+// operand mask and the x87 control word, even when changing all masks.
+EXPORT int _controlfp_s(uint32_t *out, uint32_t value, uint32_t mask) {
+    static const uint32_t em[6] = {0x10, 0x80000, 8, 4, 2, 1};
+    if (mask & ~0x0308031fu) return *_errno() = 22;
+    uint32_t mx;
+    __asm__ volatile("stmxcsr %0" : "=m"(mx));
+    uint32_t flags = (mx >> 5) & 0x300;
+    for (unsigned i = 0; i < 6; ++i)
+        if (mx & (128u << i)) flags |= em[i];
+    if (mx & 0x8000) flags |= (mx & 64) ? 0x1000000 : 0x2000000;
+    else if (mx & 64) flags |= 0x3000000;
+    mask &= ~0x80000u;
+    if (mask) {
+        flags = (flags & ~mask) | (value & mask);
+        mx = (mx & ~0xffc0u) | ((flags & 0x300) << 5);
+        for (unsigned i = 0; i < 6; ++i)
+            if (flags & em[i]) mx |= 128u << i;
+        uint32_t dn = flags >> 24;
+        if (dn == 1 || dn == 2) mx |= 0x8000;
+        if (dn == 1 || dn == 3) mx |= 0x40;
+        __asm__ volatile("ldmxcsr %0" : : "m"(mx));
+    }
+    if (out) *out = flags;
+    return 0;
+}
+#endif
+
 static uint32_t fp_status(int clear) {
     static const uint32_t em[6] = {0x10, 0x80000, 8, 4, 2, 1};
     uint16_t sw;

@@ -30,6 +30,11 @@ fn tpm_requires_valid_table_and_method() {
     body[12] = 7;
     let mut valid = table(b"TPM2", &body);
     assert_eq!(tpm2::start_method(&valid), Some(7));
+    assert!(!tpm2::standard_crb(&valid));
+    body[4..12].copy_from_slice(&0xfed4_0040u64.to_le_bytes());
+    assert!(tpm2::standard_crb(&table(b"TPM2", &body)));
+    body[12] = 6;
+    assert!(!tpm2::standard_crb(&table(b"TPM2", &body)));
     assert_eq!(tpm2::start_method(&table(b"TEST", &body)), None);
     for n in 0..valid.len() {
         assert_eq!(tpm2::start_method(&valid[..n]), None);

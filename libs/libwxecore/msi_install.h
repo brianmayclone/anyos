@@ -309,6 +309,25 @@ int API MsiQueryProductStateW(const Unit *product) {
     return indexed_product(product) || !local_package(product, package) ? 5 : STATE_UNKNOWN;
 }
 
+// Neither the package inventory nor the install worker registers personal
+// user, organization or serial information. A known product with no such
+// values is USERINFOSTATE_ABSENT, distinct from an unknown product.
+int API MsiGetUserInfoW(const Unit *product, Unit *user, unsigned *user_size,
+                        Unit *org, unsigned *org_size, Unit *serial, unsigned *serial_size) {
+    if ((user && !user_size) || (org && !org_size) || (serial && !serial_size))
+        return -2; // USERINFOSTATE_INVALIDARG
+    int state = MsiQueryProductStateW(product);
+    if (state == STATE_INVALID) return -2;
+    if (state == STATE_UNKNOWN) return -1;
+    if (user && *user_size) *user = 0;
+    if (org && *org_size) *org = 0;
+    if (serial && *serial_size) *serial = 0;
+    if (user_size) *user_size = 0;
+    if (org_size) *org_size = 0;
+    if (serial_size) *serial_size = 0;
+    return 0;
+}
+
 // Read only from a worker-validated product cache. A random MSI opened with
 // MsiOpenDatabase does not make its product or features installed.
 static unsigned property_row(const Unit *package, const Unit *key, Unit *out,

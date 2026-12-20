@@ -17,7 +17,58 @@ API H GetWindowLongPtrW(H, int);
 API H SetWindowLongPtrW(H, int, H);
 API H SendMessageW(H, U, H, H);
 
-static int count, destroyed;
+typedef H (*Subclass)(H, U, H, H, H, H);
+API int SetWindowSubclass(H, Subclass, H, H);
+API int GetWindowSubclass(H, Subclass, H, H *);
+API int RemoveWindowSubclass(H, Subclass, H);
+API H DefSubclassProc(H, U, H, H);
+API H GetSystemMenu(H, int);
+API int IsMenu(H);
+API int IsIconic(H);
+API int GetAutoRotationState(U *);
+API H SetParent(H, H);
+API H GetParent(H);
+API H GetAncestor(H, U);
+API int IsChild(H, H);
+API int GetKeyboardState(unsigned char *);
+API short GetKeyState(int);
+API int GetWindowRect(H, int *);
+API U MapWindowPoints(H, H, int *, U);
+API int IsZoomed(H);
+API int GetMenuItemCount(H);
+API U GetMenuItemID(H, int);
+API int EnableMenuItem(H, U, U);
+
+static U trace;
+static H subclass(H h, U msg, H w, H l, H id, H data) {
+    if (msg == 0x4010) {
+        trace = trace * 10 + (U)id;
+        if (id == 2 && (!RemoveWindowSubclass(h, subclass, id) ||
+            SendMessageW(h, msg, 3, 0) != 0x1234567880000003ull))
+            ExitProcess(10);
+        if (id == 1 && data != 0x100000002ull)
+            ExitProcess(11);
+    }
+    return DefSubclassProc(h, msg, w, l);
+}
+
+static H check_helpers(H h) {
+    H data, menu = GetSystemMenu(h, 0);
+    if (!IsMenu(menu) || GetSystemMenu(h, 0) != menu || GetMenuItemCount(menu) != 7 ||
+        GetMenuItemID(menu, 6) != 0xf060 || EnableMenuItem(menu, 0xf060, 2) ||
+        EnableMenuItem(menu, 6, 0x400) != 2 || GetSystemMenu(h, 1) || IsMenu(menu))
+        ExitProcess(12);
+    if (!SetWindowSubclass(h, subclass, 1, 0) || !SetWindowSubclass(h, subclass, 2, 0) ||
+        !SetWindowSubclass(h, subclass, 1, 0x100000002ull) ||
+        !GetWindowSubclass(h, subclass, 1, &data) || data != 0x100000002ull ||
+        SendMessageW(h, 0x4010, 7, 0) != 0x1234567880000007ull || trace != 211 ||
+        GetWindowSubclass(h, subclass, 2, &data) || !RemoveWindowSubclass(h, subclass, 1) ||
+        RemoveWindowSubclass(h, subclass, 1))
+        ExitProcess(13);
+    return GetSystemMenu(h, 0);
+}
+
+static int count, destroyed, disabled, enabled, cancelled;
 static H callback(H hwnd, U message, H w, H l) {
     if (message == 0x110) {
         ++count;
@@ -30,30 +81,99 @@ static H callback(H hwnd, U message, H w, H l) {
         SetWindowLongPtrW(hwnd, 0, GetWindowLongPtrW(hwnd, 16) + w);
         return 1;
     }
+    if (message == 0x1f) ++cancelled;
+    if (message == 0x0a) {
+        if (w) ++enabled;
+        else ++disabled;
+    }
     if (message == 2)
         ++destroyed;
     return 0;
 }
 
+API H DialogBoxIndirectParamW(H, const void *, H, Proc, H);
+API int EndDialog(H, H);
+API int PostMessageW(H, U, H, H);
+API int IsWindowEnabled(H);
+static H owner;
+static H modal_proc(H h, U msg, H w, H l) {
+    if (msg == 0x110) {
+        if (IsWindowEnabled(owner)) ExitProcess(27);
+        if (l == 77) {
+            int rect[4];
+            if (!GetWindowRect(GetDlgItem(h, 10), rect) ||
+                rect[2] <= rect[0] || rect[3] <= rect[1]) ExitProcess(32);
+        }
+        if (!l) return PostMessageW(h, 0x100, 13, 0);
+        if (!EndDialog(h, l) || !GetWindowLongPtrW(h, 8)) ExitProcess(28);
+        return 1;
+    }
+    if (msg == 0x111 && w == 1) return EndDialog(h, 0);
+    return 0;
+}
+
 void mainCRTStartup(void) {
+    U rotation = 0;
+    if (GetAutoRotationState(0) || !GetAutoRotationState(&rotation) || rotation != 0x30)
+        ExitProcess(25);
     H module = GetModuleHandleA(0);
     static const uint16_t classic[] = {
-        0, 0x8000, 0, 0, 1, 0, 0, 140, 80, 0, 0, 0,
+        0, 0x8008, 0, 0, 1, 0, 0, 140, 80, 0, 0, 0,
         0, 0x5000, 0, 0, 10, 10, 80, 12, 10, 0xffff, 0x82, 'T', 0, 0
     };
     H first = CreateDialogIndirectParamW(module, classic, 0, callback, 0x1234567880000000ull);
-    if (!first || count != 1)
+    if (!first || count != 1 || IsIconic(first) || IsZoomed(first))
         ExitProcess(1);
+    int rect[4], points[4] = {-13, 17, 7, 25};
+    if (!GetWindowRect(first, rect) ||
+        MapWindowPoints(first, 0, points, 2) != (((U)rect[0] & 0xffff) | ((U)rect[1] << 16)) ||
+        points[0] != rect[0] - 13 || points[1] != rect[1] + 17 ||
+        points[2] != rect[0] + 7 || points[3] != rect[1] + 25)
+        ExitProcess(20);
+    MapWindowPoints(1, first, points, 2);
+    if (MapWindowPoints(first, 0x7ffffff0, points, 2) ||
+        points[0] != -13 || points[1] != 17 || points[2] != 7 || points[3] != 25)
+        ExitProcess(21);
+    unsigned char keys[258];
+    for (U i = 0; i < sizeof keys; ++i) keys[i] = 0xee;
+    if (GetKeyboardState(0) || !GetKeyboardState(keys + 1) || keys[0] != 0xee || keys[257] != 0xee)
+        ExitProcess(22);
+    for (U i = 0; i < 256; ++i) {
+        short k = GetKeyState(i);
+        if (keys[i + 1] != ((k < 0 ? 0x80 : 0) | (k & 1)))
+            ExitProcess(23);
+    }
+    owner = first;
+    if (!IsWindowEnabled(first) || EndDialog(first, 9) ||
+        DialogBoxIndirectParamW(module, classic, first, modal_proc, 0x100000005ull) != 0x100000005ull ||
+        !IsWindowEnabled(first)) ExitProcess(29);
+    if (DialogBoxIndirectParamW(module, classic, first, modal_proc, 0) ||
+        !IsWindowEnabled(first)) ExitProcess(30);
+    static const uint16_t warning[] = {
+        1, 0xffff, 0, 0, 0, 0, 0, 0x80c8, 1, 0, 0, 140, 80, 0, 0, 0,
+        0, 0, 0, 0, 3, 0x5002, 11, 8, 0, 0, 10, 0, 0xffff, 0x82, 0xffff, 0x7f03, 0
+    };
+    if (DialogBoxIndirectParamW(module, warning, first, modal_proc, 77) != 77 ||
+        cancelled != 3 || disabled != 3 || enabled != 3) ExitProcess(31);
+    H menu = check_helpers(first);
     H second = CreateDialogParamW(module, 77, first, callback, 0x600000123ull);
     if (!second || first == second || count != 2)
         ExitProcess(2);
+    H style = GetWindowLongPtrW(second, -16);
+    if (SetParent(second, first) != 1 || GetParent(second) != first ||
+        GetAncestor(second, 1) != first || GetAncestor(second, 2) != first ||
+        !IsChild(first, second) || SetParent(first, second) ||
+        SetParent(second, second) || GetWindowLongPtrW(second, -16) != style ||
+        SetParent(second, 0) != first || GetParent(second) || IsChild(first, second) ||
+        GetAncestor(second, 1) != 1)
+        ExitProcess(24);
     if (SendMessageW(first, 0x4010, 8, 0) != 0x1234567880000008ull ||
         SendMessageW(second, 0x4010, 9, 0) != 0x60000012cull)
         ExitProcess(4);
     if (CreateDialogIndirectParamW(module, 0, 0, callback, 0) ||
         CreateDialogParamW(module, 99, 0, callback, 0))
         ExitProcess(5);
-    if (!DestroyWindow(second) || !DestroyWindow(first) || destroyed != 2)
+    if (!IsMenu(menu) || !DestroyWindow(second) || !DestroyWindow(first) || destroyed != 2 || IsMenu(menu))
         ExitProcess(6);
     H heap = GetProcessHeap();
     uint16_t *copy = HeapAlloc(heap, 0, sizeof classic);
@@ -61,8 +181,18 @@ void mainCRTStartup(void) {
         ExitProcess(7);
     for (U i = 0; i < sizeof classic / sizeof *copy; ++i)
         copy[i] = classic[i];
+    copy[1] |= 0x2000; // WS_MINIMIZE
     H third = CreateDialogIndirectParamW(module, copy, 0, callback, 0);
-    if (!third || count != 3 || !DestroyWindow(third) || !HeapFree(heap, 0, copy))
+    if (!third || count != 3 || !IsIconic(third) || IsZoomed(third) || !DestroyWindow(third))
         ExitProcess(8);
+    copy[1] = 0x8108; // WS_POPUP | WS_MAXIMIZE | WS_SYSMENU
+    H fourth = CreateDialogIndirectParamW(module, copy, 0, callback, 0);
+    if (!fourth || count != 4 || IsIconic(fourth) || !IsZoomed(fourth) ||
+        !DestroyWindow(fourth) || !HeapFree(heap, 0, copy))
+        ExitProcess(9);
+    H outer = CreateDialogIndirectParamW(module, classic, 0, callback, 0);
+    H inner = CreateDialogIndirectParamW(module, classic, 0, callback, 0);
+    if (!outer || !inner || SetParent(inner, outer) != 1 || !DestroyWindow(outer) || destroyed != 6)
+        ExitProcess(26);
     ExitProcess(0);
 }

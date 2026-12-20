@@ -1,11 +1,12 @@
-//! USB CDC-ECM (Ethernet Networking Control Model) driver.
+//! USB CDC Ethernet with ECM and NCM framing.
 //!
 //! Supports USB Ethernet adapters using Communication Device Class with
-//! ECM subclass (class 0x02, subclass 0x06). Registers as a `NetworkDriver`
+//! subclasses 0x06 and 0x0d. Registers as a `NetworkDriver`
 //! so the network stack can transmit/receive Ethernet frames.
 
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 pub(super) mod layout;
+mod ncm;
 use crate::memory::{address::PhysAddr, physical, physmap};
 
 fn dma_ptr(phys: u64) -> *mut u8 {
@@ -30,7 +31,15 @@ const PACKET_TYPE_BROADCAST: u16 = 0x08;
 const MAX_RX_QUEUE: usize = 64;
 const DRIVER: &str = "USB CDC-ECM Ethernet";
 
+const NCM_DRIVER: &str = "USB CDC-NCM Ethernet";
+
+fn primary() -> bool {
+    crate::drivers::network::with_net(|driver| matches!(driver.driver_name(), DRIVER | NCM_DRIVER))
+        .unwrap_or(false)
+}
+
 struct CdcEcmDevice {
+    ncm: Option<ncm::Transport>,
     usb_addr: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -79,15 +88,65 @@ fn hex_nibble(b: u8) -> Option<u8> {
 
 // ── Probe ────────────────────────────────────────
 
-/// Called when a CDC Communication Interface (class=0x02, subclass=0x06) is detected.
+/// Negotiate before enabling the data alternate. The default format is NTB16
+/// without CRC. Only issue optional requests when the device advertises them.
+fn negotiate(dev: &UsbDevice, iface: u8, caps: u8) -> Option<ncm::Transport> {
+    let request = |code, len| SetupPacket {
+        bm_request_type: if code == 0x80 { 0xa1 } else { 0x21 },
+        b_request: code,
+        w_value: 0,
+        w_index: iface as u16,
+        w_length: len,
+    };
+    let control = |code, len| {
+        super::hid_control_transfer(
+            dev.address,
+            dev.controller,
+            dev.speed,
+            dev.max_packet_size,
+            &request(code, len),
+            len > 0,
+            len,
+        )
+        .ok()
+    };
+    let transport = ncm::Transport::parameters(&control(0x80, 28)?)?;
+    if transport.formats & 2 != 0 {
+        control(0x84, 0)?;
+    } // SET_NTB_FORMAT
+    if caps & 0x10 != 0 {
+        control(0x8a, 0)?;
+    } // SET_CRC_MODE
+    let size = (transport.input as u32).to_le_bytes();
+    let setup = request(0x86, 4); // SET_NTB_INPUT_SIZE
+    match dev.controller {
+        ControllerType::Xhci => super::xhci::class_control_out(dev.address, &setup, &size),
+        ControllerType::Ohci => super::ohci::class_control_out(
+            dev.address,
+            dev.speed,
+            dev.max_packet_size,
+            &setup,
+            &size,
+        ),
+        _ => return None,
+    }
+    .ok()?;
+    Some(transport)
+}
+
 pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!(
-        "  CDC-ECM: probing (addr={}, iface={})",
+        "  USB CDC: probing (addr={}, iface={})",
         dev.address,
         iface.number
     );
 
-    let Some(function) = layout::select(&dev.config_raw, iface.number) else {
+    let function = match iface.subclass {
+        6 => layout::select(&dev.config_raw, iface.number),
+        13 => layout::ncm(&dev.config_raw, iface.number),
+        _ => None,
+    };
+    let Some(function) = function else {
         return false;
     };
     let mac_str_idx = function.mac_index;
@@ -102,7 +161,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         Ok(s) => match parse_mac_string(&s) {
             Some(m) => {
                 crate::serial_verbose_println!(
-                    "  CDC-ECM: MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                    "  USB CDC: MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
                     m[0],
                     m[1],
                     m[2],
@@ -113,12 +172,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
                 m
             }
             None => {
-                crate::serial_verbose_println!("  CDC-ECM: bad MAC string '{}'", s);
+                crate::serial_verbose_println!("  USB CDC: bad MAC string '{}'", s);
                 return false;
             }
         },
         Err(e) => {
-            crate::serial_verbose_println!("  CDC-ECM: failed to read MAC string: {}", e);
+            crate::serial_verbose_println!("  USB CDC: failed to read MAC string: {}", e);
             return false;
         }
     };
@@ -130,7 +189,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         }) {
             Some(di) => di,
             None => {
-                crate::serial_verbose_println!("  CDC-ECM: no Data Interface (class 0x0A) found");
+                crate::serial_verbose_println!("  USB CDC: no Data Interface (class 0x0A) found");
                 return false;
             }
         };
@@ -148,7 +207,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let (ep_in, ep_out) = match (bulk_in, bulk_out) {
         (Some(i), Some(o)) => {
             crate::serial_verbose_println!(
-                "  CDC-ECM: bulk IN ep={:#04x} (max={}), bulk OUT ep={:#04x} (max={})",
+                "  USB CDC: bulk IN ep={:#04x} (max={}), bulk OUT ep={:#04x} (max={})",
                 i.address,
                 i.max_packet_size,
                 o.address,
@@ -157,7 +216,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             (i, o)
         }
         _ => {
-            crate::serial_verbose_println!("  CDC-ECM: missing bulk endpoints on Data Interface");
+            crate::serial_verbose_println!("  USB CDC: missing bulk endpoints on Data Interface");
             return false;
         }
     };
@@ -165,6 +224,15 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if mac == [0; 6] || mac[0] & 1 != 0 {
         return false;
     }
+    let ncm = if let Some(caps) = function.ncm_capabilities {
+        let Some(transport) = negotiate(dev, iface.number, caps) else {
+            crate::serial_verbose_println!("  CDC-NCM: NTB16 negotiation failed");
+            return false;
+        };
+        Some(transport)
+    } else {
+        None
+    };
     if function.alternate != 0 {
         let request = SetupPacket {
             bm_request_type: 1,
@@ -191,7 +259,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let rx_bounce_phys = match physical::alloc_frame_low() {
         Some(f) => f.as_u64(),
         None => {
-            crate::serial_verbose_println!("  CDC-ECM: failed to allocate RX DMA page");
+            crate::serial_verbose_println!("  USB CDC: failed to allocate RX DMA page");
             return false;
         }
     };
@@ -199,7 +267,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         Some(f) => f.as_u64(),
         None => {
             physical::free_frame(PhysAddr::new(rx_bounce_phys));
-            crate::serial_verbose_println!("  CDC-ECM: failed to allocate TX DMA page");
+            crate::serial_verbose_println!("  USB CDC: failed to allocate TX DMA page");
             return false;
         }
     };
@@ -216,17 +284,25 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         w_index: iface.number as u16,
         w_length: 0,
     };
-    let _ = super::hid_control_transfer(
-        dev.address,
-        dev.controller,
-        dev.speed,
-        dev.max_packet_size,
-        &setup,
-        false,
-        0,
-    );
+    if function.ncm_capabilities.map_or(true, |caps| caps & 1 != 0) {
+        let result = super::hid_control_transfer(
+            dev.address,
+            dev.controller,
+            dev.speed,
+            dev.max_packet_size,
+            &setup,
+            false,
+            0,
+        );
+        if ncm.is_some() && result.is_err() {
+            physical::free_frame(PhysAddr::new(rx_bounce_phys));
+            physical::free_frame(PhysAddr::new(tx_bounce_phys));
+            return false;
+        }
+    }
 
     let ecm_dev = CdcEcmDevice {
+        ncm,
         usb_addr: dev.address,
         controller: dev.controller,
         speed: dev.speed,
@@ -245,7 +321,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         rx_queue: VecDeque::new(),
     };
 
-    crate::serial_verbose_println!("  CDC-ECM: registered USB Ethernet (addr={})", dev.address);
+    let name = if ecm_dev.ncm.is_some() {
+        "CDC-NCM"
+    } else {
+        "CDC-ECM"
+    };
+    crate::serial_verbose_println!("  {}: registered USB Ethernet (addr={})", name, dev.address);
 
     CDC_ECM_DEVICES.lock().push(ecm_dev);
 
@@ -253,14 +334,14 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if !crate::drivers::network::is_available() {
         crate::drivers::network::register(alloc::boxed::Box::new(CdcEcmNetworkDriver));
     } else {
-        crate::serial_verbose_println!("  CDC-ECM: NetworkDriver already registered, skipping");
+        crate::serial_verbose_println!("  USB CDC: NetworkDriver already registered, skipping");
     }
     true
 }
 
 // ── Transmit / Receive ──────────────────────────
 
-/// Transmit an Ethernet frame via the first CDC-ECM device.
+/// Transmit an Ethernet frame via the first CDC Ethernet device.
 fn ecm_transmit(data: &[u8]) -> bool {
     let mut devs = CDC_ECM_DEVICES.lock();
     let dev = match devs.first_mut() {
@@ -268,13 +349,19 @@ fn ecm_transmit(data: &[u8]) -> bool {
         None => return false,
     };
 
-    let to_send = data.len();
-    if !(14..=4096).contains(&to_send) {
+    if !(14..=4096).contains(&data.len()) {
         return false;
     }
-    unsafe {
-        core::ptr::copy_nonoverlapping(data.as_ptr(), dma_ptr(dev.tx_bounce_phys), to_send);
-    }
+    let tx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.tx_bounce_phys), 4096) };
+    let to_send = if let Some(ncm) = &mut dev.ncm {
+        let Some(n) = ncm.encode(data, dev.max_packet_out as usize, tx) else {
+            return false;
+        };
+        n
+    } else {
+        tx[..data.len()].copy_from_slice(data);
+        data.len()
+    };
     super::bulk_transfer(
         dev.usb_addr,
         dev.controller,
@@ -290,13 +377,13 @@ fn ecm_transmit(data: &[u8]) -> bool {
 
 /// Receive the next queued Ethernet frame (called from net::poll integration).
 pub fn recv_packet() -> Option<Vec<u8>> {
-    if !crate::drivers::network::is_primary_driver(DRIVER) {
+    if !primary() {
         return None;
     }
     CDC_ECM_DEVICES.lock().first_mut()?.rx_queue.pop_front()
 }
 
-/// Get the MAC address of the first CDC-ECM device.
+/// Get the MAC address of the first CDC Ethernet device.
 fn ecm_get_mac() -> [u8; 6] {
     let devs = CDC_ECM_DEVICES.lock();
     devs.first().map(|d| d.mac).unwrap_or([0; 6])
@@ -307,18 +394,26 @@ fn ecm_get_mac() -> [u8; 6] {
 /// Only the first ECM function supplies both RX and TX to the network
 /// stack. Do not mix frames from other USB ports into a PCI adapter.
 pub fn poll_all() {
-    if !crate::drivers::network::is_primary_driver(DRIVER) {
+    if !primary() {
         return;
     }
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
         // Try to receive up to one frame per poll cycle
-        let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), 4096) };
+        let limit = dev.ncm.as_ref().map_or(4096, |ncm| ncm.input);
+        let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), limit) };
         let transfer = if dev.controller == ControllerType::Xhci {
             super::xhci::poll_in(dev.usb_addr, dev.ep_bulk_in, rx)
         } else if dev.controller == ControllerType::Ohci {
-            super::ohci::poll_in(dev.usb_addr, dev.speed, dev.ep_bulk_in, dev.max_packet_in,
-                &mut dev.toggle_in, rx, false)
+            super::ohci::poll_in(
+                dev.usb_addr,
+                dev.speed,
+                dev.ep_bulk_in,
+                dev.max_packet_in,
+                &mut dev.toggle_in,
+                rx,
+                false,
+            )
         } else {
             super::bulk_transfer(
                 dev.usb_addr,
@@ -331,9 +426,17 @@ pub fn poll_all() {
                 4096,
             )
         };
-        if let Ok(n @ 14..=4096) = transfer {
-            if dev.rx_queue.len() < MAX_RX_QUEUE {
-                dev.rx_queue.push_back(rx[..n].to_vec());
+        if let Ok(n @ 14..) = transfer {
+            let Some(data) = rx.get(..n) else { return };
+            let mut queue = |frame: &[u8]| {
+                if dev.rx_queue.len() < MAX_RX_QUEUE {
+                    dev.rx_queue.push_back(frame.to_vec());
+                }
+            };
+            if let Some(ncm) = &dev.ncm {
+                let _ = ncm.decode(data, queue);
+            } else {
+                queue(data);
             }
         }
     }
@@ -349,7 +452,12 @@ pub fn disconnect(port: u8, controller: ControllerType) {
         let dev = devs.remove(idx);
         physical::free_frame(PhysAddr::new(dev.rx_bounce_phys));
         physical::free_frame(PhysAddr::new(dev.tx_bounce_phys));
-        crate::serial_verbose_println!("  CDC-ECM: USB Ethernet removed (addr={})", dev.usb_addr);
+        let name = if dev.ncm.is_some() {
+            "CDC-NCM"
+        } else {
+            "CDC-ECM"
+        };
+        crate::serial_verbose_println!("  {}: USB Ethernet removed (addr={})", name, dev.usb_addr);
     }
 }
 
@@ -361,7 +469,15 @@ struct CdcEcmNetworkDriver;
 
 impl NetworkDriver for CdcEcmNetworkDriver {
     fn name(&self) -> &str {
-        DRIVER
+        if CDC_ECM_DEVICES
+            .lock()
+            .first()
+            .is_some_and(|dev| dev.ncm.is_some())
+        {
+            NCM_DRIVER
+        } else {
+            DRIVER
+        }
     }
 
     fn transmit(&mut self, data: &[u8]) -> bool {

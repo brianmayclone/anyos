@@ -13,8 +13,11 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree
-imports user32 CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
-    SetWindowLongPtrW DestroyWindow SendMessageW
+imports user32 DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
+    SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
+    SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \
+    GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem
+imports comctl32 SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc
 cat >"$work/test.rc" <<EOF
 77 DIALOGEX 0,0,140,80
 STYLE 0x80000040

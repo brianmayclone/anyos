@@ -96,7 +96,7 @@ static Hr dw_new_bitmap(Object *o, Handle dc, unsigned w, unsigned h, DwBitmap *
 }
 static const void *const dw_interop[] = {
     dw_service_query, retain, release, dw_unsupported, dw_unsupported, dw_unsupported,
-    dw_unsupported, dw_new_bitmap
+    dw_face_from_dc, dw_new_bitmap
 };
 static Hr dw_get_interop(Object *factory, void **out) {
     (void)factory;

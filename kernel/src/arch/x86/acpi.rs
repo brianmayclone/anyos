@@ -59,6 +59,7 @@ pub struct AcpiInfo {
     pub(crate) dmar: Option<super::vtd::Result<super::vtd::Unit>>,
     pub(crate) ivrs: Option<super::amdvi::Result<super::amdvi::Scope>>,
     pub(crate) vfct: Vfct,
+    pub(crate) tpm_crb: bool,
 }
 
 // RSDP signature: "RSD PTR "
@@ -96,7 +97,7 @@ const MADT_X2APIC: u8 = 9;
 /// Virtual address window for temporarily mapping ACPI tables.
 const ACPI_MAP_BASE: u64 = 0xFFFF_FFFF_D020_0000;
 #[path = "../../../../drivers/platform/tpm2.rs"]
-mod tpm2;
+pub(crate) mod tpm2;
 static TPM2_METHOD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub fn tpm2_method() -> u32 {
@@ -193,6 +194,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut acpi_info: Option<AcpiInfo> = None;
     let mut mcfg_segments: Vec<McfgSegment> = Vec::new();
     let mut mcfg_trusted = None;
+    let mut tpm_crb = None;
     let mut srat = Vec::new();
     let mut slit = Vec::new();
     let mut dmar = None;
@@ -235,6 +237,8 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         } else if &table_sig == b"TPM2" {
             let base = acpi_map(table_phys, table_len) as *const u8;
             let data = unsafe { core::slice::from_raw_parts(base, table_len as usize) };
+            // Conflicting firmware descriptions must never trigger MMIO.
+            tpm_crb = Some(tpm_crb.is_none() && tpm2::standard_crb(data));
             if let Some(method) = tpm2::start_method(data) {
                 TPM2_METHOD.store(method, core::sync::atomic::Ordering::Release);
             }
@@ -313,6 +317,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         }
         info.ivrs = ivrs;
         info.vfct = vfct;
+        info.tpm_crb = tpm_crb.unwrap_or(false);
     }
 
     if acpi_info.is_none() {
@@ -522,6 +527,7 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         dmar: None,
         ivrs: None,
         vfct: None,
+        tpm_crb: false,
     })
 }
 

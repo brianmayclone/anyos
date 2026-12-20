@@ -107,8 +107,23 @@ static int parse(Reader r, Template *t) {
             i->class_name = classes[k];
         }
         i->title = field(&r);
-        if ((uintptr_t)(i->title) <= 65535)
-            return 0; // icon/bitmap resource
+        if ((uintptr_t)i->title <= 65535) {
+#ifdef _M_X64
+            // anyUI static controls render text. Use the native font's
+            // symbol for stock dialog icons. Keep application resources
+            // distinct and never treat an ordinal as a string pointer.
+            static const u16 *const symbols[] = {L"\u2297", L"?", L"\u26a0", L"\u24be"};
+            unsigned index = (unsigned)(uintptr_t)i->title - 0x7f01;
+            if ((i->style & 31) != 3 || index >= 4) return 0;
+            if (i->class_name[0] == 0) return 0;
+            for (unsigned k = 0; k < 6; ++k)
+                if ((i->class_name[k] | 32) != (L"static"[k] | 32)) return 0;
+            if (i->class_name[6]) return 0;
+            i->title = symbols[index];
+#else
+            return 0;
+#endif
+        }
         u32 extra = word(&r);
         if (extra) {
             if (!ex && extra < 2)

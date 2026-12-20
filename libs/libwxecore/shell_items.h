@@ -81,3 +81,59 @@ SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
     for (unsigned i = 0; i <= n; ++i) path[i] = buf[i];
     return 1;
 }
+
+uint32_t API SHGetFolderPathW(uintptr_t, uint32_t, uintptr_t, uint32_t, uint16_t *);
+uint32_t WIN(SHGetFolderLocation, 20)
+SHGetFolderLocation(uintptr_t hwnd, uint32_t folder, uintptr_t token, uint32_t reserved,
+                    uint16_t **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (reserved) return INVALID_ARG;
+    // The virtual desktop is the root of the shell namespace.
+    if (!(folder & ~0xf000u)) {
+        uint16_t *root = CoTaskMemAlloc(sizeof *root);
+        if (!root) return 0x8007000eu;
+        *root = 0;
+        *out = root;
+        return 0;
+    }
+    uint16_t path[ITEM_LIMIT];
+    uint32_t hr = SHGetFolderPathW(hwnd, folder, token, 0, path);
+    if (hr) return hr;
+    return SHParseDisplayName(path, NULL, out, 0, NULL);
+}
+uint32_t WIN(SHGetSpecialFolderLocation, 12)
+SHGetSpecialFolderLocation(uintptr_t hwnd, uint32_t folder, uint16_t **out) {
+    return SHGetFolderLocation(hwnd, folder, 0, 0, out);
+}
+
+// An explicit AppUserModelID is process metadata, independent of both
+// package identity and the path of the currently loaded executable.
+static uint16_t explicit_app_id[129];
+uint32_t WIN(SetCurrentProcessExplicitAppUserModelID, 4)
+SetCurrentProcessExplicitAppUserModelID(const uint16_t *value) {
+    if (!value) return INVALID_ARG;
+    unsigned n = 0;
+    while (n <= 128 && value[n]) ++n;
+    if (!n || n > 128) return INVALID_ARG;
+    enter();
+    __builtin_memcpy(explicit_app_id, value, (n + 1) * 2);
+    leave();
+    return 0;
+}
+uint32_t WIN(GetCurrentProcessExplicitAppUserModelID, 4)
+GetCurrentProcessExplicitAppUserModelID(uint16_t **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    uint16_t copy[129];
+    enter();
+    __builtin_memcpy(copy, explicit_app_id, sizeof copy);
+    leave();
+    if (!copy[0]) return 0x80004005u;
+    unsigned n = 0;
+    while (copy[n]) ++n;
+    *out = CoTaskMemAlloc((n + 1) * 2);
+    if (!*out) return 0x8007000eu;
+    __builtin_memcpy(*out, copy, (n + 1) * 2);
+    return 0;
+}

@@ -11,10 +11,34 @@ API W RegisterClassExW(const void *);
 API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API int DestroyWindow(H);
+typedef int (*Enumerator)(H, H);
+API int EnumChildWindows(H, Enumerator, H);
+API H ChildWindowFromPoint(H, uint64_t);
+API H WindowFromPoint(uint64_t);
+API int ClientToScreen(H, int *);
+API H ChildWindowFromPointEx(H, uint64_t, U);
+API int EnumWindows(Enumerator, H);
+API int EnumThreadWindows(U, Enumerator, H);
+API U GetCurrentThreadId(void);
+API U GetLastError(void);
+API void Sleep(U);
+API H GetActiveWindow(void);
+API H SetActiveWindow(H);
+API H CreateThread(void *, H, U (*)(void *), void *, U, U *);
+API U WaitForSingleObject(H, U);
+API int GetExitCodeThread(H, U *);
+API int CloseHandle(H);
+API int AttachThreadInput(U, U, int);
 API int MoveWindow(H, int, int, int, int, int);
 API int SetWindowPos(H, H, int, int, int, int, U);
 API int GetClientRect(H, int *);
 API H GetDC(H);
+API int GetScrollRange(H, U, int *, int *);
+API int SetScrollRange(H, U, int, int, int);
+API int GetScrollPos(H, U);
+API int SetScrollPos(H, U, int, int);
+API int GetScrollInfo(H, U, void *);
+API int SetScrollInfo(H, U, const void *, int);
 API int ReleaseDC(H, H);
 API U GetObjectType(H);
 API int GetDeviceCaps(H, int);
@@ -27,10 +51,35 @@ API H CreateSolidBrush(U);
 API int DeleteObject(H);
 API int FillRect(H, const int *, H);
 
+static U caller_tid;
+static U attach_probe(void *owner) {
+    U tid = GetCurrentThreadId();
+    H msg[6];
+    PeekMessageW(msg, 0, 0, 0, 0);
+    if (GetActiveWindow() || AttachThreadInput(tid, tid, 1) || AttachThreadInput(0, tid, 1) ||
+        !AttachThreadInput(tid, caller_tid, 1) || GetActiveWindow() != (H)owner ||
+        !AttachThreadInput(caller_tid, tid, 0) || GetActiveWindow())
+        return 1;
+    return 0;
+}
 static H child, host;
 static int changes, sizes, moves;
 static int suppress;
 static int paints;
+static H seen, replacement;
+static U class_atom;
+static int enumerate(H h, H mode) {
+    ++seen;
+    if (mode == 0) return 0;
+    if (mode == 1) return h == host || h == child;
+    if (mode == 2) {
+        if (h != host || !DestroyWindow(child)) return 0;
+        replacement = CreateWindowExW(0, class_atom, NULL, 0x50000000, 0, 0, 20, 20,
+                                      host, 100, GetModuleHandleA(NULL), 0);
+        return replacement != 0;
+    }
+    return h == mode;
+}
 static H __stdcall proc(H hwnd, U message, H w, H l) {
     if (hwnd == host) {
         if (message == 0x46) ++changes;
@@ -79,6 +128,31 @@ void mainCRTStartup(void) {
         changes != 1 || sizes != 1 || moves != 1 ||
         !GetClientRect(child, bounds) || bounds[2] != 200 || bounds[3] != 80)
         ExitProcess(11);
+    if (!MoveWindow(host, 10, 10, 200, 80, 1) || changes != 2 || sizes != 1 || moves != 1 ||
+        !MoveWindow(host, 11, 10, 200, 80, 1) || sizes != 1 || moves != 2 ||
+        !MoveWindow(host, 11, 10, 199, 80, 1) || sizes != 2 || moves != 2 ||
+        !MoveWindow(host, 10, 10, 200, 80, 1) || sizes != 3 || moves != 3)
+        ExitProcess(14);
+    if (ChildWindowFromPoint(root, 0) != root ||
+        ChildWindowFromPoint(root, (10ull << 32) | 10) != host ||
+        ChildWindowFromPointEx(host, (79ull << 32) | 199, 7) != child ||
+        ChildWindowFromPointEx(host, (79ull << 32) | 200, 7))
+        ExitProcess(18);
+    int pt[2] = {10, 10};
+    if (!ClientToScreen(root, pt) ||
+        WindowFromPoint(((uint64_t)(U)pt[1] << 32) | (U)pt[0]) != child ||
+        WindowFromPoint(0x8000000080000000ull)) ExitProcess(23);
+    int scroll[7] = {28, 6, 0, 0, 10, 47, 0}, lo, hi;
+    if (!SetScrollRange(child, 1, -8, 41, 0) || SetScrollRange(child, 1, 42, 41, 0) ||
+        SetScrollRange(child, 3, 0, 10, 0) || !GetScrollRange(child, 1, &lo, &hi) ||
+        lo != -8 || hi != 41 || SetScrollInfo(child, 1, scroll, 0) != 32 ||
+        SetScrollPos(child, 1, -20, 0) != 32 || GetScrollPos(child, 1) != -8 ||
+        GetScrollPos(host, 1) || GetScrollPos(child, 0))
+        ExitProcess(19);
+    scroll[1] = 23;
+    if (!GetScrollInfo(child, 1, scroll) || scroll[2] != -8 || scroll[3] != 41 ||
+        scroll[4] != 10 || scroll[5] != -8 || scroll[6] != -8)
+        ExitProcess(20);
     H dc = GetDC(child);
     if (!dc || !GetDeviceCaps(dc, 88) || !ReleaseDC(child, dc))
         ExitProcess(3);
@@ -95,6 +169,25 @@ void mainCRTStartup(void) {
         if (paints != i)
             ExitProcess(7);
     }
+    for (U i = 0; i < 100 && GetActiveWindow() != root; ++i) Sleep(10);
+    if (GetActiveWindow() != root || SetActiveWindow(root) != root ||
+        SetActiveWindow(child) || GetLastError() != 1400 ||
+        SetActiveWindow((H)-2) || GetLastError() != 1400 || GetActiveWindow() != root)
+        ExitProcess(16);
+    caller_tid = GetCurrentThreadId();
+    U result = 1;
+    H worker = CreateThread(NULL, 0, attach_probe, (void *)root, 0, NULL);
+    if (!worker || WaitForSingleObject(worker, 5000) || !GetExitCodeThread(worker, &result) ||
+        result || !CloseHandle(worker))
+        ExitProcess(17);
+    class_atom = atom;
+    if (!EnumWindows(enumerate, root) || seen != 1 ||
+        !EnumThreadWindows(GetCurrentThreadId(), enumerate, root) || seen != 2 ||
+        !EnumChildWindows(root, enumerate, 1) || seen != 4 ||
+        EnumChildWindows(root, enumerate, 0) || seen != 5 ||
+        !EnumChildWindows(root, enumerate, 2) || seen != 6 ||
+        !EnumChildWindows(host, enumerate, replacement) || seen != 7)
+        ExitProcess(15);
     DestroyWindow(root);
     ExitProcess(0);
 }

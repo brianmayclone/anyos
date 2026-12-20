@@ -2,17 +2,123 @@
 // Modeless dialogs and ordinary window classes share the same MSG pump.
 // Keep callbacks in the caller's thread and never hold the queue lock
 // across a dialog procedure or a round trip to anyUI.
-DISPATCH_IMPORT uintptr_t GetParent(uintptr_t);
+DISPATCH_IMPORT uintptr_t WxeGetParent(uintptr_t);
+
+uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    int managed = b && b->proc;
+    uintptr_t parent = managed ? b->parent : 0;
+    leave();
+    return managed ? parent : WxeGetParent(h);
+}
+
+// Registered classes maintain their hierarchy in this process. Widget
+// transfers between native anyUI surfaces require host-side support.
+uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
+    if (parent == 1) parent = 0;
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (!b) {
+        leave();
+        return fail(1400);
+    }
+    if (!b->proc && parent != b->parent) {
+        leave();
+        return fail(50);
+    }
+    uintptr_t next = parent;
+    for (unsigned depth = 0; next && next != 1 && next != UINTPTR_MAX - 2; ++depth) {
+        if (next == h || depth == WINDOWS) {
+            leave();
+            return fail(87);
+        }
+        Window64 *ancestor = binding(next);
+        if (!ancestor || ancestor->tid != b->tid) {
+            leave();
+            return fail(ancestor ? 50 : 1400);
+        }
+        next = ancestor->parent;
+    }
+    uintptr_t old = b->child_of ? b->child_of :
+                    (b->style & 0x40000000 || b->parent == UINTPTR_MAX - 2) ? b->parent : 1;
+    if (b->proc) {
+        b->parent = parent;
+        b->child_of = parent;
+        b->reparented = 1;
+    }
+    leave();
+    return old;
+}
 DISPATCH_IMPORT short GetKeyState(int);
 DISPATCH_IMPORT uintptr_t GetNextDlgTabItem(uintptr_t, uintptr_t, int);
 DISPATCH_IMPORT uintptr_t GetFocus(void);
 DISPATCH_IMPORT uintptr_t SetFocus(uintptr_t);
 DISPATCH_IMPORT uintptr_t GetDlgItem(uintptr_t, int);
-DISPATCH_IMPORT int IsWindowEnabled(uintptr_t);
+DISPATCH_IMPORT int WxeIsWindowEnabled(uintptr_t);
+DISPATCH_IMPORT int WxeEnableWindow(uintptr_t, int);
 uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int TranslateMessage(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageW(const WinMessage *);
 DISPATCH_IMPORT uintptr_t DispatchMessageA(const WinMessage *);
+
+// The native bridge owns built-in widgets. Registered classes retain
+// their current style locally, separate from the creation snapshot.
+int WIN(IsWindowEnabled, 4) IsWindowEnabled(uintptr_t h) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    int enabled = b && b->proc ? !(b->style & 0x08000000) : -1;
+    leave();
+    return enabled < 0 ? WxeIsWindowEnabled(h) : enabled;
+}
+
+int WIN(EnableWindow, 8) EnableWindow(uintptr_t h, int enable) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (!b || !b->proc) {
+        leave();
+        return WxeEnableWindow(h, enable);
+    }
+    int disabled = !!(b->style & 0x08000000);
+    u32 serial = b->serial;
+    leave();
+    if (!enable) SendMessageW(h, 0x1f, 0, 0); // WM_CANCELMODE
+    enter();
+    b = binding(h);
+    if (!b || b->serial != serial) {
+        leave();
+        return fail(1400);
+    }
+    int changed = !!(b->style & 0x08000000) == !!enable;
+    if (enable) b->style &= ~0x08000000u;
+    else b->style |= 0x08000000;
+    leave();
+    if (changed) SendMessageW(h, 0x0a, !!enable, 0); // WM_ENABLE
+    return disabled;
+}
+
+static int disabled_target(uintptr_t h) {
+    for (unsigned depth = 0; h && depth < WINDOWS; ++depth) {
+        Window64 *b = binding(h);
+        if (!b) break;
+        if (b->proc && (b->style & 0x08000000)) return 1;
+        h = child_parent(b);
+    }
+    return 0;
+}
+
+int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
+    if (!state) return fail(87);
+    // Keep in sync with KEY_STATE in kernel/src/syscall/windows/ui.rs.
+    // The WXE queue currently tracks mouse buttons and aggregate modifiers.
+    static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12};
+    __builtin_memset(state, 0, 256);
+    for (unsigned i = 0; i < sizeof keys; ++i) {
+        short value = GetKeyState(keys[i]);
+        state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);
+    }
+    return 1;
+}
 
 static int dialog_contains(uintptr_t dialog, uintptr_t h) {
     if (!dialog || !h || WxeWindowOwner(dialog) != me())

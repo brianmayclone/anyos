@@ -268,3 +268,156 @@ fn touchpad_calibration_clamps_at_both_ends_and_resets_on_resolution_change() {
         );
     }
 }
+
+#[path = "../../drivers/usb/cdc_ecm/ncm.rs"]
+mod ncm;
+
+#[test]
+fn ncm_selects_only_the_paired_ntb_interface() {
+    let control = &[9, 4, 0, 0, 1, 2, 13, 0, 0][..];
+    let ethernet = &[13, 36, 15, 7, 0, 0, 0, 0, 234, 5, 0, 0, 0];
+    let caps = &[6, 36, 26, 0, 1, 17];
+    let alt = &[9, 4, 3, 1, 2, 10, 0, 1, 0];
+    let raw = [
+        control, UNION, ethernet, caps, DATA, INPUT, OUTPUT, alt, INPUT, OUTPUT,
+    ]
+    .concat();
+    let f = cdc::ncm(&raw, 0).unwrap();
+    assert_eq!(
+        (f.data, f.alternate, f.mac_index, f.ncm_capabilities),
+        (3, 1, 7, Some(17))
+    );
+    assert!(cdc::select(&raw, 0).is_none());
+    assert!(cdc::serial(&raw, 0).is_none());
+    for end in 0..raw.len() {
+        assert!(cdc::ncm(&raw[..end], 0).is_none());
+    }
+    for bad in [
+        [control, UNION, ethernet, alt, INPUT, OUTPUT].concat(),
+        [control, UNION, ethernet, caps, OTHER, INPUT, OUTPUT].concat(),
+        [control, ethernet, caps, alt, INPUT, OUTPUT].concat(),
+    ] {
+        assert!(cdc::ncm(&bad, 0).is_none());
+    }
+}
+
+const PARAMS: [u8; 28] = [
+    28, 0, 3, 0, 0, 64, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 32, 0, 0, 8, 0, 0, 0, 8, 0, 16, 0,
+];
+
+#[test]
+fn ncm_validates_limits_and_alignment_before_activation() {
+    for end in 0..PARAMS.len() {
+        assert!(ncm::Transport::parameters(&PARAMS[..end]).is_none());
+    }
+    for (i, v) in [
+        (0, 27),
+        (2, 2),
+        (5, 7),
+        (8, 0),
+        (10, 8),
+        (12, 2),
+        (17, 7),
+        (20, 3),
+        (22, 8),
+        (24, 0),
+    ] {
+        let mut bad = PARAMS;
+        bad[i] = v;
+        assert!(ncm::Transport::parameters(&bad).is_none());
+    }
+}
+
+#[test]
+fn ncm_roundtrip_preserves_frames_and_pads_only_on_packet_boundary() {
+    let mut t = ncm::Transport::parameters(&PARAMS).unwrap();
+    assert_eq!((t.input, t.formats), (4096, 3));
+    let mut buf = [0xff; 4096];
+    for n in 14..=1514 {
+        let frame = vec![n as u8; n];
+        let size = t.encode(&frame, 64, &mut buf).unwrap();
+        assert_eq!(&buf[6..8], &((n - 14) as u16).to_le_bytes());
+        assert_eq!(&buf[10..12], &[16, 0]);
+        assert_eq!(&buf[24..26], &[34, 0]);
+        assert_eq!(size, 34 + n + usize::from((34 + n) % 64 == 0));
+        assert_eq!(
+            t.decode(&buf[..size], |bytes| assert_eq!(bytes, frame)),
+            Some(1)
+        );
+    }
+    assert!(t.encode(&[0; 1515], 64, &mut buf).is_none());
+    assert!(t.encode(&[0; 60], 64, &mut buf[..80]).is_none());
+}
+
+#[test]
+fn ncm_chains_are_atomic_on_cycles_overlap_and_invalid_lengths() {
+    let mut t = ncm::Transport::parameters(&PARAMS).unwrap();
+    let mut b = [0; 174];
+    t.encode(&[1; 60], 64, &mut b).unwrap();
+    b[8] = 174;
+    b.copy_within(16..32, 96);
+    b[22] = 96;
+    b[104] = 114;
+    b[114..].fill(2);
+    let mut values = Vec::new();
+    assert_eq!(t.decode(&b, |f| values.push(f[0])), Some(2));
+    assert_eq!(values, [1, 2]);
+    for (i, v) in [
+        (0, 0),
+        (4, 8),
+        (8, 173),
+        (10, 8),
+        (19, b'1'),
+        (20, 14),
+        (22, 16),
+        (24, 0),
+        (26, 80),
+        (30, 3),
+        (102, 16),
+        (104, 34),
+        (104, 98),
+        (104, 113),
+        (106, 61),
+        (106, 13),
+        (108, 1),
+    ] {
+        let mut bad = b;
+        bad[i] = v;
+        assert_eq!(t.decode(&bad, |_| panic!("partial frame delivery")), None);
+    }
+    for n in 0..b.len() {
+        assert_eq!(t.decode(&b[..n], |_| panic!("truncated block")), None);
+    }
+}
+
+#[test]
+fn ncm_limits_aggregation_and_preserves_input_order() {
+    let t = ncm::Transport::parameters(&PARAMS).unwrap();
+    for count in [1usize, 32, 33] {
+        let header = 16 + 8 + (count + 1) * 4;
+        let start = header.next_multiple_of(8) + 2;
+        let len = start + count * 16;
+        let mut b = vec![0; len];
+        b[..4].copy_from_slice(b"NCMH");
+        b[4] = 12;
+        b[8..10].copy_from_slice(&(len as u16).to_le_bytes());
+        b[10] = 16;
+        b[16..20].copy_from_slice(b"NCM0");
+        b[20] = (header - 16) as u8;
+        for i in 0..count {
+            let at = 24 + i * 4;
+            let data = start + i * 16;
+            b[at..at + 2].copy_from_slice(&(data as u16).to_le_bytes());
+            b[at + 2] = 16;
+            b[data] = i as u8;
+        }
+        let mut seen = Vec::new();
+        let n = t.decode(&b, |f| seen.push(f[0]));
+        if count <= 32 {
+            assert_eq!(n, Some(count));
+            assert_eq!(seen, (0..count as u8).collect::<Vec<_>>());
+        } else {
+            assert!(n.is_none() && seen.is_empty());
+        }
+    }
+}

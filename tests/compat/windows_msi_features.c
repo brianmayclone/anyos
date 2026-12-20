@@ -6,6 +6,7 @@ typedef uint16_t Unit;
 IMPORT unsigned MsiInstallProductW(const Unit *, const Unit *);
 IMPORT unsigned MsiConfigureProductExW(const Unit *, int, int, const Unit *);
 IMPORT int MsiQueryFeatureStateW(const Unit *, const Unit *);
+IMPORT int MsiGetUserInfoW(const Unit *, Unit *, unsigned *, Unit *, unsigned *, Unit *, unsigned *);
 IMPORT int MsiUseFeatureExW(const Unit *, const Unit *, unsigned, unsigned);
 IMPORT unsigned GetFileAttributesW(const Unit *);
 IMPORT __declspec(noreturn) void ExitProcess(unsigned);
@@ -49,6 +50,12 @@ static void check(const Unit *properties, int main, int extra, unsigned stage) {
     if ((GetFileAttributesW(MAIN_FILE) != UINT32_MAX) != main)
         ExitProcess(stage + 1);
     // A negative expectation is advertised, with no private file on disk.
+    Unit user[2] = {5, 6}, company = 7, serial = 8;
+    unsigned chars = 2, org = 0, id = 1;
+    if (MsiGetUserInfoW(PRODUCT, user, &chars, &company, &org, &serial, &id) != 0 ||
+        chars || org || id || user[0] || user[1] != 6 || company != 7 || serial ||
+        MsiGetUserInfoW(PRODUCT, user, 0, 0, 0, 0, 0) != -2)
+        ExitProcess(201);
     int optional_file = extra > 0;
 #ifdef WXE_CONDITIONAL_MSI
     // The feature remains installed, but this component has a false condition.
@@ -123,6 +130,9 @@ static void prepare(unsigned view, unsigned value) {
 }
 #endif
 void mainCRTStartup(void) {
+    if (MsiGetUserInfoW(L"invalid", 0, 0, 0, 0, 0, 0) != -2 ||
+        MsiGetUserInfoW(PRODUCT, 0, 0, 0, 0, 0, 0) != -1)
+        ExitProcess(200);
 #ifdef WXE_APPSEARCH
     prepare(0x200, 32);
     prepare(0x100, 64);

@@ -8,7 +8,7 @@ typedef struct {
     uint64_t ticket;
     uintptr_t result;
     u32 sender, target, serial, state;
-    int wide;
+    int wide, reported;
 } Sent;
 static Sent sends[THREADS];
 static uint64_t next_ticket;
@@ -28,7 +28,7 @@ static void release_sends(u32 tid) {
         if (s->sender == tid)
             finish_send(s, 0, SENT_FREE);
         else if (s->target == tid && (s->state == SENT_WAITING || s->state == SENT_RUNNING))
-            finish_send(s, 0, SENT_DONE);
+            finish_send(s, 0, s->sender ? SENT_DONE : SENT_FREE);
     }
 }
 
@@ -59,12 +59,12 @@ static int dispatch_sent(void) {
     uintptr_t result = valid ? control_message(m.h, m.msg, m.w, m.l, call.wide) : 0;
     enter();
     if (s->ticket == call.ticket && s->state == SENT_RUNNING)
-        finish_send(s, result, SENT_DONE);
+        finish_send(s, result, call.sender ? SENT_DONE : SENT_FREE);
     leave();
     return 1;
 }
 
-static uintptr_t send_to_owner(WinMessage message, int wide, u32 serial) {
+static uintptr_t queue_send(WinMessage message, int wide, u32 serial, int notify) {
     if (!ensure_queue())
         return 0;
     u32 tid = me();
@@ -84,9 +84,14 @@ static uintptr_t send_to_owner(WinMessage message, int wide, u32 serial) {
         leave();
         return fail(1816);
     }
-    *s = (Sent){.message = message, .ticket = ++next_ticket, .sender = tid,
+    *s = (Sent){.message = message, .ticket = ++next_ticket, .sender = notify ? 0 : tid,
                 .target = b->tid, .serial = serial, .state = SENT_WAITING, .wide = wide};
     __atomic_add_fetch(&pending_sends, 1, __ATOMIC_RELEASE);
+    // A notification belongs to the receiver even if its sender exits.
+    if (notify) {
+        leave();
+        return 1;
+    }
     for (;;) {
         if (s->state == SENT_DONE || (s->state == SENT_WAITING && b->serial != serial)) {
             uintptr_t result = s->result;
@@ -99,4 +104,8 @@ static uintptr_t send_to_owner(WinMessage message, int wide, u32 serial) {
             Sleep(1);
         enter();
     }
+}
+
+static uintptr_t send_to_owner(WinMessage message, int wide, u32 serial) {
+    return queue_send(message, wide, serial, 0);
 }

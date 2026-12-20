@@ -69,6 +69,18 @@ static int test_winrt(void) {
     typedef unsigned (*Release)(void *);
     if ((*(Release **)factory)[2](factory) || (*(Release **)manager)[2](manager))
         return 242;
+    Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
+    static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};
+    typedef unsigned (*Enabled)(void *, uint8_t *);
+    typedef unsigned (*Check)(void *, void *, void *, unsigned *);
+    uint8_t status[2] = {1, 42};
+    unsigned result = 5;
+    if (RoGetActivationFactory(&policy, statics2, &factory) || !factory ||
+        (*(Enabled **)factory)[14](factory, NULL) != 0x80004003 ||
+        (*(Enabled **)factory)[14](factory, status) || status[0] || status[1] != 42 ||
+        (*(Check **)factory)[7](factory, NULL, NULL, &result) != 0x80004001 ||
+        result != 5 || (*(Release **)factory)[2](factory))
+        return 243;
     RoUninitialize();
     return 0;
 }
