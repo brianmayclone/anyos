@@ -281,7 +281,7 @@ fn reject_legacy_and_keyboard_downgrade_and_honor_cancellation() {
 
 #[test]
 fn acl_boot_requires_both_channels_and_protocol_handshake() {
-    use hci::ssp::hid::{Input, Link};
+    use hci::ssp::acl::{Input, Link};
     fn acl(cid: u8, p: &[u8]) -> Vec<u8> {
         let mut b = vec![1, 32, (4 + p.len()) as u8, 0, p.len() as u8, 0, cid, 0];
         b.extend_from_slice(p);
@@ -332,4 +332,76 @@ fn acl_boot_requires_both_channels_and_protocol_handshake() {
         stale[0] = 2;
         assert!(l.receive(&stale).is_err());
     }
+}
+
+#[test]
+fn avdtp_rejects_malformed_and_unsupported_capabilities() {
+    use hci::ssp::avdtp::{Sink, State};
+    let mut s = Sink::new();
+    assert!(s.receive(&[0x22, 1, 4, 8]).is_none()); // wrong transaction
+    assert!(s.receive(&[0x12, 1, 6, 8, 8, 0]).is_none()); // busy and source
+    s.receive(&[0x12, 1, 4, 8, 8, 8]).unwrap();
+    assert!(s.receive(&[0x22, 2, 1, 0, 7, 6, 0]).is_none());
+    s.receive(&[0x22, 2, 1, 0, 7, 6, 0, 0, 0x2f, 0xff, 2, 53])
+        .unwrap();
+    let mut cmd = [0; 16];
+    assert_eq!(s.command(&mut cmd), Some(3));
+    assert_eq!(cmd[..3], [0x30, 2, 8]);
+    s.receive(&[0x32, 2, 1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 53])
+        .unwrap();
+    assert!(s.state == State::Offered);
+    assert_eq!(s.command(&mut cmd), None); // cannot auto-route on pairing
+}
+
+#[test]
+fn avdtp_requires_consent_before_streaming_and_tracks_credits() {
+    use hci::ssp::acl::{Link, AUDIO};
+    use hci::ssp::avdtp::State;
+    let mut l = Link::new(1, AUDIO, 0);
+    let response = |l: &mut Link, cid: u8, data: &[u8]| {
+        let mut p = vec![1, 32, data.len() as u8 + 4, 0, data.len() as u8, 0, cid, 0];
+        p.extend_from_slice(data);
+        assert!(l.receive(&p).is_ok());
+    };
+    let channel = |l: &mut Link, i: u8| {
+        let id = 1 + 2 * i;
+        assert_eq!(l.next().unwrap()[12], 25);
+        l.completed(1);
+        response(l, 1, &[3, id, 8, 0, 128 + i, 0, 64 + i, 0, 0, 0, 0, 0]);
+        assert_eq!(l.next().unwrap()[8], 4);
+        l.completed(1);
+        response(l, 1, &[5, id + 1, 6, 0, 64 + i, 0, 0, 0, 0, 0]);
+        response(l, 1, &[4, 9, 4, 0, 64 + i, 0, 0, 0]);
+        assert_eq!(l.next().unwrap()[8], 5);
+        l.completed(1);
+    };
+    channel(&mut l, 0);
+    assert_eq!(l.next().unwrap()[9], 1);
+    l.completed(1);
+    response(&mut l, 64, &[0x12, 1, 8, 8]);
+    assert_eq!(l.next().unwrap()[9], 2);
+    l.completed(1);
+    response(&mut l, 64, &[0x22, 2, 1, 0, 7, 6, 0, 0, 0x3f, 0xff, 2, 53]);
+    assert!(l.audio_state() == Some(State::Offered));
+    assert!(l.next().is_none() && l.media(10).is_none());
+    assert!(l.start_audio(11));
+    assert!(!l.start_audio(12));
+    assert_eq!(l.next().unwrap()[9], 3);
+    l.completed(1);
+    response(&mut l, 64, &[0x32, 3]);
+    assert_eq!(l.next().unwrap()[9], 6);
+    l.completed(1);
+    response(&mut l, 64, &[0x42, 6]);
+    channel(&mut l, 1);
+    assert_eq!(l.next().unwrap()[9], 7);
+    l.completed(1);
+    assert!(l.media(12).is_none());
+    response(&mut l, 64, &[0x52, 7]);
+    assert_eq!(l.media(13), Some((1, 129)));
+    l.completed(2);
+    assert!(l.media(14).is_none());
+    assert!(l.expired(2014, 1000));
+    l.completed(1);
+    assert!(!l.expired(2015, 1000));
+    assert_eq!(l.media(2016), Some((1, 129)));
 }

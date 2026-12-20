@@ -214,6 +214,9 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                     _ => "Keyboard and mouse",
                 },
             ),
+            10 => ("Stereo headset available", "Switch system audio to this device?"),
+            11 => ("Bluetooth audio", "Stereo output · 48 kHz · SBC"),
+            12 => ("Connecting audio…", "Checking the stereo connection"),
             8 => ("Disconnecting…", ""),
             _ => ("Connection failed", "Please search again"),
         };
@@ -232,7 +235,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             centered(&s, 160, 141, c.dim, false, 13, detail);
         }
         for yes in [false, true] {
-            if p.phase() == 8 || (yes && !matches!(p.phase(), 2 | 3)) {
+            if p.phase() == 8 || (yes && !matches!(p.phase(), 2 | 3 | 10)) {
                 continue;
             }
             let x = if yes { 166 } else { 16 };
@@ -254,9 +257,11 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                 if yes { 0xffffffff } else { c.text },
                 true,
                 13,
-                if yes {
+                if yes && p.phase() == 10 {
+                    "Use audio"
+                } else if yes {
                     "Pair"
-                } else if matches!(p.phase(), 6 | 9) {
+                } else if matches!(p.phase(), 6 | 9..=12) {
                     "Disconnect"
                 } else {
                     "Cancel"

@@ -11,6 +11,9 @@ use crate::drivers::usb::{
 };
 use crate::sync::spinlock::Spinlock;
 
+#[path = "../../../../drivers/usb/bluetooth/output.rs"]
+mod output;
+
 struct Adapter {
     acl_in: u8,
     acl_out: u8,
@@ -63,7 +66,9 @@ pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
         if !hci.pair(owner, peer, now, allow) {
             return None;
         }
-        if a.host == ControllerType::Xhci && (class >> 8) & 31 == 5 {
+        if a.host == ControllerType::Xhci && (class >> 8) & 31 == 4 {
+            hci.session.as_mut()?.input_kind = super::hci::ssp::acl::AUDIO;
+        } else if a.host == ControllerType::Xhci && (class >> 8) & 31 == 5 {
             hci.session.as_mut()?.input_kind = ((class >> 6) & 3) as u8;
         }
     }
@@ -169,6 +174,23 @@ pub fn disconnect(dev: &UsbDevice) {
 }
 
 pub fn poll() {
+    poll_controller();
+    // Port teardown can hold the xHCI lock. Defer route changes to this
+    // worker, after both ADAPTER and all controller locks are released.
+    let streaming = ADAPTER
+        .lock()
+        .as_ref()
+        .and_then(|a| a.hci.session.as_ref())
+        .and_then(|s| s.link.as_ref())
+        .and_then(|l| l.audio_state())
+        == Some(super::hci::ssp::avdtp::State::Active);
+    if output::route(streaming).is_err() {
+        if let Some(s) = ADAPTER.lock().as_mut().and_then(|a| a.hci.session.as_mut()) {
+            s.close(get_ticks())
+        }
+    }
+}
+fn poll_controller() {
     if matches!(status().0, State::Detached | State::Failed) {
         return;
     }
@@ -182,7 +204,7 @@ pub fn poll() {
         return;
     };
     let result = if host == ControllerType::Xhci {
-        poll_xhci(addr, ep).and_then(|_| poll_input(addr))
+        poll_xhci(addr, ep).and_then(|_| poll_acl(addr))
     } else {
         let queues = uhci::bluetooth_pipes();
         let mut slot = ADAPTER.lock();
@@ -249,8 +271,8 @@ fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
     xhci::class_control_out(addr, &setup, &command[..n])
 }
 
-fn poll_input(addr: u8) -> Result<(), &'static str> {
-    use super::hci::ssp::hid::Input;
+fn poll_acl(addr: u8) -> Result<(), &'static str> {
+    use super::hci::ssp::acl::Input;
     use crate::drivers::usb::hid;
     let (rx, tx) = {
         let mut slot = ADAPTER.lock();
@@ -300,10 +322,29 @@ fn poll_input(addr: u8) -> Result<(), &'static str> {
                 }
             }
         }
-        link.next()
+        let cmd = link.next();
+        let media = if cmd.is_none() && output::pending() {
+            link.media(get_ticks())
+        } else {
+            None
+        };
+        (cmd, media)
     };
-    if let Some(pkt) = outgoing {
+    if let (Some(pkt), _) = outgoing {
         xhci::class_bulk_out(addr, tx, &pkt[..4 + pkt[2] as usize])?
+    } else if let (_, Some((handle, cid))) = outgoing {
+        let mut packet = [0; super::hci::ssp::avdtp::MTU + 8];
+        let n = output::send(handle, cid, &mut packet)?;
+        if n != 0 {
+            xhci::class_bulk_out(addr, tx, &packet[..n])?
+        } else if let Some(link) = ADAPTER
+            .lock()
+            .as_mut()
+            .and_then(|a| a.hci.session.as_mut())
+            .and_then(|s| s.link.as_mut())
+        {
+            link.completed(handle);
+        }
     }
     Ok(())
 }

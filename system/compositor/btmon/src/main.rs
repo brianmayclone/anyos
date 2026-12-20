@@ -94,7 +94,7 @@ impl Monitor {
         if let Some(p) = self.pairing {
             return match (x, y) {
                 (16..150, 184..218) if p.phase() != 8 => Some(Action::Answer(p, false)),
-                (166..304, 184..218) if matches!(p.phase(), 2 | 3) => Some(Action::Answer(p, true)),
+                (166..304, 184..218) if matches!(p.phase(), 2 | 3 | 10) => Some(Action::Answer(p, true)),
                 _ => None,
             };
         }

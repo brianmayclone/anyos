@@ -1026,11 +1026,11 @@ fn bulk_for_slot(
     ctrl.transfer(idx, dci, &td[..count], len)
 }
 
-/// Submit one small packet on an exclusively owned bulk OUT endpoint.
+/// Submit one packet on an exclusively owned bulk OUT endpoint.
 /// Use the same per-endpoint DMA and completion tracking as poll_in.
 /// Never block keyboard polling while the radio NAKs.
 pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
-    if ep & 0x80 != 0 || bytes.is_empty() || bytes.len() > 64 {
+    if ep & 0x80 != 0 || bytes.is_empty() || bytes.len() > 1024 {
         return Err("invalid class OUT packet");
     }
     let dci = endpoint_dci(ep)?;

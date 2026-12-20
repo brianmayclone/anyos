@@ -1,5 +1,7 @@
-//! One outbound Classic HID boot connection. One ACL credit outstanding.
-//! Local CIDs 0x40/41 are control and interrupt, respectively.
+//! One outbound HID or AVDTP connection. One ACL credit outstanding.
+//! Local CIDs 0x40/41 are control and interrupt or signalling and media.
+use super::avdtp::{self, Sink, State};
+pub const AUDIO: u8 = 4;
 #[derive(Clone, Copy)]
 pub enum Input {
     Keys([u8; 8]),
@@ -15,6 +17,7 @@ enum Stage {
 pub struct Link {
     handle: u16,
     kind: u8,
+    audio: Option<Sink>,
     channel: usize,
     stage: Stage,
     local_done: bool,
@@ -30,6 +33,7 @@ impl Link {
         let mut link = Self {
             handle,
             kind,
+            audio: (kind == AUDIO).then(Sink::new),
             channel: 0,
             stage: Stage::Opening,
             local_done: false,
@@ -46,8 +50,37 @@ impl Link {
     pub fn ready(&self) -> bool {
         self.stage == Stage::Ready
     }
+    pub fn audio_state(&self) -> Option<State> {
+        self.audio.as_ref().map(|a| a.state)
+    }
+    pub fn start_audio(&mut self, now: u32) -> bool {
+        if self.audio_state() != Some(State::Offered) {
+            return false;
+        }
+        self.since = now;
+        self.audio.as_mut().unwrap().state = State::Configure;
+        self.audio_command().is_some()
+    }
+    fn audio_command(&mut self) -> Option<()> {
+        let mut buf = [0; 16];
+        let n = self.audio.as_ref()?.command(&mut buf)?;
+        self.enqueue(self.remote[0], &buf[..n])
+    }
+    pub fn media(&mut self, now: u32) -> Option<(u16, u16)> {
+        if self.busy || self.count != 0 || self.audio_state() != Some(State::Active) {
+            return None;
+        }
+        self.busy = true;
+        self.since = now;
+        Some((self.handle, self.remote[1]))
+    }
     pub fn expired(&self, now: u32, hz: u32) -> bool {
-        !self.ready() && now.wrapping_sub(self.since) > 10 * hz
+        if self.ready() && self.busy && self.audio.is_some() {
+            return now.wrapping_sub(self.since) > 2 * hz;
+        }
+        !self.ready()
+            && self.audio_state() != Some(State::Offered)
+            && now.wrapping_sub(self.since) > 10 * hz
     }
     fn enqueue(&mut self, cid: u16, bytes: &[u8]) -> Option<()> {
         let slot = self.queue.get_mut(self.count)?;
@@ -64,7 +97,8 @@ impl Link {
         self.local_done = false;
         self.peer_done = false;
         let i = self.channel as u8;
-        self.enqueue(1, &[2, 1 + 2 * i, 4, 0, 17 + 2 * i, 0, 64 + i, 0])
+        let psm = if self.audio.is_some() { 25 } else { 17 + 2 * i };
+        self.enqueue(1, &[2, 1 + 2 * i, 4, 0, psm, 0, 64 + i, 0])
     }
     pub fn next(&mut self) -> Option<[u8; 32]> {
         if self.busy || self.count == 0 {
@@ -104,7 +138,8 @@ impl Link {
                 self.remote[i] = cid;
                 self.stage = Stage::Configuring;
                 // Negotiate a 48-byte maximum inbound PDU for boot reports.
-                self.enqueue(1, &[4, id + 1, 8, 0, p[4], p[5], 0, 0, 1, 2, 48, 0])?;
+                let [lo, hi] = if self.audio.is_some() { 672u16 } else { 48 }.to_le_bytes();
+                self.enqueue(1, &[4, id + 1, 8, 0, p[4], p[5], 0, 0, 1, 2, lo, hi])?;
             }
             4 if self.stage == Stage::Configuring
                 && p.len() >= 8
@@ -115,7 +150,12 @@ impl Link {
                     let len = *opts.get(1)? as usize;
                     let data = opts.get(2..2 + len)?;
                     if opts[0] == 1 {
-                        if len != 2 || u16::from_le_bytes([data[0], data[1]]) < 48 {
+                        let minimum = if self.audio.is_some() && i == 1 {
+                            avdtp::MTU as u16
+                        } else {
+                            48
+                        };
+                        if len != 2 || u16::from_le_bytes([data[0], data[1]]) < minimum {
                             return None;
                         }
                     } else if opts[0] & 0x80 == 0 {
@@ -141,7 +181,13 @@ impl Link {
             _ => return None,
         }
         if self.peer_done && self.local_done {
-            if i == 0 {
+            if let Some(a) = self.audio.as_mut() {
+                if i == 1 {
+                    a.state = State::Start
+                }
+                self.stage = Stage::Protocol;
+                self.audio_command()?;
+            } else if i == 0 {
                 self.channel = 1;
                 self.open()?
             } else {
@@ -163,6 +209,20 @@ impl Link {
         let data = &acl[8..];
         match u16::from_le_bytes([acl[6], acl[7]]) {
             1 => self.signal(data).ok_or(())?,
+            64 if self.audio.is_some() && self.stage == Stage::Protocol => {
+                let a = self.audio.as_mut().ok_or(())?;
+                a.receive(data).ok_or(())?;
+                match a.state {
+                    State::Offered => {}
+                    State::Media => {
+                        self.channel = 1;
+                        self.open().ok_or(())?
+                    }
+                    State::Active => self.stage = Stage::Ready,
+                    _ => self.audio_command().ok_or(())?,
+                }
+            }
+            _ if self.audio.is_some() => return Err(()),
             64 if self.stage == Stage::Protocol && data == [0] => self.stage = Stage::Ready,
             65 if self.ready() => match data {
                 [0xa1, 1, keys @ ..] if self.kind & 1 != 0 && keys.len() == 8 => {

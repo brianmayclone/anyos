@@ -1,7 +1,8 @@
 //! BR/EDR Secure Simple Pairing via the controller. One user-selected
 //! peer, one outstanding HCI command, no persistent link keys.
 use super::BdAddr;
-pub mod hid;
+pub mod acl;
+pub mod avdtp;
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
 pub enum Phase {
@@ -17,7 +18,7 @@ pub enum Phase {
 
 pub struct Session {
     pub input_kind: u8,
-    pub link: Option<hid::Link>,
+    pub link: Option<acl::Link>,
     owner: u32,
     peer: BdAddr,
     phase: Phase,
@@ -83,12 +84,13 @@ impl Session {
             return None;
         }
         let mut msg = [0u8; 12];
-        msg[0] =
-            if self.phase == Phase::Encrypted && self.link.as_ref().is_some_and(hid::Link::ready) {
-                9
-            } else {
-                self.phase as u8
-            };
+        msg[0] = match self.link.as_ref().and_then(acl::Link::audio_state) {
+            Some(avdtp::State::Offered) => 10,
+            Some(avdtp::State::Active) => 11,
+            Some(_) => 12,
+            None if self.link.as_ref().is_some_and(acl::Link::ready) => 9,
+            None => self.phase as u8,
+        };
         msg[7] = self.input_kind;
         msg[1..7].copy_from_slice(&self.peer.0);
         msg[8..].copy_from_slice(&self.number.to_le_bytes());
@@ -109,6 +111,9 @@ impl Session {
         now.wrapping_sub(self.since) >= secs * hz
     }
     pub fn decide(&mut self, accept: bool, now: u32) -> bool {
+        if accept && self.phase == Phase::Encrypted {
+            return self.link.as_mut().is_some_and(|l| l.start_audio(now));
+        }
         if !matches!(self.phase, Phase::Compare | Phase::JustWorks) || self.approved {
             return false;
         }
@@ -179,8 +184,23 @@ impl Session {
                     self.close(now);
                     return;
                 }
+                if self.input_kind == acl::AUDIO {
+                    self.queue(0x1005, &[]); // Read Buffer Size
+                } else {
+                    self.phase = Phase::Encrypted;
+                    self.link = Some(acl::Link::new(self.handle.unwrap(), self.input_kind, now));
+                }
+            }
+            0x1005 if self.phase == Phase::Encrypting && self.input_kind == acl::AUDIO => {
+                if p.len() != 11
+                    || (u16::from_le_bytes([p[4], p[5]]) as usize) < avdtp::MTU + 4
+                    || p[7..9] == [0, 0]
+                {
+                    self.close(now);
+                    return;
+                }
                 self.phase = Phase::Encrypted;
-                self.link = Some(hid::Link::new(self.handle.unwrap(), self.input_kind, now));
+                self.link = Some(acl::Link::new(self.handle.unwrap(), self.input_kind, now));
             }
             0x042d => self.close(now),
             _ => {}

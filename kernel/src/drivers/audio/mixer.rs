@@ -85,8 +85,31 @@ pub extern "C" fn worker() {
 pub(crate) fn detach_usb(port: u8) {
     let mut mixer = MIXER.lock();
     let mut audio = super::AUDIO.lock();
+    let mut previous = PREVIOUS.lock();
+    if previous.as_ref().and_then(|d| d.usb_port()) == Some(port) {
+        *previous = None;
+    }
     if audio.as_ref().and_then(|d| d.usb_port()) == Some(port) {
         *audio = None;
         mixer.discard();
+    }
+}
+
+// Switching to a user-selected headset preserves the previous device.
+// Match the worker's lock order. Drop pending samples on both transitions.
+use alloc::boxed::Box;
+static PREVIOUS: Spinlock<Option<Box<dyn super::AudioDriver>>> = Spinlock::new(None);
+
+pub(crate) fn bluetooth_route(output: Option<Box<dyn super::AudioDriver>>) {
+    let mut mixer = MIXER.lock();
+    let mut audio = super::AUDIO.lock();
+    if let Some(d) = audio.as_mut() {
+        d.stop();
+    }
+    mixer.discard();
+    if let Some(output) = output {
+        *PREVIOUS.lock() = audio.replace(output);
+    } else {
+        *audio = PREVIOUS.lock().take();
     }
 }

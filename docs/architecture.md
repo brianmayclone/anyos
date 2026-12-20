@@ -748,17 +748,30 @@ and the panel reports an encrypted link only after the encryption event.
 
 **Classic HID on xHCI.** For a keyboard or mouse, the controller must
 report a 16-byte encryption key before the driver opens the HID control
-and interrupt channels. The [boot protocol driver](../drivers/usb/bluetooth/hid.rs)
+and interrupt channels. The [boot protocol driver](../drivers/usb/bluetooth/acl.rs)
 routes key and relative pointer reports to native input, releases held
 keys and buttons on disconnect, and rejects keyboard reports from pointing-only
 devices. It supports one selected peer and unfragmented ACL frames.
-UHCI pairing does not provide an input profile. BLE, general report
-descriptors, audio playback and microphone capture remain open.
+UHCI pairing does not provide an input profile. BLE and general HID
+report descriptors remain open.
+
+**Classic stereo on xHCI.** The [AVDTP driver](../drivers/usb/bluetooth/avdtp.rs)
+looks for an available audio sink supporting 48 kHz stereo SBC, 16 blocks,
+8 subbands, loudness allocation and bitpool 35. The controller needs an
+ACL data length of at least 509 bytes. Selecting **Use audio** authorizes
+the change of output. The mixer switches after the receiver accepts Start
+and restores the previous output on disconnect. The fixed-point encoder
+uses [bt-classic-sbc 0.0.6](https://crates.io/crates/bt-classic-sbc/0.0.6)
+under the MIT license. Fetch locked dependencies once before an offline
+build. This path supports playback only. HFP and microphone capture remain open.
 
 The USB redirection fixture in `tests/network/bluetooth_usb.py` exercises
 controller commands and the visible consent flow with synthetic events.
 With `--tray --xhci`, it also negotiates both HID channels and checks that
-a Bluetooth Escape keypress dismisses the panel.
+a Bluetooth Escape keypress dismisses the panel. For `--audio`, inject a
+half-second stereo 48 kHz WAV file into the overlay at `/System/bt.wav`.
+The guest plays the file through the mixer. The fixture checks AVDTP,
+RTP timing and SBC frames and saves `ready.sbc` for independent decoding.
 A physical adapter and peer remain necessary to validate radio operation.
 
 ---

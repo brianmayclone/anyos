@@ -46,11 +46,15 @@ PAIR = [
     (bytes([19, 4, 3, 1, 0, 1]), bytes([15, 4, 0, 1, 19, 4, 8, 4, 0, 1, 0, 2])),
 ]
 KEY_SIZE = (bytes([8, 20, 2, 1, 0]), bytes([14, 7, 1, 8, 20, 0, 1, 0, 16]))
+BUFFER_SIZE = bytes.fromhex("05 10 00")
 ADDRESS = "06:05:04:03:02:01"
 
 
 class Adapter:
-    def __init__(self, conn, timeout, hid):
+    def __init__(self, conn, timeout, hid, audio):
+        self.audio = audio
+        self.sbc = bytearray()
+        self.next_rtp = None
         self.hid = hid
         self.acl = []
         self.incoming = None
@@ -98,8 +102,10 @@ class Adapter:
                 raise AssertionError("invalid HCI OUT request")
             self.commands.append(data)
             expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
-            if self.hid:
+            if self.hid or self.audio:
                 expected.append(KEY_SIZE[0])
+            if self.audio:
+                expected.append(BUFFER_SIZE)
             if self.commands != expected[:len(self.commands)]:
                 raise AssertionError(f"unexpected HCI command sequence {self.commands}")
             if not self.timeout:
@@ -118,6 +124,8 @@ class Adapter:
                         event[17:19] = bytes([len(name)+1, 9])
                         event[19:19+len(name)] = name
                         self.pending.extend(event[i:i+8] for i in range(0, 257, 8))
+                elif data == BUFFER_SIZE:
+                    self.pending.extend([bytes.fromhex("0e 0b 01 05 10 00 a0 02"), bytes.fromhex("00 04 00 00 00")])
                 elif data == KEY_SIZE[0]:
                     self.pending.extend([KEY_SIZE[1][:8], KEY_SIZE[1][8:]])
                 elif data in dict(PAIR):
@@ -160,6 +168,37 @@ class Adapter:
                                      acl(65, bytes.fromhex("a1 01 00 00 04 00 00 00 00 00")),
                                      acl(65, bytes.fromhex("a1 01 00 00 00 00 00 00 00 00"))]),
             ]
+            if self.audio:
+                def av(send, response):
+                    return acl(128, bytes.fromhex(send)), [acl(64, bytes.fromhex(response))]
+
+                exchanges = [
+                    (signal("02 01 04 00 19 00 40 00"), exchanges[0][1]),
+                    (signal("04 02 08 00 80 00 00 00 01 02 a0 02"), exchanges[1][1]),
+                    exchanges[2],
+                    av("10 01", "12 01 04 00 08 08"),
+                    av("20 02 08", "22 02 01 00 07 06 00 00 3f ff 02 35"),
+                    av("30 03 08 04 01 00 07 06 00 00 12 15 23 23", "32 03"),
+                    av("40 06 08", "42 06"),
+                    (signal("02 03 04 00 19 00 41 00"), exchanges[3][1]),
+                    (signal("04 04 08 00 81 00 00 00 01 02 a0 02"), exchanges[4][1]),
+                    exchanges[5],
+                    av("50 07 08", "52 07"),
+                ]
+                if self.sent >= len(exchanges):
+                    seq, ts = struct.unpack_from(">HI", tx, 10)
+                    n = tx[20]
+                    if (not 1 <= n <= 6 or tx != acl(129, tx[8:]) or tx[8:10] != b"\x80\x60"
+                            or len(tx) != 21 + 82*n or self.next_rtp not in (None, (seq, ts))):
+                        raise AssertionError("incorrect A2DP media packet")
+                    for i in range(21, len(tx), 82):
+                        if tx[i:i+3] != bytes.fromhex("9c f9 23"):
+                            raise AssertionError("unexpected SBC frame")
+                    self.sbc.extend(tx[21:])
+                    self.next_rtp = ((seq + 1) & 65535, (ts + 128*n) & 0xffffffff)
+                    self.send(101, payload[:10], ident)
+                    self.pending.append(bytes([19, 5, 1, 1, 0, 1, 0]))
+                    return
             if tx != exchanges[self.sent][0] or length != len(tx):
                 raise AssertionError(f"unexpected ACL frame {tx.hex()}")
             self.acl.extend(exchanges[self.sent][1])
@@ -328,7 +367,7 @@ def exercise_tray(guest, adapter, qmp):
     click(qmp, 967, 169)
     for count, shot in [(6, "compare"), (8, "encrypted")]:
         deadline = time.monotonic() + 6
-        if count == 8 and adapter.hid:
+        if count == 8 and (adapter.hid or adapter.audio):
             continue
         while len(adapter.commands) < count + 4:
             if time.monotonic() > deadline:
@@ -342,6 +381,30 @@ def exercise_tray(guest, adapter, qmp):
             if len(adapter.commands) != 10:
                 raise AssertionError("accepted before user consent")
             click(qmp, 924, 229)
+    if adapter.audio:
+        for count, shot in [(5, "offer"), (11, "audio")]:
+            deadline = time.monotonic() + 8
+            while adapter.sent < count or adapter.acl or time.monotonic() < deadline - 6:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"AVDTP stalled at {adapter.sent} packets")
+                adapter.pump()
+            if adapter.sent != count:
+                raise AssertionError("unexpected audio routing before consent")
+            guest.screenshot(shot)
+            if count == 5:
+                click(qmp, 924, 229)
+        guest.key("esc")
+        with ThreadPoolExecutor(1) as pool:
+            play = pool.submit(guest.command, "play /System/bt.wav", timeout=10)
+            deadline = time.monotonic() + 10
+            while not play.done() or len(adapter.sbc) < 82*180:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"audio stalled at {len(adapter.sbc)} bytes")
+                adapter.pump()
+            if b"Done." not in play.result():
+                raise AssertionError(play.result())
+        guest.log.with_suffix(".sbc").write_bytes(adapter.sbc)
+        print(f"verified {len(adapter.sbc)//82} stereo SBC frames", flush=True)
     if adapter.hid:
         deadline = time.monotonic() + 8
         while adapter.sent < 7 or adapter.acl:
@@ -399,7 +462,7 @@ def run(args, work, fail):
                     control.connect(str(monitor))
                     session = pool.submit(login, proc, control, serial)
                 conn.settimeout(0.05)
-                adapter = Adapter(conn, fail, args.xhci)
+                adapter = Adapter(conn, fail, args.xhci and not args.audio, args.audio)
                 sent_disconnect = False
                 previous = 0
                 deadline = time.monotonic() + (90 if args.query else 40)
@@ -454,7 +517,10 @@ def main():
     parser.add_argument("--tray", action="store_true", help="also click and check the Bluetooth panel")
     parser.add_argument("--logs", type=Path, default=Path("build/test-bluetooth"))
     parser.add_argument("--xhci", action="store_true", help="attach to a modern xHCI controller")
+    parser.add_argument("--audio", action="store_true", help="test A2DP with a half-second 48 kHz stereo /System/bt.wav")
     args = parser.parse_args()
+    args.xhci |= args.audio
+    args.tray |= args.audio
     args.query |= args.tray
     args.logs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="anyos-hci-") as work:
