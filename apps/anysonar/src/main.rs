@@ -714,7 +714,7 @@ impl App {
         let Some(node) = self.graph.mouse_up(x, y) else { return };
         match node {
             graph::Node::Host(ip) => {
-                self.graph.selected = if self.graph.selected == Some(ip) { None } else { Some(ip) };
+                self.graph.toggle_host(ip);
                 self.graph.reveal = true;
             }
             graph::Node::Port(ip, port, ports::Proto::Tcp) => {
@@ -1042,7 +1042,7 @@ impl App {
             Act::MultiStop => netscan::stop(),
             Act::MultiPause => if netscan::paused() { netscan::resume() } else { netscan::pause() },
             Act::MultiSelect(ip) => {
-                self.graph.selected = if self.graph.selected == Some(ip) { None } else { Some(ip) };
+                self.graph.toggle_host(ip);
             }
             Act::GraphFamily=>{util::VIEW_FAMILY.store((util::VIEW_FAMILY.load(Ordering::Acquire)+1)%3,Ordering::Release);}
             Act::GraphRoutes => {

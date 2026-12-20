@@ -412,6 +412,11 @@ fn multi_snap() -> MultiSnap {
 
 fn draw_multi(app: &mut App, area: Rect) {
     let s = multi_snap();
+    let family = crate::address::Family::from_u32(util::VIEW_FAMILY.load(Ordering::Acquire));
+    let visible_hosts: Vec<Host> = s.hosts.iter()
+        .filter(|h| family.accepts(h.ip) && (h.alive || !h.ports.is_empty()))
+        .cloned()
+        .collect();
     let running = netscan::RUN.load(Ordering::Relaxed);
     let subtitle = if s.started != 0 { s.status.as_str() } else {
         "Scannt viele Rechner und ganze Netze und zeigt sie als 3D-Netzwerkgraph"
@@ -446,15 +451,14 @@ fn draw_multi(app: &mut App, area: Rect) {
     let top = controls(app, body, running, true);
     let side = if body.w >= 860 { 286 } else { 0 };
     let gr = Rect::new(body.x, top, body.w - if side > 0 { side + 16 } else { 0 }, body.bottom() - top);
-    draw_graph_card(app, gr, &s, running);
+    draw_graph_card(app, gr, &s, &visible_hosts, running);
     if side > 0 {
         let sr = Rect::new(gr.right() + 16, top, side, body.bottom() - top);
-        draw_multi_side(app, sr, &s, running);
+        draw_multi_side(app, sr, &s, &visible_hosts, running);
     }
 }
 
-fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
-    let visible: Vec<&Host> = s.hosts.iter().filter(|h| h.alive || !h.ports.is_empty()).collect();
+fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, visible: &[Host], running: bool) {
     let open: usize = visible.iter().map(|h| h.ports.len()).sum();
     let title = format!("{} · {} {} · {} {}", if app.graph.routes { "PFAD-GRAPH" } else { "NETZWERK-GRAPH" }, visible.len(), if visible.len() == 1 { "HOST" } else { "HOSTS" }, open, if open == 1 { "PORT" } else { "PORTS" });
     ui::card(&mut app.ui, r, "");
@@ -464,7 +468,7 @@ fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
         fb.text_fit(r.x + 26, r.y + 13, 12, FONT_BOLD, ui::TEXT_DIM, &title, (r.w - 510).max(0));
     }
     let g = Rect::new(r.x + 2, r.y + 44, r.w - 4, r.h - 74);
-    app.graph.draw(&mut app.ui, g, &s.hosts, s.gen, running);
+    app.graph.draw(&mut app.ui, g, visible, s.gen, running);
     app.graph.draw_controls(&mut app.ui, r);
     if app.graph.routes {
         app.ui.fb.text_fit(g.x + 12, g.y + 6, 11, FONT_REG, ui::TEXT_DIM, "Pfade aus Netzkonfiguration abgeleitet · keine Traceroute-Messung", g.w - 24);
@@ -483,8 +487,7 @@ fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
             fb.text_center(cx, cy, 13, FONT_REG, ui::TEXT_DIM, "Keine aktiven Hosts gefunden");
         }
     }
-    let hosts = s.hosts.clone();
-    app.graph.draw_tooltip(&mut app.ui, &hosts);
+    app.graph.draw_tooltip(&mut app.ui, &s.hosts);
 }
 
 fn netscan_phase_text(s: &MultiSnap) -> &'static str {
@@ -496,7 +499,7 @@ fn netscan_phase_text(s: &MultiSnap) -> &'static str {
     }
 }
 
-fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
+fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, visible_hosts: &[Host], running: bool) {
     // Progress card.
     let ph = 214.min(r.h - 100);
     let pr = Rect::new(r.x, r.y, r.w, ph);
@@ -545,7 +548,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
     // Host list, most open ports first.
     let lr = Rect::new(r.x, r.y + ph + 14, r.w, r.h - ph - 14);
     let c = ui::card(&mut app.ui, lr, "AKTIVE HOSTS");
-    let mut list: Vec<&Host> = s.hosts.iter().filter(|h| h.alive || !h.ports.is_empty()).collect();
+    let mut list: Vec<&Host> = visible_hosts.iter().collect();
     list.sort_by(|a, b| b.ports.len().cmp(&a.ports.len()).then(a.ip.cmp(&b.ip)));
     let sort = app.sorts[ui::SORT_HOSTS as usize];
     ui::sort_chips(&mut app.ui, lr.right() - 18, lr.y + 14, &[("Ports", H_PORTS), ("Name", H_NAME), ("IP", H_IP)], ui::SORT_HOSTS, sort);

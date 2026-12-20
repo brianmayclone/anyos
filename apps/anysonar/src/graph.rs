@@ -209,6 +209,8 @@ fn clip_seg(r: &Rect, mut x0: f32, mut y0: f32, mut x1: f32, mut y1: f32) -> Opt
     Some((x0, y0, x1, y1))
 }
 
+const SELECTED_LABEL: i32 = 5000;
+
 struct Label {
     prio: i32,
     x: f32,
@@ -235,6 +237,7 @@ pub struct Graph {
     pub linked: Option<core::net::IpAddr>,
     /// A host was picked in the graph: the list scrolls it into view.
     pub reveal: bool,
+    focus_pending: bool,
     drag: Option<Drag>,
     last_input: u32,
     last_t: f32,
@@ -257,6 +260,7 @@ impl Graph {
             selected: None,
             linked: None,
             reveal: false,
+            focus_pending: false,
             drag: None,
             last_input: 0,
             last_t: 0.0,
@@ -265,7 +269,14 @@ impl Graph {
         }
     }
 
+    pub fn toggle_host(&mut self, ip: core::net::IpAddr) {
+        self.selected = if self.selected == Some(ip) { None } else { Some(ip) };
+        self.focus_pending = self.selected.is_some();
+        self.last_input = util::now_ms();
+    }
+
     pub fn reset_view(&mut self) {
+        self.focus_pending = false;
         self.zoom = 1.0;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
@@ -353,6 +364,11 @@ impl Graph {
         // Later points are nearer to the viewer: prefer them on ties.
         for p in self.pts.iter() {
             let d = gfx::sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y));
+            if let Node::Host(ip) = p.node {
+                if self.selected == Some(ip) && d <= p.r {
+                    return Some(p.node);
+                }
+            }
             let thr = (p.r + 5.0).max(9.0);
             if d <= thr && best.map(|(bd, _)| d <= bd + 1.5).unwrap_or(true) {
                 best = Some((d, p.node));
@@ -384,10 +400,6 @@ impl Graph {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, r: Rect, hosts: &[Host], gen: u32, scanning: bool) {
-        let family=crate::address::Family::from_u32(util::VIEW_FAMILY.load(core::sync::atomic::Ordering::Acquire));
-        let filtered:Vec<Host>=hosts.iter().filter(|h|family.accepts(h.ip)).cloned().collect();
-        let grouped = if self.routes { filtered } else { crate::netscan::grouped(&filtered) };
-        let hosts=grouped.as_slice();
         self.rect = Some(r);
         let t = ui.t;
         let dt = (t - self.last_t).clamp(0.0, 0.2);
@@ -397,8 +409,22 @@ impl Graph {
             self.selected = None;
             self.reset_view();
         }
+        let selected_host = self.selected.and_then(|ip| hosts.iter().find(|h| h.ip == ip));
+        let grouped;
+        let hosts = if self.routes {
+            hosts
+        } else {
+            grouped = crate::netscan::grouped(hosts);
+            grouped.as_slice()
+        };
+        // The list has an entry per address, while the network layout merges device aliases.
+        let sel = selected_host.and_then(|selected| {
+            if self.routes { Some(selected.ip) } else {
+                hosts.iter().find(|h| h.device_id == selected.device_id).map(|h| h.ip)
+            }
+        });
         let now = util::now_ms();
-        if !self.flat && self.drag.is_none() && self.hover.is_none() && now.wrapping_sub(self.last_input) > 2500 {
+        if sel.is_none() && !self.flat && self.drag.is_none() && self.hover.is_none() && now.wrapping_sub(self.last_input) > 2500 {
             self.yaw += dt * 0.16;
         }
 
@@ -489,6 +515,23 @@ impl Graph {
                     })
                     .collect();
                 hp.push(HostPos { idx: hi, hub: k, pos, ports });
+            }
+        }
+
+        if self.focus_pending {
+            if let Some(h) = hp.iter().find(|h| Some(hosts[h.idx].ip) == sel) {
+                if !self.flat && h.pos.len() > 0.001 {
+                    let horizontal = gfx::sqrt(h.pos.x * h.pos.x + h.pos.z * h.pos.z);
+                    self.yaw = gfx::atan2(-h.pos.x, -h.pos.z);
+                    // Keep a slight angle so the selected host and "Du" stay distinct.
+                    self.pitch = (-gfx::atan2(h.pos.y, horizontal) + 0.28).clamp(-1.45, 1.45);
+                }
+                self.pan_x = 0.0;
+                self.pan_y = 0.0;
+                let p = self.project(h.pos, cx, cy, scale, ext);
+                self.pan_x = cx - p.x;
+                self.pan_y = cy - p.y;
+                self.focus_pending = false;
             }
         }
 
@@ -602,6 +645,7 @@ impl Graph {
         // ── Nodes, back to front ────────────────────────────────────────
         self.pts.clear();
         enum Item {
+            Me,
             Hub(usize),
             Host(usize),
             Port(usize, usize),
@@ -615,19 +659,33 @@ impl Graph {
                 items.push((hub_p[k].near, Item::Hub(k)));
             }
         }
+        // Normalized depth is 0..1. Paint the local origin above it, then the selection.
+        items.push((2.0, Item::Me));
         for i in 0..hp.len() {
-            items.push((host_p[i].near, Item::Host(i)));
+            let depth = if sel == Some(hosts[hp[i].idx].ip) { 3.0 } else { host_p[i].near };
+            items.push((depth, Item::Host(i)));
             for q in 0..port_p[i].len() {
                 items.push((port_p[i][q].near, Item::Port(i, q)));
             }
         }
         items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
         let zs = gfx::sqrt(self.zoom).min(3.0);
-        let sel = self.selected;
         let hov = self.hover;
         let linked = self.linked.take();
+        let mut marker_bounds = None;
         for (_, it) in items.iter() {
             match *it {
+                Item::Me => {
+                    if !inside(&me, 30.0) { continue; }
+                    let pulse = 0.5 + 0.5 * gfx::sin(t * 2.2);
+                    let rr = 7.0 * zs;
+                    fb.glow(me.x, me.y, rr * 6.0, ui::CYAN, 0.55 + 0.25 * pulse);
+                    fb.glow(me.x, me.y, rr * 2.5, rgb(220, 250, 255), 0.7);
+                    fb.disc(me.x, me.y, rr, rgb(235, 252, 255), 255);
+                    fb.arc(me.x, me.y, rr + 7.0, 1.5, t * 1.6, 1.8, ui::CYAN, 200, false);
+                    fb.arc(me.x, me.y, rr + 7.0, 1.5, t * 1.6 + gfx::PI, 1.8, ui::CYAN, 200, false);
+                    self.pts.push(Pt { node: Node::Me, x: me.x, y: me.y, r: rr });
+                }
                 Item::Hub(k) => {
                     let p = hub_p[k];
                     if !inside(&p, 20.0) {
@@ -649,25 +707,28 @@ impl Graph {
                     let np = host.ports.len();
                     let gateway = nets[hp[i].hub].0.gateway() == Some(host.ip);
                     let base = if gateway { 8.0 } else if np > 0 { 3.6 + (np.min(12) as f32) * 0.35 } else { 2.6 };
-                    let rr = base * p.f * zs;
+                    let selected = sel == Some(host.ip);
+                    let rr = if selected { (base * p.f * zs).max(9.0) } else { base * p.f * zs };
                     let a = (90.0 + 165.0 * p.near) as u32;
                     let is_self = host.ip == core::net::IpAddr::from(own);
                     let col = if gateway || is_self { ui::TEAL } else if np > 0 { rgb(150, 230, 255) } else { ui::CYAN_DIM };
                     if np > 0 || is_self {
                         fb.glow(p.x, p.y, rr * 3.2, ui::CYAN, 0.25 + 0.45 * p.near);
                     }
-                    fb.disc(p.x, p.y, rr, col, a);
+                    fb.disc(p.x, p.y, rr, if selected { ui::CYAN } else { col }, if selected { 255 } else { a });
                     if gateway { fb.ring(p.x, p.y, rr + 3.0, 2.0, ui::TEAL, 230); }
                     if host.ports.iter().any(risky) {
                         fb.ring(p.x, p.y, rr + 3.0, 1.5, ui::ORANGE, a);
                     }
                     let hot = hov == Some(Node::Host(host.ip)) || linked == Some(host.ip);
-                    if sel == Some(host.ip) {
+                    if selected {
                         // Target lock: ring plus corner brackets.
                         let sp = (t * 1.2) % 1.0;
                         fb.ring(p.x, p.y, rr + 6.0, 1.6, ui::TEXT, 230);
                         fb.ring(p.x, p.y, rr + 6.0 + sp * 14.0, 1.2, ui::CYAN, ((1.0 - sp) * 200.0) as u32);
                         let br = rr + 14.0;
+                        let pad = br as i32 + 2;
+                        marker_bounds = Some(Rect::new(p.x as i32 - pad, p.y as i32 - pad, 2 * pad + 1, 2 * pad + 1));
                         for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                             fb.line(p.x + sx * br, p.y + sy * br, p.x + sx * (br - 6.0), p.y + sy * br, 1.4, rgb(200, 250, 255), 230, false);
                             fb.line(p.x + sx * br, p.y + sy * br, p.x + sx * br, p.y + sy * (br - 6.0), 1.4, rgb(200, 250, 255), 230, false);
@@ -676,7 +737,8 @@ impl Graph {
                         let pulse = 0.5 + 0.5 * gfx::sin(t * 5.0);
                         fb.ring(p.x, p.y, rr + 6.0 + pulse * 3.0, 1.6, ui::TEXT, 220);
                     }
-                    self.pts.push(Pt { node: Node::Host(host.ip), x: p.x, y: p.y, r: rr });
+                    let ip = if selected { self.selected.unwrap_or(host.ip) } else { host.ip };
+                    self.pts.push(Pt { node: Node::Host(ip), x: p.x, y: p.y, r: rr });
                 }
                 Item::Port(i, q) => {
                     let p = port_p[i][q];
@@ -701,18 +763,6 @@ impl Graph {
                 }
             }
         }
-        // "Du" in the middle (in front of the mesh, behind nothing).
-        if inside(&me, 30.0) {
-            let pulse = 0.5 + 0.5 * gfx::sin(t * 2.2);
-            let rr = 7.0 * zs;
-            fb.glow(me.x, me.y, rr * 6.0, ui::CYAN, 0.55 + 0.25 * pulse);
-            fb.glow(me.x, me.y, rr * 2.5, rgb(220, 250, 255), 0.7);
-            fb.disc(me.x, me.y, rr, rgb(235, 252, 255), 255);
-            fb.arc(me.x, me.y, rr + 7.0, 1.5, t * 1.6, 1.8, ui::CYAN, 200, false);
-            fb.arc(me.x, me.y, rr + 7.0, 1.5, t * 1.6 + gfx::PI, 1.8, ui::CYAN, 200, false);
-            self.pts.push(Pt { node: Node::Me, x: me.x, y: me.y, r: rr });
-        }
-
         // Hover from the fresh projection.
         let (mx, my) = (ui.mx, ui.my);
         self.hover = if r.contains(mx, my) && self.drag.map(|d| !d.moved).unwrap_or(true) { self.hit(mx, my) } else { None };
@@ -768,14 +818,29 @@ impl Graph {
             if hot {
                 prio += 2000;
             }
-            let sub = if gateway { format!("Standard-Gateway · {} offen", np) } else if !host.name.is_empty() {
-                if np > 0 { format!("{} · {} offen", format!("{}", host.ip), np) } else { format!("{}", host.ip) }
+            let selected = sel == Some(host.ip);
+            // Use the address the user picked even if this node represents several addresses.
+            let display = if selected { selected_host.unwrap_or(host) } else { host };
+            let sub = if gateway {
+                format!("Standard-Gateway · {} offen", np)
+            } else if !display.name.is_empty() && np > 0 {
+                format!("{} · {} offen", display.ip, np)
+            } else if !display.name.is_empty() {
+                format!("{}", display.ip)
             } else if np > 0 {
                 format!("{} offen", np)
             } else {
                 String::new()
             };
-            labels.push(Label { prio, x: p.x, y: p.y, r: 6.0 * p.f * zs, text: if gateway { format!("{}", host.ip) } else { host.title() }, sub, color: if gateway { ui::TEAL } else if np > 0 { ui::TEXT } else { ui::TEXT_DIM } });
+            labels.push(Label {
+                prio: if selected { SELECTED_LABEL } else { prio },
+                x: p.x,
+                y: p.y,
+                r: if selected { marker_bounds.map_or(12.0, |r| r.w as f32 * 0.5) } else { 6.0 * p.f * zs },
+                text: if gateway { format!("{}", display.ip) } else { display.title() },
+                sub,
+                color: if gateway { ui::TEAL } else if np > 0 { ui::TEXT } else { ui::TEXT_DIM },
+            });
             if show_ports || hot {
                 for (q, pr) in host.ports.iter().enumerate() {
                     let pp = port_p[i][q];
@@ -802,6 +867,9 @@ impl Graph {
         }
         labels.sort_by(|a, b| b.prio.cmp(&a.prio));
         let mut placed: Vec<Rect> = Vec::new();
+        if let Some(marker) = marker_bounds {
+            placed.push(marker);
+        }
         // Keep the overlay controls free.
         placed.push(Rect::new(r.right() - 330, r.y, 330, 44));
         if self.routes {
@@ -814,7 +882,11 @@ impl Graph {
                 break;
             }
             let est = |s: &str, size: f32| (s.chars().count() as f32 * size * 0.56) as i32 + 4;
-            let w = est(&l.text, 12.0).max(if l.sub.is_empty() { 0 } else { est(&l.sub, 10.0) }) + 10;
+            let selected = l.prio == SELECTED_LABEL;
+            let w = if selected {
+                let measured = Fb::text_w(&l.text, 12, FONT_BOLD).max(Fb::text_w(&l.sub, 10, FONT_REG));
+                (measured + 14).min((r.w / 2 - l.r as i32 - 12).max(30))
+            } else { est(&l.text, 12.0).max(if l.sub.is_empty() { 0 } else { est(&l.sub, 10.0) }) + 10 };
             let h = if l.sub.is_empty() { 18 } else { 30 };
             let gap = l.r as i32 + 6;
             let cands = [
@@ -831,6 +903,13 @@ impl Graph {
             };
             placed.push(Rect::new(lr.x - 2, lr.y - 2, lr.w + 4, lr.h + 4));
             shown += 1;
+            if selected {
+                fb.rrect(lr.x, lr.y, lr.w, lr.h, 6, rgb(9, 53, 83), 255);
+                fb.rrect_stroke(lr.x, lr.y, lr.w, lr.h, 6, 1, ui::CYAN, 255);
+                fb.text_fit(lr.x + 6, lr.y + 2, 12, FONT_BOLD, ui::TEXT, &l.text, lr.w - 12);
+                fb.text_fit(lr.x + 6, lr.y + 16, 10, FONT_REG, ui::TEXT, &l.sub, lr.w - 12);
+                continue;
+            }
             fb.rrect(lr.x, lr.y, lr.w, lr.h, 6, rgb(2, 12, 26), 170);
             fb.text(lr.x + 5, lr.y + 2, 12, FONT_BOLD, l.color, &l.text);
             if !l.sub.is_empty() {
