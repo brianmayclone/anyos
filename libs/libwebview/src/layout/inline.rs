@@ -1936,8 +1936,10 @@ fn collect_inline_fragments(
                 if style.margin_right_auto {
                     block_box.margin.right = 0;
                 }
-                block_box.x = block_box.margin.left;
-                block_box.y = block_box.margin.top;
+                // build_block already applied relative and translate offsets.
+                // Keep them visual only, without shifting the next fragment.
+                block_box.x += block_box.margin.left;
+                block_box.y += block_box.margin.top;
                 let w = block_box.width + block_box.margin.left + block_box.margin.right;
                 let h = block_box.height + block_box.margin.top + block_box.margin.bottom;
                 out.push(InlineFragment {

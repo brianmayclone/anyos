@@ -1713,3 +1713,16 @@ fn absolute_flex_child_sizes_to_contents_before_right_alignment() {
     assert_eq!((x, width), (285, 48));
     assert_eq!(rect(&view, "button").0, x);
 }
+
+#[test]
+fn translated_inline_block_preserves_its_normal_flow_advance() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} span {display:inline-block; width:160px; height:40px}
+        #strip {transform:translateX(-50%); margin-left:8px}
+        </style><body><span id="strip"></span><span id="next"></span></body>"#,
+    );
+    assert_eq!(rect(&view, "strip").0, -72);
+    assert_eq!(rect(&view, "next").0, 168);
+}
