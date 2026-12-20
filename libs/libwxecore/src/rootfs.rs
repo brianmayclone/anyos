@@ -383,6 +383,7 @@ ntdll.dll!RtlRunOnceBeginInitialize=forward:wxegdi.dll!RtlRunOnceBeginInitialize
 ntdll.dll!RtlRunOnceExecuteOnce=forward:wxegdi.dll!RtlRunOnceExecuteOnce
 ntdll.dll!RtlRunOnceComplete=forward:wxegdi.dll!RtlRunOnceComplete
 ntdll.dll!RtlAllocateHeap=rtl:heap:alloc
+ntdll.dll!RtlDisownModuleHeapAllocation=forward:wxegdi.dll!RtlDisownModuleHeapAllocation
 ntdll.dll!RtlFreeHeap=rtl:heap:free
 ntdll.dll!RtlReAllocateHeap=rtl:heap:realloc
 advapi32.dll!OpenSCManagerW=forward:wxegdi.dll!OpenSCManagerW

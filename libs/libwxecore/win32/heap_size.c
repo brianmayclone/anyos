@@ -12,6 +12,16 @@ DISPATCH_IMPORT size_t WxeHeapSize(const void *);
 #define CRT __declspec(dllexport)
 #include "process_heap.h"
 
+// Application Verifier bookkeeping only. WXE has no module leak tracker
+// and its heap allocations already survive DLL unload. The documented
+// behavior without Verifier is STATUS_SUCCESS with no allocation changes.
+u32 WIN(RtlDisownModuleHeapAllocation, 8)
+RtlDisownModuleHeapAllocation(uintptr_t heap, void *allocation) {
+    (void)heap;
+    (void)allocation;
+    return 0;
+}
+
 int WIN(HeapSetInformation, 16) HeapSetInformation(uintptr_t heap, u32 cls,
                                                  const u32 *info, size_t length) {
     if (heap && heap != GetProcessHeap()) {

@@ -106,6 +106,13 @@ static int test_heap_size(void) {
         HeapSize(0, 0, block) != SIZE_MAX || HeapSize(heap, 2, block) != SIZE_MAX ||
         HeapSize(heap, 0, NULL) != SIZE_MAX || HeapSize(heap, 0, block + 1) != SIZE_MAX)
         return 2333;
+#ifdef _WIN64
+    unsigned (*disown)(uintptr_t, void *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlDisownModuleHeapAllocation");
+    block[26] = 51;
+    if (!disown || disown(heap, block) || HeapSize(heap, 0, block) != 27 || block[26] != 51)
+        return 2415;
+#endif
     block = HeapReAlloc(heap, 0, block, 8195);
     if (!block || HeapSize(heap, 0, block) != 8195 || _msize(block) != 8195 ||
         !HeapFree(heap, 0, block))
