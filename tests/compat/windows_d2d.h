@@ -14,6 +14,7 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d2d_effects.h"
 #include "windows_dwrite.h"
 #include "windows_wic.h"
+#include "windows_bitmap.h"
 #include "windows_d3d11.h"
 #include "windows_d3d10.h"
 #include "windows_swap.h"
@@ -269,6 +270,8 @@ int test_d2d(int visible) {
     {
         uintptr_t dc = new_dc(0), image = bitmap(dc, 4, 4), old = select(dc, image);
         if (!dc || !image || !old) return 2450;
+        int bitmap_status = test_bitmap_bits(gdi, dc);
+        if (bitmap_status) return bitmap_status;
         uintptr_t (*dib)(uintptr_t, const void *, unsigned, const void *, const void *, unsigned) =
             GetProcAddress(gdi, "CreateDIBitmap");
         int (*stretch)(uintptr_t,int,int,int,int,int,int,int,int,const void *,const void *,unsigned,unsigned) =

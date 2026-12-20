@@ -74,6 +74,7 @@ typedef struct {
   unsigned offset;
   void *view;
   int monochrome;
+  Point dimensions;
   Handle pattern_source;
   Rect bounds;
   Rect *parts;
@@ -1056,6 +1057,10 @@ EXPORT int AlphaBlend(Handle d, int x, int y, int w, int h, Handle s, int sx,
                       int sy, int sw, int sh, unsigned flags) {
   return !(flags & 0xfe00ffffu) && copy(d, x, y, w, h, s, sx, sy, sw, sh,
                                         (flags >> 16) & 255, flags >> 24);
+}
+EXPORT int GetStretchBltMode(Handle id) {
+  Context *d = context(id);
+  return d ? d->stretch : 0;
 }
 EXPORT int SetStretchBltMode(Handle id, int mode) {
   Context *d = context(id);
@@ -2200,6 +2205,52 @@ typedef struct {
   uint16_t planes, depth;
   void *bits;
 } LogicalBitmap;
+EXPORT Handle CreateBitmapIndirect(const LogicalBitmap *b) {
+  if (!b || b->type || b->width < 0 || b->width > MAX_EDGE ||
+      (b->bits && b->stride != ((b->width * b->depth + 15) / 16) * 2))
+    return 0;
+  return CreateBitmap(b->width, b->height, b->planes, b->depth, b->bits);
+}
+EXPORT int GetBitmapDimensionEx(Handle id, Point *size) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP || !size) return 0;
+  *size = o->dimensions;
+  return 1;
+}
+EXPORT int SetBitmapDimensionEx(Handle id, int x, int y, Point *old) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP) return 0;
+  if (old) *old = o->dimensions;
+  o->dimensions = (Point){x, y};
+  return 1;
+}
+EXPORT int GetBitmapBits(Handle id, int count, void *out) {
+  Object *o = object(id);
+  if (!o || o->kind != BITMAP || !o->image.bits || count < 0) return 0;
+  Image *im = &o->image;
+  int stride = o->monochrome ? ((im->w + 15) / 16) * 2 : im->w * 4;
+  int length = stride * im->h;
+  if (!out) return length;
+  if (count > length) count = length;
+  uint8_t *dst = out;
+  for (int offset = 0; offset < count; offset += stride) {
+    Color *pixels = row(im, offset / stride);
+    int bytes = min_i(stride, count - offset);
+    if (!o->monochrome) {
+      __builtin_memcpy(dst + offset, pixels, bytes);
+      continue;
+    }
+    // Monochrome device bitmaps pack leftmost pixels in the high bits
+    // and pad each row to a WORD. Never copy past a partial final row.
+    for (int i = 0; i < bytes; ++i) {
+      unsigned value = 0;
+      for (int bit = 0; bit < 8 && i * 8 + bit < im->w; ++bit)
+        if (pixels[i * 8 + bit]) value |= 0x80 >> bit;
+      dst[offset + i] = value;
+    }
+  }
+  return count;
+}
 typedef struct {
   LogicalBitmap bitmap;
   Header info;
