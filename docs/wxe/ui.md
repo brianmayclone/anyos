@@ -114,8 +114,41 @@ The native host synchronizes the window origin with the compositor.
 
 Import resolution alone does not demonstrate a working API. General
 control coverage, full GDI raster operations,
-OpenGL and complex application frameworks remain outside this tested
+hardware OpenGL and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
+
+## Win64 software OpenGL
+
+An application can load its own Win64 OpenGL provider. GDI forwards pixel
+format selection and buffer swaps to the loaded `opengl32.dll`. The WXE
+window host presents the resulting DIB surface on a successful swap.
+WXE does not install a provider or search the working directory on behalf
+of GDI. This path uses software rendering.
+
+The tested configuration used the MSVC x64 build of
+[Mesa-dist-win 26.3.2](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2)
+and the [Microsoft VC x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+In a private test overlay, place `opengl32.dll`, `libgallium_wgl.dll` and
+`vcruntime140_1.dll` beside the executable. Keep third-party binaries out
+of the source tree and system directories.
+
+Build the standalone probe with `bash tests/compat/build-pe-wgl.sh build/wgl.exe`.
+Run it in the guest with `wxe run /path/to/wgl.exe`. The probe clears a
+window to blue and verifies both GL readback and the displayed GDI pixel.
+Success returns 0.
+
+For a real application test, the Windows release of 0 A.D. 0.28.0 ran
+on a 1600×1200 desktop with the following options. Substitute the actual
+executable path in the guest.
+
+```sh
+wxe run /zero/binaries/system/pyrogenesis.exe -nosound -quickstart -conf=windowed:true -conf=borderless.window:true -conf=xres:1280 -conf=yres:800 -conf=overlay.fps:true
+```
+
+Choose **Single-player → Matches → Start Game**. Select the civic centre,
+queue a worker and check the population and resource counters. This test
+excludes audio, uses a borderless client area and requires the complete
+installed game data. Decorated window sizing is tracked in #1295.
 
 ## Planned handle model
 
@@ -185,5 +218,5 @@ GDI starts with a software-backed subset:
 - `Rectangle`, `PatBlt` and initial `BitBlt` through libanyui Canvas operations
 - invalidation from GDI writes via `anyui_flush_display`
 
-Advanced GDI, DWM composition, OpenGL/WGL, printer DCs and device-dependent
+Advanced GDI, DWM composition, hardware OpenGL, printer DCs and device-dependent
 bitmap formats are later milestones.
