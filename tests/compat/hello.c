@@ -521,6 +521,10 @@ void mainCRTStartup(void) {
   seed(1);
   if (draw() != 41 || draw() != 18467 || draw() != 6334)
     ExitProcess(626);
+  float (*log_float)(float) = GetProcAddress(ucrt_case, "logf");
+  if (!log_float || log_float(1) != 0 || log_float(2) != 0.6931471805599453f ||
+      log_float(0) != -__builtin_inff() || !__builtin_isnan(log_float(-1)))
+    ExitProcess(628);
   int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
   char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
   double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");

@@ -112,6 +112,9 @@ static double logarithm(double x, int decimal) {
     return out;
 }
 CRT double log(double x) { return logarithm(x, 0); }
+#ifndef _M_IX86
+CRT float logf(float x) { return (float)logarithm(x, 0); }
+#endif
 CRT double log10(double x) { return logarithm(x, 1); }
 
 // Keep the x87 control-word change local to the
