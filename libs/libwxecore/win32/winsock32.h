@@ -265,11 +265,61 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
     return complete_io(overlap, 0);
 }
 
+#ifndef _M_IX86
+// Inline IPv4 accepts with no initial read. The first 16 bytes of each
+// provider-owned address slot are reserved, followed by a sockaddr_in.
+static int accept_buffer(void *out, unsigned local, unsigned remote) {
+    return out && local >= 32 && remote >= 32 &&
+           (uintptr_t)out <= UINTPTR_MAX - local - remote;
+}
+
+int API WxeAcceptEx(Socket listener, Socket accepted, void *out, unsigned read,
+                    unsigned local, unsigned remote, unsigned *received, uintptr_t *ov) {
+    if (!ov || !received || !accept_buffer(out, local, remote))
+        return !socket_error(WSAEFAULT);
+    if (read) return !socket_error(10045);
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED))
+        return !socket_error(WSANOTINITIALISED);
+    enter_endpoints();
+    Endpoint server = endpoints[listener & (SOCKET_COUNT - 1)];
+    Endpoint client = endpoints[accepted & (SOCKET_COUNT - 1)];
+    leave_endpoints();
+    if (!listener || listener != server.handle || !accepted || accepted != client.handle)
+        return !socket_error(10038);
+    if (server.kind != STREAM || client.kind != STREAM || accepted == listener)
+        return !socket_error(WSAEINVAL);
+    if (inet_call(25, server.fd, client.fd, 0, 0, 0) < 0) return 0;
+    int size = 16;
+    uint8_t *p = out;
+    if (getsockname(accepted, p + 16, &size) || getpeername(accepted, p + local + 16, &size))
+        return 0;
+    *received = 0;
+    return complete_io(ov, 0);
+}
+
+void API WxeGetAcceptExSockaddrs(void *out, unsigned read, unsigned local, unsigned remote,
+                                void **here, int *here_len, void **peer, int *peer_len) {
+    if (!here || !here_len || !peer || !peer_len) return;
+    if (read || !accept_buffer(out, local, remote)) {
+        *here = *peer = NULL;
+        *here_len = *peer_len = 0;
+        return;
+    }
+    *here = (uint8_t *)out + 16;
+    *peer = (uint8_t *)out + local + 16;
+    *here_len = *peer_len = 16;
+}
+#endif
+
 static int extension(Socket h, const void *input, unsigned in_size, void *output,
                      unsigned out_size, unsigned *bytes) {
     static const unsigned ids[][4] = {
         {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c},
-        {0x7fda2e11, 0x436f8630, 0x36f531a0, 0x57c1eea6}
+        {0x7fda2e11, 0x436f8630, 0x36f531a0, 0x57c1eea6},
+#ifndef _M_IX86
+        {0xb5367df1, 0x11cfcbac, 0x8000ca95, 0x92a1485f},
+        {0xb5367df2, 0x11cfcbac, 0x8000ca95, 0x92a1485f},
+#endif
     };
     if (!input || in_size != 16 || !output || out_size < sizeof(uintptr_t))
         return socket_error(WSAEFAULT);
@@ -279,10 +329,16 @@ static int extension(Socket h, const void *input, unsigned in_size, void *output
     if (!valid) return socket_error(10038);
     unsigned guid[4];
     __builtin_memcpy(guid, input, sizeof guid);
-    for (unsigned i = 0; i < 2; ++i) {
+    static const uintptr_t functions[] = {
+        (uintptr_t)connect_ex, (uintptr_t)disconnect_ex,
+#ifndef _M_IX86
+        (uintptr_t)WxeAcceptEx, (uintptr_t)WxeGetAcceptExSockaddrs,
+#endif
+    };
+    for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
         if (guid[0] != ids[i][0] || guid[1] != ids[i][1] ||
             guid[2] != ids[i][2] || guid[3] != ids[i][3]) continue;
-        uintptr_t fn = i ? (uintptr_t)disconnect_ex : (uintptr_t)connect_ex;
+        uintptr_t fn = functions[i];
         __builtin_memcpy(output, &fn, sizeof(fn));
         *bytes = sizeof(fn);
         return 0;

@@ -112,6 +112,35 @@ static void options(Handle client) {
         setsockopt(client, 6, 999, &value, 4) != -1 || WSAGetLastError() != 10042)
         ExitProcess(69);
 }
+#ifndef _M_IX86
+API int AcceptEx(Handle, Handle, void *, U, U, U, U *, Handle *);
+API void GetAcceptExSockaddrs(void *, U, U, U, Address **, int *, Address **, int *);
+static Handle accept_into(Handle server, Handle client, Handle event, Handle *ov, Address *addr) {
+    Handle peer = socket(2, 1, 0);
+    uint8_t buffer[80];
+    U bytes = 0, id[4] = {0xb5367df1, 0x11cfcbac, 0x8000ca95, 0x92a1485f};
+    int (*accept_ex)(Handle, Handle, void *, U, U, U, U *, Handle *);
+    if (peer == UINTPTR_MAX ||
+        WSAIoctl(server, 0xc8000006, id, 16, &accept_ex, sizeof accept_ex, &bytes, 0, 0) ||
+        bytes != sizeof accept_ex || !accept_ex ||
+        AcceptEx(server, peer, buffer, 0, 31, 32, &bytes, ov) || WSAGetLastError() != 10014 ||
+        AcceptEx(server, peer, buffer, 1, 32, 32, &bytes, ov) || WSAGetLastError() != 10045)
+        ExitProcess(81);
+    ov[0] = ov[1] = UINTPTR_MAX;
+    if (!accept_ex(server, peer, buffer, 0, 48, 32, &bytes, ov) ||
+        bytes || ov[0] || ov[1] || WaitForSingleObject(event, 1000))
+        ExitProcess(82);
+    Address local, *here, *remote;
+    int a, b, len = sizeof local;
+    GetAcceptExSockaddrs(buffer, 0, 48, 32, &here, &a, &remote, &b);
+    if (getsockname(client, &local, &len) || a != 16 || b != 16 ||
+        !here || !remote || here->family != 2 || remote->family != 2 ||
+        here->port != addr->port || remote->port != local.port ||
+        here->address != addr->address || remote->address != addr->address)
+        ExitProcess(83);
+    return peer;
+}
+#endif
 static void extensions(void) {
     Handle client = WSASocketA(2, 1, 0, 0, 0, 0x81), server = WSASocketW(2, 1, 6, 0, 0, 0);
     if (WSASocketA(2, 1, 6, 0, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10045 ||
@@ -137,11 +166,23 @@ static void extensions(void) {
     Handle event = CreateEventW(0, 0, 0, 0), ov[3 + 8 / sizeof(Handle)] = {0};
     ov[2 + 8 / sizeof(Handle)] = event;
     if (!event || open_ex(client, &addr, len, 0, 0, &bytes, ov)) ExitProcess(53);
+#ifndef _M_IX86
+    Handle empty = socket(2, 1, 0);
+    uint8_t pending[64];
+    if (empty == UINTPTR_MAX || AcceptEx(server, empty, pending, 0, 32, 32, &bytes, ov) ||
+        WSAGetLastError() != 10035 || WaitForSingleObject(event, 0) != 258 ||
+        closesocket(empty))
+        ExitProcess(84);
+#endif
     for (U i = 1; i <= 2; ++i) {
         if (bind(client, &any, sizeof(any)) || !open_ex(client, &addr, len, &i, 4, &bytes, ov) ||
             bytes != 4 || ov[0] || ov[1] != 4 || WaitForSingleObject(event, 1000))
             ExitProcess(54);
+#ifdef _M_IX86
         Handle peer = accept(server, 0, 0);
+#else
+        Handle peer = accept_into(server, client, event, ov, &addr);
+#endif
         U got = 0;
         if (peer == UINTPTR_MAX || recv(peer, &got, 4, 0) != 4 || got != i) ExitProcess(55);
         if (!close_ex(client, ov, i == 1 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||

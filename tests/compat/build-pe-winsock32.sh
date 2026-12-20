@@ -41,6 +41,9 @@ if [[ ${2:-} == x64 || ${2:-} == x64-legacy ]]; then
     machine=i386:x86-64
     target=x86_64
     link=x64
+    printf '%s\n' 'LIBRARY MSWSOCK.dll' EXPORTS AcceptEx GetAcceptExSockaddrs >"$work/mswsock.def"
+    llvm-dlltool -m "$machine" -d "$work/mswsock.def" -l "$work/mswsock.lib"
+    extra+=("$work/mswsock.lib")
     sed -i -E 's/([[:alnum:]_])@[0-9]+/\1/g' "$work"/*.def
 fi
 if [[ ${2:-} == x64-legacy ]]; then

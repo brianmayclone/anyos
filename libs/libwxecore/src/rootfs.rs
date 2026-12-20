@@ -110,6 +110,7 @@ hid.dll
 ncrypt.dll
 wsock32.dll
 imagehlp.dll
+mswsock.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -1564,6 +1565,8 @@ ncrypt.dll!NCryptFinalizeKey=forward:wxegdi.dll!NCryptFinalizeKey
 ncrypt.dll!NCryptDeleteKey=forward:wxegdi.dll!NCryptDeleteKey
 ncrypt.dll!NCryptFreeObject=forward:wxegdi.dll!NCryptFreeObject
 ncrypt.dll!NCryptFreeBuffer=forward:wxegdi.dll!NCryptFreeBuffer
+mswsock.dll!AcceptEx=forward:ws2_32.dll!WxeAcceptEx
+mswsock.dll!GetAcceptExSockaddrs=forward:ws2_32.dll!WxeGetAcceptExSockaddrs
 imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
@@ -2908,6 +2911,7 @@ const BASE_DLLS: &[&str] = &[
     "ncrypt.dll",
     "wsock32.dll",
     "imagehlp.dll",
+    "mswsock.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

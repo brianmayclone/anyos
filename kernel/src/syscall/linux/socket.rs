@@ -2501,6 +2501,37 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     result as u32
 }
 
+/// Accept a queued IPv4 connection into a fresh application-supplied
+/// descriptor. No pending I/O is retained when the queue is empty.
+fn accept_into(listener: LinuxSocketState, destination: u32) -> u64 {
+    let LinuxSocketState::TcpListener { listener_id, .. } = listener else {
+        return linux_err(EINVAL);
+    };
+    let Ok(id) = fd_socket_id(destination) else { return linux_err(EBADF) };
+    let Some(target) = socket_entry(id) else { return linux_err(EBADF) };
+    let Some(index) = socket_index(id) else { return linux_err(EBADF) };
+    if target.kind != LinuxSocketKind::InetStream || !matches!(target.state, LinuxSocketState::New) {
+        return linux_err(EINVAL);
+    }
+    let (tcp_id, remote_ip, remote_port) = crate::net::tcp::accept(listener_id, 0);
+    if tcp_id == u32::MAX {
+        return linux_err(EAGAIN);
+    }
+    // Polling the stack can yield. Revalidate the destination's generation
+    // and state before making the connection visible to another thread.
+    let mut table = LINUX_SOCKETS.lock();
+    let dst = &mut table[index];
+    if !dst.in_use || dst.stream_key != target.stream_key || !matches!(dst.state, LinuxSocketState::New)
+        || !stream::configure(tcp_id, dst.stream_key, dst.tcp_options)
+    {
+        drop(table);
+        crate::net::tcp::close(tcp_id);
+        return linux_err(EINVAL);
+    }
+    dst.state = LinuxSocketState::TcpConnected { tcp_id, remote_ip: remote_ip.0, remote_port };
+    0
+}
+
 /// Direct access to the anyOS IPv4 descriptor layer for WXE. Both ABIs
 /// use a 16-byte sockaddr_in and a 32-bit address length. Keep protocol
 /// restrictions here as well as in the PE process.
@@ -2520,6 +2551,7 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
     }
     match op {
         1 if tcp => linux_accept4(fd, a, b, SOCK_CLOEXEC),
+        25 if tcp && a <= u32::MAX as u64 => accept_into(entry.state, a as u32),
         2 if matches!(entry.state, LinuxSocketState::New | LinuxSocketState::Udp { local_port: 0, .. }) =>
             linux_bind(fd, a, b),
         3 => {
