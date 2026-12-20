@@ -2431,6 +2431,7 @@ impl JsRuntime {
             "RegExp",
             "Symbol",
             "Proxy",
+            "Reflect",
             "BigInt",
             "ArrayBuffer",
             "DataView",
@@ -6357,6 +6358,20 @@ mod tests {
             runtime.engine.vm().get_global("observed").to_js_string(),
             "true/true/0/true/true/true/false/undefined/undefined/undefined/undefined"
         );
+    }
+
+    #[test]
+    fn window_reflect_preserves_constructor_dispatch_during_feature_detection() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const same = window.Reflect === Reflect;
+            const reflect = globalThis.Reflect || (globalThis.Reflect = {});
+            function Packet(version) { this.version = version; }
+            const packet = reflect.construct(Packet, [7]);
+            globalThis.observed = [same, packet instanceof Packet, packet.version].join('/');
+        "#)]);
+        assert_eq!(runtime.engine.vm().get_global("observed").to_js_string(), "true/true/7");
     }
 
     #[test]
