@@ -306,7 +306,7 @@ pub fn cleanup_process(pd: u64) {
 
 // Keep the first requests and periodic samples for each hot service.
 // Synchronous serial output for every file probe can dominate deployment.
-fn trace_service(nr: u32) -> bool {
+fn trace_service(nr: u32, op: u64) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
     // Keep service counters independent. One message pump can poll TlsGetValue
     // millions of times while another thread creates its first window.
@@ -324,7 +324,9 @@ fn trace_service(nr: u32) -> bool {
         | 0x0309 | WXE_PRIV_VIRTUAL_QUERY | WXE_NT_READ_FILE | WXE_NT_WRITE_FILE
         | WXE_NT_CLOSE | WXE_PRIV_GET_PROC_ADDRESS
         | WXE_PRIV_MULTIBYTE_TO_WIDE | WXE_PRIV_WIDE_TO_MULTIBYTE
+        | WXE_PRIV_GET_FILE_ATTRIBUTES_A | WXE_PRIV_CREATE_FILE_A
         | WXE_PRIV_GET_FILE_ATTRIBUTES_W | WXE_PRIV_CREATE_FILE_W
+        | handles::DUPLICATE | files::CRT_CLOSE
         | WXE_PRIV_GET_FILE_SIZE | WXE_PRIV_GET_FILE_SIZE_EX | WXE_PRIV_SET_FILE_POINTER
         | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
         | WXE_PRIV_EXPAND_ENV_W | sharing::ranges::LOCK_EX | sharing::ranges::UNLOCK_EX
@@ -335,6 +337,9 @@ fn trace_service(nr: u32) -> bool {
         | handles::TLS_GET | handles::TLS_SET | handles::FLS_SET
         | 0x0292 | 0x0293 | 0x0295 | 0x0297 | 0x0299 | 0x029a | 0x029d
         | 0x02a2..=0x02a5 | 0x02a8 | 0x02aa | 0x02b4 | 0x02c3 | 0x02d2 | 0x02d3 => {}
+        // Polling recvfrom on every frame is common. Keep other socket
+        // operations visible, including setup and connection failures.
+        0x0306 if op == 17 => {}
         _ => return true,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
@@ -368,7 +373,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             // Translation and procedure lookup run for each dispatched message.
             // Keep window registration, creation and destruction in the trace.
             | libwxeui::TRY_MESSAGE | libwxeui::TRANSLATE | libwxeui::PROCEDURE
-    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr) {
+    ) && !(nr == handles::WAIT && a2 == 0) && !(nr == 0x02c2 && a1 == 8) && trace_service(nr, a1) {
         crate::serial_verbose_println!(
             "wxe svc {:#06x} rip={:#x} a1={:#x} a2={:#x} a3={:#x} a4={:#x}",
             nr,

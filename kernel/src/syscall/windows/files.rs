@@ -25,7 +25,7 @@ fn find_handle_base() -> u64 {
 }
 
 pub(super) const CRT_OPEN_HANDLE: u32 = 0x0241;
-const CRT_CLOSE: u32 = 0x0242;
+pub(super) const CRT_CLOSE: u32 = 0x0242;
 pub(super) const CRT_FSTAT64: u32 = 0x0243;
 
 pub(super) fn regular_file(fd: u32) -> Option<u32> {
