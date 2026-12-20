@@ -92,6 +92,10 @@ pub struct MapView {
     pub marks: Vec<(usize, f32, f32)>,
     /// Stop under the cursor (index into the stops of the last frame).
     pub hover: Option<usize>,
+    /// Stop currently in focus during the automatic globe tour.
+    pub tour_stop: Option<usize>,
+    /// Identity of that stop across route regrouping and appended hops.
+    pub tour_key: Option<(bool, usize, u8)>,
     cable_key: Vec<(u8, Option<(f32, f32, [u8; 2], Src)>, Option<u32>)>,
     pub cables: Vec<Candidate>,
     pub cable_hover: Option<usize>,
@@ -100,7 +104,7 @@ pub struct MapView {
 
 impl MapView {
     pub const fn new() -> Self {
-        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), camera: Camera::new(), rect: None, drag: None, marks: Vec::new(), hover: None, cable_key: Vec::new(), cables: Vec::new(), cable_hover: None, cable_legend_hover: false }
+        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), camera: Camera::new(), rect: None, drag: None, marks: Vec::new(), hover: None, tour_stop: None, tour_key: None, cable_key: Vec::new(), cables: Vec::new(), cable_hover: None, cable_legend_hover: false }
     }
 
     /// Only evaluate cable candidates when the traceroute evidence changes.
@@ -306,6 +310,8 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     view.rect = Some(m);
     view.marks.clear();
     view.hover = None;
+    view.tour_stop = None;
+    view.tour_key = None;
     view.cable_hover = None;
     view.cable_legend_hover = false;
     let guard = geo::WORLD.lock();
@@ -335,6 +341,14 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
             Some(Node { idx, stop: *s, lon, lat, v: vec3(lon, lat) })
         })
         .collect();
+    if three_d && any_hops && sel.is_none() && view.drag.is_none() {
+        if let Some(i) = view.camera.tour_focus(nodes.len()) {
+            let node = &nodes[i];
+            view.tour_stop = Some(node.idx);
+            let stop = &node.stop;
+            view.tour_key = Some((stop.origin, stop.country, stop.first_ttl));
+        }
+    }
     let pts: Vec<(f32, f32)> = nodes.iter().map(|n| (n.lon, n.lat)).collect();
     view.follow(&pts, m.w as f32 / m.h.max(1) as f32, dt);
     let mut on_route = [false; 256];
@@ -608,9 +622,18 @@ fn globe(fb: &mut Fb, m: Rect, t: f32, dt: f32, view: &mut MapView, w: &World, n
             }
         }
     }
+    if let Some(&(_, x, y)) = shown.iter().find(|(i, _, _)| Some(nodes[*i].idx) == view.tour_stop) {
+        // A separate ring and filled centre keep the tour marker distinct
+        // even when the normal latency colour is green.
+        let pulse = 0.5 + 0.5 * gfx::sin(t * 5.0);
+        fb.glow(x, y, 25.0, ui::GREEN, 0.5);
+        fb.ring(x, y, 13.0, 2.4, ui::GREEN, 255);
+        fb.ring(x, y, 17.0 + 3.0 * pulse, 1.2, ui::GREEN, 160);
+        fb.disc(x, y, 4.0, ui::GREEN, 255);
+    }
     view.marks = shown.clone();
     let area = Rect::new(m.x, m.y, m.w, m.h - 18);
-    labels(fb, w, &area, nodes, &shown);
+    labels(fb, w, &area, nodes, &shown, view.tour_stop);
 }
 
 // ── 2D map ──────────────────────────────────────────────────────────────────
@@ -749,7 +772,7 @@ fn flat(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, w: &World, nodes: &[No
     }
     view.marks = shown.clone();
     let area = Rect::new(m.x, m.y, m.w, m.h - 18);
-    labels(fb, w, &area, nodes, &shown);
+    labels(fb, w, &area, nodes, &shown, None);
 }
 
 // ── Shared pieces ───────────────────────────────────────────────────────────
@@ -895,12 +918,12 @@ fn focus(fb: &mut Fb, x: f32, y: f32, t: f32, strong: bool) {
 
 /// Labels for the visible stops (`shown`: index, x, y): flag, country and
 /// hops, tied to their marker by a leader line. Start and end are placed
-/// first; small maps get one-line labels.
-fn labels(fb: &mut Fb, w: &World, area: &Rect, nodes: &[Node], shown: &[(usize, f32, f32)]) {
+/// first after the active tour stop; small maps get one-line labels.
+fn labels(fb: &mut Fb, w: &World, area: &Rect, nodes: &[Node], shown: &[(usize, f32, f32)], tour_stop: Option<usize>) {
     let compact = area.w < 560;
     let total = nodes.len();
     let mut order: Vec<&(usize, f32, f32)> = shown.iter().collect();
-    order.sort_by_key(|(i, _, _)| if *i == 0 { 0 } else if *i + 1 == total { 1 } else { 2 + *i });
+    order.sort_by_key(|(i, _, _)| if Some(nodes[*i].idx) == tour_stop { 0 } else if *i == 0 { 1 } else if *i + 1 == total { 2 } else { 3 + *i });
     let mut placed = Labels(Vec::new());
     // Markers are obstacles too.
     for &(_, x, y) in shown {
@@ -908,7 +931,9 @@ fn labels(fb: &mut Fb, w: &World, area: &Rect, nodes: &[Node], shown: &[(usize, 
     }
     for &&(i, x, y) in &order {
         let s = &nodes[i].stop;
-        let col = stop_color(i, s);
+        let active = Some(nodes[i].idx) == tour_stop;
+        let col = if active { ui::GREEN } else { stop_color(i, s) };
+        let title_color = if active { ui::GREEN } else { ui::TEXT };
         let country = w.countries.get(s.country).map(|c| c.name.as_str()).unwrap_or("");
         // City (without region) when the stop was located, else the country.
         let name = s.place.and_then(|p| geo::place_name(p.id)).map(|l| String::from(l.split(", ").next().unwrap_or(""))).unwrap_or_else(|| String::from(country));
@@ -931,14 +956,14 @@ fn labels(fb: &mut Fb, w: &World, area: &Rect, nodes: &[Node], shown: &[(usize, 
             fb.line(x, y, lx, ly, 1.0, col, 150, false);
         }
         fb.rrect(r.x, r.y, r.w, r.h, 8, ui::PANEL, 215);
-        fb.rrect_stroke(r.x, r.y, r.w, r.h, 8, 1, col, 120);
+        fb.rrect_stroke(r.x, r.y, r.w, r.h, 8, if active { 2 } else { 1 }, col, if active { 255 } else { 120 });
         if fw > 0 {
             flag_px(fb, w, r.x + 7, r.y + (h - w.flag_h as i32) / 2, s.country);
         }
         if compact {
-            fb.text_fit(r.x + 7 + fw, r.y + 4, 11, FONT_BOLD, ui::TEXT, &title, tw + 2);
+            fb.text_fit(r.x + 7 + fw, r.y + 4, 11, FONT_BOLD, title_color, &title, tw + 2);
         } else {
-            fb.text_fit(r.x + 7 + fw, r.y + 4, 11, FONT_BOLD, ui::TEXT, &title, tw + 2);
+            fb.text_fit(r.x + 7 + fw, r.y + 4, 11, FONT_BOLD, title_color, &title, tw + 2);
             fb.text_fit(r.x + 7 + fw, r.y + 19, 10, FONT_REG, col, &sub, tw + 2);
         }
     }

@@ -430,12 +430,16 @@ pub fn draw_trace(app: &mut App, area: Rect) {
     // what one of them had under the cursor last frame lights up in all.
     let linked = app.trace_hover.take();
     let mut tip = Tip::None;
-    let pc = ui::card(&mut app.ui, pr, "ROUTE");
-    draw_path(app, pc, &hops, &lands, reached, running, cur, &target, linked, &mut tip);
+    // Draw the map first so all three views highlight the same stop this frame.
+    let previous = app.map_view.tour_key;
     let stops = draw_map_card(app, mr, &hops, &lands, &located, reached, running, linked, &mut tip);
+    let tour = app.map_view.tour_stop.and_then(|k| stops.get(k));
+    let tour_changed = previous != app.map_view.tour_key;
+    let pc = ui::card(&mut app.ui, pr, "ROUTE");
+    draw_path(app, pc, &hops, &lands, reached, running, cur, &target, linked, tour, &mut tip);
     let tt = mr.bottom() + 14;
     let tr = Rect::new(body.x, tt, body.w, body.bottom() - tt);
-    draw_hop_table(app, tr, &hops, &lands, &located, running, linked);
+    draw_hop_table(app, tr, &hops, &lands, &located, running, linked, tour, tour_changed);
     draw_trace_tip(app, body, tip, &hops, &lands, &located, &stops);
 }
 
@@ -462,7 +466,7 @@ fn stop_of(stops: &[geo_db::Stop], r: Option<(u8, u8)>) -> Option<usize> {
     if a == 0 {
         return stops.iter().position(|s| s.origin);
     }
-    stops.iter().position(|s| !s.origin && s.first_ttl <= a && a <= s.last_ttl)
+    stops.iter().position(|s| s.hops > 0 && s.first_ttl <= a && a <= s.last_ttl)
 }
 
 /// One line per hop for the hover cards.
@@ -637,6 +641,8 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
     let m = Rect::new(r.x + 10, r.y + 42, r.w - 20, r.h - 50);
     let t = app.ui.t;
     if geo::loading() && geo::WORLD.lock().is_none() {
+        app.map_view.tour_stop = None;
+        app.map_view.tour_key = None;
         let fb = &mut app.ui.fb;
         ui::spinner(fb, (m.x + m.w / 2) as f32, (m.y + m.h / 2 - 10) as f32, 14.0, t, ui::CYAN);
         fb.text_center(m.x + m.w / 2, m.y + m.h / 2 + 16, 12, FONT_REG, ui::TEXT_FAINT, "Lade Weltkarte…");
@@ -674,7 +680,7 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
     stops
 }
 
-fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reached: bool, running: bool, cur: u8, target: &str, linked: Option<(u8, u8)>, tip: &mut Tip) {
+fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reached: bool, running: bool, cur: u8, target: &str, linked: Option<(u8, u8)>, tour: Option<&geo_db::Stop>, tip: &mut Tip) {
     let t = app.ui.t;
     let sel = app.trace_sel;
     let (mx, my) = (app.ui.mx, app.ui.my);
@@ -688,8 +694,18 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
     let max_rows = ((c.h - 10) / 70).clamp(1, 3) as usize;
     let per_row_cap = (((c.w - 120) / 125) + 1).max(3) as usize;
     let cap = per_row_cap * max_rows;
-    let skip = (total + 1).saturating_sub(cap);
-    let n = total - skip + 1;
+    let mut skip = (total + 1).saturating_sub(cap);
+    // Keep early camera stops visible even on a route that exceeds the card.
+    if let Some(i) = hops.iter().zip(lands).position(|(h, land)| tour_contains(tour, h.ttl, *land)) {
+        skip = skip.min(i);
+    }
+    let n = (total - skip + 1).min(cap);
+    let omitted_after = (total + 1).saturating_sub(skip + n);
+    let show_ghost = running && omitted_after == 0;
+    if omitted_after > running as usize {
+        fb.text_fit(c.x + 90, c.y - 23, 10, FONT_REG, ui::TEXT_FAINT,
+            &format!("{} weitere Hops →", omitted_after - running as usize), c.w - 90);
+    }
     let rows = ((n + per_row_cap - 1) / per_row_cap).clamp(1, max_rows);
     let per_row = ((n + rows - 1) / rows).max(2);
     let row_h = (c.h - 10) / rows as i32;
@@ -712,7 +728,7 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
     for i in 0..n.saturating_sub(1) {
         let (x0, y0) = pos(i);
         let (x1, y1) = pos(i + 1);
-        let ghost = running && i + 1 == n - 1;
+        let ghost = show_ghost && i + 1 == n - 1;
         let dead = |k: usize| k >= 1 && hops.get(hop_of(k)).map(|h| h.ip.is_none()).unwrap_or(false);
         let a = if ghost { 70 } else if dead(i) || dead(i + 1) { 60 } else { 170 };
         fb.line(x0, y0, x1, y1, 5.0, ui::CYAN, a / 5, true);
@@ -740,7 +756,7 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
         let (s, l) = (in_range(sel, 0), in_range(linked, 0));
         let h = near(sx, sy, 17.0);
         if h { own_hover = Some((0, Tip::Origin)); }
-        path_focus(fb, sx, sy, 17.0, t, s, l || h);
+        path_focus(fb, sx, sy, 17.0, t, s, l || h, tour_contains(tour, 0, None));
         hits.push((Rect::new(sx as i32 - 16, sy as i32 - 16, 32, 32), Act::TraceSelect(0, 0)));
     }
     let label_w = ((c.w as f32 - 2.0 * margin) / (per_row - 1).max(1) as f32) as i32 - 10;
@@ -753,7 +769,7 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
             let rad = if h.ip.is_some() && last { 19.0 } else { 13.0 };
             let hv = near(x, y, rad + 2.0);
             if hv { own_hover = Some((h.ttl, Tip::Hop(h.ttl))); }
-            path_focus(fb, x, y, rad, t, in_range(sel, h.ttl), in_range(linked, h.ttl) || hv);
+            path_focus(fb, x, y, rad, t, in_range(sel, h.ttl), in_range(linked, h.ttl) || hv, tour_contains(tour, h.ttl, lands[i]));
             hits.push((Rect::new(x as i32 - 14, y as i32 - 14, 28, 28), Act::TraceSelect(h.ttl, h.ttl)));
         }
         match h.ip {
@@ -789,7 +805,7 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
             }
         }
     }
-    if running {
+    if show_ghost {
         let (x, y) = pos(n - 1);
         let p = (t * 1.5) % 1.0;
         fb.ring(x, y, 6.0 + p * 18.0, 1.4, ui::CYAN, ((1.0 - p) * 220.0) as u32);
@@ -808,8 +824,18 @@ fn draw_path(app: &mut App, c: Rect, hops: &[Hop], lands: &[Option<usize>], reac
     }
 }
 
-/// Selection lock or hover ring around a route node.
-fn path_focus(fb: &mut Fb, x: f32, y: f32, rad: f32, t: f32, selected: bool, lit: bool) {
+/// An origin stop may include measured hops at the same place. Unknown
+/// locations skipped by the map are excluded from its grouped TTL interval.
+fn tour_contains(tour: Option<&geo_db::Stop>, ttl: u8, land: Option<usize>) -> bool {
+    tour.map(|s| if ttl == 0 { s.origin } else { s.hops > 0 && land == Some(s.country) && s.first_ttl <= ttl && ttl <= s.last_ttl }).unwrap_or(false)
+}
+
+/// Selection lock, hover or automatic camera ring around a route node.
+fn path_focus(fb: &mut Fb, x: f32, y: f32, rad: f32, t: f32, selected: bool, lit: bool, touring: bool) {
+    if touring {
+        fb.glow(x, y, rad + 13.0, ui::GREEN, 0.55);
+        fb.ring(x, y, rad + 5.0, 2.2, ui::GREEN, 245);
+    }
     if selected {
         let sp = (t * 1.2) % 1.0;
         fb.ring(x, y, rad + 3.0, 1.6, rgb(230, 255, 255), 240);
@@ -841,7 +867,7 @@ const R_NAME: u8 = 1;
 const R_TTL: u8 = 2;
 const R_DATA: u8 = 3;
 
-fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], located: &[Option<crate::geo_city::Located>], running: bool, linked: Option<(u8, u8)>) {
+fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], located: &[Option<crate::geo_city::Located>], running: bool, linked: Option<(u8, u8)>, tour: Option<&geo_db::Stop>, tour_changed: bool) {
     if r.h < 80 {
         return;
     }
@@ -905,14 +931,20 @@ fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>],
     let visible = (list.h / row_h).max(1) as usize;
     // Follow the newest hop while running (natural order only, nothing marked).
     let sel = app.trace_sel;
-    if running && !sort.active() && sel.is_none() && hops.len() > visible {
+    if running && !sort.active() && sel.is_none() && tour.map_or(true, |s| s.hops == 0) && hops.len() > visible {
         app.trace_scroll = hops.len() - visible;
     }
-    // Hops marked in route or map scroll into view.
-    if app.trace_reveal {
-        app.trace_reveal = false;
-        if let Some(pos) = hops.iter().position(|(h, ..)| in_range(sel, h.ttl)) {
-            let end = hops.iter().rposition(|(h, ..)| in_range(sel, h.ttl)).unwrap_or(pos);
+    // Reveal a clicked selection or a newly visited camera stop. Following
+    // a stop only when it changes allows manual scrolling during its stay.
+    let reveal = app.trace_reveal || (tour_changed && sel.is_none());
+    app.trace_reveal = false;
+    if reveal {
+        let matches = |i: usize| {
+            let (h, land, ..) = &hops[i];
+            if sel.is_some() { in_range(sel, h.ttl) } else { tour_contains(tour, h.ttl, *land) }
+        };
+        if let Some(pos) = (0..hops.len()).find(|&i| matches(i)) {
+            let end = (0..hops.len()).rfind(|&i| matches(i)).unwrap_or(pos);
             if pos < app.trace_scroll {
                 app.trace_scroll = pos;
             } else if end >= app.trace_scroll + visible {
@@ -937,9 +969,16 @@ fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>],
         row_hits.push((rr, Act::TraceSelect(h.ttl, h.ttl)));
         let marked = in_range(sel, h.ttl);
         let lit = own || in_range(linked, h.ttl);
+        let touring = tour_contains(tour, h.ttl, *land);
         if marked {
             fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, rgb(14, 80, 130), 200);
             fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::CYAN, 160);
+            if lit {
+                fb.add_rect(rr.x, rr.y, rr.w, rr.h, ui::CYAN, 30);
+            }
+        } else if touring {
+            fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, rgb(15, 66, 49), 220);
+            fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::GREEN, 190);
             if lit {
                 fb.add_rect(rr.x, rr.y, rr.w, rr.h, ui::CYAN, 30);
             }
@@ -955,7 +994,7 @@ fn draw_hop_table(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>],
         }
         let ty = y + 7;
         let mut x = c.x;
-        fb.text(x, ty, 13, FONT_BOLD, ui::CYAN, &format!("{}", h.ttl));
+        fb.text(x, ty, 13, FONT_BOLD, if touring { ui::GREEN } else { ui::CYAN }, &format!("{}", h.ttl));
         x += widths[0];
         let addr = h.ip.map(|i| util::ip_str(&i)).unwrap_or_else(|| String::from("*"));
         fb.text(x, ty, 13, FONT_MONO, if h.ip.is_some() { ui::TEXT } else { ui::TEXT_FAINT }, &addr);
