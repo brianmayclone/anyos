@@ -836,6 +836,73 @@ MakeSelfRelativeSD(WxeDescriptor *d, u32 *out, u32 *size) {
     return 1;
 }
 
+#ifndef _M_IX86
+void WIN(BuildExplicitAccessWithNameW, 20)
+BuildExplicitAccessWithNameW(ExplicitAccess *e, const u16 *name, u32 permissions, u32 mode, u32 inheritance) {
+    if (e)
+        *e = (ExplicitAccess){.permissions = permissions, .mode = mode, .inheritance = inheritance,
+                              .form = 1, .sid = (const u8 *)name};
+}
+
+static int current_user_name(const u16 *name) {
+    static const char key[] = "CURRENT_USER";
+    if (!name) return 0;
+    for (unsigned i = 0; i < sizeof key; ++i) {
+        u16 c = name[i];
+        if (c >= 'a' && c <= 'z') c -= 32;
+        if (c != key[i]) return 0;
+    }
+    return 1;
+}
+
+// Construct a new DACL with the existing ACL builder. Unsupported trustees,
+// merging, ownership changes and audit rules must never become null grants.
+u32 WIN(BuildSecurityDescriptorW, 36)
+BuildSecurityDescriptorW(const void *owner, const void *group, u32 count, const ExplicitAccess *entries,
+                         u32 audits, const void *audit, const void *old, u32 *size, void **result) {
+    if (!size || !result) return 87;
+    *size = 0;
+    *result = NULL;
+    if (owner || group || old || audits || audit) return 50;
+    if (!entries || !count || count > 256) return 87;
+    ExplicitAccess *copy = sid_alloc(count * sizeof(*copy));
+    if (!copy) return 8;
+    u32 identity, user[4], status = 0;
+    for (u32 i = 0; i < count; ++i) {
+        copy[i] = entries[i];
+        if (copy[i].form != 1) continue;
+        if (!current_user_name((const u16 *)copy[i].sid)) {
+            status = 1332; // ERROR_NONE_MAPPED
+            break;
+        }
+        if (!wxe_rpc_thread_identity(&identity) && !WxeCurrentPrincipal(&identity)) {
+            status = 5;
+            break;
+        }
+        sid(user, 22, 1, identity & 65535);
+        copy[i].form = 0;
+        copy[i].sid = (const u8 *)user;
+    }
+    WxeAcl *acl = NULL;
+    if (!status) status = SetEntriesInAclW(count, copy, NULL, &acl);
+    sid_free(copy);
+    if (status) return status;
+    WxeDescriptor sd = {.revision = 1, .control = 4, .dacl = acl};
+    u32 bytes = 20 + acl->bytes;
+    u32 *relative = sid_alloc(bytes);
+    if (!relative) status = 8;
+    else if (!MakeSelfRelativeSD(&sd, relative, &bytes)) {
+        sid_free(relative);
+        status = 1338;
+    } else {
+        *size = bytes;
+        *result = relative;
+    }
+    sid_free(acl);
+    return status;
+}
+#endif
+
 // Absolute descriptors have native pointers. A self-relative descriptor
 // stores four 32-bit offsets even in Win64, and can share a SID.
 static u32 descriptor_size(const WxeDescriptor *d, u32 limit) {

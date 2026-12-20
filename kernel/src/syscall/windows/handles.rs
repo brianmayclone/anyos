@@ -564,7 +564,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         0
     };
     let create = || match kind {
-        Kind::Port | Kind::Service | Kind::Thread | Kind::Section => unreachable!("not a synchronization object"),
+        Kind::Port | Kind::Service | Kind::Thread | Kind::Section | Kind::Pipe => unreachable!("not a synchronization object"),
         Kind::Semaphore => {
             let count = Arc::new(AtomicU32::new(a2 as u32));
             let max = a3 as u32;

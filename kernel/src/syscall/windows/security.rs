@@ -23,6 +23,7 @@ pub(super) enum Kind {
     Service,
     Thread,
     Section,
+    Pipe,
 }
 
 impl Kind {
@@ -34,6 +35,7 @@ impl Kind {
             Self::Service => 0xf01ff,
             Self::Thread => 0x1fffff,
             Self::Section => 0xf001f,
+            Self::Pipe => 0x1f01ff,
         }
     }
 
@@ -47,6 +49,12 @@ impl Kind {
         let mut mask = bits & 0x0fff_ffff;
         if bits & 0x1000_0000 != 0 {
             mask |= self.all();
+        }
+        if self == Self::Pipe {
+            if bits & 0x8000_0000 != 0 { mask |= 0x12_0089; } // FILE_GENERIC_READ
+            if bits & 0x4000_0000 != 0 { mask |= 0x12_0116; } // FILE_GENERIC_WRITE
+            if bits & 0x2000_0000 != 0 { mask |= 0x12_00a0; } // FILE_GENERIC_EXECUTE
+            return mask;
         }
         if self == Self::Section {
             if bits & 0x8000_0000 != 0 {
@@ -230,6 +238,19 @@ fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
     let mut restricted = 0;
     match kind {
         Kind::Port if mask != 0 => restricted = u32::MAX,
+        Kind::Pipe => {
+            if mask & 1 != 0 {
+                // DELETE, WRITE_DAC, WRITE_OWNER and file-specific writes,
+                // including FILE_CREATE_PIPE_INSTANCE.
+                restricted |= 0x000d_0116;
+            }
+            if mask & 2 != 0 {
+                restricted |= kind.map(0x8000_0000);
+            }
+            if mask & 4 != 0 {
+                restricted |= 0x20; // FILE_EXECUTE
+            }
+        }
         Kind::Section | Kind::Event => {
             // Mandatory policy is checked before, and independently of,
             // the discretionary ACL, including the owner's implicit rights.
@@ -293,7 +314,7 @@ impl Policy {
             return Err(INVALID_DESCRIPTOR);
         }
         // Only the default owner and primary group are supported.
-        let system = if matches!(kind, Kind::Port | Kind::Section | Kind::Event) { 0x2a10 } else { 0 };
+        let system = if matches!(kind, Kind::Port | Kind::Section | Kind::Event | Kind::Pipe) { 0x2a10 } else { 0 };
         if header[4..12] != [0; 8]
             || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc | system) != 0
         {

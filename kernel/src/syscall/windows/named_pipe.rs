@@ -30,6 +30,7 @@ struct Channel {
 }
 
 pub(super) struct End {
+    policy: security::Policy,
     uid: u16,
     pid: u32,
     name: String,
@@ -40,8 +41,8 @@ pub(super) struct End {
     channel: Spinlock<Channel>,
 }
 
-fn publish(end: Arc<End>) -> Result<u64, u32> {
-    match handles::open_slot(Object::Pipe(end), Some(false)) {
+fn publish(end: Arc<End>, inherit: bool) -> Result<u64, u32> {
+    match handles::open_slot(Object::Pipe(end), Some(inherit)) {
         0 => Err(4),
         h => Ok(h),
     }
@@ -72,9 +73,7 @@ fn name(s: &str) -> Result<String, u32> {
 fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     let path = name(&read_user_utf16_z(ptr, 257).ok_or(123u32)?)?;
     let (sd, inherit) = security::attributes(attrs)?;
-    if sd != 0 || inherit {
-        return Err(50);
-    }
+    let policy = security::Policy::capture(sd, security::Kind::Pipe)?;
     let bytes = copy_user_bytes(options, 24, 24).ok_or(998u32)?;
     let arg = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
     let (flags, mode, limit) = (arg(0), arg(1), arg(2));
@@ -88,7 +87,10 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     let uid = current_thread_uid();
     let pid = handles::current_identity().ok_or(6u32)?.0;
     let size = |v: u32| if v == 0 { 4096 } else { v.min(MAX as u32) };
+    let gid = crate::task::scheduler::current_thread_gid();
+    let logged_in = security::authenticated(uid);
     let end = Arc::new(End {
+        policy,
         uid,
         pid,
         name: path,
@@ -112,7 +114,10 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
             if other.uid != uid || other.name != end.name {
                 continue;
             }
-            if flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout {
+            // New instances require FILE_CREATE_PIPE_INSTANCE. A descriptor
+            // may narrow the same-user namespace, never widen it.
+            if !other.policy.permits_sync(uid, gid, logged_in, 4)
+                || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout {
                 return Err(5);
             }
             count += 1;
@@ -122,7 +127,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         }
         list.push(Arc::downgrade(&end));
     }
-    publish(end)
+    publish(end, inherit)
 }
 
 pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
@@ -135,6 +140,9 @@ pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
     let key = name(path)?;
     let uid = current_thread_uid();
     let pid = handles::current_identity().ok_or(6u32)?.0;
+    let gid = crate::task::scheduler::current_thread_gid();
+    let logged_in = security::authenticated(uid);
+    let required = security::Kind::Pipe.access(access).ok_or(5u32)?;
     let mut error = 2u32;
     let endpoint = {
         let list = SERVERS.lock();
@@ -143,12 +151,17 @@ pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
             if server.uid != uid || key != server.name {
                 continue;
             }
+            if !server.policy.permits_sync(uid, gid, logged_in, required) {
+                error = 5;
+                continue;
+            }
             error = 231;
             let mut chan = server.channel.lock();
             if !chan.listening || chan.client.is_some() {
                 continue;
             }
             let peer = Arc::new(End {
+                policy: security::Policy::default(),
                 uid,
                 pid,
                 name: String::new(),
@@ -165,7 +178,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
         }
         found.ok_or(error)?
     };
-    publish(endpoint)
+    publish(endpoint, false)
 }
 
 fn ready(path: u64, ms: u32) -> Result<u64, u32> {
