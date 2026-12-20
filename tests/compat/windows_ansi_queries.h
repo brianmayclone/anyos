@@ -1,4 +1,36 @@
 // SPDX-License-Identifier: MIT
+#ifdef _M_X64
+static int test_find_ansi(uintptr_t module, const char *dir) {
+    uintptr_t (*first)(const char *, void *) = GetProcAddress(module, "FindFirstFileA");
+    int (*next)(uintptr_t, void *) = GetProcAddress(module, "FindNextFileA");
+    int (*close)(uintptr_t) = GetProcAddress(module, "FindClose");
+    if (!first || !next || !close) return 0;
+    char pattern[263];
+    unsigned n = 0, seen = 0;
+    while (n < 260 && dir[n]) { pattern[n] = dir[n]; ++n; }
+    pattern[n++] = '\\';
+    pattern[n++] = '*';
+    pattern[n] = 0;
+    struct { unsigned fields[11]; char name[260], alternate[14]; unsigned guard; } record;
+    record.guard = 0xbadc0de;
+    if (first(pattern, NULL) != UINTPTR_MAX || GetLastError() != 87) return 0;
+    uintptr_t h = first(pattern, &record);
+    if (h == UINTPTR_MAX) return 0;
+    do {
+        const char *name = record.name;
+        unsigned bit = name[0] != '.' ? 0 : !name[1] ? 1 :
+                       name[1] == '.' && !name[2] ? 2 : 0;
+        if (!(record.fields[0] & 16) || !bit || (seen & bit) || record.alternate[0] ||
+            record.guard != 0xbadc0de) {
+            close(h);
+            return 0;
+        }
+        seen |= bit;
+    } while (next(h, &record));
+    unsigned error = GetLastError();
+    return close(h) && seen == 3 && error == 18;
+}
+#endif
 static int test_ansi_queries(void) {
     uintptr_t module = GetModuleHandleA("kernel32.dll");
     int (__stdcall *locale)(unsigned, unsigned, char *, int) = GetProcAddress(module, "GetLocaleInfoA");
@@ -45,7 +77,8 @@ static int test_ansi_queries(void) {
     wide[i] = 0;
     if (!remove_file(wide)) return 0;
 #ifdef _M_X64
-    if (!mkdir_a(path, NULL) || mkdir_a(path, NULL) || GetLastError() != 183 || !rmdir_w(wide)) return 0;
+    if (!mkdir_a(path, NULL) || mkdir_a(path, NULL) || GetLastError() != 183 ||
+        !test_find_ansi(module, path) || !rmdir_w(wide)) return 0;
 #endif
     unsigned (__stdcall *create_wide)(const uint16_t *, const uint16_t *, unsigned, uint16_t *) =
         GetProcAddress(module, "GetTempFileNameW");

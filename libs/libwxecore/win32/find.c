@@ -40,6 +40,56 @@ DISPATCH_IMPORT uintptr_t FindFirstFileW(const u16 *, void *);
 DISPATCH_IMPORT int GetFileInformationByHandle(uintptr_t, void *);
 #endif
 
+#ifndef _M_IX86
+DISPATCH_IMPORT int FindNextFileW(uintptr_t, void *);
+DISPATCH_IMPORT int FindClose(uintptr_t);
+DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+DISPATCH_IMPORT u32 GetLastError(void);
+
+typedef struct { u32 fields[11]; u16 name[260], alternate[14]; } FindDataW;
+typedef struct { u32 fields[11]; char name[260], alternate[14]; } FindDataA;
+_Static_assert(sizeof(FindDataW) == 592 && sizeof(FindDataA) == 320, "WIN32_FIND_DATA");
+
+static int narrow_record(const FindDataW *src, FindDataA *dst) {
+    FindDataA result = {0};
+    __builtin_memcpy(result.fields, src->fields, sizeof result.fields);
+    if (!WideCharToMultiByte(0, 0, src->name, -1, result.name, sizeof result.name, NULL, NULL) ||
+        !WideCharToMultiByte(0, 0, src->alternate, -1, result.alternate, sizeof result.alternate, NULL, NULL))
+        return 0;
+    *dst = result;
+    return 1;
+}
+
+uintptr_t WIN(FindFirstFileA, 8) FindFirstFileA(const char *pattern, FindDataA *data) {
+    if (!pattern || !data) {
+        SetLastError(87);
+        return UINTPTR_MAX;
+    }
+    u16 name[1024];
+    if (!MultiByteToWideChar(0, 0, pattern, -1, name, 1024))
+        return UINTPTR_MAX;
+    FindDataW wide;
+    uintptr_t h = FindFirstFileW(name, &wide);
+    if (h != UINTPTR_MAX && !narrow_record(&wide, data)) {
+        u32 error = GetLastError();
+        FindClose(h);
+        SetLastError(error);
+        return UINTPTR_MAX;
+    }
+    return h;
+}
+
+int WIN(FindNextFileA, 8) FindNextFileA(uintptr_t h, FindDataA *data) {
+    if (!data) {
+        SetLastError(87);
+        return 0;
+    }
+    FindDataW wide;
+    return FindNextFileW(h, &wide) && narrow_record(&wide, data);
+}
+#endif
+
 // FILETIME has DWORD alignment, even in a 64-bit process. Read all three
 // values from the same BY_HANDLE_FILE_INFORMATION snapshot.
 typedef struct { u32 lo, hi; } FileTicks;
