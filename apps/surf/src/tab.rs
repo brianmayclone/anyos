@@ -403,7 +403,7 @@ pub(crate) struct DeferredFontRequest {
 
 #[derive(Clone)]
 pub(crate) struct InlineSvgCacheEntry {
-    pub(crate) node_id: usize,
+    pub(crate) input: Option<libwebview::inline_svg::PaintKey>,
     pub(crate) content_hash: u64,
 }
 
@@ -596,7 +596,7 @@ pub(crate) struct TabState {
     pub(crate) stylesheet_links: Vec<(usize, String)>,
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
-    pub(crate) inline_svg_cache: Vec<InlineSvgCacheEntry>,
+    pub(crate) inline_svg_cache: alloc::collections::BTreeMap<usize, InlineSvgCacheEntry>,
     pub(crate) svg_sprites: crate::svg_sprites::SpriteStore,
     /// Number of JS console lines already mirrored to Surf's system log.
     pub(crate) js_console_logged_len: usize,
@@ -650,7 +650,7 @@ impl TabState {
             deferred_images_inflight: 0,
             stylesheet_links: Vec::new(),
             css_background_scan_pending: false,
-            inline_svg_cache: Vec::new(),
+            inline_svg_cache: alloc::collections::BTreeMap::new(),
             svg_sprites: Default::default(),
             js_console_logged_len: 0,
             js_worker_busy: false,

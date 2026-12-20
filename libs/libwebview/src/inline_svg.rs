@@ -2,6 +2,70 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+/// Inputs to the isolated SVG selector tree. A new prepared stylesheet
+/// snapshot invalidates previous matches, even if its rules have the same
+/// length. A weak reference prevents address reuse without retaining rules.
+#[derive(Clone)]
+pub struct PaintKey {
+    sheets: alloc::sync::Weak<crate::style::PreparedStylesheets>,
+    fingerprint: u64,
+    color: Option<u32>,
+    size: Option<(u32, u32)>,
+}
+
+impl PartialEq for PaintKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.sheets.ptr_eq(&other.sheets)
+            && self.fingerprint == other.fingerprint
+            && self.color == other.color
+            && self.size == other.size
+    }
+}
+
+impl PaintKey {
+    /// Sprite references depend on other DOM nodes and external resources.
+    /// Always prepare those before consulting the final raster cache.
+    pub fn new(
+        view: &WebView,
+        root: usize,
+        svg: &str,
+        color: Option<u32>,
+        size: Option<(u32, u32)>,
+    ) -> Option<Self> {
+        use crate::dom::NodeType;
+        const LIMIT: usize = 256 * 1024;
+        if svg.len() > LIMIT || svg.contains("<use") {
+            return None;
+        }
+        let sheets = alloc::sync::Arc::downgrade(view.prepared_stylesheets.as_ref()?);
+        let dom = view.dom()?;
+        let mut parent = dom.nodes.get(root)?.parent;
+        let mut fingerprint = 0xcbf29ce484222325u64;
+        let mut budget = LIMIT;
+        let mut mix = |bytes: &[u8]| {
+            for b in bytes.len().to_le_bytes().iter().chain(bytes) {
+                fingerprint = (fingerprint ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+            }
+        };
+        mix(svg.as_bytes());
+        for _ in 0..64 {
+            let Some(id) = parent else { break };
+            let node = dom.nodes.get(id)?;
+            if let NodeType::Element { tag, attrs } = &node.node_type {
+                mix(&(*tag as usize).to_le_bytes());
+                mix(&attrs.len().to_le_bytes());
+                for attr in attrs {
+                    budget = budget.checked_sub(attr.name.len() + attr.value.len())?;
+                    mix(attr.name.as_bytes());
+                    mix(attr.value.as_bytes());
+                }
+            }
+            parent = node.parent;
+        }
+        parent.is_none().then_some(Self { sheets, fingerprint, color, size })
+    }
+}
+
 /// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
 pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
@@ -365,6 +429,34 @@ impl<'a> LocalSvgRoots<'a> {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_svg_paint_key_tracks_the_isolated_selector_tree() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg><path d="M1 1L4 4"/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            "<style>main {{fill:red}}</style><main>{svg}</main>"
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len())
+            .find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg))
+            .unwrap();
+        let parent = dom.nodes[id].parent.unwrap();
+        let key = |view: &WebView| PaintKey::new(view, id, svg, Some(1), Some((24, 24))).unwrap();
+        let first = key(&view);
+        assert!(first == key(&view));
+        assert!(PaintKey::new(&view, id, "<svg/>", Some(1), Some((24, 24))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, svg, Some(2), Some((24, 24))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, svg, Some(1), Some((24, 12))).unwrap() != first);
+        assert!(PaintKey::new(&view, id, "<svg><use href='#star'/></svg>", None, None).is_none());
+        view.dom_val.as_mut().unwrap().set_attr(parent, "class", "alt");
+        let changed = key(&view);
+        assert!(changed != first);
+        view.add_stylesheet(".alt { fill: blue }");
+        assert!(PaintKey::new(&view, id, svg, None, None).is_none());
+        view.relayout();
+        assert!(changed != key(&view));
+    }
+
     #[test]
     fn inline_paths_match_document_css_without_overwriting_local_paints() {
         let mut view = WebView::new_headless(400, 200);

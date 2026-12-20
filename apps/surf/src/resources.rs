@@ -135,33 +135,6 @@ fn mark_image_requested(tab_index: usize, request_key: &str, src: &str) -> bool 
     should_submit
 }
 
-fn inline_svg_cache_matches(tab_index: usize, node_id: usize, content_hash: u64) -> bool {
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return false;
-    }
-    st.tabs[tab_index]
-        .inline_svg_cache
-        .iter()
-        .any(|entry| entry.node_id == node_id && entry.content_hash == content_hash)
-}
-
-fn remember_inline_svg_cache(tab_index: usize, node_id: usize, content_hash: u64) {
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return;
-    }
-    let cache = &mut st.tabs[tab_index].inline_svg_cache;
-    if let Some(entry) = cache.iter_mut().find(|entry| entry.node_id == node_id) {
-        entry.content_hash = content_hash;
-    } else {
-        cache.push(crate::tab::InlineSvgCacheEntry {
-            node_id,
-            content_hash,
-        });
-    }
-}
-
 pub(crate) fn resolve_css_resource_urls(css: &str, css_url: &crate::http::Url) -> String {
     let bytes = css.as_bytes();
     let mut out = String::with_capacity(css.len());
@@ -1850,19 +1823,30 @@ pub(crate) fn queue_inline_svgs(
             };
 
             let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
+            let raw = reconstruct_inline_svg(attrs, &inner);
+            let color = webview.resolved_style_ref(node_id).map(|style| style.color);
+            let target = raster_target(webview, node_id);
+            let input = libwebview::inline_svg::PaintKey::new(webview, node_id, &raw, color, target);
+            let previous = crate::state().tabs[tab_index].inline_svg_cache.get(&node_id);
+            if input.is_some() && previous.is_some_and(|entry| entry.input == input) {
+                skipped_cached += 1;
+                continue;
+            }
+            let previous_hash = previous.map(|entry| entry.content_hash);
+            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, raw);
             collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
             let revision = if svg.contains("<use") {
                 crate::state().tabs[tab_index].svg_sprites.revision()
             } else {
                 0
             };
-            let color = webview.resolved_style_ref(node_id).map(|style| style.color);
             let key = inline_svg_key(node_id);
-            let target = raster_target(webview, node_id);
             let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
             let content_hash = fnv1a64(&svg) ^ size_key ^ revision.rotate_left(21) ^ color.unwrap_or(0) as u64;
-            if inline_svg_cache_matches(tab_index, node_id, content_hash) {
+            crate::state().tabs[tab_index].inline_svg_cache.insert(
+                node_id, crate::tab::InlineSvgCacheEntry { input, content_hash },
+            );
+            if previous_hash == Some(content_hash) {
                 skipped_cached += 1;
                 continue;
             }
@@ -1876,7 +1860,6 @@ pub(crate) fn queue_inline_svgs(
             }
             let svg = apply_svg_inherited_color(svg, color);
             decode_svg_at_size(svg.as_bytes(), &key, tab_index, target);
-            remember_inline_svg_cache(tab_index, node_id, content_hash);
             count += 1;
         }
     }
