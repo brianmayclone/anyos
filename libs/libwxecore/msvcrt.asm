@@ -795,6 +795,54 @@ function ceilf
     ret
 endfunction
 
+; Stay on the calling thread's mappings for ordinary CRT copies. Each
+; generated export is relocated independently, so share code at assembly
+; time only. RDI and RSI are nonvolatile under the Win64 ABI.
+%macro copy_forward 0
+    push rdi
+    push rsi
+    mov rdi,rcx
+    mov rsi,rdx
+    mov rcx,r8
+    rep movsb
+    pop rsi
+    pop rdi
+    ret
+%endmacro
+
+function memcpy
+    mov rax,rcx
+    copy_forward
+endfunction
+
+function memmove
+    mov rax,rcx
+    sub rcx,rdx
+    jz .done
+    cmp rcx,r8
+    jb .reverse
+    mov rcx,rax
+    copy_forward
+.reverse:
+    ; Only a destination inside and above the source needs a reverse
+    ; copy. Keep DF clear even if the caller faults on an unmapped page.
+    cmp r8,8
+    jb .tail
+    sub r8,8
+    mov r9,[rdx+r8]
+    mov [rax+r8],r9
+    jmp .reverse
+.tail:
+    test r8,r8
+    jz .done
+    dec r8
+    mov r9b,[rdx+r8]
+    mov [rax+r8],r9b
+    jmp .tail
+.done:
+    ret
+endfunction
+
 function memchr
     test r8,r8
     jz .missing
