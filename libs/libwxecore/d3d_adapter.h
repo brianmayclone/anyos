@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// DXGI identities for the two WXE offscreen rendering backends. These are
-// logical adapters. The GPU submission ABI exposes no PCI or WDDM counters.
+// DXGI discovery for WXE offscreen renderers and active Vulkan adapters.
+// Venus discovery does not imply a Direct3D backend on that device.
 #pragma once
 
 static const Guid dx_device1 = {0x77db970f,0x6276,0x48ba,{0xba,0x28,7,1,0x43,0xb4,0x39,0x2c}};
@@ -27,6 +27,7 @@ typedef struct {
     Object adapter, factory;
     int gpu;
     Object *parent;
+    const AdapterDesc *venus;
 } DxBackend;
 static const void *const dx_adapter_methods[11];
 static const void *const dx_factory_methods[14];
@@ -69,6 +70,10 @@ static Hr dx_adapter_parent(DxBackend *backend, const Guid *iid, void **out) {
 }
 static Hr dx_adapter_desc(DxBackend *backend, AdapterDesc *out) {
     if (!out) return INVALID_CALL;
+    if (backend->venus) {
+        *out = *backend->venus;
+        return 0;
+    }
     *out = (AdapterDesc){0};
     const char *name = backend->gpu ? "anyOS WXE GPU compute" : "anyOS WXE software renderer";
     for (unsigned i = 0; name[i]; ++i) out->name[i] = (uint16_t)name[i];
@@ -103,10 +108,41 @@ static const void *const dx_factory_methods[] = {
     dx_factory_enum, associate, association, swapchain, software, dx_factory_enum, current
 };
 
+// A process may use several Venus instances on the same virtual GPU.
+// Keep immutable snapshots, even after the registering ICD has unloaded.
+// No host adapter handles, pointers into the ICD or process IDs are exposed.
+enum { VENUS_SLOTS = 8 };
+static struct {
+    unsigned state;
+    AdapterDesc desc;
+} venus_adapters[VENUS_SLOTS];
+
+__declspec(dllexport) uint64_t WxeVenusAdapter(unsigned index, unsigned vendor,
+    unsigned device, const char *name, uint64_t local_bytes) {
+    if (index >= VENUS_SLOTS || !name || !*name) return 0;
+    AdapterDesc *desc = &venus_adapters[index].desc;
+    unsigned *state = &venus_adapters[index].state;
+    unsigned empty = 0;
+    if (__atomic_compare_exchange_n(state, &empty, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        for (unsigned i = 0; i < 127 && name[i]; ++i)
+            desc->name[i] = (unsigned char)name[i];
+        desc->vendor = vendor;
+        desc->device = device;
+        desc->video = local_bytes;
+        // The ordinal is local to the same virtual display's enumeration.
+        desc->luid = 0x5758455600000001ull + index;
+        __atomic_store_n(state, 2, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(state, __ATOMIC_ACQUIRE) == 1) __builtin_ia32_pause();
+    }
+    if (desc->vendor != vendor || desc->device != device) return 0;
+    return desc->luid;
+}
+
 typedef struct {
     Object base;
     unsigned count;
-    DxBackend adapters[2];
+    DxBackend adapters[2 + VENUS_SLOTS];
 } AdapterList;
 static Hr list_adapter(AdapterList *list, unsigned index, void **out) {
     if (!out) return INVALID_CALL;
@@ -129,7 +165,12 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
     list->base = (Object){list_methods,1};
     Hr hr = query(&list->base,id,out);
     if (!hr) {
-        list->count = d3d_gpu_available() ? 2 : 1;
+        for (unsigned i = 0; i < VENUS_SLOTS; ++i) {
+            if (__atomic_load_n(&venus_adapters[i].state, __ATOMIC_ACQUIRE) != 2) continue;
+            DxBackend *b = list->adapters + list->count++;
+            b->venus = &venus_adapters[i].desc;
+        }
+        list->count += d3d_gpu_available() ? 2 : 1;
         for (unsigned i = 0; i < list->count; ++i) {
             DxBackend *b = list->adapters+i;
             b->adapter.methods = dx_adapter_methods;

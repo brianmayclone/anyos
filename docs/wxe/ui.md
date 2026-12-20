@@ -348,7 +348,18 @@ exporter's mapping. It also checks size, handle type and closed handles.
 Run `wxe run c:/game/instances.exe` to repeat the exchange across two
 simultaneously live Vulkan instances. The second renderer imports the
 exported allocation through a process-local handle. The first queue must
-remain usable after destroying the second instance.
+remain usable after destroying the second instance. The probe also checks
+that each instance reports the same locally unique adapter identifier (LUID)
+and that exactly one DXGI adapter matches that LUID and Vulkan device IDs.
+
+After completing physical-device initialization the ICD calls
+`WxeVenusAdapter(index, vendor, device, name, local_bytes)` for integrated
+and discrete GPUs. A successful registration supplies the guest LUID and
+a single node mask. The process keeps one immutable snapshot per ordinal
+(up to eight). A DXGI factory created afterwards enumerates those snapshots
+alongside its compute and software adapters. These additional entries only
+support discovery. Direct3D creation on them returns an unsupported result
+until a compatible rendering backend is available.
 
 The optional provider uses `WxeVenusInstance(a, b, c, renderer, operation)`.
 Operation 0 creates a renderer with its own host Venus context and returns
@@ -385,7 +396,7 @@ Timeline semaphores cannot be exported or imported.
 
 Vulkan renders on the host adapter. Mesa copies each completed image
 through a host-visible staging buffer to a Win32 DIB and flushes GDI.
-One simultaneous instance per process is supported. Long runs, large
+Long runs, large
 swapchains and repeated allocations can exhaust the process mapping
 budget. No cross-process memory or synchronization handle import is
 provided. This probe does not establish Vulkan profile conformance.

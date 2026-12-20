@@ -564,6 +564,35 @@
        .EXT_multi_draw = true,
        .EXT_mutable_descriptor_type = true,
        .EXT_non_seamless_cube_map = true,
+@@ -1642,2 +1646,28 @@
++   /* Advertise a guest LUID only after the WXE DXGI implementation
++    * has accepted the same initialized physical device. */
++   typedef uint64_t (*register_fn)(unsigned, unsigned, unsigned,
++                                   const char *, uint64_t);
++   register_fn publish = (void *)GetProcAddress(GetModuleHandleA("user32.dll"),
++                                                "WxeVenusAdapter");
++   for (uint32_t i = 0; publish && i < count; ++i) {
++      struct vk_properties *props = &physical_devs[i].base.base.properties;
++      if (props->deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
++          props->deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
++         continue;
++      VkPhysicalDeviceMemoryProperties *mem = &physical_devs[i].memory_properties;
++      uint64_t video = 0;
++      if (props->deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
++         for (uint32_t j = 0; j < mem->memoryHeapCount; ++j)
++            if (mem->memoryHeaps[j].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
++               video += mem->memoryHeaps[j].size;
++      }
++      uint64_t luid = publish(i, props->vendorID, props->deviceID,
++                              props->deviceName, video);
++      if (luid) {
++         memcpy(props->deviceLUID, &luid, sizeof(luid));
++         props->deviceNodeMask = 1;
++         props->deviceLUIDValid = true;
++      }
++   }
+    instance->physical_device.devices = physical_devs;
+    instance->physical_device.device_count = count;
 --- a/src/vulkan/wsi/wsi_common_win32.cpp
 +++ b/src/vulkan/wsi/wsi_common_win32.cpp
 @@ -532,7 +532,8 @@

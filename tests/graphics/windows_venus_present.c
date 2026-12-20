@@ -3,6 +3,46 @@
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #undef CreateSemaphore
+#ifdef TEST_MULTIPLE_INSTANCES
+#define COBJMACROS
+#include <dxgi.h>
+static uint64_t check_adapter(PFN_vkGetInstanceProcAddr get, VkInstance instance,
+                              VkPhysicalDevice gpu) {
+    VkPhysicalDeviceIDProperties id = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 p = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                                     .pNext = &id};
+    ((PFN_vkGetPhysicalDeviceProperties2)get(instance, "vkGetPhysicalDeviceProperties2"))(gpu, &p);
+    if (!id.deviceLUIDValid || id.deviceNodeMask != 1) ExitProcess(72);
+    uint64_t luid;
+    __builtin_memcpy(&luid, id.deviceLUID, sizeof luid);
+    const GUID iid = {0x770aae78,0xf26f,0x4dba,{0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87}};
+    HMODULE dxgi = LoadLibraryA("dxgi.dll");
+    HRESULT (*factory)(REFIID, void **) = (void *)GetProcAddress(dxgi, "CreateDXGIFactory1");
+    IDXGIFactory1 *f = NULL;
+    if (!factory || factory(&iid, (void **)&f) || !f) ExitProcess(73);
+    unsigned matches = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        IDXGIAdapter1 *a = NULL;
+        HRESULT hr = IDXGIFactory1_EnumAdapters1(f, i, &a);
+        if (hr == DXGI_ERROR_NOT_FOUND) break;
+        if (hr || !a) ExitProcess(74);
+        DXGI_ADAPTER_DESC1 desc;
+        if (IDXGIAdapter1_GetDesc1(a, &desc)) ExitProcess(75);
+        uint64_t found;
+        __builtin_memcpy(&found, &desc.AdapterLuid, sizeof found);
+        if (found == luid) {
+            if (desc.VendorId != p.properties.vendorID || desc.DeviceId != p.properties.deviceID ||
+                (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) ExitProcess(76);
+            ++matches;
+        }
+        IDXGIAdapter1_Release(a);
+    }
+    IDXGIFactory1_Release(f);
+    FreeLibrary(dxgi);
+    if (matches != 1 || !luid) ExitProcess(77);
+    return luid;
+}
+#endif
 static void logcode(const char *s, unsigned v) {
     char b[96];
     unsigned j = 0;
@@ -275,6 +315,9 @@ void mainCRTStartup(void) {
         second[0], &found);
     if (found.vendorID != p.vendorID || found.deviceID != p.deviceID)
         ExitProcess(66);
+    if (check_adapter(get, instance, list[0]) != check_adapter(get, other, second[0]))
+        ExitProcess(78);
+    logcode("PROBE matching DXGI adapters ", 1);
     dispatch = other;
     CHECK(CreateDevice, second[0], &dci, NULL, &dev);
 #else

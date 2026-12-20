@@ -162,6 +162,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         return 0x80070057;
     if (adapter) {
         if (((Object *)adapter)->methods != dx_adapter_methods) return UNSUPPORTED;
+        if (((DxBackend *)adapter)->venus) return UNSUPPORTED;
         driver = ((DxBackend *)adapter)->gpu ? 1 : 5;
     } else if (driver != 1 && driver != 5) return UNSUPPORTED;
     if (flags & 2) return 0x887a002d; // SDK component missing
