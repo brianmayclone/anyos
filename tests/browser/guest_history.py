@@ -17,16 +17,15 @@ class Fixture(BaseHTTPRequestHandler):
         if self.path != "/home":
             self.send_error(404)
             return
-        html = """<title>History</title><body>
-            <div id="panel" style="width:700px;height:370px;background-color:#5b93ab"></div>
+        html = """<title>History</title><body style="background:#5b93ab">
+            <div id="panel">History</div>
             <script>
                 const marker = document.getElementById("panel");
                 history.replaceState({color:"#b97a4e"}, "", "/results");
                 history.pushState({color:"#598277"}, "", "/video");
                 window.addEventListener("popstate", e => {
                     if (document.getElementById("panel") === marker && history.state === e.state) {
-                        document.title = location.pathname;
-                        marker.style.backgroundColor = e.state.color;
+                        document.body.style.backgroundColor = e.state.color;
                     }
                 });
             </script>"""
@@ -60,6 +59,7 @@ def exercise(args, port):
             capture(guest, name)
             frame = Image.open(args.output / f"{name}.png").convert("RGB")
             check(frame.getpixel((340, 300)) == color, f"unexpected document on {name}")
+            check(frame.getpixel((850, 600)) == color, f"stale canvas on {name}")
             active = tuple(frame.crop((x-10, 63, x+10, 83)).convert("L").getextrema()[1] > 160
                            for x in (86, 122))
             check(active == states, f"toolbar state on {name}")

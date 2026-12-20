@@ -1562,3 +1562,12 @@ fn stretched_flex_item_lays_out_inset_descendants_with_final_height() {
         assert_eq!(rect(&view, id), (0, 0, 900, 378), "{id}");
     }
 }
+
+#[test]
+fn body_recolor_updates_the_entire_viewport_beyond_short_content() {
+    let mut page = WebView::new_headless(900, 547);
+    page.set_html_no_js("<body style='background:#5b93ab'>Short page</body>");
+    assert_eq!(page.bg_color_cached, 0xff5b93ab);
+    page.execute_js(&["document.body.style.backgroundColor = '#b97a4e'".into()]);
+    assert_eq!(page.bg_color_cached, 0xffb97a4e);
+}

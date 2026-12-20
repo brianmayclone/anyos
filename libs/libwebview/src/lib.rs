@@ -4195,7 +4195,7 @@ impl WebView {
         changed
     }
 
-    fn classify_pending_mutations(&self) -> MutationImpact {
+    fn classify_pending_mutations(&self, dom: &dom::Dom) -> MutationImpact {
         let mut impact = MutationImpact::None;
         for m in &self.js_runtime.mutations {
             match m {
@@ -4207,7 +4207,17 @@ impl WebView {
                         impact = MutationImpact::Paint;
                     }
                 }
-                js::DomMutation::SetStyleProperty { property, value, .. } => {
+                js::DomMutation::SetStyleProperty { node_id, property, value } => {
+                    // The document canvas can extend beyond the element's box.
+                    // Recompute the propagated color instead of repainting only
+                    // the body's occupied tile range.
+                    if matches!(property.as_str(), "background" | "background-color")
+                        && self.js_runtime.resolve_style_node(*node_id)
+                            .filter(|&id| id < dom.nodes.len())
+                            .is_some_and(|id| matches!(dom.tag(id), Some(dom::Tag::Html | dom::Tag::Body)))
+                    {
+                        return MutationImpact::LayoutRestyle;
+                    }
                     // Removal may expose an inherited or stylesheet value.
                     if value.trim().is_empty() {
                         return MutationImpact::LayoutRestyle;
@@ -5666,7 +5676,7 @@ impl WebView {
             | js::DomMutation::ReplaceChild { .. } | js::DomMutation::InsertBefore { .. }
             | js::DomMutation::SetInnerHTML { .. } | js::DomMutation::SetOuterHTML { .. }
         ));
-        let impact = self.classify_pending_mutations();
+        let impact = self.classify_pending_mutations(dom);
         let mut pending_mutations = self.js_runtime.mutations.clone();
         if impact == MutationImpact::None {
             let id_map = self.js_runtime.apply_mutations(dom);
