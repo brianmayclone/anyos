@@ -7,11 +7,13 @@ use super::{
 };
 use crate::arch::x86::pit::{get_ticks, TICK_HZ};
 use crate::drivers::usb::{
-    uhci, ControllerType, SetupPacket, UsbDevice, UsbEndpoint, UsbInterface, UsbSpeed,
+    uhci, xhci, ControllerType, SetupPacket, UsbDevice, UsbEndpoint, UsbInterface, UsbSpeed,
 };
 use crate::sync::spinlock::Spinlock;
 
 struct Adapter {
+    host: ControllerType,
+    started: bool,
     port: u8,
     address: u8,
     interface: u8,
@@ -77,9 +79,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     if (iface.class, iface.subclass, iface.protocol) != (0xE0, 1, 1) {
         return false;
     }
-    // EHCI/xHCI have no usable interrupt-IN queue yet. Never report a
-    // functioning radio based solely on a USB descriptor.
-    if dev.controller != ControllerType::Uhci || dev.speed != UsbSpeed::Full {
+    if !matches!(
+        (dev.controller, dev.speed),
+        (ControllerType::Uhci, UsbSpeed::Full)
+            | (ControllerType::Xhci, UsbSpeed::Full | UsbSpeed::High)
+    ) {
         crate::serial_println!("[BT] USB controller lacks HCI event support");
         return false;
     }
@@ -92,7 +96,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
                 && e.address & 0x80 == direction
                 && e.address & 0x70 == 0
                 && e.address & 15 != 0
-                && (1..=64).contains(&e.max_packet_size)
+                && (1..=if kind == 2 && dev.speed == UsbSpeed::High {
+                    512
+                } else {
+                    64
+                })
+                    .contains(&e.max_packet_size)
         })
     };
     let Some(&events) = endpoint(3, 0x80) else {
@@ -106,6 +115,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         return false;
     }
     *slot = Some(Adapter {
+        host: dev.controller,
+        started: false,
         port: dev.port,
         address: dev.address,
         interface: iface.number,
@@ -125,12 +136,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 }
 
 pub fn disconnect(dev: &UsbDevice) {
-    if dev.controller != ControllerType::Uhci {
-        return;
-    }
     let mut slot = ADAPTER.lock();
     if let Some(adapter) = slot.as_ref() {
-        if adapter.port != dev.port || adapter.address != dev.address {
+        if adapter.host != dev.controller
+            || adapter.port != dev.port
+            || adapter.address != dev.address
+        {
             return;
         }
         if let Some(pipes) = &adapter.pipes {
@@ -148,10 +159,30 @@ pub fn poll() {
     }
     // Never acquire a controller lock while holding ADAPTER. Port removal
     // and hotplug enumeration already take these in the opposite order.
-    let queues = uhci::bluetooth_pipes();
-    let mut slot = ADAPTER.lock();
-    let Some(adapter) = slot.as_mut() else { return };
-    if let Err(reason) = adapter.step(queues, get_ticks()) {
+    let Some((host, addr, ep)) = ADAPTER
+        .lock()
+        .as_ref()
+        .map(|a| (a.host, a.address, a.events))
+    else {
+        return;
+    };
+    let result = if host == ControllerType::Xhci {
+        poll_xhci(addr, ep)
+    } else {
+        let queues = uhci::bluetooth_pipes();
+        let mut slot = ADAPTER.lock();
+        let Some(adapter) = slot.as_mut() else { return };
+        adapter.step(queues, get_ticks())
+    };
+    if let Err(reason) = result {
+        let mut slot = ADAPTER.lock();
+        let Some(adapter) = slot
+            .as_mut()
+            .filter(|a| a.address == addr && a.host == host)
+        else {
+            return;
+        };
+        adapter.hci.session = None;
         if let Some(pipes) = adapter.pipes.take() {
             pipes.stop();
         }
@@ -162,7 +193,62 @@ pub fn poll() {
     }
 }
 
+// The USB poll thread serializes port removal with these transfers.
+// Release ADAPTER before acquiring the xHCI controller or waiting on EP0.
+fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
+    let mut event = [0; 64];
+    let n = xhci::poll_in(addr, ep.address, &mut event[..ep.max_packet_size as usize])?;
+    let mut command = [0; 16];
+    let setup = {
+        let mut slot = ADAPTER.lock();
+        let Some(a) = slot
+            .as_mut()
+            .filter(|a| a.host == ControllerType::Xhci && a.address == addr)
+        else {
+            return Ok(());
+        };
+        let now = get_ticks();
+        if !a.started {
+            a.hci = Controller::new(now);
+            a.started = true;
+        }
+        a.hci.receive(&event[..n], now)?;
+        a.check_deadlines(now)?;
+        let Some(bytes) = a.hci.command() else {
+            return Ok(());
+        };
+        command
+            .get_mut(..bytes.len())
+            .ok_or("command too long")?
+            .copy_from_slice(bytes);
+        SetupPacket {
+            bm_request_type: if a.interface == 0 { 0x20 } else { 0x21 },
+            b_request: 0,
+            w_value: 0,
+            w_index: a.interface as u16,
+            w_length: bytes.len() as u16,
+        }
+    };
+    let n = setup.w_length as usize;
+    xhci::class_control_out(addr, &setup, &command[..n])
+}
+
 impl Adapter {
+    fn check_deadlines(&mut self, now: u32) -> Result<(), &'static str> {
+        if let Some(session) = self.hci.session.as_mut() {
+            if session.expired(now, TICK_HZ) || session.failed() {
+                // Reset also cancels a pending connection without a handle.
+                self.hci = Controller::new(now);
+                self.hci.addr = None;
+                super::clear_discovered();
+            }
+        }
+        if self.hci.expired(now, TICK_HZ) {
+            return Err("timeout");
+        }
+        Ok(())
+    }
+
     fn step(&mut self, queues: Option<uhci::Pipes>, now: u32) -> Result<(), &'static str> {
         if self.pipes.is_none() {
             if let Some(pipes) = queues {
@@ -201,17 +287,7 @@ impl Adapter {
                 );
             }
         }
-        if let Some(session) = self.hci.session.as_mut() {
-            if session.expired(now, TICK_HZ) || session.failed() {
-                // Reset also cancels a pending connection without a handle.
-                self.hci = Controller::new(now);
-                self.hci.addr = None;
-                super::clear_discovered();
-            }
-        }
-        if self.hci.expired(now, TICK_HZ) {
-            return Err("timeout");
-        }
+        self.check_deadlines(now)?;
         if !self.command_active {
             if let Some(bytes) = self.hci.command() {
                 let setup = SetupPacket {
@@ -221,7 +297,10 @@ impl Adapter {
                     w_index: self.interface as u16,
                     w_length: bytes.len() as u16,
                 };
-                pipes.command(self.address, self.max_packet, setup, bytes);
+                self.pipes
+                    .as_mut()
+                    .unwrap()
+                    .command(self.address, self.max_packet, setup, bytes);
                 self.command_active = true;
             }
         }

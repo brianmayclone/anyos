@@ -15,8 +15,9 @@ import subprocess
 import tempfile
 import time
 
-# usbredirproto.h packets, 32-bit IDs with connect-version and EP-size caps.
-HEADER = struct.Struct("<III")
+# usbredirproto.h packets, 64-bit IDs negotiated after the initial hello.
+HELLO = struct.Struct("<III")
+HEADER = struct.Struct("<IIQ")
 CONTROL = struct.Struct("<BBBBHHH")
 DEVICE = bytes.fromhex("12 01 00 02 e0 01 01 40 34 12 78 56 00 01 00 00 00 01")
 CONFIG = bytes.fromhex(
@@ -52,13 +53,14 @@ class Adapter:
         self.conn = conn
         self.timeout = timeout
         self.buffer = bytearray()
+        self.header = HELLO
         self.pending = []
         self.listening = False
         self.commands = []
         self.expect_search = False
 
     def send(self, kind, message=b"", ident=0):
-        self.conn.sendall(HEADER.pack(kind, len(message), ident) + message)
+        self.conn.sendall((HEADER if kind else HELLO).pack(kind, len(message), ident) + message)
 
     def attach(self):
         def columns(*values):
@@ -123,7 +125,7 @@ class Adapter:
 
     def process(self, kind, ident, payload):
         if kind == 0:
-            self.send(0, struct.pack("<64sI", b"anyOS synthetic HCI", 0x12))
+            self.send(0, struct.pack("<64sI", b"anyOS synthetic HCI", 0x72))
             self.attach()
         elif kind == 3:
             self.listening = False
@@ -149,13 +151,14 @@ class Adapter:
         if not buf:
             raise RuntimeError("usb-redir socket closed")
         self.buffer.extend(buf)
-        while len(self.buffer) >= HEADER.size:
-            kind, length, ident = HEADER.unpack_from(self.buffer)
-            end = HEADER.size + length
+        while len(self.buffer) >= self.header.size:
+            kind, length, ident = self.header.unpack_from(self.buffer)
+            end = self.header.size + length
             if len(self.buffer) < end:
                 return
-            payload = bytes(self.buffer[HEADER.size:end])
+            payload = bytes(self.buffer[self.header.size:end])
             del self.buffer[:end]
+            self.header = HEADER
             self.process(kind, ident, payload)
 
 
@@ -302,9 +305,9 @@ def run(args, work, fail):
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                "-drive", f"id=disk0,if=none,snapshot=on,format={disk_format},file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
-               "-device", "piix3-usb-uhci,id=uhci",
+               "-device", ("qemu-xhci,id=bt" if args.xhci else "piix3-usb-uhci,id=bt"),
                "-chardev", f"socket,id=adapter,path={sock}",
-               "-device", "usb-redir,chardev=adapter,bus=uhci.0", "-no-reboot"]
+               "-device", "usb-redir,chardev=adapter,bus=bt.0", "-no-reboot"]
         monitor = work / f"{name}.monitor"
         qmp = work / f"{name}.qmp"
         if args.query:
@@ -374,6 +377,7 @@ def main():
     parser.add_argument("--query", action="store_true", help="log in and check devlist --bluetooth")
     parser.add_argument("--tray", action="store_true", help="also click and check the Bluetooth panel")
     parser.add_argument("--logs", type=Path, default=Path("build/test-bluetooth"))
+    parser.add_argument("--xhci", action="store_true", help="attach to a modern xHCI controller")
     args = parser.parse_args()
     args.query |= args.tray
     args.logs.mkdir(parents=True, exist_ok=True)

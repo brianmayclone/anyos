@@ -896,7 +896,7 @@ fn endpoint_dci(address: u8) -> ResultHC<usize> {
 /// Arm one IN TD, then return immediately on each poll until its completion.
 /// No DMA ever targets a caller's stack. Disable Slot retires the endpoint's
 /// private page and ring together, even across disconnect during a NAK.
-pub(super) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> {
+pub(crate) fn poll_in(dev: u8, endpoint: u8, buf: &mut [u8]) -> ResultHC<usize> {
     let dci = endpoint_dci(endpoint)?;
     if dci & 1 == 0 || buf.is_empty() || buf.len() > 4096 {
         return Err("xHCI: invalid input request");
@@ -1026,7 +1026,7 @@ fn bulk_for_slot(
     ctrl.transfer(idx, dci, &td[..count], len)
 }
 
-pub(super) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
+pub(crate) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
     let mut guard = XHCI_CTRL.lock();
     let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;
     let idx = ctrl.slot(addr)?;

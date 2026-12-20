@@ -739,7 +739,8 @@ passkey on the keyboard and press Enter. Cancel if the codes differ.
 Audio and pointing-only devices without a display can offer an explicit
 unverified pairing prompt. The keyboard path requires an authenticated key.
 
-The USB HCI driver supports a single full-speed UHCI adapter. The
+The USB HCI driver supports a single full-speed UHCI adapter or a full- or
+high-speed device on xHCI. The
 [SSP driver](../drivers/usb/bluetooth/ssp.rs) delegates pairing and encryption
 to the controller. Only the initiating device-capable task can read or
 answer the prompt. Keys are not saved across connections. Pairing is bounded
