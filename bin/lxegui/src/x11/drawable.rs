@@ -513,8 +513,15 @@ impl Surface {
                     }
                 } else {
                     let row = b[src + x * 4..src + (x + count) * 4].chunks_exact(4);
-                    for (dst, pixel) in dst.iter_mut().zip(row) {
-                        *dst = gc.pixel(id(pixel, 0), *dst);
+                    if gc.plain_copy() && gc.depth_mask == !gc.alpha_mask {
+                        // Full-plane GXcopy never needs the old destination.
+                        for (dst, pixel) in dst.iter_mut().zip(row) {
+                            *dst = id(pixel, 0) | gc.alpha_mask;
+                        }
+                    } else {
+                        for (dst, pixel) in dst.iter_mut().zip(row) {
+                            *dst = gc.pixel(id(pixel, 0), *dst);
+                        }
                     }
                 }
             }

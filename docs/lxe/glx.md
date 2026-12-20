@@ -77,6 +77,26 @@ operations fail the launch. The display, IPC and X11 copies still cost
 time. The GLX client does not own the physical device. Keep the default
 path on graphics backends without isolated VirGL contexts.
 
+### What a VirGL measurement covers
+
+The anyOS VirtIO GPU driver owns the guest context, command queue and
+transfer buffers. The host renderer executes the submitted commands on
+the GPU selected for the virtual machine. A successful VirGL run verifies
+this virtual device path. Bare-metal support for a physical GPU requires
+a separate test with its native driver.
+
+The LXE endpoint sizes each inline upload to the smaller of the driver's
+submission limit and the VirGL packet limit. It reuses staging memory per
+connection and clears padding in the final word. The command stream uses
+a local Unix socket. The X11 client sends the resulting image over IPv4
+loopback. A 1366 × 850 image at four bytes per pixel carries 4,644,400
+bytes before X11 headers, or about 266 MiB/s at 60 frames per second.
+
+Measure frame intervals during gameplay as well as the application's FPS
+counter. A completed DMA readback precedes X11 presentation and compositor
+scanout. Record the resolution, workload, renderer and concurrent guests
+when comparing runs.
+
 ## Reproducing the driver test
 
 [![A Linux GLX client drawing a triangle through the anyOS driver](../../assets/screenshots/anyos-glx-gpu.png)](../../assets/screenshots/anyos-glx-gpu.png)

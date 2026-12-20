@@ -57,6 +57,7 @@ struct Client {
     blob: Option<Blob>,
     publish: Option<u32>,
     input: Vec<u8>,
+    decoded: Vec<u32>,
     output: Vec<u8>,
     sent: usize,
     stalls: u8,
@@ -152,6 +153,7 @@ impl Client {
             blob: None,
             publish: None,
             input: Vec::new(),
+            decoded: Vec::new(),
             output: Vec::new(),
             sent: 0,
             stalls: 0,
@@ -194,10 +196,12 @@ impl Client {
             if let Some((op, size)) = frame(&self.input)? {
                 let mut input = core::mem::take(&mut self.input);
                 let body = &input[8..size];
-                let words: Vec<u32> = body[..if op == PUT { 44 } else { body.len() }]
-                    .chunks_exact(4)
-                    .map(word)
-                    .collect();
+                // A draw stream can exceed 256 KiB. Reuse its aligned
+                // allocation across frames, even between short fence requests.
+                let mut words = core::mem::take(&mut self.decoded);
+                words.clear();
+                let header = &body[..if op == PUT { 44 } else { body.len() }];
+                words.extend(header.chunks_exact(4).map(word));
                 if TRACE {
                     anyos_std::println!(
                         "virpipe op={} size={} {:?}",
@@ -206,7 +210,8 @@ impl Client {
                         &words[..words.len().min(12)]
                     );
                 }
-                self.handle(op, words, body.get(44..).unwrap_or(&[]), caps)?;
+                self.handle(op, &mut words, body.get(44..).unwrap_or(&[]), caps)?;
+                self.decoded = words;
                 input.drain(..size);
                 self.input = input;
             } else {
@@ -240,7 +245,7 @@ impl Client {
         Ok(busy)
     }
 
-    fn handle(&mut self, op: u32, mut words: Vec<u32>, data: &[u8], caps: &Caps) -> Result<()> {
+    fn handle(&mut self, op: u32, words: &mut [u32], data: &[u8], caps: &Caps) -> Result<()> {
         if !self.initialized && op != INIT {
             return Err("expected Mesa handshake");
         }
@@ -329,13 +334,13 @@ impl Client {
                     .ok_or("unknown VirGL release")?;
             }
             SUBMIT if self.shared && caps.storage && words[0] == (11 << 16 | 48) => {
-                self.blob = Some(Blob::parse(&words)?);
+                self.blob = Some(Blob::parse(words)?);
             }
             CREATE_BLOB if self.shared && caps.storage => {
                 let blob = self
                     .blob
                     .take()
-                    .filter(|b| b.matches(&words))
+                    .filter(|b| b.matches(words))
                     .ok_or("invalid blob request")?;
                 let used: usize = self.resources.values().map(|r| r.persistent.len()).sum();
                 if self.resources.len() >= 512
@@ -377,10 +382,10 @@ impl Client {
                 self.publish = Some(handle);
             }
             SUBMIT => {
-                relocate(&mut words, caps.submit_words, |handle| {
+                relocate(words, caps.submit_words, |handle| {
                     self.resources.get(&handle).map(|r| r.id)
                 })?;
-                scope_contexts(&mut words, self.slot, &mut self.contexts)?;
+                scope_contexts(words, self.slot, &mut self.contexts)?;
                 for res in self
                     .resources
                     .values_mut()
@@ -388,13 +393,13 @@ impl Client {
                 {
                     res.upload_mapping()?;
                 }
-                submit_batch(&words, caps.submit_words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
+                submit_batch(words, caps.submit_words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
                 for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
                     res.publish_mapping()?;
                 }
             }
-            GET | PUT if !self.shared => self.transfer(op, &words, data)?,
-            GET2 | PUT2 if self.shared => self.transfer_shared(op, &words)?,
+            GET | PUT if !self.shared => self.transfer(op, words, data)?,
+            GET2 | PUT2 if self.shared => self.transfer_shared(op, words)?,
 
             _ => return Err("unexpected vtest operation"),
         }

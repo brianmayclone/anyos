@@ -2084,3 +2084,24 @@ fn padded_zpixmap_strips_wait_for_the_last_row() {
     put16(&mut image, 16, 5);
     assert!(!protocol::image_strip(&image, 1366, 850));
 }
+
+#[test]
+fn image_copy_sets_storage_alpha_and_preserves_masked_planes() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 2, 1)).unwrap();
+    let mut put = req(72, 2, 32);
+    put16(&mut put, 12, 2);
+    put16(&mut put, 14, 1);
+    put[21] = 24;
+    put32(&mut put, 24, 0x12345678);
+    put32(&mut put, 28, 0x00112233);
+    let dst = tree.get_mut(4).unwrap();
+    let mut gc = GraphicsContext::for_depth(24);
+    dst.put_image(&put, &gc).unwrap();
+    assert_eq!(dst.pixels, [0xff345678, 0xff112233]);
+    gc.change(2, &0x0000ff00u32.to_le_bytes()).unwrap();
+    put32(&mut put, 24, 0x00aabbcc);
+    put32(&mut put, 28, 0x00ddeeff);
+    dst.put_image(&put, &gc).unwrap();
+    assert_eq!(dst.pixels, [0xff34bb78, 0xff11ee33]);
+}

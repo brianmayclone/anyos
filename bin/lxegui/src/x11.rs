@@ -1884,6 +1884,7 @@ struct Connection {
     ready: bool,
     big_requests: bool,
     queue: Vec<u8>,
+    queued: usize,
     sequence: u16,
     started: u32,
 }
@@ -1911,6 +1912,7 @@ impl Connection {
             ready: false,
             big_requests: false,
             queue: Vec::new(),
+            queued: 0,
             sequence: 0,
             started: sys::uptime_ms(),
         }
@@ -1926,7 +1928,6 @@ impl Connection {
 
     fn pump(
         &mut self,
-        buf: &mut [u8],
         available: usize,
         before: &mut [Connection],
         after: &mut [Connection],
@@ -1935,15 +1936,21 @@ impl Connection {
         let fd = self.socket.0;
         let queue = &mut self.queue;
         SEQUENCE.store(self.sequence, Ordering::Relaxed);
-        let n = available.min(buf.len());
-        let got = net::tcp_recv(fd, &mut buf[..n]) as usize;
+        // Receive straight into the incomplete X11 frame. Keep the initialized
+        // high-water mark to avoid copying or clearing each image strip.
+        let n = available.min(65536);
+        let end = self.queued + n;
+        if queue.len() < end {
+            queue.resize(end, 0);
+        }
+        let got = net::tcp_recv(fd, &mut queue[self.queued..end]) as usize;
         if got == 0 || got > n {
             return Err("X11 read failed");
         }
-        queue.extend_from_slice(&buf[..got]);
+        self.queued += got;
         let mut used = 0;
         loop {
-            let b = &mut queue[used..];
+            let b = &mut queue[used..self.queued];
             let (size, offset) = if !self.ready {
                 if b.len() < 12 {
                     break;
@@ -2078,7 +2085,10 @@ impl Connection {
             }
             used += size;
         }
-        queue.drain(..used);
+        if used != 0 {
+            queue.copy_within(used..self.queued, 0);
+            self.queued -= used;
+        }
         self.sequence = SEQUENCE.load(Ordering::Relaxed);
         Ok(())
     }
@@ -2157,7 +2167,7 @@ pub(super) fn serve(
         // Let Mesa run and retry briefly before paying a full timer tick.
         // Only actual GPU traffic rearms the budget. Idle windows sleep.
         if pending {
-            mesa_retries = 6;
+            mesa_retries = 24;
         }
         let mut index = 0;
         while index < clients.len() {
@@ -2176,7 +2186,7 @@ pub(super) fn serve(
                 Err("X11 handshake timed out")
             } else if available > 0 {
                 pending = true;
-                client.pump(&mut buf, available as usize, before, after, &mut selections)
+                client.pump(available as usize, before, after, &mut selections)
             } else {
                 Ok(())
             };
@@ -2200,7 +2210,7 @@ pub(super) fn serve(
                 }
                 // Do not turn another client's valid connection into a
                 // timed-out splash display. The transport owns its lifetime.
-                if index == 0 && !timeout && !(gone && client.queue.is_empty()) {
+                if index == 0 && !timeout && !(gone && client.queued == 0) {
                     return Err(message);
                 }
                 clients.remove(index);
