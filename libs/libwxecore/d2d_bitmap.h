@@ -195,29 +195,49 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     Effect *matrix = NULL;
-    if (image && image->base.methods == output_methods) {
+    const float *atlas = NULL;
+    // Resolve only supported single-input stages under the factory lock.
+    // Visiting each stage once bounds traversal even for a cyclic graph.
+    while (image && image->base.methods == output_methods) {
         Effect *fx = image_effect((Surface *)image);
         if (!shared_device(fx->device, t->device)) { fail(t, WRONG_DOMAIN); return; }
-        if (fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
+        if (!matrix && fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
             matrix = fx;
-            image = (Target *)fx->inputs[0];
-        }
-        if (!image || image->base.methods != bitmap_methods) {
+        } else if (!atlas && fx->type == &builtin[FX_ATLAS]) {
+            atlas = fx->values[0].v;
+            GFX_COUNT(GS_ATLAS_INPUT);
+        } else {
+            GFX_COUNT(fx->type == &builtin[FX_MATRIX] ? GS_OTHER_MATRIX :
+                      fx->type == &builtin[FX_SCALE] ? GS_OTHER_SCALE : GS_OTHER_EFFECT);
             GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
             fail(t, UNSUPPORTED);
             return;
         }
+        image = (Target *)fx->inputs[0];
     }
     if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
         GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
+        if (image && image->base.methods == bitmap_methods) GFX_COUNT(GS_FOREIGN_IMAGE);
         fail(t, WRONG_DOMAIN);
         return;
     }
     if (image->options & 2) { fail(t, 0x88990021); return; } // D2DERR_BITMAP_CANNOT_DRAW
     if (image->surface == t->surface) { fail(t, 0x88990025); return; } // D2DERR_BITMAP_BOUND_AS_TARGET
     if (linear > 1) { GFX_COUNT(GS_FILTER); fail(t, UNSUPPORTED); return; }
-    Box src = source ? *source : (Box){0, 0,
-        image->size.w * 96.f / image->dpi.x, image->size.h * 96.f / image->dpi.y};
+    float width = image->size.w * 96.f / image->dpi.x;
+    float height = image->size.h * 96.f / image->dpi.y;
+    Point crop = {0, 0};
+    if (atlas) {
+        // InputRect stores origin and extent, not the opposite corner.
+        crop = (Point){atlas[0], atlas[1]};
+        width = lower(width - crop.x, atlas[2]);
+        height = lower(height - crop.y, atlas[3]);
+        if (!__builtin_isfinite(crop.x + crop.y + width + height)) {
+            fail(t, BAD_NUMBER);
+            return;
+        }
+    }
+    Box src = source ? *source : (Box){0, 0, width, height};
     Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
     if (offset) {
         dst.l += offset->x;
@@ -263,9 +283,12 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         for (int x = r.l; x < r.r; ++x) {
             float u = (x + .5f) * 96 / drawing_dpi(t).x - m.x;
             float a = (m.d*u - m.c*v) / det, b = (m.a*v - m.b*u) / det;
-            float ix = (src.l + (a - dst.l) * sx) * image->dpi.x / 96;
-            float iy = (src.t + (b - dst.t) * sy) * image->dpi.y / 96;
+            float u_src = src.l + (a - dst.l) * sx;
+            float v_src = src.t + (b - dst.t) * sy;
+            float ix = (crop.x + u_src) * image->dpi.x / 96;
+            float iy = (crop.y + v_src) * image->dpi.y / 96;
             if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b ||
+                (atlas && (u_src < 0 || v_src < 0 || u_src >= width || v_src >= height)) ||
                 !(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h)) {
                 if (unbounded) row[x] = opaque ? 0xff000000 : 0;
                 continue;
