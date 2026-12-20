@@ -2924,6 +2924,9 @@ fn el_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if super::window_event_receiver(vm) {
+        return super::window::win_add_event_listener(vm, args);
+    }
     if update_local_listener(vm, args, false) {
         return JsValue::Undefined;
     }
@@ -3045,7 +3048,12 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         event.set_property("currentTarget".into(), JsValue::Null);
         return JsValue::Bool(!event.get_property("defaultPrevented").to_boolean());
     }
-    let nid = this_node_id(vm);
+    let key = if super::window_event_receiver(vm) {
+        vm.current_this = vm.get_global("window");
+        usize::MAX
+    } else {
+        super::event_listener_node_key(this_node_id(vm))
+    };
     let event = args.first().cloned().unwrap_or(JsValue::Undefined);
     let event_name = match event.get_property("type") {
         JsValue::String(s) if !s.is_empty() => s,
@@ -3053,7 +3061,7 @@ fn el_dispatch_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     JsValue::Bool(dispatch_synthetic_event(
         vm,
-        super::event_listener_node_key(nid),
+        key,
         &event_name,
         Some(event),
     ))

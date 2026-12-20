@@ -464,34 +464,10 @@ pub fn make_window(
         native_fn("cancelAnimationFrame", super::native_clear_timeout),
     );
 
-    // Events.
-    obj.set(
-        String::from("addEventListener"),
-        native_fn("addEventListener", win_add_event_listener),
-    );
+    // Standard event methods are inherited from EventTarget below.
     obj.set(
         String::from("installListener"),
         native_fn("installListener", win_add_event_listener),
-    );
-    obj.set(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", super::native_remove_event_listener),
-    );
-    obj.set(
-        String::from("dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
-    );
-    obj.set(
-        String::from("__shady_native_addEventListener"),
-        native_fn("addEventListener", win_add_event_listener),
-    );
-    obj.set(
-        String::from("__shady_native_removeEventListener"),
-        native_fn("removeEventListener", super::native_remove_event_listener),
-    );
-    obj.set(
-        String::from("__shady_native_dispatchEvent"),
-        native_fn("dispatchEvent", |_, _| JsValue::Bool(true)),
     );
 
     // Base64 encoding/decoding (W3C HTML §8.3).
@@ -851,8 +827,11 @@ pub fn make_window(
         String::from("Image"),
         native_ctor_fn("Image", super::document::native_image_ctor),
     );
-    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto);
-    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, None);
+    let node_ctor = make_native_constructor(vm, "Node", win_dom_ctor, event_target_proto.clone());
+    let window_ctor = make_native_constructor(vm, "Window", win_dom_ctor, event_target_proto);
+    if let JsValue::Function(func) = &window_ctor {
+        obj.prototype = func.borrow().prototype.clone();
+    }
     let node_proto = match &node_ctor {
         JsValue::Function(func) => func.borrow().prototype.clone(),
         _ => None,
@@ -1159,7 +1138,7 @@ fn window_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     }
 }
 
-fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = super::arg_string(args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     // Third argument: boolean or EventListenerOptions { capture: bool }.

@@ -525,6 +525,12 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
     }
 }
 
+// A bare global event method call has no explicit receiver.
+fn window_event_receiver(vm: &mut Vm) -> bool {
+    let window = vm.get_global("window");
+    vm.current_this.is_nullish() || vm.current_this.strict_eq(&window)
+}
+
 fn event_listener_node_key(node_id: i64) -> usize {
     if node_id >= 0 {
         return node_id as usize;
@@ -4979,8 +4985,11 @@ fn native_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(JsValue::Object(_)) => args[2].get_property("capture").to_boolean(),
         _ => false,
     };
-    let nid = this_node_id(vm);
-    let node_id = event_listener_node_key(nid);
+    let node_id = if window_event_receiver(vm) {
+        usize::MAX
+    } else {
+        event_listener_node_key(this_node_id(vm))
+    };
     if let Some(bridge) = get_bridge(vm) {
         bridge
             .remove_listeners
@@ -6019,6 +6028,31 @@ mod tests {
             "held.custom === 'kept' && held.parentNode === null && main.firstChild.tagName === 'U'",
             &dom
         ).to_boolean());
+    }
+
+    #[test]
+    fn window_inherits_event_target_and_dispatches_without_document() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(
+            &dom,
+            "https://example.test/",
+            &[String::from(r#"
+                const seq = [window instanceof Window, window instanceof EventTarget];
+                EventTarget.prototype.emitLocal = EventTarget.prototype.dispatchEvent;
+                Window.prototype.signal = function() { return this.emitLocal(new Event("ping")); };
+                document.addEventListener("ping", () => seq.push("wrong"));
+                window.addEventListener("ping", function(e) {
+                    seq.push(this === window && e.target === window && e.currentTarget === window);
+                });
+                seq.push(window.signal(), window.dispatchEvent(new Event("ping")));
+                globalThis.observed = seq.join(",");
+            "#)],
+        );
+        assert_eq!(
+            runtime.engine.vm().get_global("observed").to_js_string(),
+            "true,true,true,true,true,true"
+        );
     }
 
     #[test]
