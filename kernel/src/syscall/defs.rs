@@ -59,6 +59,7 @@ pub const SYS_NET_ARP: u32 = 44;
 // Pipes (named IPC)
 pub const SYS_PIPE_CREATE: u32 = 45;
 pub const SYS_PIPE_READ: u32 = 46;
+pub const SYS_PIPE_WAIT_READABLE: u32 = 332;
 pub const SYS_PIPE_CLOSE: u32 = 47;
 pub const SYS_PIPE_WRITE: u32 = 48;
 pub const SYS_PIPE_OPEN: u32 = 49;

@@ -37,6 +37,44 @@ static int matches(unsigned offset, unsigned n) {
     return 1;
 }
 
+// Race registration against a writer on another CPU, then exercise a
+// delayed close. The child never needs a polling loop to make progress.
+static int check_wait(uint32_t pipe) {
+    uint32_t ack = call(SYS_PIPE_CREATE, (uintptr_t)"pipe.fixture.ack", 0, 0);
+    uint32_t child = call(SYS_FORK, 0, 0, 0);
+    if (!ack || ack == UINT32_MAX || child == UINT32_MAX)
+        return 0;
+    if (!child) {
+        for (unsigned i = 0; i < 512; ++i) {
+            if (call(SYS_PIPE_WAIT_READABLE, pipe, 0, 0) != 1 ||
+                receive(pipe, 1) != 1 || send(ack, 1) != 1)
+                goto child_fail;
+        }
+        if (call(SYS_PIPE_WAIT_READABLE, pipe, 0, 0) != UINT32_MAX)
+            goto child_fail;
+        call(SYS_EXIT, 0, 0, 0);
+        __builtin_unreachable();
+    child_fail:
+        call(SYS_PIPE_CLOSE, ack, 0, 0);
+        call(SYS_EXIT, 1, 0, 0);
+        __builtin_unreachable();
+    }
+    for (unsigned i = 0; i < 512; ++i) {
+        if (send(pipe, 1) != 1 || call(SYS_PIPE_WAIT_READABLE, ack, 0, 0) != 1 ||
+            receive(ack, 1) != 1)
+            return 0;
+    }
+    call(SYS_SLEEP, 10, 0, 0);
+    call(SYS_PIPE_CLOSE, pipe, 0, 0);
+    if (call(SYS_WAITPID, child, 0, 0) || send(ack, 2) != 2)
+        return 0;
+    call(SYS_PIPE_SET_EOF, ack, 0, 0);
+    int ok = call(SYS_PIPE_WAIT_READABLE, ack, 0, 0) == 1 &&
+             receive(ack, 2) == 2 && call(SYS_PIPE_WAIT_READABLE, ack, 0, 0) == 0;
+    call(SYS_PIPE_CLOSE, ack, 0, 0);
+    return ok;
+}
+
 static int exercise(void) {
     uint32_t pipe = call(SYS_PIPE_CREATE, (uintptr_t)"pipe.fixture", 0, 0);
     if (!pipe || pipe == UINT32_MAX)
@@ -91,7 +129,7 @@ static int exercise(void) {
         if (!matches(0, payload[i]))
             return 8;
     }
-    if (call(SYS_PIPE_CLOSE, pipe, 0, 0) || receive(pipe, 4096) != UINT32_MAX ||
+    if (!check_wait(pipe) || receive(pipe, 4096) != UINT32_MAX ||
         send(pipe, 32) != UINT32_MAX)
         return 9;
     call(SYS_WRITE, 1, (uintptr_t)line, sizeof line - 1);

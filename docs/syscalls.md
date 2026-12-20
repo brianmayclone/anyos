@@ -243,6 +243,7 @@ status layout as the adapter descriptor.
 | 48 | `pipe_write` | pipe_id, buf_ptr, len | bytes_written | Write to pipe |
 | 49 | `pipe_open` | name_ptr | pipe_id or 0 | Open existing pipe by name |
 | 180 | `pipe_list` | buf_ptr, buf_size | pipe_count | List open pipes. Each entry: 80 bytes [id, buffered_bytes, name] |
+| 332 | `pipe_wait_readable` | pipe_id | 1, 0 or u32::MAX | Wait for input without consuming bytes. Returns 0 at drained EOF and u32::MAX on close or replacement. Retry the nonblocking read after readiness. |
 
 Named pipes hold up to 256 KiB. Each native `pipe_read` or `pipe_write`
 transfers at most 64 KiB. An atomic write that would exceed the available

@@ -248,6 +248,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
 
         // Pipes
         syscall::SYS_PIPE_CREATE
+        | syscall::SYS_PIPE_WAIT_READABLE
         | syscall::SYS_PIPE_READ
         | syscall::SYS_PIPE_WRITE
         | syscall::SYS_PIPE_CLOSE

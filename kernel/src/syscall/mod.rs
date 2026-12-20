@@ -294,6 +294,7 @@ pub(crate) fn dispatch_inner(
 
         // Pipes
         SYS_PIPE_CREATE => handlers::sys_pipe_create(arg1),
+        SYS_PIPE_WAIT_READABLE => crate::ipc::pipe::wait_readable(arg1 as u32),
         SYS_PIPE_READ => handlers::sys_pipe_read(arg1 as u32, arg2, arg3 as u32),
         SYS_PIPE_CLOSE => handlers::sys_pipe_close(arg1 as u32),
         SYS_PIPE_SET_EOF => handlers::sys_pipe_set_eof(arg1 as u32),

@@ -71,8 +71,13 @@ fn main() {
     loop {
         let mut buf = [0u8; 4096];
         let n = anyos_std::ipc::pipe_read(pipe, &mut buf);
-        if n == 0 || n == u32::MAX {
-            anyos_std::process::sleep(2);
+        if n == u32::MAX {
+            return;
+        }
+        if n == 0 {
+            if anyos_std::ipc::pipe_wait_readable(pipe) != 1 {
+                return;
+            }
             continue;
         }
         pending.extend_from_slice(&buf[..n as usize]);

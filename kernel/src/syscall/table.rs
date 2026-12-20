@@ -64,6 +64,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_SMB_MOUNT_PRIVATE, "smb_mount_private"),
     (SYS_NET_ARP, "net_arp"),
     (SYS_PIPE_CREATE, "pipe_create"),
+    (SYS_PIPE_WAIT_READABLE, "pipe_wait_readable"),
     (SYS_PIPE_READ, "pipe_read"),
     (SYS_PIPE_CLOSE, "pipe_close"),
     (SYS_PIPE_WRITE, "pipe_write"),

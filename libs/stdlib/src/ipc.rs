@@ -38,6 +38,12 @@ pub fn pipe_read(pipe_id: u32, buf: &mut [u8]) -> u32 {
     )
 }
 
+/// Wait for input without consuming it. Returns 1 for readable, 0 at EOF,
+/// or u32::MAX if closed or replaced. Readiness does not reserve bytes.
+pub fn pipe_wait_readable(pipe_id: u32) -> u32 {
+    syscall1(SYS_PIPE_WAIT_READABLE, pipe_id as u64)
+}
+
 /// Write to a pipe. Returns bytes written, u32::MAX if not found.
 pub fn pipe_write(pipe_id: u32, data: &[u8]) -> u32 {
     syscall3(

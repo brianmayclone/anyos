@@ -76,6 +76,8 @@
 
 /* ---- Pipes (named IPC) ---- */
 #define SYS_PIPE_CREATE     45
+#define SYS_PIPE_SET_EOF    331
+#define SYS_PIPE_WAIT_READABLE 332
 #define SYS_PIPE_READ       46
 #define SYS_PIPE_CLOSE      47
 #define SYS_PIPE_WRITE      48
