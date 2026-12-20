@@ -109,5 +109,28 @@ void mainCRTStartup(void) {
         VirtualAlloc(p, 12288, 0x1000, 0x20) != p || !IsBadWritePtr(p + 4096, 1) ||
         p[4096] != 123 || !VirtualFree(p, 0, 0x8000))
         ExitProcess(19);
+    // Keep the reservation and resident neighbors when a range straddles
+    // two pages. Recommits must not expose the old contents or permissions.
+    p = VirtualAlloc(0, 16384, 0x3000, 4);
+    if (!p)
+        ExitProcess(21);
+    p[0] = 9;
+    p[8191] = 37;
+    p[8192] = 42;
+    p[12288] = 10;
+    if (!VirtualProtect(p + 4096, 8192, 0x20, &old) ||
+        VirtualFree(p + 4096, 0, 0x4000) || VirtualFree(p + 12288, 4097, 0x4000) ||
+        VirtualFree(p + 4096, ~(H)0, 0x4000) || p[8191] != 37 || p[8192] != 42 ||
+        !VirtualFree(p + 8191, 2, 0x4000) || !VirtualFree(p + 4096, 8192, 0x4000) ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.state != 0x2000 ||
+        info.size != 8192 || info.allocation != p || info.protection ||
+        !IsBadReadPtr(p + 4096, 1) || !IsBadReadPtr(p + 8192, 1) ||
+        p[0] != 9 || p[12288] != 10)
+        ExitProcess(22);
+    if (VirtualAlloc(p + 4096, 8192, 0x1000, 4) != p + 4096 ||
+        p[8191] || p[8192] || IsBadWritePtr(p + 8192, 1) ||
+        !VirtualFree(p, 0, 0x4000) || !VirtualQuery(p, &info, sizeof info) ||
+        info.state != 0x2000 || info.size != 16384 || !VirtualFree(p, 0, 0x8000))
+        ExitProcess(23);
     ExitProcess(0);
 }

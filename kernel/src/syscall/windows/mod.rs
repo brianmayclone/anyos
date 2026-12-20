@@ -1169,10 +1169,16 @@ fn nt_free_virtual_memory(
         return STATUS_ACCESS_VIOLATION;
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
-    if free_type as u32 != 0x8000 || size != 0 || !crate::memory::vma::reservation::release(pd, base) {
-        return STATUS_INVALID_PARAMETER;
-    }
-    if !write_user_u64(base_address_ptr, 0) || !write_user_u64(region_size_ptr, 0) {
+    use crate::memory::vma::reservation;
+    let (address, length) = match free_type as u32 {
+        0x8000 if size == 0 && reservation::release(pd, base) => (0, 0),
+        0x4000 => match reservation::decommit(pd, base, size) {
+            Some(range) => range,
+            None => return STATUS_INVALID_PARAMETER,
+        },
+        _ => return STATUS_INVALID_PARAMETER,
+    };
+    if !write_user_u64(base_address_ptr, address) || !write_user_u64(region_size_ptr, length) {
         return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS

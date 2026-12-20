@@ -44,6 +44,7 @@ pub(super) struct Region {
     pub(super) end: u64,
     pub(super) committed: Ranges,
     pub(super) releasing: bool,
+    discarding: Vec<(u64, u64)>,
     pub(super) initial: u32,
     shared: Option<SharedView>,
     // Sorted protection changes within private regions. Never allocate one
@@ -225,6 +226,7 @@ fn reserve_region(
             end,
             committed,
             releasing: false,
+            discarding: Vec::new(),
             initial,
             shared,
             changes: Vec::new(),
@@ -253,7 +255,7 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
     else {
         return false;
     };
-    if r.releasing {
+    if r.releasing || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
         return false;
     }
     if let Some(view) = &r.shared {
@@ -330,6 +332,41 @@ pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, u32, bool
     Some((r.base, end.min(limit), r.initial, protection, false))
 }
 
+/// Discard complete pages but keep the private address reservation. For a
+/// zero length Windows requires the original base and discards all pages.
+pub(crate) fn decommit(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)> {
+    let start = base & !4095;
+    let end = {
+        let mut reg = VMA_REGISTRY.lock();
+        let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+        let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;
+        if r.releasing || r.shared.is_some() || (size == 0 && base != r.base) {
+            return None;
+        }
+        let end = if size == 0 { r.end } else { base.checked_add(size)?.checked_add(4095)? & !4095 };
+        if end > r.end || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
+            return None;
+        }
+        if !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
+            return Some((start, end - start));
+        }
+        // Block faults and overlapping commits until the TLB shootdown is
+        // complete. Disjoint pages remain accessible while the lock is free.
+        r.discarding.try_reserve(1).ok()?;
+        r.committed.0.try_reserve(1).ok()?;
+        r.discarding.push((start, end));
+        r.committed.remove(start, end);
+        end
+    };
+    let freed = crate::syscall::handlers::discard_process_pages(start, end);
+    crate::task::scheduler::adjust_current_user_pages(-freed);
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;
+    r.discarding.retain(|&span| span != (start, end));
+    Some((start, end - start))
+}
+
 pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {
     release_inner(pd, base, false)
 }
@@ -347,7 +384,7 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
         let Some(r) = proc
             .reservations
             .iter_mut()
-            .find(|r| r.base == base && !r.releasing && r.shared.is_some() == shared)
+            .find(|r| r.base == base && !r.releasing && r.discarding.is_empty() && r.shared.is_some() == shared)
         else {
             return false;
         };
