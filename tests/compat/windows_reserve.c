@@ -5,6 +5,11 @@ typedef uint64_t H;
 typedef struct { void *base, *allocation; U initial, pad; H size; U state, protection, kind, tail; } Info;
 #define API __declspec(dllimport)
 API void *VirtualAlloc(void *, H, U, U);
+API U DiscardVirtualMemory(void *, H);
+API H CreateFileMappingW(H, void *, U, U, U, const uint16_t *);
+API void *MapViewOfFile(H, U, U, U, H);
+API int UnmapViewOfFile(void *);
+API int CloseHandle(H);
 API int VirtualFree(void *, H, U);
 API int IsBadReadPtr(const void *, H);
 API int IsBadWritePtr(void *, H);
@@ -146,5 +151,27 @@ void mainCRTStartup(void) {
         info.protection != 2 || info.size != 8192 || !IsBadWritePtr(p + 4096, 1) ||
         p[8191] || p[8192] || p[0] != 9 || p[12288] != 10 ||
         !VirtualFree(p, 0, 0x8000)) ExitProcess(25);
+    p = VirtualAlloc(0, 16384, 0x3000, 4);
+    if (!p) ExitProcess(26);
+    p[0] = 3;
+    p[4096] = 4;
+    p[8192] = 5;
+    p[12288] = 6;
+    if (!DiscardVirtualMemory(p, 0) || !DiscardVirtualMemory(p+1, 4096) ||
+        !DiscardVirtualMemory(p, 4095) || !DiscardVirtualMemory(p+12288, 8192) ||
+        !VirtualProtect(p+8192, 4096, 2, &old) || !DiscardVirtualMemory(p+4096, 8192) ||
+        !DiscardVirtualMemory(p+8192, 4096) || p[4096] != 4 || p[8192] != 5)
+        ExitProcess(27);
+    if (DiscardVirtualMemory(p+4096, 4096) || p[4096] || p[0] != 3 || p[8192] != 5 ||
+        p[12288] != 6 || !VirtualQuery(p+4096, &info, sizeof info) ||
+        info.state != 0x1000 || info.protection != 4 || info.allocation != p)
+        ExitProcess(28);
+    p[4096] = 7;
+    if (!VirtualFree(p, 0, 0x8000)) ExitProcess(29);
+    H section = CreateFileMappingW(~(H)0, 0, 4, 0, 4096, 0);
+    if (!section || !(p = MapViewOfFile(section, 2, 0, 0, 4096))) ExitProcess(30);
+    p[0] = 8;
+    if (!DiscardVirtualMemory(p, 4096) || p[0] != 8 || !UnmapViewOfFile(p) ||
+        !CloseHandle(section)) ExitProcess(31);
     ExitProcess(0);
 }
