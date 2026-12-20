@@ -64,6 +64,13 @@ static int test_context_target(D2Object *device, D2Object *d) {
         (ctx, image, dst, 1, 0, src, NULL);
     D2_FN(ctx,26,void,D2Object *,const float *,float,unsigned,const float *)
         (ctx, image, last, 1, 1, src);
+    // DrawImage maps the source rectangle's upper-left corner to the
+    // requested target offset. Null offsets start at the target origin.
+    const float offset[] = {1, 0}, blue_only[] = {1, 0, 2, 1};
+    void (*draw_image)(D2Object *, D2Object *, const float *, const float *, unsigned, unsigned) =
+        D2_FN(ctx, 83, void, D2Object *, const float *, const float *, unsigned, unsigned);
+    draw_image(ctx, image, offset, NULL, 1, 0);
+    draw_image(ctx, image, NULL, blue_only, 0, 0);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
@@ -78,7 +85,8 @@ static int test_context_target(D2Object *device, D2Object *d) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00 ||
+        view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0xff0000ff ||
+        view.data[view.pitch / 4] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xff00ff00 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
         view.data[2 * (view.pitch / 4)] != 0xff403f80)
         return 0;

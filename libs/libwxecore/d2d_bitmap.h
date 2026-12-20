@@ -67,8 +67,8 @@ static Pixel bitmap_sample(const MappedRect *map, Size size, float x, float y, u
                        bitmap_lerp(below[i], below[next], wx), wy);
 }
 
-static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,
-                        unsigned linear, const Box *source) {
+static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
+                          unsigned linear, const Box *source, const Point *offset) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
     if (!image || image->base.methods != bitmap_methods || image->device != t->device) {
@@ -81,7 +81,14 @@ static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity
     Box src = source ? *source : (Box){0, 0,
         image->size.w * 96.f / image->dpi.x, image->size.h * 96.f / image->dpi.y};
     Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
-    if (!__builtin_isfinite(src.l + src.t + src.r + src.b + opacity)) {
+    if (offset) {
+        dst.l += offset->x;
+        dst.r += offset->x;
+        dst.t += offset->y;
+        dst.b += offset->y;
+    }
+    if (!__builtin_isfinite(src.l + src.t + src.r + src.b + opacity) ||
+        !__builtin_isfinite(dst.l + dst.t + dst.r + dst.b)) {
         fail(t, BAD_NUMBER);
         return;
     }
@@ -121,6 +128,22 @@ static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity
     }
     result = end_mapping(image);
     if (result) fail(t, result);
+}
+
+static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,
+                        unsigned linear, const Box *source) {
+    render_bitmap(t, image, dest, opacity, linear, source, NULL);
+}
+
+// ID2D1DeviceContext::DrawImage uses the source size in DIPs. Reuse the
+// bitmap mapping and blend path without stretching the selected subregion.
+static void context_draw_image(Target *t, Target *image, const Point *offset,
+                               const Box *source, unsigned mode, unsigned composite) {
+    if (composite || (image && image->base.methods != bitmap_methods)) {
+        unsupported_draw(t);
+        return;
+    }
+    render_bitmap(t, image, NULL, 1, mode, source, offset);
 }
 
 static void context_draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,

@@ -1080,6 +1080,6 @@ static const void *const context_methods[] = {
     context_device, set_target, get_target, set_render_controls, get_render_controls,
     set_primitive, get_default, set_units, get_default,
     // Draw and invalidation (82..91).
-    unsupported_draw, unsupported_draw, unsupported_draw, context_draw_bitmap, unsupported_draw,
+    unsupported_draw, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };
