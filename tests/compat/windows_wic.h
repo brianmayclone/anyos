@@ -64,6 +64,35 @@ static int test_png_stream(D2Object *factory) {
     return 1;
 }
 
+static int test_wic_hbitmap(D2Object *f) {
+    uintptr_t gdi = LoadLibraryA("gdi32.dll");
+    uintptr_t (*section)(uintptr_t,const void *,unsigned,unsigned **,uintptr_t,unsigned) =
+        GetProcAddress(gdi,"CreateDIBSection");
+    int (*del)(uintptr_t) = GetProcAddress(gdi,"DeleteObject");
+    static const unsigned info[10] = {40,1,2,0x200001};
+    unsigned *pixels;
+    if (!section || !del) return 0;
+    uintptr_t h = section(0,info,0,&pixels,0,0);
+    if (!h || !pixels) return 0;
+    pixels[0] = 0xff123456;
+    pixels[1] = 0x80402010;
+    D2Object *b[3], *bad = (void *)1;
+    unsigned (*make)(D2Object *,uintptr_t,uintptr_t,unsigned,D2Object **) =
+        D2_FN(f,21,unsigned,uintptr_t,uintptr_t,unsigned,D2Object **);
+    if (!make(f,h,0,3,&bad) || bad) return 0;
+    for (unsigned i = 0; i < 3; ++i)
+        if (make(f,h,0,i,b+i)) return 0;
+    if (!del(h)) return 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned format[4], out[2];
+        if (D2_FN(b[i],4,unsigned,unsigned *)(b[i],format) ||
+            format[3] >> 24 != (i == 2 ? 14 : 15+i) ||
+            D2_FN(b[i],7,unsigned,const void *,unsigned,unsigned,void *)(b[i],NULL,4,8,out) ||
+            out[0] != (i == 2 ? 0xff402010 : 0x80402010) || out[1] != 0xff123456 ||
+            D2_DROP(b[i])) return 0;
+    }
+    return 1;
+}
 static int test_wic(void) {
     static const unsigned bgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x0fc98d76};
     static const unsigned pbgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x10c98d76};
@@ -73,7 +102,7 @@ static int test_wic(void) {
     unsigned (*make)(unsigned,D2Object **) = GetProcAddress(dll,"WICCreateImagingFactory_Proxy");
     unsigned (*convert)(const void *,D2Object *,D2Object **) = GetProcAddress(dll,"WICConvertBitmapSource");
     D2Object *f, *b, *q, *copy, *lock;
-    if (!dll || !make || !convert || make(0x236,&f) || !f || !test_png_stream(f)) return 0;
+    if (!dll || !make || !convert || make(0x236,&f) || !f || !test_png_stream(f) || !test_wic_hbitmap(f)) return 0;
     unsigned (*memory)(D2Object *,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **) =
         D2_FN(f,20,unsigned,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **);
     if (!memory(f,2,2,bgra,12,19,pixels,&b) || b || memory(f,2,2,bgra,12,20,pixels,&b) ||

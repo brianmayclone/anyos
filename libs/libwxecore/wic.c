@@ -324,6 +324,32 @@ static const void *const decoder_methods[] = {
 static const void *const frame_methods[] = {
     query, retain, release, size, format, dpi, palette, copy, unsupported, unsupported, unsupported
 };
+// GDI exposes its logical first row and a signed pitch in pixels.
+extern const uint32_t *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+static Hr from_hbitmap(Object *factory, uintptr_t handle, uintptr_t palette_handle,
+                       unsigned alpha, Bitmap **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    GFX_COUNT(GS_WIC_HBITMAP);
+    if (alpha > 2 || !handle) return INVALID;
+    if (palette_handle) return unsupported();
+    int width, height, pitch;
+    const uint32_t *bits = wxe_bitmap_pixels(handle,&width,&height,&pitch);
+    if (!bits || width <= 0 || height <= 0) return INVALID;
+    Guid format = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,15}};
+    format.d[7] = alpha == 2 ? 14 : 15 + alpha;
+    Bitmap *copy;
+    Hr hr = bitmap(factory,width,height,&format,2,&copy);
+    if (hr) return hr;
+    for (int y = 0; y < height; ++y) {
+        const uint32_t *row = bits + (ptrdiff_t)y * pitch;
+        uint32_t *dst = (uint32_t *)(copy->pixels + y * copy->stride);
+        for (int x = 0; x < width; ++x)
+            dst[x] = row[x] | (alpha == 2 ? 0xff000000u : 0);
+    }
+    *out = copy;
+    return 0;
+}
 #include "wic_stream.h"
 #ifdef WXE_GRAPHICS_STATS
 #define UNSUPPORTED_WIC(method, counter) \
@@ -333,7 +359,6 @@ UNSUPPORTED_WIC(no_converter, GS_WIC_CONVERTER)
 UNSUPPORTED_WIC(no_scaler, GS_WIC_SCALER)
 UNSUPPORTED_WIC(no_clipper, GS_WIC_CLIPPER)
 UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
-UNSUPPORTED_WIC(no_hbitmap, GS_WIC_HBITMAP)
 UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 #undef UNSUPPORTED_WIC
 #define MISSING(method) method
@@ -346,7 +371,7 @@ static const void *const factory_methods[] = {
     U, decoder_from_stream, U, U, U, U, MISSING(no_palette), MISSING(no_converter),
     MISSING(no_scaler), MISSING(no_clipper), U, stream_create,
     MISSING(no_color), MISSING(no_color),
-    bitmap, from_source, U, from_memory, MISSING(no_hbitmap), MISSING(no_hicon), U, U, U, U, U
+    bitmap, from_source, U, from_memory, from_hbitmap, MISSING(no_hicon), U, U, U, U, U
 };
 #undef MISSING
 #undef U
