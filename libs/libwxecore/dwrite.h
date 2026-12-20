@@ -3,7 +3,7 @@
 static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
 static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
-static const void *const dw_factory[24], *const dw_format[28], *const dw_layout[67];
+static const void *const dw_factory[40], *const dw_format[28], *const dw_layout[67];
 typedef struct { float width, height, baseline; int sideways; } DwInlineMetrics;
 typedef struct { unsigned first, length; } DwRange;
 typedef struct { unsigned granularity, delimiter, count; } DwTrim;
@@ -25,12 +25,21 @@ typedef struct {
 } DwFormat;
 static Hr dw_unsupported(void) { return 0x80004001; }
 #include "dwrite_fonts.h"
+static int dw_factory_interface(const Guid *iid) {
+    static const Guid versions[] = {
+        {0x30572f99,0xdac6,0x41db,{0xa1,0x6e,0x04,0x86,0x30,0x7e,0x60,0x6a}},
+        {0x0439fc60,0xca44,0x4994,{0x8d,0xee,0x3a,0x9a,0xf7,0xb7,0x32,0xec}},
+        {0x9a1b41c3,0xd3bb,0x466a,{0x87,0xfc,0xfe,0x67,0x55,0x6a,0x3b,0x65}}
+    };
+    return same(iid, &dw_factory_id) || same(iid, versions) ||
+        same(iid, versions + 1) || same(iid, versions + 2);
+}
 static Hr dw_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
     if (!same(iid, &unknown) && !(o->methods == dw_layout && same(iid, &dw_layout_id)) &&
-        !same(iid, o->methods == dw_factory ? &dw_factory_id : &dw_format_id))
+        !(o->methods == dw_factory ? dw_factory_interface(iid) : same(iid, &dw_format_id)))
         return NO_INTERFACE;
     retain(o);
     *out = o;
@@ -207,7 +216,11 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, DW_U, DW_U, DW_U, DW_U, DW_U, DW_U,
     dw_default_params, dw_monitor_params, dw_custom_params, DW_U, DW_U,
-    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, DW_U, DW_U
+    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, DW_U, DW_U,
+    // Factory1, Factory2 and Factory3 append methods to the base ABI.
+    DW_U, DW_U,
+    dw_system_fallback, DW_U, DW_U, DW_U, DW_U,
+    DW_U, DW_U, DW_U, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
@@ -215,7 +228,7 @@ __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, voi
     if (!out) return POINTER;
     *out = NULL;
     if (!iid || mode > 1) return BAD_ARG;
-    if (!same(iid, &dw_factory_id) && !same(iid, &unknown)) return NO_INTERFACE;
+    if (!dw_factory_interface(iid) && !same(iid, &unknown)) return NO_INTERFACE;
     // Keep a single permanent process reference for the shared factory.
     static Object shared = { dw_factory, 1, NULL };
     if (!mode) {

@@ -126,6 +126,43 @@ static int test_dwrite_services(D2Object *f) {
     return D2_DROP(analyzer) == 0;
 }
 
+static unsigned dw_run_text(D2Object *source, unsigned pos, const uint16_t **text, unsigned *n) {
+    (void)source;
+    static const uint16_t run[] = {'A', 'B', 0xdbff, 0xdfff};
+    if (pos >= 4) return 0x80070057;
+    *text = run + pos;
+    *n = 4 - pos;
+    return 0;
+}
+static int test_dw_factory3(D2Object *base) {
+    static const unsigned factory2[] = {0x0439fc60,0x4994ca44,0x9a3aee8d,0xec32b7f7};
+    static const unsigned factory3[] = {0x9a1b41c3,0x466ad3bb,0x67fefc87,0x653b6a55};
+    D2Object *f, *f2, *collection, *fonts, *set, *again, *family, *fallback, *font;
+    if (D2_QUERY(base, factory2, &f2) || f2 != base ||
+        D2_QUERY(f2, factory3, &f) || f != base ||
+        D2_FN(f, 3, unsigned, D2Object **, int)(f, &collection, 0) ||
+        D2_FN(f, 38, unsigned, int, D2Object **, int)(f, 0, &fonts, 1) || collection != fonts ||
+        D2_FN(f, 35, unsigned, D2Object **)(f, &set) || D2_FN(set, 3, unsigned)(set) != 1 ||
+        D2_FN(f, 37, unsigned, D2Object *, D2Object **)(f, set, &again) || again != collection ||
+        D2_FN(fonts, 8, unsigned, unsigned, D2Object **)(fonts, 0, &family) ||
+        D2_FN(family, 9, unsigned, unsigned)(family, 0) != 2 ||
+        D2_FN(f2, 26, unsigned, D2Object **)(f2, &fallback)) return 0;
+    void *methods[] = {0, 0, 0, dw_run_text};
+    D2Object source = {methods};
+    for (unsigned pos = 0; pos <= 2; pos += 2) {
+        unsigned n;
+        float scale;
+        if (D2_FN(fallback, 3, unsigned, D2Object *, unsigned, unsigned, D2Object *, const uint16_t *,
+                  unsigned, unsigned, unsigned, unsigned *, D2Object **, float *)
+                (fallback, &source, pos, 4 - pos, fonts, L"SF Pro", 400, 0, 5, &n, &font, &scale) ||
+            n != 2 || scale != 1.f || !!font != (pos == 0)) return 0;
+        if (font) D2_DROP(font);
+    }
+    D2_DROP(fallback); D2_DROP(family); D2_DROP(set); D2_DROP(again);
+    D2_DROP(fonts); D2_DROP(collection); D2_DROP(f); D2_DROP(f2);
+    return 1;
+}
+
 static int test_dwrite(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned format[] = {0x9c906818,0x4fd331d7,0x5e7c51a1,0x5ab55d22};
@@ -137,7 +174,7 @@ static int test_dwrite(void) {
         make(0, factory, &f) || !f || make(0, factory, &copy) || f != copy ||
         make(1, factory, &other) || other == f || D2_DROP(other)) return 0;
     D2_DROP(copy);
-    if (!test_dwrite_services(f)) return 0;
+    if (!test_dw_factory3(f) || !test_dwrite_services(f)) return 0;
     if (D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 600, 0, 5, 21.f, L"de-DE", &t) ||
         !t || D2_QUERY(t, format, &copy) || copy != t || D2_DROP(copy) != 1) return 0;

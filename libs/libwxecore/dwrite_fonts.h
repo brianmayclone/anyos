@@ -6,8 +6,15 @@ static const Guid dw_fonts_id = {0xa84cee02,0x3eea,0x4eee,{0xa8,0x27,0x87,0xc1,0
 static const Guid dw_list_id = {0x1a0d8438,0x1d97,0x4ec1,{0xae,0xf9,0xa2,0xfb,0x86,0xed,0x6a,0xcb}};
 static const Guid dw_family_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdd}};
 static const Guid dw_strings_id = {0x08256209,0x099a,0x4b34,{0xb8,0x6d,0xc2,0x2b,0x11,0x0e,0x77,0x71}};
-static const void *const dw_fonts_methods[7], *const dw_family_methods[9], *const dw_strings_methods[9];
+static const void *const dw_fonts_methods[9], *const dw_family_methods[12], *const dw_strings_methods[9];
 static const void *const dw_font_methods[14];
+static const Guid dw_fonts1_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6c}};
+static const Guid dw_set_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6b}};
+static const Guid dw_family1_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdf}};
+static const Guid dw_fallback_id = {0xefa008f9,0xf7a1,0x48bf,{0xb0,0x5c,0xf2,0x24,0x71,0x3c,0xc0,0xff}};
+static const void *const dw_set_methods[13], *const dw_fallback_methods[4];
+static Object dw_set = {dw_set_methods, 1, NULL};
+static Object dw_fallback = {dw_fallback_methods, 1, NULL};
 static Object dw_regular = {dw_font_methods, 1, NULL};
 static Object dw_styles = {dw_strings_methods, 1, NULL};
 static Object dw_fonts = {dw_fonts_methods, 1, NULL};
@@ -24,7 +31,10 @@ static Hr dw_font_query(Object *obj, const Guid *iid, void **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!iid) return BAD_ARG;
-    if (same(iid, &unknown) || (obj == &dw_fonts && same(iid, &dw_fonts_id)) ||
+    if (same(iid, &unknown) || (obj == &dw_fonts && (same(iid, &dw_fonts_id) || same(iid, &dw_fonts1_id))) ||
+        (obj == &dw_set && same(iid, &dw_set_id)) ||
+        (obj == &dw_fallback && same(iid, &dw_fallback_id)) ||
+        (obj == &dw_primary && same(iid, &dw_family1_id)) ||
         (obj == &dw_primary && (same(iid, &dw_family_id) || same(iid, &dw_list_id))) ||
         (obj == &dw_regular && same(iid, &dw_font_id)) ||
         (obj->methods == dw_strings_methods && same(iid, &dw_strings_id))) return dw_return_object(obj, out);
@@ -136,12 +146,74 @@ static const void *const dw_font_methods[] = {
     dw_zero, dw_zero, dw_style_names, dw_font_info, dw_zero, dw_font_metrics,
     dw_has_character, dw_create_face
 };
+// Both collection overloads enumerate the same installed local font.
+// There is no downloadable font provider.
+static Hr dw_system_fonts1(Object *f, int downloadable, void **out, int update) {
+    (void)downloadable;
+    return dw_system_fonts(f, out, update);
+}
+static Hr dw_get_set(Object *obj, void **out) {
+    (void)obj;
+    return dw_return_object(&dw_set, out);
+}
+static Hr dw_from_set(Object *obj, Object *set, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (set != &dw_set) return set ? dw_unsupported() : BAD_ARG;
+    return dw_fonts_collection(obj, out);
+}
+static unsigned dw_locality(Object *obj, unsigned index) {
+    (void)obj;
+    return index ? 0 : 2;
+}
+static Hr dw_system_fallback(Object *obj, void **out) {
+    (void)obj;
+    return dw_return_object(&dw_fallback, out);
+}
+// Return the first contiguous run of equal glyph coverage in UTF-16 units.
+static Hr dw_map_chars(Object *obj, Object *source, unsigned pos, unsigned len, Object *collection,
+                       const uint16_t *family, unsigned weight, unsigned style, unsigned stretch,
+                       unsigned *mapped, void **font, float *scale) {
+    (void)obj; (void)family;
+    if (!mapped || !font || !scale) return POINTER;
+    *mapped = 0;
+    *font = NULL;
+    *scale = 1.f;
+    if (!source || weight < 1 || weight > 999 || style > 2 || stretch > 9) return BAD_ARG;
+    if (collection && collection != &dw_fonts) return dw_unsupported();
+    if (!len) return 0;
+    const uint16_t *text = NULL;
+    unsigned count = 0;
+    typedef Hr (*GetText)(Object *, unsigned, const uint16_t **, unsigned *);
+    Hr hr = ((GetText)source->methods[3])(source, pos, &text, &count);
+    if (hr) return hr;
+    if (!text || !count) return BAD_ARG;
+    if (count > len) count = len;
+    int covered = 0;
+    while (*mapped < count) {
+        unsigned i = *mapped;
+        uint32_t cp = text[i++];
+        if (cp >= 0xd800 && cp <= 0xdbff && i < count && text[i] >= 0xdc00 && text[i] <= 0xdfff)
+            cp = 0x10000 + ((cp - 0xd800) << 10) + text[i++] - 0xdc00;
+        int available = dw_glyph_index(cp) != 0;
+        if (*mapped && covered != available) break;
+        covered = available;
+        *mapped = i;
+    }
+    return covered ? dw_return_object(&dw_regular, font) : 0;
+}
+static const void *const dw_fallback_methods[] = {dw_font_query, retain, release, dw_map_chars};
+static const void *const dw_set_methods[] = {
+    dw_font_query, retain, release, dw_one, dw_unsupported, dw_unsupported, dw_unsupported,
+    dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported
+};
 static const void *const dw_fonts_methods[] = {
-    dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_font_from_face
+    dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_font_from_face,
+    dw_get_set, dw_font_family
 };
 static const void *const dw_family_methods[] = {
     dw_font_query, retain, release, dw_fonts_collection, dw_one, dw_family_font, dw_font_names,
-    dw_match_font, dw_unsupported
+    dw_match_font, dw_unsupported, dw_locality, dw_unsupported, dw_unsupported
 };
 static const void *const dw_strings_methods[] = {
     dw_font_query, retain, release, dw_one, dw_find_name, dw_locale_size,
