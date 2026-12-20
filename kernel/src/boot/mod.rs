@@ -58,15 +58,7 @@ pub(crate) fn reset_root_tmp_dir_or_halt() {
                 removed
             );
         }
-        Err(err) => {
-            crate::serial_println!(
-                "FATAL: Failed to reset rootfs /tmp before userspace: {:?}",
-                err
-            );
-            loop {
-                crate::arch::hal::halt();
-            }
-        }
+        Err(err) => panic!("Failed to reset rootfs /tmp before userspace: {:?}", err),
     }
 }
 

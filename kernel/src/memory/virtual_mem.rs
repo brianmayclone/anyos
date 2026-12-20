@@ -630,6 +630,36 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
     true
 }
 
+/// Permanent supervisor-only alias for the text console. IRQs and con_write
+/// can run under any process CR3, which lacks the firmware identity mapping.
+/// The 128 MiB slot directly follows the two VirtIO primary framebuffer slots.
+pub(crate) fn console_framebuffer(addr: u64, size: u64) -> Option<u64> {
+    const BASE: u64 = 0xFFFF_FFFF_C800_0000;
+    let offset = addr & 4095;
+    let span = size.checked_add(offset)?;
+    if addr == 0 || size == 0 || addr.checked_add(size).is_none() {
+        return None;
+    }
+    if addr >= 0xFFFF_8000_0000_0000 {
+        return Some(addr); // Already a kernel mapping (e.g. VirtIO).
+    }
+    if span > 128 * 1024 * 1024 {
+        return None;
+    }
+    let flags = PAGE_PRESENT | PAGE_WRITABLE | PAGE_PWT | PTE_VRAM | page_nx_flag();
+    for off in (0..span).step_by(FRAME_SIZE) {
+        let va = VirtAddr::new(BASE + off);
+        let pa = PhysAddr::new(addr - offset + off);
+        let saved = lock_page_table_mutation();
+        let ok = read_pte(va) == 0 && map_page_locked(va, pa, flags);
+        unlock_page_table_mutation(saved);
+        if !ok {
+            return None;
+        }
+    }
+    Some(BASE + offset)
+}
+
 /// Identity-map the linear framebuffer region `[fb_addr, fb_addr+fb_size)` into
 /// the CURRENT (kernel) page tables, write-combining (PAT1 via PAGE_PWT), exactly
 /// like the boot-time framebuffer map in `init()`.

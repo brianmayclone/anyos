@@ -1,13 +1,8 @@
-//! Red Screen of Death (RSOD) — catastrophic crash display.
-//!
-//! Renders a full-screen red error display with white text showing
-//! comprehensive crash information, similar to Windows' Blue Screen
-//! of Death but in red. Works without heap allocation, writing directly
-//! to the VESA framebuffer via volatile writes.
+//! Allocation-free boot diagnostics and fatal error display on the active framebuffer.
 
 use crate::arch::x86::idt::InterruptFrame;
 use core::fmt::{self, Write};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 /// Re-entrancy guard: prevents infinite RSOD recursion when the RSOD
 /// itself triggers a fault (e.g. framebuffer not mapped in current CR3).
@@ -16,17 +11,31 @@ static RSOD_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Switch to kernel CR3 so the framebuffer identity mapping is available.
 /// The framebuffer at physical ~0xFD000000 is identity-mapped in the kernel
 /// PML4 but NOT in user process page tables.
-fn ensure_kernel_cr3() {
+struct OriginalCr3(u64);
+
+impl Drop for OriginalCr3 {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe {
+                core::arch::asm!("mov cr3, {}", in(reg) self.0);
+            }
+        }
+    }
+}
+
+fn ensure_kernel_cr3() -> OriginalCr3 {
     let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
     let current_cr3: u64;
     unsafe {
         core::arch::asm!("mov {}, cr3", out(reg) current_cr3);
     }
-    if current_cr3 != kernel_cr3 {
+    if kernel_cr3 != 0 && current_cr3 != kernel_cr3 {
         unsafe {
             core::arch::asm!("mov cr3, {}", in(reg) kernel_cr3);
         }
+        return OriginalCr3(current_cr3);
     }
+    OriginalCr3(0)
 }
 
 /// Embedded 8x16 bitmap font (ASCII 32-126, same data as boot_console)
@@ -35,15 +44,78 @@ const FONT_W: u32 = 8;
 const FONT_H: u32 = 16;
 
 // Colors
-const BG_COLOR: u32 = 0xFFCC0000; // Bold red background
-const TEXT_COLOR: u32 = 0xFFFFFFFF; // White text
-const DIM_COLOR: u32 = 0xFFFFAAAA; // Dimmed pinkish-white for secondary info
-const HEADER_BG: u32 = 0xFF990000; // Darker red for header strip
+const BG_COLOR: u32 = 0xFF10141D;
+const TEXT_COLOR: u32 = 0xFFF6F8FF;
+const DIM_COLOR: u32 = 0xFFABBACE;
+const HEADER_BG: u32 = 0xFF1D2636;
+const ACCENT: u32 = 0xFFFF906B;
+
+static BOOT_LOG: AtomicBool = AtomicBool::new(false);
+static BOOT_DONE: AtomicBool = AtomicBool::new(false);
+static STAGE: AtomicPtr<&'static str> = AtomicPtr::new(core::ptr::null_mut());
+static PCI_ID: AtomicU32 = AtomicU32::new(0);
+
+pub fn enable_boot_log() {
+    BOOT_LOG.store(true, Ordering::Relaxed);
+}
+
+pub fn finish_boot() {
+    BOOT_DONE.store(true, Ordering::Release);
+}
+
+pub fn stage(name: &'static &'static str) {
+    probe(name, 0, 0);
+}
+
+pub fn probe(name: &'static &'static str, vendor: u16, device: u16) {
+    if BOOT_DONE.load(Ordering::Acquire) || RSOD_ACTIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    PCI_ID.store(0, Ordering::Relaxed);
+    STAGE.store(core::ptr::from_ref(name).cast_mut(), Ordering::Release);
+    PCI_ID.store((vendor as u32) << 16 | device as u32, Ordering::Release);
+    if !BOOT_LOG.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(mut w) = RsodWriter::new() else {
+        return;
+    };
+    let top = w.fb_height.saturating_sub(108);
+    w.fill_rect(0, top, w.fb_width, 108, HEADER_BG);
+    w.cursor_y = top + 14;
+    w.set_color(DIM_COLOR);
+    let _ = write!(w, "anyOS   /   VERBOSE BOOT");
+    w.draw_string_2x(MARGIN_X, top + 44, name, TEXT_COLOR);
+    if vendor != 0 {
+        w.cursor_y = top + 84;
+        w.cursor_x = MARGIN_X;
+        let _ = write!(w, "PCI {:04X}:{:04X}", vendor, device);
+    }
+    // Leave time for a phone camera to capture the last pre-probe frame.
+    // The timer interrupt may not be enabled yet.
+    use crate::arch::x86::pit::{rdtsc, tsc_hz};
+    let start = rdtsc();
+    let delay = tsc_hz() / 5;
+    while rdtsc().wrapping_sub(start) < delay {
+        core::hint::spin_loop();
+    }
+}
+
+fn describe_stage(w: &mut RsodWriter) {
+    let pci = PCI_ID.load(Ordering::Acquire);
+    let ptr = STAGE.load(Ordering::Acquire);
+    if !ptr.is_null() && !BOOT_DONE.load(Ordering::Acquire) {
+        // Only immutable, statically allocated string references are published.
+        let _ = write!(w, "Boot phase: {}", unsafe { *ptr });
+        if pci != 0 {
+            let _ = write!(w, "    PCI {:04X}:{:04X}", pci >> 16, pci & 0xffff);
+        }
+        w.newline();
+    }
+}
 
 // Layout
 const MARGIN_X: u32 = 40;
-const MARGIN_Y: u32 = 30;
-const HEADER_HEIGHT: u32 = 60;
 
 /// RSOD writer state — tracks cursor position for formatted output.
 /// No heap allocation, writes directly to framebuffer.
@@ -55,31 +127,27 @@ struct RsodWriter {
     cursor_x: u32,
     cursor_y: u32,
     color: u32,
+    margin: u32,
+    large: bool,
 }
 
 impl RsodWriter {
     fn new() -> Option<Self> {
-        // Use boot framebuffer info (identity-mapped at physical address).
-        // This is safe during panic — no locks required.
-        // Try GPU try_lock for current resolution (may have changed at runtime),
-        // fall back to boot info if GPU lock is held.
+        // Use address and dimensions from the same framebuffer registration.
+        // Querying a GPU during its own failure can hang or mix two modes.
         let fb = crate::drivers::framebuffer::info()?;
-        let fb_addr = fb.addr as u64;
-
-        // Try to get current mode from GPU (non-blocking)
-        let (fb_pitch, fb_width, fb_height) =
-            if let Some(mut guard) = crate::drivers::gpu::try_lock_gpu() {
-                if let Some(g) = guard.as_mut() {
-                    let (w, h, p, _) = g.get_mode();
-                    (p, w, h)
-                } else {
-                    (fb.pitch, fb.width, fb.height)
-                }
-            } else {
-                (fb.pitch, fb.width, fb.height)
-            };
-
-        if fb_width == 0 || fb_height == 0 {
+        let (fb_addr, fb_pitch, fb_width, fb_height) = (fb.addr, fb.pitch, fb.width, fb.height);
+        if fb_addr == 0
+            || fb_addr % 4 != 0
+            || fb.bpp != 32
+            || fb_pitch % 4 != 0
+            || fb_width <= MARGIN_X * 2
+            || fb_height < 108
+            || fb_width > fb_pitch / 4
+            || fb_addr
+                .checked_add(fb_pitch as u64 * fb_height as u64)
+                .is_none()
+        {
             return None;
         }
 
@@ -89,7 +157,9 @@ impl RsodWriter {
             fb_width,
             fb_height,
             cursor_x: MARGIN_X,
-            cursor_y: MARGIN_Y + HEADER_HEIGHT + 20,
+            cursor_y: 0,
+            margin: MARGIN_X,
+            large: false,
             color: TEXT_COLOR,
         })
     }
@@ -129,8 +199,29 @@ impl RsodWriter {
         self.fill_rect(0, 0, self.fb_width, self.fb_height, BG_COLOR);
     }
 
-    fn draw_header_strip(&self) {
-        self.fill_rect(0, 0, self.fb_width, MARGIN_Y + HEADER_HEIGHT, HEADER_BG);
+    fn begin_report(&mut self, title: &str) {
+        self.clear();
+        let top = self.fb_height.saturating_sub(600) / 3 + 24;
+        self.margin = MARGIN_X.max(self.fb_width.saturating_sub(960) / 2);
+        self.cursor_x = self.margin;
+        self.cursor_y = top + 68;
+        self.fill_rect(self.margin, top, 5, 36, ACCENT);
+        self.draw_string_2x(self.margin + 22, top + 2, title, TEXT_COLOR);
+        self.large = self.fb_width >= 900 && self.fb_height >= 650;
+        let _ = writeln!(self, "Photograph this screen, then restart manually.");
+        self.cursor_y += 16;
+        self.fill_rect(
+            self.margin,
+            self.cursor_y,
+            self.fb_width - 2 * self.margin,
+            2,
+            HEADER_BG,
+        );
+        self.cursor_y += 24;
+        self.set_color(ACCENT);
+        describe_stage(self);
+        self.cursor_y += 8;
+        self.set_color(TEXT_COLOR);
     }
 
     /// Draw a character at 1x scale
@@ -199,8 +290,8 @@ impl RsodWriter {
     }
 
     fn newline(&mut self) {
-        self.cursor_x = MARGIN_X;
-        self.cursor_y += FONT_H;
+        self.cursor_x = self.margin;
+        self.cursor_y += if self.large { 38 } else { 20 };
         // If we run off the bottom, stop (don't scroll — this is a crash screen)
     }
 
@@ -211,23 +302,24 @@ impl RsodWriter {
 
 impl fmt::Write for RsodWriter {
     fn write_str(&mut self, s: &str) -> fmt::Result {
+        let scale = if self.large { 2 } else { 1 };
         for byte in s.bytes() {
-            match byte {
-                b'\n' => {
-                    self.newline();
-                }
-                _ => {
-                    if self.cursor_y + FONT_H <= self.fb_height {
-                        if self.cursor_x + FONT_W <= self.fb_width - MARGIN_X {
-                            self.draw_char_1x(self.cursor_x, self.cursor_y, byte, self.color);
-                        }
-                        self.cursor_x += FONT_W;
-                        if self.cursor_x + FONT_W > self.fb_width - MARGIN_X {
-                            self.newline();
-                        }
-                    }
-                }
+            if byte == b'\n' {
+                self.newline();
+                continue;
             }
+            if self.cursor_x + scale * FONT_W > self.fb_width - self.margin {
+                self.newline();
+            }
+            if self.cursor_y + scale * FONT_H > self.fb_height {
+                return Err(fmt::Error);
+            }
+            if self.large {
+                self.draw_char_2x(self.cursor_x, self.cursor_y, byte, self.color);
+            } else {
+                self.draw_char_1x(self.cursor_x, self.cursor_y, byte, self.color);
+            }
+            self.cursor_x += scale * FONT_W;
         }
         Ok(())
     }
@@ -241,37 +333,17 @@ pub fn show_panic(message: &fmt::Arguments) {
     }
 
     // Switch to kernel CR3 — framebuffer is only mapped in kernel page tables
-    ensure_kernel_cr3();
+    let _original = ensure_kernel_cr3();
 
     let mut w = match RsodWriter::new() {
         Some(w) => w,
         None => return, // No framebuffer available
     };
 
-    // Hide hardware cursor so it doesn't overlay the crash screen
-    // Hide HW cursor (non-blocking to avoid deadlock during panic)
-    if let Some(mut g) = crate::drivers::gpu::try_lock_gpu() {
-        if let Some(gpu) = g.as_mut() {
-            gpu.show_cursor(false);
-        }
-    }
-
-    w.clear();
-    w.draw_header_strip();
-
-    // Title
-    w.draw_string_2x(MARGIN_X, MARGIN_Y + 10, ":( KERNEL PANIC", TEXT_COLOR);
-
-    // Panic message
-    w.set_color(TEXT_COLOR);
-    let _ = write!(
-        w,
-        "Your system encountered a fatal error and has been halted.\n"
-    );
-    w.blank_line();
-
-    w.set_color(TEXT_COLOR);
-    let _ = write!(w, "Error: {}\n", message);
+    w.begin_report("anyOS stopped  /  Kernel panic");
+    let _ = writeln!(w, "Error: {}", message);
+    flush_display(&w);
+    w.large = false;
     w.blank_line();
 
     // System info
@@ -283,14 +355,6 @@ pub fn show_panic(message: &fmt::Arguments) {
     w.set_color(TEXT_COLOR);
     write_thread_info(&mut w);
     w.blank_line();
-
-    // Footer
-    w.set_color(DIM_COLOR);
-    let _ = write!(
-        w,
-        "The system has been halted to prevent data corruption.\n"
-    );
-    let _ = write!(w, "Please restart your computer.\n");
 
     // Flush the framebuffer to the display (required for VMware SVGA which
     // needs an explicit UPDATE command to refresh the screen).
@@ -305,35 +369,18 @@ pub fn show_exception(frame: &InterruptFrame, exception_name: &str) {
     }
 
     // Switch to kernel CR3 — framebuffer is only mapped in kernel page tables
-    ensure_kernel_cr3();
+    let original = ensure_kernel_cr3();
 
     let mut w = match RsodWriter::new() {
         Some(w) => w,
         None => return,
     };
 
-    // Hide HW cursor (non-blocking to avoid deadlock during panic)
-    if let Some(mut g) = crate::drivers::gpu::try_lock_gpu() {
-        if let Some(gpu) = g.as_mut() {
-            gpu.show_cursor(false);
-        }
-    }
-
-    w.clear();
-    w.draw_header_strip();
-
-    // Title
-    w.draw_string_2x(MARGIN_X, MARGIN_Y + 10, ":( FATAL EXCEPTION", TEXT_COLOR);
-
-    // Exception type
-    w.set_color(TEXT_COLOR);
-    let _ = write!(
-        w,
-        "A fatal {} occurred and the system has been halted.\n",
-        exception_name
-    );
+    w.begin_report("anyOS stopped  /  CPU exception");
+    let _ = writeln!(w, "Error: {} (vector {})", exception_name, frame.int_no);
     w.blank_line();
 
+    w.large = false;
     // Registers
     w.set_color(TEXT_COLOR);
     let _ = write!(w, "--- Registers ---\n");
@@ -388,59 +435,17 @@ pub fn show_exception(frame: &InterruptFrame, exception_name: &str) {
         core::arch::asm!("mov {}, cr2", out(reg) cr2);
         core::arch::asm!("mov {}, cr3", out(reg) cr3);
     }
+    let cr3 = if original.0 != 0 { original.0 } else { cr3 };
     let _ = write!(w, "CR2 = {:#018x}    CR3 = {:#018x}\n", cr2, cr3);
     w.blank_line();
 
-    // Stack dump
-    w.set_color(TEXT_COLOR);
-    let _ = write!(w, "--- Stack Dump (from RSP) ---\n");
-    w.set_color(DIM_COLOR);
-    let stack_ptr = frame.rsp as *const u64;
-    // Only dump if the stack pointer looks valid
-    if frame.rsp >= 0xFFFF_FFFF_8000_0000 && frame.rsp < 0xFFFF_FFFF_F000_0000 && frame.rsp & 7 == 0
-    {
-        for i in 0..8u64 {
-            let val = unsafe { stack_ptr.add(i as usize).read_volatile() };
-            let _ = write!(w, "  [RSP+{:#04x}] = {:#018x}\n", i * 8, val);
-        }
-    } else {
-        let _ = write!(w, "  (RSP outside kernel range, cannot dump)\n");
-    }
-    w.blank_line();
-
-    // Call trace (RBP chain)
-    w.set_color(TEXT_COLOR);
-    let _ = write!(w, "--- Call Trace ---\n");
-    w.set_color(DIM_COLOR);
-    let mut bp = frame.rbp;
-    let mut depth = 0;
-    while bp >= 0xFFFF_FFFF_8000_0000 && bp < 0xFFFF_FFFF_F000_0000 && bp & 7 == 0 && depth < 10 {
-        let ret_addr = unsafe { *((bp + 8) as *const u64) };
-        let prev_bp = unsafe { *(bp as *const u64) };
-        let _ = write!(w, "  #{}: {:#018x}\n", depth, ret_addr);
-        if prev_bp <= bp {
-            break;
-        } // prevent infinite loops
-        bp = prev_bp;
-        depth += 1;
-    }
-    if depth == 0 {
-        let _ = write!(w, "  (no valid frame chain)\n");
-    }
-    w.blank_line();
+    // Never follow suspect stack pointers in the emergency renderer.
+    flush_display(&w);
 
     // System + thread info
     w.set_color(DIM_COLOR);
     write_system_info(&mut w);
     write_thread_info(&mut w);
-    w.blank_line();
-
-    w.set_color(DIM_COLOR);
-    let _ = write!(
-        w,
-        "The system has been halted. Please restart your computer.\n"
-    );
-
     // Flush the framebuffer to the display (required for VMware SVGA).
     flush_display(&w);
 }
@@ -453,6 +458,9 @@ fn write_system_info(w: &mut RsodWriter) {
     let uptime_hours = uptime_mins / 60;
     let cpu_count = crate::arch::x86::smp::cpu_count();
     let cpu_id = crate::arch::x86::smp::current_cpu_id();
+    if crate::memory::physical::is_allocator_locked() {
+        return;
+    }
     let free_frames = crate::memory::physical::free_frames();
     let total_frames = crate::memory::physical::total_frames();
     let free_mb = (free_frames * 4096) / (1024 * 1024);
@@ -479,6 +487,9 @@ fn write_system_info(w: &mut RsodWriter) {
 /// the lock on the same CPU → cpu=N owner=N self-deadlock.
 fn write_thread_info(w: &mut RsodWriter) {
     let tid = crate::task::scheduler::debug_current_tid();
+    if tid == 0 {
+        return;
+    }
     let name_buf = crate::task::scheduler::debug_current_thread_name();
     let name_len = name_buf.iter().position(|&b| b == 0).unwrap_or(32);
     let name = core::str::from_utf8(&name_buf[..name_len]).unwrap_or("???");

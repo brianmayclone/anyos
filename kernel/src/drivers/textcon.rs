@@ -208,7 +208,10 @@ static FONT_DATA: &[u8] = include_bytes!("../graphics/font_8x16.bin");
 /// Must be called after `drivers::framebuffer::init()`.
 pub fn init() {
     if let Some(fb) = crate::drivers::framebuffer::info() {
-        FB_ADDR.store(fb.addr, Ordering::Relaxed);
+        let addr = crate::memory::virtual_mem::console_framebuffer(
+            fb.addr, u64::from(fb.pitch) * u64::from(fb.height),
+        ).expect("Cannot map the display for the text console");
+        FB_ADDR.store(addr, Ordering::Relaxed);
         FB_PITCH.store(fb.pitch, Ordering::Relaxed);
         FB_WIDTH.store(fb.width, Ordering::Relaxed);
         FB_HEIGHT.store(fb.height, Ordering::Relaxed);

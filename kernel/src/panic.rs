@@ -20,6 +20,10 @@ fn panic(info: &PanicInfo) -> ! {
     // force-release serial lock to prevent deadlock.
     crate::drivers::serial::enter_panic_mode();
 
+    // Display the cause before serial output or scheduler/allocator diagnostics.
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::rsod::show_panic(&format_args!("{}", info));
+
     crate::serial_println!("=== KERNEL PANIC ===");
     crate::serial_println!("{}", info);
 
@@ -28,7 +32,7 @@ fn panic(info: &PanicInfo) -> ! {
     let tid = crate::task::scheduler::debug_current_tid();
     let is_user = crate::task::scheduler::debug_is_current_user();
     let (last_sc, sc_abi, sc_name) = last_syscall_diag(cpu);
-    let name_buf = crate::task::scheduler::current_thread_name();
+    let name_buf = crate::task::scheduler::debug_current_thread_name();
     let name_len = name_buf
         .iter()
         .position(|&b| b == 0)
@@ -123,10 +127,6 @@ fn panic(info: &PanicInfo) -> ! {
 
     crate::serial_println!("=== END PANIC ===");
 
-    // Show Red Screen of Death on the framebuffer (x86-only)
-    #[cfg(target_arch = "x86_64")]
-    crate::drivers::rsod::show_panic(&format_args!("{}", info));
-
     loop {
         #[cfg(target_arch = "x86_64")]
         unsafe {
@@ -144,6 +144,13 @@ fn alloc_error(layout: core::alloc::Layout) -> ! {
     // Enter panic mode early so we can print diagnostics even if serial lock
     // is held by the thread that triggered this allocation failure.
     crate::drivers::serial::enter_panic_mode();
+
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::rsod::show_panic(&format_args!(
+        "Kernel allocation failed ({} bytes, alignment {})",
+        layout.size(),
+        layout.align()
+    ));
 
     crate::serial_println!("=== ALLOCATION FAILURE ===");
     crate::serial_println!(

@@ -402,6 +402,8 @@ pub fn probe_and_bind_all() {
         }
 
         if let Some(entry) = best {
+            #[cfg(target_arch = "x86_64")]
+            crate::drivers::rsod::probe(&"PCI driver", pci_dev.vendor_id, pci_dev.device_id);
             crate::serial_println!("  HAL: probing {:02x}:{:02x}.{} ({:04x}:{:04x} class {:02x}:{:02x}) -> driver match",
                 pci_dev.bus, pci_dev.device, pci_dev.function,
                 pci_dev.vendor_id, pci_dev.device_id,

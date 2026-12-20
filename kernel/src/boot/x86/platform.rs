@@ -98,20 +98,22 @@ pub(super) fn init_virtualization() {
 }
 
 pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::acpi::AcpiInfo>) {
+    crate::drivers::rsod::stage(&"Clock and ATA storage");
     drivers::rtc::init();
     drivers::storage::ata::init();
     drivers::storage::atapi::init();
-    drivers::framebuffer::init(boot_info);
-    drivers::boot_console::init();
 
     drivers::hal::init();
     if acpi.is_some_and(|info| info.tpm_crb) {
+        crate::drivers::rsod::stage(&"TPM 2.0");
         arch::x86::acpi::tpm2::probe();
     }
     drivers::boot_console::tick_spinner();
+    crate::drivers::rsod::stage(&"PCI enumeration");
     drivers::pci::scan_all();
     drivers::pci::print_devices();
     #[cfg(not(test))]
+    crate::drivers::rsod::stage(&"Firmware graphics handoff");
     drivers::gpu::video::handoff::early(boot_info, acpi);
     #[cfg(feature = "amdvi-guest-test")]
     if let Some(Ok(scope)) = acpi.and_then(|a| a.ivrs.as_ref()) {
@@ -122,30 +124,38 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     drivers::boot_console::tick_spinner();
 
     let pci_list = drivers::pci::devices();
+    crate::drivers::rsod::stage(&"ATA DMA");
     drivers::storage::ata::dma::init(&pci_list);
+    crate::drivers::rsod::stage(&"SMBus controller");
     drivers::smbus::init(&pci_list);
+    crate::drivers::rsod::stage(&"Thermal sensors");
     drivers::thermal::init(&pci_list);
 
     let rsdp_addr = unsafe { core::ptr::addr_of!((*boot_info).rsdp_addr).read_unaligned() };
+    crate::drivers::rsod::stage(&"ACPI power management");
     arch::x86::acpi_pm::init(rsdp_addr);
     drivers::boot_console::tick_spinner();
 
     // Try E1000 legacy init (pre-PCI-probe path).
     // net::init() is called later, after PCI probe, so it picks up
     // whichever NIC was registered (E1000, VirtIO Net, etc.).
+    crate::drivers::rsod::stage(&"Network controller");
     let request = arch::x86::vtd::e1000_request(boot_info, acpi);
     let _ = drivers::network::e1000::init(request);
     drivers::boot_console::tick_spinner();
 }
 
 pub(super) fn init_scheduler() {
+    crate::drivers::rsod::stage(&"Scheduler");
     task::scheduler::init();
     serial_println!("[OK] Scheduler initialized");
     drivers::boot_console::tick_spinner();
 }
 
 pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
+    crate::drivers::rsod::stage(&"Keyboard and mouse");
     register_input_irqs(has_acpi);
+    crate::drivers::rsod::stage(&"Interrupts and timer");
     arch::hal::enable_interrupts();
     serial_println!("[OK] Interrupts enabled");
 
@@ -156,7 +166,9 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
         arch::x86::apic::calibrate_timer(1000);
     }
 
+    crate::drivers::rsod::stage(&"PCI drivers");
     drivers::hal::probe_and_bind_all();
+    crate::drivers::rsod::stage(&"Legacy devices");
     drivers::hal::register_legacy_devices();
     drivers::hal::print_devices();
 
@@ -164,6 +176,7 @@ pub(super) fn enable_interrupts_and_bind(has_acpi: bool) {
     // was registered (E1000, VirtIO Net, RTL8125, IGC, etc.)
     // Local TCP/UDP services need the connection tables even on a
     // machine without a network adapter. Loopback never touches a NIC.
+    crate::drivers::rsod::stage(&"Network stack");
     net::init();
 }
 

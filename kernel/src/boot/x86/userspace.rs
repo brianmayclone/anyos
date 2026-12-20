@@ -17,6 +17,7 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
         }
     };
 
+    crate::drivers::rsod::stage(&"Display mode");
     if !drivers::gpu::is_available() {
         drivers::gpu::bochs_vga::init(
             framebuffer.addr,
@@ -60,6 +61,7 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
         task::scheduler::spawn(task::stress_test::smp_stress_master, 40, "schedstress");
     }
 
+    crate::drivers::rsod::stage(&"Starting user space");
     drivers::boot_console::stop_spinner();
 
     if nogui {
@@ -68,6 +70,7 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
         start_graphical_userspace(framebuffer.width, framebuffer.height);
     }
 
+    crate::drivers::rsod::finish_boot();
     task::scheduler::run();
 }
 
@@ -192,7 +195,7 @@ fn start_textmode_console(spawn_core_services: bool) {
     serial_println!("[OK] NOGUI mode: skipping compositor/init");
     match task::loader::load_and_run("/System/bin/textmode_console", "textmode_console") {
         Ok(tid) => serial_println!("[OK] textmode_console spawned (TID={})", tid),
-        Err(err) => serial_println!("  WARN: Failed to load textmode_console: {}", err),
+        Err(err) => panic!("Cannot start the text console: {}", err),
     }
 }
 
@@ -285,6 +288,6 @@ fn spawn_compositor(setup_mode: bool) {
             serial_println!("[OK] Compositor spawned in setup mode (TID={})", tid)
         }
         Ok(tid) => serial_println!("[OK] Userspace compositor spawned (TID={})", tid),
-        Err(err) => serial_println!("  WARN: Failed to load compositor: {}", err),
+        Err(err) => panic!("Cannot start the compositor: {}", err),
     }
 }

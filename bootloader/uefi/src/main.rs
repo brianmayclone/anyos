@@ -412,16 +412,26 @@ fn main() -> Status {
         &mut boot_info.boot_params,
         BOOT_ENTRIES[selected_entry].params,
     );
+    // Installer media owns setup and the transport. Keep user diagnostics
+    // separate from the default serial logging and installed-only lab modes.
+    let diagnostic = match BOOT_ENTRIES[selected_entry].params {
+        b"nogui" => " nogui bootlog",
+        b"verbose" | b"verbose res=1920x1080" => " bootlog",
+        _ => "",
+    };
     match boot_media {
         BootMedia::Optical => {
             serial_print("[UEFI] Installation disc selected\n");
-            copy_boot_params(&mut boot_info.boot_params, b"setup verbose iso_cd");
+            copy_boot_params(
+                &mut boot_info.boot_params,
+                alloc::format!("setup verbose iso_cd{diagnostic}").as_bytes(),
+            );
         }
         BootMedia::InstallerDisk(start) => {
             serial_print("[UEFI] Installation disk selected\n");
             copy_boot_params(
                 &mut boot_info.boot_params,
-                alloc::format!("setup verbose iso_disk esp={start}").as_bytes(),
+                alloc::format!("setup verbose iso_disk esp={start}{diagnostic}").as_bytes(),
             );
         }
         BootMedia::Installed(Some(start)) => {

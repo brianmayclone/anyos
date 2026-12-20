@@ -1239,6 +1239,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
             // Fatal kernel fault — enter panic mode to halt other CPUs
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Division by Zero (#DE)");
             crate::serial_println!(
                 "EXCEPTION: Division by zero at RIP={:#018x} CS={:#x} (TID={})",
                 frame.rip,
@@ -1260,7 +1261,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 frame.rsp
             );
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "Division by Zero (#DE)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1468,6 +1468,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
             // Fatal kernel fault — enter panic mode to halt other CPUs
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Invalid Opcode (#UD)");
             crate::serial_println!(
                 "EXCEPTION: Invalid opcode at RIP={:#018x} CS={:#x} (debug_tid={})",
                 frame.rip,
@@ -1551,7 +1552,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 bp = prev_bp;
             }
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "Invalid Opcode (#UD)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1567,13 +1567,13 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
             // Kernel never uses FPU (soft-float) — #NM in kernel is a bug
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Device Not Available (#NM)");
             crate::serial_println!(
                 "EXCEPTION: #NM Device Not Available at RIP={:#018x} CS={:#x}",
                 frame.rip,
                 frame.cs
             );
             crate::serial_println!("  FATAL: unexpected #NM in kernel — halting");
-            crate::drivers::rsod::show_exception(frame, "Device Not Available (#NM)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1582,6 +1582,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         }
         8 => {
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Double Fault (#DF)");
             let cpu_id = crate::arch::x86::smp::current_cpu_id() as usize;
             let tss_rsp0 = crate::arch::x86::tss::get_kernel_stack_for_cpu(cpu_id);
             let percpu_krsp = crate::arch::x86::syscall_msr::get_kernel_rsp(cpu_id);
@@ -1598,7 +1599,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 frame.cs,
             );
             crate::serial_println!("  FATAL: unrecoverable — halting");
-            crate::drivers::rsod::show_exception(frame, "Double Fault (#DF)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1678,6 +1678,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Stack-Segment Fault (#SS)");
             crate::serial_println!(
                 "EXCEPTION: Stack-Segment Fault (#SS) err={:#x} RIP={:#018x} CS={:#x}",
                 frame.err_code,
@@ -1685,7 +1686,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 frame.cs
             );
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "Stack-Segment Fault (#SS)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1771,6 +1771,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "General Protection Fault (#GP)");
             crate::serial_println!(
                 "EXCEPTION: General Protection Fault err={:#x} RIP={:#018x} CS={:#x}",
                 frame.err_code,
@@ -1827,7 +1828,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
             dump_iretq_frame(frame.rip, frame.rsp);
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "General Protection Fault (#GP)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -1980,15 +1980,15 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     != 0
                 {
                     crate::drivers::serial::enter_panic_mode();
+                    crate::drivers::rsod::show_exception(
+                        frame,
+                        "Kernel Stack Overflow (guard page)",
+                    );
                     crate::serial_println!(
                         "KERNEL STACK OVERFLOW! guard page hit at {:#018x} RIP={:#018x} TID={}",
                         cr2,
                         frame.rip,
                         crate::task::scheduler::debug_current_tid()
-                    );
-                    crate::drivers::rsod::show_exception(
-                        frame,
-                        "Kernel Stack Overflow (guard page)",
                     );
                     loop {
                         unsafe {
@@ -2001,6 +2001,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             // Fatal kernel page fault — enter panic mode (halt other CPUs)
             // so diagnostics are not interleaved with other crashes
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "Page Fault (#PF)");
             crate::serial_println!(
                 "EXCEPTION: Page Fault addr={:#018x} RIP={:#018x} err={:#x}",
                 cr2,
@@ -2109,7 +2110,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             }
             dump_iretq_frame(frame.rip, frame.rsp);
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "Page Fault (#PF)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -2135,13 +2135,13 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "x87 FP Exception (#MF)");
             crate::serial_println!(
                 "EXCEPTION: #MF x87 FP Exception at RIP={:#018x} CS={:#x}",
                 frame.rip,
                 frame.cs
             );
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "x87 FP Exception (#MF)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");
@@ -2174,6 +2174,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 return;
             }
             crate::drivers::serial::enter_panic_mode();
+            crate::drivers::rsod::show_exception(frame, "SIMD FP Exception (#XM)");
             crate::serial_println!(
                 "EXCEPTION: #XM SIMD FP Exception at RIP={:#018x} CS={:#x} MXCSR={:#010x}",
                 frame.rip,
@@ -2181,7 +2182,6 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 mxcsr
             );
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
-            crate::drivers::rsod::show_exception(frame, "SIMD FP Exception (#XM)");
             loop {
                 unsafe {
                     core::arch::asm!("cli; hlt");

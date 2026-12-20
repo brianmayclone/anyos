@@ -523,6 +523,8 @@ pub fn probe_external_drivers() {
         // Keep category precedence and lexical bundle order on ties.
         candidates.sort_by_key(|candidate| candidate.0);
         for (_, bundle_path, info) in candidates {
+            #[cfg(target_arch = "x86_64")]
+            crate::drivers::rsod::probe(&"External driver", pci_dev.vendor_id, pci_dev.device_id);
             crate::serial_verbose_println!(
                 "  KDRV: matched {} for PCI {:04x}:{:04x}",
                 bundle_path,

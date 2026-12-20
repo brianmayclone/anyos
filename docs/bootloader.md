@@ -145,7 +145,8 @@ The `params` field is copied into the `BootInfo` structure and made available to
 |-------|--------|
 | *(empty)* | Normal GUI boot (compositor + desktop) |
 | `nogui` | Skip compositor; boot directly to text console login. See **[nogui Mode](nogui.md)**. |
-| `verbose` | Enable verbose kernel logging to serial and boot console |
+| `verbose` | Enable verbose serial logging |
+| `bootlog` | Display x86 boot checkpoints and pause briefly at each step |
 | `custom` | Prompts the user for interactive input at boot time (max 63 characters) |
 
 **Special value:** `params=custom` prompts the user for interactive input at boot time. A text input field appears below the menu where the user can type custom boot parameters (max 63 characters).
@@ -239,7 +240,29 @@ The UEFI bootloader (`bootloader/uefi/`) is a Rust application compiled as a PE/
 8. Calls `ExitBootServices()`
 9. Loads CR3, jumps to kernel entry point
 
-**Note:** The UEFI path does not currently support `boot.cfg` or the graphical boot menu. It always boots the default kernel.
+### UEFI installer diagnostics
+
+Press a key while the anyOS firmware splash is visible. **Esc** opens the
+menu. **Enter** or the timeout starts the graphical installer normally.
+
+| Key | Mode | Expected result |
+| --- | --- | --- |
+| **V** | Verbose | The current boot phase appears below the logo. PCI driver probes include the vendor and device IDs. The graphical installer opens after boot. |
+| **N** | Textmode | The same checkpoints lead to the console login. This mode still initializes hardware. |
+
+These selections last for one boot. They preserve the media type and the USB
+installer's partition offset. The diagnostic modes briefly pause at each
+checkpoint so a video can capture the last phase before a sudden power loss.
+
+For a kernel panic or fatal CPU exception, photograph the error and boot
+phase before restarting manually. The display requires a working framebuffer
+and a CPU able to execute the error handler. If power is lost, the last
+checkpoint identifies the operation in progress, not necessarily its cause.
+
+To test both media transports with KVM and OVMF, run
+`python3 tests/compat/installer_boot.py build/anyos.iso build/installer-boot`.
+The guests have no installation target. Each test saves the serial log and
+a screenshot in its output directory.
 
 ---
 

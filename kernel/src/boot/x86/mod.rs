@@ -16,8 +16,13 @@ pub(super) fn kernel_main(boot_info_addr: u64) -> ! {
 
     platform::init_cpu();
     platform::init_memory(boot_info);
+    // The kernel mappings are live. Make faults visible before ACPI and ATA.
+    crate::drivers::framebuffer::init(boot_info);
+    crate::drivers::boot_console::init();
     platform::run_unit_tests();
+    crate::drivers::rsod::stage(&"ACPI and interrupt controllers");
     let acpi_info = platform::init_platform(boot_info);
+    crate::drivers::rsod::stage(&"CPU virtualization");
     platform::init_virtualization();
     platform::init_early_drivers(boot_info, acpi_info.as_ref());
     platform::init_scheduler();

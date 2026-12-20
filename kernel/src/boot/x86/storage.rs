@@ -26,8 +26,10 @@ pub(super) fn init_storage_and_userspace(
         || drivers::storage::ahci::atapi_is_present()
         || drivers::usb::storage::first_cdrom_disk_id().is_some();
     let setup = raw_iso || optical_iso || (SETUP_MODE.load(Ordering::Relaxed) && optical);
+    crate::drivers::rsod::stage(&"Root device");
     detect_and_register_root_partition(esp, setup);
 
+    crate::drivers::rsod::stage(&"Filesystem and block cache");
     fs::blockcache::init();
     serial_println!("  Block cache initialized (8 MiB, 16384 sectors)");
     fs::vfs::init();
@@ -43,8 +45,10 @@ pub(super) fn init_storage_and_userspace(
     drivers::storage::async_io::init();
     if raw_iso {
         SETUP_MODE.store(true, Ordering::Relaxed);
+        crate::drivers::rsod::stage(&"USB installer filesystem");
         mount_raw_installer(esp);
     } else {
+        crate::drivers::rsod::stage(&"Optical filesystem");
         maybe_mount_cdrom_root();
         assert!(!setup || fs::vfs::has_overlay(), "Installer optical media unavailable");
     }
@@ -55,10 +59,13 @@ pub(super) fn init_storage_and_userspace(
     crate::boot::reset_root_tmp_dir_or_halt();
 
     #[cfg(not(test))]
+    crate::drivers::rsod::stage(&"Graphics drivers");
     drivers::gpu::video::probe::init(boot_info, acpi_info.as_mut());
     #[cfg(not(test))]
     drivers::network::iwl_wifi::inspect_installed();
+    crate::drivers::rsod::stage(&"External drivers");
     drivers::kdrv::probe_external_drivers();
+    crate::drivers::rsod::stage(&"User accounts and input");
     task::users::init();
     net::load_config_files();
     drivers::input::vmmouse::init();
@@ -71,9 +78,11 @@ pub(super) fn init_storage_and_userspace(
         0,
     ));
 
+    crate::drivers::rsod::stage(&"Secondary CPUs");
     start_application_processors(acpi_info.as_ref());
 
     if !NOGUI.load(Ordering::Relaxed) {
+        crate::drivers::rsod::stage(&"System libraries");
         load_boot_dlls();
     }
 

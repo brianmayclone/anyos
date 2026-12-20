@@ -63,6 +63,7 @@ fn parse_boot_params(boot_info: &BootInfo) {
                     crate::drivers::serial::set_verbose(true);
                     serial_println!("Verbose logging enabled via boot params");
                 }
+                "bootlog" => crate::drivers::rsod::enable_boot_log(),
                 "nogui" => {
                     NOGUI.store(true, Ordering::Relaxed);
                     serial_println!("No-GUI mode enabled via boot params (textmode_console)");
