@@ -321,6 +321,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
     }
 
+    if scheduler::register_windows_process(tid, windows_parent).is_none() {
+        scheduler::kill_thread(tid);
+        crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+        return Err("Missing Windows process owner");
+    }
     if !try_store_pending_program(tid, result.entry, result.stack_top, 0) {
         crate::serial_verbose_println!(
             "wxe load_and_run: pending-program table full for '{}' (tid={})",

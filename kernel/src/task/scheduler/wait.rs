@@ -503,14 +503,58 @@ pub fn try_waitpid(tid: u32) -> u32 {
     u32::MAX // Not found
 }
 
+/// Resolve an active PE process under the scheduler lock. A worker can
+/// exit without ending the lifetime of handles in the other threads.
+#[cfg(target_arch = "x86_64")]
+fn windows_owner(sched: &super::Scheduler, caller: usize) -> Option<(u32, u64)> {
+    let current = &sched.threads[caller];
+    let pd = current.page_directory?;
+    let leader = if current.pd_shared {
+        sched.threads.iter().find(|t| {
+            !t.pd_shared && t.page_directory == Some(pd) && t.state != ThreadState::Terminated
+        })?
+    } else {
+        current
+    };
+    (leader.windows_generation != 0).then_some((leader.tid, leader.windows_generation))
+}
+
+/// Assign ownership before a newly loaded PE process becomes runnable.
+/// Native launchers keep ordinary waitpid semantics.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn register_windows_process(tid: u32, windows_parent: bool) -> Option<()> {
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let caller = sched.current_idx(get_cpu_id())?;
+    let creator = sched.threads[caller].tid;
+    let (owner, generation) = if windows_parent {
+        windows_owner(sched, caller)?
+    } else {
+        (creator, 0)
+    };
+    let child = sched.thread_by_tid_mut(tid)?;
+    if child.parent_tid != creator || child.pd_shared || child.state != ThreadState::Blocked {
+        return None;
+    }
+    child.windows_generation =
+        NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).ok()?;
+    child.windows_parent_generation = generation;
+    child.parent_tid = owner;
+    Some(())
+}
+
 /// Poll an owned PE child without conflating a DWORD exit code with a
 /// waitpid sentinel. The WXE runtime caches the result for both handles.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>> {
     let mut guard = SCHEDULER.lock();
     let sched = guard.as_mut()?;
-    let owner = sched.per_cpu[get_cpu_id()].current_tid?;
-    let child = sched.threads.iter_mut().find(|t| t.tid == tid && t.parent_tid == owner)?;
+    let (owner, generation) = windows_owner(sched, sched.current_idx(get_cpu_id())?)?;
+    let child = sched.thread_by_tid_mut(tid)?;
+    if child.parent_tid != owner || child.windows_parent_generation != generation {
+        return None;
+    }
     use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
     if child.pd_shared || !matches!(child.abi, WindowsI386 | WindowsX86_64) {
         return None;

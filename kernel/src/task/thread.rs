@@ -372,6 +372,11 @@ pub struct Thread {
     pub(crate) linux_subreaper: bool,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
+    /// WXE process leaders keep an identity independent of recycled TIDs.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_generation: u64,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_parent_generation: u64,
     /// Userspace ABI personality for syscall dispatch.
     pub abi: AbiPersonality,
     /// lxe rootfs backing Linux ABI path translation.
@@ -602,6 +607,10 @@ impl Thread {
             linux_pdeathsig: 0,
             linux_subreaper: false,
             parent_tid: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_generation: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_parent_generation: 0,
             abi: AbiPersonality::AnyOs,
             linux_rootfs: [0u8; 512],
             linux_exe: None,
