@@ -1,3 +1,14 @@
+// A unitless zero in a flex factor position is a number. The general
+// dimension parser normalises it to 0px, which would instead set the basis.
+fn flex_factor_or_basis(token: &str) -> Option<CssValue> {
+    match try_parse_dimension(token)? {
+        CssValue::Length(0, Unit::Px) if token.as_bytes().last().is_some_and(|c| c.is_ascii_digit() || *c == b'.') => {
+            Some(CssValue::Number(0))
+        }
+        value => Some(value),
+    }
+}
+
 fn expand_flex_shorthand(value_str: &str) -> Vec<Declaration> {
     let lower = to_ascii_lower(value_str);
     let mut decls = Vec::new();
@@ -21,7 +32,7 @@ fn expand_flex_shorthand(value_str: &str) -> Vec<Declaration> {
         return decls;
     }
     if parts.len() == 1 {
-        if let Some(dim) = try_parse_dimension(parts[0]) {
+        if let Some(dim) = flex_factor_or_basis(parts[0]) {
             if matches!(dim, CssValue::Length(_, _) | CssValue::Percentage(_)) {
                 decls.push(Declaration {
                     property: Property::FlexGrow,
@@ -53,7 +64,7 @@ fn expand_flex_shorthand(value_str: &str) -> Vec<Declaration> {
         return decls;
     }
     if parts.len() >= 2 {
-        if let Some(dim) = try_parse_dimension(parts[1]) {
+        if let Some(dim) = flex_factor_or_basis(parts[1]) {
             if matches!(dim, CssValue::Length(_, _) | CssValue::Percentage(_)) {
                 decls.push(Declaration { property: Property::FlexShrink, value: CssValue::Number(100), important: false });
                 decls.push(Declaration { property: Property::FlexBasis, value: dim, important: false });

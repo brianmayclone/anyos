@@ -1357,3 +1357,26 @@ fn computed_display_uses_committed_styles_for_dynamic_nodes() {
     "#)]);
     assert_eq!(page.js_console().join(" "), "none flex");
 }
+
+#[test]
+fn column_flex_zero_shrink_preserves_fixed_header_and_footer() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;height:240px}
+        header,footer{flex:0 0 auto;height:50px}
+        main{flex:1 1 auto;min-height:0;overflow:auto}article{height:560px}
+        #number{flex:0}#length{flex:0px}#pair{flex:2 0.0}
+        </style><body><section><header id=h></header><main id=m><article></article></main><footer id=f></footer></section>
+        <div id=number></div><div id=length></div><div id=pair></div></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "h").3, 50);
+    assert_eq!(rect(&view, "m").3, 140);
+    assert_eq!(rect(&view, "f").1, 190);
+    assert_eq!(rect(&view, "f").3, 50);
+    let dom = view.dom().unwrap();
+    for (id, grow, shrink) in [("number", 0, 100), ("length", 100, 100), ("pair", 200, 0)] {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        let style = view.resolved_style_ref(n).unwrap();
+        assert_eq!((style.flex_grow, style.flex_shrink), (grow, shrink), "{id}");
+    }
+}
