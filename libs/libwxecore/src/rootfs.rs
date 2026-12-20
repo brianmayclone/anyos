@@ -2711,6 +2711,7 @@ shlwapi.dll!StrCmpIW=forward:wxegdi.dll!lstrcmpiW
 shlwapi.dll!SHCreateStreamOnFileEx=forward:wxegdi.dll!SHCreateStreamOnFileEx
 shlwapi.dll!PathBuildRootW=forward:wxegdi.dll!PathBuildRootW
 shlwapi.dll!PathGetDriveNumberW=forward:wxegdi.dll!PathGetDriveNumberW
+shlwapi.dll!PathMatchSpecW=forward:wxegdi.dll!PathMatchSpecW
 shlwapi.dll!PathIsRelativeW=forward:wxegdi.dll!PathIsRelativeW
 shlwapi.dll!PathFileExistsW=forward:wxegdi.dll!PathFileExistsW
 shlwapi.dll!PathIsDirectoryW=forward:wxegdi.dll!PathIsDirectoryW

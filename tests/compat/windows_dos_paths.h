@@ -16,6 +16,12 @@ static int test_dos_paths(void) {
     PATH_FUNCTION(uint16_t *, PathBuildRootW, (uint16_t *, int));
     PATH_FUNCTION(const uint16_t *, PathGetArgsW, (const uint16_t *));
     PATH_FUNCTION(unsigned, PathGetCharTypeW, (uint16_t));
+    PATH_FUNCTION(int, PathMatchSpecW, (const uint16_t *, const uint16_t *));
+    if (!PathMatchSpecW(L"C:\\Brief\\flug.PnG", L"*.bmp;  *.png") ||
+        !PathMatchSpecW(L"readme", L"*.*") || !PathMatchSpecW(L"ababc", L"*ab?") ||
+        !PathMatchSpecW(L"Äpfel", L"ä?fel") || PathMatchSpecW(L"flight", L"flight?") ||
+        PathMatchSpecW(L"game.exe.bak", L"*.exe;*.dll") || PathMatchSpecW(L"ab", L"**a*b*c"))
+        return 0;
 #undef PATH_FUNCTION
 #endif
     uint16_t buf[5] = {0, 0, 0, '!', 'x'};

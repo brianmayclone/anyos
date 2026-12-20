@@ -38,6 +38,40 @@ int DOS_PATH(PathIsUNCW, 4) PathIsUNCW(const uint16_t *path) {
 
 extern uint16_t wxe_uppercase(uint16_t);
 
+// Retry from the most recent star. This avoids recursive branching over
+// every possible partition of a long path between multiple wildcards.
+static int path_pattern(const uint16_t *text, const uint16_t *p, const uint16_t *end) {
+    if (end - p == 3 && p[0] == '*' && p[1] == '.' && p[2] == '*')
+        return 1;
+    const uint16_t *star = NULL, *retry = NULL;
+    while (*text) {
+        if (p < end && *p == '*') {
+            star = ++p;
+            retry = text;
+        } else if (p < end && (*p == '?' || wxe_uppercase(*p) == wxe_uppercase(*text))) {
+            ++p;
+            ++text;
+        } else if (star) {
+            p = star;
+            text = ++retry;
+        } else return 0;
+    }
+    while (p < end && *p == '*') ++p;
+    return p == end;
+}
+
+int DOS_PATH(PathMatchSpecW, 8) PathMatchSpecW(const uint16_t *path, const uint16_t *spec) {
+    if (!path || !spec) return 0;
+    for (;;) {
+        while (*spec == ' ') ++spec;
+        const uint16_t *end = spec;
+        while (*end && *end != ';') ++end;
+        if (path_pattern(path, spec, end)) return 1;
+        if (!*end) return 0;
+        spec = end + 1;
+    }
+}
+
 // Compare whole DOS components while preserving the original spelling.
 // Two UNC introducers alone do not identify a common server.
 int DOS_PATH(PathCommonPrefixW, 12)
