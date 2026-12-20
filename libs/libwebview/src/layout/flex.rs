@@ -369,7 +369,9 @@ pub(super) fn measure_max_content(
     let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot);
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
-        let mut total = 0i32;
+        let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w);
+        let mut total = pseudo.before.get(node_id).and_then(|p| p.as_deref())
+            .map_or(0, generated);
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
         // Hold it until the next in-flow contribution is known.
@@ -432,6 +434,7 @@ pub(super) fn measure_max_content(
                 pending_space = trailing.then_some(cid);
             }
         }
+        total += pseudo.after.get(node_id).and_then(|p| p.as_deref()).map_or(0, generated);
         return clamp_intrinsic_outer_width(st, widest.max(total) + pad_border, pad_border, viewport_w);
     }
 

@@ -2063,6 +2063,32 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             0
         });
     }
+    if nr == DEVICE_CHANGE {
+        // Use the same bounded USB registry as NETLINK_KOBJECT_UEVENT.
+        // Only numeric bus coordinates and public device IDs cross the ABI.
+        use crate::drivers::hotplug;
+        let cursor = regs.r10;
+        if cursor == 0 {
+            return hotplug::next_sequence();
+        }
+        let (next, change) = match hotplug::read(cursor) {
+            Ok(None) => return cursor,
+            Err(first) => (first, [2, 0, 0, 0, 0, 0, 0, 0]), // rescan after overrun
+            Ok(Some(device)) => {
+                let [vl, vh] = device.vendor.to_le_bytes();
+                let [pl, ph] = device.product.to_le_bytes();
+                let bus = match device.controller {
+                    "uhci" => 1,
+                    "ehci" => 2,
+                    "xhci" => 3,
+                    "ohci" => 4,
+                    _ => 0,
+                };
+                (cursor + 1, [device.added as u8, bus, device.port, device.address, vl, vh, pl, ph])
+            }
+        };
+        return if helpers::copy_to_user_bytes(regs.rdx, &change, change.len()) { next } else { 0 };
+    }
     if nr == POINTER_DEVICES {
         return pointer_devices::enumerate(regs.r10, regs.rdx).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);

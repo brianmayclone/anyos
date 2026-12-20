@@ -142,6 +142,7 @@ static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
 static int cursor_offset[2];
 static void power_release_window(uintptr_t h);
+static void device_release_window(uintptr_t h);
 unsigned wxe_release_window_store(struct WindowStore *store);
 
 struct WindowStore **wxe_window_store_lock(uintptr_t hwnd) {
@@ -156,6 +157,7 @@ void wxe_window_store_unlock(void) { leave(); }
 
 static void release_binding(Window64 *b) {
     power_release_window(b->h);
+    device_release_window(b->h);
     unsigned q = queue_slot(b->tid);
     if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
     if (capture_window == b->h) {

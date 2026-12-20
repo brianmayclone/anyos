@@ -104,7 +104,6 @@ static int identity_ansi(char *out, u32 *size, int user) {
     *size = bytes - !user;
     return 1;
 }
-#ifdef _WIN64
 // WXE has one machine name and no cluster alias. Physical formats 4..7
 // therefore select the same fields as the corresponding logical names.
 int WIN(GetComputerNameExW, 12) GetComputerNameExW(u32 format, u16 *out, u32 *size) {
@@ -141,7 +140,6 @@ int WIN(GetComputerNameExW, 12) GetComputerNameExW(u32 format, u16 *out, u32 *si
     *size = (u32)units - 1;
     return 1;
 }
-#endif
 int WIN(GetComputerNameA, 8) GetComputerNameA(char *out, u32 *size) { return identity_ansi(out, size, 0); }
 int WIN(GetUserNameA, 8) GetUserNameA(char *out, u32 *size) { return identity_ansi(out, size, 1); }
 int WIN(GetComputerNameW, 8) GetComputerNameW(u16 *out, u32 *size) { return identity_name(out, size, 0, 0); }

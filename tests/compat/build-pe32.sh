@@ -160,6 +160,7 @@ EXPORTS
  K32GetModuleFileNameExW@16
  GetSystemPowerStatus@4
  GetModuleHandleExW@12
+ GetComputerNameExW@12
  GetComputerNameW@8
  GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16
@@ -461,6 +462,8 @@ EXPORTS
  NdrClientCall2
  NdrServerCall2@4
 DEF
+printf '%s\n' 'LIBRARY NETAPI32.dll' EXPORTS NetGetJoinInformation@12 NetApiBufferFree@4 >"$work/netapi.def"
+llvm-dlltool -m i386 -k -d "$work/netapi.def" -l "$work/netapi.lib"
 llvm-dlltool -m i386 -k -d "$work/rpc.def" -l "$work/rpc.lib"
 llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
@@ -468,7 +471,7 @@ clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-prot
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /include:__tls_used "$work/auto.lib" "$work/shlwapi.lib" \
-    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/combase.lib" "$work/rpc.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/setupapi.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
+    /base:0x400000 /dynamicbase /out:"$out" "$work/test.obj" "$work/netapi.lib" "$work/combase.lib" "$work/rpc.lib" "$work/kernel32.lib" "$work/ucrtbase.lib" "$work/shell.lib" "$work/gui.lib" "$work/gdi.lib" "$work/gdiplus.lib" "$work/events.lib" "$work/ws.lib" "$work/ole.lib" "$work/cabinet.lib" "$work/setupapi.lib" "$work/idn.lib" "$work/names.lib" "$work/http.lib" "$work/wininet.lib" "$work/urlmon.lib" "$work/iphelper.lib" "$work/dialog.res"
 
 cat > "$work/kernel64.def" <<'DEF'
 LIBRARY KERNEL32.dll

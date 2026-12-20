@@ -139,6 +139,7 @@ fn system(dll: &str) -> bool {
             | "crypt32.dll"
             | "wintrust.dll"
             | "setupapi.dll"
+            | "netapi32.dll"
             | "cabinet.dll"
             | "msi.dll"
             | "gdi32.dll"
@@ -353,6 +354,24 @@ fn install_tls(
     if info.tls_rva == 0 && info.tls_size == 0 {
         return Ok(0);
     }
+    let idx = parse_tls(data, info, module)?;
+    let mapped = allocate(pd, tls_base, align_up(module.size, PAGE_SIZE) / PAGE_SIZE)?;
+    if !module.initial.is_empty() {
+        copy_to_user_pd(pd, tls_base, &module.initial);
+    }
+    copy_to_user_pd(pd, info.image_base + idx as u64, &module.slot.to_le_bytes());
+    word(block, 0x8000 + 4 * module.slot as usize, tls_base);
+    if module.slot == 0 {
+        for (i, target) in module.calls.drain(..).enumerate() {
+            word(block, 0x9000 + i * 4, target);
+        }
+    }
+    Ok(mapped)
+}
+
+// Validate the entire TLS directory and collect its template and callbacks
+// before allocating storage or publishing an index to a running process.
+fn parse_tls(data: &[u8], info: &PeImageInfo, module: &mut ThreadModule) -> Result<u32, &'static str> {
     if info.tls_size < 24 {
         return Err(BAD_TLS);
     }
@@ -366,41 +385,29 @@ fn install_tls(
     if size > 1024 * 1024 || !tls::section_contains(data, info, idx, 4, IMAGE_SCN_MEM_WRITE) {
         return Err(BAD_TLS);
     }
-    let mapped = allocate(
-        pd,
-        tls_base,
-        align_up(size.max(1) as u64, PAGE_SIZE) / PAGE_SIZE,
-    )?;
     module.size = size.max(1) as u64;
     if len != 0 {
         let off = offset(data, info, va_rva(start)?, len as usize)?;
         module
             .initial
             .extend_from_slice(&data[off..off + len as usize]);
-        copy_to_user_pd(pd, tls_base, &module.initial);
     }
-    copy_to_user_pd(pd, info.image_base + idx as u64, &module.slot.to_le_bytes());
-    word(block, 0x8000 + 4 * module.slot as usize, tls_base);
     if callbacks != 0 {
         let base = va_rva(callbacks)?;
         for i in 0..64 {
             let slot = offset(data, info, base.checked_add(4 * i).ok_or(BAD_TLS)?, 4)?;
             let target = read_u32(data, slot)?;
             if target == 0 {
-                return Ok(mapped);
+                return Ok(idx);
             }
             if !tls::section_contains(data, info, va_rva(target)?, 1, IMAGE_SCN_MEM_EXECUTE) {
                 return Err(BAD_TLS);
             }
-            if module.slot == 0 {
-                word(block, 0x9000 + i as usize * 4, target as u64);
-            } else {
-                module.calls.push(target as u64);
-            }
+            module.calls.push(target as u64);
         }
         return Err(BAD_TLS);
     }
-    Ok(mapped)
+    Ok(idx)
 }
 
 // CRT argument pointers are 32-bit even when anyOS itself is 64-bit.
@@ -682,6 +689,9 @@ pub(crate) fn load_plugin32(
     path: &str,
     end: u64,
     imports: &mut crate::syscall::windows::Pe32Imports,
+    slot: u32,
+    records: u64,
+    callbacks: u64,
 ) -> Result<(WxeProcessModuleInit, u64), &'static str> {
     use crate::fs::{permissions, vfs};
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
@@ -694,10 +704,11 @@ pub(crate) fn load_plugin32(
     }
     let mut data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
     let mut info = inspect_pe(&data, true)?;
-    if !info.i386 || !info.is_dll || info.size_of_image > 128 << 20
-        || info.tls_rva != 0 || info.tls_size != 0
-    {
-        return Err("wxe: unsupported PE32 plugin or static TLS");
+    if !info.i386 || !info.is_dll {
+        return Err("wxe: not an i386 DLL");
+    }
+    if info.size_of_image > 128 << 20 {
+        return Err("wxe: PE32 plugin image exceeds 128 MiB");
     }
     rebase_at(&mut data, &mut info, align_up(end.max(0x3000_0000), 65536))?;
     let base = info.image_base;
@@ -707,10 +718,40 @@ pub(crate) fn load_plugin32(
     {
         return Err(INVALID_ENTRY);
     }
+    let mut module = ThreadModule::new(base);
+    module.slot = slot;
+    let index = if info.tls_rva != 0 || info.tls_size != 0 {
+        let idx = parse_tls(&data, &info, &mut module)?;
+        // The PE32 runtime supplies space for up to 63 callback addresses
+        // followed by a null slot, in addition to the DllMain output.
+        if records <= module.calls.len() as u64 || slot >= 1024 {
+            return Err("wxe: PE32 plugin TLS records unavailable");
+        }
+        let mut calls = [0u8; 256];
+        for (i, &target) in module.calls.iter().enumerate() {
+            word(&mut calls, 4 * i, target);
+        }
+        if !crate::syscall::handlers::helpers::copy_to_user_bytes(callbacks, &calls, 256) {
+            return Err(BAD_TLS);
+        }
+        module.calls.clear(); // PE32 dispatches from the process DLL records.
+        Some(idx)
+    } else {
+        None
+    };
     let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
-    if let Err(error) = link(pd, &data, &info, None, &imports.0, &[], &mut imports.1)
-        .and_then(|_| protect_pe_image(pd, &data, &info))
-    {
+    let result = (|| {
+        link(pd, &data, &info, None, &imports.0, &[], &mut imports.1)?;
+        if let Some(idx) = index {
+            copy_to_user_pd(pd, base + idx as u64, &slot.to_le_bytes());
+        }
+        protect_pe_image(pd, &data, &info)?;
+        if index.is_some() {
+            crate::syscall::windows::register_plugin32(pd.as_u64(), module, TEB + 0x8000)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
         let size = u64::from(pages) * PAGE_SIZE;
         crate::syscall::handlers::discard_process_pages(base, base + size);
         crate::memory::vma::free_region64(pd, base, size);

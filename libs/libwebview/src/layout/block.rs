@@ -1524,8 +1524,23 @@ fn append_out_of_flow_children(
             (parent.height - parent.padding.top - parent.padding.bottom - parent.border_width * 2)
                 .max(0);
 
+        // An absolutely positioned flex group anchored on only one
+        // horizontal side uses shrink-to-fit even in flex/grid parents.
+        // Lay its children out at that width before resolving the inset.
+        let left = resolve_inset(abs_style.left_offset, abs_style.left_calc, content_w, true);
+        let right = resolve_inset(abs_style.right_offset, abs_style.right_calc, content_w, true);
+        let sizing_width = if abs_style.position == Position::Absolute
+            && matches!(abs_style.display, Display::Flex | Display::InlineFlex)
+            && abs_style.width.is_none() && abs_style.width_pct.is_none()
+            && abs_style.width_calc.is_none() && left.is_some() != right.is_some()
+        {
+            let available = content_w.saturating_sub(left.or(right).unwrap_or(0)).max(0);
+            super::measure_abs_auto_width(dom, styles, pseudo, abs_id, images, viewport_w, available)
+        } else {
+            content_w
+        };
         let mut abs_box = build_block(
-            dom, styles, pseudo, abs_id, content_w, images, viewport_w, content_h,
+            dom, styles, pseudo, abs_id, sizing_width, images, viewport_w, content_h,
         );
 
         let mut static_x = content_x;
@@ -1565,14 +1580,9 @@ fn append_out_of_flow_children(
             _ => {}
         }
 
-        let abs_left = resolve_inset(abs_style.left_offset, abs_style.left_calc, content_w, true);
+        let abs_left = left;
         let abs_top = resolve_inset(abs_style.top, abs_style.top_calc, content_h, content_h > 0);
-        let abs_right = resolve_inset(
-            abs_style.right_offset,
-            abs_style.right_calc,
-            content_w,
-            true,
-        );
+        let abs_right = right;
         let abs_bottom = resolve_inset(
             abs_style.bottom_offset,
             abs_style.bottom_calc,

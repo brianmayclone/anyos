@@ -1674,3 +1674,72 @@ fn absolute_shrink_to_fit_reserves_outer_margins_for_flex_badge() {
     assert_eq!(x + 8, tx);
     assert_eq!(tx + tw + 4, 374);
 }
+
+#[test]
+fn nowrap_inline_block_overflows_clipped_row_without_wrapping_its_items() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} header {display:flex; width:420px; height:56px; align-items:center}
+        #bar {flex:1; min-width:0; overflow:hidden}
+        #strip {display:inline-block; white-space:nowrap; overflow:hidden}
+        #strip span {display:inline-flex; margin:8px 8px 8px 0; width:100px; height:32px}
+        #other {width:160px; height:40px}
+        </style><body><header><div id="bar"><div id="strip"><span id="one"></span><span></span><span id="last"></span></div></div><div id="other"></div></header></body>"#,
+    );
+    assert_eq!(rect(&view, "bar").2, 260);
+    assert_eq!(rect(&view, "one").1, rect(&view, "last").1);
+    assert_eq!(rect(&view, "strip").2, 324);
+    assert_eq!(rect(&view, "other").1, 8);
+}
+
+#[test]
+fn flex_row_reserves_generated_text_and_its_inline_margins() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} section {display:flex; font-size:12px; line-height:18px}
+        #age::before {content:"•"; margin:0 4px}
+        #age::after {content:"!"; margin-left:3px}
+        </style><body><section><span>Views</span><span id="age">vor 11 Jahren</span></section></body>"#,
+    );
+    let root = view.layout_root_ref().unwrap();
+    let (left, _, width, height) = rect(&view, "age");
+    let (bullet, _, bw, _) = text_rect(root, "•").unwrap();
+    let (first, _, _, _) = text_rect(root, "vor").unwrap();
+    let (last, _, lw, _) = text_rect(root, "Jahren").unwrap();
+    let (end, _, ew, _) = text_rect(root, "!").unwrap();
+    assert_eq!(bullet - left, 4);
+    assert_eq!(first - bullet - bw, 4);
+    assert_eq!(end - last - lw, 3);
+    assert_eq!(end + ew, left + width);
+    assert_eq!(height, 18);
+}
+
+#[test]
+fn absolute_flex_child_sizes_to_contents_before_right_alignment() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} section {position:relative;display:flex;width:333px;height:48px}
+        #arrow {position:absolute;display:flex;right:0;height:100%;justify-content:center}
+        #button {display:flex;flex-direction:column;width:48px}
+        </style><body><section><div id="arrow"><div id="button"></div></div></section></body>"#,
+    );
+    let (x, _, width, _) = rect(&view, "arrow");
+    assert_eq!((x, width), (285, 48));
+    assert_eq!(rect(&view, "button").0, x);
+}
+
+#[test]
+fn translated_inline_block_preserves_its_normal_flow_advance() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} span {display:inline-block; width:160px; height:40px}
+        #strip {transform:translateX(-50%); margin-left:8px}
+        </style><body><span id="strip"></span><span id="next"></span></body>"#,
+    );
+    assert_eq!(rect(&view, "strip").0, -72);
+    assert_eq!(rect(&view, "next").0, 168);
+}

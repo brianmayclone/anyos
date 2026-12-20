@@ -16,6 +16,65 @@ use super::{
     textarea_should_use_single_line_search, BoxType, FormFieldKind, LayoutBox,
 };
 
+/// Keep the inline advance and the intrinsic contribution of generated
+/// text in sync. Margins belong to the advance, not the painted glyph box.
+fn generated_text_metrics(
+    ps: &ComputedStyle,
+    available: i32,
+    cache: Option<&mut TextMeasureCache>,
+) -> Option<(i32, i32, u32, i32, i32)> {
+    let text = ps.content.as_deref()?;
+    if text.is_empty() || ps.display == Display::None {
+        return None;
+    }
+    let size = if ps.font_size > 0 { ps.font_size } else { 16 };
+    let bold = is_bold(ps);
+    let italic = is_italic(ps);
+    let font = ps.font_family.as_ref()
+        .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+        .unwrap_or(0);
+    let (width, height) = match cache {
+        Some(cache) => cache.measure(text, size, font, bold, italic),
+        None => super::measure_text(text, size, font, bold, italic),
+    };
+    let (_, right, _, left) = resolve_margins(ps, available);
+    Some((width, height, font, left, right))
+}
+
+pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32) -> i32 {
+    if super::block::is_block_pseudo(ps) {
+        return 0;
+    }
+    generated_text_metrics(ps, available, None)
+        .map_or(0, |(w, _, _, left, right)| w + left + right)
+}
+
+fn push_generated_text(
+    ps: &ComputedStyle,
+    available: i32,
+    cache: &mut TextMeasureCache,
+    out: &mut Vec<InlineFragment>,
+) {
+    let Some((width, height, font, left, right)) =
+        generated_text_metrics(ps, available, Some(cache)) else { return };
+    let size = if ps.font_size > 0 { ps.font_size } else { 16 };
+    let mut text = LayoutBox::new_text(
+        ps.content.clone().unwrap_or_default(), size, is_bold(ps), is_italic(ps), ps.color,
+    );
+    text.x = left;
+    text.width = width;
+    text.custom_font_id = font;
+    text.bg_color = ps.background_color;
+    text.text_decoration = ps.text_decoration;
+    text.letter_spacing = ps.letter_spacing;
+    out.push(InlineFragment {
+        width: width + left + right,
+        height,
+        layout_box: text,
+        breaks_after: false,
+    });
+}
+
 /// Represents a single inline fragment before line-breaking.
 struct InlineFragment {
     width: i32,
@@ -474,32 +533,8 @@ pub fn layout_inline_content_with_pseudo(
     let mut text_measure_cache = TextMeasureCache::acquire();
     let mut fragments = core::mem::take(&mut text_measure_cache.scratch);
 
-    // Inject parent's ::before pseudo-element as first fragment (inline display only).
-    if let Some(bps) = before_ps {
-        if let Some(ref text) = bps.content {
-            if !text.is_empty() {
-                let fs = if bps.font_size > 0 { bps.font_size } else { 16 };
-                let bold = matches!(bps.font_weight, crate::style::FontWeight::Bold);
-                let italic = matches!(bps.font_style, crate::style::FontStyleVal::Italic);
-                let custom_font_id = bps
-                    .font_family
-                    .as_ref()
-                    .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
-                    .unwrap_or(0);
-                let (tw, th) = text_measure_cache.measure(text, fs, custom_font_id, bold, italic);
-                let mut tb = LayoutBox::new_text(text.clone(), fs, bold, italic, bps.color);
-                tb.custom_font_id = custom_font_id;
-                tb.bg_color = bps.background_color;
-                tb.text_decoration = bps.text_decoration;
-                tb.letter_spacing = bps.letter_spacing;
-                fragments.push(InlineFragment {
-                    width: tw,
-                    height: th,
-                    layout_box: tb,
-                    breaks_after: false,
-                });
-            }
-        }
+    if let Some(ps) = before_ps {
+        push_generated_text(ps, available_width, &mut text_measure_cache, &mut fragments);
     }
 
     for &cid in child_ids {
@@ -522,32 +557,8 @@ pub fn layout_inline_content_with_pseudo(
         );
     }
 
-    // Inject parent's ::after pseudo-element as last fragment (inline display only).
-    if let Some(aps) = after_ps {
-        if let Some(ref text) = aps.content {
-            if !text.is_empty() {
-                let fs = if aps.font_size > 0 { aps.font_size } else { 16 };
-                let bold = matches!(aps.font_weight, crate::style::FontWeight::Bold);
-                let italic = matches!(aps.font_style, crate::style::FontStyleVal::Italic);
-                let custom_font_id = aps
-                    .font_family
-                    .as_ref()
-                    .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
-                    .unwrap_or(0);
-                let (tw, th) = text_measure_cache.measure(text, fs, custom_font_id, bold, italic);
-                let mut tb = LayoutBox::new_text(text.clone(), fs, bold, italic, aps.color);
-                tb.custom_font_id = custom_font_id;
-                tb.bg_color = aps.background_color;
-                tb.text_decoration = aps.text_decoration;
-                tb.letter_spacing = aps.letter_spacing;
-                fragments.push(InlineFragment {
-                    width: tw,
-                    height: th,
-                    layout_box: tb,
-                    breaks_after: false,
-                });
-            }
-        }
+    if let Some(ps) = after_ps {
+        push_generated_text(ps, available_width, &mut text_measure_cache, &mut fragments);
     }
 
     // 2. Break fragments into lines.
@@ -1885,11 +1896,20 @@ fn collect_inline_fragments(
                 let stf_w = if style.width.is_some() || style.width_pct.is_some() {
                     available_width // explicit width → honour it
                 } else {
-                    super::flex::measure_max_content(
+                    let preferred = super::flex::measure_max_content(
                         dom, styles, pseudo, node_id, images, viewport_w,
-                    )
-                    .min(available_width)
-                    .max(1)
+                    ).max(1);
+                    // When a run cannot wrap, its minimum and preferred
+                    // widths coincide. Let the outer scrollport clip the
+                    // strip instead of wrapping its inline children.
+                    if style.display == Display::InlineBlock
+                        && style.white_space == WhiteSpace::Nowrap
+                        && style.width_calc.is_none()
+                    {
+                        preferred
+                    } else {
+                        preferred.min(available_width).max(1)
+                    }
                 };
                 let layout_width = if style.width.is_some() || style.width_pct.is_some() {
                     stf_w
@@ -1916,8 +1936,10 @@ fn collect_inline_fragments(
                 if style.margin_right_auto {
                     block_box.margin.right = 0;
                 }
-                block_box.x = block_box.margin.left;
-                block_box.y = block_box.margin.top;
+                // build_block already applied relative and translate offsets.
+                // Keep them visual only, without shifting the next fragment.
+                block_box.x += block_box.margin.left;
+                block_box.y += block_box.margin.top;
                 let w = block_box.width + block_box.margin.left + block_box.margin.right;
                 let h = block_box.height + block_box.margin.top + block_box.margin.bottom;
                 out.push(InlineFragment {
@@ -1946,38 +1968,8 @@ fn collect_inline_fragments(
                 });
             }
 
-            // Inject ::before pseudo-element content.
-            if node_id < pseudo.before.len() {
-                if let Some(ref ps) = pseudo.before[node_id] {
-                    if let Some(ref text) = ps.content {
-                        if !text.is_empty() {
-                            let fs = if ps.font_size > 0 { ps.font_size } else { 16 };
-                            let bold = matches!(ps.font_weight, crate::style::FontWeight::Bold);
-                            let italic =
-                                matches!(ps.font_style, crate::style::FontStyleVal::Italic);
-                            let custom_font_id = ps
-                                .font_family
-                                .as_ref()
-                                .and_then(|family| {
-                                    crate::lookup_web_font_variant(family, bold, italic)
-                                })
-                                .unwrap_or(0);
-                            let (tw, th) =
-                                text_measure_cache.measure(text, fs, custom_font_id, bold, italic);
-                            let mut tb =
-                                LayoutBox::new_text(text.clone(), fs, bold, italic, ps.color);
-                            tb.custom_font_id = custom_font_id;
-                            tb.bg_color = ps.background_color;
-                            tb.text_decoration = ps.text_decoration;
-                            out.push(InlineFragment {
-                                width: tw,
-                                height: th,
-                                layout_box: tb,
-                                breaks_after: false,
-                            });
-                        }
-                    }
-                }
+            if let Some(ps) = pseudo.before.get(node_id).and_then(|p| p.as_deref()) {
+                push_generated_text(ps, available_width, text_measure_cache, out);
             }
 
             let children = node.children.as_slice();
@@ -2071,38 +2063,8 @@ fn collect_inline_fragments(
                 });
             }
 
-            // Inject ::after pseudo-element content.
-            if node_id < pseudo.after.len() {
-                if let Some(ref ps) = pseudo.after[node_id] {
-                    if let Some(ref text) = ps.content {
-                        if !text.is_empty() {
-                            let fs = if ps.font_size > 0 { ps.font_size } else { 16 };
-                            let bold = matches!(ps.font_weight, crate::style::FontWeight::Bold);
-                            let italic =
-                                matches!(ps.font_style, crate::style::FontStyleVal::Italic);
-                            let custom_font_id = ps
-                                .font_family
-                                .as_ref()
-                                .and_then(|family| {
-                                    crate::lookup_web_font_variant(family, bold, italic)
-                                })
-                                .unwrap_or(0);
-                            let (tw, th) =
-                                text_measure_cache.measure(text, fs, custom_font_id, bold, italic);
-                            let mut tb =
-                                LayoutBox::new_text(text.clone(), fs, bold, italic, ps.color);
-                            tb.custom_font_id = custom_font_id;
-                            tb.bg_color = ps.background_color;
-                            tb.text_decoration = ps.text_decoration;
-                            out.push(InlineFragment {
-                                width: tw,
-                                height: th,
-                                layout_box: tb,
-                                breaks_after: false,
-                            });
-                        }
-                    }
-                }
+            if let Some(ps) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
+                push_generated_text(ps, available_width, text_measure_cache, out);
             }
 
             // Right padding + margin → insert spacer.

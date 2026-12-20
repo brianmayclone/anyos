@@ -827,23 +827,46 @@ static u32 map_plugin(const void *s, int wide) {
     u32 index = record_count();
     if (index >= MAX_DLL_RECORDS)
         return 0;
-    uint64_t callback = 0;
-    u32 base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, 0, U(&callback));
+    struct {
+        uint64_t entry;
+        Callback tls[64];
+    } init;
+    init.entry = 0;
+    init.tls[0] = NULL;
+    u32 available = MAX_DLL_RECORDS - index;
+    u32 base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, available, U(&init));
     if (!base || application_module(base))
         return base;
-    DllRecord *record = &records()[index];
-    record->tls = NULL;
-    record->entry = PTR((u32)callback);
-    __atomic_store_n(&record->base, PTR(base), __ATOMIC_RELEASE);
-    if (record->entry && !record->entry(PTR(base), 1, NULL)) {
-        // Keep indices stable if DllMain loaded another plug-in recursively.
-        record->entry = NULL;
-        __atomic_store_n(&record->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+    // Publish the full callback group before any user callback can trigger
+    // a recursive LoadLibrary. The final record always represents DllMain.
+    u32 count = 0;
+    while (count < 64 && init.tls[count])
+        ++count;
+    if (count == 64 || count >= available) {
         wxe_call(0x279, base, 0, 0, 0);
         SetLastError(1114);
         return 0;
     }
-    if (attached <= index) attached = index + 1;
+    DllRecord *record = &records()[index];
+    for (u32 i = 0; i <= count; ++i) {
+        record[i].tls = init.tls[i];
+        record[i].entry = i == count ? PTR((u32)init.entry) : NULL;
+        __atomic_store_n(&record[i].base, PTR(base), __ATOMIC_RELEASE);
+    }
+    for (u32 i = 0; i < count; ++i)
+        init.tls[i](PTR(base), 1, NULL);
+    if (record[count].entry && !record[count].entry(PTR(base), 1, NULL)) {
+        // Keep indices stable if DllMain loaded another plug-in recursively.
+        for (u32 i = 0; i <= count; ++i) {
+            record[i].tls = NULL;
+            record[i].entry = NULL;
+            __atomic_store_n(&record[i].base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+        }
+        wxe_call(0x279, base, 0, 0, 0);
+        SetLastError(1114);
+        return 0;
+    }
+    if (attached <= index + count) attached = index + count + 1;
     return base;
 }
 

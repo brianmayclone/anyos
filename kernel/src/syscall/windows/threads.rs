@@ -126,6 +126,19 @@ struct Storage {
 /// copy before DLL_PROCESS_ATTACH. The existing callback lists must not
 /// gain retroactive DLL_THREAD_ATTACH or DLL_THREAD_DETACH notifications.
 pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'static str> {
+    publish_plugin(pd, module, None)
+}
+
+/// The PE32 primary thread uses a low, fixed vector in its process block.
+pub(crate) fn register_plugin32(
+    pd: u64,
+    module: ThreadModule,
+    vector: u64,
+) -> Result<(), &'static str> {
+    publish_plugin(pd, module, Some(vector))
+}
+
+fn publish_plugin(pd: u64, module: ThreadModule, main32: Option<u64>) -> Result<(), &'static str> {
     if module.size == 0 {
         register_module(pd, module);
         return Ok(());
@@ -136,20 +149,34 @@ pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'sta
         process.workers.running.clone()
     };
     let size = align_up(module.size, PAGE_SIZE);
-    let mut pending = Vec::with_capacity(workers.len());
+    let compat = main32.is_some();
+    let width = if compat { 4 } else { 8 };
+    let read = |slot| {
+        if compat { read_user_u32(slot).map(u64::from) } else { read_user_u64(slot) }
+    };
+    let write = |slot, value| {
+        if compat {
+            u32::try_from(value).is_ok_and(|v| write_user_u32(slot, v))
+        } else {
+            write_user_u64(slot, value)
+        }
+    };
+    let mut pending = Vec::with_capacity(workers.len() + 1);
     let mut prepare = || -> Result<(), &'static str> {
-        for worker in &workers {
-            // Use the kernel-owned vector location, never a pointer read
-            // back from the guest's TEB. The module slot is loader-checked.
-            let slot = worker.storage.start + 2 * PAGE_SIZE + 8 * module.slot as u64;
-            if worker.storage.compat || read_user_u64(slot) != Some(0) {
+        // Use the kernel-owned vector location, never a pointer read
+        // back from the guest's TEB. The module slot is loader-checked.
+        for vector in workers.iter().map(|worker| {
+            worker.storage.start + if compat { PAGE_SIZE } else { 2 * PAGE_SIZE }
+        }).chain(main32) {
+            let slot = vector + width * module.slot as u64;
+            if read(slot) != Some(0) {
                 return Err("wxe: unavailable worker TLS slot");
             }
-            let start = handlers::map_thread_storage(size, true);
+            let start = handlers::map_thread_storage(size, !compat);
             if start == 0 || start == u64::MAX {
                 return Err("wxe: worker TLS allocation failed");
             }
-            pending.push((slot, Storage { start, size, compat: false }));
+            pending.push((slot, Storage { start, size, compat }));
             // Anonymous pages provide the zero-filled tail.
             if !module.initial.is_empty() &&
                 !helpers::copy_to_user_bytes(start, &module.initial, module.initial.len())
@@ -158,7 +185,7 @@ pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'sta
             }
         }
         for (slot, storage) in &pending {
-            if !write_user_u64(*slot, storage.start) {
+            if !write(*slot, storage.start) {
                 return Err("wxe: worker TLS publication failed");
             }
         }
@@ -166,13 +193,15 @@ pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'sta
     };
     if let Err(err) = prepare() {
         for (slot, storage) in pending {
-            if read_user_u64(slot) == Some(storage.start) {
-                write_user_u64(slot, 0);
+            if read(slot) == Some(storage.start) {
+                write(slot, 0);
             }
             storage.release();
         }
         return Err(err);
     }
+    // The optional final mapping belongs to the primary thread and lives
+    // until process teardown. Workers release theirs when they exit.
     for (worker, (_, storage)) in workers.iter().zip(pending) {
         worker.late_tls.lock().push(storage);
     }
