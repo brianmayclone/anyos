@@ -1135,9 +1135,12 @@ const NODE_REFLECTED_PROPERTIES: &[&str] = &["textContent"];
 // DOM collection queries create many wrappers whose style, classList and
 // dataset are never read. Instantiate each live view on first use and keep
 // the same object on subsequent reads, even after a virtual node is committed.
+pub(super) mod inline_style;
+
 fn install_element_views(obj: &mut JsObject) {
     let get = native_fn("get element view", el_view);
-    for name in ["style", "classList", "dataset"] {
+    inline_style::install(obj);
+    for name in ["classList", "dataset"] {
         obj.properties.insert(name.into(), Property::accessor(Some(get.clone()), None));
     }
 }
@@ -1149,7 +1152,6 @@ fn el_view(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let view = match name {
-        "style" => make_css_style_declaration(vm, node_id),
         "classList" => {
             let value = vm.current_this.get_property("__dom_prop_className");
             let class = match value {
@@ -1879,6 +1881,9 @@ fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     // Update cached properties on `this`.
+    if name.eq_ignore_ascii_case("style") {
+        inline_style::refresh(&vm.current_this, &value);
+    }
     if name.eq_ignore_ascii_case("class") {
         cache_class(&vm.current_this, &JsValue::String(value.clone()));
     }
@@ -2224,7 +2229,7 @@ fn iframe_doc_import_node(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn iframe_element_get_bounding_client_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     live_frame::refresh_bounds(vm);
     // Detached nodes have no layout box. Honor explicit pixel sizes.
-    let dimension = |name| vm.current_this.get_property("style").get_property(name)
+    let dimension = |name| inline_style::cached(&vm.current_this).get_property(name)
         .to_js_string().trim_end_matches("px").parse::<f64>().unwrap_or(0.0).max(0.0);
     let size = |name, fallback| match vm.current_this.get_property(name) {
         JsValue::Number(n) => n,
@@ -2256,7 +2261,7 @@ fn iframe_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn iframe_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let style = target.get_property("style");
+    let style = inline_style::cached(&target);
     if style.is_undefined() || style.is_null() {
         let style = make_css_style_declaration(vm, -9999);
         if !target.get_property("__childNode").is_undefined() {
@@ -2682,7 +2687,9 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let old = super::live_attribute(vm, nid, &name);
-    if name.eq_ignore_ascii_case("class") {
+    if name.eq_ignore_ascii_case("style") {
+        inline_style::refresh(&vm.current_this, "");
+    } else if name.eq_ignore_ascii_case("class") {
         cache_class(&vm.current_this, &JsValue::Null);
     } else if name.eq_ignore_ascii_case("id") {
         name.make_ascii_lowercase();
@@ -3834,11 +3841,7 @@ fn el_set_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     // Updating the view must not queue the mutation a second time.
-    let mut view = vm.current_this.get_property("style");
-    if view.is_undefined() {
-        view = make_css_style_declaration(vm, nid);
-        vm.current_this.set_hidden_property("style".into(), view.clone());
-    }
+    let view = inline_style::get(vm, &[]);
     view.set_hidden_property(prop, JsValue::String(val));
     JsValue::Undefined
 }
@@ -3869,7 +3872,7 @@ pub(super) fn measure_element_text(el:&JsValue, text:&str) -> (f64,f64) {
     let mut size = None;
     let mut family = String::new();
     for _ in 0..64 {
-        let style = node.get_property("style");
+        let style = inline_style::cached(&node);
         if size.is_none() {
             if let JsValue::String(value) = style.get_property("fontSize") {
                 size = value.trim().trim_end_matches("px").parse::<i32>().ok();
@@ -4637,7 +4640,7 @@ fn el_animate(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let (duration_ms, delay_ms, iterations, fill_forwards) = parse_animation_options(args.get(1));
-    let style = vm.current_this.get_property("style");
+    let style = inline_style::cached(&vm.current_this);
     let current_opacity = match style.get_property("opacity") {
         JsValue::Number(n) => Some(n as f32),
         JsValue::String(s) => s.parse::<f32>().ok(),
@@ -4915,8 +4918,7 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
     // `__nodeId` so native methods can find the element.
     sobj.set(String::from("__nodeId"), JsValue::Number(node_id as f64));
 
-    // cssText
-    sobj.set(String::from("cssText"), JsValue::String(String::new()));
+    inline_style::install_text(&mut sobj);
     // length
     sobj.set(String::from("length"), JsValue::Number(0.0));
     // Common CSSOM properties return an empty string on inline style objects

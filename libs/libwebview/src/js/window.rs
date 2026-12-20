@@ -1616,7 +1616,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut obj = JsObject::new();
 
     // Copy all properties from the element's inline style object.
-    let style = el.get_property("style");
+    let style = super::element::inline_style::cached(&el);
     if let JsValue::Object(ref s) = style {
         let s_borrowed = s.borrow();
         for (key, prop) in &s_borrowed.properties {

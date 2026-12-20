@@ -15,7 +15,7 @@ fn parse_declaration_list_ast(input: &str) -> Vec<CssDeclarationAst> {
 
 /// Share the CSS scanner with CSSOM updates. A semicolon inside quoted
 /// text or a data URL does not end a declaration.
-fn visit_declarations(input: &str, mut visit: impl FnMut(&str, &str)) {
+pub(crate) fn visit_declarations(input: &str, mut visit: impl FnMut(&str, &str)) {
     let bytes = input.as_bytes();
     let mut i = 0usize;
 
