@@ -30,6 +30,7 @@ static Hr dw_gdi_layout(Object *factory, const uint16_t *text, unsigned n, DwFor
     for (unsigned i = sizeof(Object); i < sizeof *l; ++i) ((uint8_t *)l)[i] = ((uint8_t *)f)[i];
     for (unsigned i = 0; i < base; ++i) l->names[i] = f->names[i];
     for (unsigned i = 0; i < n; ++i) l->names[base + i] = text[i];
+    if (l->sign) ((unsigned (*)(Object *))l->sign->methods[1])(l->sign);
     l->width = width;
     l->height = height;
     l->length = n;
@@ -106,13 +107,73 @@ static Hr dw_measure_layout(DwFormat *l, DwMetrics *out, unsigned *natural) {
     *out = (DwMetrics){x,y,w,w,h,l->width,l->height,1,lines};
     return 0;
 }
+// The presentation copy may replace a suffix by an ellipsis. Keep original
+// text offsets for line metrics, cluster queries and subsequent reflow.
+static const void *const dw_inline_methods[7];
+static unsigned dw_cluster(const uint16_t *, unsigned, unsigned *);
+static Hr dw_trim_line(DwFormat *l, DwFormat **copy) {
+    *copy = NULL;
+    if (l->wrap != 1 || !l->trim.granularity || !l->length || l->trim.delimiter ||
+        !l->sign || l->sign->methods != dw_inline_methods) return 0;
+    const uint16_t *text = dw_string(l);
+    for (unsigned i = 0; i < l->length; ++i)
+        if (text[i] == 10 || text[i] == 13) return 0;
+    DwRequest r;
+    Hr hr = dw_measure(l, text, l->length, 0, &r);
+    if (hr || r.measured <= l->width * l->scale) return hr;
+    DwFormat *t;
+    hr = dw_gdi_layout(NULL, text, l->length, l, l->width, l->height, l->scale, NULL, 0, &t);
+    if (hr) return hr;
+    uint16_t *s = t->names + t->family_len + t->locale_len + 2;
+    unsigned *breaks = HeapAlloc(GetProcessHeap(), 0, sizeof(unsigned) * (t->length + 1));
+    if (!breaks) { dw_format_release(t); return NO_MEMORY; }
+    unsigned n = 1;
+    breaks[0] = 0;
+    for (unsigned i = 0; i < t->length;) {
+        unsigned cp;
+        i += dw_cluster(text + i, t->length - i, &cp);
+        if (i < t->length && (t->trim.granularity == 1 || text[i] == 32 || text[i] == 9))
+            breaks[n++] = i;
+    }
+    unsigned lo = 0, hi = n;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        unsigned stop = breaks[mid];
+        s[stop] = 0x2026;
+        hr = dw_measure(t, s, stop + 1, 0, &r);
+        s[stop] = text[stop];
+        if (hr) break;
+        if (r.measured <= l->width * l->scale) lo = mid + 1;
+        else hi = mid;
+    }
+    unsigned end = lo ? breaks[lo - 1] : 0;
+    HeapFree(GetProcessHeap(), 0, breaks);
+    if (hr) { dw_format_release(t); return hr; }
+    while (end && (s[end - 1] == 32 || s[end - 1] == 9)) --end;
+    t->trim.granularity = 0;
+    t->length = end + 1;
+    s[end] = 0x2026;
+    s[end + 1] = 0;
+    *copy = t;
+    return 0;
+}
 static Hr dw_metrics(DwFormat *l, DwMetrics *out) {
-    return dw_measure_layout(l, out, NULL);
+    DwFormat *copy;
+    Hr hr = dw_trim_line(l, &copy);
+    if (hr) return hr;
+    hr = dw_measure_layout(copy ? copy : l, out, NULL);
+    if (copy) dw_format_release(copy);
+    return hr;
 }
 static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
     if (!count) return POINTER;
     DwMetrics m;
-    Hr hr = dw_metrics(l, &m);
+    DwFormat *copy;
+    Hr hr = dw_trim_line(l, &copy);
+    if (hr) return hr;
+    int trimmed = copy != NULL;
+    hr = dw_measure_layout(copy ? copy : l, &m, NULL);
+    if (copy) dw_format_release(copy);
     if (hr) return hr;
     *count = m.lines;
     if (cap < *count) return 0x8007007a;
@@ -151,11 +212,51 @@ static Hr dw_lines(DwFormat *l, DwLine *lines, unsigned cap, unsigned *count) {
         if (visible > begin && s[visible - 1] == '\r') --visible;
         unsigned newline = end - visible;
         while (visible > begin && (s[visible - 1] == ' ' || s[visible - 1] == '\t')) --visible;
-        lines[i] = (DwLine){end - begin, end - visible, newline, height, baseline, 0};
+        lines[i] = (DwLine){end - begin, end - visible, newline, height, baseline, trimmed};
         begin = end;
     }
     if (starts) HeapFree(GetProcessHeap(), 0, starts);
     return 0;
+}
+// Cluster offsets count UTF-16 code units. A surrogate pair, a CRLF and
+// combining accents must not become separate break opportunities.
+typedef struct { float width; uint16_t length, flags; } DwCluster;
+static unsigned dw_cluster(const uint16_t *s, unsigned n, unsigned *code) {
+    unsigned cp = s[0], units = 1;
+    if (cp >= 0xd800 && cp <= 0xdbff && n > 1 && s[1] >= 0xdc00 && s[1] <= 0xdfff) {
+        cp = 0x10000 + (cp - 0xd800) * 1024 + s[1] - 0xdc00;
+        ++units;
+    }
+    *code = cp;
+    if (cp == 13 && n > 1 && s[1] == 10) return 2;
+    if (cp >= 32) {
+        while (units < n && ((s[units] >= 0x300 && s[units] <= 0x36f) ||
+               (s[units] >= 0xfe00 && s[units] <= 0xfe0f))) ++units;
+    }
+    return units;
+}
+static Hr dw_clusters(DwFormat *l, DwCluster *out, unsigned cap, unsigned *count) {
+    if (!count || (!out && cap)) return POINTER;
+    unsigned total = 0;
+    const uint16_t *s = dw_string(l);
+    for (unsigned i = 0; i < l->length;) {
+        unsigned cp;
+        unsigned len = dw_cluster(s + i, l->length - i, &cp);
+        i += len;
+        if (total < cap) {
+            unsigned newline = cp == 10 || cp == 13 || cp == 0x2028 || cp == 0x2029;
+            unsigned space = cp == 32 || cp == 9 || cp == 0xa0 || cp == 0x3000;
+            unsigned soft = cp == 0xad;
+            unsigned wrap = i == l->length || newline || soft || (space && cp != 0xa0) || cp == '-';
+            unsigned rtl = cp >= 0x590 && cp <= 0x8ff;
+            float w = newline || soft ? 0 : cp == 9 ? l->tab :
+                dw_glyphs[dw_glyph_index(cp)].width * l->size / 2048;
+            out[total] = (DwCluster){w, len, wrap | space << 1 | newline << 2 | soft << 3 | rtl << 4};
+        }
+        ++total;
+    }
+    *count = total;
+    return cap < total ? 0x8007007a : 0;
 }
 #define DW_X dw_unsupported
 static const void *const dw_layout[] = {
@@ -163,7 +264,7 @@ static const void *const dw_layout[] = {
     DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X,
     dw_get_width, dw_get_height,
     DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X,
-    DW_X, dw_lines, dw_metrics, DW_X, DW_X, dw_min_width, DW_X, DW_X, DW_X
+    DW_X, dw_lines, dw_metrics, DW_X, dw_clusters, dw_min_width, DW_X, DW_X, DW_X
 };
 #undef DW_X
 
@@ -255,7 +356,13 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
 static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
     GFX_COUNT(GS_DWRITE_LAYOUT);
     LOCK(t->base.owner);
-    dw_draw_locked(t, origin, l, b, flags);
+    DwFormat *copy = NULL;
+    if (l && l->base.methods == dw_layout) {
+        Hr hr = dw_trim_line(l, &copy);
+        if (hr) { fail(t, hr); return; }
+    }
+    dw_draw_locked(t, origin, copy ? copy : l, b, flags);
+    if (copy) dw_format_release(copy);
 }
 
 typedef struct {
@@ -409,5 +516,5 @@ static void dw_draw_text(Target *t, const uint16_t *text, unsigned n, DwFormat *
                           drawing_dpi(t).y/96, NULL, mode != 1, &layout);
     if (hr) { fail(t, hr); return; }
     dw_draw_layout(t, (Point){rect->l, rect->t}, layout, b, flags);
-    release(&layout->base);
+    dw_format_release(layout);
 }

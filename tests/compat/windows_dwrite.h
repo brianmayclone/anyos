@@ -242,6 +242,34 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     const uint16_t hard_text[] = {0xd83d, 0xde00, ' ', '\r', '\n', 'A', '\n', 'B'};
     if (D2_FN(f, 18, unsigned, const void *, unsigned, D2Object *, float, float, D2Object **)
             (f, hard_text, 8, fmt, 200.f, 100.f, &hard)) return 0;
+    struct { float width; uint16_t length, flags; } clusters[6];
+    if (D2_FN(hard,62,unsigned,void *,unsigned,unsigned *)(hard,NULL,0,&count) != 0x8007007a ||
+        count != 6 || D2_FN(hard,62,unsigned,void *,unsigned,unsigned *)(hard,clusters,6,&count) ||
+        clusters[0].length != 2 || clusters[1].flags != 3 || clusters[2].length != 2 ||
+        !(clusters[2].flags & 4) || clusters[2].width || !(clusters[3].width > 0)) return 0;
+    D2Object *ellipsis, *returned;
+    unsigned trim_opts[] = {1,0,0}, saved[3], conditions[2];
+    struct { float width, height, baseline; int sideways; } em;
+    if (D2_FN(f,20,unsigned,D2Object *,D2Object **)(f,fmt,&ellipsis) || !ellipsis ||
+        D2_FN(ellipsis,4,unsigned,void *)(ellipsis,&em) || !(em.width > 0) ||
+        !(em.height > em.baseline && em.baseline > 0) ||
+        D2_FN(ellipsis,6,unsigned,unsigned *,unsigned *)(ellipsis,conditions,conditions+1) ||
+        conditions[0] != 0 || conditions[1] != 0 ||
+        D2_FN(hard,9,unsigned,void *,D2Object *)(hard,trim_opts,ellipsis) || D2_DROP(ellipsis) != 1 ||
+        D2_FN(hard,17,unsigned,void *,D2Object **)(hard,saved,&returned) ||
+        returned != ellipsis || saved[0] != 1 || D2_DROP(returned) != 1 ||
+        D2_FN(hard,9,unsigned,void *,D2Object *)(hard,trim_opts,NULL)) return 0;
+    D2Object *short_line;
+    if (D2_FN(f,18,unsigned,const void *,unsigned,D2Object *,float,float,D2Object **)
+            (f,L"Unicode \u20ac label",15,fmt,50.f,50.f,&short_line) ||
+        D2_FN(short_line,5,unsigned,unsigned)(short_line,1) ||
+        D2_FN(f,20,unsigned,D2Object *,D2Object **)(f,fmt,&ellipsis) ||
+        D2_FN(short_line,9,unsigned,void *,D2Object *)(short_line,trim_opts,ellipsis) || D2_DROP(ellipsis) != 1 ||
+        D2_FN(short_line,59,unsigned,void *,unsigned,unsigned *)(short_line,&line,1,&count) ||
+        count != 1 || !line.trimmed || line.length != 15 ||
+        D2_FN(short_line,28,unsigned,float)(short_line,500.f) ||
+        D2_FN(short_line,59,unsigned,void *,unsigned,unsigned *)(short_line,&line,1,&count) ||
+        line.trimmed || D2_DROP(short_line)) return 0;
     uint16_t text[] = {'T','e','s','t',' ','M','a','i','l'};
     if (D2_FN(f, 19, unsigned, void *, unsigned, D2Object *, float, float, float, void *, int, D2Object **)
             (f, text, 9, fmt, 200.f, 100.f, 1.f, NULL, 0, &l) ||

@@ -41,6 +41,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
+    println!("cargo:rerun-if-changed=dwrite_inline.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=dwrite_face.h");
