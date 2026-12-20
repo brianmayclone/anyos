@@ -21,6 +21,7 @@ imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow Get
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject
 extra=()
 if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi
+if [[ ${2:-} == --caps-lock ]]; then extra+=(-DTEST_KEYBOARD -DTEST_CAPS_LOCK); fi
 clang "${extra[@]}" --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_child_paint.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \

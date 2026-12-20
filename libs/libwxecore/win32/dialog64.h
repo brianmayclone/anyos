@@ -121,7 +121,7 @@ static int disabled_target(uintptr_t h) {
 
 short WIN(GetKeyState, 4) GetKeyState(int vk) {
     if ((unsigned)vk >= 256) return 0;
-    if (vk == 1 || vk == 2 || (vk >= 0x10 && vk <= 0x12))
+    if (vk == 1 || vk == 2 || (vk >= 0x10 && vk <= 0x12) || vk == 0x14)
         return WxeGetKeyState(vk);
     enter();
     unsigned slot = queue_slot(me());
@@ -137,8 +137,8 @@ int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
     if (slot < THREADS) __builtin_memcpy(state, queue_keys[slot], 256);
     else __builtin_memset(state, 0, 256);
     leave();
-    // Mouse buttons and aggregate modifiers come from the native queue.
-    static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12};
+    // Buttons, aggregate modifiers and Caps Lock come from the native host.
+    static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12, 0x14};
     for (unsigned i = 0; i < sizeof keys; ++i) {
         short value = GetKeyState(keys[i]);
         state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);

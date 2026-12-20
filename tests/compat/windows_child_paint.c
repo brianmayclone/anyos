@@ -59,6 +59,18 @@ static int key_is_down(int down) {
     return GetKeyboardState(keys) && keys['A'] == (down ? 0x80 : 0) &&
            (GetKeyState('A') < 0) == down;
 }
+#ifdef TEST_CAPS_LOCK
+// Toggle Caps Lock twice before sending the two normal A keystrokes.
+static void wait_caps(int expected) {
+    for (U i = 0; i < 400; ++i) {
+        unsigned char keys[256];
+        if (GetKeyboardState(keys) && keys[0x14] == expected &&
+            (GetKeyState(0x14) & 1) == expected) return;
+        Sleep(20);
+    }
+    ExitProcess(36 + expected);
+}
+#endif
 // Send a single A key after the green child appears. The native key
 // and translated character must stay with the moved window. Send A again
 // after it is destroyed to verify routing returns to the root.
@@ -259,6 +271,10 @@ void mainCRTStartup(void) {
     if (!dc || !green || !FillRect(dc, parent_rect, green) || !DeleteObject(green) ||
         !ReleaseDC(replacement, dc)) ExitProcess(27);
 #ifdef TEST_KEYBOARD
+#ifdef TEST_CAPS_LOCK
+    wait_caps(1);
+    wait_caps(0);
+#endif
     key_probe(replacement);
 #else
     Sleep(2000);
