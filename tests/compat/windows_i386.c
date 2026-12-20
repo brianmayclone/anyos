@@ -2192,8 +2192,14 @@ int mainCRTStartup(void) {
     line[n++] = ' ';
     line[n++] = 'c';
     line[n] = 0;
-    if (!CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, si, pi) || !pi[2] || pi[2] == GetCurrentProcessId())
+    // Current PE32 standard slots are valid with inheritance disabled.
+    // FORCEOFFFEEDBACK and SW_SHOWNORMAL need no startup cursor or UI change.
+    si[11] = 0x181;
+    si[12] = 1;
+    for (unsigned i = 0; i < 3; ++i) si[14+i] = GetStdHandle(-10 - (int)i);
+    if (!CreateProcessW(0, line, 0, 0, 0, 0x400, 0, 0, si, pi) || !pi[2] || pi[2] == GetCurrentProcessId())
         return 20;
+    for (unsigned i = 11; i < 17; ++i) si[i] = 0;
     u32 child_session;
     if (!ProcessIdToSessionId(pi[2], &child_session) || child_session != session)
         return 20;
@@ -2234,6 +2240,8 @@ int mainCRTStartup(void) {
     si[11] = 0x100;
     si[15] = si[16] = wr;
     line[n - 1] = 'p';
+    if (CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, si, pi) || GetLastError() != 50)
+        return 39;
     if (CreateProcessW(L"missing-test-child.exe", line, 0, 0, 1, 0, 0, 0, si, pi))
         return 39;
     if (!CreateProcessW(0, line, 0, 0, 1, 0x08000020, 0, 0, si, pi) || !CloseHandle(wr))

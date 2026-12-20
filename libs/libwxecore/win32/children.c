@@ -152,7 +152,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     // WXE opens windows in their normal state. STARTF_USESHOWWINDOW
     // with SW_SHOWNORMAL requests exactly that, without inheriting any
     // handles. Keep rejecting hidden, minimized and maximized startup.
-    const u32 use_show = 0x1, use_std = 0x100;
+    // WXE never starts a busy cursor, matching STARTF_FORCEOFFFEEDBACK.
+    const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
     u32 allowed = 0x08000020u | unicode_environment;
 #ifdef _M_IX86
@@ -160,7 +161,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
 #endif
     if (pa || ta || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
-        (startup->flags & ~(use_show | use_std)) ||
+        (startup->flags & ~(use_show | no_feedback | use_std)) ||
         ((startup->flags & use_show) && startup->show != 1)) {
         SetLastError(50);
         return 0;
@@ -179,9 +180,15 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     if (startup->flags & use_std) {
         for (u32 i = 0; i < 3; ++i) {
             uintptr_t value = startup->standard[i];
-            // Explicitly selecting all three unchanged console pseudo-handles
-            // requires no descriptor inheritance. Reject redirection otherwise.
-            if (!inherit && value != (uintptr_t)-10 - i) {
+            // GetStartupInfoW uses slots 0..2 on PE32 and console pseudo-
+            // handles on Win64. Neither needs descriptor inheritance when
+            // unchanged. Never pass a redirected handle without inheritance.
+#ifdef _M_IX86
+            uintptr_t standard = i;
+#else
+            uintptr_t standard = (uintptr_t)-10 - i;
+#endif
+            if (!inherit && value != standard) {
                 SetLastError(50);
                 return 0;
             }
