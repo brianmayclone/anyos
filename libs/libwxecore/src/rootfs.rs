@@ -9,6 +9,7 @@ kernelbase.dll
 kernel32.dll
 msvcrt.dll
 ucrtbase.dll
+api-ms-win-crt-multibyte-l1-1-0.dll
 vcruntime140.dll
 advapi32.dll
 shell32.dll
@@ -421,6 +422,18 @@ ucrtbase.dll!_beginthreadex=win32:thread:create
 ucrtbase.dll!_endthreadex=win32:thread:exit
 ucrtbase.dll!wcscat=crt:leaf
 ucrtbase.dll!strlen=crt:leaf
+ucrtbase.dll!_mbschr=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbschr
+ucrtbase.dll!_mbspbrk=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbspbrk
+ucrtbase.dll!_mbsnbcpy=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcpy
+ucrtbase.dll!_mbsnbcmp=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcmp
+ucrtbase.dll!_setmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_setmbcp
+ucrtbase.dll!_getmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_getmbcp
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbschr=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbschr
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbspbrk=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbspbrk
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbsnbcpy=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcpy
+api-ms-win-crt-multibyte-l1-1-0.dll!_mbsnbcmp=forward:api-ms-win-crt-locale-l1-1-0.dll!_mbsnbcmp
+api-ms-win-crt-multibyte-l1-1-0.dll!_setmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_setmbcp
+api-ms-win-crt-multibyte-l1-1-0.dll!_getmbcp=forward:api-ms-win-crt-locale-l1-1-0.dll!_getmbcp
 ucrtbase.dll!strncpy=crt:leaf
 ucrtbase.dll!strncmp=crt:leaf
 ucrtbase.dll!wcslen=crt:leaf
@@ -2607,8 +2620,8 @@ gdi32.dll!SetBkColor=forward:wxegdi.dll!SetBkColor
 gdi32.dll!SetBkMode=forward:wxegdi.dll!SetBkMode
 gdi32.dll!TextOutA=forward:wxegdi.dll!TextOutA
 gdi32.dll!TextOutW=forward:wxegdi.dll!TextOutW
-gdi32.dll!ExtTextOutA=anyui:gdi:text:ext-out-a
-gdi32.dll!ExtTextOutW=anyui:gdi:text:ext-out-w
+gdi32.dll!ExtTextOutA=forward:wxegdi.dll!ExtTextOutA
+gdi32.dll!ExtTextOutW=forward:wxegdi.dll!ExtTextOutW
 gdi32.dll!GetTextExtentPoint32A=forward:wxegdi.dll!GetTextExtentPoint32A
 gdi32.dll!GetTextExtentPoint32W=forward:wxegdi.dll!GetTextExtentPoint32W
 gdi32.dll!CreateFontIndirectA=forward:wxegdi.dll!CreateFontIndirectA
@@ -2735,6 +2748,7 @@ const BASE_DLLS: &[&str] = &[
     "riched20.dll",
     "comdlg32.dll",
     "api-ms-win-crt-locale-l1-1-0.dll",
+    "api-ms-win-crt-multibyte-l1-1-0.dll",
     "api-ms-win-crt-heap-l1-1-0.dll",
     "secur32.dll",
     "d2d1.dll",

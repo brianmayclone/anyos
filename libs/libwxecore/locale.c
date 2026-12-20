@@ -264,3 +264,83 @@ EXPORT const struct conventions *localeconv(void) {
     if (!money && __atomic_load_n(&unsigned_char_mode, __ATOMIC_ACQUIRE)) money = 2;
     return data + ((snapshot >> NUMERIC) & 1) + 2 * money;
 }
+
+// In the single-byte C and Western code pages, every byte is one character.
+// With UTF-8 selected, search only on character boundaries and never copy
+// the partial prefix of a character at a byte limit.
+static size_t mb_width(const unsigned char *s, size_t limit, int utf8) {
+    if (!limit || !*s) return 0;
+    if (!utf8 || *s < 0xc2 || *s > 0xf4) return 1;
+    size_t width = *s < 0xe0 ? 2 : *s < 0xf0 ? 3 : 4;
+    for (size_t i = 1; i < width; ++i) {
+        if (i == limit) return 0;
+        if ((s[i] & 0xc0) != 0x80) return 1;
+    }
+    return width;
+}
+
+static unsigned mb_packed(const unsigned char *s, size_t n) {
+    unsigned code = 0;
+    for (size_t i = 0; i < n; ++i) code = (code << 8) | s[i];
+    return code;
+}
+
+EXPORT unsigned char *_mbschr(const unsigned char *s, unsigned code) {
+    if (!s) return NULL;
+    int utf8 = _getmbcp() == 65001;
+    while (*s) {
+        size_t n = mb_width(s, SIZE_MAX, utf8);
+        if (mb_packed(s, n) == code) return (unsigned char *)s;
+        s += n;
+    }
+    return code ? NULL : (unsigned char *)s;
+}
+
+EXPORT unsigned char *_mbspbrk(const unsigned char *s, const unsigned char *set) {
+    if (!s || !set) return NULL;
+    int utf8 = _getmbcp() == 65001;
+    while (*s) {
+        size_t n = mb_width(s, SIZE_MAX, utf8);
+        unsigned value = mb_packed(s, n);
+        for (const unsigned char *p = set; *p;) {
+            size_t width = mb_width(p, SIZE_MAX, utf8);
+            if (mb_packed(p, width) == value) return (unsigned char *)s;
+            p += width;
+        }
+        s += n;
+    }
+    return NULL;
+}
+
+EXPORT int _mbsnbcmp(const unsigned char *a, const unsigned char *b, size_t count) {
+    if (!count) return 0;
+    if (!a || !b) return 0x7fffffff;
+    int utf8 = _getmbcp() == 65001;
+    while (count) {
+        size_t x = mb_width(a, count, utf8), y = mb_width(b, count, utf8);
+        if (!x || !y) return (x != 0) - (y != 0);
+        unsigned left = mb_packed(a, x), right = mb_packed(b, y);
+        if (left != right) return left < right ? -1 : 1;
+        a += x;
+        b += y;
+        count -= x;
+    }
+    return 0;
+}
+
+EXPORT unsigned char *_mbsnbcpy(unsigned char *dst, const unsigned char *s, size_t count) {
+    if (!count) return dst;
+    if (!dst || !s) return NULL;
+    int utf8 = _getmbcp() == 65001;
+    size_t i = 0;
+    while (i < count && s[i]) {
+        size_t n = mb_width(s + i, count - i, utf8);
+        if (!n) break;
+        for (size_t j = 0; j < n; ++j) {
+            dst[i] = s[i];
+            ++i;
+        }
+    }
+    while (i < count) dst[i++] = 0;
+    return dst;
+}

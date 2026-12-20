@@ -412,6 +412,22 @@ void mainCRTStartup(void) {
       (unsigned char)narrow_buf[1] != 0xce || (unsigned char)narrow_buf[2] != 0xa9 ||
       narrow_buf[3] != '!')
     ExitProcess(605);
+  HANDLE mb = LoadLibraryA("api-ms-win-crt-multibyte-l1-1-0.dll");
+  int (*setcp)(int) = GetProcAddress(mb, "_setmbcp");
+  char *(*findmb)(const char *, unsigned) = GetProcAddress(mb, "_mbschr");
+  char *(*anymb)(const char *, const char *) = GetProcAddress(mb, "_mbspbrk");
+  int (*cmpmb)(const char *, const char *, size_t) = GetProcAddress(mb, "_mbsnbcmp");
+  char *(*copymb)(char *, const char *, size_t) = GetProcAddress(mb, "_mbsnbcpy");
+  char bounded[4] = { '!', '!', '!', '!' };
+  const char *letters = "aΩz";
+  if (!mb || !setcp || !findmb || !anymb || !cmpmb || !copymb ||
+      setcp(1252) || findmb(letters, 0xa9) != letters + 2 ||
+      setcp(65001) || findmb(letters, 0xa9) || findmb(letters, 0) != letters + 4 ||
+      anymb(letters, "zΩ") != letters + 1 || cmpmb(letters, "aΩx", 3) ||
+      cmpmb(letters, "aΩx", 4) <= 0 ||
+      copymb(bounded, letters, 2) != bounded || bounded[0] != 'a' || bounded[1] ||
+      bounded[2] != '!' || setcp(0))
+    ExitProcess(606);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
