@@ -7070,6 +7070,31 @@ mod tests {
     }
 
     #[test]
+    fn block_textarea_keeps_resolved_width() {
+        let mut view = WebView::new_headless(900, 547);
+        view.set_html_no_js(r#"<style>
+            section {width:420px}
+            textarea {display:block; box-sizing:border-box; padding:4px; border:2px solid teal}
+            #fill {width:100%}
+            #part {width:calc(50% - 10px)}
+            #bound {width:100%; max-width:320px}
+            #grow {flex:1; min-width:0}
+        </style><body><section>
+          <textarea id=fill name=q rows=1></textarea>
+          <textarea id=part></textarea>
+          <textarea id=bound></textarea>
+          <div style="display:flex"><textarea id=grow></textarea><div style="width:60px"></div></div>
+        </section></body>"#);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let root = view.layout_root_ref().unwrap();
+        for (id, width) in [("fill", 420), ("part", 200), ("bound", 320), ("grow", 360)] {
+            let bx = find_layout_box_by_node(root, find_node_by_id(dom, id)).unwrap();
+            assert_eq!(bx.width, width, "{id}");
+        }
+    }
+
+    #[test]
     fn search_textarea_is_single_line_submit_control() {
         let mut wv = WebView::new(800, 600);
         wv.set_url("https://www.google.de/");

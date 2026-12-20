@@ -487,6 +487,24 @@ pub(super) fn build_block_internal(
         None
     };
 
+    // A textarea's column count supplies only its intrinsic auto width.
+    // Resolve it before min/max constraints and flex sizing, just like CSS widths.
+    let explicit_w = explicit_w.or_else(|| {
+        if tag != Some(Tag::Textarea) {
+            return None;
+        }
+        let cols = dom.attr(node_id, "cols")
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(20);
+        let edges = if is_border_box {
+            bx.padding.left + bx.padding.right + horizontal_border
+        } else {
+            0
+        };
+        Some((cols.min(65535) * 8).max(80) + edges)
+    });
+
     // Compute outer-box width.
     if let Some(w) = explicit_w {
         // Intrinsic widths are already full outer widths (content + padding + border).
@@ -1073,25 +1091,15 @@ pub(super) fn build_block_internal(
         return bx;
     }
     if tag == Some(Tag::Textarea) {
-        let cols = dom
-            .attr(node_id, "cols")
-            .and_then(|s| s.parse::<i32>().ok())
-            .unwrap_or(20);
         let rows = dom
             .attr(node_id, "rows")
             .and_then(|s| s.parse::<i32>().ok())
             .unwrap_or(2);
-        let ta_w = if let Some(w) = style.width {
-            w
-        } else {
-            (cols * 8).max(80)
-        };
         let ta_h = if let Some(h) = style.height {
             h
         } else {
             (rows * 18).max(28)
         };
-        bx.width = ta_w + bx.padding.left + bx.padding.right + horizontal_border;
         bx.height = ta_h + bx.padding.top + bx.padding.bottom + vertical_border;
         bx.form_placeholder = dom.attr(node_id, "placeholder").map(String::from);
         bx.form_value = dom.attr(node_id, "value").map(String::from).or_else(|| {
