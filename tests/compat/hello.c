@@ -180,6 +180,17 @@ void mainCRTStartup(void) {
       region[1] != (uintptr_t)module(0) || wide_length(L"test") != 4)
     ExitProcess(2302);
 
+  HANDLE filesystem = LoadLibraryA("api-ms-win-crt-filesystem-l1-1-0.dll");
+  int (*wstat64)(const Unit *, void *) = GetProcAddress(filesystem, "_wstat64");
+  uint64_t metadata[8];
+  metadata[7] = 1234;
+  if (!wstat64 || wstat64(L"C:\\Windows\\System32", metadata) ||
+      (metadata[0] >> 48 & 0xf000) != 0x4000 || metadata[3] ||
+      wstat64(L"C:\\Windows\\System32\\kernel32.dll", metadata) ||
+      (metadata[0] >> 48 & 0xf000) != 0x8000 || !metadata[3] || metadata[7] != 1234 ||
+      wstat64(L"C:\\Windows\\Temp\\WXE.absent", metadata) != -1 || *_errno() != 2)
+    ExitProcess(2303);
+
   DWORD fmt = RegisterClipboardFormatW(L"AnyOS");
   if (fmt < 0xc000 || fmt > 0xffff || RegisterClipboardFormatW(L"anyos") != fmt ||
       GetClipboardFormatNameW(fmt, wide, 4) != 3 || wide[0] != 'A' || wide[3] ||

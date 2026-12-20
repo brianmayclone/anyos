@@ -611,6 +611,8 @@ static const u16 *system_text(u32 id) {
     switch (id) {
     case 0:
         return L"The operation completed successfully.\r\n";
+    case 1:
+        return L"Incorrect function.\r\n";
     case 2:
         return L"The system cannot find the file specified.\r\n";
     case 3:
@@ -643,6 +645,8 @@ static const u16 *system_text(u32 id) {
         return L"The specified procedure could not be found.\r\n";
     case 259:
         return L"No more data is available.\r\n";
+    case 317:
+        return L"The system cannot find the message text.\r\n";
     case 995:
         return L"The I/O operation has been aborted.\r\n";
     case 1223:

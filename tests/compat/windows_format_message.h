@@ -18,6 +18,11 @@ static int test_format_message(uintptr_t loaded) {
         FormatMessageW(0x1000, 0, 5, 0, line, 19, 0) || GetLastError() != 122 ||
         FormatMessageW(0x1000, 0, 0xdead, 0, line, 48, 0) || GetLastError() != 317)
         return 0;
+    // A caller reporting a failed lookup must be able to describe 317 itself.
+    if (!FormatMessageW(0x1000, 0, GetLastError(), 0, line, 48, 0) ||
+        FormatMessageW(0x1000, 0, 1, 0, line, 48, 0) != 21 ||
+        line[0] != 'I' || line[19] != '\r' || line[20] != '\n' || line[21])
+        return 0;
     if (FormatMessageW(0x2400, L"%1!04X! %2%%%n%0end", 0, 0, line, 48, args) != 10 ||
         line[0] != '0' || line[3] != 'A' || line[5] != 'o' || line[7] != '%' ||
         line[9] != '\n' || line[10] || FormatMessageW(0x400, L"%2", 0, 0, line, 48, &va) != 2 ||

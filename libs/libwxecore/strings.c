@@ -733,3 +733,59 @@ EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
         sift(p, 0, count, width, cmp);
     }
 }
+
+#ifndef _M_IX86
+IMPORT int GetFileAttributesExW(const Unit *, unsigned, void *);
+
+// Win64 CRT _stat64. WIN32_FILE_ATTRIBUTE_DATA uses DWORD alignment for
+// FILETIME values and stores the length high word before the low word.
+typedef struct {
+    uint32_t drive;
+    uint16_t ino, mode, links, uid, gid, reserved;
+    uint32_t rdev, pad;
+    int64_t size, accessed, modified, created;
+} Stat64;
+_Static_assert(sizeof(Stat64) == 56 && offsetof(Stat64, size) == 24, "_stat64 ABI");
+
+static int64_t unix_seconds(const unsigned *words) {
+    uint64_t ticks = ((uint64_t)words[1] << 32) | words[0];
+    return ticks ? (int64_t)(ticks / 10000000) - INT64_C(11644473600) : 0;
+}
+
+EXPORT int _wstat64(const Unit *path, Stat64 *out) {
+    if (!path || !out) {
+        *_errno() = 22;
+        return -1;
+    }
+    unsigned data[9];
+    if (!GetFileAttributesExW(path, 0, data)) {
+        *_errno() = GetLastError() == 5 ? 13 : 2;
+        return -1;
+    }
+    int directory = (data[0] & 16) != 0;
+    uint64_t size = ((uint64_t)data[7] << 32) | data[8];
+    if (!directory && size > INT64_MAX) {
+        *_errno() = 132; // EOVERFLOW
+        return -1;
+    }
+    unsigned mode = directory ? 0x4000 | 0111 : 0x8000;
+    if (!directory) {
+        const Unit *extension = NULL;
+        for (const Unit *p = path; *p; ++p)
+            if (*p == '.') extension = p + 1;
+        if (extension && (!_wcsnicmp(extension, L"exe", 4) || !_wcsnicmp(extension, L"com", 4) ||
+                          !_wcsnicmp(extension, L"bat", 4) || !_wcsnicmp(extension, L"cmd", 4)))
+            mode |= 0111;
+    }
+    mode |= 0444;
+    if (directory || !(data[0] & 1)) mode |= 0222;
+    int64_t modified = unix_seconds(data + 5);
+    int64_t accessed = unix_seconds(data + 3);
+    int64_t created = unix_seconds(data + 1);
+    // WXE exposes a single DOS drive C (zero-based index 2).
+    *out = (Stat64){2, 0, (uint16_t)mode, 1, 0, 0, 0, 2, 0,
+                    directory ? 0 : (int64_t)size, accessed ? accessed : modified,
+                    modified, created ? created : modified};
+    return 0;
+}
+#endif
