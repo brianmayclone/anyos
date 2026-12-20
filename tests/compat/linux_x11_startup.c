@@ -21,6 +21,14 @@ static int sync_display(xcb_connection_t *c) {
 static int connect_and_sync(void) {
     xcb_connection_t *c = xcb_connect(NULL, NULL);
     int status = sync_display(c);
+    // SDL resets the screensaver during active gameplay. Reject invalid
+    // modes with BadValue, and leave the display connection usable.
+    for (unsigned mode = 0; !status && mode <= 2; mode++) {
+        xcb_generic_error_t *e = xcb_request_check(c, xcb_force_screen_saver_checked(c, mode));
+        if (mode == 2 ? (!e || e->error_code != XCB_VALUE) : e != NULL)
+            status = 7;
+        free(e);
+    }
     xcb_disconnect(c);
     return status;
 }

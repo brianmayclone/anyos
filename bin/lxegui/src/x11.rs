@@ -1732,6 +1732,17 @@ impl Display {
                 }
                 self.dirty |= dest.mapped;
             }
+            // ForceScreenSaver targets this virtual display only. It has
+            // no idle timer or screensaver, so neither Reset nor Active
+            // affects the host session.
+            115 => {
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if b.len() != 4 {
+                    send(fd, &protocol::error(seq, 16, 115, 0))?;
+                } else if b[1] > 1 {
+                    send(fd, &protocol::error(seq, 2, 115, b[1] as u32))?;
+                }
+            }
             127 => {}
             op => {
                 anyos_std::println!("lxe gui: unsupported X11 request {}", op);
