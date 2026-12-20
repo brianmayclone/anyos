@@ -416,28 +416,33 @@ fn promise_reaction_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn promise_finally_fulfill_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let on_finally = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if on_finally.is_function() {
-        let _ = call_callback(vm, &on_finally, &[]);
-        if vm.last_exception.is_some() {
-            return JsValue::Undefined;
-        }
+fn finally_restore(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [rejected, value, ..] = args else { return JsValue::Undefined };
+    if matches!(rejected, JsValue::Bool(true)) {
+        make_rejected_promise(value.clone())
+    } else {
+        value.clone()
     }
-    value
 }
 
-fn promise_finally_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let on_finally = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let reason = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if on_finally.is_function() {
-        let _ = call_callback(vm, &on_finally, &[]);
-        if vm.last_exception.is_some() {
-            return JsValue::Undefined;
-        }
+fn finally_cleanup(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [callback, rejected, value, ..] = args else { return JsValue::Undefined };
+    let result = call_callback(vm, callback, &[]);
+    if vm.last_exception.is_some() {
+        return JsValue::Undefined;
     }
-    make_rejected_promise(reason)
+    // A successful cleanup restores the original value or reason. Leave the
+    // rejection handler absent so a failed cleanup replaces either outcome.
+    let cleanup = promise_resolve(vm, &[result]);
+    let restore = make_bound_native(
+        "__finally_restore__",
+        finally_restore,
+        vec![rejected.clone(), value.clone()],
+    );
+    let saved = core::mem::replace(&mut vm.current_this, cleanup);
+    let next = promise_then(vm, &[restore]);
+    vm.current_this = saved;
+    next
 }
 
 pub fn promise_catch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -448,51 +453,15 @@ pub fn promise_catch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub fn promise_finally(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let on_finally = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let promise = vm.current_this.clone();
-
-    if let JsValue::Object(obj) = &promise {
-        let (state, value, on_fulfilled, on_rejected) = {
-            let o = obj.borrow();
-            (
-                o.get("__state").to_js_string(),
-                o.get("__value"),
-                make_bound_native(
-                    "__promise_finally_fulfill__",
-                    promise_finally_fulfill_runner,
-                    vec![on_finally.clone()],
-                ),
-                make_bound_native(
-                    "__promise_finally_reject__",
-                    promise_finally_reject_runner,
-                    vec![on_finally.clone()],
-                ),
-            )
-        };
-        if state == "fulfilled" {
-            let result = vm.call_value(&on_fulfilled, &[value], JsValue::Undefined);
-            if let Some(exc) = vm.last_exception.take() {
-                return make_rejected_promise(exc);
-            }
-            return if is_internal_promise(&result) {
-                result
-            } else {
-                make_resolved_promise(result)
-            };
-        }
-        if state == "rejected" {
-            let result = vm.call_value(&on_rejected, &[value], JsValue::Undefined);
-            if let Some(exc) = vm.last_exception.take() {
-                return make_rejected_promise(exc);
-            }
-            return if is_internal_promise(&result) {
-                result
-            } else {
-                make_resolved_promise(result)
-            };
-        }
-        return promise_then(vm, &[on_fulfilled, on_rejected]);
+    if !on_finally.is_function() {
+        return promise_then(vm, &[]);
     }
-    promise
+    let cleanup = |rejected| make_bound_native(
+        "__promise_finally__",
+        finally_cleanup,
+        vec![on_finally.clone(), JsValue::Bool(rejected)],
+    );
+    promise_then(vm, &[cleanup(false), cleanup(true)])
 }
 
 // ═══════════════════════════════════════════════════════════

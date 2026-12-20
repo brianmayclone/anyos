@@ -1311,6 +1311,23 @@ mod tests {
     }
 
     #[test]
+    fn finally_waits_for_cleanup_before_forwarding_results() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = '', finish;
+            const cleanup = new Promise(r => finish = r);
+            Promise.resolve('a').finally(() => { trace += 'f'; return cleanup; })
+                .then(v => trace += v);
+            Promise.reject('b').finally(() => Promise.reject('c'))
+                .catch(reason => trace += reason);
+            trace += 'x';
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), "xfc");
+        engine.eval("finish()");
+        assert_eq!(engine.eval("trace").to_js_string(), "xfca");
+    }
+
+    #[test]
     fn omitted_promise_handlers_take_a_reaction_job() {
         let mut engine = JsEngine::new();
         engine.eval(r#"
