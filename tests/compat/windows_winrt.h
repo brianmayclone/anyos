@@ -198,6 +198,33 @@ static int test_winrt(void) {
             return 3301;
     }
     {
+        Header comp = {1, 33, {0, 0}, L"Windows.UI.Composition.Compositor"};
+        static const unsigned comp_id[] = {0xb403ca50, 0x4e837f8c, 0x45cc5f98, 0xd8360006};
+        static const unsigned brush_id[] = {0xab0d7608, 0x40e930c0, 0x0ab668b5, 0x46fbd16b};
+        static const unsigned unknown[] = {0, 0, 0xc0, 0x46000000};
+        typedef unsigned (*Query)(void *, const void *, void **);
+        typedef unsigned (*Brush)(void *, unsigned, void **);
+        typedef unsigned (*Color)(void *, unsigned *);
+        typedef unsigned (*SetColor)(void *, unsigned);
+        void *owner, *same, *brush, *base_brush;
+        unsigned value;
+        if (RoGetActivationFactory(&comp, iid, &factory) ||
+            (*(Property **)factory)[6](factory, &owner) || (*(Release **)factory)[2](factory) ||
+            (*(Query **)owner)[0](owner, comp_id, &same) || same != owner ||
+            (*(Release **)same)[2](same) != 1) return 3400;
+        if ((*(Brush **)owner)[8](owner, 0x44332211, &brush) || (*(Release **)owner)[2](owner) != 1 ||
+            (*(Query **)brush)[0](brush, brush_id, &base_brush) ||
+            (*(Query **)base_brush)[0](base_brush, unknown, &same) || same != brush ||
+            (*(Release **)same)[2](same) != 2 || (*(Release **)base_brush)[2](base_brush) ||
+            (*(Color **)brush)[6](brush, &value) || value != 0x44332211 ||
+            (*(SetColor **)brush)[7](brush, 0x99aabbcc) ||
+            (*(Color **)brush)[6](brush, &value) || value != 0x99aabbcc ||
+            (*(Release **)brush)[2](brush)) return 3401;
+        if (RoActivateInstance(&comp, &owner) || (*(Property **)owner)[7](owner, &brush) ||
+            (*(Color **)brush)[6](brush, &value) || value ||
+            (*(Release **)brush)[2](brush) || (*(Release **)owner)[2](owner)) return 3402;
+    }
+    {
         Header session = {1, 47, {0, 0}, L"Windows.System.RemoteDesktop.InteractiveSession"};
         static const unsigned session_id[] = {0x60884631, 0x4576dd3a, 0x02e88d9c, 0xcebd1876};
         typedef unsigned (*IsRemote)(void *, unsigned char *);
