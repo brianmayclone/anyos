@@ -204,7 +204,16 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             3 => ("Pair this device?", "Its identity cannot be verified."),
             4 => ("Type on the keyboard, then Enter", ""),
             5 => ("Securing connection…", "Waiting for encryption"),
-            6 => ("Encrypted link", "Input and audio profiles unavailable"),
+            6 if p.input_kind() != 0 => ("Encrypted link", "Connecting input channels…"),
+            6 => ("Encrypted link", "No active input or audio profile"),
+            9 => (
+                "Input connected",
+                match p.input_kind() {
+                    1 => "Keyboard",
+                    2 => "Mouse",
+                    _ => "Keyboard and mouse",
+                },
+            ),
             8 => ("Disconnecting…", ""),
             _ => ("Connection failed", "Please search again"),
         };
@@ -247,7 +256,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                 13,
                 if yes {
                     "Pair"
-                } else if p.phase() == 6 {
+                } else if matches!(p.phase(), 6 | 9) {
                     "Disconnect"
                 } else {
                     "Cancel"

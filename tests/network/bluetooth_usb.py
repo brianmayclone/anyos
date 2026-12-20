@@ -45,11 +45,16 @@ PAIR = [
      bytes([54, 7, 0]) + PEER + bytes([24, 23]) + PEER + bytes(16) + bytes([8, 6, 3, 0, 1, 0])),
     (bytes([19, 4, 3, 1, 0, 1]), bytes([15, 4, 0, 1, 19, 4, 8, 4, 0, 1, 0, 2])),
 ]
+KEY_SIZE = (bytes([8, 20, 2, 1, 0]), bytes([14, 7, 1, 8, 20, 0, 1, 0, 16]))
 ADDRESS = "06:05:04:03:02:01"
 
 
 class Adapter:
-    def __init__(self, conn, timeout):
+    def __init__(self, conn, timeout, hid):
+        self.hid = hid
+        self.acl = []
+        self.incoming = None
+        self.sent = 0
         self.conn = conn
         self.timeout = timeout
         self.buffer = bytearray()
@@ -93,6 +98,8 @@ class Adapter:
                 raise AssertionError("invalid HCI OUT request")
             self.commands.append(data)
             expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
+            if self.hid:
+                expected.append(KEY_SIZE[0])
             if self.commands != expected[:len(self.commands)]:
                 raise AssertionError(f"unexpected HCI command sequence {self.commands}")
             if not self.timeout:
@@ -105,9 +112,14 @@ class Adapter:
                                                        (b"Lab Phone", 2)], 1):
                         event = bytearray(257)
                         event[:17] = bytes([0x2F, 255, 1, num, 2, 3, 4, 5, 6, 0, 0, 0, kind, 0, 0, 0, 204])
+                        if self.hid and num == 2:
+                            event[11:13] = bytes([0xc0, 5])
+                            name = b"Desk Combo"
                         event[17:19] = bytes([len(name)+1, 9])
                         event[19:19+len(name)] = name
                         self.pending.extend(event[i:i+8] for i in range(0, 257, 8))
+                elif data == KEY_SIZE[0]:
+                    self.pending.extend([KEY_SIZE[1][:8], KEY_SIZE[1][8:]])
                 elif data in dict(PAIR):
                     events = dict(PAIR)[data]
                     self.pending.extend(events[i:i+8] for i in range(0, len(events), 8))
@@ -122,6 +134,45 @@ class Adapter:
         actual = len(response) if request_type & 128 else len(data)
         reply = CONTROL.pack(ep, request, request_type, status, value, index, actual)
         self.send(100, reply + response, ident)
+
+    def bulk(self, ident, payload):
+        def acl(cid, data):
+            return struct.pack("<HHHH", 0x2001, len(data)+4, len(data), cid) + data
+
+        def signal(data):
+            return acl(1, bytes.fromhex(data))
+
+        ep, _, length, _, _ = struct.unpack_from("<BBHIH", payload)
+        if ep == 0x82:
+            self.incoming = ident
+        elif ep == 2:
+            tx = payload[10:]
+            exchanges = [
+                (signal("02 01 04 00 11 00 40 00"), [signal("03 01 08 00 80 00 40 00 00 00 00 00")]),
+                (signal("04 02 08 00 80 00 00 00 01 02 30 00"),
+                 [signal("05 02 06 00 40 00 00 00 00 00"), signal("04 09 04 00 40 00 00 00")]),
+                (signal("05 09 06 00 80 00 00 00 00 00"), []),
+                (signal("02 03 04 00 13 00 41 00"), [signal("03 03 08 00 81 00 41 00 00 00 00 00")]),
+                (signal("04 04 08 00 81 00 00 00 01 02 30 00"),
+                 [signal("04 0a 04 00 41 00 00 00"), signal("05 04 06 00 41 00 00 00 00 00")]),
+                (signal("05 0a 06 00 81 00 00 00 00 00"), []),
+                (acl(128, b"\x70"), [acl(64, b"\x00"), acl(65, bytes.fromhex("a1 02 00 11 08")),
+                                     acl(65, bytes.fromhex("a1 01 00 00 04 00 00 00 00 00")),
+                                     acl(65, bytes.fromhex("a1 01 00 00 00 00 00 00 00 00"))]),
+            ]
+            if tx != exchanges[self.sent][0] or length != len(tx):
+                raise AssertionError(f"unexpected ACL frame {tx.hex()}")
+            self.acl.extend(exchanges[self.sent][1])
+            self.sent += 1
+            self.send(101, payload[:10], ident)
+            self.pending.append(bytes([19, 5, 1, 1, 0, 1, 0]))
+        self.flush_acl()
+
+    def flush_acl(self):
+        if self.incoming is not None and self.acl:
+            data = self.acl.pop(0)
+            self.send(101, struct.pack("<BBHIH", 0x82, 0, len(data), 0, 0) + data, self.incoming)
+            self.incoming = None
 
     def process(self, kind, ident, payload):
         if kind == 0:
@@ -138,6 +189,8 @@ class Adapter:
             self.send(17, bytes([0, payload[0]]), ident)
         elif kind == 100:
             self.control(payload, ident)
+        elif kind == 101:
+            self.bulk(ident, payload)
         if self.listening:
             for fragment in self.pending:
                 self.send(103, struct.pack("<BBH", 0x81, 0, len(fragment)) + fragment)
@@ -275,17 +328,40 @@ def exercise_tray(guest, adapter, qmp):
     click(qmp, 967, 169)
     for count, shot in [(6, "compare"), (8, "encrypted")]:
         deadline = time.monotonic() + 6
+        if count == 8 and adapter.hid:
+            continue
         while len(adapter.commands) < count + 4:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"pairing stalled before {shot}")
             adapter.pump()
         time.sleep(.6)
+        # Continue servicing EP0 and bulk OUT immediately after encryption.
         guest.screenshot(shot)
         if count == 6:
             adapter.pump()
             if len(adapter.commands) != 10:
                 raise AssertionError("accepted before user consent")
             click(qmp, 924, 229)
+    if adapter.hid:
+        deadline = time.monotonic() + 8
+        while adapter.sent < 7 or adapter.acl:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"HID stalled at {adapter.sent} packets")
+            adapter.pump()
+        guest.screenshot("hid")
+        # Exercise the native event path, without sending an emulated PS/2 key.
+        panel = pixel(screenshot(guest), 839, 68)
+        for key in (0x29, 0):  # Escape, release
+            adapter.acl.append(struct.pack("<HHHH", 0x2001, 14, 10, 65)
+                               + bytes([0xa1, 1, 0, 0, key, 0, 0, 0, 0, 0]))
+        adapter.flush_acl()
+        deadline = time.monotonic() + 4
+        while adapter.acl or pixel(screenshot(guest), 839, 68) == panel:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Bluetooth Escape did not dismiss the panel")
+            adapter.pump()
+        guest.screenshot("hid-escape")
+        print("verified HID boot channels and dismissed panel via Bluetooth Escape", flush=True)
     print("verified Bluetooth tray discovery and cancellation", flush=True)
 
 
@@ -323,7 +399,7 @@ def run(args, work, fail):
                     control.connect(str(monitor))
                     session = pool.submit(login, proc, control, serial)
                 conn.settimeout(0.05)
-                adapter = Adapter(conn, fail)
+                adapter = Adapter(conn, fail, args.xhci)
                 sent_disconnect = False
                 previous = 0
                 deadline = time.monotonic() + (90 if args.query else 40)

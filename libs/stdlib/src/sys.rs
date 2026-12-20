@@ -316,6 +316,7 @@ impl BluetoothPairing {
         (syscall3(SYS_DEVIOCTL, 9, 0x705, msg.as_mut_ptr() as u64) == 0).then_some(Self(msg))
     }
 
+    pub fn input_kind(self) -> u8 { self.0[7] }
     pub fn phase(self) -> u8 {
         self.0[0]
     }

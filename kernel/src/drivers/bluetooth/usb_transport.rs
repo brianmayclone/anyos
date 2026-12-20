@@ -12,6 +12,11 @@ use crate::drivers::usb::{
 use crate::sync::spinlock::Spinlock;
 
 struct Adapter {
+    acl_in: u8,
+    acl_out: u8,
+    keys: crate::drivers::usb::hid::ExternalKeyboard,
+    buttons: u8,
+    input_active: bool,
     host: ControllerType,
     started: bool,
     port: u8,
@@ -47,7 +52,8 @@ pub(super) fn inquiry(cancel: bool) -> bool {
 pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
     let now = get_ticks();
     let mut slot = ADAPTER.lock();
-    let hci = &mut slot.as_mut()?.hci;
+    let a = slot.as_mut()?;
+    let hci = &mut a.hci;
     if op == 0x704 {
         let peer = BdAddr(msg[1..7].try_into().ok()?);
         let list = super::DISCOVERED.lock();
@@ -56,6 +62,9 @@ pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
         let allow = matches!((class >> 8) & 31, 4) || (class & 0x1fc0) == 0x0580;
         if !hci.pair(owner, peer, now, allow) {
             return None;
+        }
+        if a.host == ControllerType::Xhci && (class >> 8) & 31 == 5 {
+            hci.session.as_mut()?.input_kind = ((class >> 6) & 3) as u8;
         }
     }
     let session = hci.session.as_mut()?;
@@ -115,6 +124,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         return false;
     }
     *slot = Some(Adapter {
+        acl_in: endpoint(2, 0x80).unwrap().address,
+        acl_out: endpoint(2, 0).unwrap().address,
+        keys: Default::default(),
+        buttons: 0,
+        input_active: false,
         host: dev.controller,
         started: false,
         port: dev.port,
@@ -137,7 +151,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
 pub fn disconnect(dev: &UsbDevice) {
     let mut slot = ADAPTER.lock();
-    if let Some(adapter) = slot.as_ref() {
+    if let Some(adapter) = slot.as_mut() {
         if adapter.host != dev.controller
             || adapter.port != dev.port
             || adapter.address != dev.address
@@ -147,6 +161,7 @@ pub fn disconnect(dev: &UsbDevice) {
         if let Some(pipes) = &adapter.pipes {
             pipes.stop();
         }
+        adapter.release();
         *slot = None;
         super::clear_discovered();
         crate::serial_println!("[BT] USB HCI detached");
@@ -167,7 +182,7 @@ pub fn poll() {
         return;
     };
     let result = if host == ControllerType::Xhci {
-        poll_xhci(addr, ep)
+        poll_xhci(addr, ep).and_then(|_| poll_input(addr))
     } else {
         let queues = uhci::bluetooth_pipes();
         let mut slot = ADAPTER.lock();
@@ -182,6 +197,7 @@ pub fn poll() {
         else {
             return;
         };
+        adapter.release();
         adapter.hci.session = None;
         if let Some(pipes) = adapter.pipes.take() {
             pipes.stop();
@@ -233,7 +249,76 @@ fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
     xhci::class_control_out(addr, &setup, &command[..n])
 }
 
+fn poll_input(addr: u8) -> Result<(), &'static str> {
+    use super::hci::ssp::hid::Input;
+    use crate::drivers::usb::hid;
+    let (rx, tx) = {
+        let mut slot = ADAPTER.lock();
+        let Some(a) = slot.as_mut() else {
+            return Ok(());
+        };
+        if a.hci
+            .session
+            .as_ref()
+            .and_then(|s| s.link.as_ref())
+            .is_none()
+        {
+            if a.buttons != 0 || a.input_active {
+                a.release()
+            }
+            return Ok(());
+        }
+        (a.acl_in, a.acl_out)
+    };
+    let mut buf = [0; 1024];
+    let n = xhci::poll_in(addr, rx, &mut buf)?;
+    let outgoing = {
+        let mut slot = ADAPTER.lock();
+        let Some(a) = slot.as_mut() else {
+            return Ok(());
+        };
+        let Some(s) = a.hci.session.as_mut() else {
+            return Ok(());
+        };
+        let Some(link) = s.link.as_mut() else {
+            return Ok(());
+        };
+        if n > 0 {
+            match link.receive(&buf[..n]) {
+                Ok(Some(Input::Keys(k))) => {
+                    a.input_active = true;
+                    hid::external_keyboard(&mut a.keys, &k)
+                }
+                Ok(Some(Input::Mouse(x, y, z, b))) => {
+                    crate::drivers::input::mouse::inject_relative(x, y, z, b, &mut a.buttons)
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    s.close(get_ticks());
+                    a.release();
+                    return Ok(());
+                }
+            }
+        }
+        link.next()
+    };
+    if let Some(pkt) = outgoing {
+        xhci::class_bulk_out(addr, tx, &pkt[..4 + pkt[2] as usize])?
+    }
+    Ok(())
+}
+
 impl Adapter {
+    fn release(&mut self) {
+        if self.input_active {
+            crate::drivers::usb::hid::external_keyboard(&mut self.keys, &[0; 8]);
+            self.input_active = false;
+        }
+        if self.buttons != 0 {
+            crate::drivers::input::mouse::inject_relative(0, 0, 0, 0, &mut self.buttons);
+        }
+    }
+
     fn check_deadlines(&mut self, now: u32) -> Result<(), &'static str> {
         if let Some(session) = self.hci.session.as_mut() {
             if session.expired(now, TICK_HZ) || session.failed() {

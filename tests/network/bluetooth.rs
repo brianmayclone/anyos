@@ -278,3 +278,58 @@ fn reject_legacy_and_keyboard_downgrade_and_honor_cancellation() {
     c.receive(&[22, 6, 2, 2, 3, 4, 5, 6], 11).unwrap();
     assert_eq!(c.command().unwrap(), [6, 4, 3, 1, 0, 19]);
 }
+
+#[test]
+fn acl_boot_requires_both_channels_and_protocol_handshake() {
+    use hci::ssp::hid::{Input, Link};
+    fn acl(cid: u8, p: &[u8]) -> Vec<u8> {
+        let mut b = vec![1, 32, (4 + p.len()) as u8, 0, p.len() as u8, 0, cid, 0];
+        b.extend_from_slice(p);
+        b
+    }
+    let mouse = acl(65, &[0xa1, 2, 1, 7, 0xf1]);
+    let keys = acl(65, &[0xa1, 1, 0, 0, 4, 0, 0, 0, 0, 0]);
+    for kind in [1, 2, 3] {
+        let mut l = Link::new(1, kind, 0);
+        assert!(l.receive(&keys).is_err());
+        assert!(l.expired(1001, 100));
+        for n in 0..2 {
+            let id = 1 + 2 * n;
+            let tx = l.next().unwrap();
+            assert_eq!(tx[8..16], [2, id, 4, 0, 17 + 2 * n, 0, 64 + n, 0]);
+            assert!(l
+                .receive(&acl(1, &[3, id, 8, 0, 128 + n, 0, 64 + n, 0, 0, 0, 0, 0]))
+                .is_ok());
+            l.completed(2);
+            assert!(l.next().is_none());
+            l.completed(1);
+            assert_eq!(l.next().unwrap()[8], 4);
+            l.completed(1);
+            assert!(l.receive(&acl(1, &[4, 9, 4, 0, 64 + n, 0, 0, 0])).is_ok());
+            assert_eq!(l.next().unwrap()[8], 5);
+            l.completed(1);
+            assert!(!l.ready());
+            assert!(l
+                .receive(&acl(1, &[5, id + 1, 6, 0, 64 + n, 0, 0, 0, 0, 0]))
+                .is_ok());
+        }
+        assert_eq!(l.next().unwrap()[8], 0x70);
+        assert!(!l.ready());
+        assert!(l.receive(&acl(64, &[0])).is_ok());
+        assert!(l.ready());
+        assert_eq!(
+            matches!(l.receive(&mouse), Ok(Some(Input::Mouse(7, -15, 0, 1)))),
+            kind & 2 != 0
+        );
+        assert_eq!(
+            matches!(l.receive(&keys),Ok(Some(Input::Keys(k))) if k[2]==4),
+            kind & 1 != 0
+        );
+        for n in 0..keys.len() {
+            assert!(l.receive(&keys[..n]).is_err());
+        }
+        let mut stale = keys.clone();
+        stale[0] = 2;
+        assert!(l.receive(&stale).is_err());
+    }
+}

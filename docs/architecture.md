@@ -746,10 +746,19 @@ to the controller. Only the initiating device-capable task can read or
 answer the prompt. Keys are not saved across connections. Pairing is bounded
 and the panel reports an encrypted link only after the encryption event.
 
-**Profile status.** The USB transport does not carry ACL data yet. Bluetooth
-keyboard and mouse input, audio streaming, microphones and BLE remain open.
+**Classic HID on xHCI.** For a keyboard or mouse, the controller must
+report a 16-byte encryption key before the driver opens the HID control
+and interrupt channels. The [boot protocol driver](../drivers/usb/bluetooth/hid.rs)
+routes key and relative pointer reports to native input, releases held
+keys and buttons on disconnect, and rejects keyboard reports from pointing-only
+devices. It supports one selected peer and unfragmented ACL frames.
+UHCI pairing does not provide an input profile. BLE, general report
+descriptors, audio playback and microphone capture remain open.
+
 The USB redirection fixture in `tests/network/bluetooth_usb.py` exercises
 controller commands and the visible consent flow with synthetic events.
+With `--tray --xhci`, it also negotiates both HID channels and checks that
+a Bluetooth Escape keypress dismisses the panel.
 A physical adapter and peer remain necessary to validate radio operation.
 
 ---

@@ -1026,6 +1026,43 @@ fn bulk_for_slot(
     ctrl.transfer(idx, dci, &td[..count], len)
 }
 
+/// Submit one small packet on an exclusively owned bulk OUT endpoint.
+/// Use the same per-endpoint DMA and completion tracking as poll_in.
+/// Never block keyboard polling while the radio NAKs.
+pub(crate) fn class_bulk_out(addr: u8, ep: u8, bytes: &[u8]) -> ResultHC<()> {
+    if ep & 0x80 != 0 || bytes.is_empty() || bytes.len() > 64 {
+        return Err("invalid class OUT packet");
+    }
+    let dci = endpoint_dci(ep)?;
+    let mut guard = XHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("xHCI unavailable")?;
+    if ctrl.halted {
+        return Err("xHCI halted");
+    }
+    let idx = ctrl.slot(addr)?;
+    let slot = &mut ctrl.slots[idx];
+    let id = slot.id;
+    let ring = slot.endpoints[dci].as_mut().ok_or("missing class OUT endpoint")?;
+    if ring.playback.is_some() || ring.stream_contexts.is_some()
+        || !matches!(ring.receive, Receive::Idle | Receive::Ready(_))
+    {
+        return Err("class OUT endpoint unavailable");
+    }
+    if ring.rx_page.is_none() {
+        ring.rx_page = Some(Page::new()?);
+    }
+    let page = ring.rx_page.as_ref().unwrap();
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), page.ptr(), bytes.len()) };
+    let trb = ring.submit(&[Trb {
+        param: page.0,
+        status: bytes.len() as u32,
+        ctrl: TRB_NORMAL << 10 | TRB_IOC,
+    }]);
+    ring.receive = Receive::Waiting { trb, bytes: bytes.len() };
+    ctrl.doorbell(id, dci as u32);
+    Ok(())
+}
+
 pub(crate) fn class_control_out(addr: u8, setup: &SetupPacket, data: &[u8]) -> ResultHC<()> {
     let mut guard = XHCI_CTRL.lock();
     let ctrl = guard.as_mut().ok_or("xHCI not initialized")?;

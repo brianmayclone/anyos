@@ -3,7 +3,7 @@
 
 use super::{BdAddr, BtDevice};
 #[path = "../../../../drivers/usb/bluetooth/ssp.rs"]
-mod ssp;
+pub(super) mod ssp;
 
 pub const HCI_INQUIRY: u16 = 0x0401;
 pub const HCI_INQUIRY_CANCEL: u16 = 0x0402;

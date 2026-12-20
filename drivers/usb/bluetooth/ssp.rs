@@ -1,6 +1,7 @@
 //! BR/EDR Secure Simple Pairing via the controller. One user-selected
 //! peer, one outstanding HCI command, no persistent link keys.
 use super::BdAddr;
+pub mod hid;
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
 pub enum Phase {
@@ -15,6 +16,8 @@ pub enum Phase {
 }
 
 pub struct Session {
+    pub input_kind: u8,
+    pub link: Option<hid::Link>,
     owner: u32,
     peer: BdAddr,
     phase: Phase,
@@ -34,6 +37,8 @@ pub struct Session {
 impl Session {
     pub fn new(owner: u32, peer: BdAddr, now: u32, allow_unverified: bool) -> Self {
         let mut s = Self {
+            input_kind: 0,
+            link: None,
             owner,
             peer,
             phase: Phase::Connecting,
@@ -78,7 +83,13 @@ impl Session {
             return None;
         }
         let mut msg = [0u8; 12];
-        msg[0] = self.phase as u8;
+        msg[0] =
+            if self.phase == Phase::Encrypted && self.link.as_ref().is_some_and(hid::Link::ready) {
+                9
+            } else {
+                self.phase as u8
+            };
+        msg[7] = self.input_kind;
         msg[1..7].copy_from_slice(&self.peer.0);
         msg[8..].copy_from_slice(&self.number.to_le_bytes());
         Some(msg)
@@ -87,6 +98,9 @@ impl Session {
         self.phase == Phase::Failed
     }
     pub fn expired(&self, now: u32, hz: u32) -> bool {
+        if self.link.as_ref().is_some_and(|l| l.expired(now, hz)) {
+            return true;
+        }
         let secs = match self.phase {
             Phase::Failed | Phase::Encrypted => return false,
             Phase::Closing => 4,
@@ -111,6 +125,7 @@ impl Session {
     }
     pub fn close(&mut self, now: u32) {
         self.since = now;
+        self.link = None;
         self.phase = Phase::Closing;
         if let Some(h) = self.handle {
             let [l, r] = h.to_le_bytes();
@@ -156,6 +171,17 @@ impl Session {
             0x0c56 => self.queue(0x0c01, &[0xff, 0xff, 0xff, 0xff, 0xff, 0x1f, 0xff, 0x3d]),
             // DM/DH packet types, R2 page scan, no cached clock offset.
             0x0c01 => self.reply(0x0405, &[0x18, 0xcc, 2, 0, 0, 0, 1]),
+            0x1408 if self.phase == Phase::Encrypting => {
+                if p.len() != 7
+                    || p[6] != 16
+                    || Some(u16::from_le_bytes([p[4], p[5]])) != self.handle
+                {
+                    self.close(now);
+                    return;
+                }
+                self.phase = Phase::Encrypted;
+                self.link = Some(hid::Link::new(self.handle.unwrap(), self.input_kind, now));
+            }
             0x042d => self.close(now),
             _ => {}
         }
@@ -200,7 +226,12 @@ impl Session {
                 && self.key
                 && self.paired
             {
-                self.phase = Phase::Encrypted;
+                if self.input_kind != 0 && self.phase != Phase::Encrypted {
+                    self.phase = Phase::Encrypting;
+                    self.queue(0x1408, &p[1..3]);
+                } else {
+                    self.phase = Phase::Encrypted;
+                }
                 self.number = 0;
             } else {
                 self.close(now)
@@ -208,6 +239,15 @@ impl Session {
             return;
         }
         if self.phase == Phase::Encrypted {
+            if evt == 0x13 && !p.is_empty() && p.len() == 1 + 4 * p[0] as usize {
+                for pair in p[1..].chunks_exact(4) {
+                    if pair[2..] != [0, 0] {
+                        if let Some(link) = self.link.as_mut() {
+                            link.completed(u16::from_le_bytes([pair[0], pair[1]]))
+                        }
+                    }
+                }
+            }
             return;
         }
         if evt == 6 && handle == self.handle && p.len() == 3 {
