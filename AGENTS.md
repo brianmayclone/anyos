@@ -7,6 +7,13 @@
 - Update the issue when a test changes the diagnosis, a blocker appears or a fix lands. Link commits with `Refs #N`. Use `Fixes #N` only when the acceptance criteria have been verified and the change will land on the default branch. Confirm the resulting issue state after pushing. Keep partial work open with a concrete next step.
 - When GitHub is unavailable, retain a private pending update and retry when access is restored. Avoid duplicating issues or posting repeated status messages.
 
+## Publishing progress
+
+- Commit each coherent, tested change with its issue reference. During longer tasks, publish independently verified milestones as they pass, even when the overall feature is still in progress.
+- In a shared checkout, coordinate index writes and commit only the paths or hunks you own. Report the commit, test result and remaining limitations to the coordinator immediately. The coordinator handles pushes to the shared branch.
+- Fetch before publishing, integrate upstream changes and repeat affected checks. Push each verified milestone promptly without waiting for unrelated work. Respect explicit instructions to keep changes local.
+- Verify the remote branch contains the commit and check the linked issues. Close only verified work. If publication fails, record the unpushed commit and blocker, report it and retry when access is restored.
+
 ## Build System
 
 - **Build**: `cd build && cmake .. -G Ninja && ninja`
