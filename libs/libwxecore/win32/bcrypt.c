@@ -40,26 +40,32 @@ NCryptOpenStorageProvider(uintptr_t *provider, const u16 *name, u32 flags) {
 u32 WIN(NCryptCreatePersistedKey, 24)
 NCryptCreatePersistedKey(uintptr_t provider, uintptr_t *key, const u16 *alg,
                          const u16 *name, u32 spec, u32 flags) {
+    (void)provider; (void)key; (void)alg; (void)name; (void)spec; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 u32 WIN(NCryptImportKey, 32)
 NCryptImportKey(uintptr_t provider, uintptr_t wrapping_key, const u16 *type, void *params,
                 uintptr_t *key, const void *input, u32 length, u32 flags) {
+    (void)provider; (void)wrapping_key; (void)type; (void)params; (void)key; (void)input; (void)length; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 u32 WIN(NCryptExportKey, 32)
 NCryptExportKey(uintptr_t key, uintptr_t wrapping_key, const u16 *type, void *params,
                 void *output, u32 capacity, u32 *written, u32 flags) {
+    (void)key; (void)wrapping_key; (void)type; (void)params; (void)output; (void)capacity; (void)written; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 u32 WIN(NCryptSetProperty, 20)
 NCryptSetProperty(uintptr_t object, const u16 *property, const void *input, u32 length, u32 flags) {
+    (void)object; (void)property; (void)input; (void)length; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 u32 WIN(NCryptFinalizeKey, 8) NCryptFinalizeKey(uintptr_t key, u32 flags) {
+    (void)key; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 u32 WIN(NCryptDeleteKey, 8) NCryptDeleteKey(uintptr_t key, u32 flags) {
+    (void)key; (void)flags;
     return NTE_INVALID_HANDLE;
 }
 
