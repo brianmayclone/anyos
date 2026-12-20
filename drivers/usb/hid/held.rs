@@ -2,7 +2,7 @@
 //! Contributions of a single keyboard and a reference count across devices.
 #[derive(Default)]
 pub(crate) struct Keyboard {
-    keys: [u8; 6],
+    keys: [u8; 32],
     modifiers: u8,
 }
 
@@ -24,12 +24,7 @@ impl Held {
         }
     }
 
-    pub(super) fn update(
-        &mut self,
-        kb: &mut Keyboard,
-        report: &[u8],
-        mut emit: impl FnMut(u8, bool),
-    ) {
+    pub(super) fn update(&mut self, kb: &mut Keyboard, report: &[u8], emit: impl FnMut(u8, bool)) {
         // A short report or ErrorRollOver is not an all-keys-up event.
         let Some(report) = report.get(..8) else {
             return;
@@ -38,24 +33,76 @@ impl Held {
         if report[1] != 0 || keys.iter().any(|k| matches!(*k,1..=3|224..=231)) {
             return;
         }
+        let mut next = [0; 32];
+        for &usage in keys {
+            if usage != 0 {
+                next[usize::from(usage / 8)] |= 1 << (usage % 8);
+            }
+        }
+        self.apply(kb, report[0], next, Some(keys), emit);
+    }
+
+    pub(super) fn update_bitmap(
+        &mut self,
+        kb: &mut Keyboard,
+        report: &[u8],
+        emit: impl FnMut(u8, bool),
+    ) {
+        let Some((&modifiers, keys)) = report.split_first() else {
+            return;
+        };
+        // Ignore reserved/error usages and reports crossing into modifiers.
+        if keys.is_empty() || keys.len() > 28 || keys[0] & 15 != 0 {
+            return;
+        }
+        let mut next = [0; 32];
+        next[..keys.len()].copy_from_slice(keys);
+        self.apply(kb, modifiers, next, None, emit);
+    }
+
+    fn apply(
+        &mut self,
+        kb: &mut Keyboard,
+        modifiers: u8,
+        next: [u8; 32],
+        array_order: Option<&[u8]>,
+        mut emit: impl FnMut(u8, bool),
+    ) {
         for bit in 0..8 {
             let mask = 1 << bit;
-            if (kb.modifiers ^ report[0]) & mask != 0 {
-                self.transition(224 + bit, report[0] & mask != 0, &mut emit);
+            if (kb.modifiers ^ modifiers) & mask != 0 {
+                self.transition(224 + bit, modifiers & mask != 0, &mut emit);
             }
         }
-        kb.modifiers = report[0];
-        for (i, &key) in kb.keys.iter().enumerate() {
-            if key != 0 && !kb.keys[..i].contains(&key) && !keys.contains(&key) {
-                self.transition(key, false, &mut emit);
+        kb.modifiers = modifiers;
+        // Release before press. Iterate only changed bits in each byte.
+        for (i, &old) in kb.keys.iter().enumerate() {
+            let mut up = old & !next[i];
+            while up != 0 {
+                self.transition(i as u8 * 8 + up.trailing_zeros() as u8, false, &mut emit);
+                up &= up - 1;
             }
         }
-        for (i, &key) in keys.iter().enumerate() {
-            if key != 0 && !keys[..i].contains(&key) && !kb.keys.contains(&key) {
-                self.transition(key, true, &mut emit);
+        if let Some(keys) = array_order {
+            // Preserve the key press order in boot reports.
+            for (i, &key) in keys.iter().enumerate() {
+                if key != 0
+                    && !keys[..i].contains(&key)
+                    && kb.keys[usize::from(key / 8)] & (1 << (key % 8)) == 0
+                {
+                    self.transition(key, true, &mut emit);
+                }
+            }
+        } else {
+            for (i, &old) in kb.keys.iter().enumerate() {
+                let mut down = next[i] & !old;
+                while down != 0 {
+                    self.transition(i as u8 * 8 + down.trailing_zeros() as u8, true, &mut emit);
+                    down &= down - 1;
+                }
             }
         }
-        kb.keys.copy_from_slice(keys);
+        kb.keys = next;
     }
 }
 

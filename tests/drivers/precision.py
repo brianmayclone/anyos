@@ -19,12 +19,15 @@ REPORT = bytes.fromhex(Path(__file__).with_suffix('.hex').read_text())
 DEVICE = bytes([18, 1, 0, 2, 0, 0, 0, 64, 0xfe, 0xca, 4, 0, 0, 1, 0, 0, 0, 1])
 
 
-def serve(listener, send_motion, reject_mode, signed, keyboard=False):
+def serve(listener, send_motion, reject_mode, signed, keyboard=False, bitmap=False):
     report = REPORT
     if keyboard:
         report = bytes.fromhex("05 01 09 06 a1 01 85 03 05 07 19 e0 29 e7 15 00 25 01 "
                                "75 01 95 08 81 02 95 01 75 08 81 01 95 06 75 08 15 00 "
                                "25 65 05 07 19 00 29 65 81 00 c0")
+    if bitmap:
+        report = bytes.fromhex("05 01 09 06 a1 01 85 03 05 07 19 e0 29 e7 15 00 25 01 "
+                               "75 01 95 08 81 02 19 00 29 6f 95 70 81 02 c0")
     if signed:
         # Keep the original axis span but move zero into the middle.
         report = report.replace(bytes.fromhex("26 ff 0f"), bytes.fromhex("16 00 f8 26 ff 07"))
@@ -60,7 +63,11 @@ def serve(listener, send_motion, reject_mode, signed, keyboard=False):
                 for ident, (rid, key) in enumerate(sequence):
                     # Unplug with Enter held so detach exercises the release path.
                     for code in ((key,) if key == 40 else (key, 0)):
-                        send(103, pack('<BBH', 129, 0, 9) + bytes([rid,0,0,code]) + bytes(5), ident)
+                        payload = bytes([rid, 0, 0, code]) + bytes(5)
+                        if bitmap:
+                            bits = (1 << code) if code else 0
+                            payload = bytes([rid, 0]) + bits.to_bytes(14, 'little')
+                        send(103, pack('<BBH', 129, 0, len(payload)) + payload, ident)
                         time.sleep(.095)
                 return
             ready = fallback if reject_mode else precision
@@ -175,7 +182,7 @@ def run(args, work, send_motion):
             sock.connect(str(monitor))
             guest = Guest(proc, sock, log, False)
             guest.login(False, standard_user=True)
-            if args.keyboard:
+            if args.keyboard or args.bitmap:
                 assert b'registered Keyboard' in log.read_bytes()
                 guest.key("alt-r")
                 guest.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b")
@@ -216,6 +223,7 @@ def run(args, work, send_motion):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--bitmap', action='store_true', help='numbered report keyboard with NKRO bitfield')
     mode.add_argument('--keyboard', action='store_true', help='numbered report keyboard, no boot protocol')
     mode.add_argument('--signed', action='store_true', help='cross zero with signed coordinates')
     mode.add_argument('--reject-mode', action='store_true', help='stall SET_REPORT and require boot fallback')
@@ -231,7 +239,7 @@ if __name__ == '__main__':
         listener.settimeout(10)
         trigger = threading.Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fixture = pool.submit(serve, listener, trigger, args.reject_mode, args.signed, args.keyboard)
+            fixture = pool.submit(serve, listener, trigger, args.reject_mode, args.signed, args.keyboard or args.bitmap, args.bitmap)
             try:
                 run(args, Path(tmp), trigger)
             finally:

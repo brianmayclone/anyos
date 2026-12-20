@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! HID 1.11 Appendix B keyboard input layout in report protocol. Accept an
+//! HID report keyboards with a six-key array or a variable bit per key. Accept an
 //! optional report ID and ignore other numbered collections on the endpoint.
 //! Unsupported layouts never feed arbitrary endpoint bytes to the key decoder.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) struct Report {
     id: u8,
+    bitmap_bytes: u8,
 }
 
 impl Report {
@@ -16,6 +17,7 @@ impl Report {
         let mut depth = 0u8;
         let mut keyboard = false;
         let mut fields = 0;
+        let mut bitmap_bytes = 0;
         let mut selected = None;
         let mut ids = [false; 256];
         while let Some((&tag, tail)) = desc.split_first() {
@@ -72,6 +74,22 @@ impl Report {
                                 && high == Some(231)
                                 && minimum == 0
                                 && maximum == 1 => {}
+                            // One bit per usage, with the modifier byte separate.
+                            // Require whole bytes, an exact range and no overlap
+                            // with the standard modifier usages at 224..231.
+                            1 if page == 7
+                                && width == 1
+                                && (8..=224).contains(&count)
+                                && count % 8 == 0
+                                && val == 2
+                                && low == Some(0)
+                                && high == Some(count - 1)
+                                && minimum == 0
+                                && maximum == 1 =>
+                            {
+                                bitmap_bytes = (count / 8) as u8;
+                                fields = 2;
+                            }
                             1 if width.checked_mul(count) == Some(8) && val & 1 == 1 => {}
                             2 if page == 7
                                 && width == 8
@@ -99,14 +117,27 @@ impl Report {
             }
         }
         let id = selected?;
+        let layout = Self { id, bitmap_bytes };
         if depth != 0
             || fields != 3
-            || packet < 8 + usize::from(id != 0)
+            || packet < layout.size() + usize::from(id != 0)
             || (ids[0] && ids[1..].contains(&true))
         {
             return None;
         }
-        Some(Self { id })
+        Some(layout)
+    }
+
+    pub(super) fn is_bitmap(self) -> bool {
+        self.bitmap_bytes != 0
+    }
+
+    fn size(self) -> usize {
+        if self.is_bitmap() {
+            1 + self.bitmap_bytes as usize
+        } else {
+            8
+        }
     }
 
     pub(super) fn input(self, data: &[u8]) -> Option<&[u8]> {
@@ -115,6 +146,6 @@ impl Report {
         } else {
             data.strip_prefix(&[self.id])?
         };
-        payload.get(..8)
+        payload.get(..self.size())
     }
 }

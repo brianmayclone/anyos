@@ -460,3 +460,46 @@ fn report_keyboard_rejects_truncation_wrong_ids_and_non_keyboards() {
     composite[descriptor.len() + 7] = 3;
     assert!(keyboard::Report::parse(&composite, 9).is_none());
 }
+
+#[test]
+fn report_keyboard_bitmap_validates_the_usage_range_and_full_packet() {
+    let descriptor = [
+        5, 1, 9, 6, 0xa1, 1, 0x85, 3, 5, 7, 0x19, 224, 0x29, 231, 0x15, 0, 0x25, 1, 0x75, 1, 0x95,
+        8, 0x81, 2, 0x19, 0, 0x29, 111, 0x95, 112, 0x81, 2, 0xc0,
+    ];
+    let k = keyboard::Report::parse(&descriptor, 16).unwrap();
+    assert!(k.is_bitmap());
+    assert_eq!(k.input(&[3; 16]), Some(&[3; 15][..]));
+    assert_eq!(k.input(&[3; 15]), None);
+    assert_eq!(k.input(&[4; 16]), None);
+    assert!(keyboard::Report::parse(&descriptor, 15).is_none());
+    for (offset, value) in [(25, 1), (27, 113), (29, 0), (29, 111), (31, 0)] {
+        let mut bad = descriptor;
+        bad[offset] = value;
+        assert!(keyboard::Report::parse(&bad, 16).is_none());
+    }
+    let mut overlap = descriptor;
+    overlap[27] = 231;
+    overlap[29] = 232;
+    assert!(keyboard::Report::parse(&overlap, 32).is_none());
+}
+
+#[test]
+fn report_keyboard_bitmap_disconnect_releases_only_its_own_keys() {
+    let mut held = held::Held([0; 256]);
+    let (mut a, mut b) = (held::Keyboard::default(), held::Keyboard::default());
+    let mut events = Vec::new();
+    held.update_bitmap(&mut a, &[2, 0xf0, 0xff], |k, d| events.push((k, d)));
+    assert_eq!(events[0], (225, true));
+    assert_eq!(events[1..], (4..16).map(|k| (k, true)).collect::<Vec<_>>());
+    held.update(&mut b, &[2, 0, 4, 0, 0, 0, 0, 0], |_, _| panic!());
+    held.update_bitmap(&mut a, &[2, 0xf0, 0xff], |_, _| panic!());
+    held.update_bitmap(&mut a, &[0, 1, 0], |_, _| panic!());
+    events.clear();
+    held.update(&mut a, &[0; 8], |k, d| events.push((k, d)));
+    assert_eq!(events, (5..16).map(|k| (k, false)).collect::<Vec<_>>());
+    events.clear();
+    held.update(&mut b, &[0; 8], |k, d| events.push((k, d)));
+    assert_eq!(events, [(225, false), (4, false)]);
+    assert_eq!(held.0, [0; 256]);
+}

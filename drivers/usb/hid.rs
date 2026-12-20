@@ -365,7 +365,11 @@ pub fn poll_all() {
                     }
                     HidType::ReportKeyboard(layout) => {
                         if let Some(keys) = layout.input(&buf[..n]) {
-                            HELD.lock().update(&mut dev.keyboard, keys, emit_key);
+                            if layout.is_bitmap() {
+                                HELD.lock().update_bitmap(&mut dev.keyboard, keys, emit_key);
+                            } else {
+                                HELD.lock().update(&mut dev.keyboard, keys, emit_key);
+                            }
                         }
                     }
                     HidType::Mouse => {
