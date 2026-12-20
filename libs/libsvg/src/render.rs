@@ -226,10 +226,13 @@ impl<'a> RenderCtx<'a> {
                 let yf = y as f32 + sample_y;
 
                 for poly in polys {
-                    if poly.len() < 2 { continue; }
-                    for i in 0..poly.len() - 1 {
-                        let (x0, y0) = poly[i];
-                        let (x1, y1) = poly[i + 1];
+                    if poly.len() < 3 { continue; }
+                    // SVG fills implicitly close every subpath. Keep the
+                    // original point sequence unchanged for stroke joins.
+                    let mut previous = poly[poly.len() - 1];
+                    for &(x1, y1) in poly {
+                        let (x0, y0) = previous;
+                        previous = (x1, y1);
                         if (y0 <= yf && y1 > yf) || (y1 <= yf && y0 > yf) {
                             let x = x0 + (yf - y0) * (x1 - x0) / (y1 - y0);
                             crossings.push(x);
@@ -572,6 +575,25 @@ mod tests {
         }
         assert_eq!(pixels[50 * 100 + 60], 0, "inherited fill=none");
         assert_eq!(pixels[50 * 100 + 26], 0);
+    }
+
+    #[test]
+    fn fill_closes_each_open_subpath_but_stroke_preserves_open_ends() {
+        fn pixels(svg: &[u8]) -> [u32; 400] {
+            let doc = parser::parse(svg).unwrap();
+            let mut pixels = [0; 400];
+            render(&doc, &mut pixels, 20, 20, 0);
+            pixels
+        }
+        let closed = pixels(br#"<svg viewBox="0 0 20 20"><path d="M18 10L2 2L2 18Z" fill="white"/></svg>"#);
+        let open = pixels(br#"<svg viewBox="0 0 20 20"><path d="M18 10L2 2L2 18" fill="white"/></svg>"#);
+        assert_ne!(closed[13 * 20 + 4], 0);
+        assert!(open == closed);
+        let halves = pixels(br#"<svg viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10L2 2L2 10 M18 10L2 10L2 18" fill="white"/></svg>"#);
+        assert!(halves == closed);
+        let stroke = pixels(br#"<svg viewBox="0 0 20 20"><path d="M18 10L2 2L2 18" fill="none" stroke="white" stroke-width="2"/></svg>"#);
+        assert_ne!(stroke[6 * 20 + 10], 0);
+        assert_eq!(stroke[14 * 20 + 10], 0);
     }
 
     #[test]
