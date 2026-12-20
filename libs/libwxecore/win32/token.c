@@ -158,6 +158,46 @@ static void sid(u32 *out, u8 authority, u32 kind, u32 number) {
     out[2] = kind;
     out[3] = number;
 }
+typedef struct {
+    u16 length, maximum;
+    u16 *buffer;
+} TokenString;
+
+u32 WIN(RtlFormatCurrentUserKeyPath, 4) RtlFormatCurrentUserKeyPath(TokenString *path) {
+    if (!path) return 0xc000000d;
+    *path = (TokenString){0};
+    u32 identity;
+    if (!wxe_rpc_thread_identity(&identity) && !WxeCurrentPrincipal(&identity))
+        return 0xc0000022;
+    // Match TokenUser's local S-1-22-1-uid identity, including UID zero.
+    static const u16 prefix[] = L"\\Registry\\User\\S-1-22-1-";
+    u16 reversed[5];
+    unsigned count = 0, uid = identity & 65535;
+    do {
+        reversed[count++] = '0' + uid % 10;
+        uid /= 10;
+    } while (uid);
+    u16 *buffer = sid_alloc(sizeof prefix + 2 * count);
+    if (!buffer) return 0xc0000017;
+    unsigned n = 0;
+    while (prefix[n]) {
+        buffer[n] = prefix[n];
+        ++n;
+    }
+    while (count) buffer[n++] = reversed[--count];
+    buffer[n] = 0;
+    path->length = 2 * n;
+    path->maximum = path->length + 2;
+    path->buffer = buffer;
+    return 0;
+}
+
+void WIN(RtlFreeUnicodeString, 4) RtlFreeUnicodeString(TokenString *path) {
+    if (!path) return;
+    if (path->buffer) sid_free(path->buffer);
+    *path = (TokenString){0};
+}
+
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);

@@ -247,6 +247,28 @@ IMPORT int CheckTokenMembership(uintptr_t, const void *, int *);
 IMPORT unsigned GetLengthSid(const void *);
 IMPORT int IsValidSid(const void *);
 
+static void test_user_path(unsigned uid) {
+    typedef struct { uint16_t length, maximum; Unit *buffer; } NativeString;
+    uintptr_t ntdll = GetModuleHandleA("ntdll.dll");
+    unsigned (*format)(NativeString *) = GetProcAddress(ntdll, "RtlFormatCurrentUserKeyPath");
+    void (*release)(NativeString *) = GetProcAddress(ntdll, "RtlFreeUnicodeString");
+    NativeString path;
+    static const Unit prefix[] = L"\\Registry\\User\\S-1-22-1-";
+    if (!format || !release || format(NULL) != 0xc000000d || format(&path) || !path.buffer ||
+        path.length < sizeof prefix || path.length > sizeof prefix + 8 || path.length % 2 ||
+        path.maximum != path.length + 2 || path.buffer[path.length / 2])
+        ExitProcess(204);
+    unsigned i = 0, value = 0;
+    for (; prefix[i]; ++i)
+        if (path.buffer[i] != prefix[i]) ExitProcess(204);
+    for (; i < path.length / 2; ++i) {
+        if (path.buffer[i] < '0' || path.buffer[i] > '9') ExitProcess(204);
+        value = value * 10 + path.buffer[i] - '0';
+    }
+    release(&path);
+    if (value != uid || path.buffer || path.length || path.maximum) ExitProcess(204);
+}
+
 static void test_tokens(void) {
     uintptr_t token, duplicate;
     unsigned needed;
@@ -277,6 +299,7 @@ static void test_tokens(void) {
         GetLengthSid(d + 4) != 16 || d[6] != 1)
         ExitProcess(204);
     unsigned uid = d[7];
+    test_user_path(uid);
     if (IsUserAnAdmin() != (uid == 0)) ExitProcess(204);
     if (GetTokenInformation(UINTPTR_MAX - 3, 25, NULL, 0, &needed) || needed != 28 ||
         GetLastError() != 122 || !GetTokenInformation(token, 25, &info, 28, &needed) ||
