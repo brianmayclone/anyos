@@ -9,9 +9,9 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use anyos_std::ipc;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use libanyui_client as ui_lib;
-use anyos_std::ipc;
 
 pub(crate) enum JsWorkerJob {
     Script {
@@ -19,6 +19,10 @@ pub(crate) enum JsWorkerJob {
         label: String,
         script_label: String,
         script: String,
+    },
+    EventSource {
+        id: u64,
+        notices: Vec<crate::event_source::Notice>,
     },
     Timer {
         delta_ms: u64,
@@ -40,6 +44,7 @@ pub(crate) enum JsWorkerResultKind {
         label: String,
         script_label: String,
     },
+    EventSource,
     Timer {
         fired: usize,
     },
@@ -239,6 +244,26 @@ fn push_result(result: JsWorkerResult) {
     notify_result_ready();
 }
 
+pub(crate) fn run_event_source_job(
+    state: &mut libwebview::JsExecutionState,
+    id: u64,
+    notices: Vec<crate::event_source::Notice>,
+    cancelled: &AtomicBool,
+) {
+    use crate::event_source::Notice;
+    for notice in notices {
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        match notice {
+            Notice::Open => state.event_source_opened(id),
+            Notice::Data(bytes) => state.event_source_bytes(id, &bytes),
+            Notice::Error(retry) => state.event_source_error(id, retry),
+            Notice::Headers { .. } => {}
+        }
+    }
+}
+
 fn worker_entry() {
     let channel = WAKE_CHANNEL.load(Ordering::Acquire);
     let sub = ipc::evt_chan_subscribe(channel, 0);
@@ -281,6 +306,10 @@ fn worker_entry() {
                     script_label,
                 }
             }
+            JsWorkerJob::EventSource { id, notices } => {
+                run_event_source_job(&mut req.state, id, notices, &req.cancelled);
+                JsWorkerResultKind::EventSource
+            }
             JsWorkerJob::Timer {
                 delta_ms,
                 callback_budget,
@@ -307,7 +336,9 @@ fn worker_entry() {
         if option_env!("SURF_TRACE_WORKERS").is_some() && prepared != 0 {
             crate::surf_log!(
                 "[surf-perf] JS worker prepared {} frames: tab={} render_ms={}",
-                prepared, req.tab_index, last_active.wrapping_sub(script_end)
+                prepared,
+                req.tab_index,
+                last_active.wrapping_sub(script_end)
             );
         }
         BUSY_WORKERS.fetch_sub(1, Ordering::SeqCst);
