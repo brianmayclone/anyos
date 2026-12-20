@@ -102,3 +102,13 @@ fn large_device_runs_require_a_large_window_and_are_charged_in_full() {
     a.release(&mut busy);
     assert_eq!(busy, 0);
 }
+
+#[test]
+fn full_size_run_respects_the_aperture_and_absolute_caps() {
+    let (mut a, mut busy) = (Aperture::default(), 0);
+    let window = 2048 * MIB;
+    assert_eq!(a.reserve(&mut busy, window - 1, 256 * MIB), None);
+    assert_eq!(a.reserve(&mut busy, u64::MAX, 256 * MIB + 4096), None);
+    assert_eq!(a.reserve(&mut busy, window, 256 * MIB), Some(16 * MIB));
+    assert_eq!(busy.count_ones(), 16);
+}

@@ -53,5 +53,8 @@ x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include
     -DTEST_COMMAND_REUSE "$here/../../tests/graphics/windows_venus_present.c" \
     -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/reuse.exe
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
-    -DTEST_LARGE_MAPPING "$here/../../tests/graphics/windows_venus_present.c" \
+    -DTEST_BUFFER_MIB=128u "$here/../../tests/graphics/windows_venus_present.c" \
     -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/large.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
+    -DTEST_BUFFER_MIB=256u "$here/../../tests/graphics/windows_venus_present.c" \
+    -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/large256.exe

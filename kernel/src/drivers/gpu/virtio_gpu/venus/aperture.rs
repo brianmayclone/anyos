@@ -14,7 +14,7 @@ pub(super) struct Aperture {
 impl Aperture {
     pub(super) fn reserve(&mut self, busy: &mut u128, bytes: u64, size: u64) -> Option<u64> {
         // Keep a single run within one quarter of the process allowance.
-        let max_run = if bytes >= 1 << 30 { 128 << 20 } else { 64 << 20 };
+        let max_run = (bytes / 8).clamp(64 << 20, 256 << 20);
         if size == 0 || size > max_run || size % 4096 != 0 {
             return None;
         }

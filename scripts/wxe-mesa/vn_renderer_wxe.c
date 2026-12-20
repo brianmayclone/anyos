@@ -56,7 +56,7 @@ static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
     const bool mapped = flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
     if (!id || (!mapped && !handles) ||
         (mapped && !(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) || !size ||
-        size > ((handles ? 64u : 128u) << 20))
+        size > ((handles ? 64u : 256u) << 20))
         return VK_ERROR_MEMORY_MAP_FAILED;
     struct vn_renderer_bo *bo = calloc(1, sizeof(*bo));
     if (!bo)

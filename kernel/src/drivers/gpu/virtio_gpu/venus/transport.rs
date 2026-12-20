@@ -112,7 +112,7 @@ impl VirtioGpu {
         memory: u64,
         export: Option<bool>,
     ) -> Option<(u64, u32)> {
-        if size == 0 || size > 128 << 20 || (memory == 0 && size > 4 << 20) {
+        if size == 0 || size > 256 << 20 || (memory == 0 && size > 4 << 20) {
             return None;
         }
         let size = (size as u64 + 4095) & !4095;
