@@ -14,35 +14,7 @@ u16 *WIN(StrPBrkW, 8) StrPBrkW(const u16 *text, const u16 *set) {
     return NULL;
 }
 
-typedef struct {
-    const u32 *iid;
-    int offset;
-} Interface;
-typedef u32(__stdcall *AddRef)(void *);
-static int same_id(const u32 *a, const u32 *b) {
-    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
-}
-
-// The linker assigns the historical ordinal 219 as well as the name.
-u32 __stdcall QISearch(void *object, const Interface *table, const u32 *iid, void **out) {
-    static const u32 unknown[] = {0, 0, 0xc0, 0x46000000};
-    if (!out)
-        return 0x80004003;
-    *out = NULL;
-    if (!object || !table || !iid)
-        return 0x80070057;
-    int first = same_id(iid, unknown);
-    for (; table->iid; ++table) {
-        if (first || same_id(iid, table->iid)) {
-            void *iface = (u8 *)object + table->offset;
-            void **vt = *(void ***)iface;
-            *out = iface;
-            ((AddRef)vt[1])(iface);
-            return 0;
-        }
-    }
-    return 0x80004002;
-}
+#include "../qi_search.h"
 
 typedef struct {
     u32 kind;

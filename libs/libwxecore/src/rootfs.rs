@@ -2640,6 +2640,7 @@ comdlg32.dll!GetFileTitleW=crt:leaf
 comdlg32.dll!GetOpenFileNameW=anyui:dialog:open-file-w
 comdlg32.dll!GetSaveFileNameW=anyui:dialog:save-file-w
 comdlg32.dll!CommDlgExtendedError=anyui:dialog:error
+shlwapi.dll!QISearch=forward:wxegdi.dll!QISearch
 shlwapi.dll!SHCreateStreamOnFileEx=forward:wxegdi.dll!SHCreateStreamOnFileEx
 shlwapi.dll!PathBuildRootW=forward:wxegdi.dll!PathBuildRootW
 shlwapi.dll!PathGetDriveNumberW=forward:wxegdi.dll!PathGetDriveNumberW

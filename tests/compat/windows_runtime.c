@@ -252,7 +252,30 @@ static int equal(const char *a, const char *b) {
     return *a == *b;
 }
 
+static void *qi_ref;
+static unsigned qi_add_ref(void *self) {
+    qi_ref = self;
+    return 2;
+}
+
 static void test_shell_paths(void) {
+    uintptr_t shlwapi = LoadLibraryA("shlwapi.dll");
+    unsigned (*search_iid)(void *, const void *, const unsigned *, void **) =
+        GetProcAddress(shlwapi, "QISearch");
+    if (!search_iid || (void *)search_iid != GetProcAddress(shlwapi, (const char *)219))
+        ExitProcess(3520);
+    static const unsigned first[] = {7,1,2,3}, second[] = {7,1,2,4};
+    static const unsigned unknown[] = {0,0,0xc0,0x46000000}, other[] = {5,1,2,3};
+    static const struct { const unsigned *id; int offset; } table[] = {
+        {first,8},{second,16},{NULL,0}
+    };
+    void *vt[] = {NULL,qi_add_ref};
+    void *object[] = {NULL,vt,vt};
+    void *iface;
+    if (search_iid(object,table,second,&iface) || iface != object+2 || qi_ref != iface ||
+        search_iid(object,table,unknown,&iface) || iface != object+1 || qi_ref != iface ||
+        search_iid(object,table,other,&iface) != 0x80004002 || iface)
+        ExitProcess(3521);
     Unit wide[260];
     unsigned record[148];
     const Unit *kernel = L"C:\\Windows\\System32\\kernel32.dll";
