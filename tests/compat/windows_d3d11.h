@@ -4,6 +4,34 @@ IMPORT uintptr_t GetStdHandle(unsigned);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 typedef unsigned (*D3Create)(void *, unsigned, uintptr_t, unsigned, const unsigned *,
                              unsigned, unsigned, void **, unsigned *, void **);
+static __declspec(noinline) int test_dxgi_device3(D2Object *d, D2Object *dx) {
+    static const unsigned ids[][4] = {
+        {0x77db970f,0x48ba6276,0x010728ba,0x2c39b443},
+        {0x05008617,0x4051fbfd,0x481490a7,0xa9f6b484},
+        {0x6007896c,0x4afd3244,0xd3a618bf,0x2350dabe},
+    };
+    for (unsigned i = 0; i < 3; i++) {
+        D2Object *tmp;
+        if (D2_QUERY(d,ids[i],&tmp) || tmp != dx) return 0;
+        D2_DROP(tmp);
+    }
+    unsigned limit;
+    if (D2_FN(dx,13,unsigned,unsigned *)(dx,&limit) || limit != 3 ||
+        D2_FN(dx,12,unsigned,unsigned)(dx,16) ||
+        D2_FN(dx,12,unsigned,unsigned)(dx,17) != 0x887a0001 ||
+        D2_FN(dx,13,unsigned,unsigned *)(dx,&limit) || limit != 16 ||
+        D2_FN(dx,12,unsigned,unsigned)(dx,0) ||
+        D2_FN(dx,13,unsigned,unsigned *)(dx,&limit) || limit != 3 ||
+        !D2_FN(dx,14,unsigned,unsigned,void *,unsigned)(dx,0,NULL,1) ||
+        !D2_FN(dx,15,unsigned,unsigned,void *,void *)(dx,0,NULL,NULL)) return 0;
+    uintptr_t event = CreateEventExW(NULL,NULL,0,0x100002);
+    if (!event || WaitForSingleObject(event,0) != 258 ||
+        D2_FN(dx,16,unsigned,uintptr_t)(dx,event) || WaitForSingleObject(event,0) ||
+        !CloseHandle(event)) return 0;
+    D2_FN(dx,17,void)(dx);
+    return 1;
+}
+
 // Exercise DXGI through the public Win64 vtables. No WXE types or headers.
 static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Object *tex) {
     static const unsigned unknown[] = {0,0,0xc0,0x46000000};
@@ -24,7 +52,7 @@ static int test_d3d_adapter(D3Create create, unsigned driver, D2Object *d, D2Obj
     D2Object *dx, *a, *f, *s, *tmp, *second;
     if (D2_QUERY(d, dxgi, &dx) || !dx || D2_QUERY(dx, unknown, &tmp) || tmp != d) return 0;
     D2_DROP(tmp);
-    if (D2_QUERY(dx, device, &tmp) || tmp != d) return 0;
+    if (!test_dxgi_device3(d,dx) || D2_QUERY(dx, device, &tmp) || tmp != d) return 0;
     D2_DROP(tmp);
     if (D2_QUERY(tex, surface, &s) || !s ||
         D2_FN(s,7,unsigned,const void *,D2Object **)(s,dxgi,&tmp) || tmp != dx) return 0;

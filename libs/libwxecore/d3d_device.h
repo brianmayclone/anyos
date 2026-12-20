@@ -12,7 +12,7 @@ typedef struct {
     uint64_t thread_lock[5];
     unsigned protected;
     Object *adapter;
-    unsigned flags;
+    unsigned flags, latency;
     int gpu;
     unsigned error;
     Blend *blends, *bound;
@@ -73,7 +73,9 @@ static Hr device_query(Object *dev, const Guid *iid, void **out) {
         : matches(iid, &d3d_device_id))) *out = dev;
     else if (is_ten(dev) && ten_iid(iid, 0x200))
         *out = &((D3DDevice *)dev)->threading;
-    else if (matches(iid, &dx_device_id) || matches(iid, &object))
+    else if (matches(iid, &dx_device_id) || matches(iid, &object) ||
+             (!is_ten(dev) && (matches(iid, &dx_device1) || matches(iid, &dx_device2) ||
+                               matches(iid, &dx_device3))))
         *out = &((D3DDevice *)dev)->dxgi;
     else return NO_INTERFACE;
     retain(dev);
@@ -175,6 +177,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         d->immediate = (Object){d3d_context_methods, 0};
         d->dxgi.methods = dx_device_methods;
         clear_state(&d->immediate);
+        d->latency = 3;
         d->flags = flags;
         d->gpu = driver == 1;
         GFX_COUNT(d->gpu ? GS_D3D_DEVICE_GPU : GS_D3D_DEVICE_CPU);

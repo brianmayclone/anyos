@@ -3,6 +3,9 @@
 // logical adapters. The GPU submission ABI exposes no PCI or WDDM counters.
 #pragma once
 
+static const Guid dx_device1 = {0x77db970f,0x6276,0x48ba,{0xba,0x28,7,1,0x43,0xb4,0x39,0x2c}};
+static const Guid dx_device2 = {0x05008617,0xfbfd,0x4051,{0xa7,0x90,0x14,0x48,0x84,0xb4,0xf6,0xa9}};
+static const Guid dx_device3 = {0x6007896c,0x3244,0x4afd,{0xbf,0x18,0xa6,0xd3,0xbe,0xda,0x50,0x23}};
 static const Guid dx_device_id = {0x54ec77fa,0x1377,0x44e6,{0x8c,0x32,0x88,0xfd,0x5f,0x44,0xc8,0x4c}};
 static const Guid dx_adapter_id = {0x2411e7e1,0x12ac,0x4ccf,{0xbd,0x14,0x97,0x98,0xe8,0x53,0x4d,0xc0}};
 static const Guid dx_adapter1_id = {0x29038f61,0x3839,0x4626,{0x91,0xfd,0x08,0x68,0x79,0x01,0x1a,0x05}};
@@ -176,8 +179,37 @@ static Hr dx_get_priority(Object *dx, int *out) {
     *out = 0;
     return UNSUPPORTED;
 }
+// Both WXE backends finish drawing before returning to the caller. There
+// is no queued presentation backlog or idle allocation cache to trim.
+static Hr dx_set_latency(Object *dx, unsigned frames) {
+    if (frames > 16) return INVALID_CALL;
+    __atomic_store_n(&dx_owner(dx)->latency, frames ? frames : 3, __ATOMIC_RELAXED);
+    return 0;
+}
+static Hr dx_get_latency(Object *dx, unsigned *out) {
+    if (!out) return INVALID_CALL;
+    *out = __atomic_load_n(&dx_owner(dx)->latency, __ATOMIC_RELAXED);
+    return 0;
+}
+static Hr dx_offer(Object *dx, unsigned count, Object *const *items, unsigned priority) {
+    (void)dx;
+    if (!items || !count || priority < 1 || priority > 3) return INVALID_CALL;
+    return UNSUPPORTED; // No pageable IDXGIResource store.
+}
+static Hr dx_reclaim(Object *dx, unsigned count, Object *const *items, int *discarded) {
+    (void)dx; (void)discarded;
+    if (!items || !count) return INVALID_CALL;
+    return UNSUPPORTED;
+}
+__declspec(dllimport) int SetEvent(uintptr_t);
+static Hr dx_signal(Object *dx, uintptr_t event) {
+    (void)dx;
+    return event && SetEvent(event) ? 0 : INVALID_CALL;
+}
+static void dx_trim(Object *dx) { (void)dx; }
 static const void *const dx_device_methods[] = {
     dx_device_query, dx_device_retain, dx_device_release, private_data, private_interface,
     read_data, dx_device_parent, dx_get_adapter, dx_create_surface, dx_residency,
-    dx_set_priority, dx_get_priority
+    dx_set_priority, dx_get_priority, dx_set_latency, dx_get_latency,
+    dx_offer, dx_reclaim, dx_signal, dx_trim
 };
