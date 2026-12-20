@@ -32,6 +32,14 @@ def main():
             ("--profile quick", 2, 1024),
         ]:
             out = guest.command(f"vfsstress {flags} --json --serial", timeout=200)
+            if b"unbekannte Option" in out:
+                raise RuntimeError("child lost the worker batch argument")
+            for name in ("parallel_read", "parallel_write"):
+                marker = f'{{"type":"perf","test":"{name}"'.encode()
+                record = next(json.loads(line.strip().removesuffix(b",")) for line in out.splitlines()
+                              if line.strip().startswith(marker))
+                if record["workers"] != workers:
+                    raise RuntimeError(f"Unexpected {name} worker count for {flags}")
             result = next(json.loads(line) for line in out.splitlines()
                           if line.strip().startswith(b'{"type":"summary"'))
             print(result, flush=True)

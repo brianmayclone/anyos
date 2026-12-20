@@ -477,7 +477,7 @@ fn parse_perf_worker_batch(raw: &str) -> Option<PerfWorkerConfig> {
         }
         i += 1;
     }
-    cfg.worker = claim_worker_id(&cfg.dir, cfg.workers)?;
+    cfg.worker = batch_worker_id(raw, &cfg.dir, cfg.workers)?;
     cfg.seed ^= cfg.worker.wrapping_mul(0x5151_0F5E);
     Some(cfg)
 }
@@ -487,7 +487,7 @@ fn parse_readdir_worker_batch(raw: &str) -> Option<WorkerConfig> {
         return None;
     }
     let mut cfg = parse_worker_args(&raw.replace("--readdir-worker-batch", "--worker"))?;
-    cfg.worker = claim_worker_id(&cfg.dir, cfg.workers)?;
+    cfg.worker = batch_worker_id(raw, &cfg.dir, cfg.workers)?;
     cfg.seed ^= cfg.worker.wrapping_mul(0x4EAD);
     Some(cfg)
 }
@@ -574,9 +574,18 @@ fn parse_worker_batch(raw: &str) -> Option<WorkerConfig> {
         return None;
     }
     let mut cfg = parse_worker_args(&raw.replace("--worker-batch", "--worker"))?;
-    cfg.worker = claim_worker_id(&cfg.dir, cfg.workers)?;
+    cfg.worker = batch_worker_id(raw, &cfg.dir, cfg.workers)?;
     cfg.seed ^= cfg.worker.wrapping_mul(0x9E37);
     Some(cfg)
+}
+
+fn batch_worker_id(raw: &str, root: &str, workers: u32) -> Option<u32> {
+    if has_arg(raw, "--worker-id") {
+        let id = parse_u32(arg_value(raw, "--worker-id")?)?;
+        return (id < workers).then_some(id);
+    }
+    // Older launchers provide the same environment block to every worker.
+    claim_worker_id(root, workers)
 }
 
 fn claim_worker_id(root: &str, workers: u32) -> Option<u32> {
@@ -735,7 +744,7 @@ fn parse_config() -> Option<Config> {
             "--keep" => cfg.keep = true,
             other => {
                 println!("vfsstress: unbekannte Option '{}'", other);
-                return None;
+                process::exit(2);
             }
         }
         i += 1;
@@ -1242,7 +1251,6 @@ fn parallel_fsstress_case(cfg: &Config) -> Result<String, &'static str> {
         "--worker-batch --dir {} --workers {} --ops {} --seed {}",
         root, cfg.workers, cfg.ops, cfg.seed
     );
-    env::set(WORKER_BATCH_ENV, &batch_args);
 
     let mut tids = Vec::new();
     for worker in 0..cfg.workers {
@@ -1258,23 +1266,14 @@ fn parallel_fsstress_case(cfg: &Config) -> Result<String, &'static str> {
         );
         let config_path = format!("{}/worker.cfg", worker_dir);
         write_bytes_file(&config_path, worker_args.as_bytes())?;
-        let tid = spawn_vfsstress(&batch_args);
+        let tid = spawn_vfsstress(&batch_args, worker);
         if tid == u32::MAX {
-            env::unset(WORKER_BATCH_ENV);
             return Err("spawn-worker");
         }
         tids.push(tid);
     }
 
-    let failures =
-        match wait_for_workers(&tids, parallel_timeout_ms(cfg), "parallel-fsstress-timeout") {
-            Ok(failures) => failures,
-            Err(err) => {
-                env::unset(WORKER_BATCH_ENV);
-                return Err(err);
-            }
-        };
-    env::unset(WORKER_BATCH_ENV);
+    let failures = wait_for_workers(&tids, parallel_timeout_ms(cfg), "parallel-fsstress-timeout")?;
     if failures != 0 {
         return Err(read_parallel_worker_failure(&root, cfg.workers));
     }
@@ -1299,12 +1298,18 @@ fn parallel_fsstress_case(cfg: &Config) -> Result<String, &'static str> {
     ))
 }
 
-fn spawn_vfsstress(args: &str) -> u32 {
-    let tid = process::spawn("/System/bin/vfsstress", args);
+fn spawn_vfsstress(args: &str, worker: u32) -> u32 {
+    // process::args skips argv[0]. A bare batch switch would be lost and
+    // the child would have to infer its role from inherited state.
+    let command = format!("vfsstress {} --worker-id {}", args, worker);
+    if command.len() > 256 {
+        return u32::MAX;
+    }
+    let tid = process::spawn("/System/bin/vfsstress", &command);
     if tid != u32::MAX {
         return tid;
     }
-    process::spawn("vfsstress", args)
+    process::spawn("vfsstress", &command)
 }
 
 fn wait_for_workers(
@@ -3308,25 +3313,16 @@ fn spawn_perf_worker_batch(
         "--perf-worker-batch --mode {} --dir {} --workers {} --bytes {} --loops {} --seed {}",
         mode, root, workers, bytes, loops, seed
     );
-    env::set(WORKER_BATCH_ENV, &batch_args);
     let mut tids = Vec::new();
-    for _ in 0..workers {
-        let tid = spawn_vfsstress(&batch_args);
+    for worker in 0..workers {
+        let tid = spawn_vfsstress(&batch_args, worker);
         if tid == u32::MAX {
-            env::unset(WORKER_BATCH_ENV);
             return Err("spawn-perf-worker");
         }
         tids.push(tid);
     }
 
-    let failures = match wait_for_workers(&tids, 60_000, "perf-worker-timeout") {
-        Ok(failures) => failures,
-        Err(err) => {
-            env::unset(WORKER_BATCH_ENV);
-            return Err(err);
-        }
-    };
-    env::unset(WORKER_BATCH_ENV);
+    let failures = wait_for_workers(&tids, 60_000, "perf-worker-timeout")?;
     if failures != 0 {
         return Err(read_parallel_worker_failure(root, workers));
     }
@@ -3640,13 +3636,11 @@ fn readdir_parallel_mutation_case(cfg: &Config) -> Result<String, &'static str> 
         ops,
         cfg.seed ^ 0x4EAD_1D1A
     );
-    env::set(WORKER_BATCH_ENV, &batch_args);
 
     let mut tids = Vec::new();
-    for _ in 0..workers {
-        let tid = spawn_vfsstress(&batch_args);
+    for worker in 0..workers {
+        let tid = spawn_vfsstress(&batch_args, worker);
         if tid == u32::MAX {
-            env::unset(WORKER_BATCH_ENV);
             return Err("spawn-readdir-worker");
         }
         tids.push(tid);
@@ -3666,15 +3660,7 @@ fn readdir_parallel_mutation_case(cfg: &Config) -> Result<String, &'static str> 
         process::yield_cpu();
     }
 
-    let failures = match wait_for_workers(&tids, parallel_timeout_ms(cfg), "readdir-worker-timeout")
-    {
-        Ok(failures) => failures,
-        Err(err) => {
-            env::unset(WORKER_BATCH_ENV);
-            return Err(err);
-        }
-    };
-    env::unset(WORKER_BATCH_ENV);
+    let failures = wait_for_workers(&tids, parallel_timeout_ms(cfg), "readdir-worker-timeout")?;
     if failures != 0 {
         return Err(read_parallel_worker_failure(&root, workers));
     }
