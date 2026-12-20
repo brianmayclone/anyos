@@ -496,6 +496,12 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
   return WxeGetDisplayCaps(index);
 }
 
+EXPORT unsigned GetSystemPaletteUse(Handle id) {
+  // TrueColor displays have no physical palette. SYSPAL_ERROR applies
+  // both to invalid contexts and to raster devices without RC_PALETTE.
+  return (GetDeviceCaps(id, 38) & 0x100) ? 1u : 0u;
+}
+
 #include "gdi_mapping.h"
 
 // WXE presents one logical monitor per desktop. Use the same DPI policy

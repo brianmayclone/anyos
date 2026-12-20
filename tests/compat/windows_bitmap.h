@@ -45,6 +45,10 @@ static int test_bitmap_bits(uintptr_t gdi, uintptr_t dc) {
         !offset(dc,-5,9,size) || size[0] || size[1] || !offset(dc,5,-9,size) ||
         size[0] != -5 || size[1] != 9 || !restore(dc,-1) ||
         pen(dc) || brush(dc) != 0xffffff || !origin(dc,size) || size[0] || size[1]) return 2477;
+    unsigned (*palette)(uintptr_t) = GetProcAddress(gdi, "GetSystemPaletteUse");
+    int (*caps)(uintptr_t,int) = GetProcAddress(gdi, "GetDeviceCaps");
+    if (!palette || !caps || caps(dc,12) != 32 || (caps(dc,38) & 0x100) ||
+        palette(dc) || palette(0)) return 2478;
     int old = mode(dc);
     if (!old || change(dc,4) != old || mode(dc) != 4 ||
         change(dc,old) != 4 || mode(dc) != old) return 2475;

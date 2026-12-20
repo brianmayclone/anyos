@@ -2593,6 +2593,7 @@ gdi32.dll!SetWindowExtEx=forward:wxegdi.dll!SetWindowExtEx
 gdi32.dll!GetWindowExtEx=forward:wxegdi.dll!GetWindowExtEx
 gdi32.dll!LPtoDP=forward:wxegdi.dll!LPtoDP
 gdi32.dll!DPtoLP=forward:wxegdi.dll!DPtoLP
+gdi32.dll!GetSystemPaletteUse=forward:wxegdi.dll!GetSystemPaletteUse
 gdi32.dll!GetBrushOrgEx=forward:wxegdi.dll!GetBrushOrgEx
 gdi32.dll!GetDCPenColor=forward:wxegdi.dll!GetDCPenColor
 gdi32.dll!GetDCBrushColor=forward:wxegdi.dll!GetDCBrushColor
