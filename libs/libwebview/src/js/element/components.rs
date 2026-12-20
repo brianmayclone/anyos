@@ -120,7 +120,7 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
 
 /// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
 /// component instances without executing any scripts contained in the markup.
-pub(super) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
+pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
     let fragment = document::doc_create_document_fragment(vm, &[]);
     let mut comments = alloc::collections::BTreeMap::new();
     let dom = crate::html::parse_template_fragment(source, &mut comments);

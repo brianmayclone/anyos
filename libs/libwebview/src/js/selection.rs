@@ -152,6 +152,19 @@ pub(super) fn range_constructor(vm: &Vm) -> JsValue {
         }),
     );
     r.set_property(
+        "createContextualFragment".into(),
+        native_fn("createContextualFragment", |vm, args| {
+            let Some(source) = args.first() else {
+                let error = vm.make_type_error("createContextualFragment requires markup");
+                vm.throw_native(error);
+                return JsValue::Undefined;
+            };
+            // Ordinary HTML contexts share the template parser and its
+            // detached node identities. Keep parsing separate from insertion.
+            element::components::parse_template(vm, &source.to_js_string())
+        }),
+    );
+    r.set_property(
         "cloneRange".into(),
         native_fn("cloneRange", |vm, _| {
             let copy = create_range(vm, &[]);
@@ -339,4 +352,22 @@ pub(super) fn get_selection(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     );
     doc.set_hidden_property("__selection".into(), sel.clone());
     sel
+}
+
+#[test]
+fn range_parses_detached_html_before_insertion() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const range = document.createRange();
+        const fragment = range.createContextualFragment('<a href="details"><b>Details</b></a><!--next--><span></span>');
+        const link = fragment.querySelector('a');
+        const host = document.querySelector('main');
+        console.log(fragment.nodeType, fragment.childNodes.length,
+                    fragment.firstChild === link, link.querySelector('b').textContent,
+                    document.querySelector('a') === null);
+        host.appendChild(fragment);
+        console.log(host.firstChild === link, fragment.childNodes.length, range.collapsed);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "11 3 true Details true true 0 true");
 }
