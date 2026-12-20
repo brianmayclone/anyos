@@ -17,6 +17,21 @@ them apart. A composite USB device can expose several interfaces.
 * **No driver** means there is no binding, including when a candidate declined.
 * **Failed** means a driver reported an initialization error.
 
+## Finding a driver
+
+Select a PCI device with a yellow warning or failed initialization. Choose the
+globe to search for signed drivers for the installed anyOS build. Hardware
+IDs are matched locally. Review the proposed package before downloading it.
+The local package button opens a folder containing `Info.conf` and the driver.
+Both installation paths require an administrator and apply to **all devices
+with the matching PCI ID** after restart. Remove a previously installed
+optional package before replacing it.
+
+A missing catalog means no list is published for this exact build. A search
+with no match means the signed list had no compatible package. USB drivers
+and integrated GPU drivers still ship with the OS. See the [package and
+publication guide](externe-treiber.md#online-suche-und-einzelpakete).
+
 ## Class coverage on x86-64
 
 This audit maps the [class tree](../apps/devicemanager/src/model.rs) to
@@ -26,13 +41,13 @@ A single successful VM probe cannot establish coverage across physical models.
 
 | Classes | Available paths | Limits and follow-up |
 | --- | --- | --- |
-| Display adapters and monitors | Boot framebuffer, Bochs, VMware, VirtualBox and VirtIO display paths, connected output modes | Retaining a firmware mode gives no assurance of GPU acceleration or external display support. |
+| Display adapters and monitors | Boot framebuffer, Bochs, VMware, VirtualBox and VirtIO display paths, connected output modes. [Intel firmware display](../drivers/gpu/intel/display.rs) requires an exact GOP owner for non-VGA 03:02 or 03:80 controllers. | Retaining a firmware mode gives no assurance of GPU acceleration or external display support. |
 | Sound and multimedia | HDA, AC'97, selected xHCI USB Audio 1/2 PCM playback modes | The selected playback interface reports its own result. USB MIDI streaming is [#1143](https://github.com/brianmayclone/anyos/issues/1143). |
 | Cameras and printers | USB video mode discovery and on-demand capture, USB printer bulk output | Enumeration does not validate capture formats or printer page languages. |
 | Network adapters and Bluetooth | Selected PCI NIC families, VirtIO, USB CDC ECM, CDC NCM and Bluetooth HCI | [Notebook limits](notebook-hardware.md) include Wi-Fi. RNDIS needs a transport. CDC NCM supports NTB16 without CRC on OHCI and xHCI, with a 4096-byte transfer limit. See [#1139](https://github.com/brianmayclone/anyos/issues/1139). |
 | Drives and storage controllers | IDE, AHCI, NVMe, SDHCI, selected LSI SCSI, USB Bulk-Only Transport and [USB Attached SCSI](../drivers/usb/uas.rs) | UAS requires a dedicated default interface on xHCI and a direct-access disk using 512-byte sectors at LUN 0. |
 | USB controllers and devices | UHCI, OHCI, EHCI, xHCI, hubs | Initial OHCI support covers one controller and control, bulk and interrupt transfers. Isochronous transfers remain open. |
-| Keyboards, pointing devices and other input | PS/2, USB HID, precision touchpads, selected I²C HID, VirtIO | Test unusual reports, downstream hubs and firmware-specific touchpads individually. |
+| Keyboards, pointing devices and other input | PS/2, USB HID including six-key report keyboards with optional report IDs, precision touchpads, selected I²C HID, VirtIO | Test unusual reports, downstream hubs and firmware-specific touchpads individually. |
 | Ports | Serial devices and USB CDC ACM | USB bridges with vendor-specific protocols need separate drivers. |
 | Processors, memory, system devices and other devices | CPU and memory summaries, HAL and PCI enumeration | PCI bridges normally need no separate binding. Unknown functions retain their IDs. |
 | Security devices | TPM2 table and [native TPM 2.0 CRB probe](../drivers/platform/tpm2.rs) | Only ACPI start method 7 with the standard locality-zero page and in-page buffers can bind. Other methods remain visible without a driver. |

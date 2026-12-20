@@ -63,6 +63,7 @@ pub mod drivers {
         #[derive(Clone, Copy)]
         pub struct PciDevice {
             pub class_code: u8,
+            pub subclass: u8,
             pub bus: u8,
             pub device: u8,
             pub function: u8,
@@ -160,6 +161,7 @@ fn create_hal_driver(_: &str) -> Option<Box<dyn drivers::hal::Driver>> {
 
 const CARD: PciDevice = PciDevice {
     class_code: 3,
+    subclass: 0,
     bus: 7,
     device: 3,
     function: 1,
@@ -428,7 +430,7 @@ fn native_queue_enforces_device_owner_limits_and_lifetime() {
 #[path = "amd_aql.rs"]
 mod aql;
 
-#[path = "../../kernel/src/drivers/gpu/intel_fb.rs"]
+#[path = "../../drivers/gpu/intel/display.rs"]
 #[allow(dead_code)]
 mod intel;
 
@@ -458,4 +460,32 @@ fn intel_preserves_the_panel_owner_and_padded_high_aperture() {
         assert_eq!(d.get_mode(), (1919, 1081, 7680, 0));
         assert_eq!(d.set_mode(1024, 768, 32), None);
     });
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn intel_non_vga_requires_an_explicit_gop_owner_even_with_one_adapter() {
+    static GOP: FramebufferInfo = FramebufferInfo {
+        gop_owner: Some((7, 3, 1)),
+        ..SCREEN
+    };
+    for device_id in [0x1916, 0x5916, 0x9a49, 0x7d55, 0x64a0, 0xe20b] {
+        for subclass in [0x02, 0x80] {
+            let display = PciDevice {
+                vendor_id: 0x8086,
+                device_id,
+                subclass,
+                ..CARD
+            };
+            BOOT_FB.set(Some(&SCREEN));
+            assert!(!intel::init_and_register(&display));
+            BOOT_FB.set(Some(&GOP));
+            assert!(!intel::init_and_register(&PciDevice { function: 0, ..display }));
+            assert!(!intel::init_and_register(&PciDevice { subclass: 1, ..display }));
+            assert!(!intel::owns_non_vga_display(&PciDevice { class_code: 2, ..display }));
+            assert!(!intel::owns_non_vga_display(&PciDevice { vendor_id: 0x10de, ..display }));
+            assert!(intel::init_and_register(&display));
+            ACTIVE.with_borrow_mut(|g| *g = None);
+        }
+    }
 }

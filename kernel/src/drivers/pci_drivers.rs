@@ -26,6 +26,7 @@ use alloc::boxed::Box;
 // ──────────────────────────────────────────────────────────────────────────────
 
 pub(super) enum PciMatch {
+    Predicate(fn(&PciDevice) -> bool),
     Class { class: u8, subclass: u8 },
     VendorDevice { vendor: u16, device: u16 },
     Family { vendor: u16, devices: &'static [u16] },
@@ -41,6 +42,7 @@ pub(super) struct PciDriverEntry {
 
 pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
     match rule {
+        PciMatch::Predicate(matches) => matches(dev),
         PciMatch::Family { vendor, devices } => {
             dev.vendor_id == *vendor && devices.contains(&dev.device_id)
         }
@@ -508,6 +510,11 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
                 _ => None, // Unknown WiFi vendor
             }
         },
+        specificity: 1,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::Predicate(crate::drivers::gpu::intel_fb::owns_non_vga_display),
+        factory: crate::drivers::gpu::intel_fb::probe,
         specificity: 1,
     },
     PciDriverEntry {

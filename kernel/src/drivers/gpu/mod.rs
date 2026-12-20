@@ -14,6 +14,7 @@ pub mod amd_fb;
 pub mod bochs_vga;
 pub(crate) mod damage;
 pub(crate) mod surface;
+#[path = "../../../../drivers/gpu/intel/display.rs"]
 pub mod intel_fb;
 pub mod nvidia_fb;
 pub mod output;
