@@ -29,6 +29,12 @@ EXPORTS
  SetFilePointerEx
  ReadFile
  CreatePipe
+ CreateNamedPipeW
+ ConnectNamedPipe
+ DisconnectNamedPipe
+ WaitNamedPipeW
+ GetNamedPipeServerProcessId
+ GetNamedPipeClientProcessId
  CreateProcessW
  GetPriorityClass
  GetExitCodeProcess

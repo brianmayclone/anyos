@@ -26,6 +26,8 @@ fn status_error(status: u32) -> u32 {
         STATUS_INVALID_PARAMETER => 87,
         STATUS_ACCESS_VIOLATION => 998,
         PENDING => 996,
+        0x80000005 => 234,
+        0xc0000120 => 995,
         _ => 1117,
     }
 }
@@ -63,6 +65,30 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     let Some(ov) = stack_arg(regs, 5) else {
         return fail(998);
     };
+    if let Some(end) = named_pipe::lookup(regs.r10) {
+        let event = if ov == 0 {
+            None
+        } else {
+            if !helpers::is_user_range_writable(ov, 32) { return fail(998) }
+            match read_user_u64(ov + 24) {
+                None => return fail(998),
+                Some(0) => None,
+                Some(h) => match handles::completion_event(h) {
+                    Ok(e) => Some(e),
+                    Err(error) => return fail(error),
+                },
+            }
+        };
+        let (bytes, more) = match end.transfer(buffer, len, write) {
+            Ok(result) => result,
+            Err(error) => return fail(error),
+        };
+        if count != 0 && !write_user_u32(count, bytes) { return fail(998) }
+        if ov != 0 && (!write_user_u64(ov + 8, bytes as u64) ||
+            !write_user_u64(ov, if more { 0x80000005 } else { 0 })) { return fail(998) }
+        if let Some(signal) = event { signal.lock().set(true); }
+        return if more { fail(234) } else { 1 };
+    }
     let Some(fd) = map_fd_handle(regs.r10) else {
         return fail(6);
     };
@@ -188,7 +214,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
 }
 
 pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
-    if map_fd_handle(handle)
+    if named_pipe::lookup(handle).is_none() && map_fd_handle(handle)
         .and_then(files::regular_file)
         .is_none()
     {

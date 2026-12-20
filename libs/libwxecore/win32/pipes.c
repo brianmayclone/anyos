@@ -135,3 +135,96 @@ int WIN(PeekNamedPipe, 24)
         *copied = count < capacity ? count : capacity;
     return 1;
 }
+
+#ifndef _M_IX86
+DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
+DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
+DISPATCH_IMPORT int SetEvent(uintptr_t);
+DISPATCH_IMPORT int ResetEvent(uintptr_t);
+DISPATCH_IMPORT u32 GetLastError(void);
+extern void *malloc(size_t);
+extern void free(void *);
+
+uintptr_t WIN(CreateNamedPipeW, 32) CreateNamedPipeW(const u16 *name, u32 open, u32 mode,
+    u32 count, u32 out, u32 in, u32 timeout, const SecurityAttributes *attrs) {
+    u32 options[] = {open, mode, count, out, in, timeout};
+    uintptr_t h = WxeNamedPipe(0, (uintptr_t)name, (uintptr_t)options, attrs);
+    return h ? h : UINTPTR_MAX;
+}
+
+typedef struct {
+    uintptr_t server, request, event, *overlap;
+} PendingConnection;
+
+// Keep the OVERLAPPED pointer in the server process only. The kernel ticket
+// distinguishes pending requests even if the caller reuses the handle slot.
+static int wait_connection(uintptr_t server, uintptr_t request) {
+    while (!WxeNamedPipe(2, server, request, NULL)) {
+        if (GetLastError() != 997) return 0;
+        Sleep(5);
+    }
+    return 1;
+}
+
+static u32 complete_connection(void *arg) {
+    PendingConnection conn = *(PendingConnection *)arg;
+    free(arg);
+    int ok = wait_connection(conn.server, conn.request);
+    __atomic_store_n(conn.overlap, ok ? 0 : 0xc0000120u, __ATOMIC_RELEASE);
+    SetEvent(conn.event);
+    return 0;
+}
+
+int WIN(ConnectNamedPipe, 8) ConnectNamedPipe(uintptr_t server, uintptr_t *overlap) {
+    if (overlap && !overlap[3]) {
+        SetLastError(50);
+        return 0;
+    }
+    uintptr_t request = WxeNamedPipe(1, server, 0, NULL);
+    if (!request) return 0;
+    if (!overlap) return wait_connection(server, request);
+    PendingConnection *conn = malloc(sizeof(*conn));
+    if (conn && ResetEvent(overlap[3])) {
+        *conn = (PendingConnection){server, request, overlap[3], overlap};
+        overlap[1] = 0;
+        overlap[0] = 0x103;
+        uintptr_t thread = CreateThread(NULL, 0, complete_connection, conn, 0, NULL);
+        if (thread) {
+            dispatch_close(thread);
+            SetLastError(997);
+            return 0;
+        }
+        overlap[0] = 0xc0000017;
+    }
+    u32 error = conn ? GetLastError() : 8;
+    free(conn);
+    WxeNamedPipe(7, server, request, NULL);
+    SetLastError(error);
+    return 0;
+}
+
+int WIN(DisconnectNamedPipe, 4) DisconnectNamedPipe(uintptr_t server) {
+    return !!WxeNamedPipe(3, server, 0, NULL);
+}
+
+int WIN(WaitNamedPipeW, 8) WaitNamedPipeW(const u16 *name, u32 ms) {
+    return !!WxeNamedPipe(4, (uintptr_t)name, ms, NULL);
+}
+
+static int pipe_pid(u32 op, uintptr_t handle, u32 *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 pid = WxeNamedPipe(op, handle, 0, NULL);
+    if (!pid) return 0;
+    *out = pid;
+    return 1;
+}
+int WIN(GetNamedPipeServerProcessId, 8) GetNamedPipeServerProcessId(uintptr_t h, u32 *out) {
+    return pipe_pid(5, h, out);
+}
+int WIN(GetNamedPipeClientProcessId, 8) GetNamedPipeClientProcessId(uintptr_t h, u32 *out) {
+    return pipe_pid(6, h, out);
+}
+#endif

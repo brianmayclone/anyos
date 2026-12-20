@@ -12,7 +12,48 @@ IMPORT int PeekNamedPipe(uintptr_t, void *, unsigned, unsigned *, unsigned *, un
 IMPORT int ReadFile(uintptr_t, void *, unsigned, unsigned *, void *);
 IMPORT int WriteFile(uintptr_t, const void *, unsigned, unsigned *, void *);
 
+IMPORT uintptr_t CreateNamedPipeW(const Unit *, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, const SecurityAttributes *);
+IMPORT int ConnectNamedPipe(uintptr_t, void *);
+IMPORT int DisconnectNamedPipe(uintptr_t);
+IMPORT int WaitNamedPipeW(const Unit *, unsigned);
+IMPORT int GetNamedPipeServerProcessId(uintptr_t, unsigned *);
+IMPORT int GetNamedPipeClientProcessId(uintptr_t, unsigned *);
+
+static void test_named_pipe(void) {
+    const Unit *path = L"\\\\.\\pipe\\WXE-Local-Message-Test";
+    unsigned n, pid, data = 0;
+    uintptr_t server = CreateNamedPipeW(path, 0x40000003, 14, 1, 4096, 4096, 5000, NULL);
+    if (!server || server == UINTPTR_MAX || !WaitNamedPipeW(path, 1) ||
+        CreateNamedPipeW(path, 3, 14, 1, 4096, 4096, 5000, NULL) != UINTPTR_MAX ||
+        GetLastError() != 231) ExitProcess(3390);
+    TestOverlapped op;
+    op.status = op.transferred = op.offset = 0;
+    op.event = CreateEventW(NULL, 1, 1, NULL);
+    if (!op.event || ConnectNamedPipe(server, &op) || GetLastError() != 997 ||
+        WaitForSingleObject(op.event, 0) != 258) ExitProcess(3391);
+    uintptr_t client = CreateFileW(path, 0xc0000000, 0, NULL, 3, 0, 0);
+    if (client == UINTPTR_MAX || WaitForSingleObject(op.event, 2500) ||
+        !GetOverlappedResult(server, &op, &n, 0) || n ||
+        !GetNamedPipeServerProcessId(client, &pid) || pid != GetCurrentProcessId() ||
+        !GetNamedPipeClientProcessId(server, &pid) || pid != GetCurrentProcessId()) ExitProcess(3392);
+    if (!WriteFile(client, "pipe", 4, &n, NULL) || n != 4 ||
+        ReadFile(server, &data, 2, &n, &op) || GetLastError() != 234 || n != 2 || data != 0x6970 ||
+        !ReadFile(server, &data, 4, &n, &op) || n != 2 || data != 0x6570 ||
+        !WriteFile(server, "back", 4, &n, &op) || n != 4 ||
+        !ReadFile(client, &data, 4, &n, NULL) || n != 4 || data != 0x6b636162)
+        ExitProcess(3393);
+    if (!DisconnectNamedPipe(server) || ConnectNamedPipe(server, &op) || GetLastError() != 997)
+        ExitProcess(3394);
+    uintptr_t other = CreateFileW(path, 0xc0000000, 0, NULL, 3, 0, 0);
+    if (other == UINTPTR_MAX || WaitForSingleObject(op.event, 2500) ||
+        WriteFile(client, "stale", 5, &n, NULL) || GetLastError() != 233 ||
+        !CloseHandle(client) || !CloseHandle(other) || !CloseHandle(op.event) ||
+        !CloseHandle(server) || WaitNamedPipeW(path, 1) || GetLastError() != 2)
+        ExitProcess(3395);
+}
+
 static void test_pipes(void) {
+    test_named_pipe();
     SecurityAttributes sa = {sizeof sa, NULL, 1};
     uintptr_t r, w;
     unsigned flags, n, available, left;

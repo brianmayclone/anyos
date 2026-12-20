@@ -40,6 +40,7 @@ const FAILED: u64 = u32::MAX as u64;
 
 #[derive(Clone)]
 pub(super) enum Object {
+    Pipe(Arc<super::named_pipe::End>),
     #[cfg(target_arch = "x86_64")]
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
@@ -197,7 +198,7 @@ pub(super) fn record_exit(code: u32) {
     });
 }
 
-fn current_identity() -> Option<(u32, Arc<AtomicU64>)> {
+pub(super) fn current_identity() -> Option<(u32, Arc<AtomicU64>)> {
     let pd = current_process_pd()?;
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
@@ -862,7 +863,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::VenusMemory { .. }) {
+    if matches!(object, Object::Pipe(_) | Object::Section(..) | Object::ProcessSnapshot(_) | Object::VenusMemory { .. }) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }

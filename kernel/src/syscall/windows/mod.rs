@@ -34,6 +34,7 @@ pub(crate) mod registry;
 mod appv;
 mod resources;
 mod rpc;
+mod named_pipe;
 mod security;
 #[cfg(target_arch = "x86_64")]
 mod services;
@@ -393,6 +394,17 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         0x02ca => return overlapped::flush(a1),
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
+        0x030d => {
+            let result = if super::syscall_capability_allowed(super::SYS_PIPE2) {
+                named_pipe::command(a1, a2, a3, a4)
+            } else {
+                Err(5)
+            };
+            return result.unwrap_or_else(|error| {
+                write_user_u32(last_error_address(), error);
+                0
+            });
+        }
         0x02a1 => return net::lookup(a1, a2, a3),
         0x0306 => return net::inet(a1, a2, a3),
         0x030a => return files::final_path(a1, a2, a3 as u32, a4 as u32).unwrap_or_else(|error| {
@@ -717,6 +729,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
+        0x0290 if named_pipe::lookup(a1).is_some() => return 3,
         0x0290 => return files::file_type(a1).unwrap_or(0),
         0x02d4 => return files::volume_information(regs, a1, a2, a3 as u32, a4).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
@@ -1726,6 +1739,12 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         return INVALID_HANDLE_VALUE;
     }
     let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
+    if named_pipe::local(&name) {
+        return named_pipe::client(&name, desired_access as u32, creation).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            INVALID_HANDLE_VALUE
+        });
+    }
     match open_wxe_file_handle(&name, desired_access, creation, regs.r8 as u32, overlapped) {
         Ok((handle, info)) => {
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
