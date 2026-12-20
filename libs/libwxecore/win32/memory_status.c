@@ -126,3 +126,34 @@ int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
         return 0;
     }
 }
+
+int __stdcall GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
+
+// Native runnable threads may migrate among all online processors. Until
+// the scheduler can enforce a hard CPU mask, only the existing full mask
+// is a supported request. Never report success for a partial restriction.
+static uintptr_t check_affinity(uintptr_t handle, uintptr_t current, uintptr_t mask) {
+    if (handle != current) {
+        SetLastError(6);
+        return 0;
+    }
+    uintptr_t allowed, active;
+    if (!GetProcessAffinityMask(UINTPTR_MAX, &allowed, &active)) return 0;
+    if (!mask || (mask & ~allowed)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (mask != allowed) {
+        SetLastError(50);
+        return 0;
+    }
+    return allowed;
+}
+
+uintptr_t WIN(SetThreadAffinityMask, 8) SetThreadAffinityMask(uintptr_t thread, uintptr_t mask) {
+    return check_affinity(thread, UINTPTR_MAX - 1, mask);
+}
+
+int WIN(SetProcessAffinityMask, 8) SetProcessAffinityMask(uintptr_t process, uintptr_t mask) {
+    return check_affinity(process, UINTPTR_MAX, mask) != 0;
+}

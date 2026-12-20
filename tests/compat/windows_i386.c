@@ -951,6 +951,8 @@ API u32 CreateIoCompletionPort(u32, u32, u32, u32);
 API int PostQueuedCompletionStatus(u32, u32, u32, u32);
 API int GetQueuedCompletionStatus(u32, u32 *, u32 *, u32 *, u32);
 API int GetProcessAffinityMask(u32, u32 *, u32 *);
+API int SetProcessAffinityMask(u32, u32);
+API u32 SetThreadAffinityMask(u32, u32);
 API void GetSystemInfo(u32 *);
 API int GetLocaleInfoEx(const uint16_t *, u32, uint16_t *, int);
 __declspec(dllimport) int __cdecl strncat_s(char *, u32, const char *, u32);
@@ -1575,6 +1577,11 @@ static int profile_test(void) {
         buf[1] != 0xdc || buf[4] || LCMapStringEx(0, 0x100, buf, 4, buf, 3, 0, 0, 0) || GetLastError() != 122)
         return 0;
     return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
+           SetProcessAffinityMask(~0u, p) && !SetProcessAffinityMask(~0u, 0) && GetLastError() == 87 &&
+           !SetProcessAffinityMask(0, p) && GetLastError() == 6 &&
+           SetThreadAffinityMask(~1u, p) == p && !SetThreadAffinityMask(~1u, 0) && GetLastError() == 87 &&
+           !SetThreadAffinityMask(0, p) && GetLastError() == 6 &&
+           (p == 1 || (!SetThreadAffinityMask(~1u, 1) && GetLastError() == 50)) &&
            GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
            buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
            value == 0x407 && !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&

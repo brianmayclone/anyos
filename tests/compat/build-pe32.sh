@@ -139,6 +139,8 @@ EXPORTS
  GetQueuedCompletionStatus@20
  PostQueuedCompletionStatus@16
  GetProcessAffinityMask@12
+ SetProcessAffinityMask@8
+ SetThreadAffinityMask@8
  GetSystemInfo@4
  GetPhysicallyInstalledSystemMemory@4
  K32GetModuleFileNameExW@16

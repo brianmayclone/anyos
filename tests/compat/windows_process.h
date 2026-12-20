@@ -9,6 +9,8 @@ IMPORT unsigned K32GetProcessImageFileNameW(uintptr_t, Unit *, unsigned);
 IMPORT int QueryFullProcessImageNameA(uintptr_t, unsigned, char *, unsigned *);
 IMPORT int QueryFullProcessImageNameW(uintptr_t, unsigned, Unit *, unsigned *);
 IMPORT int GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
+IMPORT int SetProcessAffinityMask(uintptr_t, uintptr_t);
+IMPORT uintptr_t SetThreadAffinityMask(uintptr_t, uintptr_t);
 IMPORT void GetSystemInfo(void *);
 IMPORT uintptr_t EncodePointer(uintptr_t);
 IMPORT uintptr_t DecodePointer(uintptr_t);
@@ -134,6 +136,12 @@ static void test_process(void) {
     GetSystemInfo(info);
     if (!GetProcessAffinityMask(self, &allowed, &active) || !active || active != info[3] ||
         allowed != active || GetProcessAffinityMask(0, &allowed, &active) || GetLastError() != 6 ||
+        !SetProcessAffinityMask(self, allowed) || SetProcessAffinityMask(self, 0) || GetLastError() != 87 ||
+        SetProcessAffinityMask(0, active) || GetLastError() != 6 ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, allowed) != allowed ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, 0) || GetLastError() != 87 ||
+        SetThreadAffinityMask(0, active) || GetLastError() != 6 ||
+        (active != 1 && (SetThreadAffinityMask(UINTPTR_MAX - 1, 1) || GetLastError() != 50)) ||
         GetProcessAffinityMask(self, NULL, &active) || GetLastError() != 87)
         ExitProcess(184);
 

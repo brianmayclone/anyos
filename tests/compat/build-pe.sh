@@ -152,6 +152,8 @@ EXPORTS
  QueryFullProcessImageNameA
  QueryFullProcessImageNameW
  GetProcessAffinityMask
+ SetProcessAffinityMask
+ SetThreadAffinityMask
  GetSystemInfo
  EncodePointer
  DecodePointer
