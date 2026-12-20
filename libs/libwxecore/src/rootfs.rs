@@ -1250,6 +1250,7 @@ shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
 shell32.dll!SHCreateItemFromIDList=forward:wxegdi.dll!SHCreateItemFromIDList
 shell32.dll!SHCreateItemFromParsingName=forward:wxegdi.dll!SHCreateItemFromParsingName
 shell32.dll!SHGetPropertyStoreFromParsingName=forward:wxegdi.dll!SHGetPropertyStoreFromParsingName
+shell32.dll!SHGetPropertyStoreForWindow=forward:wxegdi.dll!SHGetPropertyStoreForWindow
 shell32.dll!SHBindToParent=forward:wxegdi.dll!SHBindToParent
 shell32.dll!SHGetDesktopFolder=forward:wxegdi.dll!SHGetDesktopFolder
 shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName

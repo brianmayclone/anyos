@@ -796,6 +796,7 @@ uint32_t WIN(CLSIDFromString, 8) CLSIDFromString(const uint16_t *text, Guid *out
 #include "shell_items.h"
 #ifndef _M_IX86
 #include "shell_properties.h"
+#include "window_store.h"
 #include "storage_probe.h"
 #include "open_dialog.h"
 #endif

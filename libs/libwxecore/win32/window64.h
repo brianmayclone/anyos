@@ -32,6 +32,7 @@ typedef struct {
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
+    struct WindowStore *shell_store;
     u32 touch_policy, shown, initial_size;
     int popup_restore[4];
     ScrollState scroll[3];
@@ -141,6 +142,18 @@ static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
 static int cursor_offset[2];
 static void power_release_window(uintptr_t h);
+unsigned wxe_release_window_store(struct WindowStore *store);
+
+struct WindowStore **wxe_window_store_lock(uintptr_t hwnd) {
+    enter();
+    Window64 *b = hwnd ? binding(hwnd) : NULL;
+    if (b) return &b->shell_store;
+    leave();
+    return NULL;
+}
+
+void wxe_window_store_unlock(void) { leave(); }
+
 static void release_binding(Window64 *b) {
     power_release_window(b->h);
     unsigned q = queue_slot(b->tid);
@@ -156,6 +169,7 @@ static void release_binding(Window64 *b) {
     while (b->subclasses)
         unlink_subclass(&b->subclasses);
     free_properties(b->properties);
+    if (b->shell_store) wxe_release_window_store(b->shell_store);
     wxe_acc_destroy(b->annotations);
     if (b->extra)
         free(b->extra);
