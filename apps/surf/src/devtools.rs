@@ -4,6 +4,7 @@
 //! Surf developer tools. One live widget tree moves between the page split
 //! and the standalone window, retaining the current selection and input.
 
+use crate::debugger;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -116,7 +117,9 @@ pub struct DevTools {
     pub tab_bar: ui_lib::SegmentedControl,
     panels: [u32; 4],
     sources: ui_lib::TreeView,
-    source_ids: Vec<usize>,
+    debug_status: ui_lib::Label,
+    breakpoint: ui_lib::IconButton,
+    step_buttons: [ui_lib::IconButton; 4],
     source_code: ui_lib::TextEditor,
     console_filter: ui_lib::TextField,
     history: Vec<String>,
@@ -157,7 +160,9 @@ pub struct DevTools {
 fn tool(bar: &ui_lib::View, icon: &str, hint: &str, side: u32) -> ui_lib::IconButton {
     let b = ui_lib::IconButton::new("");
     b.set_dock(side);
-    b.set_size(32, 26);
+    b.set_size(30, 26);
+    b.set_flat_style(true);
+    b.set_margin(3, 0, 3, 0);
     b.set_system_icon(icon, ui_lib::IconType::Outline, COLOR_TEXT, 17);
     b.set_tooltip(hint);
     bar.add(&b);
@@ -190,8 +195,8 @@ pub fn build() -> DevTools {
     workspace.add(&root);
     let bar = ui_lib::View::new();
     bar.set_dock(ui_lib::DOCK_TOP);
-    bar.set_size(0, 36);
-    bar.set_padding(5, 5, 5, 5);
+    bar.set_size(0, 40);
+    bar.set_padding(6, 6, 6, 6);
     bar.set_color(COLOR_BG);
     let picker = tool(
         &bar,
@@ -217,6 +222,7 @@ pub fn build() -> DevTools {
     });
     let tab_bar = ui_lib::SegmentedControl::new("Elemente|Konsole|Quellen|Netzwerk");
     tab_bar.set_dock(ui_lib::DOCK_FILL);
+    tab_bar.set_margin(7, 0, 7, 0);
     bar.add(&tab_bar);
     root.add(&bar);
 
@@ -312,15 +318,55 @@ pub fn build() -> DevTools {
     console_output.set_padding(8, 8, 8, 8);
     console_panel.add(&console_output);
 
-    let source_panel = split(28);
+    let source_panel = ui_lib::View::new();
+    let controls = ui_lib::View::new();
+    controls.set_dock(ui_lib::DOCK_TOP);
+    controls.set_color(COLOR_PANE);
+    controls.set_size(0, 34);
+    controls.set_padding(6, 4, 6, 4);
+    let breakpoint = tool(
+        &controls,
+        "circle-dot",
+        "Haltepunkt in aktueller Zeile (F9)",
+        ui_lib::DOCK_LEFT,
+    );
+    breakpoint.on_click(|_| toggle_breakpoint());
+    let reload = tool(
+        &controls,
+        "refresh",
+        "Mit Haltepunkten neu laden",
+        ui_lib::DOCK_LEFT,
+    );
+    reload.on_click(|_| crate::tab::reload());
+    let step_buttons = [
+        ("player-play", "Fortsetzen (F8)", debugger::CONTINUE),
+        ("arrow-forward-up", "Überspringen (F10)", debugger::OVER),
+        ("arrow-down", "Hineinspringen (F11)", debugger::INTO),
+        ("arrow-up", "Herausspringen", debugger::OUT),
+    ]
+    .map(|(icon, hint, command)| {
+        let button = tool(&controls, icon, hint, ui_lib::DOCK_LEFT);
+        button.on_click(move |_| resume(command));
+        button.set_enabled(false);
+        button
+    });
+    let debug_status = ui_lib::Label::new("");
+    debug_status.set_dock(ui_lib::DOCK_FILL);
+    debug_status.set_padding(10, 4, 6, 0);
+    debug_status.set_font_size(12);
+    debug_status.set_text_color(COLOR_TEXT);
+    controls.add(&debug_status);
+    source_panel.add(&controls);
+    let source_split = split(28);
+    source_panel.add(&source_split);
     let sources = ui_lib::TreeView::new(220, 320);
     sources.set_row_height(23);
     sources.on_selection_changed(|_| show_source());
-    source_panel.add(&sources);
+    source_split.add(&sources);
     let source_code = ui_lib::TextEditor::new(600, 320);
     source_code.set_show_line_numbers(true);
     source_code.set_read_only(true);
-    source_panel.add(&source_code);
+    source_split.add(&source_code);
 
     // ── Network panel ───────────────────────────────────────────────────────
     let net_panel = ui_lib::View::new();
@@ -447,7 +493,9 @@ pub fn build() -> DevTools {
         docked: true,
         sources,
         source_code,
-        source_ids: Vec::new(),
+        debug_status,
+        breakpoint,
+        step_buttons,
         console_filter,
         history: Vec::new(),
         history_pos: 0,
@@ -495,7 +543,7 @@ pub fn reset_for_navigation() {
         st.devtools.net_grid.set_row_count(0);
         st.devtools.net_grid.set_data_raw(&[]);
         st.devtools.net_grid.set_cell_colors(&[]);
-        st.devtools.source_ids.clear();
+        st.tabs[st.active_tab].debugger.detach();
         st.devtools.sources.clear();
         st.devtools.source_code.set_text("");
         st.devtools.dom_tree.clear();
@@ -528,6 +576,9 @@ fn place() {
                 }
             });
             win.on_key_down(|e| {
+                if debug_key(e.keycode) {
+                    return;
+                }
                 if e.keycode == ui_lib::KEY_F12 {
                     toggle();
                 }
@@ -566,6 +617,7 @@ pub fn toggle() {
     t.open = !t.open;
     if !t.open {
         set_picker_active(false);
+        detach();
     }
     place();
     refresh_all();
@@ -1237,35 +1289,33 @@ fn recall(previous: bool) {
     t.console_input.focus();
 }
 
-fn refresh_sources() {
-    use libwebview::dom::{NodeType, Tag};
+pub fn sources_updated(index: usize) {
     let st = crate::state();
-    let t = &mut st.devtools;
+    if st.active_tab == index && st.devtools.open && st.devtools.tab_bar.get_state() == 2 {
+        refresh_sources();
+    }
+}
+
+fn refresh_sources() {
+    let st = crate::state();
+    let t = &st.devtools;
     t.sources.clear();
-    t.source_ids.clear();
-    t.source_code
-        .set_text("Keine eingebetteten Skripte oder Stylesheets.");
-    let Some(dom) = st.tabs.get(st.active_tab).and_then(|tab| tab.webview.dom()) else {
+    t.source_code.clear_highlights();
+    t.source_code.set_text("");
+    t.debug_status.set_text("Keine Quellen geladen");
+    t.breakpoint.set_enabled(false);
+    for button in &t.step_buttons {
+        button.set_enabled(false);
+    }
+    let Some(tab) = st.tabs.get(st.active_tab) else {
         return;
     };
-    for (id, node) in dom.nodes.iter().enumerate() {
-        let label = match &node.node_type {
-            NodeType::Element {
-                tag: Tag::Script, ..
-            } => match dom.attr(id, "src") {
-                Some(src) => last_segment(src),
-                None => format!("Inline {}.js", t.source_ids.len() + 1),
-            },
-            NodeType::Element {
-                tag: Tag::Style, ..
-            } => format!("Inline {}.css", t.source_ids.len() + 1),
-            _ => continue,
-        };
-        t.sources.add_root(&label);
-        t.source_ids.push(id);
+    for file in &tab.debugger.files {
+        let title = last_segment(&file.name);
+        t.sources.add_root(&title);
     }
-    if !t.source_ids.is_empty() {
-        t.sources.set_selected(0);
+    if !tab.debugger.files.is_empty() {
+        t.sources.set_selected(tab.debugger.selected as u32);
         show_source();
     }
 }
@@ -1273,21 +1323,153 @@ fn refresh_sources() {
 fn show_source() {
     let st = crate::state();
     let t = &st.devtools;
-    let Some(&id) = t.source_ids.get(t.sources.selected() as usize) else {
+    let Some(tab) = st.tabs.get_mut(st.active_tab) else {
         return;
     };
-    let Some(dom) = st.tabs.get(st.active_tab).and_then(|tab| tab.webview.dom()) else {
+    let page = &mut tab.debugger;
+    let selected = t.sources.selected() as usize;
+    let Some(file) = page.files.get(selected) else {
         return;
     };
-    if id >= dom.nodes.len() {
-        return;
+    page.selected = selected;
+    t.source_code.set_text(
+        file.text
+            .as_deref()
+            .unwrap_or("// Quelle noch nicht geladen"),
+    );
+    t.source_code.clear_highlights();
+    for &line in &file.points {
+        t.source_code.highlight_line(line - 1, 0xFF58333E);
     }
-    if let Some(src) = dom.attr(id, "src") {
-        t.source_code
-            .set_text(&format!("// Externes Skript\n{}", src));
+    let stop = page
+        .session
+        .as_ref()
+        .and_then(|s| s.paused().map(|line| (s.slot, line)));
+    t.breakpoint
+        .set_enabled(file.slot.is_some() && file.text.is_some() && page.session.is_none());
+    for button in &t.step_buttons {
+        button.set_enabled(stop.is_some());
+    }
+    let status = if let Some((slot, line)) = stop {
+        if selected == slot {
+            t.source_code.highlight_line(line - 1, 0xFF23548C);
+            t.source_code.set_cursor(line - 1, 0);
+            t.source_code.ensure_line_visible(line - 1);
+        }
+        format!("Pausiert · Zeile {}    {}", line, page.files[slot].name)
+    } else if !file.points.is_empty() {
+        format!("Haltepunkte {:?} · Neu laden    {}", file.points, file.name)
     } else {
-        t.source_code.set_text(&dom.text_content(id));
+        file.name.clone()
+    };
+    t.debug_status.set_text(&status);
+    t.debug_status.set_tooltip(&file.name);
+}
+
+fn toggle_breakpoint() {
+    let st = crate::state();
+    let t = &st.devtools;
+    let Some(tab) = st.tabs.get_mut(st.active_tab) else {
+        return;
+    };
+    let page = &mut tab.debugger;
+    if page.session.is_some() {
+        return;
     }
+    let Some(file) = page.files.get_mut(page.selected) else {
+        return;
+    };
+    if file.slot.is_none() || file.text.is_none() {
+        return;
+    }
+    let row = t.source_code.cursor().0;
+    let line = row + 1;
+    match file.points.binary_search(&line) {
+        Ok(pos) => {
+            file.points.remove(pos);
+        }
+        Err(pos) => file.points.insert(pos, line),
+    }
+    show_source();
+    t.source_code.set_cursor(row, 0);
+    t.source_code.ensure_line_visible(row);
+}
+
+pub fn detach() {
+    let st = crate::state();
+    if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+        tab.debugger.detach();
+    }
+}
+
+pub fn script_finished(index: usize) {
+    let st = crate::state();
+    let page = &mut st.tabs[index].debugger;
+    if page.session.is_some() {
+        page.detach();
+        sources_updated(index);
+    }
+}
+
+pub fn poll_debugger() {
+    let st = crate::state();
+    let Some(tab) = st.tabs.get_mut(st.active_tab) else {
+        return;
+    };
+    let page = &mut tab.debugger;
+    let Some(session) = &page.session else { return };
+    if page.shown || session.paused().is_none() {
+        return;
+    }
+    crate::surf_log!(
+        "[devtools] paused slot={} line={}",
+        session.slot,
+        session.paused().unwrap_or(0)
+    );
+    page.selected = session.slot;
+    page.shown = true;
+    st.devtools.tab_bar.set_state(2);
+    switch_panel(2);
+}
+
+fn resume(command: u32) {
+    let st = crate::state();
+    let Some(tab) = st.tabs.get_mut(st.active_tab) else {
+        return;
+    };
+    let page = &mut tab.debugger;
+    if let Some(session) = &page.session {
+        page.shown = false;
+        session.resume(command);
+        st.devtools.debug_status.set_text("Ausführung läuft");
+        for button in &st.devtools.step_buttons {
+            button.set_enabled(false);
+        }
+    }
+}
+
+pub fn debug_key(key: u32) -> bool {
+    let t = &crate::state().devtools;
+    if !t.open || t.tab_bar.get_state() != 2 {
+        return false;
+    }
+    let st = crate::state();
+    if key != ui_lib::KEY_F9
+        && !st
+            .tabs
+            .get(st.active_tab)
+            .is_some_and(|tab| tab.debugger.shown)
+    {
+        return false;
+    }
+    match key {
+        ui_lib::KEY_F8 => resume(debugger::CONTINUE),
+        ui_lib::KEY_F9 => toggle_breakpoint(),
+        ui_lib::KEY_F10 => resume(debugger::OVER),
+        ui_lib::KEY_F11 => resume(debugger::INTO),
+        _ => return false,
+    }
+    true
 }
 
 fn show_request() {

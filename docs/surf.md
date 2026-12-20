@@ -6,6 +6,27 @@ its own loading state. [libjs](libjs-api.md) interprets JavaScript bytecode.
 The [execution notes](../libs/libjs/EXECUTION.md) describe the optimizations
 and their isolated tests.
 
+## Debug a page
+
+Press **F12** and choose **Quellen**. The source list includes inline scripts,
+downloaded script bodies and inline styles. Select a script to read its full
+decoded source with line numbers. The panel can stay docked while you resize
+the page, or open in its own window.
+
+1. Select an executable line in a classic script and press **F9** to toggle
+   a breakpoint. Breakpoints appear in red.
+2. Reload the page. Surf keeps the breakpoints when the page URL, script
+   position and source name match. The current statement appears in blue.
+3. Use **F10** to step over a call, **F11** to step into it, or the up arrow
+   in the debugger toolbar to step out. **F8** continues to the next stop.
+   Closing the tools releases the paused worker.
+
+Breakpoints apply to the initial execution of classic scripts on the JavaScript
+worker. Choose statements at the top level or inside braces. Module execution,
+later event callbacks and generated code are outside this debugger's scope.
+The [guest test](../tests/browser/guest_devtools.py) exercises a separate
+HTTP script and checks both the execution trace and the highlighted lines.
+
 ## From navigation to pixels
 
 1. The [network workers](../apps/surf/src/net_worker.rs) load resources.

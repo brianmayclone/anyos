@@ -230,6 +230,7 @@ pub(crate) fn add_tab() {
         t.webview.scroll_view().set_visible(false);
     }
 
+    crate::devtools::detach();
     st.tabs.push(tab);
     st.active_tab = st.tabs.len() - 1;
     update_devtools();
@@ -300,6 +301,7 @@ pub(crate) fn switch_tab(idx: usize) {
         }
         t.webview.scroll_view().set_visible(i == idx && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
+    if st.active_tab != idx { crate::devtools::detach(); }
     st.active_tab = idx;
     update_devtools();
     if crate::active_tab_has_viewport_size_mismatch() {

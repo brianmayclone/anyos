@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+import re
 import time
 
 from PIL import Image, ImageChops
@@ -14,25 +15,31 @@ from common_base import ROOT, overlay
 
 
 @contextmanager
-def serve(args, page):
+def serve(page):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/dev.html":
+            if self.path not in ("/dev.html", "/debug.js"):
                 self.send_error(404)
                 return
-            body = page.read_bytes()
+            script = self.path == "/debug.js"
+            body = b"""let answer = add(41);
+window.trace = 'done';
+console.log('ready');
+function add(v) {
+    let n = v + 1;
+    return n;
+}""" if script else page.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", "text/javascript" if script else "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        args.guestfwd = f"tcp:10.0.2.100:80-tcp:127.0.0.1:{server.server_port}"
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield
+            yield server.server_port
         finally:
             server.shutdown()
             thread.join()
@@ -46,14 +53,14 @@ body { background: #e2edfa; color: #193357; padding: 32px; }
 h1 { font-size: 32px; }
 </style>
 <body><main><h1>Surf Lab</h1><p>Inspect this page.</p></main>
-<script>console.log('ready');</script></body>""")
+<script src="/debug.js"></script></body>""")
     fixtures = [(page, "/System/dev.html")]
     if args.surf:
         fixtures.append((args.surf, "/Applications/Surf.app/Surf"))
     disk = args.output / "guest.qcow2"
     overlay(ROOT / "current", disk, fixtures)
     qmp = str(args.output / "qmp")
-    with serve(args, page), boot(args, disk, fresh=True, online=False, standard_user=True, qmp=qmp) as guest, \
+    with serve(page) as port, boot(args, disk, fresh=True, online=True, standard_user=True, qmp=qmp) as guest, \
             pointer(guest, qmp) as mouse:
         def click(x, y):
             mouse((x, y), "left-down", "left-up")
@@ -70,7 +77,7 @@ h1 { font-size: 32px; }
         shot("base")
         click(395, 73)
         guest.key("ctrl-a")
-        enter(guest, "http://10.0.2.100/dev.html")
+        enter(guest, f"http://10.0.2.2:{port}/dev.html")
         time.sleep(1)
         shot("page")
         guest.key("f12")
@@ -83,19 +90,38 @@ h1 { font-size: 32px; }
         click(230, 658)
         enter(guest, "42")
         shot("eval")
-        click(878, 655)
+        click(868, 655)
         shot("history")
         click(603, 436)
         shot("sources")
-        click(137, 484)
+        click(137, 521)
         shot("script")
+        click(137, 497)
+        click(86, 470)
+        shot("breakpoint")
+        click(122, 470)
+        time.sleep(1)
+        shot("paused")
+        for x, name in [(230, "into"), (266, "out"), (194, "over"), (158, "continued")]:
+            click(x, 470)
+            shot(name)
+        # F11 must step into the function instead of entering fullscreen.
+        # Closing tools mid-step must release the worker without replay.
+        click(122, 470)
+        time.sleep(1.5)
+        guest.key("f11")
+        shot("keyboard")
+        guest.key("f12")
+        time.sleep(1)
+        guest.key("f12")
+        time.sleep(.8)
         click(790, 436)
         shot("network")
-        click(145, 558)
+        click(145, 562)
         shot("details")
-        click(918, 436)
+        click(905, 436)
         shot("window")
-        click(896, 143)
+        click(887, 143)
         shot("redock")
         mouse((491, 411), "left-down", (491, 390), (491, 351), "left-up")
         shot("resize")
@@ -108,6 +134,14 @@ def verify(output):
         with Image.open(output / f"{name}.png") as image:
             return image.convert("RGB")
 
+    log = (output / "verify.log").read_bytes()
+    stops = re.findall(rb"\[devtools\] paused slot=0 line=(\d+)", log)
+    check(stops == [b"1", b"5", b"2", b"3", b"1", b"5"], f"unexpected stops {stops}")
+    check(log.count(b"[surf-js] ready") == 3, "did not resume exactly once on continue and close")
+    for name, line in [("paused", 1), ("into", 5), ("out", 2), ("over", 3), ("keyboard", 5)]:
+        image = frame(name)
+        r, g, b = image.getpixel((760, 498 + 20 * (line - 1)))
+        check(b > r + 60, f"missing execution highlight in {name}")
     page = (226, 237, 250)
     for name in ("page", "closed"):
         check(frame(name).getpixel((340, 520)) == page, f"page height after {name}")
@@ -127,7 +161,7 @@ def verify(output):
     ]:
         diff = ImageChops.difference(frame(before).crop(box), frame(after).crop(box))
         check(sum(diff.convert("L").histogram()[31:]) >= minimum, f"unchanged {after} panel")
-    print("PASS DevTools split, picker, console, history, sources, HTTP details, detach and close")
+    print("PASS DevTools split, picker, console, history, external source, break, step, resume, HTTP details, detach and close")
 
 
 if __name__ == "__main__":

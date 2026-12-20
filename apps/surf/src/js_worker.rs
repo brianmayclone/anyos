@@ -15,6 +15,7 @@ use libanyui_client as ui_lib;
 
 pub(crate) enum JsWorkerJob {
     Script {
+        debug: Option<alloc::sync::Arc<crate::debugger::Session>>,
         slot: usize,
         label: String,
         script_label: String,
@@ -294,12 +295,19 @@ fn worker_entry() {
         let start_ms = anyos_std::sys::uptime_ms();
         let kind = match req.job {
             JsWorkerJob::Script {
+                debug,
                 slot,
                 label,
                 script_label,
                 script,
             } => {
-                req.state.execute_script_at(Some(slot), script);
+                if let Some(session) = debug {
+                    req.state.execute_script_with_hook(Some(slot), script, Some(alloc::boxed::Box::new(
+                        move |line, depth| session.statement(line, depth)
+                    )));
+                } else {
+                    req.state.execute_script_at(Some(slot), script);
+                }
                 JsWorkerResultKind::Script {
                     slot,
                     label,

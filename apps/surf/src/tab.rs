@@ -529,6 +529,7 @@ pub(crate) fn cached_vike_page_id(tab_index: usize) -> Option<String> {
 }
 
 pub(crate) struct TabState {
+    pub(crate) debugger: crate::debugger::Page,
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
     pub(crate) media: Option<crate::media::Player>,
@@ -637,6 +638,7 @@ impl TabState {
             status_text: String::from("Ready"),
             is_loading: false,
             script_navigation: None,
+            debugger: Default::default(),
             load_state: PageLoadState::new(),
             pending_scripts: Vec::new(),
             pending_script_modes: Vec::new(),
@@ -958,6 +960,7 @@ fn navigate_file(path: &str, replace: bool) {
 
     let generation = st.tabs[tab_idx].load_state.generation;
     let entries = st.tabs[tab_idx].webview.script_entries();
+    crate::debugger::collect(&mut st.tabs[tab_idx], &entries);
     let mut pending = Vec::with_capacity(entries.len());
     let mut modes = Vec::with_capacity(entries.len());
     let mut labels = Vec::with_capacity(entries.len());
@@ -1006,6 +1009,7 @@ fn navigate_file(path: &str, replace: bool) {
                     );
                     String::new()
                 });
+                st.tabs[tab_idx].debugger.received(slot, &text);
                 if matches!(mode, libwebview::js::ScriptMode::Module) {
                     if text.is_empty() {
                         pending.push(None);
@@ -1043,6 +1047,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].pending_scripts = pending;
     st.tabs[tab_idx].pending_script_modes = modes;
     st.tabs[tab_idx].pending_script_labels = labels;
+    crate::devtools::sources_updated(tab_idx);
     st.tabs[tab_idx].load_state.begin_subresource_load(0, 0);
     crate::surf_log!(
         "[surf] local subresources ready: tab={} scripts_total={} inline_scripts={} external_scripts={} async_scripts={} gen={}",

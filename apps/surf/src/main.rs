@@ -69,6 +69,7 @@ mod deflate {
     pub(crate) use libzip::zlib::zlib_decompress as decompress_zlib;
 }
 mod devtools;
+mod debugger;
 mod http;
 mod js_worker;
 mod event_source;
@@ -994,10 +995,12 @@ fn execute_script_slot(tab_index: usize, slot: usize, script: String, label: &st
         script_label,
         script.len()
     );
+    let debug = debugger::arm(tab_index, slot);
     let request = js_worker::JsWorkerRequest {
         cancelled: state().tabs[tab_index].load_state.cancelled.clone(),
         tab_index,
         job: js_worker::JsWorkerJob::Script {
+            debug,
             slot,
             label: String::from(label),
             script_label,
@@ -1071,6 +1074,7 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
             .webview
             .finish_js_execution_state(result.state);
         st.tabs[result.tab_index].js_worker_busy = false;
+        devtools::script_finished(result.tab_index);
     }
     crate::surf_log!(
         "[surf] finished {} script [{}] inline={} exec_ms={}",
@@ -1410,6 +1414,7 @@ fn start_js_worker_poll_timer() {
         return;
     }
     st.js_worker_poll_timer = ui_lib::set_timer(JS_WORKER_POLL_INTERVAL_MS, || {
+        devtools::poll_debugger();
         let had_results = process_js_worker_results();
         if had_results {
             schedule_js_runtime_timer();
@@ -1435,6 +1440,7 @@ fn run_js_worker_request_inline(mut req: js_worker::JsWorkerRequest) {
     let start_ms = anyos_std::sys::uptime_ms();
     let kind = match req.job {
         js_worker::JsWorkerJob::Script {
+            debug: _,
             slot,
             label,
             script_label,
@@ -2680,6 +2686,7 @@ fn handle_nav_done(
     // so app boot code is not delayed behind hundreds of media downloads.
     {
         let entries = st.tabs[tab_idx].webview.script_entries();
+        debugger::collect(&mut st.tabs[tab_idx], &entries);
         let mut pending = Vec::with_capacity(entries.len());
         let mut modes = Vec::with_capacity(entries.len());
         let mut labels = Vec::with_capacity(entries.len());
@@ -2733,6 +2740,7 @@ fn handle_nav_done(
         st.tabs[tab_idx].pending_scripts = pending;
         st.tabs[tab_idx].pending_script_modes = modes;
         st.tabs[tab_idx].pending_script_labels = labels;
+        crate::devtools::sources_updated(tab_idx);
         st.tabs[tab_idx]
             .load_state
             .begin_subresource_load(pending_stylesheet_count, ext_count);
@@ -3424,6 +3432,8 @@ fn handle_script_done(
     }
 
     let text = resources::decode_http_body(&body, &headers);
+    st.tabs[tab_index].debugger.received(slot, &text);
+    devtools::sources_updated(tab_index);
     let label = st.tabs[tab_index]
         .pending_script_labels
         .get(slot)
@@ -3906,7 +3916,9 @@ fn main() {
             e.keycode
         };
 
-        if key == ui_lib::KEY_F11 {
+        if devtools::debug_key(key) {
+            return;
+        } else if key == ui_lib::KEY_F11 {
             media::fullscreen::toggle();
         } else if state().fullscreen && key == ui_lib::KEY_ESCAPE {
             state().win.exit_fullscreen();
