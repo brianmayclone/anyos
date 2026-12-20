@@ -764,6 +764,11 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // creating a collection must not serialize every descendant's subtree.
     obj.set(String::from("checked"), JsValue::Bool(checked));
     obj.set(String::from("disabled"), JsValue::Bool(disabled));
+    // The muted attribute supplies the initial state. Script may subsequently
+    // unmute playback without removing that attribute.
+    if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
+        obj.set("muted".into(), JsValue::Bool(!read_attribute(vm, node_id, "muted").is_null()));
+    }
     // Additional form properties (HTML §4.10).
     if matches!(tag_name.as_str(), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON" | "FORM") {
         for (name, attr) in [("required", "required"), ("readOnly", "readonly"), ("multiple", "multiple")] {

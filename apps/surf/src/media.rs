@@ -46,6 +46,8 @@ pub struct Player {
     decoder: Decoder,
     audio: Option<AudioDecoder>,
     pending: Vec<i16>,
+    gain: f64,
+    audio_authorized: bool,
     pcm_start: u64,
     consumed: usize,
     available: usize,
@@ -85,6 +87,8 @@ impl Player {
             audio,
             frame,
             pending: vec![0; 2048],
+            gain: 1.,
+            audio_authorized: false,
             pcm_start: 0,
             consumed: 0,
             available: 0,
@@ -214,6 +218,13 @@ impl Player {
                     self.audio_eof = true;
                     break;
                 };
+                // Advance the decoder even while muted so unmuting resumes at
+                // the video clock. Scale once, including across short writes.
+                if self.gain != 1. {
+                    for sample in &mut self.pending[..frames * 2] {
+                        *sample = (*sample as f64 * self.gain) as i16;
+                    }
+                }
                 self.available = frames;
                 let skip = self.audio_floor.saturating_sub(pts).saturating_mul(48);
                 self.consumed = skip.min(frames as u64) as usize;
@@ -513,11 +524,22 @@ fn signal(view: &mut WebView, id: usize, event: VideoEvent) {
     });
 }
 
+pub struct PendingVideo {
+    node: usize,
+    src: String,
+    // Preserve the activation that started this request across slow downloads.
+    audio_authorized: bool,
+}
+
 pub struct DeferredVideo {
     generation: u32,
     node: usize,
     src: String,
     response: Option<http::Response>,
+}
+
+fn recent_activation(time: Option<u32>) -> bool {
+    time.is_some_and(|time| uptime_ms().wrapping_sub(time) < 5000)
 }
 
 pub fn drain_commands(index: usize) {
@@ -539,6 +561,14 @@ pub fn drain_commands(index: usize) {
     }
     let tab = &mut state().tabs[index];
     if let Some(player) = tab.media.as_mut() {
+        if let Target::Embedded(node, _, _) = &player.target {
+            player.audio_authorized |= recent_activation(tab.video_activation);
+            player.gain = if player.audio_authorized {
+                tab.webview.video_volume(*node)
+            } else {
+                0.
+            };
+        }
         if player.refresh_prefix(&tab.webview).is_err() {
             player.growing = None;
             player.paused = true;
@@ -562,7 +592,7 @@ pub fn drain_commands(index: usize) {
             if tab
                 .pending_video
                 .as_ref()
-                .is_some_and(|(node, _)| *node == id)
+                .is_some_and(|pending| pending.node == id)
             {
                 tab.pending_video = None;
                 signal(&mut tab.webview, id, VideoEvent::Paused);
@@ -583,9 +613,7 @@ pub fn drain_commands(index: usize) {
             signal(&mut tab.webview, id, VideoEvent::Failed);
             continue;
         };
-        let active = tab
-            .video_activation
-            .is_some_and(|time| uptime_ms().wrapping_sub(time) < 5000);
+        let active = recent_activation(tab.video_activation);
         if !active && !tab.webview.video_muted(id) {
             signal(&mut tab.webview, id, VideoEvent::Failed);
             continue;
@@ -626,7 +654,8 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
     if src.starts_with("blob:") {
         match tab.webview.media_input(node_id, &src) {
             MediaInput::Ready { video, audio, growing } => {
-                mount(index, node_id, &src, Some(Source::Tracks(video, audio, growing)));
+                let authorized = recent_activation(tab.video_activation);
+                mount(index, node_id, &src, Some(Source::Tracks(video, audio, growing)), authorized);
             }
             MediaInput::Missing => signal(&mut tab.webview, node_id, VideoEvent::Failed),
             MediaInput::Pending => (),
@@ -654,12 +683,19 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
         signal(&mut tab.webview, node_id, VideoEvent::Failed);
         return;
     }
-    if let Some((old, old_src)) = tab.pending_video.replace((node_id, src.clone())) {
-        if node_id == old && old_src == src {
+    let authorized = recent_activation(tab.video_activation);
+    if let Some(pending) = tab.pending_video.as_mut() {
+        if pending.node == node_id && pending.src == src {
+            pending.audio_authorized |= authorized;
             return;
         }
-        signal(&mut tab.webview, old, VideoEvent::Failed);
+        signal(&mut tab.webview, pending.node, VideoEvent::Failed);
     }
+    tab.pending_video = Some(PendingVideo {
+        node: node_id,
+        src: src.clone(),
+        audio_authorized: authorized,
+    });
     crate::net_worker::submit(crate::net_worker::FetchRequest::Video {
         tab_index: index,
         node_id,
@@ -687,7 +723,7 @@ pub fn received(
         || !tab
             .pending_video
             .as_ref()
-            .is_some_and(|(node, pending)| *node == node_id && pending == src)
+            .is_some_and(|pending| pending.node == node_id && pending.src == src)
     {
         return;
     }
@@ -702,7 +738,7 @@ pub fn received(
         });
         return;
     }
-    tab.pending_video = None;
+    let authorized = tab.pending_video.take().is_some_and(|p| p.audio_authorized);
     let source = response
         .filter(|r| {
             r.status == 200
@@ -710,14 +746,14 @@ pub fn received(
                 && tab.webview.video_source(node_id) == Some(src)
         })
         .map(|r| Source::Response(r.body));
-    mount(index, node_id, src, source);
+    mount(index, node_id, src, source, authorized);
 }
 
-fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>) {
+fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>, authorized: bool) {
     let st = state();
     let tab = &mut st.tabs[index];
     let controls = tab.webview.video_controls_source(node_id).is_some();
-    let muted = tab.webview.video_muted(node_id);
+    let volume = tab.webview.video_volume(node_id);
     let growing = match &source {
         Some(Source::Tracks(_, _, progress)) => *progress,
         _ => None,
@@ -732,9 +768,11 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>) {
         let mut player = Player::new(
             Target::Embedded(node_id, String::from(src), controls),
             decoder,
-            if muted { None } else { audio },
+            audio,
             frame,
         );
+        player.audio_authorized = authorized || recent_activation(activation);
+        player.gain = if player.audio_authorized { volume } else { 0. };
         player.growing = growing;
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);

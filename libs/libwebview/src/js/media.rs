@@ -168,16 +168,23 @@ impl WebView {
     }
 
     pub fn video_muted(&self, id: usize) -> bool {
-        self.dom()
-            .is_some_and(|d| d.nodes.get(id).is_some() && d.attr(id, "muted").is_some())
-            || self
-                .js_runtime
-                .element_wrappers
-                .get(&(id as i64))
-                .is_some_and(|v| {
-                    matches!(v.get_property("muted"), JsValue::Bool(true))
-                        || matches!(v.get_property("volume"),JsValue::Number(n) if n==0.)
-                })
+        self.video_volume(id) == 0.
+    }
+
+    /// Read only from a completed script checkpoint, with the DOM attached.
+    pub fn video_volume(&self, id: usize) -> f64 {
+        if let Some(video) = self.js_runtime.element_wrappers.get(&(id as i64)) {
+            if video.get_property("muted").to_boolean() {
+                return 0.;
+            }
+            let level = video.get_property("volume").to_number();
+            return if level.is_finite() { level.clamp(0., 1.) } else { 0. };
+        }
+        if self.dom().is_some_and(|d| d.nodes.get(id).is_some() && d.attr(id, "muted").is_none()) {
+            1.
+        } else {
+            0.
+        }
     }
 
     pub fn take_video_commands(&mut self) -> Vec<(usize, bool)> {
@@ -289,6 +296,22 @@ impl JsRuntime {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn video_volume_tracks_initial_mute_and_script_changes() {
+        let mut page = WebView::new(256, 200);
+        page.set_html_no_js("<video muted src='clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from("var v=document.querySelector('video'); v.pause()")]);
+        let id = page.take_video_commands()[0].0;
+        assert!(page.video_muted(id));
+        page.execute_js(&[String::from("v.muted=false; v.volume=0.5")]);
+        assert_eq!(page.video_volume(id), 0.5);
+        page.execute_js(&[String::from("v.muted=true")]);
+        assert!(page.video_muted(id));
+        page.execute_js(&[String::from("v.muted=false")]);
+        assert_eq!(page.video_volume(id), 0.5);
+    }
+
     #[test]
     fn media_seek_keeps_latest_target_and_does_not_resume_a_paused_video() {
         let mut page = WebView::new(256, 200);

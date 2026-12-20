@@ -41,13 +41,31 @@ def stage(args):
     return disk
 
 
-def check_audio(path, seek, stall):
+def check_audio(path, seek, stall, volume, silent_autoplay):
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:3] == (2, 2, 48000), "expected 48 kHz stereo S16")
         samples = array.array("h", wav.readframes(wav.getnframes()))[::2]
     # Remove silence due to AC97 startup and shutdown only.
     active = [i for i in range(0, len(samples), 480) if max(map(abs, samples[i:i+480])) > 100]
-    if seek or stall:
+    if silent_autoplay:
+        check(len(samples) >= 5.9 * 48000, "missing muted PCM packets")
+        check(not active, "script unmuted autoplay without a click")
+        print("Verified silent AC97 playback without user activation")
+        return
+    if volume:
+        # Measure well inside each plateau so the JS update interval and
+        # prequeued device buffer do not affect the amplitude comparison.
+        check(len(samples) >= 5.9 * 48000, "missing muted PCM packets")
+        def peak(second):
+            end = (second - 6) * 48000
+            return max(map(abs, samples[end + 24000:end + 36000]))
+        levels = [peak(i) for i in range(6)]
+        print("AC97 peaks", levels)
+        check(levels[0] < 10 and levels[3] < 10, "muted video was audible")
+        check(levels[1] > 100 and .46 < levels[2] / levels[1] < .54, "wrong half-volume level")
+        check(all(.9 < a / levels[1] < 1.1 for a in levels[4:]), "failed to restore volume")
+        tone = samples[-72000:-24000]
+    elif seek or stall:
         gaps = [b - a for a, b in zip(active, active[1:]) if b - a > 480]
         # AC97 halts DMA after draining its last descriptor. QEMU's WAV
         # backend omits the stopped interval, so measure it live below.
@@ -69,7 +87,7 @@ def check_audio(path, seek, stall):
 
 
 @contextmanager
-def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
+def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume, silent_autoplay):
     tracks = {}
     if mse:
         for name in ["audio", "video"]:
@@ -194,6 +212,22 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                                     }
                                 });
                             }""")
+                if volume:
+                    body += b"""<script>
+                    v.muted = true;
+                    v.addEventListener("timeupdate", () => {
+                        v.muted = v.currentTime < 1 || (v.currentTime >= 3 && v.currentTime < 4);
+                        v.volume = v.currentTime >= 2 && v.currentTime < 4 ? 0.5 : 1;
+                    });
+                    </script>"""
+                if silent_autoplay:
+                    body += b"""<script>
+                    v.muted = true;
+                    v.play().then(() => {
+                        console.log("clip-start", v.paused);
+                        v.muted = false;
+                    });
+                    </script>"""
                 if seek:
                     body += b"""<script>
                     let requested = false;
@@ -257,12 +291,20 @@ def main():
     parser.add_argument("--late-end", action="store_true",
                         help="Keep MediaSource open until the first advancing timeupdate")
     parser.add_argument("--seek", action="store_true", help="Pause at 1s, seek to 3s and resume")
+    parser.add_argument("--volume", action="store_true", help="Verify live mute and gain on AC97")
+    parser.add_argument("--silent-autoplay", action="store_true",
+                        help="Ensure a script cannot unmute a playing clip without a user click")
     args = parser.parse_args()
+    if args.silent_autoplay and any((args.volume, args.fullscreen, args.seek, args.stall,
+                                     args.mse, args.late_end, args.progressive)):
+        parser.error("--silent-autoplay is a separate embedded-player check")
+    if args.volume and (args.seek or args.stall):
+        parser.error("--volume requires an uninterrupted playback clock")
     if args.stall and args.seek:
         parser.error("--stall and --seek measure separate interruptions")
     args.progressive |= args.stall
     args.mse |= args.late_end or args.seek or args.progressive
-    args.javascript |= args.mse or args.fullscreen
+    args.javascript |= args.mse or args.fullscreen or args.volume or args.silent_autoplay
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
@@ -270,7 +312,7 @@ def main():
         disk = stage(args)
         qmp = str(args.output / "qmp") if args.embedded else None
         origin = (serve_clip(args.output / "media.webm", args.javascript, args.mse, args.late_end,
-                             args.seek, args.progressive, args.stall)
+                             args.seek, args.progressive, args.stall, args.volume, args.silent_autoplay)
                   if args.embedded else nullcontext("file:///System/media.webm"))
         with origin as url, boot(args, disk, fresh=True, cpus=2, online=args.embedded, qmp=qmp) as guest:
             keys = {" ": "spc", ".": "dot", "/": "shift-7", ":": "shift-dot", "y": "z"}
@@ -280,8 +322,9 @@ def main():
             if args.embedded:
                 guest.wait(rb"clip-ready maybe" if args.javascript else rb"mark_interactive_no_blocking_scripts", 30)
                 guest.screenshot("ready")
-                with pointer(guest, qmp) as mouse:
-                    mouse((400, 400), "left-down", "left-up")
+                if not args.silent_autoplay:
+                    with pointer(guest, qmp) as mouse:
+                        mouse((400, 400), "left-down", "left-up")
             if args.fullscreen:
                 guest.wait(rb"clip-start false", 15)
                 guest.key("f11")
@@ -375,7 +418,7 @@ def main():
         a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
         diff = ImageChops.difference(a, b).convert("L").histogram()
         check(sum(diff[30:]) > 2000, "no visible motion")
-        check_audio(args.audio_capture, args.seek, args.stall)
+        check_audio(args.audio_capture, args.seek, args.stall, args.volume, args.silent_autoplay)
 
 
 if __name__ == "__main__":

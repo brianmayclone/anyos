@@ -532,7 +532,7 @@ pub(crate) struct TabState {
     /// HTML rendering widget for this tab.
     pub(crate) webview: libwebview::WebView,
     pub(crate) media: Option<crate::media::Player>,
-    pub(crate) pending_video: Option<(usize, String)>,
+    pub(crate) pending_video: Option<crate::media::PendingVideo>,
     pub(crate) video_activation: Option<u32>,
     pub(crate) deferred_video: Option<crate::media::DeferredVideo>,
     /// Displayed URL text (may differ from `current_url` during redirects).
