@@ -425,7 +425,7 @@ pub(super) fn ensure_children(vm: &mut Vm, parent: &JsValue) {
         ("children", make_array(elements)),
         ("childNodes", make_array(nodes)),
     ] {
-        obj.properties.insert(name.into(), Property::data(value));
+        obj.properties.insert(name.into(), Property::hidden(value));
     }
     obj.invalidate_shape();
 }
@@ -1033,6 +1033,14 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
         }
     }
 
+    // Native DOM members normally live on prototypes. Keep the instance
+    // implementation out of Object.keys and JSON while allowing new expandos.
+    if let JsValue::Object(instance) = &result {
+        for property in instance.borrow_mut().properties.values_mut() {
+            property.enumerable = false;
+        }
+    }
+
     if node_id != -9999 {
         if let Some(bridge) = get_bridge(vm) {
             bridge.element_wrappers.insert(node_id, result.clone());
@@ -1378,7 +1386,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         };
         let node_id = this_node_id(vm);
         vm.current_this.set_property("length".into(), JsValue::Number(text.encode_utf16().count() as f64));
-        vm.current_this.set_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
+        vm.current_this.set_hidden_property("__dom_prop_textContent".into(), JsValue::String(text.clone()));
         if let Some(bridge) = get_bridge(vm) {
             bridge.mutations.push(DomMutation::SetTextContent { node_id, text });
         }
@@ -1403,7 +1411,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return el_replace_children(vm, &children);
     }
     vm.current_this
-        .set_property(reflected_storage_name(&name), value.clone());
+        .set_hidden_property(reflected_storage_name(&name), value.clone());
 
     let nid = this_node_id(vm);
     if name == "innerHTML" {
@@ -1495,7 +1503,7 @@ fn el_event_handler_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = vm.current_property_name.clone();
     let callback = args.first().cloned().unwrap_or(JsValue::Null);
     vm.current_this
-        .set_property(event_handler_storage_name(&name), callback.clone());
+        .set_hidden_property(event_handler_storage_name(&name), callback.clone());
 
     let node_id=if vm.current_this.get_property("nodeType").to_number()==9.0 {0}
         else {super::event_listener_node_key(this_node_id(vm))};
@@ -5207,8 +5215,8 @@ pub(super) fn clear_js_parent_links(child: &JsValue) {
 fn set_js_parent(child: &mut JsObject, parent: &JsValue) {
     // A shallow wrapper can still have a getter reading the pre-commit DOM.
     let element = if is_element(parent) { parent.clone() } else { JsValue::Null };
-    child.properties.insert("parentNode".into(), Property::data(parent.clone()));
-    child.properties.insert("parentElement".into(), Property::data(element));
+    child.properties.insert("parentNode".into(), Property::hidden(parent.clone()));
+    child.properties.insert("parentElement".into(), Property::hidden(element));
 }
 
 fn is_element(child: &JsValue) -> bool {
