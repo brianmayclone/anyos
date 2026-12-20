@@ -1678,6 +1678,12 @@ pub(super) fn blit_fitted_image(
                 continue;
             }
             let vertical = span(sy, src_h, dh as u32);
+            if scaled && linear && image.opaque && !corners {
+                for (dst, &column) in output.iter_mut().zip(&columns) {
+                    *dst = sampling::sample_opaque_linear(src, src_w, column, vertical);
+                }
+                continue;
+            }
             for (i, dst) in output.iter_mut().enumerate() {
                 let x = x0 + i as i32;
                 let coverage = if corners && (x - bx).min(bw - 1 - (x - bx)) < radius {

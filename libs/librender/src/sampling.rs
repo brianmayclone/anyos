@@ -51,6 +51,29 @@ impl Span {
     }
 }
 
+/// Bilinear sample of a verified opaque image. Both spans must come from
+/// Span::linear. Each axis sums to 256, so two passes fit in 24 bits
+/// per channel. Keep red and blue in separate lanes until final rounding.
+#[inline]
+pub fn sample_opaque_linear(pixels: &[u32], stride: u32, x: Span, y: Span) -> u32 {
+    let horizontal = |row: u32| {
+        let start = row as usize * stride as usize;
+        let a = pixels[start + x.first as usize] as u64;
+        let b = pixels[start + x.last as usize] as u64;
+        let rb = |p: u64| ((p & 0xff0000) << 16) | (p & 255);
+        let l = x.left as u64;
+        let r = x.right as u64;
+        (rb(a) * l + rb(b) * r, (a & 0xff00) * l + (b & 0xff00) * r)
+    };
+    let (top_rb, top_g) = horizontal(y.first);
+    let (bottom_rb, bottom_g) = horizontal(y.last);
+    let t = y.left as u64;
+    let b = y.right as u64;
+    let rb = (top_rb * t + bottom_rb * b + 0x8000_0000_8000) >> 16;
+    let g = (top_g * t + bottom_g * b + 0x800000) >> 16;
+    0xff000000 | ((rb >> 16) as u32 & 0xff0000) | (g as u32 & 0xff00) | (rb as u32 & 255)
+}
+
 #[inline]
 pub fn sample(pixels: &[u32], stride: u32, x: Span, y: Span) -> u32 {
     if x.first == x.last && y.first == y.last {
@@ -81,6 +104,20 @@ pub fn sample(pixels: &[u32], stride: u32, x: Span, y: Span) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opaque_linear_matches_alpha_sampler() {
+        let pixels = [0xff000000, 0xffffffff, 0xffff0080, 0xff01fe00, 0xff8011aa, 0xff00ffff];
+        for width in [2, 3, 5, 256, 513] {
+            for j in 0..37 {
+                let y = Span::linear(j, 2, 37);
+                for i in 0..width {
+                    let x = Span::linear(i, 3, width);
+                    assert_eq!(sample_opaque_linear(&pixels, 3, x, y), sample(&pixels, 3, x, y));
+                }
+            }
+        }
+    }
+
     #[test]
     fn edges_ignore_rgb_of_transparent_pixels() {
         let src = [0x00ff0000, 0xff0099ff];
