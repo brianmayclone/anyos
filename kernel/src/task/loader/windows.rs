@@ -113,7 +113,6 @@ struct WxeLoadedModule {
 }
 
 struct WxeLoadContext {
-    unresolved_slots: u8,
     app_dir: String,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
     init_order: Vec<usize>,
@@ -418,7 +417,6 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
-        unresolved_slots: 0,
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
@@ -978,28 +976,37 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
-    install_import_stub(pd_phys, 0);
+    copy_to_user_pd(pd_phys, WXE_IMPORT_STUB_ADDR, &IMPORT_STUBS);
     Ok(pages)
 }
 
-// Slot zero is shared by late imports, missing DLLs and overflow. Only the
-// startup loader writes this page, before the final read/execute protection.
+// The page is immutable before any DLL runs. Each importer can reuse its
+// slots, including late loads, by correlating the caller RIP with the image.
+// Slot zero remains the fallback for absent DLLs and overflow.
 const IMPORT_STUB_SIZE: usize = 17;
-const LAST_IMPORT_SLOT: u8 = (PAGE_SIZE as usize / IMPORT_STUB_SIZE - 1) as u8;
+const IMPORT_STUB_COUNT: usize = PAGE_SIZE as usize / IMPORT_STUB_SIZE;
 
 #[cfg(target_arch = "x86_64")]
-fn install_import_stub(pd: PhysAddr, slot: u8) -> u64 {
-    let addr = WXE_IMPORT_STUB_ADDR + u64::from(slot) * IMPORT_STUB_SIZE as u64;
+static IMPORT_STUBS: [u8; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT] = {
     let code: [u8; IMPORT_STUB_SIZE] = [
         0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp] (return address)
-        0xBA, slot, 0, 0, 0, // mov edx, slot
+        0xBA, 0, 0, 0, 0, // mov edx, slot
         0xB8, 0xFF, 0x02, 0, 0, // mov eax, WXE_PRIV_UNRESOLVED_STUB
         0x0F, 0x05, // syscall returns zero
         0xC3, // ret
     ];
-    copy_to_user_pd(pd, addr, &code);
-    addr
-}
+    let mut page = [0; IMPORT_STUB_SIZE * IMPORT_STUB_COUNT];
+    let mut i = 0;
+    while i < page.len() {
+        page[i] = if i % IMPORT_STUB_SIZE == 5 {
+            (i / IMPORT_STUB_SIZE) as u8
+        } else {
+            code[i % IMPORT_STUB_SIZE]
+        };
+        i += 1;
+    }
+    page
+};
 
 #[cfg(target_arch = "x86_64")]
 fn reserve_image(pd: PhysAddr, start: u64, pages: u64) -> Result<(), &'static str> {
@@ -1272,6 +1279,7 @@ fn resolve_imports_for_image(
         return Ok(());
     }
 
+    let mut next_slot = 1;
     for desc_idx in 0..MAX_IMPORT_DESCRIPTORS {
         let desc_rva = info
             .import_rva
@@ -1382,19 +1390,17 @@ fn resolve_imports_for_image(
                     continue;
                 }
                 addr.unwrap_or_else(|| {
-                    let (slot, target) = match source {
-                        ImportSource::Startup(loader, _) if loader.unresolved_slots < LAST_IMPORT_SLOT => {
-                            loader.unresolved_slots += 1;
-                            let slot = loader.unresolved_slots;
-                            (slot, install_import_stub(pd_phys, slot))
-                        }
-                        _ => (0, WXE_IMPORT_STUB_ADDR),
+                    let slot = if next_slot < IMPORT_STUB_COUNT {
+                        next_slot += 1;
+                        next_slot - 1
+                    } else {
+                        0
                     };
                     crate::serial_verbose_println!(
-                        "wxe loader: unresolved import {}!{} -> stub slot={}",
-                        dll_name, symbol, slot
+                        "wxe loader: unresolved import {}!{} -> stub slot={} image={:#x} size={:#x}",
+                        dll_name, symbol, slot, image_base, info.size_of_image
                     );
-                    target
+                    WXE_IMPORT_STUB_ADDR + (slot * IMPORT_STUB_SIZE) as u64
                 })
             } else {
                 WXE_IMPORT_STUB_ADDR
