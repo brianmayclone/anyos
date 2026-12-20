@@ -11,6 +11,9 @@ use super::{
 };
 use crate::sync::spinlock::Spinlock;
 
+#[path = "vmx_mode.rs"]
+mod mode;
+
 // ── VMCS field encodings (Intel SDM Vol. 3D, Appendix B) ─────────────────
 
 // Guest 16-bit selector fields
@@ -763,7 +766,7 @@ unsafe fn init_vmcs(ept_root: u64, msr_bitmap_phys: u64, vpid: u16) {
 
     vmwrite(GUEST_CR0, 0x0000_0030); // ET + NE (required for VMX)
     vmwrite(GUEST_CR3, 0);
-    vmwrite(GUEST_CR4, 0);
+    write_guest_cr4(0);
     vmwrite(GUEST_IA32_EFER, 0);
     vmwrite(GUEST_RIP, 0xFFF0); // Reset vector
     vmwrite(GUEST_RSP, 0);
@@ -986,6 +989,17 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
             let hw_reason = vmread(VM_EXIT_REASON) as u32 & 0xFFFF; // low 16 bits = basic reason
             let qualification = vmread(EXIT_QUALIFICATION);
             let instr_len = vmread(VM_EXIT_INSTR_LEN) as u32;
+            if hw_reason == EXIT_REASON_INVALID_GUEST_STATE {
+                crate::serial_println!(
+                    "VMX: invalid guest VM={} vCPU={} rip={:#x} cr0={:#x} cr3={:#x} cr4={:#x} efer={:#x} entry={:#x} rflags={:#x} cs={:#x}/{:#x}/{:#x} ss={:#x}/{:#x}/{:#x} tr={:#x} intr={:#x}",
+                    vm_id, vcpu_id, vmread(GUEST_RIP), vmread(GUEST_CR0),
+                    vmread(GUEST_CR3), vmread(GUEST_CR4), vmread(GUEST_IA32_EFER),
+                    vmread(VM_ENTRY_CONTROLS), vmread(GUEST_RFLAGS),
+                    vmread(GUEST_CS_SELECTOR), vmread(GUEST_CS_BASE), vmread(GUEST_CS_AR_BYTES),
+                    vmread(GUEST_SS_SELECTOR), vmread(GUEST_SS_BASE), vmread(GUEST_SS_AR_BYTES),
+                    vmread(GUEST_TR_AR_BYTES), vmread(VM_ENTRY_INTR_INFO)
+                );
+            }
             vcpu.guest_gprs.rsp = vmread(GUEST_RSP);
 
             let guest_phys = if hw_reason == EXIT_REASON_EPT_VIOLATION
@@ -1286,7 +1300,7 @@ unsafe fn read_guest_cr(cr: u8) -> Option<u64> {
     match cr {
         0 => Some(vmread(GUEST_CR0)),
         3 => Some(vmread(GUEST_CR3)),
-        4 => Some(vmread(GUEST_CR4)),
+        4 => Some(vmread(GUEST_CR4) & !CR4_OWNED_BITS),
         // CR8 is only meaningful for APIC TPR. We keep a zero TPR shadow until
         // AVM grows an explicit APICv/TPR model.
         8 => Some(0),
@@ -1312,13 +1326,25 @@ unsafe fn write_guest_cr0(value: u64) {
     let guest = value | (1 << 5);
     vmwrite(GUEST_CR0, guest);
     vmwrite(CR0_READ_SHADOW, guest & CR0_OWNED_BITS);
+    sync_guest_mode(vmread(GUEST_IA32_EFER));
+}
+
+/// Software updates must maintain the state hardware normally updates when
+/// the guest changes CR0.PG. LMA is read-only architectural state.
+unsafe fn sync_guest_mode(efer: u64) {
+    let (efer, entry) = mode::guest_mode(
+        vmread(GUEST_CR0), efer, vmread(VM_ENTRY_CONTROLS),
+    );
+    vmwrite(GUEST_IA32_EFER, efer);
+    vmwrite(VM_ENTRY_CONTROLS, entry);
 }
 
 unsafe fn write_guest_cr4(value: u64) {
-    // The guest must not see or set VMXE unless nested virtualization exists.
-    let guest = value & !CR4_OWNED_BITS;
-    vmwrite(GUEST_CR4, guest);
-    vmwrite(CR4_READ_SHADOW, guest & CR4_OWNED_BITS);
+    // VMXE must remain set in the actual VMCS state even for unrestricted
+    // guests. The mask/shadow hides it from a guest without nested VMX.
+    let (hardware, shadow) = mode::guest_cr4(value);
+    vmwrite(GUEST_CR4, hardware);
+    vmwrite(CR4_READ_SHADOW, shadow);
 }
 
 unsafe fn guest_gpr_read(gprs: &GuestGprs, reg: u8) -> u64 {
@@ -1453,7 +1479,7 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
             idtr_limit: vmread(GUEST_IDTR_LIMIT) as u32,
             cr0: vmread(GUEST_CR0),
             cr3: vmread(GUEST_CR3),
-            cr4: vmread(GUEST_CR4),
+            cr4: vmread(GUEST_CR4) & !CR4_OWNED_BITS,
             efer: vmread(GUEST_IA32_EFER),
             rip: vmread(GUEST_RIP),
             rsp: vmread(GUEST_RSP),
@@ -1520,7 +1546,7 @@ pub fn set_sregs(vm_id: u32, vcpu_id: u32, sregs: &GuestSregs) -> bool {
         write_guest_cr0(sregs.cr0);
         vmwrite(GUEST_CR3, sregs.cr3);
         write_guest_cr4(sregs.cr4);
-        vmwrite(GUEST_IA32_EFER, sregs.efer);
+        sync_guest_mode(sregs.efer);
         vmwrite(GUEST_RIP, sregs.rip);
         vmwrite(GUEST_RSP, sregs.rsp);
         vmwrite(GUEST_RFLAGS, sregs.rflags);
