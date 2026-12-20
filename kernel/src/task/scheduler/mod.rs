@@ -1893,7 +1893,7 @@ impl Scheduler {
             let tid = self.per_cpu[cpu].run_queue.take_candidate(priority, offset)?;
             match action {
                 Action::Run => {
-                    self.per_cpu[cpu].run_queue.record_dispatch();
+                    self.per_cpu[cpu].run_queue.record_dispatch(priority);
                     return Some(tid);
                 }
                 Action::Move(owner, priority) => self.per_cpu[owner].run_queue.enqueue(tid, priority),

@@ -168,10 +168,15 @@ fn short_display_wakes_have_a_bounded_lead() {
     for expected in [2, 3, 1, 4] {
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         assert_eq!(q.take_candidate(p, off), Some(expected));
-        q.record_dispatch();
+        q.record_dispatch(p);
     }
-    q.enqueue_wake(6, 100, true);
-    assert_eq!(snapshot(&q), vec![6, 5]);
+    // The priority-101 dispatch did not serve a priority-100 peer.
+    assert!(!q.enqueue_wake(6, 100, true));
+    assert_eq!(snapshot(&q), vec![5, 6]);
+    assert_eq!(q.take_candidate(100, 0), Some(5));
+    q.record_dispatch(100);
+    assert!(q.enqueue_wake(7, 100, true));
+    assert_eq!(snapshot(&q), vec![7, 6]);
 }
 
 #[path = "../kernel/src/task/scheduler/core_class.rs"]
@@ -212,7 +217,7 @@ fn deep_queue_allows_another_short_wake_after_three_dispatches() {
     let take = |q: &mut RunQueue| {
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         let tid = q.take_candidate(p, off).unwrap();
-        q.record_dispatch();
+        q.record_dispatch(p);
         tid
     };
     assert_eq!(take(&mut q), 9);
@@ -293,7 +298,7 @@ fn repeated_interactive_wakes_cannot_starve_equal_priority_workers() {
         advanced += q.enqueue_wake(100 + i, 100, true) as usize;
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         let tid = q.take_candidate(p, off).unwrap();
-        q.record_dispatch();
+        q.record_dispatch(p);
         if tid <= 8 {
             turns[tid as usize - 1] += 1;
             q.enqueue(tid, 100);
@@ -342,7 +347,7 @@ fn spare_turns_preserve_wake_order_and_charge_the_next_burst() {
     let take = |q: &mut RunQueue| {
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         let tid = q.take_candidate(p, off).unwrap();
-        q.record_dispatch();
+        q.record_dispatch(p);
         tid
     };
     for _ in 0..1024 {
@@ -366,7 +371,7 @@ fn shallow_queues_do_not_spend_spare_turns() {
     }
     for _ in 0..4 {
         assert!(q.take_candidate(100, 0).is_some());
-        q.record_dispatch();
+        q.record_dispatch(100);
     }
     assert!(q.enqueue_wake(6, 100, true));
     assert!(!q.enqueue_wake(7, 100, true));
@@ -395,11 +400,85 @@ fn bursts_after_idle_service_keep_the_long_term_dispatch_limit() {
         }
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         let tid = q.take_candidate(p, off).unwrap();
-        q.record_dispatch();
+        q.record_dispatch(p);
         if tid <= 8 {
             workers[tid as usize - 1] += 1;
             q.enqueue(tid, 100);
         }
     }
     assert!(workers.iter().all(|&n| n >= 450), "{workers:?}");
+}
+
+#[test]
+fn lower_normal_workers_eventually_run_even_when_two_hot_peers_alternate() {
+    let mut q = RunQueue::new();
+    for priority in 98..=101 {
+        q.enqueue(priority, priority as u8);
+    }
+    q.enqueue(1, 102);
+    q.enqueue(2, 102);
+    let mut counts = [0; 103];
+    for _ in 0..256 {
+        let (p, off, tid) = q.find_candidate(Some).unwrap();
+        assert_eq!(q.take_candidate(p, off), Some(tid));
+        counts[p] += 1;
+        q.record_dispatch(p);
+        q.enqueue(tid, p as u8);
+    }
+    assert!(counts[98..102].iter().all(|&n| n >= 4));
+    assert!(counts[102] >= 240);
+}
+
+#[test]
+fn normal_rotation_respects_higher_priorities_and_skips_ineligible_contexts() {
+    let mut q = RunQueue::new();
+    for priority in 98..=102 {
+        q.enqueue(priority, priority as u8);
+    }
+    for _ in 0..15 {
+        q.record_dispatch(100);
+    }
+    q.enqueue(777, 115);
+    assert_eq!(q.find_candidate(Some), Some((115, 0, 777)));
+    // An ineligible real-time context cannot cancel a lower-class turn.
+    assert_eq!(
+        q.find_candidate(|tid| (tid != 777).then_some(tid)),
+        Some((98, 0, 98))
+    );
+    q.remove(777);
+    assert_eq!(
+        q.find_candidate(|tid| (tid != 98).then_some(tid)),
+        Some((102, 0, 102))
+    );
+    assert_eq!(q.find_candidate(Some), Some((98, 0, 98)));
+    let mut seen = Vec::new();
+    q.find_candidate::<()>(|tid| {
+        seen.push(tid);
+        None
+    });
+    seen.sort();
+    assert_eq!(seen, [98, 99, 100, 101, 102]);
+}
+
+#[test]
+fn interactive_wakes_cannot_take_every_lower_priority_dispatch() {
+    let mut q = RunQueue::new();
+    q.enqueue(1, 100);
+    q.enqueue(2, 101);
+    q.enqueue(3, 101);
+    q.enqueue_wake(4, 100, true);
+    for _ in 0..256 {
+        let (p, off, tid) = q.find_candidate(Some).unwrap();
+        assert_eq!(q.take_candidate(p, off), Some(tid));
+        q.record_dispatch(p);
+        if tid == 1 {
+            return;
+        }
+        if tid == 4 {
+            q.enqueue_wake(4, 100, true);
+        } else {
+            q.enqueue(tid, p as u8);
+        }
+    }
+    panic!("worker starved by repeated display wakes");
 }

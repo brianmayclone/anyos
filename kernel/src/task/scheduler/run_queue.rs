@@ -11,6 +11,12 @@ use super::NUM_PRIORITIES;
 // once. Each bucket can hold at most 2^22 distinct nonzero u32 TIDs.
 const TID_BUCKETS: usize = 1024;
 
+// Ordinary user priorities around the default (100), excluding idle,
+// time-critical and boosted classes. These occupy the upper bitmap word.
+const NORMAL_MIN: usize = 98;
+const NORMAL_MAX: usize = 102;
+const FAIR_INTERVAL: usize = 16;
+
 #[inline]
 fn bucket(tid: u32) -> usize {
     (tid ^ (tid >> TID_BUCKETS.trailing_zeros())) as usize % TID_BUCKETS
@@ -36,7 +42,9 @@ pub(super) struct RunQueue {
     count: usize,
     // Signed debt in dispatches. A negative value represents spare turns
     // earned by serving peers after the last reservation was paid off.
-    wake_budget_delay: i8,
+    wake_budget_delay: [i8; NUM_PRIORITIES],
+    // Count only ordinary dispatches so unrelated work cannot consume a turn.
+    turn: u8,
     /// Set only after a complete inspection found exclusively saved
     /// kernel continuations owned by this CPU. Removing entries preserves
     /// that fact. Every insertion must invalidate it.
@@ -64,7 +72,8 @@ impl RunQueue {
             levels,
             bits: [0; 2],
             count: 0,
-            wake_budget_delay: 0,
+            wake_budget_delay: [0; NUM_PRIORITIES],
+            turn: 0,
             local_only: false,
             occupancy: alloc::vec![0; TID_BUCKETS],
         }
@@ -91,8 +100,8 @@ impl RunQueue {
     /// there. Return true only if this wake actually advanced in the queue.
     pub(super) fn enqueue_wake(&mut self, tid: u32, priority: u8, interactive: bool) -> bool {
         let p = priority as usize;
-        let delay = self.wake_budget_delay.max(0) as usize;
         if interactive && tid != 0 && p > 0 && p < NUM_PRIORITIES {
+            let delay = self.wake_budget_delay[p].max(0) as usize;
             let peers = self.levels[p].len();
             // On a deep queue a burst may use two spare dispatches.
             // Charging three still places the next arrival behind the
@@ -104,8 +113,8 @@ impl RunQueue {
                 self.bits[p / 64] |= 1u64 << (p % 64);
                 self.count += 1;
                 self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
-                self.wake_budget_delay = if peers >= 4 {
-                    self.wake_budget_delay + 3
+                self.wake_budget_delay[p] = if peers >= 4 {
+                    self.wake_budget_delay[p] + 3
                 } else {
                     4
                 };
@@ -128,11 +137,16 @@ impl RunQueue {
         }
     }
 
-    pub(super) fn record_dispatch(&mut self) {
-        self.wake_budget_delay = (self.wake_budget_delay - 1).max(-2);
+    pub(super) fn record_dispatch(&mut self, priority: usize) {
+        if (NORMAL_MIN..=NORMAL_MAX).contains(&priority) {
+            self.turn = self.turn.wrapping_add(1);
+        }
+        // A dispatch at a different priority cannot repay a skipped peer.
+        let delay = &mut self.wake_budget_delay[priority];
+        *delay = (*delay - 1).max(-2);
     }
 
-    /// Inspect each queued TID at most once in priority/FIFO order. A skipped
+    /// Inspect each queued TID at most once, preserving FIFO within a level. A skipped
     /// entry stays in its original position until its context is safe to use.
     pub(super) fn find_candidate<T>(
         &self,
@@ -140,8 +154,24 @@ impl RunQueue {
     ) -> Option<(usize, usize, T)> {
         for word_index in (0..2).rev() {
             let mut word = self.bits[word_index];
+            // On a continuously busy CPU, a pair of above-normal workers
+            // can otherwise alternate forever while depending on a pinned
+            // normal-priority worker. Reserve one in 16 dispatches, rotating
+            // through 98..=101. Keep priorities above 102 strictly ordered.
+            let mut reserved = 0;
+            if word_index == 1 && self.turn as usize % FAIR_INTERVAL == FAIR_INTERVAL - 1 {
+                let class = (self.turn as usize / FAIR_INTERVAL) % (NORMAL_MAX - NORMAL_MIN);
+                let bit = NORMAL_MIN - 64 + class;
+                reserved = word & (1u64 << bit);
+            }
             while word != 0 {
-                let bit = 63 - word.leading_zeros() as usize;
+                let bit = if reserved != 0 && word >> (NORMAL_MAX + 1 - 64) == 0 {
+                    let bit = reserved.trailing_zeros() as usize;
+                    reserved = 0;
+                    bit
+                } else {
+                    63 - word.leading_zeros() as usize
+                };
                 word &= !(1u64 << bit);
                 let priority = word_index * 64 + bit;
                 for (offset, &tid) in self.levels[priority].iter().enumerate() {
