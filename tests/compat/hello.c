@@ -527,6 +527,10 @@ void mainCRTStartup(void) {
   seed(1);
   if (draw() != 41 || draw() != 18467 || draw() != 6334)
     ExitProcess(626);
+  float (*exp_float)(float) = GetProcAddress(ucrt_case, "expf");
+  if (!exp_float || exp_float(0) != 1 || exp_float(1) != 2.718281828459045f ||
+      exp_float(-__builtin_inff()) != 0 || !__builtin_isinf(exp_float(90)))
+    ExitProcess(629);
   float (*log_float)(float) = GetProcAddress(ucrt_case, "logf");
   if (!log_float || log_float(1) != 0 || log_float(2) != 0.6931471805599453f ||
       log_float(0) != -__builtin_inff() || !__builtin_isnan(log_float(-1)))

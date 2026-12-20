@@ -90,14 +90,18 @@ CRT double pow(double x, double y) {
     return odd ? -v : v;
 }
 
-CRT float powf(float x, float y) {
-    double value = pow(x, y);
+static float narrow_result(double value) {
     float narrow = (float)value;
     if (((Real){.x = value}.bits & ~SIGN) < INF && value != 0 &&
         (narrow == 0 || __builtin_isinf(narrow)))
         *_errno() = 34;
     return narrow;
 }
+
+CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
+#ifndef _M_IX86
+CRT float expf(float x) { return narrow_result(exp(x)); }
+#endif
 
 static double logarithm(double x, int decimal) {
     if (x < 0)
