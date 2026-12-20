@@ -955,7 +955,6 @@ ONE(no_color_source, GS_COLOR_CONTEXT)
 THREE(no_color_space, GS_COLOR_CONTEXT)
 ONE(no_subproperties, GS_SUBPROPERTIES)
 ONE(no_gdi_metafile, GS_METAFILE)
-COUNT_MISSING(no_mesh, GS_MESH, absent, (void *s, void **out), s, out)
 THREE(no_group, GS_GEOMETRY)
 COUNT_MISSING(no_transformed_shape, GS_GEOMETRY, absent2,
     (void *s, uintptr_t a, uintptr_t b, void **out), s, a, b, out)
@@ -979,6 +978,7 @@ static void unsupported_draw(Target *t) {
     fail(t, UNSUPPORTED);
 }
 #include "d2d_bitmap.h"
+#include "d2d_mesh.h"
 #undef WIC_CALL
 static void text_params(Target *t, Object *p) {
     LOCK(t->base.owner);
@@ -1065,10 +1065,10 @@ static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Targ
     /* Resource creation (4..14). */ \
     bitmap_from_memory, bitmap_from_wic, shared_bitmap, MISSING(no_bitmap_brush, absent3), create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
-    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), MISSING(no_mesh, absent), \
+    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), mesh_create, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
-    unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
+    unsupported_draw, unsupported_draw, fill_mesh, unsupported_draw, \
     draw_bitmap, dw_draw_text, dw_draw_layout, dw_draw_run, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \

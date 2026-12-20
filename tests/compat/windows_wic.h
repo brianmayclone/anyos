@@ -149,7 +149,31 @@ static int test_wic_target(D2Object *factory) {
     unsigned pixels[6];
     unsigned (*read)(D2Object *,const int *,unsigned,unsigned,void *) =
         D2_FN(bitmap,7,unsigned,const int *,unsigned,unsigned,void *);
+    // Two triangles meeting at a diagonal must cover each pixel exactly once.
+    // The clip removes the final column after translation.
+    static const float points[] = {-1,0, 1,0, 1,2, -1,0, -1,2, 1,2};
+    static const float transform[] = {1,0,0,1,1,0}, identity[] = {1,0,0,1,0,0};
+    static const float clip[] = {0,0,1,2};
     float color[] = {1.f,0.f,0.f,.5f};
+    D2Object *mesh, *sink, *solid, *bad;
+    if (D2_FN(t,14,unsigned,D2Object **)(t,&mesh) ||
+        D2_FN(mesh,4,unsigned,D2Object **)(mesh,&sink) ||
+        D2_FN(t,8,unsigned,const float *,void *,D2Object **)(t,color,NULL,&solid)) return 0;
+    D2_FN(sink,3,void,const float *,unsigned)(sink,points,1);
+    D2_FN(sink,3,void,const float *,unsigned)(sink,points+6,1);
+    if (D2_FN(sink,4,unsigned)(sink) || D2_DROP(sink) ||
+        !D2_FN(mesh,4,unsigned,D2Object **)(mesh,&bad) || bad) return 0;
+    D2_BEGIN(t);
+    D2_FN(t,32,void,unsigned)(t,1);
+    D2_FN(t,45,void,const float *,unsigned)(t,clip,1);
+    D2_FN(t,30,void,const float *)(t,transform);
+    D2_FN(t,24,void,D2Object *,D2Object *)(t,mesh,solid);
+    D2_FN(t,30,void,const float *)(t,identity);
+    D2_FN(t,46,void)(t);
+    D2_FN(t,32,void,unsigned)(t,0);
+    if (D2_END(t,NULL,NULL) || D2_DROP(mesh) || D2_DROP(solid) ||
+        read(bitmap,NULL,12,24,pixels) || pixels[0] != 0x80800000 ||
+        pixels[3] != pixels[0] || pixels[1] || pixels[4]) return 0;
     D2_BEGIN(t);
     D2_FN(t,47,void,const float *)(t,color);
     if (read(bitmap,NULL,12,24,pixels) != 0x88982f0d || D2_END(t,NULL,NULL) ||
