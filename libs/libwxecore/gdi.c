@@ -81,12 +81,14 @@ typedef struct {
   unsigned part_count;
   Image image;
 } Object;
+typedef struct { float xx, xy, yx, yy, dx, dy; } World;
 typedef struct {
   Handle id, target;
   Object *selected[5];
   Point pos, brush_origin;
   Point window_org, viewport_org, window_ext, viewport_ext;
-  int mode;
+  int mode, graphics;
+  World world;
   Rect window_bounds, app_clip;
   int shaped, clipped;
   int bk_mode, rop, stretch, screen, window, dirty;
@@ -207,6 +209,7 @@ static void select_into(Context *d, Object *o) {
 }
 static void initialize(Context *d, Handle id, Object *bm) {
   *d = (Context){
+      .graphics = 1, .world = {1, 0, 0, 1, 0, 0},
       .mode = 1, .window_ext = {1, 1}, .viewport_ext = {1, 1},
       .id = id, .bk_mode = 2, .rop = 13, .stretch = 3, .background = 0xffffff, .dc_brush = 0xffffff};
   select_into(d, stock(WHITE_BRUSH));
@@ -961,8 +964,8 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
   int height = h->height < 0 ? -h->height : h->height;
   if (sw > h->width - sx || sh > height - sy ||
       !map_xy(d, &dx, &dy, 0) ||
-      !map_axis(&dw, 0, 0, d->window_ext.x, d->viewport_ext.x) ||
-      !map_axis(&dh, 0, 0, d->window_ext.y, d->viewport_ext.y) ||
+      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
+      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
       !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
       dw <= 0 || dh <= 0)
     return 0;
@@ -1013,10 +1016,10 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
     return 0;
   if (!map_xy(d, &dx, &dy, 0) || !map_xy(s, &sx, &sy, 0) ||
-      !map_axis(&dw, 0, 0, d->window_ext.x, d->viewport_ext.x) ||
-      !map_axis(&dh, 0, 0, d->window_ext.y, d->viewport_ext.y) ||
-      !map_axis(&sw, 0, 0, s->window_ext.x, s->viewport_ext.x) ||
-      !map_axis(&sh, 0, 0, s->window_ext.y, s->viewport_ext.y) ||
+      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
+      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
+      !map_length(&sw, s->world.xx, s->window_ext.x, s->viewport_ext.x) ||
+      !map_length(&sh, s->world.yy, s->window_ext.y, s->viewport_ext.y) ||
       !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
       !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh) ||
       dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)

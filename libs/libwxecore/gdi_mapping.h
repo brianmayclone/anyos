@@ -2,6 +2,55 @@
 // Device coordinates are relative to the viewport origin, logical coordinates
 // to the window origin. Device clipping and the brush origin stay in pixels.
 #pragma once
+EXPORT int GetGraphicsMode(Handle id) {
+  Context *d = context(id);
+  return d ? d->graphics : 0;
+}
+EXPORT int SetGraphicsMode(Handle id, int mode) {
+  Context *d = context(id);
+  if (!d || (mode != 1 && mode != 2)) return 0;
+  World m = d->world;
+  if (mode == 1 && (m.xx != 1 || m.yy != 1 || m.dx || m.dy)) return 0;
+  int old = d->graphics;
+  d->graphics = mode;
+  return old;
+}
+EXPORT int GetWorldTransform(Handle id, World *out) {
+  Context *d = context(id);
+  if (!d || !out) return 0;
+  *out = d->world;
+  return 1;
+}
+static int axis_aligned(World m) {
+  return m.xx > 0 && m.yy > 0 && !m.xy && !m.yx &&
+         __builtin_isfinite(m.xx) && __builtin_isfinite(m.yy) &&
+         __builtin_isfinite(m.dx) && __builtin_isfinite(m.dy);
+}
+EXPORT int ModifyWorldTransform(Handle id, const World *m, unsigned mode) {
+  Context *d = context(id);
+  if (!d || d->graphics != 2) return 0;
+  World next = {1, 0, 0, 1, 0, 0};
+  if (mode != 1) {
+    if (!m || mode < 2 || mode > 4 || !axis_aligned(*m)) return 0;
+    next = *m;
+    if (mode != 4) {
+      // GDI composes row vectors. Left multiplication applies m first.
+      World left = mode == 2 ? *m : d->world;
+      World right = mode == 2 ? d->world : *m;
+      next.xx = left.xx * right.xx;
+      next.yy = left.yy * right.yy;
+      next.dx = left.dx * right.xx + right.dx;
+      next.dy = left.dy * right.yy + right.dy;
+      if (!axis_aligned(next)) return 0;
+    }
+  }
+  d->world = next;
+  return 1;
+}
+EXPORT int SetWorldTransform(Handle id, const World *m) {
+  return ModifyWorldTransform(id, m, 4);
+}
+
 EXPORT int GetMapMode(Handle id) {
   Context *d = context(id);
   return d ? d->mode : 0;
@@ -86,7 +135,29 @@ static int map_axis(int *p, int from, int to, int base, int extent) {
   *p = (int)(to + delta);
   return 1;
 }
+static int rounded_coordinate(int *out, double value) {
+  if (!(value > (double)INT32_MIN - .5 && value < (double)INT32_MAX + .5)) return 0;
+  *out = (int)(value + (value < 0 ? -.5 : .5));
+  return 1;
+}
+static int map_length(int *v, float scale, int base, int extent) {
+  if (scale == 1) return map_axis(v, 0, 0, base, extent);
+  return rounded_coordinate(v, (double)*v * scale * extent / base);
+}
 static int map_xy(const Context *d, int *x, int *y, int inverse) {
+  if (d->graphics == 2) {
+    World m = d->world;
+    Point w = d->window_org, v = d->viewport_org;
+    double sx = (double)d->viewport_ext.x / d->window_ext.x;
+    double sy = (double)d->viewport_ext.y / d->window_ext.y;
+    // Compose world-to-page and page-to-device before rounding once.
+    double dx = (m.dx - (double)w.x) * sx + v.x;
+    double dy = (m.dy - (double)w.y) * sy + v.y;
+    sx *= m.xx;
+    sy *= m.yy;
+    return rounded_coordinate(x, inverse ? (*x - dx) / sx : *x * sx + dx) &&
+           rounded_coordinate(y, inverse ? (*y - dy) / sy : *y * sy + dy);
+  }
   Point a = inverse ? d->viewport_org : d->window_org;
   Point b = inverse ? d->window_org : d->viewport_org;
   Point u = inverse ? d->viewport_ext : d->window_ext;

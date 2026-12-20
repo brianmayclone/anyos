@@ -357,6 +357,28 @@ int test_d2d(int visible) {
             }
         if (!second || !ext_w(canvas,100,0,4,clip,wide,2,0) ||
             pixel(canvas,103,10) != 0x3366aa || !text_w(canvas,110,80,wide,2)) return 2469;
+        int (*mode)(uintptr_t) = GetProcAddress(gdi, "GetGraphicsMode");
+        int (*change)(uintptr_t,int) = GetProcAddress(gdi, "SetGraphicsMode");
+        int (*get)(uintptr_t,float *) = GetProcAddress(gdi, "GetWorldTransform");
+        int (*set)(uintptr_t,const float *) = GetProcAddress(gdi, "SetWorldTransform");
+        int (*modify)(uintptr_t,const float *,unsigned) = GetProcAddress(gdi, "ModifyWorldTransform");
+        int (*forward)(uintptr_t,int *,int) = GetProcAddress(gdi, "LPtoDP");
+        int (*back)(uintptr_t,int *,int) = GetProcAddress(gdi, "DPtoLP");
+        int (*save)(uintptr_t) = GetProcAddress(gdi, "SaveDC");
+        int (*restore)(uintptr_t,int) = GetProcAddress(gdi, "RestoreDC");
+        unsigned (*put)(uintptr_t,int,int,unsigned) = GetProcAddress(gdi, "SetPixel");
+        float scale[] = {2,0,0,3,10,20}, move[] = {1,0,0,1,2,3}, transform[6];
+        int point[2] = {3,4};
+        if (!mode || !change || !set || !get || !modify || !forward || !back ||
+            !save || !restore || !put || mode(canvas) != 1 || set(canvas,scale) ||
+            change(canvas,2) != 1 || !set(canvas,scale) || change(canvas,1)) return 2481;
+        if (!forward(canvas,point,1) || point[0] != 16 || point[1] != 32 ||
+            !back(canvas,point,1) || point[0] != 3 || point[1] != 4 ||
+            !save(canvas) || !modify(canvas,move,2) || !get(canvas,transform) ||
+            transform[4] != 14 || transform[5] != 29 || !restore(canvas,-1)) return 2482;
+        if (!modify(canvas,move,3) || put(canvas,3,4,0x552211) != 0x552211 ||
+            !modify(canvas,0,1) || change(canvas,1) != 2 ||
+            pixel(canvas,18,35) != 0x552211) return 2483;
         if (select(canvas, prior) != sheet || !del(sheet) || !del_dc(canvas)) return 2465;
         D2Window w = {hwnd, 32, 32, 0, 0};
         D2Size s = {256, 160};

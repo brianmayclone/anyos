@@ -261,6 +261,14 @@ int main(void) {
     assert(LPtoDP(dc, &p, 1) && p.x == 7 && p.y == 4);
     assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
     assert(SetPixel(dc, 2, 3, 0xabcdef) == 0xabcdef);
+    World scale = {1.5f, 0, 0, 2, 0.25f, -1}, shear = {1, 1, 0, 1, 0, 0};
+    assert(!SetWorldTransform(dc, &scale) && SetGraphicsMode(dc, 2) == 1);
+    assert(SetWorldTransform(dc, &scale) && !SetWorldTransform(dc, &shear));
+    // World and page transforms compose before rounding, including negative extents.
+    assert(LPtoDP(dc, &p, 1) && p.x == 10 && p.y == 0);
+    assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
+    assert(!SetGraphicsMode(dc, 1) && ModifyWorldTransform(dc, NULL, 1));
+    assert(SetGraphicsMode(dc, 1) == 2);
     assert(SetMapMode(dc, 7) == 8 && SetWindowExtEx(dc, 1, 1, NULL));
     assert(SetViewportExtEx(dc, 10, -5, NULL));
     assert(GetViewportExtEx(dc, &old) && old.x == 5 && old.y == -5);
