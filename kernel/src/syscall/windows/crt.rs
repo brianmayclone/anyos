@@ -13,7 +13,7 @@ use super::{
     read_user_cstr_owned, read_user_u16, read_user_u64, read_user_utf16_z, stack_arg,
     write_u16_raw, write_u32_raw, write_u64_raw, write_user_u32, INVALID_HANDLE_VALUE,
     MAX_NT_IO_COPY, MAX_WXE_STRING, PAGE_SIZE, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-    STD_OUTPUT_HANDLE, WXE_DRIVE_C_ROOT, WXE_PROCESSES, WXE_TEB_BASE,
+    STD_OUTPUT_HANDLE, WXE_DRIVE_C_ROOT, WXE_PROCESSES, WXE_PROCESS_BLOCK_BASE,
 };
 use crate::syscall::SyscallRegs;
 use alloc::string::String;
@@ -971,7 +971,7 @@ fn native_to_dos_path(native: &str) -> String {
 
 // __iob_func() returns an array of the legacy x64 MSVCRT FILE structures.
 fn output_stream(stream: u64) -> Option<u32> {
-    match stream.checked_sub(WXE_TEB_BASE + 0x7080)? {
+    match stream.checked_sub(WXE_PROCESS_BLOCK_BASE + 0x7080)? {
         48 => Some(1),
         96 => Some(2),
         _ => None,

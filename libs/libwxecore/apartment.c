@@ -334,6 +334,33 @@ uint32_t WIN(GetErrorInfo, 8) GetErrorInfo(uint32_t reserved, ErrorInfo **out) {
     return 0;
 }
 
+#ifdef _WIN64
+// Keep the Win64 TEB's ReservedForOle prefix in sync with explicit
+// apartment initialization. The FLS entry remains authoritative.
+typedef struct {
+    uintptr_t thread_base, allocator;
+    uint32_t apartment_id, flags;
+} OleThreadData;
+
+static void publish_apartment(unsigned type, int active) {
+    uintptr_t teb;
+    __asm__ volatile ("movq %%gs:0x30, %0" : "=r"(teb));
+    // Older WXE kernels place the PEB or TLS vector on the second
+    // page. Never overwrite those structures when using a newer DLL.
+    if (*(uintptr_t *)(teb + 0x60) == teb + 0x1000 ||
+        *(uintptr_t *)(teb + 0x58) == teb + 0x1000) return;
+    OleThreadData **slot = (OleThreadData **)(teb + 0x1758);
+    OleThreadData *data = (OleThreadData *)(teb + 0x1900);
+    if (!active) {
+        *slot = NULL;
+        return;
+    }
+    *data = (OleThreadData){teb, 0, type == MTA ? 0 : GetCurrentThreadId(),
+                            type == MTA ? 0x140 : 0x80};
+    *slot = data;
+}
+#endif
+
 uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
     const uint32_t oom = 0x8007000e;
     if (reserved || (mode & ~14u))
@@ -355,8 +382,12 @@ uint32_t WIN(CoInitializeEx, 8) CoInitializeEx(void *reserved, uint32_t mode) {
     else if (!__atomic_exchange_n(&main_sta, 1, __ATOMIC_SEQ_CST))
         type = MAIN_STA;
     state = type | REF;
-    if (FlsSetValue(index, (void *)state))
+    if (FlsSetValue(index, (void *)state)) {
+#ifdef _WIN64
+        publish_apartment(type, 1);
+#endif
         return 0;
+    }
     release((void *)state);
     return oom;
 }
@@ -374,6 +405,7 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
         FlsSetValue(index, (void *)(state - REF));
     } else if (FlsSetValue(index, NULL)) {
 #ifdef _WIN64
+        publish_apartment(0, 0);
         uint32_t filters = __atomic_load_n(&filter_slot, __ATOMIC_ACQUIRE);
         if (filters != UINT32_MAX) {
             ApartmentUnknown *filter = FlsGetValue(filters);

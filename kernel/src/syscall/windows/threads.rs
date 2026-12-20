@@ -141,7 +141,7 @@ pub(crate) fn register_plugin(pd: u64, module: ThreadModule) -> Result<(), &'sta
         for worker in &workers {
             // Use the kernel-owned vector location, never a pointer read
             // back from the guest's TEB. The module slot is loader-checked.
-            let slot = worker.storage.start + PAGE_SIZE + 8 * module.slot as u64;
+            let slot = worker.storage.start + 2 * PAGE_SIZE + 8 * module.slot as u64;
             if worker.storage.compat || read_user_u64(slot) != Some(0) {
                 return Err("wxe: unavailable worker TLS slot");
             }
@@ -254,7 +254,7 @@ impl Storage {
         let top = teb + self.size;
         let lower = top - stack;
         let pid = read_user_u64(WXE_TEB_BASE + 0x40)?;
-        let vector = teb + PAGE_SIZE;
+        let vector = teb + 2 * PAGE_SIZE;
         let mut next = vector + PAGE_SIZE;
         let mut words = Vec::new();
         for m in modules {
@@ -333,12 +333,13 @@ pub(super) fn create(regs: &SyscallRegs) -> Option<u64> {
     } else {
         align_up(regs.rdx.max(1024 * 1024), PAGE_SIZE)
     };
-    let mut data = 3 * PAGE_SIZE;
+    let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    // TEB (one page for PE32, two for Win64), TLS vector and stack guard.
+    let mut data = if compat { 3 } else { 4 } * PAGE_SIZE;
     for m in &modules {
         data += align_up(m.size, 16) + m.calls.len() as u64 * 16;
     }
     let size = align_up(data, PAGE_SIZE) + stack;
-    let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let start = handlers::map_thread_storage(size, !compat);
     if start == u64::MAX || start == 0 {
         return None;

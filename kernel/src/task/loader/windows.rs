@@ -46,11 +46,13 @@ const MAX_FORWARDER_DEPTH: u32 = 8;
 const WXE_SYSTEM32: &str = "/System/var/wxe/drive_c/Windows/System32";
 const WXE_DRIVE_C_ROOT: &str = "/System/var/wxe/drive_c";
 const WXE_PROCESS_BLOCK_BASE: u64 = 0x0000_7FFE_E000_0000;
-const WXE_TEB_BASE: u64 = WXE_PROCESS_BLOCK_BASE;
+// Keep the PEB, CRT and PE32 string offsets stable. The Win64 TEB
+// requires two pages for fields such as ReservedForOle at 0x1758.
+const WXE_TEB_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x8000;
 const WXE_PEB_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x1000;
 const WXE_PROCESS_PARAMS_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x2000;
 const WXE_STRINGS_BASE: u64 = WXE_PROCESS_BLOCK_BASE + 0x3000;
-const WXE_PROCESS_BLOCK_PAGES: u64 = 8;
+const WXE_PROCESS_BLOCK_PAGES: u64 = 10;
 const WXE_PROCESS_BLOCK_SIZE: usize = (WXE_PROCESS_BLOCK_PAGES as usize) * PAGE_SIZE as usize;
 const WXE_CMDLINE_A_ADDR: u64 = WXE_STRINGS_BASE;
 const WXE_CMDLINE_W_ADDR: u64 = WXE_STRINGS_BASE + 0x0800;

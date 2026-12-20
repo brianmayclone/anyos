@@ -294,12 +294,18 @@ static void test_shell_paths(void) {
         ExitProcess(179);
 }
 
+static unsigned ole_flags(void) {
+    const unsigned *ole;
+    __asm__ volatile ("movq %%gs:0x1758, %0" : "=r"(ole) :: "memory");
+    return ole ? ole[5] : 0;
+}
+
 static unsigned apartment_worker(void *arg) {
     (void)arg;
     int type, qualifier;
-    if (CoGetApartmentType(&type, &qualifier) || type != 1 || qualifier != 1 ||
+    if (ole_flags() || CoGetApartmentType(&type, &qualifier) || type != 1 || qualifier != 1 ||
         CoInitialize(NULL) || CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier ||
-        CoInitializeEx(NULL, 0) != 0x80010106)
+        CoInitializeEx(NULL, 0) != 0x80010106 || ole_flags() != 0x80)
         return 1;
     void *object = NULL;
     if (CoInitializeSecurity(NULL, -1, NULL, NULL, 0, 3, NULL, 0, NULL) != 0x80010119 ||
@@ -352,6 +358,7 @@ static void test_apartments(void) {
         CoInitializeEx(NULL, 0) || CoInitializeEx(NULL, 4) != 1 ||
         CoInitialize(NULL) != 0x80010106)
         ExitProcess(83);
+    if (ole_flags() != 0x140) ExitProcess(3510);
     int com = test_com();
     if (com) ExitProcess(com);
     if (CoEnableCallCancellation(NULL) || CoEnableCallCancellation(NULL) ||
@@ -359,6 +366,7 @@ static void test_apartments(void) {
         ExitProcess(194);
     CoUninitialize();
     unsigned id, code;
+    if (ole_flags() != 0x140) ExitProcess(3511);
     uintptr_t thread = CreateThread(NULL, 0, apartment_worker, NULL, 0, &id);
     if (!thread || WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &code) ||
         code || !CloseHandle(thread) || CoGetApartmentType(&type, &qualifier) ||
@@ -367,12 +375,15 @@ static void test_apartments(void) {
     if (CoCancelCall(id, 0) != 0x80010140 || CoCancelCall(0, 0) != 0x80004002)
         ExitProcess(195);
     CoUninitialize();
+    if (ole_flags()) ExitProcess(3512);
     if (refs != 1 || CoGetApartmentType(&type, &qualifier) != 0x800401f0 || CoInitialize(NULL) ||
         CoGetApartmentType(&type, &qualifier) || type != 3 || qualifier)
         ExitProcess(85);
     if (CoDisableCallCancellation(NULL) != 0x80010140)
         ExitProcess(196);
+    if (ole_flags() != 0x80) ExitProcess(3513);
     CoUninitialize();
+    if (ole_flags()) ExitProcess(3514);
 }
 
 #include "windows_threadpool.h"
