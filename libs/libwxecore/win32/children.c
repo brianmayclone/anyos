@@ -445,15 +445,30 @@ int close_child(uintptr_t h) {
     return 1;
 }
 
-// WXE processes begin at the default application shutdown level. No
-// process has registered a custom order or suppressed retry prompts.
+// WXE has one application shutdown level. Its supervisor never displays
+// a retry prompt, so SHUTDOWN_NORETRY can be honored at this level. Keep
+// that preference process-local and never promise a different exit order.
+static u32 shutdown_flags;
+int WIN(SetProcessShutdownParameters, 8) SetProcessShutdownParameters(u32 level, u32 flags) {
+    if (level < 0x100 || level > 0x3ff || flags > 1) {
+        SetLastError(87);
+        return 0;
+    }
+    if (level != 0x280) {
+        SetLastError(50);
+        return 0;
+    }
+    __atomic_store_n(&shutdown_flags, flags, __ATOMIC_RELEASE);
+    return 1;
+}
+
 int WIN(GetProcessShutdownParameters, 8) GetProcessShutdownParameters(u32 *level, u32 *flags) {
     if (!level || !flags) {
         SetLastError(87);
         return 0;
     }
     *level = 0x280;
-    *flags = 0;
+    *flags = __atomic_load_n(&shutdown_flags, __ATOMIC_ACQUIRE);
     return 1;
 }
 

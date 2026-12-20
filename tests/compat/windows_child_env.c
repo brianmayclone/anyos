@@ -8,6 +8,7 @@ typedef uint16_t W;
 #define API __declspec(dllimport) __stdcall
 API int CloseHandle(H);
 API U GetLastError(void);
+API int SetProcessShutdownParameters(U, U);
 API int GetProcessShutdownParameters(U *, U *);
 API U GetPriorityClass(H);
 API int GetThreadPriority(H);
@@ -28,6 +29,12 @@ void mainCRTStartup(void) {
         GetProcessShutdownParameters(&level, NULL) || GetLastError() != 87 || level != 123 ||
         !GetProcessShutdownParameters(&level, &flags) || level != 0x280 || flags)
         ExitProcess(12);
+    if (!SetProcessShutdownParameters(0x280, 1) ||
+        SetProcessShutdownParameters(0x280, 2) || GetLastError() != 87 ||
+        SetProcessShutdownParameters(0x400, 0) || GetLastError() != 87 ||
+        SetProcessShutdownParameters(0x100, 0) || GetLastError() != 50 ||
+        !GetProcessShutdownParameters(&level, &flags) || level != 0x280 || flags != 1)
+        ExitProcess(13);
     W environment[] = L"FIRST=\x03a9\0LAST=7\0";
     W value[16];
     for (const W *arg = GetCommandLineW(); *arg; ++arg) {
