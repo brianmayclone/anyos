@@ -138,7 +138,19 @@
         app_exts->EXT_external_memory_dma_buf || has_wsi) {
        if (physical_dev->external_memory.renderer_handle_type ==
            VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
-@@ -658,9 +661,9 @@
+@@ -328,7 +331,10 @@
+    }
+
+    /* see vn_queue_submission_count_batch_semaphores */
+-   if (!app_exts->KHR_external_semaphore_fd && has_wsi) {
++   if (app_exts->KHR_external_semaphore_win32)
++      block_exts[block_count++] = VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME;
++   if (!app_exts->KHR_external_semaphore_fd &&
++       (has_wsi || app_exts->KHR_external_semaphore_win32)) {
+       assert(physical_dev->renderer_sync_fd.semaphore_importable);
+       extra_exts[extra_count++] = VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
+    }
+@@ -658,9 +664,9 @@
     int domain;
 
  #ifdef CLOCK_MONOTONIC_RAW
@@ -150,7 +162,7 @@
  #endif
 
     for (domain = 0; domain < timestampCount; domain++) {
-@@ -679,7 +682,7 @@
+@@ -679,7 +685,7 @@
           break;
        }
        case VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT:
@@ -159,7 +171,7 @@
           max_clock_period = MAX2(max_clock_period, 1);
           break;
  #ifdef CLOCK_MONOTONIC_RAW
-@@ -694,9 +697,9 @@
+@@ -694,9 +700,9 @@
     }
 
  #ifdef CLOCK_MONOTONIC_RAW
@@ -241,6 +253,136 @@
  #include "venus-protocol/vn_protocol_driver_event.h"
  #include "venus-protocol/vn_protocol_driver_fence.h"
  #include "venus-protocol/vn_protocol_driver_queue.h"
+@@ -1119,6 +1118,8 @@
+    return VK_SUCCESS;
+ }
+
++#include "wxe_semaphore.h"
++
+ VkResult
+ vn_QueueSubmit(VkQueue queue,
+                uint32_t submitCount,
+@@ -1135,7 +1136,7 @@
+       .fence_handle = fence,
+    };
+
+-   return vn_queue_submit(&submit);
++   return wxe_submit(&submit, vn_queue_submit);
+ }
+
+ VkResult
+@@ -1154,7 +1155,7 @@
+       .fence_handle = fence,
+    };
+
+-   return vn_queue_submit(&submit);
++   return wxe_submit(&submit, vn_queue_submit);
+ }
+
+ static VkResult
+@@ -1326,23 +1327,11 @@
+    return VK_SUCCESS;
+ }
+
+-VkResult
+-vn_QueueBindSparse(VkQueue queue,
+-                   uint32_t bindInfoCount,
+-                   const VkBindSparseInfo *pBindInfo,
+-                   VkFence fence)
++static VkResult
++wxe_bind_sparse(struct vn_queue_submission *batch)
+ {
+-   VN_TRACE_FUNC();
++   struct vn_queue_submission submit = *batch;
+    VkResult result;
+-
+-   struct vn_queue_submission submit = {
+-      .batch_type = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO,
+-      .queue_handle = queue,
+-      .batch_count = bindInfoCount,
+-      .sparse_batches = pBindInfo,
+-      .fence_handle = fence,
+-   };
+-
+    result = vn_queue_submission_prepare(&submit);
+    if (result != VK_SUCCESS)
+       return result;
+@@ -1373,6 +1362,25 @@
+ }
+
+ VkResult
++vn_QueueBindSparse(VkQueue queue,
++                   uint32_t bindInfoCount,
++                   const VkBindSparseInfo *pBindInfo,
++                   VkFence fence)
++{
++   VN_TRACE_FUNC();
++
++   struct vn_queue_submission submit = {
++      .batch_type = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO,
++      .queue_handle = queue,
++      .batch_count = bindInfoCount,
++      .sparse_batches = pBindInfo,
++      .fence_handle = fence,
++   };
++
++   return wxe_submit(&submit, wxe_bind_sparse);
++}
++
++VkResult
+ vn_QueueWaitIdle(VkQueue _queue)
+ {
+    VN_TRACE_FUNC();
+@@ -2043,6 +2051,27 @@
+          goto out_payloads_fini;
+    }
+
++   VkSemaphoreCreateInfo local = *pCreateInfo;
++   if (sem->is_external) {
++      const VkExportSemaphoreWin32HandleInfoKHR *win =
++         vk_find_struct_const(pCreateInfo->pNext, EXPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR);
++      if (sem->type != VK_SEMAPHORE_TYPE_BINARY ||
++          export_info->handleTypes != VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT ||
++          (win && (win->name || win->pAttributes || win->dwAccess))) {
++         result = VK_ERROR_FEATURE_NOT_PRESENT;
++         goto out_payloads_fini;
++      }
++      sem->win_permanent = CreateSemaphoreW(NULL, 0, 1, NULL);
++      if (!sem->win_permanent) {
++         result = VK_ERROR_TOO_MANY_OBJECTS;
++         goto out_payloads_fini;
++      }
++      sem->win_export = true;
++      sem->is_external = false;
++      local.pNext = NULL;
++      pCreateInfo = &local;
++   }
++
+    VkSemaphore sem_handle = vn_semaphore_to_handle(sem);
+    vn_async_vkCreateSemaphore(dev->primary_ring, device, pCreateInfo, NULL,
+                               &sem_handle);
+@@ -2075,6 +2104,10 @@
+    if (!sem)
+       return;
+
++   if (sem->win_permanent)
++      CloseHandle(sem->win_permanent);
++   if (sem->win_temporary)
++      CloseHandle(sem->win_temporary);
+    vn_async_vkDestroySemaphore(dev->primary_ring, device, semaphore, NULL);
+
+    if (sem->type == VK_SEMAPHORE_TYPE_TIMELINE)
+--- a/src/virtio/vulkan/vn_queue.h
++++ b/src/virtio/vulkan/vn_queue.h
+@@ -89,6 +89,8 @@
+
+ struct vn_semaphore {
+    struct vn_object_base base;
++   HANDLE win_permanent, win_temporary;
++   bool win_export;
+
+    VkSemaphoreType type;
+
 --- a/src/virtio/vulkan/vn_renderer.h
 +++ b/src/virtio/vulkan/vn_renderer.h
 @@ -26,6 +26,7 @@
@@ -251,7 +393,15 @@
  };
 
  /*
-@@ -233,11 +234,6 @@
+@@ -55,6 +56,7 @@
+
+    bool has_dma_buf_import;
+    bool has_external_sync;
++   bool has_win32_binary;
+    bool has_implicit_fencing;
+    bool has_guest_vram;
+
+@@ -233,11 +235,6 @@
                     const VkAllocationCallbacks *alloc,
                     struct vn_renderer **renderer)
  {
@@ -327,6 +477,24 @@
     physical_dev->base.base.wsi_device = &physical_dev->wsi_device;
 
     return VK_SUCCESS;
+@@ -334,8 +334,15 @@
+    if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+       struct vn_semaphore *sem =
+          vn_semaphore_from_handle(pAcquireInfo->semaphore);
+-      if (sem)
+-         vn_semaphore_signal_wsi(dev, sem);
++      if (sem) {
++         HANDLE shared = sem->win_temporary ? sem->win_temporary : sem->win_permanent;
++         if (shared) {
++            if (!ReleaseSemaphore(shared, 1, NULL))
++               return VK_ERROR_DEVICE_LOST;
++         } else {
++            vn_semaphore_signal_wsi(dev, sem);
++         }
++      }
+
+       struct vn_fence *fence = vn_fence_from_handle(pAcquireInfo->fence);
+       if (fence)
 --- a/src/virtio/vulkan/vn_physical_device.c
 +++ b/src/virtio/vulkan/vn_physical_device.c
 @@ -787,8 +787,7 @@
@@ -339,8 +507,24 @@
  #endif /* DETECT_OS_ANDROID */
     }
  }
-@@ -927,7 +926,7 @@
+@@ -882,6 +881,10 @@
 
+    physical_dev->external_binary_semaphore_handles = 0;
+    physical_dev->external_timeline_semaphore_handles = 0;
++   if (physical_dev->instance->renderer->info.has_win32_binary &&
++       physical_dev->renderer_sync_fd.semaphore_importable)
++      physical_dev->external_binary_semaphore_handles =
++         VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+
+    if (physical_dev->instance->renderer->info.has_external_sync) {
+       physical_dev->external_binary_semaphore_handles =
+@@ -925,9 +928,12 @@
+        physical_dev->renderer_sync_fd.semaphore_exportable)
+       exts->KHR_external_semaphore_fd = true;
+
++   exts->KHR_external_semaphore_win32 =
++      physical_dev->external_binary_semaphore_handles &
++      VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
     const bool can_external_mem =
        vn_physical_device_get_external_memory_support(physical_dev);
 -   if (can_external_mem) {
@@ -348,7 +532,7 @@
  #if DETECT_OS_ANDROID
        exts->ANDROID_external_memory_android_hardware_buffer = true;
 
-@@ -945,17 +944,13 @@
+@@ -945,17 +951,13 @@
            physical_dev->renderer_sync_fd.fence_exportable)
           exts->ANDROID_native_buffer = true;
  #else  /* DETECT_OS_ANDROID */
@@ -368,7 +552,7 @@
     }
 
     /* VK_EXT_pci_bus_info is required by common wsi to decide whether native
-@@ -1092,8 +1087,9 @@
+@@ -1092,8 +1094,9 @@
        .EXT_index_type_uint8 = true,
        .EXT_line_rasterization = true,
        .EXT_load_store_op_none = true,

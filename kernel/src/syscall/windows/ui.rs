@@ -1862,6 +1862,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    if nr == VENUS_SEMAPHORE {
+        return handles::duplicate_binary_semaphore(regs.r10);
+    }
     if nr == VENUS_EXPORT {
         let (memory, bytes) = (regs.r10, regs.rdx);
         if memory == 0 || !(1..=4 << 20).contains(&bytes) || regs.r8 > 1 {

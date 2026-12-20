@@ -130,6 +130,7 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     memcpy(r->info.vk_extension_mask, data + 5, 128);
     r->info.has_dma_buf_import =
         GetProcAddress(h, "WxeVenusExport") && GetProcAddress(h, "WxeVenusImport");
+    r->info.has_win32_binary = GetProcAddress(h, "WxeVenusSemaphore") != NULL;
     r->info.max_timeline_count = 64;
     r->ops.destroy = wxe_destroy;
     r->ops.submit = wxe_submit;

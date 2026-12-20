@@ -2753,6 +2753,7 @@ user32.dll!WxeVenusControl=anyui:gpu:venus-control
 user32.dll!WxeVenusMemory=anyui:gpu:venus-memory
 user32.dll!WxeVenusExport=anyui:gpu:venus-export
 user32.dll!WxeVenusImport=anyui:gpu:venus-import
+user32.dll!WxeVenusSemaphore=anyui:gpu:venus-semaphore
 user32.dll!SetClassLongA=forward:wxegdi.dll!SetClassLongA
 user32.dll!SetClassLongW=forward:wxegdi.dll!SetClassLongW
 user32.dll!SetClassLongPtrA=forward:wxegdi.dll!SetClassLongPtrA

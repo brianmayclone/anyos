@@ -376,6 +376,19 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     1
 }
 
+/// Importing a Win32 binary semaphore takes an independent reference with
+/// permission to wait and signal. Reject unrelated and reduced-rights handles.
+pub(super) fn duplicate_binary_semaphore(handle: u64) -> u64 {
+    let Some(Object::Semaphore { count, max: 1, access }) = lookup(handle) else {
+        return 0;
+    };
+    let required = SYNCHRONIZE | SEMAPHORE_MODIFY_STATE;
+    if access & required != required {
+        return 0;
+    }
+    open(Object::Semaphore { count, max: 1, access: required })
+}
+
 pub(super) fn completion_event(handle: u64) -> Result<Arc<Spinlock<Event>>, u32> {
     let Some(Object::Event { signal, access, .. }) = lookup(handle) else {
         return Err(6);

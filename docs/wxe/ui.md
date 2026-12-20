@@ -347,6 +347,19 @@ export needs no CPU mapping. The only supported handle duplication uses
 the same access rights in the same process. Named handles, custom access
 and security attributes are unsupported.
 
+With Windows binary semaphore support, `sharing.exe` also sends a signal
+from the exporting queue to the importing queue and then in reverse after
+the GPU fill. The test verifies both waits, checks the original count and
+rejects handles with the wrong type or insufficient rights.
+
+`WxeVenusSemaphore(handle)` takes an independent reference to a binary
+semaphore with wait and signal access. The ICD supports unnamed process-local
+`OPAQUE_WIN32` binary payloads. Queue submissions with shared signals
+synchronously drain the corresponding GPU semaphore and wait for completion
+before releasing the Windows semaphore. This can stall the submitting
+thread. Ordinary submissions retain the asynchronous renderer path.
+Timeline semaphores cannot be exported or imported.
+
 Vulkan renders on the host adapter. Mesa copies each completed image
 through a host-visible staging buffer to a Win32 DIB and flushes GDI.
 One simultaneous instance per process is supported. Long runs, large

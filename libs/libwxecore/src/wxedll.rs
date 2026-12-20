@@ -500,6 +500,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:gpu:venus-memory" => raw_syscall_stub(libwxeui::VENUS_MEMORY),
         "anyui:gpu:venus-export" => raw_syscall_stub(libwxeui::VENUS_EXPORT),
         "anyui:gpu:venus-import" => raw_syscall_stub(libwxeui::VENUS_IMPORT),
+        "anyui:gpu:venus-semaphore" => raw_syscall_stub(libwxeui::VENUS_SEMAPHORE),
         "anyui:gpu:venus-control" => raw_syscall_stub(libwxeui::VENUS_CONTROL),
         "anyui:gpu:virgl" => raw_syscall_stub(libwxeui::VIRGL_OPEN),
         "anyui:session:register" => raw_syscall_stub(libwxeui::SESSION_REGISTER),

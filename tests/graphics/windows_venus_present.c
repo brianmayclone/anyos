@@ -121,6 +121,7 @@ void mainCRTStartup(void) {
     const char *dext[] = {"VK_KHR_swapchain",
 #ifdef TEST_EXTERNAL_MEMORY
                           VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,
+                          VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME,
 #endif
                           VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
@@ -222,11 +223,59 @@ void mainCRTStartup(void) {
     if (lookup(shared, req.size, &view))
         ExitProcess(38);
     shared = dup;
+    VkPhysicalDeviceExternalSemaphoreInfo si = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT};
+    VkExternalSemaphoreProperties sp = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES};
+    VK(GetPhysicalDeviceExternalSemaphoreProperties)(list[0], &si, &sp);
+    logcode("PROBE binary features ", sp.externalSemaphoreFeatures);
+    if ((sp.externalSemaphoreFeatures & 3) != 3)
+        ExitProcess(39);
+    VkExportSemaphoreCreateInfo es = {.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+                                      .handleTypes = si.handleType};
+    VkSemaphoreCreateInfo sc = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &es};
+    VkSemaphore a, b;
+    CHECK(CreateSemaphore, dev, &sc, NULL, &a);
+    VkSemaphoreGetWin32HandleInfoKHR gi = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR,
+        .semaphore = a,
+        .handleType = si.handleType};
+    HANDLE sem = NULL;
+    CHECK(GetSemaphoreWin32HandleKHR, dev, &gi, &sem);
+    HANDLE (*copy_sem)(HANDLE) =
+        (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "WxeVenusSemaphore");
+    HANDLE narrow = NULL;
+    if (!copy_sem || copy_sem(shared) || WaitForSingleObject(sem, 0) != WAIT_TIMEOUT)
+        ExitProcess(41);
+    if (!DuplicateHandle(GetCurrentProcess(), sem, GetCurrentProcess(), &narrow, SYNCHRONIZE, FALSE,
+                         0) ||
+        copy_sem(narrow) || !CloseHandle(narrow))
+        ExitProcess(42);
+    VkQueue export_queue = q;
     VkDevice first = dev;
     VkDeviceMemory source_mem = memory;
     VkBuffer source_buffer = buf;
     CHECK(CreateDevice, list[0], &dci, NULL, &dev);
     VK(GetDeviceQueue)(dev, i, 0, &q);
+    sc.pNext = NULL;
+    CHECK(CreateSemaphore, dev, &sc, NULL, &b);
+    VkImportSemaphoreWin32HandleInfoKHR is = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR,
+        .semaphore = b,
+        .handleType = si.handleType,
+        .handle = sem};
+    CHECK(ImportSemaphoreWin32HandleKHR, dev, &is);
+    if (!CloseHandle(sem))
+        ExitProcess(40);
+    VkSubmitInfo first_signal = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = 1, .pSignalSemaphores = &a};
+    CHECK(QueueSubmit, export_queue, 1, &first_signal, VK_NULL_HANDLE);
+    VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo receiver = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                             .waitSemaphoreCount = 1,
+                             .pWaitSemaphores = &b,
+                             .pWaitDstStageMask = &stage};
+    CHECK(QueueSubmit, q, 1, &receiver, VK_NULL_HANDLE);
     CHECK(CreateBuffer, dev, &bi, NULL, &buf);
     VkImportMemoryWin32HandleInfoKHR imp = {
         .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR,
@@ -259,7 +308,17 @@ void mainCRTStartup(void) {
     CHECK(EndCommandBuffer, cb);
     VkSubmitInfo sub = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+#ifdef TEST_EXTERNAL_MEMORY
+    sub.signalSemaphoreCount = 1;
+    sub.pSignalSemaphores = &b;
+#endif
     CHECK(QueueSubmit, q, 1, &sub, VK_NULL_HANDLE);
+#ifdef TEST_EXTERNAL_MEMORY
+    receiver.pWaitSemaphores = &a;
+    CHECK(QueueSubmit, export_queue, 1, &receiver, VK_NULL_HANDLE);
+    CHECK(QueueWaitIdle, export_queue);
+    logcode("PROBE two-way sync ", 1);
+#endif
     CHECK(QueueWaitIdle, q);
     for (int j = 0; j < 1024; ++j)
         if (((volatile unsigned *)ptr)[j] != 0x56ca002a)
@@ -269,6 +328,8 @@ void mainCRTStartup(void) {
     VK(DestroyCommandPool)(dev, pool, NULL);
     VK(DestroyBuffer)(dev, buf, NULL);
     VK(FreeMemory)(dev, memory, NULL);
+    VK(DestroySemaphore)(dev, b, NULL);
+    VK(DestroySemaphore)(first, a, NULL);
     VK(DestroyDevice)(dev, NULL);
     VK(UnmapMemory)(first, source_mem);
     VK(DestroyBuffer)(first, source_buffer, NULL);

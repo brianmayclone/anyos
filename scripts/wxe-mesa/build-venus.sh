@@ -31,7 +31,7 @@ sha256sum --check "$source_dir/.wxe-patch" || {
     echo 'Start in a fresh build directory after changing the patch.' >&2
     exit 1
 }
-cp "$here/vn_renderer_wxe.c" "$here/wxe_memory.h" "$source_dir/src/virtio/vulkan/"
+cp "$here/vn_renderer_wxe.c" "$here/wxe_memory.h" "$here/wxe_semaphore.h" "$source_dir/src/virtio/vulkan/"
 printf '%s\n' EXPORTS vk_icdGetInstanceProcAddr vk_icdNegotiateLoaderICDInterfaceVersion >"$source_dir/src/virtio/vulkan/wxe.def"
 meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
     -Dgallium-drivers= -Dplatforms=windows -Dglx=disabled \
