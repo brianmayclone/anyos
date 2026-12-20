@@ -195,14 +195,20 @@ pub(super) struct Policy {
     // None is absent/null. Some(empty) contains no grant.
     rules: Option<Vec<Rule>>,
     owner_rights: bool,
-    port_integrity: u32,
+    label: MandatoryLabel,
 }
 
 // A local RPC connection both submits requests and reads replies. All
 // three "no ... up" bits therefore restrict the single PORT_CONNECT right.
 // Only a single effective mandatory label is supported. Never silently
 // discard audit ACEs or interpret their SIDs as integrity levels.
-fn port_integrity(sd: u64, offset: u32) -> Result<u32, u32> {
+#[derive(Default)]
+struct MandatoryLabel {
+    level: u32,
+    restricted: u32,
+}
+
+fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
     if offset < 20 || offset % 4 != 0 {
         return Err(INVALID_DESCRIPTOR);
     }
@@ -220,11 +226,31 @@ fn port_integrity(sd: u64, offset: u32) -> Result<u32, u32> {
     if mask & !7 != 0 || bytes[16..24] != [1, 1, 0, 0, 0, 0, 0, 16] {
         return Err(INVALID_ACL);
     }
-    Ok(if mask == 0 {
-        0
-    } else {
-        u32::from_le_bytes(bytes[24..28].try_into().unwrap())
-    })
+    let level = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+    let mut restricted = 0;
+    match kind {
+        Kind::Port if mask != 0 => restricted = u32::MAX,
+        Kind::Section | Kind::Event => {
+            // Mandatory policy is checked before, and independently of,
+            // the discretionary ACL, including the owner's implicit rights.
+            if mask & 1 != 0 {
+                // DELETE, WRITE_DAC, WRITE_OWNER, plus object-specific writes.
+                restricted |= 0x000d_0000 | if kind == Kind::Section {
+                    0x12 // MAP_WRITE and EXTEND_SIZE
+                } else {
+                    EVENT_MODIFY_STATE
+                };
+            }
+            if mask & 2 != 0 {
+                restricted |= kind.map(0x8000_0000); // Generic read
+            }
+            if mask & 4 != 0 {
+                restricted |= if kind == Kind::Section { 8 } else { SYNCHRONIZE };
+            }
+        }
+        _ => {}
+    }
+    Ok(MandatoryLabel { level, restricted })
 }
 
 impl Policy {
@@ -261,31 +287,31 @@ impl Policy {
             if control & 4 == 0 || acl % 4 != 0 {
                 return Err(INVALID_DESCRIPTOR);
             }
-            return Self::capture_acl(acl, kind, 0);
+            return Self::capture_acl(acl, kind, MandatoryLabel::default());
         }
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
         // Only the default owner and primary group are supported.
-        let system = if kind == Kind::Port { 0x2a10 } else { 0 };
+        let system = if matches!(kind, Kind::Port | Kind::Section | Kind::Event) { 0x2a10 } else { 0 };
         if header[4..12] != [0; 8]
             || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc | system) != 0
         {
             return Err(NOT_SUPPORTED);
         }
         let sacl = u32::from_le_bytes(header[12..16].try_into().unwrap());
-        let port_integrity = if sacl != 0 {
-            if kind != Kind::Port || control & 0x10 == 0 {
+        let label = if sacl != 0 {
+            if system == 0 || control & 0x10 == 0 {
                 return Err(NOT_SUPPORTED);
             }
-            port_integrity(sd, sacl)?
+            label(sd, sacl, kind)?
         } else {
-            0
+            MandatoryLabel::default()
         };
         let offset = u32::from_le_bytes(header[16..20].try_into().unwrap());
         if offset == 0 {
             return Ok(Self {
-                port_integrity,
+                label,
                 ..Self::default()
             });
         }
@@ -293,10 +319,10 @@ impl Policy {
             return Err(INVALID_DESCRIPTOR);
         }
         let acl = sd.checked_add(offset as u64).ok_or(INVALID_DESCRIPTOR)?;
-        Self::capture_acl(acl, kind, port_integrity)
+        Self::capture_acl(acl, kind, label)
     }
 
-    fn capture_acl(acl: u64, kind: Kind, port_integrity: u32) -> Result<Self, u32> {
+    fn capture_acl(acl: u64, kind: Kind, label: MandatoryLabel) -> Result<Self, u32> {
         let size = acl
             .checked_add(2)
             .and_then(read_user_u16)
@@ -305,10 +331,10 @@ impl Policy {
             return Err(INVALID_ACL);
         }
         let bytes = copy_user_bytes(acl, size, u16::MAX as usize).ok_or(INVALID_ACL)?;
-        Self::parse_acl(&bytes, kind, port_integrity)
+        Self::parse_acl(&bytes, kind, label)
     }
 
-    fn parse_acl(bytes: &[u8], kind: Kind, port_integrity: u32) -> Result<Self, u32> {
+    fn parse_acl(bytes: &[u8], kind: Kind, label: MandatoryLabel) -> Result<Self, u32> {
         let size = bytes.len();
         if size < 8 || size % 4 != 0 || !matches!(bytes[0], 2 | 4)
             || u16::from_le_bytes([bytes[2], bytes[3]]) as usize != size
@@ -349,7 +375,7 @@ impl Policy {
         Ok(Self {
             rules: Some(rules),
             owner_rights,
-            port_integrity,
+            label,
         })
     }
 
@@ -367,7 +393,7 @@ impl Policy {
     fn check(&self, uid: u16, gid: u16, owner: bool, logged_in: bool, mut remaining: u32) -> bool {
         // Same as GetTokenInformation(TokenIntegrityLevel) in win32/token.c.
         let caller = if uid == 0 { 0x3000 } else { 0x2000 };
-        if caller < self.port_integrity {
+        if caller < self.label.level && remaining & self.label.restricted != 0 {
             return false;
         }
         let Some(rules) = &self.rules else {
@@ -406,7 +432,7 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
     }
     let policy = match u32::from_le_bytes(bytes[16..20].try_into().unwrap()) {
         0 if size == 20 => Policy::default(),
-        20 => Policy::parse_acl(&bytes[20..], Kind::Service, 0)?,
+        20 => Policy::parse_acl(&bytes[20..], Kind::Service, MandatoryLabel::default())?,
         _ => return Err(INVALID_DESCRIPTOR),
     };
     let uid = current_thread_uid();
