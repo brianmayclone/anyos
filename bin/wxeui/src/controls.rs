@@ -141,6 +141,7 @@ pub struct Controls {
     focus: u32,
     buf: Vec<u8>,
     control_pixels: Vec<u32>,
+    svg_ready: bool,
     fonts_ready: bool,
     labels_changed: bool,
     progress: anyos_std::dock::Progress,
@@ -179,6 +180,7 @@ impl Controls {
             focus: 0,
             buf: vec![0; TEXT_CAP],
             control_pixels: Vec::new(),
+            svg_ready: false,
             fonts_ready: false,
             labels_changed: false,
             pointer: Default::default(),
@@ -738,14 +740,18 @@ impl Controls {
             match op {
                 SVG_RENDER => {
                     let count = a.checked_mul(b)? as usize;
-                    if count == 0 || count > TEXT_CAP / 4 || !libsvg_client::init() {
+                    if !self.svg_ready {
+                        self.svg_ready = libsvg_client::init();
+                    }
+                    if count == 0 || count > TEXT_CAP / 4 || !self.svg_ready {
                         return None;
                     }
                     let data = cmd.read_bytes(&mut self.buf)?;
                     let mut pixels = Vec::new();
                     pixels.try_reserve_exact(count).ok()?;
                     pixels.resize(count, 0u32);
-                    if !libsvg_client::render(data, &mut pixels, a, b) {
+                    let xml = svg_text(data)?;
+                    if !libsvg_client::render(xml.as_bytes(), &mut pixels, a, b) {
                         return None;
                     }
                     for (dst, pixel) in self.buf.chunks_exact_mut(4).zip(pixels) {
@@ -1350,4 +1356,29 @@ impl Controls {
         }
         Some(1)
     }
+}
+
+// WinRT callers can pass an XML stream over the original UTF-16 string.
+// Respect the byte order mark, or infer the order from the opening tag.
+fn svg_text(data: &[u8]) -> Option<alloc::borrow::Cow<'_, str>> {
+    use alloc::borrow::Cow;
+    let (big_endian, bytes) = match data {
+        [0xfe, 0xff, rest @ ..] => (true, rest),
+        [0xff, 0xfe, rest @ ..] => (false, rest),
+        [0, b'<', ..] => (true, data),
+        [b'<', 0, ..] => (false, data),
+        _ => return core::str::from_utf8(data).ok().map(Cow::Borrowed),
+    };
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units = bytes.chunks_exact(2).map(|p| {
+        if big_endian {
+            u16::from_be_bytes([p[0], p[1]])
+        } else {
+            u16::from_le_bytes([p[0], p[1]])
+        }
+    });
+    let text = core::char::decode_utf16(units).collect::<Result<String, _>>().ok()?;
+    Some(Cow::Owned(text))
 }

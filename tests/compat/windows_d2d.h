@@ -297,6 +297,10 @@ static __declspec(noinline) int test_composition_svg(D2Object *ctx) {
     if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,"invalid",7,NULL) ||
         stream->v->seek(stream,0,0,NULL) || !load(context,stream,(Viewport){3,2},&svg) || svg ||
         stream->v->release(stream)) return 0;
+    static const uint16_t wide[] = L"\ufeff<svg width='3' height='2'><rect width='1' height='1'/></svg>";
+    if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,wide,sizeof wide-2,NULL) ||
+        stream->v->seek(stream,0,0,NULL) || load(context,stream,(Viewport){1,1},&svg) ||
+        stream->v->release(stream) || D2_DROP(svg)) return 0;
     if (CreateStreamOnHGlobal(NULL,1,&stream) || stream->v->write(stream,xml,sizeof xml-1,NULL) ||
         stream->v->seek(stream,0,0,NULL) || load(context,stream,(Viewport){3,2},&svg) ||
         stream->v->release(stream) || D2_QUERY(svg,document,&copy) || copy != svg) return 0;
