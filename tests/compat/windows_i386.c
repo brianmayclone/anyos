@@ -560,10 +560,38 @@ typedef u32(__stdcall *ObjectMethod)(u32, void *);
 typedef u32(__stdcall *FindFamily)(u32, u32, u32 *);
 typedef u32(__stdcall *ReleaseObject)(u32);
 #define PKG_CALL(obj, slot, kind) ((kind)(*(u32 **)(obj))[slot])
+static int test_desktop_version(void) {
+    static const u32 iid[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
+    static const uint16_t name[] = L"Windows.System.Profile.AnalyticsInfo";
+    int (__stdcall *version)(u32 *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVersionExW");
+    u32 cls, factory, info, family, build, size, profile[69];
+    profile[0] = sizeof profile;
+    if (!version || !version(profile) || WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, iid, &factory) || WindowsDeleteString(cls) ||
+        PKG_CALL(factory, 6, ObjectMethod)(factory, &info) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) ||
+        PKG_CALL(info, 6, ObjectMethod)(info, &family) ||
+        PKG_CALL(info, 7, ObjectMethod)(info, &build) || PKG_CALL(info, 2, ReleaseObject)(info))
+        return 0;
+    const uint16_t *value = WindowsGetStringRawBuffer(family, &size);
+    if (!value || size != 15) return 0;
+    for (u32 j = 0; j < size; ++j)
+        if (value[j] != L"Windows.Desktop"[j]) return 0;
+    value = WindowsGetStringRawBuffer(build, &size);
+    if (!value || !size || size > 20) return 0;
+    uint64_t number = 0;
+    for (u32 j = 0; j < size; ++j) {
+        if (value[j] < '0' || value[j] > '9') return 0;
+        number = number * 10 + value[j] - '0';
+    }
+    return (number >> 48) == profile[1] && ((number >> 32) & 65535) == profile[2] &&
+           ((number >> 16) & 65535) == profile[3] && !WindowsDeleteString(family) &&
+           !WindowsDeleteString(build);
+}
 static int package_manager(const uint16_t *family, const uint16_t *full, u32 units) {
     static const u32 factory_iid[4] = {0x35, 0, 0xc0, 0x46000000};
     u32 cls, filter, factory, manager, list, iter, pkg, id, result, length;
-    if (RoInitialize(1) ||
+    if (RoInitialize(1) || !test_desktop_version() ||
         WindowsCreateString(L"Windows.Management.Deployment.PackageManager", 44, &cls) ||
         WindowsCreateString(family, 24, &filter) ||
         RoGetActivationFactory(cls, factory_iid, &factory) ||
@@ -1848,6 +1876,12 @@ static int pipe_test(void) {
         !SetHandleInformation(thread, 1, 0) || !GetHandleInformation(thread, &flags) || flags ||
         !CloseHandle(copy) || !CloseHandle(thread))
         return 0;
+    u32 (__stdcall *dos_error)(u32) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlNtStatusToDosError");
+    if (!dos_error || dos_error(0) || dos_error(0xc0000008) != 6 ||
+        dos_error(0xc0000034) != 2 || dos_error(0xc0000022) != 5 ||
+        dos_error(0x80070057) != 87 || dos_error(0xd00000bb) != 50 ||
+        dos_error(0xcfffffff) != 317) return 0;
     u32 (__stdcall *nt_write)(u32, u32, void *, void *, u32 *, const void *, u32,
                               const int64_t *, const u32 *) =
         GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtWriteFile");

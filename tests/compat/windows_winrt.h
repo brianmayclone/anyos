@@ -69,6 +69,14 @@ static int test_winrt(void) {
     typedef unsigned (*Release)(void *);
     if ((*(Release **)factory)[2](factory) || (*(Release **)manager)[2](manager))
         return 242;
+    Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
+    static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
+    typedef unsigned (*Property)(void *, void **);
+    void *info, *family;
+    if (RoGetActivationFactory(&desktop, profile_id, &factory) || !factory ||
+        (*(Property **)factory)[6](factory, &info) || (*(Release **)factory)[2](factory) ||
+        (*(Property **)info)[6](info, &family) || (*(Release **)info)[2](info) ||
+        WindowsGetStringLen(family) != 15 || WindowsDeleteString(family)) return 244;
     Header policy = {1, 55, {0, 0}, L"Windows.Security.EnterpriseData.ProtectionPolicyManager"};
     static const unsigned statics2[] = {0xb68f9a8c, 0x464939e0, 0x0a07e4b2, 0xb379a5b8};
     typedef unsigned (*Enabled)(void *, uint8_t *);

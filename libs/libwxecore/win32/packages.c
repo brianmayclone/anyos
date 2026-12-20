@@ -159,7 +159,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -174,9 +174,12 @@ static const Guid iid[] = {
     {0x163c792f, 0xbd75, 0x413c, {0xbf, 0x23, 0xb1, 0xfe, 0x7b, 0x95, 0xd8, 0x25}},
     {0x1adb665e, 0x37c7, 0x4790, {0x99, 0x80, 0xdd, 0x7a, 0xe7, 0x4e, 0x8b, 0xb2}},
     {0xb68f9a8c, 0x39e0, 0x4649, {0xb2, 0xe4, 0x07, 0x0a, 0xb8, 0xa5, 0x79, 0xb3}},
+    {0x1d5ee066, 0x188d, 0x5ba9, {0x43, 0x87, 0xac, 0xae, 0xb0, 0xe7, 0xe3, 0x05}},
+    {0x926130b8, 0x9955, 0x4c74, {0xbd, 0xc1, 0x7c, 0xd0, 0xde, 0xcf, 0x9b, 0x03}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 analytics_name[] = L"Windows.System.Profile.AnalyticsInfo";
 static const u16 class_name[] = L"Windows.Management.Deployment.PackageManager";
 static const u16 policy_name[] = L"Windows.Security.EnterpriseData.ProtectionPolicyManager";
 typedef struct Object Object;
@@ -255,6 +258,8 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == ANALYTICS ? analytics_name
+                   : o->kind == VERSION_INFO ? L"Windows.System.Profile.AnalyticsVersionInfo"
                    : o->kind == POLICY_STATICS2 ? policy_name
                    : o->kind <= MANAGER  ? class_name
                                          : L"";
@@ -271,6 +276,14 @@ static u32 __stdcall trust(Object *o, u32 *out) {
     return 0;
 }
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof analytics_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != analytics_name[j])
+                return UNREGISTERED;
+        if (!which || !supports(ANALYTICS, which))
+            return NO_INTERFACE;
+        return make(ANALYTICS, NULL, NULL, out);
+    }
     if (length == sizeof policy_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != policy_name[j])
@@ -503,6 +516,49 @@ static u32 __stdcall remove_changed(Object *o, int64_t token) {
     (void)o; (void)token;
     return NOT_IMPL;
 }
+// Use the same Windows desktop compatibility profile as GetVersionExW.
+// DeviceFamilyVersion packs major, minor, build and revision into a
+// decimal string. WXE has no separate update revision.
+extern int __stdcall GetVersionExW(u32 *);
+static u32 __stdcall version_info(Object *o, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    return make(VERSION_INFO, NULL, NULL, out);
+}
+static u32 __stdcall device_form(Object *o, void **out) {
+    (void)o;
+    return WindowsCreateString(L"Desktop", 7, out);
+}
+static u32 __stdcall device_family(Object *o, void **out) {
+    (void)o;
+    return WindowsCreateString(L"Windows.Desktop", 15, out);
+}
+static u32 __stdcall family_version(Object *o, void **out) {
+    (void)o;
+    if (!out) return POINTER;
+    *out = NULL;
+    u32 profile[69];
+    profile[0] = sizeof profile;
+    if (!GetVersionExW(profile)) return 0x80004005;
+    // Convert by 16-bit limbs so PE32 needs no 64-bit division helper.
+    u16 digits[20];
+    u32 start = 19;
+    digits[start] = '0';
+    for (unsigned part = 1; part <= 4; ++part) {
+        u32 carry = part == 4 ? 0 : profile[part] & 65535;
+        for (u32 i = 20; i > start;) {
+            --i;
+            carry += (u32)(digits[i] - '0') << 16;
+            digits[i] = '0' + carry % 10;
+            carry /= 10;
+        }
+        while (carry) {
+            digits[--start] = '0' + carry % 10;
+            carry /= 10;
+        }
+    }
+    return WindowsCreateString(digits + start, 20 - start, out);
+}
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -518,7 +574,10 @@ static void *const *methods(u32 kind) {
     static void *const policy[] = {INSPECT, revoked_since, policy_access, unsupported4,
                                    policy_query, policy_query, policy_query, policy_query,
                                    remove_changed, protection_enabled};
-    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy};
+    static void *const analytics[] = {INSPECT, version_info, device_form};
+    static void *const version[] = {INSPECT, device_family, family_version};
+    static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
+                                         analytics, version};
 #undef INSPECT
     return tables[kind];
 }
