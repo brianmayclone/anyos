@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+// GDI pixel-format calls are serviced by the OpenGL driver loaded by the
+// application. Never load a provider implicitly from the working directory.
+#ifndef WXE_HOST_TEST
+IMPORT Handle GetModuleHandleW(const uint16_t *);
+IMPORT void *GetProcAddress(Handle, const char *);
+
+EXPORT Handle WindowFromDC(Handle dc) {
+  return is_display_dc(dc) ? dc : 0;
+}
+
+// A provider can call back into GDI to ask for a format before it has
+// associated one with the window. Avoid recursively entering the provider.
+static unsigned active_wgl[64];
+static unsigned *enter_wgl(void) {
+  unsigned tid = GetCurrentThreadId();
+  for (unsigned i = 0; i < 64; ++i) {
+    if (__atomic_load_n(&active_wgl[i], __ATOMIC_ACQUIRE) == tid)
+      return NULL;
+  }
+  for (unsigned i = 0; i < 64; ++i) {
+    unsigned empty = 0;
+    if (__atomic_compare_exchange_n(&active_wgl[i], &empty, tid, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+      return &active_wgl[i];
+  }
+  return NULL;
+}
+
+#define WGL_DISPATCH(name, signature, args)                                  \
+  EXPORT int name signature {                                                \
+    unsigned *active = enter_wgl();                                          \
+    if (!active) return 0;                                                   \
+    Handle driver = GetModuleHandleW(L"opengl32.dll");                        \
+    int (*call) signature = driver ? GetProcAddress(driver, "wgl" #name) : NULL; \
+    int result = call ? call args : 0;                                       \
+    __atomic_store_n(active, 0, __ATOMIC_RELEASE);                            \
+    return result;                                                           \
+  }
+WGL_DISPATCH(ChoosePixelFormat, (Handle dc, const void *desc), (dc, desc))
+WGL_DISPATCH(DescribePixelFormat, (Handle dc, int index, unsigned size, void *desc),
+             (dc, index, size, desc))
+WGL_DISPATCH(SetPixelFormat, (Handle dc, int index, const void *desc), (dc, index, desc))
+WGL_DISPATCH(GetPixelFormat, (Handle dc), (dc))
+EXPORT int SwapBuffers(Handle dc) {
+  unsigned *active = enter_wgl();
+  if (!active) return 0;
+  Handle driver = GetModuleHandleW(L"opengl32.dll");
+  int (*swap)(Handle) = driver ? GetProcAddress(driver, "wglSwapBuffers") : NULL;
+  int ok = swap && swap(dc);
+  __atomic_store_n(active, 0, __ATOMIC_RELEASE);
+  // Software drivers can finish the frame via StretchDIBits. Present the
+  // completed surface even if the caller retains its DC across frames.
+  return ok && wxe_dc_present(dc);
+}
+#undef WGL_DISPATCH
+#endif
