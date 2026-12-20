@@ -79,9 +79,37 @@ pub(super) fn tree_order(
 pub(super) struct Query {
     scope: usize,
     positions: Vec<[u32; 2]>,
+    attributes: alloc::collections::BTreeMap<usize, Vec<crate::dom::Attr>>,
 }
 
 impl Query {
+    pub(super) fn live(bridge: &super::DomBridge, scope: i64) -> Self {
+        let mut query = Self { scope: bridge.resolve_node_id(scope).unwrap_or(usize::MAX), ..Self::default() };
+        for change in &bridge.mutations {
+            query.observe(bridge, change);
+        }
+        query
+    }
+
+    // Apply edits in script order once per query. Only changed, committed
+    // nodes need an overlay. Virtual nodes already have live attributes.
+    pub(super) fn observe(&mut self, bridge: &super::DomBridge, change: &super::DomMutation) {
+        use super::DomMutation::*;
+        let (id, name, value) = match change {
+            SetAttribute { node_id, name, value } => (*node_id, name, Some(value)),
+            RemoveAttribute { node_id, name } => (*node_id, name, None),
+            _ => return,
+        };
+        let Some(real) = bridge.resolve_node_id(id) else { return };
+        let Some(node) = bridge.dom().nodes.get(real) else { return };
+        let NodeType::Element { attrs, .. } = &node.node_type else { return };
+        let attrs = self.attributes.entry(real).or_insert_with(|| attrs.clone());
+        attrs.retain(|a| !a.name.eq_ignore_ascii_case(name));
+        if let Some(value) = value {
+            attrs.push(crate::dom::Attr { name: name.to_ascii_lowercase(), value: value.clone() });
+        }
+    }
+
     fn position(&mut self, dom: &Dom, node: usize, reverse: bool) -> Option<i64> {
         let children = &dom.get(dom.get(node).parent?).children;
         let element = |&id: &usize| {
@@ -138,9 +166,9 @@ impl<'a> Selector<'a> {
 
     /// Reuse the compiled groups when traversing a mixture of committed
     /// nodes and detached components still held by the JS bridge.
-    pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64) -> bool {
+    pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64, scratch: &mut Query) -> bool {
         if let Some(real) = bridge.resolve_node_id(id) {
-            return self.matches(bridge.dom(), real, &mut Query { scope: real, ..Query::default() });
+            return self.matches(bridge.dom(), real, scratch);
         }
         bridge.get_virtual(id).is_some_and(|node| self.matches_virtual(bridge, node))
     }
@@ -240,15 +268,23 @@ pub(super) fn query_nodes(
     all: bool,
     by_id: bool,
 ) -> Vec<usize> {
+    query_with_scratch(dom, root, sel, all, by_id, Query::default())
+}
+
+pub(super) fn query_with_scratch(
+    dom: &Dom,
+    root: Option<usize>,
+    sel: &str,
+    all: bool,
+    by_id: bool,
+    mut scratch: Query,
+) -> Vec<usize> {
     let selector = (!by_id).then(|| Selector::new(sel));
     if selector.as_ref().is_some_and(|query| query.0.is_empty()) {
         return Vec::new();
     }
     let limit = if all { usize::MAX } else { 1 };
-    let mut scratch = Query {
-        scope: root.unwrap_or(0),
-        ..Query::default()
-    };
+    scratch.scope = root.unwrap_or(0);
     tree_order(dom, scratch.scope, false)
         .skip(usize::from(root.is_some()))
         .filter(|&id| match &selector {
@@ -475,7 +511,7 @@ fn matches_compound(
     }
 
     let node = &dom.nodes[node_id];
-    let attrs = match &node.node_type {
+    let initial = match &node.node_type {
         NodeType::Element { attrs, .. } => attrs,
         _ => return false,
     };
@@ -485,6 +521,7 @@ fn matches_compound(
     }
 
     for part in parts {
+        let attrs = query.attributes.get(&node_id).unwrap_or(initial);
         match part {
             CompoundPart::Universal => continue,
             CompoundPart::Tag(name) => {

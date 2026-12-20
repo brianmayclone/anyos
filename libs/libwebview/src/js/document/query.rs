@@ -122,6 +122,9 @@ impl<'a> Query<'a> {
         let mut cleared = BTreeMap::new();
         let attr = self.attribute();
         for (index, change) in bridge.mutations.iter().enumerate() {
+            if matches!(self, Self::Css(_)) {
+                scratch.observe(bridge, change);
+            }
             match change {
                 DomMutation::SetAttribute {
                     node_id,
@@ -216,7 +219,7 @@ impl<'a> Query<'a> {
                         name.eq_ignore_ascii_case(a) && self.matches_value(value)
                     }),
                     None => match self {
-                        Self::Css(css) => css.matches_live(bridge, node),
+                        Self::Css(css) => css.matches_live(bridge, node, &mut scratch),
                         _ => self.matches_value(&v.tag),
                     },
                 };
@@ -366,4 +369,22 @@ fn document_selector_chains_observe_subtree_insertion_and_removal() {
         console.log(items.length, document.querySelector('#list li') === null);
     "#)]);
     assert_eq!(page.js_console().join(" "), "0 2 true Second 2 true");
+}
+
+#[test]
+fn compound_document_queries_track_attribute_edits_before_commit() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main><article id='entry' class='pending' hidden></article></main>");
+    page.execute_js(&[String::from(r#"
+        const node = document.querySelector('#entry');
+        node.setAttribute('class', 'ready');
+        node.removeAttribute('hidden');
+        const q = 'article#entry.ready:not([hidden])';
+        console.log(document.querySelector(q) === node, node.matches(q),
+                    document.querySelectorAll('#entry.pending').length,
+                    document.querySelector('main').querySelector(q) === node);
+        node.setAttribute('hidden', '');
+        console.log(document.querySelector(q) === null);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "true true 0 true true");
 }

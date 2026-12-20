@@ -3511,7 +3511,7 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
         if let Some(root) = bridge.resolve_node_id(root).filter(|_|!changed) {
             let dom = bridge.dom();
             if let ElementQuery::Selector(sel) = query {
-                return selector::query_nodes(dom, Some(root), sel, !first, false)
+                return selector::query_with_scratch(dom, Some(root), sel, !first, false, selector::Query::live(bridge, root as i64))
                     .into_iter().map(|id| id as i64).collect();
             }
             for id in selector::tree_order(dom, root, false).skip(1) {
@@ -3539,6 +3539,8 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
         ElementQuery::Selector(sel) => Some(selector::Selector::new(sel)),
         _ => None,
     };
+    let mut scratch = compiled.as_ref().and_then(|_| get_bridge(vm))
+        .map(|bridge| selector::Query::live(bridge, root)).unwrap_or_default();
     let mut pending = read_all_child_ids(vm, root);
     pending.reverse();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -3552,7 +3554,7 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
             ElementQuery::Classes(required) => matches!(read_attribute(vm, id, "class"),
                 JsValue::String(classes) if matches_classes(&classes, required)),
             ElementQuery::Selector(_) => get_bridge(vm)
-                .is_some_and(|bridge| compiled.as_ref().unwrap().matches_live(bridge, id)),
+                .is_some_and(|bridge| compiled.as_ref().unwrap().matches_live(bridge, id, &mut scratch)),
         };
         if matches {
             ids.push(id);
@@ -3564,7 +3566,7 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
 }
 
 fn element_matches_simple_selector(vm: &mut Vm, node_id: i64, sel: &str) -> bool {
-    get_bridge(vm).is_some_and(|bridge| selector::Selector::new(sel).matches_live(bridge, node_id))
+    get_bridge(vm).is_some_and(|bridge| selector::Selector::new(sel).matches_live(bridge, node_id, &mut selector::Query::live(bridge, node_id)))
 }
 
 fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
