@@ -56,6 +56,17 @@ static int test_window_rect(uintptr_t module) {
         standard[1] != 11 - metric(33) - metric(4) - metric(15) ||
         standard[2] != 307 + metric(32) || standard[3] != 151 + metric(33))
         return 0;
+#ifndef _M_IX86
+    int (*scaled)(int32_t *, unsigned, int, unsigned, unsigned) =
+        GetProcAddress(module, "AdjustWindowRectExForDpi");
+    int (*at)(int, unsigned) = GetProcAddress(module, "GetSystemMetricsForDpi");
+    int32_t frame[] = {7, 11, 307, 151};
+    if (!scaled || !at || scaled(frame, 0x00cf0000, 1, 0, 0) || GetLastError() != 87 ||
+        !scaled(frame, 0x00cf0000, 1, 0, 144) || frame[0] != 7 - at(32, 144) ||
+        frame[1] != 11 - at(33, 144) - at(4, 144) - at(15, 144) ||
+        frame[2] != 307 + at(32, 144) || frame[3] != 151 + at(33, 144))
+        return 0;
+#endif
     int32_t fixed[] = {0, 0, 64, 32};
     if (!adjust_ex(fixed, 0x00c00000, 0, 0x280) || !metric(51) ||
         fixed[0] != -metric(7) - metric(45) || fixed[1] != -metric(8) - metric(46) - metric(51) ||

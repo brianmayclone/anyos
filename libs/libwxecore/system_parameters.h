@@ -214,10 +214,12 @@ int PARAMETERS(SystemParametersInfoA, 16) SystemParametersInfoA(uint32_t action,
     return 1;
 }
 
-// Convert a client rectangle to the required outer bounds. GetSystemMetrics
-// already returns units in the calling process's DPI coordinate space.
-int PARAMETERS(AdjustWindowRectEx, 16)
-    AdjustWindowRectEx(int32_t *rect, uint32_t style, int menu, uint32_t ex) {
+// A zero internal DPI uses the caller's virtualized metric space.
+static int frame_metric(uint32_t dpi, int index) {
+    return dpi ? GetSystemMetricsForDpi(index, dpi) : GetSystemMetrics(index);
+}
+
+static int adjust_frame(int32_t *rect, uint32_t style, int menu, uint32_t ex, uint32_t dpi) {
     enum {
         BORDER = 0x800000, DIALOG_FRAME = 0x400000, CAPTION = BORDER | DIALOG_FRAME,
         SIZING_FRAME = 0x40000, MODAL_FRAME = 1, TOOL_WINDOW = 0x80,
@@ -231,31 +233,31 @@ int PARAMETERS(AdjustWindowRectEx, 16)
     // metrics. The sunken client edge is inside either frame.
     int x = 0, y = 0;
     if (style & SIZING_FRAME) {
-        x = GetSystemMetrics(32);
-        y = GetSystemMetrics(33);
+        x = frame_metric(dpi, 32);
+        y = frame_metric(dpi, 33);
     } else if ((style & DIALOG_FRAME) || (ex & MODAL_FRAME)) {
-        x = GetSystemMetrics(7);
-        y = GetSystemMetrics(8);
+        x = frame_metric(dpi, 7);
+        y = frame_metric(dpi, 8);
     } else {
         if ((style & BORDER) || (ex & STATIC_EDGE)) {
-            x = GetSystemMetrics(5);
-            y = GetSystemMetrics(6);
+            x = frame_metric(dpi, 5);
+            y = frame_metric(dpi, 6);
         }
         if (ex & WINDOW_EDGE) {
-            x += GetSystemMetrics(45);
-            y += GetSystemMetrics(46);
+            x += frame_metric(dpi, 45);
+            y += frame_metric(dpi, 46);
         }
     }
     if (ex & CLIENT_EDGE) {
-        x += GetSystemMetrics(45);
-        y += GetSystemMetrics(46);
+        x += frame_metric(dpi, 45);
+        y += frame_metric(dpi, 46);
     }
     // Win32 adds one menu row and ignores WS_HSCROLL and WS_VSCROLL.
     int top = y;
     if ((style & CAPTION) == CAPTION)
-        top += GetSystemMetrics(ex & TOOL_WINDOW ? 51 : 4);
+        top += frame_metric(dpi, ex & TOOL_WINDOW ? 51 : 4);
     if (menu)
-        top += GetSystemMetrics(15);
+        top += frame_metric(dpi, 15);
     if (rect[0] < INT32_MIN + x || rect[1] < INT32_MIN + top ||
         rect[2] > INT32_MAX - x || rect[3] > INT32_MAX - y) {
         SetLastError(534); // ERROR_ARITHMETIC_OVERFLOW, no partial write
@@ -267,6 +269,22 @@ int PARAMETERS(AdjustWindowRectEx, 16)
     rect[3] += y;
     return 1;
 }
+
+int PARAMETERS(AdjustWindowRectEx, 16)
+    AdjustWindowRectEx(int32_t *rect, uint32_t style, int menu, uint32_t ex) {
+    return adjust_frame(rect, style, menu, ex, 0);
+}
+
+#ifndef _M_IX86
+int PARAMETERS(AdjustWindowRectExForDpi, 20)
+    AdjustWindowRectExForDpi(int32_t *rect, uint32_t style, int menu, uint32_t ex, uint32_t dpi) {
+    if (!dpi) {
+        SetLastError(87);
+        return 0;
+    }
+    return adjust_frame(rect, style, menu, ex, dpi);
+}
+#endif
 
 int PARAMETERS(AdjustWindowRect, 12) AdjustWindowRect(int32_t *rect, uint32_t style, int menu) {
     return AdjustWindowRectEx(rect, style, menu, 0);

@@ -2730,6 +2730,7 @@ user32.dll!SystemParametersInfoForDpi=forward:wxegdi.dll!SystemParametersInfoFor
 user32.dll!SystemParametersInfoA=forward:wxegdi.dll!SystemParametersInfoA
 user32.dll!AdjustWindowRect=forward:wxegdi.dll!AdjustWindowRect
 user32.dll!AdjustWindowRectEx=forward:wxegdi.dll!AdjustWindowRectEx
+user32.dll!AdjustWindowRectExForDpi=forward:wxegdi.dll!AdjustWindowRectExForDpi
 shell32.dll!SHAppBarMessage=forward:wxegdi.dll!SHAppBarMessage
 user32.dll!WxePrimaryInsets=wxe-ui:display:insets
 user32.dll!WxeClientFrame=wxe-ui:window:client-frame
