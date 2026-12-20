@@ -64,6 +64,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pinned_not_stolen,
         },
         TestCase {
+            name: "steal_only_surplus_work",
+            run: test_steal_only_surplus_work,
+        },
+        TestCase {
             name: "least_loaded_counts_running_thread",
             run: test_least_loaded_counts_running,
         },
@@ -266,6 +270,13 @@ fn test_pinned_not_stolen(ctx: &mut TestContext) {
     ctx.expect_true(
         scheduler::kunit_pinned_continuation_not_stolen(),
         "work stealing leaves pinned kernel continuation on last_cpu",
+    );
+}
+
+fn test_steal_only_surplus_work(ctx: &mut TestContext) {
+    ctx.expect_true(
+        scheduler::kunit_steal_only_surplus_work(),
+        "idle CPUs retain their sole worker but surplus work stays stealable",
     );
 }
 

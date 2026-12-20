@@ -1882,6 +1882,16 @@ impl Scheduler {
                 if thread.linux_identity.devices.as_ref().is_some_and(|m| m.cpu.group.throttled(0)) {
                     return None;
                 }
+                // Do not race an idle owner's wake IPI for its only new
+                // worker. A thief can otherwise start a whole worker pool
+                // on the spawning CPU before the target gets its first tick.
+                // Keep this check after pinned and affinity repairs. The
+                // candidate is movable again as soon as the owner gets busy.
+                if stealing && self.per_cpu[cpu].run_queue.total_count() == 1
+                    && !self.running_work(cpu)
+                {
+                    return None;
+                }
                 Some(Action::Run)
             });
             let Some((priority, offset, action)) = candidate else {
@@ -2228,6 +2238,43 @@ pub fn kunit_pinned_continuation_not_stolen() -> bool {
     let wrong_pick = sched.pick_eligible(wrong_cpu);
 
     stolen.is_none() && repaired_pick == Some(tid) && wrong_pick.is_none()
+}
+
+#[cfg(feature = "kunit")]
+pub fn kunit_steal_only_surplus_work() -> bool {
+    let mut sched = Scheduler::new();
+    // Use two private slots directly. Early boot may still report only
+    // the BSP when these tests run. No live AP is needed.
+
+    let first = kunit_make_movable_user_thread(ThreadState::Ready, 0, 0);
+    let first_tid = first.tid;
+    sched.threads.push(first);
+    sched.per_cpu[0].run_queue.enqueue(first_tid, 42);
+    if sched.pick_from_queue(0, 1).is_some() {
+        return false;
+    }
+
+    // The failed steal must not cache this movable queue as pinned.
+    // Once the owner has a running task the same entry is surplus.
+    let running = kunit_make_movable_user_thread(ThreadState::Running, 0, 0);
+    let tid = running.tid;
+    sched.threads.push(running);
+    sched.per_cpu[0].current_tid = Some(tid);
+    sched.per_cpu[0].current_idx = sched.find_idx(tid);
+    if sched.pick_from_queue(0, 1) != Some(first_tid) {
+        return false;
+    }
+
+    sched.per_cpu[0].current_tid = None;
+    sched.per_cpu[0].current_idx = None;
+    let second = kunit_make_movable_user_thread(ThreadState::Ready, 0, 0);
+    let second_tid = second.tid;
+    sched.threads.push(second);
+    sched.per_cpu[0].run_queue.enqueue(first_tid, 42);
+    sched.per_cpu[0].run_queue.enqueue(second_tid, 42);
+    sched.pick_from_queue(0, 1) == Some(first_tid)
+        && sched.pick_from_queue(0, 1).is_none()
+        && sched.pick_eligible(0) == Some(second_tid)
 }
 
 #[cfg(feature = "kunit")]
