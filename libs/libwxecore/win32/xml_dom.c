@@ -54,7 +54,7 @@ struct Object {
     u32 items[];
 };
 static const void *const document_vt[84], *const element_vt[52], *const attribute_vt[46],
-                  *const node_vt[43], *const list_vt[12], *const map_vt[17],
+                  *const node_vt[43], *const comment_vt[51], *const list_vt[12], *const map_vt[17],
                   *const error_vt[14], *const factory_vt[5], *const schema_vt[19],
                   *const xsl_template_vt[10], *const processor_vt[21];
 static void destroy_processor(struct Processor *p);
@@ -205,6 +205,11 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
             case XSL_PROCESSOR: msxml[0] = 0x92; break;
             case LIST: msxml[0] = 0x82; break;
             case MAP: msxml[0] = 0x83; break;
+            case XML_COMMENT:
+                msxml[0] = 0x84; // IXMLDOMCharacterData
+                ok |= guid(iid, msxml);
+                msxml[0] = 0x88; // IXMLDOMComment
+                break;
             case XML_ATTRIBUTE: msxml[0] = 0x85; break;
             case XML_ELEMENT: msxml[0] = 0x86; break;
             }
@@ -242,6 +247,7 @@ static Object *make(Object *source, u32 kind, u32 index, u32 capacity) {
     case XML_DOCUMENT: o->vt = document_vt; break;
     case XML_ELEMENT: o->vt = element_vt; break;
     case XML_ATTRIBUTE: o->vt = attribute_vt; break;
+    case XML_COMMENT: o->vt = comment_vt; break;
     case LIST: o->vt = list_vt; break;
     case MAP: o->vt = map_vt; break;
     case ERROR_INFO: o->vt = error_vt; break;
@@ -632,7 +638,8 @@ static u32 __stdcall import_node(Object *doc, Object *source, Bool deep, Object 
     if (!out)
         return POINTER;
     *out = NULL;
-    if (!source || (source->vt != element_vt && source->vt != node_vt && source->vt != attribute_vt))
+    if (!source || (source->vt != element_vt && source->vt != node_vt &&
+                    source->vt != comment_vt && source->vt != attribute_vt))
         return INVALID;
     DOM_ACCESS(doc);
     if (source->thread != doc->thread)
@@ -670,7 +677,7 @@ static u32 __stdcall clone_node(Object *o, Bool deep, Object **out) {
 static Object *document(Object *o) { return o->owner ? o->owner : o; }
 
 static int child_type(Object *o) {
-    return o && (o->vt == element_vt || o->vt == node_vt);
+    return o && (o->vt == element_vt || o->vt == node_vt || o->vt == comment_vt);
 }
 
 static void bind_node(Object *o, XmlTree *tree, u32 index) {
@@ -897,6 +904,29 @@ static u32 __stdcall text(Object *o, u16 **out) {
             for (u32 j = 0; j < nodes[i].value.len; ++j)
                 *p++ = nodes[i].value.p[j];
     return 0;
+}
+// Character data offsets are UTF-16 code units within the comment body.
+// Access the current tree so retained views also work after a subtree move.
+static u32 __stdcall character_length(Object *o, u32 *out) {
+    if (!out)
+        return POINTER;
+    DOM_ACCESS(o);
+    *out = o->tree->nodes[o->index].value.len;
+    return 0;
+}
+static u32 __stdcall substring_data(Object *o, int offset, int count, u16 **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    DOM_ACCESS(o);
+    XmlSlice value = o->tree->nodes[o->index].value;
+    if (offset < 0 || count < 0 || (u32)offset > value.len)
+        return INVALID;
+    value.p += offset;
+    value.len -= offset;
+    if (value.len > (u32)count)
+        value.len = count;
+    return return_slice(out, value);
 }
 static u32 as_variant(const XmlNode *n, Variant *out) {
     if (!out)
@@ -1811,6 +1841,11 @@ static const void *const schema_vt[] = {
 };
 static const void *const factory_vt[] = {UNKNOWN, create, lock_server};
 static const void *const node_vt[] = {NODE};
+// Comment edits remain unsupported. Expose read access without changing
+// sibling order or treating comments as elements.
+static const void *const comment_vt[] = {
+    NODE, text, no1, character_length, substring_data, no1, no2, no2, no3
+};
 static const void *const element_vt[] = {
     NODE, node_name, get_attribute, no5, no1, attribute_node, no2, no2, tags, no0
 };

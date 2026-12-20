@@ -494,6 +494,35 @@ static int replace_test(Dom *doc) {
     return 0;
 }
 
+// A leading XML comment must be identifiable without also reporting it
+// as an element. Follow the same node to the next localized string.
+static int comment_node(Dom *root) {
+    U iid[4] = {0x2933bf88, 0x11d27b36, 0xc0000eb2, 0x603e984f};
+    Dom *first, *comment, *data, *next;
+    W *piece = NULL;
+    U len;
+    if (child(root, 13, &first) || SLOT(first, 0, U *, Dom **)(first, iid, &comment) ||
+        comment != first || !string_is(comment, 43, L"message"))
+        return 0;
+    iid[0] = 0x2933bf84;
+    if (SLOT(comment, 0, U *, Dom **)(comment, iid, &data) || data != first ||
+        SLOT(data, 45, U *)(data, &len) || len != 7 ||
+        SLOT(data, 46, U, U, W **)(data, 3, 99, &piece) || !equal(piece, L"sage"))
+        return 0;
+    SysFreeString(piece);
+    if (!SLOT(data, 46, U, U, W **)(data, 8, 1, &piece) || piece)
+        return 0;
+    iid[0] = 0x2933bf86;
+    if (SLOT(first, 0, U *, Dom **)(first, iid, &next) != 0x80004002 || next ||
+        child(first, 16, &next) || !string_is(next, 7, L"Item"))
+        return 0;
+    release(next);
+    release(data);
+    release(comment);
+    release(first);
+    return 1;
+}
+
 static int exercise(Dom *o) {
     static const W config[] = L"<?xml version='1.0' encoding='utf-8'?>\r\n"
         L"<Setup language='de'><!--message--><Item name='A&amp;B'>one</Item>"
@@ -506,6 +535,8 @@ static int exercise(Dom *o) {
     if (SLOT(o, 59, U *)(o, &ready) || ready != 4 || child(o, 45, &root) ||
         !string_is(root, 43, L"Setup") || !string_is(root, 26, L"onetwo <3!"))
         return 12;
+    if (!comment_node(root))
+        return 413;
     if (child(root, 17, &map) || lookup(map, 7, L"language", &attr) || !string_is(attr, 26, L"de"))
         return 13;
     release(attr);
