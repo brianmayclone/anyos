@@ -150,6 +150,51 @@ pub fn load_and_run_with_args_stdio(
     load_and_run_with_args_x86_64(path, name, args, stdio, None, None)
 }
 
+/// Self-extracting programs may append gigabytes of installer data. Keep
+/// their file intact for normal reads, but never allocate that overlay as
+/// part of the executable. Positional reads pin the same file throughout.
+#[cfg(target_arch = "x86_64")]
+fn read_program_image(path: &str) -> Result<Vec<u8>, &'static str> {
+    use crate::fs::{file::FileFlags, vfs};
+    struct Program(u32);
+    impl Drop for Program {
+        fn drop(&mut self) {
+            vfs::decref(self.0);
+        }
+    }
+    let file = Program(vfs::open(path, FileFlags::READ_ONLY).map_err(|_| "wxe: open failed")?);
+    let len = vfs::fstat(file.0).map_err(|_| "wxe: stat failed")?.1;
+    let read_to = |data: &mut Vec<u8>, end: usize| -> Result<(), &'static str> {
+        let mut pos = data.len();
+        if end as u64 > len || end as u64 > MAX_PE_IMAGE_SIZE {
+            return Err("wxe: invalid PE file extent");
+        }
+        data.try_reserve_exact(end - pos).map_err(|_| "wxe: insufficient image memory")?;
+        data.resize(end, 0);
+        while pos < end {
+            let n = vfs::read_at(file.0, pos as u64, &mut data[pos..end.min(pos + 65536)])
+                .map_err(|_| "wxe: program read failed")?;
+            if n == 0 || n > end - pos {
+                return Err("wxe: short program read");
+            }
+            pos += n;
+        }
+        Ok(())
+    };
+    let mut data = Vec::new();
+    read_to(&mut data, len.min(128 << 10) as usize)?;
+    let pe = inspect_pe_headers(&data, len, true, true)?;
+    let mut end = (pe.size_of_headers as usize).max(data.len());
+    for i in 0..pe.section_count as usize {
+        let section = parse_section(&data, pe.sections_offset + i * 40)?;
+        if section.raw_size != 0 {
+            end = end.max(section.raw_ptr as usize + section.raw_size as usize);
+        }
+    }
+    read_to(&mut data, end)?;
+    Ok(data)
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
@@ -170,21 +215,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    let mut data = match crate::fs::vfs::read_file_to_vec(path) {
-        Ok(data) => data,
-        Err(e) => {
-            crate::serial_verbose_println!(
-                "  wxe load_and_run: read_file_to_vec('{}') failed: {:?}",
-                path,
-                e
-            );
-            return Err("Failed to read program file");
-        }
-    };
-    if data.is_empty() {
-        return Err("Program file is empty");
-    }
-
+    let mut data = read_program_image(path)?;
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
