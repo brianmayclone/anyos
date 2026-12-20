@@ -266,6 +266,34 @@ int test_d2d(int visible) {
     if (!new_dc || !bitmap || !select || !del || !del_dc || !pixel || !get_dc) return 105;
     uintptr_t dc, image = 0, old = 0, hwnd = 0;
     D2Props props = {1,87,3,96,96,0,0};
+    {
+        uintptr_t dc = new_dc(0), image = bitmap(dc, 4, 4), old = select(dc, image);
+        if (!dc || !image || !old) return 2450;
+        uintptr_t (*dib)(uintptr_t, const void *, unsigned, const void *, const void *, unsigned) =
+            GetProcAddress(gdi, "CreateDIBitmap");
+        int (*stretch)(uintptr_t,int,int,int,int,int,int,int,int,const void *,const void *,unsigned,unsigned) =
+            GetProcAddress(gdi, "StretchDIBits");
+        if (!dib || !stretch) return 2451;
+        // Two bottom-up rows of BGR with two padding bytes per row.
+        static unsigned info[] = {40,2,2,0x180001,0,16,0,0,0,0};
+        unsigned char rgb[] = {255,0,0, 255,255,255, 7,7, 0,0,255, 0,255,0, 7,7};
+        uintptr_t sample = dib(dc, info, 4, rgb, info, 0);
+        if (!sample || select(dc, sample) != image || pixel(dc,0,0) != 0xff ||
+            pixel(dc,1,0) != 0xff00 || pixel(dc,0,1) != 0xff0000 ||
+            select(dc, image) != sample || !del(sample)) return 2452;
+        if (stretch(dc,-1,0,4,4,0,0,2,2,rgb,info,0,0xcc0020) != 2 ||
+            pixel(dc,0,0) != 0xff || pixel(dc,1,0) != 0xff00 ||
+            pixel(dc,0,3) != 0xff0000 || pixel(dc,2,3) != 0xffffff) return 2453;
+        info[2] = -2;
+        info[3] = 0x200001;
+        unsigned bgra[] = {0x112233,0x445566,0x778899,0xaabbcc};
+        if (stretch(dc,0,0,4,4,1,0,1,2,bgra,info,0,0xcc0020) != 2 ||
+            pixel(dc,1,1) != 0x665544 || pixel(dc,3,3) != 0xccbbaa) return 2454;
+        info[4] = 5;
+        if (dib(dc, info, 4, bgra, info, 0) ||
+            stretch(dc,0,0,4,4,0,0,2,2,bgra,info,0,0xcc0020)) return 2455;
+        if (select(dc, old) != image || !del(image) || !del_dc(dc)) return 2456;
+    }
     if (visible) {
         static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0,0,0,0,0,0, (uintptr_t)L"WXE64D2D", 0};
         uint16_t atom = RegisterClassExW(wc);

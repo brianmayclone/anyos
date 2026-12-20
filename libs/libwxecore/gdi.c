@@ -911,7 +911,64 @@ EXPORT int SetDIBits(Handle dc, Handle bm, unsigned start, unsigned count,
              : 0;
 }
 
+EXPORT Handle CreateDIBitmap(Handle dc, const Header *h, unsigned init,
+                             const void *bits, const Header *info, unsigned usage) {
+  if (!context(dc) || !valid_dib(h) || usage || (init && init != 4))
+    return 0;
+  int height = h->height < 0 ? -h->height : h->height;
+  Handle bm = bitmap(h->width, height, 0);
+  // CBM_INIT converts the source rows into a device-dependent bitmap.
+  if (bm && init && SetDIBits(dc, bm, 0, height, bits, info, usage) != height) {
+    DeleteObject(bm);
+    return 0;
+  }
+  return bm;
+}
+
 enum { SRCCOPY = 0x00CC0020 };
+EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
+                         int sx, int sy, int sw, int sh, const void *bits,
+                         const Header *h, unsigned usage, unsigned op) {
+  Context *d = context(dc);
+  Image *target = image(d);
+  if (!target || !bits || usage || op != SRCCOPY || !valid_dib(h) ||
+      sx < 0 || sy < 0 || sw <= 0 || sh <= 0 ||
+      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
+      dw <= 0 || dh <= 0)
+    return 0;
+  int height = h->height < 0 ? -h->height : h->height;
+  if (sw > h->width - sx || sh > height - sy ||
+      !map_xy(d, &dx, &dy, 0) ||
+      !map_axis(&dw, 0, 0, d->window_ext.x, d->viewport_ext.x) ||
+      !map_axis(&dh, 0, 0, d->window_ext.y, d->viewport_ext.y) ||
+      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
+      dw <= 0 || dh <= 0)
+    return 0;
+  Rect clip = dc_bounds(d, image_bounds(target));
+  int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
+  int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
+  if (x1 <= x0 || y1 <= y0)
+    return 0;
+  // Sample padded rows directly, without allocating a temporary DC or image.
+  int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
+  for (int y = y0; y < y1; y++) {
+    int v = (int)((int64_t)(y - dy) * sh / dh);
+    int src_y = sy + (h->height < 0 ? v : sh - 1 - v);
+    const uint8_t *line = (const uint8_t *)bits + src_y * stride;
+    Color *out = row(target, y);
+    for (int x = x0; x < x1; x++) {
+      int u = sx + (int)((int64_t)(x - dx) * sw / dw);
+      const uint8_t *p = line + u * n;
+      Color sample = p[0] | p[1] << 8 | p[2] << 16 | (n == 4 ? (Color)p[3] << 24 : 0);
+      if (d->selected[BITMAP]->monochrome)
+        sample = (sample & 0xffffff) == 0xffffff ? 0xffffff : 0;
+      out[x] = sample;
+    }
+  }
+  changed(d);
+  return sh;
+}
+
 static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
   unsigned coverage = premult ? ((source >> 24) * alpha + 127) / 255 : alpha;
   unsigned result = 0;
