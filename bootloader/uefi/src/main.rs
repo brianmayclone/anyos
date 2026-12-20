@@ -439,6 +439,15 @@ fn main() -> Status {
                 alloc::format!("setup verbose iso_disk esp={start}{diagnostic}").as_bytes(),
             );
         }
+        BootMedia::PrivateEsp(id) => {
+            // Different disks can have an ESP at the exact same offset.
+            let params = core::str::from_utf8(BOOT_ENTRIES[selected_entry].params).unwrap_or("");
+            let guid = u128::from_le_bytes(id);
+            copy_boot_params(
+                &mut boot_info.boot_params,
+                alloc::format!("espid={guid:032x} {params}").as_bytes(),
+            );
+        }
         BootMedia::Installed(Some(start)) => {
             let params = core::str::from_utf8(BOOT_ENTRIES[selected_entry].params).unwrap_or("");
             copy_boot_params(
@@ -1073,6 +1082,7 @@ enum BootMedia {
     Optical,
     InstallerDisk(u64),
     Installed(Option<u64>),
+    PrivateEsp([u8; 16]),
 }
 
 fn load_kernel() -> (KernelImage, BootMedia) {
@@ -1098,6 +1108,12 @@ fn load_kernel() -> (KernelImage, BootMedia) {
                 .unwrap_or(BootMedia::Optical),
             (false, Some(hd)) if hd.partition_signature() == PartitionSignature::Mbr(*b"ANYO") => {
                 BootMedia::InstallerDisk(hd.partition_start())
+            }
+            (false, Some(hd)) if hd.partition_size() == 31 * 2048 => {
+                match hd.partition_signature() {
+                    PartitionSignature::Guid(guid) => BootMedia::PrivateEsp(guid.to_bytes()),
+                    _ => BootMedia::Installed(Some(hd.partition_start())),
+                }
             }
             (false, partition) => BootMedia::Installed(partition.map(HardDrive::partition_start)),
         }

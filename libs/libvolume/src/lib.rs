@@ -68,7 +68,7 @@ pub fn decode(bytes: &[u8], count: u32, mounts: &str) -> Result<Vec<Device>> {
             )
             .trim()
             .into(),
-            mount: None,
+            mount: (b[5] != 0).then(|| String::from("/")),
         });
     }
     for line in mounts.lines() {

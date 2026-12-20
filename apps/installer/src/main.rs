@@ -103,7 +103,9 @@ impl InstallerApp {
                 .set_text_color(if selected { tc.accent_hover } else { tc.text });
             row.size.set_text(&d.size());
             row.mark.set_visible(selected);
-            let mode = if d.efi.is_some_and(|e| e.alongside) {
+            let mode = if d.reset.is_some() {
+                if d.efi.is_some() { t("Erase disk · GPT") } else { t("Erase disk · MBR") }
+            } else if d.efi.is_some_and(|e| e.alongside) {
                 t("Free space · GPT")
             } else if d.upgrade_candidate {
                 t("Upgrade anyOS")
@@ -141,20 +143,22 @@ impl InstallerApp {
             .set_text(&format!("{}  ·  {}", d.name(), d.size()));
         let model: String = d.label.chars().take(30).collect();
         let layout = if d.efi.is_some() {
-            "UEFI · GPT · exFAT"
+            "UEFI · GPT · EFI + exFAT"
         } else if upgrade {
             t("Existing anyOS")
         } else if extra {
             "exFAT + CoreFS"
         } else {
-            "exFAT"
+            if part { "exFAT" } else { "BIOS · MBR · exFAT" }
         };
         self.review_detail.set_text(&if model.is_empty() {
             String::from(layout)
         } else {
             format!("{}  ·  {}", model, layout)
         });
-        self.review_action.set_text(if alongside {
+        self.review_action.set_text(if d.reset.is_some() {
+            t("All partitions and files on this disk will be erased.")
+        } else if alongside {
             t("Only unallocated space will be used.")
         } else if upgrade {
             t("Update system files and keep user data.")

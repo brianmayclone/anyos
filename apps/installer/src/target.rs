@@ -20,6 +20,8 @@ pub struct DiskEntry {
     #[cfg(target_os = "none")]
     pub efi: Option<libvolume::table::installer::Destination>,
     pub blank_header: bool,
+    pub installer_media: bool,
+    pub reset: Option<u32>,
 }
 
 fn disk_label() -> &'static str {
@@ -52,6 +54,8 @@ impl DiskEntry {
             #[cfg(target_os = "none")]
             efi: None,
             blank_header: false,
+            installer_media: record[5] != 0,
+            reset: None,
         }
     }
 
@@ -70,7 +74,7 @@ impl DiskEntry {
     pub fn size(&self) -> String {
         let size = self.size_sectors;
         #[cfg(target_os = "none")]
-        let size = self.efi.map_or(size, |e| {
+        let size = self.efi.filter(|e| e.alongside).map_or(size, |e| {
             e.sectors - libvolume::table::installer::ESP_SECTORS
         });
         if size >= 2 * 1024 * 1024 {
@@ -93,7 +97,7 @@ impl DiskEntry {
 
     pub fn eligible(&self, devices: &[Self]) -> bool {
         // The BIOS installer and raw disk interface both address 32-bit sectors.
-        self.size_sectors >= MIN_SECTORS
+        !self.installer_media && self.size_sectors >= MIN_SECTORS
             && self.start_lba.saturating_add(self.size_sectors) <= u32::MAX as u64
             && (self.partition_index.is_some()
                 || !devices

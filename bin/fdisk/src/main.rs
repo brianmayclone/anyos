@@ -56,6 +56,7 @@ fn help() {
         "fdisk -l [DISK]      List disks and unallocated extents
 fdisk DISK           Interactive editor
 fdisk create DISK START SIZE [HEX]
+fdisk initialize DISK gpt|mbr    Setup only, erases every partition
 fdisk resize PART SIZE
 fdisk format PART exfat|corefs
 fdisk type PART HEX | boot PART | delete PART
@@ -192,6 +193,20 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
     if matches!(*action, "mount" | "unmount") && rest.is_empty() {
         return mount(&dev, action, apply);
     }
+    if let ("initialize", [scheme @ ("gpt" | "mbr")]) = (*action, rest) {
+        let disk = setup_disk(&dev)?;
+        let guid = if *scheme == "gpt" {
+            let mut id = [0; 16];
+            if anyos_std::sys::random(&mut id) != 16 { return Err("Missing disk ID."); }
+            id[7] = (id[7] & 15) | 0x40;
+            id[8] = (id[8] & 63) | 128;
+            Some(id)
+        } else { None };
+        let plan = libvolume::table::installer::initialize(&disk, guid)?;
+        if apply { apply_setup(&dev, plan)?; }
+        return Ok(format!("Erase ALL partitions on {} ({}) and create an empty {}.",
+            dev.name(), amount(dev.sectors), if guid.is_some() { "GPT" } else { "MBR" }));
+    }
     let disk = offline(&dev)?;
     let table = Table::load(&disk)?;
     let partition = || dev.index.ok_or("Select a partition such as sdb1.");
@@ -275,7 +290,11 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
         }
         _ => return Err("Invalid operation or arguments. See fdisk --help."),
     };
-    let plan = prepare(&disk, op)?;
+    let plan = if *action == "delete" && setup_target(&dev) {
+        libvolume::table::installer::remove_partition(&disk, partition()?)?
+    } else {
+        prepare(&disk, op)?
+    };
     let detail = if plan.moved_bytes > 0 {
         format!("  Move {} KiB", plan.moved_bytes / 1024)
     } else {

@@ -199,6 +199,15 @@ pub fn install_worker() {
                     continue;
                 }
                 let bl_dev = dev_id;
+                if reviewed.reset.is_some() {
+                    // Invalidate the previous backup GPT before writing stage 2
+                    // over the primary GPT. Only a confirmed whole disk gets here.
+                    let zeros = [0u8; 33 * 512];
+                    if sys::disk_write(bl_dev, total_sectors - 33, 33, &zeros) != 33 {
+                        fail("Could not clear the previous backup partition table.");
+                        return;
+                    }
+                }
                 if !install_bootloader(bl_dev) {
                     fail("Could not install the bootloader.");
                     return;

@@ -50,6 +50,11 @@ pub fn sys_disk_list(buf_ptr: u64, buf_size: u32) -> u32 {
             out[off + 1] = dev.disk_id;
             out[off + 2] = dev.partition.unwrap_or(0xFF);
             out[off + 4] = dev.transport as u8;
+            out[off + 5] = blockdev::is_installer_disk(dev.disk_id) as u8;
+            // Setup may replace foreign layouts on offline targets. The
+            // live medium stays protected by the kernel on every write.
+            out[off + 6] = (crate::boot::SETUP_MODE.load(core::sync::atomic::Ordering::Relaxed)
+                && out[off + 5] == 0) as u8;
             out[off + 3] = blockdev::is_removable(dev.disk_id) as u8;
             out[off + 8..off + 16].copy_from_slice(&dev.start_lba.to_le_bytes());
             out[off + 16..off + 24].copy_from_slice(&dev.size_sectors.to_le_bytes());

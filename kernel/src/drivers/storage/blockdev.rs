@@ -26,6 +26,7 @@ pub enum Transport {
     Sd = 4,
     Iscsi = 5,
     NvmeTcp = 6,
+    Nvme = 7,
 }
 
 /// Block device representing a whole disk or a partition on a disk.
@@ -385,7 +386,8 @@ pub(crate) fn try_modify_unmounted(disk: u8) -> Option<DiskChange> {
             return false;
         }
         if path == "/" {
-            return disk == 0;
+            return crate::fs::vfs::root_blockdev_id().and_then(get_device)
+                .map_or(disk == 0, |root| root.disk_id == disk);
         }
         get_device(*id as u8).is_some_and(|d| d.disk_id == disk)
     });
@@ -421,7 +423,9 @@ pub fn mount_secondary_disks() {
 pub fn auto_mount_removable(disk_id: u8) {
     use crate::fs::vfs;
     use crate::ipc::event_bus as bus;
-    if disk_id == 0 || !super::has_io_override(disk_id) {
+    if disk_id == 0 || !super::has_io_override(disk_id)
+        || vfs::root_blockdev_id().and_then(get_device).is_some_and(|root| root.disk_id == disk_id)
+    {
         return;
     }
     let mounts = vfs::list_mounts();

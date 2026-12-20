@@ -57,22 +57,48 @@ pub fn detect_disks() -> Vec<DiskEntry> {
     #[cfg(target_os = "none")]
     let efi = is_uefi_boot();
     for disk in &all {
-        if busy[disk.disk_id as usize] {
+        if disk.installer_media || busy[disk.disk_id as usize] {
             continue;
         }
         #[cfg(target_os = "none")]
-        if efi {
-            // The early root resolver currently boots from the first drive.
-            if disk.disk_id == 0 && disk.partition_index.is_none() {
-                if let Ok(dest) = raw(disk).and_then(|d| libvolume::table::installer::inspect(&d)) {
-                    let mut target = disk.clone();
-                    target.efi = Some(dest);
-                    target.blank_header = !dest.alongside;
-                    targets.push(target);
-                }
-            }
+        if !efi && disk.disk_id != 0 {
+            // The BIOS loader still resolves its root on the first drive.
             continue;
         }
+        #[cfg(target_os = "none")]
+        if disk.partition_index.is_none() {
+            use libvolume::table::installer::{inspect, inspect_reset, reset_fingerprint};
+            let Ok(device) = raw(disk) else { continue };
+            let Ok(fingerprint) = reset_fingerprint(&device) else { continue };
+            if efi {
+                let mut target = disk.clone();
+                if let Ok(dest) = inspect(&device) {
+                    target.efi = Some(dest);
+                    target.blank_header = !dest.alongside;
+                    targets.push(target.clone());
+                    if target.blank_header {
+                        continue;
+                    }
+                }
+                if let Ok(dest) = inspect_reset(&device) {
+                    target.efi = Some(dest);
+                    target.reset = Some(fingerprint);
+                    targets.push(target);
+                }
+                continue;
+            }
+            // Legacy boot needs a fresh MBR even on a formerly GPT disk.
+            if all.iter().any(|d| d.disk_id == disk.disk_id && d.partition_index.is_some())
+                || !inspect(&device).is_ok_and(|d| !d.alongside)
+            {
+                let mut target = disk.clone();
+                target.reset = Some(fingerprint);
+                targets.push(target);
+                continue;
+            }
+        }
+        #[cfg(target_os = "none")]
+        if efi { continue; }
         if !disk.eligible(&all) {
             continue;
         }

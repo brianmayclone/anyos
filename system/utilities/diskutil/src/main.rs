@@ -66,6 +66,8 @@ struct Window {
     mounted: bool,
     disk_picker: ui::DropDown,
     refresh: ui::Button,
+    initialize: ui::Button,
+    setup: bool,
     header: ui::Label,
     capacity: ui::Label,
     summary: ui::Label,
@@ -134,6 +136,7 @@ fn main() {
     );
     w.set_color(ui::theme::colors().window_bg);
     let header = label(&w, "Storage", 22, 17, 260, 22, true);
+    let initialize = place(&w, ui::Button::new("Erase disk…"), 168, 16, 124, 32);
     let disk_picker = place(&w, ui::DropDown::new("No disks"), 302, 16, 374, 32);
     let refresh = place(&w, ui::Button::new("Refresh"), 686, 16, 100, 32);
     let overview = place(&w, ui::Card::new(), 20, 62, 768, 102);
@@ -170,6 +173,8 @@ fn main() {
             mounted: false,
             disk_picker,
             refresh,
+            initialize,
+            setup: false,
             header,
             capacity,
             summary,
@@ -212,6 +217,7 @@ fn main() {
             a.select();
         }
     });
+    a.initialize.on_click(|_| app().initialize_dialog());
     a.refresh.on_click(|_| app().reload(true));
     a.mount.on_click(|_| app().request("mount"));
     a.resize.on_click(|_| app().size_dialog());
@@ -319,6 +325,7 @@ impl Window {
         self.editable = false;
         self.gpt = false;
         self.mounted = false;
+        self.setup = self.disk.as_ref().is_some_and(libvolume::guest::setup_target);
         let mut data = Vec::new();
         let t = ui::theme::colors();
         self.bar.clear(t.card_bg);
@@ -329,7 +336,7 @@ impl Window {
             let table = Raw::from_disk(d).and_then(|raw| Table::load(&raw)).ok();
             self.gpt = table.as_ref().is_some_and(|t| t.is_gpt());
             self.editable = table.is_some() && process::getuid() == 0;
-            self.header.set_text(if d.removable {
+            self.header.set_text(if d.removable && !self.setup {
                 "Removable storage"
             } else {
                 "Storage"
@@ -503,7 +510,9 @@ impl Window {
                     status = "Resize requires a supported exFAT or CoreFS data partition.";
                 }
                 if r.system || r.active {
-                    status = "This partition is protected.";
+                    status = if self.setup && !self.mounted {
+                        "System partition. Choose More to delete it. Resizing is unavailable."
+                    } else { "This partition is protected." };
                 }
             } else {
                 self.selected.set_text("New partition");
@@ -537,8 +546,11 @@ impl Window {
         self.disk_picker.set_enabled(ready);
         self.refresh.set_enabled(ready);
         self.grid.set_enabled(ready);
-        self.manage.set_visible(target && writable);
-        self.manage.set_enabled(target && writable);
+        self.initialize.set_visible(self.setup);
+        self.initialize.set_enabled(ready && self.setup && !self.mounted);
+        let manage = target && (writable || (self.setup && self.editable && !self.mounted));
+        self.manage.set_visible(manage);
+        self.manage.set_enabled(manage);
         self.resize.set_visible(can_resize);
         self.resize.set_position(if target { 512 } else { 638 }, 24);
         self.resize.set_enabled(can_resize);
@@ -702,17 +714,36 @@ impl Window {
         size.select_all();
     }
 
+    fn initialize_dialog(&mut self) {
+        if self.busy() || !self.setup || self.mounted { return; }
+        let Some(disk) = self.disk.clone() else { return };
+        let w = self.modal("Erase entire disk", 230);
+        label(&w, &format!("{}   ·   {}", disk.name(), capacity(disk.sectors)), 22, 16, 412, 18, true);
+        label(&w, "All partitions, operating systems and files will be lost.", 22, 52, 412, 13, false);
+        label(&w, "Choose GPT for UEFI or MBR for legacy BIOS.", 22, 78, 412, 13, false);
+        let scheme = place(&w, ui::DropDown::new("GPT|MBR"), 22, 112, 412, 32);
+        scheme.set_selected_index(0);
+        place(&w, ui::Button::new("Cancel"), 198, 174, 106, 34).on_click(|_| app().close_dialog());
+        place(&w, ui::Button::new("Preview"), 314, 174, 120, 34).on_click(move |_| {
+            let kind = if scheme.selected_index() == 1 { "mbr" } else { "gpt" };
+            let a = app();
+            a.close_dialog();
+            a.start(format!("initialize {} {} --expect {}", disk.name(), kind, disk.identity()), false);
+        });
+    }
+
     fn manage_dialog(&mut self) {
         if self.busy() || !self.editable || self.mounted {
             return;
         }
-        let Some(row) = self.row().filter(|r| !r.system) else {
+        let Some(row) = self.row().filter(|r| !r.system || self.setup) else {
             return;
         };
         let Some(dev) = &row.dev else { return };
         let title = format!("{}    ·    {}", dev.name(), capacity(row.sectors));
         let active = row.active;
-        let boot = !self.gpt;
+        let system = row.system;
+        let boot = !self.gpt && !system;
         let w = self.modal("Partition actions", if boot { 262 } else { 212 });
         label(&w, &title, 22, 18, 412, 19, true);
         label(
@@ -726,9 +757,9 @@ impl Window {
         );
         let fs = place(&w, ui::DropDown::new("exFAT|CoreFS"), 22, 92, 250, 32);
         fs.set_selected_index(0);
-        fs.set_enabled(!active);
+        fs.set_enabled(!active && !system);
         let format = place(&w, ui::Button::new("Format…"), 286, 92, 148, 32);
-        format.set_enabled(!active);
+        format.set_enabled(!active && !system);
         format.on_click(move |_| {
             let a = app();
             let action = if fs.selected_index() == 1 {
@@ -759,7 +790,7 @@ impl Window {
         }
         let y = if boot { 206 } else { 156 };
         let delete = place(&w, ui::Button::new("Delete partition…"), 22, y, 184, 34);
-        delete.set_enabled(!active);
+        delete.set_enabled(self.setup || !active);
         delete.on_click(|_| {
             app().close_dialog();
             app().request("delete");
@@ -833,7 +864,7 @@ impl Window {
             .last()
             .unwrap_or("");
         if code == 0 && !job.apply && message.starts_with("PLAN ") {
-            let danger = job.command.starts_with("format ") || job.command.starts_with("delete ");
+            let danger = job.command.starts_with("initialize ") || job.command.starts_with("format ") || job.command.starts_with("delete ");
             self.preview = Some(job.command);
             self.confirm.set_color(if danger {
                 ui::theme::colors().destructive

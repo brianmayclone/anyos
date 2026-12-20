@@ -137,6 +137,7 @@ struct NvmeController {
     next_cmd_id: u16,
     /// Namespace 1 sector count
     ns1_sectors: u64,
+    model: [u8; 40],
     /// Sector size (usually 512)
     sector_size: u32,
 }
@@ -249,9 +250,7 @@ unsafe fn admin_submit(ctrl: &mut NvmeController, cmd: &NvmeCommand) -> Option<N
     // Poll CQ for completion
     let cq_entry_ptr = (ctrl.acq_phys + ctrl.admin_cq_head as u64 * 16) as *const NvmeCompletion;
     for _ in 0..1_000_000 {
-        let cqe = core::ptr::read_volatile(cq_entry_ptr);
-        let phase = (cqe.status & 1) != 0;
-        if phase == ctrl.admin_phase {
+        if let Some(cqe) = read_completion(cq_entry_ptr, ctrl.admin_phase) {
             // Advance CQ head
             ctrl.admin_cq_head = (ctrl.admin_cq_head + 1) % ADMIN_QUEUE_SIZE;
             if ctrl.admin_cq_head == 0 {
@@ -277,13 +276,20 @@ unsafe fn io_submit_nowait(ctrl: &mut NvmeController, cmd: &NvmeCommand) {
     write_sq_doorbell(ctrl, 1, ctrl.io_sq_tail);
 }
 
-unsafe fn io_poll_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
-    let cq_entry_ptr = (ctrl.iocq_phys + ctrl.io_cq_head as u64 * 16) as *const NvmeCompletion;
-    let cqe = core::ptr::read_volatile(cq_entry_ptr);
-    let phase = (cqe.status & 1) != 0;
-    if phase != ctrl.io_phase {
+/// The controller publishes a slot by flipping its phase bit. A volatile
+/// struct read can load the previous command ID before seeing the new phase.
+unsafe fn read_completion(slot: *const NvmeCompletion, phase: bool) -> Option<NvmeCompletion> {
+    let status = core::ptr::read_volatile(core::ptr::addr_of!((*slot).status));
+    if (status & 1 != 0) != phase {
         return None;
     }
+    fence(Ordering::Acquire);
+    Some(core::ptr::read_volatile(slot))
+}
+
+unsafe fn io_poll_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion> {
+    let cq_entry_ptr = (ctrl.iocq_phys + ctrl.io_cq_head as u64 * 16) as *const NvmeCompletion;
+    let cqe = read_completion(cq_entry_ptr, ctrl.io_phase)?;
 
     ctrl.io_cq_head = (ctrl.io_cq_head + 1) % IO_QUEUE_SIZE;
     if ctrl.io_cq_head == 0 {
@@ -1017,6 +1023,7 @@ pub fn init_and_register(pci: &PciDevice) {
         io_phase: true,
         next_cmd_id: 1,
         ns1_sectors: 0,
+        model: [0; 40],
         sector_size: 512,
     };
 
@@ -1057,7 +1064,8 @@ pub fn init_and_register(pci: &PciDevice) {
         while end > 0 && (slice[end - 1] == 0 || slice[end - 1] == b' ') {
             end -= 1;
         }
-        core::str::from_utf8_unchecked(&slice[..end])
+        ctrl.model[..end].copy_from_slice(&slice[..end]);
+        core::str::from_utf8(&slice[..end]).unwrap_or("NVMe")
     };
     crate::serial_verbose_println!("  NVMe: Controller: {}", model);
 
@@ -1085,7 +1093,13 @@ pub fn init_and_register(pci: &PciDevice) {
     // LBA format array starts at byte 128, each entry is 4 bytes
     let lbaf = unsafe { *((identify_phys + 128 + lba_format_idx as u64 * 4) as *const u32) };
     let lba_ds = (lbaf >> 16) & 0xFF; // LBA Data Size (power of 2)
-    let sector_size = if lba_ds >= 9 { 1u32 << lba_ds } else { 512 };
+    // Every block and partition API currently addresses 512-byte sectors.
+    // Never use a 4Kn namespace with 512-byte offsets or metadata buffers.
+    if nsze == 0 || lba_ds != 9 || lbaf & 0xffff != 0 || flbas & 0x60 != 0 {
+        crate::serial_println!("NVMe: unsupported namespace geometry");
+        return;
+    }
+    let sector_size = 512;
 
     ctrl.ns1_sectors = nsze;
     ctrl.sector_size = sector_size;
@@ -1139,6 +1153,11 @@ pub fn init_and_register(pci: &PciDevice) {
     AVAILABLE.store(true, Ordering::Release);
     super::set_backend_nvme();
     crate::serial_verbose_println!("[OK] NVMe storage backend active");
+}
+
+/// Called during boot, after controller selection and before asynchronous I/O.
+pub(super) fn geometry() -> Option<(u64, [u8; 40])> {
+    unsafe { CTRL.as_ref().map(|ctrl| (ctrl.ns1_sectors, ctrl.model)) }
 }
 
 /// Probe: initialize NVMe and return a HAL driver.

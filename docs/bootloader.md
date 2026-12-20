@@ -272,6 +272,28 @@ a screenshot in its output directory.
 
 ---
 
+## Choosing an installation disk
+
+Back up any files you need before editing a partition table. Check the
+drive model and size at **Destination**. The live installer protects its
+own disk and refuses changes to mounted targets.
+
+* **Erase disk · GPT** replaces the entire layout, including Windows,
+  recovery partitions and the old EFI partition. After confirmation,
+  UEFI Setup creates a private EFI System Partition and an exFAT volume.
+  The loader passes the EFI partition GUID to the kernel so it can locate
+  the adjacent system volume even if drive order changes.
+* **Free space · GPT** uses a suitable unallocated region and retains
+  existing partitions. Leave the space unallocated for Setup.
+* **Advanced…** opens Disk Utility. Select a partition and use **More**
+  to preview its deletion. Use **Erase disk…** to initialize an empty GPT
+  or MBR. These edits take effect when confirmed in Disk Utility, even
+  if you later cancel Setup. Close Disk Utility to refresh the destinations.
+  Windows and Linux system volumes cannot be shrunk.
+* Legacy BIOS Setup installs to the first drive using MBR. Use UEFI for
+  GPT installations. Current setup targets require 512-byte logical
+  sectors and at most 4,294,967,295 sectors.
+
 ## ISO Boot (El Torito)
 
 ISO 9660 boot images use an El Torito no-emulation boot catalog. The Stage 1 MBR detects the CD-ROM boot and falls back to copying Stage 2 from the contiguous El Torito load image at `0x7E00`. From there, the normal Stage 2 flow applies.

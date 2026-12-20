@@ -16,8 +16,7 @@ pub fn mount_uefi_boot() {
     let Some(root) = root_blockdev_id().and_then(blockdev::get_device) else {
         return;
     };
-    if root.disk_id != 0
-        || root.part_type != PartitionType::GptBasicData
+    if root.part_type != PartitionType::GptBasicData
         || root.partition.is_none()
     {
         return;
@@ -25,7 +24,7 @@ pub fn mount_uefi_boot() {
     let devices = blockdev::list_devices();
     let mut candidates = devices
         .iter()
-        .filter(|d| d.disk_id == 0 && d.part_type == PartitionType::GptEsp
+        .filter(|d| d.disk_id == root.disk_id && d.part_type == PartitionType::GptEsp
             && d.start_lba.checked_add(d.size_sectors) == Some(root.start_lba));
     let Some(dev) = candidates.next() else { return };
     if candidates.next().is_some()
@@ -34,7 +33,7 @@ pub fn mount_uefi_boot() {
     {
         return;
     }
-    let driver = match Esp::probe(dev.start_lba as u32, dev.size_sectors as u32) {
+    let driver = match Esp::probe(dev.disk_id, dev.start_lba as u32, dev.size_sectors as u32) {
         Ok(driver) => driver,
         Err(e) => {
             crate::serial_verbose_println!("  ESP not mounted: {:?}", e);

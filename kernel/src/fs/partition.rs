@@ -259,6 +259,9 @@ where
 
     // Read partition entries
     // Each entry is entry_size bytes (typically 128), packed into 512-byte sectors
+    if entry_size != 128 || entries_lba < 2 || entries_lba.checked_add(31).is_none() {
+        return None;
+    }
     let entries_per_sector = 512 / entry_size;
     let mut partitions = Vec::new();
 
@@ -291,6 +294,9 @@ where
 
             let first_lba = le64(&sector, off + 32);
             let last_lba = le64(&sector, off + 40);
+            if first_lba < 2 || last_lba < first_lba || last_lba == u64::MAX {
+                return None;
+            }
 
             let part = Partition {
                 index: idx as u8,

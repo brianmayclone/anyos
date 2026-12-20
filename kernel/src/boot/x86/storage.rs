@@ -27,7 +27,10 @@ pub(super) fn init_storage_and_userspace(
         || drivers::usb::storage::first_cdrom_disk_id().is_some();
     let setup = raw_iso || optical_iso || (SETUP_MODE.load(Ordering::Relaxed) && optical);
     crate::drivers::rsod::stage(&"Root device");
-    detect_and_register_root_partition(esp, setup);
+    let esp_id = params.split_ascii_whitespace()
+        .find_map(|token| token.strip_prefix("espid="))
+        .map(|s| u128::from_str_radix(s, 16).expect("Invalid boot partition ID").to_le_bytes());
+    detect_and_register_root_partition(esp, esp_id, setup);
 
     crate::drivers::rsod::stage(&"Filesystem and block cache");
     fs::blockcache::init();
@@ -35,7 +38,10 @@ pub(super) fn init_storage_and_userspace(
     fs::vfs::init();
     // Installer boot must never initialize the destination filesystem.
     if !setup {
-        fs::vfs::mount("/", fs::vfs::FsType::Fat, 0);
+        let disk = fs::vfs::root_blockdev_id()
+            .and_then(drivers::storage::blockdev::get_device)
+            .map_or(0, |dev| u32::from(dev.disk_id));
+        fs::vfs::mount("/", fs::vfs::FsType::Fat, disk);
         fs::vfs::mount_boot_if_present();
         if boot_info.boot_mode == 1 && !SETUP_MODE.load(Ordering::Relaxed) {
             fs::vfs::mount_uefi_boot();
@@ -89,13 +95,34 @@ pub(super) fn init_storage_and_userspace(
     super::userspace::start_userspace(boot_info, NOGUI.load(Ordering::Relaxed))
 }
 
-fn detect_and_register_root_partition(esp: Option<u64>, setup: bool) {
+fn matches_esp_id(dev: &drivers::storage::blockdev::BlockDevice, wanted: [u8; 16]) -> bool {
+    let Some(index) = dev.partition else { return false };
+    let Some(disk) = drivers::storage::blockdev::find_device(dev.disk_id, None) else {
+        return false;
+    };
+    let mut buf = [0; 512];
+    if !disk.read_sector(1, &mut buf) || &buf[..8] != b"EFI PART"
+        || u32::from_le_bytes(buf[84..88].try_into().unwrap()) != 128
+    {
+        return false;
+    }
+    let entries = u64::from_le_bytes(buf[72..80].try_into().unwrap());
+    let Some(lba) = entries.checked_add(u64::from(index / 4))
+        .and_then(|v| u32::try_from(v).ok()) else { return false };
+    let offset = usize::from(index % 4) * 128;
+    disk.read_sector(lba, &mut buf) && buf[offset + 16..offset + 32] == wanted
+        && u64::from_le_bytes(buf[offset + 32..offset + 40].try_into().unwrap()) == dev.start_lba
+}
+
+fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>, setup: bool) {
     use drivers::storage::blockdev;
     use fs::partition::PartitionType;
 
     let (disk_sectors, disk_label, transport) = {
         let ahci_sectors = drivers::storage::ahci::disk_total_sectors();
-        if ahci_sectors > 0 {
+        if let Some((sectors, model)) = drivers::storage::primary_nvme() {
+            (sectors, model, blockdev::Transport::Nvme)
+        } else if ahci_sectors > 0 {
             (ahci_sectors, drivers::storage::ahci::disk_model(), blockdev::Transport::Sata)
         } else {
             (
@@ -138,6 +165,21 @@ fn detect_and_register_root_partition(esp: Option<u64>, setup: bool) {
 
     let devices = blockdev::list_devices();
 
+    if let Some(id) = esp_id {
+        let mut matches = devices.iter().filter(|d| d.part_type == PartitionType::GptEsp
+            && d.size_sectors == 31 * 2048 && matches_esp_id(d, id));
+        let boot = matches.next().expect("Firmware-selected GPT boot partition unavailable");
+        assert!(matches.next().is_none(), "Duplicate boot partition ID");
+        let root = devices.iter().find(|d| d.disk_id == boot.disk_id
+            && d.part_type == PartitionType::GptBasicData
+            && d.start_lba == boot.start_lba + boot.size_sectors)
+            .expect("Missing anyOS volume next to the selected EFI partition");
+        fs::vfs::set_root_partition_lba(root.start_lba as u32);
+        fs::vfs::set_root_blockdev_id(root.id);
+        serial_println!("  GPT boot volume on disk {}, root LBA {}", root.disk_id, root.start_lba);
+        return;
+    }
+
     // Collect all data-carrying partitions on disk 0 in MBR order.
     //
     // Criteria:
@@ -164,7 +206,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, setup: bool) {
         if let Some(boot) = devices.iter().find(|d| d.disk_id == 0
             && d.part_type == PartitionType::GptEsp && d.start_lba == esp
             && d.size_sectors == 31 * 2048 && esp <= u32::MAX as u64
-            && fs::fat::esp::Esp::probe(esp as u32, d.size_sectors as u32).is_ok()) {
+            && fs::fat::esp::Esp::probe(0, esp as u32, d.size_sectors as u32).is_ok()) {
             let start = esp + boot.size_sectors;
             data_parts.retain(|d| d.start_lba == start && d.part_type == PartitionType::GptBasicData);
             assert!(data_parts.len() == 1, "Missing anyOS partition after installer ESP");
@@ -291,7 +333,8 @@ fn try_mount_corefs_partitions() {
     use drivers::storage::blockdev;
 
     let devices = blockdev::list_devices();
-    let root_disk_id: u8 = 0; // Root-FS lebt immer auf disk 0 (erste BIOS-Disk).
+    let root_disk_id = fs::vfs::root_blockdev_id().and_then(blockdev::get_device)
+        .map_or(0, |root| root.disk_id);
     let root_lba = fs::vfs::root_partition_lba();
     let mut mount_index: u32 = 0;
     let mut system_mounted = false;

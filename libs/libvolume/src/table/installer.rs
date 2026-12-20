@@ -12,6 +12,7 @@ pub struct Destination {
     pub start: u64,
     pub sectors: u64,
     pub alongside: bool,
+    reset: bool,
     identity: [u8; 16],
     checksum: u32,
 }
@@ -57,9 +58,69 @@ fn inspect_table(d: &impl Disk, table: &Table) -> Result<Destination> {
         start,
         sectors,
         alongside: table.is_gpt(),
+        reset: false,
         identity,
         checksum,
     })
+}
+
+/// Capture both ends even if a damaged or foreign table cannot be parsed.
+/// This path is only for a separately confirmed whole-device replacement.
+pub fn reset_fingerprint(d: &impl Disk) -> Result<u32> {
+    if !(MIN_DATA..=u32::MAX as u64).contains(&d.sectors()) {
+        return Err(SPACE);
+    }
+    let mut bytes = read(d, 0, 34)?;
+    bytes.extend_from_slice(&read(d, d.sectors() - 33, 33)?);
+    Ok(crc(&bytes))
+}
+
+pub fn inspect_reset(d: &impl Disk) -> Result<Destination> {
+    let checksum = reset_fingerprint(d)?;
+    let sectors = d.sectors().saturating_sub(2048 + 33) / 2048 * 2048;
+    if sectors < ESP_SECTORS + MIN_DATA {
+        return Err(SPACE);
+    }
+    Ok(Destination {
+        start: 2048, sectors, alongside: false, reset: true, identity: [0; 16], checksum,
+    })
+}
+
+/// Initialize an empty table with no filesystem writes. Both old GPT
+/// headers must disappear when converting to MBR.
+pub fn initialize(d: &impl Disk, guid: Option<[u8; 16]>) -> Result<Plan> {
+    let n = d.sectors();
+    if !(4096..=u32::MAX as u64).contains(&n) {
+        return Err(SPACE);
+    }
+    let mut plan = Plan::default();
+    let mut mbr = vec![0; 512];
+    mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+    if let Some(id) = guid {
+        if id == [0; 16] { return Err(BAD); }
+        empty_gpt(n - 1, id).stage(d, &mut plan)?;
+        mbr[450] = 0xee;
+        mbr[451..454].fill(0xff);
+        put32(&mut mbr, 454, 1);
+        put32(&mut mbr, 458, (n - 1) as u32);
+    } else {
+        plan.stage(d, n - 33, vec![0; 33 * 512])?;
+        plan.stage(d, 1, vec![0; 33 * 512])?;
+    }
+    plan.stage(d, 0, mbr)?;
+    Ok(plan)
+}
+
+/// Explicit destructive operation. No change to normal delete, format,
+/// type or resize policy, including on an installed system.
+pub fn remove_partition(d: &impl Disk, index: u8) -> Result<Plan> {
+    let mut table = Table::load(d)?;
+    let part = table.parts.iter_mut().find(|p| p.index == index).ok_or(BAD)?;
+    part.protected = false;
+    part.active = false;
+    let mut plan = Plan::default();
+    table.edit(d, Edit::Delete(index), &mut plan)?;
+    Ok(plan)
 }
 
 fn empty_gpt(last: u64, id: [u8; 16]) -> Gpt {
@@ -92,8 +153,13 @@ pub fn prepare_install(
     mut esp: Vec<u8>,
     ids: [[u8; 16]; 3],
 ) -> Result<Plan> {
-    let table = Table::load(d)?;
-    if inspect_table(d, &table)? != reviewed
+    let (current, existing) = if reviewed.reset {
+        (inspect_reset(d)?, None)
+    } else {
+        let table = Table::load(d)?;
+        (inspect_table(d, &table)?, table.gpt)
+    };
+    if current != reviewed
         || esp.len() != ESP_SECTORS as usize * 512
         || &esp[3..11] != b"ANYOS   "
         || esp[510..512] != [0x55, 0xaa]
@@ -104,7 +170,7 @@ pub fn prepare_install(
         return Err("Invalid boot volume or changed partition layout.");
     }
     let last = d.sectors() - 1;
-    let mut g = table.gpt.unwrap_or_else(|| empty_gpt(last, ids[0]));
+    let mut g = existing.unwrap_or_else(|| empty_gpt(last, ids[0]));
     let mut plan = Plan::default();
     for (i, id) in ids.iter().enumerate() {
         if *id == [0; 16]
@@ -144,7 +210,8 @@ pub fn prepare_install(
     }
     g.stage(d, &mut plan)?;
     if !reviewed.alongside {
-        let mut mbr = table.mbr;
+        let mut mbr = vec![0; 512];
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
         mbr[450] = 0xee;
         mbr[451..454].fill(0xff);
         put32(&mut mbr, 454, 1);
@@ -209,6 +276,28 @@ mod tests {
         put16(&mut b, 11, 512);
         put16(&mut b, 19, ESP_SECTORS as u16);
         b
+    }
+
+    #[test]
+    fn reset_rechecks_table_and_system_delete_requires_explicit_setup_edit() {
+        let mut disk = DiskImage {
+            front: vec![0; 34 * 1024 * 1024],
+            backup: vec![0; 33 * 512],
+        };
+        let ids = [[1; 16], [2; 16], [3; 16]];
+        let stale = inspect_reset(&disk).unwrap();
+        disk.front[450] = 7;
+        assert!(prepare_install(&disk, stale, media(), ids).is_err());
+        let target = inspect_reset(&disk).unwrap();
+        prepare_install(&disk, target, media(), ids)
+            .unwrap()
+            .apply(&mut disk)
+            .unwrap();
+        assert!(crate::prepare(&disk, Edit::Delete(0)).is_err());
+        remove_partition(&disk, 0).unwrap().apply(&mut disk).unwrap();
+        let table = Table::load(&disk).unwrap();
+        assert!(table.part(0).is_err());
+        assert_eq!(table.part(1).unwrap().start, target.start + ESP_SECTORS);
     }
 
     #[test]

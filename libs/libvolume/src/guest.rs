@@ -31,6 +31,29 @@ pub fn inventory() -> Result<Vec<Device>> {
     Ok(list)
 }
 
+/// Only the live installer may override the protection of foreign boot
+/// partitions. Recheck the identity and all mounts again before applying.
+pub fn setup_target(dev: &Device) -> bool {
+    if process::getuid() != 0 || dev.sectors == 0 { return false; }
+    let mut records = vec![0; RECORD * MAX_DEVICES];
+    let count = sys::disk_list(&mut records) as usize;
+    count <= MAX_DEVICES && records[..count * RECORD].chunks_exact(RECORD).any(|b| {
+        b[0] == dev.id && b[1] == dev.disk && b[2] == dev.index.unwrap_or(255)
+            && b[5] == 0 && b[6] == 1 && u64le(b, 8) == dev.start && u64le(b, 16) == dev.sectors
+    })
+}
+
+pub fn setup_disk(dev: &Device) -> Result<Raw> {
+    let list = inventory()?;
+    if !setup_target(dev) || !list.contains(dev) || dev.index.is_some() {
+        return Err(CHANGED);
+    }
+    if list.iter().any(|d| d.disk == dev.disk && d.mount.is_some()) {
+        return Err(LIVE);
+    }
+    Raw::from_disk(dev)
+}
+
 pub struct Raw(Device);
 impl Raw {
     pub fn from_disk(d: &Device) -> Result<Self> {
@@ -141,7 +164,16 @@ pub fn offline(dev: &Device) -> Result<Raw> {
 }
 
 pub fn commit(dev: &Device, plan: Plan) -> Result<()> {
-    let mut disk = offline(dev)?;
+    let disk = offline(dev)?;
+    apply_checked(dev, disk, plan)
+}
+
+pub fn apply_setup(dev: &Device, plan: Plan) -> Result<()> {
+    let disk = setup_disk(dev)?;
+    apply_checked(dev, disk, plan)
+}
+
+fn apply_checked(dev: &Device, mut disk: Raw, plan: Plan) -> Result<()> {
     plan.apply(&mut disk)?;
     let table = Table::load(&disk).map_err(|_| RESCAN)?;
     if sys::partition_rescan(dev.disk as u32) as usize != table.parts.len() {

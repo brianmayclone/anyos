@@ -37,9 +37,9 @@ fn update_name(path: &str) -> Result<&str, FsError> {
 
 impl Esp {
     #[cfg(target_arch = "x86_64")]
-    pub(crate) fn probe(start: u32, sectors: u32) -> Result<Self, FsError> {
+    pub(crate) fn probe(disk: u8, start: u32, sectors: u32) -> Result<Self, FsError> {
         let mut b = [0u8; 512];
-        if !storage::read_sectors_on_disk(0, start, 1, &mut b) {
+        if !storage::read_sectors_on_disk(disk, start, 1, &mut b) {
             return Err(FsError::IoError);
         }
         // Exact mkimage geometry, including the hidden-sector offset, volume
@@ -71,7 +71,7 @@ impl Esp {
         if !(4085..65525).contains(&clusters) || clusters + 2 > fat * 256 {
             return Err(FsError::NotSupported);
         }
-        let fs = FatFs::new(0, start)?;
+        let fs = FatFs::new(u32::from(disk), start)?;
         if fs.fat_type != FatType::Fat16 || fs.total_clusters != clusters {
             return Err(FsError::NotSupported);
         }
@@ -233,7 +233,7 @@ impl Esp {
 
     pub(crate) fn flush(&mut self) -> Result<(), FsError> {
         #[cfg(target_arch = "x86_64")]
-        if storage::flush_disk_checked(0) {
+        if storage::flush_disk_checked(self.fs.device_id as u8) {
             return Ok(());
         }
         self.writable = false;

@@ -745,6 +745,14 @@ pub fn set_backend_ahci() {
     }
 }
 
+pub(crate) fn primary_nvme() -> Option<(u64, [u8; 40])> {
+    if unsafe { BACKEND } == StorageBackend::Nvme {
+        nvme::geometry()
+    } else {
+        None
+    }
+}
+
 /// Switch the active storage backend to NVMe (called after NVMe init succeeds).
 pub fn set_backend_nvme() {
     unsafe {
@@ -1350,15 +1358,16 @@ pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver
 /// Synchronous ESP update. Only a volume validated by the FAT boot probe
 /// can authorize this path. Never widen the general write-back range.
 pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
+    let disk = esp.reader().device_id as u8;
     let count = (data.len() / 512) as u32;
     if data.len() % 512 != 0
         || !esp.permits(lba, count)
-        || !check_backend_io_bounds(0, lba, count, "ESP")
+        || !check_backend_io_bounds(disk, lba, count, "ESP")
     {
         return false;
     }
     IO_OPS_TOTAL.fetch_add(1, Ordering::Relaxed);
-    ordered_direct_write(0, lba, count, || {
-        async_io::write_sectors_wait(0, lba, count, data, IO_OP_WRITE)
+    ordered_direct_write(disk, lba, count, || {
+        async_io::write_sectors_wait(disk, lba, count, data, IO_OP_WRITE)
     })
 }

@@ -391,3 +391,30 @@ fn corefs_offline_and_live_block_guards() {
         assert_eq!(read(&d, 2048 + 8 * 2500, 8).unwrap(), vec![0x82; 4096]);
     }
 }
+
+#[test]
+fn setup_reinitializes_both_tables_and_rejects_stale_plans() {
+    let mut disk = gpt();
+    let plan = table::installer::initialize(&disk, None).unwrap();
+    disk.bytes[450] = 7;
+    assert!(plan.apply(&mut disk).is_err());
+    assert_eq!(disk.writes, 0);
+    table::installer::initialize(&disk, None).unwrap().apply(&mut disk).unwrap();
+    let mbr = table::Table::load(&disk).unwrap();
+    assert!(!mbr.is_gpt() && mbr.parts.is_empty());
+    assert!(disk.bytes[disk.bytes.len() - 33 * 512..].iter().all(|&b| b == 0));
+    table::installer::initialize(&disk, Some([17; 16])).unwrap().apply(&mut disk).unwrap();
+    let gpt = table::Table::load(&disk).unwrap();
+    assert!(gpt.is_gpt() && gpt.parts.is_empty());
+}
+
+#[test]
+fn installer_media_and_its_partitions_are_busy() {
+    let mut entries = [0; 128];
+    entries[2] = 255;
+    entries[5] = 1;
+    entries[64] = 1;
+    entries[69] = 1;
+    let list = decode(&entries, 2, "/\tiso9660\t0").unwrap();
+    assert!(list.iter().all(|d| d.mount.is_some()));
+}
