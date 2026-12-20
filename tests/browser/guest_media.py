@@ -248,6 +248,7 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--embedded", action="store_true",
                         help="Click a video in a page served over QEMU user networking")
+    parser.add_argument("--fullscreen", action="store_true", help="Exercise F11 and Escape during playback")
     parser.add_argument("--mse", action="store_true", help="Append separate VP9 and Opus buffers")
     parser.add_argument("--progressive", action="store_true",
                         help="Withhold the last 20 percent of each track until playback advances")
@@ -261,7 +262,7 @@ def main():
         parser.error("--stall and --seek measure separate interruptions")
     args.progressive |= args.stall
     args.mse |= args.late_end or args.seek or args.progressive
-    args.javascript |= args.mse
+    args.javascript |= args.mse or args.fullscreen
     args.embedded |= args.javascript
     with tempfile.TemporaryDirectory() as work:
         args.output = Path(work).resolve()
@@ -281,6 +282,22 @@ def main():
                 guest.screenshot("ready")
                 with pointer(guest, qmp) as mouse:
                     mouse((400, 400), "left-down", "left-up")
+            if args.fullscreen:
+                guest.wait(rb"clip-start false", 15)
+                guest.key("f11")
+                guest.wait(rb"fullscreen=true", 5)
+                time.sleep(.35)
+                guest.screenshot("fullscreen")
+                time.sleep(.45)
+                guest.screenshot("fullscreen-later")
+                guest.key("esc")
+                guest.wait(rb"fullscreen=false", 5)
+                time.sleep(.3)
+                guest.screenshot("windowed")
+                with pointer(guest, qmp) as mouse:
+                    mouse((960, 692), "left-down", (910, 662), (828, 610), "left-up")
+                time.sleep(.3)
+                guest.screenshot("resized")
             if args.seek:
                 guest.wait(rb"clip-still true 3", 15)
                 offset = args.audio_capture.stat().st_size
@@ -290,9 +307,10 @@ def main():
                     samples = array.array("h", capture.read())
                 check(max(map(abs, samples), default=0) <= 100, "non-silent output during pause")
                 print("Verified paused timeline and AC97 output over a 300 ms interval")
-            for n in range(2):
-                time.sleep(1.2)
-                guest.screenshot(str(n))
+            if not args.fullscreen:
+                for n in range(2):
+                    time.sleep(1.2)
+                    guest.screenshot(str(n))
             pattern = (rb"\[surf-media\] ended presented=(\d+) dropped=(\d+) ms=(\d+) "
                        rb"pcm_frames=(\d+) max_gap_ms=(\d+)\s")
             match = re.search(pattern, guest.wait(pattern, 30))
@@ -340,7 +358,21 @@ def main():
             else:
                 check(gap <= 100, "video stutter")
             check(frames == 288000, "audio frame count mismatch")
-        a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in range(2)]
+        if args.fullscreen:
+            full, restored, resized = [
+                Image.open(args.output / f"verify-{name}.png").convert("RGB")
+                for name in ("fullscreen", "windowed", "resized")]
+            # The 16:9 test pattern fills the width of the 4:3 screen.
+            for y in (40, 720):
+                check(max(full.crop((0, y, 1024, y + 1)).convert("L").getextrema()) < 12,
+                      "expected black fullscreen letterboxing")
+            for x in (24, 1000):
+                check(max(full.getpixel((x, 250))) > 180, "video did not reach screen edge")
+            check(restored.getpixel((888, 250))[1] > 170, "video missing after Escape")
+            check(ImageChops.difference(restored, resized).crop((878, 66, 951, 104)).getbbox(),
+                  "resize after fullscreen did not move the browser border")
+        shots = ("fullscreen", "fullscreen-later") if args.fullscreen else (0, 1)
+        a, b = [Image.open(args.output / f"verify-{n}.png").convert("RGB") for n in shots]
         diff = ImageChops.difference(a, b).convert("L").histogram()
         check(sum(diff[30:]) > 2000, "no visible motion")
         check_audio(args.audio_capture, args.seek, args.stall)

@@ -273,6 +273,7 @@ pub(crate) fn debug_heap() -> u64 {
 
 struct AppState {
     win: ui_lib::Window,
+    fullscreen: bool,
     toolbar: ui_lib::View,
     nav_group: ui_lib::View,
     btn_back: ui_lib::IconButton,
@@ -1614,6 +1615,7 @@ fn resize_active_webview_now() {
         return;
     }
     st.tabs[st.active_tab].webview.resize(w, h);
+    media::fullscreen::repaint();
 }
 
 fn active_tab_has_viewport_size_mismatch() -> bool {
@@ -3614,6 +3616,7 @@ fn main() {
     unsafe {
         STATE = Some(AppState {
             win,
+            fullscreen: false,
             toolbar,
             nav_group,
             btn_back,
@@ -3817,13 +3820,21 @@ fn main() {
     }
 
     // Keyboard shortcuts.
+    win.on_fullscreen_enter(|_| media::fullscreen::changed(true));
+    win.on_fullscreen_exit(|_| media::fullscreen::changed(false));
     win.on_key_down(|e| {
         let mods = e.modifiers;
         let key = e.keycode;
         let ctrl = mods & 2 != 0;
         let shift = mods & 1 != 0;
 
-        if ctrl && key == b'T' as u32 {
+        if key == ui_lib::KEY_F11 {
+            media::fullscreen::toggle();
+        } else if state().fullscreen && key == ui_lib::KEY_ESCAPE {
+            state().win.exit_fullscreen();
+        } else if state().fullscreen && key == b' ' as u32 && !ctrl {
+            media::fullscreen::pause_or_resume();
+        } else if ctrl && key == b'T' as u32 {
             ui::add_tab();
         } else if ctrl && key == b'W' as u32 {
             let st = state();

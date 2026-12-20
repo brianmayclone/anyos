@@ -14,6 +14,7 @@ use libwebview::{
 
 #[path = "../../videoplayer/src/clock.rs"]
 mod clock;
+pub(crate) mod fullscreen;
 use clock::{Playback, Update};
 
 pub fn video_response(headers: &str) -> bool {
@@ -40,6 +41,7 @@ enum Target {
 
 pub struct Player {
     target: Target,
+    overlay: Option<Canvas>,
     growing: Option<Growing>,
     decoder: Decoder,
     audio: Option<AudioDecoder>,
@@ -76,6 +78,7 @@ impl Player {
     ) -> Self {
         Self {
             target,
+            overlay: None,
             growing: None,
             clock: Playback::new(decoder.fps_milli(), decoder.duration_ms()),
             decoder,
@@ -284,13 +287,12 @@ impl Player {
             );
             return Ok(());
         }
-        let canvas = match &self.target {
-            Target::Document(canvas) => canvas,
-            Target::Embedded(node, src, controls) => {
-                if view.dom().is_some() && view.video_source(*node) != Some(src.as_str()) {
-                    return Err(());
-                }
-                if change == Update::Present {
+        if let Target::Embedded(node, src, controls) = &self.target {
+            if view.dom().is_some() && view.video_source(*node) != Some(src.as_str()) {
+                return Err(());
+            }
+            if change == Update::Present {
+                if self.overlay.is_none() {
                     view.present_video_frame(
                         *node,
                         *controls,
@@ -298,30 +300,43 @@ impl Player {
                         self.decoder.width(),
                         self.decoder.height(),
                     );
-                    if self.seeking {
-                        self.seeking = false;
-                        self.notify(view, VideoEvent::Seeked { paused: self.paused });
-                        if self.paused {
-                            self.visible(self.visible);
-                        }
-                    } else if self.last_present.is_none() {
-                        self.notify(view, VideoEvent::Playing);
-                    } else if self.clock.position >= self.last_update + 250 {
-                        self.last_update = self.clock.position;
-                        self.notify(view, VideoEvent::TimeUpdate);
-                    }
-                    if let Some(last) = self.last_present.replace(now) {
-                        self.max_gap = self.max_gap.max(now.wrapping_sub(last));
-                    }
                 }
-                return Ok(());
+                if self.seeking {
+                    self.seeking = false;
+                    self.notify(view, VideoEvent::Seeked { paused: self.paused });
+                    if self.paused {
+                        self.visible(self.visible);
+                    }
+                } else if self.last_present.is_none() {
+                    self.notify(view, VideoEvent::Playing);
+                } else if self.clock.position >= self.last_update + 250 {
+                    self.last_update = self.clock.position;
+                    self.notify(view, VideoEvent::TimeUpdate);
+                }
             }
+        }
+        self.paint_canvas(change == Update::Present)?;
+        if change == Update::Present {
+            if let Some(last) = self.last_present.replace(now) {
+                self.max_gap = self.max_gap.max(now.wrapping_sub(last));
+            }
+        }
+        Ok(())
+    }
+
+    fn paint_canvas(&mut self, force: bool) -> Result<(), ()> {
+        let canvas = match &self.target {
+            Target::Document(canvas) => canvas,
+            Target::Embedded(..) => match &self.overlay {
+                Some(canvas) => canvas,
+                None => return Ok(()),
+            },
         };
         let size = (canvas.get_stride() as usize, canvas.get_height() as usize);
         if size.0 == 0 || size.1 == 0 || !self.clock.visible() {
             return Ok(());
         }
-        if change != Update::Present && size == self.last_size {
+        if !force && size == self.last_size {
             return Ok(());
         }
         let (sw, sh) = (
@@ -355,20 +370,19 @@ impl Player {
             rh,
         );
         canvas.set_state((self.clock.displayed as u32 & 1) + 1);
-        if let Some(last) = self.last_present.replace(now) {
-            self.max_gap = self.max_gap.max(now.wrapping_sub(last))
-        }
         Ok(())
     }
 }
 
 pub fn clear(index: usize) {
+    if index == state().active_tab { fullscreen::leave(); }
     let st = state();
     st.tabs[index].pending_video = None;
     st.tabs[index].deferred_video = None;
     st.tabs[index].video_activation = None;
     if let Some(player) = st.tabs[index].media.take() {
         crate::defer_kill_timer(player.timer);
+        if let Some(canvas) = player.overlay { canvas.remove(); }
         if let Target::Document(canvas) = player.target {
             canvas.remove();
         }

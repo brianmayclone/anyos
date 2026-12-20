@@ -65,7 +65,7 @@ pub(crate) fn update_status() {
 
     // Update the URL progress bar visibility.
     let loading = st.tabs[st.active_tab].is_loading;
-    st.url_progress.set_visible(loading);
+    st.url_progress.set_visible(loading && !st.fullscreen);
     if loading {
         // Indeterminate style: show full bar animating.
         st.url_progress.set_state(100);
@@ -189,6 +189,7 @@ pub(crate) fn ensure_theme_timer() {
 
 /// Open a new blank tab and make it the active tab.
 pub(crate) fn add_tab() {
+    crate::media::fullscreen::leave();
     let st = crate::state();
     let mut tab = crate::tab::TabState::new();
     tab.webview
@@ -258,6 +259,7 @@ pub(crate) fn update_devtools() {
 
 /// Make the tab at `idx` the active (visible) tab.
 pub(crate) fn switch_tab(idx: usize) {
+    crate::media::fullscreen::leave();
     let st = crate::state();
     if idx >= st.tabs.len() {
         return;

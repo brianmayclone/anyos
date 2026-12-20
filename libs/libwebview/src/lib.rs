@@ -1016,6 +1016,13 @@ impl WebView {
         (!src.is_empty()).then_some(src)
     }
 
+    /// Last frame owned by the page after the decoder exchanged buffers.
+    /// Used when a paused embedded video switches to a separate canvas.
+    pub fn video_frame(&self, id: usize, controls: bool) -> Option<&[u32]> {
+        let image = self.images.get_ref(&video_snapshot_key(id, controls))?;
+        Some(&image.pixels)
+    }
+
     /// The video box has fixed layout dimensions. Only repaint its tile rows.
     pub fn present_video_frame(&mut self, id: usize, controls: bool, pixels: &mut Vec<u32>, w: u32, h: u32) {
         let Some((_, y, _, height)) = self.node_bounds(id) else { return };
