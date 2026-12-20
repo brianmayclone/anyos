@@ -58,6 +58,7 @@ static float dw_get_height(DwFormat *l) { return l->height; }
 static unsigned dw_size(float v) { return (unsigned)upper(1, lower(v + .5f, 256)); }
 static unsigned dw_limit(float v) { return (unsigned)upper(1, lower(v + .5f, 8192)); }
 static Hr dw_measure(DwFormat *l, const uint16_t *s, unsigned n, unsigned width, DwRequest *out) {
+    GFX_COUNT(GS_DWRITE_MEASURE);
     static const uint16_t space = 32;
     DwRequest r = { .flags = 0xc00 | (width ? 0x10 : 0x20), .size = dw_size(l->size * l->scale),
                     .width = width, .height = 8192 };
@@ -244,6 +245,7 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
 }
 
 static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
+    GFX_COUNT(GS_DWRITE_LAYOUT);
     LOCK(t->base.owner);
     dw_draw_locked(t, origin, l, b, flags);
 }
@@ -347,6 +349,7 @@ done:
 }
 
 static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b, unsigned mode) {
+    GFX_COUNT(GS_DWRITE_GLYPH);
     LOCK(t->base.owner);
     if (!ready(t)) return;
     if (!run || !run->face || mode > 2 || !(run->size > 0) || !__builtin_isfinite(run->size) ||

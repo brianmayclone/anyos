@@ -96,6 +96,7 @@ static const void *const d3d10_device_methods[101] = {
 // SOFTWARE is 3 and the caller requests a single feature level.
 __declspec(dllexport) Hr D3D10CreateDevice1(void *adapter, unsigned driver, uintptr_t module,
     unsigned flags, unsigned level, unsigned sdk, void **device) {
+    GFX_COUNT(GS_D3D10_CREATE);
     enum { HARDWARE = 0, SOFTWARE = 3, WARP = 5, SDK_VERSION = 0x20, KNOWN_FLAGS = 0x6bf };
     if (device) *device = NULL;
     if (!device || sdk != SDK_VERSION || (flags & ~KNOWN_FLAGS) ||

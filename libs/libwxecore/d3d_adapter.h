@@ -117,6 +117,7 @@ static const void *const list_methods[] = {
 };
 int d3d_gpu_available(void);
 __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
+    GFX_COUNT(GS_DXGI_FACTORY);
     if (!out) return INVALID_CALL;
     *out = NULL;
     if (!id) return INVALID_CALL;

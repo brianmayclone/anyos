@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 DXGI discovery and offscreen Direct3D resources. Explicit adapter
 // enumeration and presentation require additional DXGI interfaces.
+#include "graphics_stats.h"
 #include <stdint.h>
 #include <stddef.h>
 #include "dxgi_surface.h"

@@ -55,6 +55,7 @@ static int positioned_run(Handle id, Context *d, int x, int y, unsigned flags,
 
 EXPORT int ExtTextOutW(Handle id, int x, int y, unsigned flags, const Rect *rect,
                        const uint16_t *s, unsigned n, const int *spacing) {
+    GFX_COUNT(GS_GDI_EXT);
   Context *d = context(id);
   if (!d || n > 8192 || (!s && n) || !limited(x) || !limited(y) ||
       (flags & ~(EXT_OPAQUE | EXT_CLIP | EXT_GLYPH | EXT_PDY | 0x1000)))

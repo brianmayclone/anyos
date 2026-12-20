@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // GDI+ flat API. Each startup owns a distinct token. Objects remain
 // available until explicitly disposed, independently of other callers.
+#include "../graphics_stats.h"
 #include "dispatcher.h"
 #ifndef _M_IX86
 typedef uint8_t u8;
@@ -61,6 +62,7 @@ static void __stdcall unhook(uintptr_t token) {
     unlock_sessions();
 }
 int WIN(GdiplusStartup, 12) GdiplusStartup(uintptr_t *out, const u32 *input, uintptr_t *hooks) {
+    GFX_COUNT(GS_GDIP_START);
     if (!input || !out)
         return INVALID;
     *out = 0;
@@ -515,6 +517,8 @@ static unsigned ellipse_coverage(int x, int y, int w, int h, int mode) {
 }
 
 static int draw(Graphics *g, const Bitmap *src, u32 color, int x, int y, int w, int h, int ellipse) {
+    GFX_COUNT(GS_GDIP_DRAW);
+    if (src) GFX_COUNT(GS_GDIP_IMAGE);
     if (!g || w < 0 || h < 0 || w > 65535 || h > 65535)
         return INVALID;
     Bitmap *dst = g->target;

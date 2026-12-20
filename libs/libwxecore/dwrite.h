@@ -193,6 +193,7 @@ static const void *const dw_factory[] = {
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
+    GFX_COUNT(GS_DWRITE_FACTORY);
     if (!out) return POINTER;
     *out = NULL;
     if (!iid || mode > 1) return BAD_ARG;

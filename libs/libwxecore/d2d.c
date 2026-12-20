@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Win64 Direct2D software targets. GDI owns the backing bitmap and delivers
 // EndDraw to the same anyOS surface as the application's ordinary GDI calls.
+#include "graphics_stats.h"
 #include <stddef.h>
 #include "dxgi_surface.h"
 #include <stdint.h>
@@ -271,6 +272,7 @@ static int mt_protected(Threading *m) { return m->owner->multi; }
 static const void *const threading_methods[] = {mt_query, mt_add, mt_release, mt_protected, enter, leave};
 
 __declspec(dllexport) Hr D2D1CreateFactory(unsigned type, const Guid *iid, const unsigned *options, void **out) {
+    GFX_COUNT(GS_D2D_FACTORY);
     if (!out) return POINTER;
     *out = NULL;
     if (type > 1 || !iid || (options && *options > 3)) return BAD_ARG;
@@ -512,6 +514,7 @@ static void fail(Target *t, Hr error) {
     }
 }
 static void begin(Target *t) {
+    GFX_COUNT(GS_D2D_BEGIN);
     LOCK(t->base.owner);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     t->drawing = 1;
@@ -737,12 +740,16 @@ static void solid_fill(Target *t, Rect r, Pixel p) {
                 return;
             }
         }
+        GFX_COUNT(GS_D2D_GPU);
         return;
     }
     if ((!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 && (r.r - r.l) * (r.b - r.t) >= 16384 &&
         (uint64_t)t->pitch * t->size.h <= 4 * 1024 * 1024 &&
-        WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1)
+        WxeGpuFill(t->pixels, (unsigned)t->pitch * 4, t->size.h, &r, p) == 1) {
+        GFX_COUNT(GS_D2D_GPU);
         return;
+    }
+    GFX_COUNT(GS_D2D_CPU);
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y*t->pitch;
         for (int x = r.l; x < r.r; ++x) row[x] = p;

@@ -2,6 +2,7 @@
 // Software GDI for WXE windows. Runs entirely inside
 // the PE, including access to caller buffers. Only a completed window image
 // is handed to the native host through the existing checked DIB service.
+#include "graphics_stats.h"
 #include "font.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -383,7 +384,28 @@ int wxe_dc_valid(Handle id, const Color *bits, unsigned w, unsigned h) {
 }
 void wxe_dc_dirty(Handle id) { changed(context(id)); }
 
+#if defined(WXE_GRAPHICS_STATS) && !defined(WXE_HOST_TEST)
+unsigned wxe_graphics_totals[GS_COUNT];
+IMPORT void OutputDebugStringA(const char *);
+void wxe_graphics_report(void) {
+  char line[16 + GS_COUNT * 11] = "[wxe-gfx]";
+  unsigned n = 9;
+  for (unsigned i = 0; i < GS_COUNT; ++i) {
+    unsigned v = __atomic_load_n(wxe_graphics_totals + i, __ATOMIC_RELAXED);
+    char digits[10];
+    unsigned used = 0;
+    do { digits[used++] = '0' + v % 10; v /= 10; } while (v);
+    line[n++] = ' ';
+    while (used) line[n++] = digits[--used];
+  }
+  line[n++] = '\n';
+  line[n] = 0;
+  OutputDebugStringA(line);
+}
+#endif
 static int present_surface(Surface *slot, Handle id) {
+  GFX_COUNT(GS_GDI_PRESENT);
+  wxe_graphics_report();
   Image *im = &slot->bitmap.image;
   if (child_dc(id)) {
     if (!im->bits || !WxeControlPixels(id, im->w, im->h, im->bits))
@@ -1015,6 +1037,7 @@ static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
 // visible stretch has exactly the same sampling origin as an unclipped one.
 static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
                 int sy, int sw, int sh, int alpha, int premult) {
+    GFX_COUNT(GS_GDI_COPY);
   Context *d = context(id);
   Context *s = context(src);
   Image *target = image(d), *source = image(s);
@@ -2450,6 +2473,7 @@ static struct {
 } mask_cache[256];
 
 int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
+    GFX_COUNT(GS_GDI_MASK);
   unsigned args[6];
   __builtin_memcpy(args, data, sizeof args);
   if (n < 1 || n > 64 || args[4])
@@ -2477,7 +2501,7 @@ int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
       if (bytes) __builtin_memcpy((void *)dst, mask, bytes);
     }
     __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
-    if (match) return 1;
+    if (match) { GFX_COUNT(GS_MASK_HIT); return 1; }
   }
   if (!WxeDrawTextMask(surface, text, n, data)) return 0;
   if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
@@ -2499,6 +2523,7 @@ IMPORT void free(void *);
 #endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
+    GFX_COUNT(GS_GDI_TEXT);
 #ifndef WXE_HOST_TEST
   Handle surface = WxeGetSurface(0);
   Context *d = context(id);

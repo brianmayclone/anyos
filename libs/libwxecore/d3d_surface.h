@@ -380,6 +380,7 @@ static void d3d_clear(void *ctx, void *rtv, const float rgba[4]) {
     unsigned alpha = s->desc.format == DX_BGRX8 ? 255 : tex_unorm(rgba[3]);
     uint32_t pixel = (alpha << 24) | (tex_unorm(rgba[2 - low]) << 16) |
                      (tex_unorm(rgba[1]) << 8) | tex_unorm(rgba[low]);
+    GFX_COUNT(d3d_uses_gpu(device) ? GS_D3D_CLEAR_GPU : GS_D3D_CLEAR_CPU);
     if (d3d_uses_gpu(device)) {
         // Some adapters accept at most 4 MiB per grid. Include row padding
         // in that budget and keep each rectangle relative to its own buffer.

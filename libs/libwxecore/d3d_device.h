@@ -150,6 +150,7 @@ int d3d_gpu_available(void) {
 __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintptr_t module,
     unsigned flags, const unsigned *levels, unsigned count, unsigned sdk,
     void **device, unsigned *selected, void **context) {
+    GFX_COUNT(GS_D3D11_CREATE);
     if (device) *device = NULL;
     if (context) *context = NULL;
     if (selected) *selected = 0;
@@ -176,6 +177,7 @@ __declspec(dllexport) Hr D3D11CreateDevice(void *adapter, unsigned driver, uintp
         clear_state(&d->immediate);
         d->flags = flags;
         d->gpu = driver == 1;
+        GFX_COUNT(d->gpu ? GS_D3D_DEVICE_GPU : GS_D3D_DEVICE_CPU);
         d->adapter = adapter ? adapter : &dx_backends[d->gpu].adapter;
         dx_adapter_retain(d->adapter);
         if (context) {

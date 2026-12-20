@@ -66,6 +66,7 @@ static Hr swap_buffer(Swap *s, unsigned index, const Guid *iid, void **out) {
     return result;
 }
 static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
+    GFX_COUNT(GS_DXGI_PRESENT);
     if (sync > 4 || (flags & ~1u)) return INVALID_CALL;
     if (sync) return UNSUPPORTED; // No retrace scheduler yet.
     if (__atomic_test_and_set(&s->busy,__ATOMIC_ACQUIRE)) return INVALID_CALL;

@@ -51,6 +51,8 @@ fn main() {
     println!("cargo:rerun-if-changed=d3d_blend.h");
     println!("cargo:rerun-if-changed=d3d_swap.h");
     println!("cargo:rerun-if-changed=d3d_adapter.h");
+    println!("cargo:rerun-if-env-changed=WXE_GRAPHICS_STATS");
+    println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=gdi_text.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
     println!("cargo:rerun-if-changed=gdi_ext_text.h");
@@ -300,6 +302,7 @@ fn build_graphics() {
         let obj = format!("{source}.obj");
         println!("cargo:rerun-if-changed={file}");
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args(env::var_os("WXE_GRAPHICS_STATS").filter(|v| v == "1").map(|_| "-DWXE_GRAPHICS_STATS"))
             .args(match source {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.

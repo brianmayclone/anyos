@@ -163,6 +163,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
 
 static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,
                         unsigned linear, const Box *source) {
+    GFX_COUNT(GS_D2D_BITMAP);
     render_bitmap(t, image, dest, opacity, linear, source, NULL);
 }
 
