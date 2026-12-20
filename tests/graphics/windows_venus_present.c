@@ -193,7 +193,11 @@ void mainCRTStartup(void) {
     } while (0)
     VkPhysicalDeviceMemoryProperties mem;
     VK(GetPhysicalDeviceMemoryProperties)(list[0], &mem);
+#ifdef TEST_LARGE_MAPPING
+    const unsigned words = (128u << 20) / sizeof(unsigned);
+#else
     const unsigned words = (32u << 20) / sizeof(unsigned);
+#endif
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                              .size = words * sizeof(unsigned),
                              .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};

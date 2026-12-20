@@ -331,8 +331,12 @@ control without the render server but with Venus enabled use
 
 `void *WxeVenusMemory(unsigned bytes, unsigned *resource, uint64_t memory)`
 requests a HOST3D mapping for a nonzero Venus device-memory object ID in
-the caller's renderer context. A device-memory allocation can use up to
-64 MiB. The separate 4 MiB limit still applies to command storage. A
+the caller's renderer context. A non-exported mapping can use up to 128 MiB
+when the device exposes at least 1 GiB of host-visible space. Smaller
+windows and exported objects keep the 64 MiB limit. The optional provider's
+`large.exe` checks a 128 MiB mapping by verifying all 33,554,432 words
+after a GPU fill. Run it with `hostmem=2G` and the matching rebuilt provider.
+The separate 4 MiB limit still applies to command storage. A
 device-memory mapping cannot serve as command ring storage. The Mesa
 backend maps only host-coherent allocations and disables asynchronous
 allocation so the renderer has created the object before the mapping.

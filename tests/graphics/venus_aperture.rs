@@ -84,3 +84,21 @@ fn partial_high_slot_is_unavailable() {
     assert_eq!(a.reserve(&mut busy, 2048 * MIB - 1, 4096), None);
     assert_eq!(a.reserve(&mut busy, 2048 * MIB, 4096), Some(2032 * MIB));
 }
+
+#[test]
+fn large_device_runs_require_a_large_window_and_are_charged_in_full() {
+    let (mut a, mut busy) = (Aperture::default(), 0);
+    let window = 1024 * MIB;
+    assert_eq!(a.reserve(&mut busy, window - 1, 128 * MIB), None);
+    assert_eq!(a.reserve(&mut busy, window, 128 * MIB + 4096), None);
+    assert_eq!(busy, 0);
+    for i in 0..4 {
+        assert_eq!(
+            a.reserve(&mut busy, window, 128 * MIB),
+            Some((16 + 128 * i) * MIB)
+        );
+    }
+    assert_eq!(a.reserve(&mut busy, window, 4096), None);
+    a.release(&mut busy);
+    assert_eq!(busy, 0);
+}
