@@ -147,7 +147,7 @@ fn build_graphics() {
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
-        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free"),
+        ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free calloc __acrt_iob_func"),
     ] {
         let def = format!("{dll}.def");
         let lib = format!("{dll}.lib");
@@ -180,6 +180,7 @@ fn build_graphics() {
         .args(["/nodefaultlib", "/entry:start", "/subsystem:console", "/timestamp:0",
                "/out:schtasks.exe", "schtasks.obj", "kernel32.lib"])
         .status().expect("linking schtasks").success());
+    println!("cargo:rerun-if-changed=win32/stdio_files.h");
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");
     println!("cargo:rerun-if-changed=cxxframe.h");
@@ -258,6 +259,7 @@ fn build_graphics() {
         "registry",
         "once",
         "aligned",
+        "stdio64",
         "typeinfo",
         "apartment",
         "winrt",

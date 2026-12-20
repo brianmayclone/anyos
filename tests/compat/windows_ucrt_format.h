@@ -16,7 +16,41 @@ IMPORT int __stdio_common_vsnprintf_s(uint64_t, char *, size_t, size_t, const ch
 IMPORT int __stdio_common_vswscanf(uint64_t, const Unit *, size_t, const Unit *, void *, const uintptr_t *);
 IMPORT int __stdio_common_vsscanf(uint64_t, const char *, size_t, const char *, void *, const uintptr_t *);
 
+IMPORT int __stdio_common_vfwprintf(uint64_t, void *, const Unit *, void *, const uintptr_t *);
+IMPORT Unit fputwc(Unit, void *);
+IMPORT int _wfopen_s(void **, const Unit *, const Unit *);
+IMPORT int fclose(void *);
+IMPORT int fflush(void *);
+IMPORT size_t fread(void *, size_t, size_t, void *);
+IMPORT size_t fwrite(const void *, size_t, size_t, void *);
+IMPORT int __stdio_common_vfprintf(uint64_t, void *, const char *, void *, const uintptr_t *);
+IMPORT int DeleteFileW(const Unit *);
+
 static int test_ucrt_format(void) {
+    const Unit *file = L"wxe-ucrt-file.tmp";
+    void *stream = (void *)1;
+    const uintptr_t number[] = {42};
+    char bytes[8];
+    if (_wfopen_s(&stream, file, L"invalid") != 22 || stream ||
+        _wfopen_s(&stream, file, L"wt") || !stream ||
+        fwrite("xy", 1, 2, stream) != 2 ||
+        __stdio_common_vfprintf(0, stream, "%d\n", NULL, number) != 3 ||
+        fflush(stream) || fclose(stream))
+        return 250;
+    if (_wfopen_s(&stream, file, L"rb") || !stream ||
+        fread(bytes, 1, sizeof bytes, stream) != 6 || fclose(stream) ||
+        bytes[0] != 'x' || bytes[1] != 'y' || bytes[2] != '4' ||
+        bytes[3] != '2' || bytes[4] != '\r' || bytes[5] != '\n' ||
+        !DeleteFileW(file))
+        return 251;
+    if (_wfopen_s(&stream, file, L"wb") || !stream ||
+        fputwc(0x20ac, stream) != 0x20ac ||
+        __stdio_common_vfwprintf(0, stream, L"%d", NULL, number) != 2 || fclose(stream) ||
+        _wfopen_s(&stream, file, L"rb") || !stream ||
+        fread(bytes, 1, sizeof bytes, stream) != 6 || fclose(stream) ||
+        (unsigned char)bytes[0] != 0xac || bytes[1] != 0x20 || bytes[2] != '4' ||
+        bytes[3] || bytes[4] != '2' || bytes[5] || !DeleteFileW(file))
+        return 252;
     char **base = NULL, **ptr = NULL;
     int *count = NULL;
     for (unsigned i = 0; i < 3; ++i) {
