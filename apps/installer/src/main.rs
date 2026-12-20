@@ -105,7 +105,9 @@ impl InstallerApp {
             row.mark.set_visible(selected);
             let mode = if d.reset.is_some() {
                 if d.efi.is_some() { t("Erase disk · GPT") } else { t("Erase disk · MBR") }
-            } else if d.efi.is_some_and(|e| e.alongside) {
+            } else if d.replaces_gpt_partition() {
+                t("Erase partition · GPT")
+            } else if d.uses_unallocated_space() {
                 t("Free space · GPT")
             } else if d.upgrade_candidate {
                 t("Upgrade anyOS")
@@ -120,7 +122,7 @@ impl InstallerApp {
             row.detail.set_text(&if model.is_empty() {
                 String::from(mode)
             } else {
-                format!("{}  ·  {}", model, mode)
+                format!("{}  ·  {}", mode, model)
             });
         }
         self.corefs
@@ -131,7 +133,8 @@ impl InstallerApp {
     fn review(&self) {
         let Some(d) = self.target() else { return };
         let upgrade = d.upgrade_candidate;
-        let alongside = d.efi.is_some_and(|e| e.alongside);
+        let alongside = d.uses_unallocated_space();
+        let replacement = d.replaces_gpt_partition();
         let part = d.partition_index.is_some();
         let extra = d.supports_corefs() && self.corefs.get_state() != 0;
         self.review_title.set_text(if upgrade {
@@ -162,12 +165,14 @@ impl InstallerApp {
             t("Only unallocated space will be used.")
         } else if upgrade {
             t("Update system files and keep user data.")
-        } else if part {
+        } else if part || replacement {
             t("All files on this partition will be permanently erased.")
         } else {
             t("All files on this disk will be permanently erased.")
         });
-        self.review_hint.set_text(if part && !upgrade {
+        self.review_hint.set_text(if replacement {
+            t("Other partitions will be kept. Back up important files.")
+        } else if part && !upgrade {
             t("Your existing bootloader must support anyOS.")
         } else {
             t("Back up important files before continuing.")
@@ -176,7 +181,7 @@ impl InstallerApp {
             t("Install alongside existing partitions.")
         } else if upgrade {
             t("I want to upgrade this installation.")
-        } else if part {
+        } else if part || replacement {
             t("I understand that this partition will be erased.")
         } else {
             t("I understand that this entire disk will be erased.")
@@ -191,7 +196,7 @@ impl InstallerApp {
         let upgrade = self.target().is_some_and(|d| d.upgrade_candidate);
         let alongside = self
             .target()
-            .is_some_and(|d| d.efi.is_some_and(|e| e.alongside));
+            .is_some_and(|d| d.uses_unallocated_space());
         self.set_action(
             if alongside {
                 "Install"

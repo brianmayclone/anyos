@@ -25,6 +25,7 @@ impl Part {
     }
 }
 
+#[derive(PartialEq, Eq)]
 struct Gpt {
     headers: [Vec<u8>; 2],
     entries: Vec<u8>,
@@ -43,6 +44,7 @@ impl Gpt {
         Ok(())
     }
 }
+#[derive(PartialEq, Eq)]
 pub struct Table {
     pub parts: Vec<Part>,
     pub first: u64,
@@ -221,6 +223,24 @@ impl Table {
     }
     pub fn is_gpt(&self) -> bool {
         self.gpt.is_some()
+    }
+    /// Save the exact validated partition metadata as read guards. The
+    /// GPT parser retains original headers with their CRC fields cleared.
+    pub(crate) fn add_read_guards(&self, plan: &mut Plan) {
+        plan.checks.push((0, 1, crc(&self.mbr)));
+        if let Some(g) = &self.gpt {
+            for h in &g.headers {
+                let mut header = h.clone();
+                let checksum = crc(&header[..92]);
+                put32(&mut header, 16, checksum);
+                plan.checks.push((u64le(h, 24), 1, crc(&header)));
+                plan.checks.push((
+                    u64le(h, 72),
+                    g.entries.len() / SECTOR,
+                    crc(&g.entries),
+                ));
+            }
+        }
     }
     pub fn part(&self, index: u8) -> Result<Part> {
         self.parts

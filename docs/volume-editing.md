@@ -6,7 +6,7 @@ Choose **Resize** or **Create** and enter the final size in whole MiB.
 **Preview** validates the request. **Apply** writes the change to disk.
 **Cancel** discards it. **More** contains format, delete and MBR boot options.
 
-Resize requires an inactive MBR data entry matching exFAT or CoreFS, or
+Resize requires an inactive MBR data entry matching exFAT, CoreFS or NTFS, or
 an unflagged GPT basic data entry with one of those filesystems. The editor
 rejects conflicting signatures, EFI system partitions and recognizable
 system directories on exFAT. Never rely on those checks to identify all
@@ -58,6 +58,14 @@ one current preview or `q` to discard it.
   superblocks. A resize stops if the new boundary or backup superblocks
   would overwrite live data. CoreFS does not relocate file blocks.
   `corefs-resize` changes the logical filesystem inside its current partition.
+- With the x86-64 NTFS helper installed, **Shrink…** uses NTFS-3G to
+  relocate data on a clean offline NTFS volume. Fully shut down Windows
+  first. BitLocker volumes and hibernated or dirty filesystems are
+  ineligible. Enter the desired final partition size. Preview runs the
+  filesystem operation against an in-memory copy of the sectors it changes.
+  Apply rechecks the plan, writes the filesystem and updates the partition
+  boundaries last. Windows can request a filesystem check on the next boot.
+  Select the new unallocated range to create another partition.
 - The editor stages up to 64 MiB of changed sectors, rechecks targets and
   verifies each write. It attempts to restore original sectors after a
   write failure. This in-memory recovery cannot protect against power loss,
@@ -75,4 +83,13 @@ exfatprogs and the two-drive desktop fixture.
 cargo test -p libvolume --target x86_64-unknown-linux-gnu -- --include-ignored
 python3 tests/storage/volumes.py --gui
 python3 tests/storage/volumes.py --gui --gpt
+```
+
+The NTFS helper test uses ntfs-3g host tools. The Setup regression boots
+the installer ISO with KVM and OVMF, uses a disposable GPT disk and
+checks the recovered file and its neighboring partition after shrinking.
+
+```sh
+python3 tests/compat/ntfs_resize_bridge.py build/sysroot/System/libexec/ntfsresize-bridge
+python3 tests/storage/ntfs_resize.py build/anyos.iso build/ntfs-resize-test
 ```

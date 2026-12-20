@@ -12,6 +12,9 @@ pub struct Destination {
     pub start: u64,
     pub sectors: u64,
     pub alongside: bool,
+    /// Explicitly replace this GPT basic-data partition while retaining all
+    /// other GPT entries. None selects an unallocated region or empty disk.
+    pub replace_partition: Option<u8>,
     reset: bool,
     identity: [u8; 16],
     checksum: u32,
@@ -21,23 +24,73 @@ pub fn inspect(d: &impl Disk) -> Result<Destination> {
     inspect_table(d, &Table::load(d)?)
 }
 
+/// Enumerate the individually selectable regions of a validated disk.
+/// Whole-disk replacement remains the separate inspect_reset operation.
+pub fn destinations(d: &impl Disk) -> Result<Vec<Destination>> {
+    destinations_table(d, &Table::load(d)?)
+}
+
 fn inspect_table(d: &impl Disk, table: &Table) -> Result<Destination> {
-    let (start, sectors, identity, checksum) = if let Some(g) = &table.gpt {
-        let slots = g
-            .entries
-            .chunks_exact(128)
-            .filter(|e| e.iter().all(|&b| b == 0))
-            .count();
-        if slots < 2 {
+    if let Some(g) = &table.gpt {
+        if empty_slots(g) < 2 {
             return Err("Two free GPT entries are required.");
         }
-        let (start, sectors) = table.gaps().into_iter().max_by_key(|x| x.1).ok_or(SPACE)?;
-        (
-            start,
-            sectors,
-            g.headers[0][56..72].try_into().unwrap(),
-            crc(&g.entries),
-        )
+    }
+    destinations_table(d, table)?
+        .into_iter()
+        .filter(|region| region.replace_partition.is_none())
+        .max_by_key(|region| region.sectors)
+        .ok_or(SPACE)
+}
+
+fn empty_slots(g: &Gpt) -> usize {
+    g.entries
+        .chunks_exact(128)
+        .filter(|e| e.iter().all(|&b| b == 0))
+        .count()
+}
+
+fn destinations_table(d: &impl Disk, table: &Table) -> Result<Vec<Destination>> {
+    if d.sectors() > u32::MAX as u64 {
+        return Err(SPACE);
+    }
+    let mut regions = Vec::new();
+    let (identity, checksum) = table.gpt.as_ref().map_or(([0; 16], 0), |g| {
+        let mut metadata = g.entries.clone();
+        metadata.extend_from_slice(&g.headers[0]);
+        metadata.extend_from_slice(&g.headers[1]);
+        (g.headers[0][56..72].try_into().unwrap(), crc(&metadata))
+    });
+    let mut add = |start: u64, end: u64, replace_partition: Option<u8>| {
+        let start = start.div_ceil(2048) * 2048;
+        let end = end / 2048 * 2048;
+        let sectors = end.saturating_sub(start);
+        if sectors >= ESP_SECTORS + MIN_DATA {
+            regions.push(Destination {
+                start,
+                sectors,
+                alongside: table.is_gpt(),
+                replace_partition,
+                reset: false,
+                identity,
+                checksum,
+            });
+        }
+    };
+    if let Some(g) = &table.gpt {
+        let slots = empty_slots(g);
+        if slots >= 2 {
+            for (start, sectors) in table.gaps() {
+                add(start, start + sectors, None);
+            }
+        }
+        if slots >= 1 {
+            for p in &table.parts {
+                if p.kind == 0xbd && !p.protected && !p.active {
+                    add(p.start, p.end(), Some(p.index));
+                }
+            }
+        }
     } else {
         if !table.parts.is_empty()
             || read(d, 0, 34)?.iter().any(|&v| v != 0)
@@ -47,21 +100,10 @@ fn inspect_table(d: &impl Disk, table: &Table) -> Result<Destination> {
         {
             return Err("Select an empty disk or unallocated GPT space.");
         }
-        (2048, d.sectors().saturating_sub(2048 + 33), [0; 16], 0)
-    };
-    // Keep the end aligned as well, even before the backup GPT.
-    let sectors = sectors / 2048 * 2048;
-    if sectors < ESP_SECTORS + MIN_DATA || d.sectors() > u32::MAX as u64 {
-        return Err(SPACE);
+        add(2048, d.sectors().saturating_sub(33), None);
     }
-    Ok(Destination {
-        start,
-        sectors,
-        alongside: table.is_gpt(),
-        reset: false,
-        identity,
-        checksum,
-    })
+    regions.sort_by_key(|region| region.start);
+    Ok(regions)
 }
 
 /// Capture both ends even if a damaged or foreign table cannot be parsed.
@@ -82,7 +124,7 @@ pub fn inspect_reset(d: &impl Disk) -> Result<Destination> {
         return Err(SPACE);
     }
     Ok(Destination {
-        start: 2048, sectors, alongside: false, reset: true, identity: [0; 16], checksum,
+        start: 2048, sectors, alongside: false, replace_partition: None, reset: true, identity: [0; 16], checksum,
     })
 }
 
@@ -153,11 +195,19 @@ pub fn prepare_install(
     mut esp: Vec<u8>,
     ids: [[u8; 16]; 3],
 ) -> Result<Plan> {
+    let mut plan = Plan::default();
     let (current, existing) = if reviewed.reset {
         (inspect_reset(d)?, None)
     } else {
         let table = Table::load(d)?;
-        (inspect_table(d, &table)?, table.gpt)
+        let current = destinations_table(d, &table)?
+            .into_iter()
+            .find(|region| *region == reviewed)
+            .ok_or("Disk changed. Refresh and retry.")?;
+        if table.is_gpt() {
+            table.add_read_guards(&mut plan);
+        }
+        (current, table.gpt)
     };
     if current != reviewed
         || esp.len() != ESP_SECTORS as usize * 512
@@ -171,7 +221,6 @@ pub fn prepare_install(
     }
     let last = d.sectors() - 1;
     let mut g = existing.unwrap_or_else(|| empty_gpt(last, ids[0]));
-    let mut plan = Plan::default();
     for (i, id) in ids.iter().enumerate() {
         if *id == [0; 16]
             || ids[..i].contains(id)
@@ -179,6 +228,10 @@ pub fn prepare_install(
         {
             return Err(BAD);
         }
+    }
+    if let Some(index) = reviewed.replace_partition {
+        let at = usize::from(index) * 128;
+        g.entries[at..at + 128].fill(0);
     }
     let start = reviewed.start;
     put32(&mut esp, 28, start as u32);
@@ -224,6 +277,7 @@ pub fn prepare_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::collections::BTreeMap;
 
     // Sparse device retains only the partition tables and the beginning of
     // the disk. Writes to a simulated foreign volume are always rejected.
@@ -276,6 +330,124 @@ mod tests {
         put16(&mut b, 11, 512);
         put16(&mut b, 19, ESP_SECTORS as u16);
         b
+    }
+
+    #[derive(Default)]
+    struct SparseDisk(BTreeMap<u64, [u8; SECTOR]>);
+
+    impl Disk for SparseDisk {
+        fn sectors(&self) -> u64 {
+            SECTORS
+        }
+
+        fn read(&self, lba: u64, data: &mut [u8]) -> Result<()> {
+            for (i, sector) in data.chunks_exact_mut(SECTOR).enumerate() {
+                if let Some(saved) = self.0.get(&(lba + i as u64)) {
+                    sector.copy_from_slice(saved);
+                } else {
+                    sector.fill(0);
+                }
+            }
+            Ok(())
+        }
+
+        fn write(&mut self, lba: u64, data: &[u8]) -> Result<()> {
+            for (i, sector) in data.chunks_exact(SECTOR).enumerate() {
+                self.0.insert(lba + i as u64, sector.try_into().unwrap());
+            }
+            Ok(())
+        }
+
+        fn sync(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    const GIB: u64 = 1024 * 2048;
+    const TARGET_START: u64 = 5 * GIB / 2;
+    const TARGET_END: u64 = TARGET_START + 3 * GIB;
+
+    fn partition(g: &mut Gpt, index: usize, kind: [u8; 16], start: u64, sectors: u64, attrs: u64) {
+        let entry = &mut g.entries[index * 128..(index + 1) * 128];
+        entry[..16].copy_from_slice(&kind);
+        entry[16..32].fill(index as u8 + 10);
+        put64(entry, 32, start);
+        put64(entry, 40, start + sectors - 1);
+        put64(entry, 48, attrs);
+    }
+
+    fn layout(disk: &mut SparseDisk, slots: u32, attrs: u64) {
+        let mut g = empty_gpt(SECTORS - 1, [1; 16]);
+        for h in &mut g.headers {
+            put32(h, 80, slots);
+        }
+        g.entries.truncate(slots as usize * 128);
+        partition(&mut g, 0, ESP, TARGET_START - 2048, 2048, 0);
+        partition(&mut g, 1, GPT_DATA, TARGET_START, 3 * GIB, attrs);
+        partition(&mut g, 2, GPT_DATA, TARGET_END, 2048, 1);
+        let mut mbr = vec![0; SECTOR];
+        mbr[450] = 0xee;
+        put32(&mut mbr, 454, 1);
+        put32(&mut mbr, 458, (SECTORS - 1) as u32);
+        mbr[510..].copy_from_slice(&[0x55, 0xaa]);
+        disk.write(0, &mbr).unwrap();
+        let mut plan = Plan::default();
+        g.stage(disk, &mut plan).unwrap();
+        plan.apply(disk).unwrap();
+    }
+
+    #[test]
+    fn select_individual_gaps_and_replace_only_the_reviewed_data_partition() {
+        let mut disk = SparseDisk::default();
+        // An 8 GiB disk has two eligible gaps around three existing entries.
+        layout(&mut disk, 128, 0);
+        let regions = destinations(&disk).unwrap();
+        assert_eq!(regions.len(), 3);
+        assert_eq!(regions[0].start, 2048);
+        assert_eq!(regions[0].replace_partition, None);
+        assert_eq!(regions[1].start, TARGET_START);
+        assert_eq!(regions[1].sectors, 3 * GIB);
+        assert_eq!(regions[1].replace_partition, Some(1));
+        assert_eq!(regions[2].start, TARGET_END + 2048);
+        assert_eq!(regions[2].replace_partition, None);
+        assert_eq!(inspect(&disk).unwrap(), regions[2]);
+        let ids = [[3; 16], [4; 16], [5; 16]];
+        let planned = prepare_install(&disk, regions[0], media(), ids).unwrap();
+        disk.0.get_mut(&0).unwrap()[440] ^= 1;
+        assert!(planned.apply(&mut disk).is_err());
+        assert!(!disk.0.contains_key(&regions[0].start));
+
+        // Altering the target's attributes invalidates its reviewed choice.
+        layout(&mut disk, 128, 1);
+        assert!(prepare_install(&disk, regions[1], media(), ids).is_err());
+        assert!(destinations(&disk).unwrap().iter().all(|d| d.replace_partition.is_none()));
+
+        // With only one free slot, gaps cannot reserve two new entries. A
+        // replacement can use its old slot and the remaining empty slot.
+        layout(&mut disk, 4, 0);
+        let original = Table::load(&disk).unwrap().gpt.unwrap().entries;
+        let choices = destinations(&disk).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].replace_partition, Some(1));
+        assert!(inspect(&disk).is_err());
+        let before = [0xa5; SECTOR];
+        let after = [0x5a; SECTOR];
+        disk.write(TARGET_START - 1, &before).unwrap();
+        disk.write(TARGET_END, &after).unwrap();
+        prepare_install(&disk, choices[0], media(), ids)
+            .unwrap()
+            .apply(&mut disk)
+            .unwrap();
+        let table = Table::load(&disk).unwrap();
+        assert_eq!(table.part(1).unwrap().start, choices[0].start);
+        assert_eq!(table.part(3).unwrap().start, choices[0].start + ESP_SECTORS);
+        assert_eq!(table.part(3).unwrap().end(), choices[0].start + choices[0].sectors);
+        let entries = table.gpt.unwrap().entries;
+        assert_eq!(entries[..128], original[..128]);
+        assert_eq!(entries[256..384], original[256..384]);
+        assert_eq!(disk.0[&(TARGET_START - 1)], before);
+        assert_eq!(disk.0[&TARGET_END], after);
+        assert!(destinations(&disk).unwrap().is_empty());
     }
 
     #[test]

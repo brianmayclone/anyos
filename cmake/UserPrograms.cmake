@@ -1305,6 +1305,43 @@ add_rust_sbin_program(corefs-tier)
 # System programs (/System/)
 # ============================================================
 set(SYSTEM_BINS "")
+# Offline NTFS resizing uses a static Linux helper. Cross-host builds may
+# opt in with a Linux compiler, sysroot and matching strip tool.
+set(NTFS_BRIDGE_DEFAULT OFF)
+if(ANYOS_ARCH STREQUAL "x86_64" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
+    AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+  set(NTFS_BRIDGE_DEFAULT ON)
+endif()
+option(ANYOS_NTFS_BRIDGE "Build the offline NTFS resize helper" ${NTFS_BRIDGE_DEFAULT})
+if(ANYOS_NTFS_BRIDGE AND ANYOS_ARCH STREQUAL "x86_64")
+  set(NTFS_LINUX_CC "gcc" CACHE STRING "Static x86-64 Linux C compiler")
+  set(NTFS_LINUX_STRIP "strip" CACHE STRING "Static x86-64 Linux strip tool")
+  set(NTFS_SOURCE "${CMAKE_SOURCE_DIR}/third_party/ntfs-3g")
+  set(NTFS_HELPER "${SYSROOT_DIR}/System/libexec/ntfsresize-bridge")
+  set(NTFS_SOURCE_OUT "${SYSROOT_DIR}/System/share/sources/ntfs-3g")
+  set(NTFS_SOURCE_FILES
+      "${NTFS_SOURCE}/ntfs-3g_2022.10.3.orig.tar.gz"
+      "${NTFS_SOURCE}/ntfs-3g_2022.10.3-1+deb12u3.debian.tar.xz"
+      "${NTFS_SOURCE}/COPYING" "${NTFS_SOURCE}/COPYING.LIB"
+      "${NTFS_SOURCE}/bridge.c" "${NTFS_SOURCE}/planner.patch"
+      "${NTFS_SOURCE}/build-bridge.py")
+  set(NTFS_SOURCE_OUTPUTS "")
+  foreach(source IN LISTS NTFS_SOURCE_FILES)
+    get_filename_component(filename "${source}" NAME)
+    list(APPEND NTFS_SOURCE_OUTPUTS "${NTFS_SOURCE_OUT}/${filename}")
+  endforeach()
+  add_custom_command(
+    OUTPUT "${NTFS_HELPER}" ${NTFS_SOURCE_OUTPUTS}
+    COMMAND ${CMAKE_COMMAND} -E env "NTFS_LINUX_CC=${NTFS_LINUX_CC}"
+            "NTFS_LINUX_STRIP=${NTFS_LINUX_STRIP}"
+            python3 "${NTFS_SOURCE}/build-bridge.py" "${NTFS_HELPER}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${NTFS_SOURCE_OUT}"
+    COMMAND ${CMAKE_COMMAND} -E copy ${NTFS_SOURCE_FILES} "${NTFS_SOURCE_OUT}/"
+    DEPENDS ${NTFS_SOURCE_FILES} "${SYSROOT_DIR}/.stamp"
+    COMMENT "Building offline NTFS resize helper"
+    VERBATIM)
+  list(APPEND SYSTEM_BINS "${NTFS_HELPER}" ${NTFS_SOURCE_OUTPUTS})
+endif()
 add_rust_user_program(svc)
 add_rust_system_program(init)
 add_rust_system_program(audiomon)

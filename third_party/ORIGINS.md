@@ -16,3 +16,15 @@ Its SHA-256 is `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 The [license text](ffmpeg/COPYING.LGPLv2.1) accompanies the loadable
 [video provider](../docs/video-codecs.md). Its build options are in
 [`build-codecs.sh`](../libs/libvideo/build-codecs.sh).
+
+## NTFS-3G
+
+The NTFS resize helper uses the unmodified Debian
+[2022.10.3 original archive and 1+deb12u3 Debian source changes](https://deb.debian.org/debian/pool/main/n/ntfs-3g/).
+The exact archive hashes are recorded in
+[`ntfs-3g/build-bridge.py`](ntfs-3g/build-bridge.py). The build applies
+both Debian security patches in their published order, then
+[`ntfs-3g/planner.patch`](ntfs-3g/planner.patch).
+Corresponding source, build script, GPL-2.0 and LGPL license texts are
+included with the helper. The adapter only communicates with an anyOS
+native planner through a private stream.
