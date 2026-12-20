@@ -1288,3 +1288,38 @@ fn dynamic_dialog_cannot_wait_for_scrolling_to_the_end_of_the_document() {
     "#)]);
     assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
 }
+
+
+#[test]
+fn promoting_existing_container_to_dialog_finishes_deferred_layout() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}[role=dialog]{{position:fixed;top:15px;left:8px;width:210px;height:110px}}</style><body>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from("document.body.appendChild(document.createElement('span'));")]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        const panel = document.createElement('div');
+        panel.id = 'panel';
+        document.body.appendChild(panel);
+    "#)]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        panel.setAttribute('role','dialog');
+    "#)]);
+    assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
+}
+
+#[test]
+fn nested_float_extends_nearest_formatting_context_only() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}section{display:flow-root}
+        .item{float:left;width:100%;height:35px;margin-bottom:5px}
+        #bounded{height:12px;overflow:hidden}
+        </style><section id="outer"><div><div><div class="item"></div></div></div></section><section id="next"><div id="bounded"><div class="item"></div></div></section>"#);
+    assert_eq!(rect(&view, "outer"), (0, 0, 400, 40));
+    assert_eq!(rect(&view, "next"), (0, 40, 400, 12));
+}

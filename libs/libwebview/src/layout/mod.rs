@@ -47,6 +47,8 @@ pub struct LayoutBox {
     // Preserve the most negative contribution when the top margin
     // collapses through several ancestors. The net value alone loses it.
     collapsed_top_negative: i32,
+    // Float margin edges escape ordinary blocks up to the nearest BFC.
+    escaping_float_bottom: i32,
     pub padding: Edges,
     pub border_width: i32,
     pub children: Vec<LayoutBox>,
@@ -474,6 +476,7 @@ impl LayoutBox {
             height: 0,
             margin: Edges::default(),
             collapsed_top_negative: 0,
+            escaping_float_bottom: 0,
             padding: Edges::default(),
             border_width: 0,
             children: Vec::new(),
@@ -2352,6 +2355,7 @@ pub(super) fn layout_children_ex_with_budget(
     let mut cursor_y: i32 = bw + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
+    let mut descendant_float_bottom = 0;
     let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
     let mut can_collapse_top = !parent_is_bfc
         && bw == 0
@@ -2717,6 +2721,10 @@ pub(super) fn layout_children_ex_with_budget(
             }
 
             placed.y = placed_y + relative_y;
+            if placed.escaping_float_bottom > 0 {
+                descendant_float_bottom = descendant_float_bottom
+                    .max(placed_y.saturating_add(placed.escaping_float_bottom));
+            }
             cursor_y = placed_y + placed.height + placed.margin.bottom;
             prev_margin_bottom = placed.margin.bottom;
 
@@ -3100,16 +3108,13 @@ pub(super) fn layout_children_ex_with_budget(
     // BFC (Block Formatting Context) containment (CSS2 §9.4.1, CSS Display §3):
     // Elements that establish a new BFC must contain their own floated children.
     // If any floats extend below cursor_y, expand cursor_y to cover them.
-    if parent_is_bfc && !float_ctx.floats.is_empty() {
-        let float_bottom = float_ctx
-            .floats
-            .iter()
-            .map(|f| f.y + f.height)
-            .max()
-            .unwrap_or(0);
-        if float_bottom > cursor_y {
-            cursor_y = float_bottom;
-        }
+    let float_bottom = float_ctx.floats.iter()
+        .map(|f| f.y.saturating_add(f.height))
+        .fold(descendant_float_bottom, i32::max);
+    if parent_is_bfc {
+        cursor_y = cursor_y.max(float_bottom);
+    } else {
+        parent.escaping_float_bottom = float_bottom;
     }
 
     cursor_y
