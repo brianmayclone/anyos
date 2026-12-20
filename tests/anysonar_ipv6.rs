@@ -175,7 +175,9 @@ fn ipv6_health_does_not_confuse_dns_records_with_connectivity() {
     let v4 = Family::empty();
     let mut v6 = Family::empty();
     v6.configured = true;
+    v6.address = Result::Passed;
     v6.dns_transport = Result::Passed;
+    v6.a = Result::Passed;
     v6.aaaa = Result::Passed;
     assert_ne!(v6.label(), "funktioniert");
     v6.internet = Result::Passed;
@@ -265,8 +267,113 @@ fn ipv6_prefixes_filter_observed_candidates_only() {
 fn one_working_family_prevents_a_total_failure_but_reports_degradation(){
     use dual_health::{Family,Result,overall_level};
     let mut v4=Family::empty();v4.configured=true;v4.address=Result::Failed;
-    let mut v6=Family::empty();v6.configured=true;v6.address=Result::Passed;v6.internet=Result::Passed;v6.dns_transport=Result::Passed;
+    let mut v6=Family::empty();v6.configured=true;v6.address=Result::Passed;v6.internet=Result::Passed;v6.dns_transport=Result::Passed;v6.a=Result::Passed;v6.aaaa=Result::Passed;
     assert_eq!(overall_level(&[v4,v6],2),1);
+}
+
+#[test]
+fn dns_response_with_failed_records_does_not_report_working_internet() {
+    use dual_health::{Family, Result};
+    let mut v6 = Family::empty();
+    v6.configured = true;
+    v6.address = Result::Passed;
+    v6.internet = Result::Passed;
+    v6.dns_transport = Result::Passed;
+    v6.a = Result::Failed;
+    v6.aaaa = Result::Failed;
+    assert_ne!(v6.label(), "funktioniert");
+    v6.a = Result::Passed;
+    assert_ne!(v6.label(), "funktioniert", "the AAAA lookup still failed");
+}
+
+#[test]
+fn captive_portal_warning_survives_working_ip_transport() {
+    use dual_health::{Family, Result, overall_level};
+    let mut v6 = Family::empty();
+    v6.configured = true;
+    v6.address = Result::Passed;
+    v6.internet = Result::Passed;
+    v6.dns_transport = Result::Passed;
+    v6.a = Result::Passed;
+    v6.aaaa = Result::Passed;
+    assert_eq!(overall_level(&[Family::empty(), v6], 1), 1);
+}
+
+#[test]
+fn ipv6_link_local_only_or_external_checks_disabled_remains_incomplete() {
+    use dual_health::{Family, Result, overall_level};
+    let mut v6 = Family::configured(false, false);
+    v6.address = Result::Passed;
+    assert_eq!(v6.router, Result::NotConfigured);
+    assert_eq!(v6.dns_transport, Result::NotConfigured);
+    assert_eq!(v6.internet, Result::NotTested);
+    assert_eq!(v6.label(), "nur lokal / unvollständig geprüft");
+    assert_eq!(overall_level(&[Family::empty(), v6], 1), 1);
+}
+
+#[test]
+fn ipv6_only_diagnosis_and_dual_stack_partial_failure() {
+    use dual_health::{diagnose, Family, Outcome, Result};
+    let mut v6 = Family::configured(true, true);
+    v6.address = Result::Passed;
+    v6.router = Result::Passed;
+    v6.internet = Result::Passed;
+    v6.dns_transport = Result::Passed;
+    v6.a = Result::Passed;
+    v6.aaaa = Result::Passed;
+    let mut families = [Family::empty(), v6];
+    assert_eq!(diagnose(&families, true, true, false, true), Some(Outcome::Healthy));
+    assert_eq!(diagnose(&families, true, true, true, false), Some(Outcome::Portal));
+    assert_eq!(diagnose(&families, true, true, false, false), Some(Outcome::Uncertain));
+    families[1].aaaa = Result::Failed;
+    assert_eq!(diagnose(&families, true, true, false, false), Some(Outcome::Dns));
+    families[1].aaaa = Result::Passed;
+    families[0] = Family::configured(true, true);
+    families[0].address = Result::Failed;
+    assert_eq!(diagnose(&families, true, true, false, true), Some(Outcome::Partial));
+    families[0] = Family::empty();
+    families[1] = Family::configured(false, false);
+    families[1].address = Result::Passed;
+    assert_eq!(diagnose(&families, true, false, false, false), Some(Outcome::LocalOnly));
+    assert_eq!(diagnose(&families, true, true, false, false), Some(Outcome::LocalOnly));
+    assert_eq!(diagnose(&families, false, true, false, false), Some(Outcome::Link));
+}
+
+#[test]
+fn local_dual_stack_diagnosis_uses_both_families_when_internet_tests_disabled() {
+    use dual_health::{diagnose, Family, Outcome, Result};
+    let mut good = Family::configured(true, true);
+    good.address = Result::Passed;
+    good.router = Result::Passed;
+    good.dns_transport = Result::Passed;
+    good.a = Result::Passed;
+    good.aaaa = Result::Passed;
+    let mut bad_dns = good.clone();
+    bad_dns.dns_transport = Result::Failed;
+    bad_dns.a = Result::Failed;
+    bad_dns.aaaa = Result::Failed;
+    assert_eq!(diagnose(&[bad_dns.clone(), good.clone()], true, false, false, false), Some(Outcome::Partial));
+    assert_eq!(diagnose(&[good.clone(), bad_dns], true, false, false, false), Some(Outcome::Partial));
+    assert_eq!(diagnose(&[good.clone(), good], true, false, false, false), Some(Outcome::LocalOnly));
+}
+
+#[test]
+fn internet_reachable_through_one_family_with_dns_success_through_the_other() {
+    use dual_health::{diagnose, Family, Outcome, Result};
+    let mut reachable = Family::configured(true, true);
+    reachable.address = Result::Passed;
+    reachable.router = Result::Passed;
+    reachable.internet = Result::Passed;
+    reachable.dns_transport = Result::Failed;
+    let mut dns = Family::configured(true, true);
+    dns.address = Result::Passed;
+    dns.router = Result::Passed;
+    dns.dns_transport = Result::Passed;
+    dns.a = Result::Passed;
+    dns.aaaa = Result::Passed;
+    dns.internet = Result::Failed;
+    assert_eq!(diagnose(&[reachable.clone(), dns.clone()], true, true, false, true), Some(Outcome::Partial));
+    assert_eq!(diagnose(&[dns, reachable], true, true, false, true), Some(Outcome::Partial));
 }
 
 #[test]

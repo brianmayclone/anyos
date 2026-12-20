@@ -455,7 +455,7 @@ impl Radar {
         let Some(d) = self.hover.and_then(|ip| devices.iter().find(|d| d.ip == ip)) else { return };
         let mut lines: Vec<(anyos_std::String, u32, u16, u32)> = Vec::new();
         lines.push((d.title(), ui::TEXT, 14, FONT_BOLD));
-        lines.push((crate::util::ip_str(&d.ip), ui::CYAN, 13, crate::gfx::FONT_MONO));
+        lines.push((d.address_label(), ui::CYAN, 13, crate::gfx::FONT_MONO));
         let state = if d.is_new { "NEU · noch nicht als bekannt markiert" } else if d.online { "online" } else { "offline" };
         lines.push((format!("{} · {}", d.kind.label(), state), if d.is_new { ui::YELLOW } else if d.online { ui::GREEN } else { ui::TEXT_FAINT }, 12, FONT_REG));
         if !d.vendor.is_empty() {

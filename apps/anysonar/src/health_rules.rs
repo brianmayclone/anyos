@@ -14,6 +14,7 @@ pub enum Diagnosis {
     Healthy,
     LocalOnly,
     Uncertain,
+    Partial,
 }
 #[derive(Default, Clone, Copy)]
 pub struct Evidence {
@@ -48,22 +49,24 @@ impl Diagnosis {
             Self::Healthy => "Netzwerk und Internet erreichbar",
             Self::LocalOnly => "Lokales Netzwerk geprüft",
             Self::Uncertain => "Internet nur teilweise geprüft",
+            Self::Partial => "Verbindung teilweise gestört",
         }
     }
     pub fn help(self) -> &'static str {
         match self {
         Self::Link=>"Prüfe das Netzwerkkabel oder verbinde dich mit einem WLAN.",
         Self::Apipa=>"Dein Gerät hat eine selbst zugewiesene Adresse (169.254). Prüfe DHCP am Router oder starte den Router neu.",
-        Self::Address=>"Prüfe DHCP, IPv4-Adresse, Netzmaske und Gateway in den Systemeinstellungen.",
+        Self::Address=>"Prüfe Adressen, Präfixe, Router und automatische Konfiguration in den Systemeinstellungen.",
         Self::Gateway=>"Prüfe die Router-Adresse und die Verbindung zum Router. Eine fehlende Antwort kann auch an einer Firewall liegen.",
         Self::Dns=>"Teste einen öffentlichen DNS-Server. Prüfe anschließend den eingestellten DNS-Server am Router.",
         Self::DnsServer=>"Das Internet funktioniert, ein öffentlicher DNS-Server antwortet aber der eingestellte nicht. Der DNS-Server des Routers hat vermutlich ein Problem; ein öffentlicher DNS-Server als Ersatz hilft.",
         Self::Portal=>"Öffne eine Webseite im Browser und prüfe die Anmeldung. Die Antwort kann auch von einem Filter oder Proxy stammen.",
         Self::Upstream=>"Der Router ist erreichbar. Prüfe dessen Internetstatus und eine mögliche Störung beim Anbieter.",
         Self::Modem=>"Der Router ist erreichbar, aber externe Proben bleiben ohne Antwort. Prüfe Modem, Leitung und Anbieterstatus; Filter können diese Proben ebenfalls blockieren.",
-        Self::Healthy=>"Router, DNS, TCP-Verbindung und HTTP-Prüfantwort funktionieren.",
-        Self::LocalOnly=>"Internettests sind ausgeschaltet. Aktiviere sie für die Prüfung externer Ziele.",
-        Self::Uncertain=>"Eine externe Verbindung funktioniert, aber die HTTP-Prüfantwort fehlt. Das allein beweist keine Störung.", }
+        Self::Healthy=>"Namensauflösung und externe Erreichbarkeit wurden erfolgreich geprüft.",
+        Self::LocalOnly=>"Prüfe Router und DNS-Konfiguration. Aktiviere Internettests für die Prüfung externer Ziele.",
+        Self::Uncertain=>"Eine externe Verbindung funktioniert, aber die HTTP-Prüfantwort fehlt. Das allein beweist keine Störung.",
+        Self::Partial=>"Mindestens ein Teil der Verbindung funktioniert. Prüfe die fehlgeschlagenen IPv4- oder IPv6-Tests in den Karten.", }
     }
 }
 impl Diagnosis {
@@ -71,7 +74,7 @@ impl Diagnosis {
     pub fn level(self) -> u8 {
         match self {
             Self::Healthy => 0,
-            Self::Uncertain | Self::LocalOnly | Self::Portal | Self::DnsServer => 1,
+            Self::Partial | Self::Uncertain | Self::LocalOnly | Self::Portal | Self::DnsServer => 1,
             _ => 2,
         }
     }
@@ -90,6 +93,7 @@ impl Diagnosis {
             Self::Healthy => "Alles gut",
             Self::LocalOnly => "Lokales Netz ok – Internet nicht geprüft",
             Self::Uncertain => "Internet erreichbar – Prüfantwort unklar",
+            Self::Partial => "Netzwerk teilweise erreichbar",
         }
     }
     pub fn code(self) -> &'static str {
@@ -106,6 +110,7 @@ impl Diagnosis {
             Self::Healthy => "healthy",
             Self::LocalOnly => "local",
             Self::Uncertain => "uncertain",
+            Self::Partial => "partial",
         }
     }
     pub fn from_code(c: &str) -> Option<Self> {
@@ -122,6 +127,7 @@ impl Diagnosis {
             Self::Healthy,
             Self::LocalOnly,
             Self::Uncertain,
+            Self::Partial,
         ]
         .into_iter()
         .find(|d| d.code() == c)

@@ -244,7 +244,7 @@ pub fn network_key(cfg: &NetCfg) -> String {
         .find(|e| e.ip == cfg.gw && e.mac != [0;6] && e.mac != [255;6] && e.age_ms < 30_000)
         .map(|e| util::mac_str(&e.mac));
     let cfg6 = util::net_cfg6();
-    let gateway6 = anyos_std::net::ndp_table().into_iter().find(|e| e.ip == cfg6.gateway && e.mac != [0;6] && e.mac[0] & 1 == 0).map(|e| util::mac_str(&e.mac));
+    let gateway6 = anyos_std::net::ndp_table().into_iter().find(|e| cfg6.gateway != [0;16] && e.ip == cfg6.gateway && e.interface == 1 && e.age_ms < 30_000 && e.mac != [0;6] && e.mac[0] & 1 == 0).map(|e| util::mac_str(&e.mac));
     let router = gateway.or(gateway6).unwrap_or_else(|| format!("unbestätigt:{}:{}",util::ip_str(&cfg.gw),core::net::Ipv6Addr::from(cfg6.gateway)));
     format!("link:{}:{}@{}", util::active_link(), util::mac_str(&cfg.mac), router)
 }

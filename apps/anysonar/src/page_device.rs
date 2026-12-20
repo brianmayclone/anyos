@@ -124,8 +124,14 @@ fn build(d: &Device, w: i32) -> Vec<Row> {
     kv_opt(&mut r, "HOSTNAME", host, ("DNS-Abfrage", Act::MonJump(ip, J_DNS)));
     kv(&mut r,"GERÄTE-ID",&d.device_id,ui::TEXT_DIM);
     kv(&mut r,"LINK",&d.link,ui::TEXT_DIM);
-    for (index,address) in d.addresses.iter().enumerate() {
-        r.push(Row::Kv(String::from(if address.target.ip.is_ipv4(){"IPv4"}else{"IPv6"}),format!("{} · {} · {}",address.target.display(),address.source,if address.online{"erreichbar"}else{"nicht frisch bestätigt"}),if address.online{ui::GREEN}else{ui::TEXT_DIM},Some(("Auswählen",Act::DeviceAddress(ip,index)))));
+    for (index, address) in d.addresses.iter().enumerate() {
+        let family = if address.target.ip.is_ipv4() { "IPv4" } else { "IPv6" };
+        let selected = address.target.ip == ip;
+        let status = if address.online { "erreichbar" } else if address.probeable(util::now_ms()) { "beobachtet" } else { "nicht frisch bestätigt" };
+        let color = if address.online { ui::GREEN } else { ui::TEXT_DIM };
+        r.push(Row::Kv(format!("{}{}", family, if selected { " · ausgewählt" } else { "" }), address.target.display(), ui::TEXT,
+            if selected { None } else { Some(("Auswählen", Act::DeviceAddress(ip, index))) }));
+        kv(&mut r, "ADRESSSTATUS", &format!("{} · {}", address.source, status), color);
     }
     kv_opt(&mut r, "MAC-ADRESSE", if d.mac == [0; 6] { None } else { Some(util::mac_str(&d.mac)) }, scan_chip);
     if d.mac != [0; 6] && d.mac[0] & 0x02 != 0 {
@@ -343,7 +349,7 @@ pub fn draw(app: &mut App, area: Rect) {
         fb.disc(rr.x as f32 + 12.0, rr.y as f32 + rr.h as f32 / 2.0, 3.5, oc, 255);
         ui::device_icon(fb, d.kind, rr.x as f32 + 36.0, rr.y as f32 + rr.h as f32 / 2.0, ui::CYAN_DIM);
         fb.text_fit(rr.x + 56, rr.y + 5, 13, FONT_BOLD, if d.online { ui::TEXT } else { ui::TEXT_FAINT }, &d.title(), rr.w - 62);
-        fb.text(rr.x + 56, rr.y + 23, 11, FONT_MONO, ui::TEXT_FAINT, &util::ip_str(&d.ip));
+        fb.text_fit(rr.x + 56, rr.y + 23, 11, FONT_MONO, ui::TEXT_FAINT, &d.address_label(), rr.w - 62);
         app.ui.hit(rr, Act::MonSelect(d.ip));
     }
     if devs.is_empty() {
