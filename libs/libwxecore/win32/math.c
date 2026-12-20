@@ -180,6 +180,22 @@ CRT double round(double x) {
     return whole;
 }
 
+#ifndef _M_IX86
+CRT float roundf(float x) { return (float)round(x); }
+CRT long lround(double x) {
+    double value = round(x);
+    // Windows long remains 32 bits on Win64. Check before narrowing,
+    // including NaN and infinity, to avoid undefined C conversions.
+    if (!(value >= -2147483648.0 && value <= 2147483647.0)) {
+        *_errno() = 33;
+        return INT32_MIN;
+    }
+    return (long)value;
+}
+CRT long lroundf(float x) { return lround(x); }
+CRT float sqrtf(float x) { return (float)sqrt(x); }
+#endif
+
 // Reduce a positive argument to the nearest multiple of pi/2. FSIN's
 // internal constant only has 66 bits, and FSIN leaves |x| >= 2^63 alone.
 // Multiply the binary64 significand by floor((2/pi)*2^1216), least

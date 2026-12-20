@@ -488,6 +488,16 @@ void mainCRTStartup(void) {
   if (classify_float(&single_test.x) != 1)
     ExitProcess(613);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
+  float (*nearest)(float) = GetProcAddress(ucrt_case, "roundf");
+  long (*nearest_integer)(float) = GetProcAddress(ucrt_case, "lroundf");
+  long (*nearest_double)(double) = GetProcAddress(ucrt_case, "lround");
+  float (*root_float)(float) = GetProcAddress(ucrt_case, "sqrtf");
+  if (!nearest || !nearest_integer || !nearest_double || !root_float ||
+      nearest(-2.5f) != -3 || nearest(2.5f) != 3 || nearest(2.49f) != 2 ||
+      nearest_integer(-0.5f) != -1 || nearest_integer(0.5f) != 1 ||
+      nearest_double(2147483647.25) != 2147483647 ||
+      nearest_double(2147483647.5) != (-2147483647 - 1) || root_float(9.0f) != 3)
+    ExitProcess(619);
   int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
   char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
   double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");
