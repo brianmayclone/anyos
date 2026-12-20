@@ -30,8 +30,10 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let bear = "../../third_party/bearssl";
     println!("cargo:rerun-if-changed={bear}/inc");
     println!("cargo:rerun-if-changed={bear}/src");
+    println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
     let mut verification = Vec::new();
     for unit in [
+        "symcipher/aes_ct", "symcipher/aes_ct_dec", "symcipher/aes_ct_cbcdec",
         "hash/md5", "codec/dec32le", "codec/enc32le",
         "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
@@ -46,6 +48,7 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
         "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
     ] {
+        if suffix != "64" && unit.starts_with("symcipher/") { continue; }
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([
