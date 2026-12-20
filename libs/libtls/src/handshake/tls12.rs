@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 
 /// TLS 1.2 handshake result.
 pub struct Tls12Handshake {
+    pub peer_certificate: Vec<u8>,
     pub cipher_suite: CipherSuite,
     pub client_write_key: Vec<u8>,
     pub client_write_iv: Vec<u8>,
@@ -160,6 +161,7 @@ pub fn continue_tls12_handshake(
     // Trust-all: accept without verification
 
     Ok(Tls12Handshake {
+        peer_certificate: crate::peer_certificate::leaf(&cert_msg, false),
         cipher_suite,
         client_write_key,
         client_write_iv,

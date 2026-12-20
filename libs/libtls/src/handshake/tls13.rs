@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 /// TLS 1.3 handshake result containing the negotiated state.
 pub struct Tls13Handshake {
+    pub peer_certificate: Vec<u8>,
     /// Negotiated cipher suite.
     pub cipher_suite: CipherSuite,
     /// Client application traffic key.
@@ -179,6 +180,7 @@ pub fn do_handshake(
 
     // Read all server handshake messages (EncryptedExtensions, Certificate, CertVerify, Finished)
     let mut server_finished_received = false;
+    let mut peer_certificate = Vec::new();
     while !server_finished_received {
         let record = recv_raw_record(fd, recv_fn)?;
         if record.is_empty() {
@@ -217,7 +219,7 @@ pub fn do_handshake(
 
                 match msg_type {
                     8 => {}  // EncryptedExtensions — we trust-all, skip
-                    11 => {} // Certificate — trust-all, skip validation
+                    11 => { peer_certificate = crate::peer_certificate::leaf(&msg_data[pos..msg_end],true); }
                     15 => {} // CertificateVerify — trust-all, skip
                     20 => {
                         // Finished — verify server's finished
@@ -338,6 +340,7 @@ pub fn do_handshake(
     );
 
     Ok(Tls13Handshake {
+        peer_certificate,
         cipher_suite,
         client_app_key,
         client_app_iv,

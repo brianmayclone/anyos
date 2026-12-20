@@ -22,6 +22,7 @@ pub enum ConnState {
 /// A TLS connection over a TCP socket.
 pub struct TlsConnection {
     fd: u32,
+    peer_certificate: Vec<u8>,
     state: ConnState,
     version: NegotiatedVersion,
     cipher_suite: CipherSuite,
@@ -73,6 +74,7 @@ impl TlsConnection {
 
                 Ok(Self {
                     fd,
+                    peer_certificate: hs.peer_certificate,
                     state: ConnState::Application,
                     version: NegotiatedVersion::Tls13,
                     cipher_suite: hs.cipher_suite,
@@ -103,6 +105,7 @@ impl TlsConnection {
 
                 Ok(Self {
                     fd,
+                    peer_certificate: hs.peer_certificate,
                     state: ConnState::Application,
                     version: NegotiatedVersion::Tls12,
                     cipher_suite: hs.cipher_suite,
@@ -119,6 +122,8 @@ impl TlsConnection {
             }
         }
     }
+
+    pub fn peer_certificate(&self) -> &[u8] { &self.peer_certificate }
 
     /// Send application data over the TLS connection.
     pub fn send(&mut self, data: &[u8]) -> i32 {
@@ -486,6 +491,7 @@ fn do_tls13_continuation(
     // Receive encrypted server handshake messages
     let mut server_seq: u64 = 0;
     let mut server_finished_received = false;
+    let mut peer_certificate = Vec::new();
 
     while !server_finished_received {
         let mut hdr = [0u8; RECORD_HEADER_SIZE];
@@ -531,6 +537,7 @@ fn do_tls13_continuation(
 
                 transcript.extend_from_slice(&msg_data[pos..msg_end]);
 
+                if msg_type == 11 { peer_certificate = crate::peer_certificate::leaf(&msg_data[pos..msg_end], true); }
                 if msg_type == 20 {
                     // Finished
                     server_finished_received = true;
@@ -604,6 +611,7 @@ fn do_tls13_continuation(
     );
 
     Ok(tls13::Tls13Handshake {
+        peer_certificate,
         cipher_suite,
         client_app_key: hkdf_expand_label(
             cipher_suite,
