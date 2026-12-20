@@ -210,8 +210,8 @@ static U test_combine(const uint16_t *path, uint16_t *list) {
 #ifdef _WIN64
     void *module = GetModuleHandleA("shell32.dll");
     static const char *names[] = {"ILFindLastID", "ILRemoveLastID", "ILClone", "ILCloneFirst",
-                                  "ILCombine", "ILFree", "SHCreateDirectory"};
-    static const U ordinals[] = {16, 17, 18, 19, 25, 155, 165};
+                                  "ILCombine", "ILGetSize", "ILFree", "SHCreateDirectory"};
+    static const U ordinals[] = {16, 17, 18, 19, 25, 152, 155, 165};
     if (!module || GetProcAddress(module, (const char *)22)) return 100;
     for (U i = 0; i < sizeof ordinals/sizeof ordinals[0]; ++i) {
         void *fn = GetProcAddress(module, names[i]);
@@ -225,6 +225,11 @@ static U test_combine(const uint16_t *path, uint16_t *list) {
     B *joined = (B *)ILCombine(odd, odd);
     if (!joined || joined[2] != 9 || joined[3] != 3 || joined[5] != 9 ||
         joined[6] || joined[7]) return 106;
+#ifdef _WIN64
+    U (*size)(const void *) = GetProcAddress(module, "ILGetSize");
+    if (!size || size(NULL) || size(invalid) || size(&root) != 2 || size(odd) != 5 ||
+        size(joined) != 8 || size(list) < 4) return 111;
+#endif
     if ((B *)ILFindLastID(joined) != joined + 3 || !ILRemoveLastID(joined) ||
         (B *)ILFindLastID(joined) != joined || !ILRemoveLastID(joined) ||
         ILRemoveLastID(joined)) return 110;

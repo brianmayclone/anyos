@@ -79,6 +79,10 @@ static int item_bytes(const uint8_t *list, size_t *len, const uint8_t **last) {
     }
     return 1;
 }
+uint32_t WIN(ILGetSize, 4) ILGetSize(const void *list) {
+    size_t bytes;
+    return list && item_bytes(list, &bytes, NULL) ? (uint32_t)bytes + 2 : 0;
+}
 ItemList WIN(ILCombine, 8) ILCombine(const void *first, const void *second) {
     size_t a, b;
     if ((!first && !second) || !item_bytes(first, &a, NULL) || !item_bytes(second, &b, NULL) ||
