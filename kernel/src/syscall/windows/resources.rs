@@ -9,8 +9,27 @@ fn entry(root: u64, size: u64, off: u64, wanted: Option<u32>) -> Option<u32> {
     let dir = root + off;
     let named = read_user_u16(dir + 12)? as u64;
     let ids = read_user_u16(dir + 14)? as u64;
-    if ids > 4096 || off + 16 + (named + ids) * 8 > size {
+    if ids == 0 || off + 16 + (named + ids) * 8 > size {
         return None;
+    }
+    // PE ID entries follow the names and are ordered by numeric ID. Use
+    // the full u16 count without a proportional number of user accesses.
+    // Keep the linear scan for small (occasionally unsorted) tables.
+    if ids > 16 {
+        let start = dir + 16 + 8 * named;
+        let target = wanted.unwrap_or(0x409);
+        let (mut lo, mut hi) = (0, ids);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let p = start + 8 * mid;
+            match read_user_u32(p)?.cmp(&target) {
+                core::cmp::Ordering::Less => lo = mid + 1,
+                core::cmp::Ordering::Greater => hi = mid,
+                core::cmp::Ordering::Equal => return read_user_u32(p + 4),
+            }
+        }
+        // Neutral language (ID zero), when present, is the first entry.
+        return if wanted.is_none() { read_user_u32(start + 4) } else { None };
     }
     let mut fallback = None;
     for i in named..named + ids {
