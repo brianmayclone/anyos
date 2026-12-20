@@ -448,6 +448,8 @@ enum Tip {
     Hop(u8),
     /// Index into the map stops.
     Stop(usize),
+    /// Candidate path, or the legend listing every candidate.
+    Cable(Option<usize>),
 }
 
 fn in_range(r: Option<(u8, u8)>, ttl: u8) -> bool {
@@ -512,6 +514,22 @@ fn draw_trace_tip(app: &mut App, bounds: Rect, tip: Tip, hops: &[Hop], lands: &[
     let sel = app.trace_sel;
     match tip {
         Tip::None => return,
+        Tip::Cable(index) => {
+            lines.push((String::from("Mögliche Seekabel"), ui::ORANGE, 14, FONT_BOLD));
+            lines.push((String::from("Schematische Verläufe, Nutzung unbestätigt"), ui::TEXT_DIM, 11, FONT_REG));
+            lines.push((String::from("Hinweise: Router-Standorte und RTT-Sprung"), ui::TEXT_DIM, 11, FONT_REG));
+            let selected = index.and_then(|i| app.map_view.cables.get(i));
+            for c in &app.map_view.cables {
+                // Shared cable corridors can have more than one landing
+                // branch; list them together even when their dashes overlap.
+                if selected.map(|s| s.name == c.name && s.from_ttl == c.from_ttl && s.to_ttl == c.to_ttl).unwrap_or(true) {
+                    lines.push((format!("{} · Hop {} → {}", c.name, c.from_ttl, c.to_ttl), ui::ORANGE, 12, FONT_BOLD));
+                    lines.push((String::from(c.landings), ui::TEXT, 11, FONT_REG));
+                }
+            }
+            ui::tooltip(&mut app.ui.fb, app.ui.mx, app.ui.my, bounds, &lines);
+            return;
+        }
         Tip::Origin => {
             let cfg = util::net_cfg();
             lines.push((String::from("Du – Start der Route"), ui::TEXT, 14, FONT_BOLD));
@@ -561,7 +579,7 @@ fn draw_trace_tip(app: &mut App, bounds: Rect, tip: Tip, hops: &[Hop], lands: &[
         Tip::Origin => sel == Some((0, 0)),
         Tip::Hop(t) => sel == Some((t, t)),
         Tip::Stop(k) => stops.get(k).map(|s| sel == Some(if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) })).unwrap_or(false),
-        Tip::None => false,
+        Tip::None | Tip::Cable(_) => false,
     };
     lines.push((String::from(if marked { "Klick: Markierung aufheben" } else { "Klick: in Route, Karte und Liste markieren" }), ui::TEXT_FAINT, 11, FONT_REG));
     let (mx, my) = (app.ui.mx, app.ui.my);
@@ -610,6 +628,12 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
         })
         .collect();
     let stops = geo_db::route_stops(origin, &route);
+    let cable_hops: Vec<crate::sea_cables::Hop<'_>> = hops.iter().zip(located).map(|(h, l)| crate::sea_cables::Hop {
+        ttl: h.ttl,
+        located: l.as_ref(),
+        rtt: h.rtts.iter().copied().filter(|&r| r != diag::LOST).min(),
+    }).collect();
+    app.map_view.update_cables(&cable_hops);
     let m = Rect::new(r.x + 10, r.y + 42, r.w - 20, r.h - 50);
     let t = app.ui.t;
     if geo::loading() && geo::WORLD.lock().is_none() {
@@ -625,7 +649,7 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
     // Back to the automatic camera after dragging or zooming.
     if app.map_view.camera.manual() {
         let w = Fb::text_w("Zentrieren", 12, FONT_BOLD) + 26;
-        ui::chip(&mut app.ui, m.right() - w - 6, m.bottom() - 50, "Zentrieren", false, Act::MapReset, true);
+        ui::chip(&mut app.ui, m.right() - w - 6, m.bottom() - 50 - if hops.is_empty() { 0 } else { 18 }, "Zentrieren", false, Act::MapReset, true);
     }
     // Markers: click marks the stop's hops everywhere.
     let marks = app.map_view.marks.clone();
@@ -634,10 +658,17 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
         let range = if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) };
         app.ui.hit(Rect::new(x as i32 - 12, y as i32 - 12, 24, 24), Act::TraceSelect(range.0, range.1));
     }
-    if let Some(k) = app.map_view.hover {
+    if app.map_view.cable_legend_hover {
+        *tip = Tip::Cable(None);
+    } else if let Some(k) = app.map_view.hover {
         *tip = Tip::Stop(k);
         if let Some(s) = stops.get(k) {
             app.trace_hover = Some(if s.origin { (0, 0) } else { (s.first_ttl, s.last_ttl) });
+        }
+    } else if let Some(i) = app.map_view.cable_hover {
+        *tip = Tip::Cable(Some(i));
+        if let Some(c) = app.map_view.cables.get(i) {
+            app.trace_hover = Some((c.from_ttl, c.to_ttl));
         }
     }
     stops

@@ -43,6 +43,7 @@ mod geo_city;
 mod wan;
 mod wan_rules;
 mod map_camera;
+mod sea_cables;
 mod worldmap;
 mod graph;
 mod graph_routes;
