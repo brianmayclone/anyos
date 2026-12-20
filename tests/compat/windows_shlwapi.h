@@ -41,6 +41,11 @@ static __declspec(noinline) int test_disk_stream(u32 lib) {
 }
 static int test_shlwapi(void) {
     u32 lib = LoadLibraryExA("sHlWaPi", 0, 0x800);
+    int (__stdcall *cmp)(const uint16_t *, const uint16_t *) = GetProcAddress(lib, "StrCmpIW");
+    int (__stdcall *wide)(const uint16_t *, const uint16_t *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "lstrcmpW");
+    if (!wide || wide(0, 0) || wide(0, L"") >= 0 || wide(L"", 0) <= 0 || wide(L"Z", L"a") <= 0) return 0;
+    if (!cmp || cmp(L"/Install", L"/INSTALL") || cmp(L"größe", L"GRÖßE") ||
+        cmp(L"one", L"OneMore") >= 0 || cmp(L"two", L"one") <= 0) return 0;
     void *qi = GetProcAddress(lib, "QISearch");
     if (!lib || !qi || GetProcAddress(lib, (const char *)219) != qi ||
         GetProcAddress(lib, (const char *)218) || GetLastError() != 127)

@@ -204,6 +204,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    above_normal: bool,
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     created_filetime: u64,
@@ -236,8 +237,9 @@ struct WxeProcessState {
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
-pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool) {
+pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, above_normal: bool) {
     if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.above_normal = above_normal;
         process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
     }
@@ -261,6 +263,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        above_normal: false,
         pe32_imports: init.pe32_imports,
         identity: None,
         created_filetime,
@@ -595,6 +598,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             // TID zero is reserved for capability discovery by SetInformationJobObject.
             if a1 == 0 { return 2; }
             return crate::task::scheduler::terminate_windows_child(a1 as u32, a2 as u32) as u64;
+        }
+        #[cfg(target_arch = "x86_64")]
+        // WxePollChild operation 2 queries the current process class. Zero
+        // is never a child id, so this cannot detach or reap a child.
+        0x02a0 if a1 == 0 && a3 == 2 => {
+            return if priority_boost(current_process_pd()) != 0 { 0x8000 } else { 0x20 };
         }
         #[cfg(target_arch = "x86_64")]
         0x02a0 | 0x02db => {
@@ -2091,6 +2100,10 @@ fn nt_query_information_thread(
     }
 }
 
+fn priority_boost(pd: Option<u64>) -> u8 {
+    if WXE_PROCESSES.lock().iter().any(|p| Some(p.pd) == pd && p.above_normal) { 2 } else { 0 }
+}
+
 fn write_process_basic_info(ptr: u64, len: u64) -> u32 {
     if len < 48 || !crate::syscall::handlers::helpers::is_user_range_accessible(ptr, 48) {
         return STATUS_ACCESS_VIOLATION;
@@ -2099,12 +2112,13 @@ fn write_process_basic_info(ptr: u64, len: u64) -> u32 {
     let parent = crate::task::scheduler::current_parent_tid() as u64;
     use crate::task::scheduler::affinity::{access, Target};
     let mask = access(Target::Process, None).unwrap_or(0);
+    let priority = 8 + priority_boost(current_process_pd()) as i32;
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
         write_u64_raw(ptr, 8, current_process_peb_base());
         write_u64_raw(ptr, 16, mask);
-        write_i32_raw(ptr, 24, 8); // Base priority
+        write_i32_raw(ptr, 24, priority);
         write_u32_raw(ptr, 28, 0);
         write_u64_raw(ptr, 32, tid);
         write_u64_raw(ptr, 40, parent);
@@ -2119,6 +2133,7 @@ fn write_thread_basic_info(ptr: u64, len: u64) -> u32 {
     let tid = crate::task::scheduler::current_tid() as u64;
     use crate::task::scheduler::affinity::{access, Target};
     let mask = access(Target::Thread, None).unwrap_or(0);
+    let priority = 8 + priority_boost(current_process_pd()) as i32;
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
@@ -2126,8 +2141,8 @@ fn write_thread_basic_info(ptr: u64, len: u64) -> u32 {
         write_u64_raw(ptr, 16, tid);
         write_u64_raw(ptr, 24, tid);
         write_u64_raw(ptr, 32, mask);
-        write_i32_raw(ptr, 40, 8);
-        write_i32_raw(ptr, 44, 8);
+        write_i32_raw(ptr, 40, priority);
+        write_i32_raw(ptr, 44, priority);
     }
     STATUS_SUCCESS
 }
@@ -2322,8 +2337,8 @@ fn child_environment(mut ptr: u64) -> Option<Vec<String>> {
 fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     use crate::task::{loader, scheduler};
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
-    // and a Unicode environment in a fixed-width options array.
-    if mode & !7 != 0 {
+    // and a Unicode environment. Bit 3 requests the above-normal class.
+    if mode & !15 != 0 {
         return 0;
     }
     let wide = mode & 1 != 0;
@@ -2387,7 +2402,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
             };
             Some(files)
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment)
+        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);

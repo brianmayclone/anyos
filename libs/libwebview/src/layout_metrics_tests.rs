@@ -1571,3 +1571,72 @@ fn body_recolor_updates_the_entire_viewport_beyond_short_content() {
     page.execute_js(&["document.body.style.backgroundColor = '#b97a4e'".into()]);
     assert_eq!(page.bg_color_cached, 0xffb97a4e);
 }
+
+#[test]
+fn row_flex_shrink_redistributes_space_after_minimum() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} header {display:flex; padding:0 16px}
+        #start {display:flex} #start span {width:169px; height:56px}
+        #center {flex:0 1 732px; min-width:0}
+        #end {flex:0 0 auto; min-width:225px}
+        </style><body><header><div id="start"><span></span></div>
+        <div id="center"></div><div id="end"></div></header></body>"#,
+    );
+    assert_eq!(rect(&view, "start").2, 169);
+    assert_eq!(rect(&view, "center").2, 474);
+    assert_eq!(rect(&view, "end").0, 659);
+}
+
+#[test]
+fn stretched_row_item_resolves_percentage_height_children() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} header {display:flex; height:40px}
+        #wrapper {width:100%} #container {display:flex; height:100%}
+        #content {height:24px}
+        </style><body><header><div id="wrapper"><div id="container">
+        <div id="content">A</div></div></div></header></body>"#,
+    );
+    assert_eq!(rect(&view, "wrapper").3, 40);
+    assert_eq!(rect(&view, "container").3, 40);
+    assert_eq!(rect(&view, "content").3, 24);
+}
+
+#[test]
+fn row_flex_shrink_freezes_successive_minima_with_gaps() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} header {display:flex; width:230px; gap:10px}
+        header div {flex:0 1 100px}
+        #first {min-width:100px} #second {min-width:60px}
+        </style><body><header><div id="first"></div><div id="second"></div>
+        <div id="last"></div></header></body>"#,
+    );
+    assert_eq!(rect(&view, "first").2, 100);
+    assert_eq!(rect(&view, "second").2, 60);
+    assert_eq!(rect(&view, "last").2, 50);
+    assert_eq!(rect(&view, "last").0, 180);
+}
+
+#[test]
+fn centered_flex_column_heading_uses_fit_width_for_line_alignment() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(
+        r#"<style>
+        body {margin:0} section {display:flex; width:616px; flex-direction:column;
+            align-items:center; text-align:center}
+        #fixed {width:180px} #stretch {align-self:stretch}
+        </style><body><section><h2 id="title"><span>Heading</span></h2>
+        <div id="fixed">Fixed</div><div id="stretch">Wide</div></section></body>"#,
+    );
+    for text in ["Heading", "Fixed", "Wide"] {
+        let (x, _, w, _) = text_rect(view.layout_root_ref().unwrap(), text).unwrap();
+        assert!((x + w / 2 - 308).abs() <= 1, "{text}: x={x}, w={w}");
+    }
+    assert_eq!(rect(&view, "fixed").2, 180);
+    assert_eq!(rect(&view, "stretch").2, 616);
+}

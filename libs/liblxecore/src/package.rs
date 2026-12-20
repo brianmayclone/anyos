@@ -149,6 +149,7 @@ pub(crate) struct InstallProgress<'a> {
     overall_done: u32,
     overall_total: u32,
     cached_index: bool,
+    pub(crate) space_error: Option<String>,
     overall_unit: &'static str,
     package_name: String,
     package_version: String,
@@ -165,6 +166,7 @@ impl<'a> InstallProgress<'a> {
             overall_done: 0,
             overall_total,
             cached_index: false,
+            space_error: None,
             overall_unit,
             package_name: String::from("preparing"),
             package_version: String::new(),
@@ -359,9 +361,16 @@ pub(crate) fn prepare_bootstrap_plan(
             if !packages.is_empty() {
                 println!("lxe apt: fetching {} bootstrap archives", packages.len());
             }
-            if prefetch_install_plan(config, packages, progress) {
+            let archives = archive_plan(config, packages.iter(), progress);
+            if !archives.check_space(config, rootfs, progress) {
+                return None;
+            }
+            if prefetch_install_plan(config, &archives.missing, progress) {
                 return plan;
             }
+        }
+        if progress.space_error.is_some() {
+            return None;
         }
         if refreshed || !progress.cached_index {
             return plan; // The installer can still download archives serially.
@@ -369,6 +378,9 @@ pub(crate) fn prepare_bootstrap_plan(
         refreshed = true;
         println!("lxe apt: refreshing index after incomplete bootstrap plan or download");
         if !refresh_apt_index(config, progress) {
+            if progress.space_error.is_some() {
+                return None;
+            }
             return plan;
         }
     }
@@ -460,21 +472,16 @@ pub(crate) fn resolve_install_plan(
 
 pub(crate) fn prefetch_install_plan(
     config: &LxeConfig,
-    plan: &[PackageInfo],
+    missing: &[PackageInfo],
     progress: &mut InstallProgress,
 ) -> bool {
-    if plan.is_empty() {
-        return true;
-    }
-
-    let missing = missing_cached_packages(config, plan, progress);
     if missing.is_empty() {
         progress.phase("apt fetch", "0 B of archives needed");
         return true;
     }
 
     progress.archives_cached(0, missing.len());
-    let needed = total_package_size(&missing);
+    let needed = total_package_size(missing);
     progress.phase(
         "apt fetch",
         &alloc::format!("{} of archives needed", format_bytes(needed)),
@@ -496,7 +503,7 @@ pub(crate) fn prefetch_install_plan(
         return true;
     }
 
-    prefetch_packages_with_wget(config, &missing, progress)
+    prefetch_packages_with_wget(config, missing, progress)
 }
 
 pub(crate) fn install_resolved_plan(
@@ -513,10 +520,7 @@ pub(crate) fn install_resolved_plan(
         }
 
         let deb_path = package_deb_path(config, info);
-        if fs::stat(&deb_path, &mut [0u32; 7]) == 0 && !verify_package_file(info, &deb_path) {
-            let _ = fs::unlink(&deb_path);
-        }
-        if fs::stat(&deb_path, &mut [0u32; 7]) != 0 {
+        if fs::stat(&deb_path, &mut [0u32; 7]) != 0 || !verify_package_file(info, &deb_path) {
             let url = alloc::format!("{}/{}", config.apt_base, info.filename);
             ensure_dir_recursive(&config.cache);
             if !download_verified_package(config, info, &url, &deb_path, progress) {
@@ -604,6 +608,10 @@ fn install_package_inner(
     for dep_group in parse_depends(&info.pre_depends) {
         if !install_dependency_group(config, &dep_group, rootfs, depth + 1, pending, progress) {
             progress.finish();
+            if progress.space_error.is_some() {
+                pending.pop();
+                return false;
+            }
             println!("lxe apt: dependency for '{}' not satisfied", info.package);
             pending.pop();
             return false;
@@ -612,6 +620,10 @@ fn install_package_inner(
     for dep_group in parse_depends(&info.depends) {
         if !install_dependency_group(config, &dep_group, rootfs, depth + 1, pending, progress) {
             progress.finish();
+            if progress.space_error.is_some() {
+                pending.pop();
+                return false;
+            }
             println!("lxe apt: dependency for '{}' not satisfied", info.package);
             pending.pop();
             return false;
@@ -619,10 +631,7 @@ fn install_package_inner(
     }
 
     let deb_path = package_deb_path(config, &info);
-    if fs::stat(&deb_path, &mut [0u32; 7]) == 0 && !verify_package_file(&info, &deb_path) {
-        let _ = fs::unlink(&deb_path);
-    }
-    if fs::stat(&deb_path, &mut [0u32; 7]) != 0 {
+    if fs::stat(&deb_path, &mut [0u32; 7]) != 0 || !verify_package_file(&info, &deb_path) {
         let url = alloc::format!("{}/{}", config.apt_base, info.filename);
         ensure_dir_recursive(&config.cache);
         if !download_verified_package(config, &info, &url, &deb_path, progress) {
@@ -650,6 +659,9 @@ fn install_dependency_group(
     for dep in alternatives {
         if install_package_inner(config, dep, rootfs, depth, pending, progress) {
             return true;
+        }
+        if progress.space_error.is_some() {
+            return false;
         }
     }
     if !alternatives.is_empty() {
@@ -728,6 +740,10 @@ fn resolve_package_plan_inner(
             progress,
         ) {
             progress.finish();
+            if progress.space_error.is_some() {
+                pending.pop();
+                return false;
+            }
             println!("lxe apt: dependency for '{}' not satisfied", info.package);
             pending.pop();
             return false;
@@ -745,6 +761,10 @@ fn resolve_package_plan_inner(
             progress,
         ) {
             progress.finish();
+            if progress.space_error.is_some() {
+                pending.pop();
+                return false;
+            }
             println!("lxe apt: dependency for '{}' not satisfied", info.package);
             pending.pop();
             return false;
@@ -799,42 +819,107 @@ fn plan_contains(plan: &[PackageInfo], pkg: &str) -> bool {
     plan.iter().any(|info| info.package == pkg)
 }
 
-fn missing_cached_packages(
+#[derive(Default)]
+pub(crate) struct ArchivePlan {
+    pub missing: Vec<PackageInfo>,
+    pub download: crate::model::Estimate,
+    pub cached: crate::model::Estimate,
+    pub installed: crate::model::Estimate,
+}
+
+fn mount_list() -> Option<String> {
+    let mut list = alloc::vec![0; 16384];
+    let count = fs::list_mounts(&mut list) as usize;
+    if count > list.len() {
+        return None;
+    }
+    list.truncate(count);
+    String::from_utf8(list).ok()
+}
+
+impl InstallProgress<'_> {
+    fn insufficient_space(&mut self, mount: &str, path: &str, needed: usize) -> bool {
+        if self.space_error.is_some() {
+            return true;
+        }
+        let Some(stats) = fs::statfs(mount) else { return false };
+        if needed as u64 <= stats.free_bytes {
+            return false;
+        }
+        let reason = alloc::format!(
+            "Not enough disk space on {}. Need at least {}, {} free. Target: {}",
+            mount, format_bytes(needed), format_bytes(stats.free_bytes as usize), path
+        );
+        self.finish();
+        // Bypass the keyword classifier so the Store gets one ERROR prefix.
+        anyos_std::println!("[ERROR]\tlxe apt: {}", reason);
+        self.space_error = Some(reason);
+        true
+    }
+
+    // Only probe after I/O errors, before removing partial files frees space.
+    fn write_blocked(&mut self, path: &str, remaining: usize) -> bool {
+        if self.space_error.is_some() {
+            return true;
+        }
+        let Some(list) = mount_list() else { return false };
+        let Some(mount) = crate::model::mount_for(&list, path) else { return false };
+        self.insufficient_space(mount, path, remaining.max(1))
+    }
+}
+
+impl ArchivePlan {
+    pub fn check_space(&self, config: &LxeConfig, rootfs: &str, progress: &mut InstallProgress) -> bool {
+        let list = mount_list();
+        let Some(mounts) = list.as_deref() else { return true };
+        let cache = crate::model::mount_for(mounts, &config.cache);
+        let root = crate::model::mount_for(mounts, rootfs);
+        let download = self.download.known;
+        let install = self.installed.known;
+        let requirements = if cache == root {
+            [(root, install.saturating_add(download)), (None, 0)]
+        } else {
+            [(root, install), (cache, download)]
+        };
+        for (mount, needed) in requirements {
+            let Some(path) = mount else { continue };
+            if progress.insufficient_space(path, path, needed) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Read-only until the user confirms. The same list drives prefetch.
+pub(crate) fn archive_plan<'a>(
     config: &LxeConfig,
-    plan: &[PackageInfo],
+    plan: impl ExactSizeIterator<Item = &'a PackageInfo>,
     progress: &mut InstallProgress,
-) -> Vec<PackageInfo> {
-    progress.phase(
-        "apt cache",
-        &alloc::format!("checking {} package archives", plan.len()),
-    );
-    let mut missing = Vec::new();
-    let mut checked = 0usize;
+) -> ArchivePlan {
+    let count = plan.len();
+    progress.phase("apt cache", &alloc::format!("checking {} package archives", count));
+    let mut result = ArchivePlan::default();
     let mut last_status_ms = sys::uptime_ms();
-    for info in plan {
-        checked += 1;
+    for (i, info) in plan.enumerate() {
         let now = sys::uptime_ms();
-        if checked == 1 || checked == plan.len() || now.wrapping_sub(last_status_ms) >= 1500 {
-            println!(
-                "lxe apt: Checking package cache... {}/{}",
-                checked,
-                plan.len()
-            );
+        if now.wrapping_sub(last_status_ms) >= 1500 {
+            println!("lxe apt: Checking package cache... {}/{}", i + 1, count);
             last_status_ms = now;
         }
-        let deb_path = package_deb_path(config, info);
-        if cached_package_quick_ok(info, &deb_path) {
-            continue;
+        result.installed.add(info.installed_bytes);
+        let path = package_deb_path(config, info);
+        let size = (info.size != 0).then_some(info.size);
+        if cached_package_quick_ok(info, &path) {
+            result.cached.add(size);
+        } else {
+            result.download.add(size);
+            result.missing.push(info.clone());
         }
-        let _ = fs::unlink(&deb_path);
-        missing.push(info.clone());
     }
-    println!(
-        "lxe apt: Checking package cache... Done ({} cached, {} to download)",
-        plan.len().saturating_sub(missing.len()),
-        missing.len()
-    );
-    missing
+    println!("lxe apt: Checking package cache... Done ({} cached, {} to download)",
+        count - result.missing.len(), result.missing.len());
+    result
 }
 
 fn cached_package_quick_ok(info: &PackageInfo, path: &str) -> bool {
@@ -857,11 +942,11 @@ fn total_package_size(packages: &[PackageInfo]) -> usize {
 
 pub(crate) fn format_bytes(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
-        let mib10 = bytes.saturating_mul(10) / (1024 * 1024);
+        let mib10 = (bytes as u128 * 10) / (1024 * 1024);
         return alloc::format!("{}.{} MiB", mib10 / 10, mib10 % 10);
     }
     if bytes >= 1024 {
-        let kib10 = bytes.saturating_mul(10) / 1024;
+        let kib10 = (bytes as u128 * 10) / 1024;
         return alloc::format!("{}.{} KiB", kib10 / 10, kib10 % 10);
     }
     alloc::format!("{} B", bytes)
@@ -952,7 +1037,13 @@ fn prefetch_packages_with_wget(
                 continue;
             }
 
+            let remaining = job.info.size.saturating_sub(file_size(&job.temp) as usize);
+            let blocked = progress.write_blocked(&job.temp, remaining);
             let _ = fs::unlink(&job.temp);
+            if blocked {
+                failed = true;
+                continue;
+            }
             if job.attempt < config.download_attempts {
                 job.attempt += 1;
                 if let Some(retry) = start_prefetch_job(config, job.info, job.slot, job.attempt) {
@@ -1057,7 +1148,6 @@ fn finish_prefetch_job(job: &PrefetchJob, status: u32) -> bool {
     if !verify_package_file(&job.info, &job.temp) {
         return false;
     }
-    let _ = fs::unlink(&job.dest);
     if fs::rename(&job.temp, &job.dest) != 0 {
         println!(
             "lxe apt: cannot move downloaded package into cache: {}",
@@ -1083,8 +1173,9 @@ fn download_verified_package(
     dest: &str,
     progress: &mut InstallProgress,
 ) -> bool {
+    let temp = alloc::format!("{}/.part-{}-serial", config.cache, process::getpid());
     for attempt in 1..=config.download_attempts {
-        let _ = fs::unlink(dest);
+        let _ = fs::unlink(&temp);
         progress.phase(
             "apt fetch",
             &alloc::format!(
@@ -1106,16 +1197,26 @@ fn download_verified_package(
             );
         }
         progress.finish();
-        if !download_url(config, url, dest, progress) {
+        if !download_url(config, url, &temp, progress) {
+            let _ = fs::unlink(&temp);
+            if progress.space_error.is_some() {
+                return false;
+            }
             progress.finish();
             println!("lxe apt: download failed: {}", url);
             return false;
         }
         progress.phase("deb verify", &info.package);
-        if verify_package_file(info, dest) {
-            return true;
+        if verify_package_file(info, &temp) {
+            if fs::rename(&temp, dest) == 0 {
+                return true;
+            }
+            let _ = fs::unlink(&temp);
+            println!("lxe apt: cannot publish archive {}", dest);
+            progress.write_blocked(dest, 1);
+            return false;
         }
-        let _ = fs::unlink(dest);
+        let _ = fs::unlink(&temp);
         if attempt < config.download_attempts {
             progress.finish();
             println!(
@@ -1222,6 +1323,10 @@ fn refresh_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool
         }
         progress.finish();
         if !download_url(config, &url, &packages_gz, progress) {
+            if progress.space_error.is_some() {
+                let _ = fs::unlink(&packages_txt);
+                return false;
+            }
             progress.finish();
             println!("lxe apt: failed to download {}", url);
             continue;
@@ -1243,6 +1348,10 @@ fn refresh_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool
                 downloaded
             );
             if !copy_file(&packages_gz, &packages_txt) {
+                if progress.write_blocked(&packages_txt, downloaded as usize) {
+                    let _ = fs::unlink(&packages_txt);
+                    return false;
+                }
                 progress.finish();
                 println!("lxe apt: cannot store uncompressed package index");
                 continue;
@@ -1267,6 +1376,10 @@ fn refresh_apt_index(config: &LxeConfig, progress: &mut InstallProgress) -> bool
                 continue;
             };
             if !write_bytes_atomic(&packages_txt, &decompressed) {
+                if progress.write_blocked(&packages_txt, decompressed.len()) {
+                    let _ = fs::unlink(&packages_txt);
+                    return false;
+                }
                 progress.finish();
                 println!("lxe apt: cannot store decompressed package index");
                 continue;
@@ -1475,6 +1588,8 @@ fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Opti
         package,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
+        installed_bytes: field_value(para, b"Installed-Size")
+            .as_deref().and_then(crate::model::installed_bytes),
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),
@@ -1494,6 +1609,8 @@ fn package_info_from_para_any(config: &LxeConfig, para: &[u8]) -> Option<Package
         package,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
+        installed_bytes: field_value(para, b"Installed-Size")
+            .as_deref().and_then(crate::model::installed_bytes),
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),
@@ -1803,6 +1920,9 @@ pub(crate) fn install_deb(
                 progress.package_file(i + 1, files);
             } else {
                 progress.finish();
+                if progress.write_blocked(&dest, reader.entry_size(i) as usize) {
+                    return false;
+                }
                 println!("lxe pkg: failed to extract {}", rel);
                 complete = false;
             }
@@ -2715,6 +2835,9 @@ pub(crate) fn download_url(config: &LxeConfig, url: &str, dest: &str, progress: 
         return true;
     }
 
+    if progress.space_error.is_some() {
+        return false;
+    }
     if !path_exists(&config.wget) {
         println!(
             "lxe download: wget not found at {}; no fallback available",
@@ -2756,6 +2879,9 @@ fn download_url_with_libhttp(
                 status,
                 libhttp_client::last_error()
             );
+            if progress.write_blocked(dest, 1) {
+                return false;
+            }
             if is_permanent_http_status(status) {
                 break;
             }
@@ -2820,6 +2946,9 @@ fn download_url_with_wget(
             continue;
         }
         if code != 0 {
+            if progress.write_blocked(dest, 1) {
+                return false;
+            }
             last_error = alloc::format!("wget exited with status {}", code);
             if code == 8 {
                 permanent_http_error = true;

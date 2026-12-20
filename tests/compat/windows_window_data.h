@@ -298,6 +298,41 @@ static int test_dialog_messages(uintptr_t user, uintptr_t h, int visible) {
 }
 
 #include "windows_properties.h"
+typedef struct WindowStoreProbe {
+    void *unknown[2];
+    unsigned (*release)(void *);
+    unsigned (*count)(void *, unsigned *);
+    unsigned (*at)(void *, unsigned, void *);
+    unsigned (*get)(void *, const void *, void *);
+    unsigned (*set)(void *, const void *, const void *);
+    unsigned (*commit)(void *);
+} WindowStoreProbe;
+
+static WindowStoreProbe **test_window_store(uintptr_t hwnd) {
+    static const unsigned iid[] = {0x886d8eeb, 0x44468cf2, 0xbacd028d, 0x99cfbd1d};
+    static const unsigned key[] = {23, 45, 67, 89, 11};
+    unsigned (*open)(uintptr_t, const void *, void *) =
+        GetProcAddress(LoadLibraryA("shell32.dll"), "SHGetPropertyStoreForWindow");
+    unsigned (*clear)(void *) = GetProcAddress(LoadLibraryA("ole32.dll"), "PropVariantClear");
+    WindowStoreProbe **a = (void *)1, **b;
+    unsigned n = 0xff, item[5];
+    uint16_t text[] = {0x00dc, 'i', 0};
+    uint64_t value[3] = {31, (uintptr_t)text, 0}, read[3];
+    static const uint64_t empty[3] = {0};
+    if (!open || !clear || !open(0, iid, &a) || a || open(hwnd, iid, &a) ||
+        !a || (*a)->count(a, &n) || n || (*a)->set(a, key, value) || (*a)->commit(a))
+        ExitProcess(3530);
+    (*a)->release(a);
+    text[0] = 0;
+    if (open(hwnd, iid, &b) || !b || (*b)->count(b, &n) || n != 1 ||
+        (*b)->at(b, 0, item) || item[4] != key[4] || (*b)->get(b, key, read) ||
+        read[0] != 31 || !read[1] || *(uint16_t *)read[1] != 0x00dc || clear(read) ||
+        (*b)->set(b, key, empty) || (*b)->count(b, &n) || n ||
+        (*b)->get(b, key, read) || read[0])
+        ExitProcess(3531);
+    return b;
+}
+
 static int test_window_data(int visible) {
     uintptr_t user = LoadLibraryA("user32.dll");
     read_field = GetProcAddress(user, "GetWindowLongPtrW");
@@ -310,6 +345,8 @@ static int test_window_data(int visible) {
         return 0;
     uintptr_t (*foreground)(void) = GetProcAddress(user, "GetForegroundWindow");
     uintptr_t (*active)(void) = GetProcAddress(user, "GetActiveWindow");
+    uintptr_t (*shell)(void) = GetProcAddress(user, "GetShellWindow");
+    if (!shell || shell()) ExitProcess(3540);
     short (*key_state)(int) = GetProcAddress(user, "GetAsyncKeyState");
     unsigned (*double_click)(void) = GetProcAddress(user, "GetDoubleClickTime");
     if (!foreground || !active || active() || !key_state || !double_click || !double_click() ||
@@ -331,6 +368,7 @@ static int test_window_data(int visible) {
     for (unsigned i = 0; i < 2; ++i) {
         data_events = 0;
         uintptr_t h = CreateWindowExW(0, atom, L"Window data", style, 0, 0, 250, 140, parent, 0, 0, NULL);
+        WindowStoreProbe **store = test_window_store(h);
         if (!visible && !i) test_modal_input(user, h);
         if (!test_power_notifications(user, h)) ExitProcess(3310);
         uintptr_t (*root)(uintptr_t, unsigned) = GetProcAddress(user, "GetAncestor");
@@ -402,6 +440,7 @@ static int test_window_data(int visible) {
             !DestroyWindow(h) || foreground() || data_events != 15 || valid_window(h) || find(atom, 0) ||
             read_field(h, -21) || GetLastError() != 1400)
             return 0;
+        if ((*store)->release(store)) ExitProcess(3532);
         // A destroyed top-level window must not terminate the UI thread.
         if (PeekMessageW(&msg, 0, 0x12, 0x12, 1))
             return 0;

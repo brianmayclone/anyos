@@ -687,3 +687,5 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     }
     fatal_record(status, rethrow && old ? old : record, stage);
 }
+
+#include "dbghelp.h"

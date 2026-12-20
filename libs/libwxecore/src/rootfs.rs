@@ -121,6 +121,8 @@ ncrypt.dll
 wsock32.dll
 imagehlp.dll
 mswsock.dll
+dbghelp.dll
+dhcpcsvc.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -354,6 +356,7 @@ ntdll.dll!RtlCaptureContext=forward:wxegdi.dll!RtlCaptureContext
 ntdll.dll!RtlCaptureStackBackTrace=forward:wxegdi.dll!RtlCaptureStackBackTrace
 ntdll.dll!RtlPcToFileHeader=forward:wxegdi.dll!RtlPcToFileHeader
 ntdll.dll!NtTerminateProcess=nt:0x0001
+ntdll.dll!RtlDllShutdownInProgress=forward:wxegdi.dll!RtlDllShutdownInProgress
 ntdll.dll!ZwTerminateProcess=nt:0x0001
 ntdll.dll!NtTerminateThread=nt:0x0002
 ntdll.dll!ZwTerminateThread=nt:0x0002
@@ -1250,6 +1253,7 @@ shell32.dll!Shell_NotifyIconA=forward:wxegdi.dll!Shell_NotifyIconA
 shell32.dll!SHCreateItemFromIDList=forward:wxegdi.dll!SHCreateItemFromIDList
 shell32.dll!SHCreateItemFromParsingName=forward:wxegdi.dll!SHCreateItemFromParsingName
 shell32.dll!SHGetPropertyStoreFromParsingName=forward:wxegdi.dll!SHGetPropertyStoreFromParsingName
+shell32.dll!SHGetPropertyStoreForWindow=forward:wxegdi.dll!SHGetPropertyStoreForWindow
 shell32.dll!SHBindToParent=forward:wxegdi.dll!SHBindToParent
 shell32.dll!SHGetDesktopFolder=forward:wxegdi.dll!SHGetDesktopFolder
 shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName
@@ -1657,7 +1661,7 @@ kernelbase.dll!CompareStringA=forward:wxegdi.dll!CompareStringA
 kernelbase.dll!lstrcmpiA=forward:wxegdi.dll!lstrcmpiA
 kernelbase.dll!lstrcmpiW=forward:wxegdi.dll!lstrcmpiW
 kernelbase.dll!lstrcmpA=forward:wxegdi.dll!lstrcmpA
-kernelbase.dll!lstrcmpW=win32:text:compare-w
+kernelbase.dll!lstrcmpW=forward:wxegdi.dll!lstrcmpW
 kernelbase.dll!GetFileSizeEx=win32:file:size-ex
 kernelbase.dll!SetFilePointer=win32:file:pointer
 kernelbase.dll!SetFilePointerEx=win32:file:pointer-ex
@@ -1807,6 +1811,20 @@ ncrypt.dll!NCryptFreeObject=forward:wxegdi.dll!NCryptFreeObject
 ncrypt.dll!NCryptFreeBuffer=forward:wxegdi.dll!NCryptFreeBuffer
 mswsock.dll!AcceptEx=forward:ws2_32.dll!WxeAcceptEx
 mswsock.dll!GetAcceptExSockaddrs=forward:ws2_32.dll!WxeGetAcceptExSockaddrs
+dbghelp.dll!SymInitialize=forward:wxegdi.dll!SymInitialize
+dbghelp.dll!SymSetOptions=forward:wxegdi.dll!SymSetOptions
+dbghelp.dll!SymGetOptions=forward:wxegdi.dll!SymGetOptions
+dbghelp.dll!SymCleanup=forward:wxegdi.dll!SymCleanup
+dbghelp.dll!SymGetModuleBase64=forward:wxegdi.dll!SymGetModuleBase64
+dbghelp.dll!SymFromAddr=forward:wxegdi.dll!SymFromAddr
+dbghelp.dll!SymFunctionTableAccess64=forward:wxegdi.dll!SymFunctionTableAccess64
+dbghelp.dll!SymGetSearchPathW=forward:wxegdi.dll!SymGetSearchPathW
+dbghelp.dll!SymSetSearchPathW=forward:wxegdi.dll!SymSetSearchPathW
+dbghelp.dll!SymGetLineFromAddr64=forward:wxegdi.dll!SymGetLineFromAddr64
+dbghelp.dll!StackWalk64=forward:wxegdi.dll!StackWalk64
+dhcpcsvc.dll!DhcpCApiInitialize=forward:wxegdi.dll!DhcpCApiInitialize
+dhcpcsvc.dll!DhcpCApiCleanup=forward:wxegdi.dll!DhcpCApiCleanup
+dhcpcsvc.dll!DhcpRequestParams=forward:wxegdi.dll!DhcpRequestParams
 imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid
@@ -2573,6 +2591,7 @@ user32.dll!GetClipboardFormatNameW=wxe-ui:clipboard:name-w
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
 user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w
 user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
+user32.dll!GetShellWindow=forward:wxegdi.dll!GetShellWindow
 user32.dll!GetProcessWindowStation=forward:wxegdi.dll!GetProcessWindowStation
 user32.dll!GetUserObjectInformationW=forward:wxegdi.dll!GetUserObjectInformationW
 user32.dll!GetUserObjectInformationA=forward:wxegdi.dll!GetUserObjectInformationA
@@ -2654,6 +2673,7 @@ comdlg32.dll!GetOpenFileNameW=anyui:dialog:open-file-w
 comdlg32.dll!GetSaveFileNameW=anyui:dialog:save-file-w
 comdlg32.dll!CommDlgExtendedError=anyui:dialog:error
 shlwapi.dll!QISearch=forward:wxegdi.dll!QISearch
+shlwapi.dll!StrCmpIW=forward:wxegdi.dll!lstrcmpiW
 shlwapi.dll!SHCreateStreamOnFileEx=forward:wxegdi.dll!SHCreateStreamOnFileEx
 shlwapi.dll!PathBuildRootW=forward:wxegdi.dll!PathBuildRootW
 shlwapi.dll!PathGetDriveNumberW=forward:wxegdi.dll!PathGetDriveNumberW
@@ -2822,6 +2842,7 @@ user32.dll!GetDpiForWindow=anyui:profile:window-dpi
 user32.dll!SetProcessDPIAware=anyui:profile:set-dpi-aware
 user32.dll!SetProcessDpiAwarenessContext=anyui:profile:set-dpi-context
 shcore.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
+shcore.dll!SetProcessDpiAwareness=forward:wxegdi.dll!SetProcessDpiAwareness
 shcore.dll!GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
 shcore.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 shcore.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
@@ -2836,6 +2857,7 @@ api-ms-win-shcore-obsolete-l1-1-0.dll!CommandLineToArgvW=forward:shell32.dll!Com
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
 api-ms-win-shcore-scaling-l1-1-1.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
+api-ms-win-shcore-scaling-l1-1-1.dll!SetProcessDpiAwareness=forward:wxegdi.dll!SetProcessDpiAwareness
 api-ms-win-shcore-scaling-l1-1-1.dll!GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
 user32.dll!GetThreadDpiAwarenessContext=anyui:profile:thread-context
 user32.dll!SetThreadDpiAwarenessContext=anyui:profile:set-thread-context
@@ -3312,6 +3334,8 @@ const BASE_DLLS: &[&str] = &[
     "wsock32.dll",
     "imagehlp.dll",
     "mswsock.dll",
+    "dbghelp.dll",
+    "dhcpcsvc.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the

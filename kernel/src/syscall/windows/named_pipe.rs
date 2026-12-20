@@ -1,4 +1,4 @@
-//! Local Win64 message pipes. Only handles own endpoints. Registry and
+//! Local Win64 message and byte pipes. Only handles own endpoints. Registry and
 //! peer references are weak, so closing the last handle retires that end.
 use super::{
     handles::{self, Object},
@@ -35,6 +35,7 @@ pub(super) struct End {
     pid: u32,
     name: String,
     limit: u32,
+    byte_stream: bool,
     sizes: [u32; 2],
     timeout: u32,
     server: Option<Weak<End>>,
@@ -80,8 +81,9 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     if limit == 0 || limit > 255 {
         return Err(87);
     }
-    // Duplex, message read/write mode. No remote transport exists.
-    if flags & !0x4008_0000 != 3 || mode & !8 != 6 {
+    // Duplex byte streams or duplex message pipes in message-read mode.
+    // PIPE_REJECT_REMOTE_CLIENTS is implicit for all local endpoints.
+    if flags & !0x4008_0000 != 3 || !matches!(mode & !8, 0 | 6) {
         return Err(50);
     }
     let uid = current_thread_uid();
@@ -95,6 +97,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         pid,
         name: path,
         limit,
+        byte_stream: mode & !8 == 0,
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
         server: None,
@@ -117,7 +120,8 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
             // New instances require FILE_CREATE_PIPE_INSTANCE. A descriptor
             // may narrow the same-user namespace, never widen it.
             if !other.policy.permits_sync(uid, gid, logged_in, 4)
-                || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout {
+                || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout
+                || other.byte_stream != end.byte_stream {
                 return Err(5);
             }
             count += 1;
@@ -166,6 +170,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
                 pid,
                 name: String::new(),
                 limit: server.limit,
+                byte_stream: server.byte_stream,
                 sizes: server.sizes,
                 timeout: server.timeout,
                 server: Some(Arc::downgrade(&server)),
@@ -319,7 +324,15 @@ impl End {
             {
                 return Err(232);
             }
-            queue.push_back(copy_user_bytes(buffer, len as usize, MAX).ok_or(998u32)?);
+            let data = copy_user_bytes(buffer, len as usize, MAX).ok_or(998u32)?;
+            // A byte stream has one bounded, contiguous pending buffer. A
+            // rejected user copy must not consume or publish a partial write.
+            if let Some(stream) = queue.back_mut().filter(|_| server.byte_stream) {
+                stream.try_reserve(data.len()).map_err(|_| 8u32)?;
+                stream.extend_from_slice(&data);
+            } else {
+                queue.push_back(data);
+            }
             return Ok((len, false));
         }
         let queue = &mut ch.queue[side];
@@ -334,6 +347,6 @@ impl End {
         } else {
             queue.pop_front();
         }
-        Ok((n as u32, more))
+        Ok((n as u32, more && !server.byte_stream))
     }
 }

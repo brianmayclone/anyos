@@ -794,23 +794,30 @@ fn apt_install(
     }
 
     print_install_list(&new_packages);
-    let download: usize = new_packages.iter().map(|info| info.size).sum();
+    let archives = crate::package::archive_plan(config, new_packages.iter().copied(), &mut progress);
+    let describe = |estimate: &crate::model::Estimate| {
+        if estimate.incomplete { String::from("unknown") } else { format_bytes(estimate.known) }
+    };
     println!(
         "0 upgraded, {} newly installed, 0 to remove and 0 not upgraded.",
         new_packages.len()
     );
-    println!("Need to get {} of archives.", format_bytes(download));
-    println!(
-        "After this operation, {} of additional disk space will be used.",
-        format_bytes(download)
-    );
+    println!("Download: {}. Cached archives: {}.",
+        describe(&archives.download), describe(&archives.cached));
+    println!("Estimated additional installed size: {}.", describe(&archives.installed));
+    if !archives.check_space(config, &config.rootfs, &mut progress) {
+        return false;
+    }
 
     if !assume_yes && !confirm_continue() {
         println!("Abort.");
         return false;
     }
 
-    if !prefetch_install_plan(config, &plan, &mut progress) {
+    if !prefetch_install_plan(config, &archives.missing, &mut progress) {
+        if progress.space_error.is_some() {
+            return false;
+        }
         log_warn!("apt: parallel prefetch incomplete; falling back to on-demand downloads");
     }
     if !install_resolved_plan(config, &plan, &config.rootfs, &mut progress) {
@@ -921,13 +928,17 @@ fn bootstrap_rootfs(config: &LxeConfig, rootfs: &str, verbose: bool) -> bool {
             done = count_installed_bootstrap_packages(config, rootfs);
             progress.set_overall(done, config.bootstrap_seed.len() as u32);
             write_bootstrap_state(config, rootfs, "running", &failed);
-        } else {
+        } else if progress.space_error.is_none() {
             log_warn!("lxe init: planned install incomplete; falling back to recursive installer");
         }
-    } else {
+    } else if progress.space_error.is_none() {
         log_warn!("lxe init: could not build full download plan; falling back to serial resolver");
     }
 
+    if progress.space_error.is_some() {
+        write_bootstrap_state(config, rootfs, "incomplete", &failed);
+        return false;
+    }
     if !plan_installed {
         for pkg in &config.bootstrap_seed {
             if package_installed(config, pkg, rootfs) {
@@ -939,6 +950,10 @@ fn bootstrap_rootfs(config: &LxeConfig, rootfs: &str, verbose: bool) -> bool {
             log_ok!("lxe init: bootstrap installing missing seed '{}'", pkg);
             if install_package(config, pkg, rootfs, 0, &mut progress) {
                 done += 1;
+            } else if progress.space_error.is_some() {
+                failed.push(pkg.clone());
+                write_bootstrap_state(config, rootfs, "incomplete", &failed);
+                return false;
             } else {
                 progress.finish();
                 log_error!("lxe init: bootstrap seed '{}' failed", pkg);

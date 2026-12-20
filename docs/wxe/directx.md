@@ -95,3 +95,52 @@ child64.exe from the first build alongside hello.exe.
 The Steam installer exercises PE32 startup and window creation. Reaching an
 installer dialog alone gives no evidence of D3D draws, shader execution or a
 usable client login window.
+
+## Optional Win64 Direct3D 11 provider
+
+For static Win64 imports, a launcher can pass
+`WXE_D3D11_PROVIDER=application` in the child's environment. The loader
+then resolves `d3d11.dll` and `dxgi.dll` beside the executable and applies
+the usual application DLL read permission checks. Supply both libraries.
+Other imports retain the normal System32-first search. A qualified
+`C:\Windows\System32\dxgi.dll` request still selects the system module,
+which lets the Vulkan loader query the display without recursively
+entering the application's Vulkan-based DXGI provider.
+
+To check selection, put a matching optional Win64 provider pair and both
+test executables in `C:\game` in a private VM overlay. The test starts
+two children with the same executable and a different working directory,
+checks the selected modules with and without the option and looks up
+both system libraries by absolute path. It does not create a device.
+
+```sh
+src=tests/graphics/windows_d3d11_provider.c
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib "$src" \
+  -Wl,-e,mainCRTStartup -lkernel32 -o provider.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -DTEST_PROVIDER_CHILD "$src" \
+  -Wl,-e,mainCRTStartup -lkernel32 -ld3d11 -ldxgi -o provider-child.exe
+```
+
+Run `wxe run c:/game/provider.exe` and check for exit 0.
+
+### Hardware readback and release
+
+For the optional Direct3D GPU probe, use a private guest with Venus
+enabled. Put the matching Win64 Vulkan loader, `venus.json`, Venus ICD,
+and the `x64` pair from [DXVK 2.7.1](https://github.com/doitsujin/dxvk/releases/tag/v2.7.1)
+in `C:\game`. Leave the WXE System32 providers intact. The test selects
+the external libraries by absolute path inside its process and requests
+the adapter's real NVIDIA identifier when applicable.
+
+```sh
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib \
+  tests/graphics/windows_d3d11_venus.c -Wl,-e,mainCRTStartup \
+  -lkernel32 -o direct.exe
+```
+
+Run `wxe run c:/game/direct.exe`. Check the reported vendor and device,
+feature level `0000b100` (11.1), and `00000400` matching RGBA pixels.
+The probe copies a cleared render target to staging memory, maps every
+row using the returned pitch, and releases the context, device, adapter
+and factory. Expect exit 0. This verifies the optional Vulkan-backed
+provider independently of WXE's built-in offscreen D3D11 renderer.

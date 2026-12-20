@@ -222,6 +222,9 @@ fn install_missing_bootstrap_packages(
         plan_installed = install_resolved_plan(config, &plan, &config.rootfs, &mut progress);
     }
 
+    if let Some(reason) = progress.space_error.take() {
+        return Err(reason);
+    }
     if plan_installed {
         done = count_installed_bootstrap_packages(config);
         progress.set_overall(done, config.bootstrap_seed.len() as u32);
@@ -236,7 +239,9 @@ fn install_missing_bootstrap_packages(
             }
             if !install_package(config, package, &config.rootfs, 0, &mut progress) {
                 progress.finish();
-                return Err(format!("package '{}' could not be installed", package));
+                return Err(progress.space_error.take().unwrap_or_else(||
+                    format!("package '{}' could not be installed", package)
+                ));
             }
             done += 1;
             progress.set_overall(done, config.bootstrap_seed.len() as u32);

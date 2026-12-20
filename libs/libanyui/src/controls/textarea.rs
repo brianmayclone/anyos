@@ -1,3 +1,6 @@
+#[path = "textarea_rows.rs"]
+mod layout;
+
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 
 pub struct TextArea {
@@ -26,23 +29,82 @@ impl TextArea {
         }
     }
 
-    /// Count newlines in text to determine total line count.
+    // Explicitly aligned, read-only multiline edits display selectable
+    // paragraphs. Keep the unmodified byte buffer for copy and selection.
+    fn aligned(&self) -> bool {
+        self.read_only && matches!(self.text_base.base.state, 1 | 2)
+    }
+
+    fn font_size(&self) -> u16 {
+        let font = self.text_base.text_style.font_size;
+        if self.aligned() {
+            font.min(self.text_base.base.h.clamp(1, u16::MAX as u32) as u16)
+        } else {
+            font
+        }
+    }
+
+    fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let width = self
+            .aligned()
+            .then(|| crate::theme::scale(self.text_base.base.w));
+        let size = crate::draw::scale_font(self.font_size());
+        layout::rows(&self.text_base.text, width, move |s| {
+            crate::draw::text_width_n_at(s, s.len(), size)
+        })
+    }
+
+    fn line_x(&self, text: &[u8], font_size: u16) -> i32 {
+        if !self.aligned() {
+            return crate::theme::scale_i32(8);
+        }
+        let w = crate::theme::scale(self.text_base.base.w);
+        let free = w.saturating_sub(crate::draw::text_width_n_at(text, text.len(), font_size));
+        if self.text_base.base.state == 1 {
+            (free / 2) as i32
+        } else {
+            free as i32
+        }
+    }
+
+    // A transparent paragraph can sit above a nested image or a composition
+    // surface whose actual background differs from the window theme.
+    fn paragraph_ink(surface: &crate::draw::Surface, default: u32) -> u32 {
+        if surface.clip_w == 0 || surface.clip_h == 0 || surface.pixels.is_null() {
+            return default;
+        }
+        let x = surface.clip_x as u32 + surface.clip_w / 2;
+        let y = surface.clip_y as u32 + surface.clip_h / 2;
+        if x >= surface.width || y >= surface.height {
+            return default;
+        }
+        // SAFETY: this pixel lies inside the active render buffer.
+        let bg = unsafe {
+            surface
+                .pixels
+                .add(y as usize * surface.width as usize + x as usize)
+                .read()
+        };
+        let lightness = |c: u32| {
+            ((54 * ((c >> 16) & 255) + 183 * ((c >> 8) & 255) + 19 * (c & 255)) / 256) as i32
+        };
+        let l = lightness(bg);
+        if (lightness(default) - l).abs() >= 115 {
+            default
+        } else if l >= 128 {
+            0xff161616
+        } else {
+            0xfffafafa
+        }
+    }
+
     fn line_count(&self) -> usize {
-        if self.text_base.text.is_empty() {
-            return 1;
-        }
-        let mut count = 1usize;
-        for &b in &self.text_base.text {
-            if b == b'\n' {
-                count += 1;
-            }
-        }
-        count
+        self.rows().count()
     }
 
     /// Approximate line height from font size.
     fn line_height(&self) -> i32 {
-        self.text_base.text_style.font_size as i32 + 4
+        self.font_size() as i32 + 4
     }
 
     /// Total content height in pixels (saturating to avoid overflow).
@@ -53,7 +115,7 @@ impl TextArea {
     /// Maximum scroll offset.
     fn max_scroll(&self) -> i32 {
         let ch = self.content_height();
-        let vh = self.text_base.base.h as i32 - 12; // 6px padding top+bottom
+        let vh = self.text_base.base.h as i32 + if self.aligned() { 4 } else { -12 };
         (ch - vh).max(0)
     }
 
@@ -124,85 +186,54 @@ impl TextArea {
     fn pos_to_line_col(&self, pos: usize) -> (usize, usize) {
         let text = &self.text_base.text;
         let pos = pos.min(text.len());
-        let mut line = 0usize;
-        let mut col_start = 0usize;
-        for i in 0..pos {
-            if text[i] == b'\n' {
-                line += 1;
-                col_start = i + 1;
+        let mut current = (0, 0);
+        for (i, (start, end)) in self.rows().enumerate() {
+            if start > pos {
+                break;
+            }
+            current = (i, pos.min(end) - start);
+            if pos < end {
+                break;
             }
         }
-        (line, pos.saturating_sub(col_start))
+        current
     }
 
     fn line_col_to_pos(&self, line: usize, col: usize) -> usize {
-        let text = &self.text_base.text;
-        let mut cur_line = 0usize;
-        let mut line_start = 0usize;
-        let mut i = 0usize;
-        while i < text.len() {
-            if cur_line == line {
-                break;
-            }
-            if text[i] == b'\n' {
-                cur_line += 1;
-                line_start = i + 1;
-            }
-            i += 1;
-        }
-        if cur_line != line {
-            return text.len();
-        }
-        let mut line_end = line_start;
-        while line_end < text.len() && text[line_end] != b'\n' {
-            line_end += 1;
-        }
-        line_start + col.min(line_end.saturating_sub(line_start))
+        let (start, end) = self.line_bounds(line);
+        start + col.min(end - start)
     }
 
     fn line_bounds(&self, line: usize) -> (usize, usize) {
-        let text = &self.text_base.text;
-        let mut cur_line = 0usize;
-        let mut start = 0usize;
-        let mut i = 0usize;
-        while i < text.len() {
-            if cur_line == line {
-                break;
-            }
-            if text[i] == b'\n' {
-                cur_line += 1;
-                start = i + 1;
-            }
-            i += 1;
-        }
-        if cur_line != line {
-            return (text.len(), text.len());
-        }
-        let mut end = start;
-        while end < text.len() && text[end] != b'\n' {
-            end += 1;
-        }
-        (start, end)
+        let n = self.text_base.text.len();
+        self.rows().nth(line).unwrap_or((n, n))
     }
 
     fn pixel_to_pos(&self, lx: i32, ly: i32) -> usize {
-        let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
+        let font_size = crate::draw::scale_font(self.font_size());
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_x = crate::theme::scale_i32(8);
-        let pad_y = crate::theme::scale_i32(6);
+        let pad_y = if self.aligned() {
+            0
+        } else {
+            crate::theme::scale_i32(6)
+        };
         let rel_y = (ly - pad_y + crate::theme::scale_i32(self.scroll_y)).max(0);
         let line = (rel_y / lh).max(0) as usize;
         let line = line.min(self.line_count().saturating_sub(1));
         let (start, end) = self.line_bounds(line);
         let line_data = &self.text_base.text[start..end];
-        let rel_x = (lx - pad_x).max(0);
+        let rel_x = (lx - self.line_x(line_data, font_size)).max(0);
         start + crate::draw::text_hit_test(line_data, rel_x, font_size)
     }
 
     fn ensure_cursor_visible(&mut self) {
-        let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
+        let font_size = crate::draw::scale_font(self.font_size());
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_y = crate::theme::scale_i32(6);
+        let pad_y = if self.aligned() {
+            0
+        } else {
+            crate::theme::scale_i32(6)
+        };
         let (line, _) = self.pos_to_line_col(self.cursor_pos);
         let cursor_y = line as i32 * lh;
         let view_h = self.text_base.base.h as i32 - pad_y * 2;
@@ -276,7 +307,11 @@ impl Control for TextArea {
 
     fn set_text(&mut self, t: &[u8]) {
         self.text_base.set_text(t);
-        self.scroll_to_bottom();
+        if self.aligned() {
+            self.scroll_y = 0;
+        } else {
+            self.scroll_to_bottom();
+        }
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
@@ -302,19 +337,32 @@ impl Control for TextArea {
         }
 
         // Clip text to control bounds (physical)
-        let clipped = surface.with_clip(x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(4));
+        let clipped = if self.aligned() {
+            surface.with_clip(x, y, w, h)
+        } else {
+            surface.with_clip(x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(4))
+        };
         let text_color = if self.text_base.text_style.text_color != 0 {
             self.text_base.text_style.text_color
+        } else if self.aligned() && b.color_set && b.color >> 24 == 0 {
+            Self::paragraph_ink(&clipped, tc.text)
         } else {
             tc.text
         };
 
         let font_id = self.text_base.text_style.font_id;
-        let font_size = crate::draw::scale_font(self.text_base.text_style.font_size);
+        let font_size = crate::draw::scale_font(self.font_size());
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_x = crate::theme::scale_i32(8);
-        let pad_y = crate::theme::scale_i32(6);
-        let scaled_scroll_y = crate::theme::scale_i32(self.scroll_y);
+        let pad_y = if self.aligned() {
+            0
+        } else {
+            crate::theme::scale_i32(6)
+        };
+        let scaled_scroll_y = crate::theme::scale_i32(if self.aligned() {
+            self.scroll_y.min(self.max_scroll())
+        } else {
+            self.scroll_y
+        });
         let text = &self.text_base.text;
 
         let selection = if self.has_selection() {
@@ -329,64 +377,57 @@ impl Control for TextArea {
             let first_vis = (scaled_scroll_y / lh).max(0) as usize;
             let last_vis = ((scaled_scroll_y + viewport_h) / lh + 1) as usize;
 
-            let mut line_idx = 0usize;
-            let mut line_start = 0usize;
-
-            for i in 0..=text.len() {
-                let is_end = i == text.len() || text[i] == b'\n';
-                if is_end {
-                    if line_idx >= first_vis && line_idx <= last_vis {
-                        let line_y = y + pad_y + (line_idx as i32) * lh - scaled_scroll_y;
-                        let line_data = &text[line_start..i];
-                        if let Some((sel_start, sel_end)) = selection {
-                            let draw_start = sel_start.max(line_start).min(i);
-                            let draw_end = sel_end.max(line_start).min(i);
-                            if draw_start < draw_end
-                                || (line_idx > first_vis && sel_start < line_start && sel_end > i)
-                            {
-                                let start_col = draw_start.saturating_sub(line_start);
-                                let end_col = draw_end.saturating_sub(line_start);
-                                let start_px = crate::draw::text_width_n_at(
-                                    line_data,
-                                    start_col.min(line_data.len()),
-                                    font_size,
-                                ) as i32;
-                                let end_px = crate::draw::text_width_n_at(
-                                    line_data,
-                                    end_col.min(line_data.len()),
-                                    font_size,
-                                ) as i32;
-                                let sel_x = x + pad_x + start_px;
-                                let sel_w = (end_px - start_px).max(0) as u32;
-                                if sel_w > 0 {
-                                    crate::draw::fill_rect(
-                                        &clipped,
-                                        sel_x,
-                                        line_y,
-                                        sel_w,
-                                        font_size as u32,
-                                        tc.accent & 0x60FFFFFF,
-                                    );
-                                }
+            for (line_idx, (line_start, i)) in self.rows().enumerate() {
+                if line_idx >= first_vis && line_idx <= last_vis {
+                    let line_y = y + pad_y + (line_idx as i32) * lh - scaled_scroll_y;
+                    let line_data = &text[line_start..i];
+                    let pad_x = self.line_x(line_data, font_size);
+                    if let Some((sel_start, sel_end)) = selection {
+                        let draw_start = sel_start.max(line_start).min(i);
+                        let draw_end = sel_end.max(line_start).min(i);
+                        if draw_start < draw_end
+                            || (line_idx > first_vis && sel_start < line_start && sel_end > i)
+                        {
+                            let start_col = draw_start.saturating_sub(line_start);
+                            let end_col = draw_end.saturating_sub(line_start);
+                            let start_px = crate::draw::text_width_n_at(
+                                line_data,
+                                start_col.min(line_data.len()),
+                                font_size,
+                            ) as i32;
+                            let end_px = crate::draw::text_width_n_at(
+                                line_data,
+                                end_col.min(line_data.len()),
+                                font_size,
+                            ) as i32;
+                            let sel_x = x + pad_x + start_px;
+                            let sel_w = (end_px - start_px).max(0) as u32;
+                            if sel_w > 0 {
+                                crate::draw::fill_rect(
+                                    &clipped,
+                                    sel_x,
+                                    line_y,
+                                    sel_w,
+                                    font_size as u32,
+                                    tc.accent & 0x60FFFFFF,
+                                );
                             }
                         }
-                        if !line_data.is_empty() {
-                            crate::draw::draw_text_ex(
-                                &clipped,
-                                x + pad_x,
-                                line_y,
-                                text_color,
-                                line_data,
-                                font_id,
-                                font_size,
-                            );
-                        }
                     }
-                    if line_idx > last_vis {
-                        break;
+                    if !line_data.is_empty() {
+                        crate::draw::draw_text_ex(
+                            &clipped,
+                            x + pad_x,
+                            line_y,
+                            text_color,
+                            line_data,
+                            font_id,
+                            font_size,
+                        );
                     }
-                    line_idx += 1;
-                    line_start = i + 1;
+                }
+                if line_idx > last_vis {
+                    break;
                 }
             }
         }
@@ -396,6 +437,7 @@ impl Control for TextArea {
             let cpos = self.cursor_pos.min(text.len());
             let (cur_line, cur_col) = self.pos_to_line_col(cpos);
             let (line_start, line_end) = self.line_bounds(cur_line);
+            let pad_x = self.line_x(&text[line_start..line_end], font_size);
             let col_slice = &text[line_start..(line_start + cur_col).min(line_end)];
             let cx_offset =
                 crate::draw::text_width_n_at(col_slice, col_slice.len(), font_size) as i32;
@@ -414,7 +456,7 @@ impl Control for TextArea {
         // Scrollbar
         let content_h = crate::theme::scale_i32(self.content_height());
         let view_h = h as i32 - crate::theme::scale_i32(4);
-        if content_h > view_h && view_h > 4 {
+        if content_h > view_h && view_h > 4 && (!self.aligned() || self.max_scroll() > 0) {
             let bar_w = crate::theme::scale(6);
             let bar_x = x + w as i32 - bar_w as i32 - crate::theme::scale_i32(2);
             let track_y = y + crate::theme::scale_i32(2);

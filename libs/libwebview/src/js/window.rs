@@ -2791,6 +2791,10 @@ fn make_writable_stream_object() -> JsValue {
     stream.set_property(
         String::from("getWriter"),
         native_fn("getWriter", |vm, _args| {
+            if vm.current_this.get_property("locked").to_boolean() {
+                vm.throw_native(vm.make_type_error("WritableStream already locked"));
+                return JsValue::Undefined;
+            }
             let writer = JsValue::new_object();
             writer.set_property(
                 String::from("closed"),
@@ -2933,8 +2937,14 @@ fn win_text_encoder_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     make_text_codec_stream("utf-8")
 }
 
-fn win_text_decoder_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    make_text_codec_stream("utf-8")
+fn win_text_decoder_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let stream = make_text_codec_stream("utf-8");
+    let decoder = win_text_decoder(vm, args);
+    for name in ["fatal", "ignoreBOM"] {
+        stream.set_property(name.into(), decoder.get_property(name));
+    }
+    stream.set_hidden_property("\0decoder".into(), decoder);
+    stream
 }
 
 fn make_abort_signal(aborted: bool, reason: JsValue) -> JsValue {
@@ -3958,6 +3968,54 @@ mod stream_tests {
             ctl.enqueue('C'); ctl.close();
             reader.closed.then(()=>report+='!');
         "#, "ABCend!");
+    }
+
+    #[test]
+    fn text_decoder_pipe_preserves_split_scalars_and_closes() {
+        check(r#"
+            var report = '', ctl;
+            var input = new ReadableStream({ start(c) { ctl = c; } });
+            var codec = new TextDecoderStream();
+            var reader = input.pipeThrough(codec).getReader();
+            report += input.locked && codec.writable.locked ? 'locked:' : '!';
+            reader.read().then(r => report += r.value);
+            reader.read().then(r => report += r.value);
+            reader.read().then(r => report += r.done && input.locked ? ':closed' : '!');
+            ctl.enqueue(new Uint8Array([226]));
+            ctl.enqueue(new Uint8Array([130,172,226]));
+            ctl.close();
+        "#, "locked:€�:closed");
+        check(r#"
+            var report = '';
+            var body = new Response('héllo').body;
+            var reader = body.pipeThrough(new TextDecoderStream()).getReader();
+            reader.read().then(r => report += r.value);
+            reader.read().then(r => report += r.done);
+        "#, "héllotrue");
+        check(r#"
+            var report = '';
+            var source = new ReadableStream({ pull(c) { c.error('source stopped'); } });
+            source.pipeThrough(new TextDecoderStream()).getReader().read().catch(e=>report=e);
+        "#, "source stopped");
+        check(r#"
+            var report = '';
+            var source = new ReadableStream({ start(c) { c.enqueue(new Uint8Array([255])); c.close(); } });
+            var decoder = new TextDecoderStream('utf-8', { fatal: true });
+            source.pipeThrough(decoder).getReader().read().catch(e=>report=e.name);
+        "#, "TypeError");
+    }
+
+    #[test]
+    fn text_decoder_pipe_cancellation_releases_the_input() {
+        check(r#"
+            var report = '';
+            var src = new ReadableStream({cancel(reason) { report += reason; }});
+            var codec = new TextDecoderStream();
+            var reader = src.pipeThrough(codec).getReader();
+            try { src.getReader(); } catch (e) { report += e.name; }
+            try { codec.writable.getWriter(); } catch (e) { report += e.name; }
+            reader.cancel('stop').then(() => report += ':' + src.locked);
+        "#, "TypeErrorTypeErrorstop:false");
     }
 
     #[test]

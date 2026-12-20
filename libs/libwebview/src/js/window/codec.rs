@@ -69,6 +69,17 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let stream = args
         .get(1)
         .is_some_and(|v| v.get_property("stream").to_boolean());
+    match decode_chunk(&dec, args.first(), stream) {
+        Ok(text) => JsValue::String(text),
+        Err(message) => error(vm, message),
+    }
+}
+
+pub(super) fn decode_chunk(
+    dec: &JsValue,
+    input: Option<&JsValue>,
+    stream: bool,
+) -> Result<String, &'static str> {
     let mut bytes = Vec::new();
     if let JsValue::Array(a) = dec.get_property("\0tail") {
         bytes.extend(
@@ -79,7 +90,7 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .map(|v| v.to_number() as u8),
         );
     }
-    if let Some(input) = args.first().filter(|v| !v.is_undefined()) {
+    if let Some(input) = input.filter(|v| !v.is_undefined()) {
         if let Some((data, offset, len, _)) = get_typed_array_info(input) {
             bytes.extend_from_slice(&data.borrow()[offset..offset + len]);
         } else if let Some(data) = get_buffer(input) {
@@ -87,7 +98,7 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         } else if let JsValue::Array(a) = input {
             bytes.extend(a.borrow().elements.values().map(|v| v.to_number() as u8));
         } else {
-            return error(vm, "decode requires a BufferSource");
+            return Err("decode requires a BufferSource");
         }
     }
     dec.delete_property("\0tail");
@@ -110,7 +121,7 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 }
                 if fatal {
                     dec.delete_property("\0started");
-                    return error(vm, "Invalid UTF-8");
+                    return Err("Invalid UTF-8");
                 }
                 text.push('\u{fffd}');
                 remaining = &rest[err.error_len().unwrap_or(rest.len())..];
@@ -125,7 +136,7 @@ fn decode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !started && !dec.get_property("ignoreBOM").to_boolean() && text.starts_with('\u{feff}') {
         text.remove(0);
     }
-    JsValue::String(text)
+    Ok(text)
 }
 
 pub(super) fn win_text_decoder(_: &mut Vm, args: &[JsValue]) -> JsValue {

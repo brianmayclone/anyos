@@ -35,9 +35,12 @@ cat > "$tmp/app.manifest" <<'XML'
 XML
 printf '1 24 "%s/app.manifest"\n' "$tmp" > "$tmp/app.rc"
 llvm-rc /fo "$tmp/dpi.res" "$tmp/app.rc"
-for app in wdpi wmanifest; do
+for app in wdpi wmanifest wshcore; do
     defines=()
     extra=()
+    if [[ $app = wshcore ]]; then
+        defines+=(-DDPI_SHCORE)
+    fi
     if [[ $app = wmanifest ]]; then
         defines+=(-DDPI_MANIFEST)
         extra+=("$tmp/dpi.res")

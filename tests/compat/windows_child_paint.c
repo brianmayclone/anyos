@@ -451,6 +451,32 @@ void mainCRTStartup(void) {
     H root = CreateWindowExW(0, atom, L"Paint", 0x90000000, 160, 160, 320, 100, 0, 0, module, 0);
     if (!atom || !root)
         ExitProcess(1);
+#ifdef TEST_ALIGNED
+    API H SendMessageW(H,U,H,H);
+    static const W body[] = L"Select text across a wrapped line. Grüße, Straße, € und Öl.";
+    H caption = CreateWindowExW(0, (H)L"EDIT", L"Überschrift", 0x50000845,
+        10, 4, 300, 11, root, 21, module, 0);
+    H body_edit = CreateWindowExW(0, (H)L"EDIT", body, 0x50000845,
+        10, 22, 300, 76, root, 22, module, 0);
+    if (!caption || !body_edit) ExitProcess(90);
+    SendMessageW(body_edit, 0xb1, 7, 29);
+    for (U i = 0; i < 2; ++i) {
+        if (i && !MoveWindow(body_edit, 10, 22, 202, 76, 1)) ExitProcess(91);
+        H message[6];
+        for (U t = 0; t < 300; ++t) {
+            if (PeekMessageW(message, 0, 0, 0, 1)) DispatchMessageW(message);
+            Sleep(10);
+        }
+        W copy[128];
+        if (SendMessageW(body_edit, 0xb0, 0, 0) != (7 | (29 << 16)) ||
+            SendMessageW(body_edit, 13, 128, (H)copy) != sizeof(body)/sizeof(W) - 1)
+            ExitProcess(92);
+        for (U n = 0; n < sizeof(body)/sizeof(W); ++n)
+            if (copy[n] != body[n]) ExitProcess(93);
+    }
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
 #ifdef TEST_PRINT
     check_print(root,module,L"EDIT");
     check_print(root,module,L"RichEdit20W");

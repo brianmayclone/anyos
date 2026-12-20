@@ -32,6 +32,7 @@ typedef struct {
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
+    struct WindowStore *shell_store;
     u32 touch_policy, shown, initial_size;
     int popup_restore[4];
     ScrollState scroll[3];
@@ -141,6 +142,18 @@ static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
 static int cursor_offset[2];
 static void power_release_window(uintptr_t h);
+unsigned wxe_release_window_store(struct WindowStore *store);
+
+struct WindowStore **wxe_window_store_lock(uintptr_t hwnd) {
+    enter();
+    Window64 *b = hwnd ? binding(hwnd) : NULL;
+    if (b) return &b->shell_store;
+    leave();
+    return NULL;
+}
+
+void wxe_window_store_unlock(void) { leave(); }
+
 static void release_binding(Window64 *b) {
     power_release_window(b->h);
     unsigned q = queue_slot(b->tid);
@@ -156,6 +169,7 @@ static void release_binding(Window64 *b) {
     while (b->subclasses)
         unlink_subclass(&b->subclasses);
     free_properties(b->properties);
+    if (b->shell_store) wxe_release_window_store(b->shell_store);
     wxe_acc_destroy(b->annotations);
     if (b->extra)
         free(b->extra);
@@ -352,8 +366,19 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
 
 // Process awareness is independent of per-thread overrides.
 DISPATCH_IMPORT int IsProcessDPIAware(void);
+DISPATCH_IMPORT int SetProcessDpiAwarenessContext(intptr_t);
 DISPATCH_IMPORT u32 GetProcessId(uintptr_t);
 DISPATCH_IMPORT u32 GetLastError(void);
+
+u32 WIN(SetProcessDpiAwareness, 4) SetProcessDpiAwareness(int mode) {
+    // Share USER32's one-time process policy, including any manifest.
+    // The WXE desktop has no per-monitor WM_DPICHANGED notifications.
+    if (mode < 0 || mode > 2)
+        return 0x80070057; // E_INVALIDARG
+    if (mode == 2)
+        return 0x80070032; // HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)
+    return SetProcessDpiAwarenessContext(mode ? -2 : -1) ? 0 : 0x80070005;
+}
 
 u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(uintptr_t process, int *awareness) {
     if (!awareness)

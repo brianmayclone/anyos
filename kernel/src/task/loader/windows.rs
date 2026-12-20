@@ -118,6 +118,7 @@ struct WxeLoadedModule {
 
 struct WxeLoadContext {
     app_dir: String,
+    local_d3d11: bool,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
     init_order: Vec<usize>,
     depth: usize,
@@ -151,7 +152,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false)
 }
 
 /// Self-extracting programs may append gigabytes of installer data. Keep
@@ -208,6 +209,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     inherited: Option<crate::task::scheduler::InheritedFiles>,
     working_directory: Option<&str>,
     environment: Option<Vec<String>>,
+    above_normal: bool,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -271,7 +273,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     let tid = crate::task::scheduler::spawn_blocked(
         user_thread_trampoline,
-        crate::syscall::windows::NORMAL_PRIORITY,
+        crate::syscall::windows::NORMAL_PRIORITY + if above_normal { 2 } else { 0 },
         name,
     );
     if tid == 0 {
@@ -356,7 +358,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
-    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console);
+    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, above_normal);
 
     crate::serial_verbose_println!(
         "wxe spawn: '{}' -> T{} ({}, {} pages, preferred={:#x}, entry={:#x})",
@@ -428,6 +430,9 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
+        local_d3d11: environment.as_ref().is_some_and(|vars| {
+            vars.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D11_PROVIDER=application"))
+        }),
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
@@ -1459,30 +1464,35 @@ fn ensure_wxe_module_loaded(
         return Err("wxe: DLL dependency chain too deep");
     }
 
-    // Generated WXE libraries retain priority. Resolve other DLLs beside
-    // the executable, including imports of imports. Never search the cwd.
+    // A caller can explicitly select a matching application-local D3D11
+    // and DXGI pair. Never search the cwd or redirect other system imports.
+    let local_provider = ctx.local_d3d11 && matches!(name.as_str(), "d3d11.dll" | "dxgi.dll");
     let system = wxe_system32_path(&name);
-    let (path, data) = match crate::fs::vfs::read_file_to_vec(&system) {
-        Ok(data) => (system, data),
-        Err(_) => {
-            if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
-                return Err("wxe: imported DLL missing");
-            }
-            let local = alloc::format!("{}/{}", ctx.app_dir, name);
-            let (uid, gid, mode) =
-                crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
-            if !crate::fs::permissions::check_permission(
-                uid,
-                gid,
-                mode,
-                crate::fs::permissions::PERM_READ,
-            ) {
-                return Err("wxe: application DLL permission denied");
-            }
-            let data = crate::fs::vfs::read_file_to_vec(&local)
-                .map_err(|_| "wxe: imported DLL missing")?;
-            (local, data)
+    let system_image = if local_provider {
+        None
+    } else {
+        crate::fs::vfs::read_file_to_vec(&system).ok()
+    };
+    let (path, data) = if let Some(data) = system_image {
+        (system, data)
+    } else {
+        if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
+            return Err("wxe: imported DLL missing");
         }
+        let local = alloc::format!("{}/{}", ctx.app_dir, name);
+        let (uid, gid, mode) =
+            crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
+        if !crate::fs::permissions::check_permission(
+            uid,
+            gid,
+            mode,
+            crate::fs::permissions::PERM_READ,
+        ) {
+            return Err("wxe: application DLL permission denied");
+        }
+        let data = crate::fs::vfs::read_file_to_vec(&local)
+            .map_err(|_| "wxe: imported DLL missing")?;
+        (local, data)
     };
     let mut data = data;
     let mut info = inspect_pe64(&data)?;
