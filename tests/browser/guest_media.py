@@ -110,8 +110,11 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                     for (const stage of ["loadedmetadata","loadeddata","canplay"]) {
                         v.addEventListener(stage, () => readiness.push(stage));
                     }
-                    v.addEventListener("playing", () =>
-                        console.log("clip-loaded", readiness.join(","), v.readyState >= v.HAVE_CURRENT_DATA));
+                    v.addEventListener("playing", () => {
+                        console.log("clip-loaded", readiness.join(","), v.readyState >= v.HAVE_CURRENT_DATA);
+                        console.log("clip-source", v.currentSrc.startsWith("blob:") ?
+                            v.currentSrc === v.src : v.currentSrc === location.origin + "/media.webm");
+                    });
                     v.addEventListener("click", () => {
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
@@ -406,6 +409,7 @@ def main():
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
+                check(b"clip-source true" in log, "incorrect selected media URL")
                 check(b"clip-empty true true true" in log, "invalid initial media state")
                 check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
                       "decoder metadata or readiness event missing before playing")

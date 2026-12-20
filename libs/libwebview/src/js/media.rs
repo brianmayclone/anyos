@@ -130,6 +130,13 @@ pub(super) fn height(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     metric(vm, "__videoHeight")
 }
 
+pub(super) fn current_src(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    match vm.current_this.get_property("__videoCurrentSrc") {
+        selected @ JsValue::String(_) => selected,
+        _ => JsValue::String(String::new()),
+    }
+}
+
 pub(super) fn playback_quality(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let quality = JsValue::new_object();
     quality.set_property("creationTime".into(), super::window::win_performance_now(vm, &[]));
@@ -208,6 +215,14 @@ fn support(mime: &str) -> &'static str {
 impl WebView {
     pub fn enable_video_playback(&mut self, enabled: bool) {
         self.js_runtime.media.borrow_mut().enabled = enabled;
+    }
+
+    /// Record the selected URL before the request can redirect. The IDL
+    /// value stays associated with this selection if the document URL changes.
+    pub fn select_video_source(&mut self, id: usize, url: String) {
+        if let Some(video) = self.js_runtime.element_wrappers.get(&(id as i64)) {
+            video.set_hidden_property("__videoCurrentSrc".into(), JsValue::String(url));
+        }
     }
 
     pub fn video_muted(&self, id: usize) -> bool {
@@ -373,6 +388,35 @@ mod tests {
         "#.into()]);
         let log = page.js_console().join(" ");
         assert_eq!(log, "0000,1111,2222,3333,4444,0000,1111,2222,3333 true true true false false true true");
+    }
+
+    #[test]
+    fn current_src_tracks_the_selected_source_across_history_and_revocation() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_url("https://example.test/section/list");
+        page.set_html_no_js("<video><source src='/clip.webm'></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[r#"
+            const v=document.querySelector('video'), t=[v.currentSrc===''];
+            v.setAttribute('currentSrc','fake');
+            t.push(v.currentSrc==='');
+            v.play();
+        "#.into()]);
+        let id = page.take_video_commands()[0].0;
+        page.select_video_source(id, "https://example.test/clip.webm".into());
+        page.execute_js(&[r#"
+            history.pushState(null,'','/new/page');
+            t.push(v.currentSrc==='https://example.test/clip.webm');
+            const m=new MediaSource(), u=URL.createObjectURL(m);
+            m.addEventListener('sourceopen',()=>{
+                URL.revokeObjectURL(u);
+                v.currentSrc='fake';
+                t.push(v.currentSrc===u);
+                console.log(t.join(','));
+            });
+            v.src=u;
+        "#.into()]);
+        assert_eq!(page.js_console().join(" "), "true,true,true,true");
     }
 
     #[test]

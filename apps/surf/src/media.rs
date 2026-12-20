@@ -695,6 +695,7 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
         }
         signal(&mut tab.webview, pending.node, VideoEvent::Failed);
     }
+    tab.webview.select_video_source(node_id, ui::format_url(&url));
     tab.pending_video = Some(PendingVideo {
         node: node_id,
         src: src.clone(),

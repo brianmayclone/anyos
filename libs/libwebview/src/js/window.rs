@@ -1375,9 +1375,12 @@ fn install_html_element_constructor(
                 "HTMLMediaElement" => {
                     super::element::install_reflected_accessors_value(
                         &proto_val,
-                        &["src", "currentSrc", "preload"],
+                        &["src", "preload"],
                     );
                     if let JsValue::Object(o) = &proto_val {
+                        o.borrow_mut().properties.insert("currentSrc".into(), Property::accessor(
+                            Some(native_fn("get currentSrc", super::media::current_src)), None,
+                        ));
                         for key in ["buffered", "seekable"] {
                             let getter = native_fn(key, super::media::source::ranges::media);
                             o.borrow_mut().properties.insert(
