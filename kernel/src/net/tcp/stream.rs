@@ -167,7 +167,14 @@ fn next_len(t: &Tcb, now: u32) -> usize {
     let room = (t.snd_wnd as usize)
         .min(MAX_IN_FLIGHT)
         .saturating_sub(flight);
-    let n = queued.min(room).min(mss(t));
+    // The IPv4 loopback interface accepts complete IP datagrams without
+    // Ethernet segmentation. Keep the physical and retransmit MSS intact.
+    let limit = if !t.is_ipv6 && t.remote_ip.0[0] == 127 {
+        LOOPBACK_PAYLOAD
+    } else {
+        mss(t)
+    };
+    let n = queued.min(room).min(limit);
     // Minshall's Nagle variant: one outstanding short segment is enough
     // to hold another. A full-size burst need not delay its first tail.
     if n < mss(t) && t.stream.short_end.is_some() && !t.stream.options.no_delay && !t.stream.closing
@@ -231,7 +238,8 @@ pub(crate) fn pump(id: u32, key: u64) {
 }
 
 pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
-    let mut bytes = [0u8; MSS];
+    let mut small = [0u8; MSS];
+    let mut burst = alloc::vec::Vec::new();
     let mut stopped = false;
     for step in 0..=SEND_BATCH_SIZE {
         let mut connections = stack.tcp.lock();
@@ -251,7 +259,16 @@ pub(super) fn pump_in(stack: &NetworkNamespace, id: u32, key: u64) {
             t.stream.active = false;
             return;
         }
-        let n = next_len(t, now);
+        let mut n = next_len(t, now);
+        let bytes = if n > MSS && burst.try_reserve(n.saturating_sub(burst.len())).is_ok() {
+            if burst.len() < n {
+                burst.resize(n, 0u8);
+            }
+            &mut burst[..n]
+        } else {
+            n = n.min(MSS);
+            &mut small[..n]
+        };
         let seq = t.snd_nxt;
         let flags;
         if n != 0 {

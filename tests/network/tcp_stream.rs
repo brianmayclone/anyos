@@ -474,3 +474,51 @@ fn burst_coalescing_and_nodelay_preserve_the_same_stream() {
         mutate(|t| assert!(t.send_buf.is_empty()));
     }
 }
+
+#[test]
+fn ipv4_loopback_bursts_obey_window_and_preserve_the_tail() {
+    let _guard = setup((LOOPBACK_PAYLOAD + 100) as u32);
+    mutate(|t| t.remote_ip = types::Ipv4Addr([127, 0, 0, 1]));
+    let data: Vec<_> = (0..2 * LOOPBACK_PAYLOAD).map(|i| (i % 251) as u8).collect();
+    put(&data);
+    assert_eq!(sent().iter().map(Vec::len).collect::<Vec<_>>(), [LOOPBACK_PAYLOAD, 100]);
+    assert_eq!(sent().concat(), data[..LOOPBACK_PAYLOAD + 100]);
+    ack((LOOPBACK_PAYLOAD + 100) as u32);
+    assert_eq!(sent().concat(), data);
+    ack(data.len() as u32);
+    mutate(|t| assert!(t.send_buf.is_empty()));
+}
+
+#[test]
+fn non_loopback_and_ipv6_keep_physical_segment_sizes() {
+    for ipv6 in [false, true] {
+        let _guard = setup(65535);
+        mutate(|t| {
+            t.remote_ip = types::Ipv4Addr([if ipv6 { 127 } else { 10 }, 0, 0, 1]);
+            t.is_ipv6 = ipv6;
+        });
+        put(&[7; 4 * MSS]);
+        assert_eq!(sent()[0].len(), if ipv6 { MSS_V6 } else { MSS });
+        assert_eq!(sent().concat(), [7; 4 * MSS]);
+    }
+}
+
+#[test]
+fn tcp_checksum_matches_word_sum_for_unaligned_and_odd_payloads() {
+    let data: Vec<_> = (0..65540).map(|i| (i * 17 + 1) as u8).collect();
+    for offset in 0..4 {
+        for len in (0..128).chain([1459, 1460, 1461, LOOPBACK_PAYLOAD, 65535]) {
+            let bytes = &data[offset..offset + len];
+            for pseudo in [0u32, 0xffff, 0x1fffe, u32::MAX] {
+                let mut sum = u64::from(pseudo);
+                for pair in bytes.chunks(2) {
+                    sum += (u64::from(pair[0]) << 8) | u64::from(*pair.get(1).unwrap_or(&0));
+                }
+                while sum > 65535 {
+                    sum = (sum >> 16) + (sum & 65535);
+                }
+                assert_eq!(tcp_checksum(pseudo, bytes), !(sum as u16));
+            }
+        }
+    }
+}
