@@ -10,6 +10,7 @@ use std::{env, path::PathBuf, process::Command};
 #[path = "win32/build.rs"]
 mod win32;
 mod keyboard_tables;
+mod root_certificates;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
@@ -82,6 +83,8 @@ fn build_graphics() {
     println!("cargo:rerun-if-env-changed=CLANG");
     build_msi_host(&dir);
     font_tables::generate(&dir);
+    root_certificates::generate(&dir);
+    println!("cargo:rerun-if-changed=win32/cert_store.h");
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");
     let nls = Command::new("python3")

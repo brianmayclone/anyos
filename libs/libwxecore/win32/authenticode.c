@@ -276,6 +276,11 @@ static int certificate_time(Bytes *fields, AuthTime *time) {
     return der(fields, tag, &value, NULL) && parse_time(value, tag == 0x17, 0, time);
 }
 
+// Metadata-only use by the read-only certificate store.
+int wxe_certificate_time(Bytes *fields, AuthTime *time) {
+    return certificate_time(fields, time);
+}
+
 static int before(AuthTime a, AuthTime b) {
     return a.date < b.date || (a.date == b.date && a.clock < b.clock);
 }

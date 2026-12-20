@@ -19,3 +19,8 @@ host = ["libanyui_client/host", "anyos_std/host", "libconf_schema/host", "libhtt
 
 [lib]
 name = "libwxecore"
+
+[build-dependencies]
+# Keep paired with the TLS_SERVER_ROOTS version used by libhttps.
+webpki-roots = "=1.0.6"
+webpki-root-certs = "=1.0.6"
