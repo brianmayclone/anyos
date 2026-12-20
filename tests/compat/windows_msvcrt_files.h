@@ -65,4 +65,18 @@ static void test_msvcrt_files(void) {
     s = open(target, "rb");
     if (!s || get(s) != 'A' || close(s) || unlink_file(target) || !unlink_file(target))
         ExitProcess(2817);
+    Unit *(*wide_path)(Unit *, const Unit *, size_t) = GetProcAddress(crt, "_wfullpath");
+    Unit *(*wide_cwd)(Unit *, int) = GetProcAddress(crt, "_wgetcwd");
+    int (*mkdir)(const Unit *) = GetProcAddress(crt, "_wmkdir");
+    int (*rmdir)(const Unit *) = GetProcAddress(k, "RemoveDirectoryW");
+    Unit resolved[260];
+    if (!wide_path || !wide_cwd || !mkdir || !rmdir || wide_path(resolved, L"C:\\bin\\..", 3) ||
+        wide_path(resolved, L"C:\\bin\\..", 4) != resolved ||
+        resolved[0] != 'C' || resolved[1] != ':' || resolved[2] != '\\' || resolved[3])
+        ExitProcess(2818);
+    Unit *current = wide_cwd(NULL, 0);
+    if (!current || !current[0] || current[1] != ':' || current[2] != '\\' ||
+        mkdir(path) || !mkdir(path) || !rmdir(path))
+        ExitProcess(2819);
+    release(current);
 }

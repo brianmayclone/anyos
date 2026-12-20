@@ -965,3 +965,56 @@ EXPORT char *_fullpath(char *out, const char *path, size_t capacity) {
     return result;
 }
 #endif
+
+#ifndef _M_IX86
+IMPORT int CreateDirectoryW(const Unit *, const void *);
+IMPORT unsigned GetCurrentDirectoryW(unsigned, Unit *);
+
+EXPORT int _wmkdir(const Unit *path) {
+    if (!path || !*path) {
+        *_errno() = 22;
+        return -1;
+    }
+    if (CreateDirectoryW(path, NULL)) return 0;
+    unsigned e = GetLastError();
+    *_errno() = e == 183 || e == 80 ? 17 : e == 3 || e == 2 ? 2 : e == 87 ? 22 : 13;
+    return -1;
+}
+
+static Unit *wide_path(Unit *out, const Unit *path, size_t capacity) {
+    if (out && !capacity) {
+        *_errno() = 22;
+        return NULL;
+    }
+    // Avoid a race between querying the length and reading the path. Ask the
+    // Win32 API to normalize directly into a private, bounded snapshot.
+    Unit *value = malloc(4096 * sizeof(Unit));
+    if (!value) {
+        *_errno() = 12;
+        return NULL;
+    }
+    unsigned n = path && *path ? GetFullPathNameW(path, 4096, value, NULL)
+                               : GetCurrentDirectoryW(4096, value);
+    if (!n || n >= 4096 || (out && n >= capacity)) {
+        free(value);
+        *_errno() = n ? 34 : 22;
+        return NULL;
+    }
+    if (!out) return value;
+    for (unsigned i = 0; i <= n; ++i) out[i] = value[i];
+    free(value);
+    return out;
+}
+
+EXPORT Unit *_wfullpath(Unit *out, const Unit *path, size_t capacity) {
+    return wide_path(out, path, capacity);
+}
+
+EXPORT Unit *_wgetcwd(Unit *out, int capacity) {
+    if (capacity < 0) {
+        *_errno() = 22;
+        return NULL;
+    }
+    return wide_path(out, NULL, (size_t)capacity);
+}
+#endif
