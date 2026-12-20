@@ -683,6 +683,7 @@ static int winrt_test(void) {
 
 #include "windows_station.h"
 #include "windows_ansi_queries.h"
+#include "windows_thread_power.h"
 
 static int test_random(void) {
     typedef unsigned char(__stdcall *Random)(void *, u32);
@@ -1839,6 +1840,7 @@ int mainCRTStartup(void) {
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
         return 2;
     if (!test_station(session) || !test_ansi_queries()) return 2;
+    if (!test_thread_power()) return 245;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
     int wow = 0;

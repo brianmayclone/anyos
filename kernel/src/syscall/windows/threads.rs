@@ -433,7 +433,9 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
 }
 
 fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32> {
-    if handle == NT_CURRENT_THREAD {
+    if handle == NT_CURRENT_THREAD || (handle == 0xffff_fffe
+        && scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386)
+    {
         return Ok((scheduler::current_tid(), current()));
     }
     let Some(handles::Object::Thread { tid, access, worker }) = handles::lookup(handle) else {
@@ -463,6 +465,55 @@ pub(super) fn exit_code(handle: u64, out: u64) -> u64 {
         Err(error) => return fail(error, 0),
     };
     if write_user_u32(out, code) { 1 } else { fail(87, 0) }
+}
+
+pub(super) const GET_INFORMATION: u32 = 0x0307;
+pub(super) const SET_INFORMATION: u32 = 0x0308;
+
+pub(super) fn power_information(op: u32, handle: u64, class: u32, data: u64, len: u32) -> u64 {
+    const THREAD_POWER_THROTTLING: u32 = 3;
+    const SET_INFORMATION_RIGHT: u32 = 0x20;
+    const QUERY_INFORMATION_RIGHT: u32 = 0x40;
+    if class != THREAD_POWER_THROTTLING {
+        return fail(50, 0);
+    }
+    if len != 12 || data == 0 {
+        return fail(87, 0);
+    }
+    let set = op == SET_INFORMATION;
+    let right = if set { SET_INFORMATION_RIGHT } else { QUERY_INFORMATION_RIGHT };
+    let (tid, worker) = match resolve(handle, right) {
+        Ok(target) => target,
+        Err(code) => return fail(code, 0),
+    };
+    if worker.is_some_and(|w| w.status.load(Ordering::Acquire) != STILL_ACTIVE) {
+        return fail(6, 0);
+    }
+    let update = if set {
+        // Version 1 supports only EXECUTION_SPEED. State must be a subset of ControlMask.
+        let Some(bytes) = helpers::copy_user_bytes(data, 12, 12) else { return fail(87, 0) };
+        let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        match (word(0), word(4), word(8)) {
+            (1, 0, 0) => Some(None),
+            (1, 1, bit @ 0..=1) => Some(Some(bit != 0)),
+            _ => return fail(87, 0),
+        }
+    } else {
+        None
+    };
+    let Some(policy) = scheduler::windows_power_policy(tid, update) else {
+        return fail(6, 0);
+    };
+    if !set {
+        let mut bytes = [0u8; 12];
+        bytes[0] = 1;
+        bytes[4] = policy.is_some() as u8;
+        bytes[8] = policy.unwrap_or(false) as u8;
+        if !helpers::copy_to_user_bytes(data, &bytes, 12) {
+            return fail(87, 0);
+        }
+    }
+    1
 }
 
 pub(super) fn priority(op: u32, handle: u64, value: i32) -> u64 {

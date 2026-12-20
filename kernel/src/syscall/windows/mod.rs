@@ -810,6 +810,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
         #[cfg(target_arch = "x86_64")]
+        threads::GET_INFORMATION | threads::SET_INFORMATION => {
+            return threads::power_information(nr, a1, a2 as u32, a3, a4 as u32)
+        }
+        #[cfg(target_arch = "x86_64")]
         threads::GET_PRIORITY | threads::SET_PRIORITY => {
             return threads::priority(nr, a1, a2 as i32)
         }

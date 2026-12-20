@@ -442,6 +442,12 @@ u32 WIN(OpenThread, 12) OpenThread(u32 access, int inherit, u32 tid) {
 u32 WIN(ResumeThread, 4) ResumeThread(u32 h) {
     return wxe_call(0x27b, h, 0, 0, 0);
 }
+int WIN(GetThreadInformation, 16) GetThreadInformation(u32 h, u32 kind, void *data, u32 size) {
+    return (int)wxe_call(0x307, h, kind, U(data), size);
+}
+int WIN(SetThreadInformation, 16) SetThreadInformation(u32 h, u32 kind, const void *data, u32 size) {
+    return (int)wxe_call(0x308, h, kind, U(data), size);
+}
 int WIN(GetThreadPriority, 4) GetThreadPriority(u32 h) {
     return (int)wxe_call(0x27d, h, 0, 0, 0);
 }

@@ -377,6 +377,9 @@ pub struct Thread {
     pub(crate) windows_generation: u64,
     #[cfg(target_arch = "x86_64")]
     pub(crate) windows_parent_generation: u64,
+    /// WXE execution-speed preference. None delegates the decision to the scheduler.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) windows_eco: Option<bool>,
     /// Userspace ABI personality for syscall dispatch.
     pub abi: AbiPersonality,
     /// lxe rootfs backing Linux ABI path translation.
@@ -609,6 +612,8 @@ impl Thread {
             parent_tid: 0,
             #[cfg(target_arch = "x86_64")]
             windows_generation: 0,
+            #[cfg(target_arch = "x86_64")]
+            windows_eco: None,
             #[cfg(target_arch = "x86_64")]
             windows_parent_generation: 0,
             abi: AbiPersonality::AnyOs,
