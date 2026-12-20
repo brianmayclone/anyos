@@ -60,7 +60,25 @@ static void check_size(H h, int *frame, int width, int height) {
     if ((U)msg[3] != ((U)width | (U)height << 16)) ExitProcess(19);
 }
 
+#ifdef TEST_ZINK
+API int SetEnvironmentVariableW(const W *, const W *);
+static int has_extension(const char *list, const char *name) {
+    while (list && *list) {
+        const char *token = list;
+        while (*list && *list != ' ') ++list;
+        const char *p = name;
+        while (token < list && *p && *token == *p) { ++token; ++p; }
+        if (token == list && !*p) return 1;
+        if (*list) ++list;
+    }
+    return 0;
+}
+#endif
+
 void mainCRTStartup(void) {
+#ifdef TEST_ZINK
+    if (!SetEnvironmentVariableW(L"VK_DRIVER_FILES", L"C:\\game\\venus.json")) ExitProcess(30);
+#endif
     H module = GetModuleHandleA(NULL);
     H driver = LoadLibraryA("opengl32.dll");
     if (!driver)
@@ -100,6 +118,13 @@ void mainCRTStartup(void) {
     const char *renderer = get_string ? get_string(0x1f01) : NULL;
     if (!renderer || !*renderer) ExitProcess(26);
     OutputDebugStringA(renderer);
+#ifdef TEST_ZINK
+    const char *extensions = get_string(0x1f03);
+    if (!has_extension(extensions, "GL_EXT_memory_object") ||
+        !has_extension(extensions, "GL_EXT_memory_object_win32") ||
+        !has_extension(extensions, "GL_EXT_semaphore") ||
+        !has_extension(extensions, "GL_EXT_semaphore_win32")) ExitProcess(31);
+#endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
     clear(0x4000);
     unsigned char rgba[4] = {0};

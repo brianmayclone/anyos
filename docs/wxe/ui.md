@@ -165,6 +165,29 @@ GPU name on a hardware-backed host. Without an isolated context the provider
 can choose `softpipe`. A successful pixel test alone cannot identify the
 renderer. For separate Direct3D 11 and DXGI coverage see [DirectX](directx.md).
 
+### Zink on Vulkan
+
+The Zink alternative uses the Win64 Venus provider described below. Use
+a separate directory for each backend. Zink needs a working Vulkan driver
+and has no software OpenGL fallback in this build.
+
+```sh
+WXE_WGL_DRIVER=zink bash scripts/wxe-mesa/build.sh build/wxe-zink
+WXE_WGL_DRIVER=zink bash tests/compat/build-pe-wgl.sh build/wxe-zink/provider/wgl.exe
+```
+
+In a private overlay, put `opengl32.dll`, `wxe_zink_wgl.dll`, and `wgl.exe`
+in `C:\game` alongside the Vulkan loader, `venus.json`, and the matching
+ICD. Run `wxe run c:/game/wgl.exe`. The test selects that manifest for its
+own process and checks the GL memory-object and semaphore extensions,
+including their Win32 variants. Confirm the reported renderer names Zink
+and the hardware-backed Venus adapter.
+
+The Win32 presentation call runs on the window thread so the Vulkan WSI
+can access its GDI destination. Mesa drains queued submissions before the
+blit. Without this ordering, GL readback can succeed while the window
+still shows its initial color.
+
 ### Software provider
 
 This configuration uses software rendering.

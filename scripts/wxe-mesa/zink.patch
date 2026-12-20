@@ -1,0 +1,8 @@
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -510,2 +510,4 @@
++   /* WXE's Win32 WSI blits into the current window thread's GDI surface.
++    * Finish that blit before returning control to wglSwapBuffers. */
+    cdt->async = util_queue_is_initialized(&screen->flush_queue) &&
+-                cdt->type != KOPPER_WAYLAND;
++                cdt->type != KOPPER_WAYLAND && cdt->type != KOPPER_WIN32;
