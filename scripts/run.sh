@@ -10,6 +10,7 @@
 # Run anyOS in QEMU (or VMware Workstation)
 #
 # Usage: ./run.sh [OPTIONS...]
+#        ./run.sh --help        Show this help
 #
 # ── GPU / Display ─────────────────────────────────────────────────────────────
 #   --std         Bochs VGA / Standard VGA (double-buffering, no accel) [default]
@@ -85,6 +86,22 @@
 #   --bridge [IF] Use TAP/bridge networking instead of NAT (default: br0).
 #                   Requires: qemu-bridge-helper + /etc/qemu/bridge.conf
 #                   Example: --bridge virbr0
+#   --lan [IF]    Put the VM directly into the host's LAN (e.g. 192.168.188.x via
+#                   DHCP from the router). Creates bridge br0 over the host's
+#                   wired uplink IF (default: interface of the default route)
+#                   via NetworkManager on first use (asks, needs sudo), sets up
+#                   /etc/qemu/bridge.conf + qemu-bridge-helper, then uses br0.
+#                   Wired Ethernet only (Wi-Fi cannot be bridged).
+#   --mac MAC     MAC address of the main NIC (default 52:54:00:12:34:56).
+#                   Use a different MAC per VM when several share the LAN.
+#   --ip A[/P]    Give eth0 a fixed IPv4 address instead of DHCP (prefix
+#                   default /24). Written into the disk image's
+#                   /System/etc/network/interfaces (build sysroot only; the
+#                   tracked sysroot/ file stays untouched). Without --ip the
+#                   image is switched back to the default (DHCP).
+#   --gw ADDR     Gateway for --ip (default: host's default gateway with
+#                   --lan/--bridge, 10.0.2.2 with NAT).
+#   --dns ADDR    DNS server for --ip (default: the gateway; 10.0.2.3 with NAT).
 #   --wifi        Add a second NIC as Wi-Fi adapter (virtio-net, NAT, appears as wlan0)
 #
 # ── Clipboard / SPICE ─────────────────────────────────────────────────────
@@ -122,6 +139,8 @@
 #   ./run.sh --kvm --usb --kbd de              # KVM, USB keyboard+mouse, German layout
 #   ./run.sh --kvm --fwd 2222:22 --fwd 80:80   # KVM + port forwarding
 #   ./run.sh --vmware --kvm --bridge virbr0     # VMware SVGA, KVM, bridged network
+#   ./run.sh --kvm --lan                        # KVM, VM gets its own IP in the host LAN
+#   ./run.sh --kvm --lan --ip 192.168.188.50    # Same, with a fixed IP
 #   ./run.sh --kvm --virtio --spice             # GTK display + SPICE for clipboard
 #   ./run.sh --kvm --virtio --spice-app         # SPICE-only (built-in viewer + virtio-input)
 #   ./run.sh --persist-power                    # Keep QEMU open after guest power events
@@ -152,6 +171,15 @@ KBD_LAYOUT=""
 EXPECT_KBD=false
 BRIDGE_IFACE=""
 EXPECT_BRIDGE=false
+LAN_MODE=false
+LAN_UPLINK=""
+EXPECT_LAN=false
+NIC_MAC="52:54:00:12:34:56"
+EXPECT_MAC=false
+NET_IP=""
+NET_GW=""
+NET_DNS=""
+EXPECT_NETOPT=""
 WIFI_FLAGS=""
 WIFI_LABEL=""
 TEMPDISK=false
@@ -184,6 +212,16 @@ QEMU_BIN="qemu-system-x86_64"
 # Escape QEMU_BIN for use in eval (handles spaces in Windows paths)
 QEMU_BIN_ESC=$(printf '%q' "$QEMU_BIN")
 
+# Print the help text: the comment block that starts at "# Run anyOS in QEMU".
+show_help() {
+    awk '/^# Run anyOS in QEMU/{on=1} on && !/^#/{exit} on{sub(/^# ?/,""); print}' "$0"
+}
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) show_help; exit 0 ;;
+    esac
+done
+
 for arg in "$@"; do
     if [ "$EXPECT_HOST_GPU" = true ]; then
         if [ -z "$arg" ] || [[ "$arg" == --* ]]; then
@@ -196,7 +234,44 @@ for arg in "$@"; do
     fi
     if [ "$EXPECT_BRIDGE" = true ]; then
         EXPECT_BRIDGE=false
-        BRIDGE_IFACE="$arg"
+        if [[ "$arg" != --* ]]; then
+            BRIDGE_IFACE="$arg"
+            continue
+        fi
+    fi
+    if [ "$EXPECT_LAN" = true ]; then
+        EXPECT_LAN=false
+        if [[ "$arg" != --* ]]; then
+            LAN_UPLINK="$arg"
+            continue
+        fi
+    fi
+    if [ -n "$EXPECT_NETOPT" ]; then
+        _opt="$EXPECT_NETOPT"
+        EXPECT_NETOPT=""
+        _ipre='^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])'
+        if [ "$_opt" = ip ]; then
+            if ! [[ "$arg" =~ ${_ipre}(/([0-9]|[12][0-9]|3[0-2]))?$ ]]; then
+                echo "Error: --ip needs an address like 192.168.188.50 or 192.168.188.50/24" >&2
+                exit 1
+            fi
+            NET_IP="$arg"
+        else
+            if ! [[ "$arg" =~ ${_ipre}$ ]]; then
+                echo "Error: --$_opt needs an IPv4 address" >&2
+                exit 1
+            fi
+            [ "$_opt" = gw ] && NET_GW="$arg" || NET_DNS="$arg"
+        fi
+        continue
+    fi
+    if [ "$EXPECT_MAC" = true ]; then
+        EXPECT_MAC=false
+        if ! [[ "$arg" =~ ^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$ ]]; then
+            echo "Error: --mac needs an address like 52:54:00:12:34:58" >&2
+            exit 1
+        fi
+        NIC_MAC="$arg"
         continue
     fi
 
@@ -478,6 +553,17 @@ for arg in "$@"; do
             EXPECT_BRIDGE=true
             BRIDGE_IFACE="br0"  # default; overridden if next arg is an iface name
             ;;
+        --lan)
+            EXPECT_LAN=true
+            LAN_MODE=true
+            BRIDGE_IFACE="br0"
+            ;;
+        --mac)
+            EXPECT_MAC=true
+            ;;
+        --ip|--gw|--dns)
+            EXPECT_NETOPT="${arg#--}"
+            ;;
         --wifi)
             WIFI_FLAGS="-netdev user,id=wifi0 -device virtio-net-pci,netdev=wifi0,mac=52:54:00:12:34:57"
             WIFI_LABEL=", wifi: virtio-net (NAT)"
@@ -504,8 +590,9 @@ for arg in "$@"; do
             PERSIST_POWER=true
             ;;
         *)
-            echo "Usage: $0 [--vmware | --std | --virtio | --virgl] [--res WxH] [--displays N] [--ide | --nvme] [--cdrom] [--tempdisk] [--disk PATH[:SIZE] ...] [--audio] [--usb | --tablet] [--uefi | --bios] [--kvm] [--kbd LAYOUT] [--fwd HOST:GUEST ...] [--bridge [IFACE]] [--wifi] [--spice | --spice-app | --clipboard] [--arm64] [--headless] [--snapshot] [--persist-power]"
+            echo "Usage: $0 [--vmware | --std | --virtio | --virgl] [--res WxH] [--displays N] [--ide | --nvme] [--cdrom] [--tempdisk] [--disk PATH[:SIZE] ...] [--audio] [--usb | --tablet] [--uefi | --bios] [--kvm] [--kbd LAYOUT] [--fwd HOST:GUEST ...] [--bridge [IFACE] | --lan [UPLINK]] [--mac MAC] [--ip ADDR[/PREFIX] [--gw ADDR] [--dns ADDR]] [--wifi] [--spice | --spice-app | --clipboard] [--arm64] [--headless] [--snapshot] [--persist-power]"
             echo "Shared GPU: --list-host-gpus or --virgl --headless --host-gpu VENDOR_OR_PCI_ADDRESS"
+            echo "Run '$0 --help' for all options and examples."
             exit 1
             ;;
     esac
@@ -1077,6 +1164,56 @@ if [ -n "$DISPLAYS_RESLIST" ]; then
     ninja -C "${SCRIPT_DIR}/../build" 2>/dev/null || true
 fi
 
+# Static IP (--ip) or back to the default DHCP config: write the interfaces
+# file into the build sysroot only and let mkimage update the image in place.
+if [ "$ARM64_MODE" = true ]; then
+    NETCFG_BUILD_DIR="${SCRIPT_DIR}/../build/arm64"
+    NETCFG_NINJA=(ninja -C "$NETCFG_BUILD_DIR" arm64-image)
+else
+    NETCFG_BUILD_DIR="${SCRIPT_DIR}/../build"
+    NETCFG_NINJA=(ninja -C "$NETCFG_BUILD_DIR")
+fi
+NETCFG_SRC="${SCRIPT_DIR}/../sysroot/System/etc/network/interfaces"
+NETCFG_DST="${NETCFG_BUILD_DIR}/sysroot/System/etc/network/interfaces"
+NETCFG_WANT=""
+if [ -n "$NET_IP" ]; then
+    _addr="${NET_IP%%/*}"
+    _prefix=24
+    [[ "$NET_IP" == */* ]] && _prefix="${NET_IP##*/}"
+    _m=$(( (0xFFFFFFFF << (32 - _prefix)) & 0xFFFFFFFF ))
+    _mask="$(( (_m >> 24) & 255 )).$(( (_m >> 16) & 255 )).$(( (_m >> 8) & 255 )).$(( _m & 255 ))"
+    if [ -z "$NET_GW" ]; then
+        if [ -n "$BRIDGE_IFACE" ]; then
+            NET_GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
+            [ -z "$NET_GW" ] && { echo "Error: no host default gateway found; pass --gw" >&2; exit 1; }
+        else
+            NET_GW="10.0.2.2"
+        fi
+    fi
+    if [ -z "$NET_DNS" ]; then
+        if [ -n "$BRIDGE_IFACE" ]; then NET_DNS="$NET_GW"; else NET_DNS="10.0.2.3"; fi
+    fi
+    if [ -z "$BRIDGE_IFACE" ] && [[ "$_addr" != 10.0.2.* ]]; then
+        echo "Warning: NAT mode uses 10.0.2.0/24; --ip $_addr only makes sense with --lan/--bridge"
+    fi
+    NETCFG_WANT="$(printf '# anyOS network interfaces configuration (written by run.sh --ip)\n\niface lo loopback\n  address 127.0.0.1\n  netmask 255.0.0.0\n\niface eth0 static\n  address %s\n  netmask %s\n  gateway %s\n  dns %s\n' "$_addr" "$_mask" "$NET_GW" "$NET_DNS")"
+elif [ -f "$NETCFG_DST" ] && ! cmp -s "$NETCFG_SRC" "$NETCFG_DST"; then
+    NETCFG_WANT="$(cat "$NETCFG_SRC")"
+fi
+if [ -n "$NETCFG_WANT" ] && [ "$NETCFG_WANT" != "$(cat "$NETCFG_DST" 2>/dev/null)" ]; then
+    if [ -n "$NET_IP" ]; then
+        echo "Writing static IP config (eth0 $_addr/$_prefix gw $NET_GW dns $NET_DNS) into the disk image"
+    else
+        echo "Restoring default network config (DHCP) in the disk image"
+    fi
+    # Bring the build up to date first so a later sysroot copy cannot overwrite the file.
+    "${NETCFG_NINJA[@]}" >/dev/null || { echo "Error: build failed"; exit 1; }
+    mkdir -p "$(dirname "$NETCFG_DST")"
+    printf '%s\n' "$NETCFG_WANT" > "$NETCFG_DST"
+    touch "${NETCFG_BUILD_DIR}/sysroot/.stamp"   # forces mkimage to run (incremental update)
+    "${NETCFG_NINJA[@]}" >/dev/null || { echo "Error: disk image update failed"; exit 1; }
+fi
+
 # Apply keyboard layout to disk image config if requested
 KBD_LABEL=""
 if [ -n "$KBD_LAYOUT" ]; then
@@ -1225,6 +1362,67 @@ fi
 # Network: bridge or NAT (user)
 NET_FLAGS=""
 NET_LABEL=""
+
+# --lan: make sure bridge br0 over the wired uplink exists and QEMU may use it.
+ensure_lan_bridge() {
+    local br="$BRIDGE_IFACE" helper uplink cur_con
+    if [ "$(uname -s)" != "Linux" ]; then
+        echo "Error: --lan is only supported on Linux hosts" >&2
+        exit 1
+    fi
+    helper="$(command -v qemu-bridge-helper 2>/dev/null || echo /usr/lib/qemu/qemu-bridge-helper)"
+
+    if ! ip link show "$br" >/dev/null 2>&1; then
+        uplink="$LAN_UPLINK"
+        [ -z "$uplink" ] && uplink="$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+        if [ -z "$uplink" ] || ! ip link show "$uplink" >/dev/null 2>&1; then
+            echo "Error: no uplink interface found; pass it: --lan enp7s0" >&2
+            exit 1
+        fi
+        if [ -d "/sys/class/net/$uplink/wireless" ]; then
+            echo "Error: $uplink is Wi-Fi; Wi-Fi cannot be bridged. Use a wired interface." >&2
+            exit 1
+        fi
+        if ! command -v nmcli >/dev/null 2>&1; then
+            echo "Error: bridge $br missing and NetworkManager (nmcli) not available." >&2
+            echo "  Create $br with $uplink as port manually, then rerun." >&2
+            exit 1
+        fi
+        echo "Bridge $br does not exist yet."
+        echo "  It will be created with $uplink as port; the host IP moves from $uplink to $br."
+        echo "  The host network drops for a few seconds (do not do this over SSH)."
+        read -r -p "Create bridge $br now? [y/N] " ans
+        [[ "$ans" =~ ^[yYjJ] ]] || { echo "Aborted."; exit 1; }
+        cur_con="$(nmcli -g GENERAL.CONNECTION device show "$uplink" 2>/dev/null)"
+        sudo nmcli con add type bridge ifname "$br" con-name "$br" \
+            ipv4.method auto ipv6.method auto bridge.stp no >/dev/null || exit 1
+        sudo nmcli con add type bridge-slave ifname "$uplink" master "$br" \
+            con-name "$br-port" >/dev/null || exit 1
+        [ -n "$cur_con" ] && [ "$cur_con" != "--" ] && sudo nmcli con down "$cur_con" >/dev/null
+        sudo nmcli con up "$br-port" >/dev/null
+        sudo nmcli con up "$br" >/dev/null || exit 1
+        echo -n "Waiting for $br to get an IP address"
+        for _ in $(seq 1 20); do
+            ip -4 addr show "$br" | grep -q inet && break
+            echo -n "."; sleep 1
+        done
+        echo
+        ip -br -4 addr show "$br"
+        echo "  Undo later with: sudo nmcli con delete $br $br-port && sudo nmcli con up \"${cur_con}\""
+    fi
+
+    if ! grep -qsx "allow $br" /etc/qemu/bridge.conf; then
+        echo "Allowing $br in /etc/qemu/bridge.conf (sudo)"
+        sudo mkdir -p /etc/qemu
+        echo "allow $br" | sudo tee -a /etc/qemu/bridge.conf >/dev/null || exit 1
+    fi
+    if [ -x "$helper" ] && [ ! -u "$helper" ]; then
+        echo "Making $helper setuid (sudo)"
+        sudo chmod u+s "$helper" || exit 1
+    fi
+}
+[ "$LAN_MODE" = true ] && ensure_lan_bridge
+
 if [ -n "$BRIDGE_IFACE" ]; then
     # TAP/bridge networking: QEMU creates a tap device and attaches it to the bridge.
     # Requires /etc/qemu/bridge.conf with: allow <BRIDGE_IFACE>
@@ -1241,8 +1439,9 @@ if [ -n "$BRIDGE_IFACE" ]; then
         echo "  Fix: echo 'allow ${BRIDGE_IFACE}' | sudo tee -a $BRIDGE_CONF"
         echo "  And: sudo chmod u+s $HELPER"
     fi
-    NET_FLAGS="-netdev bridge,id=net0,br=${BRIDGE_IFACE},helper=${HELPER} -device virtio-net-pci,netdev=net0"
+    NET_FLAGS="-netdev bridge,id=net0,br=${BRIDGE_IFACE},helper=${HELPER} -device virtio-net-pci,netdev=net0,mac=${NIC_MAC}"
     NET_LABEL=", net: bridge (${BRIDGE_IFACE}, virtio)"
+    [ -n "$NET_IP" ] && NET_LABEL="${NET_LABEL}, ip ${NET_IP}"
 else
     NET_FLAGS="-netdev user,id=net0${FWD_RULES} -device virtio-net-pci,netdev=net0"
     NET_LABEL=", net: NAT (user, virtio)"
