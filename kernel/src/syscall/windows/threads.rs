@@ -73,6 +73,10 @@ pub(super) struct Workers {
 }
 
 impl Workers {
+    pub(super) fn worker_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.running.iter().map(|worker| worker.tid)
+    }
+
     pub(super) fn count(&self) -> u32 {
         1 + self.running.len() as u32 // Include the initial thread.
     }

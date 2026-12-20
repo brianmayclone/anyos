@@ -1,4 +1,4 @@
-//! PE32 process snapshots expose only the current user's WXE processes.
+//! Tool Help snapshots expose only the current user's WXE processes and threads.
 //! Capture metadata once. A snapshot grants no access to a process object.
 use super::*;
 use crate::sync::mutex::Mutex;
@@ -7,7 +7,10 @@ use alloc::sync::Arc;
 
 pub(super) const CREATE: u32 = 0x02de;
 pub(super) const NEXT: u32 = 0x02df;
-const ENTRY_SIZE: usize = 36 + 260 * 2; // PROCESSENTRY32W on i386
+const PROCESS: u32 = 2;
+const THREAD: u32 = 4;
+const THREAD_SIZE: usize = 28;
+const PROCESS_SIZE: usize = 568; // PROCESSENTRY32W on Win64
 
 struct Row {
     pid: u32,
@@ -16,16 +19,25 @@ struct Row {
     name: String,
 }
 
+struct ThreadRow {
+    pid: u32,
+    tid: u32,
+    priority: u32,
+}
+
 pub(super) struct Snapshot {
+    threads: Vec<ThreadRow>,
+    thread_cursor: Mutex<usize>,
     rows: Vec<Row>,
     cursor: Mutex<usize>,
 }
 
 fn capture(flags: u32) -> Result<u64, u32> {
-    if flags != 2 {
-        return Err(50); // Only TH32CS_SNAPPROCESS. No inherited handles.
+    if flags == 0 || flags & !(PROCESS | THREAD) != 0 {
+        return Err(50); // No inherited handles, heap or module snapshots.
     }
     let pd = current_process_pd().ok_or(6u32)?;
+    let mut threads = Vec::new();
     let mut rows = {
         let processes = WXE_PROCESSES.lock();
         let (_, uid) = processes
@@ -39,6 +51,18 @@ fn capture(flags: u32) -> Result<u64, u32> {
                 continue;
             };
             if owner != uid {
+                continue;
+            }
+            if flags & THREAD != 0 {
+                for tid in core::iter::once(pid).chain(p.workers.worker_ids()) {
+                    threads.push(ThreadRow {
+                        pid,
+                        tid,
+                        priority: 8,
+                    });
+                }
+            }
+            if flags & PROCESS == 0 {
                 continue;
             }
             let name = p.image_path.rsplit(['/', '\\']).next().unwrap_or("");
@@ -59,7 +83,15 @@ fn capture(flags: u32) -> Result<u64, u32> {
             rows[i].parent = parent;
         }
     }
+    for thread in &mut threads {
+        if let Some(priority) = crate::task::scheduler::thread_priority(thread.tid) {
+            let relative = priority as i32 - super::threads::NORMAL_PRIORITY as i32;
+            thread.priority = (8 + relative).clamp(1, 15) as u32;
+        }
+    }
     let state = Snapshot {
+        threads,
+        thread_cursor: Mutex::new(0),
         rows,
         cursor: Mutex::new(0),
     };
@@ -71,34 +103,60 @@ fn capture(flags: u32) -> Result<u64, u32> {
     }
 }
 
-fn next(h: u64, out: u64, first: bool) -> Result<u64, u32> {
+fn next(h: u64, out: u64, mode: u64, narrow: bool) -> Result<u64, u32> {
     let Some(handles::Object::ProcessSnapshot(s)) = handles::lookup(h) else {
         return Err(6);
     };
-    if read_user_u32(out).ok_or(998u32)? < ENTRY_SIZE as u32 {
+    let first = mode & 1 != 0;
+    let capacity = read_user_u32(out).ok_or(998u32)? as usize;
+    if mode & 2 != 0 {
+        if capacity < THREAD_SIZE {
+            return Err(24);
+        }
+        let mut cursor = s.thread_cursor.lock();
+        let index = if first { 0 } else { *cursor };
+        let row = s.threads.get(index).ok_or(18u32)?;
+        let mut data = [0u8; THREAD_SIZE];
+        for (offset, value) in [
+            (0, THREAD_SIZE as u32),
+            (8, row.tid),
+            (12, row.pid),
+            (16, row.priority),
+        ] {
+            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        if !helpers::copy_to_user_bytes(out, &data, THREAD_SIZE) {
+            return Err(998);
+        }
+        *cursor = index + 1;
+        return Ok(1);
+    }
+    // Win64 aligns th32DefaultHeapID to eight bytes.
+    let (size, shift) = if narrow { (556, 0) } else { (PROCESS_SIZE, 8) };
+    if capacity < size {
         return Err(24); // ERROR_BAD_LENGTH
     }
     let mut cursor = s.cursor.lock();
     let index = if first { 0 } else { *cursor };
     let row = s.rows.get(index).ok_or(18u32)?; // ERROR_NO_MORE_FILES
-    let mut data = [0u8; ENTRY_SIZE];
+    let mut data = [0u8; PROCESS_SIZE];
     for (offset, value) in [
-        (0, ENTRY_SIZE as u32),
+        (0, size as u32),
         (8, row.pid),
-        (20, row.threads),
-        (24, row.parent),
-        (28, 8),
+        (20 + shift, row.threads),
+        (24 + shift, row.parent),
+        (28 + shift, 8),
     ] {
         data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
-    for (dst, unit) in data[36..]
+    for (dst, unit) in data[36 + shift..]
         .chunks_exact_mut(2)
         .take(259)
         .zip(row.name.encode_utf16())
     {
         dst.copy_from_slice(&unit.to_le_bytes());
     }
-    if !helpers::copy_to_user_bytes(out, &data, ENTRY_SIZE) {
+    if !helpers::copy_to_user_bytes(out, &data[..size], size) {
         return Err(998);
     }
     *cursor = index + 1;
@@ -106,19 +164,21 @@ fn next(h: u64, out: u64, first: bool) -> Result<u64, u32> {
 }
 
 pub(super) fn dispatch(nr: u32, a: u64, b: u64, c: u64) -> u64 {
-    let result = if crate::task::scheduler::current_thread_abi()
-        != crate::task::abi::AbiPersonality::WindowsI386
-    {
-        Err(50)
-    } else if nr == CREATE {
+    let narrow = crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386;
+    let result = if nr == CREATE {
         capture(a as u32)
     } else {
-        next(a, b, c != 0)
+        next(a, b, c, narrow)
     };
     result.unwrap_or_else(|error| {
         write_user_u32(last_error_address(), error);
         if nr == CREATE {
-            u32::MAX as u64
+            if narrow {
+                u32::MAX as u64
+            } else {
+                u64::MAX
+            }
         } else {
             0
         }

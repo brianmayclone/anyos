@@ -207,6 +207,11 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:process:exit" => exit_process_stub(),
         "win32:pseudo:process" => return_i64(-1),
         "win32:pseudo:thread" => return_i64(-2),
+        "win32:snapshot:create" => raw_syscall_stub(0x02de),
+        "win32:snapshot:process-first" => snapshot_step(1),
+        "win32:snapshot:process-next" => snapshot_step(0),
+        "win32:snapshot:thread-first" => snapshot_step(3),
+        "win32:snapshot:thread-next" => snapshot_step(2),
         "win32:process:open" => priv_syscall_stub(0x02dc),
         "win32:process:self-query" => {
             let mut code = vec![0xba, 1, 0, 0, 0]; // mov edx, 1 (current identity only)
@@ -755,6 +760,12 @@ fn load_library_stub(id: u32) -> Vec<u8> {
         0x48, 0x83, 0xc4, 0x38, 0xc3,
     ]);
     code
+}
+
+fn snapshot_step(mode: u8) -> Vec<u8> {
+    let mut out = vec![0x41, 0xb8, mode, 0, 0, 0]; // mov r8d, mode
+    out.extend_from_slice(&raw_syscall_stub(0x02df));
+    out
 }
 
 fn raw_syscall_stub(id: u32) -> Vec<u8> {
