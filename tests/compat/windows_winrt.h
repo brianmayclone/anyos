@@ -127,6 +127,32 @@ static int test_winrt(void) {
         (*(Release **)response)[2](response) || WindowsGetStringLen(name) != 8 ||
         WindowsGetStringRawBuffer(name, NULL)[7] != 't' || WindowsDeleteString(name))
         return 246;
+    static const Unit prefs_name[] = L"Windows.System.UserProfile.GlobalizationPreferences";
+    Header prefs = {1, sizeof prefs_name / 2 - 1, {0, 0}, prefs_name};
+    static const unsigned prefs_id[] = {0x01bf4326, 0x4e96ed37, 0x34c1e9b0, 0x58a11e0d};
+    typedef unsigned (*ViewAt)(void *, unsigned, void **);
+    typedef unsigned (*ViewMany)(void *, unsigned, unsigned, void **, unsigned *);
+    typedef unsigned (*ViewIndex)(void *, void *, unsigned *, uint8_t *);
+    static const Unit *expected_prefs[] = {L"GregorianCalendar", L"12HourClock", L"USD", L"en-US"};
+    if (RoGetActivationFactory(&prefs, prefs_id, &factory) || !factory) return 3270;
+    for (unsigned i = 0; i < 4; ++i) {
+        void *view, *value, *copy = (void *)1;
+        unsigned n = 0;
+        uint8_t found = 0;
+        if ((*(Property **)factory)[6 + i](factory, &view) || !view ||
+            (*(Status **)view)[7](view, &n) || n != 1 ||
+            (*(ViewAt **)view)[6](view, 1, &copy) != 0x8000000b || copy ||
+            (*(ViewAt **)view)[6](view, 0, &value) || !value ||
+            (*(ViewIndex **)view)[8](view, value, &n, &found) || !found || n ||
+            (*(ViewMany **)view)[9](view, 0, 1, &copy, &n) || n != 1 ||
+            (*(Release **)view)[2](view) || WindowsDeleteString(value)) return 3271 + i;
+        const Unit *raw = WindowsGetStringRawBuffer(copy, &n);
+        for (unsigned j = 0; j <= n; ++j)
+            if (raw[j] != expected_prefs[i][j] || (!raw[j] && j != n)) return 3275 + i;
+        if (WindowsDeleteString(copy)) return 3280;
+    }
+    if ((*(Status **)factory)[11](factory, &result) || result ||
+        (*(Release **)factory)[2](factory)) return 3281;
     static const Unit property_name[] = L"Windows.Foundation.PropertyValue";
     Header property = {1, sizeof property_name / 2 - 1, {0, 0}, property_name};
     static const unsigned property_id[] = {0x629bdbc8, 0x4ff4d932, 0x968db996, 0x58e8c1c5};

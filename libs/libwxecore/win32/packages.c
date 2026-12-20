@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -212,10 +212,13 @@ static const Guid iid[] = {
     {0x9e65cd69, 0x0ba3, 0x4e32, {0xbe, 0x29, 0xb0, 0x2d, 0xe6, 0x60, 0x76, 0x38}},
     {0x72d1cb78, 0xb3ef, 0x4f75, {0xa8, 0x0b, 0x6f, 0xd9, 0xda, 0xe2, 0x94, 0x4b}},
     {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}},
+    {0x01bf4326, 0xed37, 0x4e96, {0xb0, 0xe9, 0xc1, 0x34, 0x0d, 0x1e, 0xa1, 0x58}},
+    {0x2f13c006, 0xa03a, 0x5f69, {0xb0, 0x90, 0x75, 0xa4, 0x3e, 0x33, 0x42, 0x3e}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 prefs_name[] = L"Windows.System.UserProfile.GlobalizationPreferences";
 static const u16 app_data_name[] = L"Windows.Storage.ApplicationData";
 static const u16 property_name[] = L"Windows.Foundation.PropertyValue";
 static const u16 limited_name[] = L"Windows.ApplicationModel.LimitedAccessFeatures";
@@ -231,7 +234,7 @@ struct Object {
     Object *snapshot;
     Match *item;
 };
-typedef struct { Object base; void *id; } FeatureResult;
+typedef struct { Object base; void *id; } StringObject;
 u32 __stdcall WindowsDuplicateString(void *, void **);
 u32 __stdcall WindowsDeleteString(void *);
 static void *const *methods(u32 kind);
@@ -254,8 +257,8 @@ static u32 __stdcall release(Object *o) {
             RegCloseKey(((Settings *)o)->key);
         if (o->kind == BOXED_VALUE)
             clear_box(o);
-        if (o->kind == FEATURE_RESULT)
-            WindowsDeleteString(((FeatureResult *)o)->id);
+        if (o->kind == FEATURE_RESULT || o->kind == STRING_VIEW)
+            WindowsDeleteString(((StringObject *)o)->id);
         if (o->kind == SEQUENCE)
             free_matches(o->item);
         if (o->snapshot)
@@ -287,7 +290,7 @@ static int same_guid(const void *p, u32 kind) {
 static int supports(u32 kind, const void *which) {
     // These stateless factories have atomic reference counts. Objects
     // created through them have independent threading contracts.
-    if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS) &&
+    if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS || kind == PREFS || kind == STRING_VIEW) &&
         same_guid(which, AGILE))
         return 1;
     if (kind == LOCAL_VALUES && same_guid(which, VALUE_MAP)) return 1;
@@ -325,6 +328,7 @@ static u32 __stdcall classname(Object *o, void **out) {
     if (!out)
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
+                   : o->kind == PREFS ? prefs_name
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
                    : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
                    : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
@@ -354,6 +358,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 }
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof prefs_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != prefs_name[j]) return UNREGISTERED;
+        if (!which || !supports(PREFS, which)) return NO_INTERFACE;
+        return make(PREFS, NULL, NULL, out);
+    }
     if (length == sizeof app_data_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != app_data_name[j]) return UNREGISTERED;
@@ -676,7 +686,7 @@ static u32 __stdcall request_feature(Object *o, void *id, void *token, void *att
     if (!out) return POINTER;
     *out = NULL;
     if (!id) return BAD_ARG;
-    FeatureResult *r = malloc(sizeof *r);
+    StringObject *r = malloc(sizeof *r);
     if (!r) return NOMEM;
     r->base = (Object){methods(FEATURE_RESULT), 1, FEATURE_RESULT, NULL, NULL};
     u32 hr = WindowsDuplicateString(id, &r->id);
@@ -684,21 +694,22 @@ static u32 __stdcall request_feature(Object *o, void *id, void *token, void *att
     *out = r;
     return 0;
 }
-static u32 __stdcall feature_id(FeatureResult *r, void **out) {
+static u32 __stdcall feature_id(StringObject *r, void **out) {
     return out ? WindowsDuplicateString(r->id, out) : POINTER;
 }
-static u32 __stdcall feature_status(FeatureResult *r, u32 *out) {
+static u32 __stdcall feature_status(StringObject *r, u32 *out) {
     (void)r;
     if (!out) return POINTER;
     *out = 3; // LimitedAccessFeatureStatus.Unknown
     return 0;
 }
-static u32 __stdcall feature_removal(FeatureResult *r, void **out) {
+static u32 __stdcall feature_removal(StringObject *r, void **out) {
     (void)r;
     if (!out) return POINTER;
     *out = NULL;
     return 0;
 }
+#include "globalization.h"
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -753,10 +764,13 @@ static void *const *methods(u32 kind) {
                                   unavailable, unsupported4, unsupported_delete};
     static void *const values[] = {INSPECT, settings_lookup, settings_count, settings_has, unavailable,
                                    settings_insert, settings_remove, settings_unsupported};
+    static void *const prefs[] = {INSPECT, pref_calendar, pref_clock, pref_currency,
+                                  pref_languages, pref_region, pref_week};
+    static void *const view[] = {INSPECT, pref_at, pref_size, pref_index, pref_many};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
-                                         values, data2, folder, item};
+                                         values, data2, folder, item, prefs, view};
 #undef INSPECT
     return tables[kind];
 }
