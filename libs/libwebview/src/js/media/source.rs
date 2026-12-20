@@ -306,6 +306,9 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
         return;
     }
     super::VideoFrames::default().apply(&vm.current_this);
+    vm.current_this.set_property("duration".into(), JsValue::Number(f64::NAN));
+    vm.current_this.set_property("readyState".into(), JsValue::Number(0.));
+    vm.current_this.set_property("ended".into(), JsValue::Bool(false));
     let id = this_node_id(vm);
     let Some(store) = store(vm) else { return };
     let mut store = store.borrow_mut();

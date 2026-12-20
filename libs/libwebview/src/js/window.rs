@@ -1006,6 +1006,7 @@ pub fn make_window(
     };
     install_html_element_constructor(vm, &mut obj, "HTMLAudioElement", media_proto.clone());
     install_html_element_constructor(vm, &mut obj, "HTMLVideoElement", media_proto);
+    super::media::install_states(&obj);
     install_html_element_constructor(
         vm,
         &mut obj,
@@ -1386,7 +1387,9 @@ fn install_html_element_constructor(
                     }
                     proto_val.set_property(String::from("mediaKeys"), JsValue::Null);
                     proto_val.set_property(String::from("currentTime"), JsValue::Number(0.0));
-                    proto_val.set_property(String::from("duration"), JsValue::Number(0.0));
+                    proto_val.set_property(String::from("duration"), JsValue::Number(f64::NAN));
+                    proto_val.set_property("ended".into(), JsValue::Bool(false));
+                    proto_val.set_property("seeking".into(), JsValue::Bool(false));
                     proto_val.set_property(String::from("paused"), JsValue::Bool(true));
                     proto_val.set_property(String::from("muted"), JsValue::Bool(false));
                     proto_val.set_property(String::from("volume"), JsValue::Number(1.0));

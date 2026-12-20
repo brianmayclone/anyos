@@ -135,6 +135,7 @@ impl Player {
                     height: self.decoder.height(),
                     displayed: self.clock.displayed,
                     dropped: self.clock.dropped,
+                    growing_until_ms: self.growing.map(|g| g.buffered_ms),
                 },
             });
         }

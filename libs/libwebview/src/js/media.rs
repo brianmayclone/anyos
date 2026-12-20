@@ -8,6 +8,28 @@ use crate::{dom::Dom, WebView};
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use libjs::{vm::native_promise, JsValue, Vm};
 
+pub(super) fn install_states(window: &libjs::value::JsObject) {
+    let media = window.get("HTMLMediaElement");
+    let JsValue::Function(ctor) = &media else { return };
+    let Some(proto) = ctor.borrow().prototype.clone() else { return };
+    for name in ["HTMLVideoElement", "HTMLAudioElement"] {
+        if let JsValue::Function(child) = window.get(name) {
+            child.borrow_mut().object_proto = Some(media.clone());
+        }
+    }
+    for (name, value) in [
+        ("HAVE_NOTHING", 0.), ("HAVE_METADATA", 1.), ("HAVE_CURRENT_DATA", 2.),
+        ("HAVE_FUTURE_DATA", 3.), ("HAVE_ENOUGH_DATA", 4.),
+        ("NETWORK_EMPTY", 0.), ("NETWORK_IDLE", 1.), ("NETWORK_LOADING", 2.),
+        ("NETWORK_NO_SOURCE", 3.),
+    ] {
+        media.set_property(name.into(), JsValue::Number(value));
+        proto.borrow_mut().properties.insert(
+            name.into(), libjs::value::Property::readonly(JsValue::Number(value)),
+        );
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     enabled: bool,
@@ -61,9 +83,26 @@ pub struct VideoFrames {
     pub height: u32,
     pub displayed: u64,
     pub dropped: u64,
+    /// Available timeline for a source still being appended to. None for
+    /// media entirely held by the native decoder.
+    pub growing_until_ms: Option<u64>,
 }
 
 impl VideoFrames {
+    fn ready_state(self, position: u64, event: VideoEvent) -> u8 {
+        if self.width == 0 || self.height == 0 || event == VideoEvent::Failed {
+            return 0;
+        }
+        if self.displayed == 0 {
+            return 1;
+        }
+        match self.growing_until_ms {
+            Some(end) if end <= position => 2,
+            Some(_) => 3,
+            None => 4,
+        }
+    }
+
     fn apply(self, video: &JsValue) {
         for (key, value) in [
             ("__videoWidth", self.width as f64),
@@ -263,16 +302,23 @@ impl JsRuntime {
         if dom.nodes.get(id).is_none() || dom.tag(id) != Some(crate::dom::Tag::Video) {
             return;
         }
+        let ready = update.frames.ready_state(update.position_ms, event);
+        let mut previous = 0;
         if let Some(video) = self.element_wrappers.get(&(id as i64)) {
+            previous = video.get_property("readyState").to_number() as u8;
             update.frames.apply(video);
             video.set_property(
                 "currentTime".into(),
                 JsValue::Number(update.position_ms as f64 / 1000.),
             );
-            video.set_property(
-                "duration".into(),
-                JsValue::Number(update.duration_ms as f64 / 1000.),
-            );
+            // A pause command can arrive before any decoder exists. In
+            // that case there is no duration or playable frame to expose.
+            let duration = if ready > 0 && update.duration_ms > 0 {
+                update.duration_ms as f64 / 1000.
+            } else {
+                f64::NAN
+            };
+            video.set_property("duration".into(), JsValue::Number(duration));
             video.set_property(
                 "paused".into(),
                 JsValue::Bool(!matches!(
@@ -281,10 +327,16 @@ impl JsRuntime {
                 )),
             );
             video.set_property("ended".into(), JsValue::Bool(event == VideoEvent::Ended));
-            video.set_property(
-                "readyState".into(),
-                JsValue::Number(if event == VideoEvent::Failed { 0. } else { 4. }),
-            );
+            video.set_property("readyState".into(), JsValue::Number(ready as f64));
+            if ready > 0 {
+                let network = if update.frames.growing_until_ms.is_some() { 2. } else { 1. };
+                video.set_property("networkState".into(), JsValue::Number(network));
+            }
+        }
+        for (threshold, name) in [(1, "loadedmetadata"), (2, "loadeddata"), (3, "canplay")] {
+            if previous < threshold && ready >= threshold {
+                self.dispatch_event(dom, id, name, &EventData::None);
+            }
         }
         let name = match event {
             VideoEvent::Playing => "playing",
@@ -305,6 +357,20 @@ impl JsRuntime {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn media_states_are_available_on_elements_and_constructors() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js("<main>Media</main>");
+        page.execute_js(&[r#"
+            const v=document.createElement('video');
+            const keys='HAVE_NOTHING HAVE_METADATA HAVE_CURRENT_DATA HAVE_FUTURE_DATA HAVE_ENOUGH_DATA NETWORK_EMPTY NETWORK_IDLE NETWORK_LOADING NETWORK_NO_SOURCE'.split(' ');
+            console.log(keys.map(k=>[v[k],HTMLMediaElement[k],HTMLVideoElement[k],HTMLAudioElement[k]].join('')).join(','));
+            console.log(v.readyState===v.HAVE_NOTHING,v.networkState===v.NETWORK_EMPTY,Number.isNaN(v.duration),v.ended,v.seeking,v.paused,v.currentSrc==='');
+        "#.into()]);
+        let log = page.js_console().join(" ");
+        assert_eq!(log, "0000,1111,2222,3333,4444,0000,1111,2222,3333 true true true false false true true");
+    }
+
     #[test]
     fn video_volume_tracks_initial_mute_and_script_changes() {
         let mut page = WebView::new(256, 200);
@@ -356,10 +422,15 @@ mod tests {
             r#"
            var v = document.querySelector("video");
            const before = v.getVideoPlaybackQuality();
+           const events = [];
+           for (const name of ["loadedmetadata","loadeddata","canplay","playing"]) {
+               v.addEventListener(name, () => events.push(name));
+           }
            const initial = [v.videoWidth, v.videoHeight, before.totalVideoFrames];
            v.addEventListener("ended", () => {
+               console.log(events.join(","),v.networkState===v.NETWORK_IDLE);
                const q = v.getVideoPlaybackQuality();
-               console.log("ended",v.paused,v.currentTime);
+               console.log("ended",v.paused,v.currentTime,v.readyState>=v.HAVE_CURRENT_DATA);
                console.log("frames",initial.join(","), v.videoWidth,v.videoHeight,
                    q.totalVideoFrames,q.droppedVideoFrames,q.creationTime >= before.creationTime,
                    before.totalVideoFrames);
@@ -379,7 +450,7 @@ mod tests {
             event: VideoEvent::Playing,
             position_ms: 0,
             duration_ms: 6000,
-            frames: VideoFrames { width: 480, height: 270, displayed: 178, dropped: 2 },
+            frames: VideoFrames { width: 480, height: 270, displayed: 178, dropped: 2, growing_until_ms: None },
         };
         page.queue_video_update(update);
         let mut worker = page.take_js_execution_state().unwrap();
@@ -395,7 +466,8 @@ mod tests {
         page.finish_js_execution_state(worker);
         let out = page.js_console().join(" ");
         assert!(
-            out.contains("started false") && out.contains("ended true 6")
+            out.contains("started false") && out.contains("ended true 6 true")
+                && out.contains("loadedmetadata,loadeddata,canplay,playing true")
                 && out.contains("frames 0,0,0 480 270 180 2 true 0")
                 && out.contains("reset 0 0 0"),
             "{out}"

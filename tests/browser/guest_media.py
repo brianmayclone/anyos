@@ -104,6 +104,14 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                 if javascript:
                     body = body.replace(b" controls>", b">") + b"""<script>
                     const v = document.querySelector("video");
+                    console.log("clip-empty", v.readyState === v.HAVE_NOTHING,
+                                v.networkState === HTMLMediaElement.NETWORK_EMPTY, Number.isNaN(v.duration));
+                    const readiness = [];
+                    for (const stage of ["loadedmetadata","loadeddata","canplay"]) {
+                        v.addEventListener(stage, () => readiness.push(stage));
+                    }
+                    v.addEventListener("playing", () =>
+                        console.log("clip-loaded", readiness.join(","), v.readyState >= v.HAVE_CURRENT_DATA));
                     v.addEventListener("click", () => {
                         v.play().then(() => console.log("clip-start", v.paused));
                     });
@@ -398,6 +406,9 @@ def main():
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
                       "decoder dimensions or frame counters disagree with the native clock")
+                check(b"clip-empty true true true" in log, "invalid initial media state")
+                check(b"clip-loaded loadedmetadata,loadeddata,canplay true" in log,
+                      "decoder metadata or readiness event missing before playing")
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
                 if args.mse:
                     check(b"clip-error 4 3 0 true" in log, "missing media initialization error")
