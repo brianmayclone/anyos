@@ -378,6 +378,20 @@ static void test_process_owner(unsigned uid) {
         query(UINTPTR_MAX, 1, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
         query(0, 6, 1, &owner, NULL, NULL, NULL, &sd) != 6 || owner || sd)
         ExitProcess(204);
+    unsigned (*named)(const Unit *, unsigned, unsigned, void **, void **, void **, void **, void **) =
+        GetProcAddress(GetModuleHandleA("advapi32.dll"), "GetNamedSecurityInfoW");
+    const Unit *path = L"C:\\Windows\\System32\\kernel32.dll";
+    if (!named || named(path, 1, 3, &owner, &group, NULL, NULL, &sd) || !sd ||
+        !GetSecurityDescriptorOwner(sd, &field, &inferred) || field != owner || inferred ||
+        !IsValidSid(owner) || ((unsigned *)owner)[2] != 1 ||
+        !GetSecurityDescriptorGroup(sd, &field, &inferred) || field != group || inferred ||
+        !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
+        ExitProcess(1791);
+    if (named(path, 1, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
+        named(path, 4, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
+        named(L"C:\\Windows\\System32\\wxe-no-such-file-1791", 1, 1, &owner, NULL,
+              NULL, NULL, &sd) != 2 || owner || sd)
+        ExitProcess(1791);
 }
 
 static void test_tokens(void) {

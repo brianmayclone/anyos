@@ -419,6 +419,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:net:info" => priv_syscall_stub(0x02ae),
         "win32:resource:find" => priv_syscall_stub(0x02a2),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
+        "win32:security:file-owner" => priv_syscall_stub(0x0310),
         "win32:security:principal" => priv_syscall_stub(0x02aa),
         "win32:security:random" => priv_syscall_stub(0x02af),
         "win32:system:affinity" => priv_syscall_stub(0x02ef),

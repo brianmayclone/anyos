@@ -990,23 +990,7 @@ static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, 
     return 1;
 }
 
-// A pseudo-handle names the current process with full query access.
-// Other handles require an object-specific READ_CONTROL check. Never
-// substitute the caller's ownership or a null ACL for those objects.
-u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 info,
-        void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
-    if (descriptor) *descriptor = NULL;
-    if (owner) *owner = NULL;
-    if (group) *group = NULL;
-    if (dacl) *dacl = NULL;
-    if (sacl) *sacl = NULL;
-    if (!object) return 6;
-    if (!descriptor || !info) return 87;
-    if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
-    u32 identity, caller;
-    if (!WxeCurrentPrincipal(&identity) ||
-        (wxe_rpc_thread_identity(&caller) && caller != identity)) return 5;
-
+static u32 describe_owner(u32 identity, u32 info, void **owner, void **group, void **descriptor) {
     u32 *sd = sid_alloc(20 + (info == 3 ? 32 : 16));
     if (!sd) return 8;
     sd[0] = 0x80000001; // revision 1, self-relative
@@ -1025,6 +1009,46 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
     }
     *descriptor = sd;
     return 0;
+}
+
+#ifndef _M_IX86
+DISPATCH_IMPORT u32 WxeNamedPrincipal(const u16 *, u32 *);
+u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
+        void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
+    if (descriptor) *descriptor = NULL;
+    if (owner) *owner = NULL;
+    if (group) *group = NULL;
+    if (dacl) *dacl = NULL;
+    if (sacl) *sacl = NULL;
+    if (!name || !descriptor || !info) return 87;
+    if (type != 1 || (info & ~3u)) return 50;
+    u32 caller, process, identity;
+    if (!WxeCurrentPrincipal(&process) ||
+        (wxe_rpc_thread_identity(&caller) && caller != process)) return 5;
+    u32 status = WxeNamedPrincipal(name, &identity);
+    if (status) return status;
+    return describe_owner(identity, info, owner, group, descriptor);
+}
+#endif
+
+// A pseudo-handle names the current process with full query access.
+// Other handles require an object-specific READ_CONTROL check. Never
+// substitute the caller's ownership or a null ACL for those objects.
+u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 info,
+        void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
+    if (descriptor) *descriptor = NULL;
+    if (owner) *owner = NULL;
+    if (group) *group = NULL;
+    if (dacl) *dacl = NULL;
+    if (sacl) *sacl = NULL;
+    if (!object) return 6;
+    if (!descriptor || !info) return 87;
+    if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
+    u32 identity, caller;
+    if (!WxeCurrentPrincipal(&identity) ||
+        (wxe_rpc_thread_identity(&caller) && caller != identity)) return 5;
+
+    return describe_owner(identity, info, owner, group, descriptor);
 }
 
 int WIN(GetSecurityDescriptorOwner, 12)

@@ -487,6 +487,12 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        0x0310 => {
+            if !super::syscall_capability_allowed(super::SYS_STAT) {
+                return 5;
+            }
+            return files::named_principal(a1, a2).err().unwrap_or(0) as u64;
+        }
         // The WXE caller's effective anyOS principal, in one PE32-sized
         // word. Keep the success bit separate, since uid/gid zero is valid.
         0x02aa => {

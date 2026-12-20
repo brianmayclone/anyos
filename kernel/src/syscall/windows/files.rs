@@ -233,6 +233,21 @@ fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     }
 }
 
+/// Read-only ownership query. Reject links and names outside the WXE drive.
+pub(super) fn named_principal(ptr: u64, out: u64) -> Result<(), u32> {
+    use crate::fs::permissions::{check_permission, PERM_READ};
+    let path = query_path(ptr, true)?;
+    if path != WXE_DRIVE_C_ROOT && !path.starts_with("/System/var/wxe/drive_c/") {
+        return Err(5);
+    }
+    let st = query_stat(&path)?;
+    if st.is_symlink || !check_permission(st.uid, st.gid, st.mode, PERM_READ) {
+        return Err(5);
+    }
+    let identity = u32::from(st.uid) | (u32::from(st.gid) << 16);
+    write_user_u32(out, identity).then_some(()).ok_or(87)
+}
+
 pub(super) fn file_attributes(ptr: u64, wide: bool) -> Result<u64, u32> {
     let stat = query_stat(&query_path(ptr, wide)?)?;
     Ok(attribute_flags(&stat) as u64)
