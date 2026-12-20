@@ -30,7 +30,7 @@ typedef struct {
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
-    u32 touch_policy;
+    u32 touch_policy, shown, initial_size;
     ScrollState scroll[3];
     Annotation *annotations;
     struct Subclass64 *subclasses;

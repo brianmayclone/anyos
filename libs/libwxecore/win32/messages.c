@@ -1302,6 +1302,19 @@ static int poll_native(uintptr_t painting) {
     }
     u32 msg = event[1];
 #ifdef _M_X64
+    if (msg == 5 && event[0]) {
+        Window64 *window = binding(event[0]);
+        if (window && window->initial_size) {
+            // ShowWindow delivered this native size synchronously. A
+            // different size is a real resize and must still be queued.
+            u32 delivered = window->initial_size;
+            window->initial_size = 0;
+            if (delivered == (u32)event[3]) {
+                leave();
+                return POLL_STAGED;
+            }
+        }
+    }
     if (trackers && msg >= 0x200 && msg <= 0x209) {
         unsigned i = queue_slot(me());
         if (i < THREADS && tracking[i].tid) tracking[i].buttons = (u16)event[2];
@@ -1694,6 +1707,38 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
         return 1;
     }
 }
+#ifdef _M_X64
+DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
+    int was_visible = WxeShowWindow(h, mode);
+    if (!mode || was_visible)
+        return was_visible;
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 serial = b && b->tid == me() && !child_parent(b) && b->proc &&
+        !(b->style & 0x10000000) && !b->shown ? b->serial : 0;
+    if (serial)
+        b->shown = 1;
+    leave();
+    if (serial) {
+        // A hidden top-level window receives its client geometry on first
+        // show. Do not enter the message pump or consume application posts.
+        int bounds[4], origin[2] = {0, 0};
+        if (GetClientRect(h, bounds)) {
+            u32 size = (u16)bounds[2] | ((u32)(u16)bounds[3] << 16);
+            enter();
+            b = binding(h);
+            if (b && b->serial == serial)
+                b->initial_size = size;
+            leave();
+            call_bound(h, serial, 5, 0, size);
+        }
+        if (ClientToScreen(h, origin))
+            call_bound(h, serial, 3, 0, (u16)origin[0] | ((u32)(u16)origin[1] << 16));
+    }
+    return was_visible;
+}
+#endif
 int WIN(PeekMessageA, 20) PeekMessageA(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
     return PeekMessageW(out, h, low, high, flags);
 }

@@ -157,7 +157,7 @@ CreateDialogIndirectParamW(uintptr_t instance, const u8 *ptr, uintptr_t parent,
     return create_indirect(instance, ptr, parent, proc, param, 0);
 }
 
-DISPATCH_IMPORT int ShowWindow(uintptr_t, int);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
 void WIN(PostQuitMessage, 4) PostQuitMessage(int);
 
