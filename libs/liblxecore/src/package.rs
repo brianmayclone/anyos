@@ -149,6 +149,7 @@ pub(crate) struct InstallProgress<'a> {
     overall_done: u32,
     overall_total: u32,
     cached_index: bool,
+    pub(crate) space_error: Option<String>,
     overall_unit: &'static str,
     package_name: String,
     package_version: String,
@@ -165,6 +166,7 @@ impl<'a> InstallProgress<'a> {
             overall_done: 0,
             overall_total,
             cached_index: false,
+            space_error: None,
             overall_unit,
             package_name: String::from("preparing"),
             package_version: String::new(),
@@ -359,7 +361,11 @@ pub(crate) fn prepare_bootstrap_plan(
             if !packages.is_empty() {
                 println!("lxe apt: fetching {} bootstrap archives", packages.len());
             }
-            if prefetch_install_plan(config, packages, progress) {
+            let archives = archive_plan(config, packages.iter(), progress);
+            if !archives.check_space(config, rootfs, progress) {
+                return None;
+            }
+            if prefetch_install_plan(config, &archives.missing, progress) {
                 return plan;
             }
         }
@@ -460,21 +466,16 @@ pub(crate) fn resolve_install_plan(
 
 pub(crate) fn prefetch_install_plan(
     config: &LxeConfig,
-    plan: &[PackageInfo],
+    missing: &[PackageInfo],
     progress: &mut InstallProgress,
 ) -> bool {
-    if plan.is_empty() {
-        return true;
-    }
-
-    let missing = missing_cached_packages(config, plan, progress);
     if missing.is_empty() {
         progress.phase("apt fetch", "0 B of archives needed");
         return true;
     }
 
     progress.archives_cached(0, missing.len());
-    let needed = total_package_size(&missing);
+    let needed = total_package_size(missing);
     progress.phase(
         "apt fetch",
         &alloc::format!("{} of archives needed", format_bytes(needed)),
@@ -496,7 +497,7 @@ pub(crate) fn prefetch_install_plan(
         return true;
     }
 
-    prefetch_packages_with_wget(config, &missing, progress)
+    prefetch_packages_with_wget(config, missing, progress)
 }
 
 pub(crate) fn install_resolved_plan(
@@ -799,42 +800,77 @@ fn plan_contains(plan: &[PackageInfo], pkg: &str) -> bool {
     plan.iter().any(|info| info.package == pkg)
 }
 
-fn missing_cached_packages(
+#[derive(Default)]
+pub(crate) struct ArchivePlan {
+    pub missing: Vec<PackageInfo>,
+    pub download: crate::model::Estimate,
+    pub cached: crate::model::Estimate,
+    pub installed: crate::model::Estimate,
+}
+
+impl ArchivePlan {
+    pub fn check_space(&self, config: &LxeConfig, rootfs: &str, progress: &mut InstallProgress) -> bool {
+        let mut list = alloc::vec![0; 16384];
+        let count = fs::list_mounts(&mut list) as usize;
+        let Some(mounts) = list.get(..count).and_then(|b| core::str::from_utf8(b).ok()) else {
+            return true;
+        };
+        let cache = crate::model::mount_for(mounts, &config.cache);
+        let root = crate::model::mount_for(mounts, rootfs);
+        let download = self.download.known;
+        let install = self.installed.known;
+        let requirements = if cache == root {
+            [(root, install.saturating_add(download)), (None, 0)]
+        } else {
+            [(root, install), (cache, download)]
+        };
+        for (mount, needed) in requirements {
+            let Some(path) = mount else { continue };
+            let Some(stats) = fs::statfs(path) else { continue };
+            if needed as u64 > stats.free_bytes {
+                let reason = alloc::format!(
+                    "Not enough disk space on {}. Need at least {}, {} free.",
+                    path, format_bytes(needed), format_bytes(stats.free_bytes as usize)
+                );
+                progress.finish();
+                println!("[ERROR]\tlxe apt: {}", reason);
+                progress.space_error = Some(reason);
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Read-only until the user confirms. The same list drives prefetch.
+pub(crate) fn archive_plan<'a>(
     config: &LxeConfig,
-    plan: &[PackageInfo],
+    plan: impl ExactSizeIterator<Item = &'a PackageInfo>,
     progress: &mut InstallProgress,
-) -> Vec<PackageInfo> {
-    progress.phase(
-        "apt cache",
-        &alloc::format!("checking {} package archives", plan.len()),
-    );
-    let mut missing = Vec::new();
-    let mut checked = 0usize;
+) -> ArchivePlan {
+    let count = plan.len();
+    progress.phase("apt cache", &alloc::format!("checking {} package archives", count));
+    let mut result = ArchivePlan::default();
     let mut last_status_ms = sys::uptime_ms();
-    for info in plan {
-        checked += 1;
+    for (i, info) in plan.enumerate() {
         let now = sys::uptime_ms();
-        if checked == 1 || checked == plan.len() || now.wrapping_sub(last_status_ms) >= 1500 {
-            println!(
-                "lxe apt: Checking package cache... {}/{}",
-                checked,
-                plan.len()
-            );
+        if now.wrapping_sub(last_status_ms) >= 1500 {
+            println!("lxe apt: Checking package cache... {}/{}", i + 1, count);
             last_status_ms = now;
         }
-        let deb_path = package_deb_path(config, info);
-        if cached_package_quick_ok(info, &deb_path) {
-            continue;
+        result.installed.add(info.installed_bytes);
+        let path = package_deb_path(config, info);
+        let size = (info.size != 0).then_some(info.size);
+        if cached_package_quick_ok(info, &path) {
+            result.cached.add(size);
+        } else {
+            result.download.add(size);
+            result.missing.push(info.clone());
         }
-        let _ = fs::unlink(&deb_path);
-        missing.push(info.clone());
     }
-    println!(
-        "lxe apt: Checking package cache... Done ({} cached, {} to download)",
-        plan.len().saturating_sub(missing.len()),
-        missing.len()
-    );
-    missing
+    println!("lxe apt: Checking package cache... Done ({} cached, {} to download)",
+        count - result.missing.len(), result.missing.len());
+    result
 }
 
 fn cached_package_quick_ok(info: &PackageInfo, path: &str) -> bool {
@@ -857,11 +893,11 @@ fn total_package_size(packages: &[PackageInfo]) -> usize {
 
 pub(crate) fn format_bytes(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
-        let mib10 = bytes.saturating_mul(10) / (1024 * 1024);
+        let mib10 = (bytes as u128 * 10) / (1024 * 1024);
         return alloc::format!("{}.{} MiB", mib10 / 10, mib10 % 10);
     }
     if bytes >= 1024 {
-        let kib10 = bytes.saturating_mul(10) / 1024;
+        let kib10 = (bytes as u128 * 10) / 1024;
         return alloc::format!("{}.{} KiB", kib10 / 10, kib10 % 10);
     }
     alloc::format!("{} B", bytes)
@@ -1475,6 +1511,8 @@ fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Opti
         package,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
+        installed_bytes: field_value(para, b"Installed-Size")
+            .as_deref().and_then(crate::model::installed_bytes),
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),
@@ -1494,6 +1532,8 @@ fn package_info_from_para_any(config: &LxeConfig, para: &[u8]) -> Option<Package
         package,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
+        installed_bytes: field_value(para, b"Installed-Size")
+            .as_deref().and_then(crate::model::installed_bytes),
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),

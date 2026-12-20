@@ -169,6 +169,8 @@ fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Opti
         package,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
+        installed_bytes: field_value(para, b"Installed-Size")
+            .as_deref().and_then(crate::model::installed_bytes),
         size: field_value(para, b"Size")
             .and_then(|s| parse_decimal(&s))
             .unwrap_or(0),

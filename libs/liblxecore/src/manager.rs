@@ -222,6 +222,9 @@ fn install_missing_bootstrap_packages(
         plan_installed = install_resolved_plan(config, &plan, &config.rootfs, &mut progress);
     }
 
+    if let Some(reason) = progress.space_error.take() {
+        return Err(reason);
+    }
     if plan_installed {
         done = count_installed_bootstrap_packages(config);
         progress.set_overall(done, config.bootstrap_seed.len() as u32);
