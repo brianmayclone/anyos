@@ -2034,7 +2034,7 @@ fn iframe_queue_load_event(vm: &mut Vm, frame: JsValue) {
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             },
         );
     } else {
@@ -5389,7 +5389,7 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             });
         }
         return;

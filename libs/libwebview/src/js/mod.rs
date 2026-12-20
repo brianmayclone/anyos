@@ -1222,7 +1222,24 @@ pub struct PendingWsClose {
     pub reason: String,
 }
 
-/// A pending timer (setTimeout or setInterval).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TimerKind {
+    Ordinary,
+    AnimationFrame,
+    /// Optional timeout in milliseconds (zero means no timeout).
+    Idle(u32),
+}
+
+impl TimerKind {
+    fn idle_timeout(self, elapsed: u64) -> Option<bool> {
+        match self {
+            Self::Idle(ms) => Some(ms > 0 && elapsed >= ms as u64),
+            _ => None,
+        }
+    }
+}
+
+/// A pending timer or scheduled browser callback.
 #[derive(Clone)]
 pub struct PendingTimer {
     pub id: u32,
@@ -1235,8 +1252,7 @@ pub struct PendingTimer {
     pub repeat: bool,
     /// Accumulated time since creation/last fire.
     pub elapsed_ms: u64,
-    /// True for requestAnimationFrame timers — callback receives a DOMHighResTimeStamp.
-    pub is_raf: bool,
+    pub kind: TimerKind,
 }
 
 /// A script entry found in the DOM — either inline text or an external URL.
@@ -1889,7 +1905,7 @@ impl JsRuntime {
             self.timers.push(PendingTimer {
                 id, callback: native_fn("viewportResize", dispatch_resize),
                 this_arg: win, args: Vec::new(), delay_ms: 0, repeat: false,
-                elapsed_ms: 0, is_raf: false,
+                elapsed_ms: 0, kind: TimerKind::Ordinary,
             });
         }
     }
@@ -1932,7 +1948,7 @@ impl JsRuntime {
             delay_ms: 0,
             repeat: false,
             elapsed_ms: 0,
-            is_raf: false,
+            kind: TimerKind::Ordinary,
         });
     }
 
@@ -2662,6 +2678,9 @@ impl JsRuntime {
             "PointerEvent",
             "MessageChannel",
             "MessagePort",
+            "IdleDeadline",
+            "requestIdleCallback",
+            "cancelIdleCallback",
             "structuredClone",
             "DOMParser",
             "performance",
@@ -3986,10 +4005,17 @@ impl JsRuntime {
             })
             .collect();
         let mut order: Vec<usize> = (0..slots.len()).collect();
+        let mut idle_end = None;
         order.sort_by_key(|&i| match &slots[i] {
             Some(t) if t.elapsed_ms >= t.delay_ms => {
-                // Most overdue first; saturate to avoid i64 overflow.
-                -(t.elapsed_ms.saturating_sub(t.delay_ms).min(i64::MAX as u64) as i64)
+                // Pending idle work follows ordinary tasks. Once a timeout
+                // expires, order it by how long that timeout is overdue.
+                let due = match t.kind {
+                    TimerKind::Idle(ms) if ms == 0 || t.elapsed_ms < ms as u64 => return i64::MAX - 1,
+                    TimerKind::Idle(ms) => ms as u64,
+                    _ => t.delay_ms,
+                };
+                -(t.elapsed_ms.saturating_sub(due).min(i64::MAX as u64) as i64)
             }
             _ => i64::MAX,
         });
@@ -3999,7 +4025,9 @@ impl JsRuntime {
                 continue;
             };
             if t.elapsed_ms >= t.delay_ms {
-                if fired >= max_callbacks {
+                let idle = t.kind.idle_timeout(t.elapsed_ms);
+                if fired >= max_callbacks || (idle == Some(false)
+                    && window::idle::exhausted(*idle_end.get_or_insert_with(window::idle::turn_end))) {
                     keep.push(t);
                     continue;
                 }
@@ -4008,7 +4036,7 @@ impl JsRuntime {
                 if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
                     eprintln!(
                         "[js-dom-debug] fire timer id={} delay={} raf={} elapsed={}",
-                        t.id, t.delay_ms, t.is_raf, t.elapsed_ms
+                        t.id, t.delay_ms, t.kind == TimerKind::AnimationFrame, t.elapsed_ms
                     );
                 }
                 let mut bridge = DomBridge {
@@ -4066,9 +4094,17 @@ impl JsRuntime {
                 // rAF callbacks receive a DOMHighResTimeStamp (W3C spec).
                 let frame_time = [JsValue::Number(self.total_elapsed_ms as f64)];
                 if option_env!("SURF_TRACE_FRAMES").is_some() && !bridge.live_frames.is_empty() {
-                    anyos_std::println!("[js-timer] id={} raf={}",t.id,t.is_raf);
+                    anyos_std::println!("[js-timer] id={} raf={}",t.id,t.kind == TimerKind::AnimationFrame);
                 }
-                let cb_args = if t.is_raf { &frame_time[..] } else { t.args.as_slice() };
+                let deadline;
+                let cb_args = if let Some(expired) = idle {
+                    deadline = [window::idle::deadline(self.engine.vm(), idle_end.unwrap_or(0.), expired)];
+                    &deadline[..]
+                } else if t.kind == TimerKind::AnimationFrame {
+                    &frame_time[..]
+                } else {
+                    t.args.as_slice()
+                };
                 self.engine
                     .vm()
                     .call_value(&t.callback, cb_args, t.this_arg.clone());
@@ -8139,7 +8175,7 @@ fn native_set_timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 delay_ms: delay,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: TimerKind::Ordinary,
             },
         );
         return JsValue::Number(id as f64);
@@ -8170,7 +8206,7 @@ fn native_set_interval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 delay_ms: delay,
                 repeat: true,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: TimerKind::Ordinary,
             },
         );
         return JsValue::Number(id as f64);
@@ -8197,7 +8233,7 @@ fn native_set_immediate(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: TimerKind::Ordinary,
             },
         );
         return JsValue::Number(id as f64);
@@ -8240,7 +8276,7 @@ fn native_request_animation_frame(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 delay_ms: 16,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: true,
+                kind: TimerKind::AnimationFrame,
             },
         );
         return JsValue::Number(id as f64);

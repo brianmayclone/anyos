@@ -1661,7 +1661,7 @@ impl WebView {
     /// Animation callbacks must keep their frame cadence even if some frames
     /// only accumulate time and do not produce DOM mutations.
     pub fn has_animation_frame_callbacks(&self) -> bool {
-        self.js_runtime.timers.iter().any(|timer| timer.is_raf)
+        self.js_runtime.timers.iter().any(|timer| timer.kind == js::TimerKind::AnimationFrame)
     }
 
     /// Number of active JS timers.

@@ -95,7 +95,7 @@ fn enqueue(rt: &mut JsRuntime, source: JsValue, sender: String, data: String, no
             delay_ms: 0,
             repeat: false,
             elapsed_ms: 0,
-            is_raf: false,
+            kind: crate::js::TimerKind::Ordinary,
         },
     );
 }

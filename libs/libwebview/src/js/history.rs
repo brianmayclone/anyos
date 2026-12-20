@@ -149,7 +149,7 @@ impl JsRuntime {
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             },
         );
         history.requested = None;

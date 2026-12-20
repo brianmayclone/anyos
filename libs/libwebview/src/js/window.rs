@@ -12,6 +12,7 @@ use libjs::vm::{native_ctor_fn, native_fn, native_promise, native_symbol};
 use libjs::JsValue;
 use libjs::Vm;
 
+pub(super) mod idle;
 use super::fetch;
 use super::storage;
 use super::xhr;
@@ -402,9 +403,10 @@ pub fn make_window(
         String::from("setImmediate"),
         native_fn("setImmediate", super::native_set_immediate),
     );
+    obj.set("IdleDeadline".into(), idle::constructor(vm));
     obj.set(
         String::from("requestIdleCallback"),
-        native_fn("requestIdleCallback", super::native_set_timeout),
+        native_fn("requestIdleCallback", idle::request),
     );
     obj.set(
         String::from("clearTimeout"),
@@ -2035,7 +2037,7 @@ fn win_resize_observer_observe(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             delay_ms: 0,
             elapsed_ms: 0,
             repeat: false,
-            is_raf: false,
+            kind: crate::js::TimerKind::Ordinary,
         });
     }
     JsValue::Undefined
@@ -2769,7 +2771,7 @@ fn schedule_message(vm: &mut Vm, port: &JsValue, data: JsValue) {
                 delay_ms: 0,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             },
         );
     }

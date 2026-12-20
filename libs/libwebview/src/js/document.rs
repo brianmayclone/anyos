@@ -237,7 +237,7 @@ fn navigate_location(vm: &mut Vm, raw: String, replace: bool) -> JsValue {
                 delay_ms: 0,
                 elapsed_ms: 0,
                 repeat: false,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             });
         }
         return JsValue::Undefined;

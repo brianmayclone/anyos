@@ -188,7 +188,7 @@ pub(in crate::js) fn event_task(id: u32, handle: JsValue, kind: &str) -> Pending
         delay_ms: 0,
         repeat: false,
         elapsed_ms: 0,
-        is_raf: false,
+        kind: crate::js::TimerKind::Ordinary,
     }
 }
 

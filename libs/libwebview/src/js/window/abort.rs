@@ -274,7 +274,7 @@ fn timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 delay_ms,
                 repeat: false,
                 elapsed_ms: 0,
-                is_raf: false,
+                kind: crate::js::TimerKind::Ordinary,
             },
         );
     }
