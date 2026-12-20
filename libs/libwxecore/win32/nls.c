@@ -233,7 +233,6 @@ int WIN(GetSystemDefaultLocaleName, 8) GetSystemDefaultLocaleName(u16 *out, int 
 int WIN(GetUserDefaultLocaleName, 8) GetUserDefaultLocaleName(u16 *out, int n) {
     return LCIDToLocaleName(0x400, out, n, 0);
 }
-u32 WIN(GetThreadLocale, 0) GetThreadLocale(void) { return user_language(0); }
 long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
 #ifdef _M_IX86
 u32 __stdcall GetLastError(void);
@@ -297,13 +296,53 @@ static int preferred(u16 id, u32 flags, u32 *count, u16 *out, u32 *size) {
         out[i] = s[i];
     return 1;
 }
-#ifdef _WIN64
-// Store up to five preference indices in a thread's FLS value. Index 0
-// is the invariant locale, never a UI language, and terminates the list.
+#ifdef _M_IX86
+u32 __stdcall FlsAlloc(void (__stdcall *)(void *));
+int __stdcall FlsFree(u32);
+void *__stdcall FlsGetValue(u32);
+int __stdcall FlsSetValue(u32, void *);
+#else
 __declspec(dllimport) u32 FlsAlloc(void (*)(void *));
 __declspec(dllimport) int FlsFree(u32);
 __declspec(dllimport) void *FlsGetValue(u32);
 __declspec(dllimport) int FlsSetValue(u32, void *);
+#endif
+
+// Keep thread locale independent of the UI language preference list.
+static u32 locale_slot = UINT32_MAX;
+u32 WIN(GetThreadLocale, 0) GetThreadLocale(void) {
+    u32 saved = GetLastError();
+    u32 slot = __atomic_load_n(&locale_slot, __ATOMIC_ACQUIRE);
+    u32 id = slot == UINT32_MAX ? 0 : (u32)(uintptr_t)FlsGetValue(slot);
+    SetLastError(saved);
+    return id ? id : user_language(0);
+}
+
+int WIN(SetThreadLocale, 4) SetThreadLocale(u32 id) {
+    u32 saved = GetLastError();
+    if (id == 0x400) id = user_language(0);
+    if (id == 0x800) id = GetSystemDefaultLangID();
+    if ((id < 0x400 && id != 0x7f) || !LCIDToLocaleName(id, NULL, 0, 0)) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 slot = __atomic_load_n(&locale_slot, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX) {
+        u32 fresh = FlsAlloc(NULL);
+        if (fresh == UINT32_MAX) return 0;
+        if (__atomic_compare_exchange_n(&locale_slot, &slot, fresh, 0,
+                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else FlsFree(fresh);
+    }
+    if (!FlsSetValue(slot, (void *)(uintptr_t)id)) return 0;
+    SetLastError(saved);
+    return 1;
+}
+
+#ifdef _WIN64
+// Store up to five preference indices in a thread's FLS value. Index 0
+// is the invariant locale, never a UI language, and terminates the list.
 static u32 mui_slot = UINT32_MAX;
 _Static_assert(sizeof locales / sizeof locales[0] <= 256, "MUI index width");
 
