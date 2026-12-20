@@ -25,8 +25,12 @@ IMPORT unsigned GetLastError(void);
 // Process-local installer UI subscription. Inventory queries do not
 // generate installer messages or enter the external callback.
 typedef int (API *InstallHandlerW)(void *, unsigned, const Unit *);
+typedef int (API *InstallRecordHandler)(void *, unsigned, unsigned);
 static struct {
     unsigned char lock;
+    InstallRecordHandler record;
+    unsigned record_filter;
+    void *record_context;
     InstallHandlerW handler;
     unsigned filter;
     void *context;
@@ -41,6 +45,50 @@ InstallHandlerW API MsiSetExternalUIW(InstallHandlerW handler, unsigned filter, 
     external_ui.context = handler ? context : NULL;
     __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
     return previous;
+}
+
+// A custom action cannot replace the installer's UI. Keep this marker
+// local to its executing thread, including nested synchronous actions.
+IMPORT unsigned FlsAlloc(void (API *)(void *));
+IMPORT int FlsFree(unsigned);
+IMPORT void *FlsGetValue(unsigned);
+IMPORT int FlsSetValue(unsigned, void *);
+static unsigned action_slot = UINT32_MAX;
+static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session) {
+    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
+    if (slot == UINT32_MAX) {
+        unsigned fresh = FlsAlloc(NULL);
+        if (fresh == UINT32_MAX)
+            return 8;
+        if (__atomic_compare_exchange_n(&action_slot, &slot, fresh, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            slot = fresh;
+        else
+            FlsFree(fresh);
+    }
+    void *previous = FlsGetValue(slot);
+    if (!FlsSetValue(slot, (void *)1))
+        return 8;
+    unsigned result = action(session);
+    FlsSetValue(slot, previous);
+    return result;
+}
+
+unsigned API MsiSetExternalUIRecord(InstallRecordHandler handler, unsigned filter, void *context,
+                                    InstallRecordHandler *previous) {
+    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
+    if (slot != UINT32_MAX && FlsGetValue(slot))
+        return 120; // ERROR_CALL_NOT_IMPLEMENTED
+    while (__atomic_test_and_set(&external_ui.lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    InstallRecordHandler old = external_ui.record;
+    external_ui.record = handler;
+    external_ui.record_filter = handler ? filter : 0;
+    external_ui.record_context = handler ? context : NULL;
+    __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
+    if (previous)
+        *previous = old;
+    return 0;
 }
 
 enum {
@@ -493,9 +541,9 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_session.h"
 #include "msi_io.h"
 #include "msi_host.h"
+#include "msi_message.h"
 #ifdef _M_X64
 #include "msi_install.h"
 #include "msi_assembly.h"
-#include "msi_message.h"
 #include "msi_action.h"
 #endif

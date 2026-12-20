@@ -117,7 +117,7 @@ unsigned API WxeMsiActionHost(void) {
         unsigned module = GetModuleHandleA("Action.dll");
         typedef unsigned(API *Callback)(unsigned);
         Callback action = module ? (Callback)GetProcAddress(module, entry) : NULL;
-        status = action ? action(session) : 1603;
+        status = action ? call_custom_action(action, session) : 1603;
     }
     struct PropertyBlock result = {0};
     if (!status)

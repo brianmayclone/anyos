@@ -48,3 +48,4 @@ EXPORTS
     MsiProvideQualifiedComponentExW @203
     MsiEnumRelatedProductsW @205
     MsiProvideAssemblyW @226
+    MsiSetExternalUIRecord

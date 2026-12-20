@@ -13,11 +13,55 @@ __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 #ifdef WXE_PROBE_ACTION
 API WXE_PROBE_ACTION(unsigned);
 #endif
+typedef int (__stdcall *RecordHandler)(void *, unsigned, unsigned);
+typedef int (__stdcall *TextHandler)(void *, unsigned, const W *);
+API MsiSetExternalUIRecord(RecordHandler, unsigned, void *, RecordHandler *);
+__declspec(dllimport) TextHandler __stdcall MsiSetExternalUIW(TextHandler, unsigned, void *);
+API MsiCreateRecord(unsigned);
+API MsiRecordSetInteger(unsigned, unsigned, int);
+API MsiRecordGetInteger(unsigned, unsigned);
+API MsiProcessMessage(unsigned, unsigned, unsigned);
+
+static unsigned deliveries;
+static int __stdcall on_record(void *context, unsigned kind, unsigned record) {
+    if (context != &deliveries || kind != 0x04000001 || MsiRecordGetInteger(record, 1) != 17)
+        ExitProcess(21);
+    ++deliveries;
+    if (deliveries == 1)
+        return 2;
+    RecordHandler previous;
+    if (MsiSetExternalUIRecord(NULL, 0, NULL, &previous) || previous != on_record)
+        ExitProcess(22);
+    return 0;
+}
+static int __stdcall on_text(void *context, unsigned kind, const W *text) {
+    if (context || kind != 0x04000001 || !text || !*text || deliveries != 2)
+        ExitProcess(23);
+    ++deliveries;
+    return 6;
+}
+static void messages(unsigned package) {
+    unsigned record = MsiCreateRecord(1);
+    RecordHandler previous = on_record;
+    if (!record || MsiRecordSetInteger(record, 1, 17) ||
+        MsiSetExternalUIRecord(on_record, 0, NULL, &previous) || previous ||
+        MsiSetExternalUIRecord(on_record, 16, &deliveries, &previous) || previous != on_record ||
+        MsiSetExternalUIW(on_text, 16, NULL))
+        ExitProcess(24);
+    if (MsiProcessMessage(package, 0x04000001, package) != UINT32_MAX ||
+        MsiProcessMessage(package, 0x03000000, record) || deliveries ||
+        MsiProcessMessage(package, 0x04000001, record) != 2 || deliveries != 1 ||
+        MsiProcessMessage(package, 0x04000001, record) != 6 || deliveries != 3 ||
+        MsiSetExternalUIRecord(NULL, 0, NULL, NULL) ||
+        MsiSetExternalUIW(NULL, 0, NULL) != on_text || MsiCloseHandle(record))
+        ExitProcess(25);
+}
 void mainCRTStartup(void) {
     unsigned package, db, n = 0;
     unsigned status = MsiOpenPackageW(L"C:\\Session.msi", &package);
     if (status)
         ExitProcess(status);
+    messages(package);
     W text[256];
     db = MsiGetActiveDatabase(package);
     if (!db || MsiGetActiveDatabase(db))

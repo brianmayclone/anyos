@@ -2,7 +2,14 @@
 #include <stdint.h>
 __declspec(dllimport) unsigned __stdcall MsiSetPropertyW(unsigned, const uint16_t *, const uint16_t *);
 __declspec(dllimport) unsigned __stdcall MsiGetPropertyW(unsigned, const uint16_t *, uint16_t *, unsigned *);
+#ifdef WXE_TEST_UI_GUARD
+__declspec(dllimport) unsigned __stdcall MsiSetExternalUIRecord(void *, unsigned, void *, void *);
+#endif
 __declspec(dllexport) unsigned __stdcall SetFlag(unsigned session) {
+#ifdef WXE_TEST_UI_GUARD
+    if (MsiSetExternalUIRecord(0, 0, 0, 0) != 120)
+        return 1603;
+#endif
     uint16_t seed[4];
     unsigned n = 4;
     if (MsiGetPropertyW(session, L"Seed", seed, &n) || n != 1 || seed[0] != '3')

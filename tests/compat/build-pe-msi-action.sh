@@ -18,9 +18,10 @@ case $arch in
 esac
 printf '%s\n' 'LIBRARY msi.dll' EXPORTS "MsiSetPropertyW$suffix @145 NONAME" \
     "MsiGetPropertyW$get @74 NONAME" > msi.def
+printf '%s\n' "MsiSetExternalUIRecord$get" >> msi.def
 llvm-dlltool -m "$machine" -k -d msi.def -l msi.lib
 clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector \
-    -Wall -Wextra -Werror -c "$src/windows_msi_action_dll.c" -o probe.obj
+    -Wall -Wextra -Werror -DWXE_TEST_UI_GUARD -c "$src/windows_msi_action_dll.c" -o probe.obj
 lld-link /machine:"$arch" /nodefaultlib /dll /noentry /out:probe.dll "${options[@]}" probe.obj msi.lib
 cp "$src/windows_msi_action.wxs" probe.wxs
 wixl -a x64 -o "$out/probe.msi" probe.wxs

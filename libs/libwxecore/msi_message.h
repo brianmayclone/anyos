@@ -201,6 +201,25 @@ int API MsiProcessMessage(unsigned session, unsigned kind, unsigned record) {
     unsigned category = kind >> 24;
     if (!session || category >= 32)
         return -1;
+    // A record handler sees the original fields before any formatting.
+    // Release both locks before re-entering the application.
+    lock_slots();
+    if (!lookup(session, SESSION) || !lookup(record, RECORD)) {
+        finish(BAD_HANDLE);
+        return -1;
+    }
+    finish(0);
+    while (__atomic_test_and_set(&external_ui.lock, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    InstallRecordHandler callback = (external_ui.record_filter & (1u << category))
+                                        ? external_ui.record : NULL;
+    void *record_context = external_ui.record_context;
+    __atomic_clear(&external_ui.lock, __ATOMIC_RELEASE);
+    if (callback) {
+        int response = callback(record_context, kind, record);
+        if (response)
+            return response;
+    }
     struct Message message = {0};
     if (format_record(session, record, &message)) {
         discard(message.text);

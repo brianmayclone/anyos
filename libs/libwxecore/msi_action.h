@@ -204,7 +204,7 @@ static unsigned run_dll_action(unsigned session, struct Session *state, unsigned
     if (!result) {
         ActionProc action = (ActionProc)GetProcAddress(module->module, entry);
         if (action) state->invoked = 1;
-        result = action ? action(session) : ACTION_FAILED;
+        result = action ? call_custom_action(action, session) : ACTION_FAILED;
     }
     return result;
 }

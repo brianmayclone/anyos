@@ -20,6 +20,10 @@ build() {
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${kernel[@]}" >"$work/kernel32.def"
     printf '%s\n' 'LIBRARY msi.dll' EXPORTS "${msi[@]}" >"$work/msi.def"
+    local messages=(MsiCreateRecord@4 MsiRecordSetInteger@12 MsiRecordGetInteger@8
+                    MsiSetExternalUIRecord@16 MsiSetExternalUIW@12 MsiProcessMessage@12)
+    if [[ $machine == x64 ]]; then messages=("${messages[@]%@*}"); fi
+    printf '%s\n' "${messages[@]}" >>"$work/msi.def"
     local libs=(kernel32 msi)
     if [[ -n ${WXE_PROBE_ACTION:-} ]]; then
         [[ $WXE_PROBE_ACTION =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
