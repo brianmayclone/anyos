@@ -120,6 +120,15 @@ static void test_process(void) {
     for (unsigned i = 0; i <= n; ++i)
         if (wide[i] != path[i] || (unsigned char)ansi[i] != path[i])
             ExitProcess(181);
+    uintptr_t psapi = LoadLibraryA("psapi.dll");
+    unsigned (*module_name)(uintptr_t, uintptr_t, Unit *, unsigned) =
+        psapi ? GetProcAddress(psapi, "GetModuleFileNameExW") : NULL;
+    if (!module_name || module_name(self, 0, wide, 260) != n ||
+        module_name(0xffffffff, 0, wide, 260) || GetLastError() != 6 ||
+        !GetProcAddress(psapi, "GetModuleFileNameExA") ||
+        !GetProcAddress(psapi, "GetProcessImageFileNameA") ||
+        !GetProcAddress(psapi, "GetProcessImageFileNameW"))
+        ExitProcess(1831);
     uintptr_t kernel = GetModuleHandleA("kernel32.dll");
     size = 260;
     if (!kernel || !K32GetModuleFileNameExA(self, kernel, ansi, size) ||
