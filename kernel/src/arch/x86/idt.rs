@@ -390,7 +390,6 @@ static mut IDT_DESC: IdtDescriptor = IdtDescriptor { size: 0, offset: 0 };
 
 // Gate type attributes (interpreted as 64-bit gates in long mode)
 const GATE_INTERRUPT: u8 = 0x8E; // Present, DPL=0, 64-bit interrupt gate
-const GATE_TRAP: u8 = 0x8F; // Present, DPL=0, 64-bit trap gate
 const GATE_TRAP_DPL3: u8 = 0xEF; // Present, DPL=3, 64-bit trap gate (for syscalls)
 
 fn set_gate(num: usize, handler: unsafe extern "C" fn(), selector: u16, type_attr: u8) {
@@ -520,7 +519,9 @@ pub fn init() {
     set_gate(0, isr0, KERNEL_CODE_SEG, GATE_INTERRUPT);
     set_gate(1, isr1, KERNEL_CODE_SEG, GATE_INTERRUPT);
     set_gate(2, isr2, KERNEL_CODE_SEG, GATE_INTERRUPT);
-    set_gate(3, isr3, KERNEL_CODE_SEG, GATE_TRAP);
+    // User INT3 must reach #BP, including for attached debuggers. Start
+    // with interrupts masked until the common entry stub has saved state.
+    set_gate(3, isr3, KERNEL_CODE_SEG, GATE_INTERRUPT | 0x60);
     set_gate(4, isr4, KERNEL_CODE_SEG, GATE_INTERRUPT);
     set_gate(5, isr5, KERNEL_CODE_SEG, GATE_INTERRUPT);
     set_gate(6, isr6, KERNEL_CODE_SEG, GATE_INTERRUPT);
