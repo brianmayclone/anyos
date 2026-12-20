@@ -2855,6 +2855,7 @@ pub(super) fn layout_children_ex_with_budget(
                 parent_align,
                 parent_style.line_height,
                 viewport_w,
+                parent_height,
                 before_inline_ps,
                 after_inline_ps,
             );
@@ -3642,14 +3643,17 @@ fn fit_content_preserves_inline_auto_margins_and_capped_child() {
         body { margin:0 }
         section { position:fixed; left:0; right:0; margin:auto;
                   width:fit-content; min-width:506px; max-width:800px }
-        form { display:inline-flex; margin:auto; width:100%; max-width:400px; height:52px }
+        section { box-sizing:border-box; height:100%; max-height:52px }
+        section * { box-sizing:inherit }
+        form { display:inline-flex; margin:auto; width:100%; max-width:400px;
+               height:100%; min-height:40px; padding-right:10px }
         span { width:900px }
         </style>
         <section id="panel"><form id="query"><span></span></form></section>"#);
     let dom = view.dom().unwrap();
     for (id, width) in [("panel", 506), ("query", 400)] {
         let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
-        let (x, _, w, _) = view.node_bounds(node).unwrap();
-        assert_eq!((x, w), (197, width), "{id}");
+        let (x, _, w, h) = view.node_bounds(node).unwrap();
+        assert_eq!((x, w, h), (197, width, 52), "{id}");
     }
 }

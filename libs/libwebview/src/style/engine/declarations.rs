@@ -1041,7 +1041,9 @@ pub fn apply_declaration(
             }
         }
         Property::BoxSizing => {
-            if let CssValue::Keyword(ref kw) = decl.value {
+            if matches!(decl.value, CssValue::Inherit) {
+                style.box_sizing = parent_style.map_or(BoxSizing::ContentBox, |p| p.box_sizing);
+            } else if let CssValue::Keyword(ref kw) = decl.value {
                 style.box_sizing = match kw.as_str() {
                     "border-box" => BoxSizing::BorderBox,
                     "content-box" => BoxSizing::ContentBox,

@@ -435,6 +435,7 @@ pub fn layout_inline_content(
         text_align,
         line_height,
         viewport_w,
+        0,
         None,
         None,
     )
@@ -453,6 +454,7 @@ pub fn layout_inline_content_with_pseudo(
     text_align: TextAlignVal,
     line_height: i32,
     viewport_w: i32,
+    parent_height: i32,
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
 ) -> Vec<LayoutBox> {
@@ -516,6 +518,7 @@ pub fn layout_inline_content_with_pseudo(
             images,
             0,
             viewport_w,
+            parent_height,
         );
     }
 
@@ -865,6 +868,7 @@ fn collect_inline_fragments(
     images: &ImageCache,
     inherited_bg: u32,
     viewport_w: i32,
+    parent_height: i32,
 ) {
     let node = dom.get(node_id);
     let style = &styles[node_id];
@@ -1895,7 +1899,7 @@ fn collect_inline_fragments(
                     layout_width,
                     images,
                     viewport_w,
-                    0,
+                    parent_height,
                 );
                 block_box.box_type = BoxType::InlineBlock;
                 // Inline-level boxes use zero for horizontal auto margins.
@@ -2036,6 +2040,7 @@ fn collect_inline_fragments(
                     images,
                     child_bg,
                     viewport_w,
+                    parent_height,
                 );
             }
 
