@@ -200,8 +200,8 @@ pub fn handle_neighbor_solicitation(pkt: &Ipv6Packet<'_>) {
     // Checksum placeholder
     reply.push(0);
     reply.push(0);
-    // Flags: Solicited (S=1), Override (O=1)
-    // Bits: R(0) S(1) O(1) Reserved(29) → 0x60000000
+    // Override is always set. A DAD response goes to all nodes and must
+    // leave Solicited clear because the request has no source address.
     reply.push(if pkt.src.is_unspecified() { 0x20 } else { 0x60 });
     reply.push(0x00);
     reply.push(0x00);

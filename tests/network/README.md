@@ -174,3 +174,21 @@ guest with forwarding initially off.
 rustc --edition 2021 --test tests/network/forward.rs -o build/forward
 build/forward
 ```
+
+### Native IPv6 and IPv4 regression
+
+Run the probe against the published UEFI kernel from the repository root.
+
+```sh
+python3 tests/network/ipv6_scoped.py --output "$(mktemp -d)" --wire
+```
+
+The default overlay adds the test program and retains the shared kernel.
+Use `--kernel PATH` only when testing a replacement flat kernel. The run
+records the baseline commit and injected files in `baseline.json`.
+
+The loopback checks include IPv4 TCP and a 4096-byte IPv6 transfer.
+With `--wire`, the guest also sends a 4096-byte pattern through the virtual
+NIC to an IPv6 echo server bound to host loopback. Both endpoints check
+the bytes. Look for `IPV6_WIRE_OK` and `IPV6_SCOPED_OK` in `verify.log`.
+Omit `--wire` to run with restricted networking and skip the host echo.

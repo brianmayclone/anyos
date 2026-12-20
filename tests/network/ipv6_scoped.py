@@ -38,19 +38,24 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base',type=Path,default=REPO/'build/common-base/current')
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--kernel',type=Path,required=True,help='new flat kernel binary')
+    parser.add_argument('--kernel',type=Path,help='override the baseline kernel with a flat kernel binary')
     parser.add_argument('--ipv6-only', action='store_true', help='disable IPv4 on the virtual network')
     parser.add_argument('--wire',action='store_true',help='also echo IPv6 TCP data through the QEMU host to a private local test server')
     parser.add_argument('--app',type=Path,help='new flat anySonar binary')
     args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=True)
     base=args.base.resolve(strict=True);manifest=json.loads((base/'manifest.json').read_text())
     probe=build_probe(args.output,base/'buildsystem/anyelf')
-    files=[(args.kernel.resolve(),'/System/kernel.bin'),(probe.resolve(),'/System/bin/ipv6scopetest')]
+    files=[(probe.resolve(),'/System/bin/ipv6scopetest')]
+    if args.kernel:
+        files.append((args.kernel.resolve(),'/System/kernel.bin'))
     if args.app:files.append((args.app.resolve(),'/Applications/anysonar.app/anysonar'))
     disk=args.output/'vm.qcow2'
     overlay(base,disk,files)
-    inject_esp_kernel(base/'anyos-uefi.img',disk,args.kernel.resolve())
-    (args.output/'baseline.json').write_text(json.dumps({'baseline':manifest,'injected':[str(guest)for _,guest in files]+['@ESP/System/kernel.bin']},indent=2)+'\n')
+    injected = [guest for _, guest in files]
+    if args.kernel:
+        inject_esp_kernel(base/'anyos-uefi.img',disk,args.kernel.resolve())
+        injected.append('@ESP/System/kernel.bin')
+    (args.output/'baseline.json').write_text(json.dumps({'baseline':manifest,'injected':injected},indent=2)+'\n')
     options=SimpleNamespace(output=args.output,qemu='qemu-system-x86_64',ovmf='/usr/share/qemu/OVMF.fd',host_gpu=None,ipv6_only=args.ipv6_only)
     import socket,threading
     listener=None;wire_errors=[];wire_ok=[]
@@ -73,7 +78,7 @@ def main():
         with boot(options,disk,fresh=True,online=args.wire)as guest:
             import re
             loaded=re.search(rb'Found kernel:.*?\(0x([0-9A-Fa-f]+) bytes\)',(args.output/'verify.log').read_bytes())
-            if loaded is None or int(loaded[1],16)!=args.kernel.stat().st_size:raise RuntimeError('UEFI loaded an unexpected kernel copy')
+            if loaded is None or (args.kernel and int(loaded[1],16)!=args.kernel.stat().st_size):raise RuntimeError('UEFI loaded an unexpected kernel copy')
             command='ipv6scopetest'+(' '+str(listener.getsockname()[1])if listener else'')
             result=guest.command(command,timeout=60)
             if b'IPV6_SCOPED_OK'not in result:raise RuntimeError('IPv6 probe did not finish')
