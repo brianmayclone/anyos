@@ -3582,11 +3582,13 @@ impl WebView {
 
     fn find_form_for_node_in_dom(dom: &dom::Dom, node_id: usize) -> Option<usize> {
         if let Some(form_attr) = dom.attr(node_id, "form") {
-            for id in 0..dom.nodes.len() {
-                if dom.tag(id) == Some(dom::Tag::Form) && dom.attr(id, "id") == Some(form_attr) {
-                    return Some(id);
-                }
+            // An explicit association supersedes ancestry even if it is invalid.
+            if form_attr.is_empty() {
+                return None;
             }
+            return (0..dom.nodes.len())
+                .find(|&id| dom.attr(id, "id") == Some(form_attr))
+                .filter(|&id| dom.tag(id) == Some(dom::Tag::Form));
         }
 
         let mut cur = Some(node_id);
@@ -3612,17 +3614,62 @@ impl WebView {
             None => return Vec::new(),
         };
 
-        // Collect all form controls that are descendants of this form.
+        // A hidden input may have no layout box. Walk the document in tree
+        // order (including external form owners), consulting native widgets
+        // only for live edited values. Detached nodes are absent from this walk.
+        let controls: BTreeMap<_, _> = self
+            .renderer
+            .form_controls
+            .iter()
+            .map(|fc| (fc.node_id, fc))
+            .collect();
         let mut data = Vec::new();
-        for fc in &self.renderer.form_controls {
-            if Self::find_form_for_node_in_dom(dom, fc.node_id) != Some(form_id) {
+        let mut stack = alloc::vec![0];
+        while let Some(id) = stack.pop() {
+            let tag = dom.tag(id);
+            if matches!(tag, Some(dom::Tag::Template | dom::Tag::Datalist)) {
                 continue;
             }
-
-            let name = dom.attr(fc.node_id, "name").unwrap_or("");
-            if name.is_empty() {
+            let children = &dom.get(id).children;
+            if tag == Some(dom::Tag::Fieldset) && dom.attr(id, "disabled").is_some() {
+                // Only the first legend is exempt from a fieldset's disabled state.
+                if let Some(&legend) = children
+                    .iter()
+                    .find(|&&c| dom.tag(c) == Some(dom::Tag::Legend))
+                {
+                    stack.push(legend);
+                }
                 continue;
             }
+            stack.extend(children.iter().rev().copied());
+            if !matches!(
+                tag,
+                Some(dom::Tag::Input | dom::Tag::Button | dom::Tag::Textarea | dom::Tag::Select)
+            ) {
+                continue;
+            }
+            let name = dom.attr(id, "name").unwrap_or("");
+            if name.is_empty()
+                || dom.attr(id, "disabled").is_some()
+                || Self::find_form_for_node_in_dom(dom, id) != Some(form_id)
+            {
+                continue;
+            }
+            let kind = dom.attr(id, "type").unwrap_or("");
+            let is_hidden = tag == Some(dom::Tag::Input) && kind.eq_ignore_ascii_case("hidden");
+            let is_submitter = id == node_id
+                && (tag == Some(dom::Tag::Button)
+                    || (tag == Some(dom::Tag::Input) && kind.eq_ignore_ascii_case("submit")));
+            if is_hidden || is_submitter {
+                data.push((
+                    String::from(name),
+                    String::from(dom.attr(id, "value").unwrap_or("")),
+                ));
+                continue;
+            }
+            let Some(fc) = controls.get(&id) else {
+                continue;
+            };
 
             match fc.kind {
                 FormFieldKind::TextInput | FormFieldKind::Password | FormFieldKind::Number => {
@@ -3725,10 +3772,6 @@ impl WebView {
                         data.push((String::from(name), String::from(val)));
                     }
                 }
-                FormFieldKind::Hidden => {
-                    let val = dom.attr(fc.node_id, "value").unwrap_or("");
-                    data.push((String::from(name), String::from(val)));
-                }
                 FormFieldKind::Textarea => {
                     if fc.control_id == 0 {
                         continue;
@@ -3801,21 +3844,6 @@ impl WebView {
             }
         }
 
-        if matches!(
-            dom.tag(node_id),
-            Some(dom::Tag::Input) | Some(dom::Tag::Button)
-        ) {
-            if let Some(name) = dom.attr(node_id, "name") {
-                if !name.is_empty()
-                    && data
-                        .iter()
-                        .all(|(existing_name, _)| existing_name.as_str() != name)
-                {
-                    let value = dom.attr(node_id, "value").unwrap_or("");
-                    data.push((String::from(name), String::from(value)));
-                }
-            }
-        }
         data
     }
 
@@ -7035,6 +7063,34 @@ mod tests {
         assert_eq!(hero_style.font_size, 96);
         assert_eq!(link_style.color, 0xFFFFFFFF);
         assert!(matches!(link_style.text_decoration, style::TextDeco::None));
+    }
+
+    #[test]
+    fn hidden_controls_follow_tree_order_and_disabled_fieldsets() {
+        let mut wv = WebView::new(800, 600);
+        wv.set_html_no_js(
+            r#"<form id="lookup">
+                <fieldset disabled>
+                    <legend><input type="hidden" name="a" value="first"></legend>
+                    <legend><input type="hidden" name="skip" value="second"></legend>
+                    <input type="hidden" name="skip" value="disabled">
+                </fieldset>
+                <input type="hidden" name="skip" form="missing">
+                <input type="hidden" name="skip" disabled>
+                <template><input type="hidden" name="skip"></template>
+                <datalist><input type="hidden" name="skip"></datalist>
+                <button id="submit" name="a" value="go">Go</button>
+                <div style="display:none"><input type="HIDDEN" name="a" value="last"></div>
+            </form>
+            <input form="lookup" type="hidden" name="external">"#,
+        );
+        let submit = find_node_by_id(wv.dom().unwrap(), "submit");
+        let data = wv.collect_form_data_for_node(submit);
+        let pairs: Vec<_> = data.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            pairs,
+            [("a", "first"), ("a", "go"), ("a", "last"), ("external", "")]
+        );
     }
 
     #[test]

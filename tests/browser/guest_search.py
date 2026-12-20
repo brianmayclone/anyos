@@ -69,8 +69,13 @@ class Handler(BaseHTTPRequestHandler):
                 #logo{position:absolute;left:450px;top:0;width:18px;height:18px;overflow:hidden}
                 #logo::after{display:inline-block;position:relative;content:url(/sheet.svg);
                     transform-origin:-48px 0;transform:scale(.5)}
-                </style><div id="logo"></div><form method="get" action="/find?q=prior">
-                <input type="search" name="q" style="width:360px;height:60px"></form>
+                </style><div id="logo"></div><form id="lookup" method="get" action="/find?q=prior">
+                <div style="display:none"><input type="hidden" name="scope" value="all"></div>
+                <input type="search" name="q" style="width:360px;height:60px">
+                <input type="hidden" name="skip" disabled value="ignored">
+                <input type="hidden" name="skip" form="absent" value="ignored">
+                <input type="hidden" name="scope" value="local"></form>
+                <input type="hidden" form="lookup" name="mode" value="list">
                 <script>console.log("REPEAT_READY")</script>"""
         elif self.path.startswith("/find?"):
             status = 200
@@ -193,8 +198,9 @@ def exercise(args):
                 enter(guest, "rust")
                 guest.wait(rb"REPEAT_DONE", 8)
                 queries = [p for p in server.requests if p.startswith("/find?")]
-                check(queries == ["/find?q=rust"], f"GET form retained an old query: {queries}")
-                print("PASS GET form replaced previous query")
+                check(queries == ["/find?scope=all&q=rust&scope=local&mode=list"],
+                      f"unexpected GET form data: {queries}")
+                print("PASS GET form replaces old query with enabled controls in tree order")
                 mouse((395, 73), "left-down", "left-up")
                 guest.key("ctrl-a")
                 enter(guest, f"http://10.0.2.2:{server.server_port}/busy")
