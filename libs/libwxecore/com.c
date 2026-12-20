@@ -269,6 +269,86 @@ static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     return hr;
 }
 
+#ifdef _WIN64
+// The current context is shared by the process MTA, and per-thread for
+// STAs. The apartment owns one reference until final uninitialization.
+// A detached context must not call into a later STA reusing the thread.
+typedef struct ComContext {
+    const void *const *vt;
+    struct ComContext *next;
+    uint32_t refs, apartment, owner, disconnected;
+} ComContext;
+static ComContext *contexts;
+static const Guid context_callback_id = {{0xda, 1, [8] = 0xc0, [15] = 0x46}};
+static const Guid context_unknown_id = {{[8] = 0xc0, [15] = 0x46}};
+static uint32_t context_add(ComContext *ctx) {
+    return __atomic_add_fetch(&ctx->refs, 1, __ATOMIC_RELAXED);
+}
+static uint32_t context_release(ComContext *ctx) {
+    uint32_t refs = __atomic_sub_fetch(&ctx->refs, 1, __ATOMIC_ACQ_REL);
+    if (!refs) free(ctx);
+    return refs;
+}
+static uint32_t context_query(ComContext *ctx, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return INVALID_ARG;
+    if (!equal_id(iid, &context_callback_id) && !equal_id(iid, &context_unknown_id))
+        return 0x80004002;
+    context_add(ctx);
+    *out = ctx;
+    return 0;
+}
+static uint32_t context_invoke(ComContext *ctx, uint32_t (*invoke)(void *), void *data,
+                               const Guid *iid, int method, void *target) {
+    (void)target;
+    if (!invoke || !data || !iid || method < 3 || equal_id(iid, &context_unknown_id))
+        return INVALID_ARG;
+    if (__atomic_load_n(&ctx->disconnected, __ATOMIC_ACQUIRE)) return 0x80010108;
+    uint32_t apt, owner, hr = caller(&apt, &owner);
+    if (hr) return hr;
+    if (owner != ctx->owner) return DENIED;
+    // Without an apartment proxy, never run a foreign STA callback on
+    // this thread. Within the context preserve the callback's HRESULT.
+    if (apt != ctx->apartment) return WRONG_THREAD;
+    return invoke(data);
+}
+static void context_leave(uint32_t apt) {
+    enter();
+    ComContext **p = &contexts;
+    while (*p && (*p)->apartment != apt) p = &(*p)->next;
+    ComContext *ctx = *p;
+    if (ctx) {
+        *p = ctx->next;
+        __atomic_store_n(&ctx->disconnected, 1, __ATOMIC_RELEASE);
+    }
+    leave();
+    if (ctx) context_release(ctx);
+}
+uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **out) {
+    static const void *const vt[] = {context_query, context_add, context_release, context_invoke};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return INVALID_ARG;
+    uint32_t apt, owner, hr = caller(&apt, &owner);
+    if (hr) return hr;
+    ComContext *fresh = malloc(sizeof *fresh);
+    if (!fresh) return 0x8007000e;
+    enter();
+    ComContext *ctx = contexts;
+    while (ctx && ctx->apartment != apt) ctx = ctx->next;
+    if (!ctx) {
+        *fresh = (ComContext){vt, contexts, 1, apt, owner, 0};
+        ctx = contexts = fresh;
+        fresh = NULL;
+    }
+    hr = ctx->owner == owner ? context_query(ctx, iid, out) : DENIED;
+    leave();
+    if (fresh) free(fresh);
+    return hr;
+}
+#endif
+
 uint32_t WIN(CoRegisterClassObject, 20)
 CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
     if (!cookie)
@@ -348,6 +428,9 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
 static void rot_leave(uint32_t apt);
 void wxe_com_leave(int mta) {
     uint32_t apt = mta ? 0 : GetCurrentThreadId();
+#ifdef _WIN64
+    context_leave(apt);
+#endif
     rot_leave(apt);
     Object *release[MAX_CLASSES];
     unsigned n = 0;

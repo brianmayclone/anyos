@@ -313,6 +313,36 @@ static unsigned apartment_worker(void *arg) {
     return 0;
 }
 
+typedef struct { unsigned dispid, reserved; unsigned *count; } ContextData;
+static unsigned context_probe(ContextData *data) {
+    ++*data->count;
+    return 0x8000000b;
+}
+static void test_com_context(void) {
+    static const unsigned callback[] = {0x1da, 0, 0xc0, 0x46000000};
+    static const unsigned unknown[] = {0, 0, 0xc0, 0x46000000};
+    unsigned (*context)(const void *, void **) =
+        GetProcAddress(LoadLibraryA("api-ms-win-core-com-l1-1-0.dll"), "CoGetObjectContext");
+    typedef unsigned (*Invoke)(void *, unsigned (*)(ContextData *), ContextData *, const void *, int, void *);
+    typedef unsigned (*Release)(void *);
+    void *obj, *identity;
+    unsigned calls = 0;
+    ContextData data = {0, 0, &calls};
+    if (!context || context(callback, &obj) != 0x800401f0 || obj || CoInitialize(NULL) ||
+        context(callback, &obj) || context(unknown, &identity) || obj != identity)
+        ExitProcess(3350);
+    Invoke invoke = (*(Invoke **)obj)[3];
+    (*(Release **)identity)[2](identity);
+    if (invoke(obj, context_probe, &data, unknown, 3, NULL) != 0x80070057 ||
+        invoke(obj, context_probe, &data, callback, 2, NULL) != 0x80070057 ||
+        invoke(obj, context_probe, &data, callback, 3, NULL) != 0x8000000b || calls != 1)
+        ExitProcess(3351);
+    CoUninitialize();
+    if (CoInitialize(NULL) || invoke(obj, context_probe, &data, callback, 3, NULL) != 0x80010108 ||
+        calls != 1 || (*(Release **)obj)[2](obj)) ExitProcess(3352);
+    CoUninitialize();
+}
+
 static void test_apartments(void) {
     unsigned tick = GetTickCount();
     int type, qualifier;
@@ -576,6 +606,7 @@ void test_runtime(void) {
         GetErrorInfo(0, &info) != 1 || info || SetErrorInfo(0, &error) || SetErrorInfo(0, 0) || refs != 1)
         ExitProcess(183);
     test_apartments();
+    test_com_context();
     {
         uintptr_t ras = LoadLibraryA("rasapi32.dll");
         unsigned (*connections)(void *, unsigned *, unsigned *) =
