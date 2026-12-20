@@ -7,6 +7,8 @@ extern crate alloc;
 mod dpi;
 #[path = "../libs/librender/src/color.rs"]
 mod color;
+#[path = "../libs/libanyui/src/text_hit.rs"]
+mod text_hit;
 #[path = "../libs/libanyui/src/draw.rs"]
 mod draw;
 #[path = "../libs/libanyui/src/font_bitmap.rs"]

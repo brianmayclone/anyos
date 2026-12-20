@@ -20,6 +20,37 @@ mod sync {
     }
 }
 
+// Deliver a write in the precise gap between blocking and scheduling.
+// This also checks that notification happens outside the pipe lock.
+mod task {
+    pub mod scheduler {
+        use std::cell::Cell;
+        thread_local! {
+            static TARGET: Cell<Option<u32>> = const { Cell::new(None) };
+            static BLOCKED: Cell<bool> = const { Cell::new(false) };
+        }
+        pub fn write_on_schedule(id: u32) {
+            TARGET.set(Some(id));
+        }
+        pub fn current_tid() -> u32 { 7 }
+        pub fn prepare_to_block_current() {
+            assert!(crate::pipe::is_pipe_locked());
+            assert!(!BLOCKED.replace(true));
+        }
+        pub fn schedule() {
+            assert!(BLOCKED.get());
+            assert!(!crate::pipe::is_pipe_locked());
+            assert_eq!(crate::pipe::write(TARGET.take().unwrap(), b"x"), 1);
+            assert!(!BLOCKED.get());
+        }
+        pub fn wake_thread(tid: u32) {
+            assert_eq!(tid, current_tid());
+            assert!(!crate::pipe::is_pipe_locked());
+            assert!(BLOCKED.replace(false));
+        }
+    }
+}
+
 mod ipc {
     pub mod pty {
         pub fn notify_input_pipe_written(_: u32) {
@@ -63,5 +94,10 @@ fn retry_preserves_bytes_and_checks_current_pipe_identity() {
     assert_eq!(pipe::read_if_fits(id, &mut scratch, 20), Some(u32::MAX));
     assert_eq!(pipe::read_if_fits(replacement, &mut scratch, 20), Some(3));
     assert_eq!(&scratch[..3], b"new");
+    task::scheduler::write_on_schedule(replacement);
+    assert_eq!(pipe::wait_readable(replacement), 1);
+    assert_eq!(pipe::read(replacement, &mut scratch), 1);
+    assert_eq!(scratch[0], b'x');
     pipe::close(replacement);
+    assert_eq!(pipe::wait_readable(replacement), u32::MAX);
 }
