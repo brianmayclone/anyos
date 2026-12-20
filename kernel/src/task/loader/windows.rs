@@ -113,6 +113,7 @@ struct WxeLoadedModule {
 }
 
 struct WxeLoadContext {
+    unresolved_slots: u8,
     app_dir: String,
     // Postorder, so dependencies receive PROCESS_ATTACH before their importers.
     init_order: Vec<usize>,
@@ -417,6 +418,7 @@ fn load_pe_image_into_pd(
     let stub_pages = install_import_stub_page(pd_phys)?;
 
     let mut imports = WxeLoadContext {
+        unresolved_slots: 0,
         app_dir: path
             .rsplit_once('/')
             .map_or(String::new(), |(dir, _)| dir.into()),
@@ -976,24 +978,27 @@ fn install_import_stub_page(pd_phys: PhysAddr) -> Result<u32, &'static str> {
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
-    // Unresolved-import stub: log the caller RIP via a syscall, then return 0.
-    //   mov r10, [rsp]        ; caller return address -> a1
-    //   mov eax, 0x02FF       ; WXE_PRIV_UNRESOLVED_STUB
-    //   syscall               ; kernel logs and returns 0 in rax
-    //   ret
-    // Only clobbers volatile registers (r10/rax/rcx/r11), so it is a valid
-    // Win64 callee for any unresolved import regardless of signature.
-    copy_to_user_pd(
-        pd_phys,
-        WXE_IMPORT_STUB_ADDR,
-        &[
-            0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp]
-            0xB8, 0xFF, 0x02, 0x00, 0x00, // mov eax, 0x02FF
-            0x0F, 0x05, // syscall
-            0xC3, // ret
-        ],
-    );
+    install_import_stub(pd_phys, 0);
     Ok(pages)
+}
+
+// Slot zero is shared by late imports, missing DLLs and overflow. Only the
+// startup loader writes this page, before the final read/execute protection.
+const IMPORT_STUB_SIZE: usize = 17;
+const LAST_IMPORT_SLOT: u8 = (PAGE_SIZE as usize / IMPORT_STUB_SIZE - 1) as u8;
+
+#[cfg(target_arch = "x86_64")]
+fn install_import_stub(pd: PhysAddr, slot: u8) -> u64 {
+    let addr = WXE_IMPORT_STUB_ADDR + u64::from(slot) * IMPORT_STUB_SIZE as u64;
+    let code: [u8; IMPORT_STUB_SIZE] = [
+        0x4C, 0x8B, 0x14, 0x24, // mov r10, [rsp] (return address)
+        0xBA, slot, 0, 0, 0, // mov edx, slot
+        0xB8, 0xFF, 0x02, 0, 0, // mov eax, WXE_PRIV_UNRESOLVED_STUB
+        0x0F, 0x05, // syscall returns zero
+        0xC3, // ret
+    ];
+    copy_to_user_pd(pd, addr, &code);
+    addr
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1368,12 +1373,19 @@ fn resolve_imports_for_image(
                     (symbol, addr)
                 };
                 addr.unwrap_or_else(|| {
+                    let (slot, target) = match source {
+                        ImportSource::Startup(loader, _) if loader.unresolved_slots < LAST_IMPORT_SLOT => {
+                            loader.unresolved_slots += 1;
+                            let slot = loader.unresolved_slots;
+                            (slot, install_import_stub(pd_phys, slot))
+                        }
+                        _ => (0, WXE_IMPORT_STUB_ADDR),
+                    };
                     crate::serial_verbose_println!(
-                        "wxe loader: unresolved import {}!{} -> stub",
-                        dll_name,
-                        symbol
+                        "wxe loader: unresolved import {}!{} -> stub slot={}",
+                        dll_name, symbol, slot
                     );
-                    WXE_IMPORT_STUB_ADDR
+                    target
                 })
             } else {
                 WXE_IMPORT_STUB_ADDR

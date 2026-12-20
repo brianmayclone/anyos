@@ -847,7 +847,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_MEMSET => return crt::wxe_memset(a1, a2, a3),
         WXE_PRIV_MEMCMP => return crt::wxe_memcmp(a1, a2, a3),
         WXE_PRIV_UNRESOLVED_STUB => {
-            crate::serial_verbose_println!("wxe unresolved-stub CALLED, caller_rip={:#x}", a1);
+            crate::serial_verbose_println!(
+                "wxe unresolved-stub CALLED, caller_rip={:#x} slot={} tid={}",
+                a1, a2, crate::task::scheduler::current_tid()
+            );
             return 0;
         }
         _ => {}
