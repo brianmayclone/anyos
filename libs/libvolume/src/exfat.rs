@@ -189,6 +189,29 @@ fn scan(d: &impl Disk, heap: &Heap, root: u32) -> Result<(Vec<Stream>, Vec<u8>)>
                     {
                         return Err(BAD);
                     }
+                    // A basic-data GUID can also contain a boot volume.
+                    // Refuse recognizable system roots even on inactive data
+                    // entries. All marker names fit in one filename record.
+                    let units = b[35] as usize;
+                    if units == 0 || units.div_ceil(15) != n / 32 - 2 {
+                        return Err(BAD);
+                    }
+                    if parent == 0
+                        && [
+                            "EFI", "boot", "bootmgr", "Windows", "System", "vmlinuz", "grub",
+                            "ntldr", "recovery",
+                        ]
+                        .iter()
+                        .any(|name| {
+                            name.len() == units
+                                && name.bytes().enumerate().all(|(i, c)| {
+                                    let ch = u16le(b, 66 + 2 * i);
+                                    ch < 128 && (ch as u8).eq_ignore_ascii_case(&c)
+                                })
+                        })
+                    {
+                        return Err("System files detected. This volume cannot be resized.");
+                    }
                     off = offset + n;
                     let len = u64le(b, 56);
                     if u64le(b, 40) > len {
@@ -265,6 +288,7 @@ pub fn resize(d: &impl Disk, p: Part, requested: u64, plan: &mut Plan) -> Result
     let heap = u32le(h, 88) as u64;
     let count = u32le(h, 92);
     if old_len > p.sectors
+        || (u64le(h, 64) != 0 && u64le(h, 64) != p.start)
         || old_len < heap
         || count == 0
         || count > MAX_CLUSTERS

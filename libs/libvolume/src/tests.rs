@@ -207,6 +207,23 @@ fn exfat_resize_and_rollback() {
     };
     check(&img, 32768);
     let shrink = Edit::Resize(0, 16384);
+    // Keep an otherwise valid exFAT volume behind OS, ESP or unknown
+    // partition types. A signature must never override the table policy.
+    for ty in [0x27, 0x82, 0x83, 0x8e, 0xbd, 0xcf, 0xef, 0xff] {
+        img.bytes[450] = ty;
+        assert!(prepare(&img, shrink).is_err());
+    }
+    img.bytes[450] = 7;
+    img.bytes[446] = 0x80;
+    assert!(prepare(&img, shrink).is_err());
+    img.bytes[446] = 0;
+    let slot = 2048 * 512 + i;
+    for name in [b"Windows".as_slice(), b"eFi", b"boot", b"System"] {
+        img.bytes[slot..slot + 96].copy_from_slice(&entry(name, dir, 4096, true, false));
+        assert!(prepare(&img, shrink).is_err());
+    }
+    img.bytes[slot..slot + 96].copy_from_slice(&v[i..i + 96]);
+    assert_eq!(img.writes, 0);
     for (off, mask) in [
         (106, 2),
         (12 * 512 + 23, 4),
@@ -333,6 +350,7 @@ fn corefs_offline_and_live_block_guards() {
         bitmap::Bitmap, checksum::Crc32c, layout::*, superblock::Superblock,
     };
     let mut d = image();
+    d.bytes[450] = 0xcf;
     let geom = LayoutGeometry::plan(LayoutParams::with_defaults(4096)).unwrap();
     let mut bits = Bitmap::new(geom.total_blocks);
     for b in 0..geom.data_start {

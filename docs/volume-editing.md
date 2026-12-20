@@ -2,7 +2,15 @@
 
 Disk Utility lists physical disks, partition sizes, free ranges and mount
 points. Select a partition or an unallocated range to see applicable actions.
-The size field takes whole MiB. Changes open a preview. Cancel discards it.
+Choose **Resize** or **Create** and enter the final size in whole MiB.
+**Preview** validates the request. **Apply** writes the change to disk.
+**Cancel** discards it. **More** contains format, delete and MBR boot options.
+
+Resize requires an inactive MBR data entry matching exFAT or CoreFS, or
+an unflagged GPT basic data entry with one of those filesystems. The editor
+rejects conflicting signatures, EFI system partitions and recognizable
+system directories on exFAT. Never rely on those checks to identify all
+possible boot installations.
 The app launches the same editor as the terminal and refreshes the inventory
 on completion or when a device appears or disappears.
 
