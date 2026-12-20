@@ -49,6 +49,19 @@ static int test_bitmap_bits(uintptr_t gdi, uintptr_t dc) {
     int (*caps)(uintptr_t,int) = GetProcAddress(gdi, "GetDeviceCaps");
     if (!palette || !caps || caps(dc,12) != 32 || (caps(dc,38) & 0x100) ||
         palette(dc) || palette(0)) return 2478;
+    uintptr_t (*new_pal)(const void *) = GetProcAddress(gdi, "CreatePalette");
+    uintptr_t (*select_pal)(uintptr_t,uintptr_t,int) = GetProcAddress(gdi, "SelectPalette");
+    unsigned (*realize)(uintptr_t) = GetProcAddress(gdi, "RealizePalette");
+    unsigned (*entries)(uintptr_t,unsigned,unsigned,unsigned *) = GetProcAddress(gdi, "GetPaletteEntries");
+    if (!new_pal || !select_pal || !realize || !entries) return 2479;
+    struct { uint16_t version, count; unsigned colors[2]; } pal = {0x300,2,{0x102030,0x405060}};
+    uintptr_t handle = new_pal(&pal);
+    pal.colors[1] = 0;
+    uintptr_t previous = select_pal(dc,handle,0);
+    if (!handle || !previous || realize(dc) || entries(handle,1,2,pal.colors) != 1 ||
+        pal.colors[0] != 0x405060 || pal.colors[1] || !save(dc) ||
+        select_pal(dc,previous,1) != handle || del(handle) || !restore(dc,-1) ||
+        select_pal(dc,previous,0) != handle || !del(handle)) return 2480;
     int old = mode(dc);
     if (!old || change(dc,4) != old || mode(dc) != 4 ||
         change(dc,old) != 4 || mode(dc) != old) return 2475;

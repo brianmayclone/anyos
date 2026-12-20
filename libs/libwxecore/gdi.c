@@ -48,11 +48,12 @@ IMPORT int SetDIBitsToDevice(Handle, int, int, unsigned, unsigned, int, int,
                              unsigned, unsigned, const void *, const Header *,
                              unsigned);
 
-enum { NONE, PEN, BRUSH, BITMAP, FONT, REGION };
+enum { NONE, PEN, BRUSH, BITMAP, FONT, PALETTE, REGION };
 enum {
   BLACK_PEN = 7,
   WHITE_BRUSH = 0,
   DEFAULT_FONT = 13,
+  DEFAULT_PALETTE = 15,
   DEFAULT_BITMAP = 21,
   STOCK = 22,
   OBJECTS = 1024,
@@ -80,12 +81,14 @@ typedef struct {
   Rect bounds;
   Rect *parts;
   unsigned part_count;
+  Color *entries;
+  uint16_t entry_count;
   Image image;
 } Object;
 typedef struct { float xx, xy, yx, yy, dx, dy; } World;
 typedef struct {
   Handle id, target;
-  Object *selected[5];
+  Object *selected[REGION];
   Point pos, brush_origin;
   Point window_org, viewport_org, window_ext, viewport_ext;
   int mode, graphics;
@@ -104,7 +107,7 @@ typedef struct SavedDC {
 } SavedDC;
 
 static void release_selection(Context *d) {
-  for (unsigned i = PEN; i <= FONT; ++i)
+  for (unsigned i = PEN; i <= PALETTE; ++i)
     __atomic_sub_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
 }
 
@@ -153,15 +156,25 @@ static Object *make(unsigned kind) {
 static Object *stock(unsigned n) {
   static const Color shades[] = {0xffffff, 0xc0c0c0, 0x808080, 0x404040, 0,
                                  0,        0xffffff, 0,        0};
-  if (n >= STOCK || n == 9 || n == 15)
+  if (n >= STOCK || n == 9)
     return NULL;
   Object *o = &objects[n];
   if (!o->kind) {
     o->id = 0x10000000u + n;
     o->kind = n <= 5 || n == 18     ? BRUSH
               : n <= 8 || n == 19   ? PEN
+              : n == DEFAULT_PALETTE ? PALETTE
               : n == DEFAULT_BITMAP ? BITMAP
                                     : FONT;
+    if (n == DEFAULT_PALETTE) {
+      // The 20 static colors of the Windows default logical palette, BGR.
+      static Color colors[] = {
+          0, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000,
+          0xc0c0c0, 0xc0dcc0, 0xf0caa6, 0xf0fbff, 0xa4a0a0, 0x808080,
+          0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff};
+      o->entries = colors;
+      o->entry_count = sizeof(colors) / sizeof(*colors);
+    }
     o->color = n <= 8 ? shades[n] : 0;
     o->style = (n == 5 || n == 8) ? 5 : 0;
     o->width = 1;
@@ -216,6 +229,7 @@ static void initialize(Context *d, Handle id, Object *bm) {
   select_into(d, stock(WHITE_BRUSH));
   select_into(d, stock(BLACK_PEN));
   select_into(d, stock(DEFAULT_FONT));
+  select_into(d, stock(DEFAULT_PALETTE));
   select_into(d, bm);
 }
 Handle wxe_class_background(Handle);
@@ -645,6 +659,8 @@ EXPORT int DeleteObject(Handle id) {
   } else {
     release(&o->image);
   }
+  if (o->entries)
+    HeapFree(GetProcessHeap(), 0, o->entries);
   if (o->parts)
     HeapFree(GetProcessHeap(), 0, o->parts);
   o->kind = NONE;
@@ -660,6 +676,7 @@ EXPORT unsigned GetObjectType(Handle id) {
     switch (o->kind) {
     case PEN: return 1;
     case BRUSH: return 2;
+    case PALETTE: return 5;
     case FONT: return 6;
     case BITMAP: return 7;
     case REGION: return 8;
@@ -680,6 +697,7 @@ EXPORT Handle GetCurrentObject(Handle id, unsigned type) {
   switch (type) {
   case 1: return d->selected[PEN]->id;
   case 2: return d->selected[BRUSH]->id;
+  case 5: return d->selected[PALETTE]->id;
   case 6: return d->selected[FONT]->id;
   case 7: return d->screen || d->window ? 0 : d->selected[BITMAP]->id;
   default: return 0;
@@ -688,7 +706,7 @@ EXPORT Handle GetCurrentObject(Handle id, unsigned type) {
 EXPORT Handle SelectObject(Handle id, Handle obj) {
   Context *d = context(id);
   Object *o = object(obj);
-  if (!o || !d || o->kind == REGION)
+  if (!o || !d || o->kind == REGION || o->kind == PALETTE)
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
@@ -696,6 +714,55 @@ EXPORT Handle SelectObject(Handle id, Handle obj) {
     return 0;
   select_into(d, o);
   return old->id;
+}
+typedef struct {
+  uint16_t version, count;
+  Color entries[];
+} LogicalPalette;
+EXPORT Handle CreatePalette(const LogicalPalette *source) {
+  if (!source || source->version != 0x300)
+    return 0;
+  unsigned count = source->count;
+  if (!count || count > 256)
+    return 0;
+  Object *o = make(PALETTE);
+  if (!o)
+    return 0;
+  o->entries = HeapAlloc(GetProcessHeap(), 0, count * sizeof(Color));
+  if (!o->entries) {
+    o->kind = NONE;
+    return 0;
+  }
+  __builtin_memcpy(o->entries, source->entries, count * sizeof(Color));
+  o->entry_count = count;
+  return o->id;
+}
+EXPORT unsigned GetPaletteEntries(Handle id, unsigned start, unsigned count, Color *out) {
+  Object *o = object(id);
+  if (!o || o->kind != PALETTE)
+    return 0;
+  if (!out)
+    return o->entry_count;
+  if (start >= o->entry_count)
+    return 0;
+  if (count > o->entry_count - start)
+    count = o->entry_count - start;
+  __builtin_memcpy(out, o->entries + start, count * sizeof(Color));
+  return count;
+}
+EXPORT Handle SelectPalette(Handle id, Handle palette, int background) {
+  (void)background; // No foreground/background distinction on a true-color DC.
+  Context *d = context(id);
+  Object *o = object(palette);
+  if (!d || !o || o->kind != PALETTE)
+    return 0;
+  Handle previous = d->selected[PALETTE]->id;
+  select_into(d, o);
+  return previous;
+}
+EXPORT unsigned RealizePalette(Handle id) {
+  // True-color displays have no mutable system palette entries.
+  return context(id) ? 0 : ~0u;
 }
 static Handle bitmap(int w, int h, int bottom_up) {
   Object *o = make(BITMAP);
@@ -1406,7 +1473,7 @@ EXPORT int SaveDC(Handle id) {
   }
   frame->state = *d;
   frame->level = level;
-  for (unsigned i = PEN; i <= FONT; ++i)
+  for (unsigned i = PEN; i <= PALETTE; ++i)
     __atomic_add_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
   d->saved = frame;
   return level;
@@ -2356,6 +2423,7 @@ static int get_object(Handle id, int size, void *out, int wide) {
   }
   union {
     LogicalFont font;
+    uint16_t entries;
     struct { unsigned style, color; Handle hatch; } brush;
     struct { unsigned style; int x, y; unsigned color; } pen;
     DibInfo dib;
@@ -2363,6 +2431,10 @@ static int get_object(Handle id, int size, void *out, int wide) {
   __builtin_memset(&result, 0, sizeof(result));
   int bytes;
   switch (o->kind) {
+  case PALETTE:
+    bytes = sizeof(result.entries);
+    result.entries = o->entry_count;
+    break;
   case PEN:
     bytes = sizeof(result.pen);
     result.pen.style = o->style;

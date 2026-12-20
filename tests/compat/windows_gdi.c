@@ -226,6 +226,22 @@ int main(void) {
   assert(GetObjectType(window) == 3 && GetObjectType(child_dc_id) == 3);
   assert(GetObjectType(a) == 10 && GetObjectType(b) == 10);
   assert(GetObjectType(GetCurrentObject(a, 7)) == 7);
+  struct { uint16_t version, count; Color entries[2]; } source_palette =
+      {0x300, 2, {0x010203, 0x112233}};
+  Handle palette = CreatePalette((const LogicalPalette *)&source_palette);
+  Handle standard = GetStockObject(15);
+  uint16_t entries;
+  Color last[2] = {0, 0};
+  source_palette.entries[1] = 0;
+  assert(palette && GetObjectType(palette) == 5 && GetObjectType(standard) == 5);
+  assert(GetObjectW(palette, 2, &entries) == 2 && entries == 2);
+  assert(GetPaletteEntries(palette, 1, 2, last) == 1 && last[0] == 0x112233 && !last[1]);
+  assert(GetPaletteEntries(standard, 0, 0, NULL) == 20 && !SelectObject(a, palette));
+  assert(SelectPalette(a, palette, 0) == standard && !RealizePalette(a));
+  assert(SaveDC(a) && SelectPalette(a, standard, 1) == palette && !DeleteObject(palette));
+  assert(RestoreDC(a, -1) && GetCurrentObject(a, 5) == palette);
+  assert(SelectPalette(a, standard, 0) == palette && DeleteObject(palette));
+  assert(!SelectPalette(a, palette, 0) && RealizePalette(0) == ~0u);
   assert(GetObjectType(GetStockObject(7)) == 1 && GetObjectType(GetStockObject(0)) == 2);
   assert(GetObjectType(GetStockObject(17)) == 6);
   Handle region_type = CreateRectRgn(0, 0, 3, 5);
