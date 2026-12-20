@@ -71,8 +71,26 @@ static int test_win64_volumes(void) {
              !final(h, NULL, 0, 3) && GetLastError() == 87;
     for (unsigned i = 0; i <= len; ++i)
         if (full[i] != path[i] || (i >= 6 && suffix[i - 6] != path[i])) ok = 0;
-    if (!close(h) || !remove(path + 4) || !ok ||
+    uintptr_t (*open2)(const uint16_t *, unsigned, unsigned, unsigned, const void *) =
+        GetProcAddress(module, "CreateFile2");
+    struct {
+        unsigned size, attributes, flags, qos;
+        uintptr_t security, template_file;
+    } extra = {32, 0x80, 0x02000000, 0, 0, 0};
+    if (!open2 || open2(path + 4, 0x80000000u, 7, 3, NULL) != UINTPTR_MAX ||
+        GetLastError() != 32 || !close(h) || !ok ||
         final(h, NULL, 0, 0) || GetLastError() != 6) return 0;
+    h = open2(path + 4, 0x80000000u, 7, 3, NULL);
+    if (h == UINTPTR_MAX || !close(h)) return 0;
+    h = open2(path + 4, 0, 7, 3, &extra);
+    if (h == UINTPTR_MAX || final(h, full, 80, 0) != len || !close(h)) return 0;
+    for (unsigned i = 0; i <= len; ++i)
+        if (full[i] != path[i]) return 0;
+    extra.flags = 0x04000000; // Unsupported delete-on-close must not delete.
+    if (open2(path + 4, 0, 7, 3, &extra) != UINTPTR_MAX || GetLastError() != 50) return 0;
+    extra.size = 0;
+    if (open2(path + 4, 0, 7, 3, &extra) != UINTPTR_MAX || GetLastError() != 87 ||
+        !remove(path + 4)) return 0;
     unsigned (*GetDriveTypeW)(const uint16_t *) = GetProcAddress(module, "GetDriveTypeW");
     unsigned (*GetDriveTypeA)(const char *) = GetProcAddress(module, "GetDriveTypeA");
     int (*space)(const uint16_t *, uint64_t *, uint64_t *, uint64_t *) =

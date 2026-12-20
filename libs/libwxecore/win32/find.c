@@ -146,6 +146,34 @@ DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
 DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
 DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
 #ifdef _WIN64
+typedef struct {
+    u32 size, attributes, flags, qos;
+    const void *security;
+    uintptr_t template_file;
+} ExtendedFile;
+_Static_assert(sizeof(ExtendedFile) == 32, "CREATEFILE2_EXTENDED_PARAMETERS");
+uintptr_t WIN(CreateFile2, 20)
+CreateFile2(const u16 *name, u32 access, u32 share, u32 disposition, const ExtendedFile *params) {
+    if (!name || disposition < 1 || disposition > 5 || (share & ~7u) ||
+        (params && params->size != sizeof(*params))) {
+        SetLastError(87);
+        return UINTPTR_MAX;
+    }
+    u32 flags = 0;
+    if (params) {
+        // OVERLAPPED is handled natively. RANDOM_ACCESS and SEQUENTIAL_SCAN
+        // are hints. BACKUP_SEMANTICS grants no extra privileges in WXE.
+        const u32 supported = 0x40000000 | 0x10000000 | 0x08000000 | 0x02000000;
+        if ((params->attributes & ~0x80u) || (params->flags & ~supported) ||
+            params->security || params->qos || params->template_file) {
+            SetLastError(50);
+            return UINTPTR_MAX;
+        }
+        flags = params->attributes | params->flags;
+    }
+    return CreateFileW(name, access, share, NULL, disposition, flags, 0);
+}
+
 int WIN(MoveFileW, 8) MoveFileW(const u16 *from, const u16 *to) {
     return MoveFileExW(from, to, 2); // MOVEFILE_COPY_ALLOWED, no replacement
 }
