@@ -24,6 +24,7 @@ API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
 API int PostMessageW(U, U, U, U);
+API int EnumChildWindows(U, int(__stdcall *)(U, U), U);
 API int GetWindowTextLengthW(U);
 API int SetWindowTextW(U, const uint16_t *);
 API int SendMessageW(U, U, U, U);
@@ -59,6 +60,13 @@ static int __stdcall page(U hwnd, U msg, U w, U l) {
     return msg == 0x420 ? (int)w + 1 : 0;
 }
 
+static U visits, target;
+static int __stdcall visit(U h, U mode) {
+    ++visits;
+    if (mode == 2 && h == target && !DestroyWindow(h)) ExitProcess(24);
+    return mode != 0;
+}
+
 static int __stdcall callback(U dialog, U msg, U w, U l) {
     (void)l;
     if (msg == 0x110) {
@@ -67,7 +75,13 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
             ExitProcess(15);
         U child = CreateDialogParamW(GetModuleHandleA(0), (const uint16_t *)102, dialog, page, dialog);
         if (!child || page_init != 1 || SendMessageW(child, 0x420, 42, 0) != 43 ||
-            !DestroyWindow(child) || page_destroy != 1 || MapDialogRect(child, rect))
+            !EnumChildWindows(dialog, visit, 1) || visits != 4 ||
+            !EnumChildWindows(child, visit, 1) || visits != 5 ||
+            EnumChildWindows(dialog, visit, 0) || visits != 6)
+            ExitProcess(21);
+        target = child;
+        if (!EnumChildWindows(dialog, visit, 2) || visits != 9 ||
+            page_destroy != 1 || MapDialogRect(child, rect))
             ExitProcess(16);
         // A stale request to destroy the previous page must not destroy
         // the page that was just created in the same modal dialog.

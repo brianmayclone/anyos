@@ -574,11 +574,9 @@ static int permits_touch_test(uintptr_t hwnd) {
 
 // Only WS_CHILD links establish descent. An owned popup has an owner,
 // but is never a child of that window. Keep a single consistent snapshot.
-int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
+static int child_locked(uintptr_t parent, uintptr_t hwnd) {
     if (!parent || !hwnd || parent == hwnd)
         return 0;
-    int found = 0;
-    enter();
     for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
 #ifdef _M_IX86
         const Owner *window = find_window(hwnd);
@@ -589,15 +587,49 @@ int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
         if (!window) break;
         uintptr_t next = child_parent(window);
 #endif
-        if (hwnd == parent) {
-            found = 1;
-            break;
-        }
+        if (hwnd == parent) return 1;
         hwnd = next;
     }
+    return 0;
+}
+
+int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
+    enter();
+    int found = child_locked(parent, hwnd);
     leave();
     return found;
 }
+
+#ifdef _M_IX86
+typedef int (__stdcall *EnumChildProc)(u32, intptr_t);
+int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callback, intptr_t data) {
+    if (!callback) return fail(87);
+    // Snapshot generations under the queue lock. A callback can destroy
+    // an entire page and create new controls in those same slots.
+    struct { u32 slot, serial; } items[WINDOWS];
+    unsigned count = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        const Owner *o = owners + i;
+        if (!o->h || o->info.parent == UINT32_MAX - 2)
+            continue;
+        if (parent ? child_locked(parent, o->h) : !(o->info.style & 0x40000000u)) {
+            items[count].slot = i;
+            items[count++].serial = o->serial;
+        }
+    }
+    leave();
+    for (unsigned i = 0; i < count; ++i) {
+        enter();
+        const Owner *o = owners + items[i].slot;
+        u32 h = o->serial == items[i].serial ? o->h : 0;
+        leave();
+        if (h && !callback(h, data))
+            return 0;
+    }
+    return 1;
+}
+#endif
 
 // Take one snapshot under the message queue lock. GA_PARENT excludes
 // owners, GA_ROOT walks only WS_CHILD parents, GA_ROOTOWNER also follows
