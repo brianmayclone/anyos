@@ -31,6 +31,15 @@ typedef struct {
     U (*query)(void *, const B *, void **);
     void *add;
     U (*release)(void *);
+    void *unused[10];
+    U (*state)(void *, U, U *);
+    void *set_state;
+    U (*edit_text)(void *, U, W **);
+} CustomDialog;
+typedef struct {
+    U (*query)(void *, const B *, void **);
+    void *add;
+    U (*release)(void *);
     void *unused[3];
     U (*attributes)(void *, U, U, U *);
     U (*count)(void *, U *);
@@ -63,6 +72,18 @@ static void check_open(H owner) {
     if (CoInitializeEx(0, 2) > 1 || CoCreateInstance(cls, 0, 1, open, (void **)&d)) ExitProcess(11);
     if ((*d)->query(d, dialog, (void **)&base) || base != d || (*base)->release(base) != 1)
         ExitProcess(12);
+    static const B customize[] = {0x1a,0xd2,0xfd,0xe6,0x3f,0x16,0x75,0x49,
+                                  0x9c,0x8c,0xa6,0x9f,0x1b,0xa3,0x70,0x34};
+    static const B unknown[16] = {[8] = 0xc0, [15] = 0x46};
+    CustomDialog **controls;
+    W *edit = (W *)1;
+    U state = 3;
+    if ((*d)->query(d, customize, (void **)&controls) || !controls || (void *)controls == d ||
+        !(*controls)->state(controls, 7, &state) || state ||
+        !(*controls)->edit_text(controls, 7, &edit) || edit ||
+        (*controls)->query(controls, unknown, (void **)&base) || base != d ||
+        (*base)->release(base) != 2 || (*controls)->release(controls) != 1)
+        ExitProcess(27);
     if ((*d)->options(d, &flags) || !(*d)->set_options(d, flags | 0x200) ||
         (*d)->set_options(d, flags | 0x40) || (*d)->types(d, 2, types) ||
         (*d)->set_index(d, 1)) ExitProcess(13);

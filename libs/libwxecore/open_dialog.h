@@ -28,9 +28,10 @@ typedef struct {
     uint32_t refs, options, index, count;
     uint16_t *filters;
     ShellItem *result;
+    const void *const *custom;
 } OpenDialog;
 static const void *const open_factory_vt[5], *const open_dialog_vt[29];
-static const void *const open_array_vt[10];
+static const void *const open_array_vt[10], *const custom_vt[30];
 
 static uint32_t open_add(OpenDialog *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
@@ -58,6 +59,13 @@ static uint32_t open_query(OpenDialog *d, const Guid *iid, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid) return INVALID_ARG;
+    static const Guid customize = {{0x1a,0xd2,0xfd,0xe6,0x3f,0x16,0x75,0x49,
+                                    0x9c,0x8c,0xa6,0x9f,0x1b,0xa3,0x70,0x34}};
+    if (d->vt == open_dialog_vt && equal_id(iid, &customize)) {
+        *out = &d->custom;
+        open_add(d);
+        return 0;
+    }
     int supported = d->vt == open_factory_vt ? equal_id(iid, &factory) :
         d->vt == open_array_vt ? equal_id(iid, &array) :
         equal_id(iid, &modal) || equal_id(iid, &dialog) || equal_id(iid, &open);
@@ -69,7 +77,7 @@ static uint32_t open_query(OpenDialog *d, const Guid *iid, void **out) {
 static uint32_t open_make(const void *const *vt, const Guid *iid, void **out) {
     OpenDialog *d = malloc(sizeof *d);
     if (!d) return 0x8007000eu;
-    *d = (OpenDialog){.vt = vt, .refs = 1, .options = 0x1808, .index = 1};
+    *d = (OpenDialog){.vt = vt, .refs = 1, .options = 0x1808, .index = 1, .custom = custom_vt};
     uint32_t hr = open_query(d, iid, out);
     open_release(d);
     return hr;
@@ -219,4 +227,48 @@ static const void *const open_dialog_vt[29] = {
     open_unsupported, open_unsupported, open_unsupported, // places, extension, Close
     open_unsupported, open_unsupported, open_unsupported, // persisted state, filter
     open_results, open_no_array
+};
+
+// The controlling IUnknown is always the primary dialog interface.
+static OpenDialog *custom_owner(void *self) {
+    return (OpenDialog *)((char *)self - offsetof(OpenDialog, custom));
+}
+static uint32_t custom_query(void *self, const Guid *iid, void **out) {
+    return open_query(custom_owner(self), iid, out);
+}
+static uint32_t custom_add(void *self) { return open_add(custom_owner(self)); }
+static uint32_t custom_release(void *self) { return open_release(custom_owner(self)); }
+
+// The native single-file picker currently has no custom controls. Return
+// explicit errors instead of accepting an option the user could not change.
+static uint32_t custom_unavailable(void *self, ...) {
+    (void)self;
+    return NOT_IMPL;
+}
+static uint32_t custom_value(void *self, uint32_t id, uint32_t *out) {
+    (void)self; (void)id;
+    if (!out) return BAD_PTR;
+    *out = 0;
+    return INVALID_ARG;
+}
+static uint32_t custom_item_state(void *self, uint32_t id, uint32_t item, uint32_t *out) {
+    (void)item;
+    return custom_value(self, id, out);
+}
+static uint32_t custom_edit(void *self, uint32_t id, uint16_t **out) {
+    (void)self; (void)id;
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    return INVALID_ARG;
+}
+static const void *const custom_vt[30] = {
+    custom_query, custom_add, custom_release,
+    custom_unavailable, custom_unavailable, custom_unavailable, // dropdown, menu, push button
+    custom_unavailable, custom_unavailable, custom_unavailable, // combo, radio, check
+    custom_unavailable, custom_unavailable, custom_unavailable, // edit, separator, text
+    custom_unavailable, custom_value, custom_unavailable, // label and control state
+    custom_edit, custom_unavailable, custom_value, custom_unavailable, // edit and check values
+    custom_unavailable, custom_unavailable, custom_unavailable, // item list
+    custom_item_state, custom_unavailable, custom_value, custom_unavailable,
+    custom_unavailable, custom_unavailable, custom_unavailable, custom_unavailable
 };
