@@ -1197,6 +1197,7 @@ pub(super) fn intrinsic_form_control_width(
     dom: &Dom,
     styles: &[ComputedStyle],
     node_id: NodeId,
+    minimum: bool,
 ) -> Option<i32> {
     let style = styles.get(node_id)?;
     let pad_border = style.padding_left
@@ -1265,7 +1266,12 @@ pub(super) fn intrinsic_form_control_width(
     };
     // During intrinsic sizing the containing block's width is still unknown.
     // Resolve percentage control widths later, when laying out the control.
-    let width = style.width.unwrap_or(width).max(style.min_width).max(1);
+    let percentage = style.width_pct.is_some()
+        || style.width_calc.is_some_and(|(_, pct)| pct != 0);
+    // A percentage-sized control can shrink below its preferred widget size.
+    // Its definite minimum and border still contribute to the column minimum.
+    let intrinsic = if minimum && percentage { 0 } else { width };
+    let width = style.width.unwrap_or(intrinsic).max(style.min_width).max(1);
     Some(width + pad_border)
 }
 
@@ -3420,7 +3426,7 @@ fn measure_min_content(
         return 0;
     }
 
-    if let Some(w) = intrinsic_form_control_width(dom, styles, node_id) {
+    if let Some(w) = intrinsic_form_control_width(dom, styles, node_id, true) {
         return w;
     }
 
