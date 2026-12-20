@@ -37,6 +37,38 @@ int WIN(GlobalMemoryStatusEx, 4) GlobalMemoryStatusEx(MemoryStatus *out) {
     return 1;
 }
 
+typedef struct {
+    u32 length, load;
+    uintptr_t total, available, commit_limit, commit_free, space, unallocated;
+} LegacyMemoryStatus;
+_Static_assert(sizeof(LegacyMemoryStatus) == 8 + 6 * sizeof(void *), "MEMORYSTATUS");
+
+#ifdef _M_IX86
+u32 __stdcall GetModuleHandleA(const char *);
+#endif
+
+void WIN(GlobalMemoryStatus, 4) GlobalMemoryStatus(LegacyMemoryStatus *out) {
+    if (!out) { SetLastError(87); return; }
+    MemoryStatus s = {.length = sizeof s};
+    *out = (LegacyMemoryStatus){.length = sizeof *out};
+    if (!GlobalMemoryStatusEx(&s)) return;
+#ifdef _M_IX86
+    // Older x86 clients treat the physical totals as signed values unless
+    // the executable opted into IMAGE_FILE_LARGE_ADDRESS_AWARE.
+    u32 image = GetModuleHandleA(NULL);
+    u32 pe = DWORD(image + 0x3c);
+    u32 limit = INT32_MAX;
+    if (pe <= 4096 - 24 && DWORD(image + pe) == 0x4550 &&
+        (*(u16 *)PTR(image + pe + 22) & 0x20)) limit = UINT32_MAX;
+    if (s.total > limit) s.total = limit;
+    if (s.available > limit) s.available = limit;
+    if (s.commit_limit > UINT32_MAX) s.commit_limit = UINT32_MAX;
+    if (s.commit_free > UINT32_MAX) s.commit_free = UINT32_MAX;
+#endif
+    *out = (LegacyMemoryStatus){sizeof *out, s.load, s.total, s.available,
+                                s.commit_limit, s.commit_free, s.space, s.unallocated};
+}
+
 int WIN(GetPhysicallyInstalledSystemMemory, 4) GetPhysicallyInstalledSystemMemory(uint64_t *kib) {
     if (!kib) {
         SetLastError(87);

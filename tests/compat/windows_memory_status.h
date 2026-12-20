@@ -43,6 +43,26 @@ static int test_memory_status(uintptr_t kernel) {
         memory.free > memory.total || memory.remaining > memory.commit || !memory.available ||
         memory.available >= memory.space || memory.extended)
         return 0;
+    void (STATUS_CALL *legacy)(void *) = GetProcAddress(kernel, "GlobalMemoryStatus");
+    struct {
+        unsigned length, load;
+        uintptr_t total, free, commit, remaining, space, available;
+        unsigned guard;
+    } old;
+    if (!legacy) return 0;
+    old.length = 0;
+    old.guard = 0x12345678;
+    legacy(&old);
+    uint64_t expected = memory.total;
+#ifdef _M_IX86
+    // The test executable does not opt into large addresses.
+    if (expected > 0x7fffffffu) expected = 0x7fffffffu;
+#endif
+    if (old.length != 8 + 6 * sizeof(uintptr_t) || old.guard != 0x12345678 ||
+        old.load > 100 || old.total != expected || old.free > old.total ||
+        !old.commit || old.remaining > old.commit || old.space != memory.space ||
+        !old.available || old.available >= old.space)
+        return 0;
     return installed(&kib) ? kib >= (memory.total >> 10) : GetLastError() == 13;
 }
 #undef STATUS_CALL
