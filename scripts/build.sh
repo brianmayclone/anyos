@@ -55,6 +55,16 @@ SYSTEM_FS="exfat"
 SYSTEM_FS_SIZE_MIB=""
 CMAKE_PASSTHROUGH=()
 
+# Debian/Ubuntu install LLVM tools with a version suffix.
+if [ -z "${LLVM_RC:-}" ] && ! command -v llvm-rc >/dev/null 2>&1; then
+    for llvm_version in {30..14}; do
+        if command -v "llvm-rc-${llvm_version}" >/dev/null 2>&1; then
+            export LLVM_RC="$(command -v "llvm-rc-${llvm_version}")"
+            break
+        fi
+    done
+fi
+
 parse_image_size_mib() {
     local raw="$1"
     local num unit unit_lc
@@ -245,28 +255,14 @@ if [ -n "$SYSTEM_FS_SIZE_MIB" ]; then
     CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_SYSTEM_FS_SIZE_MIB=${SYSTEM_FS_SIZE_MIB}"
 fi
 
-# Generic -D<var>=<val> pass-through (collected above).
-for def in "${CMAKE_PASSTHROUGH[@]}"; do
-    CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS $def"
-done
-
-# Ensure build directory exists
-if [ ! -f "${BUILD_DIR}/build.ninja" ]; then
-    echo "Configuring build..."
-    cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "$PROJECT_DIR"
-fi
-
-# Force full rebuild if --clean
+# Keep user definitions as separate arguments, including values with spaces.
 if [ "$CLEAN" -eq 1 ]; then
     echo "Cleaning build..."
-    rm -rf "$BUILD_DIR"
-    # Re-configure CMake after clean (entire build dir was removed)
-    echo "Configuring build..."
-    cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "$PROJECT_DIR"
+    rm -rf "$BUILD_DIR" || exit $?
 fi
 
-# Always re-run cmake to pick up flag changes (fast if nothing changed)
-cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "$PROJECT_DIR" > /dev/null 2>&1
+echo "Configuring build..."
+cmake -B "$BUILD_DIR" -G Ninja $CMAKE_EXTRA_FLAGS "${CMAKE_PASSTHROUGH[@]}" "$PROJECT_DIR" || exit $?
 
 # Suppress Rust warnings and notes — only show errors
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Awarnings"
@@ -290,7 +286,7 @@ if [ "$ANYOS_ARCH" = "arm64" ]; then
     BUILD_RC=$?
     if [ $BUILD_RC -ne 0 ]; then
         echo "ARM64 disk image build failed!"
-        echo "(This is OK if userspace programs haven't been built yet)"
+        exit "$BUILD_RC"
     fi
 
     echo "ARM64 build successful."
