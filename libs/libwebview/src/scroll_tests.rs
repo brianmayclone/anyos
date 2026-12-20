@@ -449,3 +449,25 @@ fn vertical_gutter_reflows_the_page_and_releases_on_navigation() {
     offscreen.set_html_no_js(long);
     check(&offscreen, 900);
 }
+
+#[test]
+fn desktop_overflow_is_painted_without_reflowing_normal_content() {
+    let mut view = WebView::new_headless(360, 240);
+    view.set_html_no_js(
+        "<style>body{margin:0}header{width:600px;height:60px;background:#1280aa}
+         main{width:100%;height:40px;background:#ffaa33}</style><body><header></header><main></main></body>",
+    );
+    assert_eq!((view.page_width, view.paint_width), (360, 600));
+    let mut pixels = vec![0; 600 * 240];
+    view.snapshot_viewport_pixels(&mut pixels, 600, 240, 0);
+    assert_eq!(pixels[599], 0xff1280aa);
+    assert_eq!(pixels[80 * 600 + 359], 0xffffaa33);
+    assert_ne!(pixels[80 * 600 + 360], 0xffffaa33);
+    for rule in ["main{overflow:hidden}", "div{position:fixed}", "div{position:absolute}",
+                 "div{visibility:hidden}", "body{overflow-x:hidden}"] {
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}}div{{width:600px;height:60px}}{rule}</style>
+             <body><main><div></div></main></body>"));
+        assert_eq!(view.paint_width, 360, "{rule}");
+    }
+}

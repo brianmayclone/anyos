@@ -528,8 +528,10 @@ pub struct WebView {
     prepared_stylesheets: Option<style::PreparedStylesheets>,
     pub images: ImageCache,
     viewport_width: i32,
-    /// Available line and tile width after the native vertical gutter.
+    /// Available line width after the native vertical gutter.
     page_width: i32,
+    /// Scroll surface width. Never feed overflow back into percentage layout.
+    paint_width: i32,
     /// Viewport height in pixels (visible ScrollView area).
     viewport_height: u32,
     total_height_val: i32,
@@ -671,6 +673,7 @@ impl WebView {
             images: ImageCache::new(),
             viewport_width: w as i32,
             page_width: w as i32,
+            paint_width: w as i32,
             viewport_height: h,
             total_height_val: 0,
             link_cb: None,
@@ -1747,7 +1750,7 @@ impl WebView {
             None => return false,
         };
         let scroll_y = self.scroll_state_y();
-        let doc_w = self.page_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during rendering.
@@ -1781,6 +1784,7 @@ impl WebView {
         }
         self.viewport_width = w as i32;
         self.page_width = self.viewport_width;
+        self.paint_width = self.page_width;
         self.viewport_height = h;
         self.prepared_stylesheets = None;
         self.keyframes_dirty = true;
@@ -1960,7 +1964,7 @@ impl WebView {
             None => return,
         };
 
-        let doc_w = self.page_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let scroll_y = self.scroll_state_y();
         let bg_color = if self.bg_color_cached != 0 {
@@ -2145,7 +2149,7 @@ impl WebView {
             Some(ref root) => root as *const LayoutBox,
             None => return false,
         };
-        let doc_w = self.page_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during render_scroll().
@@ -2903,7 +2907,7 @@ impl WebView {
     /// Select the whole document.
     pub fn select_all(&mut self) {
         let h = self.total_height_val.max(1);
-        let w = self.page_width.max(1);
+        let w = self.paint_width.max(1);
         let sel = renderer::TextSelectionPoints { ax: 0, ay: 0, fx: w, fy: h };
         if self.renderer.set_selection_points(sel) {
             self.repaint_from_cached_layout();
@@ -5166,6 +5170,7 @@ impl WebView {
             self.layout_root = Some(root);
             return false;
         }
+        self.paint_width = document_paint_width(dom, styles, &root, self.page_width);
         self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
@@ -5203,6 +5208,7 @@ impl WebView {
             self.layout_root = Some(root);
             return false;
         }
+        self.paint_width = document_paint_width(dom, styles, &root, self.page_width);
         self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
@@ -5219,7 +5225,7 @@ impl WebView {
             self.content_view.set_color(bg_color);
         }
         self.bg_color_cached = bg_color;
-        let doc_w = self.page_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
@@ -5245,7 +5251,7 @@ impl WebView {
 
     fn render_cached_geometry(&mut self) {
         let Some(root) = self.layout_root.as_ref() else { return };
-        let doc_w = self.page_width.max(1) as u32;
+        let doc_w = self.paint_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let bg_color = self.bg_color_cached;
         // Cached-style relayouts can change geometry, so a paint-only refresh
@@ -5762,6 +5768,7 @@ impl WebView {
             drop(root);
             root = layout(width, pseudo);
         }
+        self.paint_width = document_paint_width(dom, styles, &root, width);
         root
     }
 
@@ -5999,7 +6006,7 @@ impl WebView {
         }
 
         // Set content view height to document height.
-        let doc_w = self.page_width as u32;
+        let doc_w = self.paint_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
@@ -6527,10 +6534,50 @@ fn overflow_box(root: &LayoutBox, node_id: usize) -> Option<&LayoutBox> {
     root.children.iter().find_map(|child| overflow_box(child, node_id))
 }
 
+/// Permit wide, in-flow desktop containers to extend the native scroll surface.
+/// Fixed overlays, off-canvas menus and overflow-clipped descendants do not
+/// determine the page width. Tiles span the full surface, so bound allocation.
+fn document_paint_width(
+    dom: &dom::Dom,
+    styles: &[style::ComputedStyle],
+    root: &LayoutBox,
+    available: i32,
+) -> i32 {
+    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_x, style::OverflowVal::Hidden)) {
+        return available.max(1);
+    }
+    fn visit(b: &LayoutBox, parent_x: i32, available: i32, right: &mut i32) {
+        if b.is_out_of_flow || b.is_fixed || b.visibility_hidden {
+            return;
+        }
+        let x = parent_x.saturating_add(b.x);
+        if b.node_id.is_some() && b.width > available && b.height > 0 && x >= 0 && x < available {
+            *right = (*right).max(x.saturating_add(b.width));
+        }
+        if !b.overflow_hidden {
+            for child in &b.children {
+                visit(child, x, available, right);
+            }
+        }
+    }
+    let mut right = available;
+    visit(root, 0, available, &mut right);
+    right.min(available.max(4096)).max(1)
+}
+
 /// The root overflow applies to the viewport. For HTML documents with
 /// visible root overflow the browser propagates the body's overflow instead.
 /// A clipped desktop or full-screen application must not grow scrollbars
 /// when an off-screen child moves beyond the viewport.
+fn viewport_style<'a>(dom: &dom::Dom, styles: &'a [style::ComputedStyle]) -> Option<&'a style::ComputedStyle> {
+    use style::OverflowVal;
+    let html = dom.find_html().and_then(|id| styles.get(id));
+    html.filter(|s| {
+        !matches!(s.overflow_x, OverflowVal::Visible) ||
+        !matches!(s.overflow_y, OverflowVal::Visible)
+    }).or_else(|| dom.find_body().and_then(|id| styles.get(id)))
+}
+
 fn document_height(
     dom: &dom::Dom,
     styles: &[style::ComputedStyle],
@@ -6538,12 +6585,7 @@ fn document_height(
     viewport_height: u32,
 ) -> i32 {
     use style::OverflowVal;
-    let html = dom.find_html().and_then(|id| styles.get(id));
-    let source = html.filter(|s| {
-        !matches!(s.overflow_x, OverflowVal::Visible) ||
-        !matches!(s.overflow_y, OverflowVal::Visible)
-    }).or_else(|| dom.find_body().and_then(|id| styles.get(id)));
-    if source.is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden)) {
+    if viewport_style(dom, styles).is_some_and(|s| matches!(s.overflow_y, OverflowVal::Hidden)) {
         return viewport_height.max(1) as i32;
     }
     calc_total_height(root)
