@@ -251,6 +251,8 @@ IMPORT int CheckTokenMembership(uintptr_t, const void *, int *);
 IMPORT unsigned GetLengthSid(const void *);
 IMPORT int IsValidSid(const void *);
 
+#include "windows_nt_registry.h"
+
 static void test_user_path(unsigned uid) {
     typedef struct { uint16_t length, maximum; Unit *buffer; } NativeString;
     uintptr_t ntdll = GetModuleHandleA("ntdll.dll");
@@ -269,6 +271,7 @@ static void test_user_path(unsigned uid) {
         if (path.buffer[i] < '0' || path.buffer[i] > '9') ExitProcess(204);
         value = value * 10 + path.buffer[i] - '0';
     }
+    test_nt_registry(path.buffer, path.length / 2);
     release(&path);
     if (value != uid || path.buffer || path.length || path.maximum) ExitProcess(204);
 }

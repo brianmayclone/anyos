@@ -1317,3 +1317,6 @@ long API(RegEnumValueA, 32)
 }
 
 #include "win32/sip_registry.h"
+#ifndef _M_IX86
+#include "win32/nt_registry.h"
+#endif
