@@ -97,7 +97,7 @@ pub fn set_thread_fpu_state(tid: u32, data: &[u8; crate::task::thread::FPU_STATE
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.fpu_state.data = *data;
     }
 }
@@ -109,7 +109,7 @@ pub fn set_thread_mmap_next(tid: u32, val: u64) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.mmap_next = val;
     }
 }
@@ -121,7 +121,7 @@ pub fn set_thread_user_pages(tid: u32, val: u32) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.user_pages = val;
     }
 }
@@ -133,7 +133,7 @@ pub fn exec_update_thread(tid: u32, new_pd: PhysAddr, brk: u64, user_pages: u32)
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.page_directory = Some(new_pd);
         #[cfg(target_arch = "x86_64")]
         {

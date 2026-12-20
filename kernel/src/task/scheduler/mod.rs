@@ -37,6 +37,7 @@ mod fpu;
 mod lifecycle;
 mod perm;
 pub(crate) mod affinity;
+mod tid_cache;
 mod core_class;
 mod priority;
 pub(crate) mod resources;
@@ -137,13 +138,6 @@ fn clamp_priority(priority: u8, context: &str) -> u8 {
 // =============================================================================
 
 static SCHEDULER: Spinlock<Option<Scheduler>> = Spinlock::new(None);
-
-/// TID → index hash cache. 1024 slots with multiplicative hash + linear probing.
-/// Larger table (4x) reduces collisions; linear probing (up to 4 probes)
-/// catches collisions that the old 256-slot table missed entirely.
-/// Only accessed under the SCHEDULER lock — no synchronization needed.
-const TID_CACHE_SIZE: usize = 1024;
-static mut TID_INDEX_CACHE: [(u32, usize); TID_CACHE_SIZE] = [(0, 0); TID_CACHE_SIZE];
 
 // =============================================================================
 // Per-CPU atomics (lock-free, read by ISR/panic handlers)
@@ -680,8 +674,18 @@ fn timer_from_user(cpu: usize) -> bool {
     { let _ = cpu; false } // User IRQs use schedule_tick_from_user_irq.
 }
 
-fn charge_missed(thread: &mut Thread, cpu: usize, missed: u32) {
+/// Only the owning CPU writes its counters. Both dispatch paths drain them
+/// with local interrupts disabled. Avoid dirtying a shared cache line on
+/// every context switch when the preceding timer tick acquired the lock.
+#[inline]
+fn drain_missed(cpu: usize, outgoing: Option<&mut Thread>) {
+    if PER_CPU_CONTENDED_BUSY[cpu].load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let missed = PER_CPU_CONTENDED_BUSY[cpu].swap(0, Ordering::Relaxed);
     let user = CONTENDED_USER[cpu].swap(0, Ordering::Relaxed).min(missed);
+    // Clear both counters together even if no live owner remains.
+    let Some(thread) = outgoing else { return };
     let system = missed - user;
     thread.cpu_ticks = thread.cpu_ticks.wrapping_add(missed);
     #[cfg(target_arch = "x86_64")]
@@ -966,6 +970,7 @@ pub struct Scheduler {
     /// All threads known to the scheduler (any state).
     /// Slab-allocated for pointer stability across Vec resizes.
     threads: Vec<ThreadBox>,
+    tid_cache: tid_cache::TidCache,
     /// Per-CPU state: current thread + priority queue.
     per_cpu: Vec<PerCpuState>,
     /// Per-CPU idle thread TIDs. Always valid — never reaped.
@@ -1066,6 +1071,7 @@ impl Scheduler {
 
         let mut sched = Scheduler {
             threads: Vec::with_capacity(128),
+            tid_cache: tid_cache::TidCache::new(),
             per_cpu,
             idle_tid: [0; MAX_CPUS],
         };
@@ -1081,51 +1087,19 @@ impl Scheduler {
     /// O(1) via hash cache with linear probing (up to 4 probes), O(n) fallback.
     #[inline]
     fn find_idx(&self, tid: u32) -> Option<usize> {
-        if tid == 0 {
-            return None;
-        }
-        // Multiplicative hash for better distribution across 1024 slots
-        let base_slot = (tid.wrapping_mul(2654435761) as usize) & (TID_CACHE_SIZE - 1);
-
-        // Fast path: check hash cache with linear probing (up to 4 probes)
-        for probe in 0..4 {
-            let slot = (base_slot + probe) & (TID_CACHE_SIZE - 1);
-            let (cached_tid, cached_idx) = unsafe { TID_INDEX_CACHE[slot] };
-            if cached_tid == tid
-                && cached_idx < self.threads.len()
-                && self.threads[cached_idx].tid == tid
-            {
-                return Some(cached_idx);
-            }
-            if cached_tid == 0 {
-                break; // Empty slot → no point probing further
-            }
-        }
-        // Slow path: linear scan + populate cache
-        if let Some(idx) = self.threads.iter().position(|t| t.tid == tid) {
-            // Insert into first available probe slot
-            for probe in 0..4 {
-                let slot = (base_slot + probe) & (TID_CACHE_SIZE - 1);
-                if unsafe { TID_INDEX_CACHE[slot] }.0 == 0 || probe == 3 {
-                    unsafe {
-                        TID_INDEX_CACHE[slot] = (tid, idx);
-                    }
-                    break;
-                }
-            }
-            return Some(idx);
-        }
-        None
+        self.tid_cache.find(&self.threads, tid, |t| t.tid)
     }
 
-    /// Invalidate all TID cache entries (called after swap_remove in reap).
     #[inline]
-    fn invalidate_tid_cache(&mut self) {
-        unsafe {
-            for slot in TID_INDEX_CACHE.iter_mut() {
-                *slot = (0, 0);
-            }
-        }
+    fn thread_by_tid(&self, tid: u32) -> Option<&Thread> {
+        let idx = self.find_idx(tid)?;
+        Some(self.threads[idx].as_ref())
+    }
+
+    #[inline]
+    fn thread_by_tid_mut(&mut self, tid: u32) -> Option<&mut Thread> {
+        let idx = self.find_idx(tid)?;
+        Some(self.threads[idx].as_mut())
     }
 
     /// Get index of the current thread on the given CPU.
@@ -1245,7 +1219,6 @@ impl Scheduler {
             }
         };
         self.threads.push(thread);
-        self.invalidate_tid_cache();
         let idx = self.threads.len() - 1;
 
         if old_tid != 0 {
@@ -1798,8 +1771,7 @@ impl Scheduler {
                             }
                         }
                     }
-                    // Invalidate TID→index cache (indices shifted by swap_remove)
-                    self.invalidate_tid_cache();
+                    self.tid_cache.swap_removed(tid, self.threads.get(i).map(|t| t.tid), i);
                     reaped[reap_count] = Some(thread);
                     reap_count += 1;
                     // Don't increment — check swapped-in element
@@ -2594,19 +2566,15 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
         let outgoing_idx = outgoing_tid.and_then(|t| sched.find_idx(t));
         let outgoing_is_idle = outgoing_tid == Some(idle_tid);
 
-        let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
-        if missed > 0 && !outgoing_is_idle {
-            if let Some(idx) = outgoing_idx {
-                charge_missed(&mut sched.threads[idx], cpu_id, missed);
-            }
-        }
+        drain_missed(cpu_id, outgoing_idx.filter(|_| !outgoing_is_idle)
+            .map(|idx| sched.threads[idx].as_mut()));
 
         if outgoing_is_idle {
             IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
             PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
         } else if let Some(idx) = outgoing_idx {
             if sched.threads[idx].state == ThreadState::Running {
-                sched.threads[idx].cpu_ticks += 1;
+                sched.threads[idx].cpu_ticks = sched.threads[idx].cpu_ticks.wrapping_add(1);
                 if let Some(groups) = &sched.threads[idx].linux_identity.devices {
                     groups.cpu.group.throttled(1);
                     groups.cpuacct.group.account(true, 1);
@@ -3067,12 +3035,8 @@ fn schedule_inner(source: ScheduleSource) {
         };
 
         // Drain contended-busy ticks
-        let missed = PER_CPU_CONTENDED_BUSY[cpu_id].swap(0, Ordering::Relaxed);
-        if missed > 0 && !outgoing_is_idle {
-            if let Some(idx) = outgoing_idx {
-                charge_missed(&mut sched.threads[idx], cpu_id, missed);
-            }
-        }
+        drain_missed(cpu_id, outgoing_idx.filter(|_| !outgoing_is_idle)
+            .map(|idx| sched.threads[idx].as_mut()));
 
         // CPU tick accounting
         if from_timer {
@@ -3081,7 +3045,7 @@ fn schedule_inner(source: ScheduleSource) {
                 PER_CPU_IDLE[cpu_id].fetch_add(1, Ordering::Relaxed);
             } else if let Some(idx) = outgoing_idx {
                 if sched.threads[idx].state == ThreadState::Running {
-                    sched.threads[idx].cpu_ticks += 1;
+                    sched.threads[idx].cpu_ticks = sched.threads[idx].cpu_ticks.wrapping_add(1);
                     let user = timer_from_user(cpu_id);
                     if let Some(groups) = &sched.threads[idx].linux_identity.devices {
                         groups.cpu.group.throttled(1);
@@ -3089,7 +3053,7 @@ fn schedule_inner(source: ScheduleSource) {
                     }
                     #[cfg(target_arch = "x86_64")]
                     if !user {
-                        sched.threads[idx].kernel_ticks += 1;
+                        sched.threads[idx].kernel_ticks = sched.threads[idx].kernel_ticks.wrapping_add(1);
                     }
                 }
             }

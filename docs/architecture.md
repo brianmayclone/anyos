@@ -244,21 +244,31 @@ The ARM64 port boots to kernel_main with working MMU, GICv3 interrupts, Generic 
 - **Bitmap-indexed O(1) dispatch**: 2x u64 bitmap for instant highest-priority thread selection
 - **Per-CPU run queues** with FIFO ordering within each priority level and inter-CPU work stealing
 - LAPIC timer at 1000 Hz (1 ms time slices) for preemption
-- Thread states: `Ready`, `Running`, `Sleeping`, `Blocked`, `Dead`
+- Thread states include `Ready`, `Running`, `Blocked`, `Terminated` and `Stopped`
 - Context switch saves/restores: RAX-RDI, R8-R15, RSP, RBP, RIP, RFLAGS, CR3, FPU state
 - Lazy FPU switching via CR0.TS flag (only saves/restores 512-byte `FxState` when needed)
 - Per-CPU idle threads, one scheduler lock with `try_lock()` contention handling
 - POSIX process model: `fork`, `exec`, `waitpid`, `pipe`, `dup2`, `signals`
 
-Each CPU's run queue counts ready entries in 1,024 buckets indexed by the
-low ten bits of the thread ID. A zero count lets a wakeup skip searching
-the queues for a duplicate. A nonzero count still requires an exact ID
-match, so collisions cannot remove a different thread. Reprioritization,
-dequeue and subtree exit all update the counts under the scheduler lock.
-The table costs 4 KiB per configured CPU slot. The
-[run queue tests](../tests/run_queue.rs) check FIFO ordering against a
-reference model and include an optional timing test with dense, scattered
-and deliberately colliding IDs.
+Each CPU's run queue tracks ready threads in 1,024 buckets. Each bucket
+holds a count and a wrapping sum of thread IDs. Empty buckets and singleton
+buckets with a different ID let wakeups skip a search. Possible matches
+still require an exact ID comparison. The table costs 8 KiB per CPU slot.
+The [run queue tests](../tests/run_queue.rs) check queue order, collision
+handling and bounded advancement of short display wakeups.
+
+A separate 8 KiB cache belongs to the scheduler and maps thread IDs to
+indices in its thread table. Lookups inspect up to four slots and validate
+each hit against the live thread ID before using the index. A miss falls
+back to the thread table. Removing a thread updates only its entry and the
+entry for the thread moved into its place. Lookups continue past empty
+slots so a removal cannot hide a colliding entry. The scheduler lock
+protects both the table and cache.
+
+The [thread cache tests](../tests/scheduler_tid_cache.rs) exercise collisions,
+ID reuse and stale indices. The [LXE stress test](../tests/compat/sched_churn.c)
+creates 256 children in groups of eight, checks their CPU placement across
+yields and collects their exit statuses out of creation order.
 
 Native and Linux syscall returns skip the scheduler lock when the calling
 thread's signal queue is known to be empty. This cache stores full thread

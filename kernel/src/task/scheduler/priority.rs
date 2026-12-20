@@ -122,7 +122,7 @@ pub fn set_thread_critical(tid: u32) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.critical = true;
         crate::serial_verbose_println!(
             "  Thread '{}' (TID={}) marked as critical",
@@ -155,7 +155,7 @@ pub fn set_thread_capabilities(tid: u32, caps: crate::task::capabilities::CapSet
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.capabilities = caps;
     }
 }
@@ -164,7 +164,7 @@ pub fn set_thread_capabilities(tid: u32, caps: crate::task::capabilities::CapSet
 pub fn set_thread_app_id(tid: u32, app_id: &str) {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.app_id = [0; 64];
         let bytes = app_id.as_bytes();
         let len = bytes.len().min(63);
@@ -175,7 +175,7 @@ pub fn set_thread_app_id(tid: u32, app_id: &str) {
 /// System identity comes only from the native loader. Worker threads copy it.
 pub fn set_system_image(tid: u32, image: u32) {
     let mut guard = SCHEDULER.lock();
-    if let Some(thread) = guard.as_mut().and_then(|s| s.threads.iter_mut().find(|t| t.tid == tid)) {
+    if let Some(thread) = guard.as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
         thread.system_image = image;
     }
 }
@@ -200,7 +200,7 @@ pub fn current_system_image() -> u32 {
 pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
-    let thread = sched.threads.iter().find(|t| t.tid == tid)?;
+    let thread = sched.thread_by_tid(tid)?;
     Some((thread.app_id, thread.uid, thread.capabilities))
 }
 
@@ -271,7 +271,7 @@ pub fn set_thread_identity(tid: u32, uid: u16, gid: u16) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
+    if let Some(thread) = sched.thread_by_tid_mut(tid) {
         thread.uid = uid;
         thread.gid = gid;
         thread.linux_real_uid = uid;
@@ -299,7 +299,7 @@ pub fn set_process_linux_ids(
         None => return,
     };
     let pd = {
-        let thread = match sched.threads.iter().find(|t| t.tid == tid) {
+        let thread = match sched.thread_by_tid(tid) {
             Some(t) => t,
             None => return,
         };
@@ -363,7 +363,7 @@ pub fn set_process_identity(tid: u32, uid: u16, gid: u16) {
     };
     // Find the page directory of the target thread
     let pd = {
-        let thread = match sched.threads.iter().find(|t| t.tid == tid) {
+        let thread = match sched.thread_by_tid(tid) {
             Some(t) => t,
             None => return,
         };
