@@ -39,42 +39,7 @@ int WIN(WriteConsoleA, 20) WriteConsoleA(u32 fd, const char *s, u32 n, u32 *writ
 // NT I/O services use the 64-bit IO_STATUS_BLOCK even when the caller
 // enters through the i386 gate. Synchronous Win32 counts are DWORDs.
 // Common statuses emitted by the WXE NT file, memory and wait services.
-u32 WIN(RtlNtStatusToDosError, 4) RtlNtStatusToDosError(u32 status) {
-    if (!status || (status & 0x20000000u)) return status; // Customer status.
-    if ((status >> 28) == 0xd) status &= ~0x10000000u;
-    if ((status >> 16) == 0xc007 || (status >> 16) == 0x8007)
-        return status & 0xffff;
-    switch (status) {
-    case 0x00000102: return 1460;
-    case 0x00000103: return 997;
-    case 0x80000005: return 234;
-    case 0x80000006: return 18;
-    case 0xc0000001: return 31;
-    case 0xc0000002: return 1;
-    case 0xc0000005: return 998;
-    case 0xc0000008: return 6;
-    case 0xc000000d: return 87;
-    case 0xc000000f: case 0xc0000034: return 2;
-    case 0xc0000011: return 38;
-    case 0xc0000017: return 8;
-    case 0xc0000018: return 487;
-    case 0xc0000022: return 5;
-    case 0xc0000023: return 122;
-    case 0xc0000033: return 123;
-    case 0xc0000035: return 183;
-    case 0xc000003a: return 3;
-    case 0xc0000043: return 32;
-    case 0xc0000054: case 0xc0000055: return 33;
-    case 0xc000007f: return 112;
-    case 0xc000009a: return 1450;
-    case 0xc00000bb: return 50;
-    case 0xc0000103: return 267;
-    case 0xc0000120: return 995;
-    case 0xc0000135: return 126;
-    case 0xc0000139: return 127;
-    default: return 317; // ERROR_MR_MID_NOT_FOUND
-    }
-}
+#include "nt_status.h"
 u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context,
                                      u32 *io, const void *buf, u32 len,
                                      const int64_t *offset, const u32 *key) {

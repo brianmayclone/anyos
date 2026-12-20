@@ -54,9 +54,15 @@ static void *socket_provider(const char *entry) {
     return module ? GetProcAddress(module, entry) : NULL;
 }
 
+#include "nt_status.h"
+#include "keyed_event.h"
+static int post_packet(DispatchHandle, u32, uintptr_t, uintptr_t, u32);
+#include "afd.h"
+
 int WIN(SetFileCompletionNotificationModes, 8)
     SetFileCompletionNotificationModes(DispatchHandle file, uint8_t modes) {
     if (modes & ~3u) return fail(87);
+    if ((file & ~DISPATCH_ID_MASK) == DISPATCH_AFD) return afd_modes(file, modes);
     if ((file >> 24) != 0x4e) return fail(50);
     typedef u32 (*SetModes)(uintptr_t, u32);
     SetModes set = (SetModes)socket_provider("WxeSocketCompletionModes");
@@ -73,6 +79,13 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
 #ifdef _M_IX86
         return fail(50);
 #else
+        if ((file & ~DISPATCH_ID_MASK) == DISPATCH_AFD) {
+            DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
+            if (!h) return 0;
+            if (afd_bind(file, h, key)) return h;
+            if (!existing) close_port(h);
+            return fail(6);
+        }
         if (file >= UINT32_MAX)
             return fail(50);
         DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
@@ -180,6 +193,9 @@ int close_port(DispatchHandle h) {
         p->ready = 0;
     }
     leave();
+#ifndef _M_IX86
+    afd_close_port(h);
+#endif
     while (packet) {
         Packet *next = packet->next;
         packet_free(packet);
@@ -193,6 +209,7 @@ int close_port(DispatchHandle h) {
 static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
     u32 start = GetTickCount();
 #ifndef _M_IX86
+    int afd = poll_afd(h);
     poll_watches(h);
     poll_jobs(h);
 #endif
@@ -214,12 +231,14 @@ static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
         u32 interval = ms == UINT32_MAX ? ms : ms - elapsed;
 #ifndef _M_IX86
         // A watch may be registered after the consumer has gone to sleep.
+        if (afd && interval > 10) interval = 10;
         if (interval > 100)
             interval = 100;
 #endif
         u32 result = dispatch_wait(event, interval);
 #ifndef _M_IX86
         if (result == 258) {
+            afd = poll_afd(h);
             poll_watches(h);
             poll_jobs(h);
             result = 0;

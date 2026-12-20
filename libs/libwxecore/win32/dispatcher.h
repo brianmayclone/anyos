@@ -22,6 +22,10 @@ typedef uint16_t u16;
 #define DISPATCH_IMPORT __declspec(dllimport)
 // Keep the low 24 bits for slot and generation on both architectures.
 // Win64 kernel objects, file searches and CRT handles have their own tags.
+#define DISPATCH_KEYED ((DispatchHandle)0x5d00000000)
+#define DISPATCH_AFD ((DispatchHandle)0x5e00000000)
+int close_keyed_event(DispatchHandle);
+int close_afd(DispatchHandle);
 #define DISPATCH_JOB ((DispatchHandle)0x5c00000000)
 int valid_job_port(DispatchHandle);
 void poll_jobs(DispatchHandle);

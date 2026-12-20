@@ -48,3 +48,4 @@ EXPORTS
     WxeGetAcceptExSockaddrs
     WxeBindCompletionPort
     WxeSocketCompletionModes
+    WxePollSocket

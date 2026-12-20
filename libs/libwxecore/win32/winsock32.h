@@ -8,7 +8,7 @@ IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
 #endif
 typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
-typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; unsigned modes; } Endpoint;
+typedef struct { Socket handle; unsigned fd; int kind, nonblock; Socket port, key; unsigned modes, listening; } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
 static uint8_t endpoint_lock;
@@ -68,7 +68,7 @@ static Socket publish_socket(int fd, int kind) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
             if (endpoints[i].handle) continue;
             Socket h = 0x4e000000 | ((++endpoint_serial & 0x1ffff) << 7) | i;
-            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0, 0};
+            endpoints[i] = (Endpoint){h, (unsigned)fd, kind, 0, 0, 0, 0, 0};
             leave_endpoints();
             return h;
         }
@@ -93,9 +93,12 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
     if (fd == UINT32_MAX)
         return op == 3 ? 0 : socket_error(10057);
     int status = inet_call(op, fd, a, b, c, d);
-    if (!status && op == 12) {
+    if (!status && (op == 12 || op == 13)) {
         enter_endpoints();
-        if (s->handle == h) s->nonblock = !!a;
+        if (s->handle == h) {
+            if (op == 13) s->listening = 1;
+            else s->nonblock = !!a;
+        }
         leave_endpoints();
     }
     return status;
@@ -244,6 +247,23 @@ IMPORT int API SetEvent(uintptr_t);
 IMPORT int PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);
 // Called by the process dispatcher while its port lock is held. Never
 // call back into the dispatcher under the endpoint lock.
+// Single-endpoint readiness for the AFD completion dispatcher. Keep the
+// endpoint generation pinned until the nonblocking readiness sample returns.
+int WxePollSocket(Socket h, unsigned events, unsigned pump) {
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    if (!h || h != s->handle || s->fd == UINT32_MAX) { leave_endpoints(); return -1; }
+    unsigned interest = (events & 0x89 ? 1 : 0) | (events & 4);
+    int status = inet_call(18, s->fd, interest, pump, 0, 0);
+    int listening = s->listening;
+    leave_endpoints();
+    if (status < 0) return -1;
+    unsigned ready = (status & 1 ? listening ? 0x80 : 1 : 0) |
+                     (status & 4 ? 4 : 0) | (status & 16 ? 8 : 0) |
+                     (status & 8 ? 0x110 : 0);
+    return ready & events;
+}
+
 unsigned WxeSocketCompletionModes(Socket h, unsigned modes) {
     enter_endpoints();
     Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
@@ -426,6 +446,15 @@ int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
     if (overlapped || callback) return socket_error(10045);
     if (!bytes) return socket_error(WSAEFAULT);
     *bytes = 0;
+#ifndef _M_IX86
+    if (code == 0x48000022) { // SIO_BASE_HANDLE, no layered socket providers.
+        if (!output || out_size < sizeof h) return socket_error(WSAEFAULT);
+        if (WxePollSocket(h, 0, 0) < 0) return socket_error(10038);
+        __builtin_memcpy(output, &h, sizeof h);
+        *bytes = sizeof h;
+        return 0;
+    }
+#endif
     if (code == 0x98000004) { // SIO_KEEPALIVE_VALS
         unsigned values[3];
         if (!input || in_size < sizeof values) return socket_error(WSAEFAULT);

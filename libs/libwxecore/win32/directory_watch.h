@@ -267,6 +267,7 @@ __declspec(dllexport) u32 NtCancelIoFileEx(uintptr_t file, uintptr_t *request,
                                         uintptr_t *result) {
     if (!result)
         return 0xc000000d; // STATUS_INVALID_PARAMETER
+    if ((file & ~DISPATCH_ID_MASK) == DISPATCH_AFD) return afd_cancel(file, request, result);
     u32 saved = GetLastError();
     u32 status = 0;
     if (!cancel_requests(file, request, 0))

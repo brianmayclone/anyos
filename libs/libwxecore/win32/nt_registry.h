@@ -12,6 +12,7 @@ typedef struct {
     unsigned flags;
     void *security, *qos;
 } NtKeyAttributes;
+#include "dispatcher.h"
 OS unsigned WxeNtClose(Handle);
 extern int wxe_rpc_thread_identity(unsigned *);
 
@@ -150,5 +151,9 @@ unsigned API(NtDeleteKey, 4) NtDeleteKey(Handle h) {
 
 unsigned API(NtClose, 4) NtClose(Handle h) {
     if (h >= BASE && h < BASE + 0x1000000) return key_status(RegCloseKey(h));
+    if ((h & ~DISPATCH_ID_MASK) == DISPATCH_KEYED)
+        return close_keyed_event(h) ? 0 : 0xc0000008;
+    if ((h & ~DISPATCH_ID_MASK) == DISPATCH_AFD)
+        return close_afd(h) ? 0 : 0xc0000008;
     return WxeNtClose(h);
 }
