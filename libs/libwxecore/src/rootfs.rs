@@ -405,6 +405,7 @@ ntdll.dll!NtQueryInformationFile=nt:0x0010
 ntdll.dll!ZwQueryInformationFile=nt:0x0010
 ntdll.dll!RtlGetCurrentPeb=rtl:peb
 ntdll.dll!RtlGetVersion=rtl:version
+ntdll.dll!RtlGetDeviceFamilyInfoEnum=forward:wxegdi.dll!RtlGetDeviceFamilyInfoEnum
 ntdll.dll!RtlFormatCurrentUserKeyPath=forward:wxegdi.dll!RtlFormatCurrentUserKeyPath
 ntdll.dll!RtlFreeUnicodeString=forward:wxegdi.dll!RtlFreeUnicodeString
 ntdll.dll!RtlInitUnicodeString=rtl:unicode:init

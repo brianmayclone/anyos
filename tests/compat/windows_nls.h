@@ -169,6 +169,19 @@ static void test_locale(void) {
     uint64_t mask = VerSetConditionMask(VerSetConditionMask(0, 2, 3), 1, 3);
     if (!GetVersionExW(ver) || !VerifyVersionInfoW(ver, 3, mask))
         ExitProcess(201);
+    void (*device)(uint64_t *, unsigned *, unsigned *) =
+        GetProcAddress(LoadLibraryA("ntdll.dll"), "RtlGetDeviceFamilyInfoEnum");
+    if (!device) ExitProcess(3500);
+    uint64_t version = 0;
+    unsigned family = 0, form = 0;
+    device(&version, &family, &form);
+    if (family != 3 || form != 3 || version != ((uint64_t)ver[1] << 48 |
+            (uint64_t)ver[2] << 32 | (uint64_t)ver[3] << 16)) ExitProcess(3501);
+    family = form = 0;
+    device(NULL, &family, NULL);
+    device(NULL, NULL, &form);
+    device(NULL, NULL, NULL);
+    if (family != 3 || form != 3) ExitProcess(3502);
     unsigned ansi[39];
     ansi[0] = sizeof ansi;
     if (!GetVersionExA(ansi) || !VerifyVersionInfoA(ansi, 3, mask))
