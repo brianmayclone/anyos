@@ -953,7 +953,6 @@ ONE(no_layer, GS_LAYER)
 COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
 ONE(no_color_source, GS_COLOR_CONTEXT)
 THREE(no_color_space, GS_COLOR_CONTEXT)
-THREE(no_shared_bitmap, GS_SHARED_BITMAP)
 ONE(no_subproperties, GS_SUBPROPERTIES)
 ONE(no_gdi_metafile, GS_METAFILE)
 COUNT_MISSING(no_mesh, GS_MESH, absent, (void *s, void **out), s, out)
@@ -1060,10 +1059,11 @@ static const void *const brush_methods[] = {
 };
 #include "dwrite.h"
 #include "uniscribe.h"
+static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Target **);
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, bitmap_from_wic, MISSING(no_shared_bitmap, absent3), MISSING(no_bitmap_brush, absent3), create_brush, \
+    bitmap_from_memory, bitmap_from_wic, shared_bitmap, MISSING(no_bitmap_brush, absent3), create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
     MISSING(no_compatible, absent4), MISSING(no_layer, absent1), MISSING(no_mesh, absent), \
     /* Drawing (15..29). */ \
@@ -1136,6 +1136,46 @@ static Hr context_bitmap(Target *t, Surface *s, const BitmapProperties *properti
     Target *image = *out;
     image->base.methods = bitmap_methods;
     image->options = options;
+    image->device = t->device;
+    retain(&image->device->base);
+    return 0;
+}
+// Shared bitmaps keep the backing surface alive and reinterpret its metadata.
+// A memory bitmap has a private software surface with no DXGI device of its
+// own, so use the originating D2D device to validate its sharing domain.
+static Hr shared_bitmap(Target *t, const Guid *iid, void *data, const BitmapDesc *desc,
+                        Target **out) {
+    static const Guid surface_id = {0xcafcb56c,0x6ac3,0x4889,{0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec}};
+    GFX_COUNT(GS_SHARED_BITMAP);
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid || !data) return BAD_ARG;
+    LOCK(t->base.owner);
+    if (!t->device) return absent(t,(void **)out);
+    if (same(iid,&surface_id)) {
+        BitmapProperties props = {0};
+        if (desc) {
+            props.format = desc->format;
+            props.dpi = desc->dpi;
+        }
+        return context_bitmap(t,data,&props,out);
+    }
+    if (!same(iid,&bitmap_id) && !same(iid,&bitmap1_id)) return absent(t,(void **)out);
+    Target *src = data;
+    if (src->base.methods != bitmap_methods) return BAD_ARG;
+    if (!shared_device(src->device,t->device)) return WRONG_DOMAIN;
+    if (!src->surface) return absent(t,(void **)out);
+    Properties props = {.format = src->format, .dpi = src->dpi};
+    if (desc) {
+        if (desc->format.dxgi) props.format.dxgi = desc->format.dxgi;
+        if (desc->format.alpha) props.format.alpha = desc->format.alpha;
+        props.dpi = desc->dpi;
+    }
+    Hr hr = surface_target(t->base.owner,src->surface,&props,src->options,out);
+    if (hr) return hr;
+    Target *image = *out;
+    image->base.methods = bitmap_methods;
+    image->options = src->options;
     image->device = t->device;
     retain(&image->device->base);
     return 0;

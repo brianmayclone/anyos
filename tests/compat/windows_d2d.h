@@ -89,6 +89,10 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     if (make(d, atlas_desc, &initial, &atlas) || D2_QUERY(atlas, surface_id, &input) ||
         D2_FN(ctx,62,unsigned,D2Object *,const void *,D2Object **)(ctx, input, props, &image) ||
         D2_FN(image,12,unsigned)(image)) return 0;
+    unsigned (*share)(D2Object *,const void *,D2Object *,const void *,D2Object **) =
+        D2_FN(ctx,6,unsigned,const void *,D2Object *,const void *,D2Object **);
+    D2Object *alias;
+    if (share(ctx,surface_id,input,props,&alias) || D2_DROP(alias)) return 0;
     D2_DROP(input);
     D2_DROP(atlas);
     const float dst[] = {1,1,3,2}, src[] = {0,0,2,1}, last[] = {0,2,1,3};
@@ -114,9 +118,15 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned rows[] = {0,0,0xdeadbeef,0xff123456,0xff889900};
     static const unsigned sub[] = {1,1,2,2}, invalid[] = {1,0,3,1};
     static const unsigned replacement = 0xffabcdef;
+    // A view created before upload must see later writes even after the
+    // original bitmap has been released.
+    static const unsigned bitmap_id[] = {0xa2296057,0x4099ea42,0x9f533b98,0x265450b6};
+    if (share(ctx,bitmap_id,image,NULL,&alias) || alias == image) return 0;
     if (upload(image,NULL,rows,12) || !upload(image,invalid,rows,12) ||
         !upload(image,NULL,rows,4) || upload(image,sub,&replacement,4))
         return 0;
+    D2_DROP(image);
+    image = alias;
     const float lower[] = {0,1,2,2}, corner[] = {1,2};
     draw_image(ctx,image,corner,lower,0,0);
     // A matrix swaps R and B. Bounded source copy preserves unrelated pixels.
