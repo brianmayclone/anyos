@@ -2692,6 +2692,7 @@ user32.dll!WxeVirglOpen=anyui:gpu:virgl
 user32.dll!WxeVenusCaps=anyui:gpu:venus-caps
 user32.dll!WxeVenusOpen=anyui:gpu:venus-open
 user32.dll!WxeVenusInstanceVersion=anyui:gpu:venus-version
+user32.dll!WxeVenusDevices=anyui:gpu:venus-devices
 user32.dll!SetClassLongA=forward:wxegdi.dll!SetClassLongA
 user32.dll!SetClassLongW=forward:wxegdi.dll!SetClassLongW
 user32.dll!SetClassLongPtrA=forward:wxegdi.dll!SetClassLongPtrA

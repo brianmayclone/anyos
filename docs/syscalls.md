@@ -661,7 +661,7 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 512 | `gpu_3d_submit` | cmd_buf_ptr, word_count | 0 or error | Submit a complete little-endian u32 stream. SVGA3D accepts up to 16,384 words. For VirGL use query 5 (at most 65,536 words). Overlong submissions fail without sending a prefix |
-| 513 | `gpu_3d_query` | query_type, optional dst, len | result | Query 3D support (0), driver hardware version (1), isolated contexts (2), VirGL capsets (3, 4), VirGL payload capacity in words (5), or the Venus protocol capset (6, exact 256-byte buffer, returns bytes copied). Older kernels return zero for query 5. Use at most 16,376 VirGL words in that case |
+| 513 | `gpu_3d_query` | query_type, optional dst, len | result | Query 3D support (0), driver hardware version (1), isolated contexts (2), VirGL capsets (3, 4), VirGL payload capacity in words (5), the Venus protocol capset (6) or Vulkan device records (7). Queries 6 and 7 take a 256-byte buffer and return bytes copied. Older kernels return zero for query 5. Use at most 16,376 VirGL words in that case |
 | 514 | `gpu_3d_sync` | — | 0 or error | Synchronize GPU: wait for all submitted 3D commands to complete |
 | 515 | `gpu_3d_surface_dma` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA upload from system memory to GPU surface |
 | 516 | `gpu_3d_surface_dma_read` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA transfer from GPU surface to system memory (readback) |

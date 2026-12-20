@@ -419,6 +419,11 @@ pub trait GpuDriver: Send {
         &[]
     }
 
+    /// Fixed-size physical device records, including any software devices.
+    fn venus_device_data(&self) -> &[u8] {
+        &[]
+    }
+
     /// Result of a completed vkEnumerateInstanceVersion, or zero.
     fn venus_version(&self) -> u32 {
         0

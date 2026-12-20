@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Read-only protocol query. Build with -DEXPECT_VENUS=1 for Venus enabled.
+// Protocol, renderer, physical adapters and process context. Build with -DEXPECT_VENUS=1 for Venus enabled.
 #ifndef EXPECT_VENUS
 #define EXPECT_VENUS 0
 #endif
@@ -9,6 +9,7 @@
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned WxeVenusCaps(unsigned *, unsigned);
 IMPORT unsigned WxeVenusOpen(void);
+IMPORT unsigned WxeVenusDevices(unsigned *, unsigned);
 IMPORT unsigned WxeVenusInstanceVersion(void);
 IMPORT void *GetStdHandle(unsigned);
 IMPORT int WriteFile(void *, const char *, unsigned, unsigned *, void *);
@@ -41,5 +42,20 @@ void mainCRTStartup(void) {
     for (unsigned i = 0; i < 4; ++i)
         if (WxeVenusOpen() != EXPECT_RENDERER) ExitProcess(7);
     if (!!version != EXPECT_RENDERER || version != WxeVenusInstanceVersion()) ExitProcess(8);
+    if (WxeVenusDevices(a, 252) || WxeVenusDevices(0, 256)) ExitProcess(9);
+    unsigned n = WxeVenusDevices(a, 256);
+    if (n > 256 || n % 16 || WxeVenusDevices(b, 256) != n || !!n != EXPECT_RENDERER)
+        ExitProcess(10);
+    for (unsigned i = 0; i < n / 4; ++i)
+        if (a[i] != b[i]) ExitProcess(11);
+    for (unsigned i = 0; i < n / 4; i += 4) {
+        char info[] = "VENUS api=00000000 vendor=00000000 device=00000000 type=00000000\n";
+        unsigned pos[] = { 10, 26, 42, 56 };
+        if ((a[i] >> 22) != 1 || a[i + 3] > 4) ExitProcess(12);
+        for (unsigned k = 0; k < 4; ++k)
+            for (unsigned j = 0; j < 8; ++j)
+                info[pos[k] + j] = "0123456789abcdef"[(a[i+k] >> (28 - j * 4)) & 15];
+        WriteFile(GetStdHandle(-11), info, sizeof(info)-1, &written, 0);
+    }
     ExitProcess(0);
 }

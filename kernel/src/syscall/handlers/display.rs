@@ -1662,16 +1662,17 @@ pub fn sys_gpu_venus(operation: u64) -> u32 {
 /// query_type: 0 = has_3d, 1 = hw_version, 2 = isolated per-process contexts,
 /// 3 = VIRGL (308 bytes), 4 = VIRGL2 (up to 2048 bytes, returns actual size),
 /// 5 = maximum VirGL submit payload in u32 words (zero if unavailable),
-/// 6 = Venus protocol capset (256 byte buffer, returns bytes or zero).
+/// 6 = Venus protocol capset, 7 = physical device records (both accept
+/// a 256 byte buffer and return bytes written or zero).
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
-    if query_type == 6 {
+    if matches!(query_type, 6 | 7) {
         let mut caps = [0u8; 256];
         if len != caps.len() as u64 || !is_user_range_accessible(dst, len) {
             return 0;
         }
         let n = crate::drivers::gpu::with_gpu(|g| {
-            let src = g.venus_caps();
+            let src = if query_type == 6 { g.venus_caps() } else { g.venus_device_data() };
             if src.len() > caps.len() {
                 return 0;
             }

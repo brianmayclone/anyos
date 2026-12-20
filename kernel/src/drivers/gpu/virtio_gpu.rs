@@ -504,6 +504,7 @@ pub struct VirtioGpu {
     venus_caps: Vec<u8>,
     venus_negotiated: bool,
     venus_version: u32,
+    venus_device_data: Vec<u8>,
     venus_contexts: super::contexts::Contexts,
     grid_capable: bool,
     grid_cache: Option<grid::CachedGrid>,
@@ -1624,6 +1625,10 @@ impl GpuDriver for VirtioGpu {
 
     fn isolated_3d(&self) -> bool {
         self.virgl_capable
+    }
+
+    fn venus_device_data(&self) -> &[u8] {
+        &self.venus_device_data
     }
 
     fn venus_version(&self) -> u32 {
@@ -3007,6 +3012,7 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         virgl_capable,
         venus_caps: Vec::new(),
         venus_version: 0,
+        venus_device_data: Vec::new(),
         venus_negotiated: negotiated & VENUS_FEATURES == VENUS_FEATURES,
         venus_contexts: super::contexts::Contexts::default(),
         grid_capable: false,
@@ -3025,7 +3031,10 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
             if gpu.venus_negotiated && gpu.venus_caps.get(16..20) == Some(&1u32.to_le_bytes()) {
                 let base = virtio::map_bar(pci_dev, bar);
                 if base != 0 {
-                    gpu.venus_version = gpu.probe_venus_version(base).unwrap_or_default();
+                    if let Some((version, devices)) = gpu.probe_venus_version(base) {
+                        gpu.venus_version = version;
+                        gpu.venus_device_data = devices;
+                    }
                 }
             }
         }

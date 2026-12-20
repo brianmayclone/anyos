@@ -852,6 +852,14 @@ pub fn gpu_3d_venus_caps(caps: &mut [u32; 64]) -> usize {
     if n > size || n % 4 != 0 { 0 } else { (n / 4) as usize }
 }
 
+/// Vulkan API version, vendor, device and VkPhysicalDeviceType per adapter.
+/// Software devices retain VK_PHYSICAL_DEVICE_TYPE_CPU. Returns record count.
+pub fn gpu_venus_devices(devices: &mut [[u32; 4]; 16]) -> usize {
+    let size = core::mem::size_of_val(devices) as u64;
+    let n = syscall3(SYS_GPU_3D_QUERY, 7, devices.as_mut_ptr() as u64, size);
+    if n > size || n % 16 != 0 { 0 } else { (n / 16) as usize }
+}
+
 /// Open one process-local Venus context. Released on address space teardown.
 pub fn gpu_venus_open() -> bool {
     syscall1(SYS_GPU_VENUS, 0) == 1

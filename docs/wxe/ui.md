@@ -246,6 +246,16 @@ context. A missing render server can still yield a valid protocol capset and a
 context acknowledgement. In that case the version and context open both return
 zero. A Vulkan instance version does not identify a physical device.
 
+`unsigned WxeVenusDevices(unsigned *dst, unsigned bytes)` reads GPU query 7
+with a 256-byte buffer. The return value counts bytes initialized. Each
+16-byte record holds the API version, vendor ID, device ID and device type
+from `vkGetPhysicalDeviceProperties`, as four little-endian 32-bit integers.
+The fixed probe enumerates at most 16 devices. A missing or incomplete result
+returns zero bytes. Software devices keep type 4 (CPU). To verify the
+distinction, start QEMU once with `VK_DRIVER_FILES` pointing to the host GPU
+ICD manifest and once with the lavapipe manifest. Compare returned IDs and
+types. The probe does not register a Windows ICD or enable presentation.
+
 For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
 run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a
