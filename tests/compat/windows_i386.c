@@ -365,6 +365,8 @@ API char *GetCommandLineA(void);
 #include "windows_memory_status.h"
 #include "windows_shlwapi.h"
 #include "windows_parameters.h"
+API u32 NetGetJoinInformation(const uint16_t *, uint16_t **, u32 *);
+API u32 NetApiBufferFree(void *);
 #include "windows_atoms.h"
 #include "windows_ime.h"
 #include "windows_crt_exit.h"
@@ -2310,6 +2312,11 @@ int mainCRTStartup(void) {
         return 192;
     if (!test_global_atoms())
         return 212;
+    uint16_t *join_name = NULL;
+    u32 join_state = 0;
+    if (NetGetJoinInformation(NULL, &join_name, &join_state) || !join_name || *join_name ||
+        join_state != 1 || NetApiBufferFree(join_name))
+        return 195;
     if (!test_join_information())
         return 213;
     if (!test_exit_tables() || !test_shlwapi() || !test_parameters() || !test_ime())

@@ -139,6 +139,7 @@ fn system(dll: &str) -> bool {
             | "crypt32.dll"
             | "wintrust.dll"
             | "setupapi.dll"
+            | "netapi32.dll"
             | "cabinet.dll"
             | "msi.dll"
             | "gdi32.dll"
