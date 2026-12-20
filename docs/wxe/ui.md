@@ -210,6 +210,10 @@ share the initial game state, with slightly different simulation times.
 | VirGL on GeForce RTX 5090 | 39.91 | 34–48 |
 | llvmpipe with LLVM 23.1.7 | 4.00 | 4–4 |
 
+A subsequent independent run with the rebuilt provider and MSVCRT binary
+search support averaged 29.18 FPS (20–34). The counter samples describe
+the observed runs and vary with the build and host load.
+
 To test a decorated 1280×800 client area instead, append
 `-conf=windowed:true -conf=xres:1280 -conf=yres:800` to the launch command.
 With AC97, OpenAL Soft plays stereo audio via WinMM in the menu and
