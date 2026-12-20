@@ -603,6 +603,7 @@ pub(crate) struct TabState {
     /// True while DOM + JS runtime are detached and executing on the JS worker.
     pub(crate) js_worker_busy: bool,
     pub(crate) pending_pointer: alloc::collections::VecDeque<crate::callbacks::CanvasInput>,
+    pub(crate) pending_submit: Option<crate::callbacks::PendingSubmit>,
     pub(crate) pending_keys: Vec<(libanyui_client::KeyEvent, bool)>,
     pub(crate) timer_clock: crate::timer::TimerClock,
 }
@@ -655,6 +656,7 @@ impl TabState {
             js_worker_busy: false,
             pending_pointer: alloc::collections::VecDeque::new(),
             pending_keys: Vec::new(),
+            pending_submit: None,
             timer_clock: crate::timer::TimerClock::default(),
         }
     }
@@ -752,6 +754,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     st.tabs[st.active_tab].js_console_logged_len = 0;
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
+    st.tabs[st.active_tab].pending_submit = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -805,6 +808,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     st.tabs[st.active_tab].js_console_logged_len = 0;
     st.tabs[st.active_tab].pending_keys.clear();
     st.tabs[st.active_tab].pending_pointer.clear();
+    st.tabs[st.active_tab].pending_submit = None;
     st.tabs[st.active_tab].js_worker_busy = false;
     crate::devtools::reset_for_navigation();
 
@@ -836,6 +840,7 @@ fn navigate_file(path: &str, replace: bool) {
     let generation = crate::net_worker::new_generation();
     st.tabs[tab_idx].pending_keys.clear();
     st.tabs[tab_idx].pending_pointer.clear();
+    st.tabs[tab_idx].pending_submit = None;
     st.tabs[tab_idx].load_state.begin_navigation(generation, replace);
     st.tabs[tab_idx].js_worker_busy = false;
     st.tabs[tab_idx].js_console_logged_len = 0;

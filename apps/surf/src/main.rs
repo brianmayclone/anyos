@@ -738,6 +738,7 @@ pub(crate) fn refresh_active_viewport_tiles() {
 fn resume_viewport_after_js(tab_index: usize) {
     callbacks::drain_pointer(tab_index);
     keyboard::drain(tab_index);
+    callbacks::drain_submit(tab_index);
     if state().active_tab != tab_index || scroll_interaction_hot() {
         return;
     }

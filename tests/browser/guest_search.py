@@ -48,6 +48,21 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        elif self.path == "/busy":
+            status = 200
+            body = b"""<!doctype html><form action="/busyfind">
+                <input type="search" name="q" value="rust" style="width:360px;height:60px"></form>
+                <script>
+                setTimeout(function() {
+                    const start = Date.now();
+                    while (Date.now() - start < 2300) {}
+                    console.log("BUSY_END");
+                }, 1500);
+                console.log("BUSY_READY");
+                </script>"""
+        elif self.path == "/busyfind?q=rust":
+            status = 200
+            body = b"""<!doctype html><script>console.log("BUSY_SUBMITTED")</script>"""
         elif self.path == "/repeat":
             status = 200
             body = b"""<!doctype html><style>
@@ -180,6 +195,18 @@ def exercise(args):
                 queries = [p for p in server.requests if p.startswith("/find?")]
                 check(queries == ["/find?q=rust"], f"GET form retained an old query: {queries}")
                 print("PASS GET form replaced previous query")
+                mouse((395, 73), "left-down", "left-up")
+                guest.key("ctrl-a")
+                enter(guest, f"http://10.0.2.2:{server.server_port}/busy")
+                guest.wait(rb"BUSY_READY", 8)
+                time.sleep(.65)
+                mouse((160, 155), "left-down", "left-up")
+                time.sleep(1.5)
+                guest.key("ret")
+                guest.wait(rb"BUSY_END", 12)
+                guest.wait(rb"BUSY_SUBMITTED", 8)
+                check(server.requests.count("/busyfind?q=rust") == 1, "expected exactly one submit")
+                print("PASS Enter during worker callback submits once after DOM handoff")
         finally:
             server.shutdown()
             thread.join()
