@@ -2,10 +2,12 @@
 """Install one reviewed Linux vendor desktop in a disposable anyOS guest."""
 from pathlib import Path
 import re
-import shutil
+import subprocess
+import tempfile
 import time
 
-from linux_gui import boot, parser, stage
+from common_base import ROOT, overlay
+from linux_gui import boot, parser
 from run import check
 from selfhost.extract import extract
 
@@ -18,23 +20,19 @@ APPS = {
 
 def main():
     cli = parser()
+    cli.set_defaults(build=ROOT / "current")
     cli.add_argument("package", choices=APPS)
     cli.add_argument("--deb", type=Path, help="Local copy of the exact reviewed vendor package")
     cli.add_argument("--launch", action="store_true", help="Exercise the desktop entry offline")
     args = cli.parse_args()
-    # Allow for the local original, verified staging copy, APT cache,
-    # shared runtime and the 1.5 GiB ChatGPT payload.
-    args.image_size = 6144
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     name, desktop_id = APPS[args.package]
     check(not args.image, "Use a fresh image for installation")
 
-    def prepare(root, opt):
-        if args.deb:
-            shutil.copyfile(args.deb, root / "vendor.deb")
-
-    disk = stage(args, prepare)
+    check(not args.kernel, "a shared base pins its kernel")
+    disk = args.output / "guest.qcow2"
+    overlay(args.build, disk, [(args.deb.resolve(strict=True), "/vendor.deb")] if args.deb else [])
     with boot(args, disk, install=True) as guest:
         suffix = " /vendor.deb" if args.deb else ""
         guest.enter(f"lxe desktop-install {args.package}{suffix}")
@@ -52,9 +50,14 @@ def main():
         guest.enter("sync")
         time.sleep(3)
     bundle = "/Applications/" + name + ".app/"
-    for file in ("Info.conf", "Launch", "Icon.ico"):
-        extract(disk, bundle + file, args.output / file)
-        check((args.output / file).stat().st_size > 0, f"Empty {file}")
+    # The exFAT reader expects raw GPT sectors. Flatten only for inspection
+    # after shutdown, then release the sparse temporary file before reboot.
+    with tempfile.TemporaryDirectory(dir=args.output) as work:
+        raw = Path(work) / "inspection.img"
+        subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "raw", disk, raw], check=True)
+        for file in ("Info.conf", "Launch", "Icon.ico"):
+            extract(raw, bundle + file, args.output / file)
+            check((args.output / file).stat().st_size > 0, f"Empty {file}")
     check("lxe_desktop=" + desktop_id in (args.output / "Info.conf").read_text(),
           "Wrong desktop ID")
     print("Finder installation PASS", name, flush=True)
