@@ -420,39 +420,6 @@ int WIN(GetAutoRotationState, 4) GetAutoRotationState(u32 *state) {
 
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 
-static int point_origin(uintptr_t h, u32 *origin, int *rtl) {
-    if (!h || h == 1) return 1;
-    if (!ClientToScreen(h, origin)) return 0;
-    *rtl = !!(GetWindowLongW(h, -20) & 0x00400000); // WS_EX_LAYOUTRTL
-    if (*rtl) {
-        u32 rect[4];
-        if (!GetClientRect(h, rect)) return 0;
-        origin[0] += rect[2] - rect[0];
-    }
-    return 1;
-}
-
-int WIN(MapWindowPoints, 16) MapWindowPoints(uintptr_t from, uintptr_t to, u32 *points, u32 count) {
-    u32 a[2] = {0}, b[2] = {0};
-    int src_rtl = 0, dst_rtl = 0;
-    if (count && !points) return fail(87);
-    if (!point_origin(from, a, &src_rtl) || !point_origin(to, b, &dst_rtl))
-        return fail(1400);
-    // Offset in source coordinates, followed by reflection at the new origin.
-    u32 dx = src_rtl ? b[0] - a[0] : a[0] - b[0], dy = a[1] - b[1];
-    for (u32 i = 0; i < count; ++i) {
-        u32 *p = points + 2ull * i;
-        p[0] += dx;
-        p[1] += dy;
-        if (src_rtl != dst_rtl) p[0] = 0u - p[0];
-    }
-    if (count == 2 && src_rtl != dst_rtl && (int)points[0] > (int)points[2]) {
-        u32 left = points[0];
-        points[0] = points[2];
-        points[2] = left;
-    }
-    return (dx & 0xffff) | (dy << 16);
-}
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 // anyOS composites native host windows. There is no DWM redirection
 // surface, timing queue, or independent DWM cloaking state in WXE.

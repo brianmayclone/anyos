@@ -14,6 +14,8 @@ API __declspec(noreturn) void ExitProcess(U);
 API int DialogBoxParamW(U, const uint16_t *, U, int(__stdcall *)(U, U, U, U), U);
 API int EndDialog(U, int);
 API int IsWindowVisible(U);
+API U MapWindowPoints(U, U, int *, U);
+API int ClientToScreen(U, int *);
 API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
@@ -47,6 +49,15 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         if (!IsWindowVisible(dialog)) ExitProcess(11);
         U bar = GetDlgItem(dialog, 1000);
         U label = GetDlgItem(dialog, 1001);
+        int origin[2] = {0, 0}, rect[4] = {-1, 2, 19, 53};
+        if (!ClientToScreen(label, origin) ||
+            MapWindowPoints(label, 0, rect, 2) != (((U)origin[0] & 65535) | ((U)origin[1] << 16)) ||
+            rect[0] != origin[0] - 1 || rect[1] != origin[1] + 2 ||
+            rect[2] != origin[0] + 19 || rect[3] != origin[1] + 53)
+            ExitProcess(12);
+        MapWindowPoints(1, label, rect, 2);
+        if (rect[0] != -1 || rect[1] != 2 || rect[2] != 19 || rect[3] != 53)
+            ExitProcess(13);
         if (!label || GetWindow(dialog, 5) != bar || GetWindow(bar, 2) != label ||
             GetWindow(label, 3) != bar || GetWindow(label, 2) || GetWindow(bar, 3) ||
             GetWindow(label, 0) != bar || GetWindow(bar, 1) != label ||
