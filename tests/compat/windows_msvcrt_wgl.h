@@ -36,6 +36,10 @@ static int test_legacy_msvcrt(HANDLE lib) {
         find(&missing, values, 4, sizeof(int), descending)) return 0;
     const uintptr_t args[] = {(uintptr_t)"GL", 13};
     char buf[6] = {'?', '?', '?', '?', '?', '!'};
+    int (*print)(char *, size_t, const char *, ...) = GetProcAddress(lib, "_snprintf");
+    if (!print || print(buf, 5, "%s:%d", "DX", 11) != 5 || buf[0] != 'D' || buf[1] != 'X' ||
+        buf[2] != ':' || buf[3] != '1' || buf[4] != '1' || buf[5] != '!' ||
+        print(buf, 3, "%s:%d", "DX", 11) != -1 || buf[3] != '1') return 0;
     return measure("%s:%d", args) == 5 && render(buf, 5, "%s:%d", args) == 5 &&
            buf[0] == 'G' && buf[1] == 'L' && buf[2] == ':' && buf[3] == '1' &&
            buf[4] == '3' && buf[5] == '!' && render(buf, 4, "%s:%d", args) == -1;

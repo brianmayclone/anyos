@@ -9,6 +9,7 @@ extern void free(void *);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 #else
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 typedef uint8_t u8;
@@ -569,6 +570,13 @@ CRT int wsprintfA(char *dst, const char *fmt, ...) {
 // Legacy Microsoft snprintf semantics allow an exact fit without a terminator.
 CRT int _vsnprintf(char *dst, size_t cap, const char *fmt, const Arg *args) {
     return format(1, dst, cap, 0, fmt, args, 0, 0);
+}
+CRT int _snprintf(char *dst, size_t cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = _vsnprintf(dst, cap, fmt, (const Arg *)ap);
+    va_end(ap);
+    return n;
 }
 CRT int _vscprintf(const char *fmt, const Arg *args) {
     return format(0, NULL, 0, 0, fmt, args, 0, 0);

@@ -822,6 +822,7 @@ msvcrt.dll!qsort_s=forward:wxegdi.dll!qsort_s
 msvcrt.dll!_aligned_realloc=forward:wxegdi.dll!_aligned_realloc
 msvcrt.dll!_vscprintf=forward:wxegdi.dll!_vscprintf
 msvcrt.dll!_vsnprintf=forward:wxegdi.dll!_vsnprintf
+msvcrt.dll!_snprintf=forward:wxegdi.dll!_snprintf
 msvcrt.dll!strtod=forward:wxegdi.dll!strtod
 msvcrt.dll!atof=forward:wxegdi.dll!atof
 msvcrt.dll!wcstod=forward:wxegdi.dll!wcstod
