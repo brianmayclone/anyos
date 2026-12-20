@@ -136,6 +136,20 @@ __declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     return 0;
 }
 #ifndef _M_IX86
+// WXE local time follows UTC, without daylight saving transitions.
+__declspec(dllexport) char **__tzname(void) {
+    static char standard[] = "UTC", daylight[] = "UTC";
+    static char *names[] = {standard, daylight};
+    return names;
+}
+__declspec(dllexport) double _difftime64(int64_t end, int64_t start) {
+    if (end < 0 || start < 0) {
+        *_errno() = 22;
+        return 0;
+    }
+    return (double)(end - start);
+}
+
 // Normalize the month before counting days. The other fields can spill
 // into adjacent days, so work in signed seconds until the final bounds check.
 __declspec(dllexport) int64_t _mktime64(CrtTime *t) {

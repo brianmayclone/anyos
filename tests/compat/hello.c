@@ -488,6 +488,24 @@ void mainCRTStartup(void) {
   if (classify_float(&single_test.x) != 1)
     ExitProcess(613);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
+  int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
+  char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
+  double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");
+  float (*read_float)(const char *, char **) = GetProcAddress(ucrt_case, "strtof");
+  int (*double_sign)(double) = GetProcAddress(ucrt_case, "_dsign");
+  double (*truncate_double)(double) = GetProcAddress(ucrt_case, "trunc");
+  char *unit_end = 0;
+  if (!blank || !tz_names || !diff_seconds || !read_float || !double_sign || !truncate_double ||
+      !blank(9) || !blank(32) || blank(10) || blank(-1) || !tz_names()[0] ||
+      tz_names()[0][0] != 'U' || !tz_names()[1] || diff_seconds(42, 44) != -2 ||
+      double_sign(-0.0) != 0x8000 || double_sign(42.0) || truncate_double(-2.75) != -2.0)
+    ExitProcess(614);
+  single_test.x = read_float("1.0000000596046447753906250001px", &unit_end);
+  if (single_test.bits != 0x3f800001 || !unit_end || *unit_end != 'p' ||
+      read_float("1.000000059604644775390625", 0) != 1.0f)
+    ExitProcess(615);
+  single_test.x = read_float("-0x1p-149", 0);
+  if (single_test.bits != 0x80000001) ExitProcess(616);
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
   Unit mixed[] = { 'X', 0x3a9, 0 };

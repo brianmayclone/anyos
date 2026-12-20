@@ -163,6 +163,10 @@ CRT short _fdclass(float x) {
         return -1; // normal
     return magnitude == 0x7f800000u ? 1 : 2; // infinity or NaN
 }
+#ifndef _M_IX86
+CRT int _dsign(double x) { return ((Real){.x = x}.bits >> 48) & 0x8000; }
+CRT double trunc(double x) { return integral(x, 0xc00); }
+#endif
 CRT short _fdtest(const float *x) { return _fdclass(*x); }
 CRT double round(double x) {
     double whole = integral(x, 0xc00);

@@ -416,6 +416,9 @@ EXPORT int isalpha(int ch) { return islower(ch) || isupper(ch); }
 EXPORT int isdigit(int ch) { return (unsigned)ch - '0' < 10; }
 EXPORT int isalnum(int ch) { return isalpha(ch) || isdigit(ch); }
 EXPORT int isxdigit(int ch) { return isdigit(ch) || (unsigned)tolower(ch) - 'a' < 6; }
+#ifndef _M_IX86
+EXPORT int isblank(int ch) { return ch == ' ' || ch == 9; }
+#endif
 EXPORT int isspace(int ch) { return ch == ' ' || (unsigned)ch - 9 < 5; }
 EXPORT int isprint(int ch) { return (unsigned)ch - 32 < 95; }
 EXPORT int iscntrl(int ch) { return (unsigned)ch < 32 || ch == 127; }

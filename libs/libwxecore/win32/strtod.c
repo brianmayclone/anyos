@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // C-locale UCRT conversion. Build a bounded integer ratio, then round it
-// directly to binary64 so the caller's x87 precision cannot round it twice.
+// directly to binary32 or binary64 so the caller's x87 precision cannot round it twice.
 #include "dispatcher.h"
 #ifndef _M_IX86
 #define CRT __declspec(dllexport)
@@ -53,7 +53,12 @@ static uint64_t range_error(uint64_t value) {
     return value;
 }
 
-static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int sticky) {
+static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int sticky, int single) {
+    // Round directly to the target precision. Converting a rounded double
+    // to float would lose the sticky bit just above a halfway point.
+    int bias = single ? 127 : 1023;
+    int fraction = single ? 23 : 52;
+    uint64_t infinity = single ? 0x7f800000 : INFINITY_BITS;
     if (!digits)
         return 0;
     Integer d = {1, {1}};
@@ -61,7 +66,7 @@ static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int stic
         // Split each factor ten into 5 and 2. Bound all subsequent work
         // even on input containing an arbitrarily large written exponent.
         if (power + digits > 309)
-            return range_error(INFINITY_BITS);
+            return range_error(infinity);
         if (power + digits < -323)
             return range_error(0);
         for (int i = 0; i < power; ++i)
@@ -78,11 +83,11 @@ static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int stic
         multiply_add(n, 2, 0);
         --power;
     }
-    if (power > 1023)
-        return range_error(INFINITY_BITS);
-    if (power < -1075)
+    if (power > bias)
+        return range_error(infinity);
+    if (power < -bias - fraction)
         return range_error(0);
-    int bits = power < -1022 ? (int)power + 1075 : 53;
+    int bits = power < 1 - bias ? (int)power + bias + fraction : fraction + 1;
     uint64_t mantissa = 0;
     for (int i = 0; i < bits; ++i) {
         mantissa <<= 1;
@@ -95,12 +100,12 @@ static uint64_t convert(Integer *n, int digits, int hex, int64_t power, int stic
     int half = compare(n, &d);
     if (half > 0 || (half == 0 && (sticky || (mantissa & 1))))
         ++mantissa;
-    if (power < -1022)
+    if (power < 1 - bias)
         return range_error(mantissa);
     // The leading one adds one to the biased exponent. A carry from
     // rounding also propagates through the exponent by this addition.
-    uint64_t value = ((uint64_t)(power + 1022) << 52) + mantissa;
-    return value == INFINITY_BITS ? range_error(value) : value;
+    uint64_t value = ((uint64_t)(power + bias - 1) << fraction) + mantissa;
+    return value == infinity ? range_error(value) : value;
 }
 
 static int digit(unsigned c) {
@@ -128,7 +133,7 @@ static int prefix(NumberText text, size_t pos, const char *lower) {
     return 1;
 }
 
-static double parse_number(NumberText text, size_t *used) {
+static uint64_t parse_number(NumberText text, size_t *used, int single) {
     *used = 0;
     if (!text.narrow && !text.wide) {
         *_errno() = 22;
@@ -140,10 +145,10 @@ static double parse_number(NumberText text, size_t *used) {
     int minus = at(text, p) == '-';
     if (minus || at(text, p) == '+')
         ++p;
-    union { uint64_t bits; double number; } out;
+    uint64_t bits;
     if (prefix(text, p, "inf")) {
         p += prefix(text, p + 3, "inity") ? 8 : 3;
-        out.bits = INFINITY_BITS;
+        bits = single ? 0x7f800000 : INFINITY_BITS;
     } else if (prefix(text, p, "nan")) {
         p += 3;
         if (at(text, p) == '(') {
@@ -156,7 +161,7 @@ static double parse_number(NumberText text, size_t *used) {
             if (at(text, q) == ')')
                 p = q + 1;
         }
-        out.bits = UINT64_C(0x7ff8000000000000);
+        bits = single ? 0x7fc00000 : UINT64_C(0x7ff8000000000000);
     } else {
         int hex = at(text, p) == '0' && (at(text, p + 1) | 32) == 'x' &&
                   (digit(at(text, p + 2)) < 16 || (at(text, p + 2) == '.' && digit(at(text, p + 3)) < 16));
@@ -203,26 +208,37 @@ static double parse_number(NumberText text, size_t *used) {
                 p = q;
             }
         }
-        out.bits = convert(&n, digits, hex, power, sticky);
+        bits = convert(&n, digits, hex, power, sticky, single);
     }
     *used = p;
     if (minus)
-        out.bits |= UINT64_C(1) << 63;
-    return out.number;
+        bits |= UINT64_C(1) << (single ? 31 : 63);
+    return bits;
 }
 
 CRT double strtod(const char *text, char **end) {
     size_t used;
-    double result = parse_number((NumberText){.narrow = (const unsigned char *)text}, &used);
+    union { uint64_t bits; double number; } result = {parse_number((NumberText){.narrow = (const unsigned char *)text}, &used, 0)};
     if (end)
         *end = text ? (char *)text + used : NULL;
-    return result;
+    return result.number;
 }
 
 CRT double wcstod(const u16 *text, u16 **end) {
     size_t used;
-    double result = parse_number((NumberText){.wide = text}, &used);
+    union { uint64_t bits; double number; } result = {parse_number((NumberText){.wide = text}, &used, 0)};
     if (end)
         *end = text ? (u16 *)text + used : NULL;
-    return result;
+    return result.number;
 }
+
+#ifndef _M_IX86
+CRT float strtof(const char *text, char **end) {
+    size_t used;
+    NumberText input = {.narrow = (const unsigned char *)text};
+    union { uint32_t bits; float number; } result = {(uint32_t)parse_number(input, &used, 1)};
+    if (end)
+        *end = text ? (char *)text + used : NULL;
+    return result.number;
+}
+#endif
