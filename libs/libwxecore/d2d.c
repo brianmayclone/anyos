@@ -930,6 +930,36 @@ static Hr absent3(void *self, uintptr_t a, uintptr_t b, uintptr_t c, void **out)
 static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out) {
     (void)d; return absent3(self, a, b, c, out);
 }
+// Count unsupported creation by resource kind only in profiling builds.
+#ifdef WXE_GRAPHICS_STATS
+#define MISSING(name, fallback) name
+#define COUNT_MISSING(name, counter, fallback, args, ...) \
+    static Hr name args { GFX_COUNT(counter); return fallback(__VA_ARGS__); }
+#define ONE(name, counter) COUNT_MISSING(name, counter, absent1, \
+    (void *s, uintptr_t a, void **out), s, a, out)
+#define THREE(name, counter) COUNT_MISSING(name, counter, absent3, \
+    (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
+#define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
+    (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
+COUNT_MISSING(no_path, GS_GEOMETRY, absent, (void *s, void **out), s, out)
+ONE(no_shape, GS_GEOMETRY)
+THREE(no_stroke, GS_STROKE)
+THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
+THREE(no_image_brush, GS_BRUSH_IMAGE)
+THREE(no_gradient, GS_GRADIENT)
+FOUR(no_stops, GS_GRADIENT)
+FOUR(no_compatible, GS_COMPATIBLE)
+ONE(no_layer, GS_LAYER)
+COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
+ONE(no_color_source, GS_COLOR_CONTEXT)
+THREE(no_color_space, GS_COLOR_CONTEXT)
+#undef ONE
+#undef THREE
+#undef FOUR
+#undef COUNT_MISSING
+#else
+#define MISSING(name, fallback) fallback
+#endif
 static Hr no_effect(void *self) { (void)self; return UNSUPPORTED; }
 static Hr unsupported_bitmap(void *self) {
     GFX_COUNT(GS_D2D_UNSUPPORTED_BITMAP);
@@ -1010,10 +1040,11 @@ static const void *const device_methods[] = {
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    absent1, absent1, absent1, absent3, absent2, absent, absent3, create_state,
+    MISSING(no_shape, absent1), MISSING(no_shape, absent1), MISSING(no_shape, absent1),
+    absent3, absent2, MISSING(no_path, absent), MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, absent3, absent, create_state1, absent1,
+    create_device, MISSING(no_stroke, absent3), MISSING(no_path, absent), create_state1, absent1,
     register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
@@ -1025,7 +1056,9 @@ static const void *const brush_methods[] = {
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, bitmap_from_wic, absent3, absent3, create_brush, absent4, absent3, absent3, absent4, absent1, absent, \
+    bitmap_from_memory, bitmap_from_wic, absent3, MISSING(no_bitmap_brush, absent3), create_brush, \
+    MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
+    MISSING(no_compatible, absent4), MISSING(no_layer, absent1), absent, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
@@ -1180,8 +1213,10 @@ static const void *const bitmap_methods[] = {
 static const void *const context_methods[] = {
     TARGET_METHODS,
     // Creation (57..67), queries (68..72).
-    context_memory, context_wic, absent3, absent1, absent1, context_bitmap, create_effect,
-    no_effect, absent3, absent3, absent, context_format, context_precision,
+    context_memory, context_wic, MISSING(no_color_space, absent3),
+    MISSING(no_color_source, absent1), MISSING(no_color_source, absent1), context_bitmap, create_effect,
+    no_effect, MISSING(no_image_brush, absent3), MISSING(no_bitmap_brush, absent3),
+    MISSING(no_command_list, absent), context_format, context_precision,
     no_effect, no_effect, no_effect,
     // Device, target and rendering state (73..81).
     context_device, set_target, get_target, set_render_controls, get_render_controls,
