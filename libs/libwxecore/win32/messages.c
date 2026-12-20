@@ -1855,3 +1855,7 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
     return live;
 }
 #endif
+
+#ifdef _M_X64
+#include "co_wait.h"
+#endif

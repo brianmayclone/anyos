@@ -296,6 +296,7 @@ ole32.dll!CoCancelCall=forward:wxegdi.dll!CoCancelCall
 ole32.dll!CoIncrementMTAUsage=forward:wxegdi.dll!CoIncrementMTAUsage
 ole32.dll!CoDecrementMTAUsage=forward:wxegdi.dll!CoDecrementMTAUsage
 ole32.dll!CoGetApartmentType=forward:wxegdi.dll!CoGetApartmentType
+ole32.dll!CoWaitForMultipleHandles=forward:wxegdi.dll!CoWaitForMultipleHandles
 ole32.dll!CoRegisterMessageFilter=forward:wxegdi.dll!CoRegisterMessageFilter
 ole32.dll!GetErrorInfo=forward:wxegdi.dll!GetErrorInfo
 ole32.dll!SetErrorInfo=forward:wxegdi.dll!SetErrorInfo

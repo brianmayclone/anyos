@@ -74,6 +74,21 @@ static void test_alertable_wait(void) {
         if (!handles[i])
             ExitProcess(231);
     }
+    uintptr_t ole = LoadLibraryA("ole32.dll");
+    unsigned (*init)(void *, unsigned) = GetProcAddress(ole, "CoInitializeEx");
+    void (*uninit)(void) = GetProcAddress(ole, "CoUninitialize");
+    unsigned (*co_wait)(unsigned, unsigned, unsigned, const uintptr_t *, unsigned *) =
+        GetProcAddress(ole, "CoWaitForMultipleHandles");
+    unsigned index;
+    if (!ole || !init || !uninit || !co_wait || init(NULL, 2) > 1 ||
+        co_wait(32, 0, 3, handles, &index) != 0x80070057 ||
+        co_wait(0, 0, 0, handles, &index) != 0x80010120 ||
+        co_wait(0, 5, 3, handles, &index) != 0x80010115 ||
+        !SetEvent(handles[2]) || co_wait(0, 100, 3, handles, &index) || index != 2 ||
+        co_wait(2, 0, 3, handles, &index) != 0x80010115 ||
+        !SetEvent(handles[0]) || !SetEvent(handles[1]) ||
+        co_wait(1, 100, 2, handles, &index) || index) ExitProcess(2301);
+    uninit();
     uintptr_t winmm = LoadLibraryA("winmm.dll");
     unsigned (*media_time)(void) = GetProcAddress(winmm, "timeGetTime");
     if (!winmm || !media_time) ExitProcess(232);
