@@ -172,7 +172,7 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
     alloc::format!("{}{}", origin, joined_path)
 }
 
-fn serialized_origin(url: &str) -> Option<String> {
+pub(super) fn serialized_origin(url: &str) -> Option<String> {
     let (scheme, host, port) = origin(url)?;
     let mut result = alloc::format!("{scheme}://{}", host.to_ascii_lowercase());
     if !matches!((scheme, port), ("http", 80) | ("https", 443)) {
@@ -458,6 +458,27 @@ pub(super) fn http_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<R
 mod tests {
     use super::*;
     use crate::{html, js::JsRuntime};
+
+    #[test]
+    fn detached_anchor_resolves_script_origin_before_dom_commit() {
+        let dom = html::parse("<script src='https://CDN.example:443/app.js'></script>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/news/", &[String::from(r#"
+            const link = document.createElement('a');
+            link.href = document.currentScript.src;
+            var cdn = link.origin;
+            link.href = '../popup';
+            var local = link.origin;
+            link.href = '//static.example:8443/path?q=1';
+            var port = link.origin;
+            link.href = 'data:text/plain,abc';
+            var opaque = link.origin;
+        "#)]);
+        for (key, expected) in [("cdn", "https://cdn.example"), ("local", "https://example.test"),
+                                ("port", "https://static.example:8443"), ("opaque", "null")] {
+            assert_eq!(runtime.engine.vm().get_global(key).to_js_string(), expected, "{key}");
+        }
+    }
 
     #[test]
     fn relative_urls_preserve_query_values_and_empty_path_segments() {

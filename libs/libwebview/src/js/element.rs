@@ -992,6 +992,12 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             install_reflected_accessors(&mut obj, &["data"]);
         }
     }
+    if matches!(tag_name.as_str(), "A" | "AREA") {
+        obj.properties.insert(
+            "origin".into(),
+            Property::accessor(Some(native_fn("get origin", hyperlink_origin)), None),
+        );
+    }
     if tag_name == "IFRAME" {
         // Iframe has live browsing-context properties. Install this after the
         // generic reflected properties so src/contentDocument/contentWindow
@@ -1254,6 +1260,18 @@ fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
         }
     }
     text
+}
+
+fn hyperlink_origin(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    let mut href = vm.current_this.get_property("__dom_prop_href");
+    if href.is_undefined() {
+        href = read_attribute(vm, this_node_id(vm), "href");
+    }
+    if href.is_null() || href.is_undefined() {
+        return JsValue::String(String::new());
+    }
+    let url = super::http::resolve_request_url(vm, href.to_js_string().trim());
+    JsValue::String(super::http::serialized_origin(&url).unwrap_or_else(|| "null".into()))
 }
 
 fn el_reflected_property_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
