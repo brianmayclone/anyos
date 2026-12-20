@@ -454,6 +454,10 @@ u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) {
 // by the anyOS supervisor continues to use the kernel's cascade path.
 void release_children(void) {
     enter();
+#ifdef _WIN64
+    for (unsigned i = 0; i < JOB_COUNT; ++i)
+        if (jobs[i].flags & KILL_ON_CLOSE) terminate_members(jobs[i].handle, 0);
+#endif
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = &children[i];
         if (c->open && c->open != 4 && !c->done) {

@@ -884,6 +884,18 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
 /// Kill a thread by TID. Returns 0 on success, u32::MAX on error.
 /// Also cascade-kills all child threads of the target.
 pub fn kill_thread(tid: u32) -> u32 {
+    kill_target(tid, None)
+}
+
+/// Request termination for an owned WXE process. Ownership validation
+/// and retirement use the same scheduler lock, including the exit code.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
+    kill_target(tid, Some(code)) == 0
+}
+
+fn kill_target(tid: u32, child_exit: Option<u32>) -> u32 {
+    let code = child_exit.unwrap_or(u32::MAX - 1);
     if tid == 0 {
         return u32::MAX;
     }
@@ -907,6 +919,10 @@ pub fn kill_thread(tid: u32) -> u32 {
             None => return u32::MAX,
         };
 
+        #[cfg(target_arch = "x86_64")]
+        if child_exit.is_some() && super::wait::owned_windows_child(sched, tid).is_none() {
+            return u32::MAX;
+        }
         let target_idx = match sched.find_idx(tid) {
             Some(idx) => idx,
             None => return u32::MAX,
@@ -944,7 +960,7 @@ pub fn kill_thread(tid: u32) -> u32 {
         killed_children = sched.terminate_children(target_idx, tick);
         killed_children.kicks |= signal_kicks;
         sched.threads[target_idx].state.set(ThreadState::Terminated);
-        sched.threads[target_idx].exit_code = Some(u32::MAX - 1);
+        sched.threads[target_idx].exit_code = Some(code);
         sched.threads[target_idx].terminated_at_tick = Some(tick);
         sched.remove_from_all_queues(tid);
 
@@ -1000,7 +1016,7 @@ pub fn kill_thread(tid: u32) -> u32 {
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_PROCESS_EXITED,
         tid,
-        u32::MAX - 1,
+        code,
         abi_tag,
         0,
     ));

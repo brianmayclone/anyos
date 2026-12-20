@@ -134,6 +134,21 @@ static void test_child_job(void) {
     }
     if (!CloseHandle(job) || query(job, 9, limits, sizeof limits, NULL) ||
         GetLastError() != 6 || CloseHandle(job) || !CloseHandle(port)) ExitProcess(3258);
+    int (*terminate)(uintptr_t, unsigned) = GetProcAddress(base, "TerminateJobObject");
+    if (!terminate) ExitProcess(3259);
+    for (unsigned explicit_exit = 0; explicit_exit <= 1; ++explicit_exit) {
+        job = create(NULL, NULL);
+        limits[4] = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (!job || !set(job, 9, limits, sizeof limits) ||
+            !CreateProcessW(NULL, cmd, NULL, NULL, 0, 0, NULL, NULL, startup, &child) ||
+            !assign(job, child.process) || !CloseHandle(child.thread) ||
+            (explicit_exit && !terminate(job, 0x12345678)) || !CloseHandle(job))
+            ExitProcess(3260 + explicit_exit);
+        unsigned status;
+        if (WaitForSingleObject(child.process, 3000) || !GetExitCodeProcess(child.process, &status) ||
+            status != (explicit_exit ? 0x12345678u : 0u) || !CloseHandle(child.process))
+            ExitProcess(3262 + explicit_exit);
+    }
 }
 
 static void test_children(void) {

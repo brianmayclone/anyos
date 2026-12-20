@@ -568,6 +568,15 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         0x029f => return spawn_child(a1, a2, a3 as u32, a4),
         #[cfg(target_arch = "x86_64")]
+        0x030c => {
+            if a1 > u32::MAX as u64 || !super::syscall_capability_allowed(super::SYS_KILL) {
+                return 0;
+            }
+            // TID zero is reserved for capability discovery by SetInformationJobObject.
+            if a1 == 0 { return 2; }
+            return crate::task::scheduler::terminate_windows_child(a1 as u32, a2 as u32) as u64;
+        }
+        #[cfg(target_arch = "x86_64")]
         0x02a0 | 0x02db => {
             // Validate parentage before consulting UI state. Never hold the
             // process table lock across a scheduler call.

@@ -544,14 +544,13 @@ pub(crate) fn register_windows_process(tid: u32, windows_parent: bool) -> Option
     Some(())
 }
 
-/// Poll an owned PE child without conflating a DWORD exit code with a
-/// waitpid sentinel. The WXE runtime caches the result for both handles.
+/// Called under SCHEDULER for both observing and terminating a child.
+/// A reused parent TID or a sibling worker must not qualify as a child.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>> {
-    let mut guard = SCHEDULER.lock();
-    let sched = guard.as_mut()?;
+pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<usize> {
     let (owner, generation) = windows_owner(sched, sched.current_idx(get_cpu_id())?)?;
-    let child = sched.thread_by_tid_mut(tid)?;
+    let index = sched.find_idx(tid)?;
+    let child = &sched.threads[index];
     if child.parent_tid != owner || child.windows_parent_generation != generation {
         return None;
     }
@@ -559,6 +558,17 @@ pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>>
     if child.pd_shared || !matches!(child.abi, WindowsI386 | WindowsX86_64) {
         return None;
     }
+    Some(index)
+}
+
+/// Poll an owned PE child without conflating a DWORD exit code with a
+/// waitpid sentinel. The WXE runtime caches the result for both handles.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn poll_windows_child(tid: u32, release: bool) -> Option<Option<u32>> {
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let index = owned_windows_child(sched, tid)?;
+    let child = &mut sched.threads[index];
     if child.state == ThreadState::Terminated {
         child.exit_code?;
         return Some(Some(consume_exit_status(child)));
