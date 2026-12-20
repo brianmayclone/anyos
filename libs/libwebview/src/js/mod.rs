@@ -3762,6 +3762,14 @@ impl JsRuntime {
     /// callbacks. Due timers beyond the budget remain queued for the next host
     /// tick so timer-heavy pages cannot monopolize the UI thread.
     pub fn tick_with_budget(&mut self, dom: &Dom, delta_ms: u64, max_callbacks: usize) -> usize {
+        self.tick_with_http_burst(dom, delta_ms, max_callbacks, 0)
+    }
+
+    /// The detached worker may opt in to a bounded number of additional
+    /// short transport completions. Never spend those slots on page timers.
+    pub(crate) fn tick_with_http_burst(
+        &mut self, dom: &Dom, delta_ms: u64, max_callbacks: usize, extra_http: usize,
+    ) -> usize {
         self.total_elapsed_ms = self.total_elapsed_ms.saturating_add(delta_ms);
         for frame in self.live_frames.values_mut() {
             if frame.has_pending_js_work() {
@@ -3776,12 +3784,18 @@ impl JsRuntime {
         let mut fired = 0usize;
         // A burst of completed HTTP requests must leave time for timers and images.
         if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {
-            while fired < max_callbacks.min(2) {
+            let extra = if max_callbacks > 2 { extra_http.min(6) } else { 0 };
+            let start = anyos_std::sys::uptime_ms();
+            while fired < max_callbacks.min(2) + extra {
+                if fired >= 2 && anyos_std::sys::uptime_ms().wrapping_sub(start) >= 8 {
+                    break;
+                }
                 let Some((target, reply)) = queue.next() else { break };
                 self.run_with_dom(dom, |engine| target.complete(engine.vm(), reply));
                 fired += 1;
             }
         }
+        let max_callbacks = max_callbacks.saturating_add(fired.saturating_sub(2));
         while fired < max_callbacks {
             let Some(event) = self.video_events.pop_front() else { break };
             self.dispatch_video_update(dom, event);

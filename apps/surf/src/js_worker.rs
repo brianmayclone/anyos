@@ -285,7 +285,7 @@ fn worker_entry() {
                 delta_ms,
                 callback_budget,
             } => {
-                let fired = req.state.run_timers_with_budget(delta_ms, callback_budget);
+                let fired = req.state.run_worker_tasks(delta_ms, callback_budget);
                 JsWorkerResultKind::Timer { fired }
             }
         };

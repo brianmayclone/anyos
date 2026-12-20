@@ -198,6 +198,12 @@ impl JsExecutionState {
             .tick_with_budget(&self.dom, delta_ms, callback_budget)
     }
 
+    /// Process up to six additional short HTTP completions on a detached
+    /// worker before handing the document back to layout.
+    pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
+        self.runtime.tick_with_http_burst(&self.dom, delta_ms, callback_budget, 6)
+    }
+
     pub fn has_pending_js_work(&self) -> bool {
         self.runtime.has_pending_js_work()
     }

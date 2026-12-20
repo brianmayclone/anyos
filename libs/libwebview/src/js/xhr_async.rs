@@ -161,6 +161,29 @@ mod tests {
     };
 
     #[test]
+    fn short_transport_bursts_leave_room_for_due_timers() {
+        let dom = html::parse("<body></body>");
+        let mut rt = JsRuntime::new();
+        let url = "https://example.test/";
+        rt.set_script_transport(url, |_| Some(ScriptResponse {
+            status: 204,
+            ..Default::default()
+        }));
+        rt.set_xhr_worker(XhrJob::run);
+        rt.execute_script_sources(&dom, url, &[String::from(r#"
+            window.results = 0;
+            window.timers = 0;
+            for (let i=0; i<20; ++i) fetch('/ok').then(() => window.results++);
+            for (let i=0; i<5; ++i) setTimeout(() => window.timers++, 0);
+        "#)]);
+        assert_eq!(rt.tick_with_budget(&dom, 16, 1), 1);
+        assert_eq!(rt.tick_with_http_burst(&dom, 16, 4, 6), 10);
+        assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "9,2");
+        assert_eq!(rt.tick_with_budget(&dom, 16, 4), 4);
+        assert_eq!(rt.eval_with_dom("results+','+timers", &dom).to_js_string(), "11,4");
+    }
+
+    #[test]
     fn fetch_runs_off_thread_and_settles_only_on_the_document_loop() {
         std::thread_local! {
             static WORK: RefCell<Vec<XhrJob>> = const { RefCell::new(Vec::new()) };
