@@ -32,7 +32,7 @@ mod xhr;
 mod xhr_async;
 pub use xhr_async::XhrJob;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::sync::Arc;
@@ -353,6 +353,8 @@ fn dom_property_hook(data: *mut u8, key: &str, value: &JsValue) {
                     callback: value.clone(),
                     inline: true,
                     capture: false,
+                    once: false,
+                    registration: next_registration(),
                 });
             }
         }
@@ -764,8 +766,8 @@ struct DomBridge {
     /// Live WebSocket objects: (ws_id → JsValue clone) for callback delivery.
     ws_registry: Vec<(u64, JsValue)>,
     event_sources: Rc<RefCell<event_source::EventSources>>,
-    /// Pending removeEventListener requests: (node_id, event_name, callback, capture).
-    remove_listeners: Vec<(usize, String, JsValue, bool)>,
+    /// Registrations removed in this turn, including those consumed by once.
+    remove_listeners: BTreeSet<u64>,
 }
 
 impl DomBridge {
@@ -1016,9 +1018,51 @@ pub struct EventListener {
     pub inline: bool,
     /// True when registered with `{ capture: true }` or a bare `true` third arg.
     pub capture: bool,
+    once: bool,
+    registration: u64,
+}
+
+// Snapshot identity must survive reentrant dispatch. Re-adding the same
+// function during a callback creates a different registration.
+fn next_registration() -> u64 {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl DomBridge {
+    fn active_listeners(&self) -> impl Iterator<Item = &EventListener> {
+        self.installed_event_listeners().iter().chain(self.event_listeners.iter())
+            .filter(|l| !self.remove_listeners.contains(&l.registration))
+    }
+
+    fn register_listener(&mut self, node_id: usize, event: String, callback: JsValue, capture: bool, once: bool) {
+        if !matches!(callback, JsValue::Function(_) | JsValue::Object(_)) ||
+            self.active_listeners().any(|l| l.node_id == node_id && l.capture == capture
+                && !l.inline && l.event == event && l.callback.strict_eq(&callback))
+        {
+            return;
+        }
+        self.event_listeners.push(EventListener {
+            node_id, event, callback, capture, once, inline: false,
+            registration: next_registration(),
+        });
+    }
 }
 
 impl EventListener {
+    fn invoke(&self, vm: &mut Vm, event: &JsValue, target: &JsValue) {
+        if let Some(bridge) = get_bridge(vm) {
+            if bridge.remove_listeners.contains(&self.registration) {
+                return;
+            }
+            if self.once {
+                bridge.remove_listeners.insert(self.registration);
+            }
+        }
+        call_event_listener(vm, &self.callback, event, target);
+    }
+
     fn on_path(&self, path: &[usize], event: &str) -> bool {
         self.event == event && (self.node_id == usize::MAX || path.contains(&self.node_id))
     }
@@ -2155,7 +2199,7 @@ impl JsRuntime {
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
-            remove_listeners: Vec::new(),
+            remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
         };
@@ -2853,7 +2897,7 @@ impl JsRuntime {
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
-            remove_listeners: Vec::new(),
+            remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
         };
@@ -3632,7 +3676,7 @@ impl JsRuntime {
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
-            remove_listeners: Vec::new(),
+            remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
         };
@@ -3653,7 +3697,7 @@ impl JsRuntime {
             if matching.peek().is_some() {
                 element::expose_event_path(&evt, &entries, entry, phase as f64);
                 for listener in matching {
-                    call_event_listener(self.engine.vm(), &listener.callback, &evt, &entry.node);
+                    listener.invoke(self.engine.vm(), &evt, &entry.node);
                     if bridge.immediate_stopped {
                         break;
                     }
@@ -3835,7 +3879,7 @@ impl JsRuntime {
             pending_ws_closes: Vec::new(),
             ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
-            remove_listeners: Vec::new(),
+            remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
         };
@@ -3895,6 +3939,7 @@ impl JsRuntime {
         self.live_frames = bridge.live_frames;
         self.parsed_docs = bridge.parsed_docs;
         self.event_listeners.extend(bridge.event_listeners);
+        self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
             .extend(bridge.pending_http_requests);
         self.pending_navigation_requests
@@ -4067,7 +4112,7 @@ impl JsRuntime {
                     pending_ws_closes: Vec::new(),
                     ws_registry: Vec::new(),
                     event_sources: self.event_sources.clone(),
-                    remove_listeners: Vec::new(),
+                    remove_listeners: BTreeSet::new(),
                     pending_style_animations: Vec::new(),
                     motion_final_styles: Vec::new(),
                 };
@@ -4220,16 +4265,9 @@ impl JsRuntime {
     }
 
     /// Apply pending removeEventListener requests collected during JS execution.
-    fn apply_remove_listeners(&mut self, removals: &[(usize, String, JsValue, bool)]) {
-        for (node_id, event, callback, capture) in removals {
-            if let Some(pos) = self.event_listeners.iter().position(|l| {
-                l.node_id == *node_id
-                    && l.event == *event
-                    && l.capture == *capture
-                    && l.callback.strict_eq(callback)
-            }) {
-                self.event_listeners.remove(pos);
-            }
+    fn apply_remove_listeners(&mut self, removals: &BTreeSet<u64>) {
+        if !removals.is_empty() {
+            self.event_listeners.retain(|l| !removals.contains(&l.registration));
         }
     }
 
@@ -4906,11 +4944,11 @@ fn dispatch_resize(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let event = build_event_object(vm, "resize", &EventData::None, win.clone(), false, false);
     let callbacks = element::synthetic_event_callbacks(vm, usize::MAX, "resize", None);
     let handler = vm.get_property_invoking_getter(&win, "onresize");
-    if !callbacks.iter().any(|cb| cb.strict_eq(&handler)) {
+    if !callbacks.iter().any(|cb| cb.callback.strict_eq(&handler)) {
         call_event_listener(vm, &handler, &event, &win);
     }
     for cb in callbacks {
-        call_event_listener(vm, &cb, &event, &win);
+        cb.invoke(vm, &event, &win);
     }
     JsValue::Undefined
 }
@@ -5217,6 +5255,22 @@ fn native_stop_propagation(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+fn listener_capture(vm: &mut Vm, args: &[JsValue]) -> bool {
+    match args.get(2) {
+        Some(JsValue::Bool(b)) => *b,
+        Some(o) if o.is_object() => vm.get_property_invoking_getter(o, "capture").to_boolean(),
+        _ => false,
+    }
+}
+
+fn listener_options(vm: &mut Vm, args: &[JsValue]) -> (bool, bool) {
+    let capture = listener_capture(vm, args);
+    let once = args.get(2).is_some_and(|o| {
+        o.is_object() && vm.get_property_invoking_getter(o, "once").to_boolean()
+    });
+    (capture, once)
+}
+
 /// Generic `removeEventListener(event, callback [, capture])` native function.
 ///
 /// Schedules removal via `DomBridge.remove_listeners`.  The actual removal
@@ -5224,30 +5278,19 @@ fn native_stop_propagation(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 fn native_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = arg_string(args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let capture = match args.get(2) {
-        Some(JsValue::Bool(b)) => *b,
-        Some(JsValue::Object(_)) => args[2].get_property("capture").to_boolean(),
-        _ => false,
-    };
+    let capture = listener_capture(vm, args);
     let node_id = if window_event_receiver(vm) {
         usize::MAX
     } else {
         event_listener_node_key(event_target_node_id(vm))
     };
     if let Some(bridge) = get_bridge(vm) {
-        // A subsequent dispatch in this script must observe removal even
-        // before the runtime merges its new and previously installed lists.
-        let matches = |l: &EventListener| {
-            l.node_id == node_id && l.event == event
+        let id = bridge.active_listeners().find(|l| {
+            l.node_id == node_id && !l.inline && l.event == event
                 && l.capture == capture && l.callback.strict_eq(&callback)
-        };
-        bridge.event_listeners.retain(|l| !matches(l));
-        if bridge.installed_event_listeners().iter().any(matches)
-            && !bridge.remove_listeners.iter().any(|(id, name, cb, cap)| {
-                *id == node_id && *name == event && *cap == capture && cb.strict_eq(&callback)
-            })
-        {
-            bridge.remove_listeners.push((node_id, event, callback, capture));
+        }).map(|l| l.registration);
+        if let Some(id) = id {
+            bridge.remove_listeners.insert(id);
         }
     }
     JsValue::Undefined
@@ -6728,6 +6771,59 @@ mod tests {
             runtime.engine.vm().get_global("observed").to_js_string(),
             "true/true/true/true/true/true/4/1/progress,GET,1"
         );
+    }
+
+    #[test]
+    fn once_is_consumed_before_nested_dispatch_and_does_not_replace_an_existing_listener() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[r#"
+            const log=[],b=document.body;
+            function first(){
+                log.push("first");
+                if (log.length===1) b.dispatchEvent(new Event("tick"));
+            }
+            function last(){log.push("last");}
+            b.addEventListener("tick",first,{once:true});
+            b.addEventListener("tick",last);
+            b.addEventListener("tick",last,{once:true});
+            b.dispatchEvent(new Event("tick"));
+            b.dispatchEvent(new Event("tick"));
+            globalThis.result=log.join(",");
+            window.addEventListener("click",()=>log.push("window"),{once:true,capture:true});
+            document.addEventListener("click",()=>log.push("document"),{once:true});
+            b.addEventListener("click",()=>{ log.push("body");globalThis.order=log.join(","); });
+        "#.into()]);
+        assert_eq!(runtime.engine.vm().get_global("result").to_js_string(), "first,last,last,last");
+        for _ in 0..2 {
+            assert!(runtime.dispatch_event(&dom, dom.find_body().unwrap(), "click", &super::EventData::None));
+        }
+        assert_eq!(runtime.engine.vm().get_global("order").to_js_string(),
+                   "first,last,last,last,window,body,document,body");
+    }
+
+    #[test]
+    fn stopped_events_leave_unreached_once_listeners_and_readded_callbacks_for_later() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[r#"
+            const log=[],b=document.body;
+            function tick(){log.push('tick');}
+            b.addEventListener("click", e => {
+                log.push("stop");e.stopImmediatePropagation();
+            }, {get once(){return true;}});
+            b.addEventListener("click", () => {
+                log.push("replace");
+                b.removeEventListener("click",tick);
+                b.addEventListener("click",tick,{once:true});
+            },{once:true});
+            b.addEventListener("click",tick);
+            b.addEventListener("click",()=>globalThis.result=log.join(","));
+        "#.into()]);
+        for _ in 0..4 {
+            runtime.dispatch_event(&dom, dom.find_body().unwrap(), "click", &super::EventData::None);
+        }
+        assert_eq!(runtime.engine.vm().get_global("result").to_js_string(), "stop,replace,tick");
     }
 
     #[test]

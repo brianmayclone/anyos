@@ -121,11 +121,11 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt.set_property("source".into(), source);
     let callbacks = js::element::synthetic_event_callbacks(vm, usize::MAX, "message", None);
     let handler = vm.get_property_invoking_getter(&window, "onmessage");
-    if !callbacks.iter().any(|cb| cb.strict_eq(&handler)) {
+    if !callbacks.iter().any(|cb| cb.callback.strict_eq(&handler)) {
         js::call_event_listener(vm, &handler, &evt, &window);
     }
     for cb in callbacks {
-        js::call_event_listener(vm, &cb, &evt, &window);
+        cb.invoke(vm, &evt, &window);
     }
     JsValue::Undefined
 }

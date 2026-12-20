@@ -1559,13 +1559,15 @@ fn el_event_handler_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         else {super::event_listener_node_key(this_node_id(vm))};
     let event=String::from(name.strip_prefix("on").unwrap_or(&name));
     if let Some(bridge)=get_bridge(vm) {
-        let old:Vec<_>=bridge.installed_event_listeners().iter()
-            .filter(|l|l.node_id==node_id && l.inline && l.event==event)
-            .map(|l|(l.node_id,l.event.clone(),l.callback.clone(),l.capture)).collect();
+        let old: Vec<_> = bridge.active_listeners()
+            .filter(|l| l.node_id == node_id && l.inline && l.event == event)
+            .map(|l| l.registration).collect();
         bridge.remove_listeners.extend(old);
-        bridge.event_listeners.retain(|l| !(l.node_id==node_id && l.event==event && l.inline));
         if matches!(callback, JsValue::Function(_) | JsValue::Object(_)) {
-            bridge.event_listeners.push(super::EventListener{node_id,event,callback,inline:true,capture:false});
+            bridge.event_listeners.push(super::EventListener {
+                node_id, event, callback, inline: true, capture: false,
+                once: false, registration: super::next_registration(),
+            });
         }
     }
     JsValue::Undefined
@@ -2944,19 +2946,9 @@ fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     // Third argument: boolean or EventListenerOptions { capture: bool }.
     // Per W3C DOM §2.9 — defaults to false (bubble phase).
-    let capture = match args.get(2) {
-        Some(JsValue::Bool(b)) => *b,
-        Some(JsValue::Object(_)) => args[2].get_property("capture").to_boolean(),
-        _ => false,
-    };
+    let (capture, once) = super::listener_options(vm, args);
     if let Some(bridge) = get_bridge(vm) {
-        bridge.event_listeners.push(super::EventListener {
-            node_id: super::event_listener_node_key(nid),
-            event,
-            callback,
-            inline: false,
-            capture,
-        });
+        bridge.register_listener(super::event_listener_node_key(nid), event, callback, capture, once);
     }
     JsValue::Undefined
 }
@@ -3155,8 +3147,8 @@ pub(super) fn dispatch_synthetic_event(
         let callbacks = synthetic_event_callbacks(vm, node_id, event_name, None);
         let mut direct_inline_called = false;
         for cb in callbacks {
-            super::call_event_listener(vm, &cb, &evt, &target);
-            if synthetic_event_listener_matches_property(vm, &target, event_name, &cb) {
+            cb.invoke(vm, &evt, &target);
+            if synthetic_event_listener_matches_property(vm, &target, event_name, &cb.callback) {
                 direct_inline_called = true;
             }
             if synthetic_event_immediate_stopped(vm) {
@@ -3291,7 +3283,7 @@ fn dispatch_ancestor(vm: &mut Vm, evt: &JsValue, path: &[EventPathEntry], entry:
     let phase = if capture { 1.0 } else { 3.0 };
     expose_event_path(evt, path, entry, phase);
     for cb in callbacks {
-        super::call_event_listener(vm, &cb, evt, &entry.node);
+        cb.invoke(vm, evt, &entry.node);
         if synthetic_event_immediate_stopped(vm) {
             break;
         }
@@ -3303,22 +3295,15 @@ pub(super) fn synthetic_event_callbacks(
     node_id: usize,
     event_name: &str,
     capture: Option<bool>,
-) -> Vec<JsValue> {
+) -> Vec<super::EventListener> {
     if let Some(bridge) = get_bridge(vm) {
-        bridge
-            .installed_event_listeners()
-            .iter()
-            .filter(|listener| !bridge.remove_listeners.iter().any(|(id, name, cb, capture)| {
-                listener.node_id == *id && listener.event == *name
-                    && listener.capture == *capture && listener.callback.strict_eq(cb)
-            }))
-            .chain(bridge.event_listeners.iter())
+        bridge.active_listeners()
             .filter(|listener| {
                 listener.node_id == node_id
                     && listener.event == event_name
                     && capture.map_or(true, |wanted| listener.capture == wanted)
             })
-            .map(|listener| listener.callback.clone())
+            .cloned()
             .collect()
     } else {
         Vec::new()

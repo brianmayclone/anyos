@@ -192,7 +192,7 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let listeners = element::synthetic_event_callbacks(vm, usize::MAX, "popstate", None);
     call_event_listener(vm, &win.get_property("onpopstate"), &event, &win);
     for listener in listeners {
-        call_event_listener(vm, &listener, &event, &win);
+        listener.invoke(vm, &event, &win);
     }
     event.set_property("currentTarget".into(), JsValue::Null);
     event.set_property("eventPhase".into(), JsValue::Number(0.0));

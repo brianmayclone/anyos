@@ -1134,11 +1134,7 @@ pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = super::arg_string(args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     // Third argument: boolean or EventListenerOptions { capture: bool }.
-    let capture = match args.get(2) {
-        Some(JsValue::Bool(b)) => *b,
-        Some(JsValue::Object(_)) => args[2].get_property("capture").to_boolean(),
-        _ => false,
-    };
+    let (capture, once) = super::listener_options(vm, args);
 
     // For load/DOMContentLoaded, fire immediately.
     if event == "load" || event == "DOMContentLoaded" {
@@ -1148,13 +1144,7 @@ pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Store for later dispatch.
     if let Some(bridge) = super::get_bridge(vm) {
-        bridge.event_listeners.push(super::EventListener {
-            node_id: usize::MAX, // window pseudo-node
-            event,
-            callback,
-            inline: false,
-            capture,
-        });
+        bridge.register_listener(usize::MAX, event, callback, capture, once);
     }
     JsValue::Undefined
 }
@@ -2092,14 +2082,8 @@ fn win_post_message(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.get_global("location").get_property("origin"),
     );
 
-    if let Some(bridge) = super::get_bridge(vm) {
-        let listeners = bridge.event_listeners.clone();
-        for listener in listeners
-            .iter()
-            .filter(|l| l.node_id == usize::MAX && l.event == "message")
-        {
-            super::call_event_listener(vm, &listener.callback, &evt, &window);
-        }
+    for listener in super::element::synthetic_event_callbacks(vm, usize::MAX, "message", None) {
+        listener.invoke(vm, &evt, &window);
     }
     JsValue::Undefined
 }

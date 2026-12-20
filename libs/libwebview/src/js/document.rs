@@ -256,7 +256,7 @@ fn deliver_hashchange(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let listeners = element::synthetic_event_callbacks(vm, usize::MAX, "hashchange", None);
     super::call_event_listener(vm, &win.get_property("onhashchange"), &evt, &win);
     for listener in listeners {
-        super::call_event_listener(vm, &listener, &evt, &win);
+        listener.invoke(vm, &evt, &win);
     }
     JsValue::Undefined
 }
@@ -1048,11 +1048,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn doc_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let event = arg_string(args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let capture = match args.get(2) {
-        Some(JsValue::Bool(b)) => *b,
-        Some(JsValue::Object(_)) => args[2].get_property("capture").to_boolean(),
-        _ => false,
-    };
+    let (capture, once) = super::listener_options(vm, args);
 
     // For DOMContentLoaded/load, fire immediately since doc is already loaded.
     if event == "DOMContentLoaded" || event == "load" || event == "readystatechange" {
@@ -1062,13 +1058,7 @@ fn doc_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // Store for other events (node_id 0 = document root).
     if let Some(bridge) = get_bridge(vm) {
-        bridge.event_listeners.push(super::EventListener {
-            node_id: 0,
-            event,
-            callback,
-            inline: false,
-            capture,
-        });
+        bridge.register_listener(0, event, callback, capture, once);
     }
     JsValue::Undefined
 }
