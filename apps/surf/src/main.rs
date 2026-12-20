@@ -75,6 +75,7 @@ mod net_worker;
 mod resources;
 mod svg_sprites;
 mod settings;
+mod stylesheet_loads;
 mod tab;
 mod media;
 mod timer;
@@ -1210,6 +1211,11 @@ fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
         if tab.js_worker_busy || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
             continue;
         }
+        // The script worker owns the document during execution. Deliver
+        // stylesheet events only once the originating tab has its DOM back.
+        tab.stylesheet_links.drain_ready(|id, href, loaded| {
+            tab.webview.queue_stylesheet_event(id, href, loaded);
+        });
         let Some(delay) = tab.webview.next_js_task_delay_ms() else {
             tab.timer_clock.reset();
             continue;
@@ -2080,6 +2086,7 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             log_main_phase_elapsed("handle_nav_error", start_ms);
         }
         net_worker::FetchResult::CssDone {
+            link_serial,
             source_order,
             tab_index,
             href,
@@ -2093,7 +2100,8 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
         } => {
             record_resource_completion(&url, body.len() as u64, timing, from_cache);
             let start_ms = anyos_std::sys::uptime_ms();
-            handle_css_done(tab_index, href, body, headers, parsed, generation, source_order);
+            handle_css_done(tab_index, href, body, headers, parsed, generation, source_order, link_serial);
+            schedule_js_runtime_timer();
             log_main_phase_elapsed("handle_css_done", start_ms);
         }
         net_worker::FetchResult::ImageDone {
@@ -2788,6 +2796,7 @@ fn handle_css_done(
     parsed: Option<net_worker::DecodedCss>,
     generation: u32,
     source_order: Vec<usize>,
+    link_serial: usize,
 ) {
     let st = state();
     if tab_index >= st.tabs.len() {
@@ -2809,8 +2818,20 @@ fn handle_css_done(
     st.tabs[tab_index].load_state.on_stylesheet_finished();
     log_tab_load_state(tab_index, "after_css_finished");
 
-    if body.is_empty() {
-        crate::surf_log!("[surf] skipped empty/failed CSS: {}", href);
+    // Empty CSS is valid. Only successful worker responses have a parsed
+    // sheet, including cache hits. Count imports before completing the link.
+    let base_url = crate::http::parse_url(&href).ok();
+    let parsed = parsed.filter(|_| {
+        let strict = http::find_header_value(&headers, "x-content-type-options")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("nosniff"));
+        !strict || http::find_header_value(&headers, "content-type")
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/css"))
+    });
+    let imports = parsed.as_ref().filter(|_| base_url.is_some())
+        .map_or(0, |p| p.sheet.imports.len());
+    let current = st.tabs[tab_index].stylesheet_links.finish(link_serial, parsed.is_some(), imports);
+    if !current || parsed.is_none() {
         if st.tabs[tab_index].load_state.pending_stylesheet_count == 0 {
             st.tabs[tab_index].css_background_scan_pending = true;
             request_render(tab_index, RenderWork::Layout, RenderSchedule::Debounced);
@@ -2831,14 +2852,13 @@ fn handle_css_done(
         debug_text_prefix(&css_text, 120)
     );
 
-    let mut sheet = parsed.map(|p| p.sheet)
-        .unwrap_or_else(|| libwebview::css::parse_stylesheet(&css_text));
+    let Some(mut sheet) = parsed.map(|p| p.sheet) else { return };
     sheet.source_order = source_order.clone();
     st.tabs[tab_index].webview.add_parsed_stylesheet(sheet);
     crate::surf_log!("[surf] applied CSS: {}", href);
 
     // Process @import URLs from the newly added stylesheet.
-    if let Ok(base_url) = crate::http::parse_url(&href) {
+    if let Some(base_url) = base_url {
         let imports: Vec<String> = st.tabs[tab_index]
             .webview
             .last_stylesheet_imports()
@@ -2861,9 +2881,10 @@ fn handle_css_done(
             path.extend_from_slice(&[index, usize::MAX]);
             let resolved = crate::http::resolve_url(&base_url, &import_url);
             crate::net_worker::submit(crate::net_worker::FetchRequest::Css {
+                link_serial,
                 source_order: path,
                 tab_index,
-                href: String::from(import_url.as_str()),
+                href: crate::ui::format_url(&resolved),
                 url: resolved,
                 generation,
             });

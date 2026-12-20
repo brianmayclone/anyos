@@ -431,13 +431,12 @@ pub(crate) fn queue_stylesheets(
             }
             if let Some(href) = dom.attr(i, "href") {
                 if !href.is_empty() && node.parent.is_some() {
-                    if tab.stylesheet_links.iter().any(|(id, url)| *id == i && url == href) {
+                    let Some(link_serial) = tab.stylesheet_links.begin(i, href) else {
                         continue;
-                    }
-                    tab.stylesheet_links.retain(|(id, _)| *id != i);
-                    tab.stylesheet_links.push((i, String::from(href)));
+                    };
                     let css_url = crate::http::resolve_url(base_url, href);
                     crate::net_worker::submit(crate::net_worker::FetchRequest::Css {
+                        link_serial,
                         source_order: vec![i, usize::MAX],
                         tab_index,
                         href: crate::ui::format_url(&css_url),

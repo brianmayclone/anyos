@@ -591,9 +591,9 @@ pub(crate) struct TabState {
     pub(crate) requested_iframe_snapshots: Vec<String>,
     /// Number of deferred image requests currently in flight.
     pub(crate) deferred_images_inflight: usize,
+    pub(crate) stylesheet_links: crate::stylesheet_loads::StylesheetLoads,
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
-    pub(crate) stylesheet_links: Vec<(usize, String)>,
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
     pub(crate) inline_svg_cache: alloc::collections::BTreeMap<usize, InlineSvgCacheEntry>,
@@ -648,7 +648,7 @@ impl TabState {
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
             deferred_images_inflight: 0,
-            stylesheet_links: Vec::new(),
+            stylesheet_links: Default::default(),
             css_background_scan_pending: false,
             inline_svg_cache: alloc::collections::BTreeMap::new(),
             svg_sprites: Default::default(),

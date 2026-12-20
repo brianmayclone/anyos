@@ -1620,6 +1620,11 @@ impl WebView {
         self.js_runtime.next_timer_delay_ms()
     }
 
+    /// Queue the terminal event for an external stylesheet and its imports.
+    pub fn queue_stylesheet_event(&mut self, node: usize, href: &str, loaded: bool) {
+        self.js_runtime.queue_stylesheet_event(node, href, loaded);
+    }
+
     pub fn next_js_task_delay_ms(&self) -> Option<u64> {
         if self.js_runtime.has_pending_microtasks() {
             Some(0)

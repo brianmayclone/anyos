@@ -1862,6 +1862,48 @@ impl JsRuntime {
         }
     }
 
+    /// Deliver stylesheet completion on the document's event loop. A link
+    /// created by a script may have changed again before this task runs.
+    pub(crate) fn queue_stylesheet_event(&mut self, node: usize, href: &str, loaded: bool) {
+        let Some(link) = self.element_wrappers.get(&(node as i64)).cloned() else { return };
+        fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+            let [JsValue::String(href), JsValue::String(event)] = args else { return JsValue::Undefined };
+            let id = this_node_id(vm);
+            let Some(bridge) = get_bridge(vm) else { return JsValue::Undefined };
+            let dom = bridge.dom();
+            let node = id as usize;
+            if node >= dom.nodes.len() || dom.tag(node) != Some(Tag::Link)
+                || dom.attr(node, "href") != Some(href.as_str())
+                || !dom.attr(node, "rel").unwrap_or("").split_ascii_whitespace()
+                    .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+            {
+                return JsValue::Undefined;
+            }
+            let mut parent = node;
+            while parent != 0 {
+                let Some(next) = dom.get(parent).parent else { return JsValue::Undefined };
+                parent = next;
+            }
+            let link = vm.current_this.clone();
+            let evt = build_event_object(vm, event, &EventData::None, link, false, false);
+            element::dispatch_synthetic_event(vm, node, event, Some(evt));
+            JsValue::Undefined
+        }
+        let id = self.next_timer_id;
+        self.next_timer_id += 1;
+        let event = if loaded { "load" } else { "error" };
+        push_pending_timer(&mut self.timers, PendingTimer {
+            id,
+            callback: native_fn("stylesheetEvent", deliver),
+            this_arg: link,
+            args: alloc::vec![JsValue::String(String::from(href)), JsValue::String(String::from(event))],
+            delay_ms: 0,
+            repeat: false,
+            elapsed_ms: 0,
+            is_raf: false,
+        });
+    }
+
     /// Set the cookie string that will be exposed as `document.cookie` during
     /// the next `execute_scripts` call.  The value should be in the same format
     /// as the `Cookie` HTTP request header: `"name=value; name2=value2"`.
@@ -6998,6 +7040,31 @@ mod tests {
         assert_eq!(dom.text_content(row), "new");
         assert_eq!(dom.nodes[row].children.len(), 1);
         assert!(super::selector::find_first(&dom, "div.old").is_none());
+    }
+
+    #[test]
+    fn stylesheet_events_target_the_original_link_and_skip_obsolete_tasks() {
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(
+            r#"var hits = '';
+               const link = document.createElement('link');
+               link.setAttribute('rel','stylesheet');
+               link.setAttribute('href','theme.css');
+               link.addEventListener('load', function(e) {
+                   if (e.target === link && this === link && !e.bubbles) hits += 'L';
+               });
+               link.onerror = () => hits += 'E';
+               document.head.appendChild(link);"#,
+        )]);
+        runtime.apply_mutations(&mut dom);
+        let id = (0..dom.nodes.len()).find(|&n| dom.tag(n) == Some(crate::dom::Tag::Link)).unwrap();
+        runtime.queue_stylesheet_event(id, "old.css", true);
+        runtime.queue_stylesheet_event(id, "theme.css", true);
+        runtime.queue_stylesheet_event(id, "theme.css", false);
+        assert_eq!(runtime.eval_with_dom("hits", &dom).to_js_string(), "");
+        runtime.tick(&dom, 1);
+        assert_eq!(runtime.eval_with_dom("hits", &dom).to_js_string(), "LE");
     }
 
     #[test]
