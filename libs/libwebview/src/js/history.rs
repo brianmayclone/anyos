@@ -162,13 +162,16 @@ fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         false,
         false,
     );
-    event.set_property("currentTarget".into(), win.clone());
+    event.set_property("composed".into(), JsValue::Bool(false));
+    event.set_property("eventPhase".into(), JsValue::Number(2.0));
     event.set_property("state".into(), state);
     let listeners = element::synthetic_event_callbacks(vm, usize::MAX, "popstate", None);
     call_event_listener(vm, &win.get_property("onpopstate"), &event, &win);
     for listener in listeners {
         call_event_listener(vm, &listener, &event, &win);
     }
+    event.set_property("currentTarget".into(), JsValue::Null);
+    event.set_property("eventPhase".into(), JsValue::Number(0.0));
     JsValue::Undefined
 }
 
@@ -198,6 +201,51 @@ fn traversal_matches_adjacent_entries_and_copies_route_data() {
         page.js_console()
             .join(" ")
             .contains("one/results!two/watch!"),
+        "{:?}",
+        page.js_console()
+    );
+}
+
+#[test]
+fn traversal_dispatches_at_target_and_releases_current_target() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_url("https://example.test/a");
+    page.set_html_no_js("<main>Routes</main>");
+    page.execute_js(&[String::from(
+        r#"
+        var last, trace = [], init={n:1};
+        history.replaceState(init, "", "/one");
+        history.pushState({n:2}, "", "/two");
+        window.onpopstate=e=>{
+            last=e;
+            trace.push(e instanceof PopStateEvent && e instanceof Event &&
+                !e.composed && !e.bubbles && !e.cancelable &&
+                e.target===window && e.currentTarget===window &&
+                e.eventPhase===2 && e.state===history.state ? e.state.n : 'error');
+        };
+        "#,
+    )]);
+    assert_eq!(page.take_history_changes().len(), 2);
+    for (url, forward) in [
+        ("https://example.test/one", false),
+        ("https://example.test/two", true),
+    ] {
+        assert!(page.traverse_document_history(url, forward));
+        page.tick(16);
+        page.execute_js(&["trace.push(last.currentTarget===null && last.eventPhase===0)".into()]);
+    }
+    page.execute_js(&[String::from(
+        r#"
+        const e = new PopStateEvent('custom', {state:init, bubbles:true});
+        trace.push(e.state===init && e.bubbles && !e.isTrusted,
+            new PopStateEvent('popstate').state===null);
+        console.log(trace.join(','));
+        "#,
+    )]);
+    assert!(
+        page.js_console()
+            .join(" ")
+            .contains("1,true,2,true,true,true"),
         "{:?}",
         page.js_console()
     );

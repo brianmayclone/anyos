@@ -2611,6 +2611,7 @@ impl JsRuntime {
             "EventTarget",
             "CustomEvent",
             "MessageEvent",
+            "PopStateEvent",
             "UIEvent",
             "Event",
             "AnimationEvent",
@@ -4859,6 +4860,7 @@ pub(super) fn build_event_object(
         EventData::None => match event_name {
             "click" => "MouseEvent",
             "message" => "MessageEvent",
+            "popstate" => "PopStateEvent",
             "focus" | "blur" | "focusin" | "focusout" => "FocusEvent",
             _ => "Event",
         },

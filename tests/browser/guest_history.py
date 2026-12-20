@@ -24,7 +24,9 @@ class Fixture(BaseHTTPRequestHandler):
                 history.replaceState({color:"#b97a4e"}, "", "/results");
                 history.pushState({color:"#598277"}, "", "/video");
                 window.addEventListener("popstate", e => {
-                    if (document.getElementById("panel") === marker && history.state === e.state) {
+                    if (document.getElementById("panel") === marker && history.state === e.state &&
+                        e instanceof PopStateEvent && e instanceof Event && e.eventPhase === 2 &&
+                        e.currentTarget === window && e.target === window && !e.composed) {
                         document.body.style.backgroundColor = e.state.color;
                     }
                 });

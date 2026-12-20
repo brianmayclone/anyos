@@ -661,6 +661,7 @@ pub fn make_window(
     event_type("TransitionEvent", win_transition_event, event.clone());
     event_type("CustomEvent", win_custom_event, event.clone());
     event_type("MessageEvent", win_message_event, event.clone());
+    event_type("PopStateEvent", win_popstate_event, event.clone());
     let ui = event_type("UIEvent", win_ui_event, event);
     event_type("KeyboardEvent", win_keyboard_event, ui.clone());
     event_type("InputEvent", win_input_event, ui.clone());
@@ -2233,6 +2234,14 @@ pub(super) fn browser_message(vm: &mut Vm, target: JsValue, data: JsValue) -> Js
     event.set_property("source".into(), JsValue::Null);
     event.set_property("ports".into(), JsValue::new_array(Vec::new()));
     event
+}
+
+fn win_popstate_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let state = args.get(1).map(|opts| opts.get_property("state"))
+        .filter(|value| !value.is_undefined()).unwrap_or(JsValue::Null);
+    let evt = win_event(vm, args);
+    evt.set_property("state".into(), state);
+    evt
 }
 
 fn win_custom_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
