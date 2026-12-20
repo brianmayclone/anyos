@@ -1747,6 +1747,11 @@ static int profile_test(void) {
         LCMapStringEx(L"de-DE", 0x200, L"fünf", -1, buf, 8, 0, 0, 0) != 5 || buf[0] != 'F' ||
         buf[1] != 0xdc || buf[4] || LCMapStringEx(0, 0x100, buf, 4, buf, 3, 0, 0, 0) || GetLastError() != 122)
         return 0;
+    u32 (__stdcall *lower_buffer)(uint16_t *, u32) =
+        GetProcAddress(GetModuleHandleA("user32.dll"), "CharLowerBuffW");
+    uint16_t counted[] = {'A', 0, 0xdc, 'Z'};
+    if (!lower_buffer || lower_buffer(counted, 3) != 3 || counted[0] != 'a' || counted[1] ||
+        counted[2] != 0xfc || counted[3] != 'Z' || lower_buffer(counted, 0)) return 0;
     struct { u32 mask, relation; uint64_t data[2]; } rows[34];
     u32 bytes = 0, cores = 0;
     if (GetLogicalProcessorInformation(rows, 0) || GetLastError() != 87 ||

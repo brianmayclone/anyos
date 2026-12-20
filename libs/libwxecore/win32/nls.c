@@ -854,6 +854,14 @@ static u16 *map_user_string(u16 *s, int upper) {
 WIN(CharUpperW, 4) u16 *CharUpperW(u16 *s) { return map_user_string(s, 1); }
 WIN(CharLowerW, 4) u16 *CharLowerW(u16 *s) { return map_user_string(s, 0); }
 
+#ifdef _M_IX86
+u32 WIN(CharLowerBuffW, 8) CharLowerBuffW(u16 *text, u32 count) {
+    if (!text) return 0;
+    for (u32 i = 0; i < count; ++i) text[i] = map_unit(text[i], 0);
+    return count;
+}
+#endif
+
 CRT int ___lc_collate_cp_func(void) { return 0; } // MSVCRT C locale
 int WIN(AreFileApisANSI, 0) AreFileApisANSI(void) { return 1; }
 
