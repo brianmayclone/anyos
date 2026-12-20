@@ -256,6 +256,15 @@ distinction, start QEMU once with `VK_DRIVER_FILES` pointing to the host GPU
 ICD manifest and once with the lavapipe manifest. Compare returned IDs and
 types. The probe does not register a Windows ICD or enable presentation.
 
+`unsigned WxeVenusTestQueue(unsigned index)` and native `gpuinfo --venus`
+use GPU operation 2. Once per adapter per boot, the kernel creates a temporary
+device and graphics queue. It submits a command buffer with two timestamp
+writes, verifies the fence changes from not ready to signaled and checks both
+query results for availability. Later calls return the cached boolean. This
+requires a graphics queue with timestamp support. The test can also pass on
+a CPU renderer. Check the adapter type and ID separately. The timestamps
+are diagnostic values in device ticks, unrelated to displayed frame rates.
+
 For a control, build `bash tests/compat/build-pe-venus.sh negative.exe` and
 run that PE after `wxe setup` with a standard virtio-vga-gl device. For the
 positive case append `,blob=on,hostmem=512M,venus=on` to the device on a

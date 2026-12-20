@@ -860,6 +860,11 @@ pub fn gpu_venus_devices(devices: &mut [[u32; 4]; 16]) -> usize {
     if n > size || n % 16 != 0 { 0 } else { (n / 16) as usize }
 }
 
+/// One fixed timestamp command buffer test per adapter per boot.
+pub fn gpu_venus_test_queue(index: u32) -> bool {
+    syscall2(SYS_GPU_VENUS, 2, index as u64) == 1
+}
+
 /// Open one process-local Venus context. Released on address space teardown.
 pub fn gpu_venus_open() -> bool {
     syscall1(SYS_GPU_VENUS, 0) == 1

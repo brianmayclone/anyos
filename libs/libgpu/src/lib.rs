@@ -504,5 +504,14 @@ pub mod compute;
 pub mod cpu;
 pub mod rays;
 
+/// Native Venus diagnostics. The process has no access to the renderer
+/// aperture, host handles or command packets.
+pub mod venus {
+    pub use libsyscall::{
+        gpu_venus_devices as devices, gpu_venus_instance_version as instance_version,
+        gpu_venus_test_queue as test_queue,
+    };
+}
+
 #[cfg(test)]
 mod tests;

@@ -122,7 +122,7 @@ resources.
 |---|------|------|--------|-------------|
 | 211 | `random_strong` | destination, bytes | bytes copied or 0 | At most 256 bytes. Requires a complete read from a hardware or VirtIO random source. |
 | 522 | `gpu_video` | op, index or handle, x, y, flags | operation result or 0xffffffff | x86-64 native H.264. Only query is available without display permission. |
-| 523 | `gpu_venus` | operation | result or zero | Operation 0 opens one Venus protocol context per address space. The kernel releases it at process teardown. Operation 1 returns the renderer Vulkan instance version or zero. |
+| 523 | `gpu_venus` | operation | result or zero | Operation 0 opens one Venus protocol context per address space. The kernel releases it at process teardown. Operation 1 returns the renderer Vulkan instance version or zero. Operation 2 takes the adapter index as its second argument and verifies the graphics queue, returning one on success. |
 | 708 | `desktop_session` | op | token, frame serial or 0 | Query active session (0) or frame serial (3). Only the compositor may publish login (1), logout (2) or a frame (4). |
 
 The desktop token combines generation in the high half and UID in the low

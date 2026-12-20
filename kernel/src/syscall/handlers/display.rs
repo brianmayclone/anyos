@@ -1650,10 +1650,11 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
 // =========================================================================
 
 /// SYS_GPU_VENUS (523): no caller-controlled device IDs or command data.
-pub fn sys_gpu_venus(operation: u64) -> u32 {
+pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
     crate::drivers::gpu::with_gpu(|g| match operation {
         0 => g.open_venus() as u32,
         1 => g.venus_version(),
+        2 if index < 16 => g.test_venus_queue(index as usize) as u32,
         _ => 0,
     }).unwrap_or(0)
 }

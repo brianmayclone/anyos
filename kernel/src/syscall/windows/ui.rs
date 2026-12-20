@@ -1862,14 +1862,17 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    if nr == VENUS_TEST_QUEUE {
+        return crate::syscall::handlers::sys_gpu_venus(2, regs.r10 as u32 as u64) as u64;
+    }
     if nr == VENUS_DEVICES {
         return crate::syscall::handlers::sys_gpu_3d_query(7, regs.r10, regs.rdx) as u64;
     }
     if nr == VENUS_VERSION {
-        return crate::syscall::handlers::sys_gpu_venus(1) as u64;
+        return crate::syscall::handlers::sys_gpu_venus(1, 0) as u64;
     }
     if nr == VENUS_OPEN {
-        return crate::syscall::handlers::sys_gpu_venus(0) as u64;
+        return crate::syscall::handlers::sys_gpu_venus(0, 0) as u64;
     }
     if nr == VENUS_CAPS {
         return crate::syscall::handlers::sys_gpu_3d_query(6, regs.r10, regs.rdx) as u64;

@@ -504,6 +504,9 @@ pub struct VirtioGpu {
     venus_caps: Vec<u8>,
     venus_negotiated: bool,
     venus_version: u32,
+    venus_aperture: u64,
+    venus_tested: u16,
+    venus_passed: u16,
     venus_device_data: Vec<u8>,
     venus_contexts: super::contexts::Contexts,
     grid_capable: bool,
@@ -1633,6 +1636,28 @@ impl GpuDriver for VirtioGpu {
 
     fn venus_version(&self) -> u32 {
         self.venus_version
+    }
+
+    fn test_venus_queue(&mut self, index: usize) -> bool {
+        // The queue uses VkDeviceQueueTimelineInfoMESA, so require the
+        // supports_multiple_timelines word from the protocol capset.
+        if index >= self.venus_device_data.len() / 16
+            || index >= 16
+            || self.venus_aperture == 0
+            || self.venus_caps.get(152..156) != Some(&1u32.to_le_bytes())
+        {
+            return false;
+        }
+        // Keep this potentially slow initialization check out of boot and
+        // bound the work to one attempt per enumerated adapter per boot.
+        let bit = 1u16 << index;
+        if self.venus_tested & bit == 0 {
+            self.venus_tested |= bit;
+            if self.probe_venus(self.venus_aperture, Some(index)).is_some() {
+                self.venus_passed |= bit;
+            }
+        }
+        self.venus_passed & bit != 0
     }
 
     fn open_venus(&mut self) -> bool {
@@ -3012,6 +3037,9 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         virgl_capable,
         venus_caps: Vec::new(),
         venus_version: 0,
+        venus_aperture: 0,
+        venus_tested: 0,
+        venus_passed: 0,
         venus_device_data: Vec::new(),
         venus_negotiated: negotiated & VENUS_FEATURES == VENUS_FEATURES,
         venus_contexts: super::contexts::Contexts::default(),
@@ -3031,7 +3059,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
             if gpu.venus_negotiated && gpu.venus_caps.get(16..20) == Some(&1u32.to_le_bytes()) {
                 let base = virtio::map_bar(pci_dev, bar);
                 if base != 0 {
-                    if let Some((version, devices)) = gpu.probe_venus_version(base) {
+                    if let Some((version, devices)) = gpu.probe_venus(base, None) {
+                        gpu.venus_aperture = base;
                         gpu.venus_version = version;
                         gpu.venus_device_data = devices;
                     }

@@ -120,12 +120,45 @@ fn video() {
     if count == 0 { println!("Video hardware-avc420=false (no native video adapter)"); }
 }
 
+fn venus() -> bool {
+    use libgpu::venus;
+    let version = venus::instance_version();
+    if version == 0 {
+        println!("Venus renderer unavailable");
+        return false;
+    }
+    let mut devices = [[0u32; 4]; 16];
+    let count = venus::devices(&mut devices);
+    println!("Venus instance {}.{}.{} devices={}", version >> 22, version >> 12 & 1023, version & 4095, count);
+    let mut passed = count > 0;
+    for (index, &[api, vendor, product, kind]) in devices[..count].iter().enumerate() {
+        let kind = match kind {
+            1 => "integrated",
+            2 => "discrete",
+            3 => "virtual",
+            4 => "CPU",
+            _ => "other",
+        };
+        let queue = venus::test_queue(index as u32);
+        passed &= queue;
+        println!("Venus device={} {:04x}:{:04x} type={} Vulkan={}.{}.{} queue-timestamps={}",
+            index, vendor, product, kind, api >> 22, api >> 12 & 1023, api & 4095, queue);
+    }
+    passed
+}
+
 fn main() {
     let mut args = [0; 512];
     let raw = anyos_std::process::args(&mut args);
     if let Some(path) = raw.strip_prefix("--encode ") {
         if let Err(message) = encode::run(path.trim()) {
             println!("gpuinfo: {}", message);
+            anyos_std::process::exit(1);
+        }
+        return;
+    }
+    if raw.trim() == "--venus" {
+        if !venus() {
             anyos_std::process::exit(1);
         }
         return;
@@ -143,7 +176,7 @@ fn main() {
     }
     if raw.contains("--help") || raw == "--paths" {
         println!(
-            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --video  List native H.264 video engines and verified limits\ngpuinfo --encode NEW.h264  Encode 66 synthetic frames with native hardware\ngpuinfo --grid  Verify integer compute and readback\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
+            "gpuinfo [--test]  List available interfaces and optionally verify rendered pixels\ngpuinfo --venus  Verify Vulkan adapters and queue timestamps through Venus\ngpuinfo --video  List native H.264 video engines and verified limits\ngpuinfo --encode NEW.h264  Encode 66 synthetic frames with native hardware\ngpuinfo --grid  Verify integer compute and readback\ngpuinfo --paths FILE.bmp  Render a 64-sample path-traced image"
         );
         return;
     }

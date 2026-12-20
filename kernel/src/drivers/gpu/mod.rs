@@ -429,6 +429,11 @@ pub trait GpuDriver: Send {
         0
     }
 
+    /// Run or retrieve the graphics queue diagnostic for this adapter.
+    fn test_venus_queue(&mut self, _index: usize) -> bool {
+        false
+    }
+
     /// Ensure an independent Venus context exists for the current process.
     fn open_venus(&mut self) -> bool {
         false

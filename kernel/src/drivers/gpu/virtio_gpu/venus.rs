@@ -16,7 +16,11 @@ const ENUMERATE_INSTANCE_VERSION: u32 = 137;
 impl VirtioGpu {
     /// Use a disposable context. The first page in the host-visible aperture
     /// is mapped to a fresh HOST3D blob only while this request is running.
-    pub(super) fn probe_venus_version(&mut self, base: u64) -> Option<(u32, Vec<u8>)> {
+    pub(super) fn probe_venus(
+        &mut self,
+        base: u64,
+        queue: Option<usize>,
+    ) -> Option<(u32, Vec<u8>)> {
         if !self.venus_caps.starts_with(&1u32.to_le_bytes()) {
             return None;
         }
@@ -26,11 +30,17 @@ impl VirtioGpu {
         if !self.cmd_ctx_create(ctx, VENUS_CAPSET) {
             return None;
         }
-        let result = self.venus_blob_version(ctx, id, base);
+        let result = self.venus_blob_version(ctx, id, base, queue);
         self.cmd_ctx_destroy(ctx).then_some(result).flatten()
     }
 
-    fn venus_blob_version(&mut self, ctx: u32, id: u32, base: u64) -> Option<(u32, Vec<u8>)> {
+    fn venus_blob_version(
+        &mut self,
+        ctx: u32,
+        id: u32,
+        base: u64,
+        queue: Option<usize>,
+    ) -> Option<(u32, Vec<u8>)> {
         fn bytes(words: &[u64]) -> &[u8] {
             unsafe {
                 core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words))
@@ -63,7 +73,7 @@ impl VirtioGpu {
                     start: pit::get_ticks(),
                     spins: 40_000_000,
                 };
-                result = stream.discover(self);
+                result = stream.discover(self, queue);
                 if !self.cmd_ctx_detach_resource(ctx, id) {
                     result = None;
                 }
@@ -131,14 +141,24 @@ impl Probe {
         None
     }
 
-    fn discover(&mut self, gpu: &mut VirtioGpu) -> Option<(u32, Vec<u8>)> {
+    fn discover(&mut self, gpu: &mut VirtioGpu, queue: Option<usize>) -> Option<(u32, Vec<u8>)> {
         let (version, _) = self.request(gpu, &[])?;
         // A loader can report an instance version even with no working ICD.
-        let devices = self.devices(gpu, version).unwrap_or_default();
+        let devices = match self.devices(gpu, version, queue) {
+            Some(data) => data,
+            None if queue.is_none() => Vec::new(),
+            None => return None,
+        };
         Some((version, devices))
     }
 
-    fn devices(&mut self, gpu: &mut VirtioGpu, version: u32) -> Option<Vec<u8>> {
+    fn devices(
+        &mut self,
+        gpu: &mut VirtioGpu,
+        version: u32,
+        queue: Option<usize>,
+    ) -> Option<Vec<u8>> {
+        let expected = queue.map(|_| gpu.venus_device_data.clone());
         let mut send = |words: &[u32]| {
             let (v, reply) = self.request(gpu, words)?;
             (v == version).then_some(reply)
@@ -204,7 +224,15 @@ impl Probe {
                 out.extend_from_slice(&word.to_le_bytes());
             }
         }
+        if let Some(index) = queue {
+            if index >= count || Some(&out) != expected.as_ref() {
+                return None;
+            }
+            Self::queue_test(&mut send, index as u32 + 2)?;
+        }
         send(&[DESTROY_INSTANCE, 0, 1, 0, 0, 0])?;
         Some(out)
     }
 }
+
+mod queue;

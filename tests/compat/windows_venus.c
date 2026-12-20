@@ -9,6 +9,7 @@
 #define IMPORT __declspec(dllimport)
 IMPORT unsigned WxeVenusCaps(unsigned *, unsigned);
 IMPORT unsigned WxeVenusOpen(void);
+IMPORT unsigned WxeVenusTestQueue(unsigned);
 IMPORT unsigned WxeVenusDevices(unsigned *, unsigned);
 IMPORT unsigned WxeVenusInstanceVersion(void);
 IMPORT void *GetStdHandle(unsigned);
@@ -57,5 +58,7 @@ void mainCRTStartup(void) {
                 info[pos[k] + j] = "0123456789abcdef"[(a[i+k] >> (28 - j * 4)) & 15];
         WriteFile(GetStdHandle(-11), info, sizeof(info)-1, &written, 0);
     }
+    if (WxeVenusTestQueue(n / 16) || WxeVenusTestQueue(~0u)) ExitProcess(13);
+    if (n && (!WxeVenusTestQueue(0) || !WxeVenusTestQueue(0))) ExitProcess(14);
     ExitProcess(0);
 }
