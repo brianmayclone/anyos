@@ -366,8 +366,19 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
 
 // Process awareness is independent of per-thread overrides.
 DISPATCH_IMPORT int IsProcessDPIAware(void);
+DISPATCH_IMPORT int SetProcessDpiAwarenessContext(intptr_t);
 DISPATCH_IMPORT u32 GetProcessId(uintptr_t);
 DISPATCH_IMPORT u32 GetLastError(void);
+
+u32 WIN(SetProcessDpiAwareness, 4) SetProcessDpiAwareness(int mode) {
+    // Share USER32's one-time process policy, including any manifest.
+    // The WXE desktop has no per-monitor WM_DPICHANGED notifications.
+    if (mode < 0 || mode > 2)
+        return 0x80070057; // E_INVALIDARG
+    if (mode == 2)
+        return 0x80070032; // HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)
+    return SetProcessDpiAwarenessContext(mode ? -2 : -1) ? 0 : 0x80070005;
+}
 
 u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(uintptr_t process, int *awareness) {
     if (!awareness)

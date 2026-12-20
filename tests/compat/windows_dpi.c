@@ -61,6 +61,11 @@ void mainCRTStartup(void) {
   int level = 99;
   Handle scaling = LoadLibraryA("api-ms-win-shcore-scaling-l1-1-1.dll");
   UINT (*query)(Handle, int *) = GetProcAddress(scaling, "GetProcessDpiAwareness");
+  UINT (*set)(int) = GetProcAddress(scaling, "SetProcessDpiAwareness");
+  UINT (*direct)(int) = GetProcAddress(LoadLibraryA("shcore.dll"), "SetProcessDpiAwareness");
+  if (!set || !direct || set(-1) != 0x80070057 || direct(3) != 0x80070057 ||
+      direct(2) != 0x80070032)
+    ExitProcess(32);
   if (!scaling || !query || query(0, 0) != 0x80070057 ||
       query((Handle)-2, &level) != 0x80070057 || level != 99)
     ExitProcess(23);
@@ -73,7 +78,7 @@ void mainCRTStartup(void) {
       AreDpiAwarenessContextsEqual((Handle)-3, (Handle)-4))
     ExitProcess(20);
 #ifdef DPI_MANIFEST
-  if (!IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
+  if (set(0) != 0x80070005 || !IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
     ExitProcess(19);
 #else
   if (query(0, &level) || level != 0)
@@ -97,7 +102,13 @@ void mainCRTStartup(void) {
     ExitProcess(31);
   if (GetSystemMetrics(11) != 32 || GetSystemMetricsForDpi(11, 144) != 48)
     ExitProcess(12);
-  if (SetProcessDpiAwarenessContext((Handle)-4) || !SetProcessDPIAware() ||
+  if (SetProcessDpiAwarenessContext((Handle)-4)) ExitProcess(13);
+#ifdef DPI_SHCORE
+  if (direct(1)) ExitProcess(33);
+#else
+  if (!SetProcessDPIAware()) ExitProcess(13);
+#endif
+  if (set(1) != 0x80070005 ||
       !IsProcessDPIAware() || SetProcessDpiAwarenessContext((Handle)-1))
     ExitProcess(13);
 #endif
