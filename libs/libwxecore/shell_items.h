@@ -83,6 +83,12 @@ uint32_t WIN(ILGetSize, 4) ILGetSize(const void *list) {
     size_t bytes;
     return list && item_bytes(list, &bytes, NULL) ? (uint32_t)bytes + 2 : 0;
 }
+typedef const uint8_t *ItemCursor;
+ItemCursor WIN(ILGetNext, 4) ILGetNext(const uint8_t *list) {
+    if (!list) return NULL;
+    size_t cb = list[0] | ((size_t)list[1] << 8);
+    return cb >= 2 ? list + cb : NULL;
+}
 ItemList WIN(ILCombine, 8) ILCombine(const void *first, const void *second) {
     size_t a, b;
     if ((!first && !second) || !item_bytes(first, &a, NULL) || !item_bytes(second, &b, NULL) ||

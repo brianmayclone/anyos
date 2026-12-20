@@ -210,8 +210,8 @@ static U test_combine(const uint16_t *path, uint16_t *list) {
 #ifdef _WIN64
     void *module = GetModuleHandleA("shell32.dll");
     static const char *names[] = {"ILFindLastID", "ILRemoveLastID", "ILClone", "ILCloneFirst",
-                                  "ILCombine", "ILGetSize", "ILFree", "SHCreateDirectory"};
-    static const U ordinals[] = {16, 17, 18, 19, 25, 152, 155, 165};
+                                  "ILCombine", "ILGetSize", "ILGetNext", "ILFree", "SHCreateDirectory"};
+    static const U ordinals[] = {16, 17, 18, 19, 25, 152, 153, 155, 165};
     if (!module || GetProcAddress(module, (const char *)22)) return 100;
     for (U i = 0; i < sizeof ordinals/sizeof ordinals[0]; ++i) {
         void *fn = GetProcAddress(module, names[i]);
@@ -227,6 +227,9 @@ static U test_combine(const uint16_t *path, uint16_t *list) {
         joined[6] || joined[7]) return 106;
 #ifdef _WIN64
     U (*size)(const void *) = GetProcAddress(module, "ILGetSize");
+    const B *(*next)(const void *) = GetProcAddress(module, "ILGetNext");
+    if (!next || next(NULL) || next(invalid) || next(&root) || next(joined) != joined + 3 ||
+        next(joined + 3) != joined + 6 || next(joined + 6)) return 140;
     if (!size || size(NULL) || size(invalid) || size(&root) != 2 || size(odd) != 5 ||
         size(joined) != 8 || size(list) < 4) return 111;
 #endif

@@ -1043,6 +1043,7 @@ fn build_export_section(
                 "ILCloneFirst" => 19,
                 "ILCombine" => 25,
                 "ILGetSize" => 152,
+                "ILGetNext" => 153,
                 "ILFree" => 155,
                 "SHCreateDirectory" => 165,
                 "IsUserAnAdmin" => 680,
