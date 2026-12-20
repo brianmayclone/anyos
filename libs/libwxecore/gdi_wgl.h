@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: MIT
 // GDI pixel-format calls are serviced by the OpenGL driver loaded by the
 // application. Never load a provider implicitly from the working directory.
+// GetDC(NULL) and GetWindowDC allocate independent common DCs. Verify
+// the live handle and its owner before exposing the associated HWND.
+EXPORT Handle WindowFromDC(Handle dc) {
+  if (!dc) return 0;
+  unsigned i = dc % DCS;
+  if (contexts[i].id == dc) {
+    if (!display_thread[i] || display_thread[i] != GetCurrentThreadId())
+      return 0;
+    Handle window = contexts[i].target;
+    if (!WxeGetSurface(window)) return 0;
+    return window ? window : 1; // USER32 GetDesktopWindow
+  }
+  if (!is_display_dc(dc)) return 0;
+  return dc == UINT32_MAX ? 1 : dc;
+}
+
 #ifndef WXE_HOST_TEST
 IMPORT Handle GetModuleHandleW(const uint16_t *);
 IMPORT void *GetProcAddress(Handle, const char *);
-
-EXPORT Handle WindowFromDC(Handle dc) {
-  return is_display_dc(dc) ? dc : 0;
-}
 
 // A provider can call back into GDI to ask for a format before it has
 // associated one with the window. Avoid recursively entering the provider.

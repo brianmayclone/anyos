@@ -87,7 +87,8 @@ Handle wxe_class_background(Handle id) {
 Color GetSysColor(int i) { assert(i == 5); return 0x112233; }
 static const Handle child_dc_id = 0x40000005;
 static unsigned child_frames;
-unsigned GetCurrentThreadId(void) { return 1; }
+static unsigned owner = 1;
+unsigned GetCurrentThreadId(void) { return owner; }
 Handle WxeGetSurface(Handle id) {
   if (!id) return visible;
   return id == child_dc_id || id == sibling || id == visible ? id : 0;
@@ -187,6 +188,14 @@ int main(void) {
   test_text_collisions();
   Handle outer = GetDC(0), inner = GetDC(0);
   assert(outer && inner && outer != inner && !DeleteDC(outer));
+  assert(WindowFromDC(outer) == 1 && WindowFromDC(inner) == 1);
+  Handle local = GetWindowDC(visible), memory = CreateCompatibleDC(0);
+  assert(local && WindowFromDC(local) == visible && WindowFromDC(GetDC(visible)) == visible);
+  assert(memory && !WindowFromDC(memory) && DeleteDC(memory));
+  owner = 2;
+  assert(!WindowFromDC(outer) && !WindowFromDC(local));
+  owner = 1;
+  assert(ReleaseDC(visible, local) && !WindowFromDC(local));
   union { OutlineW w; OutlineA a; char bytes[320]; } outline;
   assert(GetOutlineTextMetricsW(outer, 0, NULL) == 290);
   assert(GetOutlineTextMetricsW(outer, 232, &outline) == 232 && !outline.w.names[0]);

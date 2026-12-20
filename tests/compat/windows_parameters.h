@@ -126,6 +126,14 @@ static int test_parameters(void) {
 #ifdef _WIN64
     uintptr_t module = LoadLibraryA("user32.dll");
     uintptr_t shcore = LoadLibraryA("shcore.dll");
+    uintptr_t (*get_dc)(uintptr_t) = GetProcAddress(module, "GetDC");
+    uintptr_t (*from_dc)(uintptr_t) = GetProcAddress(module, "WindowFromDC");
+    uintptr_t (*desktop)(void) = GetProcAddress(module, "GetDesktopWindow");
+    int (*release_dc)(uintptr_t, uintptr_t) = GetProcAddress(module, "ReleaseDC");
+    uintptr_t dc = get_dc ? get_dc(0) : 0;
+    if (!dc || !from_dc || !desktop || !release_dc || !desktop() ||
+        from_dc(dc) != desktop() || !release_dc(0, dc) || from_dc(dc))
+        return 0;
 #else
     uint32_t module = GetModuleHandleA("user32.dll");
     uint32_t shcore = GetModuleHandleA("shcore.dll");
