@@ -3,6 +3,7 @@
 pub enum Diagnosis {
     Link,
     Address,
+    Apipa,
     Gateway,
     Dns,
     DnsServer,
@@ -18,6 +19,7 @@ pub enum Diagnosis {
 pub struct Evidence {
     pub link: bool,
     pub address: bool,
+    pub apipa: bool,
     pub gateway: bool,
     pub dns: bool,
     pub external: bool,
@@ -36,12 +38,13 @@ impl Diagnosis {
         match self {
             Self::Link => "Keine Netzwerkverbindung",
             Self::Address => "Keine gültige Netzkonfiguration",
+            Self::Apipa => "Keine Adresse vom Router erhalten",
             Self::Gateway => "Router antwortet nicht",
             Self::Dns => "Namensauflösung gestört",
             Self::DnsServer => "Der konfigurierte DNS-Server antwortet nicht",
             Self::Portal => "Das Netz verlangt möglicherweise eine Anmeldung",
             Self::Upstream => "Internetverbindung gestört",
-            Self::Modem => "Verbindung zum Anbieter gestört",
+            Self::Modem => "Keine Antwort hinter dem Router",
             Self::Healthy => "Netzwerk und Internet erreichbar",
             Self::LocalOnly => "Lokales Netzwerk geprüft",
             Self::Uncertain => "Internet nur teilweise geprüft",
@@ -50,13 +53,14 @@ impl Diagnosis {
     pub fn help(self) -> &'static str {
         match self {
         Self::Link=>"Prüfe das Netzwerkkabel oder verbinde dich mit einem WLAN.",
+        Self::Apipa=>"Dein Gerät hat eine selbst zugewiesene Adresse (169.254). Prüfe DHCP am Router oder starte den Router neu.",
         Self::Address=>"Prüfe DHCP, IPv4-Adresse, Netzmaske und Gateway in den Systemeinstellungen.",
         Self::Gateway=>"Prüfe die Router-Adresse und die Verbindung zum Router. Eine fehlende Antwort kann auch an einer Firewall liegen.",
         Self::Dns=>"Teste einen öffentlichen DNS-Server. Prüfe anschließend den eingestellten DNS-Server am Router.",
         Self::DnsServer=>"Das Internet funktioniert, ein öffentlicher DNS-Server antwortet aber der eingestellte nicht. Der DNS-Server des Routers hat vermutlich ein Problem; ein öffentlicher DNS-Server als Ersatz hilft.",
         Self::Portal=>"Öffne eine Webseite im Browser und prüfe die Anmeldung. Die Antwort kann auch von einem Filter oder Proxy stammen.",
         Self::Upstream=>"Der Router ist erreichbar. Prüfe dessen Internetstatus und eine mögliche Störung beim Anbieter.",
-        Self::Modem=>"Der Router ist erreichbar, aber hinter ihm antwortet kein Anbieter-Gerät. Prüfe Modem, Leitung und die Störungsanzeige des Anbieters.",
+        Self::Modem=>"Der Router ist erreichbar, aber externe Proben bleiben ohne Antwort. Prüfe Modem, Leitung und Anbieterstatus; Filter können diese Proben ebenfalls blockieren.",
         Self::Healthy=>"Router, DNS, TCP-Verbindung und HTTP-Prüfantwort funktionieren.",
         Self::LocalOnly=>"Internettests sind ausgeschaltet. Aktiviere sie für die Prüfung externer Ziele.",
         Self::Uncertain=>"Eine externe Verbindung funktioniert, aber die HTTP-Prüfantwort fehlt. Das allein beweist keine Störung.", }
@@ -76,8 +80,9 @@ impl Diagnosis {
         match self {
             Self::Link => "Kein Netzwerk – Kabel oder WLAN prüfen",
             Self::Address => "Verbunden, aber ohne gültige Adresse",
+            Self::Apipa => "Keine DHCP-Adresse – Router prüfen",
             Self::Gateway => "Der Router antwortet nicht",
-            Self::Dns => "Internet da, aber Namen werden nicht aufgelöst",
+            Self::Dns => "Namensauflösung funktioniert nicht",
             Self::DnsServer => "Internet läuft – nur dein DNS-Server antwortet nicht",
             Self::Portal => "Dieses Netz verlangt eine Anmeldung",
             Self::Upstream => "Router ok, aber kein Internet",
@@ -91,6 +96,7 @@ impl Diagnosis {
         match self {
             Self::Link => "link",
             Self::Address => "address",
+            Self::Apipa => "apipa",
             Self::Gateway => "gateway",
             Self::Dns => "dns",
             Self::DnsServer => "dns_server",
@@ -106,6 +112,7 @@ impl Diagnosis {
         [
             Self::Link,
             Self::Address,
+            Self::Apipa,
             Self::Gateway,
             Self::Dns,
             Self::DnsServer,
@@ -213,6 +220,8 @@ pub fn diagnose(e: Evidence) -> Diagnosis {
     // Ordered rules: strong positive evidence outranks a filtered gateway probe.
     if !e.link {
         Diagnosis::Link
+    } else if e.apipa {
+        Diagnosis::Apipa
     } else if !e.address {
         Diagnosis::Address
     } else if e.portal {
@@ -249,17 +258,16 @@ pub fn quality(samples: &[u32]) -> Option<(u32, u32, u32)> {
         return None;
     }
     let avg = (good.iter().map(|s| *s as u64).sum::<u64>() / good.len() as u64) as u32;
-    let mut jitter = 0u64;
-    let mut pairs = 0u64;
+    // Fixed-point RFC-3550-style smoothing, applied to consecutive RTTs.
+    let mut jitter = 0i64;
     for w in samples.windows(2) {
         if w[0] != u32::MAX && w[1] != u32::MAX {
-            jitter += w[0].abs_diff(w[1]) as u64;
-            pairs += 1;
+            jitter += (w[0].abs_diff(w[1]) as i64 * 16 - jitter) / 16;
         }
     }
     Some((
         avg,
-        (jitter / pairs.max(1)) as u32,
+        (jitter / 16) as u32,
         ((samples.len() - good.len()) * 1000 / samples.len()) as u32,
     ))
 }
@@ -355,5 +363,8 @@ pub fn valid_config(ip: [u8; 4], mask: [u8; 4], gw: [u8; 4]) -> bool {
         && mask != 0
         && host & host.wrapping_add(1) == 0
         && (host <= 1 || (addr & host != 0 && addr & host != host))
+        && (addr & mask) == (gateway & mask)
+        && (host <= 1 || (gateway & host != 0 && gateway & host != host))
+        && gw[..2] != [169, 254]
         && addr != gateway
 }

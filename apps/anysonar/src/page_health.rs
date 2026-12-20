@@ -55,7 +55,7 @@ fn action_for(d: Diagnosis, public_tested: bool) -> Option<(&'static str, Act)> 
         Diagnosis::Dns | Diagnosis::DnsServer => ("DNS-Abfrage öffnen", Act::Nav(4)),
         Diagnosis::Gateway => ("Router anpingen", Act::Nav(2)),
         Diagnosis::Upstream | Diagnosis::Modem => ("Router-Seite öffnen", Act::HealthRouter),
-        Diagnosis::Link | Diagnosis::Address => ("Netzwerk-Info öffnen", Act::Nav(5)),
+        Diagnosis::Link | Diagnosis::Address | Diagnosis::Apipa => ("Netzwerk-Info öffnen", Act::Nav(5)),
         _ => return None,
     })
 }
@@ -236,7 +236,11 @@ pub fn draw(app: &mut App, area: Rect) {
         10,
         FONT_REG,
         ui::TEXT_FAINT,
-        "* Nur Latenz/Jitter/Verlust. HD-/4K-Streaming und Upload brauchen einen Speedtest und sind nicht bewertet.",
+        if series.iter().skip(1).all(|s| s.is_none()) {
+            "Nur Routerqualität gemessen; Internet, Upload und HD-/4K-Streaming sind nicht bewertet."
+        } else {
+            "* Nur Latenz/Jitter/Verlust. Upload und HD-/4K-Streaming sind ohne Speedtest nicht bewertet."
+        },
         body.w,
     );
 

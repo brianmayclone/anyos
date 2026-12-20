@@ -250,7 +250,7 @@ fn quality_counts_loss_and_does_not_bridge_missing_samples() {
     assert!(rules::quality(&[]).is_none());
     assert_eq!(
         rules::quality(&[10_000, 20_000, u32::MAX, 50_000]),
-        Some((26_666, 10_000, 250))
+        Some((26_666, 625, 250))
     );
     assert_eq!(rules::grade(20_000, 5_000, 0, 2), 0);
     assert_eq!(rules::grade(20_000, 5_000, 5, 2), 1);
@@ -298,4 +298,35 @@ fn configuration_rejects_apipa_and_bad_masks() {
     ] {
         assert!(!rules::valid_config(ip, mask, gw));
     }
+}
+
+#[test]
+fn quality_smoothing_converges_and_thresholds_are_strict() {
+    let samples: Vec<u32> = (0..256).map(|n| if n % 2 == 0 { 10_000 } else { 30_000 }).collect();
+    let (_, jitter, loss) = rules::quality(&samples).unwrap();
+    assert!((19_990..=20_000).contains(&jitter));
+    assert_eq!(loss, 0);
+    assert_eq!(rules::quality(&[42_000]), Some((42_000, 0, 0)));
+    assert_eq!(rules::quality(&[u32::MAX, 42_000]), Some((42_000, 0, 500)));
+    for (i, u) in rules::USAGES.iter().enumerate() {
+        assert_eq!(rules::grade(u.max_avg - 1, 0, 0, i), 0);
+        assert_ne!(rules::grade(u.max_avg, 0, 0, i), 0);
+        assert_ne!(rules::grade(0, 0, u.max_loss, i), 0);
+        assert!(rules::reason(u.max_avg, 0, 0, i).is_some());
+    }
+}
+#[test]
+fn gateway_must_be_a_usable_neighbor() {
+    for gateway in [[192, 168, 2, 1], [192, 168, 1, 0], [192, 168, 1, 255], [192, 168, 1, 5]] {
+        assert!(!rules::valid_config([192, 168, 1, 5], [255, 255, 255, 0], gateway));
+    }
+}
+
+#[test]
+fn apipa_has_a_specific_dhcp_diagnosis() {
+    use rules::{Diagnosis as D, Evidence as E};
+    let e = E { link: true, apipa: true, ..E::default() };
+    assert_eq!(rules::diagnose(e), D::Apipa);
+    assert!(D::Apipa.help().contains("DHCP"));
+    assert_eq!(D::from_code(D::Apipa.code()), Some(D::Apipa));
 }

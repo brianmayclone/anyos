@@ -100,6 +100,7 @@ fn worker() {
     };
     let mut e = Evidence {
         link: cfg.link,
+        apipa: cfg.ip[..2] == [169, 254],
         external,
         ..Evidence::default()
     };
@@ -124,22 +125,19 @@ fn worker() {
     if running() && cfg.gw != [0; 4] && cfg.link {
         step(1, 1, "Prüfe Router mit ARP und Ping…".into());
         anyos_std::net::arp_sweep(&cfg.gw, 1);
-        let rtt = scan::ping_us(&cfg.gw, 53001, 800);
-        ST.lock().series[0].push(rtt);
-        let arp = anyos_std::net::arp_table_aged()
-            .iter()
-            .any(|a| a.ip == cfg.gw && a.age_ms < 3000 && a.mac != [0; 6]);
-        e.gateway = arp || rtt != u32::MAX;
-        // Quality series against the router; a router that drops ICMP stays unrated.
-        if rtt != u32::MAX {
-            for seq in 1..PROBES {
-                if !running() {
-                    break;
-                }
-                let r = scan::ping_us(&cfg.gw, 53001 + seq, 500);
-                ST.lock().series[0].push(r);
-            }
+        // Take every sample even if the first echo is lost; ARP alone is enough.
+        let mut rtt = u32::MAX;
+        let mut arp = false;
+        for seq in 0..PROBES {
+            if !running() { break; }
+            let sample = scan::ping_us(&cfg.gw, 53001 + seq, 500);
+            rtt = rtt.min(sample);
+            ST.lock().series[0].push(sample);
+            arp |= anyos_std::net::arp_table_aged().iter()
+                .any(|a| a.ip == cfg.gw && a.age_ms < 3000 && a.mac != [0; 6]);
+            util::sleep_while(100, &RUN);
         }
+        e.gateway = arp || rtt != u32::MAX;
         step(
             1,
             if e.gateway { 2 } else { 3 },
@@ -154,17 +152,17 @@ fn worker() {
     } else {
         step(1, 3, "Kein Gateway oder kein Link".into());
     }
-    if running() && cfg.dns != [0; 4] && cfg.link {
+    if running() && cfg.link {
         step(2, 1, "Frage den konfigurierten DNS-Server…".into());
         let t0 = util::now_ms();
-        let answer = dns::query(cfg.dns, "example.com", dns::T_A, 1200).ok();
+        let answer = if cfg.dns != [0; 4] { dns::query(cfg.dns, "example.com", dns::T_A, 1200).ok() } else { None };
         let dns_ms = util::now_ms().wrapping_sub(t0);
         e.dns = answer
             .as_ref()
-            .map(|a| a.rcode == 0 && a.records.iter().any(|r| r.rtype == dns::T_A))
+            .map(|a| a.rcode == 0 && a.records.iter().any(|r| r.rtype == dns::T_A && r.section == 0 && util::parse_ip(&r.data).is_some()))
             .unwrap_or(false);
         let a_set = |a: &dns::Answer| -> Vec<String> {
-            a.records.iter().filter(|r| r.rtype == dns::T_A).map(|r| r.data.clone()).collect()
+            a.records.iter().filter(|r| r.rtype == dns::T_A && r.section == 0 && util::parse_ip(&r.data).is_some()).map(|r| r.data.clone()).collect()
         };
         let own_a: Vec<String> = answer.as_ref().map(|a| a_set(a)).unwrap_or_default();
         let mut detail = format!(
@@ -184,7 +182,7 @@ fn worker() {
             let ask = |ip: [u8; 4]| -> Option<Vec<String>> {
                 dns::query(ip, "example.com", dns::T_A, 1200)
                     .ok()
-                    .filter(|a| a.rcode == 0 && a.records.iter().any(|r| r.rtype == dns::T_A))
+                    .filter(|a| a.rcode == 0 && a.records.iter().any(|r| r.rtype == dns::T_A && r.section == 0 && util::parse_ip(&r.data).is_some()))
                     .map(|a| a_set(&a))
             };
             let mut worked = None;
@@ -239,6 +237,7 @@ fn worker() {
                 }
                 let rtt = scan::ping_us(&ip, 53100 + n as u16 * 16 + seq, 600);
                 ST.lock().series[1 + n].push(rtt);
+                util::sleep_while(100, &RUN);
             }
         }
         // Router vs provider: does a hop behind the router answer a TTL-2 probe?
@@ -247,8 +246,13 @@ fn worker() {
             e.provider_tested = running();
             e.provider_hop = hop.map(|h| h.from != cfg.gw && h.from != [0; 4]).unwrap_or(false);
         }
-        if running() {
-            if let Some(ip) = util::resolve("connectivitycheck.gstatic.com") {
+        if running() && cfg.dns != [0; 4] {
+            // Keep this stage bounded and cancellable between DNS and HTTP.
+            let probe_ip = dns::query(cfg.dns, "connectivitycheck.gstatic.com", dns::T_A, 1200)
+                .ok().filter(|a| a.rcode == 0).and_then(|a| a.records.iter()
+                    .filter(|r| r.rtype == dns::T_A && r.section == 0)
+                    .find_map(|r| util::parse_ip(&r.data)));
+            if let Some(ip) = probe_ip.filter(|_| running()) {
                 if let Some((code, body)) = util::http_get(
                     ip,
                     80,
@@ -286,7 +290,7 @@ fn worker() {
             },
         );
     } else {
-        step(3, 0, "Nicht geprüft – externe Tests ausgeschaltet".into());
+        step(3, 0, if !external { "Nicht geprüft – externe Tests ausgeschaltet" } else { "Nicht geprüft – kein Link oder abgebrochen" }.into());
     }
     if running() {
         let diagnosis = health_rules::diagnose(e);
@@ -348,7 +352,7 @@ fn worker() {
         let mut st = ST.lock();
         st.status = "Gesundheitscheck abgebrochen".into();
         for s in &mut st.steps {
-            if s.state == 1 {
+            if s.state <= 1 {
                 s.state = 0;
                 s.detail = "Abgebrochen".into();
             }
