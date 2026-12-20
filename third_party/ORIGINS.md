@@ -8,6 +8,13 @@ Below are the upstream URLs and the commit hashes they were pinned to.
 | bearssl | https://www.bearssl.org/git/BearSSL | `3d9be2f60b7764e46836514bcd6e453abdfa864a` |
 | quake | https://github.com/id-Software/Quake | `bf4ac424ce754894ac8f1dae6a3981954bc9852d` |
 
+## RTL8852B register tables
+
+`kernel/src/drivers/network/rtw89/rf_tables.rs` contains converted register
+tables from [Linux v6.8 `rtw8852b_table.c`](https://github.com/torvalds/linux/blob/v6.8/drivers/net/wireless/realtek/rtw89/rtw8852b_table.c).
+The Realtek BSD-3-Clause copyright notice and license conditions are retained
+in that source file. No firmware binary is vendored with these tables.
+
 ## FFmpeg
 
 `ffmpeg/ffmpeg-8.1.4.tar.xz` is the unmodified

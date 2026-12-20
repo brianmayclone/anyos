@@ -22,6 +22,7 @@ pub mod rtl8139cp;
 pub mod rtl8125;
 pub mod rtl8168;
 pub mod rtl8188eu;
+pub mod rtw89;
 pub mod virtio_net;
 
 use crate::sync::spinlock::Spinlock;
