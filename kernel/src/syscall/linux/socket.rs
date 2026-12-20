@@ -1228,6 +1228,10 @@ pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
 fn pair_read_info(rx: u32, ptr: u64, len: u64, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if len == 0 { return 0; }
     let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    pair_read_bounded(rx, ptr, n, nonblock, info)
+}
+
+fn pair_read_bounded(rx: u32, ptr: u64, n: usize, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if !handlers::helpers::is_user_range_accessible(ptr, n as u64) {
         return linux_err(EFAULT);
     }
@@ -1260,7 +1264,14 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
         }
         return 0;
     }
-    let n = len.min(anon_pipe::PIPE_BUF_SIZE as u64) as usize;
+    // A native service stream can carry a full command burst. Keep
+    // ordinary pipes and packet sockets at their original atomic limit.
+    let limit = if !packet && len > anon_pipe::PIPE_BUF_SIZE as u64 {
+        anon_pipe::capacity(tx).unwrap_or(0).max(anon_pipe::PIPE_BUF_SIZE as u32) as u64
+    } else {
+        anon_pipe::PIPE_BUF_SIZE as u64
+    };
+    let n = len.min(limit) as usize;
     let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, n) else {
         return linux_err(EFAULT);
     };
@@ -2447,7 +2458,13 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
             // Avoid allocating a scratch page on every idle poll.
             let (ready, closed, _) = anon_pipe::read_status(rx);
             if !ready && !closed && len != 0 { linux_err(EAGAIN) }
-            else { pair_read(rx, ptr, len, true) }
+            else if ready && len > anon_pipe::PIPE_BUF_SIZE as u64 {
+                // Bound the temporary allocation by the queued bytes, not
+                // the caller-provided length. A short read is valid here.
+                let n = len.min(anon_pipe::bytes_available(rx) as u64) as usize;
+                if n == 0 { linux_err(EAGAIN) }
+                else { pair_read_bounded(rx, ptr, n, true, &mut None) }
+            } else { pair_read(rx, ptr, len, true) }
         }
         (3, LinuxSocketState::UnixPair { tx, packet: false, .. }) => pair_write(tx, false, ptr, len, true),
         #[cfg(target_arch = "x86_64")]

@@ -135,8 +135,11 @@ pub(crate) fn create_socket(packet: bool) -> u32 {
     allocate(packet, !packet, PIPE_BUF_SIZE, None)
 }
 
-pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool) -> u32 {
-    allocate(packet, !packet, PIPE_BUF_SIZE, Some(Box::new(Endpoint::Destination(address))))
+const SERVICE_CAPACITY: usize = 60 * 1024;
+
+pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool, service: bool) -> u32 {
+    let capacity = if service && !packet { SERVICE_CAPACITY } else { PIPE_BUF_SIZE };
+    allocate(packet, !packet, capacity, Some(Box::new(Endpoint::Destination(address))))
 }
 
 pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {
@@ -150,7 +153,7 @@ pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {
 /// A display server can send an entire row burst without a wakeup per
 /// page. Keep stream-rights byte offsets representable as u16.
 pub(crate) fn create_service_stream() -> u32 {
-    allocate(false, true, 60 * 1024, None)
+    allocate(false, true, SERVICE_CAPACITY, None)
 }
 
 fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<Endpoint>>) -> u32 {
