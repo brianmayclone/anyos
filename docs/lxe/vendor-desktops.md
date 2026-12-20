@@ -50,7 +50,7 @@ At 1024 × 768 the [GTK file chooser](https://github.com/brianmayclone/anyos/iss
 
 The Claude and ChatGPT local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The guest test now uses a private overlay on the shared UEFI baseline. Fresh guests also fetched both complete vendor packages over HTTPS and verified their SHA-256 digests.
 
-Both apps are marked **Tested, limited**. Claude briefly presented a window, then reported a renderer launch failure and closed. ChatGPT displayed a dialog reporting that organization settings could not be loaded during the offline test. Online use remains unverified. No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
+Both apps are marked **Tested, limited**. Claude briefly presented a window, then reported a renderer launch failure and closed. ChatGPT reported that organization settings could not be loaded both offline and with guest networking enabled. The sign-in screen was not reached. No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 
 ## Checking shell startup
 
