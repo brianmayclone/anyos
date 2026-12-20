@@ -341,6 +341,7 @@ fn trace_service(nr: u32, op: u64) -> bool {
         // Sample frequent recvfrom and readiness polls. Keep other socket
         // operations visible, including setup and connection failures.
         0x0306 if matches!(op, 17 | 18) => {}
+        0x030d if op == 2 => {} // Pending named-pipe connection polls.
         _ => return true,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
