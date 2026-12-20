@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use anyos_std::{
     crypto,
-    fs::{self, Read},
+    fs::{self, Read, Write},
     process, sys,
 };
 
@@ -1595,6 +1595,123 @@ fn dependency_name(raw: &str) -> Option<String> {
     }
 }
 
+// read_to_end grows its destination to probe for EOF. With multi-GB
+// packages this can double capacity even when the file size was known.
+fn read_package(path: &str) -> Option<Vec<u8>> {
+    let mut input = fs::File::open(path).ok()?;
+    let size = input.metadata().ok()?[1] as usize;
+    let mut data = Vec::new();
+    data.try_reserve_exact(size).ok()?;
+    data.resize(size, 0);
+    for chunk in data.chunks_mut(FILE_SCAN_CHUNK) {
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            let n = input.read(rest).ok()?;
+            if n == 0 {
+                return None;
+            }
+            rest = &mut rest[n..];
+        }
+    }
+    (input.read(&mut [0]).ok()? == 0).then_some(data)
+}
+
+// Large data-only packages can exceed the addressable size of the
+// in-memory tar reader. Stage regular files one XZ block at a time and
+// publish only after validating the complete stream and its index.
+fn extract_data_package(
+    data: &[u8],
+    rootfs: &str,
+    progress: &mut InstallProgress,
+) -> Option<(u32, String)> {
+    struct Pending(String);
+    impl Drop for Pending {
+        fn drop(&mut self) {
+            let _ = fs::unlink(&self.0);
+        }
+    }
+    let mut staged = Vec::new();
+    let mut files = 0;
+    crate::vendor_archive::visit_data(data, false, |rel, file, input| {
+        let directory = file.typeflag == b'5';
+        let path = alloc::format!("{rootfs}/{rel}");
+        // The temporary suffix belongs to the staging area. Never allow
+        // another entry in the same archive to claim a staging path.
+        if path.len() > 245
+            || file.size > u32::MAX as u64
+            || staged.len() >= 65536
+            || rel
+                .split('/')
+                .any(|part| part.to_ascii_lowercase().ends_with(".lxe-tmp"))
+        {
+            return None;
+        }
+        let mut parent = String::from(rootfs);
+        for part in rel.split('/') {
+            parent.push('/');
+            parent.push_str(part);
+            if path_is_symlink(&parent) {
+                return None;
+            }
+            if (directory || parent != path)
+                && !path_exists_no_follow(&parent)
+                && fs::mkdir(&parent) != 0
+            {
+                return None;
+            }
+        }
+        let pending = if directory {
+            None
+        } else {
+            let name = alloc::format!("{path}.lxe-tmp");
+            if path_exists_no_follow(&name) || path_is_symlink(&name) {
+                return None;
+            }
+            let mut output = fs::File::create(&name).ok()?;
+            let temp = Pending(name);
+            let mut remaining = file.size as usize;
+            while remaining != 0 {
+                let bytes = input.take(remaining.min(FILE_SCAN_CHUNK))?;
+                if bytes.is_empty() {
+                    return None;
+                }
+                output.write_all(bytes).ok()?;
+                remaining -= bytes.len();
+            }
+            drop(output);
+            if file_size(&temp.0) != file.size as u32 {
+                return None;
+            }
+            files += 1;
+            Some(temp)
+        };
+        let mode = crate::posix::encode(file.mode as u16, directory);
+        staged.push((path, pending, mode, file.uid as u16, file.gid as u16));
+        Some(())
+    })?;
+    if files == 0 {
+        return None;
+    }
+    let mut manifest = String::new();
+    progress.package_total = staged.len() as u32;
+    let mut written = 0;
+    for (i, (path, pending, mode, uid, gid)) in staged.into_iter().enumerate() {
+        if let Some(temp) = pending {
+            if !replace_with_temp_file(&temp.0, &path) {
+                return None;
+            }
+            append_manifest_path(&mut manifest, &path[rootfs.len() + 1..]);
+            written += 1;
+        }
+        let _ = fs::chmod(&path, mode);
+        if uid != 0 || gid != 0 {
+            let _ = fs::chown(&path, uid, gid);
+        }
+        progress.package_file(i as u32 + 1, written);
+    }
+    Some((files, manifest))
+}
+
 pub(crate) fn install_deb(
     config: &LxeConfig,
     path: &str,
@@ -1607,14 +1724,24 @@ pub(crate) fn install_deb(
         println!("lxe pkg: libzip unavailable");
         return false;
     }
-    let data = match fs::read_to_vec(path) {
-        Ok(d) => d,
-        Err(_) => {
+    let data = match read_package(path) {
+        Some(d) => d,
+        None => {
             progress.finish();
             println!("lxe pkg: cannot read '{}'", path);
             return false;
         }
     };
+    if data.len() > 512 * 1024 * 1024 && ar_entry(&data, "data.tar.xz").is_some() {
+        let name = info.map_or_else(|| deb_basename(path), |i| i.package.as_str());
+        progress.package_start(name, info.map_or("", |i| &i.version), 0);
+        let Some((files, manifest)) = extract_data_package(&data, rootfs, progress) else {
+            progress.finish();
+            println!("lxe pkg: failed to stream large data package '{}'", path);
+            return false;
+        };
+        return finish_package(config, rootfs, info, progress, files, &manifest);
+    }
     let Some(reader) = data_tar_reader(&data, path) else {
         progress.finish();
         println!("lxe pkg: cannot open package data archive: {}", path);
@@ -1713,19 +1840,30 @@ pub(crate) fn install_deb(
         return false;
     }
 
+    finish_package(config, rootfs, info, progress, files, &manifest)
+}
+
+fn finish_package(
+    config: &LxeConfig,
+    rootfs: &str,
+    info: Option<&PackageInfo>,
+    progress: &mut InstallProgress,
+    files: u32,
+    manifest: &str,
+) -> bool {
     if let Some(info) = info {
         if !validate_installed_package(rootfs, info) {
             progress.finish();
             return false;
         }
         if info.package == "ca-certificates"
-            && !crate::rootfs::certificates::bootstrap(rootfs, &manifest)
+            && !crate::rootfs::certificates::bootstrap(rootfs, manifest)
         {
             progress.finish();
             println!("lxe apt: could not generate Debian CA bundle");
             return false;
         }
-        mark_installed(config, info, rootfs, files, &manifest);
+        mark_installed(config, info, rootfs, files, manifest);
         progress.package_done(files);
         if progress.verbose() {
             println!(
@@ -2453,9 +2591,9 @@ fn verify_package_file(info: &PackageInfo, path: &str) -> bool {
         return false;
     }
 
-    let data = match fs::read_to_vec(path) {
-        Ok(data) => data,
-        Err(_) => {
+    let data = match read_package(path) {
+        Some(data) => data,
+        None => {
             println!("lxe apt: cannot read downloaded package '{}'", path);
             return false;
         }
