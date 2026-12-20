@@ -1,13 +1,31 @@
 # Microsoft Office on WXE
 
-The German Microsoft 365 installer copies Word, Excel and PowerPoint
-into the Office application directory in an isolated anyOS guest.
-**Setup reports 100% and the launcher returns zero.** Completion of all
-background work remains unverified. Word displays its frameless blue
-startup window and reports error 6. Excel exits without a workbook.
-PowerPoint displays its splash screen and reports insufficient resources.
-Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
-No document editor has opened yet.
+[Windows compatibility matrix](../app-compatibility.md#windows-apps) · [Reproduce the offline check](#reproduce-the-offline-check)
+
+## Current desktop results
+
+**Word reaches the document window.** The German x64 build displays a blank page,
+the ribbon and the status bar. The Insert tab now lays out multi-line labels
+[around inline icons](../../libs/libwxecore/dwrite_layout.h). In the latest
+[File → Open test](https://github.com/brianmayclone/anyos/issues/1528),
+selecting **Browse** left the window open. The file picker still did not appear.
+[Existing DOCX, RTF and TXT files](https://github.com/brianmayclone/anyos/issues/1202)
+failed to open. Editing and saving a document remain unverified.
+
+[![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
+
+Excel and PowerPoint report resource errors before opening a workbook or
+presentation. Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
+[Teams](https://github.com/brianmayclone/anyos/issues/1407) uses a separate MSIX.
+The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
+starts logging and initializes COM. No Teams window has appeared yet.
+
+## Installation evidence
+
+The German offline installer published the application files. A launcher run
+reached **100%** and returned zero. Completion of all background work and
+license activation remain unverified. The sections below also record earlier
+failures so that individual setup and startup regressions can be reproduced.
 
 | German x64 deployment · 16.0.18025.20140 | Result |
 | --- | --- |
@@ -94,6 +112,8 @@ reports `SL_E_APPLICATION_POLICIES_MISSING`. A successful cache
 update grants no license or activation.
 
 ### Testing Word and Excel separately
+
+The following runs document earlier startup blockers. See the [current desktop results](#current-desktop-results) for the latest application behavior.
 
 The launch tests use a copy of the published files captured before rollback.
 The [package loader](https://github.com/brianmayclone/anyos/issues/621)

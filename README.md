@@ -2,69 +2,84 @@
 
 <img src="assets/images/logo_bw.png" alt="anyOS" width="240">
 
-## anyOS - your choice - your freedom!
+# anyOS - your choice - your freedom!
 
-[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Take the tour](#one-desktop-four-app-formats) · [System MCP](#local-ai-and-system-mcp) · [Performance](#performance) · [Tested apps](docs/app-compatibility.md) · [Documentation](docs/README.md)
+**One desktop for native, Linux, Windows and Android apps.**
+
+[Download anyOS](https://github.com/brianmayclone/anyos/releases/latest) · [Check app compatibility](docs/app-compatibility.md) · [Try it in a VM](#try-anyos) · [Documentation](docs/README.md)
 
 </div>
 
-[![The anyOS desktop with a sunset over the bay, the menu bar and the Dock](assets/screenshots/anyos-desktop.png)](assets/screenshots/anyos-desktop.png)
+[![A match of 0 A.D. running in a Linux window on the anyOS desktop, with the Dock and menu bar visible](assets/screenshots/anyos-0ad-lxe.png)](assets/screenshots/anyos-0ad-lxe.png)
 
-**anyOS is an independent, open-source desktop operating system for x86-64.**
-It has its own kernel, drivers, window compositor and apps, built in Rust and assembly.
-Open a Linux project in Blender, edit code in a native app and run Windows software
-alongside them. When you need a complete guest OS, create a virtual machine in AVM.
+*0 A.D. on Acropolis Bay. The Linux game runs through LXE in an anyOS window.*
 
-This tour shows the development build in virtual machines. Features can arrive on
-`main` before the next release. For a first look, [start in a disposable VM](#try-anyos).
+anyOS is an independent, open-source x86-64 operating system with its own
+kernel, drivers and window compositor. Start a Blender render, read a PDF
+in the Windows edition of SumatraPDF or ask Quick Search to find an important
+email. Selected apps from all four platforms share the same kernel and desktop.
+
+[Explore the desktop](#desktop) · [Create](#create-on-anyos) · [Play](#games) · [Local AI](#local-ai-and-system-mcp) · [Performance](#performance) · [Remote access](#virtual-machines-and-remote-access)
 
 ## One desktop, four app formats
 
-Native apps and selected Linux, Windows and Android apps share the anyOS kernel.
-LXE and WXE translate system calls and provide the libraries and services these
-apps expect. AVM can boot a separate guest kernel from an ISO image.
-
-| Choose | For | How it runs |
+| Platform | Try it on anyOS | How it runs |
 |---|---|---|
-| [Native anyOS](docs/applications.md) | AnyCode Studio, Surf, Assistant | Apps use the anyOS system interfaces and the anyui toolkit. |
-| [LXE](docs/lxe/README.md) · Beta testing | Blender, GIMP, LibreOffice | The Linux Experience Extension loads Linux ELF programs from a Debian environment. |
-| [WXE](docs/wxe/README.md) · Alpha testing | The Windows edition of Mosaic Studio | The Windows Experience Extension loads PE applications and provides Win32 APIs. |
-| [AXE](docs/axe/README.md) · Experimental | Orbit, Unciv, Feudal Tactics | Android Extension Experience opens supported APKs in desktop windows. |
-| [AVM](docs/avm-control-center.md) | An Ubuntu live session | Anywhere Virtual Machine gives the guest its own virtual CPU, memory, disks and display. |
+| [Native anyOS](docs/applications.md) | Browse with Surf, edit code in AnyCode Studio, read mail in anyMail. | Native apps use anyOS services and the anyUI toolkit. |
+| [Linux · LXE](docs/lxe/README.md) · Beta | Edit a Blender scene or reopen a spreadsheet in LibreOffice Calc. | LXE loads Linux ELF programs and provides a Debian environment. |
+| [Windows · WXE](docs/wxe/README.md) · Alpha | Read a PDF in SumatraPDF or join an offline Xonotic match. | WXE loads Windows PE programs and implements Win32 APIs. |
+| [Android · AXE](docs/axe/README.md) · Experimental | Play a turn of Feudal Tactics or explore a dungeon. | AXE opens supported APKs in desktop windows using app-specific runtime profiles. |
+
+**[Find your software in the compatibility matrix →](docs/app-compatibility.md)**
+
+Check installation and usability independently for [Linux](docs/app-compatibility.md#linux-apps),
+[Windows](docs/app-compatibility.md#windows-apps) and [Android](docs/app-compatibility.md#android-apps).
+
+The screenshots and measurements here come from development builds in VMs.
+Release images may have different capabilities.
 
 ## Desktop
 
-Choose a portrait at sign-in, arrange documents on the desktop and place the
-Dock where you want it. Each account keeps its own layout. Preview a display
-mode in Settings before you commit to it. The desktop has been
-[tested at 4K with 200% scaling](tests/graphics/README.md) in KVM.
+Open the **App Store** from the Dock. Choose **Get** on a Linux app and the
+Store offers to prepare LXE if needed. Installed desktop apps appear in
+[Finder → Applications](assets/screenshots/anyos-lxe-applications.png).
+To run a Windows program, [double-click its EXE](docs/wxe/README.md#running-a-program). For supported MSI packages,
+Finder lets you review the destination and file count before installing.
 
-| Personal profiles | Dock settings |
+| Discover in the App Store | Visual Studio Code running through LXE |
 |:---:|:---:|
-| [![Sign-in screen with three account portraits](assets/screenshots/anyos-login.png)](assets/screenshots/anyos-login.png) | [![Adjust the Dock position, size and auto-hide behavior](assets/screenshots/anyos-dock-settings.png)](assets/screenshots/anyos-dock-settings.png) |
+| [![Discover in the App Store](assets/screenshots/anyos-store-vscode.png)](assets/screenshots/anyos-store-vscode.png) | [![Visual Studio Code running through LXE](assets/screenshots/anyos-vscode-lxe.png)](assets/screenshots/anyos-vscode-lxe.png) |
 
-### Play Orbit on the desktop
+Each account keeps its own desktop layout. [Move or resize the Dock](assets/screenshots/anyos-dock-settings.png)
+and preview display changes before applying them. The desktop has been
+[tested at 4K with 200% scaling](tests/graphics/README.md).
 
-Run `axe play` in Terminal and click the moving planet to score. Switch to
-another window and return through the Dock. For a longer session, explore
-the Android section in the App Store. [AXE](docs/axe/README.md) has also run
-the Feudal Tactics tutorial and the opening of Shattered Pixel Dungeon.
-Game progress may disappear when you quit.
+[AnyCode Studio](assets/screenshots/anyos-studio.png) brings project search, Quick Open
+and Git into one native editor. [Visual Studio Code](docs/lxe/vendor-desktops.md)
+is also available in Discover. The Linux edition saved and reopened a Python
+file with syntax highlighting intact.
 
-[![Orbit running in an anyOS window over the App Store](assets/screenshots/anyos-axe-orbit.png)](assets/screenshots/anyos-axe-orbit.png)
+### A closer look at your hardware
 
-### From the App Store to Finder
+Open [Device Manager](docs/device-manager.md) to search by hardware ID,
+check which driver is bound and see where a driver is missing. In
+[Settings → Devices → Printers](docs/printing.md), choose a nearby printer
+and let anyOS check whether it accepts PDF or PostScript.
 
-Search native packages and Debian apps together. Choose **Get** and the
-[App Store](docs/app-store.md) offers to set up the Linux environment if needed.
-Follow the download and unpacking progress at the bottom of the window.
-Open your new desktop app from **Applications**, alongside the apps that shipped with anyOS.
-
-| Discover apps | Follow an installation |
+| Device Manager showing the display adapter | Activity Monitor tracking system load |
 |:---:|:---:|
-| [![Featured titles and categories in the App Store](assets/screenshots/anyos-store-discover.png)](assets/screenshots/anyos-store-discover.png) | [![The Store downloading packages for feh with the progress bar at 19 percent](assets/screenshots/anyos-store-progress.png)](assets/screenshots/anyos-store-progress.png) |
+| [![Device Manager showing the display adapter](assets/screenshots/anyos-device-manager.png)](assets/screenshots/anyos-device-manager.png) | [![Activity Monitor tracking system load](assets/screenshots/anyos-activity.png)](assets/screenshots/anyos-activity.png) |
 
-[See Blender and Audacity in Finder](assets/screenshots/anyos-lxe-applications.png) · [How the Store labels compatibility](docs/app-store.md#installing-software)
+### Surf, the native browser
+
+Surf runs its own [JavaScript engine](docs/libjs-api.md) and [web renderer](docs/libwebview-api.md).
+On BILD and SPIEGEL,
+you can open privacy settings, scroll through purposes and return to the
+notice. On 20 Minuten, the action buttons stay visible as the list scrolls.
+On [YouTube](https://github.com/brianmayclone/anyos/issues/771), **More options**
+opens the personalization settings. Video playback remains under test.
+
+[Compare Surf with Chrome](tests/browser/live-sites.md) · [Follow browser development](https://github.com/brianmayclone/anyos/issues/79)
 
 ## Create on anyOS
 
@@ -79,22 +94,10 @@ below was rendered in Cycles on the virtual machine’s CPU. You can
 |:---:|:---:|
 | [![The Blender viewport after scaling the cube and rotating the view](assets/screenshots/anyos-blender-lxe.png)](assets/screenshots/anyos-blender-lxe.png) | [![Close-up of the blue anyOS key on a keyboard rendered with Cycles](assets/screenshots/anyos-blender-cycles.png)](assets/screenshots/anyos-blender-cycles.png) |
 
-Edit an image in [GIMP](assets/screenshots/anyos-gimp-lxe.png), trim a WAV in
+Open an image in [GIMP](assets/screenshots/anyos-gimp-lxe.png), trim a WAV in
 [Audacity](assets/screenshots/anyos-audacity-lxe.png) or write a document in
 [LibreOffice](assets/screenshots/anyos-writer-lxe.png). These Linux apps install
-separately. The [compatibility guide](docs/lxe/cli.md) covers tested workflows and limitations.
-
-### Visual Studio Code on anyOS
-
-Find **Visual Studio Code** next to Blender in the App Store’s Discover
-view. The [Microsoft Linux package](docs/lxe/vendor-desktops.md) runs
-through LXE and appears in Finder’s Applications folder. In version
-1.151.0, we saved a Python file, closed its tab and reopened it with
-syntax highlighting intact.
-
-| Featured in the App Store | Editing in Visual Studio Code |
-|:---:|:---:|
-| [![Discover featuring Blender and Visual Studio Code](assets/screenshots/anyos-store-vscode.png)](assets/screenshots/anyos-store-vscode.png) | [![VS Code with a line of Python in a new tab on the anyOS desktop](assets/screenshots/anyos-vscode-lxe.png)](assets/screenshots/anyos-vscode-lxe.png) |
+separately. The [Linux app guide](docs/lxe/cli.md) covers installation and launch options.
 
 ### DaVinci Resolve on anyOS
 
@@ -112,25 +115,35 @@ database retained the timeline after Resolve closed.
 Resolve still stops while [rendering the first frame](https://github.com/brianmayclone/anyos/issues/596).
 Playback and export remain unverified.
 
-### A pixel editor in two editions
+### One project, two editions
 
-The Linux and Windows builds of [Mosaic Studio](examples/compat/mosaic/) use
-different system interfaces to draw the same sunset. Both builds can edit
-the canvas and save the image. Select either capture to see the full desktop.
+The [Mosaic Studio sample](examples/compat/mosaic/) builds for both Linux
+and Windows. Both versions edited and saved the same pixel-art scene.
 
-| Linux on LXE | Windows on WXE |
+| Linux executable · LXE | Windows executable · WXE |
 |:---:|:---:|
-| [![Linux edition of Mosaic Studio editing a pixel-art sunset](assets/screenshots/anyos-mosaic-linux.png)](assets/screenshots/anyos-mosaic-linux.png) | [![Windows edition of Mosaic Studio editing the same scene](assets/screenshots/anyos-mosaic-windows.png)](assets/screenshots/anyos-mosaic-windows.png) |
+| [![Mosaic Studio for Linux](assets/screenshots/anyos-mosaic-linux.png)](assets/screenshots/anyos-mosaic-linux.png) | [![Mosaic Studio for Windows](assets/screenshots/anyos-mosaic-windows.png)](assets/screenshots/anyos-mosaic-windows.png) |
 
-## Built into the desktop
+## Games
 
-**AnyCode Studio** opens a project folder and puts Quick Open, search and
-Git tools next to your editor. **Activity Monitor** shows how CPU, memory,
-disk and network use change as you work. Pause the graphs to inspect a spike.
+**0 A.D.** runs in both its [Linux](https://github.com/brianmayclone/anyos/issues/1185)
+and [Windows](https://github.com/brianmayclone/anyos/issues/1186) editions.
+In the Windows test we selected the civic centre, trained a worker and
+switched between fullscreen and windowed play. The game used the optional
+[VirGL graphics provider](docs/wxe/ui.md#verification).
 
-| AnyCode Studio | Activity Monitor |
+**Xonotic** ran an [offline match with stereo sound](https://github.com/brianmayclone/anyos/issues/1453)
+through WXE. In the [Android section of the Store](docs/axe/README.md#play-the-f-droid-games),
+choose **Unciv** and select **Quickstart** to generate a world. The tested
+Android games discard saves on exit. To try the bundled [Orbit sample](assets/screenshots/anyos-axe-orbit.png),
+run `axe play` and click the moving planet.
+
+| Xonotic · Windows edition on WXE | Unciv · Android edition on AXE |
 |:---:|:---:|
-| [![Editing a JavaScript color palette in AnyCode Studio](assets/screenshots/anyos-studio.png)](assets/screenshots/anyos-studio.png) | [![CPU, memory, disk and network graphs in Activity Monitor](assets/screenshots/anyos-activity.png)](assets/screenshots/anyos-activity.png) |
+| [![Xonotic · Windows edition on WXE](assets/screenshots/anyos-xonotic-wxe.png)](assets/screenshots/anyos-xonotic-wxe.png) | [![Unciv · Android edition on AXE](assets/screenshots/anyos-unciv-axe.png)](assets/screenshots/anyos-unciv-axe.png) |
+
+Linux and Windows apps can also [play audio together](tests/audio/README.md).
+The test captured both applications in one stereo output stream.
 
 ## Local AI and System MCP
 
@@ -168,8 +181,8 @@ The desktop routes requests through **System MCP** (Model Context Protocol).
 Apps register the tools they provide. Built-in read-only views report which
 apps are running and expose selected controls for the current user. When you select a message, the system
 starts the anyMail service on demand and asks it to open that message.
-The local model picks a sentence from each preview. Message text cannot
-issue commands.
+The local model picks a sentence from each preview. The runner treats
+message text as data.
 
 **LibInfer** runs Qwen2.5 0.5B Instruct on the device. Automatic loading
 requires 1,536 MiB of free memory. You can turn it off in **Settings →
@@ -194,6 +207,12 @@ Both use the anyOS graphics stack to access a shared GPU through VirGL.
 | **34.35 tokens/s** with GPU and CPU, **8.85 tokens/s** on CPU alone | [Qwen2.5-Coder 1.5B Q8_0](docs/ai-inferenz.md#wiederholte-anfragen-auf-der-rtx-5090), three warm responses of 24 tokens each, including prompt processing | GeForce RTX 5090, VirGL, KVM, 4 vCPUs, 8 GiB RAM |
 
 The model produced identical responses on both paths. Cold starts vary by prompt.
+
+A separate
+[Windows graphics test](docs/wxe/ui.md#verification) compared the same
+0 A.D. scene at 1600 × 1200. The game counter averaged **39.91 FPS** with
+VirGL on an RTX 5090 and **4.00 FPS** with llvmpipe. A later VirGL run
+averaged 29.18 FPS. These counters measure the game engine.
 These measurements cover virtual machines with shared host graphics. See the
 [physical GPU guide](docs/gpu-initialisierung.md) for the current state of AMD
 and NVIDIA drivers on bare metal.
@@ -233,26 +252,25 @@ for a private destination. Guest mounts are visible to all local accounts.
 
 ## App compatibility
 
-[**Browse the tested app list**](docs/app-compatibility.md) to see which
-workflows succeeded, which apps opened and where testing stopped.
-Results are specific to the edition and build tested.
+[**Browse all software tests →**](docs/app-compatibility.md)
 
-| Platform | Try it | Current limits |
+| In development | Latest verified milestone | Still open |
 |---|---|---|
-| [Linux](docs/app-compatibility.md#linux-apps) | Edit and reopen a spreadsheet in LibreOffice Calc or render a scene in Blender. | DaVinci Resolve reached the editor. A complete editing and export workflow is still open. |
-| [Windows](docs/app-compatibility.md#windows-apps) | Page through a PDF in SumatraPDF or extract an archive with 7-Zip. | [Microsoft Office](docs/wxe/office.md) reports 100% setup progress, but a worker still exits and no editor has opened. |
-| [Android](docs/app-compatibility.md#android-apps) | Recruit a unit in Feudal Tactics or try Orbit offline. | Only supported release profiles can launch. Use synthetic data for authenticator tests. |
-
-Windows and Linux audio can play together. A [shared playback test](tests/audio/README.md)
-recorded both applications in one AC97 output stream.
+| [Microsoft Word](docs/wxe/office.md) | The document window, ribbon and [File → Open](assets/screenshots/anyos-word-open-wxe.png) appear. | Existing documents fail to open. |
+| [Microsoft Teams for Windows](https://github.com/brianmayclone/anyos/issues/1407) | The extracted client starts logging and initializes COM. | The client has yet to display its first window. |
+| [X-Plane 12](https://github.com/brianmayclone/anyos/issues/1461) | The installer detects the RTX 5090 through a test build of the [Vulkan driver](https://github.com/brianmayclone/anyos/issues/1514). | Device profile checks still block installation. |
 
 ## Try anyOS
 
-1. Download the [latest x86-64 release](https://github.com/brianmayclone/anyos/releases/latest).
-2. For a quick preview, decompress a disk image with Zstandard and attach it to a disposable VM with matching UEFI or BIOS firmware. **The demo administrator has no password. Keep the VM isolated.**
-3. For a fresh installation, boot the installer ISO in legacy BIOS mode, select an empty virtual disk and configure your own administrator account.
+1. Download an [x86-64 release](https://github.com/brianmayclone/anyos/releases/latest) and create a disposable VM. For a disk image, decompress it with Zstandard and select the matching UEFI or BIOS firmware. **The demo administrator has no password. Keep the VM isolated.**
+2. For a fresh installation, boot the installer ISO with an empty virtual disk. Choose the language and keyboard layout, review the target and create your own administrator account. Remove the ISO before rebooting.
+3. Open the App Store from the Dock or press **Alt+R** and type **Terminal**. Check [app compatibility](docs/app-compatibility.md) before installing third-party software.
 
-[Installation screen](assets/screenshots/anyos-install.png) · [System updates](docs/system-updates.md) · [Notebook hardware](docs/notebook-hardware.md)
+The [offline installer tests](https://github.com/brianmayclone/anyos/issues/1221)
+reached the desktop after reboot under both UEFI and legacy BIOS. The tested
+media prepared LXE and WXE and checked the AXE runtime without a network connection.
+
+[Installation screen](assets/screenshots/anyos-installer-welcome.png) · [System updates](docs/system-updates.md) · [Notebook hardware](docs/notebook-hardware.md)
 
 ## Build and boot
 
