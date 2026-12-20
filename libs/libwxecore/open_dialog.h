@@ -30,6 +30,7 @@ typedef struct {
     ShellItem *result;
 } OpenDialog;
 static const void *const open_factory_vt[5], *const open_dialog_vt[29];
+static const void *const open_array_vt[10];
 
 static uint32_t open_add(OpenDialog *d) {
     return __atomic_add_fetch(&d->refs, 1, __ATOMIC_RELAXED);
@@ -52,10 +53,13 @@ static uint32_t open_query(OpenDialog *d, const Guid *iid, void **out) {
                                  0x85,0xf1,0xe4,0x07,0x5d,0x13,0x5f,0xc8}};
     static const Guid open = {{0x88,0x72,0x7c,0xd5,0xad,0xd4,0x68,0x47,
                                0xbe,0x02,0x9d,0x96,0x95,0x32,0xd9,0x60}};
+    static const Guid array = {{0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
+                                0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b}};
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid) return INVALID_ARG;
     int supported = d->vt == open_factory_vt ? equal_id(iid, &factory) :
+        d->vt == open_array_vt ? equal_id(iid, &array) :
         equal_id(iid, &modal) || equal_id(iid, &dialog) || equal_id(iid, &open);
     if (!supported && !equal_id(iid, &unknown)) return 0x80004002u;
     *out = d;
@@ -166,6 +170,40 @@ static uint32_t open_no_array(OpenDialog *d, void **out) {
     *out = NULL;
     return NOT_IMPL;
 }
+// A successful single selection is also available through GetResults.
+// Retain the selected item independently of subsequent Show calls.
+static uint32_t open_results(OpenDialog *d, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!d->result) return 0x8000ffffu;
+    OpenDialog *snapshot = malloc(sizeof *snapshot);
+    if (!snapshot) return 0x8007000eu;
+    desktop_add(d->result);
+    *snapshot = (OpenDialog){.vt = open_array_vt, .refs = 1, .result = d->result};
+    *out = snapshot;
+    return 0;
+}
+static uint32_t array_attrs(OpenDialog *d, uint32_t flags, uint32_t mask, uint32_t *out) {
+    if (!out) return BAD_PTR;
+    *out = 0;
+    if (!(flags & 3) || flags & ~0x4003u) return INVALID_ARG;
+    return item_flags(d->result, mask, out);
+}
+static uint32_t array_count(OpenDialog *d, uint32_t *out) {
+    (void)d;
+    if (!out) return BAD_PTR;
+    *out = 1;
+    return 0;
+}
+static uint32_t array_item(OpenDialog *d, uint32_t index, ShellItem **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    return index ? INVALID_ARG : open_result(d, out);
+}
+static const void *const open_array_vt[10] = {
+    open_query, open_add, open_release, open_unsupported, open_unsupported,
+    open_unsupported, array_attrs, array_count, array_item, open_no_array
+};
 static const void *const open_factory_vt[5] = {
     open_query, open_add, open_release, open_create, open_lock
 };
@@ -180,5 +218,5 @@ static const void *const open_dialog_vt[29] = {
     open_result,
     open_unsupported, open_unsupported, open_unsupported, // places, extension, Close
     open_unsupported, open_unsupported, open_unsupported, // persisted state, filter
-    open_no_array, open_no_array
+    open_results, open_no_array
 };

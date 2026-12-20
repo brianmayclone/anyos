@@ -24,7 +24,18 @@ typedef struct {
     U (*options)(void *, U *);
     void *unused[9];
     U (*result)(void *, void **);
+    void *state[6];
+    U (*results)(void *, void **);
 } OpenDialog;
+typedef struct {
+    U (*query)(void *, const B *, void **);
+    void *add;
+    U (*release)(void *);
+    void *unused[3];
+    U (*attributes)(void *, U, U, U *);
+    U (*count)(void *, U *);
+    U (*at)(void *, U, void **);
+} ItemArray;
 typedef struct {
     void *unknown[2];
     U (*release)(void *);
@@ -41,6 +52,7 @@ static void check_open(H owner) {
                                0x85,0xf1,0xe4,0x07,0x5d,0x13,0x5f,0xc8};
     static const W *const types[] = {L"All", L"*.*", L"Text", L"*.txt"};
     OpenDialog **d, **base;
+    ItemArray **array, **again;
     Item **selected, **parent;
     U flags, index;
     if (CoInitializeEx(0, 2) > 1 || CoCreateInstance(cls, 0, 1, open, (void **)&d)) ExitProcess(11);
@@ -50,10 +62,22 @@ static void check_open(H owner) {
         (*d)->set_options(d, flags | 0x40) || (*d)->types(d, 2, types) ||
         (*d)->set_index(d, 1)) ExitProcess(13);
     if ((*d)->show(d, owner) != 0x800704c7 ||
-        !(*d)->result(d, (void **)&selected) || selected) ExitProcess(14);
+        !(*d)->result(d, (void **)&selected) || selected ||
+        !(*d)->results(d, (void **)&array) || array) ExitProcess(14);
     if ((*d)->show(d, owner) || (*d)->result(d, (void **)&selected) ||
         (*d)->index(d, &index) || index != 2) ExitProcess(15);
+    static const B array_iid[] = {0x6d,0xa7,0x3e,0xb6,0x85,0x1f,0x6f,0x45,
+                                  0xa1,0x9c,0x48,0x15,0x9e,0xfa,0x85,0x8b};
+    if ((*d)->results(d, (void **)&array) || !array) ExitProcess(21);
+    (*selected)->release(selected);
     (*d)->release(d);
+    if ((*array)->query(array, array_iid, (void **)&again) || again != array ||
+        (*again)->release(again) != 1 || (*array)->count(array, &index) || index != 1 ||
+        (*array)->attributes(array, 1, 0x40000000, &flags) || flags != 0x40000000)
+        ExitProcess(22);
+    if (!(*array)->at(array, 1, (void **)&selected) || selected ||
+        (*array)->at(array, 0, (void **)&selected) || (*array)->release(array))
+        ExitProcess(23);
     W *path;
     if ((*selected)->name(selected, 0x80058000, &path) ||
         (*selected)->parent(selected, (void **)&parent)) ExitProcess(16);
