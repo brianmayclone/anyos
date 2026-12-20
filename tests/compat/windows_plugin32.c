@@ -15,6 +15,38 @@ API void *GetProcAddress(U, const char *);
 API U GetLastError(void);
 API __declspec(noreturn) void ExitProcess(U);
 
+API U CreateThread(void *, U, U (__stdcall *)(void *), void *, U, U *);
+API U CreateEventW(void *, int, int, void *);
+API U WaitForSingleObject(U, U);
+API int SetEvent(U);
+API int CloseHandle(U);
+API int DisableThreadLibraryCalls(U);
+static U gate, ready;
+static U (__stdcall *read_tls)(void);
+static U __stdcall worker(void *arg) {
+    if (!SetEvent(ready)) ExitProcess(16);
+    if (WaitForSingleObject(gate, 4000) || read_tls() != (U)arg || read_tls() != 0)
+        ExitProcess(10);
+    return 0;
+}
+static void check_tls(void) {
+    gate = CreateEventW(0, 1, 0, 0);
+    ready = CreateEventW(0, 0, 0, 0);
+    U old = CreateThread(0, 0, worker, (void *)41, 0, 0);
+    if (!gate || !old || !ready || WaitForSingleObject(ready, 4000))
+        ExitProcess(11);
+    U plugin = LoadLibraryW(L"C:\\static32.dll");
+    if (!plugin || DisableThreadLibraryCalls(plugin))
+        ExitProcess(12);
+    read_tls = GetProcAddress(plugin, "Attached");
+    if (!read_tls || read_tls() != 42 || !SetEvent(gate))
+        ExitProcess(13);
+    U next = CreateThread(0, 0, worker, (void *)43, 0, 0);
+    if (!next || WaitForSingleObject(old, 4000) || WaitForSingleObject(next, 4000) || read_tls() != 0)
+        ExitProcess(14);
+    if (!CloseHandle(ready) || !CloseHandle(gate) || !CloseHandle(old) || !CloseHandle(next))
+        ExitProcess(15);
+}
 void mainCRTStartup(void) {
     if (GetModuleHandleW(L"plugin32.dll")) ExitProcess(1);
     U h = LoadLibraryExW(L"C:\\plugin32.dll", 0, 8);
@@ -28,7 +60,38 @@ void mainCRTStartup(void) {
         ExitProcess(7);
     if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114 ||
         GetModuleHandleW(L"reject32.dll")) ExitProcess(5);
+    check_tls();
     ExitProcess(FreeLibrary(h) ? 0 : 6);
+}
+#elif defined(STATIC)
+static volatile U slot = UINT32_MAX;
+static const U seed = 41;
+static U *data(void) {
+    U **slots;
+    __asm__ volatile("movl %%fs:0x2c,%0" : "=r"(slots));
+    return slots[slot];
+}
+static void __stdcall attach(void *base, U reason, void *reserved) {
+    (void)base; (void)reserved;
+    if ((reason == 1 || reason == 2) && slot && slot < 1024 && data()[0] == seed && !data()[1])
+        data()[0] += reason;
+}
+typedef void (__stdcall *Callback)(void *, U, void *);
+static const Callback callbacks[] = {attach, 0};
+const struct {
+    const U *start, *end;
+    volatile U *index;
+    const Callback *callbacks;
+    U zero_fill, flags;
+} _tls_used = {&seed, &seed + 1, &slot, callbacks, sizeof(U), 0};
+int __stdcall DllMain(U module, U reason, void *reserved) {
+    (void)module; (void)reserved;
+    return reason != 1 || (slot && slot < 1024 && data()[0] == 42);
+}
+U __stdcall Attached(void) {
+    U value = data()[0];
+    data()[0] = 0;
+    return value;
 }
 #else
 static U owner;

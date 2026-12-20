@@ -28,7 +28,7 @@ mod threads;
 #[cfg(target_arch = "x86_64")]
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use threads::{register_module, register_plugin, ThreadModule, NORMAL_PRIORITY};
+pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
 pub(crate) mod registry;
 #[cfg(target_arch = "x86_64")]
 mod appv;
@@ -1577,7 +1577,7 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
             return base;
         }
         let search_parent = wide && flags as u32 == 0xb00;
-        if let Some(base) = load_plugin(&name, callback, search_parent) {
+        if let Some(base) = load_plugin(&name, callback, search_parent, flags) {
             return base;
         }
     }
@@ -1595,7 +1595,7 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64, search_parent: bool) -> Option<u64> {
+fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
     }
@@ -1630,17 +1630,19 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool) -> Option<u64> {
         process.pe32_imports.clone().map(|imports| {
             let end = process.modules.iter().filter(|m| m.base < 0x6100_0000)
                 .map(|m| m.base + u64::from(m.size)).max().unwrap_or(0);
-            (imports, end)
+            (imports, end, process.modules.len() as u32)
         })
     };
-    if let Some((mut imports, end)) = pe32 {
+    if let Some((mut imports, end, slot)) = pe32 {
         // PE32 system imports are supplied by the already mapped runtime.
         // Dynamic plug-ins must name an explicit application file on drive C.
         if !path.starts_with("/System/var/wxe/drive_c/") || !dll.ends_with(".dll")
             || !name.contains(['/', '\\']) {
             return None;
         }
-        let (module, entry) = crate::task::loader::load_windows_plugin32(&path, end, &mut imports)
+        let (module, entry) = crate::task::loader::load_windows_plugin32(
+            &path, end, &mut imports, slot, records, callback.checked_add(8)?,
+        )
             .map_err(|err| crate::serial_verbose_println!("wxe pe32: LoadLibrary failed ({})", err))
             .ok()?;
         let base = module.base;
