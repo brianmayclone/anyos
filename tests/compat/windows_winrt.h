@@ -94,6 +94,15 @@ static int test_winrt(void) {
     RESOLVE(base, void, RoUninitialize, (void));
     RESOLVE(base, unsigned, RoActivateInstance, (void *, void **));
     RESOLVE(base, unsigned, RoGetActivationFactory, (void *, const void *, void **));
+    uintptr_t errors = LoadLibraryA("api-ms-win-core-winrt-error-l1-1-0.dll");
+    if (!errors) return 3410;
+    RESOLVE(errors, int, RoOriginateErrorW, (unsigned, unsigned, const Unit *));
+    RESOLVE(errors, int, RoOriginateError, (unsigned, Header *));
+    RESOLVE(errors, int, RoTransformError, (unsigned, unsigned, Header *));
+    RESOLVE(errors, unsigned, GetRestrictedErrorInfo, (void **));
+    RESOLVE(combase, unsigned, SetRestrictedErrorInfo, (void *));
+    RESOLVE(LoadLibraryA("oleaut32.dll"), void, SysFreeString, (Unit *));
+    if (!GetProcAddress(errors, "RoFailFastWithErrorContext")) return 3411;
 #undef RESOLVE
 
     Unit text[4] = {'x', 0, 'y', 0};
@@ -130,6 +139,35 @@ static int test_winrt(void) {
     typedef unsigned (*Release)(void *);
     if ((*(Release **)factory)[2](factory) || (*(Release **)manager)[2](manager))
         return 242;
+    {
+        typedef unsigned (*Details)(void *, Unit **, unsigned *, Unit **, Unit **);
+        typedef unsigned (*QueryError)(void *, const void *, void **);
+        static const unsigned normal[] = {0x1cf2b120, 0x101b547d, 0x0008658e, 0x19d12b2b};
+        void *info, *other;
+        Unit *desc, *message, *sid;
+        unsigned code;
+        Header converted = {1, 4, {0, 0}, L"info"};
+        if (RoOriginateErrorW(0, 4, L"test") ||
+            !RoOriginateErrorW(0x80004005, 2, L"test") ||
+            GetRestrictedErrorInfo(&info) || !info ||
+            GetRestrictedErrorInfo(&other) != 1 || other ||
+            (*(QueryError **)info)[0](info, normal, &other) ||
+            (*(Release **)other)[2](other) != 1 ||
+            (*(Details **)info)[3](info, &desc, &code, &message, &sid) ||
+            code != 0x80004005 || !message || message[0] != 't' || message[1] != 'e' ||
+            message[2] || SetRestrictedErrorInfo(info) || (*(Release **)info)[2](info) != 1)
+            return 3412;
+        SysFreeString(desc); SysFreeString(message); SysFreeString(sid);
+        if (RoTransformError(0x80004005, 0x80004005, &converted) ||
+            !RoTransformError(0x80004005, 0x80070057, &converted) ||
+            GetRestrictedErrorInfo(&info) || !info ||
+            (*(Details **)info)[3](info, &desc, &code, &message, &sid) ||
+            code != 0x80070057 || !message || message[0] != 'i' || message[3] != 'o' ||
+            message[4] || (*(Release **)info)[2](info) ||
+            !RoOriginateError(0x80070057, &converted) || SetRestrictedErrorInfo(NULL) ||
+            GetRestrictedErrorInfo(&info) != 1 || info) return 3413;
+        SysFreeString(desc); SysFreeString(message); SysFreeString(sid);
+    }
     Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
     static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
     typedef unsigned (*Property)(void *, void **);

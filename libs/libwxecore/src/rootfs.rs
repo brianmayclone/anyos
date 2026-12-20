@@ -41,6 +41,7 @@ userenv.dll
 api-ms-win-core-path-l1-1-0.dll
 combase.dll
 api-ms-win-core-winrt-l1-1-0.dll
+api-ms-win-core-winrt-error-l1-1-0.dll
 api-ms-win-core-winrt-string-l1-1-0.dll
 api-ms-win-appmodel-runtime-l1-1-0.dll
 user32.dll
@@ -225,6 +226,18 @@ userenv.dll!GetProfileType=forward:wxegdi.dll!GetProfileType
 userenv.dll!ExpandEnvironmentStringsForUserW=forward:wxegdi.dll!ExpandEnvironmentStringsForUserW
 userenv.dll!GetUserProfileDirectoryW=forward:wxegdi.dll!GetUserProfileDirectoryW
 api-ms-win-core-path-l1-1-0.dll!PathCchCanonicalize=forward:wxegdi.dll!PathCchCanonicalize
+api-ms-win-core-winrt-error-l1-1-0.dll!GetRestrictedErrorInfo=forward:wxegdi.dll!GetRestrictedErrorInfo
+api-ms-win-core-winrt-error-l1-1-0.dll!SetRestrictedErrorInfo=forward:wxegdi.dll!SetRestrictedErrorInfo
+api-ms-win-core-winrt-error-l1-1-0.dll!RoOriginateErrorW=forward:wxegdi.dll!RoOriginateErrorW
+api-ms-win-core-winrt-error-l1-1-0.dll!RoOriginateError=forward:wxegdi.dll!RoOriginateError
+api-ms-win-core-winrt-error-l1-1-0.dll!RoTransformError=forward:wxegdi.dll!RoTransformError
+api-ms-win-core-winrt-error-l1-1-0.dll!RoFailFastWithErrorContext=forward:wxegdi.dll!RoFailFastWithErrorContext
+combase.dll!GetRestrictedErrorInfo=forward:wxegdi.dll!GetRestrictedErrorInfo
+combase.dll!SetRestrictedErrorInfo=forward:wxegdi.dll!SetRestrictedErrorInfo
+combase.dll!RoOriginateErrorW=forward:wxegdi.dll!RoOriginateErrorW
+combase.dll!RoOriginateError=forward:wxegdi.dll!RoOriginateError
+combase.dll!RoTransformError=forward:wxegdi.dll!RoTransformError
+combase.dll!RoFailFastWithErrorContext=forward:wxegdi.dll!RoFailFastWithErrorContext
 api-ms-win-core-winrt-l1-1-0.dll!RoInitialize=forward:wxegdi.dll!RoInitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoUninitialize=forward:wxegdi.dll!RoUninitialize
 api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory=forward:wxegdi.dll!RoGetActivationFactory
@@ -3156,6 +3169,7 @@ const BASE_DLLS: &[&str] = &[
     "oleaut32.dll",
     "combase.dll",
     "api-ms-win-core-winrt-l1-1-0.dll",
+    "api-ms-win-core-winrt-error-l1-1-0.dll",
     "api-ms-win-core-winrt-string-l1-1-0.dll",
     "api-ms-win-appmodel-runtime-l1-1-0.dll",
     "user32.dll",

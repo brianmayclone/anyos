@@ -162,3 +162,7 @@ u32 WIN(RoGetActivationFactory, 12) RoGetActivationFactory(const String *id, con
 u32 WIN(RoActivateInstance, 8) RoActivateInstance(const String *id, void **out) {
     return activation(id, NULL, out);
 }
+
+#ifdef _WIN64
+#include "ro_error.h"
+#endif
