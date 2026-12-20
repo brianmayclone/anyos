@@ -164,6 +164,7 @@ EXPORT Unit RtlUpcaseUnicodeChar(Unit c) { return wxe_uppercase(c); }
 #endif
 
 enum { LESS = 1, EQUAL = 2, GREATER = 3 };
+enum { IGNORE_CASE = 1 };
 enum { INVALID_PARAMETER = 87, INVALID_FLAGS = 1004 };
 
 // Negative counts use the terminating NUL. For counted strings an embedded
@@ -207,7 +208,7 @@ API(CompareStringOrdinal, 20) int CompareStringOrdinal(const Unit *a, int na, co
 API(CompareStringEx, 36) int CompareStringEx(const Unit *locale, unsigned flags, const Unit *a, int na,
                            const Unit *b, int nb, const void *version,
                            const void *reserved, intptr_t param) {
-    enum { IGNORE_CASE = 1, STRING_SORT = 0x1000 };
+    enum { STRING_SORT = 0x1000 };
     if (version || reserved || param ||
         (locale && *locale && CompareStringOrdinal(locale, -1, L"en-US", -1, 1) != EQUAL &&
          CompareStringOrdinal(locale, -1, L"!x-sys-default-locale", -1, 1) != EQUAL)) {
@@ -270,9 +271,23 @@ API(CompareStringA, 24) int
 
 // lstrcmp variants return the sign of the locale comparison rather
 // than the CSTR_* constants exposed by CompareString.
-API(lstrcmpiW, 8) int lstrcmpiW(const Unit *a, const Unit *b) {
-    return CompareStringW(0x400, 1, a, -1, b, -1) - EQUAL;
+static int compare_wide(const Unit *a, const Unit *b, unsigned flags) {
+    // The lstrcmp family accepts absent strings and orders them before
+    // even an empty string. CompareStringW itself rejects null buffers.
+    if (!a || !b) return (a != NULL) - (b != NULL);
+    return CompareStringW(0x400, flags, a, -1, b, -1) - EQUAL;
 }
+API(lstrcmpW, 8) int lstrcmpW(const Unit *a, const Unit *b) {
+    return compare_wide(a, b, 0);
+}
+API(lstrcmpiW, 8) int lstrcmpiW(const Unit *a, const Unit *b) {
+    return compare_wide(a, b, IGNORE_CASE);
+}
+#ifdef _M_IX86
+API(StrCmpIW, 8) int StrCmpIW(const Unit *a, const Unit *b) {
+    return lstrcmpiW(a, b);
+}
+#endif
 API(lstrcmpiA, 8) int lstrcmpiA(const char *a, const char *b) {
     return CompareStringA(0x400, 1, a, -1, b, -1) - EQUAL;
 }

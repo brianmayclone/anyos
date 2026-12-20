@@ -88,6 +88,9 @@ static int publish_once(HANDLE *control, HANDLE value, HANDLE *context) {
 }
 
 void mainCRTStartup(void) {
+  int (*cmp)(const Unit *, const Unit *) = GetProcAddress(LoadLibraryA("kernel32.dll"), "lstrcmpW");
+  if (!cmp || cmp(NULL, NULL) || cmp(NULL, L"") >= 0 || cmp(L"", NULL) <= 0 ||
+      cmp(L"ab", L"abc") >= 0 || cmp(L"Z", L"a") <= 0 || cmp(L"é", L"é")) ExitProcess(3550);
   if (!test_session_keys()) ExitProcess(2337);
   const Unit *mode = _get_wide_winmain_command_line();
   if (mode && mode[0] == 'M' && mode[1] == ':')

@@ -1714,7 +1714,6 @@ u16 WIN(QueryDepthSList, 4) QueryDepthSList(const uint64_t *head) {
     return (u16)(__atomic_load_n(head, __ATOMIC_ACQUIRE) >> 32);
 }
 
-extern int wcsncmp(const u16 *, const u16 *, size_t);
 CRT int strncmp(const char *a, const char *b, size_t n) {
     while (n && *a && *a == *b) {
         a++;
@@ -1723,7 +1722,6 @@ CRT int strncmp(const char *a, const char *b, size_t n) {
     }
     return n ? (int)(u8)*a - (int)(u8)*b : 0;
 }
-int WIN(lstrcmpW, 8) lstrcmpW(const u16 *a, const u16 *b) { return wcsncmp(a, b, UINT32_MAX); }
 CRT u16 *_wcsdup(const u16 *s) {
     if (!s)
         return NULL;
