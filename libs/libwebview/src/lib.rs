@@ -3893,6 +3893,9 @@ impl WebView {
     /// the topmost element participates, so a dialog shields the page below.
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
         let Some(mut id) = self.hit_test_node_document(x, y) else { return false };
+        if self.dispatch_frame_scroll(id, x, y, pixels) {
+            return true;
+        }
         let Some(dom) = self.dom_val.as_ref() else { return false };
         let Some(root) = self.layout_root.as_ref() else { return false };
         loop {

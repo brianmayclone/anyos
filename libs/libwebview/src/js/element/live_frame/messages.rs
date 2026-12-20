@@ -170,25 +170,39 @@ impl LiveFrame {
 }
 
 impl WebView {
-    pub(crate) fn dispatch_frame_click(&mut self, id: usize, x: i32, y: i32) -> bool {
-        let Some((left, top, w, h)) = self.node_bounds(id) else {
-            return false;
-        };
-        let Some(frame) = self.js_runtime.live_frames.get_mut(&id) else {
-            return false;
-        };
+    fn frame_at(&mut self, id: usize, x: i32, y: i32) -> Option<(&mut LiveFrame, i32, i32)> {
+        if self.js_runtime.live_frames.is_empty() {
+            return None;
+        }
+        let (left, top, w, h) = self.node_bounds(id)?;
+        let frame = self.js_runtime.live_frames.get_mut(&id)?;
         if !frame.isolated
             || !self
                 .dom_val
                 .as_ref()
                 .is_some_and(|dom| frame.attached(dom, id))
         {
-            return false;
+            return None;
         }
         let (x, y) = (x.saturating_sub(left), y.saturating_sub(top));
         if x < 0 || y < 0 || x >= w || y >= h {
+            return None;
+        }
+        Some((frame, x, y))
+    }
+
+    pub(crate) fn dispatch_frame_scroll(&mut self, id: usize, x: i32, y: i32, pixels: i32) -> bool {
+        let Some((frame, x, y)) = self.frame_at(id, x, y) else { return false };
+        if !frame.page.scroll_overflow_at(x, y, pixels) {
             return false;
         }
+        frame.dirty = true;
+        self.update_child_pixels();
+        true
+    }
+
+    pub(crate) fn dispatch_frame_click(&mut self, id: usize, x: i32, y: i32) -> bool {
+        let Some((frame, x, y)) = self.frame_at(id, x, y) else { return false };
         frame.page.dispatch_click_at_viewport(x, y, 0);
         frame.dirty = true;
         self.update_child_pixels();
@@ -306,4 +320,35 @@ fn click_in_visible_child_reaches_parent_as_a_message() {
             .to_js_string(),
         "settings"
     );
+}
+
+#[test]
+fn frame_wheel_uses_local_coordinates_and_stops_at_boundary() {
+    let (mut owner, id) = super::tests::parent();
+    owner.eval_js_for_devtools("f.onload=null");
+    owner.relayout();
+    let mut child = WebView::new_headless(300, 150);
+    let url = "https://other.test/input.html";
+    child.set_url(url);
+    child.set_html_no_js("<body style='margin:0'><div style='overflow:auto;width:80px;height:60px'><div style='height:180px'></div></div></body>");
+    child.enable_frame_messaging();
+    assert!(owner.complete_frame_navigation(id, "input.html", url, Box::new(child)));
+    let (x, y, _, _) = owner.node_bounds(id).unwrap();
+    assert!(!owner.scroll_overflow_at(x + 95, y + 20, 120));
+    assert!(owner.scroll_overflow_at(x + 20, y + 20, 120));
+    assert!(!owner.scroll_overflow_at(x + 20, y + 20, 120));
+    assert!(owner.scroll_overflow_at(x + 20, y + 20, -120));
+}
+
+#[test]
+fn frame_resize_reports_new_dimensions_after_layout() {
+    let mut child = WebView::new_headless(300, 150);
+    child.set_html_dom_only("<body></body>");
+    child.execute_js(&[String::from(
+        "globalThis.calls=0; window.addEventListener('resize',()=>{if(innerWidth===900 && window.innerHeight===547) calls++})",
+    )]);
+    child.resize(900, 547);
+    child.resize(900, 547);
+    child.run_timers_with_budget(16, 8);
+    assert_eq!(child.js_runtime.engine.vm().get_global("calls").to_number(), 1.0);
 }

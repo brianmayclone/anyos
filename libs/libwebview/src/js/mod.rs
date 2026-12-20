@@ -1788,8 +1788,32 @@ impl JsRuntime {
     }
 
     pub fn set_viewport(&mut self, width: u32, height: u32) {
-        self.viewport_width = width.max(1);
-        self.viewport_height = height.max(1);
+        let (w, h) = (width.max(1), height.max(1));
+        if (w, h) == (self.viewport_width, self.viewport_height) {
+            return;
+        }
+        self.viewport_width = w;
+        self.viewport_height = h;
+        if !self.native_api_initialized {
+            return;
+        }
+        let vm = self.engine.vm();
+        let win = vm.get_global("window");
+        for (key, value) in [("innerWidth", w), ("innerHeight", h)] {
+            win.set_property(key.into(), JsValue::Number(value as f64));
+            vm.set_global(key, JsValue::Number(value as f64));
+        }
+        // Layout may still have the document borrowed. Invoke handlers on
+        // the next timer turn with the new geometry available.
+        if self.timers.len() < MAX_PENDING_TIMERS {
+            let id = self.next_timer_id;
+            self.next_timer_id += 1;
+            self.timers.push(PendingTimer {
+                id, callback: native_fn("viewportResize", dispatch_resize),
+                this_arg: win, args: Vec::new(), delay_ms: 0, repeat: false,
+                elapsed_ms: 0, is_raf: false,
+            });
+        }
     }
 
     /// Set the cookie string that will be exposed as `document.cookie` during
@@ -4575,6 +4599,20 @@ fn make_close_event(code: u16, reason: &str, was_clean: bool) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 // Event object builder
 // ═══════════════════════════════════════════════════════════
+
+fn dispatch_resize(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let win = vm.get_global("window");
+    let event = build_event_object(vm, "resize", &EventData::None, win.clone(), false, false);
+    let callbacks = element::synthetic_event_callbacks(vm, usize::MAX, "resize", None);
+    let handler = vm.get_property_invoking_getter(&win, "onresize");
+    if !callbacks.iter().any(|cb| cb.strict_eq(&handler)) {
+        call_event_listener(vm, &handler, &event, &win);
+    }
+    for cb in callbacks {
+        call_event_listener(vm, &cb, &event, &win);
+    }
+    JsValue::Undefined
+}
 
 /// Build a fully-populated W3C event object for `dispatch_event`.
 ///
