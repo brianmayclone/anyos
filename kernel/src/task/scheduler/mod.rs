@@ -2767,6 +2767,12 @@ pub fn schedule() {
     schedule_inner(ScheduleSource::Voluntary);
 }
 
+/// Report the actual handoff from this voluntary scheduling decision.
+/// Timer preemption before or after it must not affect the result.
+pub(crate) fn yield_to_ready() -> bool {
+    schedule_inner(ScheduleSource::Voluntary)
+}
+
 fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) -> bool {
     sched.threads.iter().enumerate().any(|(idx, thread)| {
         // Even a sleeping sibling owns the PD until its last kernel
@@ -2921,7 +2927,7 @@ enum ScheduleSource {
     Ipi,
 }
 
-fn schedule_inner(source: ScheduleSource) {
+fn schedule_inner(source: ScheduleSource) -> bool {
     let from_irq = !matches!(source, ScheduleSource::Voluntary | ScheduleSource::Affinity);
     let from_timer = source == ScheduleSource::Timer;
     // Read CPU ID and set in-scheduler flag atomically w.r.t. timer interrupts.
@@ -2945,7 +2951,7 @@ fn schedule_inner(source: ScheduleSource) {
         } else if !from_irq {
             crate::arch::hal::restore_interrupt_state(saved_flags);
         }
-        return;
+        return false;
     }
 
     // Mark this CPU as inside the scheduler to prevent timer nesting.
@@ -3001,7 +3007,7 @@ fn schedule_inner(source: ScheduleSource) {
                     }
                 }
                 PER_CPU_IN_SCHEDULER[cpu_id_early].store(false, Ordering::Release);
-                return;
+                return false;
             }
         }
     } else {
@@ -3017,6 +3023,7 @@ fn schedule_inner(source: ScheduleSource) {
     // Interrupts stayed disabled throughout lock acquisition.
     let cpu_id = cpu_id_early;
     // Extract context switch parameters under the lock
+    let switched_to_ready;
     let switch_info: Option<(
         *mut CpuContext,
         *const CpuContext,
@@ -3035,7 +3042,7 @@ fn schedule_inner(source: ScheduleSource) {
                 if !from_irq {
                     crate::arch::hal::restore_interrupt_state(saved_flags);
                 }
-                return;
+                return false;
             }
         };
 
@@ -3308,6 +3315,9 @@ fn schedule_inner(source: ScheduleSource) {
                 None
             }
         };
+        switched_to_ready = switch_info.is_some_and(|(_, _, _, _, prev, next)| {
+            next != idle_tid && next != prev
+        });
         if switch_info.is_some() || source == ScheduleSource::Affinity {
             affinity::publish(cpu_id, sched.current_idx(cpu_id).map_or(u64::MAX, |i| sched.threads[i].cpu_mask));
         }
@@ -3470,6 +3480,7 @@ fn schedule_inner(source: ScheduleSource) {
     if !from_irq {
         crate::arch::hal::restore_interrupt_state(saved_flags);
     }
+    switched_to_ready
 }
 
 // =============================================================================

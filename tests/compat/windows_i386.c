@@ -1868,7 +1868,7 @@ int mainCRTStartup(void) {
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
         return 2;
     if (!test_station(session) || !test_ansi_queries()) return 2;
-    if (!test_thread_power()) return 245;
+    if (!test_thread_yield() || !test_thread_power()) return 245;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
     int wow = 0;

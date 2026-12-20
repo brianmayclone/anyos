@@ -320,7 +320,7 @@ fn trace_service(nr: u32) -> bool {
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE
         | WXE_PRIV_GET_MODULE_HANDLE_W | WXE_PRIV_GET_MODULE_HANDLE_EX_A
         | WXE_NT_ALLOCATE_VIRTUAL_MEMORY | WXE_NT_PROTECT_VIRTUAL_MEMORY
-        | WXE_PRIV_VIRTUAL_QUERY | WXE_NT_READ_FILE | WXE_NT_WRITE_FILE
+        | 0x0309 | WXE_PRIV_VIRTUAL_QUERY | WXE_NT_READ_FILE | WXE_NT_WRITE_FILE
         | WXE_NT_CLOSE | WXE_PRIV_GET_PROC_ADDRESS
         | WXE_PRIV_MULTIBYTE_TO_WIDE | WXE_PRIV_WIDE_TO_MULTIBYTE
         | WXE_PRIV_GET_FILE_ATTRIBUTES_W | WXE_PRIV_CREATE_FILE_W
@@ -389,6 +389,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         overlapped::RESULT => return overlapped::result(a1, a2, a3, a4 as u32 != 0),
         0x02a1 => return net::lookup(a1, a2, a3),
         0x0306 => return net::inet(a1, a2, a3),
+        0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0301 => return scheduled_task_command(a1),
         #[cfg(target_arch = "x86_64")]

@@ -1,4 +1,15 @@
 // SPDX-License-Identifier: MIT
+// A yield may or may not find another runnable thread on this CPU.
+static int test_thread_yield(void) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (__stdcall *yield_thread)(void) = GetProcAddress(module, "SwitchToThread");
+    if (!yield_thread) return 0;
+    SetLastError(1234);
+    for (unsigned i = 0; i < 32; ++i)
+        if ((unsigned)yield_thread() > 1 || GetLastError() != 1234) return 0;
+    return 1;
+}
+
 // ThreadPowerThrottling on the current thread and restricted handles.
 static int test_thread_power(void) {
     typedef int (__stdcall *Info)(uintptr_t, unsigned, unsigned *, unsigned);

@@ -178,6 +178,9 @@ void WIN(Sleep, 4) Sleep(u32 ms) {
     int64_t interval = -(int64_t)ms * 10000;
     wxe_call(6, 0, U(&interval), 0, 0);
 }
+int WIN(SwitchToThread, 0) SwitchToThread(void) {
+    return wxe_call(0x309, 0, 0, 0, 0) == 1;
+}
 u32 WIN(InterlockedIncrement, 4) InterlockedIncrement(volatile u32 *value) {
     return __atomic_add_fetch(value, 1, __ATOMIC_SEQ_CST);
 }

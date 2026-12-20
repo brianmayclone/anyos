@@ -352,6 +352,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:thread:resume" => priv_syscall_stub(0x027b),
         "win32:thread:get-information" => priv_syscall_stub(0x0307),
         "win32:thread:set-information" => priv_syscall_stub(0x0308),
+        "win32:thread:yield" => priv_syscall_stub(0x0309),
         "win32:thread:get-priority" => priv_syscall_stub(0x027d),
         "win32:thread:set-priority" => priv_syscall_stub(0x027e),
         "win32:cv:init" => crt_leaf("InitializeSRWLock"),
