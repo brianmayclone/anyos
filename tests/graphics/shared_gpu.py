@@ -155,14 +155,30 @@ def scanout(guest, ram):
     from PIL import Image
     # HMP pmemsave can block the QEMU graphics thread. Sample the guest's
     # software scanout directly, including the compositor and window chrome.
-    mapping = re.findall(rb"Framebuffer mapped to compositor at .*?"
-                         rb"\(1024x768, pitch=4096, phys=(0x[0-9a-f]+)", guest.log.read_bytes())
-    check(mapping, "unknown scanout format")
-    phys = int(mapping[-1], 16)
+    import os
+    mapped = re.compile(rb"Framebuffer mapped to compositor at [^\r\n]*?"
+                        rb"\((\d+)x(\d+), pitch=(\d+), phys=(0x[0-9a-fA-F]+)")
+    position, tail, mode = 0, b"", None
 
     def framebuffer():
-        ram.seek(phys)
-        return Image.frombytes("RGB", (1024, 768), ram.read(1024 * 768 * 4), "raw", "BGRX")
+        nonlocal position, tail, mode
+        # The guest reallocates its framebuffer on mode changes. Consume only
+        # appended serial data and retain an incomplete last line across reads.
+        with guest.log.open("rb") as log:
+            log.seek(position)
+            chunk = tail + log.read()
+            position = log.tell()
+        lines, _, tail = chunk.rpartition(b"\n")
+        tail = tail[-512:]
+        for match in mapped.finditer(lines):
+            w, h, stride = map(int, match.groups()[:3])
+            mode = (w, h, stride, int(match[4], 16))
+        check(mode, "unknown scanout format")
+        w, h, stride, phys = mode
+        check(0 < w * 4 <= stride and 0 < stride * h <= 128 << 20
+              and phys + stride * h <= os.fstat(ram.fileno()).st_size, "invalid scanout extent")
+        data = os.pread(ram.fileno(), stride * h, phys)
+        return Image.frombytes("RGB", (w, h), data, "raw", "BGRX", stride, 1)
 
     return framebuffer
 
