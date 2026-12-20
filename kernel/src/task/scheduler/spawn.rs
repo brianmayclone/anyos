@@ -565,15 +565,35 @@ impl InheritedFiles {
         })
     }
 
-    pub(crate) fn capture(streams: [u32; 3]) -> Option<Self> {
+    pub(crate) fn capture(streams: [u32; 3], selected: Option<&[u64]>) -> Option<Self> {
         Self::snapshot(|source| {
             let mut files = FdTable::new();
             for (dst, src) in streams.into_iter().enumerate() {
+                if selected.is_some_and(|list| !list.contains(&(src as u64))) {
+                    // A default console slot must not copy a redirected
+                    // parent descriptor outside the explicit handle list.
+                    if src as usize != dst || !files.alloc_at(src, FdKind::Tty) {
+                        return None;
+                    }
+                    continue;
+                }
                 let entry = *source.get(src)?;
                 if entry.flags.cloexec {
                     return None;
                 }
                 files.entries[dst] = entry;
+            }
+            if let Some(list) = selected {
+                for &fd in list {
+                    let entry = *source.get(fd as u32)?;
+                    if entry.flags.cloexec || !files.ensure_slot(fd as usize) {
+                        return None;
+                    }
+                    if fd >= 3 {
+                        files.entries[fd as usize] = entry;
+                    }
+                }
+                return Some(files);
             }
             if !files.ensure_slot(source.entries.len().saturating_sub(1)) {
                 return None;

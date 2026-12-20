@@ -24,7 +24,7 @@ pub(super) const TLS_SET: u32 = 0x0278;
 // Windows permits kernel handles to round-trip through a signed 32-bit
 // field, even in a 64-bit process. Keep separate positive tags for the two
 // ABIs, outside the descriptor and pseudo-handle ranges.
-const BASE32: u64 = 0x5200_0000;
+pub(super) const BASE32: u64 = 0x5200_0000;
 const MAX_SLOTS: usize = 4096;
 const BASE64: u64 = BASE32 + MAX_SLOTS as u64;
 
@@ -143,10 +143,14 @@ pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64>
 // A fresh process has an empty object table. Preserve handle values
 // (including gaps), sharing synchronization state and frames but no views.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inherit_handles(child: u64, child_i386: bool) -> Result<(), &'static str> {
+pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u64]>) -> Result<(), &'static str> {
     // The two ABIs encode object handles differently. A cross-ABI
     // spawn still inherits native descriptors through InheritedFiles.
-    if (base() == BASE32) != child_i386 {
+    let tag = base();
+    if (tag == BASE32) != child_i386 {
+        if selected.is_some_and(|list| !list.is_empty()) {
+            return Err("wxe: incompatible handle list");
+        }
         return Ok(());
     }
     let parent = current_process_pd().ok_or("wxe: no parent address space")?;
@@ -156,13 +160,26 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool) -> Result<(), &'stat
         .filter(|p| p.identity.is_some_and(|(_, user)| user == uid))
         .ok_or("wxe: no parent handle table")?;
     let eligible = |slot: &Option<Slot>| slot.as_ref().is_some_and(|s| s.inherit == Some(true));
-    let Some(last) = source.handles.slots.iter().rposition(eligible) else {
+    // Validate and clone under the same lock. Explicitly selected slots
+    // must exist and still have HANDLE_FLAG_INHERIT at the point of copy.
+    if let Some(list) = selected {
+        for handle in list {
+            let idx = handle.checked_sub(tag).ok_or("wxe: invalid handle")? as usize;
+            if !source.handles.slots.get(idx).is_some_and(eligible) {
+                return Err("wxe: non-inheritable handle");
+            }
+        }
+    }
+    let include = |(i, slot): (usize, &Option<Slot>)| {
+        eligible(slot) && selected.is_none_or(|list| list.binary_search(&(tag + i as u64)).is_ok())
+    };
+    let Some(last) = source.handles.slots.iter().enumerate().rposition(include) else {
         return Ok(());
     };
     let mut slots = Vec::new();
     slots.try_reserve_exact(last + 1).map_err(|_| "wxe: handle allocation")?;
-    for slot in &source.handles.slots[..=last] {
-        slots.push(if eligible(slot) { slot.clone() } else { None });
+    for (i, slot) in source.handles.slots[..=last].iter().enumerate() {
+        slots.push(if include((i, slot)) { slot.clone() } else { None });
     }
     let target = processes.iter_mut().find(|p| p.pd == child)
         .filter(|p| p.identity.is_none() && p.handles.slots.is_empty())

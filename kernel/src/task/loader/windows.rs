@@ -206,7 +206,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     name: &str,
     args: &str,
     stdio: super::SpawnStdio,
-    inherited: Option<crate::task::scheduler::InheritedFiles>,
+    inherited: Option<(crate::task::scheduler::InheritedFiles, Option<&[u64]>)>,
     working_directory: Option<&str>,
     environment: Option<Vec<String>>,
     above_normal: bool,
@@ -256,8 +256,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
     let loaded = loaded.and_then(|result| {
-        if inherited.is_some() {
-            crate::syscall::windows::inherit_handles(pd_phys.as_u64(), info.i386)?;
+        if let Some((_, filter)) = &inherited {
+            crate::syscall::windows::inherit_handles(pd_phys.as_u64(), info.i386, *filter)?;
         }
         Ok(result)
     });
@@ -371,7 +371,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     );
 
     super::apply_spawn_stdio(tid, stdio);
-    if let Some(files) = inherited {
+    if let Some((files, _)) = inherited {
         files.install(tid);
     }
     crate::task::scheduler::wake_thread(tid);

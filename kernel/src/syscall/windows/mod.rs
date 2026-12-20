@@ -2418,11 +2418,12 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     use crate::task::{loader, scheduler};
     // Bit 0 selects wide arguments. Bits 1 and 2 select a directory
     // and a Unicode environment. Bit 3 requests the above-normal class.
-    if mode & !15 != 0 {
+    // Bit 4 adds a bounded Win64 PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+    if mode & !31 != 0 {
         return 0;
     }
     let wide = mode & 1 != 0;
-    let streams = if mode & 6 != 0 {
+    let streams = if mode & 22 != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
         streams
     } else {
@@ -2467,6 +2468,26 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
     };
     #[cfg(target_arch = "x86_64")]
     let result = {
+        // Copy once. The descriptors and object slots must be selected by
+        // the same list even when the parent has multiple active threads.
+        let mut selected = Vec::new();
+        if mode & 16 != 0 {
+            let Some(list) = options.checked_add(24).and_then(read_user_u64) else { return 0 };
+            let Some(count) = options.checked_add(32).and_then(read_user_u64) else { return 0 };
+            if streams == 0 || !(1..=4096).contains(&count)
+                || selected.try_reserve_exact(count as usize).is_err() {
+                return 0;
+            }
+            for i in 0..count {
+                let Some(handle) = list.checked_add(i * 8).and_then(read_user_u64) else { return 0 };
+                if handle > u32::MAX as u64 {
+                    return 0;
+                }
+                selected.push(handle);
+            }
+            selected.sort_unstable();
+            selected.dedup();
+        }
         let inherited = if streams == 0 {
             None
         } else {
@@ -2477,10 +2498,12 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64) -> u64 {
                 };
                 *dst = fd;
             }
-            let Some(files) = scheduler::InheritedFiles::capture(fds) else {
+            let split = selected.partition_point(|h| *h < handles::BASE32);
+            let filtered = !selected.is_empty();
+            let Some(files) = scheduler::InheritedFiles::capture(fds, filtered.then_some(&selected[..split])) else {
                 return 0;
             };
-            Some(files)
+            Some((files, filtered.then_some(&selected[split..])))
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0)
     };

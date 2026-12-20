@@ -141,8 +141,64 @@ int wxe_split_executable(const void *line, int wide, u16 name[512], const void *
     }
     return 1;
 }
+// The list resides in caller-owned storage. As with STARTUPINFOEX, the
+// caller retains each value buffer through the last launch using the list.
+typedef struct {
+    u32 magic, capacity;
+    const uintptr_t *handles;
+    uintptr_t count;
+} StartupAttributes;
+#ifdef _WIN64
+enum { STARTUP_MAGIC = 0x57584541 };
+int WIN(InitializeProcThreadAttributeList, 16)
+InitializeProcThreadAttributeList(StartupAttributes *list, u32 count, u32 flags, uintptr_t *bytes) {
+    if (!bytes || flags || count > 32) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!list || *bytes < sizeof(*list)) {
+        *bytes = sizeof(*list);
+        SetLastError(122);
+        return 0;
+    }
+    *list = (StartupAttributes){STARTUP_MAGIC, count, NULL, 0};
+    *bytes = sizeof(*list);
+    return 1;
+}
+void WIN(DeleteProcThreadAttributeList, 4) DeleteProcThreadAttributeList(StartupAttributes *list) {
+    if (list)
+        *list = (StartupAttributes){0};
+}
+int WIN(UpdateProcThreadAttribute, 28)
+UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, const void *value,
+                          uintptr_t bytes, void *previous, uintptr_t *returned) {
+    if (!list || list->magic != STARTUP_MAGIC || !list->capacity || flags || !value ||
+        previous || returned) {
+        SetLastError(87);
+        return 0;
+    }
+    if (key != 0x20002) { // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+        // Never discard an unsupported mitigation or security request.
+        SetLastError(50);
+        return 0;
+    }
+    if (!bytes || bytes % sizeof(uintptr_t) || bytes / sizeof(uintptr_t) > 4096) {
+        SetLastError(87);
+        return 0;
+    }
+    if (list->handles) {
+        SetLastError(698); // ERROR_OBJECT_NAME_EXISTS
+        return 0;
+    }
+    list->handles = value;
+    list->count = bytes / sizeof(uintptr_t);
+    return 1;
+}
+#endif
+
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide, int above);
+                  const void *environment, Result *out, int wide, int above,
+                  const StartupAttributes *attributes);
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
                  const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
@@ -157,6 +213,22 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const u32 unicode_environment = 0x400;
     const u32 normal = 0x20, above = 0x8000;
     u32 allowed = 0x08000000u | normal | above | unicode_environment;
+    const StartupAttributes *attributes = NULL;
+#ifdef _WIN64
+    allowed |= 0x80000; // EXTENDED_STARTUPINFO_PRESENT
+    if (flags & 0x80000) {
+        if (startup->size != sizeof(Startup) + sizeof(void *)) {
+            SetLastError(87);
+            return 0;
+        }
+        attributes = *(const StartupAttributes *const *)(startup + 1);
+        if (attributes && (attributes->magic != STARTUP_MAGIC ||
+                           (attributes->handles && !inherit))) {
+            SetLastError(87);
+            return 0;
+        }
+    }
+#endif
     if ((flags & (normal | above)) == (normal | above)) {
         SetLastError(87);
         return 0;
@@ -207,10 +279,11 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, !!(flags & above));
+    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, !!(flags & above), attributes);
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide, int above) {
+                  const void *environment, Result *out, int wide, int above,
+                  const StartupAttributes *attributes) {
 #ifdef _WIN64
     poll_jobs(0);
 #endif
@@ -226,9 +299,13 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     Child *child = children + slot;
     child->open = 4; // Reserve the slot while the native loader is running.
     leave();
-    uint64_t options[3] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment};
+    uint64_t options[5] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
+                           attributes ? (uintptr_t)attributes->handles : 0,
+                           attributes ? attributes->count : 0};
     u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0);
-    u32 tid = WxeSpawnChild(app, tail, mode, (cwd || environment) ? (const void *)options : streams);
+    if (options[3])
+        mode |= 16;
+    u32 tid = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);
     enter();
     if (!tid) {
         child->open = 0;
@@ -317,7 +394,7 @@ static int execute(ShellInfo *info, int wide) {
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
-                NULL, NULL, &child, wide, 0)) {
+                NULL, NULL, &child, wide, 0, NULL)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
