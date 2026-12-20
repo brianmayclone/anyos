@@ -340,9 +340,12 @@ impl DisplayList {
                     return;
                 }
                 // Preserve both axes and the full gradient origin across tiles.
+                let mut stops = stops.clone();
+                let length = crate::renderer::raster::gradient_axis(*angle_deg, bg_w, bg_h).2;
+                crate::style::GradientStop::resolve_lengths(&mut stops, length);
                 self.push(bg_x, bg_y, bg_w, bg_h, DrawKind::LinearGradient {
                     angle_deg: *angle_deg,
-                    stops: stops.clone(),
+                    stops,
                 });
             }
             BackgroundImageVal::RadialGradient {

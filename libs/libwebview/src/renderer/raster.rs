@@ -854,7 +854,7 @@ fn sample_mask_alpha(images: &ImageCache, mask: &MaskLayer, doc_x: i32, doc_y: i
     }
 }
 
-fn resolve_mask_image_rect(
+pub(super) fn resolve_mask_image_rect(
     mask: &MaskLayer,
     intrinsic: Option<(u32, u32)>,
 ) -> (i32, i32, i32, i32) {
@@ -926,22 +926,27 @@ fn wrap_repeat(pos: i32, len: i32) -> i32 {
     out
 }
 
+pub(super) fn gradient_axis(angle: i32, w: i32, h: i32) -> (f32, f32, f32) {
+    // CSS angles run clockwise from the upward vertical. Project the entire
+    // image rectangle onto that direction, not a normalized square tile.
+    let (dx, dy) = match angle.rem_euclid(360) {
+        0 => (0.0, -1.0),
+        90 => (1.0, 0.0),
+        180 => (0.0, 1.0),
+        270 => (-1.0, 0.0),
+        a => {
+            let radians = (a as f32 - 90.0).to_radians();
+            (cos_approx(radians), sin_approx(radians))
+        }
+    };
+    (dx, dy, (dx.abs() * w as f32 + dy.abs() * h as f32).max(1.0))
+}
+
 fn gradient_position(angle_deg: &i32, x: i32, y: i32, w: i32, h: i32) -> i32 {
-    let angle = (*angle_deg as f32).to_radians();
-    let dir_x = cos_approx(angle);
-    let dir_y = -sin_approx(angle);
-    let nx = if w > 1 {
-        x as f32 / (w - 1) as f32
-    } else {
-        0.0
-    };
-    let ny = if h > 1 {
-        y as f32 / (h - 1) as f32
-    } else {
-        0.0
-    };
-    let proj = (nx - 0.5) * dir_x + (ny - 0.5) * dir_y;
-    (((proj + 0.70710677) / 1.41421354) * 10000.0) as i32
+    let (dx, dy, length) = gradient_axis(*angle_deg, w, h);
+    let dot = (x as f32 + 0.5 - w as f32 * 0.5) * dx
+        + (y as f32 + 0.5 - h as f32 * 0.5) * dy;
+    ((0.5 + dot / length) * 10000.0) as i32
 }
 
 fn apply_alpha_to_argb(color: u32, alpha: u32) -> u32 {
@@ -1204,10 +1209,7 @@ fn fill_linear_gradient_buf(
     }
     // CSS zero degrees points up. Project both axes onto the gradient
     // direction with the two extreme corners at the first and last stops.
-    let radians = (angle as f32 - 90.0).to_radians();
-    let dx = cos_approx(radians);
-    let dy = sin_approx(radians);
-    let length = (dx.abs() * w as f32 + dy.abs() * h as f32).max(1.0);
+    let (dx, dy, length) = gradient_axis(angle, w, h);
     let (du, dv) = (dx / length, dy / length);
     let u = |px: i32, py: i32| {
         0.5 + ((px - x) as f32 - w as f32 * 0.5) * du + ((py - y) as f32 - h as f32 * 0.5) * dv

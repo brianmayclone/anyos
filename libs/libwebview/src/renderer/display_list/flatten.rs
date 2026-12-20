@@ -418,6 +418,35 @@ impl DisplayList {
         let radii = self.border_radii_for_rect(bx, draw_w, draw_h);
         let has_radius = radii.iter().any(|&r| r > 0);
 
+        // A mask includes the element's own background and border.
+        let mut pushed_mask = false;
+        if !matches!(bx.mask_image, BackgroundImageVal::None) {
+            let clip_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_clip);
+            if clip_rect.2 > 0 && clip_rect.3 > 0 {
+                let origin_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_origin);
+                let mut mask = MaskLayer {
+                    clip_rect,
+                    origin_rect,
+                    image: bx.mask_image.clone(),
+                    size: bx.mask_size,
+                    repeat: bx.mask_repeat,
+                    position_x: bx.mask_position_x,
+                    position_x_is_percent: bx.mask_position_x_is_percent,
+                    position_y: bx.mask_position_y,
+                    position_y_is_percent: bx.mask_position_y_is_percent,
+                };
+                if matches!(mask.image, BackgroundImageVal::LinearGradient { .. }) {
+                    let (_, _, w, h) = crate::renderer::raster::resolve_mask_image_rect(&mask, None);
+                    if let BackgroundImageVal::LinearGradient { angle_deg, stops } = &mut mask.image {
+                        let length = crate::renderer::raster::gradient_axis(*angle_deg, w, h).2;
+                        crate::style::GradientStop::resolve_lengths(stops, length);
+                    }
+                }
+                self.mask_stack.push(mask);
+                pushed_mask = true;
+            }
+        }
+
         // Box shadows (behind the background, outer shadows only).
         for shadow in &bx.box_shadows {
             if !shadow.inset {
@@ -544,26 +573,6 @@ impl DisplayList {
         }
         if pushed_bg_clip {
             self.pop_clip();
-        }
-
-        let mut pushed_mask = false;
-        if !matches!(bx.mask_image, BackgroundImageVal::None) {
-            let clip_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_clip);
-            if clip_rect.2 > 0 && clip_rect.3 > 0 {
-                let origin_rect = self.box_area_rect(abs_x, abs_y, bx, bx.mask_origin);
-                self.mask_stack.push(MaskLayer {
-                    clip_rect,
-                    origin_rect,
-                    image: bx.mask_image.clone(),
-                    size: bx.mask_size,
-                    repeat: bx.mask_repeat,
-                    position_x: bx.mask_position_x,
-                    position_x_is_percent: bx.mask_position_x_is_percent,
-                    position_y: bx.mask_position_y,
-                    position_y_is_percent: bx.mask_position_y_is_percent,
-                });
-                pushed_mask = true;
-            }
         }
 
         // Inset box shadows (inside the background).

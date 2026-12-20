@@ -1762,3 +1762,29 @@ fn dynamic_elements_keep_scripted_translations_and_zero_opacity() {
     view.execute_js(&[String::from("strip.style.transform='translateX(-153px)';")]);
     assert_eq!(rect(&view, "strip").0, -153);
 }
+
+#[test]
+fn linear_masks_follow_css_angles_and_pixel_stops_on_the_full_box() {
+    let mut view = WebView::new_headless(333, 160);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}div{background:black;height:48px}
+        #right{mask-image:linear-gradient(270deg,transparent 0px, transparent 51px, black 77px, black)}
+        #left{-webkit-mask-image:linear-gradient(to right,transparent 51px,black 77px)}
+        #down{mask-image:linear-gradient(transparent 8px,black 24px)}
+        </style><body><div id="right"></div><div id="left"></div><div id="down"></div></body>"#,
+    );
+    let mut pixels = vec![0; 333 * 160];
+    view.snapshot_viewport_pixels(&mut pixels, 333, 160, 0);
+    let sample = |x: usize, y: usize| pixels[y * 333 + x] & 255;
+    for y in [2, 45] {
+        assert_eq!(sample(10, y), 0);
+        assert_eq!(sample(320, y), 255);
+        assert!((117..=138).contains(&sample(269, y)));
+        assert_eq!(sample(10, y + 48), 255);
+        assert_eq!(sample(320, y + 48), 0);
+    }
+    for x in [2, 330] {
+        assert_eq!(sample(x, 100), 255);
+        assert_eq!(sample(x, 130), 0);
+    }
+}

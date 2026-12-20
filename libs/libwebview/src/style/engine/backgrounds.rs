@@ -180,44 +180,41 @@ fn parse_linear_gradient(inner: &str) -> Option<BackgroundImageVal> {
         } else {
             -1 // auto
         };
-        stops.push(GradientStop { color, position });
+        let pixels = position_str
+            .and_then(|pos| pos.strip_suffix("px"))
+            .and_then(|length| length.parse::<f32>().ok())
+            .filter(|px| px.is_finite() && *px >= 0.0);
+        stops.push(GradientStop { color, position, pixels });
     }
 
-    // Auto-distribute positions for stops with position == -1
-    if !stops.is_empty() {
-        let len = stops.len();
-        if stops[0].position < 0 {
-            stops[0].position = 0;
+    if stops.iter().all(|stop| stop.pixels.is_none()) {
+        distribute_gradient_positions(&mut stops);
+    }
+    Some(BackgroundImageVal::LinearGradient { angle_deg, stops })
+}
+
+impl GradientStop {
+    pub(crate) fn resolve_lengths(stops: &mut [Self], length: f32) {
+        if stops.iter().all(|stop| stop.pixels.is_none()) {
+            return;
         }
-        if len > 1 && stops[len - 1].position < 0 {
-            stops[len - 1].position = 10000;
-        }
-        // Interpolate auto positions
-        let mut i = 1;
-        while i < len - 1 {
-            if stops[i].position < 0 {
-                // Find next non-auto
-                let mut j = i + 1;
-                while j < len && stops[j].position < 0 {
-                    j += 1;
-                }
-                if j < len {
-                    let start_pos = stops[i - 1].position;
-                    let end_pos = stops[j].position;
-                    let span = j - i + 1;
-                    for k in i..j {
-                        stops[k].position =
-                            start_pos + (end_pos - start_pos) * (k - i + 1) as i32 / span as i32;
-                    }
-                }
-                i = j + 1;
-            } else {
-                i += 1;
+        let mut previous = 0;
+        for stop in stops.iter_mut() {
+            if let Some(px) = stop.pixels.take() {
+                stop.position = (px * 10000.0 / length.max(1.0)) as i32;
+            }
+            if stop.position >= 0 {
+                stop.position = previous.max(stop.position);
+                previous = stop.position;
             }
         }
+        if let Some(last) = stops.last_mut() {
+            if last.position < 0 {
+                last.position = previous.max(10000);
+            }
+        }
+        distribute_gradient_positions(stops);
     }
-
-    Some(BackgroundImageVal::LinearGradient { angle_deg, stops })
 }
 
 fn parse_radial_gradient(inner: &str) -> Option<BackgroundImageVal> {
@@ -281,11 +278,12 @@ fn parse_radial_gradient(inner: &str) -> Option<BackgroundImageVal> {
             let prev = stops.last()?.color;
             let mixed = (prev & color) + (((prev ^ color) & 0xfefefefe) >> 1);
             stops.push(GradientStop {
+                pixels: None,
                 color: mixed,
                 position,
             });
         }
-        stops.push(GradientStop { color, position });
+        stops.push(GradientStop { color, position, pixels: None });
     }
     if hint.is_some() || stops.len() < 2 {
         return None;
@@ -329,7 +327,7 @@ fn parse_conic_gradient(inner: &str) -> Option<BackgroundImageVal> {
         } else {
             -1
         };
-        stops.push(GradientStop { color, position });
+        stops.push(GradientStop { color, position, pixels: None });
     }
     distribute_gradient_positions(&mut stops);
     Some(BackgroundImageVal::ConicGradient {
@@ -439,7 +437,7 @@ fn distribute_gradient_positions(stops: &mut [GradientStop]) {
                 let span = j - i + 1;
                 for k in i..j {
                     stops[k].position =
-                        start_pos + (end_pos - start_pos) * (k - i + 1) as i32 / span as i32;
+                        start_pos + ((end_pos - start_pos) as i64 * (k - i + 1) as i64 / span as i64) as i32;
                 }
             }
             i = j + 1;

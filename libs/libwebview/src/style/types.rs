@@ -535,6 +535,8 @@ pub enum BackgroundImageVal {
 
 #[derive(Clone, PartialEq)]
 pub struct GradientStop {
+    /// Linear gradient lengths can only be resolved once the paint box is known.
+    pub pixels: Option<f32>,
     pub color: u32,
     pub position: i32,
 }
