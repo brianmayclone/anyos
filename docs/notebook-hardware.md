@@ -82,16 +82,18 @@ reset, the worker releases held buttons and repeats the mode switch.
 
 ## Internal touchpad bring-up
 
-The boot path accepts one statically described HID-over-I²C device under a
-root PCI bridge on segment and bus zero. It checks the DSDT checksum, package
-boundaries, enabled status, _ADR, HID-compatible ID, controller path and the
-GUID-specific descriptor-register branch of _DSM. It rejects dynamic status,
-power dependencies, shared lines, missing controller resources and ambiguous
-alternatives. The DSDT must fit the 256 KiB ACPI mapping window below 4 GiB.
-This parser handles a limited AML grammar. SSDT extensions and general AML
-execution remain open. See [Microsoft's HID over I²C ACPI requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/plug-and-play-support-and-power-management).
+The installer and installed kernel use the same HID-over-I²C worker. On
+supported Intel LPSS controllers it loads the validated DSDT, SSDTs and PSDTs into
+a uACPI namespace and evaluates the matching device's status, initialization,
+current resources and HID descriptor register. Discovery requires a validated
+namespace, including the tables that can provide device initialization or
+power methods.
+The I²C device must resolve to a supported PCI function on segment and bus
+zero. Discovery requires a unique valid device.
+The worker can enable power resources from its D0 list in order and invoke
+the device's D0 power method. It leaves enabled resources powered for the boot.
 
-The native transport recognizes selected Sunrise Point-LP, Alder Lake and
+The native transport recognizes selected Sunrise Point-LP, Tiger Lake, Alder Lake and
 Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
 with memory decoding already enabled. It requires the [DesignWare component ID](https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-designware-core.h),
 a disabled idle controller with programmed standard or fast SCL counts and
@@ -102,26 +104,34 @@ occurs. The worker yields between batches of consecutive interrupts.
 
 Press **T** on the UEFI splash screen to skip the I²C touchpad worker for
 one boot. This leaves USB and PS/2 input enabled. Use **V** on a subsequent
-boot to look for the candidate PCI address, interrupt or a missing static
-ACPI description in the serial output. A controller ID alone does not
+boot to look for the candidate PCI address, interrupt or AML discovery
+failure in the serial output. A controller ID alone does not
 identify a compatible touchpad.
 
-Only an exclusive active-low level interrupt on an unused non-ISA pin of the
-first I/O APIC is accepted. A dedicated worker waits for interrupt-driven
-reset completion, reads the report descriptor and handles input. The handler
-masks its own line and publishes work. The worker performs the transfer before
-unmasking. A failed transfer leaves the line masked. A reserved vector and
-one MMIO mapping remain allocated until reboot. The common GPIO interrupt
-route, power transitions, LPSS clock/reset setup and pinch gestures remain
-open. A GPIO pin must never be treated as an I/O APIC interrupt number.
+Input can use a dedicated active-low level interrupt or a GPIO pin on Intel
+INTC1055 and INT34C5 controllers. The GPIO driver uses firmware-described
+register windows and validates pin ownership and routing before enabling the
+pin. Both paths require a claimable interrupt on the first I/O APIC. The GPIO
+provider currently requires exclusive use of the parent interrupt and idle
+sibling pins. Other GPIO families, EmbeddedControl operation regions, LPSS
+clock/reset setup and suspend/resume require additional platform support.
+Synthetic firmware and register tests cover this path. Physical notebook
+coverage is tracked in [issue 22](https://github.com/brianmayclone/anyos/issues/22).
 
-Use ACPICA's iasl to compile the synthetic firmware fixture. The tests exercise
-the static parser and a register model for transfer ordering, busy hardware,
-NACK and timeout. They do not execute the interrupt handler on a real device.
+The driver tests in `scripts/ci-x86.sh` compile the firmware fixtures with
+ACPICA's iasl. They exercise dynamic addresses, descriptor registers, GPIO
+register ownership, power ordering and failed table loads alongside the
+DesignWare transfer tests.
+
+To exercise AML discovery in the installer, build a separate kernel with the
+`acpi-pad-guest-test` Cargo feature and package it in an installer ISO. Run
+the following command on a KVM host with OVMF and iasl available.
 
 ```sh
-out=$(mktemp -d)
-iasl -p "$out/touchpad" tests/drivers/touchpad.asl >"$out/iasl.log" 2>&1
-rustc +stable --edition 2021 --test tests/drivers/i2c_hid.rs -o "$out/i2c"
-TOUCHPAD_AML="$out/touchpad.aml" "$out/i2c" >"$out/i2c.log" 2>&1
+python3 tests/compat/acpi_touchpad.py path/to/test-installer.iso build/touchpad-guest
 ```
+
+This test injects SSDTs and checks the worker's selected resources, USB input
+enumeration and installer startup. The test kernel skips hardware access to the
+synthetic endpoints. Installer media for physical notebooks use the default
+kernel features.

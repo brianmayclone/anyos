@@ -1,0 +1,140 @@
+//! Host register model for the Intel Tiger Lake-LP GPIO touchpad provider.
+#[path = "../../kernel/src/drivers/input/i2c_hid/gpio/pins.rs"]
+mod pins;
+
+use pins::{locate, Registers};
+use std::collections::BTreeMap;
+
+struct Bank {
+    data: BTreeMap<u32, u32>,
+    writes: Vec<(u32, u32)>,
+    stuck_low: Option<(u32, u32)>,
+}
+
+impl Registers for Bank {
+    fn read(&mut self, reg: u32) -> u32 {
+        assert!(reg < 0x1000, "register outside modeled community");
+        self.data.get(&reg).copied().unwrap_or(0)
+    }
+
+    fn write(&mut self, reg: u32, value: u32) {
+        assert!(reg < 0x1000, "register outside modeled community");
+        self.writes.push((reg, value));
+        // Intel interrupt status registers are write-one-to-clear.
+        if (0x100..0x120).contains(&reg) {
+            let remaining = self.read(reg) & !value;
+            self.data.insert(reg, remaining);
+        } else {
+            let value = match self.stuck_low {
+                Some((cfg, mask)) if reg == cfg => value & !mask,
+                _ => value,
+            };
+            self.data.insert(reg, value);
+        }
+    }
+}
+
+fn bank(pin: pins::Pin) -> Bank {
+    let mut data = BTreeMap::new();
+    data.insert(0, 0x0094_0000);
+    data.insert(0x0c, 0x700);
+    data.insert(pin.host_ownership, pin.bit);
+    data.insert(0x700 + pin.pad * 16, 1 << 8); // TX disabled
+    Bank {
+        data,
+        writes: Vec::new(),
+        stuck_low: None,
+    }
+}
+
+#[test]
+fn failed_configuration_restores_pad_and_preserves_tx_latch() {
+    let pin = locate(32).unwrap();
+    let cfg = 0x700 + pin.pad * 16;
+    let mut regs = bank(pin);
+    let old = (1 << 8) | 1;
+    regs.data.insert(cfg, old);
+    // Treat RXINV as stuck low so the first write only partly succeeds.
+    regs.stuck_low = Some((cfg, 1 << 23));
+    assert!(pin.claim(&mut regs, 0x1000).is_none());
+    assert_eq!(regs.read(cfg), old);
+    assert_eq!(regs.writes.len(), 2);
+    assert!(regs
+        .writes
+        .iter()
+        .all(|&(reg, value)| reg == cfg && value & 1 != 0));
+}
+
+#[test]
+fn sparse_acpi_number_resolves_to_correct_pad() {
+    let first = locate(0).unwrap();
+    assert_eq!((first.community, first.pad, first.bit), (0, 0, 1));
+    let second = locate(32).unwrap();
+    assert_eq!((second.community, second.pad, second.bit), (0, 26, 1));
+    assert_eq!((second.enable, second.status), (0x124, 0x104));
+    let last = locate(359).unwrap();
+    assert_eq!((last.community, last.pad, last.bit), (3, 7, 1 << 7));
+    for hole in [26, 31, 48, 63, 89, 95, 360, 383, u16::MAX] {
+        assert!(locate(hole).is_none(), "hole {hole}");
+    }
+}
+
+#[test]
+fn refuses_foreign_firmware_owned_and_out_of_range_pads() {
+    let pin = locate(32).unwrap();
+    let cfg = 0x700 + pin.pad * 16;
+    for (register, value, len) in [
+        (pin.ownership, pin.ownership_mask, 0x1000),
+        (pin.host_ownership, 0, 0x1000),
+        (pin.enable, 2, 0x1000),
+        (cfg, (1 << 8) | (1 << 10), 0x1000), // native alternate function
+        (cfg, (1 << 8) | (1 << 20), 0x1000), // direct IOAPIC route
+        (cfg, 1, 0x1000),                    // active GPIO output, high
+        (0x0c, 0xffff_fffc, 0x1000),         // bad PADBAR
+        (0, 0xffff_ffff, 0x1000),            // unknown revision
+        (0x0c, 0x700, u64::from(cfg)),       // truncated window
+    ] {
+        let mut regs = bank(pin);
+        regs.data.insert(register, value);
+        assert!(pin.claim(&mut regs, len).is_none(), "reg {register:#x}");
+        assert!(regs.writes.is_empty());
+    }
+}
+
+#[test]
+fn claim_pending_mask_and_release_preserve_other_pins() {
+    let pin = locate(32).unwrap();
+    let cfg = 0x700 + pin.pad * 16;
+    let mut regs = bank(pin);
+    regs.data.insert(pin.status, pin.bit | 2);
+    let old = (1 << 16) | (1 << 8) | 1;
+    regs.data.insert(cfg, old);
+    let claim = pin.claim(&mut regs, 0x1000).unwrap();
+    assert_eq!(regs.read(pin.status), 2);
+    assert_eq!(regs.read(cfg), old | (1 << 8) | (1 << 23));
+    claim.arm(&mut regs);
+    assert_eq!(regs.read(pin.enable), pin.bit);
+    assert!(!claim.pending(&mut regs));
+    regs.data.insert(pin.status, pin.bit | 2);
+    assert!(claim.pending(&mut regs));
+
+    // A sibling's subsequently enabled state must survive our mask/release.
+    regs.data.insert(pin.enable, pin.bit | 2);
+    claim.mask(&mut regs);
+    assert!(!claim.pending(&mut regs));
+    assert_eq!(regs.read(pin.enable), 2);
+    assert_eq!(regs.read(pin.status), 2);
+
+    regs.data.insert(cfg, regs.data[&cfg] | (1 << 30));
+    claim.release(&mut regs);
+    assert_eq!(regs.read(cfg), old | (1 << 30));
+    assert!(regs
+        .writes
+        .iter()
+        .all(|&(reg, value)| reg != cfg || value & 1 != 0)); // never clear the output latch
+    assert_eq!(regs.read(pin.enable), 2);
+    assert!(regs
+        .writes
+        .iter()
+        .all(|&(reg, value)| reg != pin.status || value == pin.bit));
+}

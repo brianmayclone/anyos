@@ -1,43 +1,19 @@
-//! Single-controller native HID-over-I2C. Boot discovery is read-only.
+//! Single-controller native HID-over-I2C. Firmware discovery runs in the worker.
 //! One worker exclusively owns the mapped controller and HID decoder.
 //! The interrupt only masks the active-low line and publishes work.
-mod acpi;
 mod designware;
 mod event;
+pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
-use crate::arch::x86::{ioapic, pit};
+use crate::arch::x86::{ioapic, pad_aml, pit};
 use crate::drivers::{pci, pci_msi};
-use crate::memory::{address::PhysAddr, virtual_mem};
-use crate::sync::spinlock::Spinlock;
-use acpi::Target;
+use crate::arch::x86::pad_host::DeviceMapping;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-static CANDIDATE: Spinlock<Option<Target>> = Spinlock::new(None);
-static AMBIGUOUS: AtomicBool = AtomicBool::new(false);
 static GSI: AtomicU32 = AtomicU32::new(u32::MAX);
 static LINE: event::Line = event::Line::new();
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
-pub(crate) fn discover(table: &[u8]) {
-    let candidate = acpi::discover_table(table);
-    if candidate == Ok(None) {
-        crate::serial_verbose_println!("I2C-HID: no unambiguous static ACPI interrupt and bus");
-    }
-    let mut selected = CANDIDATE.lock();
-    match candidate {
-        Ok(Some(target)) if selected.is_none() && !AMBIGUOUS.load(Ordering::Relaxed) => {
-            *selected = Some(target);
-        }
-        Ok(Some(_)) | Err(_) => {
-            *selected = None;
-            AMBIGUOUS.store(true, Ordering::Relaxed);
-        }
-        Ok(None) => {}
-    }
-}
-pub(crate) fn has_candidate() -> bool {
-    !AMBIGUOUS.load(Ordering::Relaxed) && CANDIDATE.lock().is_some()
-}
 pub fn is_available() -> bool {
     ONLINE.load(Ordering::Acquire)
 }
@@ -45,20 +21,38 @@ pub fn device_count() -> usize {
     usize::from(is_available())
 }
 
-struct Controller(u64);
+pub(crate) fn has_controller() -> bool {
+    pci::devices().iter().any(|p| {
+        p.bus == 0 && designware::intel_i2c(p.vendor_id, p.device_id)
+    })
+}
+
+/// Called by the AML candidate scan before invoking device power methods.
+#[no_mangle]
+extern "C" fn anyos_pad_bus_supported(slot: u8, function: u8) -> u8 {
+    if cfg!(feature = "acpi-pad-guest-test") {
+        return 1;
+    }
+    u8::from(pci::devices().iter().any(|p| {
+        p.bus == 0 && p.device == slot && p.function == function
+            && designware::intel_i2c(p.vendor_id, p.device_id)
+    }))
+}
+
+struct Controller(DeviceMapping);
 impl designware::Registers for Controller {
     fn read(&mut self, reg: u32) -> u32 {
-        unsafe { core::ptr::read_volatile((self.0 + u64::from(reg)) as *const u32) }
+        unsafe { core::ptr::read_volatile((self.0.base() + u64::from(reg)) as *const u32) }
     }
     fn write(&mut self, reg: u32, value: u32) {
-        unsafe { core::ptr::write_volatile((self.0 + u64::from(reg)) as *mut u32, value) }
+        unsafe { core::ptr::write_volatile((self.0.base() + u64::from(reg)) as *mut u32, value) }
     }
     fn millis(&self) -> u64 {
         pit::real_ms_since_boot()
     }
 }
 
-fn controller(target: Target) -> Option<Controller> {
+fn controller(target: &pad_aml::Device) -> Option<Controller> {
     let devices = pci::devices();
     let p = devices
         .iter()
@@ -79,8 +73,7 @@ fn controller(target: Target) -> Option<Controller> {
     if address < 0x100000 || address & 4095 != 0 || address >= 1 << 52 {
         return None;
     }
-    let va = virtual_mem::map_mmio(PhysAddr::new(address), 1)?;
-    Some(Controller(va.as_u64()))
+    Some(Controller(DeviceMapping::new(address, 4096)?))
 }
 
 fn irq(_: u8) {
@@ -88,21 +81,59 @@ fn irq(_: u8) {
     LINE.notify();
 }
 
-fn arm(gsi: u32) {
-    LINE.arm();
-    ioapic::unmask(gsi);
+enum InputLine {
+    Direct(u32),
+    Gpio(gpio::ClaimedLine),
 }
 
-fn bind(gsi: u32) -> Option<()> {
-    // Share the kernel's vector allocator with PCI, not its device setup.
-    let vector = pci_msi::alloc_vector()?;
-    if !ioapic::claim_level_low(gsi, vector) {
-        pci_msi::free_vector(vector);
-        return None;
+impl InputLine {
+    fn claim(interrupt: &pad_aml::Interrupt) -> Option<Self> {
+        match interrupt {
+            pad_aml::Interrupt::Direct(gsi) => {
+                let vector = pci_msi::alloc_vector()?;
+                if !ioapic::claim_level_low(*gsi, vector) {
+                    pci_msi::free_vector(vector);
+                    return None;
+                }
+                GSI.store(*gsi, Ordering::Release);
+                pci_msi::register_msi_handler(vector, irq);
+                Some(Self::Direct(*gsi))
+            }
+            pad_aml::Interrupt::Gpio(target) => {
+                Some(Self::Gpio(gpio::ClaimedLine::claim(*target)?))
+            }
+        }
     }
-    GSI.store(gsi, Ordering::Release);
-    pci_msi::register_msi_handler(vector, irq);
-    Some(())
+    fn arm(&self) {
+        match self {
+            Self::Direct(gsi) => {
+                LINE.arm();
+                ioapic::unmask(*gsi);
+            }
+            Self::Gpio(line) => line.arm(),
+        }
+    }
+    fn take(&self) -> bool {
+        match self {
+            Self::Direct(_) => LINE.take(),
+            Self::Gpio(line) => line.take(),
+        }
+    }
+    fn mask(&self) {
+        match self {
+            Self::Direct(gsi) => ioapic::mask(*gsi),
+            Self::Gpio(line) => line.mask(),
+        }
+    }
+}
+
+impl Drop for InputLine {
+    fn drop(&mut self) {
+        // The IOAPIC currently has no synchronized release of a vector.
+        // Keep direct claims masked and reserved until reboot, including
+        // when reset fails and a late interrupt is still queued.
+        self.mask();
+    }
 }
 
 fn sleep(ms: u32) {
@@ -110,9 +141,28 @@ fn sleep(ms: u32) {
     crate::task::scheduler::sleep_until(pit::get_ticks().wrapping_add(ticks));
 }
 
-fn run(t: Target) -> Option<()> {
-    crate::serial_verbose_println!("I2C-HID: PCI 00:{:02x}.{} GSI {}", t.slot, t.function, t.gsi);
-    let mut bus = controller(t)?;
+fn run(t: pad_aml::Device) -> Option<()> {
+    crate::serial_verbose_println!(
+        "I2C-HID: PCI 00:{:02x}.{} address={:#04x} descriptor={:#06x} hz={}",
+        t.slot, t.function, t.address, t.descriptor, t.hz
+    );
+    match &t.interrupt {
+        pad_aml::Interrupt::Direct(gsi) => {
+            crate::serial_verbose_println!("I2C-HID: interrupt GSI {}", gsi);
+        }
+        pad_aml::Interrupt::Gpio(target) => {
+            crate::serial_verbose_println!(
+                "I2C-HID: GPIO pin {} parent GSI {}", target.pin, target.gsi
+            );
+        }
+    }
+    if cfg!(feature = "acpi-pad-guest-test") {
+        // The synthetic firmware supplies resources with no backing device.
+        // Never attempt to claim them or access their advertised addresses.
+        crate::serial_println!("I2C-HID: synthetic AML discovery complete");
+        return None;
+    }
+    let mut bus = controller(&t)?;
     let mut transfer = |tx: &[u8], rx: &mut [u8]| {
         designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
     };
@@ -131,23 +181,41 @@ fn run(t: Target) -> Option<()> {
     {
         return None;
     }
-    bind(t.gsi)?;
+    let line = InputLine::claim(&t.interrupt)?;
+    let result = run_device(&line, &hid, &mut transfer);
+    line.mask();
+    ONLINE.store(false, Ordering::Release);
+    let [lo, hi] = command.to_le_bytes();
+    // Return to HID sleep state if initialization or event handling failed.
+    let _ = transfer(&[lo, hi, 1, 8], &mut []);
+    result
+}
+
+fn run_device(
+    line: &InputLine,
+    hid: &[u8; 30],
+    transfer: &mut impl FnMut(&[u8], &mut [u8]) -> Option<()>,
+) -> Option<()> {
+    let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
+    let rd_len = usize::from(word(4));
+    let input_len = usize::from(word(10));
+    let command = word(16);
     let [lo, hi] = command.to_le_bytes();
     transfer(&[lo, hi, 0, 8], &mut [])?; // SET_POWER
     sleep(20);
     transfer(&[lo, hi, 0, 1], &mut [])?; // RESET
-    arm(t.gsi);
+    line.arm();
     let mut input = alloc::vec![0u8;input_len];
     let mut reset = false;
     for _ in 0..250 {
-        if LINE.take() {
+        if line.take() {
             // An interrupt-driven input read has no register-write prefix.
             transfer(&[], &mut input)?;
             if event::input(&input)? == event::Input::Reset {
                 reset = true;
                 break;
             }
-            arm(t.gsi);
+            line.arm();
         }
         sleep(2);
     }
@@ -173,9 +241,9 @@ fn run(t: Target) -> Option<()> {
     let mut buttons = 0;
     let mut errors = 0;
     let mut burst = 0;
-    arm(t.gsi);
+    line.arm();
     loop {
-        if !LINE.take() {
+        if !line.take() {
             burst = 0;
             sleep(4);
             continue;
@@ -216,19 +284,22 @@ fn run(t: Target) -> Option<()> {
                 }
             }
         }
-        arm(t.gsi);
+        line.arm();
     }
     super::mouse::inject_relative(0, 0, 0, 0, &mut buttons);
     None
 }
 
 pub extern "C" fn worker() {
-    let target = CANDIDATE.lock().take();
+    let target = match pad_aml::discover() {
+        Ok(target) => target,
+        Err(status) => {
+            crate::serial_verbose_println!("I2C-HID: AML discovery failed ({})", status);
+            None
+        }
+    };
     if let Some(t) = target {
         let _ = run(t);
-        if GSI.load(Ordering::Acquire) == t.gsi {
-            ioapic::mask(t.gsi);
-        }
         ONLINE.store(false, Ordering::Release);
         crate::serial_verbose_println!("I2C-HID: input path inactive");
     }

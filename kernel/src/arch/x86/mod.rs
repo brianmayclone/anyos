@@ -5,6 +5,8 @@
 
 pub mod acpi;
 pub mod acpi_pm;
+pub(crate) mod pad_aml;
+pub(crate) mod pad_host;
 pub mod apic;
 pub mod cpuid;
 pub mod gdt;

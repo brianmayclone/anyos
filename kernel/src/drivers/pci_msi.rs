@@ -406,3 +406,57 @@ pub fn pcie_config_write32(bus: u8, device: u8, function: u8, offset: u16, value
 pub fn ecam_available() -> bool {
     BUS_BASE.iter().any(|base| base.load(Ordering::Acquire) != 0)
 }
+
+/// AML config-space access with exact-width volatile accesses. A segment
+/// other than zero is rejected by the caller; only mapped buses may access
+/// registers beyond the legacy 256-byte aperture.
+#[no_mangle]
+unsafe extern "C" fn anyos_aml_pci_access(
+    bus: u8,
+    device: u8,
+    function: u8,
+    offset: u16,
+    width: u8,
+    write: bool,
+    value: *mut u32,
+) -> bool {
+    if value.is_null() || !matches!(width, 1 | 2 | 4)
+        || offset % u16::from(width) != 0
+    {
+        return false;
+    }
+    let Some(aligned) = ecam::offset(device, function, offset & !3) else {
+        return false;
+    };
+    if offset < 256 {
+        let Some(result) = crate::drivers::pci::config_access(
+            bus,
+            device,
+            function,
+            offset as u8,
+            width,
+            write.then(|| value.read()),
+        ) else {
+            return false;
+        };
+        if !write {
+            value.write(result);
+        }
+        return true;
+    }
+    let base = BUS_BASE[bus as usize].load(Ordering::Acquire);
+    if base == 0 {
+        return false;
+    }
+    let address = base + aligned + u64::from(offset & 3);
+    match (width, write) {
+        (1, true) => core::ptr::write_volatile(address as *mut u8, value.read() as u8),
+        (2, true) => core::ptr::write_volatile(address as *mut u16, value.read() as u16),
+        (4, true) => core::ptr::write_volatile(address as *mut u32, value.read()),
+        (1, false) => value.write(u32::from(core::ptr::read_volatile(address as *const u8))),
+        (2, false) => value.write(u32::from(core::ptr::read_volatile(address as *const u16))),
+        (4, false) => value.write(core::ptr::read_volatile(address as *const u32)),
+        _ => unreachable!(),
+    }
+    true
+}

@@ -3,7 +3,7 @@
 //! Scans all 256 PCI buses to discover devices, reads their BARs and capabilities,
 //! and provides lookup functions by class/subclass or vendor/device ID.
 
-use crate::arch::x86::port::{inl, outl};
+use crate::arch::x86::port::{inb, inl, inw, outb, outl, outw};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
@@ -32,6 +32,7 @@ pub struct PciDevice {
 
 /// Global list of all discovered PCI devices, populated by [`scan_all`].
 static PCI_DEVICES: Spinlock<Vec<PciDevice>> = Spinlock::new(Vec::new());
+static CONFIG_ACCESS: Spinlock<()> = Spinlock::new(());
 
 /// Build PCI config address: enable bit | bus | device | function | register (dword-aligned)
 fn pci_config_address(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
@@ -44,6 +45,7 @@ fn pci_config_address(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
 
 /// Read a 32-bit value from PCI configuration space.
 pub fn pci_config_read32(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
+    let _guard = CONFIG_ACCESS.lock();
     let address = pci_config_address(bus, device, function, offset);
     unsafe {
         outl(PCI_CONFIG_ADDRESS, address);
@@ -65,11 +67,44 @@ pub fn pci_config_read8(bus: u8, device: u8, function: u8, offset: u8) -> u8 {
 
 /// Write a 32-bit value to PCI configuration space.
 pub fn pci_config_write32(bus: u8, device: u8, function: u8, offset: u8, value: u32) {
+    let _guard = CONFIG_ACCESS.lock();
     let address = pci_config_address(bus, device, function, offset);
     unsafe {
         outl(PCI_CONFIG_ADDRESS, address);
         outl(PCI_CONFIG_DATA, value);
     }
+}
+
+/// Exact-width config transaction, including sub-DWORD writes to W1C registers.
+pub(crate) fn config_access(
+    bus: u8,
+    device: u8,
+    function: u8,
+    offset: u8,
+    width: u8,
+    write: Option<u32>,
+) -> Option<u32> {
+    if device >= 32 || function >= 8 || !matches!(width, 1 | 2 | 4) || offset % width != 0 {
+        return None;
+    }
+    let _guard = CONFIG_ACCESS.lock();
+    let port = PCI_CONFIG_DATA + u16::from(offset & 3);
+    unsafe {
+        outl(
+            PCI_CONFIG_ADDRESS,
+            pci_config_address(bus, device, function, offset),
+        );
+        match (width, write) {
+            (1, Some(v)) => outb(port, v as u8),
+            (2, Some(v)) => outw(port, v as u16),
+            (4, Some(v)) => outl(port, v),
+            (1, None) => return Some(u32::from(inb(port))),
+            (2, None) => return Some(u32::from(inw(port))),
+            (4, None) => return Some(inl(port)),
+            _ => unreachable!(),
+        }
+    }
+    Some(0)
 }
 
 fn read_bars(bus: u8, device: u8, function: u8) -> [u32; 6] {

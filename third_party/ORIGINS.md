@@ -28,3 +28,11 @@ both Debian security patches in their published order, then
 Corresponding source, build script, GPL-2.0 and LGPL license texts are
 included with the helper. The adapter only communicates with an anyOS
 native planner through a private stream.
+
+## uACPI
+
+The x86 kernel builds the include and source directories from
+[uACPI 7.0.0](https://github.com/uACPI/uACPI/tree/686a9a52d9ad72690406d7cada82801377d5e2fa).
+anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
+so input discovery can stop on an incomplete firmware namespace.
+The [MIT license](uacpi/LICENSE) accompanies the sources.

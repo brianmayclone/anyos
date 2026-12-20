@@ -1,0 +1,241 @@
+// Exercise production uACPI discovery with synthetic firmware and
+// emulated SystemMemory operation regions for GPIO and power control.
+#define _POSIX_C_SOURCE 200809L
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <uacpi/acpi.h>
+#include <uacpi/kernel_api.h>
+#include "../../kernel/src/arch/x86/pad_aml/discover.c"
+
+static struct acpi_rsdp rsdp;
+static struct acpi_fadt fadt;
+static struct {
+    struct acpi_sdt_hdr hdr;
+    uint8_t entries[24];
+} xsdt;
+static uint8_t dsdt[4096], ssdt[4096], powered, gpio_select;
+static uacpi_bool gpio_registered;
+/* A late SSDT that fails during module-level AML execution. The Divide
+   operands are One, Zero and two NullName targets. */
+static struct {
+    struct acpi_sdt_hdr hdr;
+    uint8_t aml[5];
+} __attribute__((packed)) broken_ssdt;
+static size_t dsdt_len, ssdt_len;
+
+static void checksum(void *table, size_t size, size_t offset)
+{
+    uint8_t *bytes = table;
+    bytes[offset] = 0;
+    for (size_t i = 0; i < size; i++)
+        if (i != offset) bytes[offset] -= bytes[i];
+}
+
+static size_t load_table(const char *path, uint8_t *target)
+{
+    FILE *in = fopen(path, "rb");
+    assert(in);
+    size_t len = fread(target, 1, 4096, in);
+    assert(len < 4096 && len >= 36 && feof(in));
+    fclose(in);
+    return len;
+}
+
+static void tables(int mode, int ssdt_count)
+{
+    memset(&rsdp, 0, sizeof rsdp);
+    memset(&fadt, 0, sizeof fadt);
+    memset(&xsdt, 0, sizeof xsdt);
+    const uint8_t name[] = {8, 'D', 'M', 'O', 'D'};
+    size_t i;
+    for (i = 36; i + sizeof name < dsdt_len; i++)
+        if (!memcmp(dsdt + i, name, sizeof name)) break;
+    assert(i + sizeof name < dsdt_len);
+    dsdt[i + sizeof name] = mode;
+    checksum(dsdt, dsdt_len, 9);
+    memcpy(rsdp.signature, "RSD PTR ", 8);
+    rsdp.revision = 2;
+    rsdp.length = sizeof rsdp;
+    rsdp.xsdt_addr = 0x2000;
+    checksum(&rsdp, 20, 8);
+    checksum(&rsdp, sizeof rsdp, 32);
+    memcpy(xsdt.hdr.signature, "XSDT", 4);
+    xsdt.hdr.revision = 1;
+    xsdt.hdr.length = 36 + (1 + ssdt_count) * 8;
+    uint64_t fadt_phys = 0x3000, ssdt_phys = 0x5000, broken_phys = 0x6000;
+    memcpy(xsdt.entries, &fadt_phys, 8);
+    memcpy(xsdt.entries + 8, &ssdt_phys, 8);
+    memcpy(xsdt.entries + 16, &broken_phys, 8);
+    memset(&broken_ssdt, 0, sizeof broken_ssdt);
+    memcpy(broken_ssdt.hdr.signature, "SSDT", 4);
+    broken_ssdt.hdr.length = sizeof broken_ssdt;
+    broken_ssdt.hdr.revision = 2;
+    const uint8_t failing_aml[] = {0x78, 0x01, 0x00, 0x00, 0x00};
+    memcpy(broken_ssdt.aml, failing_aml, sizeof failing_aml);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    checksum(&xsdt, xsdt.hdr.length, 9);
+    memcpy(fadt.hdr.signature, "FACP", 4);
+    fadt.hdr.length = sizeof fadt;
+    fadt.hdr.revision = 6;
+    fadt.x_dsdt = 0x4000;
+    fadt.flags = ACPI_HW_REDUCED_ACPI;
+    checksum(&fadt, sizeof fadt, 9);
+    powered = 0;
+    gpio_select = mode != 0;
+    gpio_registered = UACPI_FALSE;
+}
+
+uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out) { *out = 0x1000; return UACPI_STATUS_OK; }
+void *uacpi_kernel_map(uacpi_phys_addr address, uacpi_size length)
+{
+    const struct { uint64_t address; size_t length; void *data; } regions[] = {
+        {0x1000, sizeof rsdp, &rsdp}, {0x2000, sizeof xsdt, &xsdt},
+        {0x3000, sizeof fadt, &fadt}, {0x4000, dsdt_len, dsdt},
+        {0x5000, ssdt_len, ssdt}, {0x90000000, 1, &powered},
+        {0x6000, sizeof broken_ssdt, &broken_ssdt},
+        {0xFD6E0000, gpio_registered ? 1 : 0, &gpio_select},
+    };
+    for (size_t i = 0; i < sizeof regions / sizeof regions[0]; i++) {
+        if (address < regions[i].address) continue;
+        uint64_t offset = address - regions[i].address;
+        if (offset <= regions[i].length && length <= regions[i].length - offset)
+            return (uint8_t *)regions[i].data + offset;
+    }
+    return UACPI_MAP_FAILED;
+}
+void uacpi_kernel_unmap(void *p, uacpi_size length) { (void)p; (void)length; }
+void uacpi_kernel_log(uacpi_log_level level, const char *message) { (void)level; fputs(message, stderr); }
+void *uacpi_kernel_alloc(uacpi_size size) { return malloc(size); }
+void uacpi_kernel_free(void *p) { free(p); }
+uacpi_u64 uacpi_kernel_get_nanoseconds_since_boot(void)
+{
+    struct timespec time;
+    assert(!clock_gettime(CLOCK_MONOTONIC, &time));
+    return (uint64_t)time.tv_sec * 1000000000 + time.tv_nsec;
+}
+void uacpi_kernel_stall(uacpi_u8 us) { (void)us; }
+void uacpi_kernel_sleep(uacpi_u64 ms) { (void)ms; }
+uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 count)
+{
+    uint32_t *value = malloc(sizeof *value);
+    if (value) *value = count;
+    return value;
+}
+void uacpi_kernel_free_semaphore(uacpi_handle sem) { free(sem); }
+uacpi_status uacpi_kernel_wait_for_semaphore(uacpi_handle sem, uacpi_u16 timeout)
+{
+    (void)timeout;
+    uint32_t *value = sem;
+    if (!*value) return UACPI_STATUS_TIMEOUT;
+    --*value;
+    return UACPI_STATUS_OK;
+}
+void uacpi_kernel_signal_semaphore(uacpi_handle sem) { ++*(uint32_t *)sem; }
+uacpi_thread_id uacpi_kernel_get_thread_id(void) { return (uacpi_thread_id)1; }
+uacpi_interrupt_state uacpi_kernel_disable_interrupts(void) { return 0; }
+void uacpi_kernel_restore_interrupts(uacpi_interrupt_state s) { (void)s; }
+uacpi_handle uacpi_kernel_create_spinlock(void) { return uacpi_kernel_create_semaphore(1); }
+void uacpi_kernel_free_spinlock(uacpi_handle h) { uacpi_kernel_free_semaphore(h); }
+uacpi_cpu_flags uacpi_kernel_lock_spinlock(uacpi_handle h)
+{
+    assert(uacpi_kernel_wait_for_semaphore(h, 0) == UACPI_STATUS_OK);
+    return 0;
+}
+void uacpi_kernel_unlock_spinlock(uacpi_handle h, uacpi_cpu_flags f)
+{ (void)f; uacpi_kernel_signal_semaphore(h); }
+uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address address, uacpi_handle *h)
+{ (void)address; (void)h; return UACPI_STATUS_NOT_FOUND; }
+void uacpi_kernel_pci_device_close(uacpi_handle h) { (void)h; }
+uacpi_status uacpi_kernel_io_map(uacpi_io_addr base, uacpi_size len, uacpi_handle *h)
+{ (void)base; (void)len; (void)h; return UACPI_STATUS_UNIMPLEMENTED; }
+void uacpi_kernel_io_unmap(uacpi_handle h) { (void)h; }
+#define UNSUPPORTED_RW(bus, n) \
+uacpi_status uacpi_kernel_##bus##_read##n(uacpi_handle h, uacpi_size o, uacpi_u##n *v) \
+{ (void)h; (void)o; (void)v; return UACPI_STATUS_UNIMPLEMENTED; } \
+uacpi_status uacpi_kernel_##bus##_write##n(uacpi_handle h, uacpi_size o, uacpi_u##n v) \
+{ (void)h; (void)o; (void)v; return UACPI_STATUS_UNIMPLEMENTED; }
+UNSUPPORTED_RW(pci, 8)
+UNSUPPORTED_RW(pci, 16)
+UNSUPPORTED_RW(pci, 32)
+UNSUPPORTED_RW(io, 8)
+UNSUPPORTED_RW(io, 16)
+UNSUPPORTED_RW(io, 32)
+uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request *r)
+{ (void)r; return UACPI_STATUS_UNIMPLEMENTED; }
+uacpi_status uacpi_kernel_install_interrupt_handler(uacpi_u32 irq, uacpi_interrupt_handler fn, uacpi_handle ctx, uacpi_handle *h)
+{ (void)irq; (void)fn; (void)ctx; (void)h; return UACPI_STATUS_UNIMPLEMENTED; }
+uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler fn, uacpi_handle h)
+{ (void)fn; (void)h; return UACPI_STATUS_OK; }
+uacpi_handle uacpi_kernel_create_work_item(void) { return (uacpi_handle)1; }
+void uacpi_kernel_free_work_item(uacpi_handle h) { (void)h; }
+void uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_handle h, uacpi_work_handler fn, uacpi_handle ctx)
+{ (void)type; (void)h; fn(ctx); }
+uacpi_status uacpi_kernel_wait_for_work_completion(void) { return UACPI_STATUS_OK; }
+uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function)
+{ return slot == 21 && function == 0; }
+
+uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2])
+{
+    const uacpi_u64 expected[][2] = {
+        {0xFD6E0000, 0x10000}, {0xFD6D0000, 0x10000},
+        {0xFD6B0000, 0x10000}, {0xFD6A0000, 0x10000},
+    };
+    assert(!gpio_registered);
+    assert(!memcmp(regions, expected, sizeof expected));
+    gpio_registered = UACPI_TRUE;
+    return UACPI_TRUE;
+}
+
+static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
+{
+    struct pad_info info = {0};
+    uacpi_bool found = 0;
+    tables(mode, 1);
+    assert(anyos_pad_discover(&info, &found) == UACPI_STATUS_OK);
+    assert(found);
+    assert(info.slot == 21 && info.function == 0);
+    assert(info.hz == 400000 && info.address == address && info.descriptor == descriptor_value);
+    assert(info.gpio && info.pin == 32 && info.gsi == 30);
+    assert(!memcmp(info.controller, "INTC1055", 8));
+    assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == 0x10000);
+    assert(powered == 0x81);
+    assert(gpio_registered);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 3);
+    dsdt_len = load_table(argv[1], dsdt);
+    ssdt_len = load_table(argv[2], ssdt);
+    verify_enabled(1, 0x2c, 0x1234);
+    verify_enabled(0, 0x2d, 0x4321);
+    struct pad_info info = {0};
+    uacpi_bool found = 1;
+    tables(0xff, 1);
+    assert(anyos_pad_discover(&info, &found) == UACPI_STATUS_OK && !found);
+    assert(!powered);
+    tables(1, 0);
+    assert(anyos_pad_discover(&info, &found) == UACPI_STATUS_OK && !found);
+    assert(!powered);
+    tables(1, 2);
+    found = UACPI_TRUE;
+    assert(anyos_pad_discover(&info, &found) != UACPI_STATUS_OK && !found);
+    assert(!powered && !gpio_registered);
+    tables(1, 2);
+    memcpy(broken_ssdt.hdr.signature, "PSDT", 4);
+    checksum(&broken_ssdt, sizeof broken_ssdt, 9);
+    found = UACPI_TRUE;
+    assert(anyos_pad_discover(&info, &found) != UACPI_STATUS_OK && !found);
+    assert(!powered && !gpio_registered);
+    tables(1, 1);
+    xsdt.hdr.checksum ^= 1;
+    found = UACPI_TRUE;
+    assert(anyos_pad_discover(&info, &found) != UACPI_STATUS_OK && !found);
+    assert(!powered && !gpio_registered);
+    puts("Dynamic AML discovery tests passed");
+    return 0;
+}
