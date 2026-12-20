@@ -4979,6 +4979,26 @@ pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<u
         return Ok(0);
     }
     let vfs = positional_read_lock(slot_id)?;
+    // Executable images on live installer media are pinned by a VFS
+    // handle and loaded with positional I/O. ISO9660 and its writable
+    // overlay do not produce detached exFAT/CoreFS read plans. Use their
+    // normal read dispatch under the VFS lock without moving f_pos.
+    {
+        let state = vfs.as_ref().ok_or(FsError::IoError)?;
+        let file = state.open_files[slot_id as usize].as_ref().ok_or(FsError::BadFd)?;
+        if matches!(file.fs_id, 2 | 7) {
+            if offset >= file.size {
+                return Ok(0);
+            }
+            let len = buf.len().min((file.size - offset).min(usize::MAX as u64) as usize);
+            let iso = state.iso9660_fs.as_ref().ok_or(FsError::IoError)?;
+            if file.fs_id == 7 {
+                let overlay = state.overlay_fs.as_ref().ok_or(FsError::IoError)?;
+                return overlay.read_file(iso, file.inode, offset, &mut buf[..len], file.size);
+            }
+            return iso.read_file(file.inode, offset as u32, &mut buf[..len], file.size as u32);
+        }
+    }
     // A small positional read on the root exFAT volume needs no cursor
     // reservation or rollback. Use a self-contained plan, without copying
     // a path or taking a driver reference for every single page.

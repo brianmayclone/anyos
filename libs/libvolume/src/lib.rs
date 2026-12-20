@@ -7,6 +7,8 @@ extern crate alloc;
 use alloc::{format, string::String, vec, vec::Vec};
 mod corefs;
 mod exfat;
+#[cfg(any(target_os = "none", test))]
+pub mod ntfs;
 #[cfg(target_os = "none")]
 pub mod guest;
 pub mod table;
@@ -228,6 +230,7 @@ pub fn resize_candidate(p: table::Part, gpt: bool, fs: &str) -> bool {
                     p.kind == 0xcf
                 }
             }
+            "NTFS" => if gpt { p.kind == 0xbd } else { p.kind == 0x07 },
             _ => false,
         }
 }

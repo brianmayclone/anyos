@@ -25,6 +25,7 @@ impl Part {
     }
 }
 
+#[derive(PartialEq, Eq)]
 struct Gpt {
     headers: [Vec<u8>; 2],
     entries: Vec<u8>,
@@ -43,6 +44,7 @@ impl Gpt {
         Ok(())
     }
 }
+#[derive(PartialEq, Eq)]
 pub struct Table {
     pub parts: Vec<Part>,
     pub first: u64,

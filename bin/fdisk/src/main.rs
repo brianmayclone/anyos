@@ -290,10 +290,14 @@ fn edit(args: &[&str], apply: bool) -> Result<String> {
         }
         _ => return Err("Invalid operation or arguments. See fdisk --help."),
     };
-    let plan = if *action == "delete" && setup_target(&dev) {
-        libvolume::table::installer::remove_partition(&disk, partition()?)?
-    } else {
-        prepare(&disk, op)?
+    let plan = match op {
+        Edit::Delete(index) if setup_target(&dev) => {
+            libvolume::table::installer::remove_partition(&disk, index)?
+        }
+        Edit::Resize(index, sectors) if probe(&dev) == "NTFS" => {
+            libvolume::ntfs::prepare_shrink(&disk, index, sectors)?
+        }
+        _ => prepare(&disk, op)?,
     };
     let detail = if plan.moved_bytes > 0 {
         format!("  Move {} KiB", plan.moved_bytes / 1024)

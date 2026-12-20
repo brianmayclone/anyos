@@ -1,0 +1,118 @@
+--- a/ntfsprogs/ntfsresize.c
++++ b/ntfsprogs/ntfsresize.c
+@@ -2898,11 +2898,9 @@
+ 			printf("%s", corrupt_volume_msg);
+ 			break;
+ 		case EPERM :
+-			printf("%s", hibernated_volume_msg);
+-			break;
++			exit(2);
+ 		case EOPNOTSUPP :
+-			printf("%s", unclean_journal_msg);
+-			break;
++			exit(2);
+ 		case EBUSY :
+ 			printf("%s", opened_volume_msg);
+ 			break;
+@@ -2924,29 +2922,12 @@
+  */
+ static ntfs_volume *mount_volume(void)
+ {
+-	unsigned long mntflag;
+-	ntfs_volume *vol = NULL;
+-
+-	if (ntfs_check_if_mounted(opt.volume, &mntflag)) {
+-		perr_printf("Failed to check '%s' mount state", opt.volume);
+-		printf("Probably /etc/mtab is missing. It's too risky to "
+-		       "continue. You might try\nan another Linux distro.\n");
+-		exit(1);
+-	}
+-	if (mntflag & NTFS_MF_MOUNTED) {
+-		if (!(mntflag & NTFS_MF_READONLY))
+-			err_exit("Device '%s' is mounted read-write. "
+-				 "You must 'umount' it first.\n", opt.volume);
+-		if (!opt.ro_flag)
+-			err_exit("Device '%s' is mounted. "
+-				 "You must 'umount' it first.\n", opt.volume);
+-	}
+-	vol = check_volume();
++	/* The planner exposes only an offline partition transaction, not a
++	 * native block device or a file that can be mounted in LXE. */
++	ntfs_volume *vol = check_volume();
+ 
+ 	if (vol->flags & VOLUME_IS_DIRTY)
+-		if (opt.force-- <= 0)
+-			err_exit("Volume is scheduled for check.\nRun chkdsk /f"
+-				 " and please try again, or see option -f.\n");
++		exit(2);
+ 
+ 	if (NTFS_MAX_CLUSTER_SIZE < vol->cluster_size)
+ 		err_exit("Cluster size %u is too large!\n",
+@@ -3020,23 +3001,14 @@
+ 		return;
+ 
+ 	if (resize->inuse == resize->vol->nr_clusters)
+-		err_exit("Volume is full. To shrink it, "
+-			 "delete unused files.\n");
++		exit(3);
+ 
+ 	if (opt.info || opt.infombonly)
+ 		return;
+ 
+ 	/* FIXME: reserve some extra space so Windows can boot ... */
+-	if (new_size < resize->inuse)
+-		err_exit("New size can't be less than the space already"
+-			 " occupied by data.\nYou either need to delete unused"
+-			 " files or see the -i option.\n");
+-
+-	if (new_size <= resize->last_unsupp)
+-		err_exit("The fragmentation type, you have, isn't "
+-			 "supported yet. Rerun ntfsresize\nwith "
+-			 "the -i option to estimate the smallest "
+-			 "shrunken volume size supported.\n");
++	if (new_size < resize->inuse || new_size <= resize->last_unsupp)
++		exit(3);
+ 
+ 	print_num_of_relocations(resize);
+ }
+@@ -4532,7 +4504,7 @@
+ }
+ 
+ 
+-int main(int argc, char **argv)
++int anyos_ntfsresize_main(int argc, char **argv)
+ {
+ 	ntfsck_t fsck;
+ 	ntfs_resize_t resize;
+@@ -4653,10 +4625,7 @@
+ 		exit(0);
+ 	}
+ 
+-	if (opt.force-- <= 0 && !opt.ro_flag) {
+-		printf("%s", resize_warning_msg);
+-		proceed_question();
+-	}
++	/* The native UI obtains confirmation before committing its overlay. */
+ 
+ 	/* FIXME: performance - relocate logfile here if it's needed */
+ 	prepare_volume_fixup(vol);
+--- a/libntfs-3g/volume.c
++++ b/libntfs-3g/volume.c
+@@ -1283,7 +1283,7 @@
+ 	 * Check for dirty logfile and hibernated Windows.
+ 	 * We care only about read-write mounts.
+ 	 */
+-	if (!(flags & (NTFS_MNT_RDONLY | NTFS_MNT_FORENSIC))) {
++	if (!(flags & NTFS_MNT_RDONLY)) {
+ 		if (!(flags & NTFS_MNT_IGNORE_HIBERFILE) &&
+ 		    ntfs_volume_check_hiberfile(vol, 1) < 0) {
+ 			if (flags & NTFS_MNT_MAY_RDONLY)
+@@ -1306,7 +1306,7 @@
+ 			}
+ 		}
+ 		/* make $TXF_DATA resident if present on the root directory */
+-		if (!(flags & NTFS_MNT_RDONLY) && !need_fallback_ro) {
++		if (!(flags & (NTFS_MNT_RDONLY | NTFS_MNT_FORENSIC)) && !need_fallback_ro) {
+ 			if (fix_txf_data(vol))
+ 				goto error_exit;
+ 		}

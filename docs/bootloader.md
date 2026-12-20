@@ -284,13 +284,20 @@ own disk and refuses changes to mounted targets.
   UEFI Setup creates a private EFI System Partition and an exFAT volume.
   The loader passes the EFI partition GUID to the kernel so it can locate
   the adjacent system volume even if drive order changes.
-* **Free space · GPT** uses a suitable unallocated region and retains
-  existing partitions. Leave the space unallocated for Setup.
+* **Free space · GPT** uses the selected unallocated region. The starting
+  offset and capacity distinguish free regions on the same disk. Setup
+  creates its EFI and system partitions within that region.
+* **Erase partition · GPT** dedicates one ordinary data partition to anyOS.
+  Confirm the disk and partition number. Setup replaces that partition with
+  its EFI and system partitions and preserves the other GPT entries.
 * **Advanced…** opens Disk Utility. Select a partition and use **More**
   to preview its deletion. Use **Erase disk…** to initialize an empty GPT
   or MBR. These edits take effect when confirmed in Disk Utility, even
   if you later cancel Setup. Close Disk Utility to refresh the destinations.
-  Windows and Linux system volumes cannot be shrunk.
+  On supported x86-64 media, select a clean offline NTFS data partition
+  and choose **Shrink…** to free space while keeping its files. Enter the
+  final size in MiB. After applying, use the resulting **Free space · GPT**
+  destination or create a partition there and select **Erase partition · GPT**.
 * Legacy BIOS Setup installs to the first drive using MBR. Use UEFI for
   GPT installations. Current setup targets require 512-byte logical
   sectors and at most 4,294,967,295 sectors.

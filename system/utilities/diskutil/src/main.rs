@@ -343,6 +343,7 @@ impl Window {
             });
             self.capacity
                 .set_text(&format!("{} capacity", capacity(d.sectors)));
+            let ntfs_helper = fs::stat(libvolume::ntfs::HELPER_PATH, &mut [0; 7]) == 0;
             for v in self.devices.iter().filter(|v| v.disk == d.disk) {
                 self.mounted |= v.mount.is_some();
                 if let Some(i) = v.index {
@@ -352,7 +353,7 @@ impl Window {
                         .unwrap_or(v.sectors);
                     let format = probe(v);
                     self.rows.push(Row {
-                        can_resize: p.is_some_and(|p| {
+                        can_resize: (format != "NTFS" || ntfs_helper) && p.is_some_and(|p| {
                             p.start == v.start
                                 && p.sectors == v.sectors
                                 && libvolume::resize_candidate(p, self.gpt, format)
@@ -496,10 +497,10 @@ impl Window {
                 self.detail.set_text(&format!(
                     "First sector {}    ·    Maximum size {} MiB{}",
                     r.start,
-                    r.max / 2048,
+                    if r.format == "NTFS" { r.sectors.saturating_sub(1) } else { r.max } / 2048,
                     if r.active { "    ·    Bootable" } else { "" }
                 ));
-                self.resize.set_text("Resize…");
+                self.resize.set_text(if r.format == "NTFS" { "Shrink…" } else { "Resize…" });
                 self.mount.set_text(if d.mount.is_some() {
                     "Unmount"
                 } else {
@@ -507,7 +508,9 @@ impl Window {
                 });
                 status = "Preview changes before applying them. Keep a backup of important files.";
                 if !r.can_resize {
-                    status = "Resize requires a supported exFAT or CoreFS data partition.";
+                    status = "This partition does not support resizing.";
+                } else if r.format == "NTFS" {
+                    status = "Shrink an offline NTFS volume to make room for another partition.";
                 }
                 if r.system || r.active {
                     status = if self.setup && !self.mounted {
@@ -604,19 +607,22 @@ impl Window {
             return;
         };
         let create = row.dev.is_none();
+        let shrink = row.format == "NTFS";
         let name = dev.name();
         let title = format!(
             "{} {}",
             if create {
                 "Create a partition on"
+            } else if shrink {
+                "Shrink"
             } else {
                 "Resize"
             },
             name
         );
         let available = row.max;
-        let max = available / 2048;
         let current = row.sectors;
+        let max = if shrink { current.saturating_sub(1) } else { available } / 2048;
         let prefix = if create {
             format!("create {} {}", name, row.start)
         } else {
@@ -626,6 +632,8 @@ impl Window {
         let w = self.modal(
             if create {
                 "Create partition"
+            } else if shrink {
+                "Shrink NTFS partition"
             } else {
                 "Resize partition"
             },
@@ -649,7 +657,7 @@ impl Window {
         label(&w, "New size", 22, 100, 133, 14, true);
         let size = place(&w, ui::TextField::new(), 156, 90, 218, 36);
         size.set_max_length(9);
-        if create || current % 2048 == 0 {
+        if create || (!shrink && current % 2048 == 0) {
             size.set_text(&format!("{}", current / 2048));
         }
         label(&w, "MiB", 386, 100, 46, 14, false);
