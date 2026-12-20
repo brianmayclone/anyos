@@ -50,7 +50,7 @@ At 1024 × 768 the [GTK file chooser](https://github.com/brianmayclone/anyos/iss
 
 The Claude and ChatGPT local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The guest test now uses a private overlay on the shared UEFI baseline. Fresh guests also fetched both complete vendor packages over HTTPS and verified their SHA-256 digests.
 
-Both apps are marked **Tested, limited**. Claude briefly presented a window, then reported a renderer launch failure and closed. ChatGPT reported that organization settings could not be loaded both offline and with guest networking enabled. The sign-in screen was not reached. No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
+Both apps are marked **Tested, limited**. Claude briefly presented a window, then reported a renderer launch failure and closed. ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 
 ## Checking shell startup
 
@@ -74,3 +74,16 @@ python3 tests/compat/vendor_desktops.py code --output build/test-code --deb "$LX
 python3 tests/compat/vendor_desktops.py claude-desktop --output build/test-claude --deb "$LXE_VENDOR_DIR/claude-desktop.deb"
 python3 tests/compat/vendor_desktops.py chatgpt --output build/test-chatgpt --deb "$LXE_VENDOR_DIR/chatgpt.deb"
 ```
+
+To repeat a startup check without reinstalling, pass the stopped installation
+overlay from the current shared base. The launch uses a disposable snapshot.
+Networking is disabled during launch unless you add `--online`.
+
+```sh
+python3 tests/compat/vendor_desktops.py chatgpt --image build/test-chatgpt/guest.qcow2 --output build/recheck-chatgpt --launch --online
+```
+
+The check requires a presented window and a running launcher after 35 seconds.
+It rejects the known ChatGPT startup policy error even when its dialog is visible.
+Inspect the screenshot separately to confirm the screen reached. This check
+does not exercise sign-in or send a chat message.

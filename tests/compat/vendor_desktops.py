@@ -18,19 +18,48 @@ APPS = {
 }
 
 
+def check_startup(package, log):
+    launcher = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
+    check(launcher and re.search(rb"first_present tid=" + launcher[1] + rb" win=", log),
+          "No X11 window observed")
+    check(not re.search(rb"lxe exit: tid=" + launcher[1] + rb" parent=", log),
+          "X11 launcher exited during startup")
+    if package == "chatgpt":
+        check(b"Desktop startup policy read failed" not in log,
+              "ChatGPT startup policy failed; the visible window may be an error dialog")
+
+
+def launch(args, disk):
+    with boot(args, disk, online=args.online) as guest:
+        # The Microsoft CLI is a shell wrapper. Exercise the same ELF
+        # executable as the desktop entry without invoking the CLI.
+        command = "--user /usr/share/code/code" if args.package == "code" else args.package
+        guest.enter("lxe gui " + command)
+        time.sleep(35)
+        guest.screenshot("startup")
+        log = guest.log.read_bytes()
+        check_startup(args.package, log)
+        print("Window smoke test PASS", APPS[args.package][0], flush=True)
+
+
 def main():
     cli = parser()
     cli.set_defaults(build=ROOT / "current")
     cli.add_argument("package", choices=APPS)
     cli.add_argument("--deb", type=Path, help="Local copy of the exact reviewed vendor package")
-    cli.add_argument("--launch", action="store_true", help="Exercise the desktop entry offline")
+    cli.add_argument("--launch", action="store_true", help="Exercise the desktop entry in a snapshot")
+    cli.add_argument("--online", action="store_true", help="Allow outbound network access during launch")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     name, desktop_id = APPS[args.package]
-    check(not args.image, "Use a fresh image for installation")
-
+    if args.online and not args.launch:
+        cli.error("--online requires --launch")
+    if args.image and (not args.launch or args.deb):
+        cli.error("--image is for launch only. Use --launch without --deb")
     check(not args.kernel, "a shared base pins its kernel")
+    if args.image:
+        return launch(args, args.image)
     disk = args.output / "guest.qcow2"
     overlay(args.build, disk, [(args.deb.resolve(strict=True), "/vendor.deb")] if args.deb else [])
     with boot(args, disk, install=True) as guest:
@@ -62,20 +91,7 @@ def main():
           "Wrong desktop ID")
     print("Finder installation PASS", name, flush=True)
     if args.launch:
-        with boot(args, disk) as guest:
-            # The Microsoft CLI is a shell wrapper. Exercise the same ELF
-            # executable as the desktop entry without invoking the CLI.
-            command = "--user /usr/share/code/code" if args.package == "code" else args.package
-            guest.enter("lxe gui " + command)
-            time.sleep(35)
-            guest.screenshot("startup")
-            log = guest.log.read_bytes()
-            launcher = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+) ", log)
-            check(launcher and re.search(rb"first_present tid=" + launcher[1] + rb" win=", log),
-                  "No X11 window observed")
-            check(not re.search(rb"lxe exit: tid=" + launcher[1] + rb" parent=", log),
-                  "X11 launcher exited during startup")
-            print("Offline window PASS", name, flush=True)
+        launch(args, disk)
 
 
 if __name__ == "__main__":
