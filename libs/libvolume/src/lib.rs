@@ -133,6 +133,7 @@ struct Write {
 #[derive(Default)]
 pub struct Plan {
     writes: Vec<Write>,
+    checks: Vec<(u64, usize, u32)>,
     pub moved_bytes: u64,
     pub bytes: usize,
 }
@@ -161,7 +162,16 @@ impl Plan {
         if ranges.windows(2).any(|p| p[0].1 > p[1].0) {
             return Err("Overlapping planned writes");
         }
-        let mut verify = vec![0; self.writes.iter().map(|w| w.after.len()).max().unwrap_or(0)];
+        let mut verify = vec![0; self.writes.iter().map(|w| w.after.len())
+            .chain(self.checks.iter().map(|(_, count, _)| count * SECTOR))
+            .max().unwrap_or(0)];
+        for (lba, count, digest) in &self.checks {
+            let buf = &mut verify[..count * SECTOR];
+            d.read(*lba, buf)?;
+            if table::crc(buf) != *digest {
+                return Err("Disk changed. Refresh and retry.");
+            }
+        }
         for w in &self.writes {
             let buf = &mut verify[..w.before.len()];
             d.read(w.lba, buf)?;

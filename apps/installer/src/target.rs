@@ -60,6 +60,25 @@ impl DiskEntry {
     }
 
     pub fn name(&self) -> String {
+        #[cfg(target_os = "none")]
+        if let Some(dest) = self.efi.filter(|e| e.alongside) {
+            return match dest.replace_partition {
+                Some(part) => format!(
+                    "{} {}  ·  {} {}",
+                    disk_label(),
+                    self.disk_id,
+                    anyos_std::i18n::t("Partition"),
+                    part as u16 + 1,
+                ),
+                None => format!(
+                    "{} {}  ·  {} @ {} MiB",
+                    disk_label(),
+                    self.disk_id,
+                    anyos_std::i18n::t("Free space"),
+                    dest.start / 2048,
+                ),
+            };
+        }
         match self.partition_index {
             Some(part) => format!(
                 "{} {}  ·  Partition {}",
@@ -71,12 +90,20 @@ impl DiskEntry {
         }
     }
 
+    #[cfg(target_os = "none")]
+    pub fn replaces_gpt_partition(&self) -> bool {
+        self.efi.is_some_and(|e| e.replace_partition.is_some())
+    }
+
+    #[cfg(target_os = "none")]
+    pub fn uses_unallocated_space(&self) -> bool {
+        self.efi.is_some_and(|e| e.alongside && e.replace_partition.is_none())
+    }
+
     pub fn size(&self) -> String {
         let size = self.size_sectors;
         #[cfg(target_os = "none")]
-        let size = self.efi.filter(|e| e.alongside).map_or(size, |e| {
-            e.sectors - libvolume::table::installer::ESP_SECTORS
-        });
+        let size = self.efi.filter(|e| e.alongside).map_or(size, |e| e.sectors);
         if size >= 2 * 1024 * 1024 {
             let tenths = size * 10 / (2 * 1024 * 1024);
             format!("{}.{} GiB", tenths / 10, tenths % 10)

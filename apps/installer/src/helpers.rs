@@ -67,20 +67,25 @@ pub fn detect_disks() -> Vec<DiskEntry> {
         }
         #[cfg(target_os = "none")]
         if disk.partition_index.is_none() {
-            use libvolume::table::installer::{inspect, inspect_reset, reset_fingerprint};
+            use libvolume::table::installer::{destinations, inspect, inspect_reset, reset_fingerprint};
             let Ok(device) = raw(disk) else { continue };
             let Ok(fingerprint) = reset_fingerprint(&device) else { continue };
             if efi {
-                let mut target = disk.clone();
-                if let Ok(dest) = inspect(&device) {
-                    target.efi = Some(dest);
-                    target.blank_header = !dest.alongside;
-                    targets.push(target.clone());
-                    if target.blank_header {
-                        continue;
+                let mut blank = false;
+                if let Ok(regions) = destinations(&device) {
+                    for dest in regions {
+                        let mut target = disk.clone();
+                        target.efi = Some(dest);
+                        target.blank_header = !dest.alongside;
+                        blank |= target.blank_header;
+                        targets.push(target);
                     }
                 }
+                if blank {
+                    continue;
+                }
                 if let Ok(dest) = inspect_reset(&device) {
+                    let mut target = disk.clone();
                     target.efi = Some(dest);
                     target.reset = Some(fingerprint);
                     targets.push(target);
