@@ -680,6 +680,7 @@ api-ms-win-crt-string-l1-1-0.dll!strchr=crt:leaf
 api-ms-win-crt-string-l1-1-0.dll!strrchr=crt:leaf
 vcruntime140.dll!wcschr=crt:leaf
 vcruntime140.dll!wcsrchr=forward:wxegdi.dll!wcsrchr
+vcruntime140.dll!__std_type_info_hash=forward:wxegdi.dll!__std_type_info_hash
 vcruntime140.dll!__std_type_info_name=forward:wxegdi.dll!__std_type_info_name
 vcruntime140.dll!__std_type_info_compare=forward:wxegdi.dll!__std_type_info_compare
 vcruntime140.dll!__std_type_info_destroy_list=forward:wxegdi.dll!__std_type_info_destroy_list

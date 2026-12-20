@@ -744,10 +744,15 @@ void test_runtime(void) {
     } a = {0, ".?AVTest@runtime@wxe@@"}, b = {0, ".?AVTest@runtime@wxe@@"},
       number = {0, ".H"}, other = {0, ".?AV?$Box@H@@"};
     static uintptr_t list[2];
+    size_t (*type_hash)(const void *) =
+        GetProcAddress(GetModuleHandleA("vcruntime140.dll"), "__std_type_info_hash");
+    if (!type_hash || type_hash(&number) != 0xaf64054c2966377bULL ||
+        type_hash(&a) != 0x0034877f51424bd0ULL)
+        ExitProcess(630);
     const char *name = __std_type_info_name(&a, list);
     if (!equal(name, "class wxe::runtime::Test") || !list[0] || a.cached != name ||
         name != __std_type_info_name(&a, list) || __std_type_info_compare(&a, &b) ||
-        !__std_type_info_compare(&a, &number) ||
+        type_hash(&a) != type_hash(&b) || !__std_type_info_compare(&a, &number) ||
         !equal(__std_type_info_name(&number, list), "int") ||
         !equal(__std_type_info_name(&other, list), other.raw))
         ExitProcess(61);
