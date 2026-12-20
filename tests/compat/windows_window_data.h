@@ -345,6 +345,8 @@ static int test_window_data(int visible) {
         return 0;
     uintptr_t (*foreground)(void) = GetProcAddress(user, "GetForegroundWindow");
     uintptr_t (*active)(void) = GetProcAddress(user, "GetActiveWindow");
+    uintptr_t (*shell)(void) = GetProcAddress(user, "GetShellWindow");
+    if (!shell || shell()) ExitProcess(3540);
     short (*key_state)(int) = GetProcAddress(user, "GetAsyncKeyState");
     unsigned (*double_click)(void) = GetProcAddress(user, "GetDoubleClickTime");
     if (!foreground || !active || active() || !key_state || !double_click || !double_click() ||

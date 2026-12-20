@@ -2575,6 +2575,7 @@ user32.dll!GetClipboardFormatNameW=wxe-ui:clipboard:name-w
 user32.dll!MessageBoxW=anyui:dialog:message-box-w
 user32.dll!MessageBoxIndirectW=anyui:dialog:message-box-indirect-w
 user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
+user32.dll!GetShellWindow=forward:wxegdi.dll!GetShellWindow
 user32.dll!GetProcessWindowStation=forward:wxegdi.dll!GetProcessWindowStation
 user32.dll!GetUserObjectInformationW=forward:wxegdi.dll!GetUserObjectInformationW
 user32.dll!GetUserObjectInformationA=forward:wxegdi.dll!GetUserObjectInformationA

@@ -934,6 +934,12 @@ static int shared_input(u32 a, u32 b) {
             }
     return 0;
 }
+#ifdef _M_X64
+// The anyOS compositor provides the desktop, but no Windows shell has
+// registered a background window. The desktop pseudo-handle is distinct.
+uintptr_t WIN(GetShellWindow, 0) GetShellWindow(void) { return 0; }
+#endif
+
 uintptr_t WIN(GetActiveWindow, 0) GetActiveWindow(void) {
     uintptr_t h = GetForegroundWindow();
     if (!h) return 0;
