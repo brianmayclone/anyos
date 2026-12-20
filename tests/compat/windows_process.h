@@ -120,6 +120,17 @@ static void test_process(void) {
     for (unsigned i = 0; i <= n; ++i)
         if (wide[i] != path[i] || (unsigned char)ansi[i] != path[i])
             ExitProcess(181);
+    uintptr_t helper = LoadLibraryA("imagehlp.dll"), main_base = GetModuleHandleA(NULL);
+    const unsigned *(*nt_header)(uintptr_t) = helper ? GetProcAddress(helper, "ImageNtHeader") : NULL;
+    const void *(*directory)(uintptr_t, unsigned char, unsigned short, unsigned *) =
+        helper ? GetProcAddress(helper, "ImageDirectoryEntryToData") : NULL;
+    const unsigned *header = nt_header ? nt_header(main_base) : NULL;
+    unsigned dir_bytes = 99;
+    if (!header || *header != 0x4550 || nt_header(1) || nt_header(main_base + 4096) ||
+        !directory || !directory(main_base, 1, 1, &dir_bytes) || dir_bytes < 20 ||
+        directory(main_base, 1, 4, &dir_bytes) || dir_bytes ||
+        directory(main_base, 1, 65535, &dir_bytes) || directory(main_base, 0, 1, &dir_bytes))
+        ExitProcess(1836);
     uintptr_t keys = LoadLibraryA("ncrypt.dll"), provider = UINTPTR_MAX;
     unsigned (*enumerate)(unsigned *, void **, unsigned) =
         keys ? GetProcAddress(keys, "NCryptEnumStorageProviders") : NULL;
