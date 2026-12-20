@@ -103,6 +103,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let wrapper = JsValue::new_object();
     wrapper.set_property(String::new(), val);
     let mut state = StringifyState {
+        ancestors: Vec::new(),
         replacer_fn,
         property_list,
         indent,
@@ -115,6 +116,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 struct StringifyState {
+    ancestors: Vec<JsValue>,
     replacer_fn: Option<JsValue>,
     property_list: Option<alloc::vec::Vec<String>>,
     indent: String,
@@ -210,11 +212,21 @@ fn serialize_json_property(
                 Some(b) => b,
                 None => return None,
             };
-            if is_arr {
+            // Check the effective value after toJSON and the replacer. A
+            // sibling may reference the same object without forming a cycle.
+            if state.ancestors.iter().any(|parent| parent.strict_eq(&value)) {
+                let error = vm.make_type_error("Converting circular structure to JSON");
+                vm.throw_native(error);
+                return None;
+            }
+            state.ancestors.push(value.clone());
+            let result = if is_arr {
                 serialize_json_array(vm, state, &value, depth + 1)
             } else {
                 serialize_json_object(vm, state, &value, depth + 1)
-            }
+            };
+            state.ancestors.pop();
+            result
         }
         // Functions, Undefined, BigInt → omit (caller decides).
         _ => Some(None),
@@ -803,4 +815,25 @@ fn parse_array(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
             return None;
         }
     }
+}
+
+#[test]
+fn stringify_rejects_cycles_only_on_the_active_path() {
+    let mut engine = crate::JsEngine::new();
+    let value = engine.eval(r#"
+        const obj = {n: 1};
+        const arr = [obj, obj];
+        const repeated = JSON.stringify(arr);
+        obj.loop = obj;
+        arr.push(arr);
+        function caught(value) {
+            try { JSON.stringify(value); } catch (e) { return e.name; }
+            return 'missing';
+        }
+        const objectError = caught(obj);
+        const replaced = JSON.stringify(obj, (k, v) => k === 'loop' ? undefined : v);
+        delete obj.loop;
+        [objectError, caught(arr), repeated, replaced].join('|')
+    "#);
+    assert_eq!(value.to_js_string(), r#"TypeError|TypeError|[{"n":1},{"n":1}]|{"n":1}"#);
 }
