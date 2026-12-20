@@ -66,3 +66,5 @@ __pycache__/
 /buildsystem/apkg-build/apkg-build
 /buildsystem/apkg-index/apkg-index
 /buildsystem/mkimage/mkimage
+docs/roadmaps/anysonar.md
+docs/roadmaps/anysonar

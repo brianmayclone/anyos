@@ -262,6 +262,21 @@ impl Panel<'_> {
         let x = start - 10;
         self.s
             .fill_circle_aa(x, 24, 4, if active { GREEN } else { p.off });
+        let hot = self.m.hover == Action::Sonar;
+        self.s
+            .fill_rounded_rect_aa(100, 12, 58, 24, 12, if hot { p.over } else { p.card });
+        self.text(110, 16, if hot { p.text } else { p.accent }, 0, 12, "Sonar");
+        let gh = self.m.hover == Action::Gear;
+        self.s
+            .fill_rounded_rect_aa(164, 12, 24, 24, 12, if gh { p.over } else { p.card });
+        let gc = if gh { p.text } else { p.dim };
+        self.s.fill_circle_aa(176, 24, 6, gc);
+        for i in 0..8 {
+            let a = i as f32 * core::f32::consts::FRAC_PI_4;
+            let (sn, cs) = (libm_sin(a), libm_sin(a + core::f32::consts::FRAC_PI_2));
+            self.s.fill_circle_aa(176 + (cs * 7.0) as i32, 24 + (sn * 7.0) as i32, 2, gc);
+        }
+        self.s.fill_circle_aa(176, 24, 2, p.card);
         self.card(46, 64, self.m.hover == Action::Lan);
         self.s
             .fill_circle_aa(48, 78, 19, if lan.up() { p.accent } else { p.off });
@@ -512,4 +527,11 @@ pub(super) fn draw(win: &Popup, m: &Menu) {
             View::Prompt { ap, .. } | View::Details(ap) => t.network(ap),
         }
     }
+}
+
+fn libm_sin(x: f32) -> f32 {
+    let x = x - core::f32::consts::TAU * ((x / core::f32::consts::TAU) as i32 as f32);
+    let x = if x > core::f32::consts::PI { x - core::f32::consts::TAU } else { x };
+    let x2 = x * x;
+    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)))
 }

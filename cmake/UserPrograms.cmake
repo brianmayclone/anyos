@@ -1431,6 +1431,7 @@ add_app(installer    ${CMAKE_SOURCE_DIR}/apps/installer     "Installer")
 add_app(keyboard     ${CMAKE_SOURCE_DIR}/apps/keyboard      "Keyboard")
 add_app(updater      ${CMAKE_SOURCE_DIR}/apps/updater       "Software Update")
 add_app(diskusage    ${CMAKE_SOURCE_DIR}/apps/diskusage     "Disk Usage")
+add_app(anysonar     ${CMAKE_SOURCE_DIR}/apps/anysonar      "anysonar")
 add_system_app(accounts     ${CMAKE_SOURCE_DIR}/apps/accounts              "Accounts")
 add_system_app(runner       ${CMAKE_SOURCE_DIR}/system/utilities/runner     "Runner")
 

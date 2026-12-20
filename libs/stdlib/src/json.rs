@@ -85,9 +85,7 @@ impl Object {
 
     /// Get a value by key.
     pub fn get(&self, key: &str) -> Option<&Value> {
-        self.index
-            .get(&String::from(key))
-            .map(|&idx| &self.entries[idx].1)
+        self.index.get(&String::from(key)).map(|&idx| &self.entries[idx].1)
     }
 
     /// Get a mutable value by key.
@@ -674,8 +672,8 @@ impl<'a> Parser<'a> {
             }
         }
 
-        let num_str = core::str::from_utf8(&self.input[start..self.pos])
-            .map_err(|_| ParseError::InvalidNumber(start))?;
+        let num_str =
+            core::str::from_utf8(&self.input[start..self.pos]).map_err(|_| ParseError::InvalidNumber(start))?;
 
         if is_float {
             let f = parse_f64(num_str).ok_or(ParseError::InvalidNumber(start))?;
@@ -762,11 +760,7 @@ fn parse_i64(s: &str) -> Option<i64> {
         return None;
     }
 
-    let (negative, start) = if bytes[0] == b'-' {
-        (true, 1)
-    } else {
-        (false, 0)
-    };
+    let (negative, start) = if bytes[0] == b'-' { (true, 1) } else { (false, 0) };
     if start >= bytes.len() {
         return None;
     }
@@ -793,11 +787,7 @@ fn parse_f64(s: &str) -> Option<f64> {
         return None;
     }
 
-    let (negative, mut pos) = if bytes[0] == b'-' {
-        (true, 1)
-    } else {
-        (false, 0)
-    };
+    let (negative, mut pos) = if bytes[0] == b'-' { (true, 1) } else { (false, 0) };
 
     // Integer part
     let mut int_part: f64 = 0.0;

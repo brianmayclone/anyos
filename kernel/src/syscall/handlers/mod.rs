@@ -19,7 +19,7 @@ mod io;
 mod ipc;
 #[cfg(target_arch = "x86_64")]
 mod monitor;
-mod net;
+pub(crate) mod net;
 mod platform;
 mod process;
 mod security;

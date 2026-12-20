@@ -17,6 +17,8 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::sync_tests::SUITE,
     &super::tests::net_tests::SUITE,
     &super::tests::net_types_tests::SUITE,
+    &super::tests::net_hardening_tests::SUITE,
+    &super::tests::net_osfp_tests::SUITE,
     &super::tests::memory_tests::SUITE,
     &super::tests::physmap_tests::SUITE,
     &super::tests::buddy_tests::SUITE,

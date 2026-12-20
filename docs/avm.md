@@ -22,6 +22,15 @@ to RAM and an I/O port, check CPUID and halt. `AVM TEST PASS` requires
 the port value, RAM value, masked RDSEED bit and final halt to match. The hardware regression run uses AMD-V and
 nested paging. Intel VT-x requires separate hardware validation.
 
+If an Intel guest stops with `invalid-guest-state` and `hw=33`, the
+processor rejected the guest CPU state on VM entry. The final
+`unsupported device or CPU state` message alone does not identify the
+failing field. Check the kernel serial log for `VMX: invalid guest`, which
+records RIP, CR0/CR3/CR4, EFER, entry controls and segment state. Include
+the Windows or Linux version, whether anyOS runs on hardware or inside a
+VM, and whether the failure occurs before firmware output or during OS
+boot when reporting it.
+
 ## Boot profiles
 
 ```sh

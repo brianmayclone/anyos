@@ -23,6 +23,7 @@ pub mod error;
 pub mod handshake;
 pub mod record;
 pub mod x509;
+mod peer_certificate;
 
 use alloc::vec::Vec;
 use connection::TlsConnection;
@@ -504,4 +505,9 @@ mod tests {
         close(handle as u32);
         unregister_stream(fd);
     }
+}
+
+/// Leaf DER bytes received from the peer. This does not assert trust or hostname validity.
+pub fn peer_certificate(handle: TlsHandle) -> alloc::vec::Vec<u8> {
+    with_conn(handle, |c| c.peer_certificate().to_vec()).unwrap_or_default()
 }

@@ -19,6 +19,60 @@ const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 // Networking (SYS_NET_*)
 // =========================================================================
 
+/// Operations that change system-wide network state or expose other users'
+/// traffic are root only. The capability alone never grants this.
+#[inline]
+fn caller_is_root() -> bool {
+    crate::task::scheduler::current_thread_uid() == 0
+}
+
+/// ARP requests a user / root may send per 10 seconds (op 23).
+const ARP_USER_BUDGET: u32 = 768;
+const ARP_ROOT_BUDGET: u32 = 3072;
+
+/// UDP port the kernel's own DHCP client owns; nobody may bind it.
+const DHCP_CLIENT_PORT: u32 = 68;
+
+/// Service ports (below 1024) can only be bound by root, so a user cannot
+/// squat on DNS, NTP or similar before the system service starts, or
+/// intercept its traffic.
+fn may_bind_port(port: u32) -> bool {
+    bind_allowed(crate::task::scheduler::current_thread_uid(), port)
+}
+
+/// Policy behind [`may_bind_port`], separate so tests can vary the uid.
+pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
+    port >= 1024 || uid == 0
+}
+
+/// `SYS_NET_CONFIG` commands that only root may use.
+pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27)
+}
+
+/// `SYS_NET_CONFIG` commands for root or the active desktop user.
+pub(crate) fn net_config_needs_desktop_user(cmd: u32) -> bool {
+    matches!(cmd, 2 | 3)
+}
+
+/// Radio and adapter switches (WiFi connect/disconnect, NIC on/off) are
+/// open to root and to the user who owns the active desktop session, like
+/// the "network-control" action of a Linux desktop. Other users and the
+/// login screen stay locked out; IP configuration remains root only.
+fn caller_may_switch_network() -> bool {
+    let uid = crate::task::scheduler::current_thread_uid();
+    desktop_user_allowed(uid, super::sys_desktop_session(0))
+}
+
+/// Policy behind [`caller_may_switch_network`]: `session` is the id from
+/// `sys_desktop_session(0)` (generation << 16 | uid, 0 = no desktop).
+pub(crate) fn desktop_user_allowed(uid: u16, session: u32) -> bool {
+    uid == 0 || (session != 0 && session & 0xFFFF == uid as u32)
+}
+
+/// Result for a denied privileged operation.
+const DENIED: u32 = u32::MAX;
+
 /// sys_net_config - Get or set network configuration.
 /// arg1=cmd (0=get, 1=set), arg2=buf_ptr (24 bytes: ip4+mask4+gw4+dns4+mac6+link1+pad1)
 pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
@@ -32,6 +86,16 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             4 | 5 | 9 | 12 => return 0,
             _ => return u32::MAX,
         }
+    }
+    // Default deny: only the commands listed here are reachable by a user.
+    // Everything that changes configuration or shows other users' traffic
+    // needs root (1/2/3 config + NIC, 6/13 hosts + DNS cache, 8/11 interface
+    // and IPv6 config, 14-17 packet trace, 26/27 passive fingerprinting).
+    if net_config_needs_root(cmd) && !caller_is_root() {
+        return DENIED;
+    }
+    if net_config_needs_desktop_user(cmd) && !caller_may_switch_network() {
+        return DENIED;
     }
     match cmd {
         0 => {
@@ -270,6 +334,207 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             }
             n
         }
+        // Traceroute probe. In (12 bytes): [ip:4, ttl:u8, pad:u8, seq:u16le,
+        // timeout_ms:u32le]. Out (same buffer, 12 bytes): [from_ip:4,
+        // kind:u8 (0=reached, 1=time exceeded, 2=unreachable), pad:3,
+        // rtt_us:u32le]. Returns 0 on an answer, u32::MAX on timeout.
+        22 => {
+            let raw = match copy_user_bytes(buf_ptr, 12, 12) {
+                Some(v) => v,
+                None => return u32::MAX,
+            };
+            let ip = crate::net::types::Ipv4Addr([raw[0], raw[1], raw[2], raw[3]]);
+            let ttl = raw[4].max(1);
+            let seq = u16::from_le_bytes([raw[6], raw[7]]);
+            let timeout_ms = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]).clamp(10, 10_000);
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            let ticks = ((timeout_ms as u64 * hz) / 1000).max(1) as u32;
+            let uid = crate::task::scheduler::current_thread_uid();
+            let owner = crate::task::scheduler::current_tid();
+            // A user may only trace targets on the local subnet or beyond it
+            // through the normal route; never the host itself, loopback,
+            // multicast or broadcast.
+            let cfg = stack.config();
+            if ip.0 == [0; 4] || ip.0[0] == 127 || ip.is_multicast() || ip == cfg.ip || ip.0 == [255; 4] {
+                return u32::MAX;
+            }
+            if !crate::drivers::network::is_available() || !crate::drivers::network::is_enabled() {
+                return u32::MAX;
+            }
+            match crate::net::icmp::trace_probe(uid, owner, ip, ttl, seq, ticks) {
+                Ok((from, kind, rtt_ticks)) => {
+                    let mut out = [0u8; 12];
+                    out[0..4].copy_from_slice(&from.0);
+                    out[4] = kind as u8;
+                    let us = (rtt_ticks as u64 * 1_000_000 / hz).min(u32::MAX as u64) as u32;
+                    out[8..12].copy_from_slice(&us.to_le_bytes());
+                    if !copy_to_user_bytes(buf_ptr, &out, 12) {
+                        return u32::MAX;
+                    }
+                    0
+                }
+                Err(crate::net::icmp::TraceError::Throttled) => u32::MAX - 1,
+                Err(_) => u32::MAX,
+            }
+        }
+        // ARP sweep. In (8 bytes): [start_ip:4, count:u32le] (count <= 256).
+        // Broadcasts ARP requests for local-subnet addresses without waiting.
+        // Returns the number of requests sent.
+        23 => {
+            let raw = match copy_user_bytes(buf_ptr, 8, 8) {
+                Some(v) => v,
+                None => return u32::MAX,
+            };
+            if !crate::drivers::network::is_available() || !crate::drivers::network::is_enabled() {
+                return u32::MAX;
+            }
+            let start = crate::net::types::Ipv4Addr([raw[0], raw[1], raw[2], raw[3]]);
+            let want = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]).min(256);
+            // Budget of ARP requests per 10 s and user; a sweep is cut short
+            // when the budget is used up, so a burst cannot flood the LAN.
+            let uid = crate::task::scheduler::current_thread_uid();
+            let hz = crate::arch::hal::timer_frequency_hz().max(1) as u32;
+            let count = crate::net::osfp::rate_take(
+                uid,
+                crate::net::osfp::CLASS_ARP,
+                want,
+                ARP_USER_BUDGET,
+                ARP_ROOT_BUDGET,
+                hz.saturating_mul(10),
+            );
+            if count == 0 {
+                return 0; // budget used up: nothing was sent
+            }
+            crate::net::arp::sweep(start, count)
+        }
+        // ARP table with ages. Buffer of 256 * 16 bytes; each entry
+        // [ip:4, mac:6, pad:2, age_ms:u32le]. Returns the entry count.
+        24 => {
+            if buf_ptr == 0 {
+                return u32::MAX;
+            }
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            let entries = crate::net::arp::entries_with_age();
+            let count = entries.len().min(256);
+            let mut out = alloc::vec![0u8; count * 16];
+            for (i, (ip, mac, age)) in entries.iter().take(count).enumerate() {
+                let o = i * 16;
+                out[o..o + 4].copy_from_slice(&ip.0);
+                out[o + 4..o + 10].copy_from_slice(&mac.0);
+                let ms = (*age as u64 * 1000 / hz).min(u32::MAX as u64) as u32;
+                out[o + 12..o + 16].copy_from_slice(&ms.to_le_bytes());
+            }
+            if count > 0 && !copy_to_user_bytes(buf_ptr, &out, 256 * 16) {
+                return u32::MAX;
+            }
+            count as u32
+        }
+        // OS-fingerprint probe (active). In/out buffer of 56 bytes.
+        // In: [ip:4, port:u16le, variant:u8 (0..=3), pad:u8, timeout_ms:u32le].
+        // Out on 0: one `osfp::Obs` record (56 bytes). Other returns:
+        // u32::MAX - 1 throttled, - 2 target denied, - 3 no answer, MAX failed.
+        // A user may probe the local subnet at a low rate; root any unicast
+        // address at a higher one. Initial namespace only (checked above).
+        25 => {
+            let raw = match copy_user_bytes(buf_ptr, crate::net::osfp::OBS_SIZE, crate::net::osfp::OBS_SIZE) {
+                Some(v) => v,
+                None => return u32::MAX,
+            };
+            let ip = crate::net::types::Ipv4Addr([raw[0], raw[1], raw[2], raw[3]]);
+            let port = u16::from_le_bytes([raw[4], raw[5]]);
+            let variant = raw[6];
+            let timeout_ms = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]).clamp(50, 5_000);
+            if !crate::drivers::network::is_available() || !crate::drivers::network::is_enabled() {
+                return u32::MAX;
+            }
+            let uid = crate::task::scheduler::current_thread_uid();
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            let ticks = ((timeout_ms as u64 * hz) / 1000).max(1) as u32;
+            match crate::net::osfp::probe(&stack, uid, ip, port, variant, ticks) {
+                Ok(obs) => {
+                    let mut out = [0u8; crate::net::osfp::OBS_SIZE];
+                    obs.write_to(&mut out);
+                    if !copy_to_user_bytes(buf_ptr, &out, out.len()) {
+                        return u32::MAX;
+                    }
+                    0
+                }
+                Err(crate::net::osfp::ProbeError::Throttled) => u32::MAX - 1,
+                Err(crate::net::osfp::ProbeError::Denied) => u32::MAX - 2,
+                Err(crate::net::osfp::ProbeError::Timeout) => u32::MAX - 3,
+                Err(crate::net::osfp::ProbeError::Failed) => u32::MAX,
+            }
+        }
+        // Passive OS-fingerprint collection control. Root only: it exposes
+        // headers of traffic other users cause. In: 1 byte, 0 = off (and
+        // forget), 1 = on, 2 = query (returns 0/1).
+        26 => {
+            if crate::task::scheduler::current_thread_uid() != 0 {
+                return u32::MAX;
+            }
+            let raw = match copy_user_bytes(buf_ptr, 1, 1) {
+                Some(v) => v,
+                None => return u32::MAX,
+            };
+            match raw[0] {
+                0 => {
+                    crate::net::osfp::set_passive(false);
+                    0
+                }
+                1 => {
+                    crate::net::osfp::set_passive(true);
+                    0
+                }
+                2 => crate::net::osfp::passive_enabled() as u32,
+                _ => u32::MAX,
+            }
+        }
+        // Read and clear passive observations. Root only. Buffer of
+        // 16 * 56 bytes; returns the number of records written.
+        27 => {
+            if crate::task::scheduler::current_thread_uid() != 0 {
+                return u32::MAX;
+            }
+            let mut out = [0u8; crate::net::osfp::OBS_SIZE * 16];
+            if !is_user_range_accessible(buf_ptr, out.len() as u64) {
+                return u32::MAX;
+            }
+            let n = crate::net::osfp::take_passive(&mut out);
+            if n > 0 && !copy_to_user_bytes(buf_ptr, &out, out.len()) {
+                return u32::MAX;
+            }
+            n as u32
+        }
+        // SYN scan of one TCP port. In: 12 bytes [ip:4, port:u16le, pad:2,
+        // timeout_ms:u32le]. Returns 0 = open (SYN-ACK), 1 = closed (RST),
+        // u32::MAX - 1 throttled, - 2 target denied, - 3 no answer
+        // (filtered or host down), MAX failed. Same target rules as op 25:
+        // users stay on the local subnet, root may reach any unicast
+        // address; never broadcast, multicast, loopback or the host itself.
+        // Own rate bucket (200/s user, 1000/s root). No connection is made.
+        28 => {
+            let raw = match copy_user_bytes(buf_ptr, 12, 12) {
+                Some(v) => v,
+                None => return u32::MAX,
+            };
+            let ip = crate::net::types::Ipv4Addr([raw[0], raw[1], raw[2], raw[3]]);
+            let port = u16::from_le_bytes([raw[4], raw[5]]);
+            let timeout_ms = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]).clamp(50, 5_000);
+            if !crate::drivers::network::is_available() || !crate::drivers::network::is_enabled() {
+                return u32::MAX;
+            }
+            let uid = crate::task::scheduler::current_thread_uid();
+            let hz = crate::arch::hal::timer_frequency_hz().max(1);
+            let ticks = ((timeout_ms as u64 * hz) / 1000).max(1) as u32;
+            match crate::net::osfp::scan_probe(&stack, uid, ip, port, ticks) {
+                Ok(true) => 0,
+                Ok(false) => 1,
+                Err(crate::net::osfp::ProbeError::Throttled) => u32::MAX - 1,
+                Err(crate::net::osfp::ProbeError::Denied) => u32::MAX - 2,
+                Err(crate::net::osfp::ProbeError::Timeout) => u32::MAX - 3,
+                Err(crate::net::osfp::ProbeError::Failed) => u32::MAX,
+            }
+        }
         _ => u32::MAX,
     }
 }
@@ -450,7 +715,7 @@ pub fn sys_tcp_shutdown_wr(socket_id: u32) -> u32 {
 /// sys_tcp_listen - Listen on a TCP port for incoming connections.
 /// arg1=port, arg2=backlog. Returns listener socket_id or u32::MAX on error.
 pub fn sys_tcp_listen(port: u32, backlog: u32) -> u32 {
-    if port == 0 || port > 65535 {
+    if port == 0 || port > 65535 || !may_bind_port(port) {
         return u32::MAX;
     }
     crate::net::tcp::listen(port as u16, backlog.min(16) as u16)
@@ -579,7 +844,7 @@ pub fn sys_net_poll() -> u32 {
 /// sys_udp_bind - Bind to a UDP port (creates receive queue).
 /// arg1=port. Returns 0 on success, u32::MAX if already bound or invalid.
 pub fn sys_udp_bind(port: u32) -> u32 {
-    if port == 0 || port > 65535 {
+    if port == 0 || port > 65535 || !may_bind_port(port) || port == DHCP_CLIENT_PORT {
         return u32::MAX;
     }
     if crate::net::udp::bind(port as u16) {
@@ -603,6 +868,10 @@ pub fn sys_udp_unbind(port: u32) -> u32 {
 /// arg1=params_ptr: [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32] = 20 bytes
 /// flags: bit 0 = force broadcast (bypass SO_BROADCAST check).
 /// Returns bytes sent or u32::MAX on error.
+/// `sys_udp_sendto` flag: the params block is 24 bytes and carries the upper
+/// 32 bits of `data_ptr` at offset 20.
+pub const UDP_SEND_PTR64: u32 = 0x8000_0000;
+
 pub fn sys_udp_sendto(params_ptr: u64) -> u32 {
     if params_ptr == 0 {
         return u32::MAX;
@@ -615,9 +884,15 @@ pub fn sys_udp_sendto(params_ptr: u64) -> u32 {
     let dst_ip = crate::net::types::Ipv4Addr([params[0], params[1], params[2], params[3]]);
     let dst_port = u16::from_le_bytes([params[4], params[5]]);
     let src_port = u16::from_le_bytes([params[6], params[7]]);
-    let data_ptr = u32::from_le_bytes([params[8], params[9], params[10], params[11]]);
+    let mut data_ptr = u32::from_le_bytes([params[8], params[9], params[10], params[11]]) as u64;
     let data_len = u32::from_le_bytes([params[12], params[13], params[14], params[15]]);
     let flags = u32::from_le_bytes([params[16], params[17], params[18], params[19]]);
+    // UDP_SEND_PTR64: a 24-byte block whose last word holds the upper half
+    // of data_ptr, so 64-bit callers can send from buffers above 4 GiB.
+    if flags & UDP_SEND_PTR64 != 0 {
+        let Some(ext) = copy_user_bytes(params_ptr, 24, 24) else { return u32::MAX };
+        data_ptr |= (u32::from_le_bytes([ext[20], ext[21], ext[22], ext[23]]) as u64) << 32;
+    }
 
     if data_ptr == 0 || data_len == 0 {
         return 0;
@@ -626,7 +901,7 @@ pub fn sys_udp_sendto(params_ptr: u64) -> u32 {
         return u32::MAX;
     } // Max UDP payload (1500 - 20 IP - 8 UDP)
 
-    let data = match copy_user_bytes(data_ptr as u64, data_len as usize, 1472) {
+    let data = match copy_user_bytes(data_ptr, data_len as usize, 1472) {
         Some(v) => v,
         None => return u32::MAX,
     };
@@ -713,8 +988,15 @@ pub fn sys_udp_sendto_v6(params_ptr: u64) -> u32 {
     dst.copy_from_slice(&params[0..16]);
     let dst_port = u16::from_le_bytes([params[16], params[17]]);
     let src_port = u16::from_le_bytes([params[18], params[19]]);
-    let data_ptr = u32::from_le_bytes([params[20], params[21], params[22], params[23]]);
-    let data_len = u32::from_le_bytes([params[24], params[25], params[26], params[27]]);
+    let mut data_ptr = u32::from_le_bytes([params[20], params[21], params[22], params[23]]) as u64;
+    let mut data_len = u32::from_le_bytes([params[24], params[25], params[26], params[27]]);
+    // Bit 31 of data_len: a 32-byte block with the upper half of data_ptr
+    // at offset 28 (see UDP_SEND_PTR64 for the IPv4 variant).
+    if data_len & 0x8000_0000 != 0 {
+        data_len &= 0x7FFF_FFFF;
+        let Some(ext) = copy_user_bytes(params_ptr, 32, 32) else { return u32::MAX };
+        data_ptr |= (u32::from_le_bytes([ext[28], ext[29], ext[30], ext[31]]) as u64) << 32;
+    }
 
     if data_ptr == 0 || data_len == 0 {
         return 0;
@@ -723,7 +1005,7 @@ pub fn sys_udp_sendto_v6(params_ptr: u64) -> u32 {
         return u32::MAX;
     }
 
-    let data = match copy_user_bytes(data_ptr as u64, data_len as usize, 1452) {
+    let data = match copy_user_bytes(data_ptr, data_len as usize, 1452) {
         Some(v) => v,
         None => return u32::MAX,
     };
@@ -1047,7 +1329,12 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
 
         // Command 8 extends 4 with the exact selected BSSID and security
         // profile. Do not select a different network by SSID on failure.
+        // Joining a network changes connectivity for every user: root or
+        // the owner of the active desktop session.
         4 | 8 => {
+            if !caller_may_switch_network() {
+                return DENIED;
+            }
             let len = if cmd == 4 {98} else {105};
             if buf_ptr == 0 || (buf_len as usize) < len || !crate::drivers::network::wifi_available() {
                 return u32::MAX;
@@ -1074,8 +1361,11 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         }
         9 if buf_ptr <= 255 => crate::net::wifi::supports(libwifi::WifiSecurity::from_wire(buf_ptr as u8)) as u32,
 
-        // 5 — disconnect
+        // 5 — disconnect (root or the active desktop user)
         5 => {
+            if !caller_may_switch_network() {
+                return DENIED;
+            }
             crate::net::wifi::disconnect();
             0
         }

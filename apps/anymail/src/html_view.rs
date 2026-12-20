@@ -442,7 +442,7 @@ fn open_link(url: &str, text: &str) {
 }
 
 fn launch_browser(url: &str) {
-    anyos_std::process::launch_app("/Applications/Surf.app", url);
+    anyos_std::process::launch_app("/Applications/Surf.app", &anyos_std::format!("Surf {}", url));
 }
 
 /// Small confirmation window naming the reason and the real target.

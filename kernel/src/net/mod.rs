@@ -15,6 +15,7 @@ pub mod ipv4;
 pub mod ipv6;
 pub mod ndp;
 pub mod namespace;
+pub mod osfp;
 pub mod tcp;
 pub mod trace;
 pub mod types;

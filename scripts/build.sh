@@ -16,6 +16,29 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="${SCRIPT_DIR}/.."
 BUILD_ROOT="${PROJECT_DIR}/build"
 
+# Use the Rust nightly the CI builds with (see .github/workflows/build.yml).
+# An environment variable, unlike rust-toolchain.toml, also reaches cargo
+# invocations that run outside the checkout (e.g. scripts/build_axe.py).
+export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-nightly-2026-06-11}"
+if ! rustup run "$RUSTUP_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
+    echo "Rust toolchain $RUSTUP_TOOLCHAIN is missing. Install it with:"
+    echo "  rustup toolchain install $RUSTUP_TOOLCHAIN --profile minimal --component rust-src --component llvm-tools-preview"
+    exit 1
+fi
+
+# libwxecore links PE32 helpers with lld-link. Distribution LLD releases can be
+# too old, so use the toolchain's rust-lld (it picks the COFF flavor from the
+# name lld-link), as the CI does.
+if [ -z "$LLD_LINK" ]; then
+    RUST_LLD="$(rustup run "$RUSTUP_TOOLCHAIN" rustc --print target-libdir)/../bin/rust-lld"
+    LLD_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/anyos/lld-${RUSTUP_TOOLCHAIN}"
+    if [ -x "$RUST_LLD" ]; then
+        mkdir -p "$LLD_DIR"
+        ln -sf "$RUST_LLD" "$LLD_DIR/lld-link"
+        export LLD_LINK="$LLD_DIR/lld-link"
+    fi
+fi
+
 CLEAN=0
 RESET=0
 BUILD_UEFI=0

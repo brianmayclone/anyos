@@ -25,6 +25,10 @@ pub struct Ipv4Packet<'a> {
     pub payload: &'a [u8],
     pub total_len: u16,
     pub header_len: usize,
+    /// Don't Fragment flag of the IP header.
+    pub df: bool,
+    /// IP identification field.
+    pub id: u16,
 }
 
 /// Parse an IPv4 packet
@@ -70,11 +74,25 @@ pub fn parse(data: &[u8]) -> Option<Ipv4Packet<'_>> {
         payload,
         total_len,
         header_len,
+        df: data[6] & 0x40 != 0,
+        id: u16::from_be_bytes([data[4], data[5]]),
     })
 }
 
 /// Build and send an IPv4 packet
 pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
+    send_ipv4_with_ttl(stack, dst, protocol, payload, None)
+}
+
+/// Build and send an IPv4 packet. `ttl` overrides the default hop limit
+/// for remote destinations (used by traceroute probes).
+pub(super) fn send_ipv4_with_ttl(
+    stack: &NetworkNamespace,
+    dst: Ipv4Addr,
+    protocol: u8,
+    payload: &[u8],
+    ttl: Option<u8>,
+) -> bool {
     if stack.id() != 0 && dst.0[0] != 127 { return false; }
     let cfg = stack.config();
 
@@ -131,9 +149,10 @@ pub(super) fn send_ipv4_in(stack: &NetworkNamespace, dst: Ipv4Addr, protocol: u8
     header[6] = 0x40; // Don't Fragment flag
     header[7] = 0;
     // Discovery stays on the local link. mDNS responders expect 255.
-    header[8] = match (protocol, dst.0) {
-        (PROTO_UDP, [224, 0, 0, 251]) => 255,
-        (PROTO_UDP, [239, 255, 255, 250]) => 1,
+    header[8] = match (ttl, protocol, dst.0) {
+        (Some(t), _, _) => t.max(1),
+        (None, PROTO_UDP, [224, 0, 0, 251]) => 255,
+        (None, PROTO_UDP, [239, 255, 255, 250]) => 1,
         _ => 64,
     };
     header[9] = protocol;

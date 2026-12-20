@@ -32,6 +32,7 @@ use tcb::{Tcb, MAX_CONNECTIONS};
 // ── Re-exports (public API — must match old tcp.rs signatures) ──────
 
 pub use tcb::TcpState;
+pub(crate) use send::send_probe_syn;
 #[allow(unused_imports)]
 pub use util::{cleanup_for_thread, list_connections, TcpConnInfo};
 

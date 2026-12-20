@@ -92,6 +92,7 @@ fn main() {
         "--power" => BuiltinId::Power,
         "--devices" => BuiltinId::Devices,
         "--rdp" => BuiltinId::Rdp,
+        "--network" => BuiltinId::Network,
         _ => BuiltinId::Dashboard,
     };
     let initial = pages.iter().position(|page| page.id == start_page).unwrap_or(0);
