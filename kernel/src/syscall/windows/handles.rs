@@ -267,12 +267,12 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
         return 0;
     }
-    let Some(flags) = stack_arg(regs, 7) else {
+    let Some(flags) = stack_arg(regs, 7).map(|v| v as u32) else {
         return 0;
     };
     if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::io(*fd).is_some()) {
         // This path supports only same-access, noninheritable file handles.
-        if flags != 2 || stack_arg(regs, 6) != Some(0) {
+        if flags != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0) {
             return fail(50);
         }
         let copy = match sharing::duplicate_file(fd) {
@@ -306,7 +306,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     }
     let mut inheritance = None;
     if let Object::Process { access, .. } = &mut copy {
-        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
+        let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32) else { return fail(87) };
         if flags & !3 != 0 || (inherit != 0 && base() != BASE32) {
             return fail(50);
         }
@@ -328,7 +328,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         if flags & !1 != 2 {
             return fail(50);
         }
-        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v != 0));
+        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -338,11 +338,11 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         _ => None,
     };
     if let Some((access, kind)) = restricted {
-        if flags as u32 & !3 != 0 {
+        if flags & !3 != 0 {
             return fail(87);
         }
         let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
-        if kind == Kind::Thread && base() == BASE32 {
+        if kind == Kind::Thread {
             // The same-ABI child handle table retains the original thread
             // identity, worker status and access mask, including reductions.
             inheritance = Some(inherit as u32 != 0);

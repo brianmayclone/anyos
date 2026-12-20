@@ -334,6 +334,17 @@ static unsigned time_worker(void *arg) {
 static void test_cpu_times(void) {
     uint64_t start, other, end = 1, kernel, user, k2, u2;
     uintptr_t process = GetCurrentProcess(), thread = GetCurrentThread();
+    uintptr_t real, private_copy;
+    unsigned flags;
+    if (!DuplicateHandle(process, thread, process, &real, 0, 1, 2) ||
+        real <= UINT32_MAX || real == thread ||
+        !GetHandleInformation(real, &flags) || flags != 1 ||
+        !DuplicateHandle(process, real, process, &private_copy, 0, 0, 2) ||
+        !GetHandleInformation(private_copy, &flags) || flags ||
+        !SetHandleInformation(real, 1, 0) || !GetHandleInformation(real, &flags) || flags ||
+        !CloseHandle(real) || GetHandleInformation(real, &flags) || GetLastError() != 6 ||
+        !CloseHandle(private_copy))
+        ExitProcess(2338);
     if (!GetProcessTimes(process, &start, &end, &kernel, &user) || !start || end)
         ExitProcess(2331);
     end = 1;
