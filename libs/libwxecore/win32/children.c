@@ -298,6 +298,24 @@ static int execute(ShellInfo *info, int wide) {
 int WIN(ShellExecuteExW, 4) ShellExecuteExW(ShellInfo *info) { return execute(info, 1); }
 int WIN(ShellExecuteExA, 4) ShellExecuteExA(ShellInfo *info) { return execute(info, 0); }
 
+// The legacy API returns the shell's compatibility result, never a
+// process handle. Keep executable and verb checks identical to the Ex form.
+static uintptr_t shell_legacy(uintptr_t owner, const void *verb, const void *file,
+                              const void *args, const void *directory, int show, int wide) {
+    ShellInfo info = {.size = sizeof(info), .owner = owner, .verb = verb, .file = file,
+                      .parameters = args, .directory = directory, .show = show};
+    execute(&info, wide);
+    return info.instance;
+}
+uintptr_t WIN(ShellExecuteW, 24) ShellExecuteW(uintptr_t owner, const u16 *verb, const u16 *file,
+                                               const u16 *args, const u16 *directory, int show) {
+    return shell_legacy(owner, verb, file, args, directory, show, 1);
+}
+uintptr_t WIN(ShellExecuteA, 24) ShellExecuteA(uintptr_t owner, const char *verb, const char *file,
+                                               const char *args, const char *directory, int show) {
+    return shell_legacy(owner, verb, file, args, directory, show, 0);
+}
+
 static u32 poll(uintptr_t h, u32 *code) {
     enter();
     Child *c = lookup(h);

@@ -13,7 +13,16 @@ typedef struct {
 __declspec(dllimport) int __stdcall ShellExecuteExW(TestShellInfo *);
 __declspec(dllimport) int __stdcall ShellExecuteExA(TestShellInfo *);
 
+__declspec(dllimport) uintptr_t __stdcall ShellExecuteW(uintptr_t, const uint16_t *, const uint16_t *,
+                                                       const uint16_t *, const uint16_t *, int);
+__declspec(dllimport) uintptr_t __stdcall ShellExecuteA(uintptr_t, const char *, const char *,
+                                                       const char *, const char *, int);
+
 static int test_shell_launch(void) {
+    if (ShellExecuteW(0, L"runas", L"/system/bin/i386.exe", 0, 0, 1) != 31 || GetLastError() != 1155 ||
+        ShellExecuteA(0, "open", "missing-shell-launch-test.exe", 0, 0, 1) != 2 || GetLastError() != 2 ||
+        ShellExecuteW(0, L"open", L"/system/bin/i386.exe", L"c", 0, 1) <= 32)
+        return 0;
     TestShellInfo info;
     for (unsigned i = 0; i < sizeof info; i++)
         ((volatile unsigned char *)&info)[i] = 0;
