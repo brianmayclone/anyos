@@ -191,6 +191,15 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     case -20:
     case -16: {
         u32 style = index == -20 ? b->extended : b->style;
+        // A resizable top-level window may switch between its decorated
+        // style and a borderless popup for desktop fullscreen. SetWindowPos
+        // applies the new layout. Keep ownership and child bindings fixed.
+        const u32 frame_bits = 0x80cf0000u;
+        if (write && index == -16 && !b->child_of && !((style ^ (u32)value) & ~frame_bits) &&
+            ((style ^ (u32)value) & 0x80000000u)) {
+            b->style = (u32)value;
+            write = 0;
+        }
         leave();
         return write ? fail(50) : style;
     }

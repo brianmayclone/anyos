@@ -32,6 +32,7 @@ pub(super) struct WindowState {
     width: u32,
     height: u32,
     frame: Frame,
+    fullscreen: bool,
     capacity: usize,
     dpi_policy: Option<u32>,
     quit: Option<u32>,
@@ -723,15 +724,30 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             } else {
                 (a, b, c, stack_arg(regs, 5)?, 0)
             };
-            let (w, h) = if flags & 1 == 0 { s.frame.client(w as u32, h as u32) } else { (s.width, s.height) };
+            // The PE dispatcher marks borderless popup layouts. A desktop
+            // fullscreen transition also needs a full monitor-sized move.
+            let fullscreen = flags & 0x8000_0003 == 0x8000_0000 && x as u32 == 0 && y as u32 == 0
+                && screen_size().is_some_and(|screen| {
+                    let display = s.metrics(screen);
+                    (w as u32, h as u32) == (display.metric(0, display.dpi), display.metric(1, display.dpi))
+                });
+            let (w, h) = if fullscreen {
+                (w as u32, h as u32)
+            } else if flags & 1 == 0 {
+                s.frame.client(w as u32, h as u32)
+            } else {
+                (s.width, s.height)
+            };
             if surface_size(w.max(1), h.max(1))? > s.capacity {
                 return None;
             }
-            if send(SET_POS, &[x as u32, y as u32, w, h, flags], "")? == 0 {
+            if send(SET_POS, &[x as u32, y as u32, w, h, flags, fullscreen as u32], "")? == 0 {
                 return None;
             }
-            place_window(surface, x as u32, y as u32, flags);
+            // Preserve the saved windowed position during the transition.
+            place_window(surface, x as u32, y as u32, flags | if fullscreen { 2 } else { 0 });
             state(current_process_pd()?, s.shm, |owner| {
+                owner.fullscreen = fullscreen;
                 owner.width = w;
                 owner.height = h;
             })?;
@@ -1147,6 +1163,9 @@ impl Frame {
 
 impl WindowState {
     fn client_origin(&self, surface: &Surface) -> u64 {
+        if self.fullscreen {
+            return 0;
+        }
         let pos = surface.window_position.load(Ordering::Acquire);
         let x = (pos as u32).wrapping_add(self.frame.side);
         let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
@@ -1493,8 +1512,9 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                 state(pd, s.shm, |owner| {
                     owner.width = width;
                     owner.height = height;
+                    owner.fullscreen = w != 0;
                 });
-                break (WM_SIZE, w, l);
+                break (WM_SIZE, 0, l);
             }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
                 record_input(pd);
@@ -2216,7 +2236,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             SHOW => return show_window(surface, regs.rdx as u32 != 0),
             IS_VISIBLE => return (surface.window_style.load(Ordering::Acquire) & WS_VISIBLE != 0) as u64,
             GET_RECT | GET_WINDOW_RECT => {
-                if nr == GET_RECT {
+                if nr == GET_RECT || target.fullscreen {
                     return copy_rect(regs.rdx, 0, 0, target.width, target.height);
                 }
                 let pos = surface.window_position.load(Ordering::Acquire);

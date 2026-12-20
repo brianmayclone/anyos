@@ -16,6 +16,9 @@ API int GetClientRect(H, int *);
 API int GetWindowRect(H, int *);
 API int AdjustWindowRectEx(int *, U, int, U);
 API int SetWindowPos(H, H, int, int, int, int, U);
+API int SetWindowLongW(H, int, int);
+API int GetWindowLongW(H, int);
+API int GetSystemMetrics(int);
 API int ClientToScreen(H, int *);
 API int ScreenToClient(H, int *);
 API int GetMessageW(void *, H, U, U);
@@ -100,7 +103,29 @@ void mainCRTStartup(void) {
     U pixel = GetPixel(dc, 8, 8);
     if (pixel != 0xff8000 && pixel != 0xff7f00) ExitProcess(13);
     Sleep(4000);
-    if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc) || !DestroyWindow(h))
+    if (!current(0, 0) || !release(rc) || !ReleaseDC(h, dc))
         ExitProcess(12);
+
+    // SDL enters desktop fullscreen by replacing its top-level frame,
+    // then placing the popup at the complete monitor rectangle.
+    int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+    const U popup = 0x90000000;
+    if ((U)SetWindowLongW(h, -16, popup) != style || (U)GetWindowLongW(h, -16) != popup ||
+        !SetWindowPos(h, 0, 0, 0, sw, sh, 0x114))
+        ExitProcess(21);
+    int r[4], p[2] = {0, 0};
+    if (!GetClientRect(h, r) || r[2] != sw || r[3] != sh ||
+        !GetWindowRect(h, r) || r[0] || r[1] || r[2] != sw || r[3] != sh ||
+        !ClientToScreen(h, p) || p[0] || p[1])
+        ExitProcess(22);
+    Sleep(500);
+    if ((U)SetWindowLongW(h, -16, style) != popup ||
+        !SetWindowPos(h, 0, 50, 60, w, height, 0x114))
+        ExitProcess(23);
+    Sleep(500);
+    if (!GetClientRect(h, r) || r[2] != 320 || r[3] != 200 ||
+        !ClientToScreen(h, p) || p[0] != 50 - frame[0] || p[1] != 60 - frame[1])
+        ExitProcess(24);
+    if (!DestroyWindow(h)) ExitProcess(25);
     ExitProcess(0);
 }

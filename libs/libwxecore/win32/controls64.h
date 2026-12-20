@@ -289,7 +289,14 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     // current geometry again, which must not generate another WM_SIZE.
     u32 before[4], after_rect[4];
     int measured = serial && GetWindowRect(h, before);
-    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, p.flags);
+    // The private layout bit never appears in WM_WINDOWPOSCHANGING or
+    // WM_WINDOWPOSCHANGED. The kernel checks the requested monitor bounds.
+    enter();
+    Window64 *window = h ? binding(h) : NULL;
+    int popup = window && (window->style & 0xc0c00000u) == 0x80000000u;
+    leave();
+    u32 layout = (p.flags & 0x7fffffffu) | (popup ? 0x80000000u : 0);
+    int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {
             if (before[0] == after_rect[0] && before[1] == after_rect[1])

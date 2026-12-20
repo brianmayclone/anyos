@@ -86,9 +86,23 @@ pub fn run(args: &str) {
     canvas.set_size(lw, lh);
     canvas.set_interactive(true);
     win.add(&canvas);
+    // A desktop-mode PE keeps its monitor-sized drawable when the user
+    // temporarily leaves fullscreen. Project pointer coordinates through
+    // the same viewport as the scaled canvas.
+    let viewport = Rc::new(core::cell::Cell::new(None::<(u32, u32, u32, u32)>));
+    let input = viewport.clone();
     let xy = move |x: i32, y: i32| {
-        (dpi::edge(x, scale) as u16 as u32) | ((dpi::edge(y, scale) as u32) << 16)
+        let map = |v: i32, size: u32, extent: u32|
+            (v as i64 * size as i64 / extent.max(1) as i64) as i32;
+        let (x, y) = if let Some((w, h, lw, lh)) = input.get() {
+            (map(x, w, lw), map(y, h, lh))
+        } else {
+            (dpi::edge(x, scale), dpi::edge(y, scale))
+        };
+        (x as u16 as u32) | ((y as u32) << 16)
     };
+    let down = xy.clone();
+    let up = xy.clone();
     // EVENT_CHANGE only fires for a drag *outside* the hovered control.
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
@@ -101,7 +115,7 @@ pub fn run(args: &str) {
         };
         surface.keys.update(button, true);
         BUTTON.store(button, Ordering::Relaxed);
-        surface.push(message, button, xy(x, y));
+        surface.push(message, button, down(x, y));
     });
     canvas.on_mouse_up(move |x, y, _| {
         let button = BUTTON.swap(0, Ordering::Relaxed);
@@ -111,7 +125,7 @@ pub fn run(args: &str) {
             2 => WM_RBUTTONUP,
             _ => return,
         };
-        surface.push(message, 0, xy(x, y));
+        surface.push(message, 0, up(x, y));
     });
     let pointer = Rc::new(core::cell::Cell::new(None));
     let leave = pointer.clone();
@@ -210,6 +224,17 @@ pub fn run(args: &str) {
         let signal = resized.clone();
         win.on_resize(move |_| signal.set(true));
     }
+    let fullscreen_event = Rc::new(core::cell::Cell::new(None));
+    let entered = fullscreen_event.clone();
+    let exited = fullscreen_event.clone();
+    win.on_fullscreen_enter(move |_| entered.set(Some(true)));
+    win.on_fullscreen_exit(move |_| exited.set(Some(false)));
+    if style & WS_THICKFRAME != 0 {
+        win.set_fullscreen_capable(false);
+    }
+    let mut fullscreen = false;
+    let mut pending_fullscreen = false;
+    let mut desktop_client = false;
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -218,7 +243,11 @@ pub fn run(args: &str) {
         crate::palette::publish(&surface.palette);
         let Ok(mut controls) = controls.try_borrow_mut() else { return };
         let current = dimensions;
-        let mut resize = |w: u32, h: u32, native: bool| {
+        let transition = fullscreen_event.take();
+        if let Some(active) = transition {
+            fullscreen = active;
+        }
+        let mut resize = |w: u32, h: u32, native: bool, desktop: bool| {
             if dimensions != (w, h) {
                 if !surface_size(w.max(1), h.max(1)).is_some_and(|size| size <= capacity) {
                     return false;
@@ -235,28 +264,61 @@ pub fn run(args: &str) {
                 pixels.resize(count, 0);
                 let lw = dpi::logical_size(w, scale).max(1);
                 let lh = dpi::logical_size(h, scale).max(1);
-                if !native {
+                if !native && !desktop && !fullscreen {
                     win.resize(lw, lh);
                 }
                 canvas.set_size(lw, lh);
                 dimensions = (w, h);
-                surface.push(if native { NATIVE_RESIZE } else { WM_SIZE }, 0, w | (h << 16));
+                surface.push(if native { NATIVE_RESIZE } else { WM_SIZE },
+                    (native && desktop) as u32, w | (h << 16));
                 surface.push(WM_PAINT, 0, 0);
+            } else if native && transition.is_some() {
+                surface.push(NATIVE_RESIZE, desktop as u32, w | (h << 16));
             }
             true
         };
-        if resized.replace(false) {
-            let (lw, lh) = win.get_size();
-            let previous = (dpi::logical_size(current.0, scale).max(1),
-                            dpi::logical_size(current.1, scale).max(1));
-            if (lw, lh) != previous && lw != 0 && lh != 0
-                && !resize(dpi::scale_size(lw, scale), dpi::scale_size(lh, scale), true)
-            {
-                win.resize(previous.0, previous.1);
+        if resized.replace(false) || transition.is_some() {
+            let (mut lw, mut lh) = win.get_size();
+            if desktop_client {
+                // Desktop mode may be the first window request. In that
+                // case there are no usable saved windowed bounds to restore.
+                if transition == Some(false) && style & WS_THICKFRAME != 0 {
+                    let (left, top, aw, ah) = ui::work_area();
+                    let available = ah.saturating_sub(28);
+                    if aw != 0 && available != 0 {
+                        let (w, h) = current;
+                        let ratio = (aw * 1000 / w.max(1)).min(available * 1000 / h.max(1));
+                        lw = (w * ratio / 1000).max(1);
+                        lh = (h * ratio / 1000).max(1);
+                        win.resize(lw, lh);
+                        win.move_to((left + (aw - lw) / 2) as i32, top as i32);
+                    }
+                }
+                canvas.set_size(lw, lh);
+                viewport.set(Some((current.0, current.1, lw, lh)));
+            } else {
+                let previous = (dpi::logical_size(current.0, scale).max(1),
+                                dpi::logical_size(current.1, scale).max(1));
+                if ((lw, lh) != previous || transition.is_some()) && lw != 0 && lh != 0
+                    && !resize(dpi::scale_size(lw, scale), dpi::scale_size(lh, scale), true, fullscreen)
+                {
+                    if fullscreen { win.exit_fullscreen(); }
+                    else { win.resize(previous.0, previous.1); }
+                }
             }
         }
-        controls.poll(&win, surface, |[_, _, w, h, flags, _]| {
-            flags & 1 != 0 || resize(w, h, false)
+        controls.poll(&win, surface, |[_, _, w, h, flags, desktop]| {
+            if flags & 1 != 0 { return true; }
+            let desktop = desktop != 0;
+            if desktop && (w, h) == current && !canvas.set_pixel_size(w.max(1), h.max(1)) {
+                return false;
+            }
+            if !resize(w, h, false, desktop) { return false; }
+            desktop_client = desktop;
+            viewport.set(None);
+            pending_fullscreen = desktop && !fullscreen;
+            if fullscreen && !desktop { win.exit_fullscreen(); }
+            true
         });
         let style = surface.window_style.load(Ordering::Acquire);
         let show = style & WS_VISIBLE != 0;
@@ -278,7 +340,15 @@ pub fn run(args: &str) {
             }
         }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
-        if visible {
+        if visible && pending_fullscreen {
+            pending_fullscreen = false;
+            win.set_fullscreen_capable(true);
+        }
+        // A move queued while the PE was hidden refers to its old frame.
+        // Never apply it over the compositor's monitor-sized placement.
+        if desktop_client {
+            moved_while_hidden = false;
+        } else if visible && !fullscreen {
             let current = win.get_position();
             if moved_while_hidden {
                 let pos = surface.window_position.load(Ordering::Acquire);

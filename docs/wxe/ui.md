@@ -109,8 +109,10 @@ client area. BeginPaint, EndPaint and ReleaseDC share one window
 buffer. GdiFlush submits dirty window pixels through SetDIBitsToDevice.
 For oversized resizable windows using default placement, WXE caps
 the initial canvas to the screen width and reserves 144 logical
-pixels for native chrome. The host still uses a fixed-size canvas.
-The native host synchronizes the window origin with the compositor.
+pixels for native chrome. Framed overlapped windows reserve space for
+the frame, title and optional menu at the client DPI. The host uses
+client dimensions for its canvas and synchronizes the window origin
+with the compositor.
 
 Import resolution alone does not demonstrate a working API. General
 control coverage, full GDI raster operations,
@@ -135,22 +137,29 @@ of the source tree and system directories.
 Build the standalone probe with `bash tests/compat/build-pe-wgl.sh build/wgl.exe`.
 Run it in the guest with `wxe run /path/to/wgl.exe`. The probe clears a
 window to blue and verifies both GL readback and the displayed GDI pixel.
+It also checks decorated creation, resizing, screen coordinates and the
+transition between an overlapped window and a monitor-sized popup.
 Success returns 0.
 
-For a real application test, the Windows release of 0 A.D. 0.28.0 ran
-on a 1600×1200 desktop with the following options. Substitute the actual
-executable path in the guest.
+The Windows release of 0 A.D. 0.28.0 ran in desktop fullscreen on a
+1600×1200 display. Use the complete installed game and substitute its
+actual executable path in the guest.
 
 ```sh
-wxe run /zero/binaries/system/pyrogenesis.exe -conf=windowed:true -conf=borderless.window:true -conf=xres:1280 -conf=yres:800 -conf=overlay.fps:true
+wxe run /zero/binaries/system/pyrogenesis.exe
 ```
 
 Choose **Single-player → Matches → Start Game**. Select the civic centre,
-queue a worker and check the population and resource counters. This test
-uses a borderless client area and requires the complete installed game data.
-With an AC97 output device, OpenAL Soft plays stereo audio via WinMM in
-the menu and during gameplay. See [the audio test](../../tests/audio/README.md)
-for WAV capture checks. Decorated window sizing is tracked in #1295.
+queue a worker and check the population and resource counters. Press
+**Alt+F** to toggle the frame counter. **Alt+Enter** switches between
+fullscreen and a window. The host scales the desktop-mode image to the
+available area and translates pointer coordinates back to game pixels.
+
+To test a decorated 1280×800 client area instead, append
+`-conf=windowed:true -conf=xres:1280 -conf=yres:800` to the launch command.
+With AC97, OpenAL Soft plays stereo audio via WinMM in the menu and
+during gameplay. See [the audio test](../../tests/audio/README.md)
+for WAV capture checks.
 
 ## Planned handle model
 
