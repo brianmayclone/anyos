@@ -14,18 +14,29 @@ struct Client {
     slot: u32,
     used: u64,
     quarantine: bool,
-    blobs: Vec<(u32, u32)>,
+    blobs: Vec<Blob>,
     rings: Vec<(u64, u32)>,
+}
+struct Blob {
+    id: u32,
+    ring_capacity: u32,
+    mapped: bool,
 }
 fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
 impl VirtioGpu {
-    pub(in super::super) fn venus_allocate(&mut self, size: u32, memory: u64) -> Option<(u64, u32)> {
+    pub(in super::super) fn venus_allocate(
+        &mut self,
+        size: u32,
+        memory: u64,
+        export: Option<bool>,
+    ) -> Option<(u64, u32)> {
         if size == 0 || size > 4 << 20 {
             return None;
         }
         let size = (size as u64 + 4095) & !4095;
+        let mapped = export.unwrap_or(true);
         let owner = Self::current_owner();
         let ctx = self.venus_contexts.find(owner)?.id;
         let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
@@ -58,14 +69,16 @@ impl VirtioGpu {
             0,
             ctx as u64,
             id as u64 | 2 << 32,
-            1,
+            // HOST3D device-local exports only need SHAREABLE.
+            mapped as u64 | (export.is_some() as u64) << 1,
             memory,
             size,
         ])) != VIRTIO_GPU_RESP_OK_NODATA
         {
             return None;
         }
-        if self.ctrl_reply(bytes(&[MAP_BLOB, 0, 0, id as u64, offset])) != (MAP_INFO, 32) {
+        if mapped && self.ctrl_reply(bytes(&[MAP_BLOB, 0, 0, id as u64, offset])) != (MAP_INFO, 32)
+        {
             // A short response does not establish whether the host installed
             // the mapping. Never reuse this slot if cleanup is uncertain.
             let unmapped = self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, id as u64]))
@@ -86,9 +99,16 @@ impl VirtioGpu {
             .clients
             .iter_mut()
             .find(|c| c.owner == owner)?;
-        client.blobs.push((id, 0));
+        client.blobs.push(Blob {
+            id,
+            ring_capacity: 0,
+            mapped,
+        });
         if !self.cmd_ctx_attach_resource(ctx, id) {
             return None;
+        }
+        if !mapped {
+            return Some((0, id));
         }
         let addr = crate::memory::vma::alloc_region64(PhysAddr::new(owner), size)?;
         for off in (0..size).step_by(4096) {
@@ -106,7 +126,7 @@ impl VirtioGpu {
             .iter_mut()
             .find(|c| c.owner == owner)?;
         if memory == 0 {
-            client.blobs.last_mut()?.1 = size as u32;
+            client.blobs.last_mut()?.ring_capacity = size as u32;
         }
         Some((addr, id))
     }
@@ -120,9 +140,10 @@ impl VirtioGpu {
             return;
         };
         let c = self.venus_transport.clients.swap_remove(i);
-        for (id, _) in c.blobs {
-            ok &= self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, id as u64]))
-                == VIRTIO_GPU_RESP_OK_NODATA;
+        for Blob { id, mapped, .. } in c.blobs {
+            ok &= !mapped
+                || self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, id as u64]))
+                    == VIRTIO_GPU_RESP_OK_NODATA;
             ok &= self.cmd_resource_unref(id);
         }
         if ok && !c.quarantine {
@@ -155,7 +176,10 @@ impl VirtioGpu {
                     || w[4..12] != [1, 0, 1000384000, 1, 0, 1000384006, 0, 0]
                     || w[12] == 0
                     || w[13] != 0
-                    || !c.blobs.iter().any(|&(id, sz)| id == w[14] && sz >= n + 196)
+                    || !c
+                        .blobs
+                        .iter()
+                        .any(|b| b.id == w[14] && b.ring_capacity >= n + 196)
                     || c.rings.iter().any(|v| v.1 == w[14])
                     || w[15..]
                         != [

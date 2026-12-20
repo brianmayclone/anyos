@@ -44,6 +44,9 @@ pub(super) enum Object {
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
     ProcessSnapshot(Arc<super::toolhelp::Snapshot>),
+    /// The backing resource remains owned by this process's Venus context.
+    #[cfg(target_arch = "x86_64")]
+    VenusMemory { resource: u32, bytes: u64, address: u64 },
     Thread {
         tid: u32,
         access: u32,
@@ -329,6 +332,12 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(50);
         }
         inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
+    }
+    #[cfg(target_arch = "x86_64")]
+    if matches!(copy, Object::VenusMemory { .. })
+        && (flags & !1 != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0))
+    {
+        return fail(50);
     }
     let restricted = match &mut copy {
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
@@ -840,7 +849,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
         return FAILED;
     };
     #[cfg(target_arch = "x86_64")]
-    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_)) {
+    if matches!(object, Object::Section(..) | Object::ProcessSnapshot(_) | Object::VenusMemory { .. }) {
         write_user_u32(last_error_address(), 6);
         return FAILED;
     }

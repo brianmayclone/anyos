@@ -31,7 +31,7 @@ sha256sum --check "$source_dir/.wxe-patch" || {
     echo 'Start in a fresh build directory after changing the patch.' >&2
     exit 1
 }
-cp "$here/vn_renderer_wxe.c" "$source_dir/src/virtio/vulkan/"
+cp "$here/vn_renderer_wxe.c" "$here/wxe_memory.h" "$source_dir/src/virtio/vulkan/"
 printf '%s\n' EXPORTS vk_icdGetInstanceProcAddr vk_icdNegotiateLoaderICDInterfaceVersion >"$source_dir/src/virtio/vulkan/wxe.def"
 meson setup out "$source_dir" --buildtype=release --cross-file="$here/mingw64.ini" \
     -Dgallium-drivers= -Dplatforms=windows -Dglx=disabled \
@@ -43,3 +43,6 @@ cp out/src/virtio/vulkan/libvulkan_virtio.dll "$here/venus.json" provider/
 x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
     "$here/../../tests/graphics/windows_venus_present.c" -Wl,-e,mainCRTStartup \
     -lkernel32 -luser32 -o provider/present.exe
+x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -I"$source_dir/include" \
+    -DTEST_EXTERNAL_MEMORY "$here/../../tests/graphics/windows_venus_present.c" \
+    -Wl,-e,mainCRTStartup -lkernel32 -luser32 -o provider/sharing.exe

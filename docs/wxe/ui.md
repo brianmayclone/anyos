@@ -314,7 +314,7 @@ build directory for each patch revision. This does not install a system
 driver. Use the Venus QEMU configuration above and a private overlay.
 
 Place the official x64 Vulkan runtime loader `vulkan-1.dll` and accompanying
-license alongside the three output files in a private guest directory,
+license alongside the output files in a private guest directory,
 for example `C:\game`. The loader was tested with LunarG 1.4.370.0.
 Run `wxe run c:/game/present.exe` after WXE setup. The probe selects the
 sibling manifest via process-local `VK_DRIVER_FILES`. Check the adapter ID
@@ -329,6 +329,23 @@ the probe enables it and verifies each dynamic heap budget is nonzero and
 no larger than the corresponding heap. The driver queries the renderer for
 current usage and budget. These values describe Vulkan heaps on the host
 adapter. The separate guest mapping limit still applies.
+
+Run `wxe run c:/game/sharing.exe` to test `VK_KHR_external_memory_win32`
+on a renderer with DMA-BUF import and export. Two logical devices in one
+instance exchange an unnamed `OPAQUE_WIN32` allocation. The Windows handle
+is duplicated, the original is closed, and the receiving device imports
+the duplicate. The test closes that handle before submitting a GPU fill
+through the receiving device and checking all 1,024 words through the
+exporter's mapping. It also checks size, handle type and closed handles.
+
+`WxeVenusExport(memory, bytes, mapped)` creates a process-local,
+non-inheritable memory handle. `WxeVenusImport(handle, bytes, address)`
+returns its resource ID and writes the original user address, or a null
+address for device-local storage. The driver imports the resource into a
+distinct Vulkan allocation through the Venus protocol. A device-local
+export needs no CPU mapping. The only supported handle duplication uses
+the same access rights in the same process. Named handles, custom access
+and security attributes are unsupported.
 
 Vulkan renders on the host adapter. Mesa copies each completed image
 through a host-visible staging buffer to a Win32 DIB and flushes GDI.

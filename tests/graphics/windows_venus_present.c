@@ -118,11 +118,15 @@ void mainCRTStartup(void) {
                                    .queueFamilyIndex = i,
                                    .queueCount = 1,
                                    .pQueuePriorities = &priority};
-    const char *dext[] = {"VK_KHR_swapchain", VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
+    const char *dext[] = {"VK_KHR_swapchain",
+#ifdef TEST_EXTERNAL_MEMORY
+                          VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,
+#endif
+                          VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                               .queueCreateInfoCount = 1,
                               .pQueueCreateInfos = &qci,
-                              .enabledExtensionCount = 1 + has_budget,
+                              .enabledExtensionCount = ARRAYSIZE(dext) - 1 + has_budget,
                               .ppEnabledExtensionNames = dext};
     VkDevice dev = NULL;
     r = ((PFN_vkCreateDevice)get(instance, "vkCreateDevice"))(list[0], &dci, NULL, &dev);
@@ -150,6 +154,21 @@ void mainCRTStartup(void) {
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                              .size = 4096,
                              .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+#ifdef TEST_EXTERNAL_MEMORY
+    VkPhysicalDeviceExternalBufferInfo search = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO,
+        .usage = bi.usage,
+        .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT};
+    VkExternalBufferProperties out = {.sType = VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+    VK(GetPhysicalDeviceExternalBufferProperties)(list[0], &search, &out);
+    logcode("PROBE external features ", out.externalMemoryProperties.externalMemoryFeatures);
+    if ((out.externalMemoryProperties.externalMemoryFeatures & 6) != 6)
+        ExitProcess(33);
+    VkExternalMemoryBufferCreateInfo extbuf = {
+        .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+        .handleTypes = search.handleType};
+    bi.pNext = &extbuf;
+#endif
     VkBuffer buf;
     CHECK(CreateBuffer, dev, &bi, NULL, &buf);
     VkMemoryRequirements req;
@@ -165,6 +184,13 @@ void mainCRTStartup(void) {
     VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                                .allocationSize = req.size,
                                .memoryTypeIndex = t};
+#ifdef TEST_EXTERNAL_MEMORY
+    VkExportMemoryAllocateInfo exp = {.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO,
+                                      .handleTypes = search.handleType};
+    VkMemoryDedicatedAllocateInfo dedicated = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .buffer = buf, .pNext = &exp};
+    ai.pNext = &dedicated;
+#endif
     VkDeviceMemory memory;
     CHECK(AllocateMemory, dev, &ai, NULL, &memory);
     CHECK(BindBufferMemory, dev, buf, memory, 0);
@@ -172,6 +198,47 @@ void mainCRTStartup(void) {
     CHECK(MapMemory, dev, memory, 0, req.size, 0, &ptr);
     for (int j = 0; j < 1024; ++j)
         ((volatile unsigned *)ptr)[j] = 0x1234;
+#ifdef TEST_EXTERNAL_MEMORY
+    VkMemoryGetWin32HandleInfoKHR info = {.sType =
+                                              VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR,
+                                          .handleType = search.handleType,
+                                          .memory = memory};
+    HANDLE shared = NULL;
+    CHECK(GetMemoryWin32HandleKHR, dev, &info, &shared);
+    // Check handle type, exact size, duplicate ownership and revocation without
+    // passing an invalid Vulkan object to the loader or touching a foreign context.
+    unsigned (*lookup)(HANDLE, uint64_t, void **) =
+        (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "WxeVenusImport");
+    void *view = NULL;
+    if (!lookup || lookup(GetCurrentProcess(), req.size, &view) ||
+        lookup(shared, req.size + 1, &view) || !lookup(shared, req.size, &view) || view != ptr)
+        ExitProcess(37);
+    HANDLE dup = NULL;
+    if (!DuplicateHandle(GetCurrentProcess(), shared, GetCurrentProcess(), &dup, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+        ExitProcess(35);
+    if (!CloseHandle(shared))
+        ExitProcess(36);
+    if (lookup(shared, req.size, &view))
+        ExitProcess(38);
+    shared = dup;
+    VkDevice first = dev;
+    VkDeviceMemory source_mem = memory;
+    VkBuffer source_buffer = buf;
+    CHECK(CreateDevice, list[0], &dci, NULL, &dev);
+    VK(GetDeviceQueue)(dev, i, 0, &q);
+    CHECK(CreateBuffer, dev, &bi, NULL, &buf);
+    VkImportMemoryWin32HandleInfoKHR imp = {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR,
+        .handleType = search.handleType,
+        .handle = shared};
+    dedicated.buffer = buf;
+    dedicated.pNext = &imp;
+    CHECK(AllocateMemory, dev, &ai, NULL, &memory);
+    if (!CloseHandle(shared))
+        ExitProcess(34);
+    CHECK(BindBufferMemory, dev, buf, memory, 0);
+#endif
     VkCommandPoolCreateInfo poolinfo = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                         .queueFamilyIndex = i};
     VkCommandPool pool;
@@ -198,6 +265,16 @@ void mainCRTStartup(void) {
         if (((volatile unsigned *)ptr)[j] != 0x56ca002a)
             ExitProcess(19);
     logcode("PROBE verified ", 1024);
+#ifdef TEST_EXTERNAL_MEMORY
+    VK(DestroyCommandPool)(dev, pool, NULL);
+    VK(DestroyBuffer)(dev, buf, NULL);
+    VK(FreeMemory)(dev, memory, NULL);
+    VK(DestroyDevice)(dev, NULL);
+    VK(UnmapMemory)(first, source_mem);
+    VK(DestroyBuffer)(first, source_buffer, NULL);
+    VK(FreeMemory)(first, source_mem, NULL);
+    VK(DestroyDevice)(first, NULL);
+#else
     HINSTANCE mod = GetModuleHandleW(NULL);
     WNDCLASSW cls = {
         .lpfnWndProc = DefWindowProcW, .hInstance = mod, .lpszClassName = L"VulkanWindow"};
@@ -306,6 +383,7 @@ void mainCRTStartup(void) {
     VK(DestroyBuffer)(dev, buf, NULL);
     VK(FreeMemory)(dev, memory, NULL);
     ((PFN_vkDestroyDevice)get(instance, "vkDestroyDevice"))(dev, NULL);
+#endif
     ((PFN_vkDestroyInstance)get(instance, "vkDestroyInstance"))(instance, NULL);
     ExitProcess(0);
 }

@@ -35,16 +35,29 @@ static void wxe_free(struct vn_renderer *r, struct vn_renderer_shmem *m) { free(
 static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_object_id id,
                               VkMemoryPropertyFlags flags, VkExternalMemoryHandleTypeFlags handles,
                               struct vn_renderer_bo **out) {
-    if (handles || !id || !(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) || !size ||
-        size > 4194304)
+    const bool mapped = flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    if (!id || (!mapped && !handles) ||
+        (mapped && !(flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) || !size || size > 4194304)
         return VK_ERROR_MEMORY_MAP_FAILED;
     struct vn_renderer_bo *bo = calloc(1, sizeof(*bo));
     if (!bo)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     bo->refcount = VN_REFCOUNT_INIT(1);
     bo->mmap_size = size;
-    bo->mmap_ptr = ((struct wxe_renderer *)r)->memory(size, &bo->res_id, id);
-    if (!bo->mmap_ptr) {
+    if (handles) {
+        HMODULE h = ((struct wxe_renderer *)r)->user32;
+        HANDLE (*share)(uint64_t, uint64_t, unsigned) = (void *)GetProcAddress(h, "WxeVenusExport");
+        unsigned (*lookup)(HANDLE, uint64_t, void **) = (void *)GetProcAddress(h, "WxeVenusImport");
+        if (share && lookup) {
+            bo->shared = share(id, size, mapped);
+            if (bo->shared)
+                bo->res_id = lookup(bo->shared, size, &bo->mmap_ptr);
+        }
+    } else
+        bo->mmap_ptr = ((struct wxe_renderer *)r)->memory(size, &bo->res_id, id);
+    if (!bo->res_id || (mapped && !bo->mmap_ptr)) {
+        if (bo->shared)
+            CloseHandle(bo->shared);
         free(bo);
         return VK_ERROR_MEMORY_MAP_FAILED;
     }
@@ -52,6 +65,8 @@ static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
     return VK_SUCCESS;
 }
 static bool wxe_bo_destroy(struct vn_renderer *r, struct vn_renderer_bo *bo) {
+    if (bo->shared)
+        CloseHandle(bo->shared);
     free(bo);
     return true;
 }
@@ -113,6 +128,8 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     r->info.vk_ext_command_serialization_spec_version = data[2];
     r->info.vk_mesa_venus_protocol_spec_version = data[3];
     memcpy(r->info.vk_extension_mask, data + 5, 128);
+    r->info.has_dma_buf_import =
+        GetProcAddress(h, "WxeVenusExport") && GetProcAddress(h, "WxeVenusImport");
     r->info.max_timeline_count = 64;
     r->ops.destroy = wxe_destroy;
     r->ops.submit = wxe_submit;

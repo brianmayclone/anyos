@@ -1862,6 +1862,29 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    if nr == VENUS_EXPORT {
+        let (memory, bytes) = (regs.r10, regs.rdx);
+        if memory == 0 || !(1..=4 << 20).contains(&bytes) || regs.r8 > 1 {
+            return 0;
+        }
+        let Some((address, resource)) =
+            crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes as u32, memory, Some(regs.r8 != 0))).flatten()
+        else {
+            return 0;
+        };
+        return handles::open(handles::Object::VenusMemory { resource, bytes, address });
+    }
+    if nr == VENUS_IMPORT {
+        let Some(handles::Object::VenusMemory { resource, bytes, address }) =
+            handles::lookup(regs.r10)
+        else {
+            return 0;
+        };
+        if bytes != regs.rdx || !helpers::copy_to_user_bytes(regs.r8, &address.to_le_bytes(), 8) {
+            return 0;
+        }
+        return resource as u64;
+    }
     if nr == VENUS_MAP || nr == VENUS_MEMORY {
         let memory = if nr == VENUS_MAP {
             0
@@ -1874,7 +1897,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         if !helpers::is_user_range_writable(regs.rdx, 4) {
             return 0;
         }
-        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes, memory)).flatten() {
+        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes, memory, None)).flatten() {
             if helpers::copy_to_user_bytes(regs.rdx, &id.to_le_bytes(), 4) {
                 return addr;
             }
