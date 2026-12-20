@@ -556,6 +556,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "anyui:window:key-state" => raw_syscall_stub(libwxeui::KEY_STATE),
         "anyui:window:cursor-pos" => raw_syscall_stub(libwxeui::CURSOR_POS),
         "wxe-ui:window:cursor-visible" => raw_syscall_stub(libwxeui::WINDOW_CURSOR),
+        "anyui:window:child-layer" => raw_syscall_stub(libwxeui::CHILD_LAYER),
         "anyui:window:region" => raw_syscall_stub(libwxeui::WINDOW_REGION),
         "anyui:window:client-to-screen" => raw_syscall_stub(libwxeui::CLIENT_TO_SCREEN),
         "anyui:window:screen-to-client" => raw_syscall_stub(libwxeui::SCREEN_TO_CLIENT),

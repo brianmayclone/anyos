@@ -14,12 +14,13 @@ imports() {
 }
 imports kernel32 GetModuleHandleA GetCurrentThreadId GetLastError Sleep ExitProcess CreateThread WaitForSingleObject GetExitCodeThread CloseHandle
 imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow GetDC \
-    AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
+    SetLayeredWindowAttributes GetLayeredWindowAttributes AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
     ReleaseDC MoveWindow SetWindowPos GetClientRect GetWindowRect InvalidateRect PeekMessageW TranslateMessage DispatchMessageW BeginPaint EndPaint FillRect \
     GetKeyState GetKeyboardState PostMessageW ShowWindow GetWindowLongPtrW IsWindowVisible TrackMouseEvent GetCursorPos SendMessageW
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject TextOutW CreateDIBSection SelectObject CreateCompatibleDC DeleteDC SetTextColor GetTextColor IntersectClipRect
 extra=()
+if [[ ${2:-} == --layer ]]; then extra+=(-DTEST_LAYER); fi
 if [[ ${2:-} == --print ]]; then extra+=(-DTEST_PRINT); fi
 if [[ ${2:-} == --mouse ]]; then extra+=(-DTEST_MOUSE); fi
 if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi

@@ -454,6 +454,12 @@ int wxe_dc_present(Handle id) {
   invert_caret(slot);
   return ok;
 }
+void wxe_repaint_layer(Handle id) {
+  Surface *slot = find_surface(id);
+  if (!slot || !slot->bitmap.image.bits) return;
+  slot->dc.dirty = 1;
+  wxe_dc_present(id);
+}
 int wxe_draw_caret(Handle h, int x, int y, int width, int height, int gray) {
   if (!context(h)) return 0;
   Surface *s = find_surface(h);

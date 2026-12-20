@@ -706,6 +706,10 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(1)
         }
+        CHILD_LAYER if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && regs.r10 == u64::from(target) && (1..=3).contains(&a) && c <= 255 => {
+            send(nr, &[a as u32, b as u32, c as u32], "")
+        }
         WINDOW_REGION if target == s.shm && regs.r10 == u64::from(target) => {
             // Fixed-width signed edges only. The HRGN stays in the PE process.
             send(nr, &[a as u32, b as u32, (b >> 32) as u32, c as u32, (c >> 32) as u32], "")

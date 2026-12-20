@@ -11,6 +11,10 @@ API W RegisterClassExW(const void *);
 API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API int DestroyWindow(H);
+#ifdef TEST_LAYER
+API int SetLayeredWindowAttributes(H, U, unsigned char, U);
+API int GetLayeredWindowAttributes(H, U *, unsigned char *, U *);
+#endif
 typedef int (*Enumerator)(H, H);
 API int EnumChildWindows(H, Enumerator, H);
 API H ChildWindowFromPoint(H, uint64_t);
@@ -292,7 +296,11 @@ void mainCRTStartup(void) {
 #endif
     host = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, root, 98, module, 0);
     if (!host) ExitProcess(9);
-    child = CreateWindowExW(0, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
+    U child_ex = 0;
+#ifdef TEST_LAYER
+    child_ex = 0x00280000;
+#endif
+    child = CreateWindowExW(child_ex, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
     if (!child)
         ExitProcess(2);
     int bounds[4];
@@ -354,6 +362,22 @@ void mainCRTStartup(void) {
     if (!dc || !blue || !FillRect(dc, parent_rect, blue) ||
         !DeleteObject(blue) || !ReleaseDC(host, dc)) ExitProcess(25);
     Sleep(2000);
+#ifdef TEST_LAYER
+    U key, flags;
+    unsigned char alpha;
+    if (SetLayeredWindowAttributes(host, 0, 100, 2) || GetLastError() != 87 ||
+        SetLayeredWindowAttributes(child, 0, 100, 0) || GetLastError() != 87 ||
+        !SetLayeredWindowAttributes(child, 0, 128, 2) ||
+        !GetLayeredWindowAttributes(child, &key, &alpha, &flags) ||
+        alpha != 128 || flags != 2 || key) ExitProcess(60);
+    Sleep(2000);  // Half red over blue.
+    if (!SetLayeredWindowAttributes(child, 255, 0, 1)) ExitProcess(61);
+    Sleep(2000);  // COLORREF red keyed out.
+    if (!SetLayeredWindowAttributes(child, 0, 255, 2)) ExitProcess(62);
+    Sleep(2000);  // Restore without drawing the source again.
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
     for (U i = 0; i < 100 && GetActiveWindow() != root; ++i) Sleep(10);
     if (GetActiveWindow() != root || SetActiveWindow(root) != root ||
         SetActiveWindow(child) || GetLastError() != 1400 ||

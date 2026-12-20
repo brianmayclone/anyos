@@ -48,6 +48,7 @@ struct Child {
     button_type: u32,
     wrap: bool,
     face: Option<ui::ImageView>,
+    layer: Option<(u32, u32, u32)>,
     pushed: bool,
     caption: Option<String>,
     keys: Vec<char>,
@@ -82,7 +83,21 @@ impl Child {
         let (w, h) = self.ctrl.get_size();
         let face = self.backing_view();
         face.set_size(w, h);
-        face.set_pixels(pixels, width, height);
+        let Some((flags, key, alpha)) = self.layer else {
+            face.set_pixels(pixels, width, height);
+            return;
+        };
+        // Apply the COLORREF key to the source before applying global alpha.
+        // ImageView composites straight ARGB against the actual parent.
+        let rgb = (key & 0xff00) | ((key & 255) << 16) | ((key >> 16) & 255);
+        let opacity = if flags & 2 != 0 { alpha } else { 255 };
+        let mut frame = Vec::new();
+        if frame.try_reserve_exact(pixels.len()).is_err() { return; }
+        frame.extend(pixels.iter().map(|pixel| {
+            let color = pixel & 0xffffff;
+            if flags & 1 != 0 && color == rgb { 0 } else { color | (opacity << 24) }
+        }));
+        face.set_pixels(&frame, width, height);
     }
 
     fn transparent(&self) -> bool {
@@ -684,6 +699,7 @@ impl Controls {
                 button_type,
                 wrap: kind == STATIC && (a >> 16) & 31 <= 2,
                 face: None,
+                layer: None,
                 pushed: false,
                 caption: source,
                 keys,
@@ -855,6 +871,10 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
+            CHILD_LAYER if child.kind == CUSTOM_CHILD && (1..=3).contains(&a) && c <= 255 => {
+                child.layer = Some((a, b, c));
+                return Some(1);
+            }
             CONTROL_PIXELS if child.kind == CUSTOM_CHILD
                 || (child.kind == BUTTON && child.button_type == 11)
                 || (child.kind == STATIC && matches!(child.button_type, 3 | 14)) => {

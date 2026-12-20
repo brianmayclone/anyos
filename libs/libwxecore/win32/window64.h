@@ -23,6 +23,7 @@ typedef struct {
     Placement64 destroying;
     uintptr_t h, proc, instance, parent, id, user, child_of, font;
     u32 style, extended, tid, serial, size;
+    u32 layer_flags, color_key, alpha;
     u32 caption, caption_press;
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
@@ -172,6 +173,50 @@ Annotation **wxe_acc_lock(u32 hwnd, u32 *serial) {
 }
 
 void wxe_acc_unlock(void) { leave(); }
+
+DISPATCH_IMPORT int WxeChildLayer(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+void wxe_repaint_layer(uintptr_t);
+
+__declspec(dllexport) int SetLayeredWindowAttributes(uintptr_t hwnd, u32 key, unsigned char alpha, u32 flags) {
+    enter();
+    Window64 *b = hwnd ? binding(hwnd) : NULL;
+    if (!b || !(b->extended & 0x80000) || !flags || flags > 3 || !child_parent(b)) {
+        u32 error = !b ? 1400 : !(b->extended & 0x80000) || !flags || flags > 3 ? 87 : 50;
+        leave();
+        return fail(error);
+    }
+    u32 serial = b->serial;
+    leave();
+    if (!WxeChildLayer(hwnd, flags, key, alpha)) return fail(50);
+    enter();
+    b = binding(hwnd);
+    if (!b || b->serial != serial) {
+        leave();
+        return fail(1400);
+    }
+    b->layer_flags = flags;
+    b->color_key = key;
+    b->alpha = alpha;
+    leave();
+    // Re-present the original GDI surface. Repeated opacity changes must
+    // never accumulate rounding or destroy the pixels under a color key.
+    wxe_repaint_layer(hwnd);
+    return 1;
+}
+
+__declspec(dllexport) int GetLayeredWindowAttributes(uintptr_t hwnd, u32 *key, unsigned char *alpha, u32 *flags) {
+    enter();
+    Window64 *b = hwnd ? binding(hwnd) : NULL;
+    if (!b || !b->layer_flags) {
+        leave();
+        return fail(b ? 87 : 1400);
+    }
+    if (key) *key = b->color_key;
+    if (alpha) *alpha = (unsigned char)b->alpha;
+    if (flags) *flags = b->layer_flags;
+    leave();
+    return 1;
+}
 
 DISPATCH_IMPORT int IsWindowVisible(uintptr_t);
 static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintptr_t value) {
