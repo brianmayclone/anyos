@@ -460,8 +460,10 @@ The Win64 runtime now provides [MSI queries and installation](installer.md),
 Winsock startup and address resolution, COM apartment lifetime and
 anonymous event creation with wait and modify access. [COM activation #56](https://github.com/brianmayclone/anyos/issues/56)
 is restricted to a registered class factory in the same process, apartment
-and native anyOS user and group. WXE has no SSPI packages and refuses
-external COM or RPC requests. [Remote COM security #52](https://github.com/brianmayclone/anyos/issues/52)
+and native anyOS user and group. The Win64 SSPI provider supports outbound
+Schannel TLS 1.2 with automatic server certificate validation. It does not
+provide Windows integrated authentication. WXE refuses external COM or RPC
+requests. [Remote COM security #52](https://github.com/brianmayclone/anyos/issues/52)
 remains open.
 
 The AMD64 integration helper previously faulted at RVA `0x1ba11` on

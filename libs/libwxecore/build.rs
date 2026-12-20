@@ -9,6 +9,8 @@ use std::{env, path::PathBuf, process::Command};
 
 #[path = "win32/build.rs"]
 mod win32;
+#[path = "win32/schannel_build.rs"]
+mod schannel_build;
 mod keyboard_tables;
 mod msix_catalog;
 mod root_certificates;
@@ -106,6 +108,7 @@ fn build_graphics() {
     font_tables::generate(&dir);
     root_certificates::generate(&dir);
     anchors::generate(&dir);
+    println!("cargo:rerun-if-changed=../libhttps/https.c");
     println!("cargo:rerun-if-changed=win32/tls_chain.h");
     println!("cargo:rerun-if-changed=win32/tls_revocation.h");
     println!("cargo:rerun-if-changed=win32/cert_store.h");
@@ -219,6 +222,7 @@ fn build_graphics() {
         .expect("assembling the Win64 exception entry requires NASM");
     assert!(status.success(), "assembling the WXE exception entry");
     link.args(win32::inflater(&dir, "x86_64-pc-windows-msvc", "64"));
+    link.args(schannel_build::schannel(&dir));
     link.args(win32::verification(&dir, "x86_64-pc-windows-msvc", "64"));
     link.arg(gate).args([
         "/export:RtlCaptureContext",
@@ -247,6 +251,7 @@ fn build_graphics() {
         "crypt",
         "authenticode",
         "wintrust",
+        "schannel",
         "rstrtmgr",
         "msdelta",
         "bcrypt",
@@ -310,7 +315,7 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "urls" | "winrt" | "packages" | "format"
-            | "crypt" | "authenticode" | "wintrust" | "rstrtmgr" | "msdelta" | "bcrypt"
+            | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr"
             | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
@@ -326,7 +331,7 @@ fn build_graphics() {
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-sized-deallocation"][..],
                 "exception" => &["-funwind-tables"],
-                "wintrust" | "authenticode" | "bcrypt" | "packages" => &[
+                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "packages" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],
@@ -374,6 +379,17 @@ fn build_graphics() {
             &format!("/out:{source}.dll"),
             &obj,
         ]);
+        if source == "secur32" {
+            for name in ["InitSecurityInterfaceA", "InitSecurityInterfaceW",
+                "EnumerateSecurityPackagesA", "EnumerateSecurityPackagesW",
+                "QuerySecurityPackageInfoA", "QuerySecurityPackageInfoW",
+                "AcquireCredentialsHandleA", "AcquireCredentialsHandleW", "FreeCredentialsHandle",
+                "InitializeSecurityContextA", "InitializeSecurityContextW", "DeleteSecurityContext",
+                "QueryContextAttributesA", "QueryContextAttributesW", "FreeContextBuffer",
+                "EncryptMessage", "DecryptMessage", "ApplyControlToken"] {
+                dll.arg(format!("/export:{name}=wxegdi.{name}"));
+            }
+        }
         if source == "winmm" {
             // Both APIs expose the low 32 bits of monotonic milliseconds.
             dll.arg("/export:timeGetTime=kernel32.GetTickCount");

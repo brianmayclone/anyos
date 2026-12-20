@@ -302,6 +302,31 @@ typedef struct {
 } PolicyResult;
 
 #include "tls_chain.h"
+#ifdef _WIN64
+// Apply the same server-auth EKU and signed CRL policy as WinTrust.
+u32 wxe_validate_tls(const u8 *const *der, const u32 *sizes, u32 count, const char *host, u32 flags) {
+    if (!count || count > 16) return AUTH_UNTRUSTED_ROOT;
+    TlsChain *v = malloc(sizeof *v);
+    if (!v) return 0x8007000eu;
+    memset(v, 0, sizeof *v);
+    v->refs = 1;
+    u32 status = AUTH_UNTRUSTED_ROOT;
+    if (!tls_date(v, NULL)) goto finish;
+    for (u32 i = 0; i < count; ++i) {
+        v->certs[i] = CertCreateCertificateContext(1, der[i], sizes[i]);
+        if (!v->certs[i]) goto finish;
+        ++v->count;
+    }
+    if (tls_anchor(v)) status = tls_check(v, host);
+    if (!status && (flags & 0x700)) {
+        status = tls_revocation(v, 15000);
+        if (status == (u32)AUTH_OFFLINE && (flags & 0x1800) == 0x1800) status = 0;
+    }
+finish:
+    tls_drop(v);
+    return status;
+}
+#endif
 
 int WIN(CertVerifyCertificateChainPolicy, 16)
     CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
