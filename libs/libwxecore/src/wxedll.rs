@@ -236,6 +236,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:console:write-a" | "win32:console:write-w" => nt_io_file_stub(5),
         "win32:child:spawn" => priv_syscall_stub(0x029f),
         "win32:child:idle" => priv_syscall_stub(0x02db),
+        "win32:child:terminate" => priv_syscall_stub(0x030c),
         "win32:child:poll" => priv_syscall_stub(0x02a0),
         "win32:debug:output-a" => priv_syscall_stub(0x02b2),
         "win32:debug:output-w" => priv_syscall_stub(0x02b3),
