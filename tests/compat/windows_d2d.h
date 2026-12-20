@@ -302,7 +302,15 @@ static int test_dxgi(void) {
     uintptr_t dll = LoadLibraryA("dxgi.dll");
     unsigned (*make)(const void *, D2Object **) = GetProcAddress(dll, "CreateDXGIFactory1");
     D2Object *f = (void *)1, *copy;
-    if (!dll || !make || make(invalid, &f) != 0x80004002 || f ||
+    unsigned (*legacy)(const void *, D2Object **) = GetProcAddress(dll, "CreateDXGIFactory");
+    D2Object *first = NULL;
+    if (!dll || !legacy || legacy(invalid, &f) != 0x80004002 || f ||
+        legacy(factory, &f) || !f || D2_QUERY(f, unknown, &copy) || copy != f ||
+        D2_DROP(copy) != 1 || D2_FN(f,7,unsigned,unsigned,D2Object **)(f,0,&first) || !first ||
+        D2_DROP(f) != 1 || D2_FN(first,6,unsigned,const void *,D2Object **)(first,factory,&copy) ||
+        copy != f || D2_DROP(first) || D2_DROP(copy))
+        return 0;
+    if (!make || make(invalid, &f) != 0x80004002 || f ||
         make(factory1, &f) || !f || D2_QUERY(f, factory, &copy) || copy != f ||
         D2_DROP(copy) != 1 || D2_QUERY(f, unknown, &copy) || copy != f || D2_DROP(copy) != 1)
         return 0;

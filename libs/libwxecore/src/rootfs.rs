@@ -559,6 +559,7 @@ d3d11.dll!D3D11CreateDeviceAndSwapChain=forward:wxegdi.dll!D3D11CreateDeviceAndS
 d3d11.dll!D3D11CreateDevice=forward:wxegdi.dll!D3D11CreateDevice
 d3d9.dll!Direct3DCreate9=forward:wxegdi.dll!Direct3DCreate9
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
+dxgi.dll!CreateDXGIFactory=forward:wxegdi.dll!CreateDXGIFactory1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
 windowscodecs.dll!WICCreateImagingFactory_Proxy=forward:wxegdi.dll!WICCreateImagingFactory_Proxy
