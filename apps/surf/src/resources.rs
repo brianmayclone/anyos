@@ -1395,6 +1395,19 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 continue;
             }
 
+            // Detached nodes are still in the arena. Wait for insertion before
+            // claiming the request key, otherwise completion can be discarded
+            // before a script appends the iframe's parent.
+            let mut ancestor = node_id;
+            for _ in 0..dom.nodes.len() {
+                let Some(parent) = dom.nodes.get(ancestor).and_then(|n| n.parent) else { break };
+                ancestor = parent;
+                if ancestor == 0 { break; }
+            }
+            if ancestor != 0 {
+                continue;
+            }
+
             let srcdoc = dom.attr(node_id, "srcdoc").unwrap_or("").trim();
             let src_attr = dom.attr(node_id, "src").unwrap_or("").trim();
             let (source, src_label, request_key_suffix) = if !srcdoc.is_empty() {
@@ -1623,6 +1636,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(&html);
+    frame.enable_frame_messaging();
     frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
     frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);
     frame.js_runtime().set_script_transport(&document_url, crate::http::script_request);

@@ -13,11 +13,14 @@ use alloc::{boxed::Box, collections::BTreeMap, string::String};
 use libjs::{vm::native_fn, JsValue, Vm};
 
 mod history;
+pub(in crate::js) mod messages;
 
 pub(crate) struct LiveFrame {
     // Keep the child private: all mutations outside an event commit (e.g.
     // timer callbacks or pixel updates) invalidate synchronous layout reuse.
     page: Box<WebView>,
+    isolated: bool,
+    owner_origin: String,
     document: JsValue,
     target: JsValue,
     nodes: BTreeMap<usize, JsValue>,
@@ -115,6 +118,7 @@ impl Drop for LiveFrame {
                     };
                     pending.extend(f.object_proto.take());
                     pending.extend(f.this_binding.take());
+                    pending.extend(f.bound_target.take().map(JsValue::Function));
                     pending.extend(f.super_class.take());
                     if let Some(proto) = f.prototype.take() {
                         pending.push(JsValue::Object(proto));
@@ -295,6 +299,9 @@ impl WebView {
             return false;
         };
         self.js_runtime.live_frames.remove(&id);
+        if child.js_runtime.parent_messages.is_some() {
+            self.install_isolated_frame(id, src, target.clone(), child);
+        }
         let document = target.get_property("contentDocument");
         self.queue_frame_load(target, document, src);
         true
@@ -344,6 +351,8 @@ impl WebView {
         child.js_runtime.engine.vm().track_realm_allocations();
         let mut frame = LiveFrame {
             page: child,
+            isolated: false,
+            owner_origin: String::new(),
             document: document.clone(),
             target: target.clone(),
             nodes: BTreeMap::new(),
@@ -399,6 +408,16 @@ impl WebView {
         for (&id, frame) in &mut self.js_runtime.live_frames {
             // Inline execution and edits newer than a staged image still
             // take the same rendering path exactly once.
+            if frame.isolated {
+                if let Some(Some([_, _, w, h])) = self.js_runtime.geometry.get(id) {
+                    if *w > 0 && *h > 0 && *w <= 1920 && *h <= 1200
+                        && (frame.page.viewport_width != *w || frame.page.viewport_height != *h as u32)
+                    {
+                        frame.page.resize(*w as u32, *h as u32);
+                        frame.dirty = true;
+                    }
+                }
+            }
             frame.prepare_snapshot(id);
             if let Some(image) = frame.prepared.take() {
                 self.images.add_prepared(image);
@@ -475,10 +494,11 @@ impl LiveFrame {
     }
 
     pub(in crate::js) fn has_pending_js_work(&self) -> bool {
-        self.page.has_pending_js_work()
+        self.has_outgoing_messages() || self.page.has_pending_js_work()
     }
 
     pub(in crate::js) fn next_timer_delay_ms(&self) -> Option<u64> {
+        if self.has_outgoing_messages() { return Some(0); }
         self.page.js_runtime.next_timer_delay_ms()
     }
 
@@ -886,7 +906,7 @@ fn with_frame<T>(
     let id = id as usize;
     let bridge = get_bridge(vm)?;
     let frame = bridge.live_frames.get(&id)?;
-    if !frame.document.strict_eq(&document)
+    if frame.isolated || !frame.document.strict_eq(&document)
         || !frame
             .target
             .get_property("contentDocument")

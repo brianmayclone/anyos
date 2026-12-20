@@ -3032,6 +3032,9 @@ impl WebView {
 
     fn dispatch_click(&mut self, hit: Option<usize>, x: i32, y: i32, scroll: i32) -> bool {
         let Some(id) = self.mouse_target(hit) else { return true };
+        if self.dispatch_frame_click(id, x, y.saturating_add(scroll)) {
+            return false;
+        }
         self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false))
     }
 
@@ -5546,8 +5549,14 @@ impl WebView {
 
     // A dialog inserted beyond the progressive style or layout budget may
     // itself prevent scrolling. Complete the document before the next paint.
-    fn inserted_dialog(dom: &dom::Dom, first_new: usize) -> bool {
-        (first_new..dom.nodes.len()).any(|id| {
+    fn inserted_dialog(&self, dom: &dom::Dom, first_new: usize, changes: &[js::DomMutation]) -> bool {
+        let promoted = changes.iter().filter_map(|m| match m {
+            js::DomMutation::SetAttribute { node_id, name, .. } if name == "role" || name == "open" => {
+                self.js_runtime.resolve_style_node(*node_id).filter(|id| *id < first_new)
+            }
+            _ => None,
+        });
+        (first_new..dom.nodes.len()).chain(promoted).any(|id| {
             let dialog = dom.attr(id, "role").is_some_and(|role| {
                 role.eq_ignore_ascii_case("dialog") || role.eq_ignore_ascii_case("alertdialog")
             }) || (dom.tag(id) == Some(dom::Tag::Dialog) && dom.attr(id, "open").is_some());
@@ -5581,7 +5590,7 @@ impl WebView {
         self.extract_scroll_offsets();
         let first_new = dom.nodes.len();
         let id_map = self.js_runtime.apply_mutations(dom);
-        let impact = if self.deferred_full_layout_pending && Self::inserted_dialog(dom, first_new) {
+        let impact = if self.deferred_full_layout_pending && self.inserted_dialog(dom, first_new, &pending_mutations) {
             self.clear_deferred_layout_state();
             MutationImpact::LayoutRestyle
         } else {

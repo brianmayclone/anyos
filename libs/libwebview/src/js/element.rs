@@ -165,6 +165,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
         o.borrow_mut().properties.insert("attributes".into(),
             Property::accessor(Some(native_fn("get attributes", el_attributes)), None));
     }
+    proto.set_property("getAttributeNode".into(), native_fn("getAttributeNode", el_attribute_node));
     proto.set_property("getAttributeNames".into(), native_fn("getAttributeNames", el_attribute_names));
     proto.set_property(
         String::from("getAttribute"),
@@ -296,7 +297,14 @@ pub(super) fn install_event_target(obj: &mut JsObject) {
     }
 }
 
+fn has_child_nodes(vm:&mut Vm,_:&[JsValue])->JsValue {
+    let node = vm.current_this.clone();
+    let children = vm.get_property_invoking_getter(&node, "childNodes");
+    JsValue::Bool(matches!(children, JsValue::Array(a) if a.borrow().len() != 0))
+}
+
 pub fn populate_node_prototype(proto: &JsValue) {
+    proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
     install_tree_getters(proto, false);
     proto.set_property("contains".into(), native_fn("contains", el_contains));
     proto.set_property("getRootNode".into(), native_fn("getRootNode", el_get_root_node));
@@ -506,6 +514,7 @@ pub(super) fn populate_character_data_prototype(obj: &mut JsObject) {
 }
 
 fn install_direct_node_methods(obj: &mut JsObject) {
+    obj.set("getAttributeNode".into(), native_fn("getAttributeNode", el_attribute_node));
     obj.set("getAttributeNS".into(), native_fn("getAttributeNS", el_get_attribute_ns));
     obj.set("setAttributeNS".into(), native_fn("setAttributeNS", el_set_attribute_ns));
     obj.set("hasAttributeNS".into(), native_fn("hasAttributeNS", el_has_attribute_ns));
@@ -2680,6 +2689,14 @@ fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
     attr.set_property("value".into(), JsValue::String(value));
     attr.set_property("ownerElement".into(), owner.clone());
     attr
+}
+
+fn el_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = arg_string(args, 0);
+    let id = this_node_id(vm);
+    node_attributes(vm, id).into_iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(&name))
+        .map_or(JsValue::Null, |(key, value)| attribute_node(&vm.current_this, key, value))
 }
 
 fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {

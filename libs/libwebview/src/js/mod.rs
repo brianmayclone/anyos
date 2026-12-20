@@ -9,6 +9,7 @@ mod canvas;
 pub mod media;
 mod classlist;
 mod document;
+mod node_iterator;
 mod element;
 mod event_target;
 mod fetch;
@@ -701,6 +702,7 @@ struct DomBridge {
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    parent_messages: Option<element::live_frame::messages::Outbox>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     /// Pending HTTP requests from XHR / fetch.
     http_get: Option<HttpTransport>,
@@ -1567,6 +1569,7 @@ pub struct JsRuntime {
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     element_wrappers: BTreeMap<i64, JsValue>,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
+    parent_messages: Option<element::live_frame::messages::Outbox>,
     parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
     pub event_listeners: Vec<EventListener>,
     window_load_pending: bool,
@@ -1738,6 +1741,7 @@ impl JsRuntime {
             canvases: Rc::default(),
             element_wrappers: BTreeMap::new(),
             live_frames: BTreeMap::new(),
+            parent_messages: None,
             parsed_docs: BTreeMap::new(),
             event_listeners: Vec::new(),
             window_load_pending: false,
@@ -1943,6 +1947,7 @@ impl JsRuntime {
             media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             parsed_docs: core::mem::take(&mut self.parsed_docs),
             http_get: self.http_get.clone(),
@@ -2275,6 +2280,9 @@ impl JsRuntime {
         // same realm. UMD loaders often detect the host via self.self.
         for key in ["window", "self", "globalThis"] {
             win.set_hidden_property(String::from(key), win.clone());
+        }
+        if self.parent_messages.is_some() {
+            element::live_frame::messages::install_parent(vm, &win);
         }
         vm.set_global("window", win.clone());
         js_trace!("[js] setup native api: global window done");
@@ -2614,6 +2622,7 @@ impl JsRuntime {
             media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             parsed_docs: core::mem::take(&mut self.parsed_docs),
             http_get: self.http_get.clone(),
@@ -2697,6 +2706,7 @@ impl JsRuntime {
         self.canvases.borrow_mut().clear();
         self.element_wrappers.clear();
         self.live_frames.clear();
+        self.parent_messages = None;
         self.parsed_docs.clear();
         self.event_listeners.clear();
         self.window_load_pending = false;
@@ -3387,6 +3397,7 @@ impl JsRuntime {
             media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             parsed_docs: core::mem::take(&mut self.parsed_docs),
             http_get: self.http_get.clone(),
@@ -3583,6 +3594,7 @@ impl JsRuntime {
             media: self.media.clone(),
             canvases: self.canvases.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
+            parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
             parsed_docs: core::mem::take(&mut self.parsed_docs),
             http_get: self.http_get.clone(),
@@ -3685,6 +3697,8 @@ impl JsRuntime {
             }
         }
 
+        self.drain_frame_messages(dom);
+
         // Event handlers run on the JS worker, never in the network or UI
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
@@ -3773,6 +3787,7 @@ impl JsRuntime {
                     media: self.media.clone(),
                     canvases: self.canvases.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
+                    parent_messages: self.parent_messages.clone(),
                     live_frames: core::mem::take(&mut self.live_frames),
                     parsed_docs: core::mem::take(&mut self.parsed_docs),
                     http_get: self.http_get.clone(),

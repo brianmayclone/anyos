@@ -73,7 +73,7 @@ pub fn populate_document_prototype(proto: &JsValue) {
         String::from("createEvent"),
         native_fn("createEvent", doc_create_event),
     );
-    // createTreeWalker / createRange stubs (used by React hydration).
+    proto.set_property("createNodeIterator".into(), native_fn("createNodeIterator", super::node_iterator::create));
     proto.set_property(
         String::from("createTreeWalker"),
         native_fn("createTreeWalker", doc_create_tree_walker),
