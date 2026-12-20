@@ -62,7 +62,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     leave();
     return old;
 }
-DISPATCH_IMPORT short GetKeyState(int);
+DISPATCH_IMPORT short WxeGetKeyState(int);
 DISPATCH_IMPORT uintptr_t GetNextDlgTabItem(uintptr_t, uintptr_t, int);
 DISPATCH_IMPORT uintptr_t GetFocus(void);
 DISPATCH_IMPORT uintptr_t SetFocus(uintptr_t);
@@ -119,12 +119,26 @@ static int disabled_target(uintptr_t h) {
     return 0;
 }
 
+short WIN(GetKeyState, 4) GetKeyState(int vk) {
+    if ((unsigned)vk >= 256) return 0;
+    if (vk == 1 || vk == 2 || (vk >= 0x10 && vk <= 0x12))
+        return WxeGetKeyState(vk);
+    enter();
+    unsigned slot = queue_slot(me());
+    int down = slot < THREADS && queue_keys[slot][vk];
+    leave();
+    return down ? (short)0x8000 : 0;
+}
+
 int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
     if (!state) return fail(87);
-    // Keep in sync with KEY_STATE in kernel/src/syscall/windows/ui.rs.
-    // The WXE queue currently tracks mouse buttons and aggregate modifiers.
+    enter();
+    unsigned slot = queue_slot(me());
+    if (slot < THREADS) __builtin_memcpy(state, queue_keys[slot], 256);
+    else __builtin_memset(state, 0, 256);
+    leave();
+    // Mouse buttons and aggregate modifiers come from the native queue.
     static const unsigned char keys[] = {1, 2, 0x10, 0x11, 0x12};
-    __builtin_memset(state, 0, 256);
     for (unsigned i = 0; i < sizeof keys; ++i) {
         short value = GetKeyState(keys[i]);
         state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);

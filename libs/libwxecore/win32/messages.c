@@ -26,6 +26,8 @@ static Message queue[LIMIT];
 static u32 last_message_time[THREADS], last_device[THREADS];
 #ifdef _M_IX86
 static u32 last_position[THREADS];
+#else
+static unsigned char queue_keys[THREADS][256];
 #endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
@@ -155,6 +157,8 @@ static int ensure_queue(void) {
         last_message_time[free_slot] = last_device[free_slot] = 0;
 #ifdef _M_IX86
         last_position[free_slot] = 0;
+#else
+        __builtin_memset(queue_keys[free_slot], 0, 256);
 #endif
     }
     leave();
@@ -270,6 +274,7 @@ static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
+static unsigned queue_slot(u32 tid);
 #include "message_hooks64.h"
 #include "window64.h"
 #include "dialog64.h"
@@ -769,6 +774,7 @@ static unsigned queue_slot(u32 tid) {
     return THREADS;
 }
 
+static int shared_input(u32 a, u32 b);
 int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     if (!a || !b || a == b) return fail(87);
     enter();
@@ -777,6 +783,12 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
         leave();
         return fail(87);
     }
+#ifdef _M_X64
+    // Reset both input groups before the link is changed.
+    for (unsigned i = 0; i < THREADS; ++i)
+        if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
+            __builtin_memset(queue_keys[i], 0, 256);
+#endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
     return 1;
@@ -1468,6 +1480,17 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 #endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
+#ifdef _M_X64
+            // Only native input changes the synchronous keyboard state.
+            // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.
+            if (m->category == 1 && out->w < 256 &&
+                (out->msg == 0x100 || out->msg == 0x101 ||
+                 out->msg == 0x104 || out->msg == 0x105)) {
+                for (unsigned j = 0; j < THREADS; ++j)
+                    if (threads[j] && shared_input(tid, threads[j]))
+                        queue_keys[j][out->w] = (out->msg & 1) ? 0 : 0x80;
+            }
+#endif
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;

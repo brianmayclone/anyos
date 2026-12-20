@@ -51,23 +51,40 @@ API int PeekMessageW(void *, H, U, U, U);
 API H DispatchMessageW(const void *);
 #ifdef TEST_KEYBOARD
 API int TranslateMessage(const void *);
+API short GetKeyState(int);
+API int GetKeyboardState(unsigned char *);
+API int PostMessageW(H, U, H, H);
+static int key_is_down(int down) {
+    unsigned char keys[256];
+    return GetKeyboardState(keys) && keys['A'] == (down ? 0x80 : 0) &&
+           (GetKeyState('A') < 0) == down;
+}
 // Send a single A key after the green child appears. The native key
 // and translated character must stay with the moved window. Send A again
 // after it is destroyed to verify routing returns to the root.
 static void key_probe(H expected) {
+    H posted[6];
+    if (!PostMessageW(expected, 0x100, 'A', 1) ||
+        !PeekMessageW(posted, expected, 0x100, 0x100, 1) || !key_is_down(0)) ExitProcess(32);
     U seen = 0;
     for (U attempts = 0; attempts < 800 && seen != 7; ++attempts) {
         H message[6];
-        if (!PeekMessageW(message, 0, 0x100, 0x102, 1)) {
+        if (!PeekMessageW(message, 0, 0x100, 0x102, 0)) {
             Sleep(10);
             continue;
         }
+        if (!key_is_down((seen & 3) == 1) ||
+            !PeekMessageW(message, 0, 0x100, 0x102, 1)) ExitProcess(33);
         if (message[0] != expected) ExitProcess(29);
         if (message[1] == 0x100 && message[2] == 'A') {
+            if (!key_is_down(1)) ExitProcess(34);
             seen |= 1;
             if (!TranslateMessage(message)) ExitProcess(30);
         }
-        if (message[1] == 0x101 && message[2] == 'A') seen |= 2;
+        if (message[1] == 0x101 && message[2] == 'A') {
+            if (!key_is_down(0)) ExitProcess(35);
+            seen |= 2;
+        }
         if (message[1] == 0x102 && message[2] == 'a') seen |= 4;
     }
     if (seen != 7) ExitProcess(31);
