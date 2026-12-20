@@ -38,6 +38,17 @@ fn segment(bytes: &[u8]) -> Option<(usize, usize)> {
     Some((next + start, next.checked_add(end)?))
 }
 
+/// The finite reader activates a track only after its complete Tracks
+/// element is present. Media clusters may follow in later appends.
+pub(super) fn initialized(bytes: &[u8], audio: bool) -> bool {
+    let Some((start, end)) = segment(bytes) else { return false };
+    let Some(data) = bytes.get(start..end.min(bytes.len())) else { return false };
+    let Some(entry) = payload(data, 0x1654ae6b).and_then(|tracks| payload(tracks, 0xae)) else {
+        return false;
+    };
+    field(entry, 0x83) == Some(if audio { 2 } else { 1 })
+}
+
 pub(super) fn complete(bytes: &[u8]) -> bool {
     segment(bytes).is_some_and(|(_, len)| len == bytes.len())
 }

@@ -37,6 +37,7 @@ struct Track {
     webm: bool,
     bytes: Arc<Vec<u8>>,
     updating: bool,
+    initialized: bool,
     checkpoint: usize,
     range_end: Option<f64>,
     progress: Option<(usize, u64)>,
@@ -110,6 +111,11 @@ pub(in crate::js) fn install(
         "isTypeSupported".into(),
         native_fn("isTypeSupported", supported),
     );
+    let lists = make_native_constructor(vm, "SourceBufferList", illegal_constructor, event_proto.clone());
+    if let JsValue::Object(o) = vm.get_property_with_proto(&lists, "prototype") {
+        event_target::install(&mut o.borrow_mut());
+    }
+    window.set("SourceBufferList".into(), lists);
     let buffer = make_native_constructor(vm, "SourceBuffer", illegal_constructor, event_proto);
     if let JsValue::Object(o) = vm.get_property_with_proto(&source, "prototype") {
         let mut proto = o.borrow_mut();
@@ -184,6 +190,15 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 _ => Some(ms as f64 / 1000.),
             });
         }
+        let was_initialized = track.initialized;
+        if !track.initialized {
+            track.initialized = if track.webm {
+                webm::initialized(&track.bytes, track.audio)
+            } else {
+                mp4_initialized(&track.bytes, track.audio)
+            };
+        }
+        let activated = !was_initialized && track.initialized;
         object.set_property("updating".into(), JsValue::Bool(false));
         notify(vm, object, "updateend");
         if let Some(source) = store
@@ -191,6 +206,9 @@ fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .iter_mut()
             .find(|source| source.tracks.iter().any(|t| t.object.strict_eq(object)))
         {
+            if activated {
+                list(vm, source);
+            }
             source.wake(vm);
         }
     }
@@ -213,8 +231,14 @@ fn ctor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let object = target(vm, "MediaSource");
     object.set_property("readyState".into(), JsValue::String("closed".into()));
     object.set_property("duration".into(), JsValue::Number(f64::NAN));
-    object.set_property("sourceBuffers".into(), JsValue::new_array(Vec::new()));
-    object.set_property("activeSourceBuffers".into(), JsValue::new_array(Vec::new()));
+    for name in ["sourceBuffers", "activeSourceBuffers"] {
+        use libjs::value::Property;
+        let list = target(vm, "SourceBufferList");
+        if let (JsValue::Object(source), JsValue::Object(o)) = (&object, &list) {
+            o.borrow_mut().properties.insert("length".into(), Property::readonly(JsValue::Number(0.)));
+            source.borrow_mut().properties.insert(name.into(), Property::readonly(list.clone()));
+        }
+    }
     store.sources.push(Source {
         object: object.clone(),
         url: None,
@@ -268,7 +292,7 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
             source.ended = false;
             source.waiting = false;
             source.tracks.clear();
-            list(source);
+            list(vm, source);
             source
                 .object
                 .set_property("readyState".into(), JsValue::String("closed".into()));
@@ -342,13 +366,62 @@ fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(store(vm).is_some() && args.first().is_some_and(|v| accepts(&v.to_js_string())))
 }
 
-fn list(source: &Source) {
-    for name in ["sourceBuffers", "activeSourceBuffers"] {
-        source.object.set_property(
-            name.into(),
-            JsValue::new_array(source.tracks.iter().map(|t| t.object.clone()).collect()),
-        );
+/// SourceBufferList is live. Keep the two instances and any listeners
+/// attached by the page before sourceopen. This player supports one video
+/// buffer and one audio buffer, both selected once their tracks initialize.
+fn list(vm: &mut Vm, source: &Source) {
+    use libjs::value::Property;
+    for (name, active) in [("sourceBuffers", false), ("activeSourceBuffers", true)] {
+        let list = source.object.get_property(name);
+        let JsValue::Object(o) = &list else { continue };
+        let old = list.get_property("length").to_number() as usize;
+        let mut obj = o.borrow_mut();
+        let mut count = 0;
+        for track in &source.tracks {
+            if active && !track.initialized {
+                continue;
+            }
+            obj.properties.insert(alloc::format!("{count}"), Property::readonly(track.object.clone()));
+            count += 1;
+        }
+        if old == count {
+            continue;
+        }
+        for index in count..old {
+            obj.properties.remove(&alloc::format!("{index}"));
+        }
+        obj.properties.insert("length".into(), Property::readonly(JsValue::Number(count as f64)));
+        obj.invalidate_shape();
+        drop(obj);
+        notify(vm, &list, if count > old { "addsourcebuffer" } else { "removesourcebuffer" });
     }
+}
+
+/// Read complete ISO BMFF children only. A partial moov or payload bytes
+/// resembling a handler must not activate a newly created buffer.
+fn mp4_initialized(bytes: &[u8], audio: bool) -> bool {
+    fn child<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+        for _ in 0..128 {
+            let len = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+            let (start, end) = match len {
+                0 => return None,
+                1 => (16, usize::try_from(u64::from_be_bytes(data.get(8..16)?.try_into().ok()?)).ok()?),
+                _ => (8, len),
+            };
+            let payload = data.get(start..end)?;
+            if data.get(4..8)? == kind {
+                return Some(payload);
+            }
+            data = data.get(end..)?;
+        }
+        None
+    }
+    let mut payload = bytes;
+    for kind in [b"moov", b"trak", b"mdia", b"hdlr"] {
+        let Some(next) = child(payload, kind) else { return false };
+        payload = next;
+    }
+    payload.get(8..12) == Some(if audio { b"soun" } else { b"vide" })
 }
 
 fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -386,11 +459,12 @@ fn add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             .is_some_and(|ty| ty.trim().to_ascii_lowercase().ends_with("/webm")),
         bytes: Arc::new(Vec::new()),
         updating: false,
+        initialized: false,
         checkpoint: 0,
         range_end: None,
         progress: None,
     });
-    list(source);
+    list(vm, source);
     object
 }
 
@@ -414,7 +488,7 @@ fn remove(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return fail(vm, "NotFoundError");
     };
     source.tracks.remove(index);
-    list(source);
+    list(vm, source);
     JsValue::Undefined
 }
 
@@ -581,6 +655,59 @@ impl WebView {
                 .map(|t| t.bytes.clone()),
         }
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn active_tracks_require_complete_container_metadata() {
+    let mut mp4 = vec![0; 8];
+    mp4.extend_from_slice(b"vide");
+    for kind in [b"hdlr", b"mdia", b"trak", b"moov"] {
+        let mut atom = ((mp4.len() + 8) as u32).to_be_bytes().to_vec();
+        atom.extend_from_slice(kind);
+        atom.extend_from_slice(&mp4);
+        mp4 = atom;
+    }
+    assert!(mp4_initialized(&mp4, false));
+    assert!(!mp4_initialized(&mp4, true));
+    assert!(!mp4_initialized(&mp4[..mp4.len()-1], false));
+    mp4[4..8].copy_from_slice(b"mdat");
+    assert!(!mp4_initialized(&mp4, false));
+
+    let init = [
+        0x1a, 0x45, 0xdf, 0xa3, 0x80,
+        0x18, 0x53, 0x80, 0x67, 0x9a,
+        0x16, 0x54, 0xae, 0x6b, 0x85, 0xae, 0x83, 0x83, 0x81, 2,
+    ];
+    assert!(webm::initialized(&init, true));
+    assert!(!webm::initialized(&init, false));
+    assert!(!webm::initialized(&init[..init.len()-1], true));
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn source_buffer_lists_keep_identity_and_deliver_membership_events() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(r#"
+        const v=document.querySelector("video");
+        const s=new MediaSource(), list=s.sourceBuffers, active=s.activeSourceBuffers, seq=[];
+        seq.push(typeof list.item,list instanceof SourceBufferList,list instanceof EventTarget,list.length,active.length);
+        list.addEventListener("addsourcebuffer",e=>seq.push(e.target===list?"add":"error"));
+        list.onremovesourcebuffer=()=>seq.push("remove");
+        s.onsourceopen=()=>{
+            const a=s.addSourceBuffer('audio/webm; codecs="opus"');
+            const b=s.addSourceBuffer('video/webm; codecs="vp9"');
+            seq.push(list===s.sourceBuffers,active===s.activeSourceBuffers,list.length,list[0]===a,list[1]===b,active.length);
+            s.removeSourceBuffer(a);
+            seq.push(list.length,list[0]===b,list[1]===undefined);
+        };
+        v.src=URL.createObjectURL(s);
+    "#)]);
+    page.eval_js_for_devtools("console.log(seq.join(','))");
+    let output = page.js_console().join(" ");
+    assert!(output.contains("undefined,true,true,0,0,true,true,2,true,true,0,1,true,true,add,add,remove"), "{output}");
 }
 
 #[cfg(all(test, feature = "host"))]
