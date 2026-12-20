@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -209,6 +209,9 @@ static const Guid iid[] = {
     {0xc5aefd1e, 0xf467, 0x40ba, {0x85, 0x66, 0xab, 0x64, 0x0a, 0x44, 0x1e, 0x1d}},
     {0x8a43ed9f, 0xf4e6, 0x4421, {0xac, 0xf9, 0x1d, 0xab, 0x29, 0x86, 0x82, 0x0c}},
     {0x1b0d3570, 0x0877, 0x5ec2, {0x8a, 0x2c, 0x3b, 0x95, 0x39, 0x50, 0x6a, 0xca}},
+    {0x9e65cd69, 0x0ba3, 0x4e32, {0xbe, 0x29, 0xb0, 0x2d, 0xe6, 0x60, 0x76, 0x38}},
+    {0x72d1cb78, 0xb3ef, 0x4f75, {0xa8, 0x0b, 0x6f, 0xd9, 0xda, 0xe2, 0x94, 0x4b}},
+    {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
@@ -234,6 +237,7 @@ static void *const *methods(u32 kind);
 #include "property_value.h"
 static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 #include "app_settings.h"
+#include "app_folders.h"
 static void free_matches(Match *head) {
     while (head) {
         Match *next = head->next;
@@ -287,6 +291,13 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     if (!out || !which)
         return POINTER;
     *out = NULL;
+    // Secondary interfaces share IUnknown with the owning object.
+    if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM) && !same_guid(which, o->kind))
+        return query(o->snapshot, which, out);
+    if (o->kind == APP_DATA && same_guid(which, APP_DATA2))
+        return make(APP_DATA2, o, NULL, out);
+    if (o->kind == STORAGE_FOLDER && same_guid(which, STORAGE_ITEM))
+        return make(STORAGE_ITEM, o, NULL, out);
     if (!supports(o->kind, which))
         return NO_INTERFACE;
     retain(o);
@@ -309,7 +320,8 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
-                   : o->kind == APP_STATICS || o->kind == APP_DATA ? app_data_name
+                   : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
+                   : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
                    : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
                    : o->kind == LOCAL_VALUES ? L"Windows.Foundation.Collections.PropertySet"
                    : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
@@ -725,14 +737,20 @@ static void *const *methods(u32 kind) {
     static void *const app_statics[] = {INSPECT, app_current};
     static void *const app_data[] = {
         INSPECT, local_zero, unsupported4, unavailable, unsupported3, local_settings, unavailable,
-        unavailable, unavailable, unavailable, unsupported3, remove_changed, settings_unsupported, unsupported_quota};
+        local_folder, unavailable, temp_folder, unsupported3, remove_changed, settings_unsupported, unsupported_quota};
+    static void *const data2[] = {INSPECT, cache_folder};
+    static void *const folder[] = {INSPECT, unsupported3, unsupported4, unsupported3, unsupported4,
+                                   unsupported3, unsupported3, unsupported3, unavailable, unavailable, unavailable};
+    static void *const item[] = {INSPECT, unsupported3, unsupported4, unavailable, unsupported3, unavailable,
+                                 item_name, item_path, item_attributes, item_date, item_type};
     static void *const local[] = {INSPECT, settings_name, local_zero, settings_values,
                                   unavailable, unsupported4, unsupported_delete};
     static void *const values[] = {INSPECT, settings_lookup, settings_count, settings_has, unavailable,
                                    settings_insert, settings_remove, settings_unsupported};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
-                                         limited, result, property_statics, boxed, app_statics, app_data, local, values};
+                                         limited, result, property_statics, boxed, app_statics, app_data, local, values,
+                                         values, data2, folder, item};
 #undef INSPECT
     return tables[kind];
 }

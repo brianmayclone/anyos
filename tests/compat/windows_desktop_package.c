@@ -28,6 +28,7 @@ static int check(int (*api)(U32 *, Unit *), const Unit *expected) {
     return api(&size, buffer) == 122 && size == need && buffer[0] == 123 &&
            !api(&size, buffer) && size == need && same(buffer, expected);
 }
+__declspec(dllimport) U32 GetFileAttributesW(const Unit *);
 __declspec(dllimport) U32 RoInitialize(U32);
 __declspec(dllimport) void RoUninitialize(void);
 __declspec(dllimport) U32 RoGetActivationFactory(void *, const U32 *, void **);
@@ -68,6 +69,25 @@ static void settings(int active) {
     if (hr || METHOD(current, Property, 10)(current, &local) ||
         METHOD(local, Property, 8)(local, &set) || METHOD(set, Query, 0)(set, map, &values))
         ExitProcess(13);
+    static const U32 app2[] = {0x9e65cd69, 0x4e320ba3, 0x2db029be, 0x387660e6};
+    static const U32 item[] = {0x4207a996, 0x42f7ca2f, 0x108be8bd, 0x307f7a45};
+    static const U32 unknown[] = {0, 0, 0xc0, 0x46000000};
+    void *second, *folder, *as_item, *owner, *path;
+    if (METHOD(current, Query, 0)(current, app2, &second) ||
+        METHOD(second, Query, 0)(second, unknown, &owner) || owner != current ||
+        METHOD(second, Property, 6)(second, &folder) ||
+        METHOD(folder, Query, 0)(folder, item, &as_item))
+        ExitProcess(18);
+    METHOD(owner, Release, 2)(owner);
+    METHOD(second, Release, 2)(second);
+    METHOD(folder, Release, 2)(folder);
+    if (METHOD(as_item, Property, 12)(as_item, &path) || METHOD(as_item, Release, 2)(as_item))
+        ExitProcess(19);
+    const Unit *dir = WindowsGetStringRawBuffer(path, 0);
+    U32 attr = GetFileAttributesW(dir);
+    if (attr == UINT32_MAX || !(attr & 16) ||
+        !same(dir, L"C:\\Users\\Default\\AppData\\Local\\Packages\\Example.App_s2ne61n4j7kre\\LocalCache") ||
+        WindowsDeleteString(path)) ExitProcess(20);
     METHOD(current, Release, 2)(current);
     METHOD(local, Release, 2)(local);
     METHOD(set, Release, 2)(set);
