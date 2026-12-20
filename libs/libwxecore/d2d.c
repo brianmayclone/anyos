@@ -941,7 +941,6 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
 #define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
-COUNT_MISSING(no_path, GS_GEOMETRY_PATH, absent, (void *s, void **out), s, out)
 ONE(no_rect, GS_GEOMETRY_RECT)
 ONE(no_round, GS_GEOMETRY_ROUNDED)
 ONE(no_ellipse, GS_GEOMETRY_ELLIPSE)
@@ -981,6 +980,7 @@ static void unsupported_draw(Target *t) {
 }
 #include "d2d_bitmap.h"
 #include "d2d_mesh.h"
+#include "d2d_path.h"
 #undef WIC_CALL
 static void text_params(Target *t, Object *p) {
     LOCK(t->base.owner);
@@ -1049,10 +1049,10 @@ static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
     MISSING(no_rect, absent1), MISSING(no_round, absent1), MISSING(no_ellipse, absent1),
-    MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), MISSING(no_path, absent), MISSING(no_stroke, absent3), create_state,
+    MISSING(no_group, absent3), MISSING(no_transformed_shape, absent2), path_create, MISSING(no_stroke, absent3), create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, MISSING(no_stroke, absent3), MISSING(no_path, absent), create_state1, MISSING(no_gdi_metafile, absent1),
+    create_device, MISSING(no_stroke, absent3), path_create, create_state1, MISSING(no_gdi_metafile, absent1),
     register_stream, register_string, unregister_effect, effects, effect_properties
 };
 static const void *const brush_methods[] = {
@@ -1070,7 +1070,7 @@ static Hr shared_bitmap(Target *, const Guid *, void *, const BitmapDesc *, Targ
     MISSING(no_compatible, absent4), MISSING(no_layer, absent1), mesh_create, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
-    unsupported_draw, unsupported_draw, fill_mesh, unsupported_draw, \
+    draw_geometry, fill_geometry, fill_mesh, unsupported_draw, \
     draw_bitmap, dw_draw_text, dw_draw_layout, dw_draw_run, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \

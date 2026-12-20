@@ -174,6 +174,32 @@ static int test_wic_target(D2Object *factory) {
     if (D2_END(t,NULL,NULL) || D2_DROP(mesh) || D2_DROP(solid) ||
         read(bitmap,NULL,12,24,pixels) || pixels[0] != 0x80800000 ||
         pixels[3] != pixels[0] || pixels[1] || pixels[4]) return 0;
+    // Build a closed figure including both curve types. Leave a clipped
+    // column outside the filled path and verify it directly through WIC.
+    D2Object *path;
+    static const float outline[] = {2,0}, cubic[] = {2,.5f,2,1.5f,2,2}, quad[] = {1,2,0,2};
+    static const float green[] = {0,1,0,1};
+    if (D2_FN(factory,10,unsigned,D2Object **)(factory,&path) ||
+        D2_FN(path,17,unsigned,D2Object **)(path,&sink)) return 0;
+    D2_FN(sink,5,void,uint64_t,unsigned)(sink,0,0);
+    D2_FN(sink,6,void,const float *,unsigned)(sink,outline,1);
+    D2_FN(sink,11,void,const float *)(sink,cubic);
+    D2_FN(sink,12,void,const float *)(sink,quad);
+    D2_FN(sink,8,void,unsigned)(sink,1);
+    unsigned figures;
+    float box[4];
+    if (D2_FN(sink,9,unsigned)(sink) || D2_DROP(sink) ||
+        D2_FN(path,20,unsigned,unsigned *)(path,&figures) || figures != 1 ||
+        D2_FN(path,4,unsigned,const float *,float *)(path,transform,box) ||
+        box[0] != 1 || box[1] || box[2] != 3 || box[3] != 2 ||
+        D2_FN(t,8,unsigned,const float *,void *,D2Object **)(t,green,NULL,&solid)) return 0;
+    D2_BEGIN(t);
+    D2_FN(t,45,void,const float *,unsigned)(t,clip,1);
+    D2_FN(t,23,void,D2Object *,D2Object *,void *)(t,path,solid,NULL);
+    D2_FN(t,46,void)(t);
+    if (D2_END(t,NULL,NULL) || D2_DROP(path) || D2_DROP(solid) ||
+        read(bitmap,NULL,12,24,pixels) || pixels[0] != 0xff00ff00 ||
+        pixels[3] != pixels[0] || pixels[1] || pixels[4]) return 0;
     D2_BEGIN(t);
     D2_FN(t,47,void,const float *)(t,color);
     if (read(bitmap,NULL,12,24,pixels) != 0x88982f0d || D2_END(t,NULL,NULL) ||

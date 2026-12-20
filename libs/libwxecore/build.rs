@@ -36,6 +36,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_graph.h");
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
     println!("cargo:rerun-if-changed=d2d_mesh.h");
+    println!("cargo:rerun-if-changed=d2d_path.h");
     println!("cargo:rerun-if-changed=wic_stream.h");
     println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
