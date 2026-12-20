@@ -196,6 +196,16 @@ impl Compositor {
             .layers
             .iter()
             .rposition(|layer| layer.covers_opaque(rect));
+        // Rounded windows can expose lower layers at the corners even
+        // when their entire central viewport is opaque. Avoid uploading
+        // and reading back the whole scene for those narrow margins.
+        #[cfg(not(test))]
+        let transformed = self.gpu_scene.mesh_active();
+        #[cfg(test)]
+        let transformed = false;
+        if !transformed && self.paint_opaque_center(rect, opaque) {
+            return;
+        }
         #[cfg(not(test))]
         if self.gpu_available() {
             let candidate = if self.gpu_scene.mesh_active() { None } else { opaque };
@@ -207,6 +217,37 @@ impl Compositor {
             }
         }
         self.paint_cpu(rect, opaque.unwrap_or(0), self.layers.len(), opaque, opaque.is_none());
+    }
+
+    fn paint_opaque_center(&mut self, rect: &Rect, opaque: Option<usize>) -> bool {
+        const EDGE: u32 = 24;
+        if rect.width < 512 || rect.height < 256 {
+            return false;
+        }
+        let first = opaque.map_or(0, |i| i + 1);
+        let center = Rect::new(rect.x + EDGE as i32, rect.y, rect.width - 2 * EDGE, rect.height);
+        // Keep backdrop sampling on the original, unsplit damage region.
+        let mut candidate = None;
+        for i in (first..self.layers.len()).rev() {
+            let layer = &self.layers[i];
+            if !layer.visible || layer.damage_bounds().intersect(rect).is_none() {
+                continue;
+            }
+            if layer.backdrop_radius() != 0 {
+                return false;
+            }
+            if candidate.is_none() && layer.covers_opaque(&center) {
+                candidate = Some(i);
+            }
+        }
+        let Some(i) = candidate else { return false };
+        let end = self.layers.len();
+        self.paint_cpu(&center, i, end, Some(i), false);
+        for x in [rect.x, center.right()] {
+            let edge = Rect::new(x, rect.y, EDGE, rect.height);
+            self.paint_cpu(&edge, opaque.unwrap_or(0), end, opaque, opaque.is_none());
+        }
+        true
     }
 
     pub(super) fn paint_cpu(&mut self, rect: &Rect, first: usize, end: usize,

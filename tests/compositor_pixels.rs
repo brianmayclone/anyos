@@ -561,3 +561,27 @@ fn decorated_blur_respects_the_scaled_frame_mask() {
     }
     desktop::theme::SCALE.set(100);
 }
+
+#[test]
+fn large_rounded_client_matches_full_repaint_with_overlay_and_alpha_hole() {
+    let (w, h) = (800, 480);
+    let mut fb = vec![0u32; (w * h * 2) as usize];
+    let mut c = Compositor::new(fb.as_mut_ptr(), w, h, w * 4);
+    let bg = c.add_layer(0, 0, w, h, true);
+    c.get_layer_mut(bg).unwrap().pixels.fill(0xff314268);
+    let id = paint(&mut c, 60, 40, 680, 400, 0xff2481ee, true, 0);
+    paint(&mut c, 43, 120, 713, 45, 0x7f875432, false, 0);
+    c.compose();
+    for alpha in [255u32, 127, 0] {
+        let p = &mut c.get_layer_mut(id).unwrap().pixels;
+        p[0] = 0;
+        p[399 * 680 + 679] = 0x80203369;
+        p[200 * 680 + 340] = (alpha << 24) | 0xaace47;
+        c.add_damage(Rect::new(60, 40, 680, 400));
+        c.compose();
+        let actual = c.back_buffer.to_vec();
+        c.add_damage(Rect::new(0, 0, w, h));
+        c.compose();
+        assert!(actual[..] == c.back_buffer[..], "different output at alpha {alpha}");
+    }
+}
