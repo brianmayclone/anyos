@@ -67,7 +67,9 @@ pub(crate) fn perform_logout(
 
     crate::config::select_input_profile(false);
     acquire_lock();
-    unsafe { desktop_ref() }.compositor.glass.refresh_ui_hints();
+    let desktop = unsafe { desktop_ref() };
+    desktop.compositor.glass.refresh_ui_hints();
+    desktop.refresh_cursor_size();
     release_lock();
     super::ipc::apply_theme(crate::config::system_theme());
     let new_tid = process::spawn("/System/login", "");

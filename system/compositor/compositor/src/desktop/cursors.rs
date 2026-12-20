@@ -318,222 +318,170 @@ static HW_MOVE: [u32; (15 * 15) as usize] = [
 
 // ── Desktop Cursor Methods ─────────────────────────────────────────────────
 
-impl Desktop {
-    /// Draw the software cursor onto the back buffer AFTER compositing.
-    /// This should be called only if HW cursor is not available.
-    pub fn draw_sw_cursor(&mut self) {
-        if self.compositor.has_hw_cursor() {
-            return;
-        }
+// GPU commands borrow the pixel pointer until submission, which may take
+// place after another shape change. Keep all variants in immutable storage.
+struct Sprite {
+    width: u32,
+    height: u32,
+    hot_x: u32,
+    hot_y: u32,
+    pixels: [u32; 36 * 36],
+}
 
-        if matches!(self.current_cursor, CursorShape::Transparent | CursorShape::Hidden) {
-            self.cursor_drawn = false;
-            self.prev_cursor_x = self.mouse_x;
-            self.prev_cursor_y = self.mouse_y;
-            return;
+impl Sprite {
+    const fn new(src: &[u32], w: u32, h: u32, x: u32, y: u32, pct: u32) -> Self {
+        let width = (w * pct + 50) / 100;
+        let height = (h * pct + 50) / 100;
+        assert!(width <= 36 && height <= 36 && w * h == src.len() as u32);
+        let mut pixels = [0; 36 * 36];
+        let mut i = 0;
+        // Exact area coverage in integer source/destination grid units.
+        // Weight straight RGB by alpha so transparent edges stay colorless.
+        while i < width * height {
+            let left = i % width * w;
+            let top = i / width * h;
+            let (mut a, mut r, mut g, mut b) = (0, 0, 0, 0);
+            let mut py = top;
+            while py < top + h {
+                let ny = ((py / height) + 1) * height;
+                let ny = if ny > top + h { top + h } else { ny };
+                let mut px = left;
+                while px < left + w {
+                    let nx = ((px / width) + 1) * width;
+                    let nx = if nx > left + w { left + w } else { nx };
+                    let color = src[(py / height * w + px / width) as usize];
+                    let weight = (color >> 24) * (ny - py) * (nx - px);
+                    a += weight;
+                    r += (color >> 16 & 255) * weight;
+                    g += (color >> 8 & 255) * weight;
+                    b += (color & 255) * weight;
+                    px = nx;
+                }
+                py = ny;
+            }
+            if a != 0 {
+                pixels[i as usize] = ((a + w * h / 2) / (w * h) << 24)
+                    | ((r / a) << 16) | ((g / a) << 8) | (b / a);
+            }
+            i += 1;
         }
-        let mx = self.mouse_x;
-        let my = self.mouse_y;
+        Self {
+            width, height,
+            hot_x: (x * width + w / 2) / w,
+            hot_y: (y * height + h / 2) / h,
+            pixels,
+        }
+    }
+
+    fn data(&self) -> &[u32] {
+        &self.pixels[..(self.width * self.height) as usize]
+    }
+}
+
+fn sprite(shape: CursorShape, size: u32) -> &'static Sprite {
+    macro_rules! variants {
+        ($src:ident, $w:ident, $h:ident, $x:ident, $y:ident) => {{
+            static SET: [Sprite; 3] = [
+                Sprite::new(&$src, $w, $h, $x, $y, 75),
+                Sprite::new(&$src, $w, $h, $x, $y, 100),
+                Sprite::new(&$src, $w, $h, $x, $y, 150),
+            ];
+            &SET[size.min(2) as usize]
+        }};
+    }
+    use CursorShape::*;
+    match shape {
+        Hidden | Transparent => {
+            static EMPTY: Sprite = Sprite::new(&[0], 1, 1, 0, 0, 100);
+            &EMPTY
+        }
+        Arrow => variants!(HW_ARROW, HW_ARROW_W, HW_ARROW_H, HW_ARROW_HOT_X, HW_ARROW_HOT_Y),
+        ResizeNS => variants!(HW_RESIZE_NS, HW_RESIZE_NS_W, HW_RESIZE_NS_H, HW_RESIZE_NS_HOT_X, HW_RESIZE_NS_HOT_Y),
+        ResizeEW => variants!(HW_RESIZE_EW, HW_RESIZE_EW_W, HW_RESIZE_EW_H, HW_RESIZE_EW_HOT_X, HW_RESIZE_EW_HOT_Y),
+        ResizeNWSE => variants!(HW_RESIZE_NWSE, HW_RESIZE_NWSE_W, HW_RESIZE_NWSE_H, HW_RESIZE_NWSE_HOT_X, HW_RESIZE_NWSE_HOT_Y),
+        ResizeNESW => variants!(HW_RESIZE_NESW, HW_RESIZE_NESW_W, HW_RESIZE_NESW_H, HW_RESIZE_NESW_HOT_X, HW_RESIZE_NESW_HOT_Y),
+        Move => variants!(HW_MOVE, HW_MOVE_W, HW_MOVE_H, HW_MOVE_HOT_X, HW_MOVE_HOT_Y),
+        DragCopy => variants!(HW_DRAG_COPY, HW_DRAG_COPY_W, HW_DRAG_COPY_H, HW_DRAG_COPY_HOT_X, HW_DRAG_COPY_HOT_Y),
+        DragLink => variants!(HW_DRAG_LINK, HW_DRAG_LINK_W, HW_DRAG_LINK_H, HW_DRAG_LINK_HOT_X, HW_DRAG_LINK_HOT_Y),
+        DragNoDrop => variants!(HW_DRAG_NODROP, HW_DRAG_NODROP_W, HW_DRAG_NODROP_H, HW_DRAG_NODROP_HOT_X, HW_DRAG_NODROP_HOT_Y),
+    }
+}
+
+impl Desktop {
+    fn cursor_image(&self) -> &'static Sprite {
+        sprite(self.current_cursor, self.cursor_size)
+    }
+
+    pub(super) fn cursor_rect(&self) -> Rect {
+        let s = self.cursor_image();
+        Rect::new(self.mouse_x - s.hot_x as i32, self.mouse_y - s.hot_y as i32, s.width, s.height)
+    }
+
+    pub(super) fn draw_sw_cursor(&mut self) -> Rect {
+        let s = self.cursor_image();
+        let bounds = self.cursor_rect();
+        let rect = bounds.clip_to_screen(self.screen_width, self.screen_height);
+        self.prev_cursor_rect = rect;
         let stride = self.compositor.width() as usize;
         let bb = &mut self.compositor.back_buffer;
-
-        // Save pixels under cursor
-        for cy in 0..CURSOR_H as i32 {
-            for cx in 0..CURSOR_W as i32 {
-                let px = mx + cx;
-                let py = my + cy;
-                let idx = (cy * CURSOR_W as i32 + cx) as usize;
-                if px >= 0
-                    && py >= 0
-                    && (px as u32) < self.screen_width
-                    && (py as u32) < self.screen_height
-                {
-                    let di = py as usize * stride + px as usize;
-                    self.cursor_save[idx] = bb[di];
-                } else {
-                    self.cursor_save[idx] = 0;
-                }
+        for y in rect.y..rect.y + rect.height as i32 {
+            for x in rect.x..rect.x + rect.width as i32 {
+                let i = (y - bounds.y) as usize * s.width as usize + (x - bounds.x) as usize;
+                let dst = y as usize * stride + x as usize;
+                bb[dst] = crate::compositor::alpha_blend(s.pixels[i], bb[dst]);
             }
         }
-
-        // Draw cursor
-        for cy in 0..CURSOR_H as i32 {
-            for cx in 0..CURSOR_W as i32 {
-                let idx = (cy * CURSOR_W as i32 + cx) as usize;
-                let pixel = CURSOR_BITMAP[idx];
-                if pixel == 0 {
-                    continue;
-                }
-                let color = if pixel == 1 { 0xFFFFFFFF } else { 0xFF000000 };
-                let px = mx + cx;
-                let py = my + cy;
-                if px >= 0
-                    && py >= 0
-                    && (px as u32) < self.screen_width
-                    && (py as u32) < self.screen_height
-                {
-                    let di = py as usize * stride + px as usize;
-                    bb[di] = color;
-                }
-            }
-        }
-
-        self.cursor_drawn = true;
-        self.prev_cursor_x = mx;
-        self.prev_cursor_y = my;
+        rect
     }
 
-    /// Damage the cursor region (call before compositing to include cursor in flush).
     pub fn damage_cursor(&mut self) {
         if !self.compositor.has_hw_cursor() {
-            // Damage old cursor position
-            self.compositor.add_overlay_damage(Rect::new(
-                self.prev_cursor_x,
-                self.prev_cursor_y,
-                CURSOR_W + 1,
-                CURSOR_H + 1,
-            ));
-            // Damage new cursor position
-            self.compositor.add_overlay_damage(Rect::new(
-                self.mouse_x,
-                self.mouse_y,
-                CURSOR_W + 1,
-                CURSOR_H + 1,
-            ));
+            self.compositor.add_overlay_damage(self.prev_cursor_rect);
+            self.compositor.add_overlay_damage(self.cursor_rect());
         }
     }
 
-    /// Initialize the HW cursor: define arrow shape, show, and position.
+    fn define_cursor(&mut self) {
+        let s = self.cursor_image();
+        self.compositor.define_hw_cursor(s.width, s.height, s.hot_x, s.hot_y, s.data());
+    }
+
     pub fn init_hw_cursor(&mut self) {
-        self.compositor.define_hw_cursor(
-            HW_ARROW_W,
-            HW_ARROW_H,
-            HW_ARROW_HOT_X,
-            HW_ARROW_HOT_Y,
-            &HW_ARROW,
-        );
+        self.current_cursor = CursorShape::Arrow;
+        self.define_cursor();
         self.compositor.enable_hw_cursor();
         self.compositor.move_hw_cursor(self.mouse_x, self.mouse_y);
         self.compositor.flush_gpu();
-        self.current_cursor = CursorShape::Arrow;
     }
 
-    /// Change cursor shape if different from current. Defines new shape + flushes.
-    pub fn set_cursor_shape(&mut self, shape: CursorShape) {
-        if self.current_cursor == shape {
-            return;
+    pub(crate) fn refresh_cursor_size(&mut self) {
+        let size = crate::config::cursor_size_index();
+        if self.cursor_size != size {
+            self.cursor_size = size;
+            self.refresh_cursor();
         }
-        self.current_cursor = shape;
+    }
+
+    pub fn set_cursor_shape(&mut self, shape: CursorShape) {
+        if self.current_cursor != shape {
+            self.current_cursor = shape;
+            self.refresh_cursor();
+        }
+    }
+
+    fn refresh_cursor(&mut self) {
         if !self.compositor.has_hw_cursor() {
             self.damage_cursor();
             return;
         }
-        match shape {
-            CursorShape::Arrow => {
-                self.compositor.define_hw_cursor(
-                    HW_ARROW_W,
-                    HW_ARROW_H,
-                    HW_ARROW_HOT_X,
-                    HW_ARROW_HOT_Y,
-                    &HW_ARROW,
-                );
-            }
-            CursorShape::ResizeNS => {
-                self.compositor.define_hw_cursor(
-                    HW_RESIZE_NS_W,
-                    HW_RESIZE_NS_H,
-                    HW_RESIZE_NS_HOT_X,
-                    HW_RESIZE_NS_HOT_Y,
-                    &HW_RESIZE_NS,
-                );
-            }
-            CursorShape::ResizeEW => {
-                self.compositor.define_hw_cursor(
-                    HW_RESIZE_EW_W,
-                    HW_RESIZE_EW_H,
-                    HW_RESIZE_EW_HOT_X,
-                    HW_RESIZE_EW_HOT_Y,
-                    &HW_RESIZE_EW,
-                );
-            }
-            CursorShape::ResizeNWSE => {
-                self.compositor.define_hw_cursor(
-                    HW_RESIZE_NWSE_W,
-                    HW_RESIZE_NWSE_H,
-                    HW_RESIZE_NWSE_HOT_X,
-                    HW_RESIZE_NWSE_HOT_Y,
-                    &HW_RESIZE_NWSE,
-                );
-            }
-            CursorShape::ResizeNESW => {
-                self.compositor.define_hw_cursor(
-                    HW_RESIZE_NESW_W,
-                    HW_RESIZE_NESW_H,
-                    HW_RESIZE_NESW_HOT_X,
-                    HW_RESIZE_NESW_HOT_Y,
-                    &HW_RESIZE_NESW,
-                );
-            }
-            CursorShape::Move => {
-                self.compositor.define_hw_cursor(
-                    HW_MOVE_W,
-                    HW_MOVE_H,
-                    HW_MOVE_HOT_X,
-                    HW_MOVE_HOT_Y,
-                    &HW_MOVE,
-                );
-            }
-            CursorShape::DragCopy => {
-                self.compositor.define_hw_cursor(
-                    HW_DRAG_COPY_W,
-                    HW_DRAG_COPY_H,
-                    HW_DRAG_COPY_HOT_X,
-                    HW_DRAG_COPY_HOT_Y,
-                    &HW_DRAG_COPY,
-                );
-            }
-            CursorShape::DragLink => {
-                self.compositor.define_hw_cursor(
-                    HW_DRAG_LINK_W,
-                    HW_DRAG_LINK_H,
-                    HW_DRAG_LINK_HOT_X,
-                    HW_DRAG_LINK_HOT_Y,
-                    &HW_DRAG_LINK,
-                );
-            }
-            CursorShape::DragNoDrop => {
-                self.compositor.define_hw_cursor(
-                    HW_DRAG_NODROP_W,
-                    HW_DRAG_NODROP_H,
-                    HW_DRAG_NODROP_HOT_X,
-                    HW_DRAG_NODROP_HOT_Y,
-                    &HW_DRAG_NODROP,
-                );
-            }
-            CursorShape::Hidden | CursorShape::Transparent => {
-                // Define a 1x1 fully transparent cursor instead of CURSOR_SHOW(0).
-                // VMware host cursor integration ignores CURSOR_ON=0 and keeps
-                // showing the host pointer.  A transparent cursor tricks the host
-                // into thinking a cursor is active while displaying nothing.
-                // NOTE: pixel data must be static — define_hw_cursor captures a
-                // raw pointer that is read later when gpu_cmds are submitted.
-                static TRANSPARENT: [u32; 1] = [0x00000000];
-                self.compositor.define_hw_cursor(1, 1, 0, 0, &TRANSPARENT);
-                self.compositor.gpu_cmds.push([
-                    crate::compositor::gpu::GPU_CURSOR_SHOW,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ]);
-                // Commands are drained by the caller (management thread) outside
-                // the lock via drain_gpu_cmds() + submit_cmds(). No flush here.
-                return;
-            }
+        self.define_cursor();
+        if matches!(self.current_cursor, CursorShape::Hidden | CursorShape::Transparent) {
+            // Host-integrated devices can ignore hide commands. Keep a
+            // transparent 1x1 pointer active for application-drawn cursors.
+            self.compositor.gpu_cmds.push([
+                crate::compositor::gpu::GPU_CURSOR_SHOW, 1, 0, 0, 0, 0, 0, 0, 0,
+            ]);
+            return;
         }
         // Re-assert cursor position after shape change to ensure visibility.
         // Without this, some GPU backends (VirtIO, VMware SVGA) may briefly

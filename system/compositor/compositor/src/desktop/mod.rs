@@ -27,8 +27,6 @@ use alloc::vec::Vec;
 use crate::compositor::{Compositor, Rect};
 use crate::menu::{types::clock_width, MenuBar};
 
-use cursors::CURSOR_H;
-use cursors::CURSOR_W;
 use theme::*;
 use window::*;
 
@@ -113,11 +111,8 @@ pub struct Desktop {
     /// Current keyboard modifier state (Shift=1, Ctrl=2, Alt=4), updated on key events.
     pub(crate) current_modifiers: u32,
 
-    // SW cursor
-    pub(crate) cursor_save: Vec<u32>,
-    pub(crate) cursor_drawn: bool,
-    pub(crate) prev_cursor_x: i32,
-    pub(crate) prev_cursor_y: i32,
+    cursor_size: u32,
+    prev_cursor_rect: Rect,
 
     // Interaction
     pub(crate) dragging: Option<DragState>,
@@ -288,10 +283,8 @@ impl Desktop {
             mouse_remainder: [0; 2],
             mouse_down_capture: None,
             current_modifiers: 0,
-            cursor_save: vec![0u32; (CURSOR_W * CURSOR_H) as usize],
-            cursor_drawn: false,
-            prev_cursor_x: width as i32 / 2,
-            prev_cursor_y: height as i32 / 2,
+            cursor_size: crate::config::cursor_size_index(),
+            prev_cursor_rect: Rect::new(0, 0, 0, 0),
             dragging: None,
             resizing: None,
             screen_width: width,
@@ -438,8 +431,6 @@ impl Desktop {
     pub fn set_cursor_pos(&mut self, x: i32, y: i32) {
         self.mouse_x = x.clamp(0, self.screen_width as i32 - 1);
         self.mouse_y = y.clamp(0, self.screen_height as i32 - 1);
-        self.prev_cursor_x = self.mouse_x;
-        self.prev_cursor_y = self.mouse_y;
     }
 
     /// Draw the initial desktop (background + menubar).
@@ -1026,13 +1017,9 @@ impl Desktop {
         if !self.compositor.has_hw_cursor() {
             // Only redraw + flush SW cursor if something changed:
             // cursor moved, or compositing updated the back buffer
-            let cursor_moved =
-                self.mouse_x != self.prev_cursor_x || self.mouse_y != self.prev_cursor_y;
-
-            if cursor_moved || had_damage {
-                self.draw_sw_cursor();
-                let rect = Rect::new(self.mouse_x, self.mouse_y, CURSOR_W + 1, CURSOR_H + 1)
-                    .clip_to_screen(self.screen_width, self.screen_height);
+            let bounds = self.cursor_rect().clip_to_screen(self.screen_width, self.screen_height);
+            if had_damage || bounds.x != self.prev_cursor_rect.x || bounds.y != self.prev_cursor_rect.y {
+                let rect = self.draw_sw_cursor();
                 if !rect.is_empty() {
                     self.compositor.flush_cursor_region(&rect);
                 }
