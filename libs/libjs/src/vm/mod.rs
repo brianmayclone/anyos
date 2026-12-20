@@ -270,7 +270,7 @@ pub struct Vm {
     pub control_flow_restored: bool,
     /// Pending generator yield: (value, ip, locals, stack_snapshot).
     /// Set by `Op::Yield` handler, consumed by `run_generator_step`.
-    pub pending_generator_yield: Option<(JsValue, usize, Vec<LocalSlot>, Vec<JsValue>)>,
+    pub pending_generator_yield: Option<native_generator::GeneratorResult>,
     /// Pending generator start state captured after prologue/FDI but before the
     /// first body statement executes.
     pub pending_generator_start: Option<(usize, Vec<LocalSlot>, Vec<JsValue>)>,
@@ -3973,36 +3973,38 @@ impl Vm {
                     }
                 }
 
-                Op::Yield => {
+                Op::Yield | Op::YieldDelegate => {
                     let value = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let yield_ip = self.frames[frame_idx].ip;
-                    let yield_locals = self.frames[frame_idx].locals.clone();
-                    let stack_base = self.frames[frame_idx].stack_base;
-                    let yield_stack: Vec<JsValue> = self.stack[stack_base..].to_vec();
-                    // Pop the generator frame
-                    self.frames.pop();
-                    self.stack.truncate(stack_base);
-                    // Store pending yield for run_generator_step to consume
-                    self.pending_generator_yield =
-                        Some((value.clone(), yield_ip, yield_locals, yield_stack));
-                    // Push the yield value as the return value of run()
-                    self.stack.push(value);
-                    return self.stack.pop().unwrap_or(JsValue::Undefined);
-                }
-
-                Op::YieldDelegate => {
-                    // Simplified: yield* iterable — treat as single yield for now
-                    let value = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let yield_ip = self.frames[frame_idx].ip;
-                    let yield_locals = self.frames[frame_idx].locals.clone();
-                    let stack_base = self.frames[frame_idx].stack_base;
-                    let yield_stack: Vec<JsValue> = self.stack[stack_base..].to_vec();
-                    self.frames.pop();
-                    self.stack.truncate(stack_base);
-                    self.pending_generator_yield =
-                        Some((value.clone(), yield_ip, yield_locals, yield_stack));
-                    self.stack.push(value);
-                    return self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let (value, delegate) = if matches!(op, Op::YieldDelegate) {
+                        use native_generator::{Delegate, Step};
+                        match Delegate::start(self, value) {
+                            Ok((delegate, Step::Yield(result))) => (result, Some(delegate)),
+                            Ok((_, Step::Done(value))) => {
+                                self.stack.push(value);
+                                continue;
+                            }
+                            Err(error) => {
+                                self.pending_exception = Some(error);
+                                continue;
+                            }
+                        }
+                    } else {
+                        (value, None)
+                    };
+                    let frame = self.frames.pop().unwrap();
+                    let stack = self.stack.split_off(frame.stack_base);
+                    // A suspended generator can resume at a different stack
+                    // depth. Its handlers must not catch errors in the caller.
+                    let mut handlers = Vec::new();
+                    while self.try_handlers.last().is_some_and(|h| h.frame_depth > frame_idx) {
+                        let mut handler = self.try_handlers.pop().unwrap();
+                        handler.stack_depth -= frame.stack_base;
+                        handlers.push(handler);
+                    }
+                    self.pending_generator_yield = Some(native_generator::GeneratorResult::Yielded {
+                        value, ip: frame.ip, locals: frame.locals, stack, delegate, handlers,
+                    });
+                    return JsValue::Undefined;
                 }
 
                 Op::GeneratorStart => {
@@ -5532,6 +5534,7 @@ impl Vm {
         this_val: JsValue,
         stack_snapshot: Vec<JsValue>,
         send_value: JsValue,
+        handlers: Vec<TryHandler>,
     ) -> native_generator::GeneratorResult {
         // Push the send_value onto the snapshot stack (result of `yield` expression)
         let stack_base = self.stack.len();
@@ -5561,22 +5564,23 @@ impl Vm {
         let frame_depth = self.frames.len();
         self.frames.push(frame);
 
+        let handler_base = self.try_handlers.len();
+        for mut handler in handlers.into_iter().rev() {
+            handler.frame_depth = frame_depth + 1;
+            handler.stack_depth += stack_base;
+            self.try_handlers.push(handler);
+        }
+
         // Use the main run loop
         let saved_target = self.run_target_depth;
         self.run_target_depth = frame_depth;
         let result = self.run();
         self.run_target_depth = saved_target;
 
-        // Check if we suspended on a Yield (indicated by the generator_yield_* fields)
-        if let Some((yield_val, yield_ip, yield_locals, yield_stack)) =
-            self.pending_generator_yield.take()
-        {
-            return native_generator::GeneratorResult::Yielded {
-                value: yield_val,
-                ip: yield_ip,
-                locals: yield_locals,
-                stack: yield_stack,
-            };
+        self.try_handlers.truncate(handler_base);
+        self.frames.truncate(frame_depth);
+        if let Some(suspended) = self.pending_generator_yield.take() {
+            return suspended;
         }
 
         if let Some(exc) = self.pending_exception.take() {

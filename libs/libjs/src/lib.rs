@@ -1970,6 +1970,77 @@ mod tests {
     }
 
     #[test]
+    fn delegated_generator_forwards_values_and_completion() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function* inner() {
+                const n = yield {future: 7};
+                return n + 1;
+            }
+            function* outer() {
+                const n = yield* inner();
+                yield* [n, 9];
+                return 10;
+            }
+            const it = outer();
+            const first = it.next(), second = it.next(7), third = it.next(), last = it.next();
+            [first.value.future, second.value, third.value, last.value, last.done].join("/");
+        "#);
+        assert_eq!(result.to_js_string(), "7/8/9/10/true");
+    }
+
+    #[test]
+    fn delegated_iterator_handles_throw_and_return() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function* inner() {
+                try { yield 1; } catch (x) { yield x; }
+            }
+            function* outer() { yield* inner(); return 4; }
+            const it = outer();
+            const first = it.next(), caught = it.throw(2), last = it.return(3);
+            [first.value, caught.value, last.value, last.done, it.next().done].join("/");
+        "#);
+        assert_eq!(result.to_js_string(), "1/2/3/true/true");
+    }
+
+    #[test]
+    fn delegated_iterator_preserves_result_identity_and_closes_on_missing_throw() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            var closed = 0, token = {value: 42, done: false};
+            var iter = {next: function() { return token; },
+                        return: function() { closed++; return {done: true}; }};
+            iter[Symbol.iterator] = function() { return this; };
+            function* outer() {
+                try { yield* iter; } catch (x) { return x.name; }
+            }
+            var it = outer(), same = it.next() === token;
+            var caught = it.throw(1);
+            [same, caught.value, caught.done, closed].join("/");
+        "#);
+        assert_eq!(result.to_js_string(), "true/TypeError/true/1");
+    }
+
+    #[test]
+    fn delegated_iterator_forwards_return_and_checks_result_type() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            var iter = {next: function() { return {done: false}; },
+                        return: function(n) { return {value: n + 1, done: true}; }};
+            iter[Symbol.iterator] = function() { return this; };
+            function* outer() { yield* iter; return 0; }
+            var it = outer();
+            it.next();
+            var end = it.return(5), failure;
+            iter.next = function() { return 1; };
+            try { outer().next(); } catch (x) { failure = x.name; }
+            [end.done, end.value, failure].join("/");
+        "#);
+        assert_eq!(result.to_js_string(), "true/6/TypeError");
+    }
+
+    #[test]
     fn promise_chain_resumes_transpiled_generator_with_resolved_value() {
         let mut engine = JsEngine::new();
         engine.eval(
