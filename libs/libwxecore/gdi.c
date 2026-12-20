@@ -2351,9 +2351,9 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
-// The native mask service measures a single fixed typeface. Cache only
-// completed CALCRECT replies and match the full request, including the
-// counted UTF-16 input. Never hold the slot across a host request.
+// The native mask service uses a fixed typeface. Match every request field
+// and the counted UTF-16 input, keeping short masks separate from extents.
+// Never hold a slot across a host request or retain caller-owned pointers.
 typedef struct {
   uint8_t busy;
   Handle surface;
@@ -2361,23 +2361,38 @@ typedef struct {
   uint16_t text[64];
 } ExtentEntry;
 static ExtentEntry extent_cache[512];
+static struct {
+  ExtentEntry key;
+  uint8_t bytes[2048];
+} mask_cache[256];
 
 int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   unsigned args[6];
   __builtin_memcpy(args, data, sizeof args);
-  if (!(args[0] & 0x400) || n < 1 || n > 64 || args[4] || args[5])
+  if (n < 1 || n > 64 || args[4])
+    return WxeDrawTextMask(surface, s, n, data);
+  size_t bytes = (size_t)args[2] * args[5];
+  uintptr_t dst;
+  __builtin_memcpy(&dst, (uint8_t *)data + sizeof args, sizeof dst);
+  if ((args[0] & 0x400) ? args[5] != 0
+                        : !bytes || !dst || bytes > sizeof mask_cache[0].bytes)
     return WxeDrawTextMask(surface, s, n, data);
   uint16_t text[64];
   unsigned hash = (unsigned)surface;
   for (int i = 0; i < 6; ++i) hash = hash * 31 + args[i];
   for (int i = 0; i < n; ++i) hash = hash * 31 + (text[i] = s[i]);
-  ExtentEntry *entry = &extent_cache[(hash ^ (hash >> 16)) & 511];
+  hash ^= hash >> 16;
+  ExtentEntry *entry = bytes ? &mask_cache[hash & 255].key : &extent_cache[hash & 511];
+  uint8_t *mask = mask_cache[hash & 255].bytes;
   uint8_t *reply = (uint8_t *)data + sizeof args + sizeof(uintptr_t);
   if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
     int match = entry->surface == surface && entry->count == (unsigned)n;
     for (int i = 0; match && i < 6; ++i) match = args[i] == entry->args[i];
     for (int i = 0; match && i < n; ++i) match = text[i] == entry->text[i];
-    if (match) __builtin_memcpy(reply, entry->result, sizeof entry->result);
+    if (match) {
+      __builtin_memcpy(reply, entry->result, sizeof entry->result);
+      if (bytes) __builtin_memcpy((void *)dst, mask, bytes);
+    }
     __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
     if (match) return 1;
   }
@@ -2388,6 +2403,7 @@ int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
     __builtin_memcpy(entry->args, args, sizeof args);
     __builtin_memcpy(entry->text, text, n * sizeof *text);
     __builtin_memcpy(entry->result, reply, sizeof entry->result);
+    if (bytes) __builtin_memcpy(mask, (void *)dst, bytes);
     __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
   }
   return 1;
