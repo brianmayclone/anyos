@@ -599,7 +599,13 @@ fn periodic_maintenance_due(next_tick: &AtomicU32, now: u32, interval_ticks: u32
         .is_ok()
 }
 
-pub(super) fn note_sleeper_deadline(wake_at: u32) {
+pub(super) fn arm_sleeper(thread: &mut Thread, wake_at: u32) {
+    thread.short_timeout = run_queue::short_timeout(crate::arch::hal::timer_current_ticks(), wake_at);
+    thread.wake_at_tick = Some(wake_at);
+    note_sleeper_deadline(wake_at);
+}
+
+fn note_sleeper_deadline(wake_at: u32) {
     loop {
         if !SLEEPER_WAKE_ARMED.load(Ordering::Acquire) {
             NEXT_SLEEPER_WAKE_TICK.store(wake_at, Ordering::Relaxed);
@@ -1378,7 +1384,7 @@ impl Scheduler {
                 {
                     record_pending_kick(cpu, Some(target_cpu));
                 }
-                self.enqueue_wake(idx, target_cpu, Some(current_tick));
+                self.enqueue_wake(idx, target_cpu, true);
             } else if next_sleep
                 .map(|current_next| timer_tick_before(wake_tick, current_next))
                 .unwrap_or(true)
@@ -1484,21 +1490,13 @@ impl Scheduler {
             && t.cpu_ticks.wrapping_sub(t.wake_cpu_ticks) <= 1
     }
 
-    fn enqueue_wake(&mut self, idx: usize, cpu: usize, now: Option<u32>) {
+    fn enqueue_wake(&mut self, idx: usize, cpu: usize, timed: bool) {
         let interactive = self.interactive(idx);
         let t = &mut self.threads[idx];
         t.wake_cpu_ticks = t.cpu_ticks;
-        // A tight timeout poller should not consume every display wake.
-        // Event-driven wakes are independent of this timer cadence.
-        let periodic = match now {
-            Some(tick) => {
-                let elapsed = tick.wrapping_sub(t.last_timer_wake);
-                t.last_timer_wake = tick;
-                elapsed > 1
-            }
-            None => true,
-        };
-        self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, interactive && periodic);
+        // A real event may interrupt even a short timeout.
+        let eligible = interactive && (!timed || !t.short_timeout);
+        self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, eligible);
     }
 
     /// Pick the CPU for a thread that is becoming Ready.
@@ -1983,7 +1981,7 @@ impl Scheduler {
                 // its next scheduling point without a reschedule interrupt.
                 let needs_kick = (target != current_cpu || self.per_cpu[target].run_queue.is_empty())
                     && (!self.threads[idx].batch || !self.running_work(target));
-                self.enqueue_wake(idx, target, None);
+                self.enqueue_wake(idx, target, false);
                 #[cfg(target_arch = "aarch64")]
                 if self.threads[idx].is_user
                     && !ARM64_FIRST_USER_WAKE_LOGGED.swap(true, Ordering::Relaxed)

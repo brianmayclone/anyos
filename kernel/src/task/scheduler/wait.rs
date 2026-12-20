@@ -269,8 +269,7 @@ pub(crate) fn linux_wait_child(
             current.last_cpu = cpu;
             current.state.set(ThreadState::Blocked);
             current.context.save_complete = 0;
-            current.wake_at_tick = Some(backstop);
-            super::note_sleeper_deadline(backstop);
+            super::arm_sleeper(current, backstop);
         }
         schedule();
     }
@@ -314,8 +313,7 @@ pub fn waitpid(tid: u32) -> u32 {
                     sched.threads[idx].last_cpu = cpu_id;
                     sched.threads[idx].state.set(ThreadState::Blocked);
                     sched.threads[idx].context.save_complete = 0;
-                    sched.threads[idx].wake_at_tick = Some(backstop);
-                    super::note_sleeper_deadline(backstop);
+                    super::arm_sleeper(&mut sched.threads[idx], backstop);
                 }
             }
         }
@@ -381,8 +379,7 @@ pub fn waitpid_any() -> (u32, u32) {
             sched.threads[idx].last_cpu = get_cpu_id();
             sched.threads[idx].state.set(ThreadState::Blocked);
             sched.threads[idx].context.save_complete = 0;
-            sched.threads[idx].wake_at_tick = Some(backstop);
-            super::note_sleeper_deadline(backstop);
+            super::arm_sleeper(&mut sched.threads[idx], backstop);
         }
     }
     // Yield; woken by a child's exit OR the backstop deadline, then re-check.
@@ -432,8 +429,7 @@ pub fn waitpid_any() -> (u32, u32) {
                 sched.threads[idx].last_cpu = get_cpu_id();
                 sched.threads[idx].state.set(ThreadState::Blocked);
                 sched.threads[idx].context.save_complete = 0;
-                sched.threads[idx].wake_at_tick = Some(backstop);
-                super::note_sleeper_deadline(backstop);
+                super::arm_sleeper(&mut sched.threads[idx], backstop);
             }
         }
         schedule();
@@ -554,11 +550,10 @@ pub fn prepare_to_block_until(wake_at: u32) {
         if sched.threads[idx].linux_retire_requested {
             return;
         }
-        sched.threads[idx].wake_at_tick = Some(wake_at);
         sched.threads[idx].last_cpu = cpu_id;
         sched.threads[idx].state.set(ThreadState::Blocked);
         sched.threads[idx].context.save_complete = 0;
-        super::note_sleeper_deadline(wake_at);
+        super::arm_sleeper(&mut sched.threads[idx], wake_at);
     }
 }
 
@@ -581,11 +576,10 @@ pub fn sleep_until(wake_at: u32) {
             } else {
                 wake_at
             };
-            sched.threads[idx].wake_at_tick = Some(wake_at);
             sched.threads[idx].last_cpu = cpu_id;
             sched.threads[idx].state.set(ThreadState::Blocked);
             sched.threads[idx].context.save_complete = 0;
-            super::note_sleeper_deadline(wake_at);
+            super::arm_sleeper(&mut sched.threads[idx], wake_at);
         }
     }
     schedule();

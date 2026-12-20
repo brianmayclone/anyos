@@ -257,6 +257,22 @@ still require an exact ID comparison. The table costs 8 KiB per CPU slot.
 The [run queue tests](../tests/run_queue.rs) check queue order, collision
 handling and bounded advancement of short display wakeups.
 
+The scheduler records whether a timeout is due within two ticks when
+arming it. On expiry these short waits use normal queue order, even if
+the thread spent several ticks waiting for CPU time after its previous
+wakeup. An event that interrupts the wait can still advance an eligible
+display thread. With four or more peers at the same priority, two
+simultaneous eligible wakeups can reserve positions zero and three.
+This leaves two ordinary turns between them.
+
+The [latency probe](../tests/compat/sched_latency.c) pins a periodic
+task and its workers to one CPU. Run `sched_latency 1 4 8 16 8 4 1` to
+compare two-second windows under rising and falling contention. Each
+window reports extra delay beyond a four-millisecond sleep in whole
+milliseconds. `missed` counts delays of at least another four milliseconds.
+Compare total work and the least and most productive workers alongside
+the latency percentiles.
+
 A separate 8 KiB cache belongs to the scheduler and maps thread IDs to
 indices in its thread table. Lookups inspect up to four slots and validate
 each hit against the live thread ID before using the index. A miss falls

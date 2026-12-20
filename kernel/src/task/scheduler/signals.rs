@@ -286,10 +286,9 @@ pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: Sign
                 if sched.threads[idx].sleep_remaining > 0 {
                     let now = crate::arch::hal::timer_current_ticks();
                     let wake_at = now.wrapping_add(sched.threads[idx].sleep_remaining);
-                    sched.threads[idx].wake_at_tick = Some(wake_at);
                     sched.threads[idx].sleep_remaining = 0;
                     sched.threads[idx].state.set(ThreadState::Blocked);
-                    super::note_sleeper_deadline(wake_at);
+                    super::arm_sleeper(&mut sched.threads[idx], wake_at);
                     crate::serial_verbose_println!(
                         "Signal {}: continued T{} (re-sleeping)",
                         sig,

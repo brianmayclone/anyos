@@ -207,7 +207,8 @@ fn deep_queue_allows_another_short_wake_after_three_dispatches() {
         q.enqueue(tid, 100);
     }
     assert!(q.enqueue_wake(9, 100, true));
-    assert!(!q.enqueue_wake(10, 100, true));
+    assert!(q.enqueue_wake(10, 100, true));
+    assert_eq!(snapshot(&q), vec![9, 1, 2, 10, 3, 4, 5, 6, 7, 8]);
     let take = |q: &mut RunQueue| {
         let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
         let tid = q.take_candidate(p, off).unwrap();
@@ -215,11 +216,11 @@ fn deep_queue_allows_another_short_wake_after_three_dispatches() {
         tid
     };
     assert_eq!(take(&mut q), 9);
-    assert!(q.enqueue_wake(11, 100, true));
+    assert!(!q.enqueue_wake(11, 100, true));
     assert!(!q.enqueue_wake(12, 100, true));
     assert!(!q.enqueue_wake(13, 100, false));
-    assert_eq!(snapshot(&q), vec![1, 2, 11, 3, 4, 5, 6, 7, 8, 10, 12, 13]);
-    for expected in [1, 2, 11, 3, 4] {
+    assert_eq!(snapshot(&q), vec![1, 2, 10, 3, 4, 5, 6, 7, 8, 11, 12, 13]);
+    for expected in [1, 2, 10, 3, 4] {
         assert_eq!(take(&mut q), expected);
     }
     assert!(q.enqueue_wake(14, 100, true));
@@ -304,4 +305,30 @@ fn repeated_interactive_wakes_cannot_starve_equal_priority_workers() {
     }
     assert!(advanced <= 201);
     assert!(turns.iter().all(|&n| n >= 35));
+}
+
+#[test]
+fn timer_polling_is_classified_at_arm_time_across_rollover() {
+    use run_queue::short_timeout;
+    for now in [0u32, 1, 150, u32::MAX - 1, u32::MAX] {
+        assert!(short_timeout(now, now.wrapping_sub(1)));
+        assert!(short_timeout(now, now));
+        assert!(short_timeout(now, now.wrapping_add(1)));
+        assert!(short_timeout(now, now.wrapping_add(2)));
+        assert!(!short_timeout(now, now.wrapping_add(3)));
+        assert!(!short_timeout(now, now.wrapping_add(i32::MAX as u32)));
+    }
+}
+
+#[test]
+fn a_delayed_one_tick_poller_leaves_the_display_turn_available() {
+    let mut q = RunQueue::new();
+    for tid in 1..=8 {
+        q.enqueue(tid, 100);
+    }
+    // The polling task waited seven turns after its previous timer expired.
+    let now = 47;
+    assert!(!q.enqueue_wake(9, 100, !run_queue::short_timeout(now, now + 1)));
+    assert!(q.enqueue_wake(10, 100, !run_queue::short_timeout(now, now + 4)));
+    assert_eq!(snapshot(&q), vec![10, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 }

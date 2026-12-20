@@ -1,4 +1,6 @@
 // gcc -O2 -static tests/compat/sched_latency.c -o sched_latency
+// Without arguments run three windows with eight workers. Each optional
+// argument selects a worker count for one window, e.g. 1 4 8 16 8.
 // Keep the periodic task and all workers on one CPU to force contention.
 #define _GNU_SOURCE
 #include <sched.h>
@@ -18,7 +20,7 @@ static int compare(const void *a, const void *b) {
     long x = *(const long *)a, y = *(const long *)b;
     return (x > y) - (x < y);
 }
-enum { PERIOD = 4, DURATION = 2000, MAX_WORKERS = 8 };
+enum { PERIOD = 4, DURATION = 2000, DEFAULT_WORKERS = 8, MAX_WORKERS = 32 };
 static int run(int workers) {
     int fd[2];
     if (pipe(fd)) return 3;
@@ -51,23 +53,25 @@ static int run(int workers) {
         if (now - due >= PERIOD) ++missed;
     }
     if (!count) return 7;
-    unsigned work = 0;
+    unsigned work = 0, least = UINT32_MAX, most = 0;
     for (int i = 0; i < workers; ++i) {
         unsigned blocks;
         int status;
         if (read(fd[0], &blocks, sizeof blocks) != sizeof blocks || !blocks ||
             wait(&status) < 0 || status) return 8;
         work += blocks;
+        if (blocks < least) least = blocks;
+        if (blocks > most) most = blocks;
     }
     close(fd[0]);
     qsort(samples, count, sizeof(long), compare);
-    printf("WAKE workers=%d samples=%ld p50=%ld p95=%ld p99=%ld worst=%ld missed=%ld blocks=%u\n",
+    printf("WAKE workers=%d samples=%ld p50=%ld p95=%ld p99=%ld worst=%ld missed=%ld blocks=%u least=%u most=%u\n",
            workers, count, samples[count/2], samples[count*95/100], samples[count*99/100],
-           samples[count-1], missed, work);
+           samples[count-1], missed, work, least, most);
     fflush(stdout);
     return 0;
 }
-int main(void) {
+int main(int argc, char **argv) {
     cpu_set_t set;
     if (sched_getaffinity(0, sizeof set, &set)) return 1;
     int cpu = CPU_SETSIZE-1;
@@ -75,8 +79,14 @@ int main(void) {
     CPU_ZERO(&set);
     CPU_SET(cpu, &set);
     if (sched_setaffinity(0, sizeof set, &set)) return 1;
-    for (int i = 0; i < 3; ++i) {
-        int rc = run(MAX_WORKERS);
+    for (int i = 0; i < (argc > 1 ? argc - 1 : 3); ++i) {
+        long workers = DEFAULT_WORKERS;
+        if (argc > 1) {
+            char *end;
+            workers = strtol(argv[i + 1], &end, 10);
+            if (*end || workers < 1 || workers > MAX_WORKERS) return 9;
+        }
+        int rc = run((int)workers);
         if (rc) return rc;
     }
     return 0;

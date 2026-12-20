@@ -44,6 +44,14 @@ pub(super) struct RunQueue {
     occupancy: Vec<u64>,
 }
 
+/// Classify the wait when armed. Time spent waiting for CPU service after
+/// the last expiry is not part of this wait. Deadlines use half-range order.
+pub(super) fn short_timeout(now: u32, deadline: u32) -> bool {
+    // The HAL uses millisecond ticks. A two-tick polling loop can demand
+    // 500 extra turns per second, exceeding the deep-queue budget by itself.
+    (deadline.wrapping_sub(now) as i32) <= 2
+}
+
 impl RunQueue {
     pub(super) fn new() -> Self {
         let mut levels = Vec::with_capacity(NUM_PRIORITIES);
@@ -84,9 +92,11 @@ impl RunQueue {
         let delay = self.wake_budget_delay as usize;
         if interactive && tid != 0 && p > 0 && p < NUM_PRIORITIES {
             let peers = self.levels[p].len();
-            // Reserve at most one upcoming turn instead of sending a wake
-            // that just missed the budget to the end of a long queue.
-            if peers > delay && (delay == 0 || (peers >= 4 && delay <= 2)) {
+            // In a deep queue the next turn can already be reserved when
+            // two timers expire together. Inserting at offset three leaves
+            // two regular dispatches between them. The debt is charged at
+            // insertion, so further arrivals cannot take the same turn.
+            if peers > delay && (delay == 0 || (peers >= 4 && delay <= 3)) {
                 self.remove(tid);
                 self.local_only = false;
                 self.levels[p].insert(delay, tid);
