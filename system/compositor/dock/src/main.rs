@@ -22,6 +22,7 @@ mod identity;
 mod motion;
 mod progress;
 mod raster;
+mod sampling;
 mod render;
 mod settings;
 mod theme;
@@ -129,6 +130,8 @@ struct DockApp {
     // Magnification animation state
     mouse_in_dock: bool,
     mag_progress: i32,
+    focus: motion::Focus,
+    following: bool,
     mag_start_val: i32,
     mag_target: i32,
     mag_start_time: u32,
@@ -368,6 +371,8 @@ fn needs_fast_timer() -> bool {
         || a.drag_mouse_down
         || !a.bounce_items.is_empty()
         || busy_visible(a)
+        || a.mouse_in_dock
+        || a.following
         || a.mag_progress != a.mag_target
         || a.slide_progress != a.slide_target
 }
@@ -508,6 +513,8 @@ fn main() {
             settings: dock_settings,
             mouse_in_dock: false,
             mag_progress: 0,
+            focus: motion::Focus::default(),
+            following: false,
             mag_start_val: 0,
             mag_target: 0,
             mag_start_time: 0,
@@ -594,10 +601,7 @@ fn main() {
         let a = app();
         if button == 1 {
             // Left click — start potential drag
-            let mouse_along = match geometry().position {
-                POS_BOTTOM => x,
-                _ => y,
-            };
+            let mouse_along = a.focus.position();
             if let Some(idx) = dock_hit_test(
                 x, y, a.screen_width, a.screen_height,
                 &a.items, &a.settings, mouse_along, a.mag_progress,
@@ -691,10 +695,51 @@ fn tick() {
     update_auto_hide_hot_from_cursor();
 
     let (mx, my) = (a.screen_mouse_x - a.win_x, a.screen_mouse_y - a.win_y);
-    let mouse_along = match geometry().position {
+    let pointer_axis = match geometry().position {
         POS_BOTTOM => mx,
         _ => my,
     };
+
+    // Magnification: check if mouse is in dock zone
+    let animations = anyui::theme::animations_enabled();
+    if !animations && (!a.bounce_items.is_empty() || a.mag_progress != 0) {
+        a.bounce_items.clear();
+        a.mag_progress = 0;
+        a.mag_target = 0;
+        a.needs_redraw = true;
+    }
+    let in_zone = animations && !a.items.is_empty()
+        && a.settings.magnification
+        && !a.drag_active
+        && !a.kb_focus
+        && a.auto_hide_hot;
+
+    if in_zone != a.mouse_in_dock {
+        a.mouse_in_dock = in_zone;
+        a.mag_start_val = a.mag_progress;
+        a.mag_target = if in_zone { 1000 } else { 0 };
+        a.mag_start_time = now;
+        if in_zone {
+            ensure_fast_timer();
+        }
+    }
+
+    // Keep the last centre on leave. The canvas reports (-1, -1) and
+    // using that as a target would make the lens disappear in one frame.
+    a.following = false;
+    if in_zone {
+        let previous = a.focus.position();
+        a.following = a.focus.follow(pointer_axis, now, hz, a.mag_progress == 0);
+        a.needs_redraw |= a.focus.position() != previous;
+    }
+    let mouse_along = a.focus.position();
+
+    // Animate magnification progress
+    if a.mag_progress != a.mag_target {
+        let elapsed_ms = now.wrapping_sub(a.mag_start_time) * 1000 / hz;
+        a.mag_progress = motion::ease(a.mag_start_val, a.mag_target, elapsed_ms, MAG_ANIM_MS);
+        a.needs_redraw = true;
+    }
 
     let new_hover = if a.kb_focus {
         a.kb_selected = a.kb_selected.min(a.items.len().saturating_sub(1));
@@ -715,23 +760,6 @@ fn tick() {
         update_context_menu();
     }
 
-    // Magnification: check if mouse is in dock zone
-    let in_zone = !a.items.is_empty()
-        && a.settings.magnification
-        && !a.drag_active
-        && !a.kb_focus
-        && a.auto_hide_hot;
-
-    if in_zone != a.mouse_in_dock {
-        a.mouse_in_dock = in_zone;
-        a.mag_start_val = a.mag_progress;
-        a.mag_target = if in_zone { 1000 } else { 0 };
-        a.mag_start_time = now;
-        if in_zone {
-            ensure_fast_timer();
-        }
-    }
-
     // Auto-hide slide animation
     let desired_target = desired_slide_target();
     if desired_target != a.slide_target {
@@ -742,17 +770,14 @@ fn tick() {
     }
     if a.slide_progress != a.slide_target {
         let elapsed_ms = now.wrapping_sub(a.slide_start_time) * 1000 / hz;
-        a.slide_progress = motion::ease(a.slide_start_val, a.slide_target, elapsed_ms, AUTO_HIDE_ANIM_MS);
+        a.slide_progress = if animations {
+            motion::ease(a.slide_start_val, a.slide_target, elapsed_ms, AUTO_HIDE_ANIM_MS)
+        } else {
+            a.slide_target
+        };
         apply_window_position(a.slide_progress);
     }
     update_trigger_window();
-
-    // Animate magnification progress
-    if a.mag_progress != a.mag_target {
-        let elapsed_ms = now.wrapping_sub(a.mag_start_time) * 1000 / hz;
-        a.mag_progress = motion::ease(a.mag_start_val, a.mag_target, elapsed_ms, MAG_ANIM_MS);
-        a.needs_redraw = true;
-    }
 
     // Check drag activation (button held, moved > 5px along dock axis)
     if a.drag_mouse_down && !a.drag_active {

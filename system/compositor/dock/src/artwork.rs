@@ -14,7 +14,7 @@ pub fn fit(width: u32, height: u32, size: u32) -> (u32, u32) {
 
 /// Measure the same alpha bounds as libimage's trim_and_scale. An ICO
 /// frame can have a square canvas containing a very wide or tall logo.
-pub fn content_size(pixels: &[u32], width: u32, height: u32) -> Option<(u32, u32)> {
+pub fn bounds(pixels: &[u32], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
     if width == 0 || (width as usize).checked_mul(height as usize)? != pixels.len() {
         return None;
     }
@@ -30,12 +30,16 @@ pub fn content_size(pixels: &[u32], width: u32, height: u32) -> Option<(u32, u32
     if bottom == 0 {
         return None;
     }
-    Some((right - left, bottom - top))
+    Some((left, top, right - left, bottom - top))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn content_size(p: &[u32], w: u32, h: u32) -> Option<(u32,u32)> {
+        bounds(p,w,h).map(|(_,_,w,h)| (w,h))
+    }
 
     #[test]
     fn asymmetric_transparent_padding_is_not_part_of_the_aspect_ratio() {

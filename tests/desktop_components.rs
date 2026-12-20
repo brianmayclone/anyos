@@ -23,3 +23,6 @@ mod identity;
 mod types;
 #[path = "../system/compositor/dock/src/tracking.rs"]
 mod tracking;
+
+#[path = "../system/compositor/dock/src/sampling.rs"]
+mod sampling;
