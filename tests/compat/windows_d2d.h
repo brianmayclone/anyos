@@ -147,10 +147,10 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned transform_id[] = {0xe8467b04,0x4b8aec61,0xd7d4deb5,0x5aeaeb3d};
     static const float projection[] = {2,0,0,.25f, 0,2,0,0, 0,0,1,0, 2,1,0,1};
     D2Object *transform, *projected;
-    const unsigned nearest = 0;
+    const unsigned hard = 1;
     if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,transform_id,&transform) ||
         D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
-            (transform,0,11,&nearest,sizeof nearest) ||
+            (transform,1,11,&hard,sizeof hard) ||
         D2_FN(transform,9,unsigned,unsigned,unsigned,const void *,unsigned)
             (transform,2,16,projection,sizeof projection)) return 0;
     D2_FN(transform,14,void,unsigned,D2Object *,int)(transform,0,tile,1);

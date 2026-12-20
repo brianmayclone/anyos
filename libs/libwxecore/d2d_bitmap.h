@@ -224,7 +224,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     Effect *matrix = NULL;
-    int flood = 0;
+    int flood = 0, hard_border = 0;
     Pixel solid = 0;
     const float *atlas = NULL, *plane = NULL;
     // Resolve only supported single-input stages under the factory lock.
@@ -236,6 +236,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             matrix = fx;
         } else if (!plane && !atlas && fx->type == &builtin[FX_TRANSFORM]) {
             plane = fx->values[2].v;
+            hard_border = fx->values[1].integer == 1;
             linear = fx->values[0].integer;
             GFX_COUNT(GS_EFFECT_TRANSFORM);
         } else if (!atlas && fx->type == &builtin[FX_ATLAS]) {
@@ -337,6 +338,14 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     int opaque = t->format.alpha == IGNORE_ALPHA;
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
+    // Keep the interpolation footprint inside the selected atlas tile.
+    Box tile = {0};
+    if (plane && linear && !flood) {
+        tile.l = upper(0, crop.x * image->dpi.x / 96);
+        tile.t = upper(0, crop.y * image->dpi.y / 96);
+        tile.r = lower(image->size.w, (crop.x + width) * image->dpi.x / 96);
+        tile.b = lower(image->size.h, (crop.y + height) * image->dpi.y / 96);
+    }
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y * t->pitch;
         float v = (y + .5f) * 96 / drawing_dpi(t).y - m.y;
@@ -364,8 +373,20 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                 if (unbounded) row[x] = opaque ? 0xff000000 : 0;
                 continue;
             }
+            unsigned coverage = 256;
+            if (plane && linear && !flood && tile.r - tile.l >= 1 && tile.b - tile.t >= 1) {
+                if (!hard_border) {
+                    // The missing neighbor in a soft border is transparent black.
+                    float cx = unit(.5f + lower(ix - tile.l, tile.r - ix));
+                    float cy = unit(.5f + lower(iy - tile.t, tile.b - iy));
+                    coverage = (unsigned)(cx * cy * 256 + .5f);
+                }
+                ix = lower(upper(ix, tile.l + .5f), tile.r - .5f);
+                iy = lower(upper(iy, tile.t + .5f), tile.b - .5f);
+            }
             Pixel p = flood ? solid : bitmap_sample(&map, image->size, ix, iy, linear);
             if (!flood && image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
+            if (coverage != 256) p = bitmap_lerp(0, p, coverage);
             if (matrix) p = bitmap_color_matrix(p, matrix);
             if (weight != 256) p = bitmap_lerp(0, p, weight);
             row[x] = bitmap_composite(p, row[x], composite, opaque);
