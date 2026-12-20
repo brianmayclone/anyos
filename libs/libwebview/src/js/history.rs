@@ -16,6 +16,7 @@ pub(super) struct History {
     entries: Vec<(String, JsValue)>,
     index: usize,
     discarded: usize,
+    requested: Option<isize>,
 }
 
 impl History {
@@ -28,6 +29,7 @@ impl History {
     }
 
     pub(super) fn record(&mut self, url: &str, state: JsValue, replace: bool) {
+        self.requested = None;
         if url != self.url {
             self.changes.push(PendingNavigationRequest {
                 url: url.into(),
@@ -96,19 +98,38 @@ pub(super) fn snapshot(value: &JsValue) -> Option<JsValue> {
     copy(value, 64, &mut 1_048_576)
 }
 
+/// Only request an offset in this realm. Surf verifies its own tab history
+/// before moving, and ordinary document navigations cancel stale requests.
+pub(super) fn request(vm: &mut Vm, offset: isize) -> JsValue {
+    if let Some(bridge) = super::get_bridge(vm) {
+        let mut history = bridge.history.borrow_mut();
+        if offset != 0
+            && history
+                .index
+                .checked_add_signed(offset)
+                .is_some_and(|target| target < history.entries.len())
+        {
+            history.requested = Some(offset);
+        }
+    }
+    JsValue::Undefined
+}
+
 impl JsRuntime {
-    pub(crate) fn traverse_history(&mut self, current: &str, url: &str, forward: bool) -> bool {
+    pub(crate) fn take_history_offset(&mut self) -> Option<isize> {
+        self.history.borrow_mut().requested.take()
+    }
+
+    pub(crate) fn traverse_history(&mut self, current: &str, url: &str, offset: isize) -> bool {
         let mut history = self.history.borrow_mut();
-        let Some(index) = history
-            .index
-            .checked_add_signed(if forward { 1 } else { -1 })
-        else {
+        let Some(index) = history.index.checked_add_signed(offset) else {
             return false;
         };
         let Some((target, state)) = history.entries.get(index) else {
             return false;
         };
-        if target != url
+        if offset == 0
+            || target != url
             || history.url != current
             || !history.changes.is_empty()
             || self.timers.len() >= MAX_PENDING_TIMERS
@@ -130,6 +151,7 @@ impl JsRuntime {
                 is_raf: false,
             },
         );
+        history.requested = None;
         history.index = index;
         history.url = url.into();
         self.native_api_url = url.into();
@@ -257,4 +279,34 @@ fn traversal_dispatches_at_target_and_releases_current_target() {
         "{:?}",
         page.js_console()
     );
+}
+
+#[test]
+fn script_history_requests_validate_offset_and_tab_destination() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_url("https://example.test/a");
+    page.set_html_no_js("<main>Routes</main>");
+    page.execute_js(&[String::from(
+        r#"
+        history.pushState({n:1}, "", "/b");
+        history.pushState({n:2}, "", "/c");
+        history.go(-2);
+        console.log(location.pathname);
+        "#,
+    )]);
+    assert!(page.js_console().join(" ").contains("/c"));
+    assert_eq!(page.take_history_changes().len(), 2);
+    assert_eq!(page.take_history_offset(), Some(-2));
+    assert_eq!(page.take_history_offset(), None);
+    assert!(!page.traverse_document_history_by("https://example.test/b", -2));
+    assert!(page.traverse_document_history_by("https://example.test/a", -2));
+    page.tick(16);
+    page.execute_js(&["history.back(); history.go(5);".into()]);
+    assert_eq!(page.take_history_offset(), None);
+    page.execute_js(&["history.forward()".into()]);
+    assert_eq!(page.take_history_offset(), Some(1));
+    assert!(page.traverse_document_history_by("https://example.test/b", 1));
+    page.tick(16);
+    page.execute_js(&["history.back()".into()]);
+    assert_eq!(page.take_history_offset(), Some(-1));
 }

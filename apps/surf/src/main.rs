@@ -865,6 +865,8 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     media::drain_commands(tab_index);
     apply_title_changes(tab_index);
     apply_history_changes(tab_index);
+    let offset = state().tabs.get_mut(tab_index)
+        .and_then(|tab| tab.webview.take_history_offset());
     if tab::resume_traversal(tab_index) { return true; }
     let st = state();
     if tab_index >= st.tabs.len() {
@@ -875,7 +877,7 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
         .take_pending_navigation_requests()
         .pop()
     else {
-        return false;
+        return offset.is_some_and(|delta| tab::move_within_document(tab_index, delta));
     };
     let url = nav.url;
     let replace = nav.replace;

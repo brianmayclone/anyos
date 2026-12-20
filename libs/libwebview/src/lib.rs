@@ -1584,8 +1584,18 @@ impl WebView {
 
     /// Traverse an adjacent route only if this document created both entries.
     pub fn traverse_document_history(&mut self, url: &str, forward: bool) -> bool {
+        self.traverse_document_history_by(url, if forward { 1 } else { -1 })
+    }
+
+    /// Take a pending script traversal for verification against the tab.
+    pub fn take_history_offset(&mut self) -> Option<isize> {
+        self.js_runtime.take_history_offset()
+    }
+
+    /// Move only when this document owns the tab's expected destination.
+    pub fn traverse_document_history_by(&mut self, url: &str, offset: isize) -> bool {
         if self.dom_val.is_none()
-            || !self.js_runtime.traverse_history(&self.current_url, url, forward)
+            || !self.js_runtime.traverse_history(&self.current_url, url, offset)
         {
             return false;
         }

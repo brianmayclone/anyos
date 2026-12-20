@@ -567,9 +567,12 @@ pub fn make_window(
         String::from("replaceState"),
         native_fn("replaceState", history_replace_state),
     );
-    history.set_property(String::from("back"), native_fn("back", win_noop));
-    history.set_property(String::from("forward"), native_fn("forward", win_noop));
-    history.set_property(String::from("go"), native_fn("go", win_noop));
+    history.set_property(String::from("back"), native_fn("back", |vm, _| super::history::request(vm, -1)));
+    history.set_property(String::from("forward"), native_fn("forward", |vm, _| super::history::request(vm, 1)));
+    history.set_property(String::from("go"), native_fn("go", |vm, args| {
+        let offset = args.first().map_or(0, |v| v.to_number() as isize);
+        super::history::request(vm, offset)
+    }));
     obj.set(String::from("history"), history);
 
     // Scroll.
