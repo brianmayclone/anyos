@@ -581,21 +581,7 @@ pub fn text_width_n_at(text: &[u8], n: usize, size: u16) -> u32 {
 
 /// Given a text and a pixel x-offset, find the byte position closest to that offset.
 pub fn text_hit_test(text: &[u8], x_offset: i32, font_size: u16) -> usize {
-    if text.is_empty() || x_offset <= 0 {
-        return 0;
-    }
-    let mut prev_w: i32 = 0;
-    for i in 1..=text.len() {
-        let w = text_width_n_at(text, i, font_size) as i32;
-        // If click is between prev char end and current char end,
-        // pick the closer boundary.
-        if x_offset < w {
-            let mid = (prev_w + w) / 2;
-            return if x_offset < mid { i - 1 } else { i };
-        }
-        prev_w = w;
-    }
-    text.len()
+    crate::text_hit::nearest(text, x_offset, |end| text_width_n_at(text, end, font_size))
 }
 
 // ── Cheap depth effects (no SDF — just 1px color tricks) ──────────

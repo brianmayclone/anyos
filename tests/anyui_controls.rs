@@ -37,6 +37,8 @@ mod checkbox;
 pub mod chrome;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
+#[path = "../libs/libanyui/src/text_hit.rs"]
+mod text_hit;
 #[path = "../libs/librender/src/color.rs"]
 mod color;
 #[path = "../libs/libanyui/src/control.rs"]
@@ -79,11 +81,14 @@ mod controls {
     }
 }
 mod compositor {
-    pub fn clipboard_get() -> Option<Vec<u8>> {
-        unreachable!()
+    thread_local! {
+        static CLIP: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    pub fn clipboard_set(_: &[u8]) {
-        unreachable!()
+    pub fn clipboard_get() -> Option<Vec<u8>> {
+        Some(CLIP.with(|c| c.borrow().clone()))
+    }
+    pub fn clipboard_set(bytes: &[u8]) {
+        CLIP.with(|c| *c.borrow_mut() = bytes.to_vec());
     }
 }
 #[path = "../libs/libanyui/src/controls/radio_group.rs"]
@@ -167,8 +172,10 @@ mod draw {
     pub fn text_width_n_at(_: &[u8], n: usize, _: u16) -> u32 {
         n as u32 * 8
     }
-    pub fn text_hit_test(_: &[u8], _: i32, _: u16) -> usize {
-        unreachable!()
+    pub fn text_hit_test(text: &[u8], x: i32, _: u16) -> usize {
+        crate::text_hit::nearest(text, x, |end| {
+            core::str::from_utf8(&text[..end]).unwrap().chars().count() as u32 * 8
+        })
     }
     pub fn draw_text_sized(_: &Surface, _: i32, _: i32, _: u32, _: &[u8], _: u16) {
         unreachable!()
@@ -426,4 +433,75 @@ fn switch_press_releases_before_motion_goes_idle() {
     assert!(toggle.advance_motion(88).changed);
     assert!(!toggle.advance_motion(181).active);
     assert!(!toggle.advance_motion(200).changed);
+}
+
+fn field(text: &str) -> textfield::TextField {
+    textfield::TextField::new(
+        TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes()),
+    )
+}
+
+#[test]
+fn utf8_caret_selection_and_deletion_use_complete_characters() {
+    use control::*;
+    let mut f = field("");
+    for ch in "Aö界🙂Z".chars() {
+        f.handle_key_down(0, ch as u32, 0);
+    }
+    assert_eq!(f.text_base.text, "Aö界🙂Z".as_bytes());
+    for pos in [10, 6, 3, 1, 0] {
+        f.handle_key_down(KEY_LEFT, 0, 0);
+        assert_eq!(f.cursor_pos(), pos);
+    }
+    for pos in [1, 3, 6, 10, 11] {
+        f.handle_key_down(KEY_RIGHT, 0, 0);
+        assert_eq!(f.cursor_pos(), pos);
+    }
+    f.set_selection(9, 2);
+    assert_eq!(f.selection(), (1, 6));
+    f.handle_key_down(KEY_BACKSPACE, 0, 0);
+    assert_eq!(f.text_base.text, "A🙂Z".as_bytes());
+    f.handle_key_down(KEY_DELETE, 0, 0);
+    assert_eq!(f.text_base.text, b"AZ");
+    f.handle_key_down(0, 'ü' as u32, 0);
+    f.handle_key_down(KEY_LEFT, 0, MOD_SHIFT);
+    assert_eq!(f.selection(), (1, 3));
+    f.handle_key_down(0, '🙂' as u32, 0);
+    f.handle_key_down(KEY_BACKSPACE, 0, 0);
+    assert_eq!(f.text_base.text, b"AZ");
+}
+
+#[test]
+fn paste_preserves_selection_when_first_character_does_not_fit() {
+    let mut f = field("AxZ");
+    f.max_length = 4;
+    f.set_selection(1, 2);
+    for clip in ["🙂".as_bytes(), &[0xe2, 0x82]] {
+        compositor::clipboard_set(clip);
+        f.handle_key_down(0, 'v' as u32, control::MOD_CTRL);
+        assert_eq!(f.text_base.text, b"AxZ");
+        assert_eq!(f.selection(), (1, 2));
+    }
+    compositor::clipboard_set("ö界".as_bytes());
+    f.handle_key_down(0, 'v' as u32, control::MOD_CTRL);
+    assert_eq!(f.text_base.text, "AöZ".as_bytes());
+    assert_eq!(f.cursor_pos(), 3);
+}
+
+#[test]
+fn password_hit_positions_match_visible_masks() {
+    let mut f = field("ö界🙂a");
+    f.password_mode = true;
+    for (column, pos) in [0, 2, 5, 9, 10].into_iter().enumerate() {
+        f.handle_mouse_down(8 + 8 * column as i32, 12, 1);
+        assert_eq!(f.cursor_pos(), pos);
+    }
+}
+
+#[test]
+fn hit_testing_never_measures_partial_utf8() {
+    let text = "ö界🙂a".as_bytes();
+    for (x, expected) in [(0, 0), (3, 0), (4, 2), (11, 2), (12, 5), (20, 9), (33, 10)] {
+        assert_eq!(draw::text_hit_test(text, x, 13), expected);
+    }
 }

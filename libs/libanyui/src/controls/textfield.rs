@@ -106,15 +106,21 @@ impl TextField {
         self.text_area_right() - self.text_area_left()
     }
 
-    /// Get the display text (asterisks for password mode).
+    // Public editing positions are byte offsets. A masked field renders
+    // one ASCII cell per Unicode scalar, regardless of its UTF-8 length.
+    fn display_offset(&self, pos: usize) -> usize {
+        let text = &self.text_base.text;
+        let pos = floor_boundary(text, pos);
+        if self.password_mode {
+            text[..pos].iter().filter(|&&b| b & 0xc0 != 0x80).count()
+        } else {
+            pos
+        }
+    }
+
     fn display_text(&self) -> Vec<u8> {
         if self.password_mode {
-            let n = self.text_base.text.len();
-            let mut dots = Vec::with_capacity(n);
-            for _ in 0..n {
-                dots.push(b'*');
-            }
-            dots
+            alloc::vec![b'*'; self.display_offset(self.text_base.text.len())]
         } else {
             self.text_base.text.clone()
         }
@@ -165,7 +171,7 @@ impl TextField {
         }
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
-        let cursor = self.cursor_pos.min(display.len());
+        let cursor = self.display_offset(self.cursor_pos);
         let cursor_px = crate::draw::text_width_n_at(&display, cursor, fs) as i32;
         let area_w = self.text_area_width();
 
@@ -239,10 +245,14 @@ impl TextField {
         let fs = self.text_base.text_style.font_size;
         let display = self.display_text();
         let text_local_x = local_x - self.text_area_left() + self.scroll_x;
-        floor_boundary(
-            &self.text_base.text,
-            crate::draw::text_hit_test(&display, text_local_x, fs),
-        )
+        let hit = crate::draw::text_hit_test(&display, text_local_x, fs);
+        let text = &self.text_base.text;
+        if self.password_mode {
+            text.iter().enumerate().filter(|(_, b)| **b & 0xc0 != 0x80)
+                .nth(hit).map_or(text.len(), |(pos, _)| pos)
+        } else {
+            floor_boundary(text, hit)
+        }
     }
 
     /// Find the start of the previous word boundary.
@@ -469,10 +479,10 @@ impl Control for TextField {
             if self.has_selection() && self.focused {
                 let (sel_start, sel_end) = self.selection_range();
                 let start_px =
-                    crate::draw::text_width_n_at(&display, sel_start.min(display.len()), font_size)
+                    crate::draw::text_width_n_at(&display, self.display_offset(sel_start), font_size)
                         as i32;
                 let end_px =
-                    crate::draw::text_width_n_at(&display, sel_end.min(display.len()), font_size)
+                    crate::draw::text_width_n_at(&display, self.display_offset(sel_end), font_size)
                         as i32;
                 let sel_x = text_x + start_px;
                 let sel_w = (end_px - start_px).max(0) as u32;
@@ -497,7 +507,7 @@ impl Control for TextField {
 
             // Cursor.
             if self.focused {
-                let cursor = self.cursor_pos.min(display.len());
+                let cursor = self.display_offset(self.cursor_pos);
                 let cursor_px = crate::draw::text_width_n_at(&display, cursor, font_size) as i32;
                 let cx = text_x + cursor_px;
                 let cursor_w = crate::theme::scale(2);
@@ -624,30 +634,32 @@ impl Control for TextField {
                 return EventResponse::CONSUMED;
             }
             if let Some(clip) = crate::compositor::clipboard_get() {
-                // Filter to printable ASCII + valid UTF-8 continuation bytes.
-                let filtered: Vec<u8> = clip
-                    .into_iter()
-                    .filter(|&b| b >= 0x20 || b >= 0x80)
-                    .collect();
-                if !filtered.is_empty() {
+                let Ok(clip) = core::str::from_utf8(&clip) else {
+                    return EventResponse::CONSUMED;
+                };
+                let (start, end) = self.selection_range();
+                let retained = self.text_base.text.len().saturating_sub(end - start);
+                let limit = if self.max_length == 0 {
+                    clip.len()
+                } else {
+                    self.max_length.saturating_sub(retained)
+                };
+                // Validate and fit the replacement before changing the selection.
+                let mut insert = alloc::string::String::new();
+                for ch in clip.chars().filter(|ch| !ch.is_control()) {
+                    if insert.len() + ch.len_utf8() > limit {
+                        break;
+                    }
+                    insert.push(ch);
+                }
+                if !insert.is_empty() {
                     self.delete_selection();
                     let pos = self.cursor_pos.min(self.text_base.text.len());
-                    // Enforce max_length: truncate paste to remaining capacity.
-                    let avail = if self.max_length > 0 {
-                        self.max_length.saturating_sub(self.text_base.text.len())
-                    } else {
-                        filtered.len()
-                    };
-                    let to_insert = floor_boundary(&filtered, avail);
-                    if to_insert > 0 {
-                        for (i, &b) in filtered[..to_insert].iter().enumerate() {
-                            self.text_base.text.insert(pos + i, b);
-                        }
-                        self.cursor_pos = pos + to_insert;
-                        self.sel_anchor = self.cursor_pos;
-                        self.ensure_cursor_visible();
-                        return EventResponse::CHANGED;
-                    }
+                    self.text_base.text.splice(pos..pos, insert.bytes());
+                    self.cursor_pos = pos + insert.len();
+                    self.sel_anchor = self.cursor_pos;
+                    self.ensure_cursor_visible();
+                    return EventResponse::CHANGED;
                 }
             }
             return EventResponse::CONSUMED;

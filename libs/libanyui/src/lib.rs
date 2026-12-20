@@ -72,6 +72,7 @@ pub mod dnd;
 pub mod dnd_ipc;
 mod dpi;
 pub mod draw;
+mod text_hit;
 mod event_loop;
 pub mod font_bitmap;
 pub mod icons;
