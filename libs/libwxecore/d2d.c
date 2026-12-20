@@ -961,7 +961,7 @@ static const void *const brush_methods[] = {
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     unsupported_draw, unsupported_draw, unsupported_draw, unsupported_draw, \
-    draw_bitmap, dw_draw_text, dw_draw_layout, unsupported_draw, \
+    draw_bitmap, dw_draw_text, dw_draw_layout, dw_draw_run, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
     set_tags, get_tags, unsupported_draw, unsupported_draw, flush, save_state, restore_state, \
@@ -1111,6 +1111,6 @@ static const void *const context_methods[] = {
     context_device, set_target, get_target, set_render_controls, get_render_controls,
     set_primitive, get_default, set_units, get_default,
     // Draw and invalidation (82..91).
-    unsupported_draw, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
+    dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw
 };

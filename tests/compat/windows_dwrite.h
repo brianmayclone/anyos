@@ -114,6 +114,14 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     if (!make || make(1, factory, &f) ||
         D2_FN(f, 15, unsigned, const void *, void *, unsigned, unsigned, unsigned, float,
               const void *, D2Object **)(f, L"Segoe UI", NULL, 400, 0, 5, 16.f, L"de-DE", &fmt)) return 0;
+    D2Object *interop, *face;
+    unsigned chars[] = {'A', 'A'};
+    uint16_t ids[2];
+    if (D2_FN(f,17,unsigned,D2Object **)(f,&interop) ||
+        D2_FN(interop,6,unsigned,uintptr_t,D2Object **)(interop,dc,&face) ||
+        D2_FN(face,11,unsigned,unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
+        !ids[0] || ids[0] != ids[1]) return 0;
+    D2_DROP(interop);
     static const unsigned params_id[] = {0x2f0da53a,0x47cd2add,0xecd9ee82,0x758e6834};
     D2Object *params, *same;
     if (D2_FN(f,10,unsigned,D2Object **)(f,&params) || !params ||
@@ -182,7 +190,36 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
         (target, (Origin){8, 8}, l, brush, 2);
     D2_FN(target, 27, void, const void *, unsigned, D2Object *, void *, D2Object *, unsigned, unsigned)
         (target, L"Text", 4, l, area, brush, 0, 0);
+    float advances[] = {40, 16};
+    Origin offsets[] = {{0, 0}, {8, 24}};
+    struct {
+        D2Object *face;
+        float size;
+        unsigned count;
+        uint16_t *ids;
+        float *advances;
+        Origin *offsets;
+        unsigned sideways, level;
+    } run = {face, 16, 2, ids, advances, offsets, 0, 0};
+    D2_FN(target, 29, void, Origin, void *, D2Object *, unsigned)
+        (target, (Origin){112, 128}, &run, brush, 0);
     if (D2_END(target, NULL, NULL)) return 0;
+    // Both glyphs are identical after accounting for the explicit advance
+    // and offset. The intermediate area must retain the clear color.
+    unsigned ink = 0;
+    for (int y = 110; y < 130; ++y)
+        for (int x = 112; x < 128; ++x) {
+            unsigned p = pixel(dc, x, y);
+            if (p != pixel(dc, x + 48, y - 24) || pixel(dc, x + 24, y) != 0xff0000) return 0;
+            ink += p != 0xff0000;
+        }
+    if (ink < 10) return 0;
+    ids[0] = 0xffff;
+    D2_BEGIN(target);
+    D2_FN(target, 29, void, Origin, void *, D2Object *, unsigned)
+        (target, (Origin){0, 0}, &run, brush, 0);
+    if (D2_END(target, NULL, NULL) != 0x80070057) return 0;
+    D2_DROP(face);
     unsigned left = 0, right = 0;
     for (int y = 8; y < 48; y += 2)
         for (int x = 8; x < 48; x += 2) {

@@ -44,6 +44,11 @@ static int test_context_target(D2Object *device, D2Object *d) {
     D2_DROP(target);
     D2_FN(ctx,75,void,D2Object **)(ctx, &copy);
     if (copy != target || D2_DROP(copy) != 1) return 0;
+    // ID2D1DeviceContext has an additional run-description argument.
+    // Validate its own method slot and delayed error reporting.
+    D2_BEGIN(ctx);
+    D2_FN(ctx,82,void,uint64_t,void *,void *,void *,unsigned)(ctx,0,NULL,NULL,NULL,0);
+    if (D2_END(ctx, NULL, NULL) != 0x80070057) return 0;
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
     D2_FN(ctx,47,void,const float *)(ctx, color);

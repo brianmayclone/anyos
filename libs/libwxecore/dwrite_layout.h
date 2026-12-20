@@ -169,8 +169,7 @@ static const void *const dw_layout[] = {
 // ID2D1RenderTarget::DrawTextLayout. Request coverage from the same
 // font service as GetMetrics and blend it into the active D2D target.
 // No GDI mask pointer is shared across the process boundary.
-static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
-    LOCK(t->base.owner);
+static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
     if (!ready(t)) return;
     if (!l || l->base.methods != dw_layout || (flags & ~15u)) { fail(t, BAD_ARG); return; }
     if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
@@ -242,6 +241,84 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
         if (top + count >= r.bottom) break;
     }
     HeapFree(GetProcessHeap(), 0, mask);
+}
+
+static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
+    LOCK(t->base.owner);
+    dw_draw_locked(t, origin, l, b, flags);
+}
+
+typedef struct {
+    Object *face;
+    float size;
+    unsigned count;
+    const uint16_t *ids;
+    const float *advances;
+    const Point *offsets;
+    unsigned sideways, level;
+} DwGlyphRun;
+_Static_assert(sizeof(DwGlyphRun) == 48, "DWRITE_GLYPH_RUN ABI");
+
+// The mask service accepts UTF-16. Only map IDs which round-trip through
+// the installed face's cmap. Shaped alternates have no such mapping.
+static unsigned dw_glyph_text(unsigned id, uint16_t *out) {
+    if (!id) return 0;
+    for (unsigned i = 0; i < sizeof dw_map / sizeof *dw_map; ++i) {
+        const DwGlyphRange *r = dw_map + i;
+        if (id < r->glyph || id - r->glyph > r->last - r->first) continue;
+        unsigned cp = r->first + id - r->glyph;
+        if (cp < 32 || dw_glyph_index(cp) != id) continue;
+        if (cp <= 0xffff) { out[0] = cp; return 1; }
+        cp -= 0x10000;
+        out[0] = 0xd800 + (cp >> 10);
+        out[1] = 0xdc00 + (cp & 1023);
+        return 2;
+    }
+    return 0;
+}
+
+static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b, unsigned mode) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (!run || !run->face || mode > 2 || !(run->size > 0) || !__builtin_isfinite(run->size) ||
+        (run->count && !run->ids)) { fail(t, BAD_ARG); return; }
+    if (!run->count) return;
+    if (run->face != &dw_face || run->sideways || (run->level & 1) || run->count > 65535) {
+        fail(t, dw_unsupported());
+        return;
+    }
+    // Reuse a single-line layout. A zero baseline in uniform spacing
+    // places the native mask relative to the supplied baseline origin.
+    DwFormat *l = create(NULL, dw_layout, sizeof *l + 5 * sizeof(uint16_t));
+    if (!l) { fail(t, NO_MEMORY); return; }
+    l->size = run->size;
+    l->scale = lower(t->dpi.y / 96, 256.f / l->size);
+    l->width = l->height = l->line = 2 * l->size;
+    l->wrap = l->line_mode = 1;
+    for (unsigned i = 0; i < run->count && !t->error; ++i) {
+        unsigned id = run->ids[i];
+        if (id >= dw_glyph_count(run->face)) { fail(t, BAD_ARG); break; }
+        l->length = dw_glyph_text(id, l->names + 2);
+        if (!l->length) { fail(t, dw_unsupported()); break; }
+        float advance = run->advances ? run->advances[i] : dw_glyphs[id].width * l->size / 2048;
+        Point p = origin;
+        if (run->offsets) {
+            p.x += run->offsets[i].x;
+            p.y -= run->offsets[i].y;
+        }
+        if (!__builtin_isfinite(p.x) || !__builtin_isfinite(p.y) || !__builtin_isfinite(advance)) {
+            fail(t, BAD_ARG);
+            break;
+        }
+        dw_draw_locked(t, p, l, b, 0);
+        origin.x += advance;
+    }
+    release(&l->base);
+}
+static void dw_context_run(Target *t, Point origin, const DwGlyphRun *run, const void *description,
+                           Brush *b, unsigned mode) {
+    (void)description;
+    dw_draw_run(t, origin, run, b, mode);
 }
 
 static void dw_draw_text(Target *t, const uint16_t *text, unsigned n, DwFormat *f,
