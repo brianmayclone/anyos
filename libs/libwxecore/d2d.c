@@ -790,7 +790,11 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
                    enum Shape kind) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
+    if (!b || b->base.methods != brush_methods || b->target != t) {
+        GFX_COUNT(GS_BAD_BRUSH);
+        fail(t, WRONG_DOMAIN);
+        return;
+    }
     if (style) { fail(t, UNSUPPORTED); return; }
     if (width < 0 || !__builtin_isfinite(width)) { fail(t, BAD_ARG); return; }
     float half = stroke ? width*.5f : 0;
@@ -1063,6 +1067,7 @@ static void get_target(Target *t, Target **out) {
 static void set_target(Target *t, Target *image) {
     LOCK(t->base.owner);
     if (image && (image->base.methods != bitmap_methods || image->device != t->device)) {
+        GFX_COUNT(GS_BAD_TARGET);
         fail(t, WRONG_DOMAIN);
         return;
     }

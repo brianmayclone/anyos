@@ -173,7 +173,11 @@ static const void *const dw_layout[] = {
 static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
     if (!ready(t)) return;
     if (!l || l->base.methods != dw_layout || (flags & ~15u)) { fail(t, BAD_ARG); return; }
-    if (!b || b->base.methods != brush_methods || b->target != t) { fail(t, WRONG_DOMAIN); return; }
+    if (!b || b->base.methods != brush_methods || b->target != t) {
+        GFX_COUNT(GS_BAD_TEXT_BRUSH);
+        fail(t, WRONG_DOMAIN);
+        return;
+    }
     if (!l->length || !l->width || !l->height) return;
     DwMetrics metrics;
     unsigned natural;

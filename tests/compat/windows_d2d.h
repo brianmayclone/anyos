@@ -105,6 +105,9 @@ static int test_context_target(D2Object *device, D2Object *d) {
     D2_DROP(fx);
     const float cell[] = {0,1,1,2}, origin[] = {0,1};
     draw_image(ctx,output,origin,cell,0,11);
+    const float top_right[] = {2,0};
+    draw_image(ctx,output,top_right,cell,0,5); // destination out
+    draw_image(ctx,output,top_right,cell,0,6); // source atop transparent
     D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
@@ -120,7 +123,7 @@ static int test_context_target(D2Object *device, D2Object *d) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0xff0000ff ||
+        view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0 ||
         view.data[view.pitch / 4] != 0xff563412 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
         view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||

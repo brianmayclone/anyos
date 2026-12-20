@@ -150,11 +150,38 @@ static Pixel bitmap_color_matrix(Pixel p, const Effect *fx) {
            (unsigned)(unit(out[2]*alpha)*255 + .5f);
 }
 
+// Porter-Duff weights operate on premultiplied components, including alpha.
+static Pixel bitmap_composite(Pixel src, Pixel dst, unsigned mode, int opaque) {
+    if (!mode) return over(src, dst, opaque);
+    if (opaque) dst |= 0xff000000;
+    unsigned sa = src >> 24, da = dst >> 24;
+    unsigned s = 255, d = 255;
+    switch (mode) {
+    case 1: s -= da; break;                  // destination over
+    case 2: s = da; d = 0; break;            // source in
+    case 3: s = 0; d = sa; break;            // destination in
+    case 4: s -= da; d = 0; break;           // source out
+    case 5: s = 0; d -= sa; break;           // destination out
+    case 6: s = da; d -= sa; break;          // source atop
+    case 7: s -= da; d = sa; break;          // destination atop
+    case 8: s -= da; d -= sa; break;         // xor
+    case 9: break;                           // plus
+    case 10: case 11: return opaque ? src | 0xff000000 : src;
+    default: return dst;
+    }
+    Pixel out = opaque ? 0xff000000 : 0;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        unsigned v = ((src >> shift & 255)*s + (dst >> shift & 255)*d + 127) / 255;
+        out |= (v > 255 ? 255 : v) << shift;
+    }
+    return out;
+}
+
 static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
                           unsigned linear, const Box *source, const Point *offset, unsigned composite) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (composite && composite != 10 && composite != 11) {
+    if (composite > 11) {
         GFX_COUNT(GS_COMPOSITE_REJECT);
         fail(t, UNSUPPORTED);
         return;
@@ -174,6 +201,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         }
     }
     if (!image || image->base.methods != bitmap_methods || image->device != t->device) {
+        GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
         fail(t, WRONG_DOMAIN);
         return;
     }
@@ -200,7 +228,12 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     Matrix m = t->matrix;
     float det = m.a * m.d - m.b * m.c;
     if (det == 0 || t->error) return;
-    if (composite != 10 && (r.l >= r.r || r.t >= r.b)) return;
+    // A transparent source clears the destination for these unbounded
+    // modes, including the part of the current clip outside the image.
+    int unbounded = composite == 2 || composite == 3 || composite == 4 ||
+                    composite == 7 || composite == 10;
+    if (unbounded) r = t->clip[t->depth];
+    if (r.l >= r.r || r.t >= r.b) return;
     MappedRect map;
     Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :
         SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
@@ -213,11 +246,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     }
     GFX_COUNT(GS_D2D_MAPPED);
     if (matrix) GFX_COUNT(GS_MATRIX_DRAWN);
-    // SOURCE_COPY also replaces pixels outside the source with transparent
-    // black. BOUNDED_SOURCE_COPY only replaces pixels under the source.
     int opaque = t->format.alpha == IGNORE_ALPHA;
-    if (composite == 10)
-        solid_fill(t, t->clip[t->depth], opaque ? 0xff000000 : 0);
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
     for (int y = r.t; y < r.b; ++y) {
@@ -226,15 +255,18 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         for (int x = r.l; x < r.r; ++x) {
             float u = (x + .5f) * 96 / t->dpi.x - m.x;
             float a = (m.d*u - m.c*v) / det, b = (m.a*v - m.b*u) / det;
-            if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b) continue;
             float ix = (src.l + (a - dst.l) * sx) * image->dpi.x / 96;
             float iy = (src.t + (b - dst.t) * sy) * image->dpi.y / 96;
-            if (!(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h)) continue;
+            if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b ||
+                !(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h)) {
+                if (unbounded) row[x] = opaque ? 0xff000000 : 0;
+                continue;
+            }
             Pixel p = bitmap_sample(&map, image->size, ix, iy, linear);
             if (image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
             if (matrix) p = bitmap_color_matrix(p, matrix);
             if (weight != 256) p = bitmap_lerp(0, p, weight);
-            row[x] = composite ? (opaque ? p | 0xff000000 : p) : over(p, row[x], opaque);
+            row[x] = bitmap_composite(p, row[x], composite, opaque);
         }
     }
     result = end_mapping(image);
