@@ -896,6 +896,12 @@ impl Desktop {
             self.exit_fullscreen();
         }
         self.cancel_title_action(id);
+        if self.btn_hover.is_some_and(|(wid, _)| wid == id) {
+            self.btn_hover = None;
+        }
+        for btn in 0..3 {
+            self.btn_anims.remove(button_anim_id(id, btn));
+        }
         self.release_fkey_slot(id);
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
@@ -1319,18 +1325,25 @@ impl Desktop {
                     continue;
                 }
                 let aid = button_anim_id(window_id, i as u8);
-                let color = if let Some(t) = self.btn_anims.value(aid, now) {
-                    let target = if self.btn_pressed == Some((window_id, i as u8)) {
-                        button_press_color(i as u8)
-                    } else {
-                        button_hover_color(i as u8)
-                    };
-                    anyos_std::anim::color_blend(base, target, t as u32)
+                let key = Some((window_id, i as u8));
+                let hovered = self.btn_hover == key;
+                let pressed = hovered && self.btn_pressed == key;
+                let settled = if hovered { 1000 } else { 0 };
+                let amount = if pressed || !self.frame_budget.controls_enabled() {
+                    settled
                 } else {
-                    base
+                    self.btn_anims.value_or(aid, now, settled)
+                } as u32;
+                let color = if pressed {
+                    button_press_color(i as u8)
+                } else {
+                    anyos_std::anim::color_blend(base, button_hover_color(i as u8), amount)
                 };
                 let left = btn_left + i as i32 * btn_sp as i32;
                 fill_disc(pixels, stride, full_h, left, btn_y_pos as i32, btn_sz, color);
+                if amount > 0 {
+                    caption_mark(pixels, stride, left as u32, btn_y_pos, btn_sz, i, amount);
+                }
             }
 
             // Shortcut button (F1..F12 badge)
@@ -3063,6 +3076,30 @@ fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
         row.fill(border);
     }
     corners::bottom(pixels, width, height, corners::radius(), Rect::new(0, 0, width, height));
+}
+
+// Pixel-centred, antialiased strokes in units of 1/100 of a pixel.
+fn caption_mark(pixels: &mut [u32], stride: u32, left: u32, top: u32, size: u32, kind: usize, amount: u32) {
+    let radius = size as i32 * 50;
+    for y in 0..size {
+        for x in 0..size {
+            if left + x >= stride { break; }
+            let dx = (x as i32 * 100 + 50 - radius).abs();
+            let dy = (y as i32 * 100 + 50 - radius).abs();
+            let edge = match kind {
+                0 => (dx - dy).abs() * 71 / 100,
+                1 => dy,
+                _ => dx.min(dy),
+            };
+            let coverage = (radius / 9 + 50 - edge)
+                .min(radius / 2 + 50 - dx.max(dy)).clamp(0, 100);
+            if coverage > 0 {
+                if let Some(pixel) = pixels.get_mut(((top + y) * stride + left + x) as usize) {
+                    *pixel = anyos_std::anim::color_blend(*pixel, 0xFF151515, amount * coverage as u32 / 115);
+                }
+            }
+        }
+    }
 }
 
 // Keep the initial frame and title-only repaints consistent with hit testing.
