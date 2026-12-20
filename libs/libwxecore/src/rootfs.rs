@@ -18,6 +18,7 @@ shlwapi.dll
 ole32.dll
 oleaut32.dll
 oleacc.dll
+uiautomationcore.dll
 netapi32.dll
 bcrypt.dll
 msdelta.dll
@@ -277,6 +278,7 @@ ole32.dll!OleSaveToStream=forward:wxegdi.dll!OleSaveToStream
 ole32.dll!OleLoadFromStream=forward:wxegdi.dll!OleLoadFromStream
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
 oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
+uiautomationcore.dll!UiaClientsAreListening=forward:wxegdi.dll!UiaClientsAreListening
 ole32.dll!CoCreateGuid=win32:guid:create
 ole32.dll!OleInitialize=forward:wxegdi.dll!OleInitialize
 ole32.dll!OleUninitialize=forward:wxegdi.dll!OleUninitialize
@@ -2859,6 +2861,7 @@ const BASE_DLLS: &[&str] = &[
     "xmllite.dll",
     "wininet.dll",
     "oleacc.dll",
+    "uiautomationcore.dll",
     "netapi32.dll",
     "bcrypt.dll",
     "msdelta.dll",
