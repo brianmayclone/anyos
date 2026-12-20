@@ -551,6 +551,16 @@ fn notify_result_ready() {
     }
 }
 
+// A JS worker retires after 500 ms. Children spawned from it would be
+// killed on exit, leaking host slots and stranding script fetches. Keep
+// thread creation and track_worker bookkeeping on the owning UI thread.
+static XHR_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn ensure_xhr_workers(_userdata: u64) {
+    XHR_WAKE_PENDING.store(false, Ordering::Release);
+    ensure_worker(WorkerClass::Script);
+}
+
 /// Enqueue a validated request from the document worker.
 pub(crate) fn submit_xhr(job: libwebview::js::XhrJob) {
     if let Ok(url) = http::parse_url(job.url()) {
@@ -561,13 +571,14 @@ pub(crate) fn submit_xhr(job: libwebview::js::XhrJob) {
 /// Submit a request to the worker queue.
 pub(crate) fn submit(req: FetchRequest) {
     let submitted_ms = anyos_std::sys::uptime_ms();
+    let from_xhr = matches!(&req, FetchRequest::Xhr { .. });
     let request_id = record_started(&req);
     let class = request_worker_class(&req);
     let lock = request_lock(class);
     acquire(lock);
     unsafe {
         if let Some(q) = request_queue_mut(class) {
-            if matches!(req, FetchRequest::Xhr { .. }) && q.len() >= 512 {
+            if from_xhr && q.len() >= 512 {
                 q.retain(|entry| !matches!(&entry.req, FetchRequest::Xhr { job, .. } if !job.is_live()));
                 if q.len() >= 512 {
                     release(lock);
@@ -582,7 +593,13 @@ pub(crate) fn submit(req: FetchRequest) {
         }
     }
     release(lock);
-    ensure_worker(class);
+    if from_xhr {
+        if !XHR_WAKE_PENDING.swap(true, Ordering::AcqRel) {
+            ui_lib::marshal_dispatch(ensure_xhr_workers, 0);
+        }
+    } else {
+        ensure_worker(class);
+    }
 }
 
 /// Record a started request in the DevTools network panel (UI thread).

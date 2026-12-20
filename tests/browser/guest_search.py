@@ -282,14 +282,21 @@ def exercise(args):
                 scripts = [p for p in server.requests if p.endswith(".js")]
                 check(sorted(scripts) == ["/late.js", "/wrong.js"], f"script requests: {scripts}")
                 print("PASS connected script assigned src once and refused non-JavaScript MIME")
-                mouse((395, 73), "left-down", "left-up")
-                guest.key("ctrl-a")
-                enter(guest, f"http://10.0.2.2:{server.server_port}/xhr")
-                guest.wait(rb"XHR_DISPATCHED", 10)
-                guest.wait(rb"XHR_BOTH_COMPLETE", 10)
-                check(server.requests.count("/xhr-a") == server.requests.count("/xhr-b") == 1,
-                      "expected exactly two parallel XHR requests")
-                print("PASS two async XHR reach the server before either response is released")
+                start = guest.log.stat().st_size
+                for attempt in (1, 2):
+                    mouse((395, 73), "left-down", "left-up")
+                    guest.key("ctrl-a")
+                    enter(guest, f"http://10.0.2.2:{server.server_port}/xhr")
+                    guest.wait(rb"XHR_DISPATCHED", 10)
+                    guest.wait(rb"XHR_BOTH_COMPLETE", 10)
+                    check(server.requests.count("/xhr-a") == server.requests.count("/xhr-b") == attempt,
+                          "expected exactly two parallel XHR requests per document")
+                    # The JS worker retires after 500 ms. Its network workers
+                    # must remain eligible to service the next document.
+                    time.sleep(1.0)
+                    check(b"cascade-killed" not in guest.log.read_bytes()[start:],
+                          "worker retirement terminated child threads")
+                print("PASS parallel XHR survives JS worker retirement and a second navigation")
         finally:
             server.shutdown()
             thread.join()
