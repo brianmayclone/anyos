@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod drivers;
 mod icons;
 mod inventory;
 mod model;
@@ -57,9 +58,11 @@ struct Manager {
     win: ui::Window,
     search: ui::SearchField,
     tree: ui::TreeView,
-    expand: ui::Button,
-    refresh: ui::Button,
-    copy: ui::Button,
+    expand: ui::IconButton,
+    refresh: ui::IconButton,
+    copy: ui::IconButton,
+    driver: ui::IconButton,
+    eject: ui::IconButton,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -88,11 +91,22 @@ impl Manager {
             "Gerät oder Hardware-ID suchen",
         ));
         let tree = ui::TreeView::new(340, 420);
-        tree.set_row_height(25);
+        tree.set_row_height(30);
         tree.set_indent_width(18);
-        let expand = ui::Button::new("");
-        let refresh = ui::Button::new(t("Refresh", "Aktualisieren"));
-        let copy = ui::Button::new("");
+        let action = |hint: &str| {
+            let btn = ui::IconButton::new("");
+            btn.set_size(32, 30);
+            btn.set_flat_style(true);
+            btn.set_tooltip(hint);
+            btn
+        };
+        let expand = action("");
+        let refresh = action(t("Refresh devices", "Geräte aktualisieren"));
+        let copy = action(t("Copy driver issues", "Treiberprobleme kopieren"));
+        let driver = action("");
+        let eject = action(t("Safely remove drive", "Laufwerk sicher entfernen"));
+        win.add(&driver);
+        win.add(&eject);
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -125,6 +139,8 @@ impl Manager {
             expand,
             refresh,
             copy,
+            driver,
+            eject,
             report: String::new(),
             summary,
             picture,
@@ -143,17 +159,19 @@ impl Manager {
         let left = (w * 40 / 100).clamp(298, 460);
         let x = left + 36;
         let right = w - x - 20;
-        place(&self.search, 14, 13, left, 30);
-        place(&self.tree, 14, 95, left, h - 110);
-        place(&self.copy, 14, 55, left, 30);
-        place(&self.summary, x, 20, right.saturating_sub(250), 22);
-        place(&self.expand, w - 268, 13, 126, 30);
-        place(&self.refresh, w - 132, 13, 112, 30);
-        place(&self.picture, x + 4, 74, 56, 56);
-        place(&self.heading, x + 78, 75, right - 78, 31);
-        place(&self.caption, x + 78, 107, right - 78, 24);
-        let stride = ((h - 178) / 7).clamp(38, 51);
-        place(&self.panel, x, 157, right, stride * 7 + 6);
+        place(&self.search, 14, 14, left - 40, 32);
+        place(&self.expand, left - 20, 15, 32, 30);
+        place(&self.tree, 14, 60, left, h - 76);
+        place(&self.summary, x, 20, right - 90, 22);
+        place(&self.copy, w - 93, 15, 32, 30);
+        place(&self.refresh, w - 54, 15, 32, 30);
+        place(&self.picture, x + 2, 72, 56, 56);
+        place(&self.heading, x + 74, 73, right - 114, 31);
+        place(&self.caption, x + 74, 105, right - 114, 24);
+        place(&self.driver, w - 54, 85, 32, 30);
+        place(&self.eject, w - 54, 85, 32, 30);
+        let stride = self.row_height();
+        place(&self.panel, x, 146, right, stride * 7 + 6);
         for (i, r) in self.rows.iter().enumerate() {
             let top = 3 + i as u32 * stride;
             let y = top + (stride - 16) / 2;
@@ -161,6 +179,10 @@ impl Manager {
             place(&r.value, 146, y, right - 158, 19);
             place(&r.line, 15, top, right - 30, 1);
         }
+    }
+
+    fn row_height(&self) -> u32 {
+        ((self.win.get_size().1.max(456) - 168) / 7).clamp(38, 54)
     }
 
     fn details(&self) {
@@ -177,6 +199,14 @@ impl Manager {
             }
         }
         let tc = ui::theme::colors();
+        self.refresh
+            .set_system_icon("refresh", ui::IconType::Outline, tc.text, 19);
+        self.copy
+            .set_system_icon("copy", ui::IconType::Outline, tc.text, 19);
+        self.eject
+            .set_system_icon("player-eject", ui::IconType::Outline, tc.text, 19);
+        self.eject.set_visible(false);
+        self.driver.set_visible(false);
         self.caption.set_text_color(tc.text_secondary);
         self.summary.set_text_color(tc.text_secondary);
         let mut fields: Vec<(&str, String)> = Vec::new();
@@ -185,10 +215,48 @@ impl Manager {
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
                 let d = &self.devices[*idx];
+                self.eject.set_visible(d.eject.is_some());
+                if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware {
+                    let remove = drivers::installed(hw);
+                    if remove || d.binding.problem() {
+                        self.driver.set_visible(true);
+                        self.driver.set_system_icon(
+                            if remove { "trash" } else { "download" },
+                            ui::IconType::Outline,
+                            if remove { tc.destructive } else { tc.text },
+                            19,
+                        );
+                        self.driver.set_tooltip(if remove {
+                            t(
+                                "Uninstall optional driver",
+                                "Optionalen Treiber deinstallieren",
+                            )
+                        } else {
+                            t(
+                                "Install driver from folder",
+                                "Treiber aus Ordner installieren",
+                            )
+                        });
+                    }
+                }
                 class = Some(d.class);
                 state = d.binding;
                 self.heading.set_text(&d.name);
-                self.caption.set_text(d.class.label(de()));
+                if let Some(model::Hardware::Pci {
+                    location: [bus, slot, function],
+                    ..
+                }) = d.hardware
+                {
+                    self.caption.set_text(&format!(
+                        "{} · {:02x}:{:02x}.{}",
+                        d.class.label(de()),
+                        bus,
+                        slot,
+                        function
+                    ));
+                } else {
+                    self.caption.set_text(d.class.label(de()));
+                }
                 let status = match state {
                     Binding::Bound => t("Driver bound", "Treiber zugeordnet"),
                     Binding::Detected => t("Detected", "Erkannt"),
@@ -244,7 +312,7 @@ impl Manager {
             self.picture
                 .set_pixels(&icons::pixels(kind, state, size), size, size);
         }
-        let h = ((self.win.get_size().1.max(456) - 178) / 7).clamp(38, 51);
+        let h = self.row_height();
         let (w, _) = self.panel.get_size();
         self.panel.set_visible(!fields.is_empty());
         if !fields.is_empty() {
@@ -282,7 +350,17 @@ impl Manager {
 
     fn update_button(&self) {
         self.expand.set_enabled(!self.nodes.is_empty());
-        self.expand.set_text(if self.expanded() {
+        self.expand.set_system_icon(
+            if self.expanded() {
+                "chevrons-up"
+            } else {
+                "chevrons-down"
+            },
+            ui::IconType::Outline,
+            ui::theme::colors().text,
+            18,
+        );
+        self.expand.set_tooltip(if self.expanded() {
             t("Collapse all", "Alle zuklappen")
         } else {
             t("Expand all", "Alle aufklappen")
@@ -310,11 +388,14 @@ impl Manager {
             self.devices = inventory::scan();
             // The search field filters the tree only.
             self.report = model::driver_report(
-                self.devices.iter().filter_map(|d| d.hardware.map(|h| (d.binding, h))),
+                self.devices
+                    .iter()
+                    .filter_map(|d| d.hardware.map(|h| (d.binding, h))),
             );
             self.copy.set_enabled(!self.report.is_empty());
         }
-        self.copy.set_text(t("Copy all driver issues", "Alle Treiberprobleme kopieren"));
+        self.copy
+            .set_tooltip(t("Copy all driver issues", "Alle Treiberprobleme kopieren"));
         let mut buf = [0; 240];
         let n = self.search.get_text(&mut buf) as usize;
         let query = String::from_utf8_lossy(&buf[..n.min(buf.len())])
@@ -427,8 +508,12 @@ fn main() {
     m.layout();
     m.populate(true);
     let (win, search, tree, refresh, expand) = (m.win, m.search, m.tree, m.refresh, m.expand);
-    let copy = m.copy;
+    let (copy, driver, eject) = (m.copy, m.driver, m.eject);
     let state = Rc::new(RefCell::new(m));
+    let s = state.clone();
+    driver.on_click(move |_| change(&s, false));
+    let s = state.clone();
+    eject.on_click(move |_| change(&s, true));
     let s = state.clone();
     win.on_resize(move |_| {
         let m = s.borrow();
@@ -436,7 +521,11 @@ fn main() {
         m.details();
     });
     let s = state.clone();
-    win.on_theme_changed(move |_| s.borrow().details());
+    win.on_theme_changed(move |_| {
+        let m = s.borrow();
+        m.details();
+        m.update_button();
+    });
     let s = state.clone();
     search.on_text_changed(move |_| s.borrow_mut().populate(false));
     let s = state.clone();
@@ -444,7 +533,7 @@ fn main() {
         let m = s.borrow();
         if !m.report.is_empty() {
             ui::clipboard_set(&m.report);
-            copy.set_text(t("Report copied", "Bericht kopiert"));
+            copy.set_tooltip(t("Report copied", "Bericht kopiert"));
         }
     });
     let s = state.clone();
@@ -468,4 +557,125 @@ fn main() {
     });
     win.on_close(|_| ui::quit());
     ui::run();
+}
+
+fn message(text: &str) {
+    ui::MessageBox::show(ui::MessageBoxType::Warning, text, None);
+}
+
+fn change(state: &Rc<RefCell<Manager>>, eject: bool) {
+    let (owner, key, name, hw, disk) = {
+        let m = state.borrow();
+        let Some(Node::Item(idx)) = m.nodes.get(m.tree.selected() as usize) else {
+            return;
+        };
+        let d = &m.devices[*idx];
+        (m.win, d.key.clone(), d.name.clone(), d.hardware, d.eject)
+    };
+    let mut bundle = None;
+    let (title, note, action) = if eject {
+        if disk.is_none() {
+            return;
+        }
+        (
+            t("Safely remove drive", "Laufwerk sicher entfernen"),
+            t(
+                "All volumes on this drive will be unmounted.",
+                "Alle Volumes auf diesem Laufwerk werden ausgehängt.",
+            ),
+            t("Eject", "Auswerfen"),
+        )
+    } else {
+        let Some(hw) = hw else { return };
+        let remove = drivers::installed(hw);
+        let Some(folder) = (if remove {
+            drivers::path(hw)
+        } else {
+            ui::FileDialog::open_folder()
+        }) else {
+            return;
+        };
+        match drivers::Bundle::load(folder.trim_end_matches('/'), hw) {
+            Ok(b) => bundle = Some((b, hw, remove)),
+            Err(e) => return message(e),
+        }
+        let note = t(
+            "Applies to matching devices after restart.",
+            "Gilt nach Neustart für alle passenden Geräte.",
+        );
+        if remove {
+            (
+                t(
+                    "Uninstall optional driver",
+                    "Optionalen Treiber deinstallieren",
+                ),
+                note,
+                t("Uninstall", "Deinstallieren"),
+            )
+        } else {
+            (
+                t("Install PCI driver", "PCI-Treiber installieren"),
+                note,
+                t("Install", "Installieren"),
+            )
+        }
+    };
+    let win = ui::Window::new(title, -1, -1, 456, 158);
+    win.set_modal(&owner);
+    let device = label(16, true);
+    device.set_text(&name);
+    place(&device, 20, 18, 416, 28);
+    win.add(&device);
+    let info = label(13, false);
+    info.set_text(note);
+    info.set_text_color(ui::theme::colors().text_secondary);
+    place(&info, 20, 54, 416, 24);
+    win.add(&info);
+    let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
+    let ok = ui::Button::new(action);
+    place(&cancel, 184, 104, 116, 32);
+    place(&ok, 310, 104, 126, 32);
+    win.add(&cancel);
+    win.add(&ok);
+    cancel.on_click(move |_| win.destroy());
+    let state = state.clone();
+    ok.on_click(move |_| {
+        ok.set_enabled(false);
+        let same = inventory::scan()
+            .iter()
+            .any(|d| d.key == key && d.name == name && d.eject == disk);
+        let result = if !same {
+            Err(t(
+                "Device changed. Refresh and retry.",
+                "Gerät geändert. Bitte aktualisieren.",
+            ))
+        } else if let Some((b, hw, remove)) = &bundle {
+            b.apply(*hw, *remove)
+        } else if let Some(id) = disk {
+            if anyos_std::sys::disk_eject(id as u32) == 0 {
+                Ok(())
+            } else {
+                Err(t(
+                    "Could not eject. Check open files.",
+                    "Auswerfen fehlgeschlagen. Offene Dateien prüfen.",
+                ))
+            }
+        } else {
+            return;
+        };
+        win.destroy();
+        state.borrow_mut().populate(true);
+        if let Err(e) = result {
+            message(e);
+        } else if !eject {
+            ui::MessageBox::show(
+                ui::MessageBoxType::Info,
+                t(
+                    "Restart to apply the driver change.",
+                    "Zum Übernehmen bitte neu starten.",
+                ),
+                None,
+            );
+        }
+    });
 }

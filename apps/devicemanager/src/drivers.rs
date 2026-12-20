@@ -1,0 +1,193 @@
+//! Optional PCI bundles. Reuse the kernel's manifest and image checks, but
+//! never execute a driver in the manager. Activation happens at next boot.
+use super::{model::Hardware, t};
+use alloc::{format, string::String, vec, vec::Vec};
+use anyos_std::{fs, process};
+
+#[allow(dead_code)]
+#[path = "../../../kernel/src/drivers/kdrv/abi.rs"]
+mod abi;
+#[path = "../../../kernel/src/drivers/kdrv/catalog.rs"]
+mod catalog;
+#[allow(dead_code)]
+#[path = "../../../libs/libtls/src/crypto/sha256.rs"]
+mod digest;
+#[allow(dead_code)]
+#[path = "../../../kernel/src/drivers/kdrv/image.rs"]
+mod image;
+
+const ROOT: &str = "/System/Drivers/system";
+const MAX_IMAGE: usize = 16 * 1024 * 1024;
+type Result<T> = core::result::Result<T, &'static str>;
+
+fn invalid() -> &'static str {
+    t(
+        "Invalid or incompatible PCI driver.",
+        "Ungültiger oder inkompatibler PCI-Treiber.",
+    )
+}
+
+fn read(path: &str, limit: usize) -> Result<Vec<u8>> {
+    let mut stat = [0; 7];
+    if path.len() > 255
+        || path.contains('\0')
+        || fs::lstat(path, &mut stat) != 0
+        || stat[0] != 0
+        || stat[2] & 1 != 0
+        || stat[1] == 0
+        || stat[1] as usize > limit
+    {
+        return Err(invalid());
+    }
+    let mut data = vec![0; stat[1] as usize];
+    let fd = fs::open(path, 0);
+    if fd == u32::MAX {
+        return Err(invalid());
+    }
+    let mut n = 0;
+    while n < data.len() {
+        let got = fs::read(fd, &mut data[n..]) as usize;
+        if got == 0 || got > data.len() - n {
+            break;
+        }
+        n += got;
+    }
+    fs::close(fd);
+    if n != data.len() {
+        return Err(invalid());
+    }
+    Ok(data)
+}
+
+pub fn path(hw: Hardware) -> Option<String> {
+    let Hardware::Pci { id: [v, d], .. } = hw else {
+        return None;
+    };
+    Some(format!("{ROOT}/managed-{v:04x}-{d:04x}.ddv"))
+}
+
+pub fn installed(hw: Hardware) -> bool {
+    path(hw).is_some_and(|p| fs::lstat(&p, &mut [0; 7]) == 0)
+}
+
+pub struct Bundle {
+    info: Vec<u8>,
+    data: Vec<u8>,
+    exec: String,
+}
+
+impl Bundle {
+    pub fn load(folder: &str, hw: Hardware) -> Result<Self> {
+        let Hardware::Pci {
+            id: [v, d],
+            class: [a, b, c],
+            ..
+        } = hw
+        else {
+            return Err(invalid());
+        };
+        let info = read(&format!("{folder}/Info.conf"), 16384)?;
+        let manifest = catalog::parse(core::str::from_utf8(&info).map_err(|_| invalid())?)
+            .ok_or_else(invalid)?;
+        let exec = manifest.exec.as_str();
+        if !exec.ends_with(".kdrv")
+            || !exec
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || manifest.rank((v, d), (a, b, c)).is_none()
+        {
+            return Err(invalid());
+        }
+        let data = read(&format!("{folder}/{exec}"), MAX_IMAGE)?;
+        let layout =
+            image::prepare(&mut data.clone(), 0, MAX_IMAGE as u64).map_err(|_| invalid())?;
+        if !manifest.accepts_image(layout.abi) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            info,
+            data,
+            exec: manifest.exec,
+        })
+    }
+
+    fn approved(&self) -> bool {
+        // Pin both files. Changing a PCI match rule must invalidate approval too.
+        let Ok(list) = read("/System/Drivers/approved.sha256", 256 * 1024) else {
+            return false;
+        };
+        let mut line = String::new();
+        use core::fmt::Write;
+        for data in [&self.info, &self.data] {
+            for byte in digest::sha256(data) {
+                let _ = write!(line, "{byte:02x}");
+            }
+        }
+        list.split(|b| *b == b'\n')
+            .any(|entry| entry == line.as_bytes())
+    }
+
+    pub fn apply(&self, hw: Hardware, remove: bool) -> Result<()> {
+        if process::getuid() != 0 {
+            return Err(t(
+                "Administrator access required.",
+                "Administratorrechte erforderlich.",
+            ));
+        }
+        let dest = path(hw).ok_or_else(invalid)?;
+        let stage = format!("{dest}.pending");
+        let fail = t(
+            "Driver changes could not be saved.",
+            "Treiberänderungen konnten nicht gespeichert werden.",
+        );
+        if fs::lstat(&stage, &mut [0; 7]) == 0 {
+            return Err(fail);
+        }
+        let info = format!("{stage}/Info.conf");
+        let binary = format!("{stage}/{}", self.exec);
+        if remove {
+            let current = Self::load(&dest, hw)?;
+            if current.info != self.info
+                || current.data != self.data
+                || fs::rename(&dest, &stage) != 0
+            {
+                return Err(fail);
+            }
+            fs::sync();
+        } else {
+            if !self.approved() {
+                return Err(t(
+                    "This package is not approved by the system.",
+                    "Das System hat dieses Paket nicht freigegeben.",
+                ));
+            }
+            if installed(hw) || fs::mkdir(&stage) != 0 {
+                return Err(fail);
+            }
+            if fs::write_bytes(&binary, &self.data).is_ok()
+                && fs::write_bytes(&info, &self.info).is_ok()
+            {
+                fs::sync();
+                if let Ok(check) = Self::load(&stage, hw) {
+                    if check.info == self.info
+                        && check.data == self.data
+                        && !installed(hw)
+                        && fs::rename(&stage, &dest) == 0
+                    {
+                        fs::sync();
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let a = fs::unlink(&info);
+        let b = fs::unlink(&binary);
+        let c = fs::unlink(&stage);
+        fs::sync();
+        if remove && a == 0 && b == 0 && c == 0 {
+            Ok(())
+        } else {
+            Err(fail)
+        }
+    }
+}

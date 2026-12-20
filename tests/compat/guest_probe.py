@@ -1,6 +1,5 @@
 """Build a standalone Rust guest probe against the current anyOS stdlib."""
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -19,9 +18,8 @@ edition="2021"
 anyos_std={{path="{ROOT/'libs/stdlib'}"}}
 [[bin]]
 name="{name}"
-path="probe.rs"
+path="{source.resolve()}"
 ''')
-        shutil.copyfile(source, work / "probe.rs")
         target = output / "target"
         subprocess.run([
             "cargo", "rustc", "--offline", "--release", "--manifest-path", work / "Cargo.toml",

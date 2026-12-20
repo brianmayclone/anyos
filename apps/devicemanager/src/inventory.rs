@@ -10,6 +10,7 @@ pub struct Device {
     pub class: Class,
     pub name: String,
     pub binding: Binding,
+    pub eject: Option<u8>,
     pub hardware: Option<model::Hardware>,
     pub properties: Vec<(&'static str, String)>,
 }
@@ -26,6 +27,7 @@ impl Device {
             class,
             name: name.into(),
             binding,
+            eject: None,
             hardware: None,
             properties: Vec::new(),
         }
@@ -178,6 +180,9 @@ fn hardware(devices: &mut Vec<Device>) {
                     name,
                     Binding::Detected,
                 );
+                if row[1] != 0 && row[3] & 1 != 0 && matches!(row[4], 1..=4) {
+                    d.eject = Some(row[1]);
+                }
                 let sectors = u64::from_le_bytes(row[16..24].try_into().unwrap());
                 d.add(t("Disk number", "Datenträger"), format!("{}", row[1]));
                 d.add(
@@ -192,6 +197,8 @@ fn hardware(devices: &mut Vec<Device>) {
                         2 => "SATA",
                         3 => "USB",
                         4 => "SD",
+                        5 => "iSCSI",
+                        6 => "NVMe/TCP",
                         _ => "",
                     },
                 );

@@ -6,6 +6,36 @@ Ziel ist ein Kernel ohne fest einkompilierte Zuordnung von PCI-Kennungen zu Prod
 
 **Erste Freigabe** Ein optionaler externer AC’97-Treiber soll in QEMU Ton ausgeben. Derselbe Kernel soll ohne Paket bis zum Desktop starten. Erst nach dieser Prüfung folgen Netzwerk und Grafik. Der Startdatenträger kommt zuletzt.
 
+## Optionale PCI-Treiber im Gerätemanager
+
+Bei einem PCI-Gerät mit fehlendem oder fehlgeschlagenem Treiber öffnet das
+Downloadsymbol die Ordnerauswahl. Wähle das Paketverzeichnis mit
+`Info.conf` und der darin genannten `.kdrv`-Datei. Die Anwendung prüft
+die PCI-Regel, das Dateiformat und die ABI. Installation und Entfernung
+benötigen ein Administratorkonto mit UID 0. Die Änderung wirkt nach dem
+Neustart für alle passenden Geräte. Über den Papierkorb lässt sich ein
+so installiertes Paket wieder deinstallieren. Integrierte Treiber bleiben
+erhalten. Das Auswurfsymbol an einem lokalen Wechsellaufwerk betrifft alle
+seine Volumes und verwendet den regulären Auswurf des Kernels.
+
+### Paketfreigabe für ein Systemabbild
+
+Nur vorab geprüfte Pakete dürfen über den Gerätemanager installiert werden.
+Der Image-Verantwortliche hinterlegt dafür in
+`/System/Drivers/approved.sha256` je Paket eine Zeile aus den direkt
+aneinandergehängten SHA-256-Prüfsummen von `Info.conf` und der
+Treiberdatei in dieser Reihenfolge, als 128 kleine Hexziffern. Die Liste
+muss aus einer vertrauenswürdigen Quelle stammen. Sie ist eine Prüfung
+im Gerätemanager und keine allgemeine Signaturprüfung des Kernelladers.
+Fehlt sie, bleibt die Installation gesperrt. Das Standardabbild enthält
+keine Freigabe für den Beispieltreiber.
+
+Der [VM-Test](../tests/drivers/manager.py) baut den PCI-Beispieltreiber
+und legt seine Freigabe nur auf einer privaten Testplatte ab. Er prüft
+die Ablehnung eines veränderten Manifests, die Zuordnung an zwei
+PCI-Geräte nach einem Neustart und die Entfernung nach einem weiteren
+Neustart.
+
 ## Was bereits vorhanden ist
 
 | Bereich | Befund im Quellcode | Konsequenz für die Migration |
