@@ -666,6 +666,28 @@ static PER_CPU_CONTENDED_BUSY: [AtomicU32; MAX_CPUS] = {
 /// original mode until the owning CPU can acquire the scheduler lock.
 static CONTENDED_USER: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
 
+/// When local timers fire together, one failed try_lock can cost a full
+/// time slice. On a busy CPU poll the owner read-only for a bounded time,
+/// then make at most one more atomic attempt. Never wait for our own CPU.
+#[inline]
+fn timer_scheduler_lock(
+    cpu: usize,
+) -> Option<crate::sync::spinlock::SpinlockGuard<'static, Option<Scheduler>>> {
+    if let Some(guard) = SCHEDULER.try_lock() {
+        return Some(guard);
+    }
+    if !PER_CPU_HAS_THREAD[cpu].load(Ordering::Relaxed) || SCHEDULER.is_held_by_cpu(cpu as u32) {
+        return None;
+    }
+    for _ in 0..48 {
+        if !SCHEDULER.is_locked() {
+            return SCHEDULER.try_lock();
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
 fn note_contended(cpu: usize, user: bool) {
     if user {
         CONTENDED_USER[cpu].fetch_add(1, Ordering::Relaxed);
@@ -2520,7 +2542,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
     TOTAL_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
     PER_CPU_TOTAL[cpu_id].fetch_add(1, Ordering::Relaxed);
 
-    let mut guard = match SCHEDULER.try_lock() {
+    let mut guard = match timer_scheduler_lock(cpu_id) {
         Some(s) => s,
         None => {
             if !PER_CPU_HAS_THREAD[cpu_id].load(Ordering::Relaxed) {
@@ -2962,7 +2984,12 @@ fn schedule_inner(source: ScheduleSource) {
         },
     );
     let mut guard = if from_irq {
-        match SCHEDULER.try_lock() {
+        let attempt = if from_timer {
+            timer_scheduler_lock(cpu_id_early)
+        } else {
+            SCHEDULER.try_lock()
+        };
+        match attempt {
             Some(s) => s,
             None => {
                 if from_timer {

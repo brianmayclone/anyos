@@ -268,6 +268,11 @@ period can then run back to back in arrival order. Under sustained load
 the queue advances one wakeup per three dispatches on average. Smaller
 queues ignore saved turns.
 
+When a timer interrupt on a busy CPU encounters a scheduler lock held
+by another CPU, it polls the lock at most 48 times and retries acquisition
+once if the lock becomes free. A failed retry uses the usual missed-tick
+accounting. Idle CPUs and reschedule interrupts skip the retry.
+
 The [latency probe](../tests/compat/sched_latency.c) pins a periodic
 task and its workers to one CPU. Run `sched_latency 1 4 8 16 8 4 1` to
 compare two-second windows under rising and falling contention. Each
@@ -275,6 +280,13 @@ window reports extra delay beyond a four-millisecond sleep in whole
 milliseconds. `missed` counts delays of at least another four milliseconds.
 Compare total work and the least and most productive workers alongside
 the latency percentiles.
+
+Use `sched_latency --pressure 8 8 8` to exercise scheduler lock contention.
+Up to three other CPUs in the original affinity mask run yield loops
+while the workers and timer stay on the last allowed CPU. Each window
+includes the number of pressure tasks, its monotonic start time, the
+deadline of the first worst delay, and the one-based sample number.
+This distinguishes delays after the warm-up from those later in a run.
 
 A separate 8 KiB cache belongs to the scheduler and maps thread IDs to
 indices in its thread table. Lookups inspect up to four slots and validate
