@@ -23,7 +23,17 @@ starts logging and initializes COM. With offline package metadata, it reaches
 [PropertyValue](https://github.com/brianmayclone/anyos/issues/1552), creates
 loading and overlay windows and enters graphics initialization. A standalone
 probe with the package's Win2D library creates a shared device and a composition
-graphics device. Teams still exits before presenting a usable window.
+graphics device. Teams displays its WebView2 installation dialog. The heading
+and instructions are readable, but no sign-in page is available.
+
+The [offline WebView2 test](https://github.com/brianmayclone/anyos/issues/1682)
+uses the loader from the signed app package. Given an explicit Fixed Version
+folder, it reports the runtime version, creates an environment and starts
+the browser process. The controller does not finish connecting. This test
+does not establish that Teams can discover a system-wide runtime. The
+[Evergreen installer](https://github.com/brianmayclone/anyos/issues/1187)
+uses a separate 32-bit updater even for the x64 distribution. Neither test
+requires credentials. Keep both distributions in private test overlays.
 
 The WXE `ApiInformation` compatibility profile reports Foundation 1.0 and
 Universal 2.0 for the supported WinRT subset. These versions describe the
