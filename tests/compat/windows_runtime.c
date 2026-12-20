@@ -511,12 +511,23 @@ void test_runtime(void) {
         {"combase.dll", "ole32.dll", "CoIncrementMTAUsage"},
         {"combase.dll", "ole32.dll", "CoDecrementMTAUsage"},
         {"api-ms-win-crt-time-l1-1-0.dll", "ucrtbase.dll", "_Wcsftime"},
+        {"api-ms-win-core-processthreads-l1-1-0.dll", "advapi32.dll", "OpenProcessToken"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegCloseKey"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegCreateKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegDeleteValueW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegEnumKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegGetValueW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegNotifyChangeKeyValue"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegOpenKeyExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryInfoKeyW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegQueryValueExW"},
+        {"api-ms-win-core-registry-l1-1-0.dll", "advapi32.dll", "RegSetValueExW"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);
         void *target = GetProcAddress(GetModuleHandleA(contracts[i].host), contracts[i].symbol);
         if (!api || !target || GetProcAddress(api, contracts[i].symbol) != target || !release(api))
-            ExitProcess(600 + i);
+            ExitProcess(i < 15 ? 600 + i : 3000 + i);
     }
     int (*package_id)(unsigned *, void *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetCurrentPackageId");
     unsigned size_bytes = 0, sentinel = 123;
