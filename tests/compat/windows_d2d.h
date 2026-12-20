@@ -93,6 +93,19 @@ static int test_context_target(D2Object *device, D2Object *d) {
         return 0;
     const float lower[] = {0,1,2,2}, corner[] = {1,2};
     draw_image(ctx,image,corner,lower,0,0);
+    // A matrix swaps R and B. Bounded source copy preserves unrelated pixels.
+    static const unsigned matrix_id[] = {0x921f03d6,0x47df641c,0xbbb42d85,0x11ae5361};
+    static const float swap_rb[20] = {0,0,1,0, 0,1,0,0, 1,0,0,0, 0,0,0,1, 0,0,0,0};
+    D2Object *fx, *output;
+    if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,matrix_id,&fx) ||
+        D2_FN(fx,9,unsigned,unsigned,unsigned,const void *,unsigned)(fx,0,17,swap_rb,sizeof swap_rb))
+        return 0;
+    D2_FN(fx,14,void,unsigned,D2Object *,int)(fx,0,image,1);
+    D2_FN(fx,18,void,D2Object **)(fx,&output);
+    D2_DROP(fx);
+    const float cell[] = {0,1,1,2}, origin[] = {0,1};
+    draw_image(ctx,output,origin,cell,0,11);
+    D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
@@ -108,7 +121,7 @@ static int test_context_target(D2Object *device, D2Object *d) {
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
         view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0xff0000ff ||
-        view.data[view.pitch / 4] != 0xff00ff00 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
+        view.data[view.pitch / 4] != 0xff563412 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
         view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
         view.data[2 * (view.pitch / 4)] != 0xff403f80)

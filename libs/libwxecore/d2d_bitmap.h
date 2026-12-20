@@ -131,10 +131,44 @@ static Pixel bitmap_sample(const MappedRect *map, Size size, float x, float y, u
                        bitmap_lerp(below[i], below[next], wx), wy);
 }
 
+// A Direct2D color matrix acts on straight RGBA channels. Convert the
+// premultiplied BGRA source before the transform and repack for the target.
+static Pixel bitmap_color_matrix(Pixel p, const Effect *fx) {
+    const float *m = fx->values[0].v;
+    unsigned a = p >> 24;
+    float inv = a ? 1.f / a : 0;
+    float r = (p >> 16 & 255) * inv, g = (p >> 8 & 255) * inv, b = (p & 255) * inv;
+    float out[4];
+    for (unsigned i = 0; i < 4; ++i)
+        out[i] = r*m[i] + g*m[4+i] + b*m[8+i] + (a/255.f)*m[12+i] + m[16+i];
+    float alpha = unit(out[3]);
+    if (fx->values[2].integer)
+        for (unsigned i = 0; i < 3; ++i) out[i] = unit(out[i]);
+    return (unsigned)(alpha*255 + .5f) << 24 |
+           (unsigned)(unit(out[0]*alpha)*255 + .5f) << 16 |
+           (unsigned)(unit(out[1]*alpha)*255 + .5f) << 8 |
+           (unsigned)(unit(out[2]*alpha)*255 + .5f);
+}
+
 static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
-                          unsigned linear, const Box *source, const Point *offset) {
+                          unsigned linear, const Box *source, const Point *offset, unsigned composite) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
+    if (composite && composite != 10 && composite != 11) { fail(t, UNSUPPORTED); return; }
+    Effect *matrix = NULL;
+    if (image && image->base.methods == output_methods) {
+        Effect *fx = image_effect((Surface *)image);
+        if (fx->device != t->device) { fail(t, WRONG_DOMAIN); return; }
+        if (fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
+            matrix = fx;
+            image = (Target *)fx->inputs[0];
+        }
+        if (!image || image->base.methods != bitmap_methods) {
+            GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
+            fail(t, UNSUPPORTED);
+            return;
+        }
+    }
     if (!image || image->base.methods != bitmap_methods || image->device != t->device) {
         fail(t, WRONG_DOMAIN);
         return;
@@ -161,7 +195,8 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     Rect r = bounds(t, dst);
     Matrix m = t->matrix;
     float det = m.a * m.d - m.b * m.c;
-    if (r.l >= r.r || r.t >= r.b || det == 0) return;
+    if (det == 0 || t->error) return;
+    if (composite != 10 && (r.l >= r.r || r.t >= r.b)) return;
     MappedRect map;
     Hr result = image->d3d_backend ? wxe_d3d_draw(image->surface, &map) :
         SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
@@ -173,6 +208,11 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
         return;
     }
     GFX_COUNT(GS_D2D_MAPPED);
+    // SOURCE_COPY also replaces pixels outside the source with transparent
+    // black. BOUNDED_SOURCE_COPY only replaces pixels under the source.
+    int opaque = t->format.alpha == IGNORE_ALPHA;
+    if (composite == 10)
+        solid_fill(t, t->clip[t->depth], opaque ? 0xff000000 : 0);
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
     for (int y = r.t; y < r.b; ++y) {
@@ -187,8 +227,9 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             if (!(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h)) continue;
             Pixel p = bitmap_sample(&map, image->size, ix, iy, linear);
             if (image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
+            if (matrix) p = bitmap_color_matrix(p, matrix);
             if (weight != 256) p = bitmap_lerp(0, p, weight);
-            row[x] = over(p, row[x], t->format.alpha == IGNORE_ALPHA);
+            row[x] = composite ? (opaque ? p | 0xff000000 : p) : over(p, row[x], opaque);
         }
     }
     result = end_mapping(image);
@@ -198,7 +239,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
 static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,
                         unsigned linear, const Box *source) {
     GFX_COUNT(GS_D2D_BITMAP);
-    render_bitmap(t, image, dest, opacity, linear, source, NULL);
+    render_bitmap(t, image, dest, opacity, linear, source, NULL, 0);
 }
 
 // ID2D1DeviceContext::DrawImage uses the source size in DIPs. Reuse the
@@ -215,11 +256,7 @@ static void context_draw_image(Target *t, Target *image, const Point *offset,
                   fx == &builtin[FX_SCALE] ? GS_D2D_DRAW_SCALE : GS_D2D_DRAW_OTHER_EFFECT);
     }
 #endif
-    if (composite || (image && image->base.methods != bitmap_methods)) {
-        unsupported_draw(t);
-        return;
-    }
-    render_bitmap(t, image, NULL, 1, mode, source, offset);
+    render_bitmap(t, image, NULL, 1, mode, source, offset, composite);
 }
 
 static void context_draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,
