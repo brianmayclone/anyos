@@ -12,6 +12,7 @@ API u32 GetCurrentProcessId(void);
 API u32 GetCurrentDirectoryW(u32, uint16_t *);
 API int SetCurrentDirectoryW(const uint16_t *);
 API u32 SetFilePointer(u32, int, int *, u32);
+API int SetEndOfFile(u32);
 API void OutputDebugStringA(const char *);
 API void OutputDebugStringW(const uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
@@ -1844,8 +1845,28 @@ static int file_test(void) {
         GetLastError() != 18 || !FindClose(h))
         return 56;
     h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
-    if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h) || !DeleteFileW(b))
+    if (h == ~0u || !GetFileSizeEx(h, &len) || len != 4 || !CloseHandle(h))
         return 56;
+    // FILE_APPEND_DATA without FILE_WRITE_DATA must ignore a seek before writing.
+    u32 (__stdcall *nt_write)(u32, u32, void *, void *, u32 *, const void *, u32,
+                              const int64_t *, const u32 *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtWriteFile");
+    u32 io[2] = {1, 0};
+    char content[6];
+    if (!nt_write || CreateFileW(b, 0x120114, 7, 0, 5, 0, 0) != ~0u || GetLastError() != 5)
+        return 57;
+    h = CreateFileW(b, 0x120114, 7, 0, 4, 0, 0);
+    if (h == ~0u || SetFilePointer(h, 0, 0, 0) ||
+        SetEndOfFile(h) || GetLastError() != 5 ||
+        nt_write(h, 0, NULL, NULL, io, "1", 1, NULL, NULL) || io[0] || io[1] != 1 ||
+        SetFilePointer(h, 0, 0, 0) || !WriteFile(h, "2", 1, &n, 0) || n != 1 ||
+        !CloseHandle(h)) return 57;
+    h = CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0);
+    if (h == ~0u || !GetFileSizeEx(h, &len) || len != sizeof content ||
+        !ReadFile(h, content, sizeof content, &n, 0) || n != sizeof content ||
+        !CloseHandle(h) || !DeleteFileW(b)) return 57;
+    for (unsigned i = 0; i < sizeof content; ++i)
+        if (content[i] != "test12"[i]) return 57;
     return 0;
 }
 static int format_test(void) {

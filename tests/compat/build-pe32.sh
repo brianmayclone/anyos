@@ -14,6 +14,7 @@ EXPORTS
  GetCurrentDirectoryW@8
  SetCurrentDirectoryW@4
  SetFilePointer@16
+ SetEndOfFile@4
  OutputDebugStringA@4
  OutputDebugStringW@4
  ProcessIdToSessionId@8

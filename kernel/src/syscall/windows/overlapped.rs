@@ -62,7 +62,8 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         let _guard = state.as_ref().map(|s| s.position.lock());
         if let Some(state) = state.as_ref().filter(|s| s.has_ranges()) {
             let Some(id) = files::regular_file(fd) else { return fail(6) };
-            if let Ok(pos) = crate::fs::vfs::lseek(id, 0, 1) {
+            let append = write && crate::fs::vfs::get_fd_flags(id).is_ok_and(|f| f.append);
+            if let Ok(pos) = crate::fs::vfs::lseek(id, 0, if append { 2 } else { 1 }) {
                 if sharing::ranges::denied(state, pos, len, write) {
                     return fail(33);
                 }
@@ -120,7 +121,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     if !write_user_u64(ov + 8, 0) || !write_user_u64(ov, PENDING as u64) {
         return fail(998);
     }
-    let seek = if append {
+    let seek = if append || (write && crate::fs::vfs::get_fd_flags(id).is_ok_and(|f| f.append)) {
         lseek(id, 0, 2)
     } else {
         lseek(id, offset as i64, 0)

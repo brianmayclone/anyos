@@ -128,7 +128,7 @@ impl Reservation {
         if desired & (0x8000_0000 | 1 | 0x20) != 0 {
             access |= READ;
         }
-        if desired & (GENERIC_WRITE | FILE_WRITE_DATA | 4) != 0 {
+        if desired & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 {
             access |= WRITE;
         }
         if desired & 0x10000 != 0 {

@@ -144,6 +144,9 @@ pub(super) fn set_end(handle: u64) -> Result<u64, u32> {
         return Err(6);
     }
     let id = regular_file(fd).ok_or(6u32)?;
+    if vfs::get_fd_flags(id).map_err(file_error)?.append {
+        return Err(5);
+    }
     let (_, size, pos, _) = vfs::fstat(id).map_err(file_error)?;
     if sharing::ranges::denied(&io, size.min(pos), size.abs_diff(pos), true) {
         return Err(33); // ERROR_LOCK_VIOLATION
