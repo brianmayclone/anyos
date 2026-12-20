@@ -6174,12 +6174,18 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
 /// A writer outside VFS may own the cursor, so serialize with it before
 /// flushing a buffered append. Never wait for a slot while holding VFS.
 pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, FsError> {
-    if let Some(file) = tmpfs::get(slot_id) { return file.seek(offset, whence); }
     let slot = slot_id as usize;
     let gate = SLOT_WRITERS.get(slot).ok_or(FsError::BadFd)?;
     if let Some(mut vfs) = VFS.try_lock() {
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let file = state.open_files.get_mut(slot).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
+        // A tmpfs mount anywhere in the system must not force a second
+        // global lock acquisition on every unrelated disk seek. Keep the
+        // handle alive, but release VFS before taking its position lock.
+        if let Some(handle) = file.tmpfs.clone() {
+            drop(vfs);
+            return handle.seek(offset, whence);
+        }
         if !gate.held.load(Ordering::Acquire) && file.append_buffer.is_empty() {
             return seek_locked(file, offset, whence);
         }
@@ -6189,6 +6195,11 @@ pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, F
     let mut vfs = lock_after_append(slot_id, &writer)?;
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let file = state.open_files.get_mut(slot).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
+    if let Some(handle) = file.tmpfs.clone() {
+        drop(vfs);
+        drop(writer);
+        return handle.seek(offset, whence);
+    }
     seek_locked(file, offset, whence)
 }
 

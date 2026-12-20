@@ -510,6 +510,14 @@ die unveränderte Dateiposition und die Sichtbarkeit gepufferter Schreibzugriffe
 Dateiende und nach Überschreiben einzelner Sektoren zusätzlich `readcache`
 ausführen.
 
+Für den Mischbetrieb im Gast zusätzlich `lxe run /opt/small --mixed`
+ausführen. Der Test hält in einem eigenen Mount-Namespace eine Datei auf
+tmpfs offen, während er dieselben Zugriffe auf dem Systemlaufwerk misst.
+Er prüft dabei auch einen negativen Seek relativ zum Dateiende und die
+Position nach einem abgewiesenen Seek vor den Dateianfang. Bei Erfolg
+erscheinen `MIXED_OK` und `SMALL_OK`. Die Zeiten von Reihe 0 und 3
+mit und ohne `--mixed` jeweils auf derselben VM vergleichen.
+
 Die zusätzlichen Reihen `SMALL_PAGE` wechseln zwischen den ersten beiden
 4-KiB-Seiten derselben Datei. Jede Zeile enthält Testnummer und Millisekunden
 für 500.000 Vorgänge. Die vier Reihen werden separat gemessen. Sie lassen

@@ -1,13 +1,17 @@
 // Build statically for a Linux host or an LXE guest. No disk bandwidth test.
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <sched.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <sys/mount.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "SMALL_FAIL %d\n", __LINE__); exit(1); } } while (0)
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "SMALL_FAIL %d errno=%d\n", __LINE__, errno); exit(1); } } while (0)
 
 static long ms(void) {
     struct timespec ts;
@@ -15,7 +19,29 @@ static long ms(void) {
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    // Keep an unrelated tmpfs handle open while measuring the disk cursor.
+    char mountpoint[] = "/tmp/vfs-ram-XXXXXX";
+    int ram = -1;
+    if (argc == 2 && !strcmp(argv[1], "--mixed")) {
+        pid_t child = fork();
+        CHECK(child >= 0);
+        if (child) {
+            int status;
+            CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status));
+            return WEXITSTATUS(status);
+        }
+        CHECK(!unshare(geteuid() == 0 ? CLONE_NEWNS : CLONE_NEWUSER | CLONE_NEWNS));
+        CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC, NULL));
+        CHECK(mkdtemp(mountpoint));
+        CHECK(!mount("tmpfs", mountpoint, "tmpfs", MS_NOSUID | MS_NODEV, NULL));
+        char name[64];
+        snprintf(name, sizeof name, "%s/seek", mountpoint);
+        ram = open(name, O_CREAT | O_RDWR, 0600);
+        CHECK(ram >= 0 && write(ram, "abc", 3) == 3);
+        CHECK(lseek(ram, -2, SEEK_END) == 1);
+        CHECK(lseek(ram, -2, SEEK_CUR) == -1);
+    }
     unsigned char src[8192], dst[4096];
     char path[] = "/tmp/vfs-small-XXXXXX";
     int writer = mkstemp(path);
@@ -72,5 +98,12 @@ int main(void) {
         }
     }
     CHECK(close(fd) == 0 && unlink(path) == 0);
+    if (ram >= 0) {
+        char c;
+        CHECK(lseek(ram, 0, SEEK_CUR) == 1);
+        CHECK(read(ram, &c, 1) == 1 && c == 'b');
+        CHECK(!close(ram) && !umount(mountpoint) && !rmdir(mountpoint));
+        puts("MIXED_OK");
+    }
     puts("SMALL_OK");
 }
