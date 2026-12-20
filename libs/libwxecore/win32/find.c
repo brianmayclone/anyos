@@ -105,6 +105,14 @@ enum { PATH_CAP = 4096, BLOCK = 65536 };
 DISPATCH_IMPORT u32 __stdcall GetModuleFileNameW(uintptr_t, u16 *, u32);
 DISPATCH_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
 
+int WIN(PathFileExistsW, 4) PathFileExistsW(const u16 *path) {
+    return path && *path && GetFileAttributesW(path) != UINT32_MAX;
+}
+int WIN(PathIsDirectoryW, 4) PathIsDirectoryW(const u16 *path) {
+    u32 attrs = path && *path ? GetFileAttributesW(path) : UINT32_MAX;
+    return attrs != UINT32_MAX && (attrs & 0x10);
+}
+
 typedef struct {
     u16 directory[PATH_CAP], candidate[PATH_CAP], full[PATH_CAP];
     const u16 *name, *extension;

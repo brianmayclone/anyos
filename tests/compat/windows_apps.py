@@ -40,7 +40,7 @@ def build_probe(work, dest):
     imports = {
         "kernel32": ("GetCommandLineW GetStdHandle WriteFile ReadFile CreateFileW "
                      "GetFileSize CloseHandle SetEndOfFile WideCharToMultiByte MultiByteToWideChar "
-                     "ExitProcess"),
+                     "LoadLibraryA GetProcAddress ExitProcess"),
         "ucrtbase": "__p___argc __p___argv __p___wargv",
         "ntdll": "NtCreateFile",
     }
