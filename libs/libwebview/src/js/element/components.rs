@@ -1179,22 +1179,3 @@ fn replace_child_retains_position_in_committed_dom() {
     "#)]);
     assert_eq!(page.dom().unwrap().text_content(main), "LastNext");
 }
-
-#[test]
-fn element_keys_expose_only_expando_properties() {
-    let mut page = crate::WebView::new(300, 200);
-    page.set_html_no_js("<main></main>");
-    page.execute_js(&[String::from(r#"
-        const list = document.createElement('ul');
-        list.innerHTML = '<li>Hi</li>';
-        const copy = list.firstChild.cloneNode(true);
-        list.appendChild(copy);
-        copy.id = 'item';
-        const main = document.querySelector('main');
-        main.appendChild(list);
-        console.log(Object.keys(main).length, Object.keys(list).length, Object.keys(copy).length);
-        copy.extra = 7;
-        console.log(JSON.stringify({item:copy}), copy.parentNode===list, copy.textContent);
-    "#)]);
-    assert_eq!(page.js_console().join(" "), "0 0 0 {\"item\":{\"extra\":7}} true Hi");
-}

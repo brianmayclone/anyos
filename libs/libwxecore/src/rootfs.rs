@@ -1195,6 +1195,7 @@ shell32.dll!SHCreateDirectory=forward:wxegdi.dll!SHCreateDirectory
 shell32.dll!IsUserAnAdmin=forward:wxegdi.dll!IsUserAnAdmin
 shell32.dll!SHGetKnownFolderPath=forward:wxegdi.dll!SHGetKnownFolderPath
 shell32.dll!SHGetKnownFolderIDList=forward:wxegdi.dll!SHGetKnownFolderIDList
+shell32.dll!SHGetFileInfoW=forward:wxegdi.dll!SHGetFileInfoW
 shell32.dll!ShellExecuteExW=forward:wxegdi.dll!ShellExecuteExW
 shell32.dll!ShellExecuteExA=forward:wxegdi.dll!ShellExecuteExA
 shell32.dll!ShellExecuteA=forward:wxegdi.dll!ShellExecuteA

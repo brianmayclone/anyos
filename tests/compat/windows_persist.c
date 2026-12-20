@@ -445,6 +445,14 @@ static U test_items(void) {
     if (!known_list || known_list(windows, 0, 1, &list) != 0x80070057 || list ||
         known_list(windows, 0, 0, &list) || !list || !SHGetPathFromIDListW(list, text))
         return 137;
+    struct { uintptr_t icon; U index, attrs; uint16_t name[260], type[80]; } info;
+    uintptr_t (*file_info)(const uint16_t *, U, void *, U, U) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetFileInfoW");
+    if (!file_info || file_info(list, 0, &info, sizeof info - 1, 0xe08) ||
+        !file_info(list, 0, &info, sizeof info, 0xe08) ||
+        (info.attrs & 0x60000000) != 0x60000000 || info.name[0] != 'W' ||
+        info.name[7] || !info.type[0] || !file_info(path, 0, &info, sizeof info, 0x200) ||
+        info.name[0] != 'k' || info.name[12]) return 139;
     for (U i = 0; i < sizeof L"C:\\Windows" / 2; ++i)
         if (text[i] != L"C:\\Windows"[i]) return 138;
     ILFree(list);
