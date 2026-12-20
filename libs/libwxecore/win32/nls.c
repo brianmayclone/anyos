@@ -522,6 +522,13 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     case 0x5a:
         text = n == 1 ? L"IV" : n == 3 ? L"" : name + 3;
         break;
+    case 0x70: { // LOCALE_IREADINGLAYOUT
+        // Chinese, Japanese and Korean also support vertical lines in
+        // right-to-left columns. Other locales in the table read LTR.
+        unsigned language = id & 0x3ff;
+        value = language == 4 || language == 0x11 || language == 0x12 ? 2 : 0;
+        break;
+    }
     case 0x71:
         value = n == 3;
         break;

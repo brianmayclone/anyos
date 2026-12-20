@@ -116,6 +116,15 @@ static void test_locale(void) {
         !GetUserPreferredUILanguages(8, &count, units, &size) || units[5] || units[6] ||
         GetLocaleInfoEx(L"de-DE", 0x20000001, (Unit *)&number, 2) != 2 || number != 0x407)
         ExitProcess(198);
+    number = ~0u;
+    if (GetLocaleInfoEx(L"en-US", 0x20000070, NULL, 0) != 2 ||
+        GetLocaleInfoEx(L"en-US", 0x20000070, (Unit *)&number, 1) || GetLastError() != 122 ||
+        number != ~0u || GetLocaleInfoEx(L"en-US", 0x20000070, (Unit *)&number, 2) != 2 || number ||
+        GetLocaleInfoEx(L"de-DE", 0x70, units, 2) != 2 || units[0] != '0' || units[1] ||
+        GetLocaleInfoEx(L"ja-JP", 0x20000070, (Unit *)&number, 2) != 2 || number != 2 ||
+        GetLocaleInfoEx(L"zh-TW", 0x70, units, 2) != 2 || units[0] != '2' || units[1] ||
+        GetLocaleInfoEx(L"zz-ZZ", 0x70, units, 2) || GetLastError() != 87)
+        ExitProcess(3170);
     units[4] = 0xcafe;
     if (!GetStringTypeA(0x407, 1, "A3 \xdf", 4, units) || !(units[0] & 1) || !(units[1] & 4) ||
         !(units[2] & 8) || !(units[3] & 2) || units[4] != 0xcafe ||

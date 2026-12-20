@@ -1772,7 +1772,9 @@ static int profile_test(void) {
            p == 1 && sys == info[4] && SetProcessAffinityMask(~0u, sys) &&
            GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
            buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
-           value == 0x407 && !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&
+           value == 0x407 && GetLocaleInfoEx(L"en-US", 0x20000070, (uint16_t *)&value, 2) == 2 &&
+           !value && GetLocaleInfoEx(L"de-DE", 0x70, buf, 2) == 2 && buf[0] == '0' && !buf[1] &&
+           !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&
            strncat_s(str, sizeof str, "3456", ~0u) == 80 && str[4] == '5' && !str[5] &&
            strncat_s(str, sizeof str, "6", 1) == 34 && !*str;
 }
