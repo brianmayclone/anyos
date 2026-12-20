@@ -2,7 +2,7 @@
 //! No process can choose its aperture offset, device ID or context ID.
 use super::*;
 
-const SLOT: u64 = 16 << 20;
+use super::aperture::Aperture;
 #[derive(Default)]
 pub(crate) struct Transport {
     pub(crate) bytes: u64,
@@ -11,8 +11,7 @@ pub(crate) struct Transport {
 }
 struct Client {
     owner: u64,
-    slot: u32,
-    used: u64,
+    aperture: Aperture,
     quarantine: bool,
     blobs: Vec<Blob>,
     rings: Vec<(u64, u32)>,
@@ -32,7 +31,7 @@ impl VirtioGpu {
         memory: u64,
         export: Option<bool>,
     ) -> Option<(u64, u32)> {
-        if size == 0 || size > 4 << 20 {
+        if size == 0 || size > 64 << 20 || (memory == 0 && size > 4 << 20) {
             return None;
         }
         let size = (size as u64 + 4095) & !4095;
@@ -42,28 +41,23 @@ impl VirtioGpu {
         let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
         let pool = &mut self.venus_transport;
         if !pool.clients.iter().any(|c| c.owner == owner) {
-            let slot = (1..32)
-                .find(|i| pool.busy & (1 << i) == 0 && (*i as u64 + 1) * SLOT <= pool.bytes)?;
-            pool.busy |= 1 << slot;
             pool.clients.push(Client {
                 owner,
-                slot,
-                used: 0,
+                aperture: Aperture::default(),
                 quarantine: false,
                 blobs: Vec::new(),
                 rings: Vec::new(),
             });
         }
         let client = pool.clients.iter_mut().find(|c| c.owner == owner)?;
-        if client.blobs.len() >= 64 || client.used + size > SLOT {
+        if client.blobs.len() >= 256 {
             return None;
         }
-        let offset = SLOT * client.slot as u64 + client.used;
+        let offset = client.aperture.reserve(&mut pool.busy, pool.bytes, size)?;
         let phys = start.checked_add(offset)?;
         phys.checked_add(size)?;
         let id = self.next_resource_id;
         self.next_resource_id = id.checked_add(1)?;
-        client.used += size;
         if self.send_ctrl_cmd(bytes(&[
             CREATE_BLOB,
             0,
@@ -147,7 +141,7 @@ impl VirtioGpu {
             ok &= self.cmd_resource_unref(id);
         }
         if ok && !c.quarantine {
-            self.venus_transport.busy &= !(1 << c.slot);
+            c.aperture.release(&mut self.venus_transport.busy);
         }
     }
     pub(in super::super) fn venus_submit(&mut self, w: &[u32]) -> bool {

@@ -1867,7 +1867,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     }
     if nr == VENUS_EXPORT {
         let (memory, bytes) = (regs.r10, regs.rdx);
-        if memory == 0 || !(1..=4 << 20).contains(&bytes) || regs.r8 > 1 {
+        if memory == 0 || !(1..=64 << 20).contains(&bytes) || regs.r8 > 1 {
             return 0;
         }
         let Some((address, resource)) =

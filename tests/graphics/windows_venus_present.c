@@ -152,8 +152,9 @@ void mainCRTStartup(void) {
     } while (0)
     VkPhysicalDeviceMemoryProperties mem;
     VK(GetPhysicalDeviceMemoryProperties)(list[0], &mem);
+    const unsigned words = (32u << 20) / sizeof(unsigned);
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                             .size = 4096,
+                             .size = words * sizeof(unsigned),
                              .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
 #ifdef TEST_EXTERNAL_MEMORY
     VkPhysicalDeviceExternalBufferInfo search = {
@@ -197,7 +198,7 @@ void mainCRTStartup(void) {
     CHECK(BindBufferMemory, dev, buf, memory, 0);
     void *ptr = NULL;
     CHECK(MapMemory, dev, memory, 0, req.size, 0, &ptr);
-    for (int j = 0; j < 1024; ++j)
+    for (unsigned j = 0; j < words; ++j)
         ((volatile unsigned *)ptr)[j] = 0x1234;
 #ifdef TEST_EXTERNAL_MEMORY
     VkMemoryGetWin32HandleInfoKHR info = {.sType =
@@ -299,7 +300,7 @@ void mainCRTStartup(void) {
     CHECK(AllocateCommandBuffers, dev, &alloc, &cb);
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     CHECK(BeginCommandBuffer, cb, &begin);
-    VK(CmdFillBuffer)(cb, buf, 0, 4096, 0x56ca002a);
+    VK(CmdFillBuffer)(cb, buf, 0, bi.size, 0x56ca002a);
     VkMemoryBarrier mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                           .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                           .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
@@ -320,10 +321,10 @@ void mainCRTStartup(void) {
     logcode("PROBE two-way sync ", 1);
 #endif
     CHECK(QueueWaitIdle, q);
-    for (int j = 0; j < 1024; ++j)
+    for (unsigned j = 0; j < words; ++j)
         if (((volatile unsigned *)ptr)[j] != 0x56ca002a)
             ExitProcess(19);
-    logcode("PROBE verified ", 1024);
+    logcode("PROBE verified ", words);
 #ifdef TEST_EXTERNAL_MEMORY
     VK(DestroyCommandPool)(dev, pool, NULL);
     VK(DestroyBuffer)(dev, buf, NULL);

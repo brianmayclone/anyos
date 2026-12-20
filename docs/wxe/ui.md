@@ -269,7 +269,11 @@ After `WxeVenusOpen`, a Win64 ICD can request HOST3D command and reply
 storage with `void *WxeVenusMap(unsigned bytes, unsigned *resource)`.
 The call returns a process-local non-executable pointer and a resource ID.
 Failure returns null. A mapping requires 1 byte to 4 MiB. Sizes round up to
-4 KiB and each process can use at most 64 resources totalling 16 MiB. The
+4 KiB. Each process can own at most 256 resources in up to sixteen
+16 MiB slots. The driver packs smaller allocations into unused tails and
+requires a contiguous run for larger ones. The first slot is reserved
+for kernel diagnostics. A fragmented or smaller aperture can reject a
+request before the process limit. The
 kernel retains these mappings until process teardown to prevent a live
 pointer from referring to a different process's allocation.
 
@@ -299,7 +303,8 @@ control without the render server but with Venus enabled use
 
 `void *WxeVenusMemory(unsigned bytes, unsigned *resource, uint64_t memory)`
 requests a HOST3D mapping for a nonzero Venus device-memory object ID in
-the caller's renderer context. The same allocation limits apply. A
+the caller's renderer context. A device-memory allocation can use up to
+64 MiB. The separate 4 MiB limit still applies to command storage. A
 device-memory mapping cannot serve as command ring storage. The Mesa
 backend maps only host-coherent allocations and disables asynchronous
 allocation so the renderer has created the object before the mapping.
@@ -318,9 +323,9 @@ license alongside the output files in a private guest directory,
 for example `C:\game`. The loader was tested with LunarG 1.4.370.0.
 Run `wxe run c:/game/present.exe` after WXE setup. The probe selects the
 sibling manifest via process-local `VK_DRIVER_FILES`. Check the adapter ID
-and device type separately, then look for `PROBE verified 00000400` and
+and device type separately, then look for `PROBE verified 00800000` and
 eight successful queue presentations followed by exit zero. The test
-compares 1,024 mapped words after a GPU buffer fill and alternates orange
+compares 8,388,608 mapped words after a GPU buffer fill and alternates orange
 and blue window clears at two-second intervals. Capture two successive
 desktop frames to verify the colors actually change.
 
@@ -335,7 +340,7 @@ on a renderer with DMA-BUF import and export. Two logical devices in one
 instance exchange an unnamed `OPAQUE_WIN32` allocation. The Windows handle
 is duplicated, the original is closed, and the receiving device imports
 the duplicate. The test closes that handle before submitting a GPU fill
-through the receiving device and checking all 1,024 words through the
+through the receiving device and checking all 8,388,608 words through the
 exporter's mapping. It also checks size, handle type and closed handles.
 
 `WxeVenusExport(memory, bytes, mapped)` creates a process-local,

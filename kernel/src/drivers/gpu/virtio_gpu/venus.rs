@@ -237,5 +237,6 @@ impl Probe {
 
 mod queue;
 
+mod aperture;
 mod transport;
 pub(super) use transport::Transport;
