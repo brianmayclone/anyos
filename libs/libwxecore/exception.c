@@ -134,10 +134,9 @@ static __declspec(noreturn) void fatal_record(U32 status, const Record *record, 
     duplicate(text, prefix, n);
     for (unsigned i = 0; i < 8; ++i)
         text[n++] = "0123456789abcdef"[(status >> (28 - i * 4)) & 15];
-    if (status == CXX && stage) {
-        static const char tag[] = " C++ stage ";
-        duplicate(text + n, tag, sizeof tag - 1);
-        n += sizeof tag - 1;
+    if (stage && (status == CXX || status == 0x21474343u)) {
+        const char *tag = status == CXX ? " C++ stage " : " GCC stage ";
+        while (*tag) text[n++] = *tag++;
         for (unsigned i = 0; i < 24 && stage[i]; ++i)
             text[n++] = stage[i];
     }
