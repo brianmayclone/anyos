@@ -504,16 +504,6 @@ pub fn promise_reject(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     make_promise(vm, "rejected", value)
 }
 
-fn promise_state(value: &JsValue) -> Option<(String, JsValue)> {
-    if let JsValue::Object(obj) = value {
-        let o = obj.borrow();
-        if o.internal_tag.as_deref() == Some("__promise__") {
-            return Some((o.get("__state").to_js_string(), o.get("__value")));
-        }
-    }
-    None
-}
-
 fn state_number(state: &JsValue, key: &str) -> usize {
     state.get_property(key).to_number().max(0.0) as usize
 }
@@ -526,56 +516,51 @@ fn state_bool(state: &JsValue, key: &str) -> bool {
     matches!(state.get_property(key), JsValue::Bool(true))
 }
 
-fn promise_all_fulfill_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let state = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let index = args.get(1).map(|v| v.to_number() as usize).unwrap_or(0);
-    let value = args.get(2).cloned().unwrap_or(JsValue::Undefined);
-    if state_bool(&state, "settled") {
+fn reject_all(vm: &mut Vm, target: &JsValue, errors: JsValue) {
+    let err = vm.make_error("All promises were rejected");
+    err.set_property("name".into(), JsValue::String("AggregateError".into()));
+    err.set_property("errors".into(), errors);
+    settle_promise(vm, target, "rejected", &err);
+}
+
+/// Each input contributes at most one reaction. A value that was already
+/// settled when the combinator was called still takes a microtask turn.
+fn combinator_reaction(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [state, JsValue::Number(index), JsValue::Bool(fulfilled), value, ..] = args else {
+        return JsValue::Undefined;
+    };
+    if state_bool(state, "settled") {
         return JsValue::Undefined;
     }
-    if let JsValue::Array(values) = state.get_property("values") {
-        values.borrow_mut().set(index, value);
+    let target = state.get_property("target");
+    let any = state_bool(state, "any");
+    let entry = if state_bool(state, "allSettled") {
+        let entry = JsValue::new_object();
+        let (status, field) = if *fulfilled { ("fulfilled", "value") } else { ("rejected", "reason") };
+        entry.set_property("status".into(), JsValue::String(status.into()));
+        entry.set_property(field.into(), value.clone());
+        entry
+    } else if state_bool(state, "race") || (any && *fulfilled) || (!any && !*fulfilled) {
+        // Race forwards either outcome, any the first fulfillment, all the first rejection.
+        state.set_property("settled".into(), JsValue::Bool(true));
+        settle_promise(vm, &target, if *fulfilled { "fulfilled" } else { "rejected" }, value);
+        return JsValue::Undefined;
+    } else {
+        value.clone()
+    };
+    let values = state.get_property("values");
+    if let JsValue::Array(results) = &values {
+        results.borrow_mut().set(*index as usize, entry);
     }
-    let remaining = state_number(&state, "remaining").saturating_sub(1);
-    set_state_number(&state, "remaining", remaining);
+    let remaining = state_number(state, "remaining").saturating_sub(1);
+    set_state_number(state, "remaining", remaining);
     if remaining == 0 {
-        state.set_property(String::from("settled"), JsValue::Bool(true));
-        let target = state.get_property("target");
-        let values = state.get_property("values");
-        settle_promise(vm, &target, "fulfilled", &values);
-    }
-    JsValue::Undefined
-}
-
-fn promise_all_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let state = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let reason = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if !state_bool(&state, "settled") {
-        state.set_property(String::from("settled"), JsValue::Bool(true));
-        let target = state.get_property("target");
-        settle_promise(vm, &target, "rejected", &reason);
-    }
-    JsValue::Undefined
-}
-
-fn promise_race_fulfill_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let state = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if !state_bool(&state, "settled") {
-        state.set_property(String::from("settled"), JsValue::Bool(true));
-        let target = state.get_property("target");
-        settle_promise(vm, &target, "fulfilled", &value);
-    }
-    JsValue::Undefined
-}
-
-fn promise_race_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let state = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let reason = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if !state_bool(&state, "settled") {
-        state.set_property(String::from("settled"), JsValue::Bool(true));
-        let target = state.get_property("target");
-        settle_promise(vm, &target, "rejected", &reason);
+        state.set_property("settled".into(), JsValue::Bool(true));
+        if any {
+            reject_all(vm, &target, values);
+        } else {
+            settle_promise(vm, &target, "fulfilled", &values);
+        }
     }
     JsValue::Undefined
 }
@@ -620,163 +605,54 @@ fn collect_iterable_values(vm: &mut Vm, iterable: &JsValue) -> Result<Vec<JsValu
     Err(vm.make_range_error("Promise iterable produced too many values"))
 }
 
-pub fn promise_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+fn combine(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let promises = match collect_iterable_values(vm, &iterable) {
-        Ok(promises) => promises,
+    let inputs = match collect_iterable_values(vm, &iterable) {
+        Ok(inputs) => inputs,
         Err(exc) => return make_rejected_promise(exc),
     };
 
     let target = make_pending_promise(vm);
-    if promises.is_empty() {
-        settle_promise(vm, &target, "fulfilled", &JsValue::new_array(Vec::new()));
+    let values = JsValue::new_array(Vec::new());
+    if inputs.is_empty() {
+        match kind {
+            "any" => reject_all(vm, &target, values),
+            "race" => {}
+            _ => settle_promise(vm, &target, "fulfilled", &values),
+        }
         return target;
     }
-
     let state = JsValue::new_object();
-    state.set_property(String::from("target"), target.clone());
-    state.set_property(String::from("values"), JsValue::new_array(Vec::new()));
-    state.set_property(
-        String::from("remaining"),
-        JsValue::Number(promises.len() as f64),
-    );
-    state.set_property(String::from("settled"), JsValue::Bool(false));
-
-    for (i, p) in promises.into_iter().enumerate() {
-        let normalized = promise_resolve(vm, &[p]);
-        let on_fulfilled = make_bound_native(
-            "__promise_all_fulfill__",
-            promise_all_fulfill_runner,
-            vec![state.clone(), JsValue::Number(i as f64)],
+    state.set_property(kind.into(), JsValue::Bool(true));
+    state.set_property("target".into(), target.clone());
+    state.set_property("values".into(), values);
+    set_state_number(&state, "remaining", inputs.len());
+    for (i, input) in inputs.into_iter().enumerate() {
+        let normalized = promise_resolve(vm, &[input]);
+        let reaction = |fulfilled| make_bound_native(
+            "__promise_combinator__",
+            combinator_reaction,
+            vec![state.clone(), JsValue::Number(i as f64), JsValue::Bool(fulfilled)],
         );
-        let on_rejected = make_bound_native(
-            "__promise_all_reject__",
-            promise_all_reject_runner,
-            vec![state.clone()],
-        );
-        attach_then(vm, &normalized, on_fulfilled, on_rejected);
+        attach_then(vm, &normalized, reaction(true), reaction(false));
     }
-
     target
+}
+
+pub fn promise_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    combine(vm, args, "all")
 }
 
 pub fn promise_all_settled(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let promises = match collect_iterable_values(vm, &iterable) {
-        Ok(promises) => promises,
-        Err(exc) => return make_rejected_promise(exc),
-    };
-
-    let mut results = Vec::with_capacity(promises.len());
-    for p in &promises {
-        let entry = JsValue::new_object();
-        if let JsValue::Object(obj) = p {
-            let o = obj.borrow();
-            if o.internal_tag.as_deref() == Some("__promise__") {
-                let state = o.get("__state").to_js_string();
-                entry.set_property(String::from("status"), JsValue::String(state.clone()));
-                if state == "fulfilled" {
-                    entry.set_property(String::from("value"), o.get("__value"));
-                } else {
-                    entry.set_property(String::from("reason"), o.get("__value"));
-                }
-                results.push(entry);
-                continue;
-            }
-        }
-        entry.set_property(
-            String::from("status"),
-            JsValue::String(String::from("fulfilled")),
-        );
-        entry.set_property(String::from("value"), p.clone());
-        results.push(entry);
-    }
-    promise_resolve(vm, &[JsValue::new_array(results)])
+    combine(vm, args, "allSettled")
 }
 
 pub fn promise_race(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let promises = match collect_iterable_values(vm, &iterable) {
-        Ok(promises) => promises,
-        Err(exc) => return make_rejected_promise(exc),
-    };
-    let target = make_pending_promise(vm);
-    let state = JsValue::new_object();
-    state.set_property(String::from("target"), target.clone());
-    state.set_property(String::from("settled"), JsValue::Bool(false));
-
-    for p in promises {
-        let normalized = promise_resolve(vm, &[p]);
-        if let Some((promise_state, value)) = promise_state(&normalized) {
-            if promise_state == "fulfilled" {
-                settle_promise(vm, &target, "fulfilled", &value);
-                return target;
-            }
-            if promise_state == "rejected" {
-                settle_promise(vm, &target, "rejected", &value);
-                return target;
-            }
-        }
-        let on_fulfilled = make_bound_native(
-            "__promise_race_fulfill__",
-            promise_race_fulfill_runner,
-            vec![state.clone()],
-        );
-        let on_rejected = make_bound_native(
-            "__promise_race_reject__",
-            promise_race_reject_runner,
-            vec![state.clone()],
-        );
-        attach_then(vm, &normalized, on_fulfilled, on_rejected);
-    }
-    target
+    combine(vm, args, "race")
 }
 
-/// `Promise.any(iterable)` — resolves with the first fulfilled value.
-///
-/// If all promises are rejected, rejects with an `AggregateError` containing
-/// all rejection reasons (ES2021 §27.2.4.1).
 pub fn promise_any(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let promises = match collect_iterable_values(vm, &iterable) {
-        Ok(promises) => promises,
-        Err(exc) => return make_rejected_promise(exc),
-    };
-    let mut errors: Vec<JsValue> = Vec::new();
-    for p in &promises {
-        if let JsValue::Object(obj) = p {
-            let o = obj.borrow();
-            if o.internal_tag.as_deref() == Some("__promise__") {
-                let state = o.get("__state").to_js_string();
-                if state == "fulfilled" {
-                    let val = o.get("__value");
-                    drop(o);
-                    return promise_resolve(vm, &[val]);
-                } else if state == "rejected" {
-                    let val = o.get("__value");
-                    errors.push(val);
-                }
-                continue;
-            }
-        }
-        // Non-promise values: treat as fulfilled.
-        return promise_resolve(vm, &[p.clone()]);
-    }
-    // All rejected — create AggregateError.
-    let err = JsValue::new_object();
-    err.set_property(
-        alloc::string::String::from("name"),
-        JsValue::String(alloc::string::String::from("AggregateError")),
-    );
-    err.set_property(
-        alloc::string::String::from("message"),
-        JsValue::String(alloc::string::String::from("All promises were rejected")),
-    );
-    err.set_property(
-        alloc::string::String::from("errors"),
-        JsValue::new_array(errors),
-    );
-    promise_reject(vm, &[err])
+    combine(vm, args, "any")
 }
 
 // ═══════════════════════════════════════════════════════════

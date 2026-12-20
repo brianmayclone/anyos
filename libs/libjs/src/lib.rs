@@ -1341,6 +1341,29 @@ mod tests {
     }
 
     #[test]
+    fn promise_combinators_wait_for_reactions_and_keep_input_order() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var trace = [], resolve, reject;
+            const later = new Promise(r => resolve = r);
+            const failure = new Promise((_, r) => reject = r);
+            Promise.any([failure, Promise.reject("second")])
+                .catch(e => trace.push(e.name + ":" + e.errors.join(",")));
+            Promise.any([later, Promise.reject("no")])
+                .then(v => trace.push("any:" + v), () => trace.push("failed"));
+            Promise.allSettled([later, failure, {then(r){r("ok")}}])
+                .then(a => trace.push(a.map(x => x.status + ":" + (x.reason || x.value)).join(",")));
+            Promise.race([Promise.resolve("race")]).then(v => trace.push(v));
+            Promise.resolve().then(() => { trace.push("job"); reject("first"); resolve("late"); });
+            Promise.allSettled([]).then(a => trace.push(a.length));
+            Promise.any([]).catch(e => trace.push("empty:" + e.errors.length));
+            Promise.race([]).then(() => trace.push("bad"));
+        "#);
+        assert_eq!(engine.eval("trace.join('|')").to_js_string(),
+                   "job|0|empty:0|race|AggregateError:first,second|any:late|fulfilled:late,rejected:first,fulfilled:ok");
+    }
+
+    #[test]
     fn omitted_promise_handlers_take_a_reaction_job() {
         let mut engine = JsEngine::new();
         engine.eval(r#"
