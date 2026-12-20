@@ -86,6 +86,52 @@ static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
     return index;
 }
 
+#ifdef _WIN64
+// IMessageFilter belongs to one STA. Direct calls within that apartment
+// do not need dispatch arbitration. WXE has no remote COM transport.
+typedef struct {
+    void *query;
+    uint32_t (*add_ref)(void *);
+    uint32_t (*release)(void *);
+} FilterMethods;
+typedef struct { const FilterMethods *methods; } MessageFilter;
+static uint32_t filter_slot = UINT32_MAX;
+
+static void drop_filter(void *value) {
+    MessageFilter *filter = value;
+    if (filter)
+        filter->methods->release(filter);
+}
+
+uint32_t WIN(CoRegisterMessageFilter, 8)
+CoRegisterMessageFilter(MessageFilter *filter, MessageFilter **previous) {
+    if (previous)
+        *previous = NULL;
+    uint32_t apartment = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
+    if (apartment == UINT32_MAX)
+        return 1;
+    uintptr_t state = (uintptr_t)FlsGetValue(apartment);
+    if (!state || (state & 3) == MTA)
+        return 1;
+    uint32_t index = reserve_slot(&filter_slot, drop_filter);
+    if (index == UINT32_MAX)
+        return 1;
+    if (filter)
+        filter->methods->add_ref(filter);
+    MessageFilter *old = FlsGetValue(index);
+    if (!FlsSetValue(index, filter)) {
+        drop_filter(filter);
+        return 1;
+    }
+    // Transfer the old registration reference to the caller, if requested.
+    if (previous)
+        *previous = old;
+    else
+        drop_filter(old);
+    return 0;
+}
+#endif
+
 // Only the owning thread changes its nesting depth. Other threads may
 // inspect the ID to distinguish disabled cancellation from an idle caller.
 typedef struct {
@@ -257,6 +303,14 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
     if (state >= 2 * REF) {
         FlsSetValue(index, (void *)(state - REF));
     } else if (FlsSetValue(index, NULL)) {
+#ifdef _WIN64
+        uint32_t filters = __atomic_load_n(&filter_slot, __ATOMIC_ACQUIRE);
+        if (filters != UINT32_MAX) {
+            MessageFilter *filter = FlsGetValue(filters);
+            if (filter && FlsSetValue(filters, NULL))
+                drop_filter(filter);
+        }
+#endif
         uint32_t ole = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
         if (ole != UINT32_MAX)
             FlsSetValue(ole, NULL);

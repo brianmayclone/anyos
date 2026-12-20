@@ -447,7 +447,34 @@ static U test_mta(void) {
     return 0;
 }
 
+#ifdef _WIN64
+static U test_filter(void) {
+    U (API *set_filter)(void *, void **) =
+        GetProcAddress(GetModuleHandleA("ole32.dll"), "CoRegisterMessageFilter");
+    if (!set_filter) return 111;
+    refs = 1;
+    void *old = &persist;
+    if (CoInitializeEx(NULL, 0) || set_filter(&persist, &old) != 1 || old || refs != 1)
+        return 112;
+    CoUninitialize();
+    if (CoInitializeEx(NULL, 2) || set_filter(&persist, &old) || old || refs != 2)
+        return 113;
+    if (set_filter(&factory, &old) || old != &persist || refs != 3 || release(old) != 2)
+        return 114;
+    if (set_filter(NULL, NULL) || refs != 1 || set_filter(&persist, NULL)) return 115;
+    if (CoInitializeEx(NULL, 2) != 1) return 116;
+    CoUninitialize();
+    if (refs != 2) return 117;
+    CoUninitialize();
+    return refs == 1 ? 0 : 118;
+}
+#endif
+
 static U test(void) {
+#ifdef _WIN64
+    U filter = test_filter();
+    if (filter) return filter;
+#endif
     U mta = test_mta();
     if (mta) return mta;
     U cookie;
