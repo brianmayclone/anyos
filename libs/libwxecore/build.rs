@@ -148,7 +148,7 @@ fn build_graphics() {
     for (dll, names) in [
         (
             "kernel32",
-            "DuplicateHandle GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
+            "DuplicateHandle GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeExpandProfileEnvironment WxeRandomStrong WxeCpuAffinity WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxePollIdle WxePollChild WxeMsiStart WxePipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
         ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem GetFocus SetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow ShowWindow WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets IsProcessDPIAware GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeWindowIcon WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb"),
@@ -382,6 +382,20 @@ fn build_graphics() {
         }
         assert!(dll.status().expect("linking WXE runtime library").success());
     }
+    // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
+    // socket table when an application mixes both generations of Winsock.
+    println!("cargo:rerun-if-changed=wsock32.def");
+    let def = std::fs::canonicalize("wsock32.def").unwrap();
+    let status = Command::new(&linker)
+        .current_dir(&dir)
+        .args([
+            "/dll", "/noentry", "/nodefaultlib", "/machine:x64", "/timestamp:0",
+            "/base:0x238000000", "/out:wsock32.dll", "ws2_32.lib",
+            &format!("/def:{}", def.display()),
+        ])
+        .status()
+        .expect("linking wsock32.dll");
+    assert!(status.success());
     assert!(link.status().expect("linking wxegdi.dll").success());
 }
 

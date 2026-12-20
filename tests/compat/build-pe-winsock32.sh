@@ -36,11 +36,22 @@ DEF
 machine=i386
 target=i686
 link=x86
-if [[ ${2:-} == x64 ]]; then
+extra=()
+if [[ ${2:-} == x64 || ${2:-} == x64-legacy ]]; then
     machine=i386:x86-64
     target=x86_64
     link=x64
     sed -i -E 's/([[:alnum:]_])@[0-9]+/\1/g' "$work"/*.def
+fi
+if [[ ${2:-} == x64-legacy ]]; then
+    # Open via WS2_32, use legacy sockets and clean up via WSOCK32.
+    # Split the v2-only APIs out of the original import library.
+    v2='^ (WSAStartup|WSASocketA|WSASocketW|WSAIoctl|getaddrinfo|freeaddrinfo)( |$)'
+    { head -2 "$work/ws.def"; grep -E "$v2" "$work/ws.def"; } >"$work/v2.def"
+    grep -Ev "$v2" "$work/ws.def" | sed 's/WS2_32.dll/WSOCK32.dll/' >"$work/legacy.def"
+    mv "$work/legacy.def" "$work/ws.def"
+    llvm-dlltool -m "$machine" -d "$work/v2.def" -l "$work/v2.lib"
+    extra+=("$work/v2.lib")
 fi
 for dll in kernel32 ws; do
     llvm-dlltool -m "$machine" -k -d "$work/$dll.def" -l "$work/$dll.lib"
@@ -48,4 +59,4 @@ done
 clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_winsock32.c" -o "$work/net.obj"
 lld-link /machine:"$link" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
-    "$work/net.obj" "$work/kernel32.lib" "$work/ws.lib"
+    "$work/net.obj" "$work/kernel32.lib" "$work/ws.lib" "${extra[@]}"

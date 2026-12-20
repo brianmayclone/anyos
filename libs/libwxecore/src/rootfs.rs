@@ -107,6 +107,7 @@ api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
 ncrypt.dll
+wsock32.dll
 ";
 
 const DLL_ROUTES: &str = "\
@@ -2884,6 +2885,7 @@ const BASE_DLLS: &[&str] = &[
     "psapi.dll",
     "hid.dll",
     "ncrypt.dll",
+    "wsock32.dll",
 ];
 
 /// Starting a second program must leave installed DLLs alone. Check the
@@ -3115,6 +3117,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             include_bytes!(concat!(env!("OUT_DIR"), "/winmm.dll")).to_vec()
         } else if *dll == "wldap32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/wldap32.dll")).to_vec()
+        } else if *dll == "wsock32.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/wsock32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()
         } else if *dll == "msi.dll" {
