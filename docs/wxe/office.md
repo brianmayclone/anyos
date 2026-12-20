@@ -20,8 +20,15 @@ presentation. Outlook stops during [MAPI initialization](https://github.com/bria
 The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
 starts logging and initializes COM. With offline package metadata, it reaches
 [ApplicationData](https://github.com/brianmayclone/anyos/issues/1553) and
-[PropertyValue](https://github.com/brianmayclone/anyos/issues/1552). No Teams
-window has appeared yet.
+[PropertyValue](https://github.com/brianmayclone/anyos/issues/1552), creates
+loading and overlay windows and enters graphics initialization. A standalone
+probe with the package's Win2D library creates a shared device and a composition
+graphics device. Teams still exits before presenting a usable window.
+
+The WXE `ApiInformation` compatibility profile reports Foundation 1.0 and
+Universal 2.0 for the supported WinRT subset. These versions describe the
+projection used by the composition APIs. WXE implements only selected members
+of those contracts. Check individual types and members for availability.
 
 ### Isolated desktop MSIX test
 

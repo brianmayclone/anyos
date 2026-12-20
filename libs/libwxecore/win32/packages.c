@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, API_INFO, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -242,10 +242,12 @@ static const Guid iid[] = {
     {0x25297d5c, 0x3ad4, 0x4c9c, {0xb5, 0xcf, 0xe3, 0x6a, 0x38, 0x51, 0x23, 0x30}},
     {0xfb22c6e1, 0x80a2, 0x4667, {0x99, 0x36, 0xdb, 0xea, 0xf6, 0xee, 0xfe, 0x95}},
     {0xa116ff71, 0xf8bf, 0x4c8a, {0x9c, 0x98, 0x70, 0x77, 0x9a, 0x32, 0xa9, 0xc8}},
+    {0x997439fe, 0xf681, 0x4a11, {0xb4, 0x16, 0xc1, 0x3a, 0x47, 0xe8, 0xba, 0x36}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 metadata_name[] = L"Windows.Foundation.Metadata.ApiInformation";
 static const u16 core_name[] = L"Windows.ApplicationModel.Core.CoreApplication";
 static const u16 compositor_name[] = L"Windows.UI.Composition.Compositor";
 static const u16 session_name[] = L"Windows.System.RemoteDesktop.InteractiveSession";
@@ -354,7 +356,7 @@ static int supports(u32 kind, const void *which) {
     if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS || kind == PREFS || kind == STRING_VIEW ||
          kind == UI_FACTORY || kind == UI_SETTINGS || kind == NETWORK_INFO || kind == NETWORK_PROFILE ||
          kind == INTERACTIVE_SESSION || kind == COMPOSITOR_FACTORY || kind == COMPOSITOR ||
-         kind == COLOR_BRUSH || kind == CORE_APP || kind == CORE_PROPERTIES) &&
+         kind == COLOR_BRUSH || kind == CORE_APP || kind == CORE_PROPERTIES || kind == API_INFO) &&
         same_guid(which, AGILE))
         return 1;
     if ((kind == LOCAL_VALUES || kind == CORE_PROPERTIES) && same_guid(which, VALUE_MAP)) return 1;
@@ -442,6 +444,7 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
                    : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
                    : o->kind == GRAPHICS_DEVICE ? L"Windows.UI.Composition.CompositionGraphicsDevice"
+                   : o->kind == API_INFO ? metadata_name
                    : o->kind == CORE_APP ? core_name
                    : o->kind == LOCAL_VALUES || o->kind == CORE_PROPERTIES ? L"Windows.Foundation.Collections.PropertySet"
                    : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
@@ -469,6 +472,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
 #ifdef _WIN64
+    if (length == sizeof metadata_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != metadata_name[j]) return UNREGISTERED;
+        if (!which || !supports(API_INFO, which)) return NO_INTERFACE;
+        return make(API_INFO, NULL, NULL, out);
+    }
     if (length == sizeof core_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != core_name[j]) return UNREGISTERED;
@@ -867,6 +876,7 @@ static u32 __stdcall session_remote(Object *o, unsigned char *out) {
 }
 #ifdef _WIN64
 #include "core_application.h"
+#include "api_information.h"
 #endif
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
@@ -938,6 +948,8 @@ static void *const *methods(u32 kind) {
     static void *const profile[] = {INSPECT, network_label, network_level, unavailable, unavailable,
                                     unavailable, unavailable, network_usage, network_roaming, unavailable};
 #ifdef _WIN64
+    static void *const metadata[] = {INSPECT, meta_type, meta_method, meta_arity, meta_event, meta_prop,
+                                     meta_read, meta_write, meta_enum, meta_major, meta_version};
     static void *const core[] = {INSPECT, core_id, core_unsupported, core_unsupported,
         core_unsupported, core_unsupported, core_properties, unavailable, core_unsupported, core_unsupported};
     static void *const properties[] = {INSPECT, core_lookup, core_size, core_has, unavailable,
@@ -978,7 +990,7 @@ static void *const *methods(u32 kind) {
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,
-                                         comp_interop, graphics, graphics_interop,
+                                         comp_interop, graphics, graphics_interop, metadata,
 #endif
                                          };
 #undef INSPECT

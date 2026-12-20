@@ -215,6 +215,35 @@ static __declspec(noinline) int test_winrt(void) {
             (*(Find **)map)[6](map, &key, &found) != 0x8000000b || found ||
             (*(Release **)map)[2](map) || (*(Release **)second)[2](second)) return 3451;
     }
+    {
+        static const unsigned meta_id[] = {0x997439fe,0x4a11f681,0x3ac116b4,0x36bae847};
+#define RT_NAME(x) {1, sizeof(L##x)/2 - 1, {0, 0}, L##x}
+        Header meta = RT_NAME("Windows.Foundation.Metadata.ApiInformation");
+        Header comp = RT_NAME("Windows.UI.Composition.Compositor");
+        Header method = RT_NAME("CreateSpriteVisual");
+        Header unknown = RT_NAME("Test.Unknown");
+        Header core = RT_NAME("Windows.ApplicationModel.Core.CoreApplication");
+        Header props = RT_NAME("Properties");
+        Header contract = RT_NAME("Windows.Foundation.UniversalApiContract");
+#undef RT_NAME
+        typedef unsigned (*Type)(void *, Header *, unsigned char *);
+        typedef unsigned (*Member)(void *, Header *, Header *, unsigned char *);
+        typedef unsigned (*Arity)(void *, Header *, Header *, unsigned, unsigned char *);
+        typedef unsigned (*Version)(void *, Header *, unsigned short, unsigned short, unsigned char *);
+        unsigned char yes;
+        if (RoGetActivationFactory(&meta,meta_id,&factory)) return 3460;
+        if ((*(Type **)factory)[6](factory,&comp,&yes) || !yes ||
+            (*(Type **)factory)[6](factory,&unknown,&yes) || yes ||
+            (*(Member **)factory)[7](factory,&comp,&method,&yes) || !yes ||
+            (*(Arity **)factory)[8](factory,&comp,&method,0,&yes) || !yes ||
+            (*(Arity **)factory)[8](factory,&comp,&method,1,&yes) || yes ||
+            (*(Member **)factory)[10](factory,&core,&props,&yes) || !yes ||
+            (*(Member **)factory)[11](factory,&core,&props,&yes) || !yes ||
+            (*(Member **)factory)[12](factory,&core,&props,&yes) || yes ||
+            (*(Version **)factory)[15](factory,&unknown,1,0,&yes) || yes ||
+            (*(Version **)factory)[15](factory,&contract,65535,0,&yes) || yes ||
+            (*(Release **)factory)[2](factory)) return 3461;
+    }
     Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
     static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
     typedef unsigned (*Property)(void *, void **);
