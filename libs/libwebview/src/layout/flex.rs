@@ -363,8 +363,11 @@ pub(super) fn measure_max_content(
             crate::style::FlexDirection::Row | crate::style::FlexDirection::RowReverse
         );
 
-    // Inline formatting context → max-content is the unwrapped line width.
-    if !is_flex && children_form_inline_run(dom, styles, children) {
+    // Mixed flow generates anonymous blocks around each run of inline
+    // siblings. Measure each run unwrapped, then take the widest block.
+    let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot);
+    if !is_flex && has_inline_run(dom, styles, children, mixed) {
+        let mut widest = 0i32;
         let mut total = 0i32;
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
@@ -376,6 +379,9 @@ pub(super) fn measure_max_content(
                 continue;
             }
             if matches!(cst.position, Position::Absolute | Position::Fixed) {
+                continue;
+            }
+            if matches!(dom.get(cid).node_type, NodeType::Comment(_)) {
                 continue;
             }
             let mut trailing = false;
@@ -398,6 +404,14 @@ pub(super) fn measure_max_content(
             let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
                 + cst.margin_left
                 + cst.margin_right;
+            if matches!(dom.get(cid).node_type, NodeType::Element { .. })
+                && !inline_fragment(cst.display)
+            {
+                widest = widest.max(total).max(contribution);
+                pending_space = None;
+                total = 0;
+                continue;
+            }
             if contribution > 0 && total > 0 {
                 if let Some(id) = pending_space.take() {
                     let space = &styles[id];
@@ -417,7 +431,7 @@ pub(super) fn measure_max_content(
                 pending_space = trailing.then_some(cid);
             }
         }
-        return clamp_intrinsic_outer_width(st, total + pad_border, pad_border, viewport_w);
+        return clamp_intrinsic_outer_width(st, widest.max(total) + pad_border, pad_border, viewport_w);
     }
 
     // Flex container → sum of children's max-content widths + gaps.
@@ -476,7 +490,14 @@ pub(super) fn measure_max_content(
     clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
 }
 
-fn children_form_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId]) -> bool {
+fn inline_fragment(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::Contents
+    )
+}
+
+fn has_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], mixed: bool) -> bool {
     let mut saw_inline = false;
     for &cid in children {
         let st = &styles[cid];
@@ -486,23 +507,15 @@ fn children_form_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[Nod
         if matches!(st.position, Position::Absolute | Position::Fixed) {
             continue;
         }
+        if st.float != crate::style::FloatVal::None {
+            return false;
+        }
         match &dom.get(cid).node_type {
             NodeType::Comment(_) => continue,
-            NodeType::Text(text) => {
-                if !text.trim().is_empty() {
-                    saw_inline = true;
-                }
-            }
-            NodeType::Element { .. } => match st.display {
-                Display::Inline
-                | Display::InlineBlock
-                | Display::InlineFlex
-                | Display::InlineGrid
-                | Display::Contents => {
-                    saw_inline = true;
-                }
-                _ => return false,
-            },
+            NodeType::Text(text) => saw_inline |= !text.trim().is_empty(),
+            NodeType::Element { .. } if inline_fragment(st.display) => saw_inline = true,
+            NodeType::Element { .. } if !mixed => return false,
+            _ => {}
         }
     }
     saw_inline

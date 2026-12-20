@@ -1254,3 +1254,18 @@ fn svg_icon_and_label_share_a_line_unless_explicitly_block() {
     assert_eq!(text_x, x + w + 6);
     assert_eq!(rect(&view, "second").3, 46);
 }
+
+#[test]
+fn shrink_to_fit_uses_widest_inline_run_between_blocks() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body{margin:0}form{display:inline-block}
+        span{display:inline-block;width:36px;height:20px;vertical-align:top}
+        #q{width:205px;margin:0 6px}#row{display:block;width:40px;height:4px}#wide{width:110px}
+        </style><form id="link"><span></span><span id="q"></span><span id="three"></span><div id="row"></div><span id="wide"></span></form>"#);
+    assert_eq!(rect(&view, "link"), (0, 0, 289, 44));
+    assert_eq!(rect(&view, "q"), (42, 0, 205, 20));
+    assert_eq!(rect(&view, "three"), (253, 0, 36, 20));
+    assert_eq!(rect(&view, "row"), (0, 20, 40, 4));
+    assert_eq!(rect(&view, "wide"), (0, 24, 110, 20));
+}
