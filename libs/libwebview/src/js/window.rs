@@ -1374,6 +1374,7 @@ fn install_html_element_constructor(
                     proto_val.set_property(String::from("muted"), JsValue::Bool(false));
                     proto_val.set_property(String::from("volume"), JsValue::Number(1.0));
                     proto_val.set_property(String::from("readyState"), JsValue::Number(0.0));
+                    proto_val.set_property("error".into(), JsValue::Null);
                     proto_val.set_property(String::from("networkState"), JsValue::Number(0.0));
                     proto_val.set_property(
                         String::from("canPlayType"),

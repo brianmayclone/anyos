@@ -106,6 +106,16 @@ pub(in crate::js) fn install(
 ) {
     use crate::js::window::{illegal_constructor, make_native_constructor};
     ranges::install(vm, window);
+    let error = make_native_constructor(vm, "MediaError", illegal_constructor, None);
+    let proto = vm.get_property_with_proto(&error, "prototype");
+    for (name, code) in [
+        ("MEDIA_ERR_ABORTED", 1.), ("MEDIA_ERR_NETWORK", 2.),
+        ("MEDIA_ERR_DECODE", 3.), ("MEDIA_ERR_SRC_NOT_SUPPORTED", 4.),
+    ] {
+        error.set_property(name.into(), JsValue::Number(code));
+        proto.set_property(name.into(), JsValue::Number(code));
+    }
+    window.set("MediaError".into(), error);
     let source = make_native_constructor(vm, "MediaSource", ctor, event_proto.clone());
     source.set_property(
         "isTypeSupported".into(),
@@ -279,6 +289,18 @@ pub(in crate::js) fn revoke(vm: &mut Vm, url: &str) {
     }
 }
 
+fn close(vm: &mut Vm, source: &mut Source) {
+    source.node = None;
+    source.ended = false;
+    source.waiting = false;
+    source.tracks.clear();
+    list(vm, source);
+    source
+        .object
+        .set_property("readyState".into(), JsValue::String("closed".into()));
+    notify(vm, &source.object, "sourceclose");
+}
+
 pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
     if vm.current_this.get_property("tagName").to_js_string() != "VIDEO" {
         return;
@@ -288,18 +310,12 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
     let mut store = store.borrow_mut();
     for source in &mut store.sources {
         if source.node == Some(id) && source.url.as_deref() != Some(url) {
-            source.node = None;
-            source.ended = false;
-            source.waiting = false;
-            source.tracks.clear();
-            list(vm, source);
-            source
-                .object
-                .set_property("readyState".into(), JsValue::String("closed".into()));
-            notify(vm, &source.object, "sourceclose");
+            close(vm, source);
         }
         if !source.revoked && source.node.is_none() && source.url.as_deref() == Some(url) {
             source.node = Some(id);
+            vm.current_this.set_property("error".into(), JsValue::Null);
+            vm.current_this.set_property("networkState".into(), JsValue::Number(2.));
             source
                 .object
                 .set_property("readyState".into(), JsValue::String("open".into()));
@@ -570,7 +586,61 @@ fn abort(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+/// Before any track metadata, either MSE error reason means the resource
+/// cannot be used. Deliver the error after sourceended and before sourceclose.
+fn early_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    use libjs::{value::Property, vm::native_promise};
+    let [object, JsValue::Number(node)] = args else { return JsValue::Undefined };
+    let id = *node as i64;
+    let Some(store) = store(vm) else { return JsValue::Undefined };
+    {
+        let mut store = store.borrow_mut();
+        let Some(source) = store.sources.iter_mut().find(|source| {
+            source.object.strict_eq(object) && source.node == Some(id) && source.ended
+        }) else {
+            // The application already detached the failed source.
+            return JsValue::Undefined;
+        };
+        close(vm, source);
+        store.sources.retain(|s| !s.revoked || s.node.is_some());
+    }
+    let Some(bridge) = get_bridge(vm) else { return JsValue::Undefined };
+    let mut media = bridge.media.borrow_mut();
+    media.requests.retain(|(node, _)| *node != id);
+    media.seeks.remove(&id);
+    let pending = media.pending.remove(&id).unwrap_or_default();
+    drop(media);
+    let video = crate::js::element::make_element(vm, id);
+    let error = target(vm, "MediaError");
+    if let JsValue::Object(o) = &error {
+        let mut o = o.borrow_mut();
+        o.properties.insert("code".into(), Property::readonly(JsValue::Number(4.)));
+        o.properties.insert("message".into(), Property::readonly(JsValue::String(
+            "Media source ended before initialization".into(),
+        )));
+    }
+    video.set_property("error".into(), error);
+    video.set_property("networkState".into(), JsValue::Number(3.));
+    video.set_property("readyState".into(), JsValue::Number(0.));
+    video.set_property("paused".into(), JsValue::Bool(true));
+    for promise in pending {
+        let reason = vm.make_type_error("Media source not supported");
+        reason.set_property("name".into(), JsValue::String("NotSupportedError".into()));
+        native_promise::settle_host_promise(vm, &promise, Err(reason));
+    }
+    let previous = core::mem::replace(&mut vm.current_this, video);
+    crate::js::element::dispatch_synthetic_event(
+        vm, crate::js::event_listener_node_key(id), "error", None,
+    );
+    vm.current_this = previous;
+    JsValue::Undefined
+}
+
+fn end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let reason = args.first().filter(|v| !v.is_undefined()).map(JsValue::to_js_string);
+    if reason.as_deref().is_some_and(|s| !matches!(s, "network" | "decode")) {
+        return fail(vm, "TypeError");
+    }
     let Some(store) = store(vm) else {
         return fail(vm, "InvalidStateError");
     };
@@ -588,7 +658,17 @@ fn end(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         .object
         .set_property("readyState".into(), JsValue::String("ended".into()));
     notify(vm, &source.object, "sourceended");
-    source.wake(vm);
+    if reason.is_some() && !source.tracks.iter().any(|t| t.initialized) {
+        source.waiting = false;
+        if let Some(node) = source.node {
+            vm.enqueue_microtask(
+                native_fn("mediaError", early_error),
+                vec![source.object.clone(), JsValue::Number(node as f64)],
+            );
+        }
+    } else {
+        source.wake(vm);
+    }
     JsValue::Undefined
 }
 
@@ -654,6 +734,35 @@ impl WebView {
                 .find(|t| t.audio)
                 .map(|t| t.bytes.clone()),
         }
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_early_failures_do_not_wake_the_decoder() {
+    for reason in ["network", "decode"] {
+        let mut page = WebView::new(300, 200);
+        page.set_html_no_js("<video></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[String::from(r#"
+            const v=document.querySelector("video");
+            const s=new MediaSource(), seq=[];
+            s.addEventListener("sourceended",()=>seq.push("sourceended"));
+            s.addEventListener("sourceclose",()=>seq.push("sourceclose"));
+            v.addEventListener("error",()=>seq.push("error"));
+            s.onsourceopen=()=>{
+                s.addSourceBuffer('video/webm; codecs="vp9"');
+                try { s.endOfStream("invalid"); } catch (e) { seq.push(e.name,s.readyState); }
+                v.play().catch(e=>window.rejection=e.name);
+                s.endOfStream("REASON");
+                seq.push(s.readyState);
+            };
+            v.src=URL.createObjectURL(s);
+        "#).replace("REASON", reason)]);
+        page.eval_js_for_devtools("console.log(seq.join(','),s.readyState,v.error.code,v.error instanceof MediaError,v.readyState,v.networkState,v.paused,s.sourceBuffers.length,window.rejection)");
+        let output = page.js_console().join(" ");
+        assert!(output.contains("TypeError,open,ended,sourceended,error,sourceclose closed 4 true 0 3 true 0 NotSupportedError"), "{output}");
+        assert!(page.take_video_commands().is_empty());
     }
 }
 

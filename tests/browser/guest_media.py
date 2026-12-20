@@ -97,6 +97,15 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall):
                     body = body.replace(b'<source src="media.webm" type="video/webm">', b'')
                     body = body.replace(b'v.play()', b'v.src = URL.createObjectURL(ms); v.play()')
                     body += b"""<script>
+                    const failing = document.createElement("video");
+                    const bad = new MediaSource();
+                    bad.onsourceopen = () => {
+                        bad.addSourceBuffer('video/webm; codecs="vp9"');
+                        bad.endOfStream("network");
+                    };
+                    failing.onerror = () => console.log("clip-error", failing.error.code,
+                        failing.networkState, failing.readyState, failing.paused);
+                    failing.src = URL.createObjectURL(bad);
                     const ms = new MediaSource();
                     const all = ms.sourceBuffers, active = ms.activeSourceBuffers;
                     let added = 0, activated = 0;
@@ -287,6 +296,7 @@ def main():
                 log = guest.log.read_bytes()
                 check(b"clip-start false" in log and b"clip-time " in log, "missing playback events")
                 if args.mse:
+                    check(b"clip-error 4 3 0 true" in log, "missing media initialization error")
                     check(b"clip-buffers true true 2 2 2 2" in log,
                           "missing live source buffers or track activation events")
                 if args.seek:

@@ -3078,7 +3078,7 @@ fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn dispatch_synthetic_event(
+pub(super) fn dispatch_synthetic_event(
     vm: &mut Vm,
     node_id: usize,
     event_name: &str,
