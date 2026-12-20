@@ -66,7 +66,7 @@ static unsigned network_changed(ViewHandler *handler, void *sender) {
     return 0;
 }
 
-static int test_winrt(void) {
+static __declspec(noinline) int test_winrt(void) {
     typedef struct {
         unsigned flags, length, opaque[2];
         const Unit *buffer;
@@ -187,6 +187,33 @@ static int test_winrt(void) {
             !RoOriginateError(0x80070057, &converted) || SetRestrictedErrorInfo(NULL) ||
             GetRestrictedErrorInfo(&info) != 1 || info) return 3413;
         SysFreeString(desc); SysFreeString(message); SysFreeString(sid);
+    }
+    {
+        static const unsigned core_id[] = {0x0aacf7a4, 0x49df5e1d, 0x6afb3480, 0xd15ebc68};
+        static const unsigned map_id[] = {0x1b0d3570, 0x5ec20877, 0x953b2c8a, 0xca6a5039};
+        Header core = {1, 45, {0, 0}, L"Windows.ApplicationModel.Core.CoreApplication"};
+        Header key = {1, 5, {0, 0}, L"probe"};
+        typedef unsigned (*Prop)(void *, void **);
+        typedef unsigned (*Find)(void *, const void *, void **);
+        typedef unsigned (*Insert)(void *, void *, void *, unsigned char *);
+        typedef unsigned (*Remove)(void *, void *);
+        typedef unsigned (*Count)(void *, unsigned *);
+        void *first, *second, *map, *other, *found;
+        unsigned char replaced;
+        unsigned count;
+        if (RoGetActivationFactory(&core, core_id, &first)) return 3450;
+        if ((*(Prop **)first)[11](first, &map) ||
+            (*(Find **)map)[0](map, map_id, &other) || (*(Release **)other)[2](other) != 1 ||
+            (*(Insert **)map)[10](map, &key, first, &replaced) || replaced ||
+            (*(Release **)map)[2](map) || (*(Release **)first)[2](first) != 1 ||
+            RoGetActivationFactory(&core, core_id, &second) ||
+            (*(Prop **)second)[11](second, &map) ||
+            (*(Find **)map)[6](map, &key, &found) || found != first ||
+            (*(Release **)found)[2](found) != 1 || (*(Count **)map)[7](map, &count) || count != 1 ||
+            (*(Insert **)map)[10](map, &key, second, &replaced) || !replaced ||
+            (*(Remove **)map)[11](map, &key) || (*(Count **)map)[7](map, &count) || count ||
+            (*(Find **)map)[6](map, &key, &found) != 0x8000000b || found ||
+            (*(Release **)map)[2](map) || (*(Release **)second)[2](second)) return 3451;
     }
     Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
     static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};

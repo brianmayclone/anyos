@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -237,10 +237,13 @@ static const Guid iid[] = {
     {0x8b745505, 0xfd3e, 0x4a98, {0x84, 0xa8, 0xe9, 0x49, 0x46, 0x8c, 0x6b, 0xcb}},
     {0x3052b611, 0x56c3, 0x4c3e, {0x8b, 0xf3, 0xf6, 0xe1, 0xad, 0x47, 0x3f, 0x06}},
     {0xbcb4ad45, 0x7609, 0x4550, {0x93, 0x4f, 0x16, 0x00, 0x2a, 0x68, 0xfd, 0xed}},
+    {0x0aacf7a4, 0x5e1d, 0x49df, {0x80, 0x34, 0xfb, 0x6a, 0x68, 0xbc, 0x5e, 0xd1}},
+    {0x8a43ed9f, 0xf4e6, 0x4421, {0xac, 0xf9, 0x1d, 0xab, 0x29, 0x86, 0x82, 0x0c}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 core_name[] = L"Windows.ApplicationModel.Core.CoreApplication";
 static const u16 compositor_name[] = L"Windows.UI.Composition.Compositor";
 static const u16 session_name[] = L"Windows.System.RemoteDesktop.InteractiveSession";
 static const u16 network_name[] = L"Windows.Networking.Connectivity.NetworkInformation";
@@ -346,10 +349,10 @@ static int supports(u32 kind, const void *which) {
     if ((kind == LIMITED || kind == PROPERTY_STATICS || kind == APP_STATICS || kind == PREFS || kind == STRING_VIEW ||
          kind == UI_FACTORY || kind == UI_SETTINGS || kind == NETWORK_INFO || kind == NETWORK_PROFILE ||
          kind == INTERACTIVE_SESSION || kind == COMPOSITOR_FACTORY || kind == COMPOSITOR ||
-         kind == COLOR_BRUSH) &&
+         kind == COLOR_BRUSH || kind == CORE_APP || kind == CORE_PROPERTIES) &&
         same_guid(which, AGILE))
         return 1;
-    if (kind == LOCAL_VALUES && same_guid(which, VALUE_MAP)) return 1;
+    if ((kind == LOCAL_VALUES || kind == CORE_PROPERTIES) && same_guid(which, VALUE_MAP)) return 1;
     return same_guid(which, UNKNOWN) || same_guid(which, INSPECTABLE) || same_guid(which, kind);
 }
 static u32 __stdcall query(Object *o, const void *which, void **out) {
@@ -427,7 +430,8 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
                    : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
                    : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
-                   : o->kind == LOCAL_VALUES ? L"Windows.Foundation.Collections.PropertySet"
+                   : o->kind == CORE_APP ? core_name
+                   : o->kind == LOCAL_VALUES || o->kind == CORE_PROPERTIES ? L"Windows.Foundation.Collections.PropertySet"
                    : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
                    : o->kind == LIMITED ? limited_name
                    : o->kind == FEATURE_RESULT ? L"Windows.ApplicationModel.LimitedAccessFeatureRequestResult"
@@ -453,6 +457,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
 #include "stage_options.h"
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
 #ifdef _WIN64
+    if (length == sizeof core_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != core_name[j]) return UNREGISTERED;
+        if (!which || !supports(CORE_APP, which)) return NO_INTERFACE;
+        return make(CORE_APP, NULL, NULL, out);
+    }
     if (length == sizeof compositor_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != compositor_name[j]) return UNREGISTERED;
@@ -843,6 +853,9 @@ static u32 __stdcall session_remote(Object *o, unsigned char *out) {
     *out = GetSystemMetrics(0x1000) != 0; // SM_REMOTESESSION
     return 0;
 }
+#ifdef _WIN64
+#include "core_application.h"
+#endif
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -913,6 +926,10 @@ static void *const *methods(u32 kind) {
     static void *const profile[] = {INSPECT, network_label, network_level, unavailable, unavailable,
                                     unavailable, unavailable, network_usage, network_roaming, unavailable};
 #ifdef _WIN64
+    static void *const core[] = {INSPECT, core_id, core_unsupported, core_unsupported,
+        core_unsupported, core_unsupported, core_properties, unavailable, core_unsupported, core_unsupported};
+    static void *const properties[] = {INSPECT, core_lookup, core_size, core_has, unavailable,
+                                       core_insert, core_remove, core_clear};
     // ICompositor v1, in WinRT metadata order.
     static void *const compositor[] = {INSPECT, unavailable, empty_brush, color_brush, create_container,
         no_bezier, unsupported3, unsupported4, unavailable, unsupported3, unavailable, no_insets,
@@ -945,7 +962,7 @@ static void *const *methods(u32 kind) {
                                          values, data2, folder, item, prefs, view, factory, ui, colors, scaling, source, weak, network, profile, session,
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
-                                         container, sprite, container, visual, children, visual2, composition_object,
+                                         container, sprite, container, visual, children, visual2, composition_object, core, properties,
 #endif
                                          };
 #undef INSPECT
