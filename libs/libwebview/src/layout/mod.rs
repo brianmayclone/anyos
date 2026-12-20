@@ -1720,6 +1720,7 @@ pub fn layout_with_budget(
     root.height = (height + top + root.padding.bottom).max(body_definite_h);
 
     resolve_absolute_alignment(
+        dom,
         &mut root,
         styles,
         pseudo,
@@ -1779,6 +1780,7 @@ fn resolve_inline_alignment(
 }
 
 fn resolve_absolute_alignment(
+    dom: &Dom,
     root: &mut LayoutBox,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -1789,7 +1791,7 @@ fn resolve_absolute_alignment(
     // The initial containing block is the viewport. The recursive pass
     // replaces it with the padding box of each positioned ancestor.
     resolve_absolute_alignment_rec(
-        root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
+        dom, root, styles, pseudo, images, root.x, root.y, 0, 0, viewport_w, viewport_h, viewport_w,
         viewport_h,
     );
 }
@@ -1882,6 +1884,7 @@ fn insert_positioned_pseudo<'a>(
 }
 
 fn resolve_absolute_alignment_rec(
+    dom: &Dom,
     bx: &mut LayoutBox,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -2073,6 +2076,37 @@ fn resolve_absolute_alignment_rec(
                         vertical_cb_size > 0,
                     );
 
+                    // A static wrapper can be empty in normal flow. Its width
+                    // must not clamp an absolutely positioned flex group. Once
+                    // the real containing block is known, lay out the items
+                    // again if shrink-to-fit changed, before resolving right.
+                    if let Some(id) = child.node_id.filter(|_| {
+                        !is_fixed && style.width.is_none() && style.width_pct.is_none()
+                            && style.width_calc.is_none()
+                            && matches!(style.display, Display::Flex | Display::InlineFlex)
+                            && (left.is_some() != right.is_some())
+                            && horizontal_cb_size != parent_border_w
+                    }) {
+                        let available = horizontal_cb_size
+                            .saturating_sub(left.or(right).unwrap_or(0)).max(0);
+                        let preferred = measure_abs_auto_width(
+                            dom, styles, pseudo, id, images, viewport_w, available,
+                        );
+                        if preferred != child.width {
+                            let mut group = build_block(
+                                dom, styles, pseudo, id, preferred, images, viewport_w, vertical_cb_size,
+                            );
+                            shrink_abs_box_to_contents(&mut group);
+                            group.is_out_of_flow = true;
+                            group.is_positioned = true;
+                            group.static_position_x = child.static_position_x;
+                            group.static_position_y = child.static_position_y;
+                            group.static_position_width = child.static_position_width;
+                            group.static_position_height = child.static_position_height;
+                            *child = group;
+                        }
+                    }
+
                     let mut width = child.width;
                     let mut ml = child.margin.left;
                     let mut mr = child.margin.right;
@@ -2153,6 +2187,7 @@ fn resolve_absolute_alignment_rec(
         }
 
         resolve_absolute_alignment_rec(
+            dom,
             child,
             styles,
             pseudo,
@@ -3563,4 +3598,23 @@ fn measure_abs_auto_width(
     }
 
     (content_w + pad_border).min(max_width).max(1)
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn absolute_flex_uses_positioned_ancestor_through_narrow_wrapper() {
+    let mut view = crate::WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        header { position:relative; width:540px; height:80px; margin-left:20px }
+        section { width:1px }
+        nav { display:flex; position:absolute; right:8px; top:6px; gap:12px }
+        a { width:80px; height:40px }
+        </style>
+        <header><section><nav id="nav"><a id="login">Sign in</a><a id="menu">Menu</a></nav></section></header>"#);
+    let dom = view.dom().unwrap();
+    for (id, x, width) in [("nav", 380, 172), ("login", 380, 80), ("menu", 472, 80)] {
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        assert_eq!(view.node_bounds(node), Some((x, 6, width, 40)), "{id}");
+    }
 }
