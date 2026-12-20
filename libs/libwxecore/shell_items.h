@@ -350,17 +350,20 @@ static uint32_t API desktop_storage(DesktopFolder *self, ItemList list, void *ct
     if (out) *out = NULL;
     return NOT_IMPL;
 }
-static uint32_t API desktop_compare(DesktopFolder *self, uintptr_t sort, ItemList a, ItemList b) {
-    if (sort & 0xffff) return INVALID_ARG;
-    uint16_t first[ITEM_LIMIT], second[ITEM_LIMIT];
-    if (!desktop_path(self, a, first) || !desktop_path(self, b, second)) return INVALID_ARG;
+static int compare_paths(const uint16_t *first, const uint16_t *second) {
     for (unsigned i = 0; ; ++i) {
         uint16_t x = first[i], y = second[i];
         if (x >= 'A' && x <= 'Z') x += 32;
         if (y >= 'A' && y <= 'Z') y += 32;
-        if (x != y) return x < y ? 0xffffu : 1;
+        if (x != y) return x < y ? -1 : 1;
         if (!x) return 0;
     }
+}
+static uint32_t API desktop_compare(DesktopFolder *self, uintptr_t sort, ItemList a, ItemList b) {
+    if (sort & 0xffff) return INVALID_ARG;
+    uint16_t first[ITEM_LIMIT], second[ITEM_LIMIT];
+    if (!desktop_path(self, a, first) || !desktop_path(self, b, second)) return INVALID_ARG;
+    return (uint16_t)compare_paths(first, second);
 }
 static uint32_t API desktop_view(DesktopFolder *self, uintptr_t owner, const Guid *iid, void **out) {
     (void)self; (void)owner; (void)iid;
@@ -417,4 +420,117 @@ SHBindToParent(const uint16_t *list, const Guid *iid, void **out, const uint16_t
     desktop_release(desktop);
     if (!hr && child) *child = last; // borrowed from the input list
     return hr;
+}
+
+// A filesystem IShellItem owns the same absolute PIDL as a bound folder.
+// Its interface and reference count are independent of its source folder.
+typedef DesktopFolder ShellItem;
+static const Guid shell_item_id = {{0x1e,0x6d,0x82,0x43,0x18,0xe7,0xee,0x42,
+                                    0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
+static uint32_t API item_query(ShellItem *self, const Guid *iid, void **out) {
+    static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!iid) return INVALID_ARG;
+    if (!equal_id(iid, &shell_item_id) && !equal_id(iid, &unknown)) return 0x80004002u;
+    desktop_add(self);
+    *out = self;
+    return 0;
+}
+static uint32_t API item_bind(ShellItem *self, void *ctx, const Guid *handler,
+                              const Guid *iid, void **out) {
+    // BHID_SFObject asks for the IShellFolder represented by this item.
+    static const Guid folder = {{0x24,0xe2,0x81,0x39,0x59,0xf5,0xd3,0x11,
+                                 0x8e,0x3a,0x00,0xc0,0x4f,0x68,0x37,0xd5}};
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    if (!handler || !iid) return INVALID_ARG;
+    if (!equal_id(handler, &folder)) return 0x800401e6u;
+    DesktopFolder *root;
+    uint32_t hr = SHGetDesktopFolder(&root);
+    if (hr) return hr;
+    hr = desktop_bind(root, self->base, ctx, iid, out);
+    desktop_release(root);
+    return hr;
+}
+static uint32_t item_take(ItemList, const Guid *, void **);
+static uint32_t API item_parent(ShellItem *self, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    ItemList parent = ILClone(self->base);
+    if (!parent) return 0x8007000eu;
+    if (!ILRemoveLastID(parent) || !*parent) {
+        ILFree(parent);
+        return 0x80004005u; // No virtual drive parent.
+    }
+    return item_take(parent, &shell_item_id, out);
+}
+static uint32_t API item_name(ShellItem *self, uint32_t kind, uint16_t **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    uint32_t flags;
+    switch (kind) {
+        case 0: case 0x80018001: case 0x80031001: case 0x8007c001:
+        case 0x80080001: case 0x80094001: flags = 1; break;
+        case 0x80028000: case 0x8004c000: case 0x80058000: flags = 0x8000; break;
+        default: return NOT_IMPL;
+    }
+    DesktopFolder root = {0};
+    ShellString name;
+    uint32_t hr = desktop_display(&root, self->base, flags, &name);
+    if (!hr) *out = name.text;
+    return hr;
+}
+static uint32_t API item_flags(ShellItem *self, uint32_t mask, uint32_t *out) {
+    if (!out) return BAD_PTR;
+    *out = mask;
+    uint32_t hr = desktop_attributes(self, 0, NULL, out);
+    return hr ? hr : *out != mask;
+}
+static uint32_t API item_compare(ShellItem *self, ShellItem *other, uint32_t hints, int *order) {
+    if (!order) return BAD_PTR;
+    *order = 0;
+    if (!other) return INVALID_ARG;
+    if (hints & ~0x30000000u) return NOT_IMPL;
+    uint16_t first[ITEM_LIMIT], *second = NULL;
+    if (!SHGetPathFromIDListW(self->base, first)) return INVALID_ARG;
+    typedef uint32_t (API *Name)(ShellItem *, uint32_t, uint16_t **);
+    uint32_t hr = ((Name)other->vt[5])(other, 0x80058000, &second);
+    if (hr) return hr;
+    if (!second) return 0x80004005u;
+    *order = compare_paths(first, second);
+    CoTaskMemFree(second);
+    return *order != 0;
+}
+static uint32_t item_take(ItemList list, const Guid *iid, void **out) {
+    static const void *const vt[] = {
+        item_query, desktop_add, desktop_release, item_bind, item_parent,
+        item_name, item_flags, item_compare
+    };
+    ShellItem *item = CoTaskMemAlloc(sizeof *item);
+    if (!item) {
+        ILFree(list);
+        return 0x8007000eu;
+    }
+    *item = (ShellItem){vt, 1, list};
+    uint32_t hr = item_query(item, iid, out);
+    desktop_release(item);
+    return hr;
+}
+uint32_t WIN(SHCreateItemFromIDList, 12)
+SHCreateItemFromIDList(const uint16_t *list, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    uint16_t path[ITEM_LIMIT];
+    if (!SHGetPathFromIDListW(list, path)) return INVALID_ARG;
+    ItemList copy = ILClone(list);
+    return copy ? item_take(copy, iid, out) : 0x8007000eu;
+}
+uint32_t WIN(SHCreateItemFromParsingName, 16)
+SHCreateItemFromParsingName(const uint16_t *path, void *ctx, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    ItemList list;
+    uint32_t hr = SHParseDisplayName(path, ctx, &list, 0, NULL);
+    return hr ? hr : item_take(list, iid, out);
 }

@@ -247,6 +247,58 @@ static U test_combine(const uint16_t *path, uint16_t *list) {
     }
     return 0;
 }
+typedef struct {
+    U (API *query)(void *, const B *, void **);
+    U (API *add)(void *);
+    U (API *release)(void *);
+    U (API *bind)(void *, void *, const B *, const B *, void **);
+    U (API *parent)(void *, void **);
+    U (API *name)(void *, U, uint16_t **);
+    U (API *flags)(void *, U, U *);
+    U (API *compare)(void *, void *, U, int *);
+} Item;
+IMPORT SHCreateItemFromIDList(const uint16_t *, const B *, Item ***);
+IMPORT SHCreateItemFromParsingName(const uint16_t *, void *, const B *, Item ***);
+static U test_shell_item(const uint16_t *path, const B *folder) {
+    static const B id[16] = {0x1e,0x6d,0x82,0x43,0x18,0xe7,0xee,0x42,
+                             0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe};
+    static const B handler[16] = {0x24,0xe2,0x81,0x39,0x59,0xf5,0xd3,0x11,
+                                  0x8e,0x3a,0x00,0xc0,0x4f,0x68,0x37,0xd5};
+    Item **a, **b, **parent;
+    uint16_t *list = ILCreateFromPathW(path);
+    if (!list || SHCreateItemFromIDList(list, id, &a)) return 120;
+    ILFree(list);
+    if (!SHCreateItemFromParsingName(L"C:\\missing-item-1218", NULL, id, &b) || b ||
+        SHCreateItemFromParsingName(path, NULL, folder, &b) != 0x80004002 || b ||
+        SHCreateItemFromParsingName(path, NULL, id, &b)) return 121;
+    int order = 1;
+    U flags;
+    if ((*a)->compare(a, b, 0, &order) || order ||
+        (*a)->flags(a, 0x60000000, &flags) != 1 || flags != 0x40000000) return 122;
+    (*b)->release(b);
+    uint16_t *name;
+    if ((*a)->name(a, 0x80058000, &name) || !name) return 123;
+    for (U i = 0; ; ++i) {
+        if (path[i] != name[i]) return 124;
+        if (!path[i]) break;
+    }
+    CoTaskMemFree(name);
+    if ((*a)->parent(a, (void **)&parent) ||
+        (*a)->compare(a, parent, 0, &order) != 1 || order <= 0) return 125;
+    (*a)->release(a);
+    if ((*parent)->flags(parent, 0x60000000, &flags) || flags != 0x60000000 ||
+        (*parent)->name(parent, 0, &name) || !name) return 126;
+    for (U i = 0; i < sizeof L"System32"/2; ++i)
+        if (name[i] != L"System32"[i]) return 127;
+    CoTaskMemFree(name);
+    Desktop **dir;
+    if ((*parent)->bind(parent, NULL, handler, folder, (void **)&dir)) return 128;
+    (*parent)->release(parent);
+    if ((*dir)->parse(dir, NULL, NULL, L"kernel32.dll", NULL, &list, NULL)) return 129;
+    ILFree(list);
+    (*dir)->release(dir);
+    return 0;
+}
 static U test_desktop(const uint16_t *path) {
     static const B folder[16] = {0xe6,0x14,0x02,0,[8] = 0xc0,[15] = 0x46};
     Desktop **d;
@@ -283,7 +335,8 @@ static U test_desktop(const uint16_t *path) {
         (*parent)->attributes(parent, 1, &relative, &attrs) || attrs != 0x40000000) return 119;
     ILFree(relative);
     (*parent)->release(parent);
-    U code = test_combine(path, list);
+    U code = test_shell_item(path, folder);
+    if (!code) code = test_combine(path, list);
     if (code) return code;
     attrs = 0x60000000;
     if ((*d)->attributes(d, 1, &list, &attrs) || attrs != 0x40000000 ||
