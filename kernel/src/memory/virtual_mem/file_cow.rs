@@ -45,6 +45,11 @@ pub(crate) fn prepare() -> bool {
 }
 
 fn forget_in(index: &mut [Slot], frame: u32) {
+    // The weak index is optional. Last-reference retirement still owns
+    // the frame when no private file mapping has populated the cache.
+    if index.is_empty() {
+        return;
+    }
     let owner = index[frame as usize % index.len()].reverse as usize;
     if index[owner].frame == frame {
         index[owner].frame = 0;
@@ -177,6 +182,12 @@ pub(crate) fn map(
 
 #[cfg(feature = "kunit")]
 pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
+    // Exercise the never-initialized state even if other tests already
+    // populated the global index.
+    forget_in(&mut [], 1);
+    let mut slot = [Slot { tag: 7, frame: 1, reverse: 0 }];
+    forget_in(&mut slot, 1);
+    ctx.expect_true(slot[0].frame == 0, "last owner retires an indexed frame");
     if !prepare() {
         ctx.expect_true(false, "private file mapping index allocated");
         return;
