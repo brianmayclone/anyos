@@ -74,11 +74,24 @@ void test_section_inheritance(void *section) {
         unsigned end = sizeof line / sizeof *line - 1;
         for (unsigned i = 0; i < 16; ++i)
             line[end - 1 - i] = 'A' + ((h >> (i * 4)) & 15);
-        static uintptr_t startup[13] = {sizeof startup};
+        union { uintptr_t handles[13]; unsigned words[26]; } startup;
+        for (unsigned i = 0; i < 13; ++i) startup.handles[i] = 0;
+        startup.words[0] = sizeof startup;
         ChildInfo child;
         unsigned status;
+        if (pass == 0) {
+            // Console identity must not grant the child the inheritable section.
+            startup.words[15] = 0x100;
+            startup.handles[10] = (uintptr_t)-10;
+            startup.handles[11] = (uintptr_t)-11;
+            startup.handles[12] = (uintptr_t)-11;
+            if (CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
+                GetLastError() != 50)
+                ExitProcess(2422);
+            startup.handles[12] = (uintptr_t)-12;
+        }
         if ((pass == 2 && !SetHandleInformation(h, 1, 0)) ||
-            !CreateProcessW(NULL, line, NULL, NULL, pass != 0, 0, NULL, NULL, startup, &child) ||
+            !CreateProcessW(NULL, line, NULL, NULL, pass != 0, 0, NULL, NULL, &startup, &child) ||
             WaitForSingleObject(child.process, 10000) || !GetExitCodeProcess(child.process, &status) ||
             status != (pass == 1 ? 43 : 42) || !CloseHandle(child.process) || !CloseHandle(child.thread))
             ExitProcess(241 + pass);

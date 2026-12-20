@@ -155,8 +155,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 #endif
     if (pa || ta || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
         (startup->flags & ~(use_show | use_std)) ||
-        ((startup->flags & use_show) && startup->show != 1) ||
-        ((startup->flags & use_std) && !inherit)) {
+        ((startup->flags & use_show) && startup->show != 1)) {
         SetLastError(50);
         return 0;
     }
@@ -174,6 +173,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     if (startup->flags & use_std) {
         for (u32 i = 0; i < 3; ++i) {
             uintptr_t value = startup->standard[i];
+            // Explicitly selecting all three unchanged console pseudo-handles
+            // requires no descriptor inheritance. Reject redirection otherwise.
+            if (!inherit && value != (uintptr_t)-10 - i) {
+                SetLastError(50);
+                return 0;
+            }
             // Win64 GetStdHandle returns sign-extended console constants.
             if (value >= (uintptr_t)-12 && value <= (uintptr_t)-10)
                 value = (uintptr_t)-10 - value;
