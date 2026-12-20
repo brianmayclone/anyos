@@ -320,7 +320,10 @@ impl Capabilities {
         #[cfg(target_arch = "x86_64")]
         let graphics = {
             const MASK: u32 = 1 | (1 << 9) | (1 << 19) | (1 << 20);
-            let flags = core::arch::x86_64::__cpuid(1).ecx;
+            // SAFETY: x86-64 guarantees CPUID and basic feature leaf 1.
+            // Older Rust toolchains declare this intrinsic unsafe.
+            #[allow(unused_unsafe)]
+            let flags = unsafe { core::arch::x86_64::__cpuid(1) }.ecx;
             flags & MASK == MASK
         };
         #[cfg(not(target_arch = "x86_64"))]
