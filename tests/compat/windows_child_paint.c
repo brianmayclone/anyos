@@ -361,6 +361,28 @@ static void test_composition(H hwnd) {
     Sleep(1800); // Blend green over red.
     if ((*(Color **)brush)[7](brush, 0xff0000ff)) ExitProcess(79);
     Sleep(1800); // A retained brush change blends blue over red.
+    static const U comp2_id[] = {0x735081dc, 0x45da5e24, 0x2ce38fa3, 0xa0a949c3};
+    static const U mask_id[] = {0x522cf09e, 0x4f41be6b, 0x22f949be, 0x4a1b476d};
+    void *comp2, *masked, *overlay, *alpha, *mask;
+    if ((*(Query **)owner)[0](owner, comp2_id, &comp2) ||
+        (*(Root **)comp2)[13](comp2, &masked) || (*(Release **)comp2)[2](comp2) ||
+        (*(Query **)masked)[0](masked, brush_id, &overlay) ||
+        (*(Query **)overlay)[0](overlay, mask_id, &again) || again != masked ||
+        !(*(Set **)masked)[7](masked, overlay)) ExitProcess(80);
+    (*(Release **)again)[2](again);
+    if ((*(Brush **)owner)[8](owner, 0xff00ff80, &alpha) ||
+        (*(Query **)alpha)[0](alpha, brush_id, &mask) ||
+        (*(Set **)masked)[7](masked, mask) || (*(Set **)masked)[9](masked, base_brush) ||
+        (*(Root **)masked)[8](masked, &again) || again != base_brush ||
+        (*(Set **)sprite)[7](sprite, overlay)) ExitProcess(81);
+    (*(Release **)again)[2](again);
+    (*(Release **)mask)[2](mask);
+    (*(Release **)overlay)[2](overlay);
+    (*(Release **)masked)[2](masked);
+    Sleep(1800); // Half mask times half opacity yields quarter blue over red.
+    if ((*(Color **)alpha)[7](alpha, 0xff00ff00)) ExitProcess(82);
+    Sleep(1800); // Zero mask alpha reveals red, without repainting the child.
+    (*(Release **)alpha)[2](alpha);
     (*(Release **)base_brush)[2](base_brush);
     (*(Release **)brush)[2](brush);
 #endif

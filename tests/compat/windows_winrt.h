@@ -326,6 +326,12 @@ static __declspec(noinline) int test_winrt(void) {
             (*(Property **)factory)[6](factory, &owner) || (*(Release **)factory)[2](factory) ||
             (*(Query **)owner)[0](owner, comp_id, &same) || same != owner ||
             (*(Release **)same)[2](same) != 1) return 3400;
+        static const unsigned comp2_id[] = {0x735081dc, 0x45da5e24, 0x2ce38fa3, 0xa0a949c3};
+        void *comp2;
+        if ((*(Query **)owner)[0](owner, comp2_id, &comp2) ||
+            (*(Query **)comp2)[0](comp2, unknown, &same) || same != owner ||
+            (*(Release **)same)[2](same) != 2) return 3470;
+        if ((*(Release **)comp2)[2](comp2)) return 3471;
         if ((*(Brush **)owner)[8](owner, 0x44332211, &brush) || (*(Release **)owner)[2](owner) != 1 ||
             (*(Query **)brush)[0](brush, brush_id, &base_brush) ||
             (*(Query **)base_brush)[0](base_brush, unknown, &same) || same != brush ||

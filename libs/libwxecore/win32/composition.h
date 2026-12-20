@@ -2,29 +2,72 @@
 static u32 __stdcall color_brush(Object *owner, u32 color, void **out) {
     if (!out) return POINTER;
     *out = NULL;
-    CompositionColorBrush *brush = malloc(sizeof(*brush));
+    CompositionBrush *brush = malloc(sizeof(*brush));
     if (!brush) return NOMEM;
     retain(owner);
-    brush->base = (Object){methods(COLOR_BRUSH), 1, COLOR_BRUSH, owner, NULL};
-    brush->users = NULL;
-    brush->color = color;
+    *brush = (CompositionBrush){.base = {methods(COLOR_BRUSH), 1, COLOR_BRUSH, owner, NULL},
+                                .color = color};
     *out = brush;
     return 0;
 }
 static u32 __stdcall empty_brush(Object *owner, void **out) {
     return color_brush(owner, 0, out);
 }
-static u32 __stdcall get_brush_color(CompositionColorBrush *brush, u32 *out) {
+static u32 __stdcall get_brush_color(CompositionBrush *brush, u32 *out) {
     if (!out) return POINTER;
-    *out = __atomic_load_n(&brush->color, __ATOMIC_ACQUIRE);
+    *out = brush_color(brush);
     return 0;
 }
-static u32 __stdcall set_brush_color(CompositionColorBrush *brush, u32 color) {
-    __atomic_store_n(&brush->color, color, __ATOMIC_RELEASE);
+static void refresh_brush(CompositionBrush *brush) {
     for (Visual *node = brush->users; node; node = node->next_user)
         refresh_visual(node);
+}
+static u32 __stdcall set_brush_color(CompositionBrush *brush, u32 color) {
+    __atomic_store_n(&brush->color, color, __ATOMIC_RELEASE);
+    refresh_brush(brush);
+    for (BrushInput *p = brush->dependents; p; p = p->next)
+        refresh_brush(p->owner);
     return 0;
 }
+static u32 create_mask_brush(Object *link, void **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    Object *owner = link->snapshot;
+    if (((Compositor *)owner)->thread != GetCurrentThreadId()) return 0x8001010e;
+    CompositionBrush *brush = malloc(sizeof *brush);
+    if (!brush) return NOMEM;
+    retain(owner);
+    *brush = (CompositionBrush){.base = {methods(MASK_BRUSH), 1, MASK_BRUSH, owner, NULL}};
+    *out = brush;
+    return 0;
+}
+static u32 get_input(BrushInput *input, Object **out) {
+    if (!out) return POINTER;
+    *out = input->value;
+    if (*out) retain(*out);
+    return 0;
+}
+static u32 put_input(CompositionBrush *brush, BrushInput *input, Object *value) {
+    if (value) {
+        if (value->table != methods(BASE_BRUSH) || value->snapshot->snapshot != brush->base.snapshot)
+            return BAD_ARG;
+        // Only solid-color inputs are rasterized. Reject recursive mask graphs.
+        if (value->snapshot->kind != COLOR_BRUSH) return BAD_ARG;
+        retain(value);
+    }
+    unlink_input(input);
+    if (value) {
+        CompositionBrush *child = (CompositionBrush *)value->snapshot;
+        *input = (BrushInput){brush, value, child->dependents};
+        child->dependents = input;
+    }
+    refresh_brush(brush);
+    return 0;
+}
+static u32 get_mask(CompositionBrush *b, Object **out) { return get_input(&b->mask, out); }
+static u32 get_source(CompositionBrush *b, Object **out) { return get_input(&b->source, out); }
+static u32 put_mask(CompositionBrush *b, Object *v) { return put_input(b, &b->mask, v); }
+static u32 put_source(CompositionBrush *b, Object *v) { return put_input(b, &b->source, v); }
 static u32 __stdcall no_bezier(Object *o, uint64_t x, uint64_t y, void **out) {
     (void)x; (void)y;
     return unavailable(o, out);

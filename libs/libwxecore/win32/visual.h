@@ -18,11 +18,38 @@ struct Visual {
 };
 
 // Windows.UI.Color is four bytes (A, R, G, B) by value.
-typedef struct {
+typedef struct CompositionBrush CompositionBrush;
+typedef struct BrushInput {
+    CompositionBrush *owner;
+    Object *value; // Retain the supplied ICompositionBrush.
+    struct BrushInput *next;
+} BrushInput;
+struct CompositionBrush {
     Object base;
     u32 color;
-    Visual *users; // Non-owning links for brush color changes.
-} CompositionColorBrush;
+    Visual *users;
+    BrushInput *dependents; // Non-owning links for mask and source changes.
+    BrushInput mask, source;
+};
+static void unlink_input(BrushInput *input) {
+    if (!input->value) return;
+    CompositionBrush *b = (CompositionBrush *)input->value->snapshot;
+    BrushInput **pos = &b->dependents;
+    while (*pos && *pos != input) pos = &(*pos)->next;
+    if (*pos) *pos = input->next;
+    release(input->value);
+    *input = (BrushInput){0};
+}
+static u32 brush_color(CompositionBrush *b) {
+    return __atomic_load_n(&b->color, __ATOMIC_ACQUIRE);
+}
+static u32 brush_pixel(CompositionBrush *b) {
+    if (b->base.kind == COLOR_BRUSH) return brush_color(b);
+    if (!b->mask.value || !b->source.value) return 0;
+    u32 src = brush_color((CompositionBrush *)b->source.value->snapshot);
+    u32 mask = brush_color((CompositionBrush *)b->mask.value->snapshot);
+    return (src & ~255u) | (((src & 255) * (mask & 255) + 127) / 255);
+}
 typedef struct {
     u32 parent;
     float x, y, rx, ry, w, h, rw, rh, opacity;
@@ -46,8 +73,8 @@ static void refresh_visual(Visual *node) {
     while (node && n < 256) {
         u32 color = 0;
         if (node->brush) {
-            CompositionColorBrush *b = (CompositionColorBrush *)node->brush->snapshot;
-            color = __builtin_bswap32(__atomic_load_n(&b->color, __ATOMIC_ACQUIRE));
+            CompositionBrush *b = (CompositionBrush *)node->brush->snapshot;
+            color = __builtin_bswap32(brush_pixel(b));
             painted |= color >> 24;
         }
         items[n++] = (SpritePacket){parent, node->offset.x, node->offset.y,
@@ -70,7 +97,7 @@ static void refresh_visual(Visual *node) {
 
 static void drop_brush(Visual *node) {
     if (!node->brush) return;
-    CompositionColorBrush *b = (CompositionColorBrush *)node->brush->snapshot;
+    CompositionBrush *b = (CompositionBrush *)node->brush->snapshot;
     Visual **user = &b->users;
     while (*user && *user != node) user = &(*user)->next_user;
     if (*user) *user = node->next_user;
@@ -187,7 +214,7 @@ static u32 __stdcall set_sprite_brush(Visual *node, Object *brush) {
     }
     drop_brush(node);
     if (brush) {
-        CompositionColorBrush *b = (CompositionColorBrush *)brush->snapshot;
+        CompositionBrush *b = (CompositionBrush *)brush->snapshot;
         node->next_user = b->users;
         b->users = node;
         node->brush = brush;
