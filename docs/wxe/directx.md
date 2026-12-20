@@ -10,7 +10,7 @@ including its connection to WXE. A native building block can exist independently
 | DirectDraw | Missing | Missing | GDI bitmap storage and window DC | Surface ownership, lock, palette, blit and flip semantics in WXE | Need palette and color-key pixels |
 | D3D9 / 9Ex | Missing | Missing | libgpu has vertex buffers and draw entry points | Device reset, fixed-function states, shader translation, draw submission | Need textured triangle and lost-device recovery |
 | D3D10 / 10.1 | Missing | D3D10CreateDevice1 subset, 9_1 profile | Shared D3D11 storage, recursive device lock | Base D3D10 entry point, general draw pipeline and higher levels | windows_d3d10.h |
-| D3D11 | Missing | Single-sample BGRA8, BGRX8 and RGBA8 UNORM textures, RTV, SRV descriptors, clear, update, copy and staging map | Process memory, optional GPU_FILL for clears | Draw, shader execution, depth, resource arrays and mip chains | windows_d3d11.h |
+| D3D11 | Missing | Single-sample BGRA8, BGRX8 and RGBA8 UNORM and sRGB textures, RTV, SRV descriptors, clear, update, copy and staging map | Process memory, optional GPU_FILL for clears | Draw, shader execution, depth, resource arrays and mip chains | windows_d3d11.h |
 | D3D12 | Missing | Missing | libgpu offers driver operations | Need explicit queue, barrier, fence and descriptor lifetime contracts across WXE and the driver | Need queue, copy and fence test |
 | DXGI | Missing | Factory, adapters, surfaces, windowed single-buffer discard and sequential swap chains | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, multi-buffer ownership and display synchronization | windows_dxgi_surface.h and windows_swap.h |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets and wider effect support | windows_d2d.h |
@@ -39,8 +39,12 @@ needs state validation and shader translation even if those hooks exist.
 
 The hardware selector requires a successful native grid submission and
 checked readback. WARP selects the anyOS CPU loop. Both paths pack clears
-in the declared texture order. Map and UpdateSubresource preserve the raw
-bytes. Cross-format copies are rejected. Present converts RGBA to opaque
+in the declared texture order. Formats 29, 91 and 93 encode linear RGB to
+[sRGB](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage)
+before the fill. Alpha remains linear and BGRX clears set X to 255.
+Map, UpdateSubresource and copies preserve the raw bytes, including copies
+between UNORM and sRGB within one channel family. Copies across distinct
+families are rejected. Present converts RGBA to opaque
 BGRA in the window DC and scales on the CPU. Sync intervals above zero
 are unsupported. The device profile is incomplete even at 9_1.
 
@@ -48,13 +52,14 @@ are unsupported. The device profile is incomplete even at 9_1.
 
 Use a private overlay on the [shared guest](../compat-vms.md) with a matched
 WXE, wxeui, kernel and the two probes built by tests/compat/build-pe.sh and
-build-pe32.sh as /System/bin/hello.exe and /System/bin/i386.exe.
+build-pe32.sh as /System/bin/hello.exe and /System/bin/i386.exe. Also stage
+child64.exe from the first build alongside hello.exe.
 
 1. With standard VGA, run `wxe setup` and `gpuinfo`. Confirm grid-u32 is false.
    Run `wxe run /system/bin/hello.exe`. Expect D3D_CPU_OK, no D3D_GPU_OK and
    exit 37 for the entire runtime suite.
 2. Run `wxe run /system/bin/hello.exe swap`. Expect exit 38. The probe reads
-   red BGRA and blue RGBA frames via GDI, checks the frame count and verifies
+   red BGRA, blue RGBA and sRGB midtones via GDI, checks the frame count and verifies
    that a zero format on resize preserves the previous format.
 3. In a separate VirGL guest, run `gpuinfo --grid`. Require the guard check,
    both D3D markers, a kernel GPU_FILL readback and exit 38 for

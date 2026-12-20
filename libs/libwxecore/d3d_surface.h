@@ -312,7 +312,7 @@ static void d3d_copy(void *ctx, void *dst, void *src) {
     D3DTexture *a = dst, *b = src;
     if (a == b || !tex_owned(a, device) || !tex_owned(b, device) ||
         a->desc.usage == TEX_IMMUTABLE || a->desc.width != b->desc.width ||
-        a->desc.format != b->desc.format ||
+        dx_linear_format(a->desc.format) != dx_linear_format(b->desc.format) ||
         a->desc.height != b->desc.height || !tex_acquire(b->storage, TEX_RENDER)) return;
     if (tex_acquire(a->storage, TEX_RENDER)) {
         tex_upload(a->storage, b->storage->pixels, b->storage->pitch);
@@ -348,7 +348,8 @@ static void d3d_copy_region(void *ctx, D3DTexture *dst, unsigned dst_sub,
                             D3DTexture *src, unsigned src_sub, const TextureBox *box) {
     Object *device = d3d_context_device(ctx);
     if (dst == src || dst_sub || src_sub || z || !tex_owned(dst, device) ||
-        !tex_owned(src, device) || dst->desc.format != src->desc.format ||
+        !tex_owned(src, device) ||
+        dx_linear_format(dst->desc.format) != dx_linear_format(src->desc.format) ||
         dst->desc.usage == TEX_IMMUTABLE)
         return;
     CpuSurface *from = src->storage, *to = dst->storage;
@@ -375,17 +376,26 @@ static unsigned tex_unorm(float v) {
     if (v >= 1) return 255;
     return (unsigned)(v * 255.f + .5f);
 }
+// Win64 CRT (win32/math.c). Encode once per clear, before GPU or CPU fill.
+extern double pow(double, double);
+static unsigned tex_rgb(float v, int srgb) {
+    if (!srgb || !(v > 0) || v >= 1) return tex_unorm(v);
+    double encoded = v <= .0031308 ? 12.92 * v : 1.055 * pow(v, 1.0 / 2.4) - .055;
+    return tex_unorm((float)encoded);
+}
 static void d3d_clear(void *ctx, void *rtv, const float rgba[4]) {
     D3DView *v = rtv;
     Object *device = d3d_context_device(ctx);
     if (!rgba || !v || v->base.methods != tex_view_methods || v->texture->device != device) return;
     CpuSurface *s = v->texture->storage;
     if (!tex_acquire(s, TEX_RENDER)) return;
-    unsigned low = s->desc.format == DX_RGBA8 ? 0 : 2;
+    unsigned linear = dx_linear_format(s->desc.format);
+    int srgb = linear != s->desc.format;
+    unsigned low = linear == DX_RGBA8 ? 0 : 2;
     // Clear to opaque X for BGRX. Raw update and copy preserve all bytes.
-    unsigned alpha = s->desc.format == DX_BGRX8 ? 255 : tex_unorm(rgba[3]);
-    uint32_t pixel = (alpha << 24) | (tex_unorm(rgba[2 - low]) << 16) |
-                     (tex_unorm(rgba[1]) << 8) | tex_unorm(rgba[low]);
+    unsigned alpha = linear == DX_BGRX8 ? 255 : tex_unorm(rgba[3]);
+    uint32_t pixel = (alpha << 24) | (tex_rgb(rgba[2 - low], srgb) << 16) |
+                     (tex_rgb(rgba[1], srgb) << 8) | tex_rgb(rgba[low], srgb);
     GFX_COUNT(d3d_uses_gpu(device) ? GS_D3D_CLEAR_GPU : GS_D3D_CLEAR_CPU);
     if (d3d_uses_gpu(device)) {
         // Some adapters accept at most 4 MiB per grid. Include row padding

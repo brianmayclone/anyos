@@ -85,7 +85,7 @@ static Hr swap_present(Swap *s, unsigned sync, unsigned flags) {
                 uint32_t *row = dst + (ptrdiff_t)y * pitch;
                 for (int x=0; x<w; ++x) {
                     uint32_t pixel = line[(uint64_t)x * src->desc.width / w];
-                    if (src->desc.format == DX_RGBA8)
+                    if (dx_linear_format(src->desc.format) == DX_RGBA8)
                         pixel = (pixel & 0xff00u) | ((pixel & 255) << 16) | ((pixel >> 16) & 255);
                     row[x] = pixel | 0xff000000u;
                 }

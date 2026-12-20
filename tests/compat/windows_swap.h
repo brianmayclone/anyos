@@ -58,6 +58,18 @@ static int present_swap(unsigned driver, uintptr_t hwnd) {
         return 154;
     D2_DROP(view);
     D2_DROP(tex);
+    // Present preserves the encoded RGB bytes. No second sRGB conversion.
+    if (resize(s,0,64,32,29,0) ||
+        D2_FN(s,9,unsigned,unsigned,const void *,D2Object **)(s,0,tex_id,&tex) ||
+        !tex || D2_FN(d,9,unsigned,D2Object *,void *,D2Object **)(d,tex,NULL,&view) || !view)
+        return 162;
+    const float mid[] = {.5f, .003f, .25f, .5f};
+    D2_FN(c,50,void,D2Object *,const float *)(c,view,mid);
+    if (D2_FN(s,8,unsigned,unsigned,unsigned)(s,0,0) ||
+        pixel(dc(hwnd),4,4) != 0x890abc || pixel(dc(hwnd),173,93) != 0x890abc)
+        return 163;
+    D2_DROP(view);
+    D2_DROP(tex);
     // A caller can pass the IDXGIDevice tear-off to IDXGIFactory. The
     // sequential shader-input surface retains its contents after Present.
     static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};

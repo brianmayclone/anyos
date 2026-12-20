@@ -21,10 +21,22 @@ enum {
     POINTER = 0x80004003, NO_INTERFACE = 0x80004002, NO_MEMORY = 0x8007000e,
     INVALID_CALL = 0x887a0001, NOT_FOUND = 0x887a0002, UNSUPPORTED = 0x887a0004,
 };
-// Both formats use four raw bytes per pixel. Only typed clears and
+// All supported formats use four raw bytes per pixel. Only typed clears and
 // presentation interpret their channel order. D2D still requires BGRA8.
-enum { DX_RGBA8 = 28, DX_BGRA8 = 87, DX_BGRX8 = 88 };
+enum {
+    DX_RGBA8 = 28, DX_RGBA8_SRGB = 29, DX_BGRA8 = 87, DX_BGRX8 = 88,
+    DX_BGRA8_SRGB = 91, DX_BGRX8_SRGB = 93,
+};
+static unsigned dx_linear_format(unsigned format) {
+    switch (format) {
+        case DX_RGBA8_SRGB: return DX_RGBA8;
+        case DX_BGRA8_SRGB: return DX_BGRA8;
+        case DX_BGRX8_SRGB: return DX_BGRX8;
+        default: return format;
+    }
+}
 static int dx_color_format(unsigned format) {
+    format = dx_linear_format(format);
     return format == DX_RGBA8 || format == DX_BGRA8 || format == DX_BGRX8;
 }
 static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};

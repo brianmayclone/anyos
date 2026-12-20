@@ -250,8 +250,16 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
         !test_d3d_adapter(create, driver, d, tex) || !test_blend_state(d, c) ||
         !test_texture_views(d)) return 0;
     desc[7] = 3; desc[8] = 0; desc[9] = 0x20000;
+    // Copy sRGB into its linear family without decoding the stored bytes.
+    if (format == 29) desc[4] = 28;
+    if (format == 91) desc[4] = 87;
+    if (format == 93) desc[4] = 88;
     if (make(d,desc,NULL,&read) || !read) return 0;
-    const float color[] = {1,0,0,format == 88 ? 0 : 1};
+    const float color[] = {.5f,.003f,.25f,.5f};
+    // Linear RGB 128,1,64 becomes 188,10,137. Alpha remains linear.
+    unsigned cleared = format == 29 ? 0x80890abc : format == 91 ? 0x80bc0a89 :
+                       format == 93 ? 0xffbc0a89 : format == 28 ? 0x80400180 :
+                       format == 88 ? 0xff800140 : 0x80800140;
     D2_FN(c,50,void,D2Object *,const float *)(c,rtv,color);
     if (D2_FN(d,39,unsigned)(d)) return 0;
     static const unsigned box[] = {7, 9, 0, 9, 11, 1};
@@ -278,7 +286,7 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
         const unsigned *row = (const unsigned *)((const char *)view.data + view.pitch*y);
         for (unsigned x = 0; x < desc[0]; ++x) {
             unsigned wanted = x >= 7 && x < 9 && y >= 9 && y < 11
-                ? pixels[(y - 9) * 3 + x - 7] : (format == 28 ? 0xff0000ff : 0xffff0000);
+                ? pixels[(y - 9) * 3 + x - 7] : cleared;
             if (x >= 3 && x < 5 && y >= 1 && y < 3)
                 wanted = pixels[(y - 1) * 3 + x - 3];
             if (row[x] != wanted) return 0;
@@ -296,5 +304,6 @@ static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
 
 static int test_d3d_device(D3Create create, unsigned driver) {
     return test_d3d_format(create, driver, 28) && test_d3d_format(create, driver, 88) &&
-           test_d3d_format(create, driver, 87);
+           test_d3d_format(create, driver, 29) && test_d3d_format(create, driver, 91) &&
+           test_d3d_format(create, driver, 93) && test_d3d_format(create, driver, 87);
 }
