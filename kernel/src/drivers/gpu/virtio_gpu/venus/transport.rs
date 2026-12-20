@@ -6,7 +6,7 @@ use super::aperture::Aperture;
 #[derive(Default)]
 pub(crate) struct Transport {
     pub(crate) bytes: u64,
-    busy: u32,
+    busy: u128,
     clients: Vec<Client>,
 }
 struct Client {

@@ -294,8 +294,11 @@ After `WxeVenusOpen`, a Win64 ICD can request HOST3D command and reply
 storage with `void *WxeVenusMap(unsigned bytes, unsigned *resource)`.
 The call returns a process-local non-executable pointer and a resource ID.
 Failure returns null. A mapping requires 1 byte to 4 MiB. Sizes round up to
-4 KiB. Each process can own at most 256 resources in up to sixteen
-16 MiB slots. The driver packs smaller allocations into unused tails and
+4 KiB. Each process can own at most 256 resources. The driver tracks up
+to 128 complete 16 MiB slots (2 GiB) in the host-visible window. A process
+can reserve up to sixteen slots on windows up to 512 MiB and up to half
+the tracked slots, rounded down, on larger windows.
+The driver packs smaller allocations into unused tails and
 requires a contiguous run for larger ones. The first slot is reserved
 for kernel diagnostics. A fragmented or smaller aperture can reject a
 request before the process limit. The

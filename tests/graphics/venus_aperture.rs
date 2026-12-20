@@ -50,3 +50,37 @@ fn fragmentation_does_not_cross_owner_boundaries() {
     a.release(&mut busy);
     assert_eq!(busy, 0x7fff_fffe);
 }
+
+#[test]
+fn larger_window_scales_allowance_and_reclaims_high_slots() {
+    let (mut a, mut b, mut busy) = (Aperture::default(), Aperture::default(), 0);
+    let window = 2048 * MIB;
+    for i in 0..16 {
+        assert_eq!(
+            a.reserve(&mut busy, window, 64 * MIB),
+            Some((16 + 64 * i) * MIB)
+        );
+    }
+    assert_eq!(a.reserve(&mut busy, window, 4096), None);
+    for i in 0..15 {
+        assert_eq!(
+            b.reserve(&mut busy, window, 64 * MIB),
+            Some((1040 + 64 * i) * MIB)
+        );
+    }
+    assert_eq!(b.reserve(&mut busy, window, 48 * MIB), Some(2000 * MIB));
+    assert_eq!(busy, u128::MAX - 1);
+    assert_eq!(b.reserve(&mut busy, u64::MAX, 4096), None);
+    a.release(&mut busy);
+    assert_eq!(busy, u128::MAX << 65);
+    assert_eq!(b.reserve(&mut busy, window, 4096), Some(16 * MIB));
+    b.release(&mut busy);
+    assert_eq!(busy, 0);
+}
+
+#[test]
+fn partial_high_slot_is_unavailable() {
+    let (mut a, mut busy) = (Aperture::default(), u128::MAX >> 1);
+    assert_eq!(a.reserve(&mut busy, 2048 * MIB - 1, 4096), None);
+    assert_eq!(a.reserve(&mut busy, 2048 * MIB, 4096), Some(2032 * MIB));
+}

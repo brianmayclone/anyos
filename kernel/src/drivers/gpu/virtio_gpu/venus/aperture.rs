@@ -1,16 +1,18 @@
 //! Process-owned runs in the HOST3D window. All operations hold the GPU lock.
 //! Reserve slot zero for kernel diagnostics and never move a published mapping.
 const SLOT: u64 = 16 << 20;
-const MAX_SLOTS: u32 = 16;
+// Preserve the existing per-client allowance on small BARs. On larger
+// windows a single process can own at most half the tracked slots.
+const BASE_ALLOWANCE: u32 = 16;
 
 #[derive(Default)]
 pub(super) struct Aperture {
-    owned: u32,
+    owned: u128,
     tails: alloc::vec::Vec<(u64, u64)>,
 }
 
 impl Aperture {
-    pub(super) fn reserve(&mut self, busy: &mut u32, bytes: u64, size: u64) -> Option<u64> {
+    pub(super) fn reserve(&mut self, busy: &mut u128, bytes: u64, size: u64) -> Option<u64> {
         if size == 0 || size > 64 << 20 || size % 4096 != 0 {
             return None;
         }
@@ -22,12 +24,13 @@ impl Aperture {
             }
         }
         let count = size.div_ceil(SLOT) as u32;
-        if self.owned.count_ones() + count > MAX_SLOTS {
+        let slots = (bytes / SLOT).min(u128::BITS as u64) as u32;
+        let allowance = (slots / 2).max(BASE_ALLOWANCE);
+        if self.owned.count_ones() + count > allowance {
             return None;
         }
-        let slots = (bytes / SLOT).min(32) as u32;
         for start in 1..=slots.checked_sub(count)? {
-            let mask = ((1u32 << count) - 1) << start;
+            let mask = ((1u128 << count) - 1) << start;
             if *busy & mask != 0 {
                 continue;
             }
@@ -44,7 +47,7 @@ impl Aperture {
     }
 
     /// Only call after successful teardown of every resource and its context.
-    pub(super) fn release(self, busy: &mut u32) {
+    pub(super) fn release(self, busy: &mut u128) {
         *busy &= !self.owned;
     }
 }
