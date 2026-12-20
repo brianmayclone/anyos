@@ -319,11 +319,17 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
         }
         return true;
     }
+    // Match the initial Win64 reserve+commit policy only for fresh pages
+    // in a private PAGE_NOACCESS reservation. Reject the entire request
+    // on even a partial overlap, before changing any resident permission.
+    let repeated = overlap(&r.committed, start, end);
+    if protection == 0x40 && (r.initial != 1 || repeated != 0) {
+        return false;
+    }
     if r.committed.0.try_reserve(2).is_err() || !r.set_protection(start, end, protection) {
         return false;
     }
     // A repeat or overlapping commit preserves already resident frames.
-    let repeated = overlap(&r.committed, start, end);
     r.committed.remove(start, end);
     if !r.committed.insert(start, end) {
         return false;

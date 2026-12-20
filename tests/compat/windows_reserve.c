@@ -203,5 +203,22 @@ void mainCRTStartup(void) {
     if (!section || ZwQuerySection(section, 0, &section_info, 24, 0) ||
         section_info.flags != 0x04000000 || section_info.size != 65536 ||
         !CloseHandle(section)) ExitProcess(34);
+    // A runtime can reserve inaccessible address space first, then request
+    // the same initial code-page protection as a single reserve+commit.
+    // Check metadata only. No test data is executed.
+    p = VirtualAlloc(0, 0x40000, 0x2000, 1);
+    if (!p || VirtualAlloc(p + 4096, 0x3b000, 0x1000, 0x40) != p + 4096 ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.size != 0x3b000 ||
+        info.initial != 1 || info.protection != 0x40 || info.state != 0x1000)
+        ExitProcess(36);
+    if (!VirtualProtect(p + 4096, 0x3b000, 0x20, &old) || old != 0x40 ||
+        VirtualAlloc(p, 8192, 0x1000, 0x40) || VirtualAlloc(p + 4096, 4096, 0x1000, 0x40) ||
+        !VirtualQuery(p + 4096, &info, sizeof info) || info.protection != 0x20 ||
+        !VirtualQuery(p, &info, sizeof info) || info.state != 0x2000 ||
+        !VirtualFree(p, 0, 0x8000))
+        ExitProcess(37);
+    p = VirtualAlloc(0, 0x10000, 0x2000, 4);
+    if (!p || VirtualAlloc(p, 4096, 0x1000, 0x40) || !VirtualFree(p, 0, 0x8000))
+        ExitProcess(38);
     ExitProcess(0);
 }
