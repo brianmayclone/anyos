@@ -445,3 +445,52 @@ int API GetAddrInfoW(const Unit *node, const Unit *service, const struct Info *h
     SetLastError(status);
     return status;
 }
+
+// The resolver accepts ASCII DNS labels, numeric addresses and service
+// names. ADDRINFOA and ADDRINFOW have identical pointer and size fields.
+static int widen_ascii(Unit *out, const char *input, size_t cap) {
+    for (size_t i = 0; i < cap; ++i) {
+        unsigned char c = input[i];
+        if (c > 127) return 0;
+        out[i] = c;
+        if (!c) return 1;
+    }
+    return 0;
+}
+
+int API getaddrinfo(const char *node, const char *service, const struct Info *hints,
+                    struct Info **result) {
+    Unit host[255], port[32];
+    int status;
+    if (!result) {
+        status = WSAEFAULT;
+    } else {
+        *result = NULL;
+        if (!__atomic_load_n(&references, __ATOMIC_RELAXED))
+            status = WSANOTINITIALISED;
+        else if (node && !widen_ascii(host, node, sizeof host / sizeof *host))
+            status = WSAHOST_NOT_FOUND;
+        else if (service && !widen_ascii(port, service, sizeof port / sizeof *port))
+            status = WSATYPE_NOT_FOUND;
+        else
+            status = resolve(node ? host : NULL, service ? port : NULL, hints, result);
+        // Each canonical name lives after its sockaddr in the same allocation.
+        // Narrow forward in place so the two variants can share cleanup.
+        for (struct Info *item = *result; item; item = item->next) {
+            if (!item->canon) continue;
+            char *name = (char *)item->canon;
+            size_t i = 0;
+            while (item->canon[i]) {
+                name[i] = (char)item->canon[i];
+                ++i;
+            }
+            name[i] = 0;
+        }
+    }
+    SetLastError(status);
+    return status;
+}
+
+void API freeaddrinfo(struct Info *info) {
+    FreeAddrInfoW(info);
+}

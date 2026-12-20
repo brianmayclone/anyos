@@ -296,6 +296,8 @@ pub fn build() {
                 "/export:WSACleanup=_WSACleanup@0,@116",
                 "/export:InetNtopW=_InetNtopW@16",
                 "/export:GetAddrInfoW=_GetAddrInfoW@16",
+                "/export:getaddrinfo=_getaddrinfo@16",
+                "/export:freeaddrinfo=_freeaddrinfo@4",
                 "/export:FreeAddrInfoW=_FreeAddrInfoW@4",
                 "apartment32.obj",
                 "com32.obj",

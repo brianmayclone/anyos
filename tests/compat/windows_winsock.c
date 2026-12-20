@@ -26,6 +26,7 @@ static int same(const Unit *a, const Unit *b) {
     return *a == *b;
 }
 
+#include "windows_addrinfo.h"
 void test_winsock(void) {
     uintptr_t dll = LoadLibraryA("WS2_32.dll");
     if (!dll)
@@ -55,6 +56,7 @@ void test_winsock(void) {
         start(0x201, data) || data[0] != 0x101 || data[1] != 0x202 || start(0x202, data) ||
         data[0] != 0x202 || data[204] != 123 || stop())
         ExitProcess(73);
+    test_ansi_lookup(dll);
     static struct Info hints = {.flags = 4, .family = 23, .type = 1};
     if (lookup(L"2001:0db8:0:1:0:0:0:9", L"https", &hints, &list) || !list || list->next ||
         list->family != 23 || list->protocol != 6 || list->len != 28 || list->addr[2] != 1 ||

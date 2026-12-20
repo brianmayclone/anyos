@@ -10,6 +10,8 @@ EXPORTS
  WSAStartup@8 @115 NONAME
  WSACleanup@0 @116 NONAME
  WSAGetLastError@0
+ getaddrinfo@16
+ freeaddrinfo@4
  socket@12 @23 NONAME
  bind@12 @2 NONAME
  closesocket@4 @3 NONAME

@@ -7,3 +7,5 @@ EXPORTS
     FreeAddrInfoW
     GetAddrInfoW
     InetNtopW
+    freeaddrinfo
+    getaddrinfo

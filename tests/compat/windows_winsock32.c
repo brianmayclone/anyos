@@ -86,11 +86,13 @@ static void extensions(void) {
     if (closesocket(server) || closesocket(client) || !CloseHandle(event)) ExitProcess(57);
 }
 
+#include "windows_addrinfo.h"
 void mainCRTStartup(void) {
     U data[100];
     if (socket(2, 1, 0) != UINT32_MAX || WSAGetLastError() != 10093 ||
         WSAStartup(0x202, data) || socket(2, 3, 0) != UINT32_MAX || WSAGetLastError() != 10044)
         ExitProcess(1);
+    test_ansi_lookup();
     exchange(2);
     exchange(1);
     extensions();
