@@ -39,7 +39,7 @@ for bits in 32 64; do
         exports=("${exports[@]%@*}")
         printf '%s\n' 'LIBRARY ncrypt.dll' EXPORTS BCryptGetProperty BCryptGenRandom \
             BCryptSetProperty BCryptGenerateSymmetricKey BCryptDecrypt BCryptDestroyKey \
-            NCryptOpenKey NCryptGetProperty NCryptDecrypt NCryptSignHash > "$tmp/ncrypt.def"
+            NCryptOpenKey NCryptGetProperty NCryptDecrypt NCryptSignHash NCryptSecretAgreement NCryptDeriveKey > "$tmp/ncrypt.def"
         llvm-dlltool -m "$arch" -d "$tmp/ncrypt.def" -l "$tmp/ncrypt.lib"
         extra+=("$tmp/ncrypt.lib")
     fi

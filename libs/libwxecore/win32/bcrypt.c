@@ -54,6 +54,18 @@ NCryptDecrypt(uintptr_t key, const void *input, u32 length, void *padding, void 
     (void)out; (void)capacity; (void)written; (void)flags;
     return NTE_INVALID_HANDLE;
 }
+u32 WIN(NCryptSecretAgreement, 16)
+NCryptSecretAgreement(uintptr_t private_key, uintptr_t public_key, uintptr_t *secret, u32 flags) {
+    (void)private_key; (void)public_key; (void)secret; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
+u32 WIN(NCryptDeriveKey, 28)
+NCryptDeriveKey(uintptr_t secret, const u16 *kdf, void *parameters, void *out,
+                u32 capacity, u32 *written, u32 flags) {
+    (void)secret; (void)kdf; (void)parameters; (void)out;
+    (void)capacity; (void)written; (void)flags;
+    return NTE_INVALID_HANDLE;
+}
 u32 WIN(NCryptSignHash, 32)
 NCryptSignHash(uintptr_t key, void *padding, const void *hash, u32 length, void *out,
                u32 capacity, u32 *written, u32 flags) {

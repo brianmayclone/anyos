@@ -275,6 +275,20 @@ Programm seine Versionszeile ausgeben und mit Code 0 enden. Der Start der
 grafischen Oberfläche wird getrennt in [#7](https://github.com/brianmayclone/anyos/issues/7)
 verfolgt.
 
+Mit einem privat bereitgestellten Windows-Programmordner samt x64-Laufzeit
+prüft der Gasttest Versionsausgabe und Exitcode. Für die optionale Aufnahme
+von Writer oder Calc jeweils ein neues Ausgabeverzeichnis wählen.
+
+```sh
+python3 tests/compat/windows_libreoffice.py --app /path/to/LibreOffice \
+  --output build/check-writer-wxe --capture writer
+```
+
+Der Test verwendet das gemeinsame UEFI-Basisimage. Für einen abweichenden
+Build können `--wxe` und `--kernel` zusammen übergeben werden. Die Aufnahmen
+dienen der Sichtprüfung. Bearbeiten, Speichern und erneutes Öffnen müssen
+separat geprüft werden.
+
 ## Java 25 und LWJGL
 
 Der [Java-Test](../../docs/lxe/java.md) prüft mit einem entpackten Linux-JDK

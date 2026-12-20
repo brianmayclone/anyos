@@ -7,6 +7,8 @@ API U BCryptDestroyKey(Handle);
 API U NCryptOpenKey(Handle, Handle *, const W *, U, U);
 API U NCryptGetProperty(Handle, const W *, void *, U, U *, U);
 API U NCryptDecrypt(Handle, const Byte *, U, void *, Byte *, U, U *, U);
+API U NCryptSecretAgreement(Handle, Handle, Handle *, U);
+API U NCryptDeriveKey(Handle, const W *, void *, Byte *, U, U *, U);
 API U NCryptSignHash(Handle, void *, const Byte *, U, Byte *, U, U *, U);
 
 static int test_cng64(void) {
@@ -30,6 +32,8 @@ static int test_cng64(void) {
         BCryptCloseAlgorithmProvider(algorithm, 0)) return 220;
     if (NCryptOpenKey(key, &storage, L"test", 0, 0) != 0x80090026 || storage != 77 ||
         NCryptGetProperty(key, L"Name", out, 16, &n, 0) != 0x80090026 ||
+        NCryptSecretAgreement(key, key, &storage, 0) != 0x80090026 || storage != 77 ||
+        NCryptDeriveKey(key, L"HASH", NULL, out, 16, &n, 0) != 0x80090026 ||
         NCryptDecrypt(key, input, 16, NULL, out, 16, &n, 0) != 0x80090026 ||
         NCryptSignHash(key, NULL, input, 16, out, 16, &n, 0) != 0x80090026 ||
         out[0] != 123 || n != 4) return 221;
