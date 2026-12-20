@@ -277,3 +277,71 @@ static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
     }
     HeapFree(GetProcessHeap(),0,cross);
 }
+
+// A closed WXE path already holds immutable flattened edges. Reuse those
+// edges for realizations, preserving the original device resource domain.
+typedef struct {
+    Object base;
+    Device *device;
+    Path *path;
+    float width;
+    int stroke;
+} Realization;
+static Hr realization_query(Object *o, const Guid *iid, void **out) {
+    static const Guid id = {0xa16907d7,0xbc02,0x4801,{0x99,0xe8,0x8c,0xf7,0xf4,0x85,0xf7,0x74}};
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!iid) return BAD_ARG;
+    if (!same(iid,&id) && !same(iid,&resource) && !same(iid,&unknown)) return NO_INTERFACE;
+    *out = o;
+    retain(o);
+    return 0;
+}
+static unsigned realization_release(Realization *r) {
+    unsigned refs = __atomic_sub_fetch(&r->base.refs,1,__ATOMIC_ACQ_REL);
+    if (!refs) {
+        release(&r->device->base);
+        path_release(&r->path->base);
+        release(&r->base.owner->base);
+        HeapFree(GetProcessHeap(),0,r);
+    }
+    return refs;
+}
+static const void *const realization_methods[] = {
+    realization_query, retain, realization_release, get_factory
+};
+static Hr realize_path(Target *t, Path *path, float tolerance, int stroke,
+                       float width, void *style, Realization **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!path || path->base.methods != path_methods || !__builtin_isfinite(tolerance) ||
+        tolerance <= 0 || !__builtin_isfinite(width) || width < 0) return BAD_ARG;
+    if (style) return UNSUPPORTED;
+    if (path->base.owner != t->base.owner) return WRONG_DOMAIN;
+    LOCK(t->base.owner);
+    if (path_status(path)) return path_status(path);
+    Realization *r = create(t->base.owner,realization_methods,sizeof *r);
+    if (!r) return NO_MEMORY;
+    r->path = path;
+    r->device = t->device;
+    r->stroke = stroke;
+    r->width = width;
+    retain(&path->base);
+    retain(&r->device->base);
+    *out = r;
+    return 0;
+}
+static Hr realize_fill(Target *t, Path *path, float tolerance, Realization **out) {
+    return realize_path(t,path,tolerance,0,0,NULL,out);
+}
+static Hr realize_stroke(Target *t, Path *path, float tolerance, float width,
+                         void *style, Realization **out) {
+    return realize_path(t,path,tolerance,1,width,style,out);
+}
+static void draw_realization(Target *t, Realization *r, Brush *brush) {
+    LOCK(t->base.owner);
+    if (!r || r->base.methods != realization_methods) { fail(t,BAD_ARG); return; }
+    if (!shared_device(t->device,r->device)) { fail(t,WRONG_DOMAIN); return; }
+    if (r->stroke) draw_geometry(t,r->path,brush,r->width,NULL);
+    else fill_geometry(t,r->path,brush,NULL);
+}

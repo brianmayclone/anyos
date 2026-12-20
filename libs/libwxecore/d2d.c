@@ -59,6 +59,9 @@ static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid factory = {0x06152247,0x6f50,0x465a,{0x92,0x45,0x11,0x8b,0xfd,0x3b,0x60,7}};
 static const Guid factory1 = {0xbb12d362,0xdaee,0x4b9a,{0xaa,0x1d,0x14,0xba,0x40,0x1c,0xfa,0x1f}};
 static const Guid device_id = {0x47dd575d,0xac05,0x4cdd,{0x80,0x49,0x9b,0x02,0xcd,0x16,0xf4,0x4c}};
+static const Guid factory2 = {0x94f81a73,0x9212,0x4376,{0x9c,0x58,0xb1,0x6a,0x3a,0x0d,0x39,0x92}};
+static const Guid device1_id = {0xd21768e1,0x23a4,0x4823,{0xa1,0x4b,0x7c,0x3e,0xba,0x85,0xd6,0x58}};
+static const Guid context1_id = {0xd37f57e4,0x6908,0x459f,{0xa1,0x99,0xe7,0x2f,0x24,0xf7,0x99,0x87}};
 static const Guid context_id = {0xe8f7fe7a,0x191c,0x466d,{0xad,0x95,0x97,0x56,0x78,0xbd,0xa9,0x98}};
 static const Guid image_id = {0x65019f75,0x8da2,0x497c,{0xb3,0x2c,0xdf,0xa3,0x4e,0x48,0xed,0xe6}};
 static const Guid bitmap_id = {0xa2296057,0xea42,0x4099,{0x98,0x3b,0x53,0x9f,0xb6,0x50,0x54,0x26}};
@@ -83,6 +86,7 @@ typedef struct {
     Object base;
     Surface *dxgi;
     uint64_t cache_limit;
+    unsigned priority;
     int surface_domain, wic_domain;
 } Device;
 // Explicit ID2D1Device instances each own a domain. Legacy DXGI render
@@ -91,7 +95,7 @@ static int shared_device(Device *a, Device *b) {
     return a && b && (a == b || (a->base.owner == b->base.owner && a->dxgi == b->dxgi &&
             ((a->surface_domain && b->surface_domain) || (a->wic_domain && b->wic_domain))));
 }
-static const void *const device_methods[9];
+static const void *const device_methods[12];
 typedef struct Registration Registration;
 struct Factory {
     Object base;
@@ -101,7 +105,7 @@ struct Factory {
     Registration *registry;
     Surface *wic_owner;
 };
-static const void *const context_methods[92], *const bitmap_methods[16];
+static const void *const context_methods[95], *const bitmap_methods[16];
 typedef struct { Table methods; } WicObject;
 typedef struct Target {
     Object base;
@@ -132,7 +136,7 @@ typedef struct {
     BrushProperties props;
 } Brush;
 
-static const void *const factory_methods[27], *const threading_methods[6];
+static const void *const factory_methods[28], *const threading_methods[6];
 static const void *const surface_methods[57], *const wic_methods[57];
 static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
 
@@ -253,14 +257,14 @@ static Hr query(Object *o, const Guid *iid, void **out) {
     if (!iid) return BAD_ARG;
     int ok = same(iid, &unknown);
     if (o->methods == factory_methods) {
-        ok |= same(iid, &factory) || same(iid, &factory1);
+        ok |= same(iid, &factory) || same(iid, &factory1) || same(iid, &factory2);
         if (same(iid, &multithread)) *out = &((Factory *)o)->threading;
     } else {
         ok |= same(iid, &resource);
         if (o->methods == device_methods)
-            ok |= same(iid, &device_id);
+            ok |= same(iid, &device_id) || same(iid, &device1_id);
         else if (o->methods == context_methods)
-            ok |= same(iid, &context_id) || same(iid, &render);
+            ok |= same(iid, &context_id) || same(iid, &context1_id) || same(iid, &render);
         else if (o->methods == bitmap_methods)
             ok |= same(iid, &bitmap_id) || same(iid, &bitmap1_id) || same(iid, &image_id);
         else if (o->methods == brush_methods)
@@ -1043,9 +1047,17 @@ static Hr create_context(Device *d, unsigned options, Target **out) {
     *out = t;
     return 0;
 }
+static unsigned device_priority(Device *d) {
+    return __atomic_load_n(&d->priority, __ATOMIC_RELAXED);
+}
+static void set_device_priority(Device *d, unsigned priority) {
+    // The CPU renderer has no queued GPU submissions to reorder.
+    if (priority <= 1) __atomic_store_n(&d->priority, priority, __ATOMIC_RELAXED);
+}
 static const void *const device_methods[] = {
     query, retain, release, get_factory, create_context, absent3,
-    set_texture_limit, get_texture_limit, purge_resources
+    set_texture_limit, get_texture_limit, purge_resources,
+    device_priority, set_device_priority, create_context
 };
 #include "d2d_state.h"
 static const void *const factory_methods[] = {
@@ -1056,7 +1068,8 @@ static const void *const factory_methods[] = {
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
     create_device, MISSING(no_stroke, absent3), path_create, create_state1, MISSING(no_gdi_metafile, absent1),
-    register_stream, register_string, unregister_effect, effects, effect_properties
+    register_stream, register_string, unregister_effect, effects, effect_properties,
+    create_device // ID2D1Factory2::CreateDevice
 };
 static const void *const brush_methods[] = {
     query, retain, release, get_factory, set_opacity, set_brush_matrix,
@@ -1278,5 +1291,6 @@ static const void *const context_methods[] = {
     set_primitive, get_default, set_units, get_units,
     // Draw and invalidation (82..91).
     dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
-    no_effect, no_effect, no_effect, no_effect, unsupported_draw
+    no_effect, no_effect, no_effect, no_effect, unsupported_draw,
+    realize_fill, realize_stroke, draw_realization
 };

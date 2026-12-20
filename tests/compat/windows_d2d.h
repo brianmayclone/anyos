@@ -19,6 +19,25 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d3d10.h"
 #include "windows_swap.h"
 
+// Paint the green background used by the 3 x 3 readback assertions below.
+// The realization alone keeps the closed path alive after its caller lets go.
+static __declspec(noinline) int test_realized_background(D2Object *ctx, D2Object *brush) {
+    D2Object *factory, *path, *sink, *fill;
+    D2_FN(ctx,3,void,D2Object **)(ctx,&factory);
+    if (D2_FN(factory,10,unsigned,D2Object **)(factory,&path) ||
+        D2_FN(path,17,unsigned,D2Object **)(path,&sink)) return 0;
+    D2_DROP(factory);
+    const float edges[] = {3,0,3,3,0,3};
+    D2_FN(sink,5,void,uint64_t,unsigned)(sink,0,0);
+    D2_FN(sink,6,void,const float *,unsigned)(sink,edges,3);
+    D2_FN(sink,8,void,unsigned)(sink,1);
+    if (D2_FN(sink,9,unsigned)(sink) || D2_DROP(sink) ||
+        D2_FN(ctx,92,unsigned,D2Object *,float,D2Object **)(ctx,path,0.25f,&fill) ||
+        D2_DROP(path) != 1) return 0;
+    D2_FN(ctx,94,void,D2Object *,D2Object *)(ctx,fill,brush);
+    return !D2_DROP(fill);
+}
+
 static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
     static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
@@ -68,7 +87,7 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     if (D2_FN(ctx,81,unsigned)(ctx) != 1 || xdpi != 192 || ydpi != 192) return 0;
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
-    D2_FN(ctx,47,void,const float *)(ctx, color);
+    D2_FN(ctx,47,void,const float *)(ctx, (const float[]){1,0,0,1});
     // A solid brush from another context on the same D2D device remains
     // usable after its original context is released.
     D2Object *peer, *shared;
@@ -77,6 +96,7 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
         D2_FN(peer,8,unsigned,const float *,void *,D2Object **)(peer,color,NULL,&shared))
         return 0;
     D2_DROP(peer);
+    if (!test_realized_background(ctx, shared)) return 0;
     D2_FN(ctx,17,void,const float *,D2Object *)(ctx,one,shared);
     D2_DROP(shared);
     // Source-only 2x1 atlas with a padded stride, sampled into a separate
@@ -239,6 +259,33 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     return 1;
 }
 
+static __declspec(noinline) int test_factory2(D2Object *f, D2Object *dx) {
+    static const unsigned factory2[] = {0x94f81a73,0x43769212,0x6ab1589c,0x92390d3a};
+    static const unsigned device1[] = {0xd21768e1,0x482323a4,0x3e7c4ba1,0x58d685ba};
+    static const unsigned context1[] = {0xd37f57e4,0x459f6908,0x2fe799a1,0x8799f724};
+    static const unsigned realization[] = {0xa16907d7,0x4801bc02,0xf78ce899,0x74f785f4};
+    D2Object *copy, *device, *context, *path, *sink, *fill, *stroke;
+    if (D2_QUERY(f, factory2, &copy) || copy != f) return 0;
+    D2_DROP(copy);
+    if (D2_FN(f,27,unsigned,D2Object *,D2Object **)(f,dx,&device) ||
+        D2_QUERY(device, device1, &copy) || copy != device || D2_DROP(copy) != 1 ||
+        D2_FN(device,9,unsigned)(device)) return 0;
+    D2_FN(device,10,void,unsigned)(device,1);
+    if (D2_FN(device,9,unsigned)(device) != 1 ||
+        D2_FN(device,11,unsigned,unsigned,D2Object **)(device,0,&context) ||
+        D2_QUERY(context,context1,&copy) || copy != context || D2_DROP(copy) != 1 ||
+        D2_FN(f,10,unsigned,D2Object **)(f,&path) ||
+        D2_FN(path,17,unsigned,D2Object **)(path,&sink) || D2_FN(sink,9,unsigned)(sink) ||
+        D2_DROP(sink)) return 0;
+    if (D2_FN(context,92,unsigned,D2Object *,float,D2Object **)(context,path,0,&fill) != 0x80070057 ||
+        fill || D2_FN(context,92,unsigned,D2Object *,float,D2Object **)(context,path,0.25f,&fill) ||
+        D2_QUERY(fill,realization,&copy) || copy != fill || D2_DROP(copy) != 1 ||
+        D2_FN(context,93,unsigned,D2Object *,float,float,void *,D2Object **)(
+            context,path,0.25f,1,NULL,&stroke)) return 0;
+    return D2_DROP(path) == 2 && !D2_DROP(context) && !D2_DROP(fill) &&
+           !D2_DROP(stroke) && !D2_DROP(device);
+}
+
 static int test_factory_device(D2Object *f) {
     static const unsigned dxgi[] = {0x54ec77fa,0x44e61377,0xfd88328c,0x4cc8445f};
     static const unsigned device[] = {0x47dd575d,0x4cddac05,0x029b4980,0x4cf416cd};
@@ -252,7 +299,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
-    if (!test_context_target(a, d, b)) return 0;
+    if (!test_factory2(f, dx) || !test_context_target(a, d, b)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
     D2_FN(a, 3, void, D2Object **)(a, &copy);
