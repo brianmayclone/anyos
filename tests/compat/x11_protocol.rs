@@ -1713,11 +1713,12 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
 }
 
 #[test]
-fn splash_fit_keeps_aspect_ratio_and_never_enlarges() {
-    assert_eq!(protocol::fit_splash((1110, 490), (1600, 800)), (1110, 490));
-    assert_eq!(protocol::fit_splash((1110, 490), (1024, 661)), (1024, 452));
-    assert_eq!(protocol::fit_splash((800, 900), (1024, 675)), (600, 675));
-    assert_eq!(protocol::fit_splash((1110, 490), (0, 0)), (1110, 490));
+fn canvas_fit_keeps_aspect_ratio_and_never_enlarges() {
+    assert_eq!(protocol::fit_canvas((1024, 768), (1024, 633)), (844, 633));
+    assert_eq!(protocol::fit_canvas((1110, 490), (1600, 800)), (1110, 490));
+    assert_eq!(protocol::fit_canvas((1110, 490), (1024, 661)), (1024, 452));
+    assert_eq!(protocol::fit_canvas((800, 900), (1024, 675)), (600, 675));
+    assert_eq!(protocol::fit_canvas((1110, 490), (0, 0)), (1110, 490));
 }
 
 #[test]
@@ -2016,4 +2017,15 @@ fn passive_button_grabs_track_modifiers_and_wildcard_exceptions() {
     assert_eq!(buttons.request(&grab[..12]), Err((16, 0)));
     put16(&mut grab, 22, 0x100);
     assert_eq!(buttons.request(&grab), Err((2, 0x100)));
+}
+
+#[test]
+fn canvas_reduction_keeps_one_pixel_strokes_and_channels() {
+    let mut out = Vec::new();
+    let src = [0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff];
+    assert!(protocol::downsample(&src, (2, 2), &mut out, (1, 1)));
+    assert_eq!(out, [0xff808080]);
+    assert!(protocol::downsample(&src, (2, 2), &mut out, (1, 2)));
+    assert_eq!(out, [0xff008080, 0xffff8080]);
+    assert!(!protocol::downsample(&src, (2, 2), &mut out, (3, 1)));
 }

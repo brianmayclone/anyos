@@ -192,6 +192,7 @@ struct Display {
     selection_events: protocol::SelectionEvents,
     gc: BTreeMap<u32, GraphicsContext>,
     pixels: Vec<u32>,
+    reduced: Vec<u32>,
     dirty: bool,
     dock_artwork: Option<dock_icon::Published>,
 }
@@ -227,6 +228,8 @@ impl Display {
         send(fd, &changes)?;
         if old.scale != desktop.scale {
             self.state.set_dpi(desktop.dpi());
+        }
+        if old.scale != desktop.scale || old.area != desktop.area {
             for xid in self.views.keys().copied().collect::<Vec<_>>() {
                 let s = self.tree.get(xid)?;
                 self.resize_window(xid, s.w as u32, s.h as u32)?;
@@ -254,15 +257,21 @@ impl Display {
     }
 
     fn display_size(&self, xid: u32, w: u32, h: u32) -> (u32, u32) {
-        // Some toolkits only set Motif decorations on an ARGB splash.
-        // Leave fullscreen clients and override-redirect popups untouched.
+        let Ok(surface) = self.tree.get(xid) else { return (w, h) };
+        if surface.override_redirect {
+            return (w, h);
+        }
+        let (_, _, aw, ah) = self.desktop.area;
+        if !self.state.borderless(xid) {
+            // Fixed-size clients cannot be resized by the native WM. Reserve
+            // the compositor's title bar in addition to the desktop insets.
+            let title = dpi::scale_size(28, self.desktop.scale);
+            return protocol::fit_canvas((w, h), (aw, ah.saturating_sub(title)));
+        }
+        // Keep intentional borderless fullscreen windows pixel-exact.
         let (sw, sh) = self.desktop.screen;
-        if (w > sw || h > sh) && self.tree.get(xid).is_ok_and(|s| {
-            !s.override_redirect && self.state.borderless(xid)
-                && (s.depth == 32 || self.state.is_splash(xid))
-        }) {
-            let (_, _, aw, ah) = self.desktop.area;
-            return protocol::fit_splash((w, h), (aw, ah));
+        if (w > sw || h > sh) && (surface.depth == 32 || self.state.is_splash(xid)) {
+            return protocol::fit_canvas((w, h), (aw, ah));
         }
         (w, h)
     }
@@ -277,7 +286,7 @@ impl Display {
         {
             let (cw, ch) = self.display_size(xid, w, h);
             let (lw, lh) = self.desktop.logical(cw, ch);
-            if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+            if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
                 return Err("device pixel canvas unavailable");
             }
             display_size.set((cw, ch));
@@ -316,7 +325,7 @@ impl Display {
             win.set_color(0);
         }
         let canvas = ui::Canvas::new(lw, lh);
-        if !canvas.set_pixel_size(w, h) && (lw, lh) != (w, h) {
+        if !canvas.set_pixel_size(cw, ch) && (lw, lh) != (cw, ch) {
             win.destroy();
             return Err("device pixel canvas unavailable");
         }
@@ -830,7 +839,14 @@ impl Display {
         for (&xid, view) in &self.views {
             self.tree.select_top(xid);
             if let Some(pixels) = self.tree.compose(&mut self.pixels) {
-                view.canvas.copy_pixels_from(pixels);
+                let Ok(surface) = self.tree.get(xid) else { continue };
+                let size = (surface.w as u32, surface.h as u32);
+                let target = view.display_size.get();
+                if size == target {
+                    view.canvas.copy_pixels_from(pixels);
+                } else if protocol::downsample(pixels, size, &mut self.reduced, target) {
+                    view.canvas.copy_pixels_from(&self.reduced);
+                }
             }
         }
         for (&xid, item) in &mut self.tray {
