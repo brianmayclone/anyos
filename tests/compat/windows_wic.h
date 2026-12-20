@@ -20,6 +20,26 @@ static int test_png_stream(D2Object *factory) {
     if (!decode(factory,stream,frame_id,0,&decoder) || decoder ||
         decode(factory,stream,NULL,1,&decoder) || stream->v->release(stream) ||
         D2_QUERY(decoder,decoder_id,&q) || q != decoder || D2_DROP(q) != 1) return 0;
+    static const unsigned stream_id[] = {0x135ff860,0x4ddf22b7,0x8f21f6b0,0x439a294f};
+    D2Object *wic_stream;
+    if (D2_FN(factory,14,unsigned,D2Object **)(factory,&wic_stream) ||
+        D2_QUERY(wic_stream,stream_id,&q) || q != wic_stream || D2_DROP(q) != 1) return 0;
+    unsigned (*init)(D2Object *,const void *,unsigned) =
+        D2_FN(wic_stream,16,unsigned,const void *,unsigned);
+    unsigned char bytes[4];
+    unsigned done = 0;
+    MemoryStream *fixed = (MemoryStream *)wic_stream;
+    StreamStat stat;
+    if (!fixed->v->read(fixed,bytes,1,NULL) || init(wic_stream,bytes,sizeof bytes) ||
+        !init(wic_stream,bytes,sizeof bytes) || fixed->v->stat(fixed,&stat,1) || stat.size != 4 ||
+        fixed->v->write(fixed,"ABCD",4,&done) || done != 4 || bytes[3] != 'D' ||
+        !fixed->v->write(fixed,"X",1,&done) || done ||
+        fixed->v->seek(fixed,-1,2,NULL) || fixed->v->read(fixed,bytes,2,&done) != 1 ||
+        done != 1 || bytes[0] != 'D' || D2_DROP(wic_stream)) return 0;
+    D2Object *other;
+    if (D2_FN(factory,14,unsigned,D2Object **)(factory,&wic_stream) ||
+        init(wic_stream,png,n) || decode(factory,(MemoryStream *)wic_stream,NULL,0,&other) ||
+        D2_DROP(wic_stream) || D2_DROP(other)) return 0;
     unsigned count = 0, format[4];
     unsigned (*get)(D2Object *,unsigned,D2Object **) =
         D2_FN(decoder,13,unsigned,unsigned,D2Object **);

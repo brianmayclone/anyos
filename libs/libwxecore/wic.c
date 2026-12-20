@@ -324,6 +324,7 @@ static const void *const decoder_methods[] = {
 static const void *const frame_methods[] = {
     query, retain, release, size, format, dpi, palette, copy, unsupported, unsupported, unsupported
 };
+#include "wic_stream.h"
 #ifdef WXE_GRAPHICS_STATS
 #define UNSUPPORTED_WIC(method, counter) \
     static Hr method(void) { GFX_COUNT(counter); return unsupported(); }
@@ -331,7 +332,6 @@ UNSUPPORTED_WIC(no_palette, GS_WIC_PALETTE)
 UNSUPPORTED_WIC(no_converter, GS_WIC_CONVERTER)
 UNSUPPORTED_WIC(no_scaler, GS_WIC_SCALER)
 UNSUPPORTED_WIC(no_clipper, GS_WIC_CLIPPER)
-UNSUPPORTED_WIC(no_stream, GS_WIC_STREAM)
 UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
 UNSUPPORTED_WIC(no_hbitmap, GS_WIC_HBITMAP)
 UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
@@ -344,7 +344,7 @@ UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 static const void *const factory_methods[] = {
     query, retain, release,
     U, decoder_from_stream, U, U, U, U, MISSING(no_palette), MISSING(no_converter),
-    MISSING(no_scaler), MISSING(no_clipper), U, MISSING(no_stream),
+    MISSING(no_scaler), MISSING(no_clipper), U, stream_create,
     MISSING(no_color), MISSING(no_color),
     bitmap, from_source, U, from_memory, MISSING(no_hbitmap), MISSING(no_hicon), U, U, U, U, U
 };
