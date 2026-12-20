@@ -289,6 +289,7 @@ pub fn build() {
                 "/export:recv=_recv@16",
                 "/export:recvfrom=_recvfrom@24",
                 "/export:select=_select@20",
+                "/export:__WSAFDIsSet=___WSAFDIsSet@8",
                 "/export:send=_send@16",
                 "/export:sendto=_sendto@24",
                 "/export:shutdown=_shutdown@8",

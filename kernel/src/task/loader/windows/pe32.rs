@@ -289,6 +289,7 @@ fn link(
                     112 => exports.get("WSASetLastError"),
                     115 => exports.get("WSAStartup"),
                     116 => exports.get("WSACleanup"),
+                    151 => exports.get("__WSAFDIsSet"),
                     _ => None,
                 }
                 .copied()

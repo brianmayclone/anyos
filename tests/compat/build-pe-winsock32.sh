@@ -29,6 +29,7 @@ EXPORTS
  sendto@24
  recvfrom@24
  select@20 @18 NONAME
+ __WSAFDIsSet@8 @151 NONAME
  ioctlsocket@12 @10 NONAME
  WSAIoctl@36
 DEF

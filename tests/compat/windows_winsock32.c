@@ -27,12 +27,14 @@ API int sendto(U, const void *, int, int, const Address *, int);
 API int recvfrom(U, void *, int, int, Address *, int *);
 
 typedef struct { U count, items[2]; } SocketSet;
+API int __WSAFDIsSet(U, const SocketSet *);
 API int select(int, SocketSet *, SocketSet *, SocketSet *, const int *);
 static void ready(U receiver, U sender) {
     SocketSet r = {2, {sender, receiver}}, w = {1, {sender}}, e = {1, {sender}};
     int delay[] = {1,0};
     if (select(0, &r, 0, 0, delay) != 1 || r.count != 1 || r.items[0] != receiver)
         ExitProcess(70);
+    if (!__WSAFDIsSet(receiver, &r) || __WSAFDIsSet(sender, &r)) ExitProcess(75);
     if (select(0, 0, &w, &e, delay) != 1 || w.count != 1 || w.items[0] != sender || e.count)
         ExitProcess(71);
 }

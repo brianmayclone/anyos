@@ -381,3 +381,12 @@ int API select(int ignored, SocketSet *readable, SocketSet *writable, SocketSet 
     }
     return total;
 }
+
+// FD_ISSET examines the caller's set, including handles that have since
+// been closed. It does not sample the endpoint again.
+int API __WSAFDIsSet(Socket h, const SocketSet *set) {
+    if (!set) return 0;
+    for (unsigned i = 0; i < set->count; ++i)
+        if (set->items[i] == h) return 1;
+    return 0;
+}
