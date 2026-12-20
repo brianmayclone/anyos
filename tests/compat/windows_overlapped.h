@@ -96,6 +96,26 @@ static void test_directory_completion(void) {
         !DeleteFileW(file) || !GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
         bytes != 20 || buf[1] != 2 || address != (uintptr_t)&op || key != test_key)
         ExitProcess(225);
+    unsigned (*nt_cancel)(uintptr_t, void *, uintptr_t *) =
+        GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCancelIoFileEx");
+    uintptr_t result[2] = {77, 42};
+    if (!nt_cancel || nt_cancel(UINTPTR_MAX, NULL, result) != 0xc0000008u ||
+        result[0] != 0xc0000008u || result[1] ||
+        nt_cancel(h, NULL, NULL) != 0xc000000du)
+        ExitProcess(640);
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
+            nt_cancel(h, result, result) != 0xc0000225u || op.status != 0x103)
+            ExitProcess(641);
+        SetLastError(123);
+        if (nt_cancel(h, i ? NULL : &op, result) || GetLastError() != 123 ||
+            result[0] || result[1] || op.status != 0xc0000120u ||
+            WaitForSingleObject(op.event, 0) ||
+            GetQueuedCompletionStatus(port, &bytes, &key, &address, 3000) ||
+            GetLastError() != 995 || address != (uintptr_t)&op || key != test_key || bytes ||
+            nt_cancel(h, &op, result) != 0xc0000225u)
+            ExitProcess(642);
+    }
     for (unsigned i = 0; i < 2; ++i) {
         if (!ReadDirectoryChangesW(h, buf, sizeof buf, 0, 1, NULL, &op, NULL) ||
             !(i ? CancelIo(h) : CancelIoEx(h, &op)) || WaitForSingleObject(op.event, 0) ||

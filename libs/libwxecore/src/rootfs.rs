@@ -331,6 +331,7 @@ ntdll.dll!ZwTerminateThread=nt:0x0002
 ntdll.dll!WxeNtClose=nt:0x0003
 ntdll.dll!LdrLockLoaderLock=forward:wxegdi.dll!LdrLockLoaderLock
 ntdll.dll!LdrUnlockLoaderLock=forward:wxegdi.dll!LdrUnlockLoaderLock
+ntdll.dll!NtCancelIoFileEx=forward:wxegdi.dll!NtCancelIoFileEx
 ntdll.dll!NtClose=forward:wxegdi.dll!NtClose
 ntdll.dll!NtCreateKey=forward:wxegdi.dll!NtCreateKey
 ntdll.dll!NtOpenKey=forward:wxegdi.dll!NtOpenKey

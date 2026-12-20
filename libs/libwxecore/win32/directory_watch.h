@@ -260,6 +260,23 @@ __declspec(dllexport) int CancelIoEx(uintptr_t file, uintptr_t *op) {
     return cancel_requests(file, op, 0);
 }
 
+// The first two fields of OVERLAPPED are the request's IO_STATUS_BLOCK.
+// Completing a cancelled request and completing the cancellation itself
+// are distinct operations. Only the original request receives CANCELLED.
+__declspec(dllexport) u32 NtCancelIoFileEx(uintptr_t file, uintptr_t *request,
+                                        uintptr_t *result) {
+    if (!result)
+        return 0xc000000d; // STATUS_INVALID_PARAMETER
+    u32 saved = GetLastError();
+    u32 status = 0;
+    if (!cancel_requests(file, request, 0))
+        status = GetLastError() == 1168 ? 0xc0000225 : 0xc0000008;
+    result[0] = status;
+    result[1] = 0;
+    SetLastError(saved);
+    return status;
+}
+
 void cancel_watches(uintptr_t handle) {
     lock_watches();
     for (unsigned i = 0; i < 32; ++i) {
