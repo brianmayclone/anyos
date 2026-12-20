@@ -20,6 +20,7 @@ impl Renderer {
     pub(super) fn walk_controls(
         &mut self,
         bx: &LayoutBox,
+        transparent: bool,
         offset_x: i32,
         offset_y: i32,
         parent: &ui::View,
@@ -30,6 +31,7 @@ impl Renderer {
             return;
         }
 
+        let transparent = transparent || bx.opacity <= 0;
         let (abs_x, abs_y) = if bx.is_fixed {
             (bx.x, bx.y)
         } else {
@@ -39,11 +41,11 @@ impl Renderer {
         self.maybe_push_text_link_hit_region(bx, abs_x, abs_y);
 
         if let Some(kind) = bx.form_field {
-            self.emit_form_control(kind, bx, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
+            self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
         }
 
         for child in &bx.children {
-            self.walk_controls(child, abs_x - bx.scroll_left, abs_y - bx.scroll_top,
+            self.walk_controls(child, transparent, abs_x - bx.scroll_left, abs_y - bx.scroll_top,
                                parent, submit_cb, submit_cb_ud);
         }
     }
@@ -51,6 +53,7 @@ impl Renderer {
     pub(super) fn walk_controls_visible(
         &mut self,
         bx: &LayoutBox,
+        transparent: bool,
         offset_x: i32,
         offset_y: i32,
         parent: &ui::View,
@@ -63,6 +66,7 @@ impl Renderer {
             return;
         }
 
+        let transparent = transparent || bx.opacity <= 0;
         let (abs_x, abs_y) = if bx.is_fixed {
             (bx.x, bx.y)
         } else {
@@ -84,13 +88,14 @@ impl Renderer {
             self.maybe_push_text_link_hit_region(bx, abs_x, abs_y);
 
             if let Some(kind) = bx.form_field {
-                self.emit_form_control(kind, bx, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
+                self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
             }
         }
 
         for child in &bx.children {
             self.walk_controls_visible(
                 child,
+                transparent,
                 abs_x - bx.scroll_left,
                 abs_y - bx.scroll_top,
                 parent,

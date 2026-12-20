@@ -68,6 +68,7 @@ impl Renderer {
         if fast_initial_display_list && allow_progressive_display_list {
             self.walk_controls_visible(
                 root,
+                false,
                 0,
                 0,
                 parent,
@@ -93,7 +94,7 @@ impl Renderer {
                 );
             }
             // 2. Walk full tree for form controls + hit regions.
-            self.walk_controls(root, 0, 0, parent, self.submit_cb, self.submit_cb_ud);
+            self.walk_controls(root, false, 0, 0, parent, self.submit_cb, self.submit_cb_ud);
 
             // 3. Build display list (flat, Y-sorted draw commands).
             self.display_list.rebuild(root, None);
@@ -139,7 +140,7 @@ impl Renderer {
                 root, 0, 0, fc.doc_x + fc.doc_w / 2, fc.doc_y + fc.doc_h / 2,
             ).is_some_and(|(node, fixed)| fixed && node != fc.node_id);
             if covered != fc.covered {
-                ui::Control::from_id(fc.control_id).set_visible(!covered);
+                ui::Control::from_id(fc.control_id).set_visible(!covered && !fc.transparent);
                 fc.covered = covered;
             }
         }
@@ -667,6 +668,7 @@ impl Renderer {
         }
         self.walk_controls_visible(
             root,
+            false,
             0,
             0,
             parent,

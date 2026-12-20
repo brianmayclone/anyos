@@ -5650,6 +5650,12 @@ impl WebView {
                 if let Some(root) = self.layout_root.as_mut() {
                     Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
                     Self::apply_paint_only_mutations_to_layout(&pending_mutations, root);
+                    if pending_mutations.iter().any(|m| matches!(m,
+                        js::DomMutation::SetStyleProperty { property, .. }
+                            if property.eq_ignore_ascii_case("opacity")))
+                    {
+                        self.renderer.sync_control_opacity(root);
+                    }
                     Self::apply_form_state_mutations_to_layout(dom, &pending_mutations, root);
                 }
 

@@ -1432,3 +1432,25 @@ fn floated_calc_width_uses_parent_before_padding() {
     assert_eq!(rect(&view, "border").2, 510);
     assert_eq!(rect(&view, "b").0, 227);
 }
+
+#[test]
+fn invisible_native_helpers_retain_identity_without_covering_the_canvas() {
+    let mut view = WebView::new(500, 300);
+    view.set_html_dom_only(r#"<body style="margin:0">
+        <textarea id="helper" style="position:absolute;top:0;left:0;width:150px;height:40px;opacity:0"></textarea>
+        <div id="panel" style="opacity:0;position:absolute;top:80px;left:0">
+          <input style="width:150px;height:40px">
+        </div></body>"#);
+    view.relayout();
+    let controls = |view: &WebView| view.form_controls().iter().map(|fc| fc.control_id).collect::<Vec<_>>();
+    let ids = controls(&view);
+    assert_eq!(ids.len(), 2);
+    for y in [20, 100] {
+        assert_eq!(view.hit_test_form_control_viewport(50, y, 0), None);
+    }
+    view.execute_js(&[String::from("document.getElementById('helper').style.opacity='1';document.getElementById('panel').style.opacity='1';")]);
+    assert_eq!(controls(&view), ids);
+    for y in [20, 100] {
+        assert!(view.hit_test_form_control_viewport(50, y, 0).is_some());
+    }
+}
