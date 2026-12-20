@@ -20,6 +20,9 @@ API int CloseHandle(H);
 API H LocalFree(H);
 API H CreateNamedPipeW(const W *, U, U, U, U, U, U, const Attributes *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
+API H CreateIoCompletionPort(H, H, H, U);
+API int GetQueuedCompletionStatus(H, U *, H *, H *, U);
+API int CancelIoEx(H, H *);
 API int WriteFile(H, const void *, U, U *, void *);
 API int ReadFile(H, void *, U, U *, void *);
 API void BuildExplicitAccessWithNameW(Entry *, const W *, U, U, U);
@@ -76,7 +79,57 @@ static void byte_pipe(void) {
         !CloseHandle(client) || !CloseHandle(server)) ExitProcess(15);
 }
 
+static void completions(void) {
+    H server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 0, NULL);
+    H client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0x40000000, 0);
+    if (!server || server == UINTPTR_MAX || client == UINTPTR_MAX) ExitProcess(16);
+    H port = CreateIoCompletionPort(server, 0, 42, 0);
+    if (!port || CreateIoCompletionPort(server, port, 99, 0) || GetLastError() != 87 ||
+        CreateIoCompletionPort(client, port, 43, 0) != port) ExitProcess(17);
+    H ov[4] = {0}, out[4] = {0}, key, result;
+    U sent = 123456, received = 0, n;
+    if (ReadFile(server, &received, 4, NULL, ov) || GetLastError() != 997 || ov[0] != 0x103 ||
+        GetQueuedCompletionStatus(port, &n, &key, &result, 0) || GetLastError() != 258 ||
+        !WriteFile(client, &sent, 4, NULL, out)) ExitProcess(18);
+    U seen = 0;
+    for (U i = 0; i < 2; i++) {
+        if (!GetQueuedCompletionStatus(port, &n, &key, &result, 2000) || n != 4) ExitProcess(19);
+        if (key == 42 && result == (H)ov) seen |= 1;
+        if (key == 43 && result == (H)out) seen |= 2;
+    }
+    if (seen != 3 || ov[0] || ov[1] != 4 || sent != received) ExitProcess(20);
+    if (ReadFile(client, &received, 4, NULL, ov) || GetLastError() != 997 ||
+        !CancelIoEx(client, ov) || GetQueuedCompletionStatus(port, &n, &key, &result, 2000) ||
+        GetLastError() != 995 || n || key != 43 || result != (H)ov || ov[0] != 0xc0000120)
+        ExitProcess(21);
+    if (ReadFile(server, &received, 4, NULL, ov) || GetLastError() != 997 ||
+        !CloseHandle(client) || GetQueuedCompletionStatus(port, &n, &key, &result, 2000) ||
+        GetLastError() != 109 || n || key != 42 || result != (H)ov || ov[0] != 0xc000014b)
+        ExitProcess(22);
+    if (!CloseHandle(server)) ExitProcess(23);
+
+    // Reusing a just-closed handle must not let an old request read from
+    // the replacement pipe, even if the worker has not run yet.
+    server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 0, NULL);
+    client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0x40000000, 0);
+    if (CreateIoCompletionPort(client, port, 44, 0) != port ||
+        ReadFile(client, &received, 4, NULL, ov) || GetLastError() != 997 ||
+        !CloseHandle(client) || !CloseHandle(server)) ExitProcess(24);
+    server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 0, NULL);
+    client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0x40000000, 0);
+    if (!WriteFile(server, &sent, 4, &n, NULL) ||
+        GetQueuedCompletionStatus(port, &n, &key, &result, 2000) || GetLastError() != 995 ||
+        key != 44 || result != (H)ov || n) ExitProcess(25);
+    received = 0;
+    if (CreateIoCompletionPort(client, port, 45, 0) != port ||
+        !ReadFile(client, &received, 4, NULL, ov) || received != sent ||
+        !GetQueuedCompletionStatus(port, &n, &key, &result, 2000) ||
+        key != 45 || result != (H)ov || n != 4 ||
+        !CloseHandle(server) || !CloseHandle(client) || !CloseHandle(port)) ExitProcess(26);
+}
+
 void mainCRTStartup(void) {
+    completions();
     mandatory_label(0x4000, 0);
     mandatory_label(0x1000, 1);
     Entry unknown;

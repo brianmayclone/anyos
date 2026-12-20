@@ -35,6 +35,8 @@ pub(super) struct End {
     pid: u32,
     name: String,
     limit: u32,
+    pub(super) overlapped: bool,
+    ticket: u64,
     byte_stream: bool,
     sizes: [u32; 2],
     timeout: u32,
@@ -97,6 +99,8 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         pid,
         name: path,
         limit,
+        overlapped: flags & 0x4000_0000 != 0,
+        ticket: REQUEST.fetch_add(1, Ordering::Relaxed),
         byte_stream: mode & !8 == 0,
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
@@ -134,7 +138,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     publish(end, inherit)
 }
 
-pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
+pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Result<u64, u32> {
     if !super::super::syscall_capability_allowed(super::super::SYS_PIPE2) {
         return Err(5);
     }
@@ -170,6 +174,8 @@ pub(super) fn client(path: &str, access: u32, mode: u64) -> Result<u64, u32> {
                 pid,
                 name: String::new(),
                 limit: server.limit,
+                overlapped,
+                ticket: REQUEST.fetch_add(1, Ordering::Relaxed),
                 byte_stream: server.byte_stream,
                 sizes: server.sizes,
                 timeout: server.timeout,
@@ -223,6 +229,20 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         return ready(h, arg as u32);
     }
     let end = lookup(h).ok_or(6u32)?;
+    // A deferred read must never consume data on a replacement endpoint
+    // if another thread closed and reused this numeric handle.
+    if op == 8 && end.overlapped {
+        return Ok(end.ticket);
+    }
+    if op == 9 && end.overlapped {
+        if end.ticket != arg {
+            return Err(995);
+        }
+        let buf = super::read_user_u64(attrs).ok_or(998u32)?;
+        let len = attrs.checked_add(8).and_then(super::read_user_u32).ok_or(998u32)?;
+        let (bytes, more) = end.transfer(buf, len, false)?;
+        return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
+    }
     if op == 5 || op == 6 {
         let server = end.owner()?;
         let chan = server.channel.lock();

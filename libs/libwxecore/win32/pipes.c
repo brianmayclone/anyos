@@ -23,11 +23,19 @@ DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
 
 DISPATCH_IMPORT int WxeWriteFile(uintptr_t, const void *, u32, u32 *, void *);
 
-// Win64 file transfers complete inline. Publish a packet only after
+DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
+int submit_pipe_read(uintptr_t, uintptr_t, const uintptr_t *, void *, u32, uintptr_t *, u32 *);
+
+// Regular Win64 file transfers complete inline. Publish a packet only after
 // the kernel has validated OVERLAPPED and made InternalHigh visible.
 static int transfer(uintptr_t h, void *data, u32 len, u32 *count, void *overlap, int write) {
     uintptr_t binding[2];
     int attached = !WxeDescriptor(h, 4, (uintptr_t)binding);
+    if (attached && !write && GetFileType(h) == 3) {
+        uintptr_t ticket = WxeNamedPipe(8, h, 0, NULL);
+        if (!ticket) return 0;
+        return submit_pipe_read(h, ticket, binding, data, len, overlap, count);
+    }
     int ok = write ? WxeWriteFile(h, data, len, count, overlap)
                    : WxeReadFile(h, data, len, count, overlap);
     if (ok && attached) {
@@ -137,7 +145,6 @@ int WIN(PeekNamedPipe, 24)
 }
 
 #ifndef _M_IX86
-DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT int SetEvent(uintptr_t);
 DISPATCH_IMPORT int ResetEvent(uintptr_t);

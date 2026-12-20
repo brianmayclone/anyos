@@ -37,11 +37,16 @@ pub(super) fn io(fd: u32) -> Option<Arc<FileIo>> {
 /// inherit another file's completion destination. Duplicates share the binding.
 pub(super) fn completion(handle: u64, op: u64, ptr: u64) -> Result<(), u32> {
     let fd = u32::try_from(handle).map_err(|_| 50u32)?;
-    let file = io(fd).filter(|s| s.overlapped).ok_or(50u32)?;
+    let pipe = named_pipe::lookup(handle).filter(|e| e.overlapped);
+    let file = || io(fd).filter(|s| s.overlapped).ok_or(50u32);
     match op {
         3 => {
             let port = read_user_u64(ptr).filter(|&p| p != 0).ok_or(87u32)?;
             let key = ptr.checked_add(8).and_then(read_user_u64).ok_or(998u32)?;
+            if let Some(end) = pipe {
+                return handles::pipe_completion(&end, Some([port, key])).map(|_| ());
+            }
+            let file = file()?;
             let mut slot = file.completion.lock();
             if slot.is_some() {
                 return Err(87);
@@ -49,13 +54,18 @@ pub(super) fn completion(handle: u64, op: u64, ptr: u64) -> Result<(), u32> {
             *slot = Some([port, key]);
         }
         4 => {
-            let [port, key] = (*file.completion.lock()).ok_or(1168u32)?;
+            let [port, key] = if let Some(end) = pipe {
+                handles::pipe_completion(&end, None)?
+            } else {
+                (*file()?.completion.lock()).ok_or(1168u32)?
+            };
             let out = ptr.checked_add(8).ok_or(998u32)?;
             if !write_user_u64(ptr, port) || !write_user_u64(out, key) {
                 return Err(998);
             }
         }
         5 => {
+            let file = file()?;
             if !file.list_directory || !super::super::syscall_capability_allowed(super::super::SYS_READDIR) {
                 return Err(5);
             }

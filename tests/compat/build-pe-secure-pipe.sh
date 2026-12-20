@@ -4,6 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetLastError GetHandleInformation CloseHandle \
+    CreateIoCompletionPort GetQueuedCompletionStatus CancelIoEx \
     LocalFree CreateNamedPipeW CreateFileW ReadFile WriteFile >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS BuildExplicitAccessWithNameW BuildSecurityDescriptorW >"$work/advapi32.def"
 for dll in kernel32 advapi32; do

@@ -346,7 +346,7 @@ fn trace_service(nr: u32, op: u64) -> bool {
         // Sample frequent recvfrom and readiness polls. Keep other socket
         // operations visible, including setup and connection failures.
         0x0306 if matches!(op, 17 | 18) => {}
-        0x030d if op == 2 => {} // Pending named-pipe connection polls.
+        0x030d if matches!(op, 2 | 9) => {} // Pending named-pipe connections and reads.
         _ => return true,
     }
     let Some(counter) = COUNTS.get(nr as usize) else { return true };
@@ -1857,7 +1857,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     }
     let overlapped = stack_arg(regs, 6).unwrap_or(0) & 0x4000_0000 != 0;
     if named_pipe::local(&name) {
-        return named_pipe::client(&name, desired_access as u32, creation).unwrap_or_else(|error| {
+        return named_pipe::client(&name, desired_access as u32, creation, overlapped).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         });

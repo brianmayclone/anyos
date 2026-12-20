@@ -235,7 +235,9 @@ static void finish_watch(Watch *w, u32 bytes, u32 error) {
 }
 
 static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_only) {
-    if (GetFileType(file) != 1)
+    u32 kind = GetFileType(file);
+    if (kind == 3) return cancel_reads(file, op, current_thread_only);
+    if (kind != 1)
         return fail(6);
     u32 tid = GetCurrentThreadId();
     int found = 0;

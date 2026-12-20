@@ -86,6 +86,9 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Handles {
     slots: Vec<Option<Slot>>,
+    // The port belongs to the calling runtime. Duplicates share its
+    // association, but children inheriting the pipe have their own ports.
+    pipe_ports: Vec<(Weak<named_pipe::End>, [u64; 2])>,
     status: Arc<AtomicU64>,
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
@@ -109,6 +112,22 @@ fn with_handles<T>(f: impl FnOnce(&mut Handles) -> Option<T>) -> Option<T> {
     let pd = current_process_pd()?;
     let mut processes = WXE_PROCESSES.lock();
     f(&mut processes.iter_mut().find(|p| p.pd == pd)?.handles)
+}
+
+pub(super) fn pipe_completion(end: &Arc<named_pipe::End>, bind: Option<[u64; 2]>) -> Result<[u64; 2], u32> {
+    with_handles(|h| {
+        let ports = &mut h.pipe_ports;
+        if let Some((_, pair)) = ports.iter().find(|(p, _)| p.as_ptr() == Arc::as_ptr(end)) {
+            return Some(if bind.is_some() { Err(87) } else { Ok(*pair) });
+        }
+        let pair = bind?;
+        ports.retain(|(e, _)| e.strong_count() > 0);
+        if ports.len() >= MAX_SLOTS || ports.try_reserve(1).is_err() {
+            return Some(Err(8));
+        }
+        ports.push((Arc::downgrade(end), pair));
+        Some(Ok(pair))
+    }).unwrap_or(Err(1168))
 }
 
 pub(super) fn open(obj: Object) -> u64 {

@@ -166,6 +166,131 @@ int WIN(PostQueuedCompletionStatus, 16)
 __declspec(dllexport) int WxeCancelledSocket(DispatchHandle port, uintptr_t key, uintptr_t ov) {
     return post_packet(port, 0, key, ov, 995);
 }
+DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
+DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+DISPATCH_IMPORT u32 GetLastError(void);
+
+// Keep caller memory in the issuing process. One worker services all reads,
+// including when the client waits on an event instead of dequeuing a packet.
+typedef struct {
+    uintptr_t file, ticket, port, key, *ov, event;
+    uintptr_t args[2];
+    u32 owner;
+} PipeRead;
+static PipeRead pending[128];
+static unsigned pending_count, worker_active;
+static u32 pending_lock;
+static void lock_reads(void) {
+    while (__atomic_exchange_n(&pending_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(1);
+}
+static void unlock_reads(void) { __atomic_store_n(&pending_lock, 0, __ATOMIC_RELEASE); }
+
+static void finish_read(PipeRead *r, u32 bytes, u32 error) {
+    uintptr_t status = !error ? 0 : error == 995 ? 0xc0000120u :
+        error == 109 ? 0xc000014bu : error == 234 ? 0x80000005u : 0xc0070000u | error;
+    r->ov[1] = bytes;
+    __atomic_store_n(r->ov, status, __ATOMIC_RELEASE);
+    if (r->event) SetEvent(r->event);
+    post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
+}
+
+static u32 service_reads(void *unused) {
+    (void)unused;
+    for (;;) {
+        lock_reads();
+        unsigned keep = 0;
+        for (unsigned i = 0; i < pending_count; ++i) {
+            PipeRead *r = &pending[i];
+            uintptr_t result = WxeNamedPipe(9, r->file, r->ticket, r->args);
+            u32 error = result ? (result >> 33 ? 234 : 0) : GetLastError();
+            if (error == 232) {
+                pending[keep++] = *r;
+                continue;
+            }
+            finish_read(r, (u32)result, error == 6 ? 995 : error);
+        }
+        pending_count = keep;
+        if (!keep) worker_active = 0;
+        unlock_reads();
+        if (!keep) return 0;
+        Sleep(2);
+    }
+}
+
+int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uintptr_t *binding,
+                     void *data, u32 len, uintptr_t *ov, u32 *count) {
+    lock_reads();
+    if (pending_count == sizeof pending / sizeof *pending) {
+        unlock_reads();
+        return fail(8);
+    }
+    int queued = 0;
+    for (unsigned i = 0; i < pending_count; i++) {
+        if (pending[i].ov == ov) {
+            unlock_reads();
+            return fail(87);
+        }
+        if (pending[i].ticket == ticket) queued = 1;
+    }
+    PipeRead r = {file, ticket, binding[0], binding[1], ov, ov[3],
+                  {(uintptr_t)data, len}, GetCurrentThreadId()};
+    if (r.event && !ResetEvent(r.event)) {
+        unlock_reads();
+        return 0;
+    }
+    if (!queued) {
+        uintptr_t result = WxeNamedPipe(9, file, ticket, r.args);
+        if (result) {
+            u32 error = result >> 33 ? 234 : 0;
+            if (count) *count = (u32)result;
+            finish_read(&r, (u32)result, error);
+            unlock_reads();
+            return error ? fail(error) : 1;
+        }
+        if (GetLastError() != 232) {
+            unlock_reads();
+            return 0;
+        }
+    }
+    if (!worker_active) {
+        uintptr_t thread = CreateThread(NULL, 0, service_reads, NULL, 0, NULL);
+        if (!thread) {
+            unlock_reads();
+            return 0;
+        }
+        dispatch_close(thread);
+        worker_active = 1;
+    }
+    if (count) *count = 0;
+    ov[1] = 0;
+    ov[0] = 0x103;
+    pending[pending_count++] = r;
+    unlock_reads();
+    return fail(997);
+}
+
+static int cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
+    uintptr_t ticket = WxeNamedPipe(8, file, 0, NULL);
+    if (!ticket) return fail(6);
+    u32 owner = GetCurrentThreadId();
+    lock_reads();
+    unsigned keep = 0;
+    for (unsigned i = 0; i < pending_count; ++i) {
+        PipeRead *r = &pending[i];
+        if (r->file == file && r->ticket == ticket && (!ov || ov == r->ov) &&
+            (!current_thread_only || owner == r->owner))
+            finish_read(r, 0, 995);
+        else
+            pending[keep++] = *r;
+    }
+    int found = keep != pending_count;
+    pending_count = keep;
+    unlock_reads();
+    return found || current_thread_only ? 1 : fail(1168);
+}
+
 #include "directory_watch.h"
 int valid_job_port(DispatchHandle h) {
     enter();
