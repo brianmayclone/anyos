@@ -167,6 +167,17 @@ fn route_starts_at_the_origin() {
 }
 
 #[test]
+fn shipped_map_is_available_offline() {
+    let w = World::parse(include_bytes!("../apps/anysonar/resources/world.bin").to_vec()).unwrap();
+    let de = w.index(*b"DE").unwrap();
+    assert_eq!(w.countries[de].name, "Deutschland");
+    assert!(w.flag(de).is_some());
+    assert!(!w.coast.is_empty());
+    let (lon, lat) = w.countries[de].pos.unwrap();
+    assert_eq!(w.cell(lon, lat) as usize, de + 1);
+}
+
+#[test]
 fn bundled_tables_parse() {
     let Ok(dir) = std::env::var("ANYSONAR_RES") else { return };
     let w = World::parse(std::fs::read(format!("{dir}/world.bin")).unwrap()).unwrap();

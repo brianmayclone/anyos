@@ -6,6 +6,7 @@ third_party/codec-corpus/
 third_party/libjpeg-reference/
 *.img
 *.bin
+!apps/anysonar/resources/world.bin
 !kernel/src/graphics/boot_logo.bin
 !kernel/src/graphics/font_8x16.bin
 !third_party/seabios/seabios.bin

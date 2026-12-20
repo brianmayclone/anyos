@@ -6,6 +6,7 @@
 //! address, not where a router really stands.
 
 use crate::geo;
+use crate::map_camera::{Camera, leg_zoom};
 use crate::geo_db::{Stop, World};
 use crate::gfx::{self, rgb, Fb, FONT_BOLD, FONT_REG};
 use crate::ui::{self, Rect};
@@ -80,11 +81,7 @@ pub struct MapView {
     dots: Vec<(V3, u8)>,
     /// Coastline points as unit vectors (indexing as `World::coast`).
     coast: Vec<V3>,
-    /// Manual camera control pauses automatic following for ten seconds.
-    pub manual: bool,
-    last_input_ms: u32,
-    /// Zoom factor on top of the automatic framing (1 = auto).
-    pub zoom: f32,
+    pub camera: Camera,
     /// Map area of the last frame (input routing).
     pub rect: Option<Rect>,
     /// Drag in progress: last cursor, start, moved.
@@ -97,7 +94,7 @@ pub struct MapView {
 
 impl MapView {
     pub const fn new() -> Self {
-        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), manual: false, last_input_ms: 0, zoom: 1.0, rect: None, drag: None, marks: Vec::new(), hover: None }
+        MapView { lon: 10.0, lat: 30.0, span: 360.0, spin: 0.0, ready: false, last_ms: 0, cam_lon: 10.0, cam_lat: 22.0, dots: Vec::new(), coast: Vec::new(), camera: Camera::new(), rect: None, drag: None, marks: Vec::new(), hover: None }
     }
 
     // ── Input: 3D drag rotates the globe, 2D drag pans; the wheel zooms ────
@@ -114,8 +111,7 @@ impl MapView {
         if !self.contains(x, y) {
             return false;
         }
-        self.manual = true;
-        self.last_input_ms = util::now_ms();
+        self.camera.pause(util::now_ms());
         self.drag = Some((x, y, x, y, false));
         true
     }
@@ -127,11 +123,10 @@ impl MapView {
         }
         if moved {
             let (dx, dy) = ((x - lx) as f32, (y - ly) as f32);
-            self.manual = true;
-            self.last_input_ms = util::now_ms();
+            self.camera.pause(util::now_ms());
             if three_d {
                 // Degrees per pixel so the surface follows the cursor.
-                let rad = ((r.w.min(r.h - 20)) as f32 / 2.0 - 26.0).max(40.0) * self.zoom;
+                let rad = ((r.w.min(r.h - 20)) as f32 / 2.0 - 26.0).max(40.0) * self.camera.zoom;
                 let k = 57.3 / rad;
                 self.cam_lon = wrap(self.cam_lon - dx * k);
                 self.cam_lat = (self.cam_lat + dy * k).clamp(-85.0, 85.0);
@@ -146,8 +141,8 @@ impl MapView {
 
     /// Ends a drag; true for a plain click (no movement).
     pub fn mouse_up(&mut self) -> bool {
-        if self.drag.is_some() && self.manual {
-            self.last_input_ms = util::now_ms();
+        if self.drag.is_some() && self.camera.manual() {
+            self.camera.pause(util::now_ms());
         }
         self.drag.take().map(|d| !d.4).unwrap_or(false)
     }
@@ -165,10 +160,9 @@ impl MapView {
 
     fn zoom_at(&mut self, f: f32, mx: i32, my: i32, three_d: bool) {
         let Some(r) = self.rect else { return };
-        self.manual = true;
-        self.last_input_ms = util::now_ms();
+        self.camera.pause(util::now_ms());
         if three_d {
-            self.zoom = (self.zoom * f).clamp(0.6, 5.0);
+            self.camera.zoom = (self.camera.zoom * f).clamp(0.6, 5.0);
             return;
         }
         // Flat map: keep the point under the cursor in place.
@@ -183,8 +177,8 @@ impl MapView {
     }
 
     pub fn reset_view(&mut self) {
-        self.manual = false;
-        self.zoom = 1.0;
+        self.camera = Camera::new();
+        self.spin = 0.0;
         self.drag = None;
     }
 
@@ -210,7 +204,7 @@ impl MapView {
 
     /// Ease the camera towards the route.
     fn follow(&mut self, pts: &[(f32, f32)], aspect: f32, dt: f32) {
-        if (self.manual || self.drag.is_some()) && self.ready {
+        if (self.camera.manual() || self.drag.is_some()) && self.ready {
             return;
         }
         let k = (dt * 2.5).min(1.0);
@@ -296,17 +290,20 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     view.hover = None;
     let guard = geo::WORLD.lock();
     let Some(w) = guard.as_ref() else {
+        if geo::world_load_finished() {
+            fb.text_center(m.x + m.w / 2, m.y + m.h / 2, 12, FONT_REG, ui::TEXT_DIM, "Kartendaten fehlen oder sind beschädigt.");
+            return;
+        }
         ui::spinner(fb, (m.x + m.w / 2) as f32, (m.y + m.h / 2 - 10) as f32, 14.0, t, ui::CYAN);
         fb.text_center(m.x + m.w / 2, m.y + m.h / 2 + 16, 12, FONT_REG, ui::TEXT_FAINT, "Lade Weltkarte…");
         return;
     };
     view.prepare(w);
     let now = util::now_ms();
-    let dt = (now.wrapping_sub(view.last_ms).min(200)) as f32 / 1000.0;
+    let frame_ms = now.wrapping_sub(view.last_ms).min(200);
+    let dt = frame_ms as f32 / 1000.0;
     view.last_ms = now;
-    if view.manual && view.drag.is_none() && now.wrapping_sub(view.last_input_ms) >= 10_000 {
-        view.reset_view();
-    }
+    view.camera.tick(now, frame_ms, view.drag.is_some());
     let nodes: Vec<Node> = stops
         .iter()
         .enumerate()
@@ -340,7 +337,8 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
     for mk in view.marks.iter_mut() {
         mk.0 = nodes[mk.0].idx;
     }
-    if nodes.is_empty() {
+    // The manual reset button occupies this strip during navigation.
+    if nodes.is_empty() && !view.camera.manual() {
         let msg = if running {
             "Warte auf die erste Station mit bekanntem Land…"
         } else if !any_hops {
@@ -350,9 +348,9 @@ pub fn draw(fb: &mut Fb, m: Rect, t: f32, view: &mut MapView, stops: &[Stop], an
         } else {
             "Für diese Länder ist keine Position bekannt"
         };
-        let tw = Fb::text_w(msg, 12, FONT_REG) + 24;
+        let tw = (Fb::text_w(msg, 12, FONT_REG) + 24).min(m.w);
         fb.rrect(m.x + (m.w - tw) / 2, m.y + m.h - 54, tw, 24, 12, ui::PANEL, 220);
-        fb.text_center(m.x + m.w / 2, m.y + m.h - 49, 12, FONT_REG, ui::TEXT_DIM, msg);
+        fb.text_fit(m.x + (m.w - tw) / 2 + 12, m.y + m.h - 49, 12, FONT_REG, ui::TEXT_DIM, msg, tw - 24);
     }
     fb.blend_rect(m.x, m.bottom() - 16, m.w, 16, ui::PANEL, 190);
     fb.text_fit(m.x + 4, m.bottom() - 14, 10, FONT_REG, ui::TEXT_FAINT, &geo::attribution_short(), m.w - 8);
@@ -410,9 +408,11 @@ fn globe(fb: &mut Fb, m: Rect, t: f32, dt: f32, view: &mut MapView, w: &World, n
     let mut tour_zoom = 1.0;
     // Camera: idle spin without a route, a gentle sway around a compact
     // route, and a tour from stop to stop when the route spans the globe.
-    view.spin = (view.spin + dt * 14.0) % 360.0;
+    if !view.camera.manual() {
+        view.spin = (view.spin + dt * 14.0) % 360.0;
+    }
     let picked = hl.sel.and_then(|s| nodes.iter().find(|n| n.idx == s));
-    let (tlon, tlat) = if view.manual || view.drag.is_some() {
+    let (tlon, tlat) = if view.camera.manual() || view.drag.is_some() {
         (view.cam_lon, view.cam_lat)
     } else if let Some(n) = picked {
         // A marked stop turns to the front.
@@ -420,33 +420,26 @@ fn globe(fb: &mut Fb, m: Rect, t: f32, dt: f32, view: &mut MapView, w: &World, n
     } else if nodes.is_empty() {
         (view.spin - 180.0, 22.0)
     } else {
-        if nodes.len() > 1 {
-            let legs = 2 * (nodes.len() - 1);
-            let phase = (t / 4.0) % legs as f32;
-            let k = phase as usize;
-            let stop = |j: usize| if j < nodes.len() { j } else { legs - j };
-            let f = gfx::clamp01((phase - k as f32 - 0.35) / 0.65);
+        if let Some((from, to, f)) = view.camera.leg(nodes.len()) {
             let e = f * f * (3.0 - 2.0 * f);
-            let a = nodes[stop(k)].v;
-            let b = nodes[stop(k + 1)].v;
+            let a = nodes[from].v;
+            let b = nodes[to].v;
             // Chord distance gives a stable scale even for coincident stops.
             // Nearby legs fill the viewport; ocean crossings show the globe.
             let distance = gfx::sqrt((a[0]-b[0])*(a[0]-b[0])
                 + (a[1]-b[1])*(a[1]-b[1]) + (a[2]-b[2])*(a[2]-b[2]));
-            let close_zoom = (0.65 / distance.max(0.08)).clamp(1.0, 5.0);
             // Pull back between stops, then settle into the next close view.
             let travel = gfx::sin(f * gfx::PI).max(0.0);
-            tour_zoom = close_zoom + (1.0 - close_zoom) * travel * 0.65;
+            tour_zoom = leg_zoom(distance, travel);
             let (lo, la) = lonlat(Arc::new(a, b).at(e));
             (lo, la.clamp(-50.0, 55.0))
         } else {
+            let t = view.camera.seconds();
             (view.lon + 16.0 * gfx::sin(t * 0.33), view.lat.clamp(-50.0, 55.0) + 6.0 * gfx::sin(t * 0.21))
         }
     };
-    if !view.manual && view.drag.is_none() {
-        view.zoom += (tour_zoom - view.zoom) * (dt * 1.5).min(1.0);
-    }
-    let r = ((m.w.min(m.h - 20)) as f32 / 2.0 - 26.0).max(40.0) * view.zoom;
+    view.camera.ease_zoom(tour_zoom, dt);
+    let r = ((m.w.min(m.h - 20)) as f32 / 2.0 - 26.0).max(40.0) * view.camera.zoom;
     let k = (dt * 4.0).min(1.0);
     view.cam_lon = wrap(view.cam_lon + wrap(tlon - view.cam_lon) * k);
     view.cam_lat += (tlat - view.cam_lat) * k;

@@ -42,6 +42,7 @@ mod geo_db;
 mod geo_city;
 mod wan;
 mod wan_rules;
+mod map_camera;
 mod worldmap;
 mod graph;
 mod graph_routes;

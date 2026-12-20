@@ -82,6 +82,11 @@ fn resource(name: &str) -> Vec<u8> {
     anyos_std::fs::read_to_vec(&resource_path(name)).unwrap_or_default()
 }
 
+/// A completed load with an empty WORLD means the resource was missing or invalid.
+pub fn world_load_finished() -> bool {
+    STATE[T_WORLD].load(Ordering::Acquire) == 2
+}
+
 /// DB-IP is in use (selected and agreed to).
 pub fn dbip_active() -> bool {
     SOURCE.load(Ordering::Acquire) == SRC_DBIP && DBIP_OK.load(Ordering::Acquire)
@@ -281,7 +286,15 @@ pub fn info(src: u8) -> Option<(String, usize)> {
 
 /// Source line for the map footer (carries the CC BY attribution DB-IP requires).
 pub fn attribution_short() -> String {
-    let date = info(if dbip_active() { SRC_DBIP } else { SRC_RIR }).map(|i| i.0).unwrap_or_default();
+    let Some((date, _)) = info(if dbip_active() { SRC_DBIP } else { SRC_RIR }) else {
+        return if city_active() {
+            String::from("Orte: DB-IP.com (CC BY 4.0) · Ländertabelle nicht verfügbar")
+        } else if loading() {
+            String::from("Ländertabelle wird geladen…")
+        } else {
+            String::from("IP-Ländertabelle nicht verfügbar")
+        };
+    };
     if dbip_active() {
         format!("IP-Geolokalisierung von DB-IP.com (CC BY 4.0) · Stand {}", date)
     } else if city_active() {

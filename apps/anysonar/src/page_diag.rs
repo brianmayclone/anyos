@@ -623,7 +623,7 @@ fn draw_map_card(app: &mut App, r: Rect, hops: &[Hop], lands: &[Option<usize>], 
     let mouse = (app.ui.mx, app.ui.my);
     worldmap::draw(&mut app.ui.fb, m, t, &mut app.map_view, &stops, !hops.is_empty(), running, reached, three_d, sel, lk, mouse);
     // Back to the automatic camera after dragging or zooming.
-    if app.map_view.manual {
+    if app.map_view.camera.manual() {
         let w = Fb::text_w("Zentrieren", 12, FONT_BOLD) + 26;
         ui::chip(&mut app.ui, m.right() - w - 6, m.bottom() - 50, "Zentrieren", false, Act::MapReset, true);
     }
