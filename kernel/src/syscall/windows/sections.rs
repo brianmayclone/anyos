@@ -220,6 +220,18 @@ fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
     Some(f(&mut processes.iter_mut().find(|p| p.pd == pd)?.views))
 }
 
+/// Fixed mappings have one protection for their entire lifetime. Reserved
+/// views instead expose their per-range commit state through reservation::query.
+pub(super) fn query_fixed(page: u64) -> Option<(u64, u64, u32, u32, bool)> {
+    with_views(|views| {
+        let v = views.iter().find(|v| {
+            page >= v.base && page - v.base < v.size && matches!(v.section.data, Backing::Fixed(_))
+        })?;
+        let protection = if v.writable { 4 } else { 2 };
+        Some((v.base, v.base + v.size, protection, protection, true))
+    })?
+}
+
 pub(super) fn overlaps(base: u64, size: u64) -> bool {
     with_views(|views| {
         views

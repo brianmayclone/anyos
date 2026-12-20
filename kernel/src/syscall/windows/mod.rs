@@ -1326,8 +1326,11 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
     let page = address & !(PAGE_SIZE - 1);
-    if let Some((allocation, end, initial, protection, mapped)) = crate::task::scheduler::current_thread_page_directory()
-        .and_then(|pd| crate::memory::vma::reservation::query(pd, page)) {
+    let region = crate::task::scheduler::current_thread_page_directory()
+        .and_then(|pd| crate::memory::vma::reservation::query(pd, page));
+    #[cfg(target_arch = "x86_64")]
+    let region = region.or_else(|| sections::query_fixed(page));
+    if let Some((allocation, end, initial, protection, mapped)) = region {
         if len < 48 { return 0; }
         let mut info = [0; 48];
         info[..8].copy_from_slice(&page.to_le_bytes());

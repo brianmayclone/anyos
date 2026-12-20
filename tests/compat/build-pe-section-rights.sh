@@ -3,7 +3,7 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS CreateFileMappingW@24 MapViewOfFile@20 UnmapViewOfFile@4 \
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS VirtualQuery@12 CreateFileMappingW@24 MapViewOfFile@20 UnmapViewOfFile@4 \
     GetHandleInformation@8 GetLastError@0 DuplicateHandle@28 CloseHandle@4 ExitProcess@4 >"$tmp/x86.def"
 sed -E 's/@[0-9]+$//' "$tmp/x86.def" >"$tmp/x64.def"
 for mode in x86 x64; do
