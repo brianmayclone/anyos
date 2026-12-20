@@ -107,7 +107,7 @@ pub fn draw(app: &mut App, area: Rect) {
     // Verdict + signal path.
     let vr = Rect::new(body.x, body.y + 38, body.w, 140);
     let c = ui::card(&mut app.ui, vr, "ERGEBNIS");
-    let level=s.diagnosis.map(|d|crate::dual_health::overall_level(&s.families,d.level()));
+    let level=s.diagnosis.map(|d|d.level());
     let vcol = level.map(level_color).unwrap_or(ui::CYAN_DIM);
     let t = app.ui.t;
     if running {
@@ -116,10 +116,14 @@ pub fn draw(app: &mut App, area: Rect) {
         app.ui.fb.glow((c.x + 11) as f32, (c.y + 8) as f32, 14.0, vcol, 0.35);
         app.ui.fb.disc((c.x + 11) as f32, (c.y + 8) as f32, 7.0, vcol, 255);
     }
-    let action = if running { None } else { s.diagnosis.and_then(|d| action_for(d, s.public_tested)) };
+    let action = if running { None } else { s.diagnosis.and_then(|d| {
+        if !s.families[0].configured && matches!(d, Diagnosis::Gateway | Diagnosis::Upstream | Diagnosis::Modem) {
+            Some(("Netzwerk-Info öffnen", Act::Nav(5)))
+        } else { action_for(d, s.public_tested) }
+    }) };
     let family_title = crate::dual_health::summary(&s.families[0],&s.families[1]);
     let title = match s.diagnosis {
-        Some(_) => family_title.as_str(),
+        Some(d) => d.title(),
         None if running => "Prüfung läuft…",
         None if !s.status.is_empty() => s.status.as_str(),
         None => "Bereit für den Netzwerkcheck",
@@ -133,22 +137,29 @@ pub fn draw(app: &mut App, area: Rect) {
         "Der Check ändert keine Netzwerkeinstellungen. Internettests lassen sich oben zuschalten.",
     );
     wrapped(&mut app.ui.fb, Rect::new(c.x + 30, c.y + 22, c.w - 30, 34), help, ui::TEXT_DIM, 12);
-    if let Some(n) = s.notes.first() {
+    if s.diagnosis.is_some() {
         app.ui
             .fb
-            .text_fit(c.x + 30, c.y + 54, 11, FONT_REG, ui::YELLOW, n, c.w - 30);
+            .text_fit(c.x + 30, c.y + 54, 11, FONT_REG, ui::TEXT_DIM, &family_title, c.w - 30);
     }
     // Signal path: device → router → DNS → internet; a pulse runs while checking.
     let ly = c.bottom() - 20;
     let (x0, x1) = (c.x + 30, c.right() - 30);
     let nodes = ["Gerät", "Router", "DNS", "Internet"];
     let nx = |i: usize| x0 + (x1 - x0) * i as i32 / 3;
+    let combined_state = |i: usize| {
+        let a = s.steps.get(i).map(|s|s.state).unwrap_or(0);
+        let b = s.steps6.get(i).map(|s|s.state).unwrap_or(0);
+        if a == 1 || b == 1 { 1 }
+        else if (a == 2 && b >= 3) || (b == 2 && a >= 3) { 3 }
+        else { a.max(b) }
+    };
     for i in 0..3 {
-        let st = s.steps.get(i + 1).map(|s| s.state).unwrap_or(0);
+        let st = combined_state(i + 1);
         app.ui.fb.hline(nx(i), ly, nx(i + 1) - nx(i), step_color(st), if st == 0 { 70 } else { 200 });
     }
     for (i, name) in nodes.iter().enumerate() {
-        let st = s.steps.get(i).map(|s| s.state).unwrap_or(0);
+        let st = combined_state(i);
         let col = step_color(st);
         app.ui.fb.disc(nx(i) as f32, ly as f32, 4.0, col, 255);
         app.ui.fb.text_center(nx(i), ly + 7, 10, FONT_REG, ui::TEXT_FAINT, name);
@@ -165,35 +176,30 @@ pub fn draw(app: &mut App, area: Rect) {
     let top = vr.bottom() + 10;
     let gap = 12;
     let cw = (body.w - gap) / 2;
-    let ch = 76;
+    let ch = 112;
     for (i, title) in ["1 · VERBINDUNG", "2 · ROUTER", "3 · DNS", "4 · INTERNET"].iter().enumerate() {
         let r = Rect::new(body.x + (i % 2) as i32 * (cw + gap), top + (i / 2) as i32 * (ch + gap), cw, ch);
         let c = ui::card(&mut app.ui, r, title);
-        let state = s.steps.get(i).map(|s| s.state).unwrap_or(0);
-        app.ui.fb.disc((r.right() - 22) as f32, (r.y + 21) as f32, 4.0, step_color(state), 255);
-        if state == 1 {
-            ui::spinner(&mut app.ui.fb, (r.right() - 22) as f32, (r.y + 21) as f32, 9.0, t, ui::CYAN);
+        for (family, steps, y) in [("IPv4", &s.steps, c.y), ("IPv6", &s.steps6, c.y+36)] {
+            let state=steps.get(i).map(|s|s.state).unwrap_or(0);
+            app.ui.fb.disc((c.x+4) as f32,(y+8) as f32,3.5,step_color(state),255);
+            if state==1 {ui::spinner(&mut app.ui.fb,(c.x+4) as f32,(y+8) as f32,7.0,t,ui::CYAN);}
+            app.ui.fb.text_fit(c.x+14,y,11,FONT_BOLD,ui::TEXT,family,34);
+            wrapped(&mut app.ui.fb,Rect::new(c.x+50,y,c.w-50,34),steps.get(i).map(|s|s.detail.as_str()).unwrap_or("Noch nicht geprüft"),ui::TEXT_DIM,11);
         }
-        wrapped(
-            &mut app.ui.fb,
-            c,
-            s.steps
-                .get(i)
-                .map(|s| s.detail.as_str())
-                .unwrap_or("Starte den Check, um diesen Schritt zu prüfen."),
-            ui::TEXT_DIM,
-            12,
-        );
     }
 
     // Usage lights.
     let qy = top + 2 * ch + gap + 10;
-    let series: anyos_std::Vec<Option<(u32, u32, u32)>> = s.series.iter().map(|v| health_rules::quality(v)).collect();
+    let v4: anyos_std::Vec<_> = s.series.iter().map(|v| health_rules::quality(v)).collect();
+    let v6: anyos_std::Vec<_> = s.series6.iter().map(|v| health_rules::quality(v)).collect();
+    let use_v6 = !v4.iter().skip(1).any(Option::is_some) && (v6.iter().skip(1).any(Option::is_some) || (v4.iter().all(Option::is_none) && v6.iter().any(Option::is_some)));
+    let series = if use_v6 { &v6 } else { &v4 };
     if series.iter().any(|q| q.is_some()) {
         let shown = series.iter().skip(1).flatten().next().or(series[0].as_ref()).copied();
         for (i, usage) in health_rules::USAGES.iter().enumerate() {
             let w = (body.w - 24) / 3;
-            let (g, why) = health_rules::assess(&series, i).unwrap_or((0, None));
+            let (g, why) = health_rules::assess(series, i).unwrap_or((0, None));
             let col = level_color(g);
             let r = Rect::new(body.x + i as i32 * (w + 12), qy, w, 64);
             app.ui.fb.rrect(r.x, r.y, r.w, r.h, 10, ui::PANEL, 190);
@@ -206,7 +212,7 @@ pub fn draw(app: &mut App, area: Rect) {
                     10,
                     FONT_REG,
                     ui::TEXT_DIM,
-                    &format!("{} · Jitter {} · {}.{}% Verlust", util::fmt_us(avg), util::fmt_us(jitter), loss / 10, loss % 10),
+                    &format!("{} · {} · Jitter {} · {}.{}% Verlust", if use_v6 { "IPv6" } else { "IPv4" }, util::fmt_us(avg), util::fmt_us(jitter), loss / 10, loss % 10),
                     r.w - 20,
                 );
             }

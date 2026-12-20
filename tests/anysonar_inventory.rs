@@ -123,7 +123,8 @@ mod fs {
     }
 }
 mod util {
-    use std::sync::{atomic::AtomicBool, Mutex, MutexGuard};
+    use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, Mutex, MutexGuard};
+    pub static NOW_MS: AtomicU32 = AtomicU32::new(100_000);
     pub struct Lock<T>(Mutex<T>);
     impl<T> Lock<T> {
         pub const fn new(v: T) -> Self {
@@ -160,7 +161,7 @@ mod util {
     pub fn reverse_lookup(_:core::net::IpAddr,_:u32)->Option<String>{None}
     pub fn validate_target(t:&crate::address::Target)->Result<(),String>{t.check_transport()}
     pub fn now_ms() -> u32 {
-        100_000
+        NOW_MS.load(Ordering::Relaxed)
     }
     pub fn sleep(_: u32) {}
     pub fn sleep_while(_: u32, _: &AtomicBool) {}
@@ -279,8 +280,10 @@ mod discovery {
     pub fn browse() {}
 }
 mod net {
+    #[derive(Clone)]
     pub struct Ndp{pub ip:[u8;16],pub mac:[u8;6],pub age_ms:u32,pub interface:u16}
-    pub fn ndp_table()->Vec<Ndp>{Vec::new()}
+    pub static NDP: std::sync::Mutex<Vec<Ndp>> = std::sync::Mutex::new(Vec::new());
+    pub fn ndp_table()->Vec<Ndp>{NDP.lock().unwrap().clone()}
     pub struct Arp {
         pub ip: [u8; 4],
         pub mac: [u8; 6],
@@ -296,8 +299,11 @@ mod net {
         0
     }
 }
+static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("anysonar-inventory-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     store::init();
@@ -352,6 +358,7 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     {
         let mut st = scan::ST.lock();
         st.cfg = cfg;
+        st.network_key = store::network_key(&cfg);
         st.devices = saved;
         st.baseline = true;
     }
@@ -437,6 +444,34 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     let id=migrated.device_id.clone();
     store::history("migration");store::flush();store::init();
     assert_eq!(store::devices(&cfg).0[0].device_id,id);
+
+    // Checkpointing an IPv6-only network must persist its device inventory
+    // even when no IPv4 address exists. Restored observations are stale.
+    let mut ipv6_only = cfg;
+    ipv6_only.ip = [0; 4];
+    ipv6_only.mask = [0; 4];
+    ipv6_only.gw = [0; 4];
+    let target = "fe80::abcd".parse::<core::net::IpAddr>().unwrap();
+    let v6_id = {
+        let mut st = scan::ST.lock();
+        st.cfg = ipv6_only;
+        st.network_key = store::network_key(&ipv6_only);
+        let mut d = scan::Device::new(target, [0, 17, 34, 51, 68, 87]);
+        d.alias = "IPv6-only NAS".into();
+        let id = d.device_id.clone();
+        st.devices = vec![d];
+        id
+    };
+    scan::checkpoint();
+    store::flush();
+    store::init();
+    let (saved_v6, _) = store::devices(&ipv6_only);
+    assert_eq!(saved_v6.len(), 1);
+    assert_eq!(saved_v6[0].device_id, v6_id);
+    assert_eq!(saved_v6[0].alias, "IPv6-only NAS");
+    assert_eq!(saved_v6[0].addresses[0].target.display(), "fe80::abcd%eth0");
+    assert!(!saved_v6[0].addresses[0].probeable(util::now_ms()));
+    assert_eq!(store::devices(&cfg).0[0].device_id, id);
     // Unknown future schemas must never be overwritten.
     let future=b"{\"version\":99,\"private_state\":\"preserve\"}";
     std::fs::write(&path,future).unwrap();store::init();store::history("attempt");store::flush();
@@ -458,4 +493,126 @@ fn inventory_survives_restart_and_tracks_identity_without_alias_leak() {
     store::merge_state(&imported);store::merge_state(&imported);
     assert_eq!(store::snapshot()["networks"]["identity-fixture"]["devices"].as_array().unwrap().len(),2);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ndp_cache_preserves_age_and_newer_address_ownership() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Repeated NDP cache reads must preserve the observation age. The entry
+    // represents a possible contact, not proof of current reachability.
+    use std::sync::atomic::Ordering;
+    {
+        let mut st = scan::ST.lock();
+        st.cfg = util::net_cfg();
+        st.devices.clear();
+    }
+    let mac = [0, 17, 34, 51, 68, 85];
+    let neighbour = "fe80::10".parse::<std::net::Ipv6Addr>().unwrap();
+    let mut ndp = net::Ndp {
+        ip: neighbour.octets(),
+        mac,
+        age_ms: 100_000,
+        interface: 1,
+    };
+    util::NOW_MS.store(200_000, Ordering::Relaxed);
+    *net::NDP.lock().unwrap() = vec![ndp.clone()];
+    scan::collect_ndp();
+    {
+        let st = scan::ST.lock();
+        assert_eq!(st.devices.len(), 1);
+        let device = &st.devices[0];
+        assert!(!device.online);
+        assert_eq!(device.addresses.len(), 1);
+        let address = &device.addresses[0];
+        assert_eq!(address.target, address::Target::parse("fe80::10%eth0").unwrap());
+        assert_eq!(address.seen_ms, Some(100_000));
+        assert!(!address.online);
+        assert!(address.probeable(util::now_ms()));
+    }
+    ndp.age_ms = 119_999;
+    util::NOW_MS.store(219_999, Ordering::Relaxed);
+    *net::NDP.lock().unwrap() = vec![ndp.clone()];
+    scan::collect_ndp();
+    assert_eq!(scan::ST.lock().devices[0].addresses[0].seen_ms, Some(100_000));
+    ndp.age_ms = 120_001;
+    util::NOW_MS.store(220_001, Ordering::Relaxed);
+    let mut wrong_link = ndp.clone();
+    wrong_link.age_ms = 0;
+    wrong_link.interface = 2;
+    wrong_link.ip = "fe80::20".parse::<std::net::Ipv6Addr>().unwrap().octets();
+    *net::NDP.lock().unwrap() = vec![ndp, wrong_link];
+    scan::collect_ndp();
+    {
+        let st = scan::ST.lock();
+        assert_eq!(st.devices.len(), 1);
+        assert_eq!(st.devices[0].addresses.len(), 1);
+        assert!(!st.devices[0].addresses[0].probeable(util::now_ms()));
+    }
+    net::NDP.lock().unwrap().clear();
+
+    // Fresh evidence of a different device at the same IP must not be
+    // displaced by stale neighbour-cache evidence for the previous owner.
+    let replacement_mac = [0, 17, 34, 51, 68, 86];
+    let ip = core::net::IpAddr::V6(neighbour);
+    util::NOW_MS.store(230_000, Ordering::Relaxed);
+    scan::observe(ip, replacement_mac, true, 0, "Discovery");
+    let new_id = scan::ST.lock().devices[0].device_id.clone();
+    assert_eq!(scan::ST.lock().devices[0].mac, replacement_mac);
+    util::NOW_MS.store(231_000, Ordering::Relaxed);
+    *net::NDP.lock().unwrap() = vec![net::Ndp {
+        ip: neighbour.octets(), mac, age_ms: 2_000, interface: 1,
+    }];
+    scan::collect_ndp();
+    {
+        let st = scan::ST.lock();
+        assert_eq!(st.devices.len(), 1);
+        let device = &st.devices[0];
+        assert_eq!(device.device_id, new_id);
+        assert_eq!(device.mac, replacement_mac);
+        assert!(device.online);
+        assert_eq!(device.addresses[0].seen_ms, Some(230_000));
+    }
+    net::NDP.lock().unwrap().clear();
+    util::NOW_MS.store(100_000, Ordering::Relaxed);
+}
+
+#[test]
+fn provisional_ipv6_discovery_merges_with_known_ipv4_device() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // DNS-SD can discover the IPv6 address before the MAC is known. When
+    // NDP supplies the MAC, the provisional entry must join the IPv4 device.
+    {
+        let mut st = scan::ST.lock();
+        st.cfg = util::net_cfg();
+        st.devices.clear();
+    }
+    let mac = [0, 17, 34, 51, 68, 85];
+    let neighbour = "fe80::10".parse::<std::net::Ipv6Addr>().unwrap();
+    let ip = core::net::IpAddr::V6(neighbour);
+    scan::upsert([192, 168, 1, 10], mac);
+    let original_id = {
+        let mut st = scan::ST.lock();
+        st.devices[0].alias = "Mein Drucker".into();
+        st.devices[0].device_id.clone()
+    };
+    scan::discovered(ip, "printer.local", "Laser 123", &[String::from("IPP")]);
+    assert_eq!(scan::ST.lock().devices.len(), 2);
+    *net::NDP.lock().unwrap() = vec![net::Ndp {
+        ip: neighbour.octets(), mac, age_ms: 0, interface: 1,
+    }];
+    scan::collect_ndp();
+    {
+        let st = scan::ST.lock();
+        assert_eq!(st.devices.len(), 1);
+        let device = &st.devices[0];
+        assert_eq!(device.device_id, original_id);
+        assert_eq!(device.addresses.len(), 2);
+        assert_eq!(device.addresses.iter().filter(|a| a.target.ip == ip).count(), 1);
+        assert_eq!(device.alias, "Mein Drucker");
+        assert_eq!(device.name, "printer.local");
+        assert_eq!(device.model, "Laser 123");
+        assert!(device.services.iter().any(|s| s == "IPP"));
+        assert!(device.addresses.iter().any(|a| a.target.ip == ip && a.online && a.source == "Discovery"));
+    }
+    net::NDP.lock().unwrap().clear();
 }

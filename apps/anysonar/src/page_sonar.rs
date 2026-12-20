@@ -180,7 +180,7 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
     };
     let facts: [(&str, String, u32); 9] = [
         // Most important first: small windows show only the first rows.
-        ("IP-ADRESSE", util::ip_str(&d.ip), ui::TEXT),
+        ("IP-ADRESSE", format!("{} · {} Adressen", d.address_label(), d.addresses.len()), ui::TEXT),
         ("ANTWORTZEIT", if d.is_self { String::from("lokal") } else { util::fmt_us(d.rtt_us) }, ui::latency_color(d.rtt_us)),
         ("HERSTELLER", ui::or_dash(&d.vendor), ui::TEXT),
         ("GERÄT (VERMUTUNG)", product_text, product_color),
@@ -310,11 +310,13 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
         let n = format!("{} Einträge · Doppelklick = Port-Scan · > = Gerätemonitor", devs.len());
         fb.text_right(r.right() - 18, r.y + 14, 11, FONT_REG, ui::TEXT_FAINT, &n);
     }
-    let wide = content.w > 900;
+    let ipv6 = devs.iter().any(|d| d.ip.is_ipv6());
+    let ip_width = if ipv6 { (content.w / 4).clamp(124, 260) } else { 130 };
+    let wide = content.w > if ipv6 { 1040 } else { 900 };
     let cols: Vec<(&str, i32, u8)> = if wide {
-        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", 130, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 190, D_VENDOR), ("TYP", 150, D_KIND), ("MAC", 160, D_MAC), ("LATENZ", 80, D_RTT), ("PORTS", 70, D_PORTS)]
+        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", ip_width, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 190, D_VENDOR), ("TYP", 150, D_KIND), ("MAC", 160, D_MAC), ("LATENZ", 80, D_RTT), ("PORTS", 70, D_PORTS)]
     } else {
-        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", 124, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 150, D_VENDOR), ("TYP", 130, D_KIND), ("LATENZ", 76, D_RTT)]
+        alloc::vec![("", 30, ui::NO_SORT), ("IP-ADRESSE", ip_width, D_IP), ("NAME", 0, D_NAME), ("HERSTELLER", 150, D_VENDOR), ("TYP", 130, D_KIND), ("LATENZ", 76, D_RTT)]
     };
     let fixed: i32 = cols.iter().map(|c| c.1).sum();
     let flex = (content.w - fixed - 10).max(80);
@@ -380,7 +382,7 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
         fb.glow(x as f32 + 9.0, y as f32 + 14.0, 8.0, oc, 0.35);
         fb.disc(x as f32 + 9.0, y as f32 + 14.0, 3.5, oc, 255);
         x += widths[0];
-        fb.text(x, ty, 13, FONT_MONO, if sel { ui::TEXT } else { rgb(190, 225, 250) }, &util::ip_str(&d.ip));
+        fb.text_fit(x, ty, 13, FONT_MONO, if sel { ui::TEXT } else { rgb(190, 225, 250) }, &d.address_label(), widths[1] - 12);
         x += widths[1];
         let title=if d.is_new {format!("NEU · {}",d.title())}else{d.title()};
         fb.text_fit(x, ty, 13, FONT_BOLD, if d.is_new {ui::YELLOW}else if d.online {ui::TEXT}else{ui::TEXT_FAINT}, &title, widths[2] - 12);

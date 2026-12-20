@@ -156,3 +156,41 @@ TCP response. The system resolver remains a separate path on IPv4 networks.
 Use `--wire --ipv6-only` with the native runner to disable IPv4 on QEMU's
 virtual network. IPv4 loopback remains available for the local regression test.
 The GUI check verifies the first window frame only.
+
+### Health and radar completion
+
+Health uses separate IPv4 and IPv6 step cards and ping series. DNS transport,
+A/AAAA answers and measured Internet reachability remain separate evidence;
+portal warnings survive aggregation. Disabled external tests and link-local-only
+IPv6 are reported as untested external connectivity. Cancellation clears active
+steps in both families. Existing IPv4 health timelines retain their legacy
+subnet keys; IPv6-only checks use the network identity key, leaving ambiguous
+legacy `0.0.0.0/0` entries untouched. Automatic rechecks include DNS, prefix, link-local and
+interface changes, including changes observed while another check is running.
+
+Radar preserves the age supplied by NDP rather than renewing cached evidence on
+each read. Same-link MAC evidence merges provisional discovery addresses without
+duplicating devices; stale cache observations cannot reclaim a freshly reassigned
+address. IPv6-only scans avoid ARP, retain their saved inventory and show scoped
+addresses in the radar and device details.
+
+`tests/network/anysonar_dual_stack.py` exercises the actual health and radar
+workers in restricted QEMU networks. It records the baseline and injected hashes;
+run with and without `--ipv6-only`. This checks local configuration and router
+reachability with external probes disabled; it does not establish Internet,
+physical multi-link or reference-DNS interoperability.
+
+Completion validation: 208 host tests in 28 suites and the x86-64 application
+release build passed. Both native restricted-network runs passed local health,
+scoped inventory and cancellation checks using the same final executable.
+Completed health, scrolled history and radar screenshots were visually checked.
+Dual-stack DHCP in restricted slirp omits a gateway, so that fixture explicitly
+sets only the virtual default route to `10.0.2.2`; no Internet access is enabled.
+
+Baseline: clean UEFI `56b108d8f9b67c2bdf83367ed4b67fdd07cc5c88` with the
+previously verified scoped IPv6 kernel (SHA-256
+`ce7e5cf82c90e2c480c2058bb662645da0f3da536e615f97649b8876f7bd97c1`).
+No kernel source changed in this completion round. A fresh shared-baseline build
+was attempted but blocked by the independent aggregate build failures #1427 and
+#1593; the existing immutable baseline was retained. Full external-service and
+physical multi-adapter acceptance remains open in #1173.

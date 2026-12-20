@@ -12,7 +12,8 @@ pub fn build(s: &State, runs: &[Run]) -> String {
     const MARK: [&str; 5] = ["nicht geprüft", "läuft", "OK", "Hinweis", "Fehler"];
     let mut out = String::from("# anySonar – Netzwerk-Gesundheitscheck\n\n");
     out.push_str(&format!("Zeitpunkt: {}\n\n", util::date_label()));
-    out.push_str(&format!("Netz: {}\n\n", redact_text(&util::own_subnet())));
+    // Network identity keys contain adapter and router identifiers. Keep them private.
+    out.push_str("Netz: aktuelle Verbindung\n\n");
     match s.diagnosis {
         Some(d) => {
             out.push_str(&format!("## Ergebnis: {}\n\n{}\n\n{}\n\n", d.verdict(), d.title(), d.help()));
@@ -28,30 +29,27 @@ pub fn build(s: &State, runs: &[Run]) -> String {
     }
     out.push_str("\n## Adressfamilien\n\n");
     out.push_str(&format!("{}\n{}\n",s.families[0].detail("IPv4"),s.families[1].detail("IPv6")));
-    out.push_str("\n## IPv4-Detailschritte\n\n");
-    for (i, st) in s.steps.iter().enumerate() {
-        out.push_str(&format!(
-            "{}. {} – {}: {}\n",
-            i + 1,
-            NAMES.get(i).copied().unwrap_or("?"),
-            MARK.get(st.state as usize).copied().unwrap_or("?"),
-            redact_text(&st.detail)
-        ));
+    for (family, steps) in [("IPv4", &s.steps), ("IPv6", &s.steps6)] {
+        out.push_str(&format!("\n## {}-Detailschritte\n\n", family));
+        for (i, st) in steps.iter().enumerate() {
+            out.push_str(&format!(
+                "{}. {} – {}: {}\n",
+                i + 1,
+                NAMES.get(i).copied().unwrap_or("?"),
+                MARK.get(st.state as usize).copied().unwrap_or("?"),
+                redact_text(&st.detail)
+            ));
+        }
     }
     out.push_str("\n## Qualität (Ping)\n\n");
-    let labels = ["Router", "1.1.1.1", "9.9.9.9"];
-    let mut any = false;
-    for (i, series) in s.series.iter().enumerate() {
-        if let Some((avg, jitter, loss)) = health_rules::quality(series) {
-            any = true;
-            out.push_str(&format!(
-                "- {}: Ø {} · Jitter {} · Verlust {}.{} %\n",
-                labels.get(i).copied().unwrap_or("?"),
-                util::fmt_us(avg),
-                util::fmt_us(jitter),
-                loss / 10,
-                loss % 10
-            ));
+    let mut any=false;
+    for (family, series) in [("IPv4", &s.series), ("IPv6", &s.series6)] {
+        let labels=["Router", "Externes Ziel 1", "Externes Ziel 2"];
+        for (i, samples) in series.iter().enumerate() {
+            if let Some((avg,jitter,loss))=health_rules::quality(samples) {
+                any=true;
+                out.push_str(&format!("- {} {}: Ø {} · Jitter {} · Verlust {}.{} %\n", family,labels.get(i).copied().unwrap_or("?"),util::fmt_us(avg),util::fmt_us(jitter),loss/10,loss%10));
+            }
         }
     }
     if !any {

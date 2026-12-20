@@ -76,6 +76,7 @@ mod wake;
 mod health_rules;
 mod health;
 mod health_report;
+mod dual_acceptance;
 mod page_health;
 mod page_device;
 mod page_device_stats;
@@ -143,7 +144,7 @@ pub struct App {
     pub drives: page_drives::DrivePage,
     pub speed_consent: bool,
     pub report_private: bool,
-    pub tool_scroll: [usize;3],
+    pub tool_scroll: [usize;4],
     pub extra_pool: util::Pool,
     pub win: anyui::Window,
     pub canvas: anyui::Canvas,
@@ -173,7 +174,7 @@ pub struct App {
     pub health_auto: bool,
     watch_at: u32,
     auto_pending: bool,
-    net_sig: Option<([u8;4],[u8;4],bool,[u8;16],[u8;16])>,
+    net_sig: Option<([u8;4],[u8;4],[u8;4],[u8;4],bool,[u8;16],[u8;16],[u8;16],[u8;16],u8,String)>,
     net_sig_at: u32,
     pub editor: Option<core::net::IpAddr>,
     pub edit_kind: usize,
@@ -425,10 +426,10 @@ impl App {
             self.net_sig_at=now;
             let c=util::net_cfg();
             let c6=util::net_cfg6();
-            let sig=(c.ip,c.gw,c.link,c6.global,c6.gateway);
-            let changed=self.net_sig.map(|old|old!=sig).unwrap_or(false);
+            let sig=(c.ip,c.mask,c.gw,c.dns,c.link,c6.global,c6.link_local,c6.gateway,c6.dns,c6.prefix,util::active_link());
+            let changed=self.net_sig.as_ref().map(|old|old!=&sig).unwrap_or(false);
             self.net_sig=Some(sig);
-            if changed && self.health_auto && idle && c.link {
+            if changed && self.health_auto && c.link {
                 // Let DHCP and ARP settle before measuring.
                 self.watch_at=now.wrapping_sub(WATCH_MS).wrapping_add(3000);
                 self.auto_pending=true;
@@ -504,9 +505,9 @@ impl App {
         let viewport = Rect::new(NAV_W + 26, 22, w - NAV_W - 50, h - 44);
         let mut area=viewport;
         let page_hits=self.ui.hits.len();let page_texts=self.ui.fb.texts.len();
-        if (8..=10).contains(&self.page) {
+        if self.page == 6 || (8..=10).contains(&self.page) {
             let extent=if self.page==8 {1100}else{820};
-            let scroll=&mut self.tool_scroll[self.page-8];
+            let scroll=&mut self.tool_scroll[if self.page == 6 {3} else {self.page-8}];
             *scroll=(*scroll).min((extent-viewport.h).max(0)as usize);
             area.y-=*scroll as i32;area.h=extent.max(viewport.h);area.w-=12;
             self.ui.fb.set_clip(viewport.x,viewport.y,viewport.w,viewport.h);
@@ -525,16 +526,16 @@ impl App {
             11 => page_security::draw(self, area),
             _ => page_device::draw(self, area),
         }
-        if (8..=10).contains(&self.page) {
+        if self.page == 6 || (8..=10).contains(&self.page) {
             let hits=self.ui.hits.split_off(page_hits);
             for (r,a) in hits {if r.y>=viewport.y&&r.bottom()<=viewport.bottom(){self.ui.hits.push((r,a));}}
             let texts=self.ui.fb.texts.split_off(page_texts);
             for t in texts {if t.y>=viewport.y&&t.y+t.size as i32+4<=viewport.bottom(){self.ui.fb.texts.push(t);}}
             for r in &mut self.tf_want {if let Some(rect)=r{if rect.y<viewport.y||rect.bottom()>viewport.bottom(){*r=None;}}}
-            self.ui.scrolls.push((viewport,230+(self.page-8)as u8));
+            self.ui.scrolls.push((viewport,230+if self.page == 6 {3} else {(self.page-8)as u8}));
             self.ui.fb.reset_clip();
             let extent=if self.page==8{1100}else{820};
-            ui::scrollbar(&mut self.ui.fb,Rect::new(viewport.right()-6,viewport.y,5,viewport.h),extent as usize,viewport.h as usize,self.tool_scroll[self.page-8]);
+            ui::scrollbar(&mut self.ui.fb,Rect::new(viewport.right()-6,viewport.y,5,viewport.h),extent as usize,viewport.h as usize,self.tool_scroll[if self.page == 6 {3} else {self.page-8}]);
         }
         if self.editor.is_some() { self.draw_editor(w,h); }
         if self.ports_settings || self.port_detail.is_some() || self.ssh_target.is_some() || self.hist_detail.is_some() { page_ports::draw_modal(self,w,h); }
@@ -1114,7 +1115,7 @@ impl App {
         let Some(id) = self.ui.scrolls.iter().rev().find(|(r, _)| r.contains(mx, my)).map(|(_, id)| *id) else {
             return;
         };
-        if (230..=232).contains(&id) {let value=&mut self.tool_scroll[(id-230)as usize];if dz>0{*value=value.saturating_sub(56);}else if dz<0{*value=value.saturating_add(56);}return;}
+        if (230..=233).contains(&id) {let value=&mut self.tool_scroll[(id-230)as usize];if dz>0{*value=value.saturating_sub(56);}else if dz<0{*value=value.saturating_add(56);}return;}
         let target = match id {
             0 => { self.dev_reveal = 0; &mut self.dev_scroll }
             1 => &mut self.port_scroll,
@@ -1174,6 +1175,7 @@ fn read_import(path:&str)->Result<Vec<u8>,&'static str>{
 fn main() {
     let mut raw=[0u8;512];let raw_args=anyos_std::process::args(&mut raw);
     let args=anyos_std::args::tokenize(raw_args);
+    if args.iter().any(|a|a=="--dual-selftest") {dual_acceptance::run(args.iter().any(|a|a=="--ipv6-only"));return;}
     if let Some(i)=args.iter().position(|a|a=="--tools-selftest") {
         if let (Some(endpoint),Some(ca))=(args.get(i+1),args.get(i+2)){tools_worker::acceptance(endpoint,ca);}return;
     }
@@ -1301,7 +1303,7 @@ fn main() {
             drives: page_drives::DrivePage::new(),
             speed_consent: false,
             report_private: false,
-            tool_scroll: [0;3],
+            tool_scroll: [0;4],
             extra_pool: util::Pool::new(),
             toast: None,
             last_click: (0, Act::Noop),

@@ -198,6 +198,11 @@ impl Device {
         }
     }
 
+    pub fn address_label(&self) -> String {
+        self.addresses.iter().find(|a| a.target.ip == self.ip)
+            .map(|a| a.target.display()).unwrap_or_else(|| util::ip_str(&self.ip))
+    }
+
     pub fn title(&self) -> String {
         if !self.alias.is_empty() {
             self.alias.clone()
@@ -220,7 +225,7 @@ impl Device {
         } else if !self.vendor.is_empty() && !self.vendor.starts_with("Private") {
             format!("{}-Gerät", self.vendor.split(' ').next().unwrap_or(""))
         } else {
-            util::ip_str(&self.ip)
+            self.address_label()
         }
     }
 
@@ -579,47 +584,112 @@ fn running() -> bool {
 
 /// Add or refresh a device seen via ARP. Returns true if it is new.
 pub fn upsert(ip: impl Into<core::net::IpAddr>, mac: [u8; 6]) -> bool {
-    observe(ip.into(), mac, true)
+    observe(ip.into(), mac, true, 0, "ARP")
 }
-fn observe(ip: core::net::IpAddr, mac: [u8;6], confirmed: bool) -> bool {
+pub(crate) fn observe(ip: core::net::IpAddr, mac: [u8;6], confirmed: bool, age_ms: u32, source: &str) -> bool {
+    let link = util::active_link();
+    let target = crate::address::Target { ip, zone: if matches!(ip, core::net::IpAddr::V6(ip) if ip.is_unicast_link_local()) { Some(link.clone()) } else { None } };
+    if !util::is_local_ip(ip) || ip.is_loopback() || util::validate_target(&target).is_err() || mac[0] & 1 != 0 || age_ms >= 120_000 { return false; }
     let mut st = ST.lock();
     let now = util::now_ms();
+    let observed_at = now.wrapping_sub(age_ms);
+    // Preserve current network observations when a provisional contact is
+    // absorbed into a proven identity. Personal names and trust never transfer.
+    let mut provisional = None;
     if mac != [0;6] {
-        for d in &mut st.devices {
-            if d.mac != [0;6] && d.mac != mac { d.addresses.retain(|a|a.target.ip!=ip); }
+        if st.devices.iter().any(|d| d.link == link && d.mac != [0;6] && d.mac != mac &&
+            d.addresses.iter().any(|a| a.target == target && a.seen_ms.map(|at| now.wrapping_sub(at) < age_ms).unwrap_or(false))) {
+            return false;
         }
-    }
-    // MAC follows a host through DHCP changes; never transfer a custom name to
-    // a different known MAC just because it reused the same address.
-    if mac != [0; 6] && st.devices.iter().any(|d| d.mac == mac) {
-        st.devices.retain(|d| d.mac == mac || d.ip != ip);
+        let proven_device = st.devices.iter().any(|d| crate::inventory::same_device(d.mac, &d.link, mac, &link, true));
+        for d in &mut st.devices {
+            if d.link != link || (d.mac == [0;6] && !proven_device) || d.mac == mac || d.is_self { continue; }
+            if d.mac == [0;6] && proven_device {
+                if let Some(address) = d.addresses.iter().find(|a| a.target == target && a.probeable(now)) {
+                    provisional = Some((address.clone(), d.name.clone(), d.name_src, d.model.clone(), d.services.clone(), d.last_seen, d.last_date.clone()));
+                }
+            }
+            d.addresses.retain(|a| a.target != target &&
+                !(d.ip == ip && ip.is_ipv4() && a.target.ip.is_ipv4() && !a.probeable(now)));
+            if d.ip == ip {
+                if let Some(replacement) = d.addresses.iter().find(|a| a.probeable(now)).or_else(|| d.addresses.first()).map(|a| a.target.ip) {
+                    d.ip = replacement;
+                    d.address_choice = false;
+                    d.ports.clear();
+                    d.fingerprinted = false;
+                }
+            }
+        }
+        st.devices.retain(|d| !d.addresses.is_empty());
     }
     let found = st
         .devices
         .iter()
-        .position(|d| crate::inventory::same_device(d.mac, &d.link, mac, &util::active_link(), util::is_local_ip(ip)))
+        .position(|d| crate::inventory::same_device(d.mac, &d.link, mac, &link, true))
         .or_else(|| {
             st.devices
                 .iter()
-                .position(|d| (d.ip == ip || d.addresses.iter().any(|a| a.target.ip == ip)) && (mac == [0; 6] || d.mac == [0; 6] || d.mac == mac))
+                .position(|d| d.link == link && d.addresses.iter().any(|a| a.target == target) && (mac == [0; 6] || d.mac == [0; 6] || d.mac == mac))
         });
+    let is_gateway = ip == core::net::IpAddr::from(st.cfg.gw) || matches!(ip, core::net::IpAddr::V6(ip) if ip.octets() == util::net_cfg6().gateway);
     if let Some(i) = found {
         let baseline = st.baseline;
         let d = &mut st.devices[i];
-        let target = crate::address::Target { ip, zone: if matches!(ip, core::net::IpAddr::V6(ip) if ip.is_unicast_link_local()) { Some(d.link.clone()) } else { None } };
-        if let Some(a) = d.addresses.iter_mut().find(|a| a.target == target) { a.last = util::date_label(); a.seen_ms = Some(now); }
+        if let Some(a) = d.addresses.iter_mut().find(|a| a.target == target) {
+            if a.seen_ms.map(|at| now.wrapping_sub(at) > age_ms).unwrap_or(true) {
+                a.last = util::date_label();
+                a.seen_ms = Some(observed_at);
+                a.source = String::from(source);
+            }
+        }
         else {
             if d.addresses.len() >= crate::inventory::MAX_ADDRESSES {
                 if let Some(i) = d.addresses.iter().position(|a| !a.online && a.target.ip != d.ip) { d.addresses.remove(i); }
             }
-            if d.addresses.len() < crate::inventory::MAX_ADDRESSES { d.addresses.push(crate::inventory::Address::observed(target, if ip.is_ipv4() { "ARP" } else { "NDP" }, &util::date_label(), now)); }
+            if d.addresses.len() < crate::inventory::MAX_ADDRESSES { d.addresses.push(crate::inventory::Address::observed(target.clone(), source, &util::date_label(), observed_at)); }
         }
         if ip.is_ipv4() {
             for a in &mut d.addresses { if a.target.ip.is_ipv4() && a.target.ip!=ip { a.seen_ms=None;a.online=false; } }
-            if !d.address_choice || d.ip.is_ipv4(){d.ip = ip;}
+            if (!d.address_choice || d.ip.is_ipv4()) && d.ip != ip {d.ip = ip; d.ports.clear(); d.fingerprinted = false;}
         }
         if confirmed { d.last_seen = now; d.last_date = util::date_label(); d.online = true; }
-        if let Some(a) = d.addresses.iter_mut().find(|a| a.target.ip == ip) { a.online |= confirmed; }
+        if let Some(a) = d.addresses.iter_mut().find(|a| a.target == target) { a.online |= confirmed; }
+        if !d.address_choice && !d.addresses.iter().any(|a| a.target.ip == d.ip && a.probeable(now)) && d.addresses.iter().any(|a| a.target == target) {
+            d.ip = ip;
+            d.ports.clear();
+            d.fingerprinted = false;
+        }
+        if let Some((observed, name, name_src, model, services, last_seen, last_date)) = provisional {
+            if let Some(address) = d.addresses.iter_mut().find(|a| a.target == target) {
+                let latest = observed.seen_ms.map(|at| now.wrapping_sub(at))
+                    <= address.seen_ms.map(|at| now.wrapping_sub(at));
+                if latest {
+                    let online = address.online || observed.online;
+                    *address = observed;
+                    address.online = online;
+                } else {
+                    address.online |= observed.online;
+                }
+                if address.online && now.wrapping_sub(last_seen) < 12_000 {
+                    d.online = true;
+                    if now.wrapping_sub(last_seen) < now.wrapping_sub(d.last_seen) {
+                        d.last_seen = last_seen;
+                        d.last_date = last_date;
+                    }
+                }
+                if d.name.is_empty() && !name.is_empty() {
+                    d.name = name;
+                    d.name_src = name_src;
+                }
+                if d.model.is_empty() { d.model = model; }
+                for service in services {
+                    if d.services.len() >= 24 { break; }
+                    if !d.services.contains(&service) { d.services.push(service); }
+                }
+                d.refresh_product();
+            }
+        }
+        if is_gateway && !d.is_self { d.is_gw = true; d.classify(); }
         if d.mac == [0; 6] && mac != [0; 6] {
             d.mac = mac;
             d.vendor = names::vendor(&mac);
@@ -630,14 +700,12 @@ fn observe(ip: core::net::IpAddr, mac: [u8;6], confirmed: bool) -> bool {
     if st.devices.len() >= 1024 {
         return false;
     }
-    // A moved/replaced host must not leave two actionable entries for one IP.
-    st.devices.retain(|d| d.ip != ip);
-    let gw = st.cfg.gw;
+
     let mut d = Device::new(ip, mac);
     d.online = confirmed;
-    if let Some(address)=d.addresses.first_mut(){address.online=confirmed;address.source=String::from(if !confirmed{"NDP"}else if mac!=[0;6]&&ip.is_ipv4(){"ARP"}else{"Discovery"});}
+    if let Some(address)=d.addresses.first_mut(){address.online=confirmed;address.source=String::from(source);address.seen_ms=Some(observed_at);}
     if !confirmed { d.last_seen = now.wrapping_sub(60_000); }
-    d.is_gw = ip == core::net::IpAddr::from(gw);
+    d.is_gw = is_gateway;
     d.is_new = st.baseline && mac != [0; 6] && mac[0] & 2 == 0;
     d.trusted = !st.baseline;
     if d.is_gw {
@@ -721,8 +789,9 @@ fn job_finished() {
 }
 
 fn with_device(ip: core::net::IpAddr, f: impl FnOnce(&mut Device)) {
+    let link = util::active_link();
     let mut st = ST.lock();
-    if let Some(d) = st.devices.iter_mut().find(|d| d.ip == ip || d.addresses.iter().any(|a|a.target.ip==ip)) {
+    if let Some(d) = st.devices.iter_mut().find(|d| d.link == link && d.addresses.iter().any(|a|a.target.ip==ip && a.target.zone.as_ref().map(|z| z == &link).unwrap_or(true))) {
         f(d);
     }
 }
@@ -732,22 +801,32 @@ fn with_device(ip: core::net::IpAddr, f: impl FnOnce(&mut Device)) {
 fn ping_worker() {
     while let Some(ip) = next_job() {
         let mut best = u32::MAX;
+        let mut checked = false;
         for _ in 0..2 {
             let Some(r) = probe_device(ip,700) else {break};
+            checked = true;
             best = best.min(r);
             if r != u32::MAX {
                 break;
             }
         }
         with_device(ip, |d| {
-            d.push_sample(best);
+            if checked { d.push_sample(best); }
             if best != u32::MAX {
                 d.online = true;
                 d.last_seen = util::now_ms();
+                d.last_date = util::date_label();
             }
         });
         job_finished();
     }
+}
+
+fn primary_probeable(ip: core::net::IpAddr) -> bool {
+    let now = util::now_ms();
+    let link = util::active_link();
+    util::is_local_ip(ip) && ST.lock().devices.iter().any(|d| d.ip == ip && d.link == link
+        && d.addresses.iter().any(|a| a.target.ip == ip && a.probeable(now) && util::validate_target(&a.target).is_ok()))
 }
 
 fn names_worker() {
@@ -757,6 +836,7 @@ fn names_worker() {
     };
     let servers = if dns == gw { [dns, [0; 4]] } else { [dns, gw] };
     while let Some(ip) = next_job() {
+        if !primary_probeable(ip) { job_finished(); continue; }
         let found = match ip { core::net::IpAddr::V4(v4) => names::hostname(v4.octets(), &servers), _ => util::reverse_lookup(ip,900).map(|n|(n,"DNS-PTR")) };
         with_device(ip, |d| {
             if let Some((n, src)) = found {
@@ -771,6 +851,7 @@ fn names_worker() {
 
 fn ports_worker() {
     while let Some(ip) = next_job() {
+        if !primary_probeable(ip) { job_finished(); continue; }
         let mut open = Vec::new();
         for &p in FINGER_PORTS {
             if !running() {
@@ -818,15 +899,15 @@ fn ports_worker() {
 
 fn live_ping_worker() {
     while let Some(ip) = next_job() {
-        let Some(r) = probe_device(ip,800) else {job_finished();continue};
+        let result = probe_device(ip,800);
         let now = util::now_ms();
         let mut st = ST.lock();
         let mut went = None;
         if let Some(d) = st.devices.iter_mut().find(|d| d.ip == ip) {
-            d.push_sample(r);
             let was = d.online;
-            if r != u32::MAX {
-                d.last_seen = now;
+            if let Some(r) = result {
+                d.push_sample(r);
+                if r != u32::MAX { d.last_seen = now; d.last_date = util::date_label(); }
             }
             d.online = d.is_self || now.wrapping_sub(d.last_seen) < 12_000;
             if was != d.online {
@@ -862,12 +943,13 @@ fn coordinator() {
     names::load_oui();
     let cfg = util::net_cfg();
     let cfg6 = util::net_cfg6();
+    let link = util::active_link();
     if (cfg.ip == [0;4] && cfg6.link_local == [0;16] && cfg6.global == [0;16]) || !cfg.link {
         let mut st = ST.lock();
         st.cfg = cfg;
         st.phase = Phase::Error;
-        st.status = String::from(if cfg.ip == [0; 4] {
-            "Keine IPv4-Adresse konfiguriert"
+        st.status = String::from(if cfg.link {
+            "Keine IPv4- oder IPv6-Adresse konfiguriert"
         } else {
             "Kein Netzwerk-Link"
         });
@@ -884,8 +966,13 @@ fn coordinator() {
         ((ip & mask) + 1, (!mask).saturating_sub(1).max(1))
     };
     // Resolve the gateway identity before loading the network-specific baseline.
-    anyos_std::net::arp_sweep(&cfg.gw, 1);
-    util::sleep(250);
+    if cfg.ip != [0; 4] && cfg.gw != [0; 4] {
+        anyos_std::net::arp_sweep(&cfg.gw, 1);
+        util::sleep(250);
+    }
+    if cfg6.gateway != [0; 16] && running() {
+        ping_us(&core::net::IpAddr::V6(cfg6.gateway.into()), next_seq(), 800);
+    }
     {
         let key = store::network_key(&cfg);
         let (saved, baseline) = store::devices_in(&cfg, &key);
@@ -902,6 +989,7 @@ fn coordinator() {
             let target = crate::address::Target { ip: core::net::IpAddr::V6(ip.into()), zone: if ip[0]==0xfe && ip[1]&0xc0==0x80 {Some(me.link.clone())} else {None} };
             if !me.addresses.iter().any(|a| a.target == target) { me.addresses.push(crate::inventory::Address::observed(target,"lokal",&util::date_label(),util::now_ms())); }
         }
+        for address in &mut me.addresses { address.online = true; address.source = String::from("lokal"); }
         me.is_self = true;
         me.kind = Kind::ThisDevice;
         me.name = String::from("anyOS (dieses Gerät)");
@@ -910,26 +998,25 @@ fn coordinator() {
         me.fingerprinted = true;
         me.rtt_us = 0;
         st.devices.push(me);
-        let prefix = util::prefix_len(&cfg.mask);
-        feed(
-            &mut st,
-            format!(
-                "Scanne {}/{} ({} Adressen)",
-                util::ip_str(&util::u32_ip(ip & mask)),
-                prefix,
-                count
-            ),
-        );
+        if count > 0 {
+            let prefix = util::prefix_len(&cfg.mask);
+            feed(&mut st, format!("Scanne {}/{} ({} Adressen)", util::ip_str(&util::u32_ip(ip & mask)), prefix, count));
+        }
+        if cfg6.link_local != [0; 16] || cfg6.global != [0; 16] {
+            feed(&mut st, String::from("IPv6: Nachbar-Cache und Dienstsuche"));
+        }
     }
 
-    // 1. ARP sweep.
-    set_phase(Phase::Arp, "Sende ARP-Anfragen an alle Adressen…");
-    let t0 = util::now_ms();
-    arp_sweep_range(2);
-    util::sleep(600);
-    collect_arp(util::now_ms().wrapping_sub(t0) + 100);
+    // Collect the finite neighbor candidates, ARP only when configured.
+    if count > 0 {
+        set_phase(Phase::Arp, "Sende ARP-Anfragen an lokale IPv4-Adressen…");
+        let t0 = util::now_ms();
+        arp_sweep_range(2);
+        util::sleep(600);
+        collect_arp(util::now_ms().wrapping_sub(t0) + 100);
+    }
     // Make sure the gateway is present even if it ignored the sweep.
-    if cfg.gw != [0; 4] && running() {
+    if cfg.ip != [0; 4] && cfg.gw != [0; 4] && running() {
         let r = ping_us(&cfg.gw, next_seq(), 800);
         if r != u32::MAX {
             let mac = anyos_std::net::arp_table_aged()
@@ -993,7 +1080,9 @@ fn coordinator() {
     let mut last_sweep = util::now_ms();
     while running() {
         let current = util::net_cfg();
-        if current.ip != cfg.ip || current.mask != cfg.mask || current.gw != cfg.gw {
+        let current6 = util::net_cfg6();
+        if !current.link || current.mac != cfg.mac || current.ip != cfg.ip || current.mask != cfg.mask || current.gw != cfg.gw
+            || util::active_link() != link || current6.link_local != cfg6.link_local || current6.global != cfg6.global || current6.prefix != cfg6.prefix || current6.gateway != cfg6.gateway {
             stop();
             feed(&mut ST.lock(), String::from("Netz geändert – bitte neu scannen"));
             break;
@@ -1003,11 +1092,11 @@ fn coordinator() {
         // when they drop ICMP (e.g. Windows firewall).
         let known = pending(|d| !d.is_self);
         for ip in &known {
-            if let core::net::IpAddr::V4(ip) = ip { anyos_std::net::arp_sweep(&ip.octets(), 1); }
+            if let core::net::IpAddr::V4(ip) = ip { if util::is_local(&ip.octets()) && cfg.ip != [0;4] { anyos_std::net::arp_sweep(&ip.octets(), 1); } }
         }
         // Periodically sweep the whole range to find newcomers.
         if util::now_ms().wrapping_sub(last_sweep) > 30_000 {
-            arp_sweep_range(1);
+            if count > 0 { arp_sweep_range(1); }
             if running() {
                 crate::discovery::browse();
             }
@@ -1049,12 +1138,11 @@ fn coordinator() {
 static CHECKPOINT: Lock<()> = Lock::new(());
 pub fn checkpoint() {
     let _save = CHECKPOINT.lock();
-    let (cfg, key, devs, baseline) = {
+    let (key, devs, baseline) = {
         let st = ST.lock();
-        (st.cfg, st.network_key.clone(), st.devices.clone(), st.baseline)
+        (st.network_key.clone(), st.devices.clone(), st.baseline)
     };
-    if cfg.ip != [0; 4] {
-        let key = if key.is_empty() { store::network_key(&cfg) } else { key };
+    if !key.is_empty() {
         store::remember_in(&key, &devs, baseline);
     }
 }
@@ -1082,10 +1170,11 @@ pub fn discovered_from(ip:core::net::IpAddr,source:core::net::IpAddr,name:&str,m
     record_discovery(ip,name,model,services,ip==source);
 }
 fn record_discovery(ip:core::net::IpAddr,name:&str,model:&str,services:&[String],confirmed:bool){
-    if !util::is_local_ip(ip) || ip == core::net::IpAddr::from(util::net_cfg().ip) {
+    if !util::is_local_ip(ip) || ip == core::net::IpAddr::from(util::net_cfg().ip)
+        || matches!(ip, core::net::IpAddr::V6(ip) if [util::net_cfg6().global, util::net_cfg6().link_local].contains(&ip.octets())) {
         return;
     }
-    observe(ip,[0;6],confirmed);
+    observe(ip,[0;6],confirmed,0,"Discovery");
     with_device(ip, |d| {
         if !name.is_empty() {
             d.name = name.chars().filter(|c| !c.is_control()).take(120).collect();
@@ -1126,7 +1215,7 @@ fn record_history() {
             let name = if !d.alias.is_empty() { d.alias.as_str() } else { d.name.as_str() };
             detail.push_str(&format!(
                 "{:<15} {:<7} {}{}{}\n",
-                util::ip_str(&d.ip),
+                d.address_label(),
                 if d.online { "online" } else { "offline" },
                 if name.is_empty() { "–" } else { name },
                 if d.vendor.is_empty() { String::new() } else { format!(" · {}", d.vendor) },
@@ -1139,20 +1228,21 @@ fn record_history() {
 }
 
 
-fn collect_ndp() {
+pub(crate) fn collect_ndp() {
     let cfg = util::net_cfg6();
     for e in anyos_std::net::ndp_table().into_iter().filter(|e|e.interface==1).take(32) {
         let ip = core::net::IpAddr::V6(e.ip.into());
         if e.age_ms > 120_000 || e.ip == cfg.link_local || e.ip == cfg.global || e.mac == [0;6] || e.mac[0]&1 != 0 { continue; }
         if !matches!(ip, core::net::IpAddr::V6(ip) if ip.is_unicast_link_local()) && !util::is_local_ip(ip) { continue; }
-        observe(ip, e.mac, false);
+        observe(ip, e.mac, false, e.age_ms, "NDP");
     }
 }
 
 
 fn probe_device(primary:core::net::IpAddr,timeout:u32)->Option<u32>{
     let targets:Vec<crate::address::Target>={
-        let mut st=ST.lock();let Some(d)=st.devices.iter_mut().find(|d|d.ip==primary)else{return None};
+        let link=util::active_link();
+        let mut st=ST.lock();let Some(d)=st.devices.iter_mut().find(|d|d.ip==primary && d.link==link)else{return None};
         let now=util::now_ms();
         for address in &mut d.addresses {if !address.probeable(now){address.online=false;}}
         d.addresses.iter().filter(|a|a.probeable(now)).map(|a|a.target.clone()).collect()
@@ -1160,7 +1250,7 @@ fn probe_device(primary:core::net::IpAddr,timeout:u32)->Option<u32>{
     let mut best=u32::MAX;let mut checked=false;
     for target in targets {
         if !running(){break;}
-        if util::validate_target(&target).is_err(){continue;}
+        if !util::is_local_ip(target.ip) || util::validate_target(&target).is_err(){continue;}
         if ADDRESS_BUDGET.fetch_update(Ordering::AcqRel,Ordering::Acquire,|left|left.checked_sub(1)).is_err(){break;}
         checked=true;
         let rtt=util::ping_ip(target.ip,next_seq(),timeout);best=best.min(rtt);
