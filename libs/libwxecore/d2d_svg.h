@@ -36,9 +36,11 @@ static Hr svg_resize(SvgDocument *doc, Point viewport) {
     doc->pixels = pixels;
     return 0;
 }
-static void svg_viewport(SvgDocument *doc, Point *out) {
+// MSVC member functions returning a struct also return its hidden address in RAX.
+static Point *svg_viewport(SvgDocument *doc, Point *out) {
     LOCK(doc->base.owner);
     if (out) *out = doc->viewport;
+    return out;
 }
 static void svg_root(SvgDocument *doc, void **out) {
     (void)doc;

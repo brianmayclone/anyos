@@ -305,6 +305,10 @@ static __declspec(noinline) int test_composition_svg(D2Object *ctx) {
         stream->v->seek(stream,0,0,NULL) || load(context,stream,(Viewport){3,2},&svg) ||
         stream->v->release(stream) || D2_QUERY(svg,document,&copy) || copy != svg) return 0;
     D2_DROP(copy);
+    Viewport saved;
+    if (D2_FN(svg,5,Viewport *,Viewport *)(svg,&saved) != &saved || saved.w != 3 || saved.h != 2 ||
+        D2_FN(svg,4,unsigned,Viewport)(svg,(Viewport){1,1}) ||
+        D2_FN(svg,4,unsigned,Viewport)(svg,saved)) return 0;
     D2_FN(context,116,void,D2Object *)(context,svg);
     D2_DROP(svg);
     D2_DROP(context);
