@@ -75,3 +75,27 @@ both generated files in the same guest directory. Running `keycheck.exe`
 must return zero. The test verifies that the fixture DLL is present before
 checking its rejection. The regular Win64 test also checks the provider
 list, invalid parameters and untouched output buffers on invalid handles.
+
+## Web helper handoff
+
+For the isolated Win64 client run, the three [guest WGL dependencies](ui.md)
+were staged in the disposable overlay's Windows System32 directory so that
+the client and its helpers could resolve them without changing Steam's
+installation. Record this choice separately from tests of the default
+runtime. This configuration uses guest software rendering.
+
+1. Check for the client window, switch to another application and back,
+   and save a screenshot. A blank window with a Steam title is an
+   intermediate state.
+2. Check for a separate PE32+ launch of `steamwebhelper.exe`. Repeated
+   launches after a fault indicate a retry loop. Record the last failed
+   DLL load or unsupported API before the fault.
+3. Build the child environment probes with
+   `bash tests/compat/build-pe-child-env.sh <output-directory>`.
+   Run `env32.exe` and `env64.exe` in the guest. Both should exit zero.
+   The probes check the Unicode block and variable lookup in a child,
+   parent isolation and rejection of malformed and oversized input.
+   Explicit environments are limited to 63 entries and 4096 bytes per
+   encoding, including terminators.
+4. Verify the sign-in form, focus traversal, text rendering and images
+   before declaring the client ready. Leave all account fields empty.
