@@ -142,27 +142,50 @@ impl<'a> Selector<'a> {
         if let Some(real) = bridge.resolve_node_id(id) {
             return self.matches(bridge.dom(), real, &mut Query { scope: real, ..Query::default() });
         }
-        bridge.get_virtual(id).is_some_and(|node| self.matches_virtual(node))
+        bridge.get_virtual(id).is_some_and(|node| self.matches_virtual(bridge, node))
     }
 
-    fn matches_virtual(&self, node: &super::VirtualNode) -> bool {
-        if node.tag.starts_with('#') {
-            return false;
-        }
-        let attr = |name: &str| node.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    fn matches_virtual(&self, bridge: &super::DomBridge, node: &super::VirtualNode) -> bool {
         self.0.iter().any(|parts| {
-            let [part] = parts.as_slice() else { return false };
-            !part.compound.is_empty() && part.compound.iter().all(|test| match test {
-                CompoundPart::Universal => true,
-                CompoundPart::Tag(name) => node.tag.eq_ignore_ascii_case(name),
-                CompoundPart::Id(id) => attr("id") == Some(*id),
-                CompoundPart::Class(class) => attr("class").is_some_and(|s| {
-                    s.split_ascii_whitespace().any(|c| c == *class)
-                }),
-                CompoundPart::Attr(test) => node.attrs.iter().any(|(k, v)| test.matches(k, v)),
-                CompoundPart::List(inner, negated) => inner.matches_virtual(node) != *negated,
-                CompoundPart::Position(..) | CompoundPart::Scope => false,
-            })
+            let Some((right, left)) = parts.split_last() else { return false };
+            if !matches_virtual_compound(bridge, node, right) {
+                return false;
+            }
+            if left.is_empty() {
+                return true;
+            }
+            // Detached nodes are absent from the committed DOM. Walk only
+            // their virtual links and keep alternative ancestors for chains
+            // such as "section > .group span" with nested groups.
+            let mut pending = alloc::vec![(node, left.len())];
+            let mut seen = alloc::collections::BTreeSet::new();
+            while let Some((current, i)) = pending.pop() {
+                if i == 0 { return true; }
+                if !seen.insert((current.id, i)) { continue; }
+                let Some(parent) = current.parent_id.and_then(|id| bridge.get_virtual(id)) else {
+                    continue;
+                };
+                let relation = parts[i].combinator.unwrap_or(Combinator::Descendant);
+                let candidate = match relation {
+                    Combinator::Descendant | Combinator::Child => parent,
+                    Combinator::Adjacent | Combinator::General => {
+                        let Some(pos) = parent.child_ids.iter().position(|&id| id == current.id) else {
+                            continue;
+                        };
+                        let Some(prev) = parent.child_ids[..pos].iter().rev()
+                            .filter_map(|&id| bridge.get_virtual(id))
+                            .find(|n| !n.tag.starts_with('#')) else { continue };
+                        prev
+                    }
+                };
+                if matches!(relation, Combinator::Descendant | Combinator::General) {
+                    pending.push((candidate, i));
+                }
+                if matches_virtual_compound(bridge, candidate, &parts[i - 1]) {
+                    pending.push((candidate, i - 1));
+                }
+            }
+            false
         })
     }
 
@@ -171,6 +194,28 @@ impl<'a> Selector<'a> {
             .iter()
             .any(|parts| matches_parsed(dom, node, parts, query))
     }
+}
+
+fn matches_virtual_compound(
+    bridge: &super::DomBridge,
+    node: &super::VirtualNode,
+    part: &SelectorPart<'_>,
+) -> bool {
+    if node.tag.starts_with('#') {
+        return false;
+    }
+    let attr = |name: &str| node.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    !part.compound.is_empty() && part.compound.iter().all(|test| match test {
+        CompoundPart::Universal => true,
+        CompoundPart::Tag(name) => node.tag.eq_ignore_ascii_case(name),
+        CompoundPart::Id(id) => attr("id") == Some(*id),
+        CompoundPart::Class(class) => attr("class").is_some_and(|s| {
+            s.split_ascii_whitespace().any(|c| c == *class)
+        }),
+        CompoundPart::Attr(test) => node.attrs.iter().any(|(k, v)| test.matches(k, v)),
+        CompoundPart::List(inner, negated) => inner.matches_virtual(bridge, node) != *negated,
+        CompoundPart::Position(..) | CompoundPart::Scope => false,
+    })
 }
 
 /// A scoped query starts at the receiver's children. Document queries

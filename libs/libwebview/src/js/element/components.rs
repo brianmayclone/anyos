@@ -760,6 +760,26 @@ mod tests {
     }
 
     #[test]
+    fn detached_fragment_matches_selector_chains_before_commit() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[String::from(r#"
+            const box = document.createElement('div');
+            box.innerHTML = '<section><div class="group"><b></b> <span id="one"></span><span id="two"></span></div><i></i></section>';
+            const frag = document.createDocumentFragment();
+            frag.appendChild(box.firstChild);
+            const first = frag.querySelector('.group span');
+            console.log(first && first.id,
+                        frag.querySelectorAll('section > .group span').length,
+                        frag.querySelector('section > span') === null,
+                        frag.querySelector('.group i') === null,
+                        frag.querySelector('.group > b + span') === first,
+                        frag.querySelectorAll('.group > b ~ span').length);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "one 2 true true true 2");
+    }
+
+    #[test]
     fn fragment_selectors_are_shared_and_support_shadow_receivers() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");
