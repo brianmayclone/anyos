@@ -305,6 +305,7 @@ fn has_child_nodes(vm:&mut Vm,_:&[JsValue])->JsValue {
 }
 
 pub fn populate_node_prototype(proto: &JsValue) {
+    proto.set_property("compareDocumentPosition".into(), native_fn("compareDocumentPosition", position::compare));
     proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
     install_tree_getters(proto, false);
     proto.set_property("contains".into(), native_fn("contains", el_contains));
@@ -1919,6 +1920,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(super) mod components;
 mod markup;
+mod position;
 mod frame_dom;
 pub(super) mod live_frame;
 pub(super) mod parsed;

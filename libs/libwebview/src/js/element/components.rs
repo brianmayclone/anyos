@@ -1030,6 +1030,48 @@ mod tests {
     }
 
     #[test]
+    fn compares_lazy_parsed_nodes_and_document_type() {
+        let dom = html::parse("<!doctype html><html><body><p><b></b></p><i></i></body></html>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            const a = document.querySelector("b"), b = document.querySelector("i");
+            globalThis.observed = [a.compareDocumentPosition(b), b.compareDocumentPosition(a),
+                document.doctype.compareDocumentPosition(a),
+                document.compareDocumentPosition(document.doctype),
+                b.compareDocumentPosition(document)].join("/");
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("observed").to_js_string(), "4/2/4/20/10");
+    }
+
+    #[test]
+    fn compares_live_tree_order_across_moves_and_shadow_boundaries() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            const root = document.createElement('main');
+            document.body.appendChild(root);
+            const a = document.createElement('span'), b = document.createTextNode('b');
+            const f = document.createDocumentFragment();
+            f.appendChild(a); f.appendChild(b);
+            const pos = (x, y) => x.compareDocumentPosition(y);
+            const checks = [pos(a, a), pos(f, b), pos(a, f), pos(a, b), pos(b, a)];
+            root.appendChild(f);
+            checks.push(pos(document, b), pos(b, document), pos(a, b));
+            root.insertBefore(b, a);
+            checks.push(pos(a, b), pos(b, a));
+            const shadow = root.attachShadow({mode:'open'});
+            const child = document.createElement('i');
+            shadow.appendChild(child);
+            const sep = pos(root, child);
+            checks.push(pos(shadow, child), sep & 33, sep ^ pos(child, root), sep === pos(root, child));
+            try { pos(a, null); } catch (e) { checks.push(e.name); }
+            globalThis.observed = checks.join('/');
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("observed").to_js_string(),
+                   "0/20/10/4/2/20/10/4/2/4/20/33/6/true/TypeError");
+    }
+
+    #[test]
     fn template_clones_defer_custom_element_upgrade_until_adoption() {
         let dom = html::parse("<body></body>");
         let mut js = JsRuntime::new();

@@ -871,6 +871,11 @@ pub fn make_window(
     }
     let document_type_ctor =
         make_native_constructor(vm, "DocumentType", win_dom_ctor, node_proto.clone());
+    if let (JsValue::Object(doctype), JsValue::Function(ctor)) =
+        (document.get_property("doctype"), &document_type_ctor)
+    {
+        doctype.borrow_mut().prototype = ctor.borrow().prototype.clone();
+    }
     let text_ctor = make_native_constructor(vm, "Text", win_dom_ctor, character_data_proto.clone());
     let comment_ctor =
         make_native_constructor(vm, "Comment", win_dom_ctor, character_data_proto.clone());
