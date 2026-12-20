@@ -602,6 +602,7 @@ fn install_wxe_process_block(
     }
 
     crate::syscall::windows::register_process(crate::syscall::windows::WxeProcessInit {
+        local_d3d11: imports.local_d3d11,
         pe32_imports: None,
         pd: pd_phys.as_u64(),
         peb_base: WXE_PEB_BASE,
@@ -1204,6 +1205,11 @@ fn protect_pe_image(
 fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     let name = normalize_dll_name(dll);
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
+        return None;
+    }
+    // A selected local provider may have imports and a DLL initializer.
+    // Let LoadLibrary resolve it as a full dependency rather than a leaf.
+    if crate::syscall::windows::application_d3d11(pd.as_u64(), &name) {
         return None;
     }
     let path = wxe_system32_path(&name);

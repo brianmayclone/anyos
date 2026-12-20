@@ -177,6 +177,7 @@ pub struct WxeProcessModuleInit {
 pub(crate) type Pe32Imports = (alloc::sync::Arc<alloc::collections::BTreeMap<String, u32>>, usize);
 
 pub struct WxeProcessInit {
+    pub(crate) local_d3d11: bool,
     pub(crate) pe32_imports: Option<Pe32Imports>,
     pub pd: u64,
     pub peb_base: u64,
@@ -205,6 +206,7 @@ struct WxeProcessModule {
 }
 
 struct WxeProcessState {
+    local_d3d11: bool,
     above_normal: bool,
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
@@ -264,6 +266,7 @@ pub fn register_process(init: WxeProcessInit) {
     let mut table = WXE_PROCESSES.lock();
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
+        local_d3d11: init.local_d3d11,
         above_normal: false,
         pe32_imports: init.pe32_imports,
         identity: None,
@@ -1671,7 +1674,7 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
             return base;
         }
         let search_parent = wide && flags as u32 == 0xb00;
-        if let Some(base) = load_plugin(&name, callback, search_parent, flags) {
+        if let Some(base) = load_plugin(&name, callback, search_parent, flags, !wide || flags == 0) {
             return base;
         }
     }
@@ -1689,7 +1692,13 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64) -> Option<u64> {
+pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
+    matches!(name, "d3d11.dll" | "dxgi.dll") &&
+        WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.local_d3d11)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
     }
@@ -1705,6 +1714,9 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64) -> 
             return None;
         }
         path
+    } else if bare && application_d3d11(pd, &dll) {
+        if app_dir.is_empty() { return None; }
+        alloc::format!("{app_dir}/{dll}")
     } else {
         let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dll);
         if crate::fs::vfs::stat(&system).is_ok() {
@@ -1779,7 +1791,10 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64) -> 
                     return None;
                 }
                 let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dep);
-                let child = if crate::fs::vfs::stat(&system).is_ok() {
+                let child = if application_d3d11(pd, &dep) {
+                    if app_dir.is_empty() { return None; }
+                    alloc::format!("{app_dir}/{dep}")
+                } else if crate::fs::vfs::stat(&system).is_ok() {
                     system
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
                     let local = package_or_local(pd, &app_dir, &dep);

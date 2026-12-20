@@ -98,10 +98,13 @@ usable client login window.
 
 ## Optional Win64 Direct3D 11 provider
 
-For static Win64 imports, a launcher can pass
+For Win64 imports and unqualified LoadLibraryA/W calls, a launcher can pass
 `WXE_D3D11_PROVIDER=application` in the child's environment. The loader
 then resolves `d3d11.dll` and `dxgi.dll` beside the executable and applies
 the usual application DLL read permission checks. Supply both libraries.
+The selection is captured at startup. A child inheriting this environment
+also needs the pair next to its own executable if it requests Direct3D 11.
+Changing the variable after launch affects future children only.
 Other imports retain the normal System32-first search. A qualified
 `C:\Windows\System32\dxgi.dll` request still selects the system module,
 which lets the Vulkan loader query the display without recursively
@@ -121,7 +124,10 @@ x86_64-w64-mingw32-gcc-posix -Os -ffreestanding -nostdlib -DTEST_PROVIDER_CHILD 
   -Wl,-e,mainCRTStartup -lkernel32 -ld3d11 -ldxgi -o provider-child.exe
 ```
 
-Run `wxe run c:/game/provider.exe` and check for exit 0.
+Run `wxe run c:/game/provider.exe` and check for exit 0. For the dynamic
+probe, repeat both builds with `-DDYNAMIC_PROVIDER`, remove the two graphics
+import libraries from the child link, and name the outputs `late.exe` and
+`provider-late.exe`. Run `wxe run c:/game/late.exe` and check for exit 0.
 
 ### Hardware readback and release
 

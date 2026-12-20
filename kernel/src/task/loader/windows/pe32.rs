@@ -628,6 +628,7 @@ pub(super) fn load(
         protect_pe_image(pd, &dll.data, &dll.info)?;
     }
     register_process(WxeProcessInit {
+        local_d3d11: false,
         pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
