@@ -421,6 +421,7 @@ EXPORTS
  _strnicmp
  wmemcpy_s
  strcpy_s
+ wcscspn
  strcspn
  strspn
  _wmakepath_s

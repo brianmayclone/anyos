@@ -490,6 +490,15 @@ static size_t string_span(const char *text, const char *set, int accept) {
     }
     return i;
 }
+EXPORT size_t wcscspn(const Unit *text, const Unit *reject) {
+    size_t i = 0;
+    for (; text[i]; ++i) {
+        for (const Unit *r = reject; *r; ++r)
+            if (text[i] == *r)
+                return i;
+    }
+    return i;
+}
 EXPORT size_t strcspn(const char *text, const char *reject) {
     return string_span(text, reject, 0);
 }
