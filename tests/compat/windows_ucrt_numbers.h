@@ -2,6 +2,16 @@
 // Exercise the actual x64 import ABI. Floating point returns use XMM0.
 #pragma once
 int _fltused = 0;
+IMPORT double sin(double);
+IMPORT double cos(double);
+IMPORT double tan(double);
+IMPORT double asin(double);
+IMPORT double acos(double);
+IMPORT double atan(double);
+IMPORT double atan2(double, double);
+IMPORT double fmod(double, double);
+IMPORT float sinf(float);
+IMPORT float atan2f(float, float);
 IMPORT double pow(double, double);
 IMPORT double floor(double);
 IMPORT double ceil(double);
@@ -45,6 +55,18 @@ static int test_crt_numbers(void) {
         log(1) != 0 || log10(10) != 1 || exp(0) != 1 ||
         floor(-1.25) != -2 || ceil(-1.25) != -1 || round(-1.5) != -2 || *_errno())
         return 2264;
+    value.x = sin(-0.0);
+    if (value.bits != (UINT64_C(1) << 63) || cos(0) != 1 || tan(0) != 0 ||
+        asin(1) != 0x1.921fb54442d18p0 || acos(-1) != 0x1.921fb54442d18p1 ||
+        atan(1) != 0x1.921fb54442d18p-1 || atan2(-0.0, -1) != -0x1.921fb54442d18p1 ||
+        sinf(0.5f) != 0.47942555f || atan2f(1, -1) != 2.3561945f ||
+        fmod(-7, 2) != -1 || fmod(0x1p1000, 3) != 1 || *_errno())
+        return 2291;
+    if (sin(1e100) > -0.380637731005027 || sin(1e100) < -0.380637731005030 ||
+        cos(1e100) < 0.924724238751932 || cos(1e100) > 0.924724238751936 ||
+        !_isnan(acos(1.25)) || *_errno() != 33)
+        return 2292;
+    *_errno() = 0;
     value.x = pow(-2, 0.5);
     if (value.x == value.x || *_errno() != 33)
         return 2265;
