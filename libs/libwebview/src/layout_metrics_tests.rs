@@ -1399,3 +1399,20 @@ fn float_shares_the_preceding_line_where_it_fits() {
         assert_eq!((bounds.0, bounds.1), (x, y), "{id}");
     }
 }
+
+#[test]
+fn fractional_font_sizes_round_at_the_final_pixel() {
+    let html = r#"<!doctype html><style>
+        html{font-size:16px}body{font-size:14px}
+        #root{font-size:.625rem}#local{font-size:.812em}
+        #pct{font-size:83%}#other{font-size:.812rem}
+        </style><body><span id=root>a</span><span id=local>b</span>
+        <span id=pct>c</span><span id=other>d</span></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    let dom = view.dom().unwrap();
+    for (id, expected) in [("root", 10), ("local", 11), ("pct", 12), ("other", 13)] {
+        let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        assert_eq!(view.resolved_style_ref(n).unwrap().font_size, expected, "{id}");
+    }
+}

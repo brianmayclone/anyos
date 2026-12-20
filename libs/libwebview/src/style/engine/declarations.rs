@@ -161,15 +161,19 @@ pub fn apply_declaration(
             _ => {}
         },
         Property::FontSize => {
-            if let CssValue::Percentage(v) = decl.value {
-                let px = (parent_fs as i64 * v as i64 / 10000) as i32;
-                if px > 0 {
-                    style.font_size = px;
-                }
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                if px > 0 {
-                    style.font_size = px;
-                }
+            // The font backend uses integer pixels. Round after scaling to
+            // avoid losing a pixel on each level of inherited relative sizes.
+            let px = match decl.value {
+                CssValue::Percentage(v) | CssValue::Length(v, Unit::Percent) =>
+                    Some(((parent_fs as i64 * v as i64 + 5000) / 10000) as i32),
+                CssValue::Length(v, Unit::Em) =>
+                    Some(((parent_fs as i64 * v as i64 + 50) / 100) as i32),
+                CssValue::Length(v, Unit::Rem) =>
+                    Some(((root_fs as i64 * v as i64 + 50) / 100) as i32),
+                _ => resolve_length(&decl.value, parent_fs, root_fs),
+            };
+            if let Some(size) = px.filter(|&size| size > 0) {
+                style.font_size = size;
             }
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.font_size = match kw.as_str() {
