@@ -78,6 +78,12 @@ int test_raw_window(void);
 int test_section_child(const Unit *);
 void test_section_inheritance(HANDLE);
 #include "windows_session_key.h"
+static int publish_once(HANDLE *control, HANDLE value, HANDLE *context) {
+  if (!control || !value) return 0;
+  *context = value;
+  return 1;
+}
+
 void mainCRTStartup(void) {
   if (!test_session_keys()) ExitProcess(2337);
   const Unit *mode = _get_wide_winmain_command_line();
@@ -381,6 +387,23 @@ void mainCRTStartup(void) {
       || begin(&control, 0, 0) != 0x103 || complete(&control, 0, &lock_word)
       || begin(&control, 1, &published) || published != &lock_word || GetLastError() != 321)
     ExitProcess(96);
+  DWORD (*execute)(HANDLE *, int (*)(HANDLE *, HANDLE, HANDLE *), HANDLE, HANDLE *) =
+      GetProcAddress(ntlib, "RtlRunOnceExecuteOnce");
+  HANDLE retry = 0;
+  published = 0;
+  SetLastError(322);
+  if (!execute || execute(&retry, publish_once, 0, &published) != 0xc0000001u ||
+      execute(&retry, publish_once, &lock_word, &published) || published != &lock_word ||
+      execute(&retry, publish_once, 0, &published) || published != &lock_word ||
+      GetLastError() != 322)
+    ExitProcess(603);
+  HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
+  Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
+  int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
+  Unit mixed[] = { 'X', 0x3a9, 0 };
+  if (!lower || lower(mixed) != mixed || mixed[0] != 'x' || mixed[1] != 0x3c9 ||
+      mixed[2] || !process_id || (DWORD)process_id() != pid)
+    ExitProcess(604);
   if (aligned(12, 3) || aligned(SIZE_MAX, 16)) ExitProcess(97);
   void *empty_block = aligned(0, 16);
   if (!empty_block || ((uintptr_t)empty_block & 15)) ExitProcess(107);

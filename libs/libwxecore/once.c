@@ -98,6 +98,13 @@ EXPORT unsigned RtlRunOnceBeginInitialize(uintptr_t *once, unsigned flags, uintp
     return status;
 }
 
+EXPORT unsigned RtlRunOnceExecuteOnce(uintptr_t *once, Initializer init, void *parameter, uintptr_t *out) {
+    unsigned saved = GetLastError();
+    int ok = InitOnceExecuteOnce(once, init, parameter, out);
+    SetLastError(saved);
+    return ok ? 0u : !once || !init ? 0xc000000du : 0xc0000001u;
+}
+
 EXPORT unsigned RtlRunOnceComplete(uintptr_t *once, unsigned flags, uintptr_t context) {
     unsigned saved = GetLastError();
     int ok = InitOnceComplete(once, flags, context);

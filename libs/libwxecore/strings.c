@@ -140,6 +140,11 @@ static int checked_case(Unit *text, size_t cap, int upper) {
 }
 
 EXPORT int _wcsupr_s(Unit *text, size_t cap) { return checked_case(text, cap, 1); }
+#ifndef _M_IX86
+EXPORT Unit *_wcslwr(Unit *text) {
+    return checked_case(text, SIZE_MAX, 0) ? NULL : text;
+}
+#endif
 EXPORT int _wcslwr_s(Unit *text, size_t cap) { return checked_case(text, cap, 0); }
 
 #ifndef _M_IX86
