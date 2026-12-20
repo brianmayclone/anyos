@@ -274,9 +274,17 @@ static int test_exit_children(void) {
     for (unsigned i = 0; i < 2; ++i) {
         ChildInfo child;
         unsigned status;
-        if (!CreateProcessW(NULL, i ? immediate : normal, NULL, NULL, 0, 0, NULL, NULL, startup, &child) ||
-            WaitForSingleObject(child.process, 10000) || !GetExitCodeProcess(child.process, &status) ||
-            status != 88 + i || !CloseHandle(child.process) || !CloseHandle(child.thread))
+        uintptr_t self = UINTPTR_MAX, copy, thread, ignored;
+        unsigned (*id)(uintptr_t) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetProcessId");
+        if (!id || !CreateProcessW(NULL, i ? immediate : normal, NULL, NULL, 0, 0, NULL, NULL, startup, &child) ||
+            !DuplicateHandle(self, child.process, self, &copy, 0, 0, 2) ||
+            id(copy) != child.pid || !CloseHandle(child.process) ||
+            DuplicateHandle(self, child.process, self, &ignored, 0, 0, 2) || GetLastError() != 6 ||
+            DuplicateHandle(self, copy, copy, &ignored, 0, 0, 2) || GetLastError() != 50 ||
+            !DuplicateHandle(self, child.thread, self, &thread, 0, 0, 3) ||
+            CloseHandle(child.thread) || WaitForSingleObject(thread, 10000) ||
+            WaitForSingleObject(copy, 10000) || !GetExitCodeProcess(copy, &status) ||
+            status != 88 + i || !CloseHandle(copy) || !CloseHandle(thread))
             return 0;
     }
     return 1;

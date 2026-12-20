@@ -42,6 +42,7 @@ typedef struct {
     u32 tid, open, done, code, priority;
 #ifdef _WIN64
     uintptr_t job;
+    uintptr_t copies[16];
 #endif
 } Child;
 static Child children[COUNT];
@@ -54,12 +55,74 @@ static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 
 // Keep the low bit for the initial thread and the next six for the slot.
 // The remaining bits distinguish handles from earlier uses of the slot.
+// In Child.open, bits 0 and 1 retain the original handles, bits 2 and 3
+// are reserved for launch and job membership, and higher bits own copies.
+static u32 reference(Child *c, uintptr_t h) {
+    if (c->handle == (h & ~(uintptr_t)1))
+        return c->open & (1u << (h & 1));
+#ifdef _WIN64
+    for (unsigned i = 0; i < 16; ++i)
+        if ((c->open & (16u << i)) && c->copies[i] == h)
+            return 16u << i;
+#endif
+    return 0;
+}
 static Child *lookup(uintptr_t h) {
     Child *c = children + ((h >> 1) & (COUNT - 1));
-    if (c->handle == (h & ~(uintptr_t)1) && (c->open & (1u << (h & 1))))
+    if (reference(c, h))
         return c;
     SetLastError(6);
     return NULL;
+}
+
+#ifdef _WIN64
+DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+__declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
+                                              uintptr_t *out, u32 access, int inherit, u32 flags) {
+    if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
+        return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
+    if (!out || (flags & ~3u)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (src != UINTPTR_MAX || dst != UINTPTR_MAX || !(flags & 2) || inherit) {
+        SetLastError(50);
+        return 0;
+    }
+    enter();
+    Child *c = lookup(object);
+    if (!c) {
+        leave();
+        return 0;
+    }
+    unsigned slot = 0;
+    while (slot < 16 && (c->open & (16u << slot))) ++slot;
+    if (slot == 16) {
+        leave();
+        SetLastError(4);
+        return 0;
+    }
+    uintptr_t h;
+    do {
+        h = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (object & 127);
+    } while ((h & ~(uintptr_t)1) == c->handle || reference(c, h));
+    c->copies[slot] = h;
+    c->open |= 16u << slot;
+    if (flags & 1) c->open &= ~reference(c, object);
+    leave();
+    *out = h;
+    return 1;
+}
+#endif
+
+static int has_process_handle(Child *c) {
+    if (c->open & 1) return 1;
+#ifdef _WIN64
+    for (unsigned i = 0; i < 16; ++i)
+        if ((c->open & (16u << i)) && !(c->copies[i] & 1))
+            return 1;
+#endif
+    return 0;
 }
 
 int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
@@ -71,7 +134,7 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
     if (pid != GetCurrentProcessId()) {
         enter();
         unsigned i = 0;
-        while (i < COUNT && (!(children[i].open & 1) || children[i].tid != pid))
+        while (i < COUNT && (children[i].tid != pid || !has_process_handle(&children[i])))
             i++;
         leave();
         if (i == COUNT) {
@@ -552,7 +615,7 @@ int close_child(uintptr_t h) {
         leave();
         return 0;
     }
-    c->open &= ~(1u << (h & 1));
+    c->open &= ~reference(c, h);
     if (!c->open && !c->done)
         WxePollChild(c->tid, NULL, 1);
     leave();
