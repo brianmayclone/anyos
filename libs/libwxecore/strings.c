@@ -855,3 +855,67 @@ EXPORT int _wstat64(const Unit *path, Stat64 *out) {
     return 0;
 }
 #endif
+
+#ifndef _M_IX86
+// Use the calling thread's LC_CTYPE, independent of the process ANSI page.
+// Win64 wchar_t holds one UTF-16 unit, so mbtowc cannot return a surrogate pair.
+IMPORT int ___mb_cur_max_func(void);
+static int invalid_sequence(void) {
+    *_errno() = 42; // EILSEQ
+    return -1;
+}
+
+EXPORT int mbtowc(Unit *out, const char *text, size_t limit) {
+    if (!text || !limit) return 0;
+    const unsigned char *p = (const unsigned char *)text;
+    unsigned value = p[0], width = 1;
+    if (value >= 128 && ___mb_cur_max_func() > 1) {
+        if (value < 0xc2 || value >= 0xf0) return invalid_sequence();
+        width = value < 0xe0 ? 2 : 3;
+        if (width > limit) return invalid_sequence();
+        value &= width == 2 ? 31 : 15;
+        for (unsigned i = 1; i < width; ++i) {
+            if ((p[i] & 0xc0) != 0x80) return invalid_sequence();
+            value = (value << 6) | (p[i] & 63);
+        }
+        if ((width == 3 && value < 0x800) || (value >= 0xd800 && value <= 0xdfff))
+            return invalid_sequence();
+    }
+    if (out) *out = (Unit)value;
+    return value ? (int)width : 0;
+}
+
+EXPORT size_t wcstombs(char *out, const Unit *text, size_t limit) {
+    if (out && !limit) return 0;
+    if (!text) {
+        *_errno() = 22;
+        return SIZE_MAX;
+    }
+    int utf8 = ___mb_cur_max_func() > 1;
+    size_t n = 0;
+    while (!out || n < limit) {
+        unsigned value = *text++;
+        if (!value) {
+            if (out) out[n] = 0;
+            break;
+        }
+        if (value >= 0xd800 && value <= 0xdfff) {
+            if (value >= 0xdc00 || *text < 0xdc00 || *text > 0xdfff)
+                return (size_t)invalid_sequence();
+            value = 0x10000 + ((value - 0xd800) << 10) + (*text++ - 0xdc00);
+        }
+        if (!utf8 && value > 255) return (size_t)invalid_sequence();
+        unsigned width = !utf8 || value < 128 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+        if (out) {
+            if (width > limit - n) break;
+            for (unsigned i = width - 1; i; --i) {
+                out[n + i] = (char)(0x80 | (value & 63));
+                value >>= 6;
+            }
+            out[n] = (char)(value | (width == 1 ? 0 : width == 2 ? 0xc0 : width == 3 ? 0xe0 : 0xf0));
+        }
+        n += width;
+    }
+    return n;
+}
+#endif

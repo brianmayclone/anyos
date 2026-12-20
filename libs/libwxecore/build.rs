@@ -163,6 +163,7 @@ fn build_graphics() {
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
         ("ole32", "CoCreateGuid CoTaskMemAlloc CoTaskMemFree"),
         ("gdi32", "SetDIBitsToDevice WxeGetDisplayCaps WxeDrawTextMask"),
+        ("api-ms-win-crt-locale-l1-1-0", "___mb_cur_max_func"),
         ("ucrtbase", "_errno memcpy memset memcmp memmove malloc realloc free calloc __acrt_iob_func"),
     ] {
         let def = format!("{dll}.def");

@@ -142,6 +142,24 @@ static void test_legacy_locale(void) {
     if (!select || !wide || !width || !format || !select(0, ".utf8") || width() != 4 ||
         !wide(0, L"C") || width() != 1 || select(6, NULL))
         ExitProcess(2810);
+    int (*decode)(Unit *, const char *, size_t) = GetProcAddress(crt, "mbtowc");
+    size_t (*encode)(char *, const Unit *, size_t) = GetProcAddress(crt, "wcstombs");
+    Unit ch = 0;
+    char bytes[8];
+    bytes[0] = 0;
+    static const Unit pair[] = {0xd83d, 0xde00, 0};
+    if (!decode || !encode || decode(&ch, "Q", 1) != 1 || ch != 'Q' ||
+        decode(&ch, "", 1) || ch || decode(&ch, "\xff", 1) != 1 || ch != 255 ||
+        encode(bytes, L"\u20ac", sizeof bytes) != SIZE_MAX || !select(0, ".utf8"))
+        ExitProcess(2813);
+    if (decode(&ch, "\xe2\x82\xac", 3) != 3 || ch != 0x20ac ||
+        decode(NULL, "\xc3\xa4", 2) != 2 || decode(&ch, "\xc3", 1) != -1 ||
+        decode(&ch, "\xe0\x80\x80", 3) != -1 || decode(&ch, "\xed\xa0\x80", 3) != -1 ||
+        encode(NULL, pair, 0) != 4 || encode(bytes, pair, 3) || bytes[0] ||
+        encode(bytes, pair, 5) != 4 || (unsigned char)bytes[0] != 0xf0 ||
+        (unsigned char)bytes[1] != 0x9f || (unsigned char)bytes[2] != 0x98 ||
+        (unsigned char)bytes[3] != 0x80 || bytes[4] || !select(0, "C"))
+        ExitProcess(2814);
     const char *name = select(0, NULL);
     static const int leap[] = {5, 6, 0, 29, 1, 124, 4, 59, 0};
     char date[11];
