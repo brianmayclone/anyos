@@ -61,6 +61,27 @@ static u32 query_string(const u16 *text, char *out, u32 cap) {
     return WideCharToMultiByte(0, 0, text, -1, out, bytes, NULL, NULL) ? bytes - 1 : 0;
 }
 
+#ifdef _M_X64
+__declspec(dllimport) u32 GetCurrentDirectoryW(u32, u16 *);
+__declspec(dllimport) int CreateDirectoryW(const u16 *, const void *);
+u32 WIN(GetCurrentDirectoryA, 8) GetCurrentDirectoryA(u32 cap, char *out) {
+    u16 path[1024];
+    u32 units = GetCurrentDirectoryW(1024, path);
+    if (!units || units >= 1024) return 0;
+    return query_string(path, out, cap);
+}
+
+int WIN(CreateDirectoryA, 8) CreateDirectoryA(const char *path, const void *security) {
+    u16 wide[1024];
+    if (!path) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!MultiByteToWideChar(0, 0, path, -1, wide, 1024)) return 0;
+    return CreateDirectoryW(wide, security);
+}
+#endif
+
 u32 WIN(GetTempPathA, 8) GetTempPathA(u32 cap, char *out) {
     u16 path[261];
     u32 units = GetTempPathW(261, path);

@@ -9,6 +9,16 @@ static int test_ansi_queries(void) {
         GetProcAddress(module, "GetTempFileNameA");
     int (__stdcall *remove_file)(const uint16_t *) = GetProcAddress(module, "DeleteFileW");
     if (!locale || !env || !temp || !create || !remove_file) return 0;
+#ifdef _M_X64
+    unsigned (*cwd)(unsigned, char *) = GetProcAddress(module, "GetCurrentDirectoryA");
+    int (*mkdir_a)(const char *, void *) = GetProcAddress(module, "CreateDirectoryA");
+    int (*rmdir_w)(const uint16_t *) = GetProcAddress(module, "RemoveDirectoryW");
+    char here[512];
+    unsigned needed = cwd ? cwd(0, NULL) : 0;
+    if (!mkdir_a || !rmdir_w || needed < 3 || needed > sizeof here ||
+        cwd(needed - 1, here) != needed || cwd(needed, here) != needed - 1 || here[needed - 1])
+        return 0;
+#endif
     unsigned number = 0;
     char data[64], value[64];
     if (locale(0x409, 0x5c, NULL, 0) != 6 ||
@@ -34,6 +44,9 @@ static int test_ansi_queries(void) {
     if (i == 260) return 0;
     wide[i] = 0;
     if (!remove_file(wide)) return 0;
+#ifdef _M_X64
+    if (!mkdir_a(path, NULL) || mkdir_a(path, NULL) || GetLastError() != 183 || !rmdir_w(wide)) return 0;
+#endif
     unsigned (__stdcall *create_wide)(const uint16_t *, const uint16_t *, unsigned, uint16_t *) =
         GetProcAddress(module, "GetTempFileNameW");
     uint16_t dir[64];
