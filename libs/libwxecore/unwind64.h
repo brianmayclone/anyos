@@ -9,7 +9,7 @@ typedef struct {
     Byte *base;
     U32 size;
     Function *functions;
-    U32 count;
+    U32 count, dynamic;
 } Image;
 typedef struct {
     void *xmm[16], *gpr[16];
@@ -26,8 +26,35 @@ static Stack user_stack(void) {
 static int in_stack(Stack s, U64 at, U64 len) {
     return at >= s.low && at <= s.high && len <= s.high - at;
 }
+// A dynamic table describes ordinary process memory, possibly a sparse
+// reservation. Check each region before reading unwind metadata.
+IMPORT size_t VirtualQuery(const void *, void *, size_t);
+static int dynamic_access(U64 at, U64 bytes, int execute) {
+    struct {
+        U64 base, allocation;
+        U32 initial, partition;
+        U64 size;
+        U32 state, protect, type, pad;
+    } region;
+    while (bytes) {
+        if (VirtualQuery((void *)at, &region, sizeof region) != sizeof region ||
+            region.state != 0x1000 || (region.protect & 0x100) ||
+            !(region.protect & (execute ? 0xf0 : 0xee)) || at < region.base ||
+            at - region.base >= region.size)
+            return 0;
+        U64 available = region.size - (at - region.base);
+        if (bytes <= available) return 1;
+        if (available > UINT64_MAX - at) return 0;
+        at += available;
+        bytes -= available;
+    }
+    return 1;
+}
+
 static void *span(const Image *img, U64 off, U64 n) {
-    return off < img->size && n <= img->size - off ? img->base + off : NULL;
+    if (off >= img->size || n > img->size - off) return NULL;
+    if (img->dynamic && !dynamic_access((U64)img->base + off, n, 0)) return NULL;
+    return img->base + off;
 }
 static U32 read32(const Byte *p) {
     return p[0] | p[1] << 8 | p[2] << 16 | (U32)p[3] << 24;
@@ -54,6 +81,7 @@ static int image_at(U64 pc, Image *img) {
     if (opt[0] != 0x0b || opt[1] != 2 || size < nt + 168 || pc - (U64)base >= size ||
         RtlPcToFileHeader(base + size - 1, NULL) != base)
         return 0;
+    img->dynamic = 0;
     img->base = base;
     img->size = size;
     img->functions = NULL;
@@ -68,6 +96,102 @@ static int image_at(U64 pc, Image *img) {
     img->functions = span(img, rva, bytes);
     img->count = bytes / sizeof(Function);
     return img->functions != NULL;
+}
+
+// The caller owns the sorted table and keeps existing entries immutable
+// for the registration lifetime. Publish new entries only after validation.
+enum { TABLE_LIMIT = 128 };
+typedef struct {
+    U64 id;
+    Image image;
+    U32 capacity;
+} GrowableTable;
+static GrowableTable tables[TABLE_LIMIT];
+static Byte tables_busy;
+static U64 next_table;
+static void lock_tables(void) {
+    while (__atomic_test_and_set(&tables_busy, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
+}
+static void unlock_tables(void) {
+    __atomic_clear(&tables_busy, __ATOMIC_RELEASE);
+}
+
+static int valid_functions(const Image *img, U32 count) {
+    if (!dynamic_access((U64)img->functions, (U64)count * sizeof(Function), 0)) return 0;
+    for (U32 i = img->count; i < count; ++i) {
+        const Function *f = &img->functions[i];
+        if (f->begin >= f->end || f->end > img->size || (f->unwind & 3) ||
+            f->unwind > img->size - 4 || (i && f[-1].end > f->begin))
+            return 0;
+    }
+    return 1;
+}
+
+EXPORT U32 RtlAddGrowableFunctionTable(void **out, Function *entries, U32 count,
+                                      U32 capacity, U64 start, U64 end) {
+    const U32 invalid = 0xc000000d;
+    if (!out || !entries || !capacity || count > capacity || capacity > (1u << 20) ||
+        !start || end <= start || end - start > UINT32_MAX || end - start < 4)
+        return invalid;
+    Image img = {(Byte *)start, (U32)(end - start), entries, 0, 1};
+    if (!valid_functions(&img, count)) return invalid;
+    img.count = count;
+    lock_tables();
+    GrowableTable *free_slot = NULL;
+    for (unsigned i = 0; i < TABLE_LIMIT; ++i) {
+        GrowableTable *t = &tables[i];
+        U64 base = (U64)t->image.base;
+        if (!t->id)
+            free_slot = t;
+        else if (start < base + t->image.size && end > base) {
+            unlock_tables();
+            return invalid;
+        }
+    }
+    if (!free_slot) {
+        unlock_tables();
+        return 0xc0000017;
+    }
+    U64 id = ++next_table;
+    *free_slot = (GrowableTable){id, img, capacity};
+    unlock_tables();
+    *out = (void *)id;
+    return 0;
+}
+EXPORT void RtlGrowFunctionTable(void *handle, U32 count) {
+    if (!handle) return;
+    lock_tables();
+    for (unsigned i = 0; i < TABLE_LIMIT; ++i) {
+        GrowableTable *t = &tables[i];
+        if (t->id != (U64)handle) continue;
+        if (count > t->image.count && count <= t->capacity && valid_functions(&t->image, count))
+            t->image.count = count;
+        break;
+    }
+    unlock_tables();
+}
+EXPORT void RtlDeleteGrowableFunctionTable(void *handle) {
+    if (!handle) return;
+    lock_tables();
+    for (unsigned i = 0; i < TABLE_LIMIT; ++i)
+        if (tables[i].id == (U64)handle) tables[i] = (GrowableTable){0};
+    unlock_tables();
+}
+
+static int unwind_image(U64 pc, Image *img) {
+    if (image_at(pc, img)) return 1;
+    lock_tables();
+    int found = 0;
+    for (unsigned i = 0; i < TABLE_LIMIT; ++i) {
+        GrowableTable *t = &tables[i];
+        if (t->id && pc - (U64)t->image.base < t->image.size) {
+            *img = t->image;
+            found = 1;
+            break;
+        }
+    }
+    unlock_tables();
+    return found;
 }
 
 static Function *lookup(const Image *img, U64 pc) {
@@ -89,7 +213,7 @@ static Function *lookup(const Image *img, U64 pc) {
 EXPORT Function *RtlLookupFunctionEntry(U64 pc, U64 *base, void *history) {
     (void)history;
     Image img;
-    if (!base || !image_at(pc, &img))
+    if (!base || !unwind_image(pc, &img))
         return NULL;
     *base = (U64)img.base;
     return lookup(&img, pc);
@@ -120,7 +244,7 @@ static int unwind(const Image *img, U64 pc, Function *f, Context *ctx, Landing *
         return pop64(ctx, stack, &ctx->rip);
     U64 rva = pc - (U64)img->base;
     for (unsigned depth = 0; depth < 16; ++depth) {
-        if (!span(img, (U64)f - (U64)img->base, sizeof(*f)) ||
+        if (((depth || !img->dynamic) && !span(img, (U64)f - (U64)img->base, sizeof(*f))) ||
             f->begin >= f->end || f->end > img->size || !f->unwind || (f->unwind & 3))
             return 0;
         Byte *head = span(img, f->unwind, 4);
@@ -242,7 +366,7 @@ EXPORT void *RtlVirtualUnwind(U32 type, U64 base, U64 pc, Function *function, Co
     Image img;
     Landing land;
     Context next;
-    if (!ctx || !frame || !function || !image_at(pc, &img) || (U64)img.base != base ||
+    if (!ctx || !frame || !function || !unwind_image(pc, &img) || (U64)img.base != base ||
         lookup(&img, pc) != function)
         return NULL;
     duplicate(&next, ctx, sizeof(next));

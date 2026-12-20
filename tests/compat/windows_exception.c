@@ -111,6 +111,47 @@ static int walk_v2(U64 pc, int valid) {
     return frame == (U64)stack && ctx.reg[4] == (U64)(stack + 6) && ctx.rip == stack[5];
 }
 
+IMPORT void *GetModuleHandleA(const char *);
+IMPORT void *GetProcAddress(void *, const char *);
+static int walk_dynamic(void) {
+    void *nt = GetModuleHandleA("ntdll.dll");
+    U32 (*add)(void **, void *, U32, U32, U64, U64) = GetProcAddress(nt, "RtlAddGrowableFunctionTable");
+    void (*grow)(void *, U32) = GetProcAddress(nt, "RtlGrowFunctionTable");
+    void (*remove)(void *) = GetProcAddress(nt, "RtlDeleteGrowableFunctionTable");
+    if (!add || !grow || !remove) return 0;
+    // The function array need not reside within the registered range.
+    static U32 functions[2][3] = {{8, 24, 64}, {32, 48, 64}};
+    void *kernel = GetModuleHandleA("kernel32.dll");
+    void *(*alloc_page)(void *, U64, U32, U32) = GetProcAddress(kernel, "VirtualAlloc");
+    int (*free_page)(void *, U64, U32) = GetProcAddress(kernel, "VirtualFree");
+    if (!alloc_page || !free_page) return 0;
+    U32 *area = alloc_page(NULL, 4096, 0x3000, 4);
+    if (!area) return 0;
+    area[16] = 1; // v1, no prologue or unwind slots
+    U64 start = (U64)area, end = start + 4096, base = 0;
+    void *table = NULL;
+    if (!add(&table, functions, 2, 1, start, end) ||
+        add(&table, functions, 1, 2, start, end) || !table ||
+        RtlLookupFunctionEntry(start + 9, &base, NULL) != functions || base != start ||
+        RtlLookupFunctionEntry(start + 33, &base, NULL)) return 0;
+    functions[1][0] = 16;
+    grow(table, 2); // overlapping entry
+    if (RtlLookupFunctionEntry(start + 33, &base, NULL)) return 0;
+    functions[1][0] = 32;
+    grow(table, 2);
+    void *entry = RtlLookupFunctionEntry(start + 33, &base, NULL);
+    if (entry != functions[1] || base != start) return 0;
+    U64 stack[2] = {1234, 0}, frame = 0;
+    Context ctx;
+    RtlCaptureContext(&ctx);
+    ctx.reg[4] = (U64)stack;
+    ctx.rip = start + 33;
+    RtlVirtualUnwind(0, base, ctx.rip, entry, &ctx, NULL, &frame, NULL);
+    remove(table);
+    return frame == (U64)stack && ctx.rip == 1234 && ctx.reg[4] == (U64)(stack + 1) &&
+           !RtlLookupFunctionEntry(start + 33, &base, NULL) && free_page(area, 0, 0x8000);
+}
+
 static __declspec(noinline) int walk(void) {
     void *frames[3] = {NULL, NULL, (void *)1}, *caller;
     U32 hash = 0;
@@ -272,6 +313,8 @@ static int run(void) {
     if (sequence != 122 || RemoveVectoredExceptionHandler(first_handler) ||
         !RemoveVectoredExceptionHandler(last))
         return 62;
+    if (!walk_dynamic())
+        return 101;
     if (!walk())
         return 72;
     if (SetUnhandledExceptionFilter(inspect) != NULL)

@@ -174,7 +174,7 @@ EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
     next.reg[5] = frame->frame.offset;
     Image image;
     Landing land;
-    if (!image_at(next.rip, &image) ||
+    if (!unwind_image(next.rip, &image) ||
         !unwind(&image, next.rip, lookup(&image, next.rip), &next, &land, NULL) ||
         !next.rip || next.reg[4] <= frame->stack.offset)
         return 0;
@@ -184,7 +184,7 @@ EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
     frame->stack.offset = next.reg[4];
     frame->function = SymFunctionTableAccess64(process, next.rip);
     frame->ret.mode = 3;
-    frame->ret.offset = image_at(next.rip, &image) &&
+    frame->ret.offset = unwind_image(next.rip, &image) &&
         unwind(&image, next.rip, frame->function, &next, &land, NULL) ? next.rip : 0;
     return 1;
 }

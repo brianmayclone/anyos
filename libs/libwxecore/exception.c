@@ -294,7 +294,7 @@ EXPORT uint16_t RtlCaptureStackBackTrace(U32 skip, U32 count, void **frames, U32
             U64 pc = cursor.rip - 1;
             Image img;
             Landing land;
-            if (!image_at(pc, &img) ||
+            if (!unwind_image(pc, &img) ||
                 !unwind(&img, pc, lookup(&img, pc), &cursor, &land, NULL) ||
                 cursor.reg[4] <= previous || !cursor.rip)
                 break;
@@ -366,6 +366,7 @@ static int executable(const Image *img, U64 pc) {
     U64 rva = pc - (U64)img->base;
     if (!span(img, rva, 1))
         return 0;
+    if (img->dynamic) return dynamic_access(pc, 1, 1);
     U32 nt = read32(img->base + 60);
     U32 count = read32(img->base + nt + 4) >> 16;
     U32 opt = read32(img->base + nt + 20) & 0xffffu;
@@ -553,7 +554,7 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         f->destroy = NULL;
         duplicate(&f->saved, &cursor, sizeof(cursor));
         *stage = "stack-end";
-        if (!image_at(cursor.rip, &f->image))
+        if (!unwind_image(cursor.rip, &f->image))
             return 0;
         *stage = "unwind";
         f->function = lookup(&f->image, cursor.rip);
