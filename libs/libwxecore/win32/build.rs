@@ -178,6 +178,12 @@ pub fn build() {
         );
     }
     run(
+        Command::new(env::var_os("LLVM_RC").unwrap_or_else(|| "llvm-rc".into()))
+            .arg("/fo")
+            .arg(dir.join("profile32.res"))
+            .arg("win32/profile.rc"),
+    );
+    run(
         Command::new(env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into()))
             .current_dir(dir)
             .args([
@@ -191,6 +197,7 @@ pub fn build() {
                 "/export:Wxe32Missing",
                 "/out:wxe32.dll",
                 "/timestamp:0",
+                "profile32.res",
                 "runtime32.obj",
                 "exception32.obj",
                 "/export:RaiseException=_RaiseException@16",

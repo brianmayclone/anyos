@@ -561,13 +561,32 @@ typedef u32(__stdcall *ObjectMethod)(u32, void *);
 typedef u32(__stdcall *FindFamily)(u32, u32, u32 *);
 typedef u32(__stdcall *ReleaseObject)(u32);
 #define PKG_CALL(obj, slot, kind) ((kind)(*(u32 **)(obj))[slot])
+static int test_system_file_version(const u32 *profile) {
+    u32 (__stdcall *directory)(uint16_t *, u32) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetSystemDirectoryW");
+    u32 mod = GetModuleHandleA("version.dll");
+    u32 (__stdcall *size)(const uint16_t *, u32 *) = GetProcAddress(mod, "GetFileVersionInfoSizeW");
+    int (__stdcall *load)(const uint16_t *, u32, u32, void *) = GetProcAddress(mod, "GetFileVersionInfoW");
+    int (__stdcall *query)(const void *, const uint16_t *, u32 **, u32 *) = GetProcAddress(mod, "VerQueryValueW");
+    uint16_t path[260];
+    static const uint16_t suffix[] = L"\\kernel32.dll";
+    u32 n = directory ? directory(path, 260) : 0;
+    if (!n || n > 260 - sizeof suffix / 2 || !size || !load || !query) return 0;
+    for (u32 i = 0; i < sizeof suffix / 2; ++i) path[n+i] = suffix[i];
+    u32 block[512], *fixed = NULL, bytes = size(path, NULL);
+    return bytes && bytes <= sizeof block && load(path, 0, bytes, block) &&
+           query(block, L"\\", &fixed, &n) && fixed && n == 52 &&
+           fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
+           fixed[3] >> 16 == profile[3] && fixed[9] == 2;
+}
 static int test_desktop_version(void) {
     static const u32 iid[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
     static const uint16_t name[] = L"Windows.System.Profile.AnalyticsInfo";
     int (__stdcall *version)(u32 *) = GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetVersionExW");
     u32 cls, factory, info, family, build, size, profile[69];
     profile[0] = sizeof profile;
-    if (!version || !version(profile) || WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+    if (!version || !version(profile) || !test_system_file_version(profile) ||
+        WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
         RoGetActivationFactory(cls, iid, &factory) || WindowsDeleteString(cls) ||
         PKG_CALL(factory, 6, ObjectMethod)(factory, &info) ||
         PKG_CALL(factory, 2, ReleaseObject)(factory) ||
