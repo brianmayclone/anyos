@@ -322,6 +322,7 @@ impl<T: Stream> Client<T> {
         if self.blob.is_some() && op != CREATE_BLOB {
             return Err("unmatched blob allocation");
         }
+        self.front.request(op, words);
         match op {
             INIT if !self.initialized => self.initialized = true,
             PING => {

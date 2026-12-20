@@ -37,10 +37,25 @@ pub const CREATE_BLOB: u32 = 18;
 pub struct DisplayReply {
     pixels: alloc::vec::Vec<u8>,
     waiting: bool,
+    synchronized: Option<u32>,
+    readback: bool,
     offset: usize,
 }
 
 impl DisplayReply {
+    /// Mesa vtest v0 uses WAIT then GET for synchronous CPU reads, but
+    /// GET then WAIT for presentation. Only an immediately preceding
+    /// blocking fence for this same resource can satisfy the CPU read.
+    pub fn request(&mut self, op: u32, words: &[u32]) {
+        self.readback = op == GET
+            && self.synchronized.is_some()
+            && self.synchronized == words.first().copied();
+        self.synchronized = match (op, words) {
+            (WAIT, &[handle, 1]) if handle != 0 && !self.waiting => Some(handle),
+            _ => None,
+        };
+    }
+
     pub fn prepare(&mut self, size: usize, packed: bool) -> &mut [u8] {
         // A packed DMA overwrites every byte. Never reuse padding from a
         // previous frame when copying rows with a different pitch.
@@ -49,7 +64,7 @@ impl DisplayReply {
         }
         self.pixels.resize(size, 0);
         self.offset = 0;
-        self.waiting = true;
+        self.waiting = !self.readback;
         &mut self.pixels
     }
 

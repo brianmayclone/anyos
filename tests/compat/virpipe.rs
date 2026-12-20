@@ -32,6 +32,32 @@ fn display_download_waits_for_fence_and_preserves_partial_writes() {
 }
 
 #[test]
+fn blocking_fence_before_readback_only_applies_once_to_the_same_resource() {
+    let mut reply = DisplayReply::default();
+    reply.request(WAIT, &[1, 1]);
+    reply.request(GET, &[1]);
+    reply.prepare(3, true).copy_from_slice(b"RGB");
+    assert_eq!(reply.remaining(), b"RGB");
+    reply.advance(3);
+    for cmd in [None, Some([1, 0]), Some([2, 1])] {
+        if let Some(wait) = cmd {
+            reply.request(WAIT, &wait);
+        }
+        reply.request(GET, &[1]);
+        reply.prepare(3, true);
+        assert!(reply.waiting());
+        reply.request(WAIT, &[1, 1]);
+        reply.release();
+        reply.advance(3);
+    }
+    reply.request(WAIT, &[1, 1]);
+    reply.request(PUT, &[1]);
+    reply.request(GET, &[1]);
+    reply.prepare(3, true);
+    assert!(reply.waiting());
+}
+
+#[test]
 fn partial_name_and_coalesced_requests() {
     let mut name = bytes(&[5, INIT]);
     name.extend_from_slice(b"test\0");
