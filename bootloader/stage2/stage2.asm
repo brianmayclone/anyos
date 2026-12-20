@@ -270,6 +270,12 @@ stage2_entry:
     movzx bx, al               ; execute_entry expects BX = entry index
     call execute_entry
 
+    ; The optical installer must not mount an existing installation as root.
+    cmp byte [boot_is_cdrom], 0
+    je .params_ready
+    mov dword [BOOT_INFO_ADDR + 44], 'setu'
+    mov word [BOOT_INFO_ADDR + 48], 'p'
+.params_ready:
     SERIAL_OUT 'P'           ; Step 11: protected mode
 
     ; Step 11: Switch to protected mode and jump to kernel

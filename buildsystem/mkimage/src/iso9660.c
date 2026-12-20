@@ -10,13 +10,14 @@
 #include "mkimage.h"
 
 #include <ctype.h>
+#include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
 
 /* ── Constants ───────────────────────────────────────────────────────────── */
 
-#define MAX_ISO_DIRS  256
+#define MAX_ISO_DIRS  1024
 #define MAX_ISO_FILES 4096
 #define MAX_DIR_FILES 512
 
@@ -30,7 +31,7 @@
 
 typedef struct {
     char path[256];         /* e.g. "/", "/bin", "/System" */
-    char children[64][64];  /* child directory names */
+    char children[256][64];  /* child directory names */
     int  nchildren;
     char files[MAX_DIR_FILES][64];    /* file names in this dir */
     int  nfiles;
@@ -175,7 +176,7 @@ static int make_dir_record(uint8_t *out,
  */
 static void collect_sysroot(const char *host_path, const char *iso_path,
                              IsoDir *dirs, int *ndirs,
-                             IsoFile *files, int *nfiles);
+                             IsoFile *files, int *nfiles, const char *iso_users);
 
 static int should_skip_iso_dir(const char *iso_path)
 {
@@ -206,7 +207,7 @@ static int find_or_add_dir(IsoDir *dirs, int *ndirs, const char *iso_path)
 
 static void collect_sysroot(const char *host_path, const char *iso_path,
                              IsoDir *dirs, int *ndirs,
-                             IsoFile *files, int *nfiles)
+                             IsoFile *files, int *nfiles, const char *iso_users)
 {
     if (should_skip_iso_dir(iso_path))
         return;
@@ -279,7 +280,7 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
             if (S_ISDIR(st.st_mode)) {
                 /* Register as a child directory */
                 if (should_skip_iso_dir(child_iso)) continue;
-                if (dirs[didx].nchildren >= 64 || strlen(enames[e]) > 63)
+                if (dirs[didx].nchildren >= 256 || strlen(enames[e]) > 63)
                     fatal("cannot represent ISO directory: %s", child_iso);
                 {
                     strncpy(dirs[didx].children[dirs[didx].nchildren],
@@ -288,7 +289,13 @@ static void collect_sysroot(const char *host_path, const char *iso_path,
                     dirs[didx].nchildren++;
                 }
                 /* Recurse */
-                collect_sysroot(full, child_iso, dirs, ndirs, files, nfiles);
+                /* Never include developer homes or local account databases. */
+                if (!strcasecmp(child_iso, "/Users")) {
+                    find_or_add_dir(dirs, ndirs, child_iso);
+                    continue;
+                }
+                const char *source = !strcasecmp(child_iso, "/System/users") ? iso_users : full;
+                collect_sysroot(source, child_iso, dirs, ndirs, files, nfiles, iso_users);
 
             } else if (S_ISREG(st.st_mode)) {
                 /* Register file in this directory */
@@ -550,7 +557,8 @@ void create_iso_image(const Args *args)
 
     if (args->sysroot) {
         printf("  Populating ISO from sysroot: %s\n", args->sysroot);
-        collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles);
+        if (!args->iso_users) fatal("ISO sysroot requires isolated --iso-users");
+        collect_sysroot(args->sysroot, "/", dirs, &ndirs, files, &nfiles, args->iso_users);
     }
 
     /* ── Add kernel flat binary as /System/krnl64 so the installer can copy it ── */
@@ -578,6 +586,45 @@ void create_iso_image(const Args *args)
                        kernel_flat_size);
             }
         }
+    }
+
+    /* The no-emulation EFI section uses a 16-bit count of 512-byte
+     * sectors. Keep the FAT16 image below 32 MiB. The installer copies
+     * this same image to the destination ESP without repacking files. */
+    const uint32_t esp_sectors = 31 * 2048;
+    int esp_index = -1;
+    if (args->bootloader) {
+        size_t efi_size;
+        uint8_t *efi = read_file(args->bootloader, &efi_size);
+        if (!efi || !efi_size || efi_size > 1024 * 1024 ||
+            !kernel_flat_size || kernel_flat_size > 29 * 1024 * 1024)
+            fatal("invalid or oversized EFI disc payload");
+        int root = find_or_add_dir(dirs, &ndirs, "/");
+        if (nfiles >= MAX_ISO_FILES || dirs[root].nfiles >= MAX_DIR_FILES)
+            fatal("no room for installer ESP");
+        for (int i = 0; i < dirs[root].nfiles; ++i) {
+            char name[256];
+            iso_file_name(dirs[root].files[i], name);
+            if (!strcmp(name, "ESP.IMG;1")) fatal("reserved ISO name: ESP.IMG");
+        }
+        strcpy(dirs[root].files[dirs[root].nfiles++], "esp.img");
+        esp_index = nfiles++;
+        IsoFile *esp = &files[esp_index];
+        strcpy(esp->path, "/esp.img");
+        esp->size = (size_t)esp_sectors * SECTOR_SIZE;
+        esp->data = calloc(1, esp->size);
+        if (!esp->data) fatal("out of memory for installer ESP");
+        Fat16 fat;
+        fat16_init(&fat, esp->data, 0, esp_sectors, 1);
+        fat16_write_bpb(&fat);
+        fat16_init_fat(&fat);
+        fat16_add_volume_label(&fat, "ANYOS");
+        uint32_t dir = fat16_create_dir(&fat, 0, "EFI", 1);
+        uint32_t boot = fat16_create_dir(&fat, dir, "BOOT", 0);
+        fat16_add_file(&fat, boot, "BOOTX64.EFI", efi, efi_size, 0);
+        uint32_t system = fat16_create_dir(&fat, 0, "System", 1);
+        fat16_add_file(&fat, system, "kernel.bin", kernel_flat, kernel_flat_size, 0);
+        free(efi);
     }
 
     /* ── Sort directory list (mirrors Python's sorted(self.dirs.keys())) ── */
@@ -1048,6 +1095,16 @@ void create_iso_image(const Args *args)
     boot_cat[37] = 0x00;   /* Unused */
     write_le16(boot_cat + 38, 64);       /* Sector Count: 64 x 512-byte sectors */
     write_le32(boot_cat + 40, boot_image_lba);  /* Load RBA */
+
+    if (esp_index >= 0) {
+        /* Final section header, EFI platform, one bootable entry. */
+        boot_cat[64] = 0x91;
+        boot_cat[65] = 0xef;
+        write_le16(boot_cat + 66, 1);
+        boot_cat[96] = 0x88;
+        write_le16(boot_cat + 102, (uint16_t)esp_sectors);
+        write_le32(boot_cat + 104, files[esp_index].lba);
+    }
 
     /* ── Patch stage2 with kernel location ───────────────────────────────── */
     /*

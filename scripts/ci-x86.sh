@@ -35,7 +35,17 @@ test -s "$font_header"
 cc -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
 build/ci-tests/windows_gdi
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log
-grep -q 'El Torito boot img' build/ci-tests/boot.log
+for firmware in BIOS UEFI; do
+    grep -Eq "El Torito boot img .* $firmware +y +none" build/ci-tests/boot.log
+done
+# Check the actual release medium even when the working sysroot has extra users.
+accounts=$(mktemp -d)
+trap 'chmod -R u+w "$accounts" && rm -rf "$accounts"' EXIT
+xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/USERS "$accounts/db" -extract /USERS "$accounts/homes"
+cmp "$accounts/db/PASSWD" build/iso-accounts/System/users/passwd
+cmp "$accounts/db/GROUP" build/iso-accounts/System/users/group
+test "$(cut -d: -f1 "$accounts/db/PASSWD")" = root
+test -z "$(find "$accounts/homes" -mindepth 1 -print -quit)"
 rm -f build/ci-tests/krnl64
 xorriso -osirrox on -indev build/anyos.iso -extract /SYSTEM/KRNL64 build/ci-tests/krnl64
 bash scripts/export-store.sh dist/store "$version"

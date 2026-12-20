@@ -15,25 +15,35 @@ pub(super) fn init_storage_and_userspace(
     boot_info: &BootInfo,
     mut acpi_info: Option<arch::x86::acpi::AcpiInfo>,
 ) -> ! {
-    detect_and_register_root_partition();
+    let params = boot_info.boot_params;
+    let esp = core::str::from_utf8(&params).ok().and_then(|s| {
+        s.trim_end_matches('\0').split_ascii_whitespace()
+            .find_map(|token| token.strip_prefix("esp=")?.parse::<u64>().ok())
+    });
+    detect_and_register_root_partition(esp);
 
     fs::blockcache::init();
     serial_println!("  Block cache initialized (8 MiB, 16384 sectors)");
     fs::vfs::init();
-    fs::vfs::mount("/", fs::vfs::FsType::Fat, 0);
+    // Never initialize or modify an installed root when booting the installer.
+    let optical = SETUP_MODE.load(Ordering::Relaxed) && ((drivers::storage::atapi::is_present()
+        && drivers::storage::atapi::capacity_lba() > 0) || drivers::storage::ahci::atapi_is_present());
+    if !optical {
+        fs::vfs::mount("/", fs::vfs::FsType::Fat, 0);
+    }
     // Dual-partition layouts add `/boot` as a second sub-mount so that
     // Stage 2 and the early kernel can continue to read the (small) boot
     // filesystem while user-facing paths (/System, /Applications, /Users)
     // all live on the larger root partition.
-    fs::vfs::mount_boot_if_present();
+    if !optical { fs::vfs::mount_boot_if_present(); }
     if boot_info.boot_mode == 1 && !SETUP_MODE.load(Ordering::Relaxed) {
         fs::vfs::mount_uefi_boot();
     }
     fs::vfs::mount_devfs();
     drivers::storage::async_io::init();
     maybe_mount_cdrom_root();
-    try_mount_corefs_partitions();
     if !SETUP_MODE.load(Ordering::Relaxed) {
+        try_mount_corefs_partitions();
         drivers::storage::blockdev::mount_secondary_disks();
     }
     crate::boot::reset_root_tmp_dir_or_halt();
@@ -64,7 +74,7 @@ pub(super) fn init_storage_and_userspace(
     super::userspace::start_userspace(boot_info, NOGUI.load(Ordering::Relaxed))
 }
 
-fn detect_and_register_root_partition() {
+fn detect_and_register_root_partition(esp: Option<u64>) {
     use drivers::storage::blockdev;
     use fs::partition::PartitionType;
 
@@ -127,6 +137,21 @@ fn detect_and_register_root_partition() {
         .filter(|d| d.part_type != PartitionType::GptEsp)
         .collect();
     data_parts.sort_by_key(|d| d.partition.unwrap_or(0));
+
+    // A private installer ESP can follow foreign partitions. Resolve its
+    // adjacent volume before applying the older single/dual image heuristic.
+    let mut private_root = false;
+    if let Some(esp) = esp {
+        if let Some(boot) = devices.iter().find(|d| d.disk_id == 0
+            && d.part_type == PartitionType::GptEsp && d.start_lba == esp
+            && d.size_sectors == 31 * 2048 && esp <= u32::MAX as u64
+            && fs::fat::esp::Esp::probe(esp as u32, d.size_sectors as u32).is_ok()) {
+            let start = esp + boot.size_sectors;
+            data_parts.retain(|d| d.start_lba == start && d.part_type == PartitionType::GptBasicData);
+            assert!(data_parts.len() == 1, "Missing anyOS partition after installer ESP");
+            private_root = true;
+        }
+    }
 
     // Single-partition + appended-CoreFS layout detection:
     //   * Slot 0 = exFAT/FAT/NTFS with the full sysroot (the real `/`).
@@ -228,7 +253,7 @@ fn detect_and_register_root_partition() {
         1 => Some(data_parts[0].start_lba),
         _ => Some(data_parts[1].start_lba),
     };
-    let extra_corefs = !appended_corefs_sandbox
+    let extra_corefs = !private_root && !appended_corefs_sandbox
         && devices.iter().any(|d| {
             d.disk_id == 0
                 && d.partition.is_some()

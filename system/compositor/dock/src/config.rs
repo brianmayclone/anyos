@@ -14,6 +14,7 @@ const LEGACY_DOCK_DEFAULT: &str = "\
 # Dock programs configuration\n\
 # Format: name|path\n\
 Finder|/Applications/Finder.app\n\
+App Store|/Applications/App Store.app\n\
 Surf|/Applications/Surf.app\n\
 Terminal|/Applications/Terminal.app\n\
 Activity Monitor|/Applications/Management/Activity Monitor.app\n\

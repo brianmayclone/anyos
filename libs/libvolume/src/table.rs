@@ -2,6 +2,7 @@
 //! layouts are deliberately view-only. A missing signature is never taken
 //! as permission to initialize media containing a filesystem.
 use super::*;
+pub mod installer;
 
 pub(crate) const GPT_DATA: [u8; 16] = [
     0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7,

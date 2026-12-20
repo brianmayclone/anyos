@@ -11,6 +11,14 @@ pub struct LayoutInfo {
     pub label: [u8; 4], // e.g. b"DE\0\0"
 }
 
+/// Initial layout for login and profiles without a personal preference.
+pub fn system_layout() -> u32 {
+    crate::fs::read_to_string("/System/settings/keyboard.conf")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(1)
+}
+
 /// Get the currently active keyboard layout ID.
 pub fn get_layout() -> u32 {
     syscall0(SYS_KBD_GET_LAYOUT)

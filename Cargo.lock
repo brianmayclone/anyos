@@ -1711,6 +1711,7 @@ dependencies = [
  "libanyui_client",
  "libini_client",
  "libinstall",
+ "libvolume",
  "libzip_client",
 ]
 

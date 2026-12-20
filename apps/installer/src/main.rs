@@ -8,6 +8,7 @@ mod target;
 mod view;
 mod worker;
 
+use anyos_std::i18n::t;
 use anyos_std::{format, process, sys, String};
 use core::sync::atomic::Ordering;
 use libanyui_client as ui;
@@ -33,7 +34,7 @@ impl InstallerApp {
 
     fn set_action(&self, label: &str, enabled: bool, destructive: bool) {
         let tc = ui::theme::colors();
-        self.next.set_text(label);
+        self.next.set_text(t(label));
         self.next.set_enabled(enabled);
         self.next.set_color(if !enabled {
             tc.control_bg
@@ -49,6 +50,29 @@ impl InstallerApp {
         });
     }
 
+    fn refresh_language(&self) {
+        install_menu(self.win.id());
+        self.win.set_title(t("Install anyOS"));
+        for (label, key) in &self.captions {
+            label.set_text(t(key));
+        }
+        for ((_, label, _), (key, _)) in self.steps.iter().zip(view::STEPS) {
+            label.set_text(t(key));
+        }
+        self.pw_field1.set_placeholder(t("At least 4 characters"));
+        self.pw_field2.set_placeholder(t("Repeat your password"));
+        self.corefs
+            .set_text(t("Add a CoreFS partition (128 MiB, experimental)"));
+        self.directory
+            .set_text(t("Set up Active Directory or LDAP after first sign-in"));
+        self.advanced.set_text(t("Advanced…"));
+        self.show_log.set_text(t("View log"));
+        self.prev.set_text(t("Previous"));
+        self.more.set_text(t("Next"));
+        self.back.set_text(t("Back"));
+        self.next.set_text(t("Continue"));
+    }
+
     fn render_disks(&self) {
         let tc = ui::theme::colors();
         let count = self.disks.len();
@@ -58,13 +82,13 @@ impl InstallerApp {
         self.more.set_enabled(self.page_offset + ROWS < count);
         self.position.set_visible(count > ROWS);
         self.position.set_text(&format!(
-            "{} of {}",
+            "{} / {}",
             1 + self.page_offset / ROWS,
             count.div_ceil(ROWS)
         ));
         self.disk_hint.set_visible(count == 0);
         self.disk_hint
-            .set_text("No available destination. A disk needs at least 256 MiB.");
+            .set_text("No suitable destination. Check free space in Disk Utility.");
         for (i, row) in self.rows.iter().enumerate() {
             let idx = self.page_offset + i;
             let Some(d) = self.disks.get(idx) else {
@@ -79,14 +103,16 @@ impl InstallerApp {
                 .set_text_color(if selected { tc.accent_hover } else { tc.text });
             row.size.set_text(&d.size());
             row.mark.set_visible(selected);
-            let mode = if d.upgrade_candidate {
-                "Upgrade anyOS"
+            let mode = if d.efi.is_some_and(|e| e.alongside) {
+                t("Free space · GPT")
+            } else if d.upgrade_candidate {
+                t("Upgrade anyOS")
             } else if d.partition_index.is_some() {
-                "Existing partition"
+                t("Existing partition")
             } else if d.blank_header {
-                "Unpartitioned"
+                t("Unpartitioned")
             } else {
-                "Existing data"
+                t("Existing data")
             };
             let model: String = d.label.chars().take(28).collect();
             row.detail.set_text(&if model.is_empty() {
@@ -103,18 +129,21 @@ impl InstallerApp {
     fn review(&self) {
         let Some(d) = self.target() else { return };
         let upgrade = d.upgrade_candidate;
+        let alongside = d.efi.is_some_and(|e| e.alongside);
         let part = d.partition_index.is_some();
         let extra = d.supports_corefs() && self.corefs.get_state() != 0;
         self.review_title.set_text(if upgrade {
-            "Upgrade anyOS"
+            t("Upgrade anyOS")
         } else {
-            "Ready to install?"
+            t("Ready to install?")
         });
         self.review_name
             .set_text(&format!("{}  ·  {}", d.name(), d.size()));
         let model: String = d.label.chars().take(30).collect();
-        let layout = if upgrade {
-            "Existing anyOS"
+        let layout = if d.efi.is_some() {
+            "UEFI · GPT · exFAT"
+        } else if upgrade {
+            t("Existing anyOS")
         } else if extra {
             "exFAT + CoreFS"
         } else {
@@ -125,24 +154,28 @@ impl InstallerApp {
         } else {
             format!("{}  ·  {}", model, layout)
         });
-        self.review_action.set_text(if upgrade {
-            "Update system files and keep user data."
+        self.review_action.set_text(if alongside {
+            t("Only unallocated space will be used.")
+        } else if upgrade {
+            t("Update system files and keep user data.")
         } else if part {
-            "All files on this partition will be permanently erased."
+            t("All files on this partition will be permanently erased.")
         } else {
-            "All files on this disk will be permanently erased."
+            t("All files on this disk will be permanently erased.")
         });
         self.review_hint.set_text(if part && !upgrade {
-            "Your existing bootloader must support anyOS."
+            t("Your existing bootloader must support anyOS.")
         } else {
-            "Back up important files before continuing."
+            t("Back up important files before continuing.")
         });
-        self.confirm.set_text(if upgrade {
-            "I want to upgrade this installation."
+        self.confirm.set_text(if alongside {
+            t("Install alongside existing partitions.")
+        } else if upgrade {
+            t("I want to upgrade this installation.")
         } else if part {
-            "I understand that this partition will be erased."
+            t("I understand that this partition will be erased.")
         } else {
-            "I understand that this entire disk will be erased."
+            t("I understand that this entire disk will be erased.")
         });
         self.update_confirmation();
     }
@@ -152,19 +185,26 @@ impl InstallerApp {
             return;
         }
         let upgrade = self.target().is_some_and(|d| d.upgrade_candidate);
+        let alongside = self
+            .target()
+            .is_some_and(|d| d.efi.is_some_and(|e| e.alongside));
         self.set_action(
-            if upgrade {
+            if alongside {
+                "Install"
+            } else if upgrade {
                 "Upgrade"
             } else {
                 "Erase and install"
             },
             self.confirm.get_state() != 0,
-            !upgrade,
+            !upgrade && !alongside,
         );
     }
 
     fn show(&mut self, step: Page) {
         self.page = step;
+        self.advanced.set_visible(step == Page::Destination);
+
         for (i, page) in self.pages.iter().enumerate() {
             page.set_visible(i == step as usize);
         }
@@ -225,25 +265,65 @@ impl InstallerApp {
         let msg = if n1 == 0 {
             ""
         } else if n1 < 4 {
-            "Use at least 4 characters."
+            t("Use at least 4 characters.")
         } else if n1 > 127 {
-            "This password is too long."
+            t("This password is too long.")
         } else if n2 == 0 {
             ""
         } else if n1 != n2 || b1[..n1] != b2[..n2] {
-            "The passwords don’t match."
+            t("The passwords don’t match.")
         } else {
             ""
         };
         let ok = msg.is_empty() && n1 >= 4 && n1 == n2;
-        self.pw_error_label.set_text(msg);
+        self.pw_error_label.set_text(t(msg));
         if self.page == Page::Account {
             self.set_action("Continue", ok, false);
         }
         ok
     }
 
+    fn edit_partitions(&mut self) {
+        if self.page != Page::Destination || self.editing {
+            return;
+        }
+        let pid = process::spawn("/Applications/Disk Utility.app/Disk Utility", "");
+        if pid == u32::MAX || pid == 0 {
+            ui::MessageBox::show(
+                ui::MessageBoxType::Warning,
+                t("Could not start Disk Utility."),
+                None,
+            );
+            return;
+        }
+        self.editing = true;
+        self.disks.clear();
+        self.selected_disk = None;
+        self.page_offset = 0;
+        self.corefs.set_state(0);
+        self.render_disks();
+        self.disk_hint
+            .set_text("Close Disk Utility to refresh the list.");
+        self.back.set_enabled(false);
+        self.advanced.set_enabled(false);
+        self.timer_id = ui::set_timer(300, move || {
+            if process::try_waitpid(pid) == process::STILL_RUNNING {
+                return;
+            }
+            let a = app();
+            ui::kill_timer(a.timer_id);
+            a.editing = false;
+            a.back.set_enabled(true);
+            a.advanced.set_enabled(true);
+            a.disks = helpers::detect_disks();
+            a.render_disks();
+        });
+    }
+
     fn back(&mut self) {
+        if self.editing {
+            return;
+        }
         match self.page {
             Page::License => self.show(Page::Welcome),
             Page::Destination => self.show(Page::License),
@@ -257,8 +337,11 @@ impl InstallerApp {
     }
 
     fn advance(&mut self) {
+        if self.editing {
+            return;
+        }
         match self.page {
-            Page::Welcome if !helpers::is_uefi_boot() => self.show(Page::License),
+            Page::Welcome => self.show(Page::License),
             Page::License => {
                 self.license_accepted = true;
                 let old = self.target().cloned();
@@ -320,12 +403,13 @@ impl InstallerApp {
             Ordering::Release,
         );
         self.install_detail.set_text(&format!(
-            "{}  ·  {}  ·  Keep this computer on.",
+            "{}  ·  {}  ·  {}",
             d.name(),
-            d.size()
+            d.size(),
+            t("Keep this computer on.")
         ));
         if d.upgrade_candidate {
-            self.install_title.set_text("Upgrading anyOS");
+            self.install_title.set_text(t("Upgrading anyOS"));
         }
         self.show(Page::Install);
         unsafe {
@@ -341,7 +425,7 @@ impl InstallerApp {
                 WORKER_ERROR.store(true, Ordering::Release);
                 WORKER_DONE.store(true, Ordering::Release);
                 self.phase_label
-                    .set_text("Could not start the installation worker.");
+                    .set_text(t("Could not start the installation worker."));
             }
         }
         self.timer_id = ui::set_timer(125, || app().poll());
@@ -359,12 +443,12 @@ impl InstallerApp {
         self.progress_bar.set_state(pct);
         let files = COPIED_FILES.load(Ordering::Relaxed);
         let counts = if files > 0 {
-            format!("  ·  {} files copied", files)
+            format!("  ·  {} {}", files, t("files copied"))
         } else {
             String::new()
         };
         self.status_label.set_text(&format!(
-            "{}%{}  ·  {}:{:02} elapsed",
+            "{}%{}  ·  {}:{:02}",
             pct,
             counts,
             secs / 60,
@@ -379,14 +463,14 @@ impl InstallerApp {
         self.progress_bar.set_visible(false);
         self.status_label.set_visible(false);
         self.install_title.set_text(if error {
-            "Installation stopped"
+            t("Installation stopped")
         } else {
-            "anyOS is ready"
+            t("anyOS is ready")
         });
         self.install_detail.set_text(if error {
-            "Open the log for details."
+            t("Open the log for details.")
         } else {
-            "Remove the installation disc and restart your computer."
+            t("Remove the installation disc and restart your computer.")
         });
         self.phase_label.set_visible(error);
         view::symbol(
@@ -407,7 +491,7 @@ impl InstallerApp {
         if self.log_win.is_some() {
             return;
         }
-        let w = ui::Window::new("Installation log", -1, -1, 640, 390);
+        let w = ui::Window::new(t("Installation log"), -1, -1, 640, 390);
         let ta = ui::TextArea::new();
         ta.set_dock(ui::DOCK_FILL);
         ta.set_font_size(12);
@@ -429,19 +513,14 @@ fn quit() {
     }
 }
 
-fn main() {
-    if !ui::init() {
-        return;
-    }
-    set_app(view::build());
-    let a = app();
+fn install_menu(id: u32) {
     let menu = ui::MenuBar::set(
-        a.win.id(),
+        id,
         ui::MenuBarBuilder::new()
             .menu("Installation")
-            .item(1, "View log", 0)
+            .item(1, t("View log"), 0)
             .separator()
-            .item(2, "Quit", 0)
+            .item(2, t("Quit"), 0)
             .end_menu()
             .build(),
     );
@@ -450,6 +529,15 @@ fn main() {
         2 => quit(),
         _ => {}
     });
+}
+
+fn main() {
+    if !ui::init() {
+        return;
+    }
+    set_app(view::build());
+    let a = app();
+    install_menu(a.win.id());
     a.win.on_close_request(|_| quit());
     a.pw_field1.on_text_changed(|_| {
         app().validate_password();
@@ -475,6 +563,7 @@ fn main() {
     });
     a.confirm
         .on_checked_changed(|_| app().update_confirmation());
+    a.advanced.on_click(|_| app().edit_partitions());
     a.back.on_click(|_| app().back());
     a.next.on_click(|_| app().advance());
     a.show_log.on_click(|_| app().show_log());
@@ -503,10 +592,6 @@ fn main() {
         }
     });
     a.show(Page::Welcome);
-    if helpers::is_uefi_boot() {
-        ui::MessageBox::show(ui::MessageBoxType::Warning,"Installation requires BIOS boot mode. Restart from the installation disc in legacy mode.",None);
-        a.next.set_enabled(false);
-    }
     anyos_std::println!("installer: ui ready");
     ui::run();
 }

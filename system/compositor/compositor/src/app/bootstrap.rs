@@ -28,6 +28,7 @@ static INIT_DONE: AtomicBool = AtomicBool::new(false);
 static INIT_EXIT_CODE: AtomicU32 = AtomicU32::new(0);
 
 fn ensure_bootstrap_env() {
+    anyos_std::kbd::set_layout(anyos_std::kbd::system_layout());
     if let Ok(content) = fs::read_to_string("/System/settings/language.conf") {
         let lang = content.trim();
         if !lang.is_empty() {
@@ -124,6 +125,7 @@ pub(super) fn spawn_initial_login() -> u32 {
 pub fn run() {
     println!("compositor: starting userspace compositor...");
     ensure_bootstrap_env();
+    anyos_std::i18n::init();
 
     let mut setup_mode = false;
     {

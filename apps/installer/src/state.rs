@@ -7,6 +7,9 @@ use libanyui_client as ui;
 
 // ── Worker thread atomics ──────────────────────────────────────────────────
 
+pub const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
+pub static LANGUAGE: AtomicU32 = AtomicU32::new(0);
+
 pub static COPIED_FILES: AtomicU32 = AtomicU32::new(0);
 pub static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static WORKER_DONE: AtomicBool = AtomicBool::new(false);
@@ -116,6 +119,7 @@ pub struct Row {
 
 pub struct InstallerApp {
     pub win: ui::Window,
+    pub captions: Vec<(ui::Label, &'static str)>,
     pub pages: [ui::View; 6],
     pub steps: Vec<(ui::ImageView, ui::Label, ui::ImageView)>,
     pub rows: Vec<Row>,
@@ -141,6 +145,8 @@ pub struct InstallerApp {
     pub install_title: ui::Label,
     pub install_icon: ui::ImageView,
     pub install_detail: ui::Label,
+    pub advanced: ui::Button,
+    pub editing: bool,
     pub back: ui::Button,
     pub next: ui::Button,
     pub show_log: ui::Button,

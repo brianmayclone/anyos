@@ -17,12 +17,26 @@ pub fn devices() -> Vec<DiskEntry> {
         .collect()
 }
 
+#[cfg(target_os = "none")]
+pub fn raw(d: &DiskEntry) -> libvolume::Result<libvolume::guest::Raw> {
+    libvolume::guest::Raw::from_disk(&libvolume::Device {
+        id: d.device_id,
+        disk: d.disk_id,
+        index: d.partition_index,
+        removable: false,
+        start: d.start_lba,
+        sectors: d.size_sectors,
+        label: d.label.clone(),
+        mount: None,
+    })
+}
+
 pub fn detect_disks() -> Vec<DiskEntry> {
     let all = devices();
     let mut targets = Vec::new();
     let mut buf = [0; 4096];
     let n = fs::list_mounts(&mut buf) as usize;
-    if n >= buf.len() - 1 {
+    if n == 0 || n >= buf.len() - 1 {
         return targets;
     }
     let Ok(mounts) = core::str::from_utf8(&buf[..n]) else {
@@ -40,8 +54,26 @@ pub fn detect_disks() -> Vec<DiskEntry> {
             }
         }
     }
+    #[cfg(target_os = "none")]
+    let efi = is_uefi_boot();
     for disk in &all {
-        if busy[disk.disk_id as usize] || !disk.eligible(&all) {
+        if busy[disk.disk_id as usize] {
+            continue;
+        }
+        #[cfg(target_os = "none")]
+        if efi {
+            // The early root resolver currently boots from the first drive.
+            if disk.disk_id == 0 && disk.partition_index.is_none() {
+                if let Ok(dest) = raw(disk).and_then(|d| libvolume::table::installer::inspect(&d)) {
+                    let mut target = disk.clone();
+                    target.efi = Some(dest);
+                    target.blank_header = !dest.alongside;
+                    targets.push(target);
+                }
+            }
+            continue;
+        }
+        if !disk.eligible(&all) {
             continue;
         }
         let mut header = [0u8; 512];
@@ -53,7 +85,50 @@ pub fn detect_disks() -> Vec<DiskEntry> {
         target.upgrade_candidate = target.partition_index.is_some()
             && header[3..11] == *b"EXFAT   "
             && header[100..104] == 0x414E594Fu32.to_le_bytes();
-        targets.push(target);
+        // A zero boot sector alone does not mean that a Linux filesystem,
+        // GPT backup, or other partition metadata is absent.
+        #[cfg(target_os = "none")]
+        if target.blank_header {
+            let Some(parent) = all
+                .iter()
+                .find(|p| p.disk_id == disk.disk_id && p.partition_index.is_none())
+            else {
+                continue;
+            };
+            let Ok(device) = raw(parent) else { continue };
+            let Ok(table) = libvolume::table::Table::load(&device) else {
+                continue;
+            };
+            if table.is_gpt() {
+                continue;
+            }
+            if let Some(index) = disk.partition_index {
+                let Ok(part) = table.part(index) else {
+                    continue;
+                };
+                if part.protected
+                    || part.active
+                    || part.kind != 7
+                    || part.start != disk.start_lba
+                    || part.sectors != disk.size_sectors
+                {
+                    continue;
+                }
+            }
+            let mut probe = [0u8; 4096];
+            if [1, 9, 17, 25, disk.size_sectors - 8]
+                .iter()
+                .any(|&start| {
+                    sys::disk_read(disk.device_id as u32, start, 8, &mut probe) != 8
+                        || probe.iter().any(|&b| b != 0)
+                })
+            {
+                continue;
+            }
+        }
+        if target.blank_header || target.upgrade_candidate {
+            targets.push(target);
+        }
     }
     targets.sort_by_key(|d| (d.disk_id, d.partition_index));
     targets

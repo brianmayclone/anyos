@@ -18,19 +18,18 @@ pub fn mount_uefi_boot() {
     };
     if root.disk_id != 0
         || root.part_type != PartitionType::GptBasicData
-        || root.partition != Some(1)
+        || root.partition.is_none()
     {
         return;
     }
     let devices = blockdev::list_devices();
     let mut candidates = devices
         .iter()
-        .filter(|d| d.disk_id == 0 && d.part_type == PartitionType::GptEsp);
+        .filter(|d| d.disk_id == 0 && d.part_type == PartitionType::GptEsp
+            && d.start_lba.checked_add(d.size_sectors) == Some(root.start_lba));
     let Some(dev) = candidates.next() else { return };
     if candidates.next().is_some()
-        || dev.partition != Some(0)
-        || dev.start_lba != 2048
-        || dev.start_lba.checked_add(dev.size_sectors) != Some(root.start_lba)
+        || dev.partition.is_none()
         || root.start_lba > u32::MAX as u64
     {
         return;

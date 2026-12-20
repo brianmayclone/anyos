@@ -634,12 +634,13 @@ fn update_clock(date_label: &ui::Label, time_label: &ui::Label, shown: &mut [u8;
         let year = u16::from_le_bytes([b[0], b[1]]).max(1) as u32;
         let month = b[2].clamp(1, 12) as u32;
         let day = b[3].clamp(1, 31) as u32;
-        let date = format!(
-            "{}, {} {}",
-            i18n::t(weekday_name(year, month, day)),
-            i18n::t(month_name(month)),
-            day
-        );
+        let weekday=i18n::t(weekday_name(year, month, day));
+        let month=i18n::t(month_name(month));
+        let date=match i18n::lang() {
+            "de"|"gsw"=>format!("{}, {}. {}",weekday,day,month),
+            "fr"|"it"=>format!("{} {} {}",weekday,day,month),
+            _=>format!("{}, {} {}",weekday,month,day),
+        };
         date_label.set_text(&date);
     }
     shown.copy_from_slice(&b[..6]);
