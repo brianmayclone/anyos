@@ -32,6 +32,7 @@ API u32 GetLongPathNameW(const uint16_t *, uint16_t *, u32);
 API int FindNextFileW(u32, void *);
 API int FindClose(u32);
 API int DeleteFileW(const uint16_t *);
+API int ReplaceFileW(const uint16_t *, const uint16_t *, const uint16_t *, u32, const void *, const void *);
 API int MoveFileExW(const uint16_t *, const uint16_t *, u32);
 API u32 CreateFileW(const uint16_t *, u32, u32, void *, u32, u32, u32);
 API int GetFileSizeEx(u32, uint64_t *);
@@ -1725,6 +1726,13 @@ static int file_test(void) {
     u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
     if (h == ~0u || SetFilePointer(h, -1, 0, 2) != ~0u || GetLastError() != 131 ||
         SetFilePointer(h, 0, 0, 1) != 0 || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
+        return 55;
+    if (!GetTempFileNameW(dir, L"WXE", 0, a) ||
+        ReplaceFileW(a, b, 0, 0, 0, a) || GetLastError() != 87 ||
+        ReplaceFileW(a, b, 0, 8, 0, 0) || GetLastError() != 50 ||
+        !ReplaceFileW(a, b, 0, 1, 0, 0) ||
+        CreateFileW(b, 0x80000000, 1, 0, 3, 0, 0) != ~0u || GetLastError() != 2 ||
+        !MoveFileExW(a, b, 0))
         return 55;
     u32 record[592 / 4];
     if (FindFirstFileExW(b, 2, record, 0, 0, 0) != ~0u || GetLastError() != 87 ||

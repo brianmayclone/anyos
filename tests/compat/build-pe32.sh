@@ -61,6 +61,7 @@ EXPORTS
  CreateDirectoryW@8
  RemoveDirectoryW@4
  MoveFileExW@12
+ ReplaceFileW@24
  CreateFileW@28
  GetFileSizeEx@8
  GetFileType@4

@@ -1441,6 +1441,16 @@ int WIN(WriteConsoleW, 20) WriteConsoleW(u32 handle, const u16 *s, u32 n, u32 *w
     return wxe_call(0x210, handle, U(s), n, U(written));
 }
 
+int WIN(ReplaceFileW, 24)
+ReplaceFileW(const u16 *dst, const u16 *src, const u16 *backup, u32 flags,
+             const void *exclude, const void *reserved) {
+    if (exclude || reserved) {
+        SetLastError(87);
+        return 0;
+    }
+    return wxe_call(0x29b, U(dst), U(src), U(backup), flags);
+}
+
 int WIN(MoveFileExW, 12) MoveFileExW(const u16 *from, const u16 *to, u32 flags) {
     return wxe_call(0x2a8, U(from), U(to), flags, 0);
 }
