@@ -79,6 +79,7 @@ int test_raw_window(void);
 int test_section_child(const Unit *);
 void test_section_inheritance(HANDLE);
 #include "windows_session_key.h"
+#include "windows_msvcrt_wgl.h"
 static int publish_once(HANDLE *control, HANDLE value, HANDLE *context) {
   if (!control || !value) return 0;
   *context = value;
@@ -376,6 +377,7 @@ void mainCRTStartup(void) {
     ExitProcess(595);
 
   HANDLE ntlib = LoadLibraryA("ntdll.dll"), crtlib = LoadLibraryA("msvcrt.dll");
+  if (!test_legacy_msvcrt(crtlib)) ExitProcess(2546);
   unsigned short (*upcase)(unsigned short) = GetProcAddress(ntlib, "RtlUpcaseUnicodeChar");
   if (!upcase || upcase(0xfc) != 0xdc || upcase(0xd800) != 0xd800) ExitProcess(109);
   DWORD (*begin)(HANDLE *, DWORD, HANDLE *) = GetProcAddress(ntlib, "RtlRunOnceBeginInitialize");

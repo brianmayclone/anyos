@@ -565,6 +565,15 @@ CRT int wsprintfA(char *dst, const char *fmt, ...) {
         (void)locale;                                                                                       \
         return format(opts, dst, cap, cap, fmt, args, wide, 1);                                             \
     }
+#ifndef _M_IX86
+// Legacy Microsoft snprintf semantics allow an exact fit without a terminator.
+CRT int _vsnprintf(char *dst, size_t cap, const char *fmt, const Arg *args) {
+    return format(1, dst, cap, 0, fmt, args, 0, 0);
+}
+CRT int _vscprintf(const char *fmt, const Arg *args) {
+    return format(0, NULL, 0, 0, fmt, args, 0, 0);
+}
+#endif
 FORMAT(sprintf, char, 0)
 FORMAT(swprintf, u16, 1)
 CRT int __stdio_common_vsnprintf_s(uint64_t opts, char *dst, size_t cap, size_t limit, const char *fmt,

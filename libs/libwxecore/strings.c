@@ -724,12 +724,19 @@ static void swap_items(unsigned char *a, unsigned char *b, size_t width) {
         b[i] = tmp;
     }
 }
-static void sift(unsigned char *p, size_t root, size_t n, size_t width, Compare cmp) {
+typedef int (__cdecl *CompareCtx)(void *, const void *, const void *);
+typedef struct { Compare plain; CompareCtx contextual; void *ctx; } SortOrder;
+
+static int compare_items(SortOrder order, const void *a, const void *b) {
+    return order.plain ? order.plain(a, b) : order.contextual(order.ctx, a, b);
+}
+
+static void sift(unsigned char *p, size_t root, size_t n, size_t width, SortOrder order) {
     while (root < n / 2) {
         size_t child = 2 * root + 1;
-        if (child + 1 < n && cmp(p + child * width, p + (child + 1) * width) < 0)
+        if (child + 1 < n && compare_items(order, p + child * width, p + (child + 1) * width) < 0)
             ++child;
-        if (cmp(p + root * width, p + child * width) >= 0)
+        if (compare_items(order, p + root * width, p + child * width) >= 0)
             break;
         swap_items(p + root * width, p + child * width, width);
         root = child;
@@ -738,23 +745,31 @@ static void sift(unsigned char *p, size_t root, size_t n, size_t width, Compare 
 
 // Bounded stack, including already ordered input or many duplicate keys.
 // All comparisons run in the calling PE using that architecture's C ABI.
-EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
-    if (!cmp || !width || (!base && count) || count > SIZE_MAX / width ||
+static void sort_items(void *base, size_t count, size_t width, SortOrder order) {
+    if ((!order.plain && !order.contextual) || !width || (!base && count) || count > SIZE_MAX / width ||
         (count && (uintptr_t)base > UINTPTR_MAX - (count * width - 1))) {
         *_errno() = 22;
         return;
     }
     unsigned char *p = base;
     for (size_t i = count / 2; i > 0; --i)
-        sift(p, i - 1, count, width, cmp);
+        sift(p, i - 1, count, width, order);
     while (count > 1) {
         --count;
         swap_items(p, p + count * width, width);
-        sift(p, 0, count, width, cmp);
+        sift(p, 0, count, width, order);
     }
 }
 
+EXPORT void qsort(void *base, size_t count, size_t width, Compare cmp) {
+    sort_items(base, count, width, (SortOrder){cmp, NULL, NULL});
+}
+
 #ifndef _M_IX86
+EXPORT void qsort_s(void *base, size_t count, size_t width, CompareCtx cmp, void *ctx) {
+    sort_items(base, count, width, (SortOrder){NULL, cmp, ctx});
+}
+
 IMPORT int GetFileAttributesExW(const Unit *, unsigned, void *);
 
 // Win64 CRT _stat64. WIN32_FILE_ATTRIBUTE_DATA uses DWORD alignment for
