@@ -46,6 +46,7 @@ const SO_ERROR: u64 = 4;
 const SO_REUSEADDR: u64 = 2;
 const SO_SNDBUF: u64 = 7;
 const SO_RCVBUF: u64 = 8;
+const MSG_NOSIGNAL: u64 = 0x4000;
 const SO_PASSCRED: u64 = 16;
 const SO_PEERCRED: u64 = 17;
 const SO_RCVTIMEO: u64 = 20;
@@ -738,7 +739,7 @@ pub(super) fn linux_sendto(
         }
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => linux_err(EOPNOTSUPP),
         LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
-        LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
+        LinuxSocketState::UnixPair { tx, packet, .. } => pair_send(tx, packet, buf_ptr, len, fd_nonblock(fd), flags),
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_write_flags(fd, buf_ptr, len, flags)
         }
@@ -1264,6 +1265,12 @@ fn pair_read_bounded(rx: u32, ptr: u64, n: usize, nonblock: bool, info: &mut Opt
 }
 
 pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bool) -> u64 {
+    pair_send(tx, packet, ptr, len, nonblock, 0)
+}
+
+fn pair_send(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bool, flags: u64) -> u64 {
+    let nonblock = nonblock || flags & 0x40 != 0;
+    let nosignal = packet || flags & MSG_NOSIGNAL != 0;
     let info = if packet {
         anon_pipe::PacketInfo {
             rights: None,
@@ -1275,7 +1282,7 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
     } else { anon_pipe::PacketInfo::default() };
     if packet && len > anon_pipe::UNIX_PACKET_MAX as u64 { return linux_err(90); } // EMSGSIZE
     if len == 0 {
-        if packet && anon_pipe::write_with_info(tx, &[], nonblock, true, info) == u32::MAX {
+        if packet && anon_pipe::write_with_info(tx, &[], nonblock, true, info, nosignal) == u32::MAX {
             return linux_err(32);
         }
         return 0;
@@ -1292,7 +1299,7 @@ pub(super) fn pair_write(tx: u32, packet: bool, ptr: u64, len: u64, nonblock: bo
     let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, n) else {
         return linux_err(EFAULT);
     };
-    match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info) {
+    match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info, nosignal) {
         anon_pipe::INTERRUPTED => linux_err(EINTR),
         u32::MAX => linux_err(32), // EPIPE
         0 => linux_err(EAGAIN),
@@ -1633,7 +1640,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
     match entry.state {
         LinuxSocketState::Echo { .. } => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::Route(_) => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
-        LinuxSocketState::UnixPair { tx, packet, .. } => pair_write(tx, packet, buf_ptr, len, fd_nonblock(fd)),
+        LinuxSocketState::UnixPair { tx, packet, .. } => pair_send(tx, packet, buf_ptr, len, fd_nonblock(fd), flags),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;

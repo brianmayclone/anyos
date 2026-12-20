@@ -167,7 +167,7 @@ pub(super) fn send(
     let (pid, uid, gid) = scheduler::linux_socket_credentials(claim).ok_or(EPERM)?;
     let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights };
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
-    match anon_pipe::write_with_info(tx, &data, nonblock, true, info) {
+    match anon_pipe::write_with_info(tx, &data, nonblock, true, info, packet || flags & MSG_NOSIGNAL != 0) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
         anon_pipe::INTERRUPTED => Err(EINTR),
         u32::MAX => Err(32),
@@ -327,7 +327,7 @@ pub(super) fn share_buffer(tx: u32, len: u64) -> Result<u64, i32> {
         return Err(24);
     };
     let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: Some(rights) };
-    let sent = anon_pipe::write_with_info(tx, &[0], true, true, info);
+    let sent = anon_pipe::write_with_info(tx, &[0], true, true, info, false);
     if sent == 1 {
         return Ok(fd as u64);
     }

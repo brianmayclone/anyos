@@ -49,6 +49,7 @@ def _build_disk(root, disk, args, prepare, shared=False):
                           ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
                           ("linux_clone_detached", "checkdetached"),
                           ("linux_seqpacket", "checkseq"),
+                          ("linux_nosignal", "checknosignal"), ("linux_adopt", "checkadopt"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
                           ("linux_proc_exe", "exetest"), ("linux_execveat", "execat"),
                           ("linux_seccomp_tsync", "tsync"), ("linux_devices", "devtest")]:
@@ -368,6 +369,10 @@ def main():
                   "LXE legacy detached thread test failed")
             check(b"large seqpacket and packet pipe checks passed" in guest.command("lxe run /opt/checkseq"),
                   "LXE packet size or descriptor transfer failed")
+            check(b"Unix MSG_NOSIGNAL passed" in guest.command("lxe run /opt/checknosignal"),
+                  "Unix socket SIGPIPE delivery failed")
+            check(b"Linux launcher adoption passed" in guest.command("lxe run /opt/checkadopt"),
+                  "Linux launcher child adoption failed")
             check(b"LXE_OPATH_OK" in guest.command("lxe run /opt/opath"), "O_PATH descriptor test failed")
             check(b"LXE_MAPS_OK" in guest.command("lxe run /opt/maptest"), "Linux process maps test failed")
             check(b"LXE_PROC_EXE_OK" in guest.command("lxe run /opt/exetest"), "procfs executable test failed")

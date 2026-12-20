@@ -601,7 +601,7 @@ pub fn write(pipe_id: u32, data: &[u8]) -> u32 {
 
 /// A nonblocking write returns the accepted byte count, zero when full.
 pub fn write_with_mode(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool) -> u32 {
-    write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default())
+    write_with_info(pipe_id, data, nonblock, interruptible, PacketInfo::default(), false)
 }
 
 /// Avoid reference cycles through unread SCM_RIGHTS. Check and publish
@@ -644,7 +644,7 @@ fn can_queue_rights(pipes: &[Option<AnonPipe>], source: u32, info: &PacketInfo) 
     true
 }
 
-pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool, mut info: PacketInfo) -> u32 {
+pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool, mut info: PacketInfo, nosignal: bool) -> u32 {
     let mut written = 0usize;
 
     loop {
@@ -663,7 +663,8 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
 
             if pipe.shutdown { return u32::MAX; }
             if pipe.read_refs == 0 {
-                // No readers — send SIGPIPE to current thread, return EPIPE
+                // MSG_NOSIGNAL only affects this write, never the signal disposition.
+                if nosignal { return u32::MAX; }
                 let tid = crate::task::scheduler::current_tid();
                 crate::task::scheduler::send_signal_to_thread(tid, crate::ipc::signal::SIGPIPE);
                 return u32::MAX;

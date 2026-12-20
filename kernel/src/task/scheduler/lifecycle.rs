@@ -261,6 +261,25 @@ impl super::Scheduler {
             && !adopter.linux_retire_requested).then_some(adopter.tid)
     }
 
+    /// Reparent distinct Linux processes, never threads sharing the dying
+    /// address space. The native supervisor and namespace init stay boundaries.
+    fn adopt_linux_processes(&mut self, parent: usize, adopter: Option<u32>) {
+        let Some(new_parent) = adopter else { return };
+        let tid = self.threads[parent].tid;
+        let old_pd = self.threads[parent].page_directory;
+        for child in &mut self.threads {
+            if child.parent_tid == tid && child.page_directory != old_pd
+                && child.abi.is_linux() && !child.pd_shared
+                && !child.linux_retire_requested && child.state != ThreadState::Terminated
+            {
+                child.parent_tid = new_parent;
+                if child.exit_waiter_tid == Some(tid) {
+                    child.exit_waiter_tid = None;
+                }
+            }
+        }
+    }
+
     /// A retiring sibling keeps its address space alive for the reaper,
     /// but ownership of teardown has already transferred to the winner.
     fn owned_pd(&self, idx: usize) -> Option<PhysAddr> {
@@ -525,21 +544,7 @@ pub fn exit_current(mut code: u32) {
             }
             killed_children = Default::default();
         } else {
-            // Linux double-fork helpers must survive a normal intermediate
-            // exit. Adopt distinct child processes under the nearest live
-            // Linux parent. The outer LXE supervisor remains the lifetime
-            // boundary, and explicit termination still follows the cascade.
-            if let Some(parent_tid) = adopter {
-                let old_pd = exiting.page_directory;
-                for child in &mut sched.threads {
-                    if child.parent_tid == current_tid && child.page_directory != old_pd
-                        && child.abi.is_linux()
-                        && !child.pd_shared && child.state != ThreadState::Terminated
-                    {
-                        child.parent_tid = parent_tid;
-                    }
-                }
-            }
+            sched.adopt_linux_processes(idx, adopter);
             killed_children = sched.terminate_children(idx, tick);
         }
         killed_children.kicks |= signal_kicks;
@@ -973,7 +978,10 @@ fn kill_target(tid: u32, child_exit: Option<u32>) -> u32 {
         // A Linux SIGKILL can also terminate a notifying parent. Keep
         // explicit termination by the native supervisor a full cascade.
         let signal_kicks = if sched.current_idx(cpu_id).is_some_and(|i| sched.threads[i].abi.is_linux()) {
-            sched.linux_parent_death(target_idx, sched.linux_adopter(target_idx))
+            let adopter = sched.linux_adopter(target_idx);
+            let kicks = sched.linux_parent_death(target_idx, adopter);
+            sched.adopt_linux_processes(target_idx, adopter);
+            kicks
         } else {
             0
         };
