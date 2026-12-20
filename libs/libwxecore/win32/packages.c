@@ -924,7 +924,7 @@ static void *const *methods(u32 kind) {
     static void *const version[] = {INSPECT, device_family, family_version};
     static void *const uri_factory[] = {INSPECT, create_uri, unsupported4};
     static void *const uri[] = {INSPECT, uri_absolute, uri_absolute, uri_empty, uri_extension,
-                                uri_empty, uri_empty, uri_empty, uri_path, uri_empty, unavailable,
+                                uri_fragment, uri_host, uri_empty, uri_path, uri_query, unavailable,
                                 uri_raw, uri_scheme, uri_empty, uri_port, uri_suspicious,
                                 uri_equal, unsupported3};
     static void *const stage_factory[] = {INSPECT, create_stage};

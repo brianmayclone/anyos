@@ -244,6 +244,38 @@ static __declspec(noinline) int test_winrt(void) {
             (*(Version **)factory)[15](factory,&contract,65535,0,&yes) || yes ||
             (*(Release **)factory)[2](factory)) return 3461;
     }
+    {
+#define URI_TEXT(x) {1, sizeof(L##x)/2 - 1, {0, 0}, L##x}
+        static const unsigned uri_factory[] = {0x44a9796f,0x4fdf723e,0x3e0318a2,0x84c0b075};
+        Header name = URI_TEXT("Windows.Foundation.Uri");
+        Header web = URI_TEXT("HTTPS://Example.org:8443/docs/a b.html?key=one#two");
+        Header bad = URI_TEXT("https://example.org:65536/");
+        Header empty = URI_TEXT("https:///page");
+#undef URI_TEXT
+        typedef unsigned (*Create)(void *,Header *,void **);
+        typedef unsigned (*Field)(void *,void **);
+        typedef unsigned (*Port)(void *,int *);
+        void *uri, *string;
+        int port;
+        if (RoGetActivationFactory(&name,uri_factory,&factory) ||
+            (*(Create **)factory)[6](factory,&bad,&uri) != 0x80070057 || uri ||
+            (*(Create **)factory)[6](factory,&empty,&uri) != 0x80070057 || uri ||
+            (*(Create **)factory)[6](factory,&web,&uri) || (*(Release **)factory)[2](factory) ||
+            (*(Port **)uri)[19](uri,&port) || port != 8443) return 3480;
+        static const struct { unsigned slot; const Unit *expected; } fields[] = {
+            {6,L"https://example.org:8443/docs/a%20b.html?key=one#two"},
+            {9,L".html"},{10,L"#two"},{11,L"example.org"},{13,L"/docs/a%20b.html"},
+            {14,L"?key=one"},{16,L"HTTPS://Example.org:8443/docs/a b.html?key=one#two"},{17,L"https"}
+        };
+        for (unsigned i = 0; i < sizeof fields/sizeof *fields; ++i) {
+            if ((*(Field **)uri)[fields[i].slot](uri,&string)) return 3481;
+            const Unit *text = WindowsGetStringRawBuffer(string,&n);
+            for (unsigned j = 0; j < n; ++j)
+                if (!fields[i].expected[j] || text[j] != fields[i].expected[j]) return 3482;
+            if (fields[i].expected[n] || WindowsDeleteString(string)) return 3483;
+        }
+        if ((*(Release **)uri)[2](uri)) return 3484;
+    }
     Header desktop = {1, 36, {0, 0}, L"Windows.System.Profile.AnalyticsInfo"};
     static const unsigned profile_id[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
     typedef unsigned (*Property)(void *, void **);
