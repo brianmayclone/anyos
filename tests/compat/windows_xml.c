@@ -856,6 +856,26 @@ static int schema_test(Dom *doc) {
         !validation_is(doc, 1) || !parse_is(doc, L"<amount xmlns='urn:example'>4294967305</amount>", 1) ||
         !validation_is(doc, 1))
         return 124;
+    if (!parse_is(doc,
+                  L"<xs:schema xmlns:xs='http://www.w3.org/2001/XMLSchema' xmlns:t='urn:example' "
+                  L"targetNamespace='urn:example'><xs:simpleType name='code'>"
+                  L"<xs:restriction base='xs:string'><xs:pattern value='[^|]{3,8}'/>"
+                  L"</xs:restriction></xs:simpleType><xs:simpleType name='pin'>"
+                  L"<xs:restriction base='t:code'><xs:pattern value='(A|BC)[0-9]+|Z\\*.*'/>"
+                  L"</xs:restriction></xs:simpleType><xs:element name='item'><xs:complexType>"
+                  L"<xs:simpleContent><xs:extension base='t:pin'>"
+                  L"<xs:attribute name='ok' type='xs:boolean' use='required'/>"
+                  L"</xs:extension></xs:simpleContent></xs:complexType></xs:element></xs:schema>", 1) ||
+        SLOT(cache, 7, W *, Value)(cache, uri, src))
+        return 125;
+    if (!parse_is(doc, L"<item xmlns='urn:example' ok='true'>BC1</item>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<item xmlns='urn:example' ok='0'>Z*x</item>", 1) ||
+        !validation_is(doc, 0) || !parse_is(doc, L"<item xmlns='urn:example' ok='1'>A1</item>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<item xmlns='urn:example' ok='1'>Z*|</item>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<item xmlns='urn:example' ok='1'>BCX</item>", 1) ||
+        !validation_is(doc, 1) || !parse_is(doc, L"<item xmlns='urn:example'>BC1</item>", 1) ||
+        !validation_is(doc, 1))
+        return 126;
     // A caller can use an empty collection key for a schema that declares
     // a target namespace. Instance matching must still use that namespace.
     W *empty = SysAllocString(L"");

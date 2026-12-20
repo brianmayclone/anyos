@@ -341,7 +341,9 @@ static int xs_blank(u16 c) {
 
 // Evaluate a branch in two passes: determine its fixed width first, then
 // assign the remaining characters to at most one wildcard. No backtracking.
-static u32 xs_branch(XmlSlice p, XmlSlice value) {
+static u32 xs_branch(Validation *vctx, XmlSlice p, XmlSlice value) {
+    if (p.len > vctx->budget) return UNSUPPORTED;
+    vctx->budget -= p.len;
     u32 width = 0;
     for (u32 pass = 0; pass < 2; ++pass) {
         u32 at = 0;
@@ -359,7 +361,7 @@ static u32 xs_branch(XmlSlice p, XmlSlice value) {
                 while (k < p.len && p.p[k] != ']') {
                     if (p.p[k] == '[')
                         return UNSUPPORTED;
-                    if (p.p[k] == '\\' && (++k == p.len || p.p[k] != 's'))
+                    if (p.p[k] == '\\' && (++k == p.len || (p.p[k] != 's' && xml_name_start(p.p[k]))))
                         return UNSUPPORTED;
                     ++k;
                 }
@@ -374,24 +376,38 @@ static u32 xs_branch(XmlSlice p, XmlSlice value) {
                        c == '{' || c == '}')
                 return UNSUPPORTED;
             u32 end = k - 1, count = 1;
-            if (dot && k < p.len && p.p[k] == '*') {
-                if (star++)
-                    return UNSUPPORTED;
-                ++k;
-                count = pass ? value.len - width : 0;
+            u32 upper = 1;
+            if (k < p.len && (p.p[k] == '*' || p.p[k] == '+')) {
+                count = p.p[k++] == '+';
+                upper = UINT32_MAX;
             } else if (k < p.len && p.p[k] == '{') {
                 u32 first = ++k;
-                while (k < p.len && p.p[k] != '}')
-                    ++k;
+                while (k < p.len && p.p[k] != '}' && p.p[k] != ',') ++k;
                 if (k == p.len || !xs_number((XmlSlice){p.p + first, k - first}, &count) || count > 4096)
                     return UNSUPPORTED;
+                upper = count;
+                if (p.p[k] == ',') {
+                    first = ++k;
+                    while (k < p.len && p.p[k] != '}') ++k;
+                    if (k == p.len || !xs_number((XmlSlice){p.p + first, k - first}, &upper) ||
+                        upper < count || upper > 4096)
+                        return UNSUPPORTED;
+                }
                 ++k;
+            }
+            if (upper != count) {
+                if (star++) return UNSUPPORTED;
+                if (pass) {
+                    count += value.len - width;
+                    if (count > upper) return 1;
+                }
             }
             if (!pass) {
                 width += count;
                 continue;
             }
             while (count--) {
+                if (!vctx->budget--) return UNSUPPORTED;
                 u16 v = value.p[at++];
                 if (!range) {
                     if (dot ? (v == 10 || v == 13) : v != c)
@@ -400,14 +416,16 @@ static u32 xs_branch(XmlSlice p, XmlSlice value) {
                 }
                 int match = 0;
                 for (u32 i = start; i < end;) {
+                    if (!vctx->budget--) return UNSUPPORTED;
                     u16 lo = p.p[i++], hi = lo;
                     if (lo == '\\') {
-                        ++i;
-                        match |= xs_blank(v);
+                        u16 escaped = p.p[i++];
+                        match |= escaped == 's' ? xs_blank(v) : v == escaped;
                         continue;
                     }
                     if (i + 1 < end && p.p[i] == '-') {
                         hi = p.p[i + 1];
+                        if (hi < lo || hi == '\\') return UNSUPPORTED;
                         i += 2;
                     }
                     match |= lo <= v && v <= hi;
@@ -422,24 +440,68 @@ static u32 xs_branch(XmlSlice p, XmlSlice value) {
     return 0;
 }
 
-static u32 xs_pattern(XmlSlice p, XmlSlice value) {
-    if (p.len > 4096)
-        return UNSUPPORTED;
-    int match = 0;
-    u32 start = 0;
+// Split only outside character classes and escaped literals. Expand a
+// single level of grouped alternatives without input-dependent backtracking.
+static u32 xs_pattern(Validation *v, XmlSlice p, XmlSlice value) {
+    if (p.len > 4096) return UNSUPPORTED;
+    u32 start = 0, open = 0, close = 0;
+    int match = 0, range = 0;
     for (u32 i = 0; i <= p.len; ++i) {
-        if (i < p.len && p.p[i] != '|')
-            continue;
-        XmlSlice branch = {p.p + start, i - start};
-        if (branch.len >= 2 && branch.p[0] == '(' && branch.p[branch.len - 1] == ')') {
-            ++branch.p;
-            branch.len -= 2;
+        if (i < p.len) {
+            u16 c = p.p[i];
+            if (c == '\\') {
+                if (++i == p.len) return INVALID;
+                continue;
+            }
+            if (range) {
+                if (c == ']') range = 0;
+                continue;
+            }
+            if (c == '[') { range = 1; continue; }
+            if (c == '(') {
+                if (open) return UNSUPPORTED;
+                open = i + 1;
+                continue;
+            }
+            if (c == ')') {
+                if (!open || close) return INVALID;
+                close = i;
+                if (i + 1 < p.len) {
+                    c = p.p[i + 1];
+                    if (c == '+' || c == '*' || c == '?' || c == '{') return UNSUPPORTED;
+                }
+                continue;
+            }
+            if (c != '|' || (open && !close)) continue;
         }
-        u32 hr = xs_branch(branch, value);
-        if (hr > 1)
-            return hr;
-        match |= !hr;
+        if (range || (open && !close)) return INVALID;
+        if (!open) {
+            u32 hr = xs_branch(v, (XmlSlice){p.p + start, i - start}, value);
+            if (hr > 1) return hr;
+            match |= !hr;
+        } else {
+            u16 *buf = malloc((i - start) * sizeof(u16));
+            if (!buf) return OOM;
+            u32 alt = open;
+            for (u32 j = open; j <= close; ++j) {
+                u16 ch = p.p[j];
+                if (ch == '\\') { ++j; continue; }
+                if (range) { if (ch == ']') range = 0; continue; }
+                if (ch == '[') { range = 1; continue; }
+                if (j != close && ch != '|') continue;
+                u32 len = 0;
+                for (u32 k = start; k < open - 1; ++k) buf[len++] = p.p[k];
+                for (u32 k = alt; k < j; ++k) buf[len++] = p.p[k];
+                for (u32 k = close + 1; k < i; ++k) buf[len++] = p.p[k];
+                u32 hr = xs_branch(v, (XmlSlice){buf, len}, value);
+                if (hr > 1) { free(buf); return hr; }
+                match |= !hr;
+                alt = j + 1;
+            }
+            free(buf);
+        }
         start = i + 1;
+        open = close = 0;
     }
     return !match;
 }
@@ -468,15 +530,33 @@ static u32 xs_builtin(XmlSlice type, XmlSlice value) {
 
 static u32 xs_element(Validation *v, u32 decl, u32 i, u32 depth);
 
-static u32 xs_simple(Validation *v, u32 type, XmlSlice value) {
+static u32 xs_simple(Validation *v, u32 type, XmlSlice value, u32 depth);
+
+static u32 xs_base(Validation *v, u32 decl, XmlSlice value, u32 depth) {
+    const XmlNode *n = v->xsd;
+    XmlSlice name = xs_attr(n, decl, L"base"), prefix;
+    if (!split_name(&name, &prefix)) return INVALID;
+    if (namespace_matches(n, decl, prefix, XS_URI))
+        return xs_builtin(name, value);
+    if (!namespace_matches(n, decl, prefix, v->uri)) return UNSUPPORTED;
+    for (u32 d = xs_next(n, n[v->root].first); d; d = xs_next(n, n[d].next)) {
+        if (!v->budget--) return UNSUPPORTED;
+        if (XS_TAG(n, d, "simpleType") && xml_equal(xs_attr(n, d, L"name"), name))
+            return xs_simple(v, d, value, depth + 1);
+    }
+    return INVALID;
+}
+
+static u32 xs_simple(Validation *v, u32 type, XmlSlice value, u32 depth) {
+    if (depth > 64) return UNSUPPORTED;
     const XmlNode *n = v->xsd;
     u32 restriction = xs_next(n, n[type].first);
     if (!restriction || !XS_TAG(n, restriction, "restriction") || xs_next(n, n[restriction].next))
         return UNSUPPORTED;
     XmlSlice base = xs_attr(n, restriction, L"base"), prefix;
-    if (!split_name(&base, &prefix) || !namespace_matches(n, restriction, prefix, XS_URI))
-        return UNSUPPORTED;
-    if (xml_equal(base, XS_LITERAL("unsignedInt"))) {
+    if (!split_name(&base, &prefix)) return INVALID;
+    if (namespace_matches(n, restriction, prefix, XS_URI) &&
+        xml_equal(base, XS_LITERAL("unsignedInt"))) {
         u32 low = 0, high = UINT32_MAX, number;
         for (u32 r = xs_next(n, n[restriction].first); r; r = xs_next(n, n[r].next)) {
             if (!v->budget--) return UNSUPPORTED;
@@ -494,7 +574,8 @@ static u32 xs_simple(Validation *v, u32 type, XmlSlice value) {
         if (negative || (value.len && value.p[0] == '+')) { ++value.p; --value.len; }
         return !xs_number(value, &number) || (negative && number) || number < low || number > high;
     }
-    if (!xml_equal(base, XS_LITERAL("string"))) return UNSUPPORTED;
+    u32 inherited = xs_base(v, restriction, value, depth);
+    if (inherited) return inherited;
     int enumerated = 0, match = 0, pattern = 0;
     u32 len = 0;
     for (u32 i = 0; i < value.len; ++i)
@@ -509,7 +590,7 @@ static u32 xs_simple(Validation *v, u32 type, XmlSlice value) {
         } else if (XS_TAG(n, r, "pattern")) {
             if (pattern++)
                 return UNSUPPORTED;
-            u32 hr = xs_pattern(constraint, value);
+            u32 hr = xs_pattern(v, constraint, value);
             if (hr)
                 return hr;
         } else {
@@ -622,16 +703,32 @@ static u32 xs_complex(Validation *v, u32 type, u32 i, u32 depth) {
     const XmlNode *x = v->xml, *n = v->xsd;
     if (x[i].type != XML_ELEMENT)
         return 1;
+    u32 content = xs_next(n, n[type].first);
+    int simple = content && XS_TAG(n, content, "simpleContent");
+    XmlSlice text = {0};
     u32 attributes = 0, children = 0;
     for (u32 a = 1; a <= x[i].attributes; ++a)
         attributes += !xs_xmlns(x[i+a].name);
     for (u32 c = x[i].first; c; c = x[c].next) {
         if (x[c].type == XML_ELEMENT)
             ++children;
-        if (x[c].type == XML_TEXT || x[c].type == XML_CDATA)
+        if (simple && (x[c].type == XML_TEXT || x[c].type == XML_CDATA)) {
+            if (text.p) return UNSUPPORTED;
+            text = x[c].value;
+        } else if (x[c].type == XML_TEXT || x[c].type == XML_CDATA)
             for (u32 j = 0; j < x[c].value.len; ++j)
                 if (!xs_blank(x[c].value.p[j]))
                     return 1;
+    }
+    if (simple) {
+        if (children) return 1;
+        u32 ext = xs_next(n, n[content].first);
+        if (!ext || !XS_TAG(n, ext, "extension") || xs_next(n, n[ext].next) ||
+            xs_next(n, n[content].next) || !xs_fields(n, ext, "base"))
+            return UNSUPPORTED;
+        u32 hr = xs_base(v, ext, text, depth);
+        if (hr) return hr;
+        type = ext;
     }
     XmlSlice element_uri = {0}, attribute_uri = {0};
     if (xml_equal(xs_attr(n, v->root, L"elementFormDefault"), XS_LITERAL("qualified")))
@@ -753,7 +850,7 @@ static u32 xs_element(Validation *v, u32 decl, u32 i, u32 depth) {
     }
     if (!type)
         return xs_builtin(name, value);
-    return XS_TAG(n, type, "simpleType") ? xs_simple(v, type, value) : (u32)UNSUPPORTED;
+    return XS_TAG(n, type, "simpleType") ? xs_simple(v, type, value, depth) : (u32)UNSUPPORTED;
 }
 
 static u32 xs_validate(Object *cache, XmlTree *tree) {
