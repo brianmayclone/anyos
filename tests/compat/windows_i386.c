@@ -681,6 +681,8 @@ static int winrt_test(void) {
     return 1;
 }
 
+#include "windows_station.h"
+
 static int test_random(void) {
     typedef unsigned char(__stdcall *Random)(void *, u32);
     u32 prov = LoadLibraryExA("api-ms-win-security-systemfunctions-l1-1-0", 0, 0x800);
@@ -1835,6 +1837,7 @@ int mainCRTStartup(void) {
     if (ProcessIdToSessionId(0, &session) || session != ~0u || ProcessIdToSessionId(teb[8], 0) ||
         !ProcessIdToSessionId(teb[8], &session) || session != ((u32 *)teb[12])[0x1d4 / 4])
         return 2;
+    if (!test_station(session)) return 2;
     if (((u32 *)teb[12])[2] != loaded || !*GetCommandLineA())
         return 3;
     int wow = 0;
