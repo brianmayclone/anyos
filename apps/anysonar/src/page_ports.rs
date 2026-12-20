@@ -41,7 +41,14 @@ pub fn start(app: &mut App) {
         }
     }
     app.port_scroll = 0;
-    match ports::start(&mut app.ports_pool, &target, tcp, udp, options) {
+    let configured = crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire));
+    let literal = crate::address::Target::parse(&target).ok().map(|target| target.ip);
+    let family = if app.drive_port_target.is_some() && literal == app.drive_port_target {
+        crate::address::Family::Auto
+    } else {
+        configured
+    };
+    match ports::start(&mut app.ports_pool, &target, tcp, udp, options, family) {
         Ok(_) => crate::book::record(crate::book::K_PORTS, &target),
         Err(e) => app.toast(&e),
     }

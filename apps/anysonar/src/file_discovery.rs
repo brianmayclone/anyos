@@ -171,7 +171,7 @@ fn b64(b: &[u8]) -> String {
     }
     s
 }
-pub fn list(source: &str, user: &str, password: &[u8]) -> Result<Vec<String>, String> {
+pub fn list(source: &str, user: &str, password: &[u8]) -> Result<(Vec<String>, core::net::IpAddr), String> {
     if source.chars().any(|c| c.is_control())
         || user.chars().any(|c| c.is_control())
         || password.iter().any(|b| *b == 0 || *b == 10 || *b == 13)
@@ -256,7 +256,7 @@ pub fn list(source: &str, user: &str, password: &[u8]) -> Result<Vec<String>, St
                 }
             }
         }
-        return Ok(out);
+        return Ok((out, s.ip()));
     }
     let path = decode_ftp_path(&path)?;
     let tls = scheme != "ftp";
@@ -328,13 +328,14 @@ pub fn list(source: &str, user: &str, password: &[u8]) -> Result<Vec<String>, St
     }
     let _ = command(&mut s, "QUIT\r\n");
     let text = core::str::from_utf8(&bytes).map_err(|_| "FTP-Liste nicht UTF-8")?;
-    Ok(text
+    let rows = text
         .lines()
         .take(1024)
         .filter_map(|line| line.split_once(' '))
         .filter(|(facts, _)| !facts.contains("type=cdir;") && !facts.contains("type=pdir;"))
         .map(|(_, name)| String::from(name))
-        .collect())
+        .collect();
+    Ok((rows, s.ip()))
 }
 fn read_http(s:&mut Stream)->Result<Vec<u8>,String>{
  let mut bytes=Vec::new();let mut buf=[0;4096];
