@@ -2848,6 +2848,7 @@ user32.dll!WxeLookupClassW=wxe-ui:class:lookup-w
 user32.dll!WxeGpuFill=anyui:gpu:fill
 user32.dll!WxeVirglOpen=anyui:gpu:virgl
 user32.dll!WxeVenusCaps=anyui:gpu:venus-caps
+user32.dll!WxeVenusInstance=anyui:gpu:venus-instance
 user32.dll!WxeVenusOpen=anyui:gpu:venus-open
 user32.dll!WxeVenusInstanceVersion=anyui:gpu:venus-version
 user32.dll!WxeVenusDevices=anyui:gpu:venus-devices

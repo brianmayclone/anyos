@@ -343,6 +343,22 @@ the duplicate. The test closes that handle before submitting a GPU fill
 through the receiving device and checking all 8,388,608 words through the
 exporter's mapping. It also checks size, handle type and closed handles.
 
+Run `wxe run c:/game/instances.exe` to repeat the exchange across two
+simultaneously live Vulkan instances. The second renderer imports the
+exported allocation through a process-local handle. The first queue must
+remain usable after destroying the second instance.
+
+The optional provider uses `WxeVenusInstance(a, b, c, renderer, operation)`.
+Operation 0 creates a renderer with its own host Venus context and returns
+a nonzero token. Operation 1 destroys that renderer. Operations 2 through 6
+accept the first three arguments of Map, Control, Memory, Export and Import,
+respectively. Pass zero for unused arguments. The kernel checks the renderer
+against the calling address space. A process can own four simultaneous
+renderer tokens. They share the process aperture and resource limits.
+Command buffers remain private to their renderer. Only exported memory can
+be attached to another renderer via a valid local handle. Process exit
+retires the remaining mappings and any live contexts.
+
 `WxeVenusExport(memory, bytes, mapped)` creates a process-local,
 non-inheritable memory handle. `WxeVenusImport(handle, bytes, address)`
 returns its resource ID and writes the original user address, or a null

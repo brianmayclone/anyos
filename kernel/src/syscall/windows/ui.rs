@@ -1872,6 +1872,26 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
     }
+    // Keep legacy callers on the original per-process context. New clients
+    // use an independently owned context for each simultaneous VkInstance.
+    let (nr, instance) = if nr == VENUS_INSTANCE {
+        let slot = regs.r9 as u32;
+        let op = match (stack_arg(regs, 5).map(|v| v as u32), slot) {
+            (Some(0), 0) | (Some(1), 1..) => {
+                return crate::drivers::gpu::with_gpu(|g| g.venus_instance(slot)).unwrap_or(0) as u64;
+            }
+            (_, 0) => return 0,
+            (Some(2), _) => VENUS_MAP,
+            (Some(3), _) => VENUS_CONTROL,
+            (Some(4), _) => VENUS_MEMORY,
+            (Some(5), _) => VENUS_EXPORT,
+            (Some(6), _) => VENUS_IMPORT,
+            _ => return 0,
+        };
+        (op, slot)
+    } else {
+        (nr, 0)
+    };
     if nr == VENUS_SEMAPHORE {
         return handles::duplicate_binary_semaphore(regs.r10);
     }
@@ -1881,7 +1901,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             return 0;
         }
         let Some((address, resource)) =
-            crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes as u32, memory, Some(regs.r8 != 0))).flatten()
+            crate::drivers::gpu::with_gpu(|g| g.venus_map(instance, bytes as u32, memory, Some(regs.r8 != 0))).flatten()
         else {
             return 0;
         };
@@ -1893,7 +1913,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         else {
             return 0;
         };
-        if bytes != regs.rdx || !helpers::copy_to_user_bytes(regs.r8, &address.to_le_bytes(), 8) {
+        if bytes != regs.rdx || !helpers::is_user_range_writable(regs.r8, 8)
+            || (instance != 0 && crate::drivers::gpu::with_gpu(|g| g.venus_attach(instance, resource)) != Some(true))
+            || !helpers::copy_to_user_bytes(regs.r8, &address.to_le_bytes(), 8) {
             return 0;
         }
         return resource as u64;
@@ -1910,7 +1932,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         if !helpers::is_user_range_writable(regs.rdx, 4) {
             return 0;
         }
-        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(bytes, memory, None)).flatten() {
+        if let Some((addr, id)) = crate::drivers::gpu::with_gpu(|g| g.venus_map(instance, bytes, memory, None)).flatten() {
             if helpers::copy_to_user_bytes(regs.rdx, &id.to_le_bytes(), 4) {
                 return addr;
             }
@@ -1929,7 +1951,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         for (slot, word) in words.iter_mut().zip(data.chunks_exact(4)) {
             *slot = u32::from_le_bytes(word.try_into().unwrap());
         }
-        return (crate::drivers::gpu::with_gpu(|g| g.venus_control(&words[..len / 4]))
+        return (crate::drivers::gpu::with_gpu(|g| g.venus_control(instance, &words[..len / 4]))
             == Some(true)) as u64;
     }
     if nr == VENUS_TEST_QUEUE {

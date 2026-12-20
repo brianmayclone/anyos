@@ -142,7 +142,8 @@ void mainCRTStartup(void) {
     logcode("PROBE Idle ", r);
     if (r)
         ExitProcess(25);
-#define VK(fn) ((PFN_vk##fn)get(instance, "vk" #fn))
+    VkInstance dispatch = instance;
+#define VK(fn) ((PFN_vk##fn)get(dispatch, "vk" #fn))
 #define CHECK(fn, ...)                                                                             \
     do {                                                                                           \
         r = VK(fn)(__VA_ARGS__);                                                                   \
@@ -256,7 +257,29 @@ void mainCRTStartup(void) {
     VkDevice first = dev;
     VkDeviceMemory source_mem = memory;
     VkBuffer source_buffer = buf;
+#ifdef TEST_MULTIPLE_INSTANCES
+    VkInstance other = NULL;
+    r = create(&ci, NULL, &other);
+    logcode("PROBE second instance ", r);
+    if (r || !other || other == instance)
+        ExitProcess(64);
+    VkPhysicalDevice second[8];
+    count = ARRAYSIZE(second);
+    r = ((PFN_vkEnumeratePhysicalDevices)get(other, "vkEnumeratePhysicalDevices"))(
+        other, &count, second);
+    logcode("PROBE second enumeration ", r);
+    if (r || !count)
+        ExitProcess(65);
+    static VkPhysicalDeviceProperties found;
+    ((PFN_vkGetPhysicalDeviceProperties)get(other, "vkGetPhysicalDeviceProperties"))(
+        second[0], &found);
+    if (found.vendorID != p.vendorID || found.deviceID != p.deviceID)
+        ExitProcess(66);
+    dispatch = other;
+    CHECK(CreateDevice, second[0], &dci, NULL, &dev);
+#else
     CHECK(CreateDevice, list[0], &dci, NULL, &dev);
+#endif
     VK(GetDeviceQueue)(dev, i, 0, &q);
     sc.pNext = NULL;
     CHECK(CreateSemaphore, dev, &sc, NULL, &b);
@@ -268,9 +291,12 @@ void mainCRTStartup(void) {
     CHECK(ImportSemaphoreWin32HandleKHR, dev, &is);
     if (!CloseHandle(sem))
         ExitProcess(40);
+    VkInstance receiving = dispatch;
+    dispatch = instance;
     VkSubmitInfo first_signal = {
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = 1, .pSignalSemaphores = &a};
     CHECK(QueueSubmit, export_queue, 1, &first_signal, VK_NULL_HANDLE);
+    dispatch = receiving;
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo receiver = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                              .waitSemaphoreCount = 1,
@@ -334,9 +360,11 @@ void mainCRTStartup(void) {
 #endif
     CHECK(QueueSubmit, q, 1, &sub, VK_NULL_HANDLE);
 #ifdef TEST_EXTERNAL_MEMORY
+    dispatch = instance;
     receiver.pWaitSemaphores = &a;
     CHECK(QueueSubmit, export_queue, 1, &receiver, VK_NULL_HANDLE);
     CHECK(QueueWaitIdle, export_queue);
+    dispatch = receiving;
     logcode("PROBE two-way sync ", 1);
 #endif
     CHECK(QueueWaitIdle, q);
@@ -349,8 +377,13 @@ void mainCRTStartup(void) {
     VK(DestroyBuffer)(dev, buf, NULL);
     VK(FreeMemory)(dev, memory, NULL);
     VK(DestroySemaphore)(dev, b, NULL);
-    VK(DestroySemaphore)(first, a, NULL);
     VK(DestroyDevice)(dev, NULL);
+    dispatch = instance;
+    VK(DestroySemaphore)(first, a, NULL);
+#ifdef TEST_MULTIPLE_INSTANCES
+    ((PFN_vkDestroyInstance)get(other, "vkDestroyInstance"))(other, NULL);
+    CHECK(QueueWaitIdle, export_queue);
+#endif
     VK(UnmapMemory)(first, source_mem);
     VK(DestroyBuffer)(first, source_buffer, NULL);
     VK(FreeMemory)(first, source_mem, NULL);

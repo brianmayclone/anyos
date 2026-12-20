@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
-// The two devices share a renderer, but own distinct Vulkan memory objects.
+// Import attaches the shared blob to the receiving renderer, which may
+// belong to a second Vulkan instance in this address space.
+unsigned wxe_import_resource(struct vn_renderer *r, HANDLE handle, uint64_t bytes, void **addr);
 static VkResult wxe_import_allocation(struct vn_device *dev, struct vn_device_memory *mem,
                                       const VkMemoryAllocateInfo *alloc,
                                       const VkImportMemoryWin32HandleInfoKHR *win) {
     if (win->handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT || !win->handle ||
         win->name)
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    unsigned (*lookup)(HANDLE, uint64_t, void **) =
-        (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "WxeVenusImport");
     struct vn_renderer_bo *bo = calloc(1, sizeof(*bo));
     if (!bo)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     bo->mmap_size = alloc->allocationSize;
     bo->refcount = VN_REFCOUNT_INIT(1);
-    bo->res_id = lookup ? lookup(win->handle, bo->mmap_size, &bo->mmap_ptr) : 0;
+    bo->res_id = wxe_import_resource(dev->renderer, win->handle, bo->mmap_size, &bo->mmap_ptr);
     if (!bo->res_id) {
         free(bo);
         return VK_ERROR_INVALID_EXTERNAL_HANDLE;

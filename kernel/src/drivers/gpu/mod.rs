@@ -434,13 +434,23 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Allocate or retire a renderer for an additional Vulkan instance.
+    fn venus_instance(&mut self, _destroy: u32) -> u32 {
+        0
+    }
+
+    /// Attach an exported resource owned by this process to another renderer.
+    fn venus_attach(&mut self, _instance: u32, _id: u32) -> bool {
+        false
+    }
+
     /// Allocate process-owned HOST3D storage and return its user VA and resource ID.
-    fn venus_map(&mut self, _bytes: u32, _memory: u64, _export: Option<bool>) -> Option<(u64, u32)> {
+    fn venus_map(&mut self, _instance: u32, _bytes: u32, _memory: u64, _export: Option<bool>) -> Option<(u64, u32)> {
         None
     }
 
     /// Submit validated ring management packets for the current process.
-    fn venus_control(&mut self, _words: &[u32]) -> bool {
+    fn venus_control(&mut self, _instance: u32, _words: &[u32]) -> bool {
         false
     }
 

@@ -134,7 +134,10 @@ pub const CHILD_LAYER: u32 = 0x0184;
 pub const CHILD_SPRITES: u32 = 0x0185;
 /// Synchronous SVG rasterization on the calling thread's UI host.
 pub const SVG_RENDER: u32 = 0x0186;
-pub const LAST_SERVICE: u32 = SVG_RENDER;
+/// Per-instance Venus transport. Arguments 1..3 retain the operation's
+/// normal signature. Argument 4 identifies the renderer, 5 the operation.
+pub const VENUS_INSTANCE: u32 = 0x0187;
+pub const LAST_SERVICE: u32 = VENUS_INSTANCE;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;

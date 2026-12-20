@@ -14,10 +14,14 @@ struct Client {
     aperture: Aperture,
     quarantine: bool,
     blobs: Vec<Blob>,
-    rings: Vec<(u64, u32)>,
+    rings: Vec<(u64, u32, u32)>,
+    instances: Vec<u32>,
 }
 struct Blob {
     id: u32,
+    context: u32,
+    shareable: bool,
+    attached: Vec<u32>,
     ring_capacity: u32,
     mapped: bool,
 }
@@ -25,8 +29,85 @@ fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
 impl VirtioGpu {
+    fn venus_client(&mut self, owner: u64) -> Option<&mut Client> {
+        let pool = &mut self.venus_transport;
+        if !pool.clients.iter().any(|c| c.owner == owner) {
+            pool.clients.push(Client {
+                owner,
+                aperture: Aperture::default(),
+                quarantine: false,
+                blobs: Vec::new(),
+                rings: Vec::new(),
+                instances: Vec::new(),
+            });
+        }
+        pool.clients.iter_mut().find(|c| c.owner == owner)
+    }
+
+    // Legacy operations use the process default. Additional instances must
+    // always match a live renderer in this address space.
+    fn venus_context(&mut self, owner: u64, instance: u32) -> Option<u32> {
+        if instance == 0 {
+            self.venus_contexts.find(owner).map(|c| c.id)
+        } else {
+            self.venus_transport
+                .clients
+                .iter()
+                .find(|c| c.owner == owner)?
+                .instances
+                .contains(&instance)
+                .then_some(instance)
+        }
+    }
+
+    pub(in super::super) fn venus_renderer(&mut self, destroy: u32) -> Option<u32> {
+        if self.venus_version == 0 {
+            return None;
+        }
+        let owner = Self::current_owner();
+        if destroy != 0 {
+            self.venus_context(owner, destroy)?;
+            if !self.cmd_ctx_destroy(destroy) {
+                return None;
+            }
+            let c = self.venus_client(owner)?;
+            c.instances.retain(|&id| id != destroy);
+            c.rings.retain(|r| r.2 != destroy);
+            for b in &mut c.blobs {
+                b.attached.retain(|&id| id != destroy);
+            }
+            return Some(1);
+        }
+        if self.venus_client(owner)?.instances.len() >= 4 {
+            return None;
+        }
+        super::super::super::register_3d_owner(owner);
+        let id = self.contexts.next_id()?;
+        if !self.cmd_ctx_create(id, VENUS_CAPSET) {
+            return None;
+        }
+        self.venus_client(owner)?.instances.push(id);
+        Some(id)
+    }
+
+    pub(in super::super) fn venus_share(&mut self, instance: u32, id: u32) -> Option<()> {
+        let owner = Self::current_owner();
+        let ctx = self.venus_context(owner, instance)?;
+        let blobs = &self.venus_client(owner)?.blobs;
+        let i = blobs.iter().position(|b| b.id == id && b.shareable)?;
+        if blobs[i].context == ctx || blobs[i].attached.contains(&ctx) {
+            return Some(());
+        }
+        if !self.cmd_ctx_attach_resource(ctx, id) {
+            return None;
+        }
+        self.venus_client(owner)?.blobs[i].attached.push(ctx);
+        Some(())
+    }
+
     pub(in super::super) fn venus_allocate(
         &mut self,
+        instance: u32,
         size: u32,
         memory: u64,
         export: Option<bool>,
@@ -37,18 +118,10 @@ impl VirtioGpu {
         let size = (size as u64 + 4095) & !4095;
         let mapped = export.unwrap_or(true);
         let owner = Self::current_owner();
-        let ctx = self.venus_contexts.find(owner)?.id;
+        let ctx = self.venus_context(owner, instance)?;
+        self.venus_client(owner)?;
         let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
         let pool = &mut self.venus_transport;
-        if !pool.clients.iter().any(|c| c.owner == owner) {
-            pool.clients.push(Client {
-                owner,
-                aperture: Aperture::default(),
-                quarantine: false,
-                blobs: Vec::new(),
-                rings: Vec::new(),
-            });
-        }
         let client = pool.clients.iter_mut().find(|c| c.owner == owner)?;
         if client.blobs.len() >= 256 {
             return None;
@@ -95,6 +168,9 @@ impl VirtioGpu {
             .find(|c| c.owner == owner)?;
         client.blobs.push(Blob {
             id,
+            context: ctx,
+            shareable: export.is_some(),
+            attached: Vec::new(),
             ring_capacity: 0,
             mapped,
         });
@@ -134,6 +210,9 @@ impl VirtioGpu {
             return;
         };
         let c = self.venus_transport.clients.swap_remove(i);
+        for ctx in c.instances {
+            ok &= self.cmd_ctx_destroy(ctx);
+        }
         for Blob { id, mapped, .. } in c.blobs {
             ok &= !mapped
                 || self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, id as u64]))
@@ -144,9 +223,9 @@ impl VirtioGpu {
             c.aperture.release(&mut self.venus_transport.busy);
         }
     }
-    pub(in super::super) fn venus_submit(&mut self, w: &[u32]) -> bool {
+    pub(in super::super) fn venus_submit(&mut self, instance: u32, w: &[u32]) -> bool {
         let owner = Self::current_owner();
-        let Some(ctx) = self.venus_contexts.find(owner).map(|c| c.id) else {
+        let Some(ctx) = self.venus_context(owner, instance) else {
             return false;
         };
         let Some(c) = self
@@ -161,7 +240,7 @@ impl VirtioGpu {
             return false;
         }
         let ring = w[2] as u64 | (w[3] as u64) << 32;
-        let pos = c.rings.iter().position(|v| v.0 == ring);
+        let pos = c.rings.iter().position(|v| v.0 == ring && v.2 == ctx);
         match (w[0], w.len(), pos) {
             (188, 35, None) if ring != 0 && c.rings.len() < 16 => {
                 let n = w[29];
@@ -173,7 +252,7 @@ impl VirtioGpu {
                     || !c
                         .blobs
                         .iter()
-                        .any(|b| b.id == w[14] && b.ring_capacity >= n + 196)
+                        .any(|b| b.context == ctx && b.id == w[14] && b.ring_capacity >= n + 196)
                     || c.rings.iter().any(|v| v.1 == w[14])
                     || w[15..]
                         != [
@@ -221,7 +300,7 @@ impl VirtioGpu {
             return false;
         };
         match (w[0], pos) {
-            (188, None) => c.rings.push((ring, w[14])),
+            (188, None) => c.rings.push((ring, w[14], ctx)),
             (189, Some(i)) => {
                 c.rings.swap_remove(i);
             }

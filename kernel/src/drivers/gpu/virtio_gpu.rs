@@ -1661,11 +1661,17 @@ impl GpuDriver for VirtioGpu {
         self.venus_passed & bit != 0
     }
 
-    fn venus_map(&mut self, bytes: u32, memory: u64, export: Option<bool>) -> Option<(u64, u32)> {
-        self.venus_allocate(bytes, memory, export)
+    fn venus_instance(&mut self, destroy: u32) -> u32 {
+        self.venus_renderer(destroy).unwrap_or(0)
     }
-    fn venus_control(&mut self, words: &[u32]) -> bool {
-        self.venus_submit(words)
+    fn venus_attach(&mut self, instance: u32, id: u32) -> bool {
+        self.venus_share(instance, id).is_some()
+    }
+    fn venus_map(&mut self, instance: u32, bytes: u32, memory: u64, export: Option<bool>) -> Option<(u64, u32)> {
+        self.venus_allocate(instance, bytes, memory, export)
+    }
+    fn venus_control(&mut self, instance: u32, words: &[u32]) -> bool {
+        self.venus_submit(instance, words)
     }
 
     fn open_venus(&mut self) -> bool {
@@ -1691,11 +1697,13 @@ impl GpuDriver for VirtioGpu {
     }
 
     fn release_3d_context(&mut self, owner: u64) {
+        let mut ok = true;
         if let Some(ctx) = self.venus_contexts.take(owner) {
             let destroyed = self.cmd_ctx_destroy(ctx.id);
-            self.venus_retire(owner, destroyed);
+            ok = destroyed;
             crate::serial_verbose_println!("  VirtIO GPU: destroyed Venus context {} ok={}", ctx.id, destroyed);
         }
+        self.venus_retire(owner, ok);
         self.release_grid(owner);
         if let Some(ctx) = self.contexts.take(owner) {
             for resource in ctx.resources {

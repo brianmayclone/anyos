@@ -3,18 +3,24 @@
 #include "vn_renderer.h"
 #include "vn_renderer_internal.h"
 #include "vk_alloc.h"
-// One renderer process per anyOS address space. A second simultaneous
-// instance must not issue vkCreateInstance into the original context.
-static volatile LONG active;
-
+// The renderer token is scoped to the calling address space. Each instance
+// needs its own host Venus namespace even when both use the same GPU.
+typedef uintptr_t (*instance_fn)(uintptr_t, uintptr_t, uintptr_t, unsigned, unsigned);
+enum { WXE_VN_OPEN, WXE_VN_CLOSE, WXE_VN_MAP, WXE_VN_CONTROL, WXE_VN_MEMORY, WXE_VN_EXPORT_MEMORY, WXE_VN_IMPORT_MEMORY };
 struct wxe_renderer {
     struct vn_renderer base;
     struct vn_renderer_shmem_cache cache;
     HMODULE user32;
-    void *(*map)(unsigned, unsigned *);
-    unsigned (*control)(const void *, unsigned);
-    void *(*memory)(unsigned, unsigned *, uint64_t);
+    instance_fn call;
+    unsigned context;
 };
+
+unsigned wxe_import_resource(struct vn_renderer *r, HANDLE handle, uint64_t bytes, void **addr);
+unsigned wxe_import_resource(struct vn_renderer *r, HANDLE handle, uint64_t bytes, void **addr) {
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
+    return w->call((uintptr_t)handle, bytes, (uintptr_t)addr, w->context, WXE_VN_IMPORT_MEMORY);
+}
+
 // Mapping lifetime is tied to the owning process. Reuse command and reply
 // storage only after the last in-flight Venus reference has been dropped.
 // Device-memory objects and shared handles never enter this renderer cache.
@@ -30,7 +36,7 @@ static struct vn_renderer_shmem *wxe_create(struct vn_renderer *r, size_t size) 
     m = calloc(1, sizeof(*m));
     if (!m)
         return NULL;
-    m->mmap_ptr = w->map(size, &m->res_id);
+    m->mmap_ptr = (void *)w->call(size, (uintptr_t)&m->res_id, 0, w->context, WXE_VN_MAP);
     if (!m->mmap_ptr) {
         free(m);
         return NULL;
@@ -56,17 +62,14 @@ static VkResult wxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     bo->refcount = VN_REFCOUNT_INIT(1);
     bo->mmap_size = size;
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
     if (handles) {
-        HMODULE h = ((struct wxe_renderer *)r)->user32;
-        HANDLE (*share)(uint64_t, uint64_t, unsigned) = (void *)GetProcAddress(h, "WxeVenusExport");
-        unsigned (*lookup)(HANDLE, uint64_t, void **) = (void *)GetProcAddress(h, "WxeVenusImport");
-        if (share && lookup) {
-            bo->shared = share(id, size, mapped);
-            if (bo->shared)
-                bo->res_id = lookup(bo->shared, size, &bo->mmap_ptr);
-        }
-    } else
-        bo->mmap_ptr = ((struct wxe_renderer *)r)->memory(size, &bo->res_id, id);
+        bo->shared = (HANDLE)w->call(id, size, mapped, w->context, WXE_VN_EXPORT_MEMORY);
+        if (bo->shared)
+            bo->res_id = wxe_import_resource(r, bo->shared, size, &bo->mmap_ptr);
+    } else {
+        bo->mmap_ptr = (void *)w->call(size, (uintptr_t)&bo->res_id, id, w->context, WXE_VN_MEMORY);
+    }
     if (!bo->res_id || (mapped && !bo->mmap_ptr)) {
         if (bo->shared)
             CloseHandle(bo->shared);
@@ -96,15 +99,17 @@ static VkResult wxe_sync_create(struct vn_renderer *r, uint64_t initial, uint32_
 }
 static void wxe_destroy(struct vn_renderer *r, const VkAllocationCallbacks *a) {
     vn_renderer_shmem_cache_fini(&((struct wxe_renderer *)r)->cache);
-    FreeLibrary(((struct wxe_renderer *)r)->user32);
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
+    w->call(0, 0, 0, w->context, WXE_VN_CLOSE);
+    FreeLibrary(w->user32);
     vk_free(a, r);
-    InterlockedExchange(&active, 0);
 }
 static VkResult wxe_submit(struct vn_renderer *r, const struct vn_renderer_submit *s) {
+    struct wxe_renderer *w = (struct wxe_renderer *)r;
     for (unsigned i = 0; i < s->batch_count; i++) {
         const struct vn_renderer_submit_batch *b = s->batches + i;
         if (b->sync_count || b->ring_idx || b->cs_size > 140 ||
-            !((struct wxe_renderer *)r)->control(b->cs_data, b->cs_size))
+            !w->call((uintptr_t)b->cs_data, b->cs_size, 0, w->context, WXE_VN_CONTROL))
             return VK_ERROR_DEVICE_LOST;
     }
     return VK_SUCCESS;
@@ -115,25 +120,24 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     if (!h)
         return VK_ERROR_INITIALIZATION_FAILED;
     unsigned (*caps)(unsigned *, unsigned) = (void *)GetProcAddress(h, "WxeVenusCaps");
-    unsigned (*open_ctx)(void) = (void *)GetProcAddress(h, "WxeVenusOpen");
-    void *(*map)(unsigned, unsigned *) = (void *)GetProcAddress(h, "WxeVenusMap");
-    unsigned (*control)(const void *, unsigned) = (void *)GetProcAddress(h, "WxeVenusControl");
+    instance_fn call = (void *)GetProcAddress(h, "WxeVenusInstance");
     unsigned data[64] = {0};
-    void *(*memory)(unsigned, unsigned *, uint64_t) = (void *)GetProcAddress(h, "WxeVenusMemory");
-    if (!caps || !open_ctx || !map || !control || !memory || caps(data, sizeof(data)) < 156 ||
-        !data[4] || !data[38] || !open_ctx() || InterlockedCompareExchange(&active, 1, 0)) {
+    if (!caps || !call || caps(data, sizeof(data)) < 156 || !data[4] || !data[38]) {
         FreeLibrary(h);
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     struct wxe_renderer *w = vk_zalloc(a, sizeof(*w), 8, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
     if (!w) {
         FreeLibrary(h);
-        InterlockedExchange(&active, 0);
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
-    w->map = map;
-    w->control = control;
-    w->memory = memory;
+    w->call = call;
+    w->context = call(0, 0, 0, 0, WXE_VN_OPEN);
+    if (!w->context) {
+        vk_free(a, w);
+        FreeLibrary(h);
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     w->user32 = h;
     struct vn_renderer *r = &w->base;
     r->info.wire_format_version = data[0];
