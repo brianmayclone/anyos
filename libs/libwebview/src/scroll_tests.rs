@@ -26,7 +26,10 @@ fn finish_layout(view: &mut WebView) {
 }
 
 fn verify(view: &WebView, y: i32, pixels: &mut [u32]) {
-    let width = view.viewport_width as usize;
+    let width = view.page_width as usize;
+    let gutter = if view.headless { 0 } else { crate::scroll_metrics::BAR_EXTENT as usize };
+    assert_eq!(width + gutter, view.viewport_width as usize);
+    let pixels = &mut pixels[..width * view.viewport_height as usize];
     view.snapshot_viewport_pixels(pixels, width, view.viewport_height as usize, y);
     for (dy, row) in pixels.chunks_exact(width).enumerate() {
         let doc_y = y as usize + dy;
@@ -397,4 +400,30 @@ fn pre_wrap_has_soft_breaks_and_pre_preserves_unbroken_lines() {
         let height = view.node_bounds(id).unwrap().3;
         assert_eq!(height >= 40, wrapped, "{mode} height={height}");
     }
+}
+
+#[test]
+fn vertical_gutter_reflows_the_page_and_releases_on_navigation() {
+    let mut view = WebView::new(900, 547);
+    let long = "<style>body{margin:0}div{width:100%;height:900px}</style><div id='wide'></div>";
+    view.set_html_no_js(long);
+    let check = |v: &WebView, width| {
+        let dom = v.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("wide")).unwrap();
+        assert_eq!(v.node_bounds(id).unwrap().2, width);
+        assert_eq!(v.page_width, width);
+    };
+    check(&view, 886);
+    assert_eq!(view.viewport_width(), 900);
+    view.resize(600, 547);
+    check(&view, 586);
+    view.resize(600, 901);
+    check(&view, 600);
+    view.resize(900, 547);
+    check(&view, 886);
+    view.set_html_no_js("<body style='margin:0'><div id='wide' style='height:20px'></div></body>");
+    check(&view, 900);
+    let mut offscreen = WebView::new_headless(900, 547);
+    offscreen.set_html_no_js(long);
+    check(&offscreen, 900);
 }

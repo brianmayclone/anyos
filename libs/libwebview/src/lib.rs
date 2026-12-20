@@ -492,6 +492,9 @@ fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
     content_height.max(viewport_height.max(1) as i32)
 }
 
+#[path = "../../libanyui/src/controls/scroll_metrics.rs"]
+mod scroll_metrics;
+
 /// A WebView renders HTML content inside a ScrollView using libanyui controls.
 ///
 /// Uses viewport-based tile rendering: only the visible area (plus a buffer zone)
@@ -525,6 +528,8 @@ pub struct WebView {
     prepared_stylesheets: Option<style::PreparedStylesheets>,
     pub images: ImageCache,
     viewport_width: i32,
+    /// Available line and tile width after the native vertical gutter.
+    page_width: i32,
     /// Viewport height in pixels (visible ScrollView area).
     viewport_height: u32,
     total_height_val: i32,
@@ -665,6 +670,7 @@ impl WebView {
             prepared_stylesheets: None,
             images: ImageCache::new(),
             viewport_width: w as i32,
+            page_width: w as i32,
             viewport_height: h,
             total_height_val: 0,
             link_cb: None,
@@ -1719,7 +1725,7 @@ impl WebView {
             None => return false,
         };
         let scroll_y = self.scroll_state_y();
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.page_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during rendering.
@@ -1752,6 +1758,7 @@ impl WebView {
             return;
         }
         self.viewport_width = w as i32;
+        self.page_width = self.viewport_width;
         self.viewport_height = h;
         self.prepared_stylesheets = None;
         self.keyframes_dirty = true;
@@ -1931,7 +1938,7 @@ impl WebView {
             None => return,
         };
 
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.page_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let scroll_y = self.scroll_state_y();
         let bg_color = if self.bg_color_cached != 0 {
@@ -2116,7 +2123,7 @@ impl WebView {
             Some(ref root) => root as *const LayoutBox,
             None => return false,
         };
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.page_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
 
         // SAFETY: root points into self.layout_root which is not modified during render_scroll().
@@ -2874,7 +2881,7 @@ impl WebView {
     /// Select the whole document.
     pub fn select_all(&mut self) {
         let h = self.total_height_val.max(1);
-        let w = self.viewport_width.max(1);
+        let w = self.page_width.max(1);
         let sel = renderer::TextSelectionPoints { ax: 0, ay: 0, fx: w, fy: h };
         if self.renderer.set_selection_points(sel) {
             self.repaint_from_cached_layout();
@@ -4790,7 +4797,7 @@ impl WebView {
             target_node,
             content_width,
             &self.images,
-            self.viewport_width,
+            self.page_width,
             parent_box.height,
         );
         if !self.scroll_offsets.is_empty() {
@@ -4916,7 +4923,7 @@ impl WebView {
             child_node,
             content_width,
             &self.images,
-            self.viewport_width,
+            self.page_width,
             parent_box.height,
         );
         if !self.scroll_offsets.is_empty() {
@@ -5103,8 +5110,13 @@ impl WebView {
         }
 
         layout::compute_subtree_bottom(&mut root);
-        self.total_height_val =
-            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
+        let height = document_height(dom, styles, &root, self.viewport_height);
+        if self.available_page_width(height) != self.page_width {
+            // A gutter change invalidates every line, not just this subtree.
+            self.layout_root = Some(root);
+            return false;
+        }
+        self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -5135,8 +5147,13 @@ impl WebView {
         }
 
         layout::compute_subtree_bottom(&mut root);
-        self.total_height_val =
-            normalize_document_height(document_height(dom, styles, &root, self.viewport_height), self.viewport_height);
+        let height = document_height(dom, styles, &root, self.viewport_height);
+        if self.available_page_width(height) != self.page_width {
+            // A gutter change invalidates every line, not just this subtree.
+            self.layout_root = Some(root);
+            return false;
+        }
+        self.total_height_val = normalize_document_height(height, self.viewport_height);
         self.layout_root = Some(root);
         self.refresh_render_surface_for_layout(dom, styles);
         true
@@ -5152,7 +5169,7 @@ impl WebView {
             self.content_view.set_color(bg_color);
         }
         self.bg_color_cached = bg_color;
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.page_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
@@ -5178,7 +5195,7 @@ impl WebView {
 
     fn render_cached_geometry(&mut self) {
         let Some(root) = self.layout_root.as_ref() else { return };
-        let doc_w = self.viewport_width.max(1) as u32;
+        let doc_w = self.page_width.max(1) as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         let bg_color = self.bg_color_cached;
         // Cached-style relayouts can change geometry, so a paint-only refresh
@@ -5398,15 +5415,8 @@ impl WebView {
         self.layout_root = None;
         let layout_budget = self.layout_budget_for_document(d);
         let style_budget = self.style_budget_for_document(d);
-        let mut root = layout::layout_with_budget(
-            d,
-            &styles,
-            &mut pseudo_styles,
-            self.viewport_width,
-            self.viewport_height as i32,
-            &self.images,
-            layout_budget,
-            style_budget,
+        let mut root = self.layout_page(
+            d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
@@ -5664,6 +5674,41 @@ impl WebView {
 
     /// Synchronous geometry reads require current styles and layout. The
     /// child document may perform many such reads before the next composite.
+    fn available_page_width(&self, height: i32) -> i32 {
+        if !self.headless && self.viewport_height > 4 && height > self.viewport_height as i32 {
+            (self.viewport_width - scroll_metrics::BAR_EXTENT as i32).max(1)
+        } else {
+            self.viewport_width.max(1)
+        }
+    }
+
+    /// Keep window dimensions stable for resize checks and media queries.
+    /// Reuse the last gutter on long pages. Only a change in vertical
+    /// overflow requires a second layout, and neither pass paints here.
+    fn layout_page(
+        &mut self,
+        dom: &dom::Dom,
+        styles: &[style::ComputedStyle],
+        pseudo: &mut style::PseudoStyles,
+        layout_budget: Option<i32>,
+        style_budget: Option<usize>,
+    ) -> LayoutBox {
+        let layout = |width, pseudo: &mut style::PseudoStyles| {
+            layout::layout_with_budget(
+                dom, styles, pseudo, width, self.viewport_height as i32,
+                &self.images, layout_budget, style_budget,
+            )
+        };
+        let mut root = layout(self.page_width, pseudo);
+        let width = self.available_page_width(document_height(dom, styles, &root, self.viewport_height));
+        if width != self.page_width {
+            self.page_width = width;
+            drop(root);
+            root = layout(width, pseudo);
+        }
+        root
+    }
+
     fn layout_document(
         &mut self,
         d: &dom::Dom,
@@ -5836,15 +5881,8 @@ impl WebView {
         let layout_start_ms = anyos_std::sys::uptime_ms();
         #[cfg(feature = "host")]
         let layout_start = std::time::Instant::now();
-        let mut root = layout::layout_with_budget(
-            d,
-            &styles,
-            &mut pseudo_styles,
-            self.viewport_width,
-            self.viewport_height as i32,
-            &self.images,
-            layout_budget,
-            style_budget,
+        let mut root = self.layout_page(
+            d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.
         if !self.scroll_offsets.is_empty() {
@@ -5905,7 +5943,7 @@ impl WebView {
         }
 
         // Set content view height to document height.
-        let doc_w = self.viewport_width as u32;
+        let doc_w = self.page_width as u32;
         let doc_h = (self.total_height_val as u32).max(1);
         if !self.headless {
             self.content_view.set_size(doc_w, doc_h);
