@@ -23,6 +23,7 @@ API int ClientToScreen(U, int *);
 API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
+API int PostMessageW(U, U, U, U);
 API int SendMessageW(U, U, U, U);
 API int SendMessageA(U, U, U, U);
 
@@ -60,10 +61,16 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         if (!child || page_init != 1 || SendMessageW(child, 0x420, 42, 0) != 43 ||
             !DestroyWindow(child) || page_destroy != 1 || MapDialogRect(child, rect))
             ExitProcess(16);
+        // An installer starts a worker from IDOK and returns FALSE.
+        // Its modal session must stay alive until explicit EndDialog.
+        if (!PostMessageW(dialog, 0x111, 1, 0)) ExitProcess(17);
+        return 1;
+    }
+    if (msg == 0x111 && w == 1) {
         thread = CreateThread(0, 0, send, (void *)dialog, 0, &worker);
         if (!thread)
             ExitProcess(1);
-        return 1;
+        return 0;
     }
     if (msg == 0x401 || msg == 0x402) {
         // The modal template lacks WS_VISIBLE. DialogBox must show it after initialization.

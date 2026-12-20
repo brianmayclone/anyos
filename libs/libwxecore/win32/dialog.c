@@ -379,9 +379,12 @@ static int dialog_key(u32 window, const u32 *msg) {
         return 1;
     if (!button && !s)
         return 0;
-    int handled = s ? forward(window, 0x111, id, button) : SendMessageW(window, 0x111, id, button);
-    if (!handled && s && active == s && !s->done && s != &modeless && (id == 1 || id == 2))
-        EndDialog(window, id);
+    // Default buttons dispatch WM_COMMAND. The procedure can advance
+    // a wizard page without ending its modal session.
+    if (s)
+        forward(window, 0x111, id, button);
+    else
+        SendMessageW(window, 0x111, id, button);
     return 1;
 }
 
@@ -487,8 +490,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             if (event == 0x10) {
                 if (!forward(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
                     EndDialog(window, 2);
-            } else if (event == 0x111 && (w == 1 || w == 2))
-                EndDialog(window, w);
+            }
         }
     }
     return s->result;
