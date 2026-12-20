@@ -322,7 +322,10 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: JsValue) {
-    let target = vm.current_this.clone();
+    notify_attribute(vm, vm.current_this.clone(), name, old, value);
+}
+
+fn notify_attribute(vm: &mut Vm, target: JsValue, name: &str, old: JsValue, value: JsValue) {
     if !target.get_property("__upgraded").to_boolean() {
         return;
     }
@@ -341,7 +344,7 @@ pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: Js
         {
             vm.call_value(
                 &callback,
-                &[JsValue::String(name.into()), old, value],
+                &[JsValue::String(name.into()), old, value, JsValue::Null],
                 target,
             );
         }
@@ -397,9 +400,25 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
         return;
     }
     let hooks = registry.get_property("__lifecycle").get_property(&name);
+    // Parsed nodes and deep imports already have attributes at upgrade.
+    // Snapshot in document order before construction so constructor writes
+    // are not replayed a second time as initial attribute changes.
+    let initial = if matches!(hooks.get_property("observedAttributes"),
+        JsValue::Array(names) if names.borrow().length > 0)
+    {
+        super::node_attributes(vm, extract_node_id(node))
+    } else {
+        Vec::new()
+    };
     node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
     vm.construct_into(&ctor, &[], node.clone());
+    for (name, value) in initial {
+        if vm.pending_exception.is_some() {
+            break;
+        }
+        notify_attribute(vm, node.clone(), &name, JsValue::Null, JsValue::String(value));
+    }
 }
 
 /// Live JS parent links take precedence over a stale layout parent.
@@ -980,6 +999,30 @@ mod tests {
         assert!(selector::find_first(&dom, "main > section > #entry").is_some());
         assert_eq!(selector::find_all(&dom, "#entry").len(), 1);
         assert!(selector::find_first(&dom, "main input.second[value=ok]").is_some());
+    }
+
+    #[test]
+    fn existing_observed_attributes_precede_custom_element_connection() {
+        let dom = html::parse("<body><test-upgrade title='A' modal></test-upgrade></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            window.trace = '';
+            const template = document.createElement('template');
+            template.innerHTML = '<test-upgrade modal title="B" other="ignored"></test-upgrade>';
+            class Panel extends HTMLElement {
+                static get observedAttributes() { return ['title', 'modal']; }
+                constructor() { super(); window.trace += 'C'; }
+                attributeChangedCallback(name, old, value) {
+                    window.trace += name + '=' + old + '/' + value + ';';
+                }
+                connectedCallback() { window.trace += '+'; }
+            }
+            customElements.define('test-upgrade', Panel);
+            document.body.appendChild(document.importNode(template.content, true));
+        "#)]);
+        let window = js.engine.vm().get_global("window");
+        assert_eq!(window.get_property("trace").to_js_string(),
+                   "Ctitle=null/A;modal=null/;+Cmodal=null/;title=null/B;+");
     }
 
     #[test]
