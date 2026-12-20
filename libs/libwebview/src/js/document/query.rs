@@ -109,7 +109,7 @@ impl<'a> Query<'a> {
     /// The JS thread does not own the layout DOM. Its live child collections
     /// already reflect inserts and moves. Overlay pending attribute writes and
     /// parent links, without cloning untouched subtrees or creating wrappers.
-    fn visit(
+    pub(super) fn visit(
         &self,
         bridge: &super::super::DomBridge,
         roots: Option<Vec<(i64, Option<i64>)>>,

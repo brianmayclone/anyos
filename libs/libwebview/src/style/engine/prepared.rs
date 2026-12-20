@@ -129,6 +129,9 @@ impl AttrRecalcFeatures {
 pub struct PreparedStylesheets {
     has_utility_css: bool,
     pub(crate) has_svg_paint: bool,
+    /// Owners of applied top-level sheets. Imported rules belong to their
+    /// containing sheet and must not extend document.styleSheets.
+    pub(crate) sheet_owners: Vec<usize>,
     rules: Vec<(Rule, usize)>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
@@ -221,6 +224,10 @@ impl PreparedStylesheets {
         });
         Self {
             has_utility_css,
+            sheet_owners: stylesheets.iter().filter_map(|sheet| match sheet.source_order.as_slice() {
+                [id, usize::MAX] => Some(*id),
+                _ => None,
+            }).collect(),
             has_svg_paint: rules.iter().any(|(rule, _)| {
                 rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke))
             }),

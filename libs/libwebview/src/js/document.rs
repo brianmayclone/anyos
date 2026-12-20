@@ -373,6 +373,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("head"),
         Property::accessor(Some(native_fn("get head", doc_get_head)), None),
     );
+    obj.properties.insert("styleSheets".into(), Property::readonly(stylesheets::collection()));
     obj.properties.insert("all".into(), Property::readonly(query::document_all()));
     obj.properties.insert(
         String::from("images"),
@@ -579,6 +580,7 @@ fn doc_get_active_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if active.is_null() { doc_get_body(vm, &[]) } else { active }
 }
 
+pub(super) mod stylesheets;
 mod query;
 use query::Query;
 

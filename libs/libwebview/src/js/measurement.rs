@@ -19,6 +19,10 @@ pub(super) struct PendingLayout {
 }
 
 impl PendingLayout {
+    pub(super) fn has_sheet(&self, id: i64) -> bool {
+        self.css.as_ref().is_some_and(|css| css.sheet_owners.contains(&(id as usize)))
+    }
+
     pub(super) fn new(runtime: &JsRuntime) -> Self {
         Self {
             css: runtime.measurement_css.clone(),

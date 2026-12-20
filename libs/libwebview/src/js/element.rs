@@ -1003,6 +1003,10 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
             install_reflected_accessors(&mut obj, &["data"]);
         }
     }
+    if matches!(tag_name.as_str(), "STYLE" | "LINK") {
+        obj.properties.insert("sheet".into(), Property::accessor(
+            Some(native_fn("get sheet", super::document::stylesheets::element_sheet)), None));
+    }
     if matches!(tag_name.as_str(), "A" | "AREA") {
         obj.properties.insert(
             "origin".into(),
