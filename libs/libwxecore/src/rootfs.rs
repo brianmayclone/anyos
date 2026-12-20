@@ -1911,6 +1911,7 @@ advapi32.dll!DuplicateToken=forward:wxegdi.dll!DuplicateToken
 advapi32.dll!GetTokenInformation=forward:wxegdi.dll!GetTokenInformation
 advapi32.dll!CreatePrivateObjectSecurityWithMultipleInheritance=forward:wxegdi.dll!CreatePrivateObjectSecurityWithMultipleInheritance
 advapi32.dll!DestroyPrivateObjectSecurity=forward:wxegdi.dll!DestroyPrivateObjectSecurity
+advapi32.dll!GetSecurityInfo=forward:wxegdi.dll!GetSecurityInfo
 advapi32.dll!GetSecurityDescriptorOwner=forward:wxegdi.dll!GetSecurityDescriptorOwner
 advapi32.dll!GetSecurityDescriptorGroup=forward:wxegdi.dll!GetSecurityDescriptorGroup
 advapi32.dll!GetSecurityDescriptorDacl=forward:wxegdi.dll!GetSecurityDescriptorDacl

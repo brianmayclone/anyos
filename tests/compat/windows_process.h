@@ -272,6 +272,23 @@ static void test_user_path(unsigned uid) {
     if (value != uid || path.buffer || path.length || path.maximum) ExitProcess(204);
 }
 
+static void test_process_owner(unsigned uid) {
+    unsigned (*query)(uintptr_t, unsigned, unsigned, void **, void **, void **, void **, void **) =
+        GetProcAddress(GetModuleHandleA("advapi32.dll"), "GetSecurityInfo");
+    void *owner, *group, *sd, *field;
+    int inferred;
+    if (!query || query(UINTPTR_MAX, 6, 3, &owner, &group, NULL, NULL, &sd) || !sd ||
+        !GetSecurityDescriptorOwner(sd, &field, &inferred) || field != owner || inferred ||
+        !IsValidSid(owner) || ((unsigned *)owner)[2] != 1 || ((unsigned *)owner)[3] != uid ||
+        !GetSecurityDescriptorGroup(sd, &field, &inferred) || field != group || inferred ||
+        !IsValidSid(group) || ((unsigned *)group)[2] != 2 || LocalFree(sd))
+        ExitProcess(204);
+    if (query(UINTPTR_MAX, 6, 4, NULL, NULL, &field, NULL, &sd) != 50 || field || sd ||
+        query(UINTPTR_MAX, 1, 1, &owner, NULL, NULL, NULL, &sd) != 50 || owner || sd ||
+        query(0, 6, 1, &owner, NULL, NULL, NULL, &sd) != 6 || owner || sd)
+        ExitProcess(204);
+}
+
 static void test_tokens(void) {
     uintptr_t token, duplicate;
     unsigned needed;
@@ -303,6 +320,7 @@ static void test_tokens(void) {
         ExitProcess(204);
     unsigned uid = d[7];
     test_user_path(uid);
+    test_process_owner(uid);
     if (IsUserAnAdmin() != (uid == 0)) ExitProcess(204);
     if (GetTokenInformation(UINTPTR_MAX - 3, 25, NULL, 0, &needed) || needed != 28 ||
         GetLastError() != 122 || !GetTokenInformation(token, 25, &info, 28, &needed) ||

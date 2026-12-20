@@ -915,6 +915,43 @@ static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, 
     return 1;
 }
 
+// A pseudo-handle names the current process with full query access.
+// Other handles require an object-specific READ_CONTROL check. Never
+// substitute the caller's ownership or a null ACL for those objects.
+u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 info,
+        void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
+    if (descriptor) *descriptor = NULL;
+    if (owner) *owner = NULL;
+    if (group) *group = NULL;
+    if (dacl) *dacl = NULL;
+    if (sacl) *sacl = NULL;
+    if (!object) return 6;
+    if (!descriptor || !info) return 87;
+    if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
+    u32 identity, caller;
+    if (!WxeCurrentPrincipal(&identity) ||
+        (wxe_rpc_thread_identity(&caller) && caller != identity)) return 5;
+
+    u32 *sd = sid_alloc(20 + (info == 3 ? 32 : 16));
+    if (!sd) return 8;
+    sd[0] = 0x80000001; // revision 1, self-relative
+    sd[1] = sd[2] = sd[3] = sd[4] = 0;
+    u32 *next = sd + 5;
+    if (info & 1) {
+        sd[1] = 20;
+        sid(next, 22, 1, identity & 65535);
+        if (owner) *owner = next;
+        next += 4;
+    }
+    if (info & 2) {
+        sd[2] = (u32)(next - sd) * 4;
+        sid(next, 22, 2, identity >> 16);
+        if (group) *group = next;
+    }
+    *descriptor = sd;
+    return 0;
+}
+
 int WIN(GetSecurityDescriptorOwner, 12)
 GetSecurityDescriptorOwner(WxeDescriptor *d, void **out, int *inferred) {
     return sd_query(d, 0, NULL, out, inferred);
