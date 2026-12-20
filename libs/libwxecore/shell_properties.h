@@ -77,7 +77,10 @@ SHGetPropertyStoreFromParsingName(const uint16_t *path, void *ctx, unsigned flag
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!path || !*path || !iid || flags & ~0x1fff) return INVALID_ARG;
-    if (ctx || flags & ~0xf8u) return NOT_IMPL;
+    // Local filesystem attributes need no binding services. The optional
+    // IBindCtx is borrowed and never retained by this snapshot.
+    (void)ctx;
+    if (flags & ~0xf8u) return NOT_IMPL;
     FileStore *self = CoTaskMemAlloc(sizeof *self);
     if (!self) return 0x8007000e;
     self->methods = methods;

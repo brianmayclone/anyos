@@ -424,6 +424,9 @@ static U test_items(void) {
     if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
         value[0] || value[1] || value[2] ||
         ((U (*)(void *))methods[2])(store)) return 132;
+    Moniker *ctx;
+    if (CreateBindCtx(0, &ctx) || props(path, ctx, 8, pid, &store) || !store ||
+        MK(ctx,2)(ctx) || MK((Moniker *)store,2)((Moniker *)store)) return 133;
 #endif
     uint16_t *list, *copy, text[260];
     if (GetCurrentProcessExplicitAppUserModelID(&list) != 0x80004005 || list ||
