@@ -430,6 +430,27 @@ static int locale_info(u32 id, u32 type, u16 *out, int cap) {
     case 0x71:
         value = n == 3;
         break;
+    case 0x22:   // LOCALE_ILDATE
+    case 0x25:   // LOCALE_ITLZERO
+    case 0x1005: // LOCALE_ITIMEMARKPOSN
+    case 0x1009: // LOCALE_ICALENDARTYPE
+    case 0x100a: // LOCALE_IPAPERSIZE
+    case 0x1014: { // LOCALE_IDIGITSUBSTITUTION
+        // Keep these queries consistent with the Gregorian calendar and
+        // the h:mm:ss tt (US) / HH:mm:ss (GB and Germany) time patterns.
+        int us = id == 0x409 || id == 9;
+        if (!us && id != 0x809 && id != 0x407 && id != 7)
+            goto invalid;
+        if (field == 0x22 || field == 0x25)
+            value = !us;
+        else if (field == 0x1005)
+            value = 0; // suffix
+        else if (field == 0x100a)
+            value = us ? 1 : 9; // Letter or A4
+        else
+            value = 1; // Gregorian calendar, no digit substitution
+        break;
+    }
     default:
         if (id != 0x409 && id != 9 && id != 0x7f)
             goto invalid;

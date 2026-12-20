@@ -403,6 +403,17 @@ static void test_calendar_locale(void) {
         info(L"de-DE", 1, NULL, 0x20000001, data, 32, &value) || GetLastError() != 87 ||
         info(L"en-US", 1, NULL, 0xffff, data, 32, NULL) || GetLastError() != 1004)
         ExitProcess(381);
+    int (*locale)(const Unit *, unsigned, Unit *, int) = GetProcAddress(module, "GetLocaleInfoEx");
+    if (!locale || locale(L"en-US", 0x20001009, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"en-US", 0x25, data, 2) != 2 || data[0] != '0' || data[1] ||
+        locale(L"de-DE", 0x25, data, 2) != 2 || data[0] != '1' || data[1] ||
+        locale(L"en-GB", 0x20000022, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"de-DE", 0x2000100a, (Unit *)&value, 2) != 2 || value != 9 ||
+        locale(L"en-US", 0x2000100a, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"en-US", 0x20001005, (Unit *)&value, 2) != 2 || value != 0 ||
+        locale(L"de-DE", 0x20001014, (Unit *)&value, 2) != 2 || value != 1 ||
+        locale(L"de-DE", 0x1009, data, 1) || GetLastError() != 122)
+        ExitProcess(382);
 }
 
 static void test_calendar(void) {
