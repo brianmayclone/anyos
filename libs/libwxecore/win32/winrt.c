@@ -58,6 +58,46 @@ static u32 join(const u16 *a, u32 na, const u16 *b, u32 nb, String **out) {
     return 0;
 }
 
+#ifdef _WIN64
+// Mutable buffers carry a distinct flag until the caller commits the
+// terminator. Promotion transfers this allocation without copying it.
+enum { MUTABLE_BUFFER = 2 };
+__declspec(dllexport) u32 WindowsPreallocateStringBuffer(u32 n, u16 **data_out, Owned **buffer) {
+    if (!data_out || !buffer) return POINTER;
+    *data_out = NULL;
+    *buffer = NULL;
+    if (!n) {
+        static u16 empty;
+        *data_out = &empty;
+        return 0;
+    }
+    if (n > (UINT32_MAX - sizeof(Owned)) / 2 - 1) return NO_MEMORY;
+    Owned *s = malloc(sizeof(*s) + 2 * (n + 1));
+    if (!s) return NO_MEMORY;
+    s->header = (String){MUTABLE_BUFFER, n, {0, 0}, s->text};
+    s->count = 1;
+    s->text[n] = 0;
+    *data_out = s->text;
+    *buffer = s;
+    return 0;
+}
+__declspec(dllexport) u32 WindowsPromoteStringBuffer(Owned *s, String **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    if (!s) return 0;
+    if (s->header.flags != MUTABLE_BUFFER || s->text[s->header.length]) return INVALID;
+    s->header.flags = 0;
+    *out = &s->header;
+    return 0;
+}
+__declspec(dllexport) u32 WindowsDeleteStringBuffer(Owned *s) {
+    if (!s) return POINTER;
+    if (s->header.flags != MUTABLE_BUFFER) return INVALID;
+    free(s);
+    return 0;
+}
+#endif
+
 u32 WIN(WindowsCreateString, 12) WindowsCreateString(const u16 *p, u32 n, String **out) {
     return join(p, n, NULL, 0, out);
 }

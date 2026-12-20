@@ -105,6 +105,26 @@ static int test_winrt(void) {
     if (!GetProcAddress(errors, "RoFailFastWithErrorContext")) return 3411;
 #undef RESOLVE
 
+    {
+        unsigned (*reserve)(unsigned, Unit **, void **) =
+            GetProcAddress(strings, "WindowsPreallocateStringBuffer");
+        unsigned (*promote)(void *, void **) = GetProcAddress(strings, "WindowsPromoteStringBuffer");
+        unsigned (*discard)(void *) = GetProcAddress(combase, "WindowsDeleteStringBuffer");
+        if (!reserve || !promote || !discard) return 3440;
+        Unit *p;
+        void *buffer, *result, *copy;
+        if (reserve(3, &p, &buffer) || !p || !buffer || p[3]) return 3441;
+        p[0] = 'a'; p[1] = 0; p[2] = 'z'; p[3] = '!';
+        if (promote(buffer, &result) != 0x80070057 || result) return 3442;
+        p[3] = 0;
+        if (promote(buffer, &result) || !result || WindowsGetStringLen(result) != 3 ||
+            WindowsGetStringRawBuffer(result, NULL) != p || p[1] || p[2] != 'z' ||
+            WindowsDuplicateString(result, &copy) || WindowsDeleteString(result) ||
+            WindowsGetStringRawBuffer(copy, NULL)[0] != 'a' || WindowsDeleteString(copy) ||
+            reserve(2, &p, &buffer) || discard(buffer) || reserve(0, &p, &buffer) || buffer ||
+            promote(buffer, &result) || result || reserve(1, NULL, &buffer) != 0x80004003 ||
+            promote(NULL, NULL) != 0x80004003) return 3443;
+    }
     Unit text[4] = {'x', 0, 'y', 0};
     Header header;
     void *ref = &header, *owned, *copy, *full;
