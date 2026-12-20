@@ -659,3 +659,22 @@ SHGetFileInfoW(const uint16_t *path, uint32_t attrs, ShellFileInfo *info, uint32
     }
     return 1;
 }
+
+#ifdef _WIN64
+// The anyUI file chooser lists every directory entry except "." and ".."
+// with its full name. SSF masks and SHELLFLAGSTATE bit offsets differ.
+void WIN(SHGetSettings, 8) SHGetSettings(uint32_t *state, uint32_t mask) {
+    if (!state) return;
+    static const uint32_t selectors[] = {
+        0x1, 0x2, 0x8000, 0x20, 0x8, 0x80, 0x200, 0x400,
+        0x800, 0x100, 0x1000, 0x2000, 0x4000, 0x800000, 0x1000000
+    };
+    uint32_t change = 0;
+    for (unsigned i = 0; i < sizeof selectors / sizeof selectors[0]; ++i)
+        if (selectors[i] & mask) change |= 1u << i;
+    // Show all objects, extensions and system files, use double click
+    // and preserve the original spelling of file names.
+    const uint32_t flags = 1 | 2 | 8 | 32 | 256;
+    *state = (*state & ~change) | (flags & change);
+}
+#endif

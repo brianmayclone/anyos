@@ -444,6 +444,13 @@ static U test_items(void) {
 #ifdef _WIN64
     U (*known_list)(const U *, U, uintptr_t, uint16_t **) =
         GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetKnownFolderIDList");
+    void (*settings)(U *, U) = GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetSettings");
+    U display = 0x80000010;
+    if (!settings) return 141;
+    settings(&display, 0x22);
+    if (display != 0x8000001a) return 142;
+    settings(&display, 0x888);
+    if (display != 0x8000012a) return 143;
     static const U windows[] = {0xf38bf404, 0x42f21d43, 0xde670593, 0x23fc280b};
     if (!known_list || known_list(windows, 0, 1, &list) != 0x80070057 || list ||
         known_list(windows, 0, 0, &list) || !list || !SHGetPathFromIDListW(list, text))
