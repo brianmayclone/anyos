@@ -2468,6 +2468,7 @@ user32.dll!GetDesktopWindow=wxe-ui:pseudo:desktop-window
 user32.dll!GetProcessWindowStation=forward:wxegdi.dll!GetProcessWindowStation
 user32.dll!GetUserObjectInformationW=forward:wxegdi.dll!GetUserObjectInformationW
 user32.dll!GetUserObjectInformationA=forward:wxegdi.dll!GetUserObjectInformationA
+user32.dll!EnumDisplaySettingsA=forward:wxegdi.dll!EnumDisplaySettingsA
 user32.dll!EnumDisplaySettingsW=forward:wxegdi.dll!EnumDisplaySettingsW
 user32.dll!EnumDisplayMonitors=forward:wxegdi.dll!EnumDisplayMonitors
 user32.dll!GetMonitorInfoA=forward:wxegdi.dll!GetMonitorInfoA

@@ -462,6 +462,20 @@ void mainCRTStartup(void) {
       !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
       display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)
     ExitProcess(608);
+  int (*display_mode_a)(const char *, DWORD, void *) =
+      GetProcAddress(display_user, "EnumDisplaySettingsA");
+  static DWORD devmode_a[40];
+  devmode_a[9] = 123;
+  devmode_a[39] = 13579;
+  if (!display_mode_a || display_mode_a(0, 0, devmode_a))
+    ExitProcess(632);
+  devmode_a[9] = 156;
+  if (!display_mode_a(0, 0xffffffff, devmode_a) || devmode_a[9] != 156 ||
+      devmode_a[26] != devmode[42] || devmode_a[27] != devmode[43] ||
+      devmode_a[28] != devmode[44] || devmode_a[30] != devmode[46] ||
+      !display_mode_a("\\\\.\\display1", 0, devmode_a) || display_mode_a(0, 1, devmode_a) ||
+      display_mode_a("unknown", 0, devmode_a) || devmode_a[39] != 13579)
+    ExitProcess(633);
   HANDLE display_gdi = LoadLibraryA("gdi32.dll");
   HANDLE (*create_dib)(HANDLE, const DWORD *, DWORD, DWORD **, HANDLE, DWORD) =
       GetProcAddress(display_gdi, "CreateDIBSection");

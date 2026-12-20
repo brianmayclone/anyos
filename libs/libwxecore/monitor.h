@@ -99,4 +99,52 @@ EXPORT int EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayM
   mode->frequency = WxeGetDisplayCaps(116);
   return 1;
 }
+
+// The ANSI form has two 32-byte names instead of UTF-16 arrays.
+typedef struct {
+  char device[32];
+  uint16_t spec, driver, size, extra;
+  uint32_t fields;
+  int32_t x, y;
+  uint32_t orientation, fixed_output;
+  uint16_t printer[5];
+  char form[32];
+  uint16_t dpi;
+  uint32_t bits, width, height, flags, frequency;
+} DisplayModeA;
+_Static_assert(sizeof(DisplayModeA) == 124, "Win64 DEVMODEA display prefix");
+
+EXPORT int EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA *mode) {
+  if (!mode || mode->size < sizeof(*mode))
+    return 0;
+  uint16_t name[32];
+  if (device) {
+    for (unsigned i = 0; i < 32; ++i) {
+      name[i] = (unsigned char)device[i];
+      if (!name[i])
+        break;
+    }
+  }
+  DisplayModeW wide;
+  wide.size = sizeof(wide);
+  if (!EnumDisplaySettingsW(device ? name : 0, index, &wide))
+    return 0;
+  unsigned size = mode->size;
+  for (unsigned i = 0; i < size && i < 156; ++i)
+    ((unsigned char *)mode)[i] = 0;
+  for (unsigned i = 0; i < 32; ++i)
+    mode->device[i] = (char)wide.device[i];
+  mode->size = size;
+  mode->spec = wide.spec;
+  mode->fields = wide.fields;
+  mode->x = wide.x;
+  mode->y = wide.y;
+  mode->orientation = wide.orientation;
+  mode->bits = wide.bits;
+  mode->width = wide.width;
+  mode->height = wide.height;
+  mode->flags = wide.flags;
+  mode->frequency = wide.frequency;
+  return 1;
+}
 #endif
