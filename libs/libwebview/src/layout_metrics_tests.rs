@@ -1416,3 +1416,19 @@ fn fractional_font_sizes_round_at_the_final_pixel() {
         assert_eq!(view.resolved_style_ref(n).unwrap().font_size, expected, "{id}");
     }
 }
+
+#[test]
+fn floated_calc_width_uses_parent_before_padding() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flow-root;width:600px}
+        div{float:left;clear:both;width:calc(100% - 90px);padding-left:45px;text-align:center}
+        #border{box-sizing:border-box}span{display:inline-block;width:100px;height:20px}
+        </style><body><section><div id=content><span id=a></span></div>
+        <div id=border><span id=b></span></div></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "content").2, 555);
+    assert_eq!(rect(&view, "a").0, 250);
+    assert_eq!(rect(&view, "border").2, 510);
+    assert_eq!(rect(&view, "b").0, 227);
+}

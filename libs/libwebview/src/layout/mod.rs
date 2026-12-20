@@ -3571,6 +3571,12 @@ pub(super) fn shrink_to_fit_width(
             return to_outer(w).min(max_width);
         }
     }
+    // Resolve calc percentages against the containing block, before
+    // substituting the shrink-to-fit result as the forced outer width.
+    if let Some((px100, pct100)) = style.width_calc {
+        let w = px100 / 100 + (max_width as i64 * pct100 as i64 / 10000) as i32;
+        return to_outer(w.max(0)).min(max_width);
+    }
     // Otherwise, use max-content width (natural width without forced line-wrapping).
     // This is the correct CSS shrink-to-fit algorithm: it prevents block children
     // (like <figcaption>) from expanding the float to the full container width.
