@@ -1601,7 +1601,9 @@ static int profile_test(void) {
            !SetProcessAffinityMask(0, p) && GetLastError() == 6 &&
            SetThreadAffinityMask(~1u, p) == p && !SetThreadAffinityMask(~1u, 0) && GetLastError() == 87 &&
            !SetThreadAffinityMask(0, p) && GetLastError() == 6 &&
-           (p == 1 || (!SetThreadAffinityMask(~1u, 1) && GetLastError() == 50)) &&
+           SetThreadAffinityMask(~1u, 1) == p && SetThreadAffinityMask(~1u, p) == 1 &&
+           SetProcessAffinityMask(~0u, 1) && GetProcessAffinityMask(~0u, &p, &sys) &&
+           p == 1 && sys == info[4] && SetProcessAffinityMask(~0u, sys) &&
            GetLocaleInfoEx(0, 0x5c, 0, 0) == 6 && GetLocaleInfoEx(L"en-US", 0x5c, buf, 6) == 6 &&
            buf[3] == 'U' && GetLocaleInfoEx(L"de-DE", 0x20000001, (uint16_t *)&value, 2) == 2 &&
            value == 0x407 && !GetLocaleInfoEx(0, 0x5c, buf, 5) && GetLastError() == 122 &&

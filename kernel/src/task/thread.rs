@@ -226,6 +226,7 @@ pub struct Thread {
     /// Batch workers keep their normal priority but do not preempt a
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
+    pub(crate) wake_cpu_ticks: u32,
     pub name: [u8; 32],
     pub exit_code: Option<u32>,
     /// Thread blocked in `waitpid`/`waitpid_any` waiting for this thread's state change.
@@ -294,6 +295,8 @@ pub struct Thread {
     /// Wake-ups always target this CPU.  Only changed by the periodic
     /// load rebalancer when this CPU is genuinely overloaded.
     pub affinity_cpu: usize,
+    pub(crate) cpu_mask: u64,
+    pub(crate) process_mask: u64,
     /// True for per-CPU idle threads (never reaped, never killed, never enqueued).
     pub is_idle: bool,
     /// True for critical system threads (compositor) that must not be killed by RSP recovery.
@@ -528,6 +531,7 @@ impl Thread {
             kernel_stack: stack,
             priority,
             batch: false,
+            wake_cpu_ticks: 0,
             name: name_buf,
             exit_code: None,
             exit_waiter_tid: None,
@@ -560,6 +564,8 @@ impl Thread {
             pcid: 0,
             last_cpu: 0,
             affinity_cpu: 0,
+            cpu_mask: u64::MAX,
+            process_mask: u64::MAX,
             is_idle: false,
             critical: false,
             io_read_bytes: 0,

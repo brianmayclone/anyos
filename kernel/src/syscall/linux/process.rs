@@ -1118,20 +1118,6 @@ pub(super) fn linux_sched_yield() -> u64 {
     0
 }
 
-fn linux_affinity_bytes() -> usize {
-    let bytes = (crate::arch::hal::MAX_CPUS + 7) / 8;
-    align_up(bytes.max(1), core::mem::size_of::<u64>())
-}
-
-fn linux_online_cpu_mask() -> u64 {
-    let cpu_count = crate::arch::hal::cpu_count().clamp(1, 64);
-    if cpu_count == 64 {
-        u64::MAX
-    } else {
-        (1u64 << cpu_count) - 1
-    }
-}
-
 /// Capture the CPU only once so migration during a user copy cannot
 /// produce an inconsistent (cpu, node) pair. Both outputs are optional.
 pub(super) fn linux_getcpu(cpu_ptr: u64, node_ptr: u64) -> u64 {
@@ -1148,54 +1134,38 @@ pub(super) fn linux_getcpu(cpu_ptr: u64, node_ptr: u64) -> u64 {
     0
 }
 
-pub(super) fn linux_sched_getaffinity(pid: i32, cpusetsize: u64, mask_ptr: u64) -> u64 {
-    if pid < 0 {
-        return linux_err(EINVAL);
-    }
-    if pid > 0 && !namespace::task_exists(pid as u32) {
-        return linux_err(ESRCH);
-    }
-
-    let needed = linux_affinity_bytes();
-    if cpusetsize < needed as u64 {
-        return linux_err(EINVAL);
-    }
-    if mask_ptr == 0 {
-        return linux_err(EFAULT);
-    }
-    if !handlers::helpers::is_user_range_accessible(mask_ptr, needed as u64) {
-        return linux_err(EFAULT);
-    }
-
-    unsafe {
-        core::ptr::write_bytes(mask_ptr as *mut u8, 0, needed);
-        write_u64(mask_ptr, 0, linux_online_cpu_mask());
-    }
-    needed as u64
+fn linux_affinity(pid: i32, mask: Option<u64>) -> Result<u64, u64> {
+    use crate::task::scheduler::affinity::{access, Target, Error};
+    let tid = scheduling::target(pid).map_err(linux_err)?;
+    access(Target::Linux(tid), mask).map_err(|e| linux_err(match e {
+        Error::Missing => ESRCH,
+        Error::Denied => EPERM,
+        Error::Invalid => EINVAL,
+    }))
 }
 
-pub(super) fn linux_sched_setaffinity(pid: i32, cpusetsize: u64, mask_ptr: u64) -> u64 {
-    if pid < 0 {
-        return linux_err(EINVAL);
-    }
-    if pid > 0 && !namespace::task_exists(pid as u32) {
-        return linux_err(ESRCH);
-    }
-
-    let needed = linux_affinity_bytes();
-    if cpusetsize < needed as u64 {
-        return linux_err(EINVAL);
-    }
-    if mask_ptr == 0 || !handlers::helpers::is_user_range_accessible(mask_ptr, needed as u64) {
+pub(super) fn linux_sched_getaffinity(pid: i32, size: u64, ptr: u64) -> u64 {
+    if size < 8 { return linux_err(EINVAL); }
+    let mask = match linux_affinity(pid, None) {
+        Ok(mask) => mask,
+        Err(err) => return err,
+    };
+    if !handlers::helpers::copy_to_user_bytes(ptr, &mask.to_ne_bytes(), 8) {
         return linux_err(EFAULT);
     }
+    8
+}
 
-    let requested_mask = unsafe { read_u64(mask_ptr, 0) };
-    if (requested_mask & linux_online_cpu_mask()) == 0 {
-        return linux_err(EINVAL);
-    }
-
-    0
+pub(super) fn linux_sched_setaffinity(pid: i32, size: u64, ptr: u64) -> u64 {
+    let n = size.min(8) as usize;
+    if n == 0 { return linux_err(EINVAL); }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, n, 8) else {
+        return linux_err(EFAULT);
+    };
+    let mut raw = [0; 8];
+    raw[..n].copy_from_slice(&bytes);
+    let mask = u64::from_ne_bytes(raw) & crate::task::scheduler::affinity::online();
+    linux_affinity(pid, Some(mask)).map_or_else(|err| err, |_| 0)
 }
 
 pub(super) fn linux_getpriority(which: u64, who: i32) -> u64 {

@@ -535,6 +535,15 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return wxe_load_library(a1, nr == WXE_PRIV_LOAD_LIBRARY_W, a4);
         }
         WXE_PRIV_PLUGIN_FAILURE => return plugin_failure(a1),
+        0x02ef => {
+            use crate::task::scheduler::affinity::{access, Target};
+            return match a1 {
+                0 => access(Target::Process, None),
+                1 => access(Target::Process, Some(a2)),
+                2 => access(Target::Thread, Some(a2)),
+                _ => return 0,
+            }.unwrap_or(0);
+        }
         // WinMM playback shares the native per-process queue. Expose only
         // playback, never master gain or another application's stream.
         0x02e4 => {
@@ -2002,11 +2011,13 @@ fn write_process_basic_info(ptr: u64, len: u64) -> u32 {
     }
     let tid = crate::task::scheduler::current_tid() as u64;
     let parent = crate::task::scheduler::current_parent_tid() as u64;
+    use crate::task::scheduler::affinity::{access, Target};
+    let mask = access(Target::Process, None).unwrap_or(0);
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
         write_u64_raw(ptr, 8, current_process_peb_base());
-        write_u64_raw(ptr, 16, 1); // Affinity mask
+        write_u64_raw(ptr, 16, mask);
         write_i32_raw(ptr, 24, 8); // Base priority
         write_u32_raw(ptr, 28, 0);
         write_u64_raw(ptr, 32, tid);
@@ -2020,16 +2031,17 @@ fn write_thread_basic_info(ptr: u64, len: u64) -> u32 {
         return STATUS_ACCESS_VIOLATION;
     }
     let tid = crate::task::scheduler::current_tid() as u64;
+    use crate::task::scheduler::affinity::{access, Target};
+    let mask = access(Target::Thread, None).unwrap_or(0);
     unsafe {
         write_u32_raw(ptr, 0, STATUS_SUCCESS);
         write_u32_raw(ptr, 4, 0);
         write_u64_raw(ptr, 8, current_process_teb_base());
         write_u64_raw(ptr, 16, tid);
-        write_u64_raw(ptr, 24, 0);
-        write_i32_raw(ptr, 32, 8);
-        write_i32_raw(ptr, 36, 8);
-        write_u32_raw(ptr, 40, 0);
-        write_u32_raw(ptr, 44, 0);
+        write_u64_raw(ptr, 24, tid);
+        write_u64_raw(ptr, 32, mask);
+        write_i32_raw(ptr, 40, 8);
+        write_i32_raw(ptr, 44, 8);
     }
     STATUS_SUCCESS
 }

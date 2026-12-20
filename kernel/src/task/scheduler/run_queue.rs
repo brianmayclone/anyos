@@ -5,14 +5,20 @@ use alloc::vec::Vec;
 
 use super::NUM_PRIORITIES;
 
-// Consecutive TIDs fall into distinct buckets. A fixed table keeps the
+// Mix consecutive blocks of 1024 TIDs to avoid aliasing strided workers.
+// A fixed table keeps the
 // membership check allocation-free even when all runnable threads wake at
 // once. Each bucket can hold at most 2^22 distinct nonzero u32 TIDs.
 const TID_BUCKETS: usize = 1024;
 
 #[inline]
 fn bucket(tid: u32) -> usize {
-    tid as usize % TID_BUCKETS
+    (tid ^ (tid >> TID_BUCKETS.trailing_zeros())) as usize % TID_BUCKETS
+}
+
+#[inline]
+fn tag(tid: u32) -> u64 {
+    ((tid as u64) << 32) | 1
 }
 
 /// Per-CPU multi-level priority queue with O(1) highest-priority lookup.
@@ -28,9 +34,10 @@ pub(super) struct RunQueue {
     bits: [u64; 2],
     /// Cached total count — avoids O(128) sum on every `total_count()` call.
     count: usize,
+    wake_budget_delay: u8,
     /// A zero counter proves absence. Collisions still require an exact TID
     /// comparison in the FIFOs. Allocate once at scheduler initialization.
-    occupancy: Vec<u32>,
+    occupancy: Vec<u64>,
 }
 
 impl RunQueue {
@@ -43,6 +50,7 @@ impl RunQueue {
             levels,
             bits: [0; 2],
             count: 0,
+            wake_budget_delay: 0,
             occupancy: alloc::vec![0; TID_BUCKETS],
         }
     }
@@ -59,7 +67,33 @@ impl RunQueue {
         self.levels[p].push_back(tid);
         self.bits[p / 64] |= 1u64 << (p % 64);
         self.count += 1;
-        self.occupancy[bucket(tid)] += 1;
+        self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
+    }
+
+    /// Under contention let one short display wake pass equal-priority
+    /// peers, then give at least three ordinary selections a turn.
+    pub(super) fn enqueue_wake(&mut self, tid: u32, priority: u8, interactive: bool) {
+        if interactive
+            && self.wake_budget_delay == 0
+            && priority > 0
+            && (priority as usize) < NUM_PRIORITIES
+            && !self.levels[priority as usize].is_empty()
+            && tid != 0
+        {
+            self.remove(tid);
+            let p = priority as usize;
+            self.levels[p].push_front(tid);
+            self.bits[p / 64] |= 1u64 << (p % 64);
+            self.count += 1;
+            self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
+            self.wake_budget_delay = 4;
+        } else {
+            self.enqueue(tid, priority);
+        }
+    }
+
+    pub(super) fn record_dispatch(&mut self) {
+        self.wake_budget_delay = self.wake_budget_delay.saturating_sub(1);
     }
 
     /// Inspect each queued TID at most once in priority/FIFO order. A skipped
@@ -91,16 +125,30 @@ impl RunQueue {
             self.bits[priority / 64] &= !(1u64 << (priority % 64));
         }
         self.count -= 1;
-        self.occupancy[bucket(tid)] -= 1;
+        self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_sub(tag(tid));
         Some(tid)
+    }
+
+    /// The low word counts members. Their wrapping sum in the high
+    /// word identifies a singleton exactly even after a collision.
+    #[inline]
+    fn absent(&self, tid: u32) -> bool {
+        let entry = self.occupancy[bucket(tid)];
+        entry as u32 <= 1 && entry != tag(tid)
     }
 
     /// Remove all copies of a specific TID from the run queue.
     /// Most calls come from waking a thread that is not already queued.
+    #[inline(always)]
     pub(super) fn remove(&mut self, tid: u32) {
-        if self.count == 0 || tid == 0 || self.occupancy[bucket(tid)] == 0 {
+        if self.count == 0 || tid == 0 || self.absent(tid) {
             return;
         }
+        self.remove_matching(tid);
+    }
+
+    #[inline(never)]
+    fn remove_matching(&mut self, tid: u32) {
         // Only scan non-empty levels (bitmap-guided)
         let remaining = self.bits;
         for word_idx in 0..2 {
@@ -111,7 +159,7 @@ impl RunQueue {
                 word &= word - 1; // clear lowest set bit
                 while let Some(pos) = self.levels[p].iter().position(|&t| t == tid) {
                     self.take_candidate(p, pos);
-                    if self.occupancy[bucket(tid)] == 0 {
+                    if self.absent(tid) {
                         return;
                     }
                 }
@@ -132,7 +180,8 @@ impl RunQueue {
                     if keep(tid) {
                         return true;
                     }
-                    self.occupancy[bucket(tid)] -= 1;
+                    self.occupancy[bucket(tid)] =
+                        self.occupancy[bucket(tid)].wrapping_sub(tag(tid));
                     false
                 });
                 self.count -= len - level.len();

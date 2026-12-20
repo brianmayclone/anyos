@@ -29,6 +29,60 @@ Implemented in this branch:
 - `init` registers the power-profile confd schema and applies the stored profile
   during boot after confd is ready.
 
+## Placement and CPU affinity
+
+Native applications use `anyos_std::process::cpu_affinity()` and
+`set_cpu_affinity(mask)`. Replacing a process mask resets the thread masks
+in its address space. A thread may narrow its mask within the process set.
+A kernel continuation stays on its owner until a safe user return. A remote
+change can take until the next such boundary to become effective.
+
+LXE resolves Linux task IDs and inherits the calling thread mask on fork.
+WXE implements the current process and current thread pseudo-handles in
+both PE widths. Other process handles, Windows processor groups beyond
+one mask and CPU hot removal remain outside this implementation.
+
+Short display-capable wakes can take the front of their existing priority
+queue once per four dispatches under contention. A burst of more than one
+accounted tick or batch policy disables that preference. This estimates
+interactive activity without knowing the foreground window. A sustained
+render loop may receive no boost.
+
+On movable wakes, load takes precedence over core class. On a tie, short
+interactive work prefers performance cores and batch work prefers efficient
+cores. The x86 policy requires both classes to be reported by CPUID.
+The class mappings follow the [x86 topology definitions](https://github.com/torvalds/linux/blob/master/arch/x86/kernel/cpu/topology_common.c).
+Symmetric and unrecognized systems retain locality and load balancing.
+The Power page placement settings still need integration.
+
+### Regression checks
+
+Run the host queue suite in `tests/run_queue.rs`. Compare its ignored
+benchmark on the same host CPU with the same compiler options. It measures
+queue operations only. Compile `tests/compat/affinity.c` with
+`gcc -static -O2` and run in LXE on a private overlay. Check exit status
+zero for each CPU count. The test verifies both the returned mask and
+actual CPU after yields and forks. Also run `tests/compat/sched.c` for
+parallel progress. Use the PE32 and PE32+ compatibility suites for WXE.
+
+### Hardware rollout
+
+- [Scheduler and affinity #1287](https://github.com/brianmayclone/anyos/issues/1287)
+  covers heterogeneous machines and frame latency under contention.
+- [Memory and CPU features #1292](https://github.com/brianmayclone/anyos/issues/1292)
+  covers portable instruction dispatch, page faults and allocation.
+- [I/O #1067](https://github.com/brianmayclone/anyos/issues/1067)
+  covers small reads and shared metadata.
+- [Microcode #1291](https://github.com/brianmayclone/anyos/issues/1291)
+  tracks early loading. The read-only `tools/microcode_inventory.py`
+  accepts local Intel and AMD files and emits unsigned JSON for inspection.
+  It performs structural checks and Intel additive checksum validation.
+  File hashes identify inputs only. Boot integration requires authenticated
+  vendor payloads, per-CPU platform matching, revision checks and a tested
+  recovery path. No firmware is bundled or applied by the inventory tool.
+  See [early loading](https://docs.kernel.org/arch/x86/microcode.html) and
+  [Spectre mitigations](https://docs.kernel.org/admin-guide/hw-vuln/spectre.html).
+
 ## Absolute Context-Switch Stability Contract
 
 Context switches must never jump to a stale, partially saved, user-controlled,

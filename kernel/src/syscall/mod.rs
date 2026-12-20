@@ -413,6 +413,17 @@ pub(crate) fn dispatch_inner(
         SYS_DELGROUP => handlers::sys_delgroup(arg1 as u32),
         SYS_LISTGROUPS => handlers::sys_listgroups(arg1, arg2 as u32),
         SYS_DIRECTORY_PROFILE => handlers::sys_directory_profile(arg1 as u32, arg2, arg3 as u32),
+        SYS_CPU_AFFINITY => {
+            use crate::task::scheduler::affinity::{access, Target};
+            match arg1 {
+                0 => match access(Target::Process, None) {
+                    Ok(mask) if handlers::helpers::copy_to_user_bytes(arg2, &mask.to_ne_bytes(), 8) => 0,
+                    _ => u32::MAX,
+                },
+                1 => if access(Target::Process, Some(arg2 | (arg3 << 32))).is_ok() { 0 } else { u32::MAX },
+                _ => u32::MAX,
+            }
+        }
         SYS_CONFIGURE_DIRECTORY => handlers::sys_configure_directory(arg1, arg2, arg3, arg4, arg5),
         SYS_GETUSERNAME => handlers::sys_getusername(arg1 as u32, arg2, arg3 as u32),
         SYS_GETHOMEDIR => handlers::sys_gethomedir(arg1 as u32, arg2, arg3 as u32),
@@ -732,6 +743,7 @@ pub extern "C" fn syscall_dispatch_64(regs: &mut SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     crate::task::scheduler::stop_retired_user_thread();
     let result = dispatch_user_syscall(regs);
+    crate::task::scheduler::affinity::user_boundary();
     #[cfg(target_arch = "x86_64")]
     {
         crate::memory::virtual_mem::finish_cow_writes();

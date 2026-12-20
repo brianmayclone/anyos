@@ -199,6 +199,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,
         240 => return linux_futex(a, b, c, d, e, f, true),
+        241 => LINUX_SYS_SCHED_SETAFFINITY,
         242 => LINUX_SYS_SCHED_GETAFFINITY,
         243 => return set_thread_area(a),
         252 => LINUX_SYS_EXIT_GROUP,

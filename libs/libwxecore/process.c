@@ -101,8 +101,7 @@ EXPORT int QueryFullProcessImageNameA(uintptr_t process, unsigned flags, char *o
     return image_path(process, flags, out, size, 0);
 }
 
-// WXE currently has no per-process affinity restriction. Return the same
-// active logical processor mask that anyOS reports to GetSystemInfo.
+IMPORT uintptr_t WxeCpuAffinity(unsigned, uintptr_t);
 typedef struct {
     unsigned architecture, page_size;
     uintptr_t minimum, maximum, mask;
@@ -120,7 +119,10 @@ EXPORT int GetProcessAffinityMask(uintptr_t process, uintptr_t *allowed, uintptr
     GetSystemInfo(&info);
     if (!info.mask)
         return reject(31);
-    *allowed = *active = info.mask;
+    uintptr_t mask = WxeCpuAffinity(0, 0);
+    if (!mask || (mask & ~info.mask)) return reject(31);
+    *active = info.mask;
+    *allowed = mask;
     return 1;
 }
 

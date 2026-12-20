@@ -129,25 +129,19 @@ int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
 
 int __stdcall GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
 
-// Native runnable threads may migrate among all online processors. Until
-// the scheduler can enforce a hard CPU mask, only the existing full mask
-// is a supported request. Never report success for a partial restriction.
+#ifdef _M_IX86
+static uintptr_t WxeCpuAffinity(u32 op, uintptr_t mask) { return wxe_call(0x2ef, op, mask, 0, 0); }
+#else
+DISPATCH_IMPORT uintptr_t WxeCpuAffinity(u32, uintptr_t);
+#endif
 static uintptr_t check_affinity(uintptr_t handle, uintptr_t current, uintptr_t mask) {
     if (handle != current) {
         SetLastError(6);
         return 0;
     }
-    uintptr_t allowed, active;
-    if (!GetProcessAffinityMask(UINTPTR_MAX, &allowed, &active)) return 0;
-    if (!mask || (mask & ~allowed)) {
-        SetLastError(87);
-        return 0;
-    }
-    if (mask != allowed) {
-        SetLastError(50);
-        return 0;
-    }
-    return allowed;
+    uintptr_t previous = mask ? WxeCpuAffinity(current == UINTPTR_MAX ? 1 : 2, mask) : 0;
+    if (!previous) SetLastError(87);
+    return previous;
 }
 
 uintptr_t WIN(SetThreadAffinityMask, 8) SetThreadAffinityMask(uintptr_t thread, uintptr_t mask) {

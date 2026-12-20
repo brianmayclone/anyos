@@ -155,3 +155,47 @@ fn wake_and_drain() {
         );
     }
 }
+
+#[test]
+fn short_display_wakes_have_a_bounded_lead() {
+    let mut q = RunQueue::new();
+    q.enqueue(1, 100);
+    q.enqueue(2, 101);
+    q.enqueue_wake(3, 100, true);
+    q.enqueue_wake(4, 100, true);
+    q.enqueue_wake(5, 100, false);
+    assert_eq!(snapshot(&q), vec![2, 3, 1, 4, 5]);
+    for expected in [2, 3, 1, 4] {
+        let (p, off, ()) = q.find_candidate(|_| Some(())).unwrap();
+        assert_eq!(q.take_candidate(p, off), Some(expected));
+        q.record_dispatch();
+    }
+    q.enqueue_wake(6, 100, true);
+    assert_eq!(snapshot(&q), vec![6, 5]);
+}
+
+#[path = "../kernel/src/task/scheduler/core_class.rs"]
+mod core_class;
+#[test]
+fn load_beats_class_and_affinity_beats_both() {
+    use core_class::score;
+    assert!(score(1, 3, 1, 0) < score(0, 3, 1, 1));
+    assert!(score(0, 3, 1, 0) < score(1, 3, 1, 0));
+    assert!(score(0, 2, 1, 0) > score(1, 2, 1, 99));
+    assert_eq!(score(0, 3, 0, 2), score(1, 3, 0, 2));
+}
+
+#[test]
+fn folded_bucket_collisions_remain_exact() {
+    let mut q = RunQueue::new();
+    // Both low chunks cancel, so all these IDs share bucket zero.
+    for tid in [1025, 2050, 3075] {
+        q.enqueue(tid, 100);
+    }
+    q.retain(|tid| tid == 2050);
+    q.enqueue(3075, 100);
+    q.enqueue(2050, 100);
+    assert_eq!(snapshot(&q), vec![3075, 2050]);
+    assert_eq!(core_class::preferred(false, true), 0);
+    assert_eq!(core_class::preferred(true, false), 0);
+}

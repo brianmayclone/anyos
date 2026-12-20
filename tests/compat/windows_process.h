@@ -191,7 +191,10 @@ static void test_process(void) {
         SetThreadAffinityMask(UINTPTR_MAX - 1, allowed) != allowed ||
         SetThreadAffinityMask(UINTPTR_MAX - 1, 0) || GetLastError() != 87 ||
         SetThreadAffinityMask(0, active) || GetLastError() != 6 ||
-        (active != 1 && (SetThreadAffinityMask(UINTPTR_MAX - 1, 1) || GetLastError() != 50)) ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, 1) != active ||
+        SetThreadAffinityMask(UINTPTR_MAX - 1, active) != 1 ||
+        !SetProcessAffinityMask(self, 1) || !GetProcessAffinityMask(self, &allowed, &active) ||
+        allowed != 1 || active != info[3] || !SetProcessAffinityMask(self, active) ||
         GetProcessAffinityMask(self, NULL, &active) || GetLastError() != 87)
         ExitProcess(184);
 

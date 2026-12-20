@@ -1714,8 +1714,7 @@ CRT u16 *_wcsdup(const u16 *s) {
     return copy;
 }
 
-// WXE currently has no per-process affinity restriction. Read the active
-// CPU mask from the same anyOS snapshot as SYSTEM_INFO.
+// Keep the process subset distinct from the online processor mask.
 int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *allowed, u32 *active) {
     if (process != UINT32_MAX || !allowed || !active) {
         SetLastError(process != UINT32_MAX ? 6 : 87);
@@ -1727,7 +1726,12 @@ int WIN(GetProcessAffinityMask, 12) GetProcessAffinityMask(u32 process, u32 *all
         SetLastError(31);
         return 0;
     }
-    *allowed = info[4];
+    u32 mask = wxe_call(0x2ef, 0, 0, 0, 0);
+    if (!mask || (mask & ~info[4])) {
+        SetLastError(31);
+        return 0;
+    }
+    *allowed = mask;
     *active = info[4];
     return 1;
 }

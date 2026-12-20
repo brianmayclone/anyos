@@ -1811,6 +1811,7 @@ kernel32.dll!WxeExpandProfileEnvironment=win32:env:profile-w
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
 kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random
+kernel32.dll!WxeCpuAffinity=win32:system:affinity
 kernel32.dll!WxeMemoryStats=win32:system:memory
 kernel32.dll!WxePlayback=win32:audio:playback
 kernel32.dll!GlobalMemoryStatus=forward:kernelbase.dll!GlobalMemoryStatus

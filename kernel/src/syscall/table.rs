@@ -115,6 +115,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_DELGROUP, "delgroup"),
     (SYS_LISTGROUPS, "listgroups"),
     (SYS_DIRECTORY_PROFILE, "directory_profile"),
+    (SYS_CPU_AFFINITY, "cpu_affinity"),
     (SYS_CONFIGURE_DIRECTORY, "configure_directory"),
     (SYS_GETUSERNAME, "getusername"),
     (SYS_GETHOMEDIR, "gethomedir"),

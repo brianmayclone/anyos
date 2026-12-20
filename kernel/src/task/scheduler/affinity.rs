@@ -1,0 +1,105 @@
+//! Hard user CPU masks. A kernel continuation can only change CPUs at
+//! an explicit handoff on the way back to user mode.
+use super::*;
+
+static HANDOFF: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
+
+pub(crate) fn online() -> u64 {
+    u64::MAX >> (64 - crate::arch::hal::cpu_count().clamp(1, MAX_CPUS))
+}
+
+pub(super) fn publish(cpu: usize, mask: u64) {
+    HANDOFF[cpu].store(mask & (1 << cpu) == 0, Ordering::Release);
+}
+
+#[inline]
+pub(crate) fn user_boundary() {
+    while HANDOFF[get_cpu_id()].load(Ordering::Acquire) {
+        schedule_inner(ScheduleSource::Affinity);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Missing,
+    Denied,
+    Invalid,
+}
+
+pub(crate) enum Target {
+    Linux(u32),
+    Thread,
+    Process,
+}
+
+/// Return the previous effective mask. A process operation covers all
+/// current users of the address space, including sleeping workers.
+pub(crate) fn access(target: Target, set: Option<u64>) -> Result<u64, Error> {
+    use Error::*;
+    let mut guard = SCHEDULER.lock();
+    let s = guard.as_mut().ok_or(Missing)?;
+    let me = s.current_idx(get_cpu_id()).ok_or(Missing)?;
+    let idx = match target {
+        Target::Linux(tid) => {
+            let i = s.find_idx(tid).ok_or(Missing)?;
+            let t = &s.threads[i];
+            if !t.abi.is_linux() || t.state == ThreadState::Terminated {
+                return Err(Missing);
+            }
+            let uid = s.threads[me].uid;
+            if set.is_some() && uid != 0 && uid != t.uid && uid != t.linux_real_uid {
+                return Err(Denied);
+            }
+            i
+        }
+        _ => me,
+    };
+    let process = matches!(target, Target::Process);
+    let t = &s.threads[idx];
+    let pd = t.page_directory.ok_or(Missing)?;
+    if !t.is_user || t.is_idle {
+        return Err(Denied);
+    }
+    let active = online();
+    let previous = active & if process { t.process_mask } else { t.cpu_mask };
+    let Some(mask) = set else { return Ok(previous) };
+    let limit = if process {
+        active
+    } else {
+        active & t.process_mask
+    };
+    if mask == 0 || mask & !limit != 0 {
+        return Err(Invalid);
+    }
+    let range = if process {
+        0..s.threads.len()
+    } else {
+        idx..idx + 1
+    };
+    for i in range {
+        let t = &mut s.threads[i];
+        if !t.is_user || t.page_directory != Some(pd) || t.state == ThreadState::Terminated {
+            continue;
+        }
+        if process {
+            t.process_mask = mask;
+        }
+        t.cpu_mask = mask;
+        let tid = t.tid;
+        let pri = t.priority;
+        if t.state == ThreadState::Ready && !s.migration_pinned(i) {
+            s.remove_from_all_queues(tid);
+            let dest = s.ready_cpu_for_thread(i);
+            s.threads[i].affinity_cpu = dest;
+            s.per_cpu[dest].run_queue.enqueue(tid, pri);
+        }
+    }
+    for cpu in 0..s.num_cpus() {
+        if let Some(i) = s.current_idx(cpu) {
+            publish(cpu, s.threads[i].cpu_mask);
+        }
+    }
+    drop(guard);
+    user_boundary();
+    Ok(previous)
+}
