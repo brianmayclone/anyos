@@ -1448,28 +1448,43 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
         return 0;
     };
 
-    let wanted = if name_ptr == 0 {
-        None
+    let raw = if name_ptr == 0 {
+        String::new()
     } else {
         let Some(name) = read_wxe_string(name_ptr, wide) else {
             return 0;
         };
-        Some(normalize_module_name(&name))
+        name
     };
-
+    let wanted = normalize_module_name(&raw);
+    // An absolute request names a particular file. For example, a Vulkan
+    // loader may need the system DXGI while an application provider with
+    // the same basename is already mapped. Bare imports retain load order.
+    let qualified = if matches!(raw.as_bytes(), [_, b':', b'/' | b'\\', ..])
+        || raw.starts_with("\\\\?\\") || raw.starts_with("\\??\\")
+    {
+        let Some(mut path) = dos_path_to_native(&raw) else { return 0 };
+        if !path.rsplit('/').next().unwrap_or("").contains('.') {
+            path.push_str(".dll");
+        }
+        let Some(suffix) = path.strip_prefix(WXE_DRIVE_C_ROOT) else { return 0 };
+        Some(alloc::format!("C:{}", suffix.replace('/', "\\")))
+    } else {
+        None
+    };
     let table = WXE_PROCESSES.lock();
     let Some(proc) = table.iter().find(|proc| proc.pd == pd) else {
         return 0;
     };
-    if wanted.as_ref().map_or(true, |name| name.is_empty()) {
-        return proc.main_image_base;
+    if wanted.is_empty() {
+        return if qualified.is_some() { 0 } else { proc.main_image_base };
     }
-    let Some(wanted) = wanted.as_ref() else {
-        return proc.main_image_base;
-    };
     proc.modules
         .iter()
-        .find(|module| module.name.eq_ignore_ascii_case(wanted))
+        .find(|module| {
+            module.name.eq_ignore_ascii_case(&wanted)
+                && qualified.as_ref().is_none_or(|path| module.path.eq_ignore_ascii_case(path))
+        })
         .map(|module| module.base)
         .unwrap_or(0)
 }

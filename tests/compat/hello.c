@@ -194,6 +194,24 @@ void mainCRTStartup(void) {
       region[1] != (uintptr_t)module(0) || wide_length(L"test") != 4)
     ExitProcess(2302);
 
+  // Distinct qualified paths can deliberately name different providers.
+  int (*copy_dll)(const Unit *, const Unit *, int) =
+      GetProcAddress(module("kernel32.dll"), "CopyFileW");
+  int (*remove_dll)(const Unit *) = GetProcAddress(module("kernel32.dll"), "DeleteFileW");
+  const Unit *duplicate = L"C:\\Windows\\Temp\\api-ms-win-crt-string-l1-1-0.dll";
+  if (!copy_dll || !remove_dll ||
+      !copy_dll(L"C:\\Windows\\System32\\api-ms-win-crt-string-l1-1-0.dll", duplicate, 1))
+    ExitProcess(2311);
+  HANDLE local = LoadLibraryA("C:\\Windows\\Temp\\api-ms-win-crt-string-l1-1-0.dll");
+  if (!remove_dll(duplicate) || !local || local == strings ||
+      module("c:/WINDOWS/TEMP/./api-ms-win-crt-string-l1-1-0.dll") != local ||
+      LoadLibraryA("C:/Windows/System32/api-ms-win-crt-string-l1-1-0.dll") != strings ||
+      LoadLibraryA("C:/Absent/api-ms-win-crt-string-l1-1-0.dll") ||
+      module("api-ms-win-crt-string-l1-1-0.dll") != strings)
+    ExitProcess(2312);
+  size_t (*local_length)(const Unit *) = GetProcAddress(local, "wcslen");
+  if (!local_length || local_length(L"local") != 5) ExitProcess(2313);
+
   HANDLE filesystem = LoadLibraryA("api-ms-win-crt-filesystem-l1-1-0.dll");
   int (*wstat64)(const Unit *, void *) = GetProcAddress(filesystem, "_wstat64");
   uint64_t metadata[8];
