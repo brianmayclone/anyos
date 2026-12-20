@@ -471,6 +471,22 @@ void mainCRTStartup(void) {
   v4[10] = 0xff;
   if (create_dib(0, v4, 0, &pixels, 0, 0) || pixels)
     ExitProcess(611);
+  HANDLE vcrt = LoadLibraryA("vcruntime140.dll");
+  const char *(*substring)(const char *, const char *) = GetProcAddress(vcrt, "strstr");
+  const Unit *(*wide_substring)(const Unit *, const Unit *) = GetProcAddress(vcrt, "wcsstr");
+  short (*classify_float)(const float *) = GetProcAddress(LoadLibraryA("ucrtbase.dll"), "_fdtest");
+  const char *feature = "GL_A GL_B";
+  const Unit *wide_feature = L"aΩΩa";
+  union { DWORD bits; float x; } single_test = {1};
+  if (!substring || !wide_substring || !classify_float ||
+      substring(feature, "GL_B") != feature + 5 || substring(feature, "GL_C") ||
+      substring(feature, "") != feature || wide_substring(wide_feature, L"Ωa") != wide_feature + 2 ||
+      wide_substring(wide_feature, L"Ωb") || wide_substring(wide_feature, L"") != wide_feature ||
+      classify_float(&single_test.x) != -2)
+    ExitProcess(612);
+  single_test.bits = 0xff800000;
+  if (classify_float(&single_test.x) != 1)
+    ExitProcess(613);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");

@@ -163,6 +163,7 @@ CRT short _fdclass(float x) {
         return -1; // normal
     return magnitude == 0x7f800000u ? 1 : 2; // infinity or NaN
 }
+CRT short _fdtest(const float *x) { return _fdclass(*x); }
 CRT double round(double x) {
     double whole = integral(x, 0xc00);
     if (whole == x)
