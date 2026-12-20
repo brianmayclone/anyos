@@ -32,3 +32,10 @@ impl Spinner {
         self.set_color(color);
     }
 }
+
+impl Spinner {
+    /// None selects the shared animation clock. Some fills the ring clockwise.
+    pub fn set_progress(&self, percent: Option<u32>) {
+        self.set_state(percent.map_or(u32::MAX, |p| (1 << 31) | p.min(100)));
+    }
+}

@@ -63,12 +63,14 @@ impl Control for Button {
         let hover = self.motion.hover.value(b.hovered);
         let press = self.motion.press.value(self.pressed);
         let palette = super::chrome::button_palette(b.color, hover, press, b.disabled);
+        // Compress the face only. Layout, caption width and hit area stay stable.
+        let inset = ((crate::theme::scale(1) * press + 127) / 255).min(w / 4).min(h / 4);
         super::chrome::draw_interactive(
             surface,
-            x,
-            y,
-            w,
-            h,
+            x + inset as i32,
+            y + inset as i32,
+            w - 2 * inset,
+            h - inset,
             corner,
             palette,
             b.focused && !b.disabled,

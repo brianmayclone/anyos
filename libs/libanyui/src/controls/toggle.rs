@@ -4,6 +4,8 @@ use crate::control::{
 
 pub struct Toggle {
     pub(crate) text_base: TextControlBase,
+    interaction: crate::motion::Interaction,
+    pressed: bool,
     motion: crate::motion::Tween,
 }
 
@@ -11,6 +13,8 @@ impl Toggle {
     pub fn new(text_base: TextControlBase) -> Self {
         Self {
             text_base,
+            interaction: Default::default(),
+            pressed: false,
             motion: Default::default(),
         }
     }
@@ -37,6 +41,7 @@ impl Control for Toggle {
         let b = &self.text_base.base;
         self.motion
             .advance(now, b.state != 0, if b.disabled { 0 } else { 152 })
+            .merge(self.interaction.advance(now, b.hovered, self.pressed, b.disabled))
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
@@ -53,7 +58,9 @@ impl Control for Toggle {
         let x = ctx.x + ((ctx.w - tw) / 2) as i32;
         let y = ctx.y + ((ctx.h - th) / 2) as i32;
         let color = super::chrome::blend(tc.toggle_off, tc.toggle_on, amount);
-        let track = super::chrome::accent_palette(color, ctx.hovered, false, ctx.disabled);
+        let hover = self.interaction.hover.value(ctx.hovered);
+        let press = self.interaction.press.value(self.pressed);
+        let track = super::chrome::button_palette(color, hover, press, ctx.disabled);
         super::chrome::draw_interactive(
             surface,
             x,
@@ -67,7 +74,10 @@ impl Control for Toggle {
 
         let thumb = crate::theme::toggle_thumb_size().min(th - 2);
         let inset = (th - thumb) / 2;
-        let slide = ((tw - th) * amount + 127) / 255;
+        // Stretch toward the other stop while held, keeping the outer edge fixed.
+        let extra = ((thumb / 6) * press + 127) / 255;
+        let width = thumb + extra.min(tw - th);
+        let slide = ((tw - th - (width - thumb)) * amount + 127) / 255;
         let tx = x + (inset + slide) as i32;
         let ty = y + inset as i32;
         let fill = if ctx.disabled {
@@ -79,16 +89,27 @@ impl Control for Toggle {
             surface,
             tx,
             ty + crate::theme::scale_i32(1).min(inset as i32),
-            thumb,
+            width,
             thumb,
             thumb / 2,
             0x32000000,
         );
-        crate::draw::fill_rounded_rect(surface, tx, ty, thumb, thumb, thumb / 2, fill);
+        crate::draw::fill_rounded_rect(surface, tx, ty, width, thumb, thumb / 2, fill);
     }
 
     fn is_interactive(&self) -> bool {
         !self.text_base.base.disabled
+    }
+
+    fn handle_mouse_down(&mut self, _: i32, _: i32, _: u32) -> EventResponse {
+        self.pressed = true;
+        self.interaction.press.snap(true);
+        EventResponse::CONSUMED
+    }
+
+    fn handle_mouse_up(&mut self, _: i32, _: i32, _: u32) -> EventResponse {
+        self.pressed = false;
+        EventResponse::CONSUMED
     }
 
     fn handle_click(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {

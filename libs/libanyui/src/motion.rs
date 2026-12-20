@@ -3,7 +3,7 @@
 const FRAME_MS: u32 = 16;
 
 #[inline]
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     #[cfg(target_os = "none")]
     unsafe { core::ptr::read_volatile(0x0400_001c as *const u32) & 4 == 0 }
     #[cfg(not(target_os = "none"))]
