@@ -87,8 +87,12 @@ Installationspfade oder Skripte vorgeben.
 
 Der [Integrationstest](../tests/drivers/updates.py) ersetzt einen
 öffentlichen Schlüssel ausschließlich in seiner privaten VM-Kopie durch
-einen temporären Testschlüssel. Er prüft Abweisung, Paketinstallation,
-Bindung an zwei PCI-Geräte nach dem Neustart und Entfernung.
+einen temporären Testschlüssel. Er prüft fehlende Geräte, leere Kataloge,
+fehlerhafte Signaturen, eine geänderte Auswahl sowie gekürzte und veränderte
+Pakete. Zwei weitere Testpakete haben eine gültige Katalogsignatur, aber
+eine unpassende Treiber-ABI oder PCI-Regel. Nach diesen Ablehnungen prüft
+der Test die Installation eines passenden Pakets, die Bindung an zwei
+PCI-Geräte nach dem Neustart und die Entfernung.
 
 ```sh
 python3 tests/drivers/updates.py --version "$VERSION" --output build/driver-test

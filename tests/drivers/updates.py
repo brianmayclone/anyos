@@ -1,4 +1,5 @@
 """Install a signed optional driver on a temporary shared-base overlay."""
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -31,6 +32,24 @@ def main():
     pin = index.read_text().splitlines()[2].split()[1]
     other = out / "other"
     pack(args.version, other, [])
+    payload = pkg / f"anyos-x86_64.{pin}.ddv"
+    truncated = out / "partial"
+    truncated.write_bytes(payload.read_bytes()[:-1])
+    # Sign inconsistent fixtures independently of the packaging tool. A valid
+    # catalog signature alone must not authorize an incompatible driver image.
+    incompatible = out / "incompatible"
+    mismatch = out / "mismatch"
+    header = len((sample / "Info.conf").read_bytes())
+    wrong_abi = bytearray(payload.read_bytes())
+    wrong_abi[header + 8:header + 12] = (3).to_bytes(4, "little")
+    wrong_id = payload.read_bytes().replace(b"match=1b36:0005", b"match=1b36:0006", 1)
+    assert wrong_id != payload.read_bytes()
+    abi_pin = sha256(wrong_abi).hexdigest()
+    id_pin = sha256(wrong_id).hexdigest()
+    for folder, data, digest in [(incompatible, wrong_abi, abi_pin), (mismatch, wrong_id, id_pin)]:
+        folder.mkdir()
+        (folder / f"anyos-x86_64.{digest}.ddv").write_bytes(data)
+        (folder / index.name).write_text(index.read_text().replace(pin, digest))
     with tempfile.TemporaryDirectory() as work:
         key = Path(work) / "test.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
@@ -41,20 +60,20 @@ def main():
         exe = args.updater.read_bytes()
         assert len(trusted) == len(modulus) == 384 and exe.count(trusted) == 1
         (out / "updater").write_bytes(exe.replace(trusted, modulus))
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
-                        pkg / (index.name + ".sig"), index], check=True)
-        subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
-                        other / (index.name + ".sig"), other / index.name], check=True)
+        for folder in (pkg, other, incompatible, mismatch):
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
+                            folder / (index.name + ".sig"), folder / index.name], check=True)
     bad = out / "bad"
     bad.write_bytes(bytes(384))
-    payload = pkg / f"anyos-x86_64.{pin}.ddv"
     damaged = out / "damaged"
     damaged.write_bytes(b"X" + payload.read_bytes()[1:])
     files = [(out / "updater", "/System/bin/sysupdate"), (tool, "/System/bin/drivercheck")]
     for folder, changed, replacement in [("pkg", None, None), ("bad", index.name + ".sig", bad),
+                                          ("partial", payload.name, truncated),
                                           ("damaged", payload.name, damaged)]:
         files += [(replacement if f.name == changed else f, f"/{folder}/{f.name}") for f in pkg.iterdir()]
-    files += [(f, "/other/" + f.name) for f in other.iterdir()]
+    for folder in (other, incompatible, mismatch):
+        files += [(f, f"/{folder.name}/{f.name}") for f in folder.iterdir()]
     overlay(base, disk, files)
     args.persistent_overlay = True
     args.qemu = out / "qemu"
@@ -62,10 +81,14 @@ def main():
     args.qemu.chmod(0o700)
     with boot(args, disk, fresh=True, online=False) as guest:
         for query, status, reply in [
+            ("check-local /pkg 1b360006", 1, "ERROR device"),
             ("check-local /other 1b360005", 0, "DRIVER NONE"),
             ("check-local /bad 1b360005", 1, "ERROR signature"),
             ("check-local /pkg 1b360005", 0, "DRIVER AVAILABLE " + pin),
             ("install-local /pkg 1b360005 " + "0" * 64, 1, "ERROR changed"),
+            ("install-local /incompatible 1b360005 " + abi_pin, 1, "ERROR driver"),
+            ("install-local /mismatch 1b360005 " + id_pin, 1, "ERROR driver"),
+            ("install-local /partial 1b360005 " + pin, 1, "ERROR signature"),
             ("install-local /damaged 1b360005 " + pin, 1, "ERROR signature"),
             ("install-local /pkg 1b360005 " + pin, 0, "DRIVER INSTALLED"),
             ("check-local /pkg 1b360005", 1, "ERROR installed"),
