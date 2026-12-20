@@ -8,6 +8,8 @@ API void Sleep(u32);
 API u32 GetCurrentThreadId(void);
 API u32 GetCurrentProcessId(void);
 API u32 GetCurrentDirectoryW(u32, uint16_t *);
+API int SetCurrentDirectoryW(const uint16_t *);
+API u32 SetFilePointer(u32, int, int *, u32);
 API void OutputDebugStringA(const char *);
 API void OutputDebugStringW(const uint16_t *);
 API int ProcessIdToSessionId(u32, u32 *);
@@ -1674,6 +1676,12 @@ static int list_test(void) {
 
 static int file_test(void) {
     uint16_t dir[260], a[260], b[260];
+    if (!GetCurrentDirectoryW(260, dir) || !SetCurrentDirectoryW(L"C:\\Windows") ||
+        GetFullPathNameW(L"c:.", 260, a, 0) != 10 || !text_equal(a, L"C:\\Windows") ||
+        GetFullPathNameW(L"C:x", 260, a, 0) != 12 || !text_equal(a, L"C:\\Windows\\x") ||
+        GetFullPathNameW(L"C:\\x", 260, a, 0) != 4 || !text_equal(a, L"C:\\x") ||
+        !SetCurrentDirectoryW(dir))
+        return 54;
     uint16_t *parts[2] = {0, b};
     const uint16_t *name = L"C:\\folder\\..\\x.txt";
     if (GetFullPathNameW(name, 0, 0, parts) != 9 || parts[0] || GetFullPathNameW(name, 260, a, parts) != 8 ||
@@ -1699,7 +1707,8 @@ static int file_test(void) {
     if (!GetLongPathNameW(b, a, 260) || !text_equal(a, b))
         return 54;
     u32 h = CreateFileW(b, 0x40000000, 0, 0, 3, 0, 0), n = 0;
-    if (h == ~0u || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
+    if (h == ~0u || SetFilePointer(h, -1, 0, 2) != ~0u || GetLastError() != 131 ||
+        SetFilePointer(h, 0, 0, 1) != 0 || !WriteFile(h, "test", 4, &n, 0) || n != 4 || !CloseHandle(h))
         return 55;
     u32 record[592 / 4];
     if (FindFirstFileExW(b, 2, record, 0, 0, 0) != ~0u || GetLastError() != 87 ||

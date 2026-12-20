@@ -111,7 +111,16 @@ pub(super) fn seek(
     };
     let state = sharing::io(fd);
     let _guard = state.as_ref().map(|s| s.position.lock());
-    let pos = crate::fs::vfs::lseek(global_id, distance, whence).ok()?;
+    let pos = match crate::fs::vfs::lseek(global_id, distance, whence) {
+        Ok(pos) => pos,
+        // A validated whence and a negative displacement below the
+        // beginning of the file leave the native cursor untouched.
+        Err(crate::fs::vfs::FsError::InvalidPath) if distance < 0 => {
+            write_user_u32(last_error_address(), 131); // ERROR_NEGATIVE_SEEK
+            return Some(if extended { 0 } else { u32::MAX as u64 });
+        }
+        Err(_) => return None,
+    };
     if extended {
         return Some((output == 0 || write_user_u64(output, pos)) as u64);
     }

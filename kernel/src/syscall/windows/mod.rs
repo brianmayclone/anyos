@@ -2255,10 +2255,19 @@ fn dos_path_to_native(path: &str) -> Option<String> {
         if bytes[0].to_ascii_uppercase() != b'C' {
             return None;
         }
-        native.push_str(WXE_DRIVE_C_ROOT);
         raw = &raw[2..];
         if raw.starts_with('\\') || raw.starts_with('/') {
+            native.push_str(WXE_DRIVE_C_ROOT);
             raw = &raw[1..];
+        } else {
+            // C: and C:name use the working directory on that drive.
+            // A native directory outside drive C has no DOS equivalent.
+            let mut buf = [0u8; 512];
+            let n = crate::task::scheduler::current_thread_cwd(&mut buf);
+            let dir = core::str::from_utf8(&buf[..n]).ok()?;
+            let on_drive = dir.strip_prefix(WXE_DRIVE_C_ROOT)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'));
+            native.push_str(if on_drive { dir } else { WXE_DRIVE_C_ROOT });
         }
     } else if raw.starts_with('\\') {
         native.push_str(WXE_DRIVE_C_ROOT);
