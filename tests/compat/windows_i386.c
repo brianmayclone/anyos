@@ -926,7 +926,29 @@ static int nested_test(void) {
     __asm__ volatile("movl %0,%%fs:0" : : "r"(reg[2]) : "memory");
     return top == reg && reg[0] == &reg[2] && nested_steps == 7;
 }
+typedef int (__stdcall *VectorFilter)(const u32 **);
+API void *AddVectoredExceptionHandler(u32, VectorFilter);
+API u32 RemoveVectoredExceptionHandler(void *);
+static void *first_vector;
+static volatile unsigned vector_sequence;
+static int __stdcall first_raise(const u32 **p) {
+    if (p && p[0] && p[0][0] == 0xe0001237 && RemoveVectoredExceptionHandler(first_vector))
+        vector_sequence = 1;
+    return 0;
+}
+static int __stdcall final_raise(const u32 **p) {
+    if (!p || !p[0] || !p[1] || p[0][0] != 0xe0001237) return 0;
+    vector_sequence = 10 * vector_sequence + 2;
+    return -1;
+}
 static int exception_test(void) {
+    void *last = AddVectoredExceptionHandler(0, final_raise);
+    first_vector = AddVectoredExceptionHandler(1, first_raise);
+    if (!last || !first_vector) return 0;
+    RaiseException(0xe0001237, 0, 0, NULL);
+    RaiseException(0xe0001237, 0, 0, NULL);
+    if (vector_sequence != 122 || RemoveVectoredExceptionHandler(first_vector) ||
+        !RemoveVectoredExceptionHandler(last)) return 0;
     void *reg[2];
     const u32 args[] = {123, 456};
     __asm__ volatile("movl %%fs:0,%0" : "=r"(reg[0]));

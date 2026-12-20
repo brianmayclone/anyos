@@ -10,6 +10,13 @@ typedef struct {
     u32 ebp, eip, cs, eflags, esp, ss, extended[128];
 } Context;
 _Static_assert(sizeof(Context) == 716 && offsetof(Context, eip) == 184, "i386 CONTEXT");
+typedef struct {
+    Record *record;
+    Context *context;
+} Pointers;
+typedef int (__stdcall *Filter)(Pointers *);
+#include "vectored.h"
+
 typedef struct Frame Frame;
 typedef int(__cdecl *Handler)(Record *, Frame *, Context *, void *);
 struct Frame {
@@ -94,11 +101,12 @@ void dispatch_raised(Saved *s) {
     }
     Context c = capture(s);
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4);
-    int resume = 0;
+    Pointers info = {&r, &c};
+    int resume = dispatch_vectors(&info);
     Frame *nested = NULL;
     // FS:[0] points to the most recently installed registration. Each
     // older record must reside above it on this thread's downward stack.
-    for (Frame *frame = PTR(DWORD(teb())); U(frame) != UINT32_MAX;) {
+    for (Frame *frame = PTR(DWORD(teb())); !resume && U(frame) != UINT32_MAX;) {
         if (U(frame) < low || high < 8 || U(frame) > high - 8 || (U(frame) & 3) || !frame->handler) {
             r.flags |= 8;
             break;
@@ -125,9 +133,8 @@ void dispatch_raised(Saved *s) {
         }
         frame = outer;
     }
-    void *info[] = {&r, &c};
     if (!resume)
-        resume = UnhandledExceptionFilter(info) == -1;
+        resume = UnhandledExceptionFilter(&info) == -1;
     if (!resume) {
         report(r.code);
         ExitProcess(r.code);

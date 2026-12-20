@@ -71,6 +71,8 @@ EXPORTS
  GetHandleInformation@8
  DuplicateHandle@28
  RaiseException@16
+ AddVectoredExceptionHandler@8
+ RemoveVectoredExceptionHandler@4
  RtlUnwind@16
  InitializeSListHead@4
  InterlockedPushEntrySList@8
