@@ -356,6 +356,12 @@ pub fn object_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
                 Some("__math__") => "Math",
                 Some("__json__") => "JSON",
                 Some("__error__") => "Error",
+                Some(super::native_typed_array::TYPED_ARRAY_TAG) => {
+                    super::native_typed_array::get_typed_array_info(&this)
+                        .map_or("Object", |(_, _, _, kind)| kind.name())
+                }
+                Some(super::native_typed_array::ARRAYBUFFER_TAG) => "ArrayBuffer",
+                Some(super::native_typed_array::DATAVIEW_TAG) => "DataView",
                 _ => "Object",
             }
         }
