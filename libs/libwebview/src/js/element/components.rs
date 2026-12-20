@@ -103,6 +103,17 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
                 .map(|n| (n, Some(id), None, inert)));
         }
     }
+    attach_template_contents(vm, templates);
+    for (id, tag) in custom {
+        let handle = make_element(vm, id);
+        upgrade(vm, &handle, &tag);
+    }
+    root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
+}
+
+// Build the deepest fragment first so access to a nested template always
+// sees its own detached children, including comments and whitespace.
+fn attach_template_contents(vm: &mut Vm, templates: Vec<(i64, Vec<i64>)>) {
     for (id, children) in templates.into_iter().rev() {
         let fragment = document::doc_create_document_fragment(vm, &[]);
         for child in children {
@@ -111,11 +122,6 @@ pub(super) fn clone_tree(vm: &mut Vm, source: i64, deep: bool) -> JsValue {
         }
         make_element(vm, id).set_property("content".into(), fragment);
     }
-    for (id, tag) in custom {
-        let handle = make_element(vm, id);
-        upgrade(vm, &handle, &tag);
-    }
-    root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
 }
 
 /// Keep template nodes inert. A deep import obtains fresh IDs, listeners and
@@ -132,10 +138,11 @@ pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
         .children
         .iter()
         .rev()
-        .map(|&n| (n, None))
+        .map(|&n| (n, None, None::<usize>))
         .collect();
     let mut roots = Vec::new();
-    while let Some((index, parent)) = pending.pop() {
+    let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
+    while let Some((index, parent, content)) = pending.pop() {
         let id = bridge.alloc_virtual_id();
         let node = dom.get(index);
         let mut attrs = Vec::new();
@@ -182,6 +189,7 @@ pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
                 }
             }
         };
+        let template = tag.eq_ignore_ascii_case("template");
         bridge.virtual_nodes.push(VirtualNode {
             id,
             tag,
@@ -198,11 +206,21 @@ pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
                 parent_id,
                 child_id: id,
             });
+        } else if let Some(slot) = content {
+            templates[slot].1.push(id);
         } else {
             roots.push(id);
         }
-        pending.extend(node.children.iter().rev().map(|&n| (n, Some(id))));
+        if template {
+            let slot = templates.len();
+            templates.push((id, Vec::new()));
+            pending.extend(node.children.iter().rev().map(|&n| (n, None, Some(slot))));
+        } else {
+            pending.extend(node.children.iter().rev().map(|&n| (n, Some(id), None)));
+        }
     }
+    attach_template_contents(vm, templates);
+
     // Bind sibling links before insertion. A renderer may save the node
     // after a comment as an end marker while the fragment is still inert.
     for id in roots {
@@ -1220,4 +1238,23 @@ fn adjacent_elements_update_detached_order_before_connection() {
     "#)]);
     assert_eq!(page.js_console().join(" "), "true true true true abcdef e a true");
     assert_eq!(page.dom().unwrap().text_content(0), "abcdef");
+}
+
+#[test]
+fn parsed_nested_templates_own_their_inert_fragments() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main></main>");
+    page.execute_js(&[String::from(r#"
+        const t = document.createElement('template');
+        t.innerHTML = '<div><template> A<!--slot--><em>word</em></template></div>';
+        const nested = t.content.querySelector('template');
+        const f = nested.content;
+        console.log(nested.childNodes.length, f.childNodes.length, f.firstChild.nodeType,
+                    f.firstChild.parentNode === f, f instanceof DocumentFragment);
+        f.appendChild(document.createElement('b'));
+        const copied = document.importNode(t.content, true).querySelector('template');
+        console.log(copied.content.lastChild.tagName, copied.content.childNodes[1].nodeType,
+                    copied.childNodes.length, copied.content !== f);
+    "#)]);
+    assert_eq!(page.js_console().join(" "), "0 3 3 true true B 8 0 true");
 }
