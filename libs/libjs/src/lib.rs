@@ -1644,6 +1644,42 @@ mod tests {
     }
 
     #[test]
+    fn try_cleanup_preserves_escaped_block_and_catch_bindings() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function exercise(fail) {
+                const queue = [];
+                try {
+                    const item = "first";
+                    queue.push(function() { return item; });
+                    if (fail) throw "second";
+                } catch (reason) {
+                    queue.push(function() { return reason; });
+                } finally {
+                    queue.push(() => "last");
+                }
+                return queue.map(cb => cb()).join(",");
+            }
+            function exceptional() {
+                let read;
+                try {
+                    try {
+                        let item = 9;
+                        read = () => item;
+                        throw 3;
+                    } finally {}
+                } catch (_) { return read(); }
+            }
+            function genuine() {
+                try { const read = () => item; read(); let item = 1; }
+                catch (error) { return error.name; }
+            }
+            exercise(false) + "/" + exercise(true) + "/" + exceptional() + "/" + genuine()
+        "#);
+        assert_eq!(result.to_js_string(), "first,last/first,second,last/9/ReferenceError");
+    }
+
+    #[test]
     fn block_functions_are_hoisted_inside_their_lexical_scope() {
         let mut engine = JsEngine::new();
         let result = engine.eval(r#"

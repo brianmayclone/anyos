@@ -149,7 +149,15 @@ impl Scope {
     }
 
     fn add_local(&mut self, name: String) -> u16 {
-        self.add_local_with_flags(name, true, false)
+        // A previous block may have captured the physical slot. Plain
+        // bindings (notably catch parameters) need a fresh cell just as
+        // lexical declarations do, even on an exceptional control path.
+        let reused = self.captured.get(self.locals.len()) == Some(&true);
+        let slot = self.add_local_with_flags(name, true, false);
+        if reused {
+            self.chunk.emit(Op::ResetLocal(slot));
+        }
+        slot
     }
 
     fn add_local_with_flags(&mut self, name: String, mutable: bool, starts_tdz: bool) -> u16 {
@@ -2669,6 +2677,10 @@ impl Compiler {
     ) {
         self.begin_scope();
         let result = completion.then(|| self.scope_mut().add_local(String::new()));
+        // Reserve the cleanup completion slot outside both nested scopes.
+        // Its normal and exceptional stores must never overwrite a local
+        // retained by an escaped closure from the try or catch block.
+        let error = finally.as_ref().map(|_| self.scope_mut().add_local(String::new()));
         // Nest the catch region inside the finally region. Throws in the
         // catch still run finally, and finally can override the completion.
         let cleanup = finally.as_ref().map(|fin| self.begin_try_handler(fin.clone()));
@@ -2680,8 +2692,7 @@ impl Compiler {
             self.patch_jump(skip);
         }
 
-        if let (Some(handler), Some(fin)) = (cleanup, finally) {
-            let error = self.scope_mut().add_local(String::new());
+        if let (Some(handler), Some(fin), Some(error)) = (cleanup, finally, error) {
             self.emit(Op::LoadEmpty);
             self.emit(Op::StoreLocal(error));
             self.emit(Op::Pop);
