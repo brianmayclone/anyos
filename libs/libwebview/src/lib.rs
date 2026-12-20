@@ -3516,6 +3516,19 @@ impl WebView {
         doc_x: i32,
         doc_y: i32,
     ) -> Option<(usize, bool)> {
+        Self::hit_test_path(bx, offset_x, offset_y, doc_x, doc_y, None)
+    }
+
+    // Collect clipped ancestors on the winning paint path, inside out. Layout
+    // remains on the UI thread even while the worker has the entire DOM.
+    fn hit_test_path(
+        bx: &LayoutBox,
+        offset_x: i32,
+        offset_y: i32,
+        doc_x: i32,
+        doc_y: i32,
+        mut overflow: Option<&mut Vec<usize>>,
+    ) -> Option<(usize, bool)> {
         // A hidden overlay must not intercept clicks on visible siblings.
         // Opacity alone, unlike visibility, does not disable pointer events.
         if bx.visibility_hidden {
@@ -3532,16 +3545,22 @@ impl WebView {
             return None;
         }
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
-        for child in bx.paint_children().rev() {
-            if let Some((id, fixed)) = Self::hit_test_layout_box(child, cx, cy, doc_x, doc_y) {
-                return Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)));
+        let child_hit = bx.paint_children().rev().find_map(|child| {
+            Self::hit_test_path(child, cx, cy, doc_x, doc_y, overflow.as_deref_mut())
+        });
+        let (id, fixed) = if let Some(hit) = child_hit {
+            hit
+        } else if inside && !bx.pointer_events_none {
+            (bx.node_id?, false)
+        } else {
+            return None;
+        };
+        if bx.overflow_hidden {
+            if let (Some(path), Some(node)) = (overflow, bx.node_id) {
+                path.push(node);
             }
         }
-        if inside && !bx.pointer_events_none {
-            return bx.node_id.map(|id| (id, bx.is_fixed && bx.opacity > 0));
-        }
-
-        None
+        Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)))
     }
 
     /// Read the text content of a form control by its control_id.
@@ -3892,13 +3911,16 @@ impl WebView {
     /// Scroll the innermost vertical overflow region on the hit path. Only
     /// the topmost element participates, so a dialog shields the page below.
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
-        let Some(mut id) = self.hit_test_node_document(x, y) else { return false };
-        if self.dispatch_frame_scroll(id, x, y, pixels) {
+        let Some(root) = self.layout_root.as_ref() else { return false };
+        let mut path = Vec::new();
+        let Some((hit, _)) = Self::hit_test_path(root, 0, 0, x, y, Some(&mut path)) else {
+            return false;
+        };
+        if self.dom_val.is_some() && self.dispatch_frame_scroll(hit, x, y, pixels) {
             return true;
         }
-        let Some(dom) = self.dom_val.as_ref() else { return false };
         let Some(root) = self.layout_root.as_ref() else { return false };
-        loop {
+        for id in path {
             let scrollable = self.resolved_styles_cache.get(id).is_some_and(|s| {
                 matches!(s.overflow_y, style::OverflowVal::Auto | style::OverflowVal::Scroll)
             });
@@ -3919,9 +3941,8 @@ impl WebView {
                     }
                 }
             }
-            let Some(parent) = dom.nodes.get(id).and_then(|n| n.parent) else { return false };
-            id = parent;
         }
+        false
     }
 
     // Child coordinates in the display list and control hit regions both
@@ -7395,6 +7416,27 @@ mod tests {
         assert_eq!(view.current_scroll_offsets_for_node(modal), (200, 0));
         assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
         assert!(!view.scroll_overflow_at(40, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, -600));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
+    }
+
+    #[test]
+    fn wheel_scrolls_retained_overflow_while_script_worker_owns_document() {
+        let mut view = WebView::new_headless(500, 300);
+        view.set_html_no_js(r#"<body>
+            <div style="position:fixed;top:0;left:0;width:400px;height:300px;overflow:auto">
+              <div id="first" style="height:450px"></div>
+              <div id="last" style="height:50px"></div>
+            </div></body>"#);
+        let first = find_node_by_id(view.dom().unwrap(), "first");
+        let last = find_node_by_id(view.dom().unwrap(), "last");
+        let worker = view.take_js_execution_state().unwrap();
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
+        assert!(!view.scroll_overflow_at(470, 280, 60));
+        assert!(view.scroll_overflow_at(40, 280, 600));
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
+        view.finish_js_execution_state(worker);
+        assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(last));
         assert!(view.scroll_overflow_at(40, 280, -600));
         assert_eq!(view.hit_test_node_viewport(40, 280, 0), Some(first));
     }

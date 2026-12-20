@@ -54,12 +54,10 @@ pub(crate) extern "C" fn on_link_click(ctrl_id: u32, _event_type: u32, _userdata
     if _event_type == ui::EVENT_SCROLL {
         let st = crate::state();
         let tab = &mut st.tabs[st.active_tab];
-        if !tab.js_worker_busy {
-            if let Some((x, y, scroll)) = tab.webview.canvas_viewport_point(ctrl_id) {
-                let pixels = ui::Canvas::wheel_delta(ctrl_id).saturating_mul(-60);
-                if tab.webview.scroll_overflow_at(x, y + scroll, pixels) {
-                    crate::ensure_anim_timer();
-                }
+        if let Some((x, y, scroll)) = tab.webview.canvas_viewport_point(ctrl_id) {
+            let pixels = ui::Canvas::wheel_delta(ctrl_id).saturating_mul(-60);
+            if tab.webview.scroll_overflow_at(x, y + scroll, pixels) {
+                crate::ensure_anim_timer();
             }
         }
         return;
