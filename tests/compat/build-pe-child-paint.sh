@@ -20,10 +20,11 @@ imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow Get
     GetKeyState GetKeyboardState PostMessageW ShowWindow GetWindowLongPtrW IsWindowVisible TrackMouseEvent GetCursorPos SendMessageW
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject TextOutW CreateDIBSection SelectObject CreateCompatibleDC DeleteDC SetTextColor GetTextColor IntersectClipRect
 extra=()
-if [[ ${2:-} == --composition ]]; then
+if [[ ${2:-} == --composition || ${2:-} == --sprites ]]; then
     imports combase RoInitialize RoUninitialize RoActivateInstance
     extra+=(-DTEST_COMPOSITION)
 fi
+if [[ ${2:-} == --sprites ]]; then extra+=(-DTEST_SPRITES); fi
 if [[ ${2:-} == --layer ]]; then extra+=(-DTEST_LAYER); fi
 if [[ ${2:-} == --print ]]; then extra+=(-DTEST_PRINT); fi
 if [[ ${2:-} == --mouse ]]; then extra+=(-DTEST_MOUSE); fi

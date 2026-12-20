@@ -299,8 +299,8 @@ static u32 __stdcall release(Object *o) {
         if (o->kind == CONTAINER || o->kind == SPRITE) visual_cleanup((Visual *)o);
         if (o->kind == DESKTOP_TARGET) {
             DesktopTarget *target = (DesktopTarget *)o;
-            wxe_bind_target(target->hwnd, target->top, target, 0);
             detach_root(target);
+            wxe_bind_target(target->hwnd, target->top, target, 0);
         }
 #endif
         if (o->kind == APP_DATA)

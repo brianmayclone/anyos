@@ -191,6 +191,14 @@ u32 wxe_bind_target(uintptr_t hwnd, int top, void *target, int attach) {
     return error;
 }
 
+DISPATCH_IMPORT int WxeChildSprites(uintptr_t, uintptr_t, const void *);
+void wxe_publish_visual(uintptr_t hwnd, void *target, uintptr_t count, const void *nodes) {
+    enter();
+    Window64 *window = binding(hwnd);
+    int current = window && window->composition[1] == target;
+    leave();
+    if (current) WxeChildSprites(hwnd, count, nodes);
+}
 DISPATCH_IMPORT int WxeChildLayer(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 void wxe_repaint_layer(uintptr_t);
 

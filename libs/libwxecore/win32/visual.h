@@ -9,12 +9,75 @@ struct Visual {
     Visual *parent, *prev, *next, *bottom, *top;
     DesktopTarget *target;
     Object *brush;
+    Visual *next_user;
     Size2 size, relative_size;
     Vec3 offset, relative_offset;
     float opacity;
     u32 count;
     u8 visible;
 };
+
+// Windows.UI.Color is four bytes (A, R, G, B) by value.
+typedef struct {
+    Object base;
+    u32 color;
+    Visual *users; // Non-owning links for brush color changes.
+} CompositionColorBrush;
+typedef struct {
+    u32 parent;
+    float x, y, rx, ry, w, h, rw, rh, opacity;
+    u32 color;
+} SpritePacket;
+_Static_assert(sizeof(SpritePacket) == 44, "CHILD_SPRITES packet");
+void wxe_publish_visual(uintptr_t, void *, uintptr_t, const void *);
+
+static void refresh_visual(Visual *node) {
+    while (node->parent) node = node->parent;
+    DesktopTarget *target = node->target;
+    if (!target || !target->top || target->hwnd < 0x40000000 || target->hwnd >= 0x7ffe0000)
+        return;
+
+    // Preorder snapshot. Index zero is the host viewport. No recursion on
+    // untrusted visual depths, and no truncated trees on overflow.
+    SpritePacket *items = malloc(256 * sizeof(*items));
+    if (!items) return;
+    u32 n = 0, parent = 0;
+    int painted = 0;
+    while (node && n < 256) {
+        u32 color = 0;
+        if (node->brush) {
+            CompositionColorBrush *b = (CompositionColorBrush *)node->brush->snapshot;
+            color = __builtin_bswap32(__atomic_load_n(&b->color, __ATOMIC_ACQUIRE));
+            painted |= color >> 24;
+        }
+        items[n++] = (SpritePacket){parent, node->offset.x, node->offset.y,
+            node->relative_offset.x, node->relative_offset.y, node->size.x, node->size.y,
+            node->relative_size.x, node->relative_size.y, node->visible ? node->opacity : 0, color};
+        if (node->bottom) {
+            parent = n;
+            node = node->bottom;
+            continue;
+        }
+        while (node && !node->next) {
+            node = node->parent;
+            if (parent) parent = items[parent - 1].parent;
+        }
+        if (node) node = node->next;
+    }
+    wxe_publish_visual(target->hwnd, target, painted && !node ? n : 0, items);
+    free(items);
+}
+
+static void drop_brush(Visual *node) {
+    if (!node->brush) return;
+    CompositionColorBrush *b = (CompositionColorBrush *)node->brush->snapshot;
+    Visual **user = &b->users;
+    while (*user && *user != node) user = &(*user)->next_user;
+    if (*user) *user = node->next_user;
+    node->next_user = NULL;
+    release(node->brush);
+    node->brush = NULL;
+}
 
 static Visual *visual_node(Object *iface) {
     if (!iface) return NULL;
@@ -61,17 +124,19 @@ static void unlink_visual(Visual *child) {
 }
 static void visual_cleanup(Visual *p) {
     while (p->bottom) unlink_visual(p->bottom);
-    if (p->brush) release(p->brush);
+    drop_brush(p);
 }
 static u32 __stdcall clear_visuals(Object *o) {
     Visual *p = (Visual *)o->snapshot;
     while (p->bottom) unlink_visual(p->bottom);
+    refresh_visual(p);
     return 0;
 }
 static u32 __stdcall remove_visual(Object *o, Object *item) {
     Visual *child = visual_node(item);
     if (!child || child->parent != (Visual *)o->snapshot) return BAD_ARG;
     unlink_visual(child);
+    refresh_visual((Visual *)o->snapshot);
     return 0;
 }
 static u32 insert_visual(Object *list, Object *item, Object *ref, int above) {
@@ -91,6 +156,7 @@ static u32 insert_visual(Object *list, Object *item, Object *ref, int above) {
     if (next) next->prev = child;
     else p->top = child;
     ++p->count;
+    refresh_visual(p);
     return 0;
 }
 static u32 __stdcall visual_above(Object *o, Object *item, Object *ref) {
@@ -119,8 +185,14 @@ static u32 __stdcall set_sprite_brush(Visual *node, Object *brush) {
             return BAD_ARG;
         retain(brush);
     }
-    if (node->brush) release(node->brush);
-    node->brush = brush;
+    drop_brush(node);
+    if (brush) {
+        CompositionColorBrush *b = (CompositionColorBrush *)brush->snapshot;
+        node->next_user = b->users;
+        b->users = node;
+        node->brush = brush;
+    }
+    refresh_visual(node);
     return 0;
 }
 
@@ -133,6 +205,7 @@ static u32 __stdcall set_sprite_brush(Visual *node, Object *brush) {
     static u32 put_##name(Object *o, T value) { \
         if (!(valid)) return BAD_ARG; \
         visual_node(o)->name = value; \
+        refresh_visual(visual_node(o)); \
         return 0; \
     }
 VISUAL_PROPERTY(visible, u8, value <= 1)
@@ -146,6 +219,7 @@ static u32 unsupported_visual(Object *o, ...) { (void)o; return NOT_IMPL; }
 
 static void detach_root(DesktopTarget *target) {
     if (!target->root) return;
+    if (target->top) wxe_publish_visual(target->hwnd, target, 0, NULL);
     visual_node(target->root)->target = NULL;
     release(target->root);
     target->root = NULL;
@@ -161,6 +235,7 @@ static u32 __stdcall set_target_root(Object *link, Object *root) {
         retain(root);
         node->target = target;
         target->root = root;
+        refresh_visual(node);
     }
     return 0;
 }

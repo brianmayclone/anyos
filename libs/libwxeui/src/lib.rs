@@ -131,7 +131,12 @@ pub const VENUS_EXPORT: u32 = 0x0181;
 pub const VENUS_IMPORT: u32 = 0x0182;
 pub const VENUS_SEMAPHORE: u32 = 0x0183;
 pub const CHILD_LAYER: u32 = 0x0184;
-pub const LAST_SERVICE: u32 = CHILD_LAYER;
+pub const CHILD_SPRITES: u32 = 0x0185;
+pub const LAST_SERVICE: u32 = CHILD_SPRITES;
+/// One parent index, size and offset pairs (absolute and relative), opacity
+/// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
+pub const SPRITE_BYTES: usize = 44;
+pub const SPRITE_LIMIT: usize = 256;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
 pub mod display;

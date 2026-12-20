@@ -706,6 +706,12 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             Some(1)
         }
+        CHILD_SPRITES if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && regs.r10 == u64::from(target) && a <= SPRITE_LIMIT as u64 => {
+            if a == 0 { return send(nr, &[0], ""); }
+            let bytes = helpers::copy_user_bytes(b, a as usize * SPRITE_BYTES, TEXT_CAP)?;
+            request_bytes(surface, target, nr, &[a as u32], &bytes).map(u64::from)
+        }
         CHILD_LAYER if target.wrapping_sub(s.control_base) < CONTROL_LIMIT
             && regs.r10 == u64::from(target) && (1..=3).contains(&a) && c <= 255 => {
             send(nr, &[a as u32, b as u32, c as u32], "")

@@ -6,6 +6,9 @@ use core::{cell::Cell, sync::atomic::Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
+#[path = "sprites.rs"]
+mod sprites;
+
 struct Band {
     hwnd: u32,
     id: u32,
@@ -49,6 +52,7 @@ struct Child {
     wrap: bool,
     face: Option<ui::ImageView>,
     layer: Option<(u32, u32, u32)>,
+    sprites: Option<sprites::Sprites>,
     pushed: bool,
     caption: Option<String>,
     keys: Vec<char>,
@@ -700,6 +704,7 @@ impl Controls {
                 wrap: kind == STATIC && (a >> 16) & 31 <= 2,
                 face: None,
                 layer: None,
+                sprites: None,
                 pushed: false,
                 caption: source,
                 keys,
@@ -871,6 +876,12 @@ impl Controls {
         let child = &mut self.children[idx];
         let ctrl = child.ctrl;
         match op {
+            CHILD_SPRITES if child.kind == CUSTOM_CHILD && a as usize <= SPRITE_LIMIT => {
+                let bytes = if a == 0 { &[][..] } else { cmd.read_bytes(&mut self.buf)? };
+                if bytes.len() != a as usize * SPRITE_BYTES { return None; }
+                sprites::Sprites::set(child, bytes, scale)?;
+                return Some(1);
+            }
             CHILD_LAYER if child.kind == CUSTOM_CHILD && (1..=3).contains(&a) && c <= 255 => {
                 child.layer = Some((a, b, c));
                 return Some(1);
@@ -1217,6 +1228,9 @@ impl Controls {
                     } else {
                         ctrl.set_size(size(c), size(d));
                         child.reflow();
+                        if let Some(scene) = &child.sprites {
+                            scene.update(ctrl.get_size(), scale)?;
+                        }
                         if let Some(face) = &child.face {
                             face.set_size(size(c), size(d));
                         }

@@ -347,6 +347,23 @@ static void test_composition(H hwnd) {
         ExitProcess(76);
     (*(Release **)again)[2](again);
     (*(Release **)composition_object)[2](composition_object);
+#ifdef TEST_SPRITES
+    static const U brush_id[] = {0xab0d7608, 0x40e930c0, 0x0ab668b5, 0x46fbd16b};
+    typedef U (*Brush)(void *, U, void **);
+    typedef U (*Color)(void *, U);
+    typedef U (*Opacity)(void *, float);
+    void *brush, *base_brush;
+    if ((*(Brush **)owner)[8](owner, 0x00ff00ff, &brush) ||
+        (*(Query **)brush)[0](brush, brush_id, &base_brush) ||
+        (*(Set **)sprite)[7](sprite, base_brush)) ExitProcess(77);
+    Sleep(1800); // 28 x 17 green, one quarter down the child.
+    if ((*(Opacity **)leaf)[23](leaf, 0.5f)) ExitProcess(78);
+    Sleep(1800); // Blend green over red.
+    if ((*(Color **)brush)[7](brush, 0xff0000ff)) ExitProcess(79);
+    Sleep(1800); // A retained brush change blends blue over red.
+    (*(Release **)base_brush)[2](base_brush);
+    (*(Release **)brush)[2](brush);
+#endif
     if ((*(Set **)base)[7](base, NULL) || (*(Set **)list)[11](list, leaf) ||
         (*(Count **)list)[6](list, &count) || count) ExitProcess(74);
     (*(Release **)list)[2](list);
@@ -387,7 +404,7 @@ void mainCRTStartup(void) {
     child = CreateWindowExW(child_ex, atom, NULL, 0x50000000, 0, 0, 0, 0, host, 99, module, 0);
     if (!child)
         ExitProcess(2);
-#ifdef TEST_COMPOSITION
+#if defined(TEST_COMPOSITION) && !defined(TEST_SPRITES)
     test_composition(child);
     DestroyWindow(root);
     ExitProcess(0);
@@ -451,6 +468,12 @@ void mainCRTStartup(void) {
     if (!dc || !blue || !FillRect(dc, parent_rect, blue) ||
         !DeleteObject(blue) || !ReleaseDC(host, dc)) ExitProcess(25);
     Sleep(2000);
+#ifdef TEST_SPRITES
+    test_composition(child);
+    Sleep(1800); // Back to the original red GDI content.
+    DestroyWindow(root);
+    ExitProcess(0);
+#endif
 #ifdef TEST_LAYER
     U key, flags;
     unsigned char alpha;

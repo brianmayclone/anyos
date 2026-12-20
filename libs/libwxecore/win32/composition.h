@@ -1,11 +1,4 @@
 // SPDX-License-Identifier: MIT
-// Windows.UI.Color is four bytes (A, R, G, B) by value, not COLORREF.
-// Preserve the original value regardless of the native pixel representation.
-typedef struct {
-    Object base;
-    u32 color;
-} CompositionColorBrush;
-
 static u32 __stdcall color_brush(Object *owner, u32 color, void **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -13,6 +6,7 @@ static u32 __stdcall color_brush(Object *owner, u32 color, void **out) {
     if (!brush) return NOMEM;
     retain(owner);
     brush->base = (Object){methods(COLOR_BRUSH), 1, COLOR_BRUSH, owner, NULL};
+    brush->users = NULL;
     brush->color = color;
     *out = brush;
     return 0;
@@ -27,6 +21,8 @@ static u32 __stdcall get_brush_color(CompositionColorBrush *brush, u32 *out) {
 }
 static u32 __stdcall set_brush_color(CompositionColorBrush *brush, u32 color) {
     __atomic_store_n(&brush->color, color, __ATOMIC_RELEASE);
+    for (Visual *node = brush->users; node; node = node->next_user)
+        refresh_visual(node);
     return 0;
 }
 static u32 __stdcall no_bezier(Object *o, uint64_t x, uint64_t y, void **out) {
