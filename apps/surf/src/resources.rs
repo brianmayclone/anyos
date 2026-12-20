@@ -1800,7 +1800,7 @@ pub(crate) fn inline_svg_key(node_id: usize) -> String {
 /// each one with `libsvg_client`, and store the result in the image cache under
 /// the synthetic key `__svg_<node_id>__`.
 ///
-/// Called once per page load, immediately after `queue_images()`.
+/// Revisited after layout changes, script updates and sprite fetches.
 pub(crate) fn queue_inline_svgs(
     webview: &libwebview::WebView,
     base_url: &crate::http::Url,
@@ -1834,20 +1834,30 @@ pub(crate) fn queue_inline_svgs(
 
             let inner = local.prepare(node_id, inner);
             let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
-            let svg = apply_svg_inherited_color(
-                svg,
-                webview.resolved_style_ref(node_id).map(|style| style.color),
-            );
             collect_external_svg_use_urls(&svg, base_url, &mut sprite_urls);
-
+            let revision = if svg.contains("<use") {
+                crate::state().tabs[tab_index].svg_sprites.revision()
+            } else {
+                0
+            };
+            let color = webview.resolved_style_ref(node_id).map(|style| style.color);
             let key = inline_svg_key(node_id);
             let target = raster_target(webview, node_id);
             let size_key = target.map_or(0, |(w,h)| (w as u64) << 32 | h as u64);
-            let content_hash = fnv1a64(&svg) ^ size_key;
+            let content_hash = fnv1a64(&svg) ^ size_key ^ revision.rotate_left(21) ^ color.unwrap_or(0) as u64;
             if inline_svg_cache_matches(tab_index, node_id, content_hash) {
                 skipped_cached += 1;
                 continue;
             }
+            let mut svg = svg;
+            if revision != 0 {
+                for (url, text) in crate::state().tabs[tab_index].svg_sprites.loaded() {
+                    if let Some(expanded) = expand_svg_uses_from_sprite(&svg, base_url, url, text) {
+                        svg = expanded;
+                    }
+                }
+            }
+            let svg = apply_svg_inherited_color(svg, color);
             decode_svg_at_size(svg.as_bytes(), &key, tab_index, target);
             remember_inline_svg_cache(tab_index, node_id, content_hash);
             count += 1;
@@ -1869,64 +1879,6 @@ pub(crate) fn queue_inline_svgs(
         );
     }
     count > 0
-}
-
-pub(crate) fn reraster_inline_svgs_with_sprite(
-    webview: &libwebview::WebView,
-    base_url: &crate::http::Url,
-    tab_index: usize,
-    sprite_url: &str,
-    sprite_body: &[u8],
-) -> bool {
-    let Some(dom) = webview.dom() else {
-        return false;
-    };
-    let Ok(sprite_text) = core::str::from_utf8(sprite_body) else {
-        return false;
-    };
-    let mut count = 0u32;
-
-    let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
-    for (node_id, node) in dom.nodes.iter().enumerate() {
-        if let libwebview::dom::NodeType::Element {
-            tag: libwebview::dom::Tag::Svg,
-            attrs,
-            ..
-        } = &node.node_type
-        {
-            let Some(inner) = inline_svg_inner_markup(dom, node_id) else {
-                continue;
-            };
-            let inner = local.prepare(node_id, inner);
-            let svg = libwebview::inline_svg::apply_svg_paints(webview, node_id, reconstruct_inline_svg(attrs, &inner));
-            // Sprite content (e.g. fill="var(--primary-color)") would survive
-            // through apply_svg_inherited_color if we ran it first, so expand
-            // the sprite uses *before* substituting CSS variables / fills.
-            let Some(expanded) =
-                expand_svg_uses_from_sprite(&svg, base_url, sprite_url, sprite_text)
-            else {
-                continue;
-            };
-            let expanded = apply_svg_inherited_color(
-                expanded,
-                webview.resolved_style_ref(node_id).map(|style| style.color),
-            );
-            let key = inline_svg_key(node_id);
-            decode_svg_at_size(expanded.as_bytes(), &key, tab_index, raster_target(webview, node_id));
-            count += 1;
-        }
-    }
-
-    if count > 0 {
-        crate::surf_log!(
-            "[surf] rerasterised {} inline SVG(s) after sprite load {}",
-            count,
-            sprite_url
-        );
-        true
-    } else {
-        false
-    }
 }
 
 fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -> Option<String> {
@@ -2066,7 +2018,7 @@ fn queue_svg_sprite_fetches(tab_index: usize, sprite_urls: Vec<String>) {
     let generation = st.tabs[tab_index].load_state.generation;
     let mut queued = 0u32;
     for src in sprite_urls {
-        if st.tabs[tab_index].webview.has_decoded_image(&src) {
+        if !st.tabs[tab_index].svg_sprites.request(&src) {
             continue;
         }
         let url = match crate::http::parse_url(&src) {
@@ -2075,7 +2027,7 @@ fn queue_svg_sprite_fetches(tab_index: usize, sprite_urls: Vec<String>) {
         };
         crate::net_worker::submit(crate::net_worker::FetchRequest::Image {
             tab_index,
-            src,
+            src: alloc::format!("{}{}", crate::svg_sprites::PREFIX, src),
             url,
             target_width: None,
             target_height: None,
@@ -2103,6 +2055,12 @@ fn svg_use_sprite_url(use_tag: &str, base_url: &crate::http::Url) -> Option<Stri
         return None;
     }
     let url = crate::http::resolve_url(base_url, &href[..hash]);
+    // External use references are same-origin, unlike ordinary images.
+    if url.scheme != base_url.scheme || !url.host.eq_ignore_ascii_case(&base_url.host)
+        || url.port != base_url.port
+    {
+        return None;
+    }
     Some(crate::ui::format_url(&url))
 }
 

@@ -597,6 +597,7 @@ pub(crate) struct TabState {
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
     pub(crate) inline_svg_cache: Vec<InlineSvgCacheEntry>,
+    pub(crate) svg_sprites: crate::svg_sprites::SpriteStore,
     /// Number of JS console lines already mirrored to Surf's system log.
     pub(crate) js_console_logged_len: usize,
     /// True while DOM + JS runtime are detached and executing on the JS worker.
@@ -649,6 +650,7 @@ impl TabState {
             stylesheet_links: Vec::new(),
             css_background_scan_pending: false,
             inline_svg_cache: Vec::new(),
+            svg_sprites: Default::default(),
             js_console_logged_len: 0,
             js_worker_busy: false,
             pending_pointer: alloc::collections::VecDeque::new(),
@@ -902,6 +904,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].css_background_scan_pending = false;
     st.tabs[tab_idx].inline_svg_cache.clear();
+    st.tabs[tab_idx].svg_sprites.clear();
     st.tabs[tab_idx].webview.set_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
 

@@ -1989,23 +1989,33 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
 
             let key = cache_key(&url);
 
+            // A sprite is a document of symbol definitions. Decoding the
+            // entire file into one bitmap loses the individual <use> targets.
+            let decode = |body: Vec<u8>, headers: &str| {
+                if src.starts_with(crate::svg_sprites::PREFIX) {
+                    if body.len() <= crate::svg_sprites::MAX_BYTES
+                        && crate::resources::is_svg(&src, headers)
+                    {
+                        return (None, body);
+                    }
+                    return (None, Vec::new());
+                }
+                let raster = decode_image_in_worker(
+                    &src, &body, headers, target_width, target_height,
+                );
+                (raster, Vec::new())
+            };
             // Check sub-resource cache first.
             if let Some((body_vec, headers_string)) = cache_get(&key) {
                 surf_net_log!("image cache hit: {}", src);
                 let encoded_len = body_vec.len();
-                let decoded_raster = decode_image_in_worker(
-                    &src,
-                    &body_vec,
-                    &headers_string,
-                    target_width,
-                    target_height,
-                );
+                let (decoded_raster, body) = decode(body_vec, &headers_string);
                 enqueue_result(FetchResult::ImageDone {
                     tab_index,
                     src,
                     url,
                     encoded_len,
-                    body: Vec::new(),
+                    body,
                     headers: headers_string,
                     decoded_raster,
                     priority,
@@ -2030,19 +2040,13 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     if is_svg || encoded_len <= MAX_CACHEABLE_IMAGE_BODY_BYTES {
                         cache_put(key, resp.body.clone(), resp.headers.clone());
                     }
-                    let decoded_raster = decode_image_in_worker(
-                        &src,
-                        &resp.body,
-                        &resp.headers,
-                        target_width,
-                        target_height,
-                    );
+                    let (decoded_raster, body) = decode(resp.body, &resp.headers);
                     enqueue_result(FetchResult::ImageDone {
                         tab_index,
                         src,
                         url,
                         encoded_len,
-                        body: Vec::new(),
+                        body,
                         headers: resp.headers,
                         decoded_raster,
                         priority,

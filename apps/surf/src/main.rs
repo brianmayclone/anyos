@@ -73,6 +73,7 @@ mod http;
 mod js_worker;
 mod net_worker;
 mod resources;
+mod svg_sprites;
 mod settings;
 mod tab;
 mod media;
@@ -2491,6 +2492,7 @@ fn handle_nav_done(
     st.tabs[tab_idx].css_background_scan_pending = false;
     st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].inline_svg_cache.clear();
+    st.tabs[tab_idx].svg_sprites.clear();
 
     // Set URL and cookies on the JS runtime before rendering.
     st.tabs[tab_idx].webview.set_url(&url_str);
@@ -2930,7 +2932,7 @@ fn handle_image_done(
     src: String,
     url: http::Url,
     encoded_len: usize,
-    _body: Vec<u8>,
+    body: Vec<u8>,
     headers: String,
     decoded_raster: Option<net_worker::DecodedRaster>,
     priority: net_worker::ImagePriority,
@@ -2952,6 +2954,16 @@ fn handle_image_done(
         image_priority_name(priority),
         generation
     );
+
+    if let Some(sprite) = src.strip_prefix(svg_sprites::PREFIX) {
+        let tab = &mut st.tabs[tab_index];
+        if tab.svg_sprites.finish(sprite, body) {
+            if let Some(base) = tab.current_url.clone() {
+                return resources::queue_inline_svgs(&tab.webview, &base, tab_index);
+            }
+        }
+        return false;
+    }
 
     if resources::is_favicon_src(&src) {
         if let Some(decoded_raster) = decoded_raster {
