@@ -454,9 +454,14 @@ pub fn libm_atan2(y: f32, x: f32) -> f32 {
         if y < 0.0 { return -pi / 2.0; }
         return 0.0;
     }
-    let r = y / x;
-    let atan = r / (1.0 + 0.28125 * r * r);  // fast approx
-    if x > 0.0 { atan }
-    else if y >= 0.0 { atan + pi }
-    else { atan - pi }
+    // Reduce to the first octant. The direct y/x approximation loses
+    // almost a quarter turn on near-vertical radii.
+    let (a, b) = (x.abs(), y.abs());
+    let r = a.min(b) / a.max(b);
+    let z = r * r;
+    let mut angle = r * (0.999866 + z * (-0.3302995 + z * (0.180141
+        + z * (-0.085133 + z * 0.0208351))));
+    if b > a { angle = core::f32::consts::FRAC_PI_2 - angle; }
+    if x < 0.0 { angle = pi - angle; }
+    if y < 0.0 { -angle } else { angle }
 }

@@ -480,12 +480,14 @@ fn flatten_arc(
     let n_segs = arc_segment_count(d_theta, rx, ry, scale);
     let dt = d_theta / n_segs as f32;
     let mut theta = theta1;
-    for _ in 0..n_segs {
+    for _ in 1..n_segs {
         theta += dt;
         let px = cos_phi * rx * libm_cos(theta) - sin_phi * ry * libm_sin(theta) + cx;
         let py = sin_phi * rx * libm_cos(theta) + cos_phi * ry * libm_sin(theta) + cy;
         out.push(apply_and_scale(xform, px, py, scale));
     }
+    // Preserve the exact junction with the following segment.
+    out.push(apply_and_scale(xform, x2, y2, scale));
 }
 
 fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
@@ -508,11 +510,7 @@ fn arc_segment_count(d_theta: f32, rx: f32, ry: f32, scale: f32) -> u32 {
 }
 
 fn angle(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 {
-    let dot = ux * vx + uy * vy;
-    let len = libm_sqrt((ux*ux + uy*uy) * (vx*vx + vy*vy));
-    let clamped = { let v = dot / len.max(1e-10); if v < -1.0 { -1.0 } else if v > 1.0 { 1.0 } else { v } };
-    let a = libm_acos(clamped);
-    if ux * vy - uy * vx < 0.0 { -a } else { a }
+    crate::types::libm_atan2(ux * vy - uy * vx, ux * vx + uy * vy)
 }
 
 // ── Rect → polygon ───────────────────────────────────────────────────
@@ -566,6 +564,20 @@ pub fn ellipse_to_poly(cx: f32, cy: f32, rx: f32, ry: f32, xform: &Transform, sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steep_arcs_keep_their_quadrant_and_endpoint() {
+        for x in [-1.0, -0.01, 0.01, 1.0] {
+            for y in [-16.0f32, -1.0, 0.1, 1.0, 16.0] {
+                assert!((angle(1., 0., x, y) - y.atan2(x)).abs() < 0.00002);
+            }
+        }
+        let mut points = Vec::new();
+        flatten_arc(0., 20., 20., 20., 0., false, false, 20., 0.,
+            &mut points, &Transform::identity(), 1.);
+        assert_eq!(points.last(), Some(&(20., 0.)));
+        assert!(points.iter().all(|&(x,y)| (x*x + y*y - 400.).abs() < 1.));
+    }
 
     #[test]
     fn arc_flattening_uses_multiple_segments_per_quarter_circle() {
