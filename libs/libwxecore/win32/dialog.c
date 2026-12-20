@@ -178,6 +178,8 @@ u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 sty
 }
 int __stdcall DestroyWindow(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x0e) // WM_GETTEXTLENGTH
+        return wxe_call(0x124, h, 0, 0, 0);
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
     if (msg == 0xff)
@@ -189,6 +191,8 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     return 0;
 }
 int WIN(DefWindowProcA, 16) DefWindowProcA(u32 h, u32 msg, u32 w, u32 l) {
+    if (msg == 0x0e)
+        return wxe_call(0x125, h, 0, 0, 0);
     return DefWindowProcW(h, msg, w, l);
 }
 
@@ -295,6 +299,10 @@ static int window_rect(u32 service, u32 hwnd, int *rect) {
 int WIN(GetClientRect, 8) GetClientRect(u32 hwnd, void *rect) { return window_rect(0x11d, hwnd, rect); }
 int WIN(GetWindowRect, 8) GetWindowRect(u32 hwnd, void *rect) { return window_rect(0x11e, hwnd, rect); }
 int __stdcall SendMessageW(u32, u32, u32, u32);
+// Keep custom WM_GETTEXTLENGTH handlers on the window owner's thread.
+int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
+    return SendMessageW(hwnd, 0x0e, 0, 0);
+}
 int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
     if (!wide && (msg == 0xc || msg == 0xd || msg == 0xe))
         return wxe_call(0x12b, hwnd, msg, w, l);

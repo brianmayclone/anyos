@@ -24,6 +24,8 @@ API U GetWindow(U, U);
 API U GetTopWindow(U);
 API U GetDlgItem(U, int);
 API int PostMessageW(U, U, U, U);
+API int GetWindowTextLengthW(U);
+API int SetWindowTextW(U, const uint16_t *);
 API int SendMessageW(U, U, U, U);
 API int SendMessageA(U, U, U, U);
 
@@ -35,6 +37,7 @@ static U __stdcall send(void *arg) {
     Sleep(400); // Let the dialog reach its first empty queue.
 #endif
     U dialog = (U)arg;
+    if (GetWindowTextLengthW(dialog) != 8) ExitProcess(20);
     if (SendMessageA(dialog, 0x401, 15, 0) != 23)
         ExitProcess(4);
     result = SendMessageW(dialog, 0x402, 25, 0);
@@ -45,6 +48,11 @@ static int page_init, page_destroy;
 static int __stdcall page(U hwnd, U msg, U w, U l) {
     if (msg == 0x110) {
         if (GetParent(hwnd) != l || !GetDlgItem(hwnd, 2001)) ExitProcess(14);
+        U label = GetDlgItem(hwnd, 2001);
+        if (GetWindowTextLengthW(label) != 4 ||
+            !SetWindowTextW(label, L"Ä\U0001f600") || GetWindowTextLengthW(label) != 3 ||
+            !SetWindowTextW(label, L"") || GetWindowTextLengthW(label))
+            ExitProcess(19);
         ++page_init;
     }
     if (msg == 2) ++page_destroy;
