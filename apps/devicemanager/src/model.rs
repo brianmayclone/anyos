@@ -24,6 +24,127 @@ impl Binding {
     }
 }
 
+extern crate alloc;
+use self::alloc::string::String;
+
+/// Only numeric hardware descriptors may enter the public report. Never
+/// serialize display names, device paths, serial numbers or driver logs.
+#[derive(Clone, Copy)]
+pub enum Hardware {
+    Pci {
+        location: [u8; 3],
+        id: [u16; 2],
+        class: [u8; 3],
+    },
+    Usb {
+        controller: u8,
+        port: u8,
+        address: u8,
+        interface: u8,
+        id: [u16; 2],
+        class: [u8; 3],
+    },
+    Tpm2 {
+        method: u32,
+    },
+}
+
+pub fn driver_report(devices: impl IntoIterator<Item = (Binding, Hardware)>) -> String {
+    use core::fmt::Write;
+    let mut report = String::new();
+    for (binding, hardware) in devices {
+        let status = match binding {
+            Binding::Missing => "unbound",
+            Binding::Failed => "failed",
+            _ => continue,
+        };
+        let (id, class) = match hardware {
+            Hardware::Pci {
+                location: [bus, slot, function],
+                id,
+                class,
+            } => {
+                write!(report, "{status} PCI {bus:02X}:{slot:02X}.{function}").unwrap();
+                (id, class)
+            }
+            Hardware::Usb {
+                controller,
+                port,
+                address,
+                interface,
+                id,
+                class,
+            } => {
+                let kind = match controller {
+                    1 => "UHCI",
+                    2 => "EHCI",
+                    3 => "xHCI",
+                    4 => "OHCI",
+                    _ => "unknown",
+                };
+                write!(
+                    report,
+                    "{status} USB {kind} port={port} address={address} interface={interface}"
+                )
+                .unwrap();
+                (id, class)
+            }
+            Hardware::Tpm2 { method } => {
+                writeln!(report, "{status} ACPI TPM2 start_method={method}").unwrap();
+                continue;
+            }
+        };
+        let [vendor, product] = id;
+        let [a, b, c] = class;
+        writeln!(
+            report,
+            " id={vendor:04X}:{product:04X} class={a:02X}:{b:02X}:{c:02X}"
+        )
+        .unwrap();
+    }
+    report
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn pci(slot: u8) -> Hardware {
+        Hardware::Pci {
+            location: [0, slot, 0],
+            id: [0x1b36, 5],
+            class: [0, 0xff, 0],
+        }
+    }
+
+    #[test]
+    fn empty_or_healthy_inventory_has_nothing_to_copy() {
+        assert!(driver_report([]).is_empty());
+        assert!(driver_report([(Binding::Bound, pci(1)), (Binding::Detected, pci(2))]).is_empty());
+    }
+
+    #[test]
+    fn identical_ids_keep_their_distinct_locations() {
+        assert_eq!(driver_report([(Binding::Missing, pci(16)), (Binding::Failed, pci(17))]),
+            "unbound PCI 00:10.0 id=1B36:0005 class=00:FF:00\nfailed PCI 00:11.0 id=1B36:0005 class=00:FF:00\n");
+    }
+
+    #[test]
+    fn mixed_inventory_reports_only_problem_devices() {
+        let usb = Hardware::Usb {
+            controller: 3,
+            port: 4,
+            address: 7,
+            interface: 1,
+            id: [0x12, 0x34],
+            class: [3, 1, 2],
+        };
+        assert_eq!(driver_report([(Binding::Bound, pci(1)), (Binding::Failed, usb),
+            (Binding::Missing, Hardware::Tpm2 { method: 7 })]),
+            "failed USB xHCI port=4 address=7 interface=1 id=0012:0034 class=03:01:02\nunbound ACPI TPM2 start_method=7\n");
+    }
+}
+
 macro_rules! classes {
     ($($kind:ident => ($en:literal, $de:literal)),+ $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]

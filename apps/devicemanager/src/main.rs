@@ -59,6 +59,8 @@ struct Manager {
     tree: ui::TreeView,
     expand: ui::Button,
     refresh: ui::Button,
+    copy: ui::Button,
+    report: String,
     summary: ui::Label,
     picture: ui::ImageView,
     heading: ui::Label,
@@ -90,6 +92,7 @@ impl Manager {
         tree.set_indent_width(18);
         let expand = ui::Button::new("");
         let refresh = ui::Button::new(t("Refresh", "Aktualisieren"));
+        let copy = ui::Button::new("");
         let summary = label(13, false);
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
@@ -99,6 +102,7 @@ impl Manager {
         win.add(&search);
         win.add(&expand);
         win.add(&refresh);
+        win.add(&copy);
         win.add(&summary);
         win.add(&picture);
         win.add(&heading);
@@ -120,6 +124,8 @@ impl Manager {
             tree,
             expand,
             refresh,
+            copy,
+            report: String::new(),
             summary,
             picture,
             heading,
@@ -138,7 +144,8 @@ impl Manager {
         let x = left + 36;
         let right = w - x - 20;
         place(&self.search, 14, 13, left, 30);
-        place(&self.tree, 14, 55, left, h - 70);
+        place(&self.tree, 14, 95, left, h - 110);
+        place(&self.copy, 14, 55, left, 30);
         place(&self.summary, x, 20, right.saturating_sub(250), 22);
         place(&self.expand, w - 268, 13, 126, 30);
         place(&self.refresh, w - 132, 13, 112, 30);
@@ -240,7 +247,9 @@ impl Manager {
         let h = ((self.win.get_size().1.max(456) - 178) / 7).clamp(38, 51);
         let (w, _) = self.panel.get_size();
         self.panel.set_visible(!fields.is_empty());
-        self.panel.set_size(w, h * fields.len() as u32 + 6);
+        if !fields.is_empty() {
+            self.panel.set_size(w, h * fields.len() as u32 + 6);
+        }
         for (i, row) in self.rows.iter().enumerate() {
             row.key.set_visible(i < fields.len());
             row.value.set_visible(i < fields.len());
@@ -299,7 +308,13 @@ impl Manager {
             .collect();
         if refresh {
             self.devices = inventory::scan();
+            // The search field filters the tree only.
+            self.report = model::driver_report(
+                self.devices.iter().filter_map(|d| d.hardware.map(|h| (d.binding, h))),
+            );
+            self.copy.set_enabled(!self.report.is_empty());
         }
+        self.copy.set_text(t("Copy all driver issues", "Alle Treiberprobleme kopieren"));
         let mut buf = [0; 240];
         let n = self.search.get_text(&mut buf) as usize;
         let query = String::from_utf8_lossy(&buf[..n.min(buf.len())])
@@ -412,6 +427,7 @@ fn main() {
     m.layout();
     m.populate(true);
     let (win, search, tree, refresh, expand) = (m.win, m.search, m.tree, m.refresh, m.expand);
+    let copy = m.copy;
     let state = Rc::new(RefCell::new(m));
     let s = state.clone();
     win.on_resize(move |_| {
@@ -423,6 +439,14 @@ fn main() {
     win.on_theme_changed(move |_| s.borrow().details());
     let s = state.clone();
     search.on_text_changed(move |_| s.borrow_mut().populate(false));
+    let s = state.clone();
+    copy.on_click(move |_| {
+        let m = s.borrow();
+        if !m.report.is_empty() {
+            ui::clipboard_set(&m.report);
+            copy.set_text(t("Report copied", "Bericht kopiert"));
+        }
+    });
     let s = state.clone();
     refresh.on_click(move |_| s.borrow_mut().populate(true));
     let s = state.clone();

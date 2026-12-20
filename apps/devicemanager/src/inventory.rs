@@ -10,6 +10,7 @@ pub struct Device {
     pub class: Class,
     pub name: String,
     pub binding: Binding,
+    pub hardware: Option<model::Hardware>,
     pub properties: Vec<(&'static str, String)>,
 }
 
@@ -25,6 +26,7 @@ impl Device {
             class,
             name: name.into(),
             binding,
+            hardware: None,
             properties: Vec::new(),
         }
     }
@@ -93,6 +95,11 @@ fn hardware(devices: &mut Vec<Device>) {
         d.add(t("Driver", "Treiber"), p.driver.clone());
         d.add(t("Device path", "Gerätepfad"), p.path.clone());
         d.add(t("PCI address", "PCI-Adresse"), address);
+        d.hardware = Some(model::Hardware::Pci {
+            location: [p.bus, p.device, p.function],
+            id: [p.vendor, p.product],
+            class: p.class,
+        });
         d.ids(p.vendor, p.product, p.class);
         d.add("Revision", format!("{:02X}", p.revision));
         devices.push(d);
@@ -141,6 +148,14 @@ fn hardware(devices: &mut Vec<Device>) {
         d.add("Port", format!("{}", u.port));
         d.add(t("USB address", "USB-Adresse"), format!("{}", u.address));
         d.add(t("Interface", "Schnittstelle"), format!("{}", u.interface));
+        d.hardware = Some(model::Hardware::Usb {
+            controller: u.controller,
+            port: u.port,
+            address: u.address,
+            interface: u.interface,
+            id: [u.vendor, u.product],
+            class: u.class,
+        });
         d.ids(u.vendor, u.product, u.class);
         devices.push(d);
     }
@@ -235,6 +250,7 @@ fn platform(devices: &mut Vec<Device>) {
                 "Trusted Platform Module 2.0",
                 Binding::Missing,
             );
+            d.hardware = Some(model::Hardware::Tpm2 { method });
             d.add(t("Source", "Quelle"), "ACPI TPM2");
             d.add(t("Start method", "Startmethode"), format!("{method}"));
             devices.push(d);
