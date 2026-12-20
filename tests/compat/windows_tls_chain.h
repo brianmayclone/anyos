@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+#include "tls_inputs.h"
+typedef struct { U size, errors; } Chain;
+typedef struct { U size, auth, checks; const unsigned short *host; } Ssl;
+typedef struct { U size, flags; const Ssl *ssl; } Policy;
+typedef struct { U size, error, chain, element; void *extra; } Result;
+typedef struct { U size, unused[17]; } Parameters;
+API int CertGetCertificateChain(Handle, Ptr, const uint64_t *, Handle, Parameters *, U, void *, const Chain **);
+API void CertFreeCertificateChain(const Chain *);
+API int CertVerifyCertificateChainPolicy(Handle, const Chain *, const Policy *, Result *);
+
+static void check_server_chain(void) {
+    Handle tmp = CertOpenStore(2, 0, 0, 0, 0);
+    Ptr leaf = CertCreateCertificateContext(1, certs[0].data, certs[0].size);
+    if (!tmp || !leaf) ExitProcess(20);
+    for (U i = 1; i < sizeof certs / sizeof *certs; ++i)
+        if (!CertAddEncodedCertificateToStore(tmp, 1, certs[i].data, certs[i].size, 4, 0))
+            ExitProcess(21);
+    static Parameters params = {sizeof(Parameters), {0}};
+    const Chain *chain;
+    if (CertGetCertificateChain(0, leaf, 0, tmp, &params, 0x20000000, 0, &chain)) ExitProcess(22);
+    if (!CertGetCertificateChain(0, leaf, 0, 0, &params, 0, 0, &chain) ||
+        !chain || !chain->errors) ExitProcess(23);
+    CertFreeCertificateChain(chain);
+    uint64_t before = 116760096000000000ULL;
+    if (!CertGetCertificateChain(0, leaf, &before, tmp, &params, 0, 0, &chain) ||
+        !chain || !(chain->errors & 1)) ExitProcess(24);
+    CertFreeCertificateChain(chain);
+    if (!CertGetCertificateChain(0, leaf, 0, tmp, &params, 0, 0, &chain) ||
+        !chain || chain->errors) ExitProcess(25);
+    if (!CertFreeCertificateContext(leaf) || !CertCloseStore(tmp, 0)) ExitProcess(26);
+    Ssl ssl = {sizeof(Ssl), 2, 0, server_name};
+    Policy policy = {sizeof(Policy), 0, &ssl};
+    Result result = {sizeof(Result), 1, 0, 0, 0};
+    if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) || result.error)
+        ExitProcess(27);
+    ssl.host = L"unrelated.invalid";
+    if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) ||
+        result.error != 0x800b010fU) ExitProcess(28);
+    CertFreeCertificateChain(chain);
+    if (CertVerifyCertificateChainPolicy(4, chain, &policy, &result)) ExitProcess(29);
+}

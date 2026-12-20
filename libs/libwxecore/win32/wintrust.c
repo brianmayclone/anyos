@@ -301,8 +301,12 @@ typedef struct {
     void *extra;
 } PolicyResult;
 
+#include "tls_chain.h"
+
 int WIN(CertVerifyCertificateChainPolicy, 16)
     CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
+    if (policy == 4 && out && out->size == sizeof *out && !out->extra && chain && params &&
+        params->size == sizeof *params) return tls_policy(chain, params, out);
     if (!out || out->size != sizeof *out || out->extra || !chain ||
         (params && (params->size != sizeof *params || params->extra))) {
         SetLastError(87);

@@ -11,6 +11,8 @@ use std::{env, path::PathBuf, process::Command};
 mod win32;
 mod keyboard_tables;
 mod root_certificates;
+#[path = "../libhttps/anchors.rs"]
+mod anchors;
 
 fn main() {
     println!("cargo:rerun-if-changed=msvcrt.asm");
@@ -84,6 +86,8 @@ fn build_graphics() {
     build_msi_host(&dir);
     font_tables::generate(&dir);
     root_certificates::generate(&dir);
+    anchors::generate(&dir);
+    println!("cargo:rerun-if-changed=win32/tls_chain.h");
     println!("cargo:rerun-if-changed=win32/cert_store.h");
     let font = "../../kernel/src/graphics/font_8x16.bin";
     println!("cargo:rerun-if-changed={font}");

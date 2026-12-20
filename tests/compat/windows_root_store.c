@@ -46,7 +46,13 @@ static void memory_store(Ptr root) {
         !CertFreeCertificateContext(stored)) ExitProcess(15);
 }
 
+#ifdef WXE_TEST_TLS
+#include "windows_tls_chain.h"
+#endif
 void mainCRTStartup(void) {
+#ifdef WXE_TEST_TLS
+    check_server_chain();
+#endif
     if (CertOpenStore(10, 0, 0, 0x20010, L"ROOT") || CertOpenStore(10, 0, 0, 0x20000, L"Unknown"))
         ExitProcess(1);
     Handle store = CertOpenStore(10, 1, 0, 0x2c000, L"Root");

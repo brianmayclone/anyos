@@ -39,11 +39,17 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
         "int/i31_muladd", "int/i31_bitlen", "int/i31_sub", "int/i31_add",
         "int/i32_div32", "x509/x509_decoder",
+        "x509/x509_minimal", "hash/sha2big", "hash/multihash",
+        "codec/dec64be", "codec/enc64be", "codec/dec64le", "codec/enc64le",
+        "ec/ec_prime_i31", "ec/ecdsa_i31_vrfy_asn1", "ec/ecdsa_i31_vrfy_raw",
+        "ec/ecdsa_atr", "ec/ecdsa_i31_bits", "ec/ec_secp256r1", "ec/ec_secp384r1",
+        "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
+        "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
     ] {
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([
-                "-Os", "-ffreestanding", "-fno-builtin",
+                "-Os", "-ffreestanding", "-fno-builtin", "-DBR_USE_WIN32_TIME=0", "-Dstrlen=wxe_verify_strlen",
                 "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
                 "-idirafter", "../libc64/include", "-c",
             ])
