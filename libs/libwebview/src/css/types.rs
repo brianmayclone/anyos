@@ -1,5 +1,8 @@
 #[derive(Clone)]
 pub struct Stylesheet {
+    /// Node index, then import indices, terminated by MAX so imports sort
+    /// before the importing sheet. Unattached sheets keep insertion order.
+    pub source_order: Vec<usize>,
     pub rules: Vec<Rule>,
     pub layer_order: Vec<String>,
     pub media_rules: Vec<MediaRule>,

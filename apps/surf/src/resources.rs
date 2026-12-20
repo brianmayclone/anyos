@@ -498,11 +498,12 @@ fn latin1_to_utf8(bytes: &[u8]) -> String {
 /// each external stylesheet is applied and the layout refreshed as it arrives,
 /// giving a progressive-rendering effect without blocking the UI thread.
 pub(crate) fn queue_stylesheets(
-    dom: &libwebview::dom::Dom,
+    tab: &mut crate::tab::TabState,
     base_url: &crate::http::Url,
     tab_index: usize,
 ) -> usize {
-    let generation = crate::net_worker::current_generation();
+    let Some(dom) = tab.webview.dom() else { return 0 };
+    let generation = tab.load_state.generation;
     let mut count = 0u32;
 
     for (i, node) in dom.nodes.iter().enumerate() {
@@ -519,9 +520,15 @@ pub(crate) fn queue_stylesheets(
                 continue;
             }
             if let Some(href) = dom.attr(i, "href") {
-                if !href.is_empty() {
+                if !href.is_empty() && node.parent.is_some() {
+                    if tab.stylesheet_links.iter().any(|(id, url)| *id == i && url == href) {
+                        continue;
+                    }
+                    tab.stylesheet_links.retain(|(id, _)| *id != i);
+                    tab.stylesheet_links.push((i, String::from(href)));
                     let css_url = crate::http::resolve_url(base_url, href);
                     crate::net_worker::submit(crate::net_worker::FetchRequest::Css {
+                        source_order: vec![i, usize::MAX],
                         tab_index,
                         href: crate::ui::format_url(&css_url),
                         url: css_url,

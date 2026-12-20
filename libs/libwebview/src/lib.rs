@@ -860,23 +860,25 @@ impl WebView {
             .any(|(f, w, i, _)| f == &lower && *w == weight && *i == italic)
     }
 
-    /// Return all `@font-face` rules across all stylesheets (inline + external + default).
-    pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
-        let mut result = Vec::new();
-        for sheet in &self.external_sheets {
-            for ff in &sheet.font_faces {
-                result.push(ff);
-            }
-        }
+    // Keep storage in completion order for last_stylesheet_imports and
+    // last_stylesheet_font_faces. Only the cascade needs document order.
+    fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
+        let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
+        sheets.push(&self.default_sheet);
+        sheets.extend(self.external_sheets.iter());
         for (media, sheet) in &self.inline_sheets {
-            if !media.matches(self.viewport_width, self.viewport_height as i32) {
-                continue;
-            }
-            for ff in &sheet.font_faces {
-                result.push(ff);
+            if media.matches(vw, vh) {
+                sheets.push(sheet);
             }
         }
-        result
+        sheets[1..].sort_by(|a,b| a.source_order.cmp(&b.source_order));
+        sheets
+    }
+
+    /// Return author font faces in document order.
+    pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
+        self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
+            .into_iter().skip(1).flat_map(|sheet| sheet.font_faces.iter()).collect()
     }
 
     /// Clear all cached external and inline stylesheets.
@@ -959,7 +961,9 @@ impl WebView {
                 let css_text = dom.text_content(i);
                 if !css_text.is_empty() {
                     let media = css::MediaList::parse(dom.attr(i, "media").unwrap_or(""));
-                    self.inline_sheets.push((media, css::parse_stylesheet(&css_text)));
+                    let mut sheet = css::parse_stylesheet(&css_text);
+                    sheet.source_order.extend_from_slice(&[i, usize::MAX]);
+                    self.inline_sheets.push((media, sheet));
                     inline_count += 1;
                 }
             }
@@ -5233,23 +5237,8 @@ impl WebView {
         if !self.keyframes_dirty {
             return;
         }
-        self.keyframes.clear();
-        for kf in &self.default_sheet.keyframes {
-            self.keyframes.push(kf.clone());
-        }
-        for sheet in &self.external_sheets {
-            for kf in &sheet.keyframes {
-                self.keyframes.push(kf.clone());
-            }
-        }
-        for (media, sheet) in &self.inline_sheets {
-            if !media.matches(self.viewport_width, self.viewport_height as i32) {
-                continue;
-            }
-            for kf in &sheet.keyframes {
-                self.keyframes.push(kf.clone());
-            }
-        }
+        self.keyframes = self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
+            .into_iter().flat_map(|sheet| sheet.keyframes.iter().cloned()).collect();
         self.keyframes_dirty = false;
     }
 
@@ -5734,17 +5723,7 @@ impl WebView {
         #[cfg(feature = "host")]
         let style_start = std::time::Instant::now();
         if self.prepared_stylesheets.is_none() {
-            let mut all_sheets: Vec<&css::Stylesheet> =
-                Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
-            all_sheets.push(&self.default_sheet);
-            for sheet in &self.external_sheets {
-                all_sheets.push(sheet);
-            }
-            for (media, sheet) in &self.inline_sheets {
-                if media.matches(vw, vh) {
-                    all_sheets.push(sheet);
-                }
-            }
+            let all_sheets = self.ordered_sheets(vw, vh);
             self.prepared_stylesheets =
                 Some(style::PreparedStylesheets::prepare(&all_sheets, vw, vh));
         }
@@ -7274,3 +7253,29 @@ strong, b { font-weight: bold; }
 em, i { font-style: italic; }
 marquee { display: inline-block; overflow: hidden; white-space: nowrap; }
 ";
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn link_completion_order_does_not_change_style_precedence() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_dom_only(r#"<link id="a" rel="stylesheet" href="a.css">
+        <style>div {width:140px;height:40px}</style>
+        <link id="b" rel="stylesheet" href="b.css"><div id="target"></div>"#);
+    let node = |name| {
+        let d = view.dom().unwrap();
+        (0..d.nodes.len()).find(|&n| d.attr(n, "id") == Some(name)).unwrap()
+    };
+    let (a, b, target) = (node("a"), node("b"), node("target"));
+    for (path, rule) in [
+        (alloc::vec![b, usize::MAX], "div {width:180px}"),
+        (alloc::vec![a, usize::MAX], "div {width:90px;height:10px}"),
+        (alloc::vec![b, 0, usize::MAX], "div {width:160px}"),
+    ] {
+        let mut sheet = css::parse_stylesheet(rule);
+        sheet.source_order = path;
+        view.add_parsed_stylesheet(sheet);
+    }
+    view.relayout();
+    let (_, _, w, h) = view.node_bounds(target).unwrap();
+    assert_eq!((w, h), (180, 40));
+}

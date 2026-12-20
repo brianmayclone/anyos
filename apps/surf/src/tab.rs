@@ -593,6 +593,7 @@ pub(crate) struct TabState {
     pub(crate) deferred_images_inflight: usize,
     /// External CSS has completed and background images should be discovered
     /// after the next layout refreshes the computed-style cache.
+    pub(crate) stylesheet_links: Vec<(usize, String)>,
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
     pub(crate) inline_svg_cache: Vec<InlineSvgCacheEntry>,
@@ -645,6 +646,7 @@ impl TabState {
             image_request_aliases: Vec::new(),
             requested_iframe_snapshots: Vec::new(),
             deferred_images_inflight: 0,
+            stylesheet_links: Vec::new(),
             css_background_scan_pending: false,
             inline_svg_cache: Vec::new(),
             js_console_logged_len: 0,
@@ -897,6 +899,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].image_request_aliases.clear();
     st.tabs[tab_idx].requested_iframe_snapshots.clear();
     st.tabs[tab_idx].deferred_images_inflight = 0;
+    st.tabs[tab_idx].stylesheet_links.clear();
     st.tabs[tab_idx].css_background_scan_pending = false;
     st.tabs[tab_idx].inline_svg_cache.clear();
     st.tabs[tab_idx].webview.set_url(&url_str);

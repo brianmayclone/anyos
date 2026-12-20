@@ -67,6 +67,7 @@ pub(crate) enum FetchRequest {
     },
     /// External CSS stylesheet fetch.
     Css {
+        source_order: Vec<usize>,
         tab_index: usize,
         href: String,
         url: Url,
@@ -160,6 +161,7 @@ pub(crate) enum FetchResult {
     },
     /// CSS fetch completed successfully.
     CssDone {
+        source_order: Vec<usize>,
         tab_index: usize,
         href: String,
         url: Url,
@@ -1869,6 +1871,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
         }
 
         FetchRequest::Css {
+            source_order,
             tab_index,
             href,
             url,
@@ -1889,6 +1892,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     sheet: libwebview::css::parse_stylesheet(&css_text),
                 });
                 enqueue_result(FetchResult::CssDone {
+                    source_order,
                     tab_index,
                     href,
                     url,
@@ -1920,6 +1924,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                         sheet: libwebview::css::parse_stylesheet(&css_text),
                     });
                     enqueue_result(FetchResult::CssDone {
+                        source_order,
                         tab_index,
                         href,
                         url,
@@ -1938,6 +1943,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     // stylesheet; the UI thread still needs a completion signal
                     // so it can decrement `pending_stylesheet_count`.
                     enqueue_result(FetchResult::CssDone {
+                        source_order,
                         tab_index,
                         href,
                         url,
@@ -1952,6 +1958,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 Err(_) => {
                     surf_net_log!("CSS fetch failed: {} ({})", href, key);
                     enqueue_result(FetchResult::CssDone {
+                        source_order,
                         tab_index,
                         href,
                         url,
