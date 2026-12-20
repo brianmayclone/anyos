@@ -194,3 +194,58 @@ No kernel source changed in this completion round. A fresh shared-baseline build
 was attempted but blocked by the independent aggregate build failures #1427 and
 #1593; the existing immutable baseline was retained. Full external-service and
 physical multi-adapter acceptance remains open in #1173.
+
+## Independent physical links
+
+Multi-adapter implementation is tracked in #1604. The current registry replaces
+its primary NIC. Independent interface identity must reach driver TX/RX,
+configuration, NDP and socket matching before two simultaneous links can be
+claimed. Configuration-file names or a second emulated NIC are insufficient.
+
+Reference acceptance requires isolated E1000/VirtIO links with identical
+link-local peer addresses, distinct prefixes, correct source/receive scope,
+NDP expiry and namespace tests. Physical acceptance requires a dedicated anyOS
+system with two connected NICs. The build host active network adapter is not a
+disposable test device.
+
+## Reference DNS/HTTP acceptance
+
+`tests/network/anysonar_reference.py` runs the production health worker against
+local DNS, HTTP and TCP peers in a new Linux user/network namespace. Its only
+network device besides loopback is a private TAP; there is no external route.
+The native setup probe applies the static interface data only inside the guest.
+The test mode requires the exact fixture configuration, uses fixed `.test`
+names and private destinations, and leaves normal probe destinations unchanged.
+
+Run each family with an app and the scoped kernel from the same recorded test
+round (substitute the local build outputs):
+
+```sh
+python3 tests/network/anysonar_reference.py --base build/common-base/current \
+  --kernel "$SCOPED_KERNEL" --app "$ANYSONAR_BINARY" \
+  --output build/sonar-reference-dual --family dual
+```
+
+Repeat with `--family ipv4-only` and `--family ipv6-only`, using a separate output
+directory. The matrix covers valid answers, NXDOMAIN, silent DNS, mixed-family
+DNS failure, HTTP redirects, HTTP errors/timeouts, failed TCP, failed TCP plus
+HTTP, cancellation and external tests disabled. Wire logs verify source family,
+question names/types and HTTP requests; AAAA replies exercise DNS TCP fallback.
+The disabled-test case requires no comparison, portal, HTTP or TCP443 requests.
+Baseline metadata records the injected binary hashes. These are deterministic
+reference-service tests, not physical multi-link or public-Internet acceptance.
+
+Reference round verified: 31 native cases (11 dual-stack, 10 IPv4-only,
+10 IPv6-only), 213 host tests across 28 suites, Python syntax checks and the
+x86-64 release build passed. Per-case peer logs confirmed the actual family and
+protocol traffic. The final executable remained byte-identical after integrating
+upstream main (SHA-256
+`7401c039aebac9a1b8dd29fc126b460a3fbe70c25b3246f080a19ddf3e6a03ce`).
+The native tests used the documented clean UEFI baseline and scoped kernel above;
+a baseline refresh was retried but the independent #1427 build blocker remains.
+
+This round also fixed acceptance of incomplete DNS-over-TCP frames and non-IN
+resource records. The multicast PTR path uses a separate mDNS parser that keeps
+valid IN cache-flush support. Host regressions cover owner/CNAME matching, reply
+class, DNS frame length and multicast compatibility. The physical two-link
+backend and hardware acceptance remain open in #1604.

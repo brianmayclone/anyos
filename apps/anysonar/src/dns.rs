@@ -73,6 +73,31 @@ pub struct Answer {
     pub time_ms: u32,
 }
 
+/// Count address answers owned by the question or its bounded CNAME chain.
+/// Authority and additional records do not establish a successful lookup.
+pub(crate) fn answer_addresses(answer: &Answer, name: &str, kind: u16) -> Vec<core::net::IpAddr> {
+    use core::net::IpAddr;
+    if answer.rcode != 0 {
+        return Vec::new();
+    }
+    let mut owner = name.trim_end_matches('.');
+    for _ in 0..8 {
+        let owns = |r: &&Rec| r.section == 0 && r.name.trim_end_matches('.').eq_ignore_ascii_case(owner);
+        let ips: Vec<_> = answer.records.iter().filter(owns).filter(|r| r.rtype == kind)
+            .filter_map(|r| r.data.parse::<IpAddr>().ok())
+            .filter(|ip| matches!((kind, ip), (T_A, IpAddr::V4(_)) | (T_AAAA, IpAddr::V6(_))))
+            .collect();
+        if !ips.is_empty() {
+            return ips;
+        }
+        let Some(cname) = answer.records.iter().filter(owns).find(|r| r.rtype == T_CNAME) else {
+            break;
+        };
+        owner = cname.data.trim_end_matches('.');
+    }
+    Vec::new()
+}
+
 static NEXT_ID: AtomicU32 = AtomicU32::new(0x5A17);
 
 /// Turn "192.168.1.5" into "5.1.168.192.in-addr.arpa".
@@ -278,6 +303,15 @@ fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
 }
 
 pub fn parse(msg: &[u8], id: u16) -> Option<Answer> {
+    parse_with_cache_flush(msg, id, false)
+}
+
+/// Multicast DNS uses the high RR class bit as the cache-flush flag.
+pub(crate) fn parse_mdns(msg: &[u8], id: u16) -> Option<Answer> {
+    parse_with_cache_flush(msg, id, true)
+}
+
+fn parse_with_cache_flush(msg: &[u8], id: u16, allow_cache_flush: bool) -> Option<Answer> {
     if msg.len() < 12 || be16(msg, 0)? != id || msg[2] & 0x80 == 0 {
         return None;
     }
@@ -299,13 +333,15 @@ pub fn parse(msg: &[u8], id: u16) -> Option<Answer> {
             let Some((name, p)) = read_name(msg, pos) else {
                 break;
             };
-            let (Some(rtype), Some(ttl), Some(rdlen)) =
-                (be16(msg, p), be32(msg, p + 4), be16(msg, p + 8))
+            let (Some(rtype), Some(class), Some(ttl), Some(rdlen)) =
+                (be16(msg, p), be16(msg, p + 2), be32(msg, p + 4), be16(msg, p + 8))
             else {
                 break;
             };
             let rdpos = p + 10;
-            if rtype != 41 {
+            // This client asks questions in class IN. Other classes cannot
+            // satisfy those questions, even with the same owner and type.
+            if rtype != 41 && (class == 1 || (allow_cache_flush && class == 0x8001)) {
                 records.push(Rec {
                     name,
                     rtype,
@@ -373,8 +409,10 @@ fn query_tcp(server: core::net::IpAddr, q: &[u8], id: u16, timeout_ms: u32) -> O
     if resp.len() < 14 {
         return None;
     }
-    if !matches_question(q, &resp[2..]) { return None; }
-    let mut a = parse(&resp[2..], id)?;
+    let len = u16::from_be_bytes([resp[0], resp[1]]) as usize;
+    let body = resp.get(2..2 + len)?;
+    if !matches_question(q, body) { return None; }
+    let mut a = parse(body, id)?;
     if a.truncated { return None; }
     a.via_tcp = true;
     Some(a)

@@ -64,7 +64,80 @@ pub fn take_notice() -> Option<String> {
     NOTICE.lock().take()
 }
 pub static RUN: AtomicBool = AtomicBool::new(false);
+
+/// Normal probes and the fixed, on-link native acceptance fixture.
+#[derive(Clone, Copy)]
+struct ProbePlan {
+    reference: bool,
+    lookup: &'static str,
+    compare_lookup: &'static str,
+    portal: &'static str,
+    targets4: [[u8; 4]; 2],
+    targets6: [&'static str; 2],
+    compare4: [[u8; 4]; 2],
+    compare6: &'static str,
+}
+const NORMAL: ProbePlan = ProbePlan {
+    reference: false,
+    lookup: "example.com",
+    compare_lookup: "example.com",
+    portal: "connectivitycheck.gstatic.com",
+    targets4: [[1, 1, 1, 1], [9, 9, 9, 9]],
+    targets6: ["2606:4700:4700::1111", "2620:fe::fe"],
+    compare4: [[9, 9, 9, 9], [1, 1, 1, 1]],
+    compare6: "2606:4700:4700::1111",
+};
+const REFERENCE: ProbePlan = ProbePlan {
+    reference: true,
+    lookup: "health.test",
+    compare_lookup: "compare.health.test",
+    portal: "portal.health.test",
+    targets4: [[10, 72, 0, 1]; 2],
+    targets6: ["fd72::1"; 2],
+    compare4: [[10, 72, 0, 1]; 2],
+    compare6: "fd72::1",
+};
+static PLAN: Lock<ProbePlan> = Lock::new(NORMAL);
+
+impl ProbePlan {
+    // Only the fixed fixture addresses may be reached from a test DNS answer.
+    fn allows_portal(self, ip: core::net::IpAddr) -> bool {
+        !self.reference || (util::is_local_ip(ip) && match ip {
+            core::net::IpAddr::V4(ip) => ip.octets() == self.targets4[0],
+            core::net::IpAddr::V6(ip) => ip == self.targets6[0].parse::<core::net::Ipv6Addr>().unwrap(),
+        })
+    }
+}
+
+pub(crate) fn start_reference(pool: &mut util::Pool, external: bool) -> Result<(), String> {
+    let cfg4 = util::net_cfg();
+    let cfg6 = util::net_cfg6();
+    if !reference_config(&cfg4, &cfg6) {
+        return Err("Referenznetz ist nicht entsprechend konfiguriert".into());
+    }
+    start_with_plan(pool, external, false, true, REFERENCE)
+}
+
+fn reference_config(cfg4: &util::NetCfg, cfg6: &util::NetCfg6) -> bool {
+    let fixture6 = REFERENCE.targets6[0].parse::<core::net::Ipv6Addr>().unwrap();
+    let v4_ok = (cfg4.ip == [0;4] && cfg4.gw == [0;4] && cfg4.dns == [0;4]) || (
+        cfg4.ip == [10,72,0,10] && cfg4.mask == [255,255,255,0] &&
+        cfg4.dns == REFERENCE.targets4[0] && cfg4.gw == REFERENCE.targets4[0]
+        && util::is_local(&REFERENCE.targets4[0])
+    );
+    let v6_ok = (cfg6.global == [0;16] && cfg6.gateway == [0;16] && cfg6.dns == [0;16]) || (
+        cfg6.global == "fd72::10".parse::<core::net::Ipv6Addr>().unwrap().octets() && cfg6.prefix == 64 &&
+        cfg6.dns == fixture6.octets() && cfg6.gateway == fixture6.octets()
+        && util::is_local_ip(fixture6.into())
+    );
+    cfg4.link && v4_ok && v6_ok && (cfg4.ip != [0;4] || cfg6.global != [0;16])
+}
+
 pub fn start(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bool) -> Result<(), String> {
+    start_with_plan(pool, external, compare_dns, quiet, NORMAL)
+}
+
+fn start_with_plan(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bool, plan: ProbePlan) -> Result<(), String> {
     if pool.busy() || RUN.load(Ordering::Acquire) {
         return Err("Gesundheitscheck läuft bereits".into());
     }
@@ -88,6 +161,7 @@ pub fn start(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bo
         notes: Vec::new(),
     };
     load_runs();
+    *PLAN.lock() = plan;
     RUN.store(true, Ordering::Release);
     if !pool.spawn(worker, "sonar-health") {
         RUN.store(false, Ordering::Release);
@@ -122,6 +196,10 @@ fn worker() {
 }
 fn run_check() {
     let cfg = util::net_cfg();
+    let plan = *PLAN.lock();
+    let cfg6 = util::net_cfg6();
+    if plan.reference && !reference_config(&cfg, &cfg6) { return; }
+    let probes = if plan.reference { 2 } else { PROBES };
     let (external, compare) = {
         let st = ST.lock();
         (st.external, st.compare_dns)
@@ -158,7 +236,7 @@ fn run_check() {
         // Take every sample even if the first echo is lost; ARP alone is enough.
         let mut rtt = u32::MAX;
         let mut arp = false;
-        for seq in 0..PROBES {
+        for seq in 0..probes {
             if !running() { break; }
             let sample = scan::ping_us(&cfg.gw, 53001 + seq, 500);
             rtt = rtt.min(sample);
@@ -186,15 +264,15 @@ fn run_check() {
     if running() && cfg.link && cfg.ip != [0;4] {
         step(2, 1, "Frage den konfigurierten DNS-Server…".into());
         let t0 = util::now_ms();
-        let answer = if cfg.dns != [0; 4] { dns::query(cfg.dns, "example.com", dns::T_A, 1200).ok() } else { None };
+        let answer = if cfg.dns != [0; 4] { dns::query(cfg.dns, plan.lookup, dns::T_A, 1200).ok() } else { None };
         dns_transport4=answer.is_some();
         let dns_ms = util::now_ms().wrapping_sub(t0);
         e.dns = answer
             .as_ref()
-            .map(|a| !answer_addresses(a,"example.com",dns::T_A).is_empty())
+            .map(|a| !dns::answer_addresses(a,plan.lookup,dns::T_A).is_empty())
             .unwrap_or(false);
         let a_set = |a: &dns::Answer| -> Vec<String> {
-            answer_addresses(a,"example.com",dns::T_A).iter().map(|ip|format!("{}",ip)).collect()
+            dns::answer_addresses(a,plan.lookup,dns::T_A).iter().map(|ip|format!("{}",ip)).collect()
         };
         let own_a: Vec<String> = answer.as_ref().map(|a| a_set(a)).unwrap_or_default();
         let mut detail = format!(
@@ -212,13 +290,14 @@ fn run_check() {
         if (external || compare) && running() {
             // Some(addresses) when the resolver gave a valid A answer.
             let ask = |ip: [u8; 4]| -> Option<Vec<String>> {
-                dns::query(ip, "example.com", dns::T_A, 1200)
+                dns::query(ip, plan.compare_lookup, dns::T_A, 1200)
                     .ok()
-                    .filter(|a| !answer_addresses(a,"example.com",dns::T_A).is_empty())
-                    .map(|a| a_set(&a))
+                    .map(|a| dns::answer_addresses(&a, plan.compare_lookup, dns::T_A)
+                        .iter().map(|ip| format!("{}", ip)).collect::<Vec<_>>())
+                    .filter(|set| !set.is_empty())
             };
             let mut worked = None;
-            for ip in [[9, 9, 9, 9], [1, 1, 1, 1]] {
+            for ip in plan.compare4 {
                 if !running() {
                     break;
                 }
@@ -255,7 +334,7 @@ fn run_check() {
     }
     if running() && external && cfg.link && cfg.ip != [0;4] {
         step(3, 1, "Prüfe externe IPs, TCP 443 und HTTP-Prüfantwort…".into());
-        for (n, ip) in [[1, 1, 1, 1], [9, 9, 9, 9]].into_iter().enumerate() {
+        for (n, ip) in plan.targets4.into_iter().enumerate() {
             if !running() {
                 break;
             }
@@ -264,7 +343,7 @@ fn run_check() {
                 e.tcp = true;
                 anyos_std::net::tcp_close(sock);
             }
-            for seq in 0..PROBES {
+            for seq in 0..probes {
                 if !running() {
                     break;
                 }
@@ -274,22 +353,22 @@ fn run_check() {
             }
         }
         // Router vs provider: does a hop behind the router answer a TTL-2 probe?
-        if running() && cfg.gw != [0; 4] {
-            let hop = anyos_std::net::trace_probe(&[1, 1, 1, 1], 2, 53200, 1000);
+        if running() && cfg.gw != [0; 4] && !plan.reference {
+            let hop = anyos_std::net::trace_probe(&plan.targets4[0], 2, 53200, 1000);
             e.provider_tested = running();
             e.provider_hop = hop.map(|h| h.from != cfg.gw && h.from != [0; 4]).unwrap_or(false);
         }
         if running() && cfg.dns != [0; 4] {
             // Keep this stage bounded and cancellable between DNS and HTTP.
-            let probe_ip = dns::query(cfg.dns, "connectivitycheck.gstatic.com", dns::T_A, 1200)
-                .ok().and_then(|a| answer_addresses(&a,"connectivitycheck.gstatic.com",dns::T_A).into_iter().find_map(|ip| match ip {
+            let probe_ip = dns::query(cfg.dns, plan.portal, dns::T_A, 1200)
+                .ok().and_then(|a| dns::answer_addresses(&a,plan.portal,dns::T_A).into_iter().find_map(|ip| match ip {
                     core::net::IpAddr::V4(ip) => Some(ip.octets()), _ => None,
                 }));
-            if let Some(ip) = probe_ip.filter(|_| running()) {
+            if let Some(ip) = probe_ip.filter(|ip| running() && plan.allows_portal((*ip).into())) {
                 if let Some((code, body)) = util::http_get(
                     ip,
                     80,
-                    "connectivitycheck.gstatic.com",
+                    plan.portal,
                     "/generate_204",
                     8192,
                     2000,
@@ -334,7 +413,7 @@ fn run_check() {
             if cfg.link && cfg.gw != [0;4] { v4.router=if e.gateway {Check::Passed}else{Check::Failed}; }
             if cfg.link && cfg.dns != [0;4] {
                 v4.a=if e.dns{Check::Passed}else{Check::Failed};
-                let (received, answer) = record_answer(core::net::IpAddr::from(cfg.dns),dns::T_AAAA);
+                let (received, answer) = record_answer(core::net::IpAddr::from(cfg.dns),plan.lookup,dns::T_AAAA);
                 v4.aaaa=answer;
                 v4.dns_transport=if dns_transport4 || received {Check::Passed}else{Check::Failed};
             }
@@ -342,7 +421,7 @@ fn run_check() {
         }
         if !running() { return; }
         ST.lock().families[0] = v4.clone();
-        let (v6, portal6, http6, public6) = check_ipv6(external, compare);
+        let (v6, portal6, http6, public6) = check_ipv6(external, compare, plan, &cfg, &cfg6, probes);
         if !running() { return; }
         let family_summary=crate::dual_health::summary(&v4,&v6);
         let families=[v4,v6];
@@ -419,34 +498,18 @@ fn run_check() {
 }
 
 
-/// Count only address answers owned by the query or its bounded CNAME chain.
-fn answer_addresses(answer: &dns::Answer, name: &str, kind: u16) -> Vec<core::net::IpAddr> {
-    if answer.rcode != 0 { return Vec::new(); }
-    let mut owner=name.trim_end_matches('.');
-    for _ in 0..8 {
-        let owns=|r: &&dns::Rec| r.section==0 && r.name.trim_end_matches('.').eq_ignore_ascii_case(owner);
-        let ips: Vec<_>=answer.records.iter().filter(owns).filter(|r|r.rtype==kind)
-            .filter_map(|r|r.data.parse::<core::net::IpAddr>().ok())
-            .filter(|ip|matches!((kind,ip),(dns::T_A,core::net::IpAddr::V4(_))|(dns::T_AAAA,core::net::IpAddr::V6(_))))
-            .collect();
-        if !ips.is_empty() { return ips; }
-        let Some(cname)=answer.records.iter().filter(owns).find(|r|r.rtype==dns::T_CNAME) else { break; };
-        owner=cname.data.trim_end_matches('.');
-    }
-    Vec::new()
-}
-fn record_answer(server: core::net::IpAddr, kind:u16) -> (bool, crate::dual_health::Result) {
+fn record_answer(server: core::net::IpAddr, name: &str, kind:u16) -> (bool, crate::dual_health::Result) {
     use crate::dual_health::Result;
     if !running() { return (false, Result::NotTested); }
-    let answer = dns::query_ip(server,"example.com",kind,1200);
+    let answer = dns::query_ip(server,name,kind,1200);
     if !running() { return (false, Result::NotTested); }
     let received = answer.is_ok();
-    let valid = answer.ok().map(|a| !answer_addresses(&a,"example.com",kind).is_empty()).unwrap_or(false);
+    let valid = answer.ok().map(|a| !dns::answer_addresses(&a,name,kind).is_empty()).unwrap_or(false);
     (received, if valid {Result::Passed}else{Result::Failed})
 }
-fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool, bool, bool) {
+fn check_ipv6(external:bool, compare:bool, plan: ProbePlan, cfg4: &util::NetCfg, initial6: &util::NetCfg6, probes: u16) -> (crate::dual_health::Family, bool, bool, bool) {
     use crate::dual_health::{Family,Result};
-    let cfg=util::net_cfg6();
+    let cfg=if plan.reference {*initial6} else {util::net_cfg6()};
     let link=util::net_cfg().link;
     let mut result=Family::configured(cfg.gateway!=[0;16],cfg.dns!=[0;16]);
     if cfg.global == [0;16] && cfg.link_local == [0;16] {
@@ -468,7 +531,7 @@ fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool,
         step6(1,1,"Prüfe IPv6-Router mit Ping…".into());
         let gateway=core::net::IpAddr::V6(cfg.gateway.into());
         let mut best=u32::MAX;
-        for seq in 0..PROBES {
+        for seq in 0..probes {
             if !running() { return (result,false,false,false); }
             let sample=util::ping_ip(gateway,54001+seq,500);
             ST.lock().series6[0].push(sample);
@@ -484,8 +547,8 @@ fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool,
     if cfg.dns!=[0;16] {
         step6(2,1,"Frage IPv6-DNS-Server nach A und AAAA…".into());
         let server=core::net::IpAddr::V6(cfg.dns.into());
-        let (a_received,a)=record_answer(server,dns::T_A);
-        let (aaaa_received,aaaa)=record_answer(server,dns::T_AAAA);
+        let (a_received,a)=record_answer(server,plan.lookup,dns::T_A);
+        let (aaaa_received,aaaa)=record_answer(server,plan.lookup,dns::T_AAAA);
         if !running() { return (result,false,false,false); }
         result.dns_transport=if a_received||aaaa_received{Result::Passed}else{Result::Failed};
         result.a=a; result.aaaa=aaaa;
@@ -494,7 +557,7 @@ fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool,
     let mut public_ok=false;
     if (external || compare) && global_valid && running() {
         step6(2,1,"Vergleiche IPv6-DNS mit öffentlichem Resolver…".into());
-        let (_,answer)=record_answer("2606:4700:4700::1111".parse().unwrap(),dns::T_AAAA);
+        let (_,answer)=record_answer(plan.compare6.parse().unwrap(),plan.compare_lookup,dns::T_AAAA);
         if !running() { return (result,false,false,false); }
         public_ok=answer==Result::Passed;
         ST.lock().public_tested=true;
@@ -508,12 +571,12 @@ fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool,
     }
     step6(3,1,"Prüfe externe IPv6-Ziele und HTTP…".into());
     let mut tcp=false;
-    for (n, ip) in ["2606:4700:4700::1111", "2620:fe::fe"].into_iter().enumerate() {
+    for (n, ip) in plan.targets6.into_iter().enumerate() {
         if !running() { return (result,false,false,false); }
         let ip=ip.parse().unwrap();
         let sock=util::connect_ip(ip,443,1500);
         if sock!=u32::MAX {anyos_std::net::tcp_close(sock);tcp=true;}
-        for seq in 0..PROBES {
+        for seq in 0..probes {
             if !running() { return (result,false,false,false); }
             let sample=util::ping_ip(ip,54100+n as u16*16+seq,600);
             ST.lock().series6[n+1].push(sample);
@@ -522,12 +585,12 @@ fn check_ipv6(external:bool, compare:bool) -> (crate::dual_health::Family, bool,
     }
     if !running() { return (result,false,false,false); }
     let mut portal=false; let mut http_ok=false;
-    let cfg4=util::net_cfg();
+    let cfg4=if plan.reference {*cfg4} else {util::net_cfg()};
     let server=if cfg.dns!=[0;16] {Some(core::net::IpAddr::V6(cfg.dns.into()))} else if cfg4.dns!=[0;4] {Some(core::net::IpAddr::from(cfg4.dns))} else {None};
     if let Some(server)=server {
-        let ip=dns::query_ip(server,"connectivitycheck.gstatic.com",dns::T_AAAA,1200).ok().and_then(|a|answer_addresses(&a,"connectivitycheck.gstatic.com",dns::T_AAAA).into_iter().next());
-        if let Some(ip)=ip.filter(|_|running()) {
-            if let Some((code,body))=util::http_get(ip,80,"connectivitycheck.gstatic.com","/generate_204",8192,2000,&RUN) {
+        let ip=dns::query_ip(server,plan.portal,dns::T_AAAA,1200).ok().and_then(|a|dns::answer_addresses(&a,plan.portal,dns::T_AAAA).into_iter().next());
+        if let Some(ip)=ip.filter(|ip|running() && plan.allows_portal(*ip)) {
+            if let Some((code,body))=util::http_get(ip,80,plan.portal,"/generate_204",8192,2000,&RUN) {
                 http_ok=code==204&&body.trim().is_empty();
                 portal=(300..400).contains(&code)||(code==200&&!body.trim().is_empty());
             }

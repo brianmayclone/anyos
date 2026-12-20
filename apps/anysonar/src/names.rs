@@ -128,7 +128,7 @@ pub fn mdns(ip: [u8; 4], timeout_ms: u32) -> Option<String> {
     let q = dns::build_query(&dns::reverse_name(&ip), dns::T_PTR, id, false);
     let resp = util::udp_exchange(ip, 5353, &q, timeout_ms, &|p: &[u8]| p.len() >= 12 && p[2] & 0x80 != 0)?;
     // Responders may answer with id 0 in unicast mode; accept either.
-    let a = dns::parse(&resp, u16::from_be_bytes([resp[0], resp[1]]))?;
+    let a = dns::parse_mdns(&resp, u16::from_be_bytes([resp[0], resp[1]]))?;
     let r = a.records.iter().find(|r| r.rtype == dns::T_PTR)?;
     let name = r.data.trim_end_matches('.');
     let name = name.strip_suffix(".local").unwrap_or(name);

@@ -77,6 +77,7 @@ mod health_rules;
 mod health;
 mod health_report;
 mod dual_acceptance;
+mod health_acceptance;
 mod page_health;
 mod page_device;
 mod page_device_stats;
@@ -1175,6 +1176,12 @@ fn read_import(path:&str)->Result<Vec<u8>,&'static str>{
 fn main() {
     let mut raw=[0u8;512];let raw_args=anyos_std::process::args(&mut raw);
     let args=anyos_std::args::tokenize(raw_args);
+    if let Some(i) = args.iter().position(|a| a == "--health-reference-selftest") {
+        if let Some(case) = args.get(i + 1) {
+            health_acceptance::run(case, args.iter().any(|a| a == "--ipv4-only"), args.iter().any(|a| a == "--ipv6-only"));
+        }
+        return;
+    }
     if args.iter().any(|a|a=="--dual-selftest") {dual_acceptance::run(args.iter().any(|a|a=="--ipv6-only"));return;}
     if let Some(i)=args.iter().position(|a|a=="--tools-selftest") {
         if let (Some(endpoint),Some(ca))=(args.get(i+1),args.get(i+2)){tools_worker::acceptance(endpoint,ca);}return;

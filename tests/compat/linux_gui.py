@@ -140,6 +140,11 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             cmd[cmd.index("-netdev") + 1] += ",guestfwd=" + args.guestfwd
         if getattr(args, "ipv6_only", False):
             cmd[cmd.index("-netdev") + 1] += ",ipv4=off,ipv6=on"
+        if getattr(args, "netdev", None):
+            check(not install and not online and not rdp_port and
+                  not getattr(args, "guestfwd", None) and not getattr(args, "ipv6_only", False),
+                  "custom network backend requires an isolated test boot")
+            cmd[cmd.index("-netdev") + 1] = args.netdev
         if getattr(args, "audio_capture", None):
             cmd += ["-audiodev", f"wav,id=pcm,path={args.audio_capture},out.frequency=48000",
                     "-device", "AC97,audiodev=pcm"]
