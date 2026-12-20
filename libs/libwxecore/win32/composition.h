@@ -77,10 +77,3 @@ static u32 __stdcall target_root(Object *link, Object **out) {
     if (*out) retain(*out);
     return 0;
 }
-static u32 __stdcall set_target_root(Object *link, Object *root) {
-    DesktopTarget *target = (DesktopTarget *)link->snapshot;
-    if (root) return NOT_IMPL;
-    if (target->root) release(target->root);
-    target->root = NULL;
-    return 0;
-}

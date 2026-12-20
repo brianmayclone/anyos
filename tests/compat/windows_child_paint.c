@@ -278,6 +278,7 @@ static void check_print(H root, H module, const W *name) {
 #endif
 
 #ifdef TEST_COMPOSITION
+int _fltused = 0;
 API U RoInitialize(U);
 API void RoUninitialize(void);
 API U RoActivateInstance(const void *, void **);
@@ -304,8 +305,33 @@ static void test_composition(H hwnd) {
         (*(Top **)target)[6](target, &top) || top != 1) ExitProcess(71);
     if ((*(Query **)target)[0](target, target_id, &base) ||
         (*(Query **)base)[0](base, unknown, &same) || same != target ||
-        (*(Root **)base)[6](base, &root) || root ||
-        (*(Release **)same)[2](same) != 2 || (*(Release **)base)[2](base) ||
+        (*(Root **)base)[6](base, &root) || root) ExitProcess(72);
+    static const U visual_id[] = {0x117e202d, 0x4c89a859, 0xaac23b87, 0xe3886756};
+    typedef U (*Set)(void *, void *);
+    typedef U (*Count)(void *, U *);
+    typedef struct { float x, y; } Size;
+    typedef U (*PutSize)(void *, Size);
+    typedef U (*GetSize)(void *, Size *);
+    void *box, *sprite, *list, *v, *leaf, *again;
+    U count;
+    Size size;
+    if ((*(Root **)owner)[9](owner, &box) || (*(Root **)owner)[22](owner, &sprite) ||
+        (*(Query **)box)[0](box, visual_id, &v) || (*(Query **)sprite)[0](sprite, visual_id, &leaf) ||
+        (*(Root **)box)[6](box, &list) || (*(Set **)list)[9](list, leaf) ||
+        (*(Count **)list)[6](list, &count) || count != 1 ||
+        !(*(Set **)list)[9](list, v) || !(*(Set **)list)[9](list, leaf) ||
+        (*(PutSize **)leaf)[36](leaf, (Size){28, 17}) ||
+        (*(GetSize **)leaf)[35](leaf, &size) || size.x != 28 || size.y != 17 ||
+        (*(Set **)base)[7](base, v) || (*(Root **)base)[6](base, &again) || again != v) ExitProcess(73);
+    (*(Release **)again)[2](again);
+    if ((*(Set **)base)[7](base, NULL) || (*(Set **)list)[11](list, leaf) ||
+        (*(Count **)list)[6](list, &count) || count) ExitProcess(74);
+    (*(Release **)list)[2](list);
+    (*(Release **)leaf)[2](leaf);
+    (*(Release **)v)[2](v);
+    (*(Release **)sprite)[2](sprite);
+    (*(Release **)box)[2](box);
+    if ((*(Release **)same)[2](same) != 2 || (*(Release **)base)[2](base) ||
         (*(Release **)target)[2](target) || (*(Release **)link)[2](link) ||
         (*(Release **)owner)[2](owner)) ExitProcess(72);
     RoUninitialize();

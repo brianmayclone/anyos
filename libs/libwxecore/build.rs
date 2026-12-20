@@ -104,6 +104,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/view_settings.h");
     println!("cargo:rerun-if-changed=win32/network_profile.h");
     println!("cargo:rerun-if-changed=win32/composition.h");
+    println!("cargo:rerun-if-changed=win32/visual.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
