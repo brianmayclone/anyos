@@ -420,6 +420,15 @@ static U test_items(void) {
         ((U (*)(void *, U, U *))methods[4])(store, 0, key) || key[4] != 12 ||
         ((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
         value[0] != 21 || !value[1]) return 131;
+    U (*clear)(uint64_t *) = GetProcAddress(GetModuleHandleA("ole32.dll"), "PropVariantClear");
+    if (!clear || clear(value) || value[0] || value[1] || value[2] || clear(value)) return 134;
+    U previous = refs;
+    add(&persist);
+    value[0] = 13;
+    value[1] = (uintptr_t)&persist;
+    if (clear(value) || value[0] || refs != previous) return 135;
+    value[0] = 0xffff;
+    if (clear(value) != 0x80020008 || value[0] != 0xffff) return 136;
     key[4] = 99999;
     if (((U (*)(void *, U *, void *))methods[5])(store, key, value) ||
         value[0] || value[1] || value[2] ||

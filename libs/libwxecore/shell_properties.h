@@ -5,6 +5,33 @@ __declspec(dllimport) int GetFileAttributesExW(const uint16_t *, unsigned, void 
 __declspec(dllimport) uint32_t GetLastError(void);
 typedef struct { Guid fmt; uint32_t pid; } FileProperty;
 typedef struct { uint64_t type, value, extra; } FileVariant;
+
+uint32_t WIN(PropVariantClear, 4) PropVariantClear(FileVariant *v) {
+    if (!v) return INVALID_ARG;
+    uint16_t type = (uint16_t)v->type;
+    void *data = (void *)(uintptr_t)v->value;
+    switch (type) {
+    case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
+    case 10: case 11: case 14: case 16: case 17: case 18: case 19:
+    case 20: case 21: case 22: case 23: case 64: // Scalars and FILETIME
+        break;
+    case 30: case 31: case 72: // LPSTR, LPWSTR, CLSID
+        CoTaskMemFree(data);
+        break;
+    case 65: // BLOB has its pointer after the aligned byte count.
+        CoTaskMemFree((void *)(uintptr_t)v->extra);
+        break;
+    case 9: case 13: case 66: case 67: case 68: case 69:
+        if (data) ((Object *)data)->vt->release(data);
+        break;
+    default:
+        // Preserve the caller's ownership for types without a destructor.
+        return 0x80020008; // DISP_E_BADVARTYPE
+    }
+    *v = (FileVariant){0};
+    return 0;
+}
+
 typedef struct {
     const void *const *methods;
     uint32_t refs;
