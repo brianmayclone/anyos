@@ -246,6 +246,8 @@ CRT double wcstod(const u16 *text, u16 **end) {
 }
 
 #ifndef _M_IX86
+CRT double atof(const char *text) { return strtod(text, NULL); }
+
 CRT float strtof(const char *text, char **end) {
     size_t used;
     NumberText input = {.narrow = (const unsigned char *)text};

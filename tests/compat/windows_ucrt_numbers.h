@@ -37,6 +37,9 @@ IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT unsigned char SystemFunction036(void *, unsigned);
 
 static int test_crt_numbers(void) {
+    double (*parse_double)(const char *) = GetProcAddress(LoadLibraryA("msvcrt.dll"), "atof");
+    if (!parse_double || parse_double("  -1.25e2px") != -125.0 || parse_double(".5") != 0.5 ||
+        parse_double("invalid") != 0.0) return 2815;
     // Exercise the heap API-set imports used by aligned C++ operator new.
     unsigned char *aligned = _aligned_malloc(129, 64);
     if (!aligned || ((uintptr_t)aligned & 63)) return 2293;
