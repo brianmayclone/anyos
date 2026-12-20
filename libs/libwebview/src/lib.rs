@@ -525,7 +525,7 @@ pub struct WebView {
     /// Avoids re-parsing the same style attribute on every relayout.
     inline_style_cache: Vec<Option<Vec<css::Declaration>>>,
     /// Prepared flattened CSS rule set plus selector index.
-    prepared_stylesheets: Option<style::PreparedStylesheets>,
+    prepared_stylesheets: Option<Arc<style::PreparedStylesheets>>,
     pub images: ImageCache,
     viewport_width: i32,
     /// Available line width after the native vertical gutter.
@@ -5242,7 +5242,7 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        self.js_runtime.update_geometry(root, dom.nodes.len(), styles);
+        self.js_runtime.update_geometry(root, dom.nodes.len(), styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -5873,7 +5873,7 @@ impl WebView {
         if self.prepared_stylesheets.is_none() {
             let all_sheets = self.ordered_sheets(vw, vh);
             self.prepared_stylesheets =
-                Some(style::PreparedStylesheets::prepare(&all_sheets, vw, vh));
+                Some(Arc::new(style::PreparedStylesheets::prepare(&all_sheets, vw, vh)));
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         let style_budget = self.style_budget_for_document(d);
@@ -6030,7 +6030,7 @@ impl WebView {
         if !paint {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles);
-            self.js_runtime.update_geometry(&root, d.nodes.len(), &styles);
+            self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
         }
@@ -6106,7 +6106,7 @@ impl WebView {
             debug_heap_pos()
         );
 
-        self.js_runtime.update_geometry(&root, d.nodes.len(), &styles);
+        self.js_runtime.update_geometry(&root, d.nodes.len(), &styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }

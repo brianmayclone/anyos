@@ -11,6 +11,7 @@ mod classlist;
 mod document;
 mod node_iterator;
 mod element;
+mod measurement;
 mod event_target;
 mod fetch;
 mod http;
@@ -697,6 +698,7 @@ struct DomBridge {
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     geometry: Arc<Geometry>,
+    measurement: measurement::PendingLayout,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1564,6 +1566,7 @@ pub struct JsRuntime {
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Geometry>,
+    measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
@@ -1683,7 +1686,8 @@ impl core::ops::Deref for Geometry {
 impl JsRuntime {
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle]) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, node_count: usize, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
+        self.measurement_css = css;
         fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, out: &mut [Option<[i32; 4]>]) {
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
@@ -1752,6 +1756,7 @@ impl JsRuntime {
             next_virtual_id: -1,
             real_node_ids: BTreeMap::new(),
             geometry: Arc::new(Geometry::default()),
+            measurement_css: None,
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             canvases: Rc::default(),
@@ -1983,6 +1988,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             canvases: self.canvases.clone(),
@@ -2658,6 +2664,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             canvases: self.canvases.clone(),
@@ -2742,6 +2749,7 @@ impl JsRuntime {
         self.next_virtual_id = -1;
         self.real_node_ids.clear();
         self.geometry = Arc::new(Geometry::default());
+        self.measurement_css = None;
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
         self.element_wrappers.clear();
@@ -3439,6 +3447,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             canvases: self.canvases.clone(),
@@ -3636,6 +3645,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            measurement: measurement::PendingLayout::new(self),
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
             canvases: self.canvases.clone(),
@@ -3829,6 +3839,7 @@ impl JsRuntime {
                     virtual_nodes: core::mem::take(&mut self.virtual_nodes),
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
                     geometry: self.geometry.clone(),
+                    measurement: measurement::PendingLayout::new(self),
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),
                     canvases: self.canvases.clone(),

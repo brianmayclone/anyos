@@ -3844,6 +3844,10 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if let Some([_, _, w, h]) = committed_rect(vm, this_node_id(vm)) {
         return JsValue::Number(if width { w } else { h } as f64);
     }
+    let node_id = this_node_id(vm);
+    if let Some([w, h]) = get_bridge(vm).and_then(|b| b.revealed_size(node_id)) {
+        return JsValue::Number(if width { w } else { h } as f64);
+    }
     vm.current_this.get_property(&name)
 }
 
