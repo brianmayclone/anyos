@@ -428,6 +428,20 @@ void mainCRTStartup(void) {
       copymb(bounded, letters, 2) != bounded || bounded[0] != 'a' || bounded[1] ||
       bounded[2] != '!' || setcp(0))
     ExitProcess(606);
+  HANDLE display_user = LoadLibraryA("user32.dll");
+  int (*display_mode)(const Unit *, DWORD, void *) = GetProcAddress(display_user, "EnumDisplaySettingsW");
+  int (*metric)(int) = GetProcAddress(display_user, "GetSystemMetrics");
+  static DWORD devmode[56];
+  devmode[55] = 123456;
+  devmode[17] = 72;
+  if (!display_mode || !metric || display_mode(0, 0, devmode))
+    ExitProcess(607);
+  devmode[17] = 220;
+  if (!display_mode(0, 0xffffffff, devmode) || devmode[17] != 220 || devmode[42] != 32 ||
+      devmode[43] != (DWORD)metric(0) || devmode[44] != (DWORD)metric(1) ||
+      !display_mode(L"\\\\.\\DISPLAY1", 0, devmode) || display_mode(0, 1, devmode) ||
+      display_mode(L"unknown", 0, devmode) || devmode[55] != 123456)
+    ExitProcess(608);
   HANDLE ucrt_case = LoadLibraryA("ucrtbase.dll");
   Unit *(*lower)(Unit *) = GetProcAddress(ucrt_case, "_wcslwr");
   int (*process_id)(void) = GetProcAddress(ucrt_case, "_getpid");
