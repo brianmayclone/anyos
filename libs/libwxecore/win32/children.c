@@ -479,6 +479,14 @@ u32 WIN(GetProcessId, 4) GetProcessId(u32 h) {
         return GetCurrentProcessId();
     if ((h >> 24) == 0x52)
         return wxe_call(0x2dd, h, 0, 0, 0);
+#else
+DISPATCH_IMPORT u32 WxeNativeProcessId(uintptr_t);
+__declspec(dllexport) u32 WxeProcessId(uintptr_t h) {
+    // OpenProcess and pseudo-handles keep the kernel's access checks.
+    // Only the owner of the launch table can resolve a child slot.
+    if ((h & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
+        return WxeNativeProcessId(h);
+#endif
     if (h & 1) {
         SetLastError(6);
         return 0;
@@ -489,7 +497,6 @@ u32 WIN(GetProcessId, 4) GetProcessId(u32 h) {
     leave();
     return pid;
 }
-#endif
 int WIN(GetExitCodeProcess, 8) GetExitCodeProcess(uintptr_t h, u32 *out) {
 #ifdef _M_IX86
     if (out && (h >> 24) == 0x52)

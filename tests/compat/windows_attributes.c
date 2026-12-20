@@ -7,6 +7,7 @@ typedef uint16_t W;
 API __declspec(noreturn) void ExitProcess(U);
 API int CloseHandle(H);
 API U GetLastError(void);
+API U GetProcessId(H);
 API int CreatePipe(H *, H *, const void *, U);
 API H CreateFileMappingW(H, void *, U, U, U, const W *);
 API int GetHandleInformation(H, U *);
@@ -75,15 +76,21 @@ void mainCRTStartup(void) {
         ExitProcess(5);
     if (!CreateProcessW(0, line, 0, 0, 1, 0x80000, 0, 0, startup, child))
         ExitProcess(6);
+    U pid = (U)child[2];
+    if (!pid || GetProcessId(child[0]) != pid || GetProcessId(child[1]) || GetLastError() != 6)
+        ExitProcess(15);
     U status;
     if (WaitForSingleObject(child[0], 15000) || !GetExitCodeProcess(child[0], &status))
         ExitProcess(7);
     if (status != 42) ExitProcess(100 + status);
+    if (GetProcessId(child[0]) != pid || !CloseHandle(child[0]) ||
+        GetProcessId(child[0]) || GetLastError() != 6)
+        ExitProcess(16);
     if (!SetHandleInformation(handles[0], 1, 0) ||
         CreateProcessW(0, line, 0, 0, 1, 0x80000, 0, 0, startup, child))
         ExitProcess(8);
     DeleteProcThreadAttributeList(list);
-    if (!CloseHandle(child[0]) || !CloseHandle(child[1]) ||
+    if (!CloseHandle(child[1]) ||
         !CloseHandle(handles[0]) || !CloseHandle(handles[1]) ||
         !CloseHandle(handles[2]) || !CloseHandle(handles[3]))
         ExitProcess(9);
