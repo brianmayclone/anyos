@@ -33,7 +33,8 @@ cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DRUSTUP_EXECUTABLE=OFF -D
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image
 font_header=$(find build/user-target -path '*/libwxecore-*/out/font.h' -print -quit)
 test -s "$font_header"
-cc -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
+# The host probe includes Win32 sources with 16-bit wide string literals.
+cc -fshort-wchar -fwrapv -O2 -Wall -Wextra -I"$(dirname "$font_header")" tests/compat/windows_gdi.c -o build/ci-tests/windows_gdi
 build/ci-tests/windows_gdi
 xorriso -indev build/anyos.iso -report_el_torito plain 2>&1 | tee build/ci-tests/boot.log
 for firmware in BIOS UEFI; do
