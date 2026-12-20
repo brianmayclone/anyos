@@ -535,6 +535,13 @@ void test_runtime(void) {
         {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "IsValidSid"},
         {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "MakeSelfRelativeSD"},
         {"api-ms-win-security-base-l1-1-0.dll", "advapi32.dll", "RevertToSelf"},
+        {"api-ms-win-ntuser-sysparams-l1-1-0.dll", "user32.dll", "EnumDisplayMonitors"},
+        {"api-ms-win-ntuser-sysparams-l1-1-0.dll", "user32.dll", "GetSystemMetrics"},
+        {"api-ms-win-ntuser-sysparams-l1-1-0.dll", "user32.dll", "GetMonitorInfoW"},
+        {"api-ms-win-ntuser-sysparams-l1-1-0.dll", "user32.dll", "SystemParametersInfoW"},
+        {"api-ms-win-core-string-l2-1-0.dll", "user32.dll", "CharNextW"},
+        {"api-ms-win-core-string-l2-1-0.dll", "user32.dll", "CharUpperW"},
+        {"api-ms-win-core-registry-l2-1-0.dll", "advapi32.dll", "RegDeleteKeyW"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);

@@ -108,6 +108,9 @@ api-ms-win-core-handle-l1-1-0.dll
 api-ms-win-core-namedpipe-l1-1-0.dll
 shcore.dll
 api-ms-win-shcore-scaling-l1-1-1.dll
+api-ms-win-ntuser-sysparams-l1-1-0.dll
+api-ms-win-core-string-l2-1-0.dll
+api-ms-win-core-registry-l2-1-0.dll
 api-ms-win-shcore-obsolete-l1-1-0.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
@@ -2720,6 +2723,13 @@ shcore.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
 shcore.dll!GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
 shcore.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 shcore.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
+api-ms-win-ntuser-sysparams-l1-1-0.dll!EnumDisplayMonitors=forward:user32.dll!EnumDisplayMonitors
+api-ms-win-ntuser-sysparams-l1-1-0.dll!GetSystemMetrics=forward:user32.dll!GetSystemMetrics
+api-ms-win-ntuser-sysparams-l1-1-0.dll!GetMonitorInfoW=forward:user32.dll!GetMonitorInfoW
+api-ms-win-ntuser-sysparams-l1-1-0.dll!SystemParametersInfoW=forward:user32.dll!SystemParametersInfoW
+api-ms-win-core-string-l2-1-0.dll!CharNextW=forward:user32.dll!CharNextW
+api-ms-win-core-string-l2-1-0.dll!CharUpperW=forward:user32.dll!CharUpperW
+api-ms-win-core-registry-l2-1-0.dll!RegDeleteKeyW=forward:advapi32.dll!RegDeleteKeyW
 api-ms-win-shcore-obsolete-l1-1-0.dll!CommandLineToArgvW=forward:shell32.dll!CommandLineToArgvW
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
@@ -3174,6 +3184,9 @@ const BASE_DLLS: &[&str] = &[
     "osppc.dll",
     "shcore.dll",
     "api-ms-win-shcore-scaling-l1-1-1.dll",
+    "api-ms-win-ntuser-sysparams-l1-1-0.dll",
+    "api-ms-win-core-string-l2-1-0.dll",
+    "api-ms-win-core-registry-l2-1-0.dll",
     "api-ms-win-shcore-obsolete-l1-1-0.dll",
     "api-ms-win-shcore-stream-winrt-l1-1-0.dll",
     "api-ms-win-core-com-l1-1-0.dll",
