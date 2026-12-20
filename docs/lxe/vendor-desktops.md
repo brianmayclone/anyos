@@ -50,7 +50,7 @@ At 1024 × 768 the [GTK file chooser](https://github.com/brianmayclone/anyos/iss
 
 The Claude and ChatGPT local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The guest test now uses a private overlay on the shared UEFI baseline. Fresh guests also fetched both complete vendor packages over HTTPS and verified their SHA-256 digests.
 
-Both apps are marked **Tested, limited**. Claude briefly presented a window, then reported a renderer launch failure and closed. ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
+Both apps are marked **Tested, limited**. Claude reached the welcome screen and cookie choices after fixes to [local socket messages](https://github.com/brianmayclone/anyos/issues/1795) and [D-Bus signal handling](https://github.com/brianmayclone/anyos/issues/1799). ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 
 ## Checking shell startup
 
