@@ -35,13 +35,6 @@ pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
     let Some(name) = super::read_user_cstr_owned(name, 254) else {
         return WSAEFAULT;
     };
-    if !name.is_ascii()
-        || name
-            .split('.')
-            .any(|label| label.is_empty() || label.len() > 63)
-    {
-        return WSAHOST_NOT_FOUND;
-    }
     let copy = |bytes: &[u8]| {
         if copy_to_user_bytes(result, bytes, bytes.len()) {
             0
@@ -49,6 +42,33 @@ pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
             WSAEFAULT
         }
     };
+    // A non-null empty Winsock node requests the local host. Query
+    // only the caller's stack and never send the empty name to DNS.
+    if name.is_empty() {
+        if !syscall::syscall_capability_allowed(syscall::SYS_NET_CONFIG) {
+            return WSAEACCES;
+        }
+        let cfg = crate::net::namespace::current().config();
+        if family == 2 {
+            return if cfg.ip.0 == [0; 4] {
+                copy(&[127, 0, 0, 1])
+            } else {
+                copy(&cfg.ip.0)
+            };
+        }
+        return if cfg.ipv6_addr.is_unspecified() {
+            copy(&crate::net::types::Ipv6Addr::LOOPBACK.0)
+        } else {
+            copy(&cfg.ipv6_addr.0)
+        };
+    }
+    if !name.is_ascii()
+        || name
+            .split('.')
+            .any(|label| label.is_empty() || label.len() > 63)
+    {
+        return WSAHOST_NOT_FOUND;
+    }
     if family == 2 {
         crate::net::dns::resolve(&name).map(|ip| copy(&ip.0))
     } else {

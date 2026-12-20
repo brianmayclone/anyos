@@ -41,6 +41,22 @@ static void test_ansi_lookup(uintptr_t dll) {
     if (getaddrinfo("localhost.", 0, &hints, &list) || !list || list->addr[4] != 127)
         ExitProcess(64);
     freeaddrinfo(list);
+    // A non-null empty name requests the local adapter, whereas a null
+    // passive name asks Winsock for an unspecified bind address.
+    hints.flags = 1;
+    hints.type = 2;
+    if (getaddrinfo("", "49707", &hints, &list) || !list || list->family != 2 ||
+        list->protocol != 17 || list->addr[2] != 0xc2 || list->addr[3] != 0x2b ||
+        !(list->addr[4] | list->addr[5] | list->addr[6] | list->addr[7]))
+        ExitProcess(2861);
+    freeaddrinfo(list);
+    if (getaddrinfo(0, "49707", &hints, &list) || !list ||
+        (list->addr[4] | list->addr[5] | list->addr[6] | list->addr[7]))
+        ExitProcess(2862);
+    freeaddrinfo(list);
+    if (getaddrinfo(".", "49707", &hints, &list) != 11001 || list)
+        ExitProcess(2863);
+    hints.type = 1;
     hints.flags = 4;
     if (getaddrinfo("localhost", 0, &hints, &list) != 11001 || list ||
         getaddrinfo("127.0.0.1", "65536", &hints, &list) != 10109 || list)

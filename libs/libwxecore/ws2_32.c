@@ -522,10 +522,12 @@ static int resolve(const Unit *node, const Unit *service, const struct Info *hin
             host[length] = (char)node[length];
             length++;
         }
-        if (!length)
+        // Preserve an empty node for the namespace-local address query.
+        // A DNS root label must not become that request after trimming.
+        if (length == 1 && host[0] == '.')
             return WSAHOST_NOT_FOUND;
         host[length] = 0;
-        if (host[length - 1] == '.')
+        if (length && host[length - 1] == '.')
             host[length - 1] = 0;
         if (parse4(node, literal))
             numeric = INET;
