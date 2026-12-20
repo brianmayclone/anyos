@@ -423,3 +423,33 @@ fn cropped_images_preserve_all_four_corner_samples() {
         }
     }
 }
+
+#[test]
+fn scaled_photo_rows_preserve_partial_tiles_masks_and_resizes() {
+    let source = checker(233, 217, true);
+    let mut cache = ImageCache::new();
+    cache.add("photo".into(), source.clone(), 233, 217);
+    let mut reference = crate::renderer::ImageEntry::prepare(
+        "uncached".into(), source, 233, 217,
+    ).unwrap();
+    reference.opaque = false;
+    let photo = cache.get_ref("photo").unwrap();
+    for (w, h, clip, radius) in [
+        (80, 72, (0, 27, 96, 19), 2),
+        (80, 72, (0, 0, 96, 96), 0),
+        (80, 72, (0, 0, 96, 96), 13),
+        (80, 72, (9, 6, 34, 50), 7),
+        (72, 80, (0, 0, 96, 96), 5),
+    ] {
+        let paint = |image| {
+            let mut out = checker(96, 96, false);
+            blit_image_buf_clipped(out.as_mut_ptr(), 96, 96, 4, 3, w, h, clip, [radius; 4], image);
+            out
+        };
+        assert_eq!(paint(photo), paint(&reference));
+        assert!(photo.scaled_rows.borrow().is_some());
+        assert!(reference.scaled_rows.borrow().is_none());
+    }
+    cache.add("photo".into(), vec![0xffffffff; 233 * 217], 233, 217);
+    assert!(cache.get_ref("photo").unwrap().scaled_rows.borrow().is_none());
+}

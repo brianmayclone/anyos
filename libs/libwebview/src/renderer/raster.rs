@@ -1663,6 +1663,14 @@ pub(super) fn blit_fitted_image(
     // cannot integrate a footprint larger than two texels per axis.
     let linear = src_w <= 2 * dw as u32 && src_h <= 2 * dh as u32;
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
+        // Cache only full-width opaque area-filtered rows. Edge coverage
+        // depends on the destination mask and must be applied on every paint.
+        let mut slot = image.scaled_rows.borrow_mut();
+        let mut rows = if !linear && image.opaque && x1 - x0 == dw
+            && !image.src.starts_with("__video_")
+        {
+            super::cache::ScaledRows::prepare(&mut slot, dw as usize, dh as usize)
+        } else { None };
         let span = if linear { sampling::Span::linear } else { sampling::Span::new };
         let columns: Vec<_> = if scaled {
             (x0..x1).map(|x| span((x - dx) as u32, src_w, dw as u32)).collect()
@@ -1678,6 +1686,17 @@ pub(super) fn blit_fitted_image(
                 continue;
             }
             let vertical = span(sy, src_h, dh as u32);
+            if let Some(cache) = rows.as_mut().filter(|_| !corners) {
+                let (pixels, ready) = cache.row(sy as usize);
+                if *ready == 0 {
+                    for (dst, &column) in pixels.iter_mut().zip(&columns) {
+                        *dst = sampling::sample(src, src_w, column, vertical);
+                    }
+                    *ready = 1;
+                }
+                output.copy_from_slice(pixels);
+                continue;
+            }
             if scaled && linear && image.opaque && !corners {
                 for (dst, &column) in output.iter_mut().zip(&columns) {
                     *dst = sampling::sample_opaque_linear(src, src_w, column, vertical);
