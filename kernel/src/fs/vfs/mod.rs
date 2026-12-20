@@ -4595,8 +4595,10 @@ fn prepare_exfat_append_buffer_write(
         return Ok(ExFatAppendBufferWrite::NotApplicable);
     }
 
-    let mut flush_after = false;
-    {
+    // The slot writer serializes this descriptor across the allocation.
+    // Recheck position and extent after reacquiring VFS (a peer can grow EOF).
+    let mut spare = Vec::new();
+    let flush_after = loop {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let file = state
@@ -4630,6 +4632,17 @@ fn prepare_exfat_append_buffer_write(
         {
             return Ok(ExFatAppendBufferWrite::NotApplicable);
         }
+        let required = file.append_buffer.len() + buf.len();
+        if file.append_buffer.capacity() < required {
+            if spare.capacity() < required {
+                let capacity = required.max(8).next_power_of_two();
+                drop(vfs);
+                spare.try_reserve_exact(capacity).map_err(|_| FsError::NoSpace)?;
+                continue;
+            }
+            spare.extend_from_slice(&file.append_buffer);
+            core::mem::swap(&mut file.append_buffer, &mut spare);
+        }
         if file.append_buffer.is_empty() {
             state.pending_exfat.mark(slot_id as usize);
             file.append_buffer_offset = file.position;
@@ -4638,8 +4651,10 @@ fn prepare_exfat_append_buffer_write(
         file.position = file.position.saturating_add(buf.len() as u64);
         file.size = file.size.max(file.position);
         file.readahead.reset(file.position);
-        flush_after = file.append_buffer.len() >= EXFAT_APPEND_BUFFER_MAX;
-    }
+        break file.append_buffer.len() >= EXFAT_APPEND_BUFFER_MAX;
+    };
+    // Free the replaced allocation outside VFS, before allocating a flush snapshot.
+    drop(spare);
 
     if flush_after {
         flush_exfat_append_locked(slot_id, writer)?;
@@ -4674,19 +4689,17 @@ fn maybe_flush_exfat_metadata_periodic() {
         return;
     }
 
-    let mut vfs = vfs_lock();
-    let Some(state) = vfs.as_mut() else {
-        return;
+    // As in sync_all_inner, retain the drivers, not the global metadata
+    // mutex, while waiting for the filesystem and writing FAT/bitmap sectors.
+    let (root, mounted) = {
+        let vfs = vfs_lock();
+        let Some(state) = vfs.as_ref() else { return };
+        let mounted: Vec<_> = state.mounted_exfat.iter()
+            .map(|(_, driver)| Arc::clone(driver)).collect();
+        (state.exfat_fs.clone(), mounted)
     };
-    if let Some(exfat_drv) = state.exfat_fs.as_ref() {
-        let mut exfat_guard = exfat_drv.lock_inner();
-        let exfat = &mut *exfat_guard;
-        if exfat.metadata_dirty {
-            let _ = exfat.flush_metadata();
-        }
-    }
-    for (_path, exfat) in &mut state.mounted_exfat {
-        let mut exfat = exfat.lock_inner();
+    for driver in root.into_iter().chain(mounted) {
+        let mut exfat = driver.lock_inner();
         if exfat.metadata_dirty {
             let _ = exfat.flush_metadata();
         }
@@ -5316,24 +5329,8 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
         file.readahead.reset(file.position);
     }
 
-    // Periodic writeback: every FLUSH_INTERVAL writes, flush metadata to FAT/bitmap.
-    // The actual block cache writeback happens separately (not under VFS lock).
-    let wc = WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    if wc % FLUSH_INTERVAL == FLUSH_INTERVAL - 1 {
-        if let Some(exfat_drv) = state.exfat_fs.as_ref() {
-            let mut exfat_guard = exfat_drv.lock_inner();
-            let exfat = &mut *exfat_guard;
-            if exfat.metadata_dirty {
-                let _ = exfat.flush_metadata();
-            }
-        }
-        for (_path, exfat) in &mut state.mounted_exfat {
-            let mut exfat = exfat.lock_inner();
-            if exfat.metadata_dirty {
-                let _ = exfat.flush_metadata();
-            }
-        }
-    }
+    drop(vfs);
+    maybe_flush_exfat_metadata_periodic();
     Ok(buf.len())
 }
 
