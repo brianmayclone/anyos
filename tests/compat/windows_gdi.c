@@ -6,6 +6,7 @@
 #define WXE_HOST_TEST
 #include "../../libs/libwxecore/gdi.c"
 
+uint64_t wxe_display_luid(void) { return 1; }
 static unsigned insets = 0x48009900; // top 25 and bottom 72 logical pixels
 static unsigned error;
 void SetLastError(unsigned code) { error = code; }
@@ -220,6 +221,9 @@ int main(void) {
   assert(GetDpiForMonitor(2, 0, &x, &y) == 0x80070057u);
   assert(SystemParametersInfoForDpi(0x29, 504, metrics, 0, 192));
   assert(metrics[2] == 34 && (int)metrics[6] == -24 && (int)metrics[102] == -24);
+  const unsigned system_fonts[] = {6, 31, 56, 79, 102};
+  for (unsigned i = 0; i < 5; ++i)
+    assert(!memcmp(metrics + system_fonts[i] + 7, face_out, 14));
   metrics[0] = 108;
   assert(SystemParametersInfoForDpi(0x2d, 108, metrics, 0, 144));
   assert(metrics[1] == 156 && metrics[2] == 138 && (int)metrics[4] == -18);
