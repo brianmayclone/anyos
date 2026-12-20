@@ -43,7 +43,7 @@ pub(super) fn install(
         .iter()
         .map(|&idx| {
             let module = &imports.modules[idx];
-            (module.data.as_slice(), &module.info, true)
+            (&module.data[..], &module.info, true)
         })
         .chain(core::iter::once((data, info, false)))
     {

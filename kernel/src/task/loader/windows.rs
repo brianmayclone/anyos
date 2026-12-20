@@ -1,6 +1,8 @@
 use super::*;
 
 mod args;
+#[cfg(target_arch = "x86_64")]
+mod image;
 mod reloc;
 pub(crate) use args::split as split_command_line;
 
@@ -109,13 +111,15 @@ struct PeSection {
     characteristics: u32,
 }
 
+#[cfg(target_arch = "x86_64")]
 struct WxeLoadedModule {
     path: String,
     name: String,
-    data: alloc::sync::Arc<Vec<u8>>,
+    data: alloc::sync::Arc<image::DllImage>,
     info: PeImageInfo,
 }
 
+#[cfg(target_arch = "x86_64")]
 struct WxeLoadContext {
     app_dir: String,
     local_d3d11: bool,
@@ -155,51 +159,6 @@ pub fn load_and_run_with_args_stdio(
     load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false)
 }
 
-/// Self-extracting programs may append gigabytes of installer data. Keep
-/// their file intact for normal reads, but never allocate that overlay as
-/// part of the executable. Positional reads pin the same file throughout.
-#[cfg(target_arch = "x86_64")]
-fn read_program_image(path: &str) -> Result<Vec<u8>, &'static str> {
-    use crate::fs::{file::FileFlags, vfs};
-    struct Program(u32);
-    impl Drop for Program {
-        fn drop(&mut self) {
-            vfs::decref(self.0);
-        }
-    }
-    let file = Program(vfs::open(path, FileFlags::READ_ONLY).map_err(|_| "wxe: open failed")?);
-    let len = vfs::fstat(file.0).map_err(|_| "wxe: stat failed")?.1;
-    let read_to = |data: &mut Vec<u8>, end: usize| -> Result<(), &'static str> {
-        let mut pos = data.len();
-        if end as u64 > len || end as u64 > MAX_PE_IMAGE_SIZE {
-            return Err("wxe: invalid PE file extent");
-        }
-        data.try_reserve_exact(end - pos).map_err(|_| "wxe: insufficient image memory")?;
-        data.resize(end, 0);
-        while pos < end {
-            let n = vfs::read_at(file.0, pos as u64, &mut data[pos..end.min(pos + 65536)])
-                .map_err(|_| "wxe: program read failed")?;
-            if n == 0 || n > end - pos {
-                return Err("wxe: short program read");
-            }
-            pos += n;
-        }
-        Ok(())
-    };
-    let mut data = Vec::new();
-    read_to(&mut data, len.min(128 << 10) as usize)?;
-    let pe = inspect_pe_headers(&data, len, true, true)?;
-    let mut end = (pe.size_of_headers as usize).max(data.len());
-    for i in 0..pe.section_count as usize {
-        let section = parse_section(&data, pe.sections_offset + i * 40)?;
-        if section.raw_size != 0 {
-            end = end.max(section.raw_ptr as usize + section.raw_size as usize);
-        }
-    }
-    read_to(&mut data, end)?;
-    Ok(data)
-}
-
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn load_and_run_with_args_x86_64(
     path: &str,
@@ -222,7 +181,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    let mut data = read_program_image(path)?;
+    let mut data = image::program(path)?;
     let mut info = inspect_pe_inner(&data, true, true)?;
     if info.is_dll {
         return Err("wxe: DLL is not a process image");
@@ -1183,7 +1142,7 @@ pub(crate) fn load_plugin(
     {
         return Err("wxe: plugin permission denied");
     }
-    let mut data = crate::fs::vfs::read_file_to_vec(path).map_err(|_| "wxe: cannot read plugin")?;
+    let mut data = image::dll(path)?;
     let mut info = inspect_pe64(&data)?;
     if !info.is_dll || info.image_base % PAGE_SIZE != 0 {
         return Err("wxe: invalid plugin image");
@@ -1252,7 +1211,7 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ) {
         return None;
     }
-    let mut data = crate::fs::vfs::read_file_to_vec(&path).ok()?;
+    let mut data = image::dll(&path).ok()?;
     let mut info = inspect_pe64(&data).ok()?;
     if !info.is_dll || info.entry_rva != 0 || info.tls_rva != 0 || info.tls_size != 0
         || info.import_rva != 0 || info.import_size != 0 || info.image_base % PAGE_SIZE != 0
@@ -1278,6 +1237,7 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     Some(base)
 }
 
+#[cfg(target_arch = "x86_64")]
 enum ImportSource<'a> {
     Startup(&'a mut WxeLoadContext, usize),
     Resident(u64),
@@ -1471,7 +1431,11 @@ fn ensure_wxe_module_loaded(
     let system_image = if local_provider {
         None
     } else {
-        crate::fs::vfs::read_file_to_vec(&system).ok()
+        match image::dll(&system) {
+            Ok(data) => Some(data),
+            Err("wxe: imported DLL missing") => None,
+            Err(error) => return Err(error),
+        }
     };
     let (path, data) = if let Some(data) = system_image {
         (system, data)
@@ -1490,8 +1454,7 @@ fn ensure_wxe_module_loaded(
         ) {
             return Err("wxe: application DLL permission denied");
         }
-        let data = crate::fs::vfs::read_file_to_vec(&local)
-            .map_err(|_| "wxe: imported DLL missing")?;
+        let data = image::dll(&local)?;
         (local, data)
     };
     let mut data = data;
@@ -1538,6 +1501,7 @@ fn ensure_wxe_module_loaded(
     Ok(idx)
 }
 
+#[cfg(target_arch = "x86_64")]
 fn find_loaded_module(ctx: &WxeLoadContext, name: &str) -> Option<usize> {
     ctx.modules
         .iter()
