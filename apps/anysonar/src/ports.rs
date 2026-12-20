@@ -613,7 +613,9 @@ pub fn udp_release() {
     UDP_ACTIVE.fetch_sub(1, Ordering::AcqRel);
 }
 
-pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, options: Options) -> Result<(), String> {
+static SCAN_FAMILY: AtomicU32 = AtomicU32::new(0);
+
+pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, options: Options, family: crate::address::Family) -> Result<(), String> {
     if RUN.load(Ordering::Acquire) || pool.busy() {
         return Err(String::from("Scan läuft bereits"));
     }
@@ -643,6 +645,7 @@ pub fn start(pool: &mut util::Pool, target: &str, tcp: Vec<u16>, udp: Vec<u16>, 
         st.status = String::from("Löse Ziel auf…");
     }
     *OPTIONS.lock() = options;
+    SCAN_FAMILY.store(family as u32, Ordering::Release);
     syn_reset();
     *PORT_LIST.lock() = ports;
     NEXT.store(0, Ordering::Release);
@@ -685,7 +688,7 @@ pub fn resume() {
 
 fn coordinator() {
     let target = ST.lock().target.clone();
-    let resolved = util::resolve_family(&target,crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire)));
+    let resolved = util::resolve_family(&target,crate::address::Family::from_u32(SCAN_FAMILY.load(Ordering::Acquire)));
     let ip = match resolved { Ok(t) => t.ip, Err(e) => {
         let mut st = ST.lock();
         st.status = e;

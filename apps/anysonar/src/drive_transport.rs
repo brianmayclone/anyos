@@ -1,14 +1,15 @@
 //! Finite file-client transport. TLS credentials follow chain/hostname/time validation.
 use anyos_std::{String,Vec};
 use crate::{util,port_tls,port_certificate};
-pub struct Stream {fd:u32,tls:Option<u32>,host:String,started:u32,poisoned:bool}
+pub struct Stream {fd:u32,tls:Option<u32>,host:String,ip:core::net::IpAddr,started:u32,poisoned:bool}
 impl Stream {
  pub fn connect(host:&str,port:u16,tls:bool)->Result<Self,String>{
   let target=util::resolve_target(host)?;util::validate_target(&target)?;
   let fd=util::connect_ip(target.ip,port,1200);if fd==u32::MAX{return Err("Verbindung fehlgeschlagen".into());}
-  let mut stream=Self{fd,tls:None,host:host.into(),started:util::now_ms(),poisoned:false};
+  let mut stream=Self{fd,tls:None,host:host.into(),ip:target.ip,started:util::now_ms(),poisoned:false};
   if tls{stream.start_tls()?;}Ok(stream)
  }
+ pub fn ip(&self)->core::net::IpAddr{self.ip}
  fn alive(&self)->Result<(),String>{if self.poisoned{return Err("TLS-Verbindung nicht validiert".into());}if util::now_ms().wrapping_sub(self.started)>=15000{Err("Verbindungszeit überschritten".into())}else{Ok(())}}
  pub fn start_tls(&mut self)->Result<(),String>{
   self.alive()?;if self.tls.is_some(){return Err("TLS bereits aktiv".into());}

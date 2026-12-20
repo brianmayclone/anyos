@@ -75,6 +75,8 @@ impl Rect {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Act {
     SecurityWatch, SecurityOwn, SecurityAccept(usize), SecuritySave, SecurityPage(i8), SecurityCopy, DriveMounted(usize), DriveForget(usize), DriveView(u8), DriveSharePage(i8), DriveServer(usize), DriveScan, DriveScanStop, DriveDiscover, DriveShare(usize), DriveRefresh, DriveChoosePath, SpeedChoosePath, CertChoosePath, DriveOpen, DriveSaved(usize), DriveSavedPage(i8), DriveAuto, DriveRemember, DriveMount, DriveUnmount, SpeedPeerClient, SpeedPeerServer, SpeedHttp, SpeedConsent, SpeedStart, SpeedStop, ReportPrivate, ReportCopy, ReportSave, ToolsCopy, DomainStart, DomainConsent, SubnetProbe, CertStart,
+    DriveDevice(core::net::IpAddr),
+    DrivePort(core::net::IpAddr, u16),
     Nav(usize),
     Family(bool),
     ScanStart,
