@@ -279,6 +279,7 @@ static unsigned queue_slot(u32 tid);
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"
+#include "device_notify.h"
 #include "accelerator64.h"
 #include "modeless64.h"
 #include "toolbar64.h"
@@ -1739,6 +1740,9 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
         return fail(87);
     if (!ensure_queue())
         return 0;
+#ifdef _M_X64
+    device_poll();
+#endif
     if (__atomic_load_n(&wxe_view_observers, __ATOMIC_ACQUIRE))
         wxe_view_poll(me(), GetTickCount());
     for (;;) {
@@ -1868,6 +1872,9 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             if (status != 258)
                 return status;
         }
+#ifdef _M_X64
+        if ((mask & 0x40) && device_poll()) return n;
+#endif
         if ((mask & 0x40) && dispatch_sent()) // QS_SENDMESSAGE
             return n;
         if (mask) {
