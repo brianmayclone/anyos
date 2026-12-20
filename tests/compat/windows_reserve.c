@@ -10,6 +10,10 @@ API H CreateFileMappingW(H, void *, U, U, U, const uint16_t *);
 API void *MapViewOfFile(H, U, U, U, H);
 API int UnmapViewOfFile(void *);
 API int CloseHandle(H);
+API int DuplicateHandle(H, H, H, H *, U, int, U);
+typedef struct { H base; U flags, padding; H size; } SectionInfo;
+API U NtQuerySection(H, U, SectionInfo *, H, H *);
+API U ZwQuerySection(H, U, SectionInfo *, H, H *);
 API int VirtualFree(void *, H, U);
 API int IsBadReadPtr(const void *, H);
 API int IsBadWritePtr(void *, H);
@@ -170,8 +174,25 @@ void mainCRTStartup(void) {
     if (!VirtualFree(p, 0, 0x8000)) ExitProcess(29);
     H section = CreateFileMappingW(~(H)0, 0, 4, 0, 4096, 0);
     if (!section || !(p = MapViewOfFile(section, 2, 0, 0, 4096))) ExitProcess(30);
+    SectionInfo section_info = {0};
+    H returned = 0, reduced = 0;
+    if (NtQuerySection(section, 0, &section_info, sizeof section_info, &returned) ||
+        returned != 24 || section_info.flags != 0x08000000 || section_info.base ||
+        section_info.size != 4096 ||
+        NtQuerySection(section, 1, &section_info, 24, 0) != 0xc0000003 ||
+        NtQuerySection(section, 0, &section_info, 23, 0) != 0xc0000004 ||
+        NtQuerySection(0, 0, &section_info, 24, 0) != 0xc0000008 ||
+        NtQuerySection(section, 0, 0, 24, 0) != 0xc0000005)
+        ExitProcess(32);
+    if (!DuplicateHandle(~(H)0, section, ~(H)0, &reduced, 4, 0, 0) ||
+        NtQuerySection(reduced, 0, &section_info, 24, 0) != 0xc0000022 || !CloseHandle(reduced))
+        ExitProcess(33);
     p[0] = 8;
     if (!DiscardVirtualMemory(p, 4096) || p[0] != 8 || !UnmapViewOfFile(p) ||
         !CloseHandle(section)) ExitProcess(31);
+    section = CreateFileMappingW(~(H)0, 0, 0x04000004, 0, 65536, 0);
+    if (!section || ZwQuerySection(section, 0, &section_info, 24, 0) ||
+        section_info.flags != 0x04000000 || section_info.size != 65536 ||
+        !CloseHandle(section)) ExitProcess(34);
     ExitProcess(0);
 }

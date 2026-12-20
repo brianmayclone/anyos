@@ -69,6 +69,7 @@ const WXE_NT_QUERY_INFORMATION_THREAD: u32 = 0x000D;
 const WXE_NT_CREATE_FILE: u32 = 0x000E;
 const WXE_NT_OPEN_FILE: u32 = 0x000F;
 const WXE_NT_QUERY_SYSTEM_INFORMATION: u32 = 0x0011;
+const WXE_NT_QUERY_SECTION: u32 = 0x0012;
 const WXE_NT_QUERY_INFORMATION_FILE: u32 = 0x0010;
 
 const WXE_PRIV_GET_MODULE_HANDLE_EX_A: u32 = 0x028e;
@@ -910,6 +911,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_READ_FILE => nt_read_file(regs, a1, a2, a3, a4),
         WXE_NT_WRITE_FILE => nt_write_file(regs, a1, a2, a3, a4),
         WXE_NT_DELAY_EXECUTION => nt_delay_execution(a1, a2),
+        #[cfg(target_arch = "x86_64")]
+        WXE_NT_QUERY_SECTION => sections::query_basic(regs),
         WXE_NT_QUERY_SYSTEM_INFORMATION => nt_query_system_information(a1 as u32, a2, a3 as u32, a4),
         WXE_NT_QUERY_SYSTEM_TIME => nt_query_system_time(a1),
         WXE_NT_QUERY_PERFORMANCE_COUNTER => nt_query_performance_counter(a1, a2),
@@ -2045,6 +2048,7 @@ fn service_name(nr: u32) -> &'static str {
         WXE_NT_READ_FILE => "NtReadFile",
         WXE_NT_WRITE_FILE => "NtWriteFile",
         WXE_NT_DELAY_EXECUTION => "NtDelayExecution",
+        WXE_NT_QUERY_SECTION => "NtQuerySection",
         WXE_NT_QUERY_SYSTEM_INFORMATION => "NtQuerySystemInformation",
         WXE_NT_QUERY_SYSTEM_TIME => "NtQuerySystemTime",
         WXE_NT_QUERY_PERFORMANCE_COUNTER => "NtQueryPerformanceCounter",
