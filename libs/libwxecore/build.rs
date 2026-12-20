@@ -70,6 +70,7 @@ fn main() {
     println!("cargo:rerun-if-changed=textmetrics.h");
     println!("cargo:rerun-if-changed=shell_items.h");
     println!("cargo:rerun-if-changed=shell_properties.h");
+    println!("cargo:rerun-if-changed=storage_probe.h");
     println!("cargo:rerun-if-changed=open_dialog.h");
     println!("cargo:rerun-if-changed=identity.h");
     println!("cargo:rerun-if-env-changed=NASM");

@@ -370,9 +370,43 @@ static U test_desktop(const uint16_t *path) {
         list || used || attrs || (*d)->release(d)) return 99;
     return 0;
 }
+#ifdef _WIN64
+static U read_header(void *self, uint64_t pos, B *out, U n, U *count) {
+    const B *bytes = ((const B **)self)[1];
+    if (pos || n != 8) return 0x80070057;
+    for (U i = 0; i < n; ++i) out[i] = bytes[i];
+    *count = n;
+    return 0;
+}
+static U test_storage_probe(const uint16_t *path) {
+    void *ole = GetModuleHandleA("ole32.dll");
+    U (*is_file)(const uint16_t *) = GetProcAddress(ole, "StgIsStorageFile");
+    U (*is_bytes)(void *) = GetProcAddress(ole, "StgIsStorageILockBytes");
+    typedef U (*Open)(const void *, void *, U, void *, U, void **);
+    Open open_file = GetProcAddress(ole, "StgOpenStorage");
+    Open open_bytes = GetProcAddress(ole, "StgOpenStorageOnILockBytes");
+    static const B magic[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
+    const void *methods[] = {NULL,NULL,NULL,read_header};
+    const void *lock[] = {methods,"ordinary"};
+    void *store = (void *)1;
+    if (!is_file || !is_bytes || !open_file || !open_bytes || is_file(path) != 1 ||
+        open_file(path, NULL, 0x40, NULL, 0, &store) != 0x800300fb || store ||
+        !(is_file(L"C:\\Windows\\wxe-no-storage.tmp") & 0x80000000u) ||
+        is_bytes(lock) != 1 || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x800300fb ||
+        store) return 133;
+    lock[1] = "PK\x03\x04\x00\x00\x00\x00";
+    if (is_bytes(lock) != 1) return 134;
+    lock[1] = magic;
+    if (is_bytes(lock) || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x80004001 ||
+        store) return 135;
+    return 0;
+}
+#endif
 static U test_items(void) {
     static const uint16_t path[] = L"C:\\Windows\\System32\\kernel32.dll";
 #ifdef _WIN64
+    U probe = test_storage_probe(path);
+    if (probe) return probe;
     U (*props)(const uint16_t *, void *, U, const U *, void *) =
         GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetPropertyStoreFromParsingName");
     static const U pid[] = {0x886d8eeb,0x44468cf2,0xbacd028d,0x99cfbd1d};
