@@ -5,7 +5,10 @@ static int test_ansi_queries(void) {
     unsigned (__stdcall *temp)(unsigned, char *) = GetProcAddress(module, "GetTempPathA");
     unsigned (__stdcall *env)(const char *, char *, unsigned) =
         GetProcAddress(module, "GetEnvironmentVariableA");
-    if (!locale || !env || !temp) return 0;
+    unsigned (__stdcall *create)(const char *, const char *, unsigned, char *) =
+        GetProcAddress(module, "GetTempFileNameA");
+    int (__stdcall *remove_file)(const uint16_t *) = GetProcAddress(module, "DeleteFileW");
+    if (!locale || !env || !temp || !create || !remove_file) return 0;
     unsigned number = 0;
     char data[64], value[64];
     if (locale(0x409, 0x5c, NULL, 0) != 6 ||
@@ -19,6 +22,18 @@ static int test_ansi_queries(void) {
     if (bytes < 3 || bytes > sizeof data || temp(bytes - 1, data) != bytes ||
         temp(bytes, data) != bytes - 1 || data[bytes - 1] || data[bytes - 2] != '\\')
         return 0;
+    char path[260];
+    if (create(data, "ABCDEF", 42, NULL) || GetLastError() != 87 ||
+        create(data, "ABCDEF", 42, path) != 42) return 0;
+    for (unsigned i = 0; i < 12; ++i)
+        if (path[bytes - 1 + i] != "ABC002A.tmp"[i]) return 0;
+    if (!create(data, "WXE", 0, path)) return 0;
+    uint16_t wide[260];
+    unsigned i = 0;
+    while (i < 260 && path[i]) { wide[i] = (unsigned char)path[i]; ++i; }
+    if (i == 260) return 0;
+    wide[i] = 0;
+    if (!remove_file(wide)) return 0;
     --bytes;
     data[bytes - 1] = 0; // TEMP omits the final backslash.
     if (env("WXE_ABSENT_PROBE_1324", value, sizeof value) || GetLastError() != 203 ||

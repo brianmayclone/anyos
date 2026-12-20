@@ -1158,6 +1158,7 @@ kernel32.dll!RemoveDirectoryW=win32:file:rmdir
 kernelbase.dll!RemoveDirectoryW=win32:file:rmdir
 kernel32.dll!GetTempPathW=win32:file:temp-path
 kernel32.dll!GetTempPathA=forward:wxegdi.dll!GetTempPathA
+kernel32.dll!GetTempFileNameA=forward:wxegdi.dll!GetTempFileNameA
 # WXE launches desktop accounts. Their TEMP and TMP point at the same guest directory.
 kernelbase.dll!GetTempPath2W=win32:file:temp-path
 kernel32.dll!GetTempPath2W=forward:kernelbase.dll!GetTempPath2W

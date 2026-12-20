@@ -17,6 +17,7 @@ static void query_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 QUERY_IMPORT u32 __stdcall GetLastError(void);
 QUERY_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
 QUERY_IMPORT u32 __stdcall GetTempPathW(u32, u16 *);
+QUERY_IMPORT u32 __stdcall GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);
 QUERY_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int,
                                                const char *, int *);
 #undef QUERY_IMPORT
@@ -65,6 +66,24 @@ u32 WIN(GetTempPathA, 8) GetTempPathA(u32 cap, char *out) {
     u32 units = GetTempPathW(261, path);
     if (!units || units >= 261) return 0;
     return query_string(path, out, cap);
+}
+
+u32 WIN(GetTempFileNameA, 16) GetTempFileNameA(const char *dir, const char *prefix,
+                                                 u32 unique, char *out) {
+    if (!dir || !prefix || !out) {
+        SetLastError(87);
+        return 0;
+    }
+    u16 path[260], stem[4] = {0}, name[260];
+    if (!MultiByteToWideChar(0, 0, dir, -1, path, 260)) return 0;
+    // WXE's ANSI page is single-byte. Only three prefix characters
+    // are significant, even for an arbitrarily long input string.
+    int n = 0;
+    while (n < 3 && prefix[n]) n++;
+    if (n && !MultiByteToWideChar(0, 0, prefix, n, stem, 3)) return 0;
+    u32 id = GetTempFileNameW(path, stem, unique, name);
+    if (!id || !WideCharToMultiByte(0, 0, name, -1, out, 260, NULL, NULL)) return 0;
+    return id;
 }
 
 u32 WIN(GetEnvironmentVariableA, 12) GetEnvironmentVariableA(const char *name, char *out, u32 cap) {
