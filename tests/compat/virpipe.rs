@@ -562,3 +562,33 @@ fn inline_upload_obeys_device_limit_and_clears_reused_tail() {
     assert!(InlineUpload::new(12)
         .upload_blocks(1, 0, [0; 3], [1, 1], 1, 1, 1, &[0], |_| panic!()).is_err());
 }
+
+#[test]
+fn volume_put_preserves_depth_and_skips_layer_padding() {
+    let mut upload = InlineUpload::new(12288 + 12);
+    for layer in [4096, 4128] {
+        let mut data = vec![0xfe; 32 * layer];
+        for (z, slice) in data.chunks_exact_mut(layer).enumerate() {
+            slice[..4096].fill(z as u8);
+        }
+        let mut count = 0;
+        upload.upload_volume(17, 0, [0, 0, 3], [32; 3], 128, layer as u32, 4, &data, |cmd| {
+            assert_eq!(&cmd[1..12], &[17, 0, 0, 128, 4096, 0, 0, count + 3, 32, 32, 1]);
+            assert_eq!(cmd.len(), 12 + 1024);
+            assert!(cmd[12..].iter().all(|v| *v == count * 0x01010101));
+            count += 1;
+            true
+        }).unwrap();
+        assert_eq!(count, 32);
+    }
+}
+
+#[test]
+fn volume_put_validates_all_layers_before_submission() {
+    let mut upload = InlineUpload::new(4096);
+    for (depth, pitch, layer, len) in [(0, 4, 8, 0), (2, 4, 7, 14), (2, 4, 8, 15),
+        (2, u32::MAX, 0, 1), (2, 4, u32::MAX, 16), (u32::MAX, 4, 8, 16)] {
+        assert!(upload.upload_volume(1, 0, [0, 0, 1], [1, 2, depth], pitch, layer, 4,
+            &vec![0; len], |_| panic!()).is_err());
+    }
+}

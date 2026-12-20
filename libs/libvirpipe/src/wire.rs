@@ -428,6 +428,37 @@ impl InlineUpload {
         }
     }
 
+    /// Split a 3D box into depth-one inline writes. Validate the entire source
+    /// range first so a malformed final slice cannot trigger a partial upload.
+    pub fn upload_volume(
+        &mut self,
+        id: u32,
+        level: u32,
+        [x, y, z]: [u32; 3],
+        [width, height, depth]: [u32; 3],
+        pitch: u32,
+        layer_stride: u32,
+        texel: u32,
+        data: &[u8],
+        mut submit: impl FnMut(&[u32]) -> bool,
+    ) -> Result<()> {
+        let bytes = pitch.checked_mul(height).ok_or("volume pitch overflow")?;
+        let layer = if layer_stride == 0 { bytes } else { layer_stride };
+        if bytes == 0 || depth == 0 || layer < bytes || z.checked_add(depth).is_none()
+            || data.len() > MAX_TRANSFER
+            || layer.checked_mul(depth).map(|v| v as usize) != Some(data.len())
+        {
+            return Err("invalid volume stride");
+        }
+        for (index, slice) in data.chunks_exact(layer as usize).enumerate() {
+            self.upload_blocks(
+                id, level, [x, y, z + index as u32], [width, height],
+                pitch, texel, 1, &slice[..bytes as usize], &mut submit,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Source strides are in bytes per block row. VirGL boxes still use pixels,
     /// including for mip tails smaller than one compression block.
     pub fn upload_blocks(

@@ -555,14 +555,14 @@ impl<T: Stream> Client<T> {
     }
 
     fn transfer(&mut self, op: u32, words: &[u32], data: &[u8]) -> Result<()> {
-        let [handle, level, stride, _, x, y, z, w, h, d, size] = *words else {
+        let [handle, level, stride, layer, x, y, z, w, h, d, size] = *words else {
             return Err("invalid transfer");
         };
         let res = self
             .resources
             .get(&handle)
             .ok_or("unknown transfer resource")?;
-        if d != 1
+        if (d != 1 && (op != PUT || res.target != 3))
             || size as usize > MAX_TRANSFER
             || !transfer_fits(
                 [res.w, res.h, res.slices],
@@ -573,10 +573,16 @@ impl<T: Stream> Client<T> {
                 [w, h, d],
             )
         {
+            if TRACE {
+                anyos_std::println!(
+                    "virpipe: rejected transfer op={} target={} format={} extent={}x{}x{} last={} request={:?}",
+                    op, res.target, res.format, res.w, res.h, res.slices, res.last, words
+                );
+            }
             return Err("invalid transfer bounds");
         }
         if let Some(bytes) = bc_bytes(res.target, res.format) {
-            if op != PUT
+            if op != PUT || d != 1
                 || (w % 4 != 0 && x + w != (res.w >> level).max(1))
                 || (h % 4 != 0 && y + h != (res.h >> level).max(1))
             {
@@ -606,6 +612,15 @@ impl<T: Stream> Client<T> {
         } else {
             stride
         };
+        if d > 1 {
+            if size as usize != data.len() {
+                return Err("invalid volume size");
+            }
+            return self.inline.upload_volume(
+                res.id, level, [x, y, z], [w, h, d], pitch, layer, texel, data,
+                |cmd| gpu::gpu_3d_submit(cmd) == 0,
+            );
+        }
         if pitch < w * texel || pitch.checked_mul(h) != Some(size) {
             return Err("invalid transfer pitch");
         }
