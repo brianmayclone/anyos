@@ -731,6 +731,7 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         object_proto: None,
         this_binding: None,
         bound_args,
+        bound_target: None,
         upvalues: Vec::new(),
         with_scopes: Vec::new(),
         prototype: None,

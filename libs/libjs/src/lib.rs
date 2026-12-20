@@ -597,6 +597,24 @@ mod tests {
     }
 
     #[test]
+    fn new_bound_constructor_forwards_prefix_and_prototype() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            function Listener(a,b,c) { this.data = a + b.params + c; }
+            Listener.prototype.read = function() { return this.data; };
+            var ignored = {};
+            var Bound = Listener.bind.apply(Listener, [ignored, 'a', {params:'b'}]);
+            var Again = Bound.bind(null, 'c');
+            function Other() {}
+            var instance = new Again();
+            var explicit = Reflect.construct(Bound, ['d'], Other);
+            [instance.read(), instance instanceof Listener && instance instanceof Again, ignored.data === undefined,
+             explicit.data, explicit instanceof Other].join('/');
+        "#);
+        assert_eq!(result.to_js_string(), "abc/true/true/abd/true");
+    }
+
+    #[test]
     fn function_call_bind_uncurries_native_methods() {
         let mut engine = JsEngine::new();
         let result = engine.eval(

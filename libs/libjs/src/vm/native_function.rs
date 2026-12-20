@@ -86,6 +86,7 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 object_proto: original.object_proto.clone(),
                 this_binding: original.this_binding.clone().or(Some(bound_this)),
                 bound_args,
+                bound_target: original.bound_target.clone().or_else(|| Some(f.clone())),
                 upvalues: original.upvalues.clone(),
                 with_scopes: original.with_scopes.clone(),
                 // ES2023 §10.4.1.3: Bound functions do NOT have own .prototype

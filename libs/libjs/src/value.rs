@@ -1102,6 +1102,8 @@ pub struct JsFunction {
     /// Arguments pre-bound via `Function.prototype.bind()` — prepended to
     /// the actual call arguments (ES2023 §10.4.1.1 [[Call]]).
     pub bound_args: Vec<JsValue>,
+    /// Original constructor for [[Construct]]. Nested binds flatten their argument prefix.
+    pub bound_target: Option<Rc<RefCell<JsFunction>>>,
     /// Captured upvalue cells — shared `Rc<CapturedCell>` for each closed-over variable.
     pub upvalues: Vec<Rc<CapturedCell>>,
     /// Captured `with`-scope chain at function creation time.
@@ -1440,6 +1442,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1456,6 +1459,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1476,6 +1480,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,
@@ -1492,6 +1497,7 @@ impl JsValue {
                         object_proto: None,
                         this_binding: Some(self.clone()),
                         bound_args: Vec::new(),
+                        bound_target: None,
                         upvalues: Vec::new(),
                         with_scopes: Vec::new(),
                         prototype: None,

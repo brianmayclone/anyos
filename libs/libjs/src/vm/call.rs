@@ -252,6 +252,18 @@ impl Vm {
             }
             return true;
         }
+        // A bound constructor ignores bound this, prepends its arguments
+        // and substitutes the original target only for an ordinary new call.
+        if let JsValue::Function(bound) = ctor {
+            let target = bound.borrow().bound_target.clone();
+            if let Some(target) = target {
+                let target = JsValue::Function(target);
+                let mut combined = bound.borrow().bound_args.clone();
+                combined.extend_from_slice(args);
+                let effective = if new_target.strict_eq(ctor) { &target } else { new_target };
+                return self.construct_with_receiver(&target, &combined, effective, receiver);
+            }
+        }
         let mut ctor = ctor.clone();
         loop {
             match ctor {
@@ -1330,6 +1342,11 @@ impl Vm {
     /// `left instanceof right` — walks the left-hand prototype chain and
     /// compares it against `right.prototype`.
     pub fn instance_of(&self, left: &JsValue, right: &JsValue) -> bool {
+        if let JsValue::Function(bound) = right {
+            if let Some(target) = bound.borrow().bound_target.clone() {
+                return self.instance_of(left, &JsValue::Function(target));
+            }
+        }
         let target_proto = match right {
             JsValue::Function(func) => {
                 let f = func.borrow();
