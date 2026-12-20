@@ -106,6 +106,33 @@ static int test_winrt(void) {
         (*(Release **)response)[2](response) || WindowsGetStringLen(name) != 8 ||
         WindowsGetStringRawBuffer(name, NULL)[7] != 't' || WindowsDeleteString(name))
         return 246;
+    static const Unit property_name[] = L"Windows.Foundation.PropertyValue";
+    Header property = {1, sizeof property_name / 2 - 1, {0, 0}, property_name};
+    static const unsigned property_id[] = {0x629bdbc8, 0x4ff4d932, 0x968db996, 0x58e8c1c5};
+    static const unsigned boxed_id[] = {0x4bd682dd, 0x40e97554, 0x65829b9a, 0x627ede4e};
+    typedef unsigned (*CreateScalar)(void *, unsigned, void **);
+    typedef unsigned (*CreateString)(void *, void *, void **);
+    typedef unsigned (*IsNumeric)(void *, uint8_t *);
+    typedef unsigned (*Query)(void *, const void *, void **);
+    void *box, *as_property;
+    uint8_t numeric = 0;
+    if (RoGetActivationFactory(&property, property_id, &factory) || !factory ||
+        (*(CreateScalar **)factory)[11](factory, 0x81234567, &box) ||
+        (*(Query **)box)[0](box, boxed_id, &as_property) || as_property != box ||
+        (*(Release **)as_property)[2](as_property) != 1 ||
+        (*(Status **)box)[6](box, &result) || result != 5 ||
+        (*(IsNumeric **)box)[7](box, &numeric) || numeric != 1 ||
+        (*(Status **)box)[12](box, &result) || result != 0x81234567 ||
+        (*(Property **)box)[19](box, &name) != 0x80028ca0 ||
+        (*(Release **)box)[2](box))
+        return 247;
+    if (WindowsCreateString(L"Test", 4, &feature) ||
+        (*(CreateString **)factory)[18](factory, feature, &box) || WindowsDeleteString(feature) ||
+        (*(Release **)factory)[2](factory) || (*(Status **)box)[6](box, &result) || result != 12 ||
+        (*(Property **)box)[19](box, &name) || (*(Release **)box)[2](box) ||
+        WindowsGetStringLen(name) != 4 || WindowsGetStringRawBuffer(name, NULL)[1] != 'e' ||
+        WindowsDeleteString(name))
+        return 248;
     RoUninitialize();
     return 0;
 }
