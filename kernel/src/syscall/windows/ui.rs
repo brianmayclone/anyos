@@ -16,6 +16,7 @@ mod keys;
 mod palette;
 mod paint;
 mod tray;
+mod virgl_host;
 mod pointer_devices;
 mod session;
 
@@ -63,6 +64,7 @@ pub(super) struct Desktop {
     pub(super) input_idle: bool,
     foreground_grant: bool,
     windows: Vec<WindowState>,
+    virgl_started: bool,
     damage: paint::Damage,
     // Captions are copied at creation and successful title changes. Looking
     // up another UI thread must never borrow its single command slot.
@@ -1838,6 +1840,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     };
     if nr == MAP_VIRTUAL_KEY {
         return keys::map(regs.r10 as u32, regs.rdx as u32) as u64;
+    }
+    if nr == VIRGL_OPEN {
+        return virgl_host::open(pd).unwrap_or(0);
     }
     if nr == GPU_FILL {
         static FIRST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);

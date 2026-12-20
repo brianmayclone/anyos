@@ -55,7 +55,7 @@ back pixels. These results cover the GLX probes only.
 ### Direct Mesa rendering
 
 `--virgl` sets `GALLIUM_DRIVER=virpipe` for one launch. The [native
-endpoint](../../bin/lxegui/src/virpipe.rs) negotiates Mesa vtest v2 or v0 on
+endpoint](../../libs/libvirpipe/src/lib.rs) negotiates Mesa vtest v2 or v0 on
 `/tmp/.virgl_test` in the guest. The LXE socket listener accepts descendants
 of the launcher, including the user helper after it drops privileges.
 The display requests VirGL2 from virtio-gpu and falls back to the original

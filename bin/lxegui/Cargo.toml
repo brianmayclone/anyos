@@ -10,3 +10,4 @@ liblxecore = { path = "../../libs/liblxecore" }
 libgpu = { path = "../../libs/libgpu" }
 libgl_client = { path = "../../libs/libgl_client" }
 libsyscall = { path = "../../libs/libsyscall" }
+libvirpipe = { path = "../../libs/libvirpipe" }

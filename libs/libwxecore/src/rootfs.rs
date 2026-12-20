@@ -2578,6 +2578,7 @@ user32.dll!GetPointerDevices=anyui:pointer:devices
 user32.dll!RegisterPointerDeviceNotifications=anyui:pointer:register
 user32.dll!WxeLookupClassW=wxe-ui:class:lookup-w
 user32.dll!WxeGpuFill=anyui:gpu:fill
+user32.dll!WxeVirglOpen=anyui:gpu:virgl
 user32.dll!SetClassLongA=forward:wxegdi.dll!SetClassLongA
 user32.dll!SetClassLongW=forward:wxegdi.dll!SetClassLongW
 user32.dll!SetClassLongPtrA=forward:wxegdi.dll!SetClassLongPtrA

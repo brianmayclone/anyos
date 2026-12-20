@@ -7,7 +7,7 @@ use anyos_std::{net, process};
 use libanyui_client as ui;
 use liblxecore::{config::LxeConfig, daemon};
 
-mod virpipe;
+use libvirpipe as virpipe;
 mod x11;
 anyos_std::entry!(main);
 

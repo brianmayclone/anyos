@@ -38,6 +38,7 @@ API int GetPixelFormat(H);
 API int SwapBuffers(H);
 API U GetPixel(H, int, int);
 API void Sleep(U);
+API void OutputDebugStringA(const char *);
 int _fltused;
 
 static void check_size(H h, int *frame, int width, int height) {
@@ -94,6 +95,10 @@ void mainCRTStartup(void) {
     H rc = create(dc);
     if (!rc) ExitProcess(8);
     if (!current(dc, rc)) ExitProcess(9);
+    const char *(*get_string)(U) = GetProcAddress(driver, "glGetString");
+    const char *renderer = get_string ? get_string(0x1f01) : NULL;
+    if (!renderer || !*renderer) ExitProcess(26);
+    OutputDebugStringA(renderer);
     color(0.0f, 0.5f, 1.0f, 1.0f);
     clear(0x4000);
     unsigned char rgba[4] = {0};

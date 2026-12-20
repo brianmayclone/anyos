@@ -2152,6 +2152,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libvirpipe"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libsyscall",
+]
+
+[[package]]
 name = "libvolume"
 version = "0.1.0"
 dependencies = [
@@ -2306,6 +2314,7 @@ dependencies = [
  "libgpu",
  "liblxecore",
  "libsyscall",
+ "libvirpipe",
 ]
 
 [[package]]
@@ -3802,6 +3811,7 @@ dependencies = [
  "libanyui_client",
  "libcompositor_client",
  "libfont_client",
+ "libvirpipe",
  "libwxeui",
 ]
 

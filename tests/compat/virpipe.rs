@@ -2,7 +2,7 @@
 //! Host-only vtest stream framing and per-launch VirGL resource relocation.
 extern crate alloc;
 type Result<T> = core::result::Result<T, &'static str>;
-#[path = "../../bin/lxegui/src/virpipe/wire.rs"]
+#[path = "../../libs/libvirpipe/src/wire.rs"]
 mod wire;
 use wire::*;
 

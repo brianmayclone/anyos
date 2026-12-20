@@ -2,6 +2,8 @@
 //! Optional in-guest Mesa virpipe endpoint. Mesa owns the GL context and
 //! produces Gallium packets. The native process owns the VirGL resources.
 //! Each vtest v0/v2 stream has its own resource handles and VirGL subcontexts.
+#![no_std]
+extern crate alloc;
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 use anyos_std::{fs, net::LxeStream};
 use libsyscall as gpu;
@@ -36,7 +38,7 @@ impl Drop for Resource {
 pub struct Server {
     listener: LxeStream,
     caps: Caps,
-    clients: Vec<Client>,
+    clients: Vec<Client<LxeStream>>,
 }
 
 // A Chromium GPU process may probe GL while the toolkit keeps its Mesa
@@ -46,8 +48,8 @@ const MAX_CLIENTS: u8 = 8;
 // stream separately from the 32 MiB limit on individual shared objects.
 const SHARED_BUDGET: u64 = 512 << 20;
 
-struct Client {
-    client: LxeStream,
+struct Client<T> {
+    client: T,
     slot: u8,
     contexts: alloc::collections::BTreeSet<u32>,
     closed: bool,
@@ -72,26 +74,77 @@ fn append(out: &mut Vec<u8>, values: &[u32]) {
     }
 }
 
+fn capabilities() -> Result<Caps> {
+    let caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
+    if !gpu::gpu_3d_isolated() {
+        return Err("VirGL requires an isolated context");
+    }
+    let mut extended = [0; 512];
+    let n = gpu::gpu_3d_virgl_caps2(&mut extended);
+    if TRACE {
+        anyos_std::println!(
+            "virpipe raw flags={:#x} 3d={} cube={} layers={} feature={}",
+            extended[98],
+            extended[122],
+            extended[123],
+            extended[67],
+            extended[139]
+        );
+    }
+    let mut caps = Caps::new(caps, &mut extended[..n]);
+    caps.submit_words = submit_limit(gpu::gpu_3d_virgl_submit_words());
+    Ok(caps)
+}
+
+pub trait Stream {
+    fn read(&self, out: &mut [u8]) -> i32;
+    fn write(&self, data: &[u8]) -> i32;
+    fn supports_buffers(&self) -> bool {
+        false
+    }
+    fn share_buffer(&self, _bytes: usize) -> core::result::Result<u32, i32> {
+        Err(-22)
+    }
+}
+
+impl Stream for LxeStream {
+    fn read(&self, out: &mut [u8]) -> i32 {
+        self.read(out)
+    }
+    fn write(&self, data: &[u8]) -> i32 {
+        self.write(data)
+    }
+    fn supports_buffers(&self) -> bool {
+        self.supports_buffers()
+    }
+    fn share_buffer(&self, bytes: usize) -> core::result::Result<u32, i32> {
+        self.share_buffer(bytes)
+    }
+}
+
+/// One isolated native context and stream, without an endpoint listener.
+pub struct Session<T> {
+    client: Client<T>,
+    caps: Caps,
+}
+
+impl<T: Stream> Session<T> {
+    pub fn new(stream: T) -> Result<Self> {
+        let caps = capabilities()?;
+        Ok(Self {
+            client: Client::new(1, stream, caps.submit_words),
+            caps,
+        })
+    }
+
+    pub fn poll(&mut self, scratch: &mut [u8]) -> Result<bool> {
+        self.client.poll(scratch, &self.caps)
+    }
+}
+
 impl Server {
     pub fn new() -> Result<Self> {
-        let caps = gpu::gpu_3d_virgl_caps().ok_or("VirGL capset 1 unavailable")?;
-        if !gpu::gpu_3d_isolated() {
-            return Err("VirGL requires an isolated context");
-        }
-        let mut extended = [0; 512];
-        let n = gpu::gpu_3d_virgl_caps2(&mut extended);
-        if TRACE {
-            anyos_std::println!(
-                "virpipe raw flags={:#x} 3d={} cube={} layers={} feature={}",
-                extended[98],
-                extended[122],
-                extended[123],
-                extended[67],
-                extended[139]
-            );
-        }
-        let mut caps = Caps::new(caps, &mut extended[..n]);
-        caps.submit_words = submit_limit(gpu::gpu_3d_virgl_submit_words());
+        let caps = capabilities()?;
         let listener =
             LxeStream::listen("/tmp/.virgl_test").map_err(|_| "Mesa socket unavailable")?;
         if TRACE {
@@ -114,7 +167,8 @@ impl Server {
                 if TRACE {
                     anyos_std::println!("virpipe accepted client {}", slot);
                 }
-                self.clients.push(Client::new(slot, client, self.caps.submit_words));
+                self.clients
+                    .push(Client::new(slot, client, self.caps.submit_words));
             }
         }
         let mut busy = false;
@@ -132,7 +186,7 @@ impl Server {
     }
 }
 
-impl Drop for Client {
+impl<T> Drop for Client<T> {
     fn drop(&mut self) {
         for &id in &self.contexts {
             gpu::gpu_3d_submit(&[1 << 16 | 30, id]);
@@ -140,8 +194,8 @@ impl Drop for Client {
     }
 }
 
-impl Client {
-    fn new(slot: u8, client: LxeStream, submit_words: usize) -> Self {
+impl<T: Stream> Client<T> {
+    fn new(slot: u8, client: T, submit_words: usize) -> Self {
         Self {
             client,
             slot,
@@ -393,7 +447,9 @@ impl Client {
                 {
                     res.upload_mapping()?;
                 }
-                submit_batch(words, caps.submit_words, |chunk| gpu::gpu_3d_submit(chunk) == 0)?;
+                submit_batch(words, caps.submit_words, |chunk| {
+                    gpu::gpu_3d_submit(chunk) == 0
+                })?;
                 for res in self.resources.values().filter(|r| !r.persistent.is_empty()) {
                     res.publish_mapping()?;
                 }
@@ -423,11 +479,19 @@ impl Client {
         let (fd, capacity) = res.shared.ok_or("missing shared buffer")?;
         let (cols, rows, texel) = match bc_bytes(res.target, res.format) {
             Some(bytes) if op == PUT2 => (w.div_ceil(4), h.div_ceil(4), bytes),
-            _ => (w, h, gpu::virgl_texel_bytes(res.target, res.format)
-                .ok_or("unsupported VirGL transfer format")?),
+            _ => (
+                w,
+                h,
+                gpu::virgl_texel_bytes(res.target, res.format)
+                    .ok_or("unsupported VirGL transfer format")?,
+            ),
         };
-        let size = if op == GET2 && res.bind & ((1 << 7) | (1 << 18)) != 0
-            && level == 0 && z == 0 && d == 1 && h > 1
+        let size = if op == GET2
+            && res.bind & ((1 << 7) | (1 << 18)) != 0
+            && level == 0
+            && z == 0
+            && d == 1
+            && h > 1
         {
             display_read_size(res.w, texel, [x, y], h, offset, size).unwrap_or(size)
         } else {
@@ -502,14 +566,28 @@ impl Client {
             return Err("invalid transfer bounds");
         }
         if let Some(bytes) = bc_bytes(res.target, res.format) {
-            if op != PUT || (w % 4 != 0 && x + w != (res.w >> level).max(1))
+            if op != PUT
+                || (w % 4 != 0 && x + w != (res.w >> level).max(1))
                 || (h % 4 != 0 && y + h != (res.h >> level).max(1))
             {
                 return Err("unsupported compressed texture region");
             }
-            let pitch = if stride == 0 { w.div_ceil(4) * bytes } else { stride };
-            return self.inline.upload_blocks(res.id, level, [x, y, z], [w, h], pitch, bytes, 4, data,
-                |cmd| gpu::gpu_3d_submit(cmd) == 0);
+            let pitch = if stride == 0 {
+                w.div_ceil(4) * bytes
+            } else {
+                stride
+            };
+            return self.inline.upload_blocks(
+                res.id,
+                level,
+                [x, y, z],
+                [w, h],
+                pitch,
+                bytes,
+                4,
+                data,
+                |cmd| gpu::gpu_3d_submit(cmd) == 0,
+            );
         }
         let texel = gpu::virgl_texel_bytes(res.target, res.format)
             .ok_or("unsupported VirGL transfer format")?;
