@@ -370,7 +370,7 @@ impl App {
         util::PING_FAMILY.store(num("ping_family",0,2) as u32,Ordering::Release);
         util::VIEW_FAMILY.store(num("view_family",0,2)as u32,Ordering::Release);
         util::PORT_FAMILY.store(num("port_family",0,2) as u32,Ordering::Release);
-        self.page=num("page",6,PAGES.len()-1); self.ports_mode=num("ports_mode",0,2) as u8;
+        self.page=num("page",6,PAGES.len()-1); self.ports_mode=num("ports_mode",0,3) as u8;
         self.ports_proto=num("ports_proto",0,2) as u8; self.ports_tab=num("ports_tab",0,2) as u8;
         self.slow_scan=v["slow_scan"].as_bool().unwrap_or(false); self.syn_scan=v["syn_scan"].as_bool().unwrap_or(false); self.rescan=v["rescan"].as_bool().unwrap_or(false);
         if let Some(text)=v["scan_delay"].as_str() { self.set_field(TF_SCAN_DELAY,&text.chars().take(8).collect::<String>()); }
