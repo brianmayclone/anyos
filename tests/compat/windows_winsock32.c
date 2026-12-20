@@ -81,6 +81,23 @@ static void exchange(int kind) {
 API Handle CreateEventW(void *, int, int, void *);
 API U WaitForSingleObject(Handle, U);
 API int CloseHandle(Handle);
+static void exclusive_bind(void) {
+    Handle server = socket(2, 1, 6), other = socket(2, 1, 6);
+    Address addr = {2, 0, 0x0100007f, {0}};
+    int len = sizeof(addr), on = 1, off = 0, v = -1, n = 4;
+    if (getsockopt(server, 0xffff, ~4, &v, &n) || v || n != 4 ||
+        setsockopt(server, 0xffff, ~4, &on, 4) ||
+        getsockopt(server, 0xffff, ~4, &v, &n) || v != 1 ||
+        setsockopt(server, 0xffff, 4, &on, 4) != -1 || WSAGetLastError() != 10022)
+        ExitProcess(110);
+    if (bind(server, &addr, len) || getsockname(server, &addr, &len) ||
+        setsockopt(server, 0xffff, ~4, &off, 4) != -1 || WSAGetLastError() != 10022 ||
+        setsockopt(other, 0xffff, 4, &on, 4) ||
+        setsockopt(other, 0xffff, ~4, &on, 4) != -1 || WSAGetLastError() != 10022 ||
+        bind(other, &addr, len) != -1 || WSAGetLastError() != 10048 ||
+        closesocket(server) || bind(other, &addr, len) || closesocket(other))
+        ExitProcess(111);
+}
 static void tcp_buffers(void) {
     Handle server = socket(2, 1, 0), second = socket(2, 1, 0), client = socket(2, 1, 0);
     Address addr = {2, 0, 0x0100007f, {0}};
@@ -337,6 +354,7 @@ void mainCRTStartup(void) {
     adapters();
     pending_accept();
 #endif
+    exclusive_bind();
     tcp_buffers();
     exchange(2);
     exchange(1);

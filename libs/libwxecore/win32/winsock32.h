@@ -192,6 +192,12 @@ static unsigned socket_option(int level, int name, int write) {
 }
 
 int API setsockopt(Socket h, int level, int name, const void *value, int len) {
+    if (level == 0xffff && name == ~4) { // SO_EXCLUSIVEADDRUSE
+        if (!value || len < 4) return socket_error(WSAEFAULT);
+        int enabled;
+        __builtin_memcpy(&enabled, value, 4);
+        return socket_op(h, 26, 1, !!enabled, 0, 0);
+    }
     unsigned option = socket_option(level, name, 1);
     if (!option) return socket_error(10042);
     if (!value || len < 4) return socket_error(WSAEFAULT);
@@ -199,6 +205,14 @@ int API setsockopt(Socket h, int level, int name, const void *value, int len) {
 }
 
 int API getsockopt(Socket h, int level, int name, void *value, int *len) {
+    if (level == 0xffff && name == ~4) {
+        if (!value || !len || *len < 4) return socket_error(WSAEFAULT);
+        int enabled = socket_op(h, 26, 0, 0, 0, 0);
+        if (enabled < 0) return -1;
+        __builtin_memcpy(value, &enabled, 4);
+        *len = 4;
+        return 0;
+    }
     unsigned option = socket_option(level, name, 0);
     if (!option) return socket_error(10042);
     if (!value || !len || *len < 4) return socket_error(WSAEFAULT);

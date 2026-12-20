@@ -145,6 +145,7 @@ struct LinuxSocketEntry {
     mode: u16,
     network: u32,
     passcred: bool,
+    exclusive_address: bool,
     stream_key: u64,
     tcp_options: stream::Options,
     errors: ipv4_errors::Queue,
@@ -161,6 +162,7 @@ impl LinuxSocketEntry {
         mode: 0,
         network: 0,
         passcred: false,
+        exclusive_address: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
         errors: ipv4_errors::Queue::EMPTY,
@@ -1331,6 +1333,7 @@ fn apply_tcp_option(id: u32, level: u64, opt: u64, value: i32, timers: Option<(u
     let mut options = socket.tcp_options;
     match (level, opt) {
         (IPPROTO_TCP, TCP_NODELAY) => options.no_delay = value != 0,
+        (SOL_SOCKET, SO_REUSEADDR) if socket.exclusive_address && value != 0 => return Err(EINVAL),
         (SOL_SOCKET, SO_REUSEADDR) => options.reuse_address = value != 0,
         (SOL_SOCKET, SO_SNDBUF) if value >= 0 => {
             // Retain at least one segment for retransmission. A reduction
@@ -1866,6 +1869,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 mode: 0o777,
                 network,
                 passcred: false,
+                exclusive_address: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
                 errors: ipv4_errors::Queue::EMPTY,
@@ -2588,6 +2592,24 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
         7 if a == SOL_SOCKET && b == SO_REUSEADDR && tcp => linux_getsockopt(fd, a, b, c, d),
         21 if a == SOL_SOCKET && matches!(b, SO_REUSEADDR | SO_SNDBUF) =>
             set_tcp_option(socket_id, a, b, c, d).unwrap_or_else(linux_err),
+        // Winsock SO_EXCLUSIVEADDRUSE. bind_tcp already permits overlap
+        // only if both endpoints opted into reuse. Pin that opt-out under
+        // the same socket lock as bind and SO_REUSEADDR changes.
+        26 if tcp && a == 0 => entry.exclusive_address as u64,
+        26 if tcp && a == 1 => {
+            let mut table = LINUX_SOCKETS.lock();
+            let Some(index) = socket_index(socket_id) else { return linux_err(EBADF); };
+            let socket = &mut table[index];
+            if !socket.in_use || socket.stream_key != entry.stream_key {
+                return linux_err(EBADF);
+            }
+            if !matches!(socket.state, LinuxSocketState::New) ||
+                (b != 0 && socket.tcp_options.reuse_address) {
+                return linux_err(EINVAL);
+            }
+            socket.exclusive_address = b != 0;
+            0
+        }
         24 if tcp => set_tcp_keepalive(socket_id, a, b, c).unwrap_or_else(linux_err),
         21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
             linux_setsockopt(fd, a, b, c, d),
