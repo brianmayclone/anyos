@@ -279,6 +279,7 @@ fn link(
                     15 => exports.get("ntohs"),
                     16 => exports.get("recv"),
                     17 => exports.get("recvfrom"),
+                    18 => exports.get("select"),
                     19 => exports.get("send"),
                     20 => exports.get("sendto"),
                     21 => exports.get("setsockopt"),

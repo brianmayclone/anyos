@@ -314,3 +314,70 @@ unsigned API htonl(unsigned x) { return __builtin_bswap32(x); }
 unsigned API ntohl(unsigned x) { return __builtin_bswap32(x); }
 uint16_t API htons(uint16_t x) { return __builtin_bswap16(x); }
 uint16_t API ntohs(uint16_t x) { return __builtin_bswap16(x); }
+
+// Winsock fd_set is a count followed by SOCKETs. Its first select
+// argument is ignored. One readiness sample per distinct handle keeps
+// write and exception results consistent across connection transitions.
+typedef struct { unsigned count; Socket items[]; } SocketSet;
+extern unsigned API GetTickCount(void);
+extern void API Sleep(unsigned);
+int API select(int ignored, SocketSet *readable, SocketSet *writable, SocketSet *errors,
+               const int *timeval) {
+    (void)ignored;
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
+    unsigned timeout = 0;
+    if (timeval) {
+        if (timeval[0] < 0 || timeval[1] < 0 || timeval[1] >= 1000000)
+            return socket_error(WSAEINVAL);
+        unsigned ms = ((unsigned)timeval[1] + 999) / 1000;
+        timeout = (unsigned)timeval[0] > (INT32_MAX - ms) / 1000
+            ? INT32_MAX : (unsigned)timeval[0] * 1000 + ms;
+    }
+    SocketSet *sets[] = {readable, writable, errors};
+    struct { Socket h; unsigned interest, ready; } entries[SOCKET_COUNT];
+    unsigned count = 0;
+    for (unsigned s = 0; s < 3; ++s) {
+        if (!sets[s]) continue;
+        if (sets[s]->count > SOCKET_COUNT) return socket_error(WSAEINVAL);
+        for (unsigned i = 0; i < sets[s]->count; ++i) {
+            Socket h = sets[s]->items[i];
+            unsigned j = 0;
+            while (j < count && entries[j].h != h) ++j;
+            if (j == count) {
+                if (count == SOCKET_COUNT) return socket_error(10038);
+                entries[count].h = h;
+                entries[count++].interest = 0;
+            }
+            entries[j].interest |= 1u << s;
+        }
+    }
+    if (!count) return socket_error(WSAEINVAL);
+    unsigned start = GetTickCount();
+    for (;;) {
+        unsigned any = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned mask = entries[i].interest;
+            unsigned events = (mask & 1) | ((mask & 2) << 1);
+            int result = socket_op(entries[i].h, 18, events, i == 0, 0, 0);
+            if (result < 0) return -1;
+            // EOF is readable. A failed connect belongs in exceptfds,
+            // even though poll also reports the socket as writable.
+            unsigned ready = (result & (1 | 16) ? 1 : 0) |
+                             (result & 8 ? 4 : result & 4 ? 2 : 0);
+            any |= entries[i].ready = ready & mask;
+        }
+        unsigned elapsed = GetTickCount() - start;
+        if (any || (timeval && elapsed >= timeout)) break;
+        Sleep(timeval && timeout - elapsed < 4 ? timeout - elapsed : 4);
+    }
+    int total = 0;
+    for (unsigned s = 0; s < 3; ++s) {
+        if (!sets[s]) continue;
+        unsigned n = 0;
+        for (unsigned i = 0; i < count; ++i)
+            if (entries[i].ready & (1u << s)) sets[s]->items[n++] = entries[i].h;
+        sets[s]->count = n;
+        total += n;
+    }
+    return total;
+}

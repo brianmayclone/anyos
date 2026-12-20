@@ -26,6 +26,17 @@ API int recv(U, void *, int, int);
 API int sendto(U, const void *, int, int, const Address *, int);
 API int recvfrom(U, void *, int, int, Address *, int *);
 
+typedef struct { U count, items[2]; } SocketSet;
+API int select(int, SocketSet *, SocketSet *, SocketSet *, const int *);
+static void ready(U receiver, U sender) {
+    SocketSet r = {2, {sender, receiver}}, w = {1, {sender}}, e = {1, {sender}};
+    int delay[] = {1,0};
+    if (select(0, &r, 0, 0, delay) != 1 || r.count != 1 || r.items[0] != receiver)
+        ExitProcess(70);
+    if (select(0, 0, &w, &e, delay) != 1 || w.count != 1 || w.items[0] != sender || e.count)
+        ExitProcess(71);
+}
+
 static void exchange(int kind) {
     U client = socket(2, kind, 0), server = socket(2, kind, 0);
     Address addr = {2, 0, 0x0100007f, {0}};
@@ -40,19 +51,28 @@ static void exchange(int kind) {
         U nonblock = 1;
         if (ioctlsocket(server, 0x8004667e, &nonblock) || recv(server, &got, 4, 0) != -1 ||
             WSAGetLastError() != 10035) ExitProcess(30);
+        SocketSet r = {1, {server}};
+        int delay[] = {0, 5000};
+        if (select(0, &r, 0, 0, delay) || r.count || delay[1] != 5000) ExitProcess(72);
+        if (select(0, &r, 0, 0, delay) != -1 || WSAGetLastError() != 10022) ExitProcess(73);
         U bytes, pending;
         if (sendto(client, &data, 4, 0, &addr, len) != 4) ExitProcess(34);
+        ready(server, client);
         if (WSAIoctl(server, 0x4004667f, 0, 0, &pending, 4, &bytes, 0, 0) || bytes != 4 || pending != 4)
             ExitProcess(35);
         if (recvfrom(server, &got, 4, 0, &remote, &len) != 4 || !remote.port) ExitProcess(31);
     } else {
         if (listen(server, 1) || connect(client, &addr, len)) ExitProcess(32);
+        ready(server, client);
         U peer = accept(server, &remote, &len);
-        if (peer == UINT32_MAX || send(client, &data, 4, 0) != 4 ||
-            recv(peer, &got, 4, 0) != 4 || closesocket(peer)) ExitProcess(33);
+        if (peer == UINT32_MAX || send(client, &data, 4, 0) != 4) ExitProcess(33);
+        ready(peer, client);
+        if (recv(peer, &got, 4, 0) != 4 || closesocket(peer)) ExitProcess(33);
     }
     if (got != data || remote.family != 2 || closesocket(client) || closesocket(server) ||
         closesocket(client) != -1 || WSAGetLastError() != 10038) ExitProcess(40 + kind);
+    SocketSet stale = {1, {client}};
+    if (select(0, &stale, 0, 0, 0) != -1 || WSAGetLastError() != 10038) ExitProcess(74);
 }
 
 API U CreateEventW(void *, int, int, void *);

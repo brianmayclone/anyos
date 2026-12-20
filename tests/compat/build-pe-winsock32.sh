@@ -28,6 +28,7 @@ EXPORTS
  recv@16
  sendto@24
  recvfrom@24
+ select@20 @18 NONAME
  ioctlsocket@12 @10 NONAME
  WSAIoctl@36
 DEF
