@@ -136,6 +136,19 @@ __declspec(dllexport) int _gmtime64_s(CrtTime *out, const int64_t *seconds) {
     return 0;
 }
 #ifndef _M_IX86
+// The two CRT conversions share one result per thread. WXE reserves
+// bytes 0xf80..0xfa3 of the Win64 TEB page for this scratch buffer.
+__declspec(dllexport) CrtTime *_gmtime64(const int64_t *seconds) {
+    uintptr_t teb;
+    __asm__("movq %%gs:0x30, %0" : "=r"(teb));
+    CrtTime *result = (CrtTime *)(teb + 0xf80);
+    return _gmtime64_s(result, seconds) ? NULL : result;
+}
+
+__declspec(dllexport) CrtTime *_localtime64(const int64_t *seconds) {
+    return _gmtime64(seconds);
+}
+
 // WXE local time follows UTC, without daylight saving transitions.
 static long zone_offset;
 static int zone_daylight;

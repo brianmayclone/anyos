@@ -498,6 +498,19 @@ void mainCRTStartup(void) {
       nearest_double(2147483647.25) != 2147483647 ||
       nearest_double(2147483647.5) != (-2147483647 - 1) || root_float(9.0f) != 3)
     ExitProcess(619);
+  int *(*local_time)(const long long *) = GetProcAddress(ucrt_case, "_localtime64");
+  int *(*gmt_time)(const long long *) = GetProcAddress(ucrt_case, "_gmtime64");
+  long long seconds = 0;
+  int *calendar = local_time ? local_time(&seconds) : 0;
+  if (!gmt_time || !calendar || calendar[3] != 1 || calendar[4] != 0 ||
+      calendar[5] != 70 || calendar[6] != 4 || calendar[8] != 0)
+    ExitProcess(620);
+  seconds = 32535215999LL;
+  if (gmt_time(&seconds) != calendar || calendar[5] != 1100 || calendar[7] != 364)
+    ExitProcess(621);
+  seconds++;
+  if (gmt_time(&seconds) || local_time(0))
+    ExitProcess(622);
   int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
   char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
   double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");
