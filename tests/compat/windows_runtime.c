@@ -663,10 +663,13 @@ void test_runtime(void) {
     if (GetVersionExW(version) || GetLastError() != 87 ||
         IsWow64Process(GetCurrentProcess(), 0) || GetLastError() != 87)
         ExitProcess(64);
+    for (unsigned i = 5; i < 69; ++i) version[i] = 0xabababab;
     version[0] = sizeof version;
     if (!IsWow64Process(GetCurrentProcess(), &wow) || wow ||
         IsWow64Process(0, &wow) || GetLastError() != 6 || !GetVersionExW(version))
         ExitProcess(64);
+    for (unsigned i = 5; i < 69; ++i)
+        if (version[i]) ExitProcess(64);
     if (GetVersion() != (version[1] | (version[2] << 8) | ((version[3] & 0x7fff) << 16)))
         ExitProcess(64);
     unsigned ansi[40];

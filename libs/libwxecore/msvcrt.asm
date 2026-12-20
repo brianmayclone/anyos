@@ -962,8 +962,13 @@ function RtlGetVersion
     mov dword [rcx+8],0
     mov dword [rcx+12],19041
     mov dword [rcx+16],2
-    mov word [rcx+20],0
+    ; Clear all 128 WCHARs, ending exactly at the basic layout's limit.
     xor eax,eax
+    mov edx,256
+.clear_csd:
+    mov [rcx+rdx+12],rax
+    sub edx,8
+    jnz .clear_csd
     ret
 .bad:
     mov eax,0xc000000d
