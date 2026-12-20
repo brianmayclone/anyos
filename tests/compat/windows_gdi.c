@@ -252,6 +252,10 @@ int main(void) {
     assert(SetViewportOrgEx(dc, 5, 6, &old) && !old.x && !old.y);
     assert(GetViewportOrgEx(dc, &old) && old.x == 5 && old.y == 6);
     assert(GetWindowOrgEx(a, &old) && !old.x && !old.y);
+    assert(!OffsetWindowOrgEx(dc, INT32_MAX, 0, NULL));
+    assert(OffsetWindowOrgEx(dc, -2, 1, &old) && old.x == 1 && old.y == 2);
+    assert(OffsetWindowOrgEx(dc, 2, -1, &old) && old.x == -1 && old.y == 3);
+    assert(GetWindowOrgEx(a, &old) && !old.x && !old.y);
     assert(LPtoDP(dc, &p, 1) && p.x == 6 && p.y == 7);
     assert(DPtoLP(dc, &p, 1) && p.x == 2 && p.y == 3);
     assert(SetPixel(dc, 2, 3, 0xff00ff) == 0xff00ff);
@@ -545,6 +549,8 @@ int main(void) {
   assert(pixels == 48 && !context(42));
   assert(SetDCBrushColor(43, 0x123456) == 0xffffff);
   assert(SetDCPenColor(43, 0x334455) == 0);
+  assert(GetDCBrushColor(43) == 0x123456 && GetDCPenColor(43) == 0x334455);
+  assert(GetDCBrushColor(0) == UINT32_MAX && GetDCPenColor(0) == UINT32_MAX);
   assert(FillRect(43, &(Rect){0, 0, 2, 2}, GetStockObject(18)));
   assert(GetPixel(43, 0, 0) == 0x123456);
   sibling = 42;

@@ -1094,15 +1094,6 @@ EXPORT int SetStretchBltMode(Handle id, int mode) {
   d->stretch = mode;
   return old;
 }
-EXPORT int SetBrushOrgEx(Handle id, int x, int y, Point *old) {
-  Context *d = context(id);
-  if (!d)
-    return 0;
-  if (old)
-    *old = d->brush_origin;
-  d->brush_origin = (Point){x, y};
-  return 1;
-}
 // Only retain the source handle for GetObject. Raster storage belongs
 // to the brush, independent of subsequent bitmap changes and deletion.
 EXPORT Handle CreatePatternBrush(Handle bitmap_id) {
@@ -1144,6 +1135,14 @@ EXPORT Handle CreatePen(int style, int width, Color value) {
 }
 static Color dc_color(Context *d, Object *obj) {
   return obj == &objects[18] ? d->dc_brush : obj == &objects[19] ? d->dc_pen : obj->color;
+}
+EXPORT Color GetDCBrushColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->dc_brush) : UINT32_MAX;
+}
+EXPORT Color GetDCPenColor(Handle id) {
+  Context *d = context(id);
+  return d ? swap_rb(d->dc_pen) : UINT32_MAX;
 }
 EXPORT Color SetDCBrushColor(Handle id, Color value) {
   Context *d = context(id);

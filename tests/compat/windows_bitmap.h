@@ -28,6 +28,23 @@ static int test_bitmap_bits(uintptr_t gdi, uintptr_t dc) {
     h = create(&mask);
     if (!h || read_bits(h,4,dst) != 4 || dst[0] != 0x00aa8055 || !del(h) ||
         read_bits(h,4,dst) || set(h,1,2,size)) return 2474;
+    unsigned (*pen)(uintptr_t) = GetProcAddress(gdi, "GetDCPenColor");
+    unsigned (*brush)(uintptr_t) = GetProcAddress(gdi, "GetDCBrushColor");
+    unsigned (*put_pen)(uintptr_t,unsigned) = GetProcAddress(gdi, "SetDCPenColor");
+    unsigned (*put_brush)(uintptr_t,unsigned) = GetProcAddress(gdi, "SetDCBrushColor");
+    int (*origin)(uintptr_t,int *) = GetProcAddress(gdi, "GetBrushOrgEx");
+    int (*move)(uintptr_t,int,int,int *) = GetProcAddress(gdi, "SetBrushOrgEx");
+    int (*offset)(uintptr_t,int,int,int *) = GetProcAddress(gdi, "OffsetWindowOrgEx");
+    int (*save)(uintptr_t) = GetProcAddress(gdi, "SaveDC");
+    int (*restore)(uintptr_t,int) = GetProcAddress(gdi, "RestoreDC");
+    if (!pen || !brush || !put_pen || !put_brush || !origin || !move || !offset ||
+        !save || !restore || !save(dc) || put_pen(dc,0x457892) != 0 ||
+        put_brush(dc,0xaabbcc) != 0xffffff || pen(dc) != 0x457892 || brush(dc) != 0xaabbcc)
+        return 2476;
+    if (!move(dc,-8,3,NULL) || !origin(dc,size) || size[0] != -8 || size[1] != 3 ||
+        !offset(dc,-5,9,size) || size[0] || size[1] || !offset(dc,5,-9,size) ||
+        size[0] != -5 || size[1] != 9 || !restore(dc,-1) ||
+        pen(dc) || brush(dc) != 0xffffff || !origin(dc,size) || size[0] || size[1]) return 2477;
     int old = mode(dc);
     if (!old || change(dc,4) != old || mode(dc) != 4 ||
         change(dc,old) != 4 || mode(dc) != old) return 2475;

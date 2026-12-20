@@ -118,11 +118,20 @@ static int set_origin(Context *d, Point *p, int x, int y, Point *old) {
     Context *d = context(id);                                             \
     return d && setter(d, &d->field, x, y, old);                          \
   }
+DC_PAIR(BrushOrg, brush_origin, set_origin)
 DC_PAIR(WindowOrg, window_org, set_origin)
 DC_PAIR(ViewportOrg, viewport_org, set_origin)
 DC_PAIR(WindowExt, window_ext, set_extent)
 DC_PAIR(ViewportExt, viewport_ext, set_extent)
 #undef DC_PAIR
+EXPORT int OffsetWindowOrgEx(Handle id, int dx, int dy, Point *old) {
+  Context *d = context(id);
+  if (!d) return 0;
+  int x, y;
+  if (__builtin_add_overflow(d->window_org.x, dx, &x) ||
+      __builtin_add_overflow(d->window_org.y, dy, &y)) return 0;
+  return set_origin(d, &d->window_org, x, y, old);
+}
 
 static int map_axis(int *p, int from, int to, int base, int extent) {
   int64_t n = ((int64_t)*p - from) * extent;
