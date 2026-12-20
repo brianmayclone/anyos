@@ -24,6 +24,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
         (Rdp, "Remote Desktop (RDP)", "screen-share", "Desktop", "rdp remote desktop remote access screen sharing fernzugriff fernsteuerung bildschirmfreigabe port 3389 tls"),
         (Apps, "Apps", "apps", "Desktop", "applications permissions programmes anwendungen berechtigungen"),
         (Devices, "Devices", "devices", "Hardware", "drivers hardware usb pci graphics treiber geräte"),
+        (Bluetooth, "Bluetooth", "bluetooth", "Hardware", "bluetooth pairing headset headphones kopplung koppeln maus tastatur kopfhörer"),
         (Network, "Network", "world", "Hardware", "internet ethernet ip dhcp dns netzwerk"),
         (Sound, "Sound", "volume", "Hardware", "audio volume speaker lautstärke ton"),
         (Mouse, "Mouse", "mouse", "Hardware", "pointer speed cursor scroll maus zeiger"),

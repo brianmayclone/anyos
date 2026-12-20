@@ -20,6 +20,7 @@ pub enum BuiltinId {
     Devices,
     Keyboard,
     Mouse,
+    Bluetooth,
     Network,
     Update,
 }

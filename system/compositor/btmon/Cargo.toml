@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libkeyring = { path = "../../../libs/libkeyring" }
 anyos_std = { path = "../../../libs/stdlib" }
 libcompositor_client = { path = "../../../libs/libcompositor_client" }
 dynlink = { path = "../../../libs/dynlink" }

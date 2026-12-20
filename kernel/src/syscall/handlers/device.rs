@@ -92,7 +92,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             0x0704..=0x0708 => {
                 let Some(input) = copy_user_bytes(arg, 12, 12) else { return (-14i32) as u32 };
                 let owner = crate::task::scheduler::current_tid();
-                let Some(out) = bt::usb_transport::pairing(owner, cmd, input[..].try_into().unwrap())
+                let Some(out) = bt::usb_transport::pairing(owner, cmd, input[..].try_into().unwrap(), cmd == 0x704 && bt::management::manager(owner))
                 else {
                     return (-16i32) as u32;
                 };
@@ -101,6 +101,29 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 } else {
                     (-14i32) as u32
                 }
+            }
+            0x709 | 0x70a => {
+                let owner = crate::task::scheduler::current_tid();
+                if !bt::management::manager(owner) { return (-13i32) as u32 }
+                let Some(mut data) = copy_user_bytes(arg, 30, 30) else { return (-14i32) as u32 };
+                let ok = bt::usb_transport::bond(owner, cmd == 0x70a, &mut data)
+                    && (cmd != 0x709 || copy_to_user_bytes(arg, &data, 30));
+                for b in &mut data { unsafe { core::ptr::write_volatile(b, 0) } }
+                if ok { 0 } else { (-16i32) as u32 }
+            }
+            0x70b..=0x70e => {
+                use bt::management as desk;
+                let tid = crate::task::scheduler::current_tid();
+                let ok = match cmd {
+                    0x70b => copy_user_bytes(arg, desk::PAGE, desk::PAGE).is_some_and(|p| desk::publish(tid, &p)),
+                    0x70c => {
+                        let mut rows = [0; desk::PAGE];
+                        desk::read(tid, &mut rows) && copy_to_user_bytes(arg, &rows, desk::PAGE)
+                    }
+                    0x70d => copy_user_bytes(arg, 7, 7).is_some_and(|r| desk::request(tid, &r)),
+                    _ => desk::take(tid).is_some_and(|r| copy_to_user_bytes(arg, &r, 7)),
+                };
+                if ok { 0 } else { (-16i32) as u32 }
             }
             0x0703 => {
                 let Some(input) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32 };

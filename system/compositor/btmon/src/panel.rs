@@ -1,4 +1,4 @@
-use super::{Action, Monitor, Popup, State, HEIGHT, WIDTH};
+use super::{Action, Monitor, Popup, State, WIDTH};
 use crate::tray::Surface;
 use anyos_std::{format, String};
 
@@ -105,9 +105,69 @@ fn fit_name(s: &Surface, name: &str) -> String {
     clean
 }
 
+// Rounded geometry in logical coordinates, rasterized at the panel's DPI.
+fn symbol(s: &mut Surface, x: i32, y: i32, kind: &str, color: u32, base: u32) {
+    match kind {
+        "Keyboard" | "Keyboard and mouse" => {
+            s.draw_rounded_rect_aa(x - 10, y - 7, 20, 14, 3, color);
+            for row in 0..2 {
+                for col in 0..4 {
+                    s.fill_rounded_rect_aa(x - 7 + 4 * col, y - 4 + 3 * row, 2, 2, 1, color);
+                }
+            }
+            s.fill_rounded_rect_aa(x - 5, y + 2, 10, 2, 1, color);
+        }
+        "Mouse" => {
+            s.fill_rounded_rect_aa(x - 7, y - 10, 14, 20, 7, color);
+            s.fill_rounded_rect_aa(x - 5, y - 8, 10, 16, 5, base);
+            s.fill_rounded_rect_aa(x - 1, y - 6, 2, 6, 1, color);
+        }
+        "Headset" | "Headphones" => {
+            s.fill_circle_aa(x, y, 9, color);
+            s.fill_circle_aa(x, y, 7, base);
+            s.fill_rect(x - 10, y + 1, 20, 10, base);
+            for dx in [-9, 5] {
+                s.fill_rounded_rect_aa(x + dx, y - 1, 4, 9, 2, color)
+            }
+            if kind == "Headset" {
+                s.fill_rounded_rect_aa(x, y + 7, 7, 2, 1, color);
+            }
+        }
+        "Phone" => {
+            s.draw_rounded_rect_aa(x - 6, y - 10, 12, 20, 3, color);
+            s.fill_rounded_rect_aa(x - 2, y + 6, 4, 1, 1, color);
+        }
+        "Computer" => {
+            s.draw_rounded_rect_aa(x - 10, y - 8, 20, 14, 3, color);
+            s.fill_rect(x - 1, y + 5, 2, 3, color);
+            s.fill_rounded_rect_aa(x - 5, y + 8, 10, 2, 1, color);
+        }
+        "Speaker" => {
+            s.draw_rounded_rect_aa(x - 7, y - 10, 14, 20, 3, color);
+            s.draw_circle_aa(x, y + 3, 4, color);
+            s.fill_circle_aa(x, y - 5, 1, color);
+        }
+        _ => {
+            for (i, pixel) in mark(color).into_iter().enumerate() {
+                if pixel >> 24 != 0 {
+                    s.put_pixel(x - 8 + (i % 16) as i32, y - 8 + (i / 16) as i32, pixel)
+                }
+            }
+        }
+    }
+}
+
 fn status(model: &Monitor) -> &'static str {
-    if model.pairing.is_some() {
-        return "Temporary pairing";
+    if let Some(p) = model.pairing {
+        if model.bonds.failed {
+            return "Could not save this device";
+        }
+        return match p.phase() {
+            9 | 10 | 11 if model.bonds.get(p.address()).is_some() => "Connected",
+            6 | 9 | 10 | 11 => "Connected for this session",
+            8 => "Disconnecting…",
+            _ => "Pairing",
+        };
     }
     if model.error {
         return "Request failed";
@@ -151,8 +211,8 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     let c = palette(model.light);
     let mut s = win.canvas();
     s.fill(0);
-    s.fill_rounded_rect_aa(0, 0, WIDTH, HEIGHT, 14, c.edge);
-    s.fill_rounded_rect_aa(1, 1, WIDTH - 2, HEIGHT - 2, 13, c.bg);
+    s.fill_rounded_rect_aa(0, 0, WIDTH, win.height, 14, c.edge);
+    s.fill_rounded_rect_aa(1, 1, WIDTH - 2, win.height - 2, 13, c.bg);
     s.fill_circle_aa(
         34,
         33,
@@ -191,13 +251,22 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         );
     }
     s.fill_rect(16, 60, 288, 1, c.edge);
+    let footer = win.height as i32 - 25;
+    s.fill_rect(16, footer - 21, 288, 1, c.edge);
+    if model.hover == Some(Action::Settings) {
+        s.fill_rounded_rect_aa(10, footer - 16, 300, 32, 8, c.tint)
+    }
+    label(&s, 20, footer, c.text, false, 13, "Bluetooth Settings…");
+    for i in -4i32..=4 {
+        s.fill_rect(295 - i.abs(), footer + i, 2, 1, c.dim)
+    }
     if let Some(p) = model.pairing {
-        let a = p.address();
-        let addr = format!(
-            "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
-            a[5], a[4], a[3], a[2], a[1], a[0]
-        );
-        centered(&s, 160, 79, c.dim, false, 12, &addr);
+        if let Some(device) = &model.selected {
+            let name = fit_name(&s, &device.display_name());
+            let x = (WIDTH as i32 - s.text_width(0, 13, &name) as i32 - 28) / 2;
+            symbol(&mut s, x + 10, 81, device.kind(), c.accent, c.bg);
+            label(&s, x + 28, 81, c.text, false, 13, &name);
+        }
         let (title, detail) = match p.phase() {
             1 => ("Connecting…", "Waiting for the device"),
             2 => ("Do the codes match?", ""),
@@ -214,7 +283,10 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                     _ => "Keyboard and mouse",
                 },
             ),
-            10 => ("Stereo headset available", "Switch system audio to this device?"),
+            10 => (
+                "Stereo headset available",
+                "Switch system audio to this device?",
+            ),
             11 => ("Bluetooth audio", "Stereo output · 48 kHz · SBC"),
             12 => ("Connecting audio…", "Checking the stereo connection"),
             8 => ("Disconnecting…", ""),
@@ -238,7 +310,13 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             if p.phase() == 8 || (yes && !matches!(p.phase(), 2 | 3 | 10)) {
                 continue;
             }
-            let x = if yes { 166 } else { 16 };
+            let x = if yes {
+                166
+            } else if matches!(p.phase(), 2 | 3 | 10) {
+                16
+            } else {
+                93
+            };
             let action = Some(Action::Answer(p, yes));
             let color = if model.pressed == action {
                 c.edge
@@ -270,7 +348,23 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         }
         return;
     }
-    label(&s, 16, 75, c.dim, true, 12, "Nearby devices");
+    label(
+        &s,
+        16,
+        75,
+        c.dim,
+        true,
+        12,
+        if model
+            .devices
+            .iter()
+            .any(|d| model.bonds.get(d.address).is_some())
+        {
+            "My devices"
+        } else {
+            "Nearby devices"
+        },
+    );
     if model.total > 4 {
         let text = format!(
             "{}-{} / {}",
@@ -293,7 +387,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             }
         }
     }
-    s.fill_rounded_rect_aa(12, 90, 296, 136, 10, c.card);
+    s.fill_rounded_rect_aa(12, 90, 296, win.height - 144, 10, c.card);
     if model.devices.is_empty() {
         let (title, details) = empty(model);
         // Discovery lens.
@@ -306,50 +400,48 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         centered(&s, 160, 164, c.text, true, 13, title);
         centered(&s, 160, 185, c.dim, false, 12, details);
     }
-    let row_mark = mark(c.accent);
     for (i, device) in model.devices.iter().enumerate() {
         let y = 107 + 34 * i as i32;
+        let saved = model.bonds.get(device.address);
         if i > 0 {
-            s.fill_rect(52, y - 17, 244, 1, c.edge);
+            s.fill_rect(54, y - 17, 240, 1, c.edge)
         }
-        let addr = device.address;
-        let mut name = fit_name(&s, &device.name);
-        if name.trim().is_empty() {
-            name = format!(
-                "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
-                addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]
-            );
+        let action = Some(Action::Pair(device.address));
+        let hovered = model.hover == action && model.status == Some(State::Ready);
+        if hovered {
+            s.fill_rounded_rect_aa(
+                15,
+                y - 16,
+                290,
+                32,
+                8,
+                if model.pressed == action {
+                    c.edge
+                } else {
+                    c.tint
+                },
+            )
         }
-        if model.hover == Some(Action::Pair(device.address)) {
-            s.fill_rounded_rect_aa(16, y - 16, 288, 32, 8, c.tint);
-        }
-        let kind = match (device.class_of_device >> 8) & 31 {
-            1 => "Computer",
-            2 => "Phone",
-            3 => "Network",
-            4 => "Audio",
-            5 => match (device.class_of_device >> 6) & 3 {
-                1 => "Keyboard",
-                2 => "Mouse",
-                _ => "Peripheral",
-            },
-            6 => "Imaging",
-            7 => "Wearable",
-            _ => "Device",
-        };
-        s.fill_circle_aa(33, y, 11, c.tint);
-        for (n, pixel) in row_mark.into_iter().enumerate() {
-            if pixel >> 24 != 0 {
-                s.put_pixel(25 + (n % 16) as i32, y - 8 + (n / 16) as i32, pixel);
-            }
-        }
-        label(&s, 52, y, c.text, false, 13, &name);
-        let kind = if model.status == Some(State::Ready) {
-            "Pair…"
+        let base = if hovered { c.card } else { c.tint };
+        s.fill_circle_aa(33, y, 14, base);
+        symbol(&mut s, 33, y, device.kind(), c.accent, base);
+        let name = fit_name(&s, &device.display_name());
+        label(&s, 56, y, c.text, false, 13, &name);
+        let state = if model.status != Some(State::Ready) {
+            "Nearby"
+        } else if saved.is_some() {
+            "Connect"
         } else {
-            kind
+            "Pair…"
         };
-        let width = s.text_width(0, 12, kind) as i32;
-        label(&s, 294 - width, y, c.dim, false, 12, kind);
+        label(
+            &s,
+            294 - s.text_width(0, 12, state) as i32,
+            y,
+            if hovered { c.accent } else { c.dim },
+            false,
+            12,
+            state,
+        );
     }
 }

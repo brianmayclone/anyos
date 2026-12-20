@@ -1,5 +1,5 @@
 //! USB Bluetooth HCI initialization and opt-in classic discovery.
-//! Controller SSP is session-only. L2CAP profiles still require ACL transport.
+//! Controller SSP and optional xHCI ACL profiles for Classic HID and A2DP.
 
 pub mod hci;
 pub mod l2cap;
@@ -90,3 +90,6 @@ pub(crate) fn add_discovered(dev: BtDevice) {
         list.push(dev);
     }
 }
+
+#[path = "../../../../drivers/usb/bluetooth/management.rs"]
+pub(crate) mod management;

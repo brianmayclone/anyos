@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-//! Explicit Classic discovery and session-only controller pairing.
+//! Explicit Classic discovery and encrypted per-user pairing.
 
 anyos_std::entry!(main);
 
@@ -9,6 +9,7 @@ anyos_std::entry!(main);
 mod tray;
 use tray::Popup;
 
+mod bonds;
 mod panel;
 use anyos_std::{
     process,
@@ -22,7 +23,7 @@ use libcompositor_client::{
 
 const ICON: u32 = 0x4254;
 const WIDTH: u32 = 320;
-const HEIGHT: u32 = 240;
+const HEIGHT: u32 = 280;
 // Borderless, fixed size, above normal windows, shadow, no title drag,
 // click-through outside the rounded panel.
 const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x40 | 0x100 | 0x800;
@@ -35,10 +36,13 @@ enum Action {
     Stop,
     Previous,
     Next,
+    Settings,
 }
 
 struct Monitor {
     pairing: Option<BluetoothPairing>,
+    bonds: bonds::List,
+    selected: Option<BluetoothDevice>,
     status: Option<State>,
     light: bool,
     first: usize,
@@ -54,6 +58,8 @@ impl Monitor {
     fn new() -> Self {
         Self {
             pairing: BluetoothPairing::current(),
+            bonds: bonds::List::new(sys::uptime_ms()),
+            selected: None,
             status: sys::bluetooth_status(),
             light: anyos_std::ui::window::get_theme() != 0,
             first: 0,
@@ -90,11 +96,27 @@ impl Monitor {
         }
     }
 
+    fn height(&self) -> u32 {
+        if self.pairing.is_some() || self.devices.is_empty() || self.status != Some(State::Ready) {
+            return HEIGHT;
+        }
+        HEIGHT - (4 - self.devices.len().min(4)) as u32 * 34
+    }
     fn hit(&self, x: u32, y: u32) -> Option<Action> {
+        if (12..308).contains(&x) && (self.height() - 44..self.height() - 8).contains(&y) {
+            return Some(Action::Settings);
+        }
         if let Some(p) = self.pairing {
             return match (x, y) {
-                (16..150, 184..218) if p.phase() != 8 => Some(Action::Answer(p, false)),
-                (166..304, 184..218) if matches!(p.phase(), 2 | 3 | 10) => Some(Action::Answer(p, true)),
+                (16..150, 184..218) if matches!(p.phase(), 2 | 3 | 10) => {
+                    Some(Action::Answer(p, false))
+                }
+                (93..227, 184..218) if !matches!(p.phase(), 2 | 3 | 8 | 10) => {
+                    Some(Action::Answer(p, false))
+                }
+                (166..304, 184..218) if matches!(p.phase(), 2 | 3 | 10) => {
+                    Some(Action::Answer(p, true))
+                }
                 _ => None,
             };
         }
@@ -127,11 +149,24 @@ impl Monitor {
             self.error = false;
             return false;
         }
-        let Some((total, devices)) = sys::bluetooth_devices(self.first) else {
+        let Some((found, devices)) = sys::bluetooth_devices(0) else {
             let changed = !self.error;
             self.error = true;
             return changed;
         };
+        let mut all = self.bonds.devices();
+        for d in devices.into_iter().chain(
+            (4..found)
+                .step_by(4)
+                .filter_map(sys::bluetooth_devices)
+                .flat_map(|(_, page)| page),
+        ) {
+            if self.bonds.get(d.address).is_none() {
+                all.push(d)
+            }
+        }
+        let total = all.len();
+        let devices = all.into_iter().skip(self.first).take(4).collect::<Vec<_>>();
         if self.first > 0 && self.first >= total {
             self.first = 0;
             return self.rows();
@@ -146,8 +181,28 @@ impl Monitor {
 
     fn activate(&mut self, action: Action) {
         match action {
-            Action::Pair(addr) => self.error = !BluetoothPairing::begin(addr),
-            Action::Answer(p, yes) => self.error = !p.answer(yes),
+            Action::Settings => {
+                process::launch_app_quiet_args(
+                    "/Applications/Settings.app",
+                    "settings --bluetooth",
+                );
+            }
+            Action::Pair(addr) => {
+                if self.bonds.get(addr).is_some() {
+                    self.error = !self.bonds.edit(1, addr)
+                } else {
+                    self.error = !BluetoothPairing::begin(addr)
+                }
+                if !self.error {
+                    self.selected = self.devices.iter().find(|d| d.address == addr).cloned()
+                }
+            }
+            Action::Answer(p, yes) => {
+                if !yes && self.bonds.get(p.address()).is_some_and(|e| e.automatic) {
+                    self.bonds.edit(2, p.address());
+                }
+                self.error = !p.answer(yes)
+            }
             Action::Search | Action::Stop => {
                 self.error = !sys::bluetooth_inquiry(action == Action::Stop);
                 if !self.error {
@@ -185,7 +240,8 @@ fn main() {
                     model.pressed = None;
                     model.hover = None;
                     model.first = 0;
-                    popup = Popup::open(&client, WIDTH, HEIGHT, FLAGS);
+                    model.rows();
+                    popup = Popup::open(&client, WIDTH, model.height(), FLAGS);
                     dirty = true;
                 }
                 continue;
@@ -236,13 +292,51 @@ fn main() {
         let poll_ms = if popup.is_some() { 250 } else { 1000 };
         if dirty || now.wrapping_sub(last_update) >= poll_ms {
             last_update = now;
+            let idle =
+                popup.is_none() && model.status == Some(State::Ready) && model.pairing.is_none();
+            if model.bonds.tick(now, idle) {
+                model.bonds.publish(model.pairing);
+                dirty = true;
+            }
+            if let Some((action, address)) = sys::BluetoothSaved::take_request() {
+                if let Some(p) = model
+                    .pairing
+                    .filter(|p| p.address() == address && matches!(action, 2 | 6))
+                {
+                    p.answer(false);
+                }
+                model.error = !model.bonds.edit(action, address);
+                model.bonds.publish(model.pairing);
+                dirty = true;
+            }
             let pairing = BluetoothPairing::current();
             if model.pairing != pairing {
                 model.pressed = None;
                 model.hover = None;
                 model.error =
                     pairing.is_none() && model.pairing.is_some_and(|p| matches!(p.phase(), 1..=5));
+                if let Some(p) = pairing {
+                    if model
+                        .selected
+                        .as_ref()
+                        .is_none_or(|d| d.address != p.address())
+                    {
+                        model.selected = model.bonds.get(p.address()).map(|b| b.device.clone());
+                    }
+                    if matches!(p.phase(), 9 | 10)
+                        && model.pairing.is_none_or(|prev| {
+                            !matches!(prev.phase(), 9..=12) || prev.phase() == 12
+                        })
+                    {
+                        if let Some(ref d) = model.selected {
+                            model.bonds.remember(d);
+                        }
+                    }
+                } else {
+                    model.selected = None
+                }
                 model.pairing = pairing;
+                model.bonds.publish(pairing);
                 dirty = true;
             }
             let status = sys::bluetooth_status();
@@ -257,6 +351,18 @@ fn main() {
             if popup.is_some() || !model.available() {
                 dirty |= model.rows();
             }
+        }
+        if dirty
+            && popup
+                .as_ref()
+                .is_some_and(|win| win.height != model.height())
+        {
+            model.hover = None;
+            model.pressed = None;
+            if let Some(win) = popup.take() {
+                client.destroy_window(&win)
+            }
+            popup = Popup::open(&client, WIDTH, model.height(), FLAGS);
         }
         if let Some(win) = popup.as_ref().filter(|_| dirty) {
             panel::draw(win, &model);

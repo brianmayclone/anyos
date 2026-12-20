@@ -22,6 +22,7 @@ mod page_dock;
 mod page_general;
 mod page_keyboard;
 mod page_mouse;
+mod page_bluetooth;
 mod page_network;
 mod page_power;
 mod page_profile;
@@ -54,6 +55,7 @@ struct AppState {
     sidebar_panel_id: u32,
     win_id: u32,
     title_label_id: u32,
+    bluetooth_watch: Option<page_bluetooth::Watch>,
     media_watch: Option<page_devices::MediaWatch>,
     mixer_watch: Option<page_sound::MixerWatch>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
@@ -92,6 +94,7 @@ fn main() {
         "--power" => BuiltinId::Power,
         "--devices" => BuiltinId::Devices,
         "--rdp" => BuiltinId::Rdp,
+        "--bluetooth" => BuiltinId::Bluetooth,
         "--network" => BuiltinId::Network,
         _ => BuiltinId::Dashboard,
     };
@@ -222,6 +225,7 @@ fn main() {
             sidebar_panel_id: sidebar_panel.id(),
             win_id: win.id(),
             title_label_id: title_lbl.id(),
+            bluetooth_watch: None,
             media_watch: None,
             mixer_watch: None,
             rdp_watch: None,
@@ -280,6 +284,7 @@ fn main() {
 }
 
 fn quit() {
+    app().bluetooth_watch = None;
     app().media_watch = None;
     app().mixer_watch = None;
     app().rdp_watch = None;
@@ -355,6 +360,7 @@ fn switch_page(idx: usize) {
     }
 
     let old_idx = s.active_idx;
+    s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
     s.rdp_watch = None;
@@ -377,7 +383,7 @@ fn switch_page(idx: usize) {
     if s.pages[old_idx].panel_id != 0 {
         let old_panel = ui::Control::from_id(s.pages[old_idx].panel_id);
         // Re-read hardware, network and usage data on each visit.
-        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Network | BuiltinId::Sound | BuiltinId::Rdp) {
+        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Bluetooth | BuiltinId::Network | BuiltinId::Sound | BuiltinId::Rdp) {
             old_panel.remove();
             s.pages[old_idx].panel_id = 0;
         } else {
@@ -414,6 +420,7 @@ fn build_page(idx: usize) {
         BuiltinId::Devices => page_devices::build(scroll, &mut s.media_watch),
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
+        BuiltinId::Bluetooth => page_bluetooth::build(scroll, &mut s.bluetooth_watch),
         BuiltinId::Network => page_network::build(scroll),
         BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
@@ -472,6 +479,7 @@ pub(crate) fn refresh_after_language_change() {
 pub(crate) fn invalidate_all_pages() {
     page_display_multimon::rollback_pending();
     let s = app();
+    s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
     s.rdp_watch = None;

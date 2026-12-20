@@ -299,12 +299,141 @@ pub fn bluetooth_devices(first: usize) -> Option<(usize, alloc::vec::Vec<Bluetoo
     Some((total, devices))
 }
 
-/// Temporary Classic Bluetooth pairing. Only the initiating task can read
+impl BluetoothDevice {
+    pub fn kind(&self) -> &'static str {
+        match (self.class_of_device >> 8) & 31 {
+            1 => "Computer",
+            2 => "Phone",
+            3 => "Network",
+            4 => match (self.class_of_device >> 2) & 63 {
+                5 => "Speaker",
+                6 => "Headphones",
+                _ => "Headset",
+            },
+            5 => match (self.class_of_device >> 6) & 3 {
+                1 => "Keyboard",
+                2 => "Mouse",
+                3 => "Keyboard and mouse",
+                _ => "Peripheral",
+            },
+            6 => "Imaging",
+            7 => "Wearable",
+            _ => "Bluetooth device",
+        }
+    }
+
+    pub fn display_name(&self) -> alloc::string::String {
+        let clean: alloc::string::String = self
+            .name
+            .chars()
+            .filter(|c| {
+                !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+            .take(64)
+            .collect();
+        let name = clean.trim();
+        if name.is_empty()
+            || (name.len() == 17
+                && name.bytes().enumerate().all(|(i, b)| {
+                    if i % 3 == 2 {
+                        matches!(b, b':' | b'-')
+                    } else {
+                        b.is_ascii_hexdigit()
+                    }
+                }))
+        {
+            self.kind().into()
+        } else {
+            name.into()
+        }
+    }
+}
+
+/// Non-secret inventory exchanged by the tray and Settings for this login.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BluetoothSaved {
+    pub device: BluetoothDevice,
+    pub automatic: bool,
+    pub trusted: bool,
+    pub favorite: bool,
+    pub phase: u8,
+}
+
+impl BluetoothSaved {
+    pub fn entries() -> Option<alloc::vec::Vec<Self>> {
+        let mut rows = [0; 640];
+        if syscall3(SYS_DEVIOCTL, 9, 0x70c, rows.as_mut_ptr() as u64) != 0 {
+            return None;
+        }
+        Some(
+            rows.chunks_exact(80)
+                .filter(|r| r[6] & 1 != 0)
+                .map(|r| Self {
+                    device: BluetoothDevice {
+                        address: r[..6].try_into().unwrap(),
+                        class_of_device: u32::from_le_bytes(r[8..12].try_into().unwrap()),
+                        rssi: 0,
+                        name: alloc::string::String::from_utf8_lossy(
+                            &r[12..12 + r[12..].iter().position(|&b| b == 0).unwrap_or(68)],
+                        )
+                        .into_owned(),
+                    },
+                    automatic: r[6] & 2 != 0,
+                    trusted: r[6] & 4 != 0,
+                    favorite: r[6] & 8 != 0,
+                    phase: r[7],
+                })
+                .collect(),
+        )
+    }
+
+    pub fn publish(entries: &[Self]) -> bool {
+        let mut rows = [0; 640];
+        for (r, entry) in rows.chunks_exact_mut(80).zip(entries) {
+            let d = &entry.device;
+            r[..6].copy_from_slice(&d.address);
+            r[6] = 1
+                | (entry.automatic as u8) << 1
+                | (entry.trusted as u8) << 2
+                | (entry.favorite as u8) << 3;
+            r[7] = entry.phase;
+            r[8..12].copy_from_slice(&d.class_of_device.to_le_bytes());
+            let mut n = d.name.len().min(68);
+            while !d.name.is_char_boundary(n) {
+                n -= 1
+            }
+            r[12..12 + n].copy_from_slice(&d.name.as_bytes()[..n]);
+        }
+        syscall3(SYS_DEVIOCTL, 9, 0x70b, rows.as_ptr() as u64) == 0
+    }
+
+    pub fn request(&self, action: u8) -> bool {
+        let mut msg = [0u8; 7];
+        msg[0] = action;
+        msg[1..].copy_from_slice(&self.device.address);
+        syscall3(SYS_DEVIOCTL, 9, 0x70d, msg.as_ptr() as u64) == 0
+    }
+    pub fn take_request() -> Option<(u8, [u8; 6])> {
+        let mut msg = [0u8; 7];
+        (syscall3(SYS_DEVIOCTL, 9, 0x70e, msg.as_mut_ptr() as u64) == 0)
+            .then(|| (msg[0], msg[1..].try_into().unwrap()))
+    }
+}
+
+/// Classic Bluetooth pairing. Only the initiating task can read
 /// the controller prompt. Preserve the full snapshot when answering it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BluetoothPairing([u8; 12]);
 
 impl BluetoothPairing {
+    /// Restricted to the desktop Bluetooth agent. Pass these opaque records
+    /// only to the per-user keyring and clear them after use.
+    pub fn save_bond(record: &mut [u8; 30]) -> bool {
+        syscall3(SYS_DEVIOCTL, 9, 0x709, record.as_mut_ptr() as u64) == 0
+    }
+    pub fn reconnect(record: &[u8; 30]) -> bool {
+        syscall3(SYS_DEVIOCTL, 9, 0x70a, record.as_ptr() as u64) == 0
+    }
     pub fn begin(address: [u8; 6]) -> bool {
         let mut msg = [0u8; 12];
         msg[1..7].copy_from_slice(&address);

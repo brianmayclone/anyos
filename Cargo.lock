@@ -593,6 +593,7 @@ dependencies = [
  "dynlink",
  "libcompositor_client",
  "libfont_client",
+ "libkeyring",
  "librender_client",
 ]
 

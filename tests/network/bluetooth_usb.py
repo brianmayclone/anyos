@@ -39,10 +39,10 @@ PAIR = [
      bytes.fromhex("0f 04 00 01 05 04 03 0b 00 01 00") + PEER + bytes([1, 0])),
     (bytes([17, 4, 2, 1, 0]), bytes.fromhex("0f 04 00 01 11 04 17 06") + PEER),
     (bytes([12, 4, 6]) + PEER, bytes([14, 10, 1, 12, 4, 0]) + PEER + bytes([49, 6]) + PEER),
-    (bytes([43, 4, 9]) + PEER + bytes([1, 0, 1]), bytes([14, 10, 1, 43, 4, 0]) + PEER +
+    (bytes([43, 4, 9]) + PEER + bytes([1, 0, 5]), bytes([14, 10, 1, 43, 4, 0]) + PEER +
      bytes([50, 9]) + PEER + bytes([1, 0, 1, 51, 10]) + PEER + struct.pack("<I", 123456)),
     (bytes([44, 4, 6]) + PEER, bytes([14, 10, 1, 44, 4, 0]) + PEER +
-     bytes([54, 7, 0]) + PEER + bytes([24, 23]) + PEER + bytes(16) + bytes([8, 6, 3, 0, 1, 0])),
+     bytes([54, 7, 0]) + PEER + bytes([24, 23]) + PEER + bytes(range(16)) + bytes([8, 6, 3, 0, 1, 0])),
     (bytes([19, 4, 3, 1, 0, 1]), bytes([15, 4, 0, 1, 19, 4, 8, 4, 0, 1, 0, 2])),
 ]
 KEY_SIZE = (bytes([8, 20, 2, 1, 0]), bytes([14, 7, 1, 8, 20, 0, 1, 0, 16]))
@@ -52,6 +52,7 @@ ADDRESS = "06:05:04:03:02:01"
 
 class Adapter:
     def __init__(self, conn, timeout, hid, audio):
+        self.restart = None
         self.audio = audio
         self.sbc = bytearray()
         self.next_rtp = None
@@ -89,7 +90,7 @@ class Adapter:
     def control(self, payload, ident):
         ep, request, request_type, _, value, index, length = CONTROL.unpack_from(payload)
         data = payload[CONTROL.size:]
-        print("control", hex(request_type), request, hex(value), length, data.hex(), flush=True)
+        print("control", hex(request_type), request, hex(value), length, data[:3].hex(), flush=True)
         status, response = 0, b""
         if request_type == 0x80 and request == 6:
             desc = {0x100: DEVICE, 0x200: CONFIG}.get(value)
@@ -102,12 +103,26 @@ class Adapter:
                 raise AssertionError("invalid HCI OUT request")
             self.commands.append(data)
             expected = [RESET, READ_ADDR] + ([INQUIRY, CANCEL] + [cmd for cmd, _ in PAIR] if self.expect_search else [])
+            pairs = dict(PAIR)
             if self.hid or self.audio:
                 expected.append(KEY_SIZE[0])
+            elif self.expect_search:
+                old = PAIR[5][0]
+                expected[9] = old[:-1] + b"\x01"
+                pairs[expected[9]] = pairs.pop(old)
             if self.audio:
                 expected.append(BUFFER_SIZE)
+            if self.restart:
+                key_reply = bytes([11, 4, 22]) + PEER + bytes(range(16))
+                pairs[key_reply] = bytes([14, 10, 1, 11, 4, 0]) + PEER + bytes([6, 3, 0, 1, 0])
+                disconnect = bytes([6, 4, 3, 1, 0, 19])
+                pairs[disconnect] = bytes([15, 4, 0, 1, 6, 4, 5, 4, 0, 1, 0, 19])
+                expected = [RESET, READ_ADDR]
+                if self.restart != "manual":
+                    expected += [cmd for cmd, _ in PAIR[:4]]
+                    expected += [key_reply, PAIR[-1][0], KEY_SIZE[0], disconnect, RESET, READ_ADDR]
             if self.commands != expected[:len(self.commands)]:
-                raise AssertionError(f"unexpected HCI command sequence {self.commands}")
+                raise AssertionError(f"unexpected HCI command {data[:3].hex()} at {len(self.commands)}")
             if not self.timeout:
                 if data == RESET:
                     self.pending.append(bytes.fromhex("0e 04 01 03 0c 00"))
@@ -118,6 +133,8 @@ class Adapter:
                                                        (b"Lab Phone", 2)], 1):
                         event = bytearray(257)
                         event[:17] = bytes([0x2F, 255, 1, num, 2, 3, 4, 5, 6, 0, 0, 0, kind, 0, 0, 0, 204])
+                        if num == 1:
+                            event[11] = 0x40
                         if self.hid and num == 2:
                             event[11:13] = bytes([0xc0, 5])
                             name = b"Desk Combo"
@@ -128,8 +145,8 @@ class Adapter:
                     self.pending.extend([bytes.fromhex("0e 0b 01 05 10 00 a0 02"), bytes.fromhex("00 04 00 00 00")])
                 elif data == KEY_SIZE[0]:
                     self.pending.extend([KEY_SIZE[1][:8], KEY_SIZE[1][8:]])
-                elif data in dict(PAIR):
-                    events = dict(PAIR)[data]
+                elif data in pairs:
+                    events = pairs[data]
                     self.pending.extend(events[i:i+8] for i in range(0, len(events), 8))
                 elif data == CANCEL:
                     self.pending.append(bytes.fromhex("0e 04 01 02 04 00"))
@@ -317,7 +334,7 @@ def click(path, x, y):
             move(540, 370)
 
 
-def exercise_tray(guest, adapter, qmp):
+def tray_icon(guest):
     guest.screenshot("tray")
     screen = screenshot(guest)
     # Locate the Bluetooth symbol's vertical stroke, independent of the order
@@ -331,7 +348,12 @@ def exercise_tray(guest, adapter, qmp):
              and not stroke(x+3, 11) and not stroke(x-3, 11)]
     if len(icons) != 1:
         raise AssertionError(f"expected one Bluetooth icon, found {icons}")
-    click(qmp, icons[0], 12)
+    return icons[0]
+
+
+def exercise_tray(guest, adapter, qmp):
+    icon = tray_icon(guest)
+    click(qmp, icon, 12)
     guest.screenshot("panel")
     if pixel(screenshot(guest), 839, 68) not in (bytes.fromhex("292a2e"), bytes.fromhex("f4f4f7")):
         raise AssertionError("Bluetooth status panel did not open")
@@ -424,15 +446,36 @@ def exercise_tray(guest, adapter, qmp):
                 raise TimeoutError("Bluetooth Escape did not dismiss the panel")
             adapter.pump()
         guest.screenshot("hid-escape")
+        click(qmp, icon, 12)
+        time.sleep(0.5)
+        click(qmp, 901, 282)
+        time.sleep(2)
+        guest.screenshot("settings")
+        if adapter.manage:
+            click(qmp, 910, 435)
+            time.sleep(2.5)
+            guest.screenshot("favorite")
+            if pixel(screenshot(guest), 905, 435)[1] < 160:
+                raise AssertionError("Settings did not enable favorite")
+        guest.key("esc")
+        time.sleep(0.5)
         print("verified HID boot channels and dismissed panel via Bluetooth Escape", flush=True)
     print("verified Bluetooth tray discovery and cancellation", flush=True)
 
 
 
-def run(args, work, fail):
-    name = "timeout" if fail else "ready"
+def run(args, work, fail, restart=None):
+    name = restart or ("timeout" if fail else "ready")
     with args.image.open("rb") as image:
         disk_format = "qcow2" if image.read(4) == b"QFI\xfb" else "raw"
+    snapshot = "on"
+    if args.bonds and not fail:
+        private = work / "bonds.qcow2"
+        if not restart:
+            subprocess.run(["qemu-img", "create", "-f", "qcow2", "-F", disk_format,
+                            "-b", str(args.image.resolve()), str(private)], check=True)
+        args.image = private
+        snapshot, disk_format = "off", "qcow2"
     serial = args.logs / f"{name}.serial"
     sock = work / f"{name}.sock"
     with socket.socket(socket.AF_UNIX) as listener, (args.logs / f"{name}.log").open("w") as log:
@@ -442,7 +485,7 @@ def run(args, work, fail):
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "1024",
                "-nic", "none", "-display", "none", "-serial", f"file:{serial}",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"id=disk0,if=none,snapshot=on,format={disk_format},file={args.image}",
+               "-drive", f"id=disk0,if=none,snapshot={snapshot},format={disk_format},file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=disk0,bus=ahci0.0",
                "-device", ("qemu-xhci,id=bt" if args.xhci else "piix3-usb-uhci,id=bt"),
                "-chardev", f"socket,id=adapter,path={sock}",
@@ -463,6 +506,48 @@ def run(args, work, fail):
                     session = pool.submit(login, proc, control, serial)
                 conn.settimeout(0.05)
                 adapter = Adapter(conn, fail, args.xhci and not args.audio, args.audio)
+                adapter.manage = args.bonds
+                adapter.restart = restart
+                if restart:
+                    deadline = time.monotonic() + 80
+                    while not session.done() or (restart == "auto" and (adapter.sent < 7 or adapter.acl)):
+                        adapter.pump()
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("saved pairing did not reconnect")
+                    guest = session.result()
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline:
+                        adapter.pump()
+                    click(qmp, tray_icon(guest), 12)
+                    time.sleep(.6)
+                    guest.screenshot("bond")
+                    if restart == "auto":
+                        click(qmp, 851, 229)
+                        deadline = time.monotonic() + 9
+                        while len(adapter.commands) < 12:
+                            adapter.pump()
+                            if time.monotonic() > deadline:
+                                raise TimeoutError("manual disconnect did not reset controller")
+                        time.sleep(2)
+                        guest.screenshot("disconnected")
+                    else:
+                        click(qmp, 901, 181)
+                        time.sleep(2)
+                        guest.screenshot("settings")
+                        view = screenshot(guest)
+                        r, g, _ = pixel(view, 905, 435)
+                        if g-r < 80 or pixel(view, 923, 484)[1] > 170:
+                            raise AssertionError("favorite or manual disconnect did not persist")
+                        click(qmp, 864, 532)
+                        time.sleep(.4)
+                        guest.screenshot("confirm")
+                        click(qmp, 864, 532)
+                        time.sleep(2.5)
+                        guest.screenshot("forgotten")
+                        if pixel(screenshot(guest), 905, 435) == pixel(view, 905, 435):
+                            raise AssertionError("Settings did not remove the device")
+                    print(restart, "restart passed", flush=True)
+                    return
                 sent_disconnect = False
                 previous = 0
                 deadline = time.monotonic() + (90 if args.query else 40)
@@ -518,14 +603,23 @@ def main():
     parser.add_argument("--logs", type=Path, default=Path("build/test-bluetooth"))
     parser.add_argument("--xhci", action="store_true", help="attach to a modern xHCI controller")
     parser.add_argument("--audio", action="store_true", help="test A2DP with a half-second 48 kHz stereo /System/bt.wav")
+    parser.add_argument("--bonds", action="store_true", help="reboot private overlay to verify reconnection and manual disconnect")
     args = parser.parse_args()
+    if args.audio and args.bonds:
+        parser.error("--bonds requires the keyboard fixture")
+    args.xhci |= args.bonds
+    args.tray |= args.bonds
     args.xhci |= args.audio
     args.tray |= args.audio
     args.query |= args.tray
     args.logs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="anyos-hci-") as work:
-        for fail in (False, True):
-            run(args, Path(work), fail)
+        if args.bonds:
+            for stage in (None, "auto", "manual"):
+                run(args, Path(work), False, stage)
+        else:
+            for fail in (False, True):
+                run(args, Path(work), fail)
 
 
 if __name__ == "__main__":

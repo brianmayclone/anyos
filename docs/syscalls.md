@@ -401,13 +401,29 @@ this interface. Unsupported commands or scalar arguments return `-EINVAL`.
 | `0x0701` | 0 | Request classic inquiry. Returns 0 when accepted or `-EBUSY` |
 | `0x0702` | 0 | Cancel active inquiry. Returns 0 when accepted or `-EBUSY` |
 | `0x0703` | 64-bit pointer to 1,040 writable bytes | Fetch up to four entries. Returns the current total (0–256) or `-EFAULT` |
+| `0x0704` | 12 bytes | Initiate pairing with a discovered peer |
+| `0x0705` | 12 writable bytes | Read the caller's current pairing snapshot |
+| `0x0706…0x0708` | Exact 12-byte snapshot | Accept, reject or disconnect |
+| `0x0709…0x070A` | Opaque 30-byte bond | Save to keyring or restore, restricted to btmon |
+| `0x070B…0x070C` | 640-byte inventory | Publish from btmon or read from Settings |
+| `0x070D…0x070E` | 7-byte management request | Send from Settings or consume in btmon |
 
 For `0x0703`, put the zero-based start index in the first little-endian
 u32 before calling. The kernel overwrites the buffer with four zero-padded
 260-byte rows. Each row has six address bytes in HCI order, one signed RSSI
 byte (0 when unavailable), one byte of name length, the little-endian u32
 class of device and 248 bytes for the name. Discovery results describe
-nearby devices only. Pairing and ACL connections are unavailable.
+nearby devices only. The pairing snapshot includes a phase byte, six HCI
+address bytes, one profile byte and a little-endian u32 comparison value.
+Only the initiating thread may read it and respond. An audio offer requires
+a separate acceptance before routing playback.
+
+For bond management, use `BluetoothPairing` and `BluetoothSaved` in the
+standard library. The kernel checks the application identity and `CAP_SYSTEM`
+in addition to device permissions. Settings can request connection,
+disconnection, automatic connection, favorites and removal for the same
+UID. Its inventory contains only public device metadata and connection
+preferences. The desktop agent retains ownership of the encrypted records.
 
 ## DLL System
 

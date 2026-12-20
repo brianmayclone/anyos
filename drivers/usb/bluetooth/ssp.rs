@@ -1,5 +1,5 @@
 //! BR/EDR Secure Simple Pairing via the controller. One user-selected
-//! peer, one outstanding HCI command, no persistent link keys.
+//! peer and one outstanding HCI command. Only the owner can save a verified bond.
 use super::BdAddr;
 pub mod acl;
 pub mod avdtp;
@@ -24,7 +24,11 @@ pub struct Session {
     phase: Phase,
     handle: Option<u16>,
     since: u32,
-    queued: [u8; 16],
+    queued: [u8; 25],
+    pub bonding: bool,
+    stored: bool,
+    trusted: bool,
+    material: [u8; 16],
     len: usize,
     sent: u16,
     remote_io: Option<u8>,
@@ -45,7 +49,11 @@ impl Session {
             phase: Phase::Connecting,
             handle: None,
             since: now,
-            queued: [0; 16],
+            queued: [0; 25],
+            bonding: false,
+            stored: false,
+            trusted: false,
+            material: [0; 16],
             len: 0,
             sent: 0,
             remote_io: None,
@@ -58,6 +66,45 @@ impl Session {
         };
         s.queue(0x0c56, &[1]); // Write Simple Pairing Mode
         s
+    }
+    pub fn owner(&self) -> u32 {
+        self.owner
+    }
+    pub fn restore(&mut self, kind: u8, trusted: bool, key: &[u8]) -> bool {
+        if self.phase != Phase::Connecting
+            || key.len() != 16
+            || key == [0; 16]
+            || !(1..=4).contains(&kind)
+            || (kind & 1 != 0 && !trusted)
+        {
+            return false;
+        }
+        self.input_kind = kind;
+        self.material.copy_from_slice(key);
+        self.stored = true;
+        self.trusted = trusted;
+        self.bonding = true;
+        true
+    }
+    pub fn export(&self, owner: u32, local: BdAddr, out: &mut [u8]) -> bool {
+        if owner != self.owner
+            || !self.bonding
+            || self.phase != Phase::Encrypted
+            || !self.authenticated
+            || !self.approved
+            || !self.key
+            || self.material == [0; 16]
+            || out.len() != 30
+            || !(1..=4).contains(&self.input_kind)
+        {
+            return false;
+        }
+        out[..6].copy_from_slice(&local.0);
+        out[6..12].copy_from_slice(&self.peer.0);
+        out[12] = self.input_kind;
+        out[13] = self.trusted as u8;
+        out[14..].copy_from_slice(&self.material);
+        true
     }
     fn queue(&mut self, opcode: u16, data: &[u8]) {
         self.queued[..2].copy_from_slice(&opcode.to_le_bytes());
@@ -160,7 +207,7 @@ impl Session {
         self.sent = 0;
         if complete != (!matches!(op, 0x0405 | 0x0411 | 0x0413 | 0x0406))
             || p.get(if complete { 3 } else { 0 }) != Some(&0)
-            || (matches!(op, 0x040c | 0x042b | 0x042c | 0x042d)
+            || (matches!(op, 0x040b | 0x040c | 0x042b | 0x042c | 0x042d)
                 && p.get(4..) != Some(&self.peer.0[..]))
         {
             if op == 0x0406 {
@@ -201,6 +248,13 @@ impl Session {
                 }
                 self.phase = Phase::Encrypted;
                 self.link = Some(acl::Link::new(self.handle.unwrap(), self.input_kind, now));
+            }
+            0x040b if self.stored && self.phase == Phase::Connecting => {
+                self.queued.fill(0);
+                self.paired = true;
+                self.approved = true;
+                self.key = true;
+                self.encrypt();
             }
             0x042d => self.close(now),
             _ => {}
@@ -292,8 +346,17 @@ impl Session {
             return;
         }
         match evt {
-            0x17 if p.len() == 6 => self.reply(0x040c, &[]), // no stored link key
-            0x31 if p.len() == 6 => self.reply(0x042b, &[1, 0, 1]), // DisplayYesNo, no OOB, MITM requested
+            0x17 if p.len() == 6 && self.stored && self.phase == Phase::Connecting && !self.key => {
+                let mut args = [0; 22];
+                args[..6].copy_from_slice(&peer);
+                args[6..].copy_from_slice(&self.material);
+                self.queue(0x040b, &args);
+                wipe(&mut args);
+            }
+            // Stale credentials must fail closed instead of silently re-pairing.
+            0x17 | 0x18 | 0x31..=0x36 | 0x3b if self.stored => self.close(now),
+            0x17 if p.len() == 6 => self.reply(0x040c, &[]),
+            0x31 if p.len() == 6 => self.reply(0x042b, &[1, 0, if self.bonding { 5 } else { 1 }]), // DisplayYesNo, no OOB, MITM requested
             0x32 if p.len() == 9 && p[6] <= 3 && self.remote_io.is_none() => {
                 self.remote_io = Some(p[6])
             }
@@ -318,7 +381,7 @@ impl Session {
                 self.since = now;
             }
             0x18 if p.len() == 23 => {
-                // Accept only SSP combination keys. Never retain or log the 16 key bytes.
+                // Keep SSP combination keys only for an explicitly bondable session.
                 self.key = matches!(p[22], 5 | 8)
                     || (self.allow_unverified
                         && self.remote_io.is_some_and(|io| matches!(io, 0 | 3))
@@ -327,10 +390,26 @@ impl Session {
                     self.close(now);
                     return;
                 }
+                if self.bonding {
+                    self.material.copy_from_slice(&p[6..22]);
+                    self.trusted = matches!(p[22], 5 | 8);
+                }
                 self.encrypt();
             }
             0x16 | 0x34 | 0x35 => self.close(now), // no legacy PIN, OOB or host passkey entry
             _ => {}
         }
+    }
+}
+
+fn wipe(data: &mut [u8]) {
+    for b in data {
+        unsafe { core::ptr::write_volatile(b, 0) }
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        wipe(&mut self.material);
+        wipe(&mut self.queued);
     }
 }

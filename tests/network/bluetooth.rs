@@ -405,3 +405,45 @@ fn avdtp_requires_consent_before_streaming_and_tracks_credits() {
     assert!(!l.expired(2015, 1000));
     assert_eq!(l.media(2016), Some((1, 129)));
 }
+
+#[test]
+fn reconnect_uses_only_the_saved_peer_and_requires_fresh_controller_authentication() {
+    use hci::ssp::Session;
+    let local = BdAddr([1, 2, 3, 4, 5, 6]);
+    let remote = BdAddr([2, 2, 3, 4, 5, 6]);
+    let mut s = Session::new(73, remote, 0, false);
+    assert!(!s.restore(1, false, &[1; 16])); // no keyboard downgrade
+    assert!(!s.restore(1, true, &[0; 16]));
+    assert!(s.restore(1, true, &[7; 16]));
+    let mut out = [0u8; 30];
+    assert!(!s.export(73, local, &mut out));
+    assert_eq!(s.command().unwrap(), [86, 12, 1, 1]);
+    s.response(0x0c56, true, &[1, 86, 12, 0], 1);
+    s.command().unwrap();
+    s.response(0x0c01, true, &[1, 1, 12, 0], 2);
+    s.command().unwrap();
+    s.response(0x0405, false, &[0, 1, 5, 4], 3);
+    s.event(3, &[0, 1, 0, 2, 2, 3, 4, 5, 6, 1, 0], 4);
+    s.command().unwrap();
+    s.response(0x0411, false, &[0, 1, 17, 4], 5);
+    s.event(0x17, &[9; 6], 6);
+    assert!(s.command().is_none());
+    s.event(0x17, &remote.0, 7);
+    let response = s.command().unwrap();
+    assert_eq!(response[..3], [11, 4, 22]);
+    assert!(response[3..9] == remote.0 && response[9..] == [7; 16]);
+    s.response(0x040b, true, &[1, 11, 4, 0, 2, 2, 3, 4, 5, 6], 8);
+    assert!(s.command().is_none());
+    s.event(6, &[0, 1, 0], 9);
+    assert_eq!(s.command().unwrap(), [19, 4, 3, 1, 0, 1]);
+    s.response(0x0413, false, &[0, 1, 19, 4], 10);
+    s.event(8, &[0, 1, 0, 2], 11);
+    assert_eq!(s.command().unwrap(), [8, 20, 2, 1, 0]);
+    assert!(!s.export(73, local, &mut out));
+    s.response(0x1408, true, &[1, 8, 20, 0, 1, 0, 16], 12);
+    assert!(!s.export(74, local, &mut out));
+    assert!(s.export(73, local, &mut out));
+    assert!(out[..6] == local.0 && out[6..12] == remote.0 && out[14..] == [7; 16]);
+    s.close(13);
+    assert!(!s.export(73, local, &mut out));
+}

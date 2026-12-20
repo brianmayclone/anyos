@@ -137,7 +137,9 @@ impl Controller {
             if self.used >= 2 && self.used == 2 + self.event[1] as usize {
                 let len = self.used;
                 self.used = 0;
-                self.dispatch(len, now)?;
+                let result = self.dispatch(len, now);
+                if self.event[0]==0x18 {self.event[..len].fill(0)}
+                result?;
             }
         }
         Ok(())

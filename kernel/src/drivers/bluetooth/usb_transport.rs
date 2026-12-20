@@ -52,7 +52,7 @@ pub(super) fn inquiry(cancel: bool) -> bool {
 
 /// Only the initiating device-capable task can view or answer its prompt.
 /// A reply must identify the exact peer, phase and displayed passkey.
-pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
+pub fn pairing(owner: u32, op: u32, msg: [u8; 12], manager: bool) -> Option<[u8; 12]> {
     let now = get_ticks();
     let mut slot = ADAPTER.lock();
     let a = slot.as_mut()?;
@@ -66,6 +66,8 @@ pub fn pairing(owner: u32, op: u32, msg: [u8; 12]) -> Option<[u8; 12]> {
         if !hci.pair(owner, peer, now, allow) {
             return None;
         }
+        hci.session.as_mut()?.bonding =
+            manager && a.host == ControllerType::Xhci && matches!((class >> 8) & 31, 4 | 5);
         if a.host == ControllerType::Xhci && (class >> 8) & 31 == 4 {
             hci.session.as_mut()?.input_kind = super::hci::ssp::acl::AUDIO;
         } else if a.host == ControllerType::Xhci && (class >> 8) & 31 == 5 {
@@ -173,7 +175,61 @@ pub fn disconnect(dev: &UsbDevice) {
     }
 }
 
+pub fn bond(owner: u32, restore: bool, record: &mut [u8]) -> bool {
+    let mut slot = ADAPTER.lock();
+    let Some(a) = slot.as_mut().filter(|a| a.host == ControllerType::Xhci) else {
+        return false;
+    };
+    let Some(local) = a.hci.addr else {
+        return false;
+    };
+    if record.len() != 30 {
+        return false;
+    }
+    if !restore {
+        return a
+            .hci
+            .session
+            .as_ref()
+            .is_some_and(|s| s.export(owner, local, record));
+    }
+    if record[..6] != local.0 || record[13] > 1 {
+        return false;
+    }
+    let peer = BdAddr(record[6..12].try_into().unwrap());
+    if !a.hci.pair(owner, peer, get_ticks(), false) {
+        return false;
+    }
+    if !a
+        .hci
+        .session
+        .as_mut()
+        .unwrap()
+        .restore(record[12], record[13] == 1, &record[14..])
+    {
+        a.hci.session = None;
+        return false;
+    }
+    true
+}
+
 pub fn poll() {
+    // Drop the input/audio link when the initiating desktop process exits.
+    let owner = ADAPTER
+        .lock()
+        .as_ref()
+        .and_then(|a| a.hci.session.as_ref())
+        .map(|s| s.owner());
+    if let Some(tid) = owner.filter(|tid| !crate::task::scheduler::thread_exists(*tid)) {
+        if let Some(s) = ADAPTER
+            .lock()
+            .as_mut()
+            .and_then(|a| a.hci.session.as_mut())
+            .filter(|s| s.owner() == tid && s.snapshot(tid).is_some_and(|m| m[0] != 8))
+        {
+            s.close(get_ticks());
+        }
+    }
     poll_controller();
     // Port teardown can hold the xHCI lock. Defer route changes to this
     // worker, after both ADAPTER and all controller locks are released.
@@ -236,7 +292,7 @@ fn poll_controller() {
 fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
     let mut event = [0; 64];
     let n = xhci::poll_in(addr, ep.address, &mut event[..ep.max_packet_size as usize])?;
-    let mut command = [0; 16];
+    let mut command = [0; 25];
     let setup = {
         let mut slot = ADAPTER.lock();
         let Some(a) = slot
@@ -268,7 +324,11 @@ fn poll_xhci(addr: u8, ep: UsbEndpoint) -> Result<(), &'static str> {
         }
     };
     let n = setup.w_length as usize;
-    xhci::class_control_out(addr, &setup, &command[..n])
+    let result = xhci::class_control_out(addr, &setup, &command[..n]);
+    for byte in &mut command {
+        unsafe { core::ptr::write_volatile(byte, 0) }
+    }
+    result
 }
 
 fn poll_acl(addr: u8) -> Result<(), &'static str> {

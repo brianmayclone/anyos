@@ -732,8 +732,8 @@ Hardware-independent 802.11 management layer:
 ## Bluetooth Subsystem
 
 The menu bar Bluetooth panel starts Classic discovery on request. After
-discovery finishes, select a device to start a temporary connection.
-Check its address before accepting. For numeric comparison, verify the
+discovery finishes, choose the device by name and icon. A name alone
+does not authenticate a device. For numeric comparison, verify the
 same six digits on both displays. For a keyboard, type the displayed
 passkey on the keyboard and press Enter. Cancel if the codes differ.
 Audio and pointing-only devices without a display can offer an explicit
@@ -743,8 +743,22 @@ The USB HCI driver supports a single full-speed UHCI adapter or a full- or
 high-speed device on xHCI. The
 [SSP driver](../drivers/usb/bluetooth/ssp.rs) delegates pairing and encryption
 to the controller. Only the initiating device-capable task can read or
-answer the prompt. Keys are not saved across connections. Pairing is bounded
-and the panel reports an encrypted link only after the encryption event.
+answer the prompt. Pairing is bounded and the panel reports an encrypted
+link only after the encryption event.
+
+**Saved devices.** On xHCI the desktop agent saves up to eight compatible
+Classic HID or stereo pairings in the [system keyring](keyring.md). Keys
+are bound to the local adapter and peer and are never sent to Settings.
+When secure storage is unavailable, the panel indicates a session-only
+connection. UHCI connections are always temporary.
+
+Use **Settings → Bluetooth** to put favorites first, enable or disable
+automatic connection for verified devices, disconnect or forget a device.
+Recent connections follow favorites. Only verified input devices reconnect
+by default. A manual disconnect turns off automatic connection, including
+after restart. Saved connections require fresh controller authentication
+and encryption. Forget the device and pair again if the peer lost its key.
+Only one peer is active at a time.
 
 **Classic HID on xHCI.** For a keyboard or mouse, the controller must
 report a 16-byte encryption key before the driver opens the HID control
@@ -771,7 +785,10 @@ With `--tray --xhci`, it also negotiates both HID channels and checks that
 a Bluetooth Escape keypress dismisses the panel. For `--audio`, inject a
 half-second stereo 48 kHz WAV file into the overlay at `/System/bt.wav`.
 The guest plays the file through the mixer. The fixture checks AVDTP,
-RTP timing and SBC frames and saves `ready.sbc` for independent decoding.
+RTP sequence numbers and timestamps and saves `ready.sbc` for independent
+decoding. Run `--bonds` with a current kernel, btmon and Settings. It
+creates a disposable overlay and boots it three times to exercise pairing,
+reconnection and the persistence of manual disconnect.
 A physical adapter and peer remain necessary to validate radio operation.
 
 ---
