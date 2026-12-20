@@ -55,6 +55,17 @@ static void test_msvcrt_files(void) {
         data[2] != '\n' || data[3] != 'B' || setpos(s, &pos) || get(s) != 'B' ||
         push('C', s) != 'C' || get(s) != 'C' || close(s))
         ExitProcess(2805);
+    int (*sopen)(const char *, int, int, ...) = GetProcAddress(crt, "_sopen");
+    int (*duplicate)(int) = GetProcAddress(crt, "_dup");
+    int (*raw_close)(int) = GetProcAddress(crt, "_close");
+    int (*raw_read)(int, void *, unsigned) = GetProcAddress(crt, "_read");
+    if (!sopen || !duplicate || !raw_close || !raw_read || sopen(name, 0x8000, 0) != -1)
+        ExitProcess(2820);
+    int src = sopen(name, 0x8000, 0x40);
+    int copy = duplicate(src);
+    if (src < 3 || copy < 3 || copy == src || raw_read(src, data, 1) != 1 || data[0] != 'A' ||
+        raw_close(src) || raw_read(copy, data, 1) != 1 || data[0] != '\r' || raw_close(copy))
+        ExitProcess(2821);
     int (*move)(const char *, const char *, unsigned) = GetProcAddress(k, "MoveFileExA");
     int (*unlink_file)(const char *) = GetProcAddress(crt, "remove");
     char target[260];

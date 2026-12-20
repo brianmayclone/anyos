@@ -279,3 +279,32 @@ CRT int fsetpos(Stream *s, const int64_t *pos) {
 CRT int vfprintf(Stream *s, const char *fmt, const uintptr_t *args) {
     return __stdio_common_vfprintf(0, s, fmt, NULL, args);
 }
+
+// MSVCRT's optional creation mode is present only for _O_CREAT.
+CRT int _sopen(const char *path, int flags, int sharing, ...) {
+    u16 name[1024];
+    if (!path || !MultiByteToWideChar(0, 0, path, -1, name, 1024)) {
+        crt_errno = 22;
+        return -1;
+    }
+    int fd, mode = 0;
+    if (flags & 0x100) {
+        __builtin_va_list args;
+        __builtin_va_start(args, sharing);
+        mode = __builtin_va_arg(args, int);
+        __builtin_va_end(args);
+    }
+    return _wsopen_s(&fd, name, flags, sharing, mode) ? -1 : fd;
+}
+
+IMPORT int DuplicateHandle(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+CRT int _dup(int fd) {
+    uintptr_t copy;
+    // Duplicate only the current process's descriptor with identical access.
+    uintptr_t handle = fd >= 0 && fd < 3 ? GetStdHandle(-10 - fd) : (uintptr_t)fd;
+    if (fd < 0 || !DuplicateHandle(UINTPTR_MAX, handle, UINTPTR_MAX, &copy, 0, 0, 2)) {
+        crt_errno = fd >= 0 && GetLastError() == 4 ? 24 : 9;
+        return -1;
+    }
+    return (int)copy;
+}
