@@ -30,6 +30,8 @@ def preview_details(log):
         return None
     label = os.getenv("ANYOS_VM_PREVIEW_LABEL")
     if label is not None:
+        group, separator, name = label.partition("/")
+        label = group.rstrip(" ") + separator + name.lstrip(" ")
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}/[a-zA-Z0-9][a-zA-Z0-9._ -]{0,47}", label):
             return None
         return labels(Path(label))

@@ -27,11 +27,16 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.details(path, ANYOS_VM_PREVIEW_LABEL="Surf/YouTube Watch"),
                          {"group": "Surf", "name": "YouTube Watch"})
 
+    def test_spaced_separator(self):
+        self.assertEqual(self.details("log", ANYOS_VM_PREVIEW_LABEL="Agent 3 / Steam WXE s6"),
+                         {"group": "Agent 3", "name": "Steam WXE s6"})
+
     def test_disabled_wins(self):
         self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW="0", ANYOS_VM_PREVIEW_LABEL="AXE/Aegis"))
 
     def test_invalid_labels_fail_closed(self):
-        for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49):
+        for label in ("", "A", "A/", "A/../secret", "A/name\n", "A/" + "a" * 49,
+                      "A /  ", " / Test", "A / ../secret", "A /\nTest", "A / B / C"):
             with self.subTest(label=label):
                 self.assertIsNone(self.details("log", ANYOS_VM_PREVIEW_LABEL=label))
 

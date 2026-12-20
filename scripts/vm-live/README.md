@@ -48,7 +48,8 @@ process only. Both the compatibility harness and standalone monitor use it.
 ANYOS_VM_PREVIEW_LABEL='AXE/Aegis' python3 tests/compat/axe_guest.py --aegis
 ```
 
-The label consists of a group and a run name separated by one slash. Each
+The label consists of a group and a run name separated by one slash.
+Spaces immediately around the slash are ignored (`Group / Test` and `Group/Test` are equivalent). Each
 part starts with an ASCII letter or digit and allows letters, digits,
 spaces, periods, underscores and hyphens up to 48 characters. Invalid
 labels suppress publication. `ANYOS_VM_PREVIEW=0` always takes precedence.
