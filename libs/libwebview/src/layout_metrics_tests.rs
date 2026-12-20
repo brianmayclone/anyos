@@ -1454,3 +1454,19 @@ fn invisible_native_helpers_retain_identity_without_covering_the_canvas() {
         assert!(view.hit_test_form_control_viewport(50, y, 0).is_some());
     }
 }
+
+#[test]
+fn max_height_constrains_only_overflowing_flex_columns() {
+    let html = r#"<!doctype html><style>
+        body{margin:0}section{display:flex;flex-direction:column;max-height:240px}
+        header{flex:0 0 auto;height:50px}
+        main{flex:1 1 auto;overflow:auto}article{height:560px}#short{height:70px}
+        </style><body><section><header></header><main id=m><article></article></main></section>
+        <section><header></header><main id=n><article id=short></article></main></section></body>"#;
+    let mut view = WebView::new_headless(886, 547);
+    view.set_html_no_js(html);
+    assert_eq!(rect(&view, "m").3, 190);
+    assert_eq!(rect(&view, "n").3, 70);
+    assert!(view.scroll_overflow_at(160, 110, 120));
+    assert!(!view.scroll_overflow_at(160, 310, 120));
+}

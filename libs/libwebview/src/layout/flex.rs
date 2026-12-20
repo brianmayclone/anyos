@@ -871,6 +871,28 @@ pub fn layout_flex(
             .filter(|&w| w > 0)
     };
 
+    // A maximum caps an auto-sized column after intrinsic measurement.
+    // Keep shorter columns at their natural height. The limit does not
+    // provide a definite height for percentage-sized descendants.
+    let column_limits = if !is_row && definite_container_height.is_none() {
+        let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+            parent.padding.top + parent.padding.bottom
+                + parent.border_top_width + parent.border_bottom_width
+        } else {
+            0
+        };
+        let resolve = |calc| super::block::resolve_definite_block_calc(calc, parent_height);
+        parent_style.max_height.filter(|h| *h >= 0)
+            .or_else(|| parent_style.max_height_calc.and_then(resolve))
+            .map(|max| {
+                let min = parent_style.min_height_calc.and_then(resolve)
+                    .unwrap_or(parent_style.min_height);
+                ((min.max(0) - edges).max(0), (max - edges).max(0))
+            })
+    } else {
+        None
+    };
+
     for line in &mut lines {
         let count = line.end - line.start;
         if count == 0 {
@@ -879,7 +901,10 @@ pub fn layout_flex(
 
         // Distribute free space along main axis.
         let total_gaps = gap * (count as i32 - 1).max(0);
-        let free_space = if main_size > 0 {
+        let main_size = column_limits
+            .map(|(min, max)| line.total_main.min(max).max(min))
+            .unwrap_or(main_size);
+        let free_space = if main_size > 0 || column_limits.is_some() {
             // `line.total_main` is accumulated with inter-item gaps during line
             // construction, so do not subtract `total_gaps` a second time here.
             main_size - line.total_main
