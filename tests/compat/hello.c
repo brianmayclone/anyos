@@ -166,6 +166,20 @@ void mainCRTStartup(void) {
       LoadLibraryExA("plugin.dll", 0, 2) || GetLastError() != 87 ||
       LoadLibraryExA("plugin.dll", 0, 0x800))
     ExitProcess(30);
+  // DbgHelp queries its own image via downlevel API-set imports.
+  HANDLE memory = LoadLibraryA("api-ms-win-core-memory-l1-1-0.dll");
+  HANDLE loader = LoadLibraryA("api-ms-win-core-libraryloader-l1-1-0.dll");
+  HANDLE strings = LoadLibraryA("api-ms-win-crt-string-l1-1-0.dll");
+  if (!memory || !loader || !strings) ExitProcess(2301);
+  HANDLE (*module)(const char *) = GetProcAddress(loader, "GetModuleHandleA");
+  size_t (*query)(HANDLE, void *, size_t) = GetProcAddress(memory, "VirtualQuery");
+  size_t (*wide_length)(const Unit *) = GetProcAddress(strings, "wcslen");
+  uintptr_t region[6];
+  if (!module || !query || !wide_length || !module(0) ||
+      query(module(0), region, sizeof region) != sizeof region ||
+      region[1] != (uintptr_t)module(0) || wide_length(L"test") != 4)
+    ExitProcess(2302);
+
   DWORD fmt = RegisterClipboardFormatW(L"AnyOS");
   if (fmt < 0xc000 || fmt > 0xffff || RegisterClipboardFormatW(L"anyos") != fmt ||
       GetClipboardFormatNameW(fmt, wide, 4) != 3 || wide[0] != 'A' || wide[3] ||
