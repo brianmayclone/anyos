@@ -1124,9 +1124,14 @@ fn collect_inline_fragments(
                     .height
                     .map(resolve_specified_height)
                     .or_else(|| {
-                        style
-                            .height_calc
-                            .map(|(px100, _)| resolve_specified_height(px100 / 100))
+                        style.height_pct.and_then(|pct| {
+                            super::block::resolve_definite_block_calc((0, pct), parent_height)
+                        }).map(resolve_specified_height)
+                    })
+                    .or_else(|| {
+                        style.height_calc.and_then(|calc| {
+                            super::block::resolve_definite_block_calc(calc, parent_height)
+                        }).map(resolve_specified_height)
                     })
                     .or_else(|| {
                         dom.attr(node_id, "height")

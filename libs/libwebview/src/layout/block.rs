@@ -33,7 +33,7 @@ fn resolve_box_padding(style: &ComputedStyle, padding_pct_basis: i32) -> super::
     )
 }
 
-fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Option<i32> {
+pub(super) fn resolve_definite_block_calc(calc: (i32, i32), containing_height: i32) -> Option<i32> {
     let (px100, pct100) = calc;
     if pct100 != 0 && containing_height <= 0 {
         return None;
@@ -665,9 +665,14 @@ pub(super) fn build_block_internal(
             .height
             .map(resolve_specified_height)
             .or_else(|| {
-                style
-                    .height_calc
-                    .map(|(px100, _)| resolve_specified_height(px100 / 100))
+                style.height_pct.and_then(|pct| {
+                    resolve_definite_block_calc((0, pct), parent_height)
+                }).map(resolve_specified_height)
+            })
+            .or_else(|| {
+                style.height_calc.and_then(|calc| {
+                    resolve_definite_block_calc(calc, parent_height)
+                }).map(resolve_specified_height)
             })
             .or_else(|| {
                 dom.attr(node_id, "height")

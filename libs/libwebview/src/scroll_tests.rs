@@ -471,3 +471,18 @@ fn desktop_overflow_is_painted_without_reflowing_normal_content() {
         assert_eq!(view.paint_width, 360, "{rule}");
     }
 }
+
+#[test]
+fn fixed_panel_sizes_inline_and_block_frames_against_its_height() {
+    for display in ["inline", "block"] {
+        let mut view = WebView::new_headless(886, 547);
+        view.set_html_no_js(&alloc::format!(
+            "<style>body{{margin:0}}div{{position:fixed;inset:0;width:100%;height:100%}}iframe{{display:{display};width:100%;height:100%;border:0}}</style><body><div><iframe id='choice'></iframe></div></body>"
+        ));
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&i| dom.attr(i,"id") == Some("choice")).unwrap();
+        assert_eq!(view.node_bounds(id).unwrap().3, 547, "{display}");
+        view.resize(600, 375);
+        assert_eq!(view.node_bounds(id).unwrap().3, 375, "{display}");
+    }
+}
