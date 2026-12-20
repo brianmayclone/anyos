@@ -16,28 +16,29 @@ use alloc::vec::Vec;
 /// bytes as UTF-8 with Latin-1 fallback.
 ///
 /// Example: `=?UTF-8?B?SGVsbG8gV29ybGQ=?=` -> `Hello World`
-/// Example: `=?ISO-8859-1?Q?K=F6ln?=` -> `Koeln`
+/// Example: `=?ISO-8859-1?Q?K=F6ln?=` -> `Köln`
 pub fn decode_header_bytes(data: &[u8]) -> String {
     let mut result = String::new();
     let mut i = 0;
 
+    let mut after_word = false;
     while i < data.len() {
-        // Look for =? start
-        if i + 1 < data.len() && data[i] == b'=' && data[i + 1] == b'?' {
-            if let Some((decoded, end)) = try_decode_word(&data[i..]) {
+        // Only discard separating whitespace once both words decode.
+        let mut start = i;
+        if after_word {
+            while matches!(data.get(start), Some(b' ' | b'\t')) {
+                start += 1;
+            }
+        }
+        if data[start..].starts_with(b"=?") {
+            if let Some((decoded, consumed)) = try_decode_word(&data[start..]) {
                 result.push_str(&decoded);
-                i += end;
-                // Skip whitespace between consecutive encoded words
-                let mut next = i;
-                while next < data.len() && (data[next] == b' ' || data[next] == b'\t') {
-                    next += 1;
-                }
-                if data.get(next..next + 2) == Some(b"=?") {
-                    i = next;
-                }
+                i = start + consumed;
+                after_word = true;
                 continue;
             }
         }
+        after_word = false;
 
         // Regular character
         if data[i] < 0x80 {
@@ -77,43 +78,9 @@ fn utf8_seq_len(b: u8) -> usize {
 /// Decode RFC 2047 encoded words in a header value.
 ///
 /// Example: `=?UTF-8?B?SGVsbG8gV29ybGQ=?=` -> `Hello World`
-/// Example: `=?ISO-8859-1?Q?K=F6ln?=` -> `Koeln`
+/// Example: `=?ISO-8859-1?Q?K=F6ln?=` -> `Köln`
 pub fn decode_header(input: &str) -> String {
-    let mut result = String::new();
-    let mut i = 0;
-    let bytes = input.as_bytes();
-
-    while i < bytes.len() {
-        // Look for =? start
-        if i + 1 < bytes.len() && bytes[i] == b'=' && bytes[i + 1] == b'?' {
-            if let Some((decoded, end)) = try_decode_word(&bytes[i..]) {
-                result.push_str(&decoded);
-                i += end;
-                // Skip whitespace between consecutive encoded words
-                let mut j = i;
-                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
-                    j += 1;
-                }
-                if j < bytes.len() + 1
-                    && j + 1 < bytes.len()
-                    && bytes[j] == b'='
-                    && bytes[j + 1] == b'?'
-                {
-                    i = j; // skip whitespace between encoded words
-                }
-                continue;
-            }
-        }
-        // Regular character
-        if bytes[i] < 0x80 {
-            result.push(bytes[i] as char);
-        } else {
-            result.push(bytes[i] as char);
-        }
-        i += 1;
-    }
-
-    result
+    decode_header_bytes(input.as_bytes())
 }
 
 /// Try to decode a single encoded word starting at `data`.

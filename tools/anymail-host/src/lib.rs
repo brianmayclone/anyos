@@ -251,6 +251,22 @@ mod tests {
     }
 
     #[test]
+    fn unicode_subject_matches_in_index_and_open_message() {
+        let raw = "Subject: Grüße aus =?UTF-8?Q?Z=C3=BCrich?= – 東京 📩\r\n\r\nBody";
+        let expected = "Grüße aus Zürich – 東京 📩";
+        assert_eq!(mime::parse_headers_only(raw.as_bytes()).subject, expected);
+        assert_eq!(mime::parse_message(raw.as_bytes()).summary.subject, expected);
+    }
+
+    #[test]
+    fn malformed_second_word_preserves_the_separator() {
+        let raw = "=?UTF-8?Q?Hallo?= \t=?UTF-8?Q?unfinished";
+        let expected = "Hallo \t=?UTF-8?Q?unfinished";
+        assert_eq!(rfc2047::decode_header(raw), expected);
+        assert_eq!(rfc2047::decode_header_bytes(raw.as_bytes()), expected);
+    }
+
+    #[test]
     fn rfc2047_leaves_truncated_word_readable() {
         let damaged = "Invoice =?UTF-8?Q?missing-end";
         assert_eq!(rfc2047::decode_header(damaged), damaged);
