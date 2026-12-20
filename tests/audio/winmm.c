@@ -62,11 +62,20 @@ void start(void) {
     caps[42] = 123;
     CHECK(waveOutGetDevCapsW(1, caps, sizeof caps) == 2);
     CHECK(!waveOutGetDevCapsW(0, caps, sizeof caps) && caps[4] == 'a' &&
-          caps[36] == 0x8000 && caps[38] == 2 && caps[42] == 123);
+          caps[36] == 0xcccc && caps[38] == 2 && caps[42] == 123);
     CHECK(!waveOutOpen(0, ~0u, &f, 0, 0, 1));
     f.rate = 44100;
     CHECK(waveOutOpen(0, ~0u, &f, 0, 0, 1) == 32);
+    f.bytes = 176400;
+    CHECK(!waveOutOpen(0, ~0u, &f, 0, 0, 1));
+    Format mono = {1, 1, 22050, 44100, 2, 16, 0};
+    CHECK(!waveOutOpen(0, ~0u, &mono, 0, 0, 1));
+    Handle second;
+    CHECK(!waveOutOpen(&second, ~0u, &mono, 0, 0, 0));
+    mono.align = 4;
+    CHECK(waveOutOpen(0, ~0u, &mono, 0, 0, 1) == 32);
     f.rate = 48000;
+    f.bytes = 192000;
     CHECK(!waveOutOpen(&id, ~0u, &f, 0, 0, 0));
     CHECK(!waveOutClose(id));
     CHECK(!waveOutOpen(&id, ~0u, &f, (Handle)notify, 123, 0x30000) && notifications == 1);
@@ -75,11 +84,20 @@ void start(void) {
     CHECK(!waveOutPrepareHeader(id, &b, sizeof b));
     CHECK(!waveOutWrite(id, &a, sizeof a));
     CHECK(!waveOutWrite(id, &b, sizeof b));
+    // Mix a non-integral number of 48 kHz frames over the main tone.
+    // The mono header is two-byte aligned, but not four-byte aligned.
+    static short silence[22051];
+    static Header c = {silence, sizeof silence};
+    CHECK(second != id && !waveOutPrepareHeader(second, &c, sizeof c));
+    CHECK(!waveOutWrite(second, &c, sizeof c));
+    CHECK(waveOutClose(second) == 33);
     CHECK(waveOutClose(id) == 33);
     CHECK(waveOutUnprepareHeader(id, &a, sizeof a) == 33);
     for (U i = 0; notifications != 3 && i < 1000; ++i)
         Sleep(5);
     CHECK((a.flags & 17) == 1 && (b.flags & 17) == 1);
+    CHECK((c.flags & 17) == 1 && !waveOutUnprepareHeader(second, &c, sizeof c));
+    CHECK(!waveOutClose(second));
     CHECK(!waveOutReset(id));
     CHECK(!waveOutUnprepareHeader(id, &a, sizeof a));
     CHECK(!waveOutUnprepareHeader(id, &b, sizeof b));
