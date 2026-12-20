@@ -1,9 +1,18 @@
-//! ATA PIO disk driver for the primary IDE controller.
+//! ATA disk driver for the primary IDE controller.
 //!
 //! Supports 28-bit LBA sector read/write via I/O ports 0x1F0-0x1F7.
 //! Detects the primary master drive via IDENTIFY and provides sector-level access.
 
 use crate::arch::x86::port::{inb, inw, outb};
+use core::sync::atomic::{AtomicBool, Ordering};
+static DIRTY: AtomicBool = AtomicBool::new(false);
+
+// Both devices on an IDE channel share the command registers. The VFS
+// deliberately drops its lock around I/O, so serialize whole transactions.
+pub(super) static PRIMARY_IO: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
+
+#[path = "../../../../drivers/storage/ide/dma.rs"]
+pub(crate) mod dma;
 
 // ATA PIO ports (primary controller)
 /// ATA data register (16-bit read/write).
@@ -32,6 +41,10 @@ const STATUS_ERR: u8 = 0x01;
 // Commands
 const CMD_READ_SECTORS: u8 = 0x20;
 const CMD_WRITE_SECTORS: u8 = 0x30;
+const CMD_WRITE_MULTIPLE: u8 = 0xc5;
+const CMD_SET_MULTIPLE: u8 = 0xc6;
+static WRITE_BLOCK: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(1);
+
 const CMD_IDENTIFY: u8 = 0xEC;
 
 /// Detected ATA drive information (model, sector count, master/slave).
@@ -170,6 +183,8 @@ pub fn init() {
             *word = inw(ATA_DATA);
         }
 
+        dma::identify(&identify);
+
         // Parse model string (words 27-46, swapped byte order)
         let mut model = [0u8; 40];
         for i in 0..20 {
@@ -179,6 +194,22 @@ pub fn init() {
 
         // Get sector count (LBA28: word 60-61)
         let sectors = (identify[61] as u32) << 16 | identify[60] as u32;
+
+        // ATA IDENTIFY word 47 reports the maximum sectors per DRQ.
+        // Never issue WRITE MULTIPLE unless mode selection succeeded.
+        let max = identify[47] as u8;
+        let mut block = 1;
+        if max >= 2 && max.is_power_of_two() && max <= 128 && wait_bsy() {
+            let requested = max.min(16);
+            outb(ATA_SECTOR_COUNT, requested);
+            outb(ATA_COMMAND, CMD_SET_MULTIPLE);
+            ata_delay_400ns();
+            if wait_bsy() && inb(ATA_STATUS) & (STATUS_ERR | STATUS_DRQ | 0x20) == 0 {
+                block = requested;
+            }
+        }
+        WRITE_BLOCK.store(block, core::sync::atomic::Ordering::Release);
+        crate::serial_println!("  ATA: {} sector(s) per write phase", block);
 
         PRIMARY_DRIVE = AtaDrive {
             present: true,
@@ -197,15 +228,19 @@ pub fn init() {
     }
 }
 
-/// Read sectors from the primary drive using LBA28 PIO
+/// Read LBA28 sectors using bus-master DMA or the PIO fallback.
 pub fn read_sectors(lba: u32, count: u8, buf: &mut [u8]) -> bool {
-    if !unsafe { PRIMARY_DRIVE.present } {
+    if count == 0 || lba as u64 + count as u64 > disk_total_sectors().min(1 << 28) {
         return false;
     }
+    let _channel = PRIMARY_IO.lock();
     if buf.len() < (count as usize) * 512 {
         return false;
     }
 
+    if let Some(ok) = dma::transfer(lba, count, dma::Buffer::Read(buf)) {
+        return ok;
+    }
     unsafe {
         if !wait_bsy() {
             return false;
@@ -254,15 +289,22 @@ pub fn read_sectors(lba: u32, count: u8, buf: &mut [u8]) -> bool {
     true
 }
 
-/// Write sectors to the primary drive using LBA28 PIO
+/// Write LBA28 sectors using bus-master DMA or the PIO fallback.
 pub fn write_sectors(lba: u32, count: u8, buf: &[u8]) -> bool {
-    if !unsafe { PRIMARY_DRIVE.present } {
+    if count == 0 || lba as u64 + count as u64 > disk_total_sectors().min(1 << 28) {
         return false;
     }
+    let _channel = PRIMARY_IO.lock();
     if buf.len() < (count as usize) * 512 {
         return false;
     }
 
+    // Mark before issuing the command. Even a failed command may have
+    // partially updated the drive cache. PRIMARY_IO orders this with sync.
+    DIRTY.store(true, Ordering::Release);
+    if let Some(ok) = dma::transfer(lba, count, dma::Buffer::Write(buf)) {
+        return ok;
+    }
     unsafe {
         if !wait_bsy() {
             return false;
@@ -273,11 +315,19 @@ pub fn write_sectors(lba: u32, count: u8, buf: &[u8]) -> bool {
         outb(ATA_LBA_LO, (lba & 0xFF) as u8);
         outb(ATA_LBA_MID, ((lba >> 8) & 0xFF) as u8);
         outb(ATA_LBA_HI, ((lba >> 16) & 0xFF) as u8);
-        outb(ATA_COMMAND, CMD_WRITE_SECTORS);
+        let block = WRITE_BLOCK.load(core::sync::atomic::Ordering::Acquire) as usize;
+        outb(
+            ATA_COMMAND,
+            if block > 1 {
+                CMD_WRITE_MULTIPLE
+            } else {
+                CMD_WRITE_SECTORS
+            },
+        );
 
         ata_delay_400ns();
 
-        for sector in 0..count as usize {
+        for sector in (0..count as usize).step_by(block) {
             if !wait_bsy() {
                 return false;
             }
@@ -290,23 +340,40 @@ pub fn write_sectors(lba: u32, count: u8, buf: &[u8]) -> bool {
                 "rep outsw",
                 in("dx") ATA_DATA,
                 inout("rsi") buf.as_ptr().add(offset) => _,
-                inout("rcx") 256usize => _,
+                inout("rcx") 256 * block.min(count as usize - sector) => _,
                 options(nostack, preserves_flags, readonly)
             );
 
             let _ = inb(ATA_STATUS);
         }
 
-        // Wait for the final sector to complete before issuing FLUSH CACHE.
-        if !wait_bsy() || inb(ATA_STATUS) & STATUS_ERR != 0 {
-            return false;
-        }
-        outb(ATA_COMMAND, 0xE7);
-        ata_delay_400ns();
+        // Complete the command before another caller can use the task file.
         if !wait_bsy() || inb(ATA_STATUS) & STATUS_ERR != 0 {
             return false;
         }
     }
+    true
+}
 
+/// Persist writes at the same explicit barriers as the AHCI backend.
+/// Avoid a synchronous cache drain for every 255-sector subrequest.
+pub(super) fn flush() -> bool {
+    let _channel = PRIMARY_IO.lock();
+    if !DIRTY.load(Ordering::Acquire) {
+        return true;
+    }
+    unsafe {
+        if !wait_bsy() {
+            return false;
+        }
+        outb(ATA_DRIVE_HEAD, 0xe0);
+        ata_delay_400ns();
+        outb(ATA_COMMAND, 0xe7);
+        ata_delay_400ns();
+        if !wait_bsy() || inb(ATA_STATUS) & (STATUS_ERR | STATUS_DRQ | 0x20) != 0 {
+            return false;
+        }
+    }
+    DIRTY.store(false, Ordering::Release);
     true
 }

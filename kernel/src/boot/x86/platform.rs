@@ -124,6 +124,7 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     drivers::boot_console::tick_spinner();
 
     let pci_list = drivers::pci::devices();
+    drivers::storage::ata::dma::init(&pci_list);
     drivers::smbus::init(&pci_list);
     drivers::thermal::init(&pci_list);
 
