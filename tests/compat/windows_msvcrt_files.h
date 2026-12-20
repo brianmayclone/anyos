@@ -90,4 +90,9 @@ static void test_msvcrt_files(void) {
         mkdir(path) || !mkdir(path) || !rmdir(path))
         ExitProcess(2819);
     release(current);
+    int (*create_wide)(const Unit *) = GetProcAddress(LoadLibraryA("ucrtbase.dll"), "_wmkdir");
+    int (*api_create)(const Unit *) =
+        GetProcAddress(LoadLibraryA("api-ms-win-crt-filesystem-l1-1-0.dll"), "_wmkdir");
+    if (!create_wide || !api_create || api_create(path) || create_wide(path) != -1 || !rmdir(path))
+        ExitProcess(2822);
 }

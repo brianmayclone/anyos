@@ -438,6 +438,17 @@ static U test_items(void) {
         MK(ctx,2)(ctx) || MK((Moniker *)store,2)((Moniker *)store)) return 133;
 #endif
     uint16_t *list, *copy, text[260];
+#ifdef _WIN64
+    U (*known_list)(const U *, U, uintptr_t, uint16_t **) =
+        GetProcAddress(GetModuleHandleA("shell32.dll"), "SHGetKnownFolderIDList");
+    static const U windows[] = {0xf38bf404, 0x42f21d43, 0xde670593, 0x23fc280b};
+    if (!known_list || known_list(windows, 0, 1, &list) != 0x80070057 || list ||
+        known_list(windows, 0, 0, &list) || !list || !SHGetPathFromIDListW(list, text))
+        return 137;
+    for (U i = 0; i < sizeof L"C:\\Windows" / 2; ++i)
+        if (text[i] != L"C:\\Windows"[i]) return 138;
+    ILFree(list);
+#endif
     if (GetCurrentProcessExplicitAppUserModelID(&list) != 0x80004005 || list ||
         SetCurrentProcessExplicitAppUserModelID(L"WXE.Test") ||
         GetCurrentProcessExplicitAppUserModelID(&list) || !list ||

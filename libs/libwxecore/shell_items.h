@@ -160,6 +160,19 @@ SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
 }
 
 uint32_t API SHGetFolderPathW(uintptr_t, uint32_t, uintptr_t, uint32_t, uint16_t *);
+#ifndef _M_IX86
+uint32_t WIN(SHGetKnownFolderIDList, 16)
+SHGetKnownFolderIDList(const uint8_t *id, uint32_t flags, uintptr_t token, uint16_t **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    uint16_t *path;
+    uint32_t hr = SHGetKnownFolderPath(id, flags, token, &path);
+    if (hr) return hr;
+    hr = SHParseDisplayName(path, NULL, out, 0, NULL);
+    CoTaskMemFree(path);
+    return hr;
+}
+#endif
 uint32_t WIN(SHGetFolderLocation, 20)
 SHGetFolderLocation(uintptr_t hwnd, uint32_t folder, uintptr_t token, uint32_t reserved,
                     uint16_t **out) {
