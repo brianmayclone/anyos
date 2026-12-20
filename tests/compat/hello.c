@@ -7,6 +7,7 @@ typedef void *HANDLE;
 
 IMPORT int CryptAcquireContextA(HANDLE *, const char *, const char *, DWORD, DWORD);
 IMPORT int CryptAcquireContextW(HANDLE *, const Unit *, const Unit *, DWORD, DWORD);
+IMPORT int CryptGenRandom(HANDLE, DWORD, void *);
 IMPORT int CryptReleaseContext(HANDLE, DWORD);
 IMPORT int CryptCreateHash(HANDLE, DWORD, HANDLE, DWORD, HANDLE *);
 IMPORT int CryptHashData(HANDLE, const void *, DWORD, DWORD);
@@ -315,6 +316,7 @@ void mainCRTStartup(void) {
 
   HANDLE provider, hash;
   unsigned char digest[32];
+  unsigned char random_first[32], random_second[32];
   static const unsigned char expected_sha256[] = {
     0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
     0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
@@ -324,9 +326,14 @@ void mainCRTStartup(void) {
       || !CryptReleaseContext(provider, 0)
       || CryptAcquireContextW(&provider, 0, L"unknown", 24, 0xf0000040)
       || !CryptAcquireContextW(&provider, 0, L"Microsoft Enhanced RSA and AES Cryptographic Provider", 24, 0xf0000040)
+      || !CryptGenRandom(provider, 32, random_first) || !CryptGenRandom(provider, 32, random_second)
+      || CryptGenRandom(provider, 1, 0) || GetLastError() != 87
       || !CryptCreateHash(provider, 0x800c, 0, 0, &hash)
       || !CryptHashData(hash, "a", 1, 0) || !CryptHashData(hash, "bc", 2, 0))
     ExitProcess(88);
+  unsigned different = 0;
+  for (DWORD i = 0; i < 32; ++i) different |= random_first[i] ^ random_second[i];
+  if (!different) ExitProcess(315);
   count = 0;
   if (!CryptGetHashParam(hash, 2, 0, &count, 0) || count != 32) ExitProcess(89);
   count = 31;
@@ -338,6 +345,7 @@ void mainCRTStartup(void) {
   if (CryptHashData(hash, "z", 1, 0) || !CryptDestroyHash(hash)
       || CryptDestroyHash(hash) || !CryptReleaseContext(provider, 0))
     ExitProcess(92);
+  if (CryptGenRandom(provider, 32, random_first) || GetLastError() != 6) ExitProcess(316);
 
   static const unsigned char expected_md5[] = {
     0x90,0x01,0x50,0x98,0x3c,0xd2,0x4f,0xb0,0xd6,0x96,0x3f,0x7d,0x28,0xe1,0x7f,0x72

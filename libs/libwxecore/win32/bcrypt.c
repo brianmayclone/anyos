@@ -489,7 +489,6 @@ int WIN(CryptReleaseContext, 8) CryptReleaseContext(uintptr_t h, u32 flags) {
     return valid ? 1 : capi_error(6);
 }
 
-#ifdef _M_IX86
 int WIN(CryptGenRandom, 12) CryptGenRandom(uintptr_t h, u32 count, void *out) {
     lock();
     int valid = h && providers[h & 31].id == h;
@@ -500,7 +499,7 @@ int WIN(CryptGenRandom, 12) CryptGenRandom(uintptr_t h, u32 count, void *out) {
         return capi_error(87);
     return SystemFunction036(out, count) ? 1 : capi_error(31);
 }
-#else
+#ifndef _M_IX86
 int WIN(CryptCreateHash, 20)
 CryptCreateHash(uintptr_t h, u32 alg, uintptr_t key, u32 flags, uintptr_t *out) {
     if (!out) return capi_error(87);

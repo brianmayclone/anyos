@@ -1755,6 +1755,7 @@ advapi32.dll!CryptDestroyKey=forward:wxegdi.dll!CryptDestroyKey
 advapi32.dll!CryptExportKey=forward:wxegdi.dll!CryptExportKey
 advapi32.dll!CryptAcquireContextA=forward:wxegdi.dll!CryptAcquireContextA
 advapi32.dll!CryptAcquireContextW=forward:wxegdi.dll!CryptAcquireContextW
+advapi32.dll!CryptGenRandom=forward:wxegdi.dll!CryptGenRandom
 advapi32.dll!CryptReleaseContext=forward:wxegdi.dll!CryptReleaseContext
 advapi32.dll!CryptCreateHash=forward:wxegdi.dll!CryptCreateHash
 advapi32.dll!CryptHashData=forward:wxegdi.dll!CryptHashData
