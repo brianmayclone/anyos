@@ -8,6 +8,8 @@ API __declspec(noreturn) void ExitProcess(U);
 API int CloseHandle(H);
 API U GetLastError(void);
 API U GetProcessId(H);
+API int TerminateProcess(H, U);
+API void Sleep(U);
 API int CreatePipe(H *, H *, const void *, U);
 API H CreateFileMappingW(H, void *, U, U, U, const W *);
 API int GetHandleInformation(H, U *);
@@ -23,6 +25,10 @@ API void DeleteProcThreadAttributeList(void *);
 void mainCRTStartup(void) {
     U flags;
     for (const W *p = GetCommandLineW(); *p; ++p) {
+        if (*p == '!') {
+            Sleep(15000);
+            ExitProcess(17);
+        }
         if (*p != '@') continue;
         H handles[4] = {0};
         for (U i = 0; i < 32; ++i) {
@@ -34,8 +40,24 @@ void mainCRTStartup(void) {
             !GetHandleInformation(handles[2], &flags) || flags != 1 ||
             GetHandleInformation(handles[3], &flags) || GetLastError() != 6)
             ExitProcess(11);
-        ExitProcess(42);
+        TerminateProcess(UINTPTR_MAX, 42);
+        ExitProcess(18);
     }
+
+    static H normal[13];
+    normal[0] = sizeof normal;
+    static W sleeper[] = L"C:\\game\\attribute.exe !";
+    H other[3];
+    if (!CreateProcessW(0, sleeper, 0, 0, 0, 0, 0, 0, normal, other)) ExitProcess(19);
+    U code;
+    if (TerminateProcess(other[1], 70) || GetLastError() != 6 ||
+        !TerminateProcess(other[0], 71) || WaitForSingleObject(other[0], 5000) ||
+        !GetExitCodeProcess(other[0], &code) || code != 71)
+        ExitProcess(20);
+    if (TerminateProcess(other[0], 72) || GetLastError() != 5 ||
+        !CloseHandle(other[0]) || !CloseHandle(other[1]) ||
+        TerminateProcess(other[0], 73) || GetLastError() != 6)
+        ExitProcess(21);
 
     H list[128], size = 0;
     if (InitializeProcThreadAttributeList(0, 2, 0, &size) || GetLastError() != 122 ||

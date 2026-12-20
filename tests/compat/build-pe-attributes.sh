@@ -9,7 +9,7 @@ build_import_library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-build_import_library kernel32 ExitProcess CloseHandle GetLastError GetProcessId CreatePipe CreateFileMappingW GetHandleInformation \
+build_import_library kernel32 ExitProcess TerminateProcess Sleep CloseHandle GetLastError GetProcessId CreatePipe CreateFileMappingW GetHandleInformation \
     SetHandleInformation GetCommandLineW CreateProcessW WaitForSingleObject GetExitCodeProcess \
     InitializeProcThreadAttributeList UpdateProcThreadAttribute DeleteProcThreadAttributeList
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \

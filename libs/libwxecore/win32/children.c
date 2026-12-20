@@ -628,6 +628,30 @@ __declspec(dllexport) unsigned char RtlDllShutdownInProgress(void) {
     return __atomic_load_n(&process_shutdown, __ATOMIC_ACQUIRE);
 }
 DISPATCH_IMPORT __declspec(noreturn) void WxeExitProcess(u32);
+// Forced termination does not run process detach handlers. Only the
+// current-process pseudo handle and this launcher's live process slots
+// qualify. The scheduler rechecks ownership before retiring a child.
+__declspec(dllexport) int TerminateProcess(uintptr_t process, u32 code) {
+    if (process == UINTPTR_MAX)
+        WxeExitProcess(code);
+    if ((process & ~DISPATCH_ID_MASK) != DISPATCH_CHILD || (process & 1)) {
+        SetLastError(process ? 6 : 87);
+        return 0;
+    }
+    enter();
+    Child *child = lookup(process);
+    if (!child) {
+        leave();
+        return 0;
+    }
+    if (!child->done && WxePollChild(child->tid, &child->code, 0) == 1)
+        child->done = 1;
+    int ok = !child->done && WxeTerminateChild(child->tid, code) == 1;
+    leave();
+    if (!ok)
+        SetLastError(5);
+    return ok;
+}
 __declspec(dllexport) __declspec(noreturn) void WxeDispatchExit(u32 code) {
     __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     release_children();
