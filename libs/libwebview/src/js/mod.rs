@@ -4325,6 +4325,36 @@ fn make_array(elements: Vec<JsValue>) -> JsValue {
     JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(elements))))
 }
 
+/// Live reads for content attribute accessors. Avoid scanning the mutation
+/// list for every default property when constructing a new element wrapper.
+fn live_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
+    if let Some(bridge) = get_bridge(vm) {
+        if let Some(nid) = bridge.resolve_node_id(node_id) {
+            // Parsed nodes and already committed wrappers read from a snapshot.
+            // Consult pending writes newest-first, including a virtual alias
+            // that may have been assigned an arena ID in an earlier batch.
+            for change in bridge.mutations.iter().rev() {
+                match change {
+                    DomMutation::SetAttribute { node_id, name: key, value }
+                        if key.eq_ignore_ascii_case(name)
+                            && bridge.resolve_node_id(*node_id) == Some(nid) =>
+                    {
+                        return JsValue::String(value.clone());
+                    }
+                    DomMutation::RemoveAttribute { node_id, name: key }
+                        if key.eq_ignore_ascii_case(name)
+                            && bridge.resolve_node_id(*node_id) == Some(nid) =>
+                    {
+                        return JsValue::Null;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    read_attribute(vm, node_id, name)
+}
+
 /// Read an attribute from a real DOM node or virtual node.
 fn read_attribute(vm: &mut Vm, node_id: i64, name: &str) -> JsValue {
     if let Some(bridge) = get_bridge(vm) {
@@ -6476,6 +6506,51 @@ mod tests {
             assert!(win.get_property(key).to_boolean(), "{key}");
         }
         assert!(super::selector::find_first(&dom, "input.last").is_some());
+    }
+
+    #[test]
+    fn observing_custom_element_receives_one_removal_with_the_previous_value() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            window.trace = '';
+            class Entry extends HTMLElement {
+                static get observedAttributes() { return ['title']; }
+                attributeChangedCallback(name, old, value) {
+                    window.trace += old + ':' + value + ';';
+                }
+            }
+            customElements.define('test-entry', Entry);
+            const item = document.createElement('test-entry');
+            document.body.appendChild(item);
+            item.setAttribute('title','ready');
+            item.toggleAttribute('title',true);
+            item.toggleAttribute('title',false);
+            item.removeAttribute('title');
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("trace").to_js_string(), "null:ready;ready:null;");
+    }
+
+    #[test]
+    fn content_attribute_reads_and_toggles_see_pending_writes() {
+        let dom = html::parse("<p data-state='old'>text</p>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            function check(el) {
+                el.setAttribute('data-state', 'ready');
+                if (!el.hasAttribute('data-state') || el.getAttribute('data-state') !== 'ready') return 'missing';
+                if (!el.toggleAttribute('data-state',true) || el.getAttribute('data-state') !== 'ready') return 'lost';
+                if (el.toggleAttribute('data-state') || el.hasAttribute('data-state')) return 'retained';
+                if (el.toggleAttribute('data-state',false)) return 'forced';
+                if (!el.toggleAttribute('data-state') || el.getAttribute('data-state') !== '') return 'absent';
+                el.removeAttribute('data-state');
+                return el.getAttribute('data-state') === null ? 'ok' : 'stale';
+            }
+            window.result = check(document.querySelector('p')) + ':' + check(document.createElement('p'));
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("result").to_js_string(), "ok:ok");
     }
 
     #[test]

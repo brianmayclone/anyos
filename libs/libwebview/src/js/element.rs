@@ -179,6 +179,7 @@ pub fn populate_element_prototype(proto: &JsValue) {
         String::from("setAttributeNode"),
         native_fn("setAttributeNode", el_set_attribute_node),
     );
+    proto.set_property("toggleAttribute".into(), native_fn("toggleAttribute", el_toggle_attribute));
     proto.set_property(
         String::from("removeAttribute"),
         native_fn("removeAttribute", el_remove_attribute),
@@ -528,6 +529,7 @@ fn install_direct_node_methods(obj: &mut JsObject) {
         String::from("setAttribute"),
         native_fn("setAttribute", el_set_attribute),
     );
+    obj.set("toggleAttribute".into(), native_fn("toggleAttribute", el_toggle_attribute));
     obj.set(
         String::from("removeAttribute"),
         native_fn("removeAttribute", el_remove_attribute),
@@ -1753,12 +1755,12 @@ fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if !pending.is_undefined() {
             return pending;
         }
-        return read_attribute(vm, nid, "dir");
+        return super::live_attribute(vm, nid, "dir");
     }
     if name.eq_ignore_ascii_case("hidden") {
         let pending = vm.current_this.get_property("__hiddenAttribute");
         if !pending.is_undefined() { return pending; }
-        return read_attribute(vm, nid, "hidden");
+        return super::live_attribute(vm, nid, "hidden");
     }
     if name.eq_ignore_ascii_case("id") {
         let pending = vm.current_this.get_property("__idAttribute");
@@ -1771,9 +1773,9 @@ fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if name.eq_ignore_ascii_case("nomodule") {
         let pending = vm.current_this.get_property("__noModuleAttribute");
         if !pending.is_undefined() { return pending; }
-        return read_attribute(vm, nid, "nomodule");
+        return super::live_attribute(vm, nid, "nomodule");
     }
-    read_attribute(vm, nid, &name)
+    super::live_attribute(vm, nid, &name)
 }
 
 // Keep the same DOMTokenList object when script writes className or class.
@@ -1810,7 +1812,7 @@ fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: String, value:
 fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
-    let old = read_attribute(vm,nid,&name);
+    let old = super::live_attribute(vm,nid,&name);
     let value = arg_string(args, 1);
     if name.eq_ignore_ascii_case("src") {
         super::media::source::attach(vm, &value);
@@ -2625,6 +2627,27 @@ fn install_frame_methods(obj: &JsValue) {
     );
 }
 
+/// toggleAttribute preserves the value when force matches current presence.
+fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let mut name = arg_string(args, 0);
+    if matches!(vm.current_this.get_property("namespaceURI"), JsValue::String(ns) if ns=="http://www.w3.org/1999/xhtml") {
+        name.make_ascii_lowercase();
+    }
+    if name.is_empty() || name.bytes().any(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>' | 0)) {
+        vm.throw_native(vm.make_error("InvalidCharacterError"));
+        return JsValue::Undefined;
+    }
+    let key = JsValue::String(name);
+    let exists = !el_get_attribute(vm, core::slice::from_ref(&key)).is_null();
+    let enable = args.get(1).map_or(!exists, JsValue::to_boolean);
+    if enable && !exists {
+        el_set_attribute(vm, &[key, JsValue::String(String::new())]);
+    } else if !enable && exists {
+        el_remove_attribute(vm, &[key]);
+    }
+    JsValue::Bool(enable)
+}
+
 fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
     let mut name = arg_string(args, 0);
@@ -2632,6 +2655,7 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         name = String::from("class");
     }
 
+    let old = super::live_attribute(vm, nid, &name);
     if name.eq_ignore_ascii_case("class") {
         cache_class(&vm.current_this, &JsValue::Null);
     } else if name.eq_ignore_ascii_case("id") {
@@ -2655,7 +2679,10 @@ fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
         bridge
             .mutations
-            .push(DomMutation::RemoveAttribute { node_id: nid, name });
+            .push(DomMutation::RemoveAttribute { node_id: nid, name: name.clone() });
+    }
+    if !old.is_null() {
+        components::attribute_changed(vm, &name, old, JsValue::Null);
     }
     JsValue::Undefined
 }
