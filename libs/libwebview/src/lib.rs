@@ -5544,6 +5544,27 @@ impl WebView {
         }
     }
 
+    // A dialog inserted beyond the progressive style or layout budget may
+    // itself prevent scrolling. Complete the document before the next paint.
+    fn inserted_dialog(dom: &dom::Dom, first_new: usize) -> bool {
+        (first_new..dom.nodes.len()).any(|id| {
+            let dialog = dom.attr(id, "role").is_some_and(|role| {
+                role.eq_ignore_ascii_case("dialog") || role.eq_ignore_ascii_case("alertdialog")
+            }) || (dom.tag(id) == Some(dom::Tag::Dialog) && dom.attr(id, "open").is_some());
+            if !dialog || dom.attr(id, "hidden").is_some() {
+                return false;
+            }
+            let mut current = id;
+            while let Some(parent) = dom.get(current).parent {
+                if dom.tag(parent) == Some(dom::Tag::Template) {
+                    return false;
+                }
+                current = parent;
+            }
+            current == 0
+        })
+    }
+
     fn flush_pending_mutations(&mut self, dom: &mut dom::Dom) -> MutationImpact {
         let impact = self.classify_pending_mutations();
         let mut pending_mutations = self.js_runtime.mutations.clone();
@@ -5558,7 +5579,14 @@ impl WebView {
             self.invalidate_image_usage_cache();
         }
         self.extract_scroll_offsets();
+        let first_new = dom.nodes.len();
         let id_map = self.js_runtime.apply_mutations(dom);
+        let impact = if self.deferred_full_layout_pending && Self::inserted_dialog(dom, first_new) {
+            self.clear_deferred_layout_state();
+            MutationImpact::LayoutRestyle
+        } else {
+            impact
+        };
         for m in &mut pending_mutations {
             let style_id = match m {
                 js::DomMutation::SetStyleProperty { node_id, .. } => {

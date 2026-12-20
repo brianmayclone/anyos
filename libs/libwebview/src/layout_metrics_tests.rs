@@ -1269,3 +1269,22 @@ fn shrink_to_fit_uses_widest_inline_run_between_blocks() {
     assert_eq!(rect(&view, "row"), (0, 20, 40, 4));
     assert_eq!(rect(&view, "wide"), (0, 24, 110, 20));
 }
+
+#[test]
+fn dynamic_dialog_cannot_wait_for_scrolling_to_the_end_of_the_document() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}[role=dialog]{{position:fixed;top:15px;left:8px;width:210px;height:110px}}</style><body>{}</body>",
+        "<p></p>".repeat(2400)
+    ));
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from("document.body.appendChild(document.createElement('span'));")]);
+    assert!(view.deferred_full_layout_pending);
+    view.execute_js(&[String::from(r#"
+        const panel = document.createElement('div');
+        panel.id = 'panel';
+        panel.setAttribute('role','dialog');
+        document.body.appendChild(panel);
+    "#)]);
+    assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
+}
