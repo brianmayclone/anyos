@@ -40,15 +40,12 @@ impl Device {
         }
     }
 
-    fn ids(&mut self, vendor: u16, product: u16, [a, b, c]: [u8; 3]) {
+    fn ids(&mut self, vendor: u16, product: u16, class_label: &'static str, [a, b, c]: [u8; 3]) {
         self.add(
             t("Hardware ID", "Hardware-ID"),
             format!("{vendor:04X}:{product:04X}"),
         );
-        self.add(
-            t("Class code", "Klassencode"),
-            format!("{a:02X}:{b:02X}:{c:02X}"),
-        );
+        self.add(class_label, format!("{a:02X}:{b:02X}:{c:02X}"));
     }
 }
 
@@ -94,16 +91,44 @@ fn hardware(devices: &mut Vec<Device>) {
             name,
             p.binding.into(),
         );
-        d.add(t("Driver", "Treiber"), p.driver.clone());
-        d.add(t("Device path", "Gerätepfad"), p.path.clone());
-        d.add(t("PCI address", "PCI-Adresse"), address);
         d.hardware = Some(model::Hardware::Pci {
             location: [p.bus, p.device, p.function],
             id: [p.vendor, p.product],
             class: p.class,
         });
-        d.ids(p.vendor, p.product, p.class);
+        if d.binding.problem() {
+            d.add(
+                t("Search ID", "Suchkennung"),
+                format!(r"PCI\VEN_{:04X}&DEV_{:04X}", p.vendor, p.product),
+            );
+            if let Some([vendor, product]) = p
+                .subsystem
+                .filter(|[vendor, _]| !matches!(vendor, 0 | 0xffff))
+            {
+                d.add(
+                    "Subsystem",
+                    format!("{vendor:04X}:{product:04X} · SUBSYS_{product:04X}{vendor:04X}"),
+                );
+            }
+        }
+        d.ids(p.vendor, p.product, t("Class code", "Klassencode"), p.class);
         d.add("Revision", format!("{:02X}", p.revision));
+        d.add(t("PCI address", "PCI-Adresse"), address);
+        if d.binding.problem() {
+            if let Some(header) = p.header_type {
+                d.add(t("Header type", "Header-Typ"), format!("0x{header:02X}"));
+            }
+            if let Some(pin) = p.interrupt_pin {
+                let pin = char::from(b'A' + pin - 1);
+                let value = match p.interrupt_line {
+                    Some(line) => format!("INT{pin} · {} {line}", t("Line", "Leitung")),
+                    None => format!("INT{pin}"),
+                };
+                d.add("INTx", value);
+            }
+        }
+        d.add(t("Driver", "Treiber"), p.driver.clone());
+        d.add(t("Device path", "Gerätepfad"), p.path.clone());
         devices.push(d);
     }
     let count = sys::devlist(&mut []) as usize;
@@ -131,7 +156,7 @@ fn hardware(devices: &mut Vec<Device>) {
         }
     }
 
-    for u in sys::usb_interfaces().unwrap_or_default() {
+    for u in sys::usb_interfaces_with_details().unwrap_or_default() {
         let ctrl = match u.controller {
             1 => "UHCI",
             2 => "EHCI",
@@ -146,10 +171,6 @@ fn hardware(devices: &mut Vec<Device>) {
         };
         let key = format!("usb-{ctrl}-{}-{}-{}", u.port, u.address, u.interface);
         let mut d = Device::new(key, model::usb(u.class), name, u.binding.into());
-        d.add("Controller", ctrl);
-        d.add("Port", format!("{}", u.port));
-        d.add(t("USB address", "USB-Adresse"), format!("{}", u.address));
-        d.add(t("Interface", "Schnittstelle"), format!("{}", u.interface));
         d.hardware = Some(model::Hardware::Usb {
             controller: u.controller,
             port: u.port,
@@ -158,7 +179,92 @@ fn hardware(devices: &mut Vec<Device>) {
             id: [u.vendor, u.product],
             class: u.class,
         });
-        d.ids(u.vendor, u.product, u.class);
+        if d.binding.problem() {
+            d.add(
+                t("Search ID", "Suchkennung"),
+                format!(r"USB\VID_{:04X}&PID_{:04X}", u.vendor, u.product),
+            );
+        }
+        d.ids(
+            u.vendor,
+            u.product,
+            t("Interface class", "Interfaceklasse"),
+            u.class,
+        );
+        d.add(
+            t("Interface", "Schnittstelle"),
+            if u.details.as_ref().is_some_and(|info| info.interfaces > 1) {
+                format!("{} · MI_{:02X}", u.interface, u.interface)
+            } else {
+                format!("{}", u.interface)
+            },
+        );
+        d.add(
+            t("Connection", "Anschluss"),
+            format!(
+                "{ctrl} · Port {} · {} {}",
+                u.port,
+                t("Address", "Adresse"),
+                u.address
+            ),
+        );
+        if d.binding.problem() {
+            if let Some(info) = u.details {
+                d.add("bcdDevice", format!("0x{:04X}", info.device_revision));
+                d.add("bcdUSB", format!("0x{:04X}", info.usb_version));
+                let [class, subclass, protocol] = info.device_class;
+                d.add(
+                    t("Device class code", "Geräteklassencode"),
+                    format!("{class:02X}:{subclass:02X}:{protocol:02X}"),
+                );
+                let speed = match info.speed {
+                    1 => "Low-Speed",
+                    2 => "Full-Speed",
+                    3 => "High-Speed",
+                    4 => "SuperSpeed",
+                    _ => t("Unknown", "Unbekannt"),
+                };
+                d.add(t("Bus speed", "Geschwindigkeit"), speed);
+                d.add(
+                    t("Configuration", "Konfiguration"),
+                    format!(
+                        "{} · {} {}",
+                        info.configuration,
+                        info.configurations,
+                        t("available", "verfügbar")
+                    ),
+                );
+                d.add(
+                    t("Interfaces", "Schnittstellen"),
+                    format!(
+                        "{} · {}: {}",
+                        info.interfaces,
+                        t("Settings for this interface", "Einstellungen am Interface"),
+                        info.alternate_settings
+                    ),
+                );
+                d.add(
+                    t("Endpoints (alt 0)", "Endpunkte (Alt 0)"),
+                    format!("{} · EP0: {} B", info.endpoints, info.ep0_packet_size),
+                );
+                for ep in &info.endpoint_descriptors {
+                    let transfer = match ep.attributes & 3 {
+                        0 => "Control",
+                        1 => "Isochronous",
+                        2 => "Bulk",
+                        _ => "Interrupt",
+                    };
+                    let dir = if ep.address & 0x80 != 0 { "IN" } else { "OUT" };
+                    d.add(
+                        t("Attr / MPS / interval", "Attr / MPS / Intervall"),
+                        format!(
+                            "0x{:02X} {dir} {transfer} · {:02X}/{:04X}/{:02X}",
+                            ep.address, ep.attributes, ep.max_packet_size, ep.interval
+                        ),
+                    );
+                }
+            }
+        }
         devices.push(d);
     }
 
@@ -258,6 +364,10 @@ fn platform(devices: &mut Vec<Device>) {
                 Binding::Missing,
             );
             d.hardware = Some(model::Hardware::Tpm2 { method });
+            d.add(
+                t("Search ID", "Suchkennung"),
+                format!("ACPI TPM2 start method {method}"),
+            );
             d.add(t("Source", "Quelle"), "ACPI TPM2");
             d.add(t("Start method", "Startmethode"), format!("{method}"));
             devices.push(d);

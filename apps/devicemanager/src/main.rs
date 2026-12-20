@@ -71,6 +71,7 @@ struct Manager {
     picture: ui::ImageView,
     heading: ui::Label,
     caption: ui::Label,
+    scroll: ui::ScrollView,
     panel: ui::Card,
     rows: Vec<Row>,
     devices: Vec<Device>,
@@ -119,6 +120,7 @@ impl Manager {
         let picture = ui::ImageView::new(56, 56);
         let heading = label(21, true);
         let caption = label(14, false);
+        let scroll = ui::ScrollView::new();
         let panel = ui::Card::new();
         win.add(&tree);
         win.add(&search);
@@ -129,17 +131,8 @@ impl Manager {
         win.add(&picture);
         win.add(&heading);
         win.add(&caption);
-        win.add(&panel);
-        let mut rows = Vec::new();
-        for _ in 0..7 {
-            let key = label(13, false);
-            let value = label(13, true);
-            let line = ui::View::new();
-            panel.add(&line);
-            panel.add(&key);
-            panel.add(&value);
-            rows.push(Row { key, value, line });
-        }
+        scroll.add(&panel);
+        win.add(&scroll);
         Self {
             win,
             search,
@@ -156,17 +149,38 @@ impl Manager {
             picture,
             heading,
             caption,
+            scroll,
             panel,
-            rows,
+            rows: Vec::new(),
             devices: Vec::new(),
             nodes: Vec::new(),
+        }
+    }
+
+    fn ensure_rows(&mut self) {
+        // A class has five summary rows. A device also has its binding status.
+        let count = self
+            .devices
+            .iter()
+            .map(|d| d.properties.len() + 1)
+            .max()
+            .unwrap_or(0)
+            .max(5);
+        while self.rows.len() < count {
+            let key = label(13, false);
+            let value = label(13, true);
+            let line = ui::View::new();
+            self.panel.add(&line);
+            self.panel.add(&key);
+            self.panel.add(&value);
+            self.rows.push(Row { key, value, line });
         }
     }
 
     fn layout(&self) {
         let (w, h) = self.win.get_size();
         let (w, h) = (w.max(720), h.max(456));
-        let left = (w * 40 / 100).clamp(298, 460);
+        let left = (w / 3).clamp(246, 420);
         let x = left + 36;
         let right = w - x - 20;
         place(&self.search, 14, 14, left - 40, 32);
@@ -181,19 +195,7 @@ impl Manager {
         place(&self.online, w - 93, 85, 32, 30);
         place(&self.driver, w - 54, 85, 32, 30);
         place(&self.eject, w - 54, 85, 32, 30);
-        let stride = self.row_height();
-        place(&self.panel, x, 146, right, stride * 7 + 6);
-        for (i, r) in self.rows.iter().enumerate() {
-            let top = 3 + i as u32 * stride;
-            let y = top + (stride - 16) / 2;
-            place(&r.key, 16, y, 126, 19);
-            place(&r.value, 146, y, right - 158, 19);
-            place(&r.line, 15, top, right - 30, 1);
-        }
-    }
-
-    fn row_height(&self) -> u32 {
-        ((self.win.get_size().1.max(456) - 168) / 7).clamp(38, 54)
+        place(&self.scroll, x, 146, right, h - 162);
     }
 
     fn details(&self) {
@@ -325,8 +327,7 @@ impl Manager {
                 ));
             }
         }
-        let w = self.win.get_size().0.max(720);
-        let right = w - (w * 40 / 100).clamp(298, 460) - 56;
+        let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
         let width = right - if show_online { 153 } else { 114 };
         self.heading.set_size(width, 31);
@@ -340,17 +341,22 @@ impl Manager {
             self.picture
                 .set_pixels(&icons::pixels(kind, state, size), size, size);
         }
-        let h = self.row_height();
-        let (w, _) = self.panel.get_size();
-        self.panel.set_visible(!fields.is_empty());
-        if !fields.is_empty() {
-            self.panel.set_size(w, h * fields.len() as u32 + 6);
-        }
+        let count = fields.len() as u32;
+        let stride = (viewport_h.saturating_sub(6) / count.max(1)).clamp(24, 52);
+        let content_h = stride * count + 6;
+        let panel_w = right.saturating_sub(if content_h > viewport_h { 16 } else { 0 });
+        self.scroll.set_visible(count > 0);
+        self.panel.set_size(panel_w, content_h);
         for (i, row) in self.rows.iter().enumerate() {
             row.key.set_visible(i < fields.len());
             row.value.set_visible(i < fields.len());
             row.line.set_visible(i > 0 && i < fields.len());
             if let Some((name, value)) = fields.get(i) {
+                let top = 3 + i as u32 * stride;
+                let y = top + (stride - 19) / 2;
+                place(&row.key, 12, y, 122, 19);
+                place(&row.value, 138, y, panel_w.saturating_sub(149), 19);
+                place(&row.line, 12, top, panel_w.saturating_sub(24), 1);
                 row.line.set_color(tc.separator);
                 row.key.set_text_color(tc.text_secondary);
                 row.key.set_text(name);
@@ -414,6 +420,7 @@ impl Manager {
             .collect();
         if refresh {
             self.devices = inventory::scan();
+            self.ensure_rows();
             // The search field filters the tree only.
             self.report = model::driver_report(
                 self.devices
@@ -522,6 +529,7 @@ impl Manager {
         if count > 0 {
             self.tree.set_selected(pick.unwrap_or(1));
         }
+        self.scroll.set_scroll_offsets(0, 0);
         self.update_button();
         self.details();
     }
@@ -570,6 +578,7 @@ fn main() {
     let s = state.clone();
     tree.on_selection_changed(move |_| {
         let m = s.borrow();
+        m.scroll.set_scroll_offsets(0, 0);
         m.details();
         m.update_button();
     });

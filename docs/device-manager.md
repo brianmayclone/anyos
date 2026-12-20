@@ -19,6 +19,25 @@ them apart. A composite USB device can expose several interfaces.
 
 ## Finding a driver
 
+For a screenshot, expand the device class and select the device with the yellow
+exclamation mark or red cross. The inspector shows its status and **Search ID**
+(**Suchkennung** in German). Use that ID in a web search, or look up the
+four-digit vendor and product codes in a PCI or USB ID database.
+
+* **PCI** shows a search term such as `PCI\VEN_1B36&DEV_0005`. The
+  `SUBSYS_` value, when available, identifies the board variant. Include it
+  in the screenshot together with the class code and revision. The PCI
+  address distinguishes identical functions in different slots.
+* **USB** shows a search term such as `USB\VID_0403&PID_6001`. Include the
+  interface number and class for composite devices. The device release
+  (`bcdDevice`), USB specification version (`bcdUSB`) and device class come
+  from the device descriptor. Scroll down for the configuration and
+  endpoints of the default alternate setting. Each endpoint lists its address,
+  direction, transfer type and the hexadecimal descriptor fields
+  `bmAttributes`, `wMaxPacketSize` and `bInterval`, in that order.
+* **ACPI TPM2** shows the firmware table and its start method. These identify
+  the programming interface. The chip model may require other sources.
+
 Select a PCI device with a yellow warning or failed initialization. Choose the
 globe to search for signed drivers for the installed anyOS build. Hardware
 IDs are matched locally. Review the proposed package before downloading it.
@@ -106,8 +125,10 @@ rustc +stable --edition 2021 --test tests/drivers/uas.rs -o "$out/uas"
 PYTHONPATH=build/common-base/python python3 tests/drivers/uas.py --output "$out/uas-guests" >"$out/uas-guests.log" 2>&1
 ```
 
-The device capability gates the inventory calls. USB interface records use byte
-11 for the binding state. PCI records use byte 3 and identify each function by
-bus, slot and function. See [the standard library](../libs/stdlib/src/sys.rs)
-for typed access. The inventory excludes PCI BARs, DMA addresses and TPM control
-area addresses.
+The device capability gates the inventory calls. Sysinfo 17 extends the
+80-byte PCI record from command 14 to 88 bytes. Sysinfo 18 extends the
+32-byte USB interface record from command 13 to 200 bytes. Both keep the
+original record as their prefix. The inspector uses the original commands
+on older kernels. The inventory excludes serial numbers, PCI BARs, DMA
+addresses and TPM control area addresses. See the
+[typed accessors](../libs/stdlib/src/sys.rs).
