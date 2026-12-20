@@ -136,6 +136,8 @@ type Events = Rc<RefCell<Vec<(u8, u8, i32, i32, u16)>>>;
 
 struct View {
     restore: [Option<(i32, u32)>; 2],
+    fullscreen_event: Rc<Cell<Option<bool>>>,
+    windowed: Option<(i32, i32, u32, u32)>,
     drag_anchor: Cell<Option<(i32, i32)>>,
     display_size: Cell<(u32, u32)>,
     window: ui::Window,
@@ -258,7 +260,7 @@ impl Display {
 
     fn display_size(&self, xid: u32, w: u32, h: u32) -> (u32, u32) {
         let Ok(surface) = self.tree.get(xid) else { return (w, h) };
-        if surface.override_redirect {
+        if surface.override_redirect || self.views.get(&xid).is_some_and(|v| v.windowed.is_some()) {
             return (w, h);
         }
         let (_, _, aw, ah) = self.desktop.area;
@@ -290,7 +292,11 @@ impl Display {
                 return Err("device pixel canvas unavailable");
             }
             display_size.set((cw, ch));
-            win.resize(lw, lh);
+            // The compositor owns the fullscreen surface and restores its
+            // pre-transition bounds before delivering the exit callback.
+            if self.views[&xid].windowed.is_none() {
+                win.resize(lw, lh);
+            }
             canvas.set_size(lw, lh);
             self.dirty = true;
         }
@@ -424,10 +430,20 @@ impl Display {
                 events.borrow_mut().push((1, 1, 0, 0, 0));
             });
         }
+        let fullscreen_event = Rc::new(Cell::new(None));
+        if !surface.override_redirect && !self.state.is_splash(xid) {
+            let enter = fullscreen_event.clone();
+            let exit = fullscreen_event.clone();
+            win.on_fullscreen_enter(move |_| enter.set(Some(true)));
+            win.on_fullscreen_exit(move |_| exit.set(Some(false)));
+            win.set_fullscreen_capable(self.state.fullscreen(xid));
+        }
         self.views.insert(
             xid,
             View {
                 restore: [None; 2],
+                fullscreen_event,
+                windowed: None,
                 drag_anchor: Cell::new(None),
                 window: win,
                 display_size: Cell::new((cw, ch)),
@@ -472,7 +488,55 @@ impl Display {
         Ok(())
     }
 
+    // A client request may be denied when another window has focus.
+    // Publish the X11 transition only after the compositor confirms it.
+    fn fullscreen_event(&mut self, fd: u32, xid: u32, entered: bool) -> Result<()> {
+        let view = self.views.get_mut(&xid).unwrap();
+        let s = self.tree.get(xid)?;
+        let current = (s.x, s.y, s.w as u32, s.h as u32);
+        let events = s.events;
+        let (x, y, w, h) = if entered {
+            let (w, h) = self.desktop.screen;
+            (0, 0, w, h)
+        } else {
+            view.windowed.unwrap_or(current)
+        };
+        let flag = self.state.atom(b"_NET_WM_STATE_FULLSCREEN").unwrap_or(0);
+        let Some((atom, _, updated)) = self.state.change_wm_state(xid, entered as u32, [flag, 0])
+        else {
+            if entered { view.window.exit_fullscreen(); }
+            return Ok(());
+        };
+        if (w, h) != (current.2, current.3) && self.tree.resize(xid, w, h).is_err() {
+            if entered { view.window.exit_fullscreen(); }
+            return Ok(());
+        }
+        if entered {
+            view.windowed.get_or_insert(current);
+        } else {
+            view.windowed = None;
+        }
+        let s = self.tree.get_mut(xid)?;
+        (s.x, s.y) = (x, y);
+        self.state.publish_state(xid, atom, updated);
+        self.resize_window(xid, w, h)?;
+        if events & (1 << 22) != 0 {
+            let mut event = packet(28);
+            put32(&mut event, 4, xid);
+            put32(&mut event, 8, atom);
+            put32(&mut event, 12, sys::uptime_ms());
+            send(fd, &event)?;
+        }
+        self.configure_notify(fd, xid)?;
+        self.expose(fd, xid)
+    }
+
     fn send_events(&mut self, fd: u32) -> Result<()> {
+        while let Some((xid, entered)) = self.views.iter().find_map(|(&xid, view)| {
+            view.fullscreen_event.take().map(|entered| (xid, entered))
+        }) {
+            self.fullscreen_event(fd, xid, entered)?;
+        }
         for (&xid, item) in &self.tray {
             let surface = self.tree.get(xid)?;
             let center = (surface.w as i32 / 2, surface.h as i32 / 2);
@@ -911,8 +975,19 @@ impl Display {
         if message != self.state.atom(b"_NET_WM_STATE") {
             return Ok(false);
         }
-        let Some((atom, axes, updated)) = self.state.maximize(xid, id(b, 24), [id(b, 28), id(b, 32)])
+        let Some((atom, axes, updated)) = self.state.change_wm_state(xid, id(b, 24), [id(b, 28), id(b, 32)])
         else { return Ok(false) };
+        if axes[2] != view.windowed.is_some() {
+            if axes[2] {
+                view.window.set_fullscreen_capable(true);
+            } else {
+                view.window.exit_fullscreen();
+            }
+            return Ok(true);
+        }
+        if axes[2] {
+            return Ok(true);
+        }
         let (left, top, width, height) = self.desktop.area;
         let (cx, cy) = view.canvas.get_abs_position();
         let dx = dpi::edge(cx, self.desktop.scale).max(0) as u32;
@@ -1321,6 +1396,9 @@ impl Display {
             12 if b.len() >= 12 => {
                 let xid = id(b, 4);
                 let s = self.tree.get(xid)?;
+                if self.views.get(&xid).is_some_and(|v| v.windowed.is_some()) {
+                    return self.configure_notify(fd, xid);
+                }
                 let mask = word(b, 8) as u32;
                 let x = value(mask, &b[12..], 1)?.map_or(s.x, |v| v as i16 as i32);
                 let y = value(mask, &b[12..], 2)?.map_or(s.y, |v| v as i16 as i32);

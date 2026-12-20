@@ -1896,6 +1896,7 @@ fn maximize_toggles_requested_axes_and_preserves_other_window_state() {
     let mut state = State::default();
     state.set_desktop((1024, 768), (0, 25, 1024, 661));
     let wm = intern(&mut state, b"_NET_WM_STATE", true);
+    let fs = intern(&mut state, b"_NET_WM_STATE_FULLSCREEN", true);
     let h = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_HORZ", true);
     let v = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_VERT", true);
     let other = intern(&mut state, b"_NET_WM_STATE_ABOVE", false);
@@ -1908,14 +1909,16 @@ fn maximize_toggles_requested_axes_and_preserves_other_window_state() {
     put32(&mut change, 24, other);
     assert!(state.handle(1, &change).unwrap().is_none());
     let mut apply = |action, flags| {
-        let (atom, axes, bytes) = state.maximize(42, action, flags)?;
+        let (atom, axes, bytes) = state.change_wm_state(42, action, flags)?;
         state.publish_state(42, atom, bytes);
         Some((atom, axes))
     };
-    assert_eq!(apply(1, [v, h]), Some((wm, [true, true])));
-    assert_eq!(apply(1, [h, 0]), Some((wm, [true, true])));
-    assert_eq!(apply(2, [v, 0]), Some((wm, [true, false])));
-    assert_eq!(apply(0, [v, h]), Some((wm, [false, false])));
+    assert_eq!(apply(1, [v, h]), Some((wm, [true, true, false])));
+    assert_eq!(apply(1, [h, 0]), Some((wm, [true, true, false])));
+    assert_eq!(apply(1, [fs, 0]), Some((wm, [true, true, true])));
+    assert_eq!(apply(2, [fs, 0]), Some((wm, [true, true, false])));
+    assert_eq!(apply(2, [v, 0]), Some((wm, [true, false, false])));
+    assert_eq!(apply(0, [v, h]), Some((wm, [false, false, false])));
     assert_eq!(apply(2, [other, 0]), None);
     let mut get = req(20, 0, 24);
     put32(&mut get, 4, 42);

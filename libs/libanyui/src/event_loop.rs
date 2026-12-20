@@ -185,6 +185,11 @@ pub fn run_once() -> u32 {
     {
         let mut tmp = [0u32; 5];
         while compositor::poll_any_event(st.channel_id, st.sub_id, &mut tmp) {
+            // The compositor acknowledges an explicit exit with a reply.
+            // Route it through the same window and surface restore as Alt+Enter.
+            if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {
+                tmp[0] = compositor::EVT_FULLSCREEN_EXIT;
+            }
             all_events.push(tmp);
             tmp = [0u32; 5];
         }

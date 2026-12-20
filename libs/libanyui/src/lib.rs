@@ -4084,6 +4084,15 @@ pub extern "C" fn anyui_set_fullscreen_capable(win_id: ControlId, auto_enter: u3
     }
 }
 
+/// Ask the compositor to restore this window's saved bounds.
+#[no_mangle]
+pub extern "C" fn anyui_exit_fullscreen(win_id: ControlId) {
+    let st = state();
+    if let Some(wi) = st.windows.iter().position(|&w| w == win_id) {
+        compositor::exit_fullscreen(st.channel_id, st.comp_windows[wi].window_id);
+    }
+}
+
 /// Get fullscreen info from the last EVT_FULLSCREEN_ENTER event.
 /// Returns: out[0] = width, out[1] = height, out[2] = stride, out[3] = fb_ptr.
 /// Returns 1 if in fullscreen, 0 if not.

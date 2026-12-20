@@ -183,6 +183,14 @@ impl Window {
         (lib().set_fullscreen_capable)(self.container.ctrl.id, if auto_enter { 1 } else { 0 });
     }
 
+    /// Request a return to the saved windowed bounds. Older libraries
+    /// without this entry point can still exit via the system shortcut.
+    pub fn exit_fullscreen(&self) {
+        if let Some(exit) = lib().exit_fullscreen {
+            exit(self.container.ctrl.id);
+        }
+    }
+
     /// Register a callback for when the window enters fullscreen mode.
     /// Use `get_fullscreen_info()` inside the callback to get screen dimensions and FB pointer.
     pub fn on_fullscreen_enter(&self, mut f: impl FnMut(&EventArgs) + 'static) {

@@ -912,6 +912,7 @@ impl State {
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
         let state = self.intern(b"_NET_WM_STATE");
+        let fullscreen = self.intern(b"_NET_WM_STATE_FULLSCREEN");
         let horizontal = self.intern(b"_NET_WM_STATE_MAXIMIZED_HORZ");
         let vertical = self.intern(b"_NET_WM_STATE_MAXIMIZED_VERT");
         let moveresize = self.intern(b"_NET_WM_MOVERESIZE");
@@ -929,6 +930,7 @@ impl State {
         };
         let supported = [
             state,
+            fullscreen,
             horizontal,
             vertical,
             moveresize,
@@ -945,13 +947,14 @@ impl State {
     }
 
     /// Prepare a state change without publishing it until the drawable fits.
-    pub(super) fn maximize(
+    pub(super) fn change_wm_state(
         &self, xid: u32, action: u32, flags: [u32; 2],
-    ) -> Option<(u32, [bool; 2], Vec<u8>)> {
+    ) -> Option<(u32, [bool; 3], Vec<u8>)> {
         let state = self.atom(b"_NET_WM_STATE")?;
         let axes = [
             self.atom(b"_NET_WM_STATE_MAXIMIZED_HORZ")?,
             self.atom(b"_NET_WM_STATE_MAXIMIZED_VERT")?,
+            self.atom(b"_NET_WM_STATE_FULLSCREEN")?,
         ];
         if action > 2 || !axes.iter().any(|a| flags.contains(a)) {
             return None;
@@ -978,6 +981,14 @@ impl State {
         }
         let updated = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         Some((state, axes.map(|a| values.contains(&a)), updated))
+    }
+
+    pub(super) fn fullscreen(&self, xid: u32) -> bool {
+        let Some(atom) = self.atom(b"_NET_WM_STATE_FULLSCREEN") else { return false };
+        let Some(state) = self.atom(b"_NET_WM_STATE") else { return false };
+        self.properties.get(&(xid, state)).is_some_and(|p| {
+            p.kind == 4 && p.format == 32 && p.bytes.chunks_exact(4).any(|a| id(a, 0) == atom)
+        })
     }
 
     pub(super) fn publish_state(&mut self, xid: u32, atom: u32, bytes: Vec<u8>) {
