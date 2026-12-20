@@ -667,14 +667,16 @@ impl TabState {
     }
 
     pub(crate) fn record_history(&mut self, url: &str) {
+        // An ordinary reload should not add another visit. A script may
+        // explicitly push independent states for the very same URL.
+        if self.history.get(self.history_pos).is_some_and(|current| current == url) {
+            return;
+        }
         self.update_history(url, self.load_state.replace_history);
     }
 
     pub(crate) fn update_history(&mut self, url: &str, replace: bool) {
         if let Some(current) = self.history.get_mut(self.history_pos) {
-            if current == url {
-                return;
-            }
             if replace {
                 *current = String::from(url);
                 return;

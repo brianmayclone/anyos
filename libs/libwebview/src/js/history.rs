@@ -30,7 +30,7 @@ impl History {
 
     pub(super) fn record(&mut self, url: &str, state: JsValue, replace: bool) {
         self.requested = None;
-        if url != self.url {
+        if !replace || url != self.url {
             self.changes.push(PendingNavigationRequest {
                 url: url.into(),
                 replace,
@@ -309,4 +309,31 @@ fn script_history_requests_validate_offset_and_tab_destination() {
     page.tick(16);
     page.execute_js(&["history.back()".into()]);
     assert_eq!(page.take_history_offset(), Some(-1));
+}
+
+#[test]
+fn push_state_distinguishes_entries_at_the_same_url() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    let url = "https://example.test/section/list";
+    page.set_url(url);
+    page.set_html_no_js("<main>Routes</main>");
+    page.execute_js(&[String::from(
+        r#"
+        const n = history.length;
+        history.replaceState({page:1}, '');
+        history.pushState({page:2}, '');
+        history.pushState({page:3}, '', location.href);
+        var trace = [history.length - n, history.state.page];
+        window.addEventListener('popstate', e => trace.push(e.state.page));
+    "#,
+    )]);
+    let changes = page.take_history_changes();
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|c| c.url == url && !c.replace));
+    for forward in [false, false, true] {
+        assert!(page.traverse_document_history(url, forward));
+        page.tick(16);
+    }
+    page.execute_js(&["console.log(trace.join(','))".into()]);
+    assert!(page.js_console().join(" ").contains("2,3,2,1,2"));
 }

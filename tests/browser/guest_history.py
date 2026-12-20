@@ -40,6 +40,7 @@ class Fixture(BaseHTTPRequestHandler):
                 data.color = "#000000";
                 const independent = copied && history.state.color === "#598277";
                 history.state.color = "#000000";
+                history.pushState({color:"#724ca8"}, "");
                 window.addEventListener("popstate", e => {
                     if (independent && document.getElementById("panel") === marker && history.state === e.state &&
                         e instanceof PopStateEvent && e instanceof Event && e.eventPhase === 2 &&
@@ -68,10 +69,13 @@ def exercise(args, port):
         time.sleep(2)
         for name, button, color, states in [
             ("initial", None, (91, 147, 171), (True, False)),
+            ("same-url-back", (86, 73), (89, 130, 119), (True, True)),
             ("back", (86, 73), (185, 122, 78), (False, True)),
-            ("forward", (122, 73), (89, 130, 119), (True, False)),
+            ("forward", (122, 73), (89, 130, 119), (True, True)),
+            ("same-url-forward", (122, 73), (114, 76, 168), (True, False)),
+            ("same-url-script-back", (130, 187), (89, 130, 119), (True, True)),
             ("script-back", (130, 187), (185, 122, 78), (False, True)),
-            ("script-forward", (330, 187), (89, 130, 119), (True, False)),
+            ("script-forward", (330, 187), (89, 130, 119), (True, True)),
             ("script-go", (530, 187), (185, 122, 78), (False, True)),
         ]:
             if button:

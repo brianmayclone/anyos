@@ -1182,7 +1182,7 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
         } else {
             super::http::resolve_from_base(&history.url, raw)
         };
-        if target != history.url {
+        if !replace || target != history.url {
             if target.len() > 8192 || target.contains('\\')
                 || target.chars().any(char::is_control)
                 || !super::element::live_frame::same_origin(&history.url, &target)
