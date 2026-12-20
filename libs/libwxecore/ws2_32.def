@@ -10,3 +10,28 @@ EXPORTS
     InetNtopW
     freeaddrinfo
     getaddrinfo
+    accept @1
+    bind @2
+    closesocket @3
+    connect @4
+    getpeername @5
+    getsockname @6
+    getsockopt @7
+    htonl @8
+    htons @9
+    ioctlsocket @10
+    listen @13
+    ntohl @14
+    ntohs @15
+    recv @16
+    recvfrom @17
+    select @18
+    send @19
+    sendto @20
+    setsockopt @21
+    shutdown @22
+    socket @23
+    __WSAFDIsSet @151
+    WSASocketA
+    WSASocketW
+    WSAIoctl

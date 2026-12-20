@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
-// PE32 Winsock 2. The kernel owns endpoint state and validates descriptors.
+// PE32 and PE32+ Winsock 2. The kernel owns endpoint state and validates descriptors.
 // Keep SOCKETs distinct from kernel file numbers and reject stale handles.
+#ifdef _M_IX86
 extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
-typedef unsigned Socket;
+#else
+IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
+#endif
+typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
 typedef struct { Socket handle; unsigned fd; int kind, nonblock; } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
@@ -46,15 +50,19 @@ static unsigned wsa_errno(int error) {
     }
 }
 
-static int inet_call(unsigned op, unsigned fd, unsigned a, unsigned b, unsigned c, unsigned d) {
-    unsigned fields[4] = {a, b, c, d};
+static int inet_call(unsigned op, unsigned fd, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+    uintptr_t fields[4] = {a, b, c, d};
+#ifdef _M_IX86
     int result = (int)wxe_call(0x306, op, fd, (uintptr_t)fields, 0);
+#else
+    int result = WxeInetCall(op, fd, fields);
+#endif
     if (result >= 0) return result;
     return socket_error(wsa_errno(-result));
 }
 
 static Socket publish_socket(int fd, int kind) {
-    if (fd < 0) return UINT32_MAX;
+    if (fd < 0) return UINTPTR_MAX;
     enter_endpoints();
     if (__atomic_load_n(&references, __ATOMIC_RELAXED)) {
         for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
@@ -70,7 +78,7 @@ static Socket publish_socket(int fd, int kind) {
     return socket_error(10024);
 }
 
-static int socket_op(Socket h, unsigned op, unsigned a, unsigned b, unsigned c, unsigned d) {
+static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED))
         return socket_error(WSANOTINITIALISED);
     enter_endpoints();
@@ -194,12 +202,12 @@ int API ioctlsocket(Socket h, unsigned cmd, unsigned *value) {
 // Extensions can complete inline. A successful call records the actual
 // byte count and publishes it before waking the OVERLAPPED event.
 int API send(Socket, const void *, int, int);
-extern int API SetEvent(unsigned);
-static int complete_io(unsigned *overlap, unsigned bytes) {
+IMPORT int API SetEvent(uintptr_t);
+static int complete_io(uintptr_t *overlap, unsigned bytes) {
     if (overlap) {
         overlap[1] = bytes;
         __atomic_store_n(overlap, 0, __ATOMIC_RELEASE);
-        unsigned event = overlap[4] & ~1u;
+        uintptr_t event = overlap[2 + 8 / sizeof(uintptr_t)] & ~(uintptr_t)1;
         if (event) return SetEvent(event);
     }
     return 1;
@@ -215,7 +223,7 @@ static int tcp_endpoint(Socket h) {
 }
 
 static int API connect_ex(Socket h, const void *addr, int size, const void *data, unsigned count,
-                          unsigned *sent, unsigned *overlap) {
+                          unsigned *sent, uintptr_t *overlap) {
     if (!overlap || (count && !data)) return !socket_error(WSAEFAULT);
     if (!tcp_endpoint(h)) return 0;
     unsigned local[4];
@@ -233,7 +241,7 @@ static int API connect_ex(Socket h, const void *addr, int size, const void *data
     return complete_io(overlap, done);
 }
 
-static int API disconnect_ex(Socket h, unsigned *overlap, unsigned flags, unsigned reserved) {
+static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsigned reserved) {
     if (reserved || (flags & ~2u)) return !socket_error(WSAEINVAL);
     if (!tcp_endpoint(h)) return 0;
     unsigned remote[4];
@@ -263,14 +271,17 @@ static int extension(Socket h, const void *input, unsigned in_size, void *output
         {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c},
         {0x7fda2e11, 0x436f8630, 0x36f531a0, 0x57c1eea6}
     };
-    if (!input || in_size != 16 || !output || out_size < 4)
+    if (!input || in_size != 16 || !output || out_size < sizeof(uintptr_t))
         return socket_error(WSAEFAULT);
     enter_endpoints();
     int valid = h && endpoints[h & (SOCKET_COUNT - 1)].handle == h;
     leave_endpoints();
     if (!valid) return socket_error(10038);
+    unsigned guid[4];
+    __builtin_memcpy(guid, input, sizeof guid);
     for (unsigned i = 0; i < 2; ++i) {
-        if (__builtin_memcmp(ids[i], input, 16)) continue;
+        if (guid[0] != ids[i][0] || guid[1] != ids[i][1] ||
+            guid[2] != ids[i][2] || guid[3] != ids[i][3]) continue;
         uintptr_t fn = i ? (uintptr_t)disconnect_ex : (uintptr_t)connect_ex;
         __builtin_memcpy(output, &fn, sizeof(fn));
         *bytes = sizeof(fn);
@@ -325,8 +336,18 @@ uint16_t API ntohs(uint16_t x) { return __builtin_bswap16(x); }
 // argument is ignored. One readiness sample per distinct handle keeps
 // write and exception results consistent across connection transitions.
 typedef struct { unsigned count; Socket items[]; } SocketSet;
+#ifdef _M_IX86
 extern unsigned API GetTickCount(void);
-extern void API Sleep(unsigned);
+#else
+// WXE's native performance counter runs at 1 kHz.
+IMPORT int QueryPerformanceCounter(uint64_t *);
+static unsigned GetTickCount(void) {
+    uint64_t ticks = 0;
+    QueryPerformanceCounter(&ticks);
+    return (unsigned)ticks;
+}
+#endif
+IMPORT void API Sleep(unsigned);
 int API select(int ignored, SocketSet *readable, SocketSet *writable, SocketSet *errors,
                const int *timeval) {
     (void)ignored;

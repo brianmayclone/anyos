@@ -1710,6 +1710,7 @@ kernel32.dll!GlobalGetAtomNameA=forward:wxegdi.dll!GlobalGetAtomNameA
 kernel32.dll!GetProcessHeap=forward:kernelbase.dll!GetProcessHeap
 kernel32.dll!GetLastError=forward:kernelbase.dll!GetLastError
 kernel32.dll!WxeLookupAddress=win32:net:lookup
+kernel32.dll!WxeInetCall=win32:net:inet
 kernel32.dll!WxeFindResource=win32:resource:find
 kernel32.dll!QueryActCtxW=forward:wxegdi.dll!QueryActCtxW
 kernel32.dll!CreateActCtxW=forward:wxegdi.dll!CreateActCtxW

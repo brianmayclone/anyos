@@ -75,7 +75,7 @@ _Static_assert(sizeof(struct Startup) == 408 && offsetof(struct Startup, vendor)
 _Static_assert(sizeof(struct Info) == 48, "ADDRINFOW64");
 #endif
 static unsigned references;
-#ifdef _M_IX86
+#ifndef WXE_HOST_TEST
 #include "win32/winsock32.h"
 #endif
 
@@ -120,7 +120,7 @@ int API WSACleanup(void) {
         }
     } while (!__atomic_compare_exchange_n(&references, &n, n - 1, 0, __ATOMIC_RELAXED,
                                           __ATOMIC_RELAXED));
-#ifdef _M_IX86
+#ifndef WXE_HOST_TEST
     if (n == 1) close_endpoints();
 #endif
     return 0;

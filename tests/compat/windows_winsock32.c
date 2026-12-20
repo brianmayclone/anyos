@@ -1,35 +1,36 @@
 // SPDX-License-Identifier: MIT
-// A PE32-only loopback test. Do not rely on an external host or fixed port.
+// PE32 and PE32+ loopback tests. Do not rely on an external host or fixed port.
 #include <stdint.h>
 typedef uint32_t U;
+typedef uintptr_t Handle;
 typedef struct { uint16_t family, port; U address, zero[2]; } Address;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API int WSAGetLastError(void);
-API U socket(int, int, int);
-API U WSASocketA(int, int, int, const void *, U, U);
-API U WSASocketW(int, int, int, const void *, U, U);
-API int closesocket(U);
-API int ioctlsocket(U, U, U *);
-API int WSAIoctl(U, U, void *, U, void *, U, U *, void *, void *);
-API int bind(U, const Address *, int);
-API int listen(U, int);
-API int connect(U, const Address *, int);
-API U accept(U, Address *, int *);
-API int getsockname(U, Address *, int *);
-API int getsockopt(U, int, int, void *, int *);
-API int setsockopt(U, int, int, const void *, int);
-API int send(U, const void *, int, int);
-API int recv(U, void *, int, int);
-API int sendto(U, const void *, int, int, const Address *, int);
-API int recvfrom(U, void *, int, int, Address *, int *);
+API Handle socket(int, int, int);
+API Handle WSASocketA(int, int, int, const void *, U, U);
+API Handle WSASocketW(int, int, int, const void *, U, U);
+API int closesocket(Handle);
+API int ioctlsocket(Handle, U, U *);
+API int WSAIoctl(Handle, U, void *, U, void *, U, U *, void *, void *);
+API int bind(Handle, const Address *, int);
+API int listen(Handle, int);
+API int connect(Handle, const Address *, int);
+API Handle accept(Handle, Address *, int *);
+API int getsockname(Handle, Address *, int *);
+API int getsockopt(Handle, int, int, void *, int *);
+API int setsockopt(Handle, int, int, const void *, int);
+API int send(Handle, const void *, int, int);
+API int recv(Handle, void *, int, int);
+API int sendto(Handle, const void *, int, int, const Address *, int);
+API int recvfrom(Handle, void *, int, int, Address *, int *);
 
-typedef struct { U count, items[2]; } SocketSet;
-API int __WSAFDIsSet(U, const SocketSet *);
+typedef struct { U count; Handle items[2]; } SocketSet;
+API int __WSAFDIsSet(Handle, const SocketSet *);
 API int select(int, SocketSet *, SocketSet *, SocketSet *, const int *);
-static void ready(U receiver, U sender) {
+static void ready(Handle receiver, Handle sender) {
     SocketSet r = {2, {sender, receiver}}, w = {1, {sender}}, e = {1, {sender}};
     int delay[] = {1,0};
     if (select(0, &r, 0, 0, delay) != 1 || r.count != 1 || r.items[0] != receiver)
@@ -40,10 +41,10 @@ static void ready(U receiver, U sender) {
 }
 
 static void exchange(int kind) {
-    U client = socket(2, kind, 0), server = socket(2, kind, 0);
+    Handle client = socket(2, kind, 0), server = socket(2, kind, 0);
     Address addr = {2, 0, 0x0100007f, {0}};
     int len = sizeof(addr);
-    if (client == UINT32_MAX || server == UINT32_MAX || bind(server, &addr, len))
+    if (client == UINTPTR_MAX || server == UINTPTR_MAX || bind(server, &addr, len))
         ExitProcess(10 + kind);
     if (getsockname(server, &addr, &len) || len != 16 || !addr.port) ExitProcess(20 + kind);
     addr.address = 0x0100007f;
@@ -66,8 +67,8 @@ static void exchange(int kind) {
     } else {
         if (listen(server, 1) || connect(client, &addr, len)) ExitProcess(32);
         ready(server, client);
-        U peer = accept(server, &remote, &len);
-        if (peer == UINT32_MAX || send(client, &data, 4, 0) != 4) ExitProcess(33);
+        Handle peer = accept(server, &remote, &len);
+        if (peer == UINTPTR_MAX || send(client, &data, 4, 0) != 4) ExitProcess(33);
         ready(peer, client);
         if (recv(peer, &got, 4, 0) != 4 || closesocket(peer)) ExitProcess(33);
     }
@@ -77,10 +78,10 @@ static void exchange(int kind) {
     if (select(0, &stale, 0, 0, 0) != -1 || WSAGetLastError() != 10038) ExitProcess(74);
 }
 
-API U CreateEventW(void *, int, int, void *);
-API U WaitForSingleObject(U, U);
-API int CloseHandle(U);
-static void options(U client) {
+API Handle CreateEventW(void *, int, int, void *);
+API U WaitForSingleObject(Handle, U);
+API int CloseHandle(Handle);
+static void options(Handle client) {
     int len = 4, value = 0;
     for (int i = 0; i < 2; ++i) {
         int level = i ? 6 : 0xffff, opt = i ? 1 : 8;
@@ -112,53 +113,59 @@ static void options(U client) {
         ExitProcess(69);
 }
 static void extensions(void) {
-    U client = WSASocketA(2, 1, 0, 0, 0, 0x81), server = WSASocketW(2, 1, 6, 0, 0, 0);
-    if (WSASocketA(2, 1, 6, 0, 1, 0) != UINT32_MAX || WSAGetLastError() != 10045 ||
-        WSASocketW(2, 2, 17, 0, 0, 2) != UINT32_MAX || WSAGetLastError() != 10045)
+    Handle client = WSASocketA(2, 1, 0, 0, 0, 0x81), server = WSASocketW(2, 1, 6, 0, 0, 0);
+    if (WSASocketA(2, 1, 6, 0, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10045 ||
+        WSASocketW(2, 2, 17, 0, 0, 2) != UINTPTR_MAX || WSAGetLastError() != 10045)
         ExitProcess(49);
     options(client);
     uint8_t open_id[16] = {0xb9,0x07,0xa2,0x25,0xf3,0xdd,0x60,0x46,0x8e,0xe9,0x76,0xe5,0x8c,0x74,0x06,0x3e};
     uint8_t close_id[16] = {0x11,0x2e,0xda,0x7f,0x30,0x86,0x6f,0x43,0xa0,0x31,0xf5,0x36,0xa6,0xee,0xc1,0x57};
-    int (__stdcall *open_ex)(U, Address *, int, void *, U, U *, U *);
-    int (__stdcall *close_ex)(U, U *, U, U);
+    int (__stdcall *open_ex)(Handle, Address *, int, void *, U, U *, Handle *);
+    int (__stdcall *close_ex)(Handle, Handle *, U, U);
     U bytes = 0;
-    if (WSAIoctl(client, 0xc8000006, open_id, 16, &open_ex, 4, &bytes, 0, 0) || bytes != 4 ||
-        WSAIoctl(client, 0xc8000006, close_id, 16, &close_ex, 4, &bytes, 0, 0) || bytes != 4)
+    if (WSAIoctl(client, 0xc8000006, open_id, 16, &open_ex, sizeof(Handle), &bytes, 0, 0) || bytes != sizeof(Handle) ||
+        WSAIoctl(client, 0xc8000006, close_id, 16, &close_ex, sizeof(Handle), &bytes, 0, 0) || bytes != sizeof(Handle))
         ExitProcess(50);
     open_id[15] ^= 1;
-    U other;
-    if (WSAIoctl(client, 0xc8000006, open_id, 16, &other, 4, &bytes, 0, 0) != -1 || bytes)
+    Handle other;
+    if (WSAIoctl(client, 0xc8000006, open_id, 16, &other, sizeof(Handle), &bytes, 0, 0) != -1 || bytes)
         ExitProcess(51);
     Address addr = {2, 0, 0x0100007f, {0}}, any = {2, 0, 0, {0}};
     int len = sizeof(addr);
     if (bind(server, &addr, len) || listen(server, 2) || getsockname(server, &addr, &len))
         ExitProcess(52);
-    U event = CreateEventW(0, 0, 0, 0), ov[5] = {0, 0, 0, 0, event};
+    Handle event = CreateEventW(0, 0, 0, 0), ov[3 + 8 / sizeof(Handle)] = {0};
+    ov[2 + 8 / sizeof(Handle)] = event;
     if (!event || open_ex(client, &addr, len, 0, 0, &bytes, ov)) ExitProcess(53);
     for (U i = 1; i <= 2; ++i) {
         if (bind(client, &any, sizeof(any)) || !open_ex(client, &addr, len, &i, 4, &bytes, ov) ||
             bytes != 4 || ov[0] || ov[1] != 4 || WaitForSingleObject(event, 1000))
             ExitProcess(54);
-        U peer = accept(server, 0, 0), got = 0;
-        if (peer == UINT32_MAX || recv(peer, &got, 4, 0) != 4 || got != i) ExitProcess(55);
+        Handle peer = accept(server, 0, 0);
+        U got = 0;
+        if (peer == UINTPTR_MAX || recv(peer, &got, 4, 0) != 4 || got != i) ExitProcess(55);
         if (!close_ex(client, ov, i == 1 ? 2 : 0, 0) || WaitForSingleObject(event, 1000) ||
             ov[0] || ov[1] || closesocket(peer)) ExitProcess(56);
     }
     if (closesocket(server) || closesocket(client) || !CloseHandle(event)) ExitProcess(57);
 }
 
+#ifdef _M_IX86
 #include "windows_addrinfo.h"
+#endif
 void mainCRTStartup(void) {
-    U data[100];
-    if (socket(2, 1, 0) != UINT32_MAX || WSAGetLastError() != 10093 ||
-        WSAStartup(0x202, data) || socket(2, 3, 0) != UINT32_MAX || WSAGetLastError() != 10044)
+    U data[102];
+    if (socket(2, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10093 ||
+        WSAStartup(0x202, data) || socket(2, 3, 0) != UINTPTR_MAX || WSAGetLastError() != 10044)
         ExitProcess(1);
+#ifdef _M_IX86
     test_ansi_lookup();
+#endif
     exchange(2);
     exchange(1);
     extensions();
-    U h = socket(2, 1, 0);
-    if (h == UINT32_MAX || WSACleanup() || WSAStartup(0x202, data) ||
+    Handle h = socket(2, 1, 0);
+    if (h == UINTPTR_MAX || WSACleanup() || WSAStartup(0x202, data) ||
         closesocket(h) != -1 || WSAGetLastError() != 10038 || WSACleanup()) ExitProcess(2);
     ExitProcess(0);
 }

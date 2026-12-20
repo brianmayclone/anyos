@@ -381,6 +381,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "crt:vfprintf" => priv_syscall_stub(0x0234),
         "crt:ftime64" => priv_syscall_stub(0x0296),
         "win32:guid:create" => priv_syscall_stub(0x029d),
+        "win32:net:inet" => priv_syscall_stub(0x0306),
         "win32:net:lookup" => priv_syscall_stub(0x02a1),
         "win32:net:info" => priv_syscall_stub(0x02ae),
         "win32:resource:find" => priv_syscall_stub(0x02a2),

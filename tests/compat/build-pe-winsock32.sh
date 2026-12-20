@@ -33,10 +33,19 @@ EXPORTS
  ioctlsocket@12 @10 NONAME
  WSAIoctl@36
 DEF
+machine=i386
+target=i686
+link=x86
+if [[ ${2:-} == x64 ]]; then
+    machine=i386:x86-64
+    target=x86_64
+    link=x64
+    sed -i -E 's/([[:alnum:]_])@[0-9]+/\1/g' "$work"/*.def
+fi
 for dll in kernel32 ws; do
-    llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
+    llvm-dlltool -m "$machine" -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done
-clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
+clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_winsock32.c" -o "$work/net.obj"
-lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
+lld-link /machine:"$link" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \
     "$work/net.obj" "$work/kernel32.lib" "$work/ws.lib"

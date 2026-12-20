@@ -66,12 +66,17 @@ pub(super) fn inet(op: u64, fd: u64, request: u64) -> u64 {
     {
         return (-13i64) as u64;
     }
-    let Some(bytes) = syscall::handlers::helpers::copy_user_bytes(request, 16, 16) else {
+    let compat = crate::task::scheduler::current_thread_abi()
+        == crate::task::abi::AbiPersonality::WindowsI386;
+    let width = if compat { 4 } else { 8 };
+    let Some(bytes) = syscall::handlers::helpers::copy_user_bytes(request, 4 * width, 32) else {
         return (-14i64) as u64;
     };
     let mut args = [0; 4];
-    for (out, field) in args.iter_mut().zip(bytes.chunks_exact(4)) {
-        *out = u32::from_le_bytes([field[0], field[1], field[2], field[3]]) as u64;
+    for (out, field) in args.iter_mut().zip(bytes.chunks_exact(width as usize)) {
+        let mut word = [0; 8];
+        word[..field.len()].copy_from_slice(field);
+        *out = u64::from_le_bytes(word);
     }
     syscall::linux::native_inet(op, fd as u32, args)
 }
