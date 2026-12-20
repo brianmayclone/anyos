@@ -1,6 +1,13 @@
 //! Single-owner polled DesignWare I2C transfers. The native worker owns
 //! the controller. No interrupts are disabled during bus transactions.
 //! Use only a disabled, idle controller with firmware-configured SCL timing.
+/// Only I2C functions. Adjacent LPSS IDs can be SPI or UART.
+pub fn intel_i2c(vendor: u16, device: u16) -> bool {
+    vendor == 0x8086 && matches!(device,
+        0x9d60..=0x9d65 | 0x51c5..=0x51c6 | 0x51d8..=0x51d9 | 0x51e8..=0x51eb
+        | 0x7a4c..=0x7a4f | 0x7a7c..=0x7a7d | 0x7acc..=0x7acf | 0x7afc..=0x7afd)
+}
+
 const CON: u32 = 0;
 const TAR: u32 = 0x04;
 const DATA: u32 = 0x10;
@@ -38,9 +45,16 @@ fn exchange(r: &mut impl Registers, tx: &[u8], rx: &mut [u8]) -> bool {
     let mut sent = 0;
     let mut got = 0;
     let n = tx.len() + rx.len();
+    let mut idle = 0;
     let budget = 25 + (n as u64).div_ceil(8);
     // Keep at most one read outstanding: no assumption about FIFO depth.
     for _ in 0..(200_000 + 16_000 * n) {
+        // Bound each stall even if the clock has stopped and the HID
+        // descriptor advertised the maximum report length.
+        if idle >= 200_000 {
+            return false;
+        }
+        idle += 1;
         let interrupt = r.read(RAW);
         if interrupt & ERRORS != 0 || r.millis().wrapping_sub(start) > budget {
             return false;
@@ -52,6 +66,7 @@ fn exchange(r: &mut impl Registers, tx: &[u8], rx: &mut [u8]) -> bool {
             }
             rx[got] = r.read(DATA) as u8;
             got += 1;
+            idle = 0;
         }
         if interrupt & STOP != 0 {
             return sent == n && got == rx.len();
@@ -70,6 +85,7 @@ fn exchange(r: &mut impl Registers, tx: &[u8], rx: &mut [u8]) -> bool {
             }
             r.write(DATA, command);
             sent += 1;
+            idle = 0;
         }
         core::hint::spin_loop();
     }
@@ -137,6 +153,7 @@ mod tests {
         irq: u32,
         commands: Vec<u32>,
         writes: usize,
+        reads: usize,
         absent: bool,
         busy: bool,
         nack: bool,
@@ -147,6 +164,7 @@ mod tests {
             0
         }
         fn read(&mut self, reg: u32) -> u32 {
+            self.reads += 1;
             match reg {
                 TYPE if !self.absent => 0x44570140,
                 ENABLE_STATUS | ENABLE => self.enabled,
@@ -203,6 +221,14 @@ mod tests {
         assert!(transfer(&mut f, 0x2c, 400000, &data, &mut []));
         assert_eq!(f.commands, [5, 0, 0x3f, 3, 21, 6, 0, 4, 0, 21, 3 | STOP]);
         assert!(!transfer(&mut f, 0x2c, 400000, &[1; 12], &mut []));
+    }
+
+    #[test]
+    fn stalled_full_descriptor_with_frozen_clock_aborts() {
+        let mut f = Fake { timeout: true, ..Default::default() };
+        assert!(!transfer(&mut f, 0x2c, 400000, &[1, 0], &mut [0; 4096]));
+        assert!(f.reads < 410_000);
+        assert_eq!(f.enabled, 0);
     }
 
     #[test]

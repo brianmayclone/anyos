@@ -63,6 +63,7 @@ fn parse_boot_params(boot_info: &BootInfo) {
                     crate::drivers::serial::set_verbose(true);
                     serial_println!("Verbose logging enabled via boot params");
                 }
+                "nopad" => crate::boot::NO_I2C_PAD.store(true, Ordering::Relaxed),
                 "nops2" => crate::boot::NO_PS2.store(true, Ordering::Relaxed),
                 "bootlog" => crate::drivers::rsod::enable_boot_log(),
                 "nogui" => {

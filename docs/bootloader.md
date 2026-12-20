@@ -248,6 +248,7 @@ menu. **Enter** or the timeout starts the graphical installer normally.
 | Key | Mode | Expected result |
 | --- | --- | --- |
 | **V** | Verbose | The current boot phase appears below the logo. PCI driver probes include the vendor and device IDs. The graphical installer opens after boot. |
+| **T** | Skip I²C touchpad | Skip the HID-over-I²C worker for one boot. PS/2 and USB input remain available. |
 | **P** | No PS/2 | Boot the graphical installer with visible checkpoints and skip the legacy keyboard and mouse controller. Connect a USB keyboard and mouse first. |
 | **N** | Textmode | The same checkpoints lead to the console login. This mode still initializes hardware. |
 

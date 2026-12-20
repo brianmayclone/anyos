@@ -50,7 +50,9 @@ pub(super) fn start_userspace(_boot_info: &BootInfo, nogui: bool) -> ! {
     if drivers::storage::ahci::hotplug::enabled() {
         task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
     }
-    if drivers::input::i2c_hid::has_candidate() {
+    if crate::boot::NO_I2C_PAD.load(Ordering::Relaxed) {
+        serial_println!("[BOOT] I2C touchpad skipped");
+    } else if drivers::input::i2c_hid::has_candidate() {
         task::scheduler::spawn(drivers::input::i2c_hid::worker, 50, "i2c_hid");
     }
     task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");

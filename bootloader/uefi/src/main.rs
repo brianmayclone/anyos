@@ -201,7 +201,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 10] = [
+const BOOT_ENTRIES: [BootEntry; 11] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -241,8 +241,12 @@ const BOOT_ENTRIES: [BootEntry; 10] = [
         params: b"verbose gpu=nvidia",
     },
     BootEntry {
-        title: "anyOS (Verbose, USB input only)",
+        title: "anyOS (Verbose, skip PS/2)",
         params: b"bootlog nops2",
+    },
+    BootEntry {
+        title: "anyOS (Verbose, skip I2C touchpad)",
+        params: b"bootlog nopad",
     },
 ];
 
@@ -419,6 +423,7 @@ fn main() -> Status {
     // Installer media owns setup and the transport. Keep user diagnostics
     // separate from the default serial logging and installed-only lab modes.
     let diagnostic = match BOOT_ENTRIES[selected_entry].params {
+        b"bootlog nopad" => " bootlog nopad",
         b"bootlog nops2" => " bootlog nops2",
         b"nogui" => " nogui bootlog",
         b"verbose" | b"verbose res=1920x1080" => " bootlog",
@@ -684,6 +689,7 @@ fn poll_splash_key() -> Option<BootDecision> {
         Some(Key::Printable(ch)) => match char::from(ch) {
             '\r' | '\n' => Some(BootDecision::Default),
             'v' | 'V' => Some(BootDecision::Entry(1)),
+            't' | 'T' => Some(BootDecision::Entry(10)),
             'p' | 'P' => Some(BootDecision::Entry(9)),
             'n' | 'N' => Some(BootDecision::Entry(2)),
             '1' => Some(BootDecision::Entry(0)),
@@ -886,7 +892,7 @@ fn draw_splash_text(
         fb_format,
         base_y + FONT_HEIGHT * 2,
         (0x68, 0x72, 0x80),
-        "Esc Menu   V Verbose   N Textmode   P No PS/2   Enter Boot",
+        "Esc Menu   V Verbose   N Textmode   P No PS/2   T No I2C pad   Enter Boot",
     );
 
     let countdown_y = base_y + FONT_HEIGHT * 3;

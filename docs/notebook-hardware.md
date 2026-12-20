@@ -72,11 +72,20 @@ alternatives. The DSDT must fit the 256 KiB ACPI mapping window below 4 GiB.
 This parser handles a limited AML grammar. SSDT extensions and general AML
 execution remain open. See [Microsoft's HID over I²C ACPI requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/plug-and-play-support-and-power-management).
 
-The native transport targets the [Intel Sunrise Point-LP PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
+The native transport recognizes selected Sunrise Point-LP, Alder Lake and
+Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
 with memory decoding already enabled. It requires the [DesignWare component ID](https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-designware-core.h),
 a disabled idle controller with programmed standard or fast SCL counts and
 no active DMA. It sends a 16-bit register address and repeated START in one
-transfer. Timeouts and NACKs abort the operation. No address sweep occurs.
+transfer. Timeouts and NACKs abort the operation. A separate polling
+limit bounds a stalled transfer even if the timer stops. No address sweep
+occurs. The worker yields between batches of consecutive interrupts.
+
+Press **T** on the UEFI splash screen to skip the I²C touchpad worker for
+one boot. This leaves USB and PS/2 input enabled. Use **V** on a subsequent
+boot to look for the candidate PCI address, interrupt or a missing static
+ACPI description in the serial output. A controller ID alone does not
+identify a compatible touchpad.
 
 Only an exclusive active-low level interrupt on an unused non-ISA pin of the
 first I/O APIC is accepted. A dedicated worker waits for interrupt-driven

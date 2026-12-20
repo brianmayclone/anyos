@@ -18,7 +18,11 @@ static LINE: event::Line = event::Line::new();
 static ONLINE: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn discover(table: &[u8]) {
-    *CANDIDATE.lock() = acpi::discover(table);
+    let candidate = acpi::discover(table);
+    if candidate.is_none() {
+        crate::serial_verbose_println!("I2C-HID: no unambiguous static ACPI interrupt and bus");
+    }
+    *CANDIDATE.lock() = candidate;
 }
 pub(crate) fn has_candidate() -> bool {
     CANDIDATE.lock().is_some()
@@ -48,10 +52,9 @@ fn controller(target: Target) -> Option<Controller> {
     let p = devices
         .iter()
         .find(|p| p.bus == 0 && p.device == target.slot && p.function == target.function)?;
-    // Sunrise Point-LP I2C, already powered and memory decoding enabled.
+    // Intel LPSS I2C, already powered and memory decoding enabled.
     // No PCI writes, no reset of a shared LPSS block and no bus mastering.
-    if p.vendor_id != 0x8086
-        || !matches!(p.device_id, 0x9d60..=0x9d65)
+    if !designware::intel_i2c(p.vendor_id, p.device_id)
         || pci::pci_config_read16(0, p.device, p.function, 4) & 2 == 0
     {
         return None;
@@ -97,6 +100,7 @@ fn sleep(ms: u32) {
 }
 
 fn run(t: Target) -> Option<()> {
+    crate::serial_verbose_println!("I2C-HID: PCI 00:{:02x}.{} GSI {}", t.slot, t.function, t.gsi);
     let mut bus = controller(t)?;
     let mut transfer = |tx: &[u8], rx: &mut [u8]| {
         designware::transfer(&mut bus, t.address, t.hz, tx, rx).then_some(())
@@ -157,12 +161,21 @@ fn run(t: Target) -> Option<()> {
     crate::serial_println!("[OK] I2C-HID touchpad initialized");
     let mut buttons = 0;
     let mut errors = 0;
+    let mut burst = 0;
     arm(t.gsi);
     loop {
         if !LINE.take() {
+            burst = 0;
             sleep(4);
             continue;
         }
+        // A stuck line can continuously deliver even syntactically valid
+        // packets. Yield with the IRQ masked before starting another batch.
+        if burst == 4 {
+            sleep(2);
+            burst = 0;
+        }
+        burst += 1;
         if transfer(&[], &mut input).is_none() {
             break;
         }

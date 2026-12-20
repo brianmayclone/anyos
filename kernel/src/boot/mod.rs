@@ -34,6 +34,10 @@ pub static NOGUI: AtomicBool = AtomicBool::new(false);
 #[cfg(target_arch = "x86_64")]
 pub static NO_PS2: AtomicBool = AtomicBool::new(false);
 
+/// Suppress all HID-over-I2C hardware access for this boot.
+#[cfg(target_arch = "x86_64")]
+pub static NO_I2C_PAD: AtomicBool = AtomicBool::new(false);
+
 /// Set when the kernel is booted with "setup" parameter (ISO installer mode).
 /// Starts compositor + installer directly, skipping login/dock/init.
 pub static SETUP_MODE: AtomicBool = AtomicBool::new(false);

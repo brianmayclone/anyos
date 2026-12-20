@@ -68,3 +68,14 @@ fn disabled_dynamic_wrong_bus_and_gpio_are_not_bound() {
 
 #[path = "../../kernel/src/drivers/input/i2c_hid/event.rs"]
 mod event;
+
+#[test]
+fn intel_lpss_i2c_functions() {
+    for id in [0x9d60, 0x51d8, 0x51eb, 0x7a4c, 0x7acf, 0x7afd] {
+        assert!(designware::intel_i2c(0x8086, id));
+        assert!(!designware::intel_i2c(0x1022, id));
+    }
+    for id in [0x51e7, 0x51ec, 0x7acb, 0x7ad0] {
+        assert!(!designware::intel_i2c(0x8086, id));
+    }
+}
