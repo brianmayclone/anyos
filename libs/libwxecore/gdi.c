@@ -2524,7 +2524,6 @@ static int get_object(Handle id, int size, void *out, int wide) {
 }
 EXPORT int GetObjectW(Handle id, int size, void *out) { return get_object(id, size, out, 1); }
 EXPORT int GetObjectA(Handle id, int size, void *out) { return get_object(id, size, out, 0); }
-#ifndef WXE_HOST_TEST
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -2533,19 +2532,25 @@ IMPORT int WxeDrawTextMask(Handle, const u16 *, int, void *);
 // and the counted UTF-16 input, keeping short masks separate from extents.
 // Never hold a slot across a host request or retain caller-owned pointers.
 typedef struct {
-  uint8_t busy;
   Handle surface;
   unsigned count, args[6], result[3];
   uint16_t text[64];
 } ExtentEntry;
-static ExtentEntry extent_cache[512];
+// Keep a small set of colliding requests in each bucket. Round-robin
+// replacement bounds lookup cost without aging entries on every hit.
+enum { TEXT_WAYS = 4, MASK_SETS = 64, EXTENT_SETS = 128 };
+typedef struct {
+  uint8_t busy, next;
+  ExtentEntry entries[TEXT_WAYS];
+} TextBucket;
+static TextBucket extent_cache[EXTENT_SETS];
 static struct {
-  ExtentEntry key;
-  uint8_t bytes[2048];
-} mask_cache[256];
+  TextBucket keys;
+  uint8_t bytes[TEXT_WAYS][2048];
+} mask_cache[MASK_SETS];
 
 int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
-    GFX_COUNT(GS_GDI_MASK);
+  GFX_COUNT(GS_GDI_MASK);
   unsigned args[6];
   __builtin_memcpy(args, data, sizeof args);
   if (n < 1 || n > 64 || args[4])
@@ -2554,39 +2559,47 @@ int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   uintptr_t dst;
   __builtin_memcpy(&dst, (uint8_t *)data + sizeof args, sizeof dst);
   if ((args[0] & 0x400) ? args[5] != 0
-                        : !bytes || !dst || bytes > sizeof mask_cache[0].bytes)
+                        : !bytes || !dst || bytes > sizeof mask_cache[0].bytes[0])
     return WxeDrawTextMask(surface, s, n, data);
   uint16_t text[64];
   unsigned hash = (unsigned)surface;
   for (int i = 0; i < 6; ++i) hash = hash * 31 + args[i];
   for (int i = 0; i < n; ++i) hash = hash * 31 + (text[i] = s[i]);
   hash ^= hash >> 16;
-  ExtentEntry *entry = bytes ? &mask_cache[hash & 255].key : &extent_cache[hash & 511];
-  uint8_t *mask = mask_cache[hash & 255].bytes;
+  unsigned index = hash % MASK_SETS;
+  TextBucket *bucket = bytes ? &mask_cache[index].keys : &extent_cache[hash % EXTENT_SETS];
   uint8_t *reply = (uint8_t *)data + sizeof args + sizeof(uintptr_t);
-  if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
-    int match = entry->surface == surface && entry->count == (unsigned)n;
-    for (int i = 0; match && i < 6; ++i) match = args[i] == entry->args[i];
-    for (int i = 0; match && i < n; ++i) match = text[i] == entry->text[i];
-    if (match) {
+  if (!__atomic_test_and_set(&bucket->busy, __ATOMIC_ACQUIRE)) {
+    for (unsigned way = 0; way < TEXT_WAYS; ++way) {
+      ExtentEntry *entry = &bucket->entries[way];
+      int match = entry->surface == surface && entry->count == (unsigned)n;
+      for (int i = 0; match && i < 6; ++i) match = args[i] == entry->args[i];
+      for (int i = 0; match && i < n; ++i) match = text[i] == entry->text[i];
+      if (!match) continue;
       __builtin_memcpy(reply, entry->result, sizeof entry->result);
-      if (bytes) __builtin_memcpy((void *)dst, mask, bytes);
+      if (bytes) __builtin_memcpy((void *)dst, mask_cache[index].bytes[way], bytes);
+      __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
+      GFX_COUNT(GS_MASK_HIT);
+      return 1;
     }
-    __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
-    if (match) { GFX_COUNT(GS_MASK_HIT); return 1; }
+    __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
   }
   if (!WxeDrawTextMask(surface, text, n, data)) return 0;
-  if (!__atomic_test_and_set(&entry->busy, __ATOMIC_ACQUIRE)) {
+  if (!__atomic_test_and_set(&bucket->busy, __ATOMIC_ACQUIRE)) {
+    unsigned way = bucket->next;
+    bucket->next = (way + 1) % TEXT_WAYS;
+    ExtentEntry *entry = &bucket->entries[way];
     entry->surface = surface;
     entry->count = n;
     __builtin_memcpy(entry->args, args, sizeof args);
     __builtin_memcpy(entry->text, text, n * sizeof *text);
     __builtin_memcpy(entry->result, reply, sizeof entry->result);
-    if (bytes) __builtin_memcpy(mask, (void *)dst, bytes);
-    __atomic_clear(&entry->busy, __ATOMIC_RELEASE);
+    if (bytes) __builtin_memcpy(mask_cache[index].bytes[way], (void *)dst, bytes);
+    __atomic_clear(&bucket->busy, __ATOMIC_RELEASE);
   }
   return 1;
 }
+#ifndef WXE_HOST_TEST
 IMPORT void *malloc(size_t);
 IMPORT void free(void *);
 #define request_text wxe_text_request

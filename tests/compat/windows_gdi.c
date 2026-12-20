@@ -150,7 +150,40 @@ static void check_borders(void) {
   }
 }
 
+typedef struct {
+  unsigned flags, size, width, height, top, rows;
+  uintptr_t mask;
+  unsigned result[3];
+} MaskRequest;
+static int mask_calls;
+int WxeDrawTextMask(Handle id, const uint16_t *text, int count, void *data) {
+  MaskRequest *r = data;
+  assert(id == 1 && count == 2);
+  ++mask_calls;
+  r->result[0] = text[0];
+  if (r->mask)
+    memset((void *)r->mask, text[1], r->width * r->rows);
+  return 1;
+}
+static void test_text_collisions(void) {
+  // 31 * 'A' + 'a' == 31 * 'B' + 'B'. Both keys must remain usable.
+  const uint16_t keys[2][2] = {{'A', 'a'}, {'B', 'B'}};
+  for (int i = 0; i < 8; ++i) {
+    const uint16_t *text = keys[i % 2];
+    unsigned char pixels[33] = {0};
+    MaskRequest r = {.flags = 0x400, .size = 12, .width = 8, .height = 4};
+    assert(wxe_text_request(1, text, 2, &r) && r.result[0] == text[0]);
+    r.flags = 0;
+    r.rows = 4;
+    r.mask = (uintptr_t)pixels;
+    assert(wxe_text_request(1, text, 2, &r) && r.result[0] == text[0]);
+    assert(pixels[0] == text[1] && pixels[31] == text[1] && pixels[32] == 0);
+  }
+  assert(mask_calls == 4);
+}
+
 int main(void) {
+  test_text_collisions();
   Handle outer = GetDC(0), inner = GetDC(0);
   assert(outer && inner && outer != inner && !DeleteDC(outer));
   union { OutlineW w; OutlineA a; char bytes[320]; } outline;
