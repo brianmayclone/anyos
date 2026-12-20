@@ -1,6 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Exercise IDWriteFactory and IDWriteTextFormat through the public Win64 ABI.
 #include "windows_uniscribe.h"
+static int test_gdi_glyphs(uintptr_t dc, uint16_t a, int advance) {
+    uintptr_t dll = LoadLibraryA("gdi32.dll");
+    unsigned (*indices)(uintptr_t,const uint16_t *,int,uint16_t *,unsigned) =
+        GetProcAddress(dll, "GetGlyphIndicesW");
+    int (*abc)(uintptr_t,unsigned,unsigned,void *) = GetProcAddress(dll, "GetCharABCWidthsW");
+    int (*indexed)(uintptr_t,unsigned,unsigned,const uint16_t *,void *) =
+        GetProcAddress(dll, "GetCharABCWidthsI");
+    int (*metrics)(uintptr_t,void *) = GetProcAddress(dll, "GetTextMetricsW");
+    const uint16_t text[] = {'A', 'B', 0xffff};
+    uint16_t ids[4] = {0, 0, 0, 77};
+    int w[7], i[7], m[16];
+    w[6] = i[6] = 77;
+    if (!indices || !abc || !indexed || !metrics || !metrics(dc, m) ||
+        indices(dc,text,3,ids,1) != 3 || ids[0] != a || !ids[1] ||
+        ids[2] != 0xffff || ids[3] != 77 || indices(dc,text,3,ids,0) != 3 || ids[2] ||
+        indices(0,text,3,ids,0) != ~0u || indices(dc,text,-1,ids,0) != ~0u ||
+        !abc(dc,'A','B',w) || !indexed(dc,0,2,ids,i) || w[6] != 77 || i[6] != 77 ||
+        w[1] <= 0 || w[0]+w[1]+w[2] != (advance*m[0]+1024)/2048) return 0;
+    for (unsigned j = 0; j < 6; ++j) if (w[j] != i[j]) return 0;
+    return indexed(dc,a,1,NULL,i) && i[0] == w[0] && i[1] == w[1] && i[2] == w[2] &&
+           !indexed(dc,0xffff,1,NULL,i) && !abc(dc,'B','A',w);
+}
 static int test_dwrite_services(D2Object *f) {
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
     D2Object *gdi, *target, *analyzer, *copy;
@@ -48,15 +70,15 @@ static int test_dwrite_services(D2Object *f) {
     if (D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,0,&face) != 0x80070057 || face ||
         D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
         D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
-        D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face) ||
-        D2_DROP(target)) return 0;
+        D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face)) return 0;
     const unsigned chars[] = {'A',0x110000};
     uint16_t ids[2];
     int glyph[7];
     if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
         !ids[0] || ids[1] ||
         D2_FN(face,10,unsigned,const uint16_t *,unsigned,int *,int)(face,ids,1,glyph,0) ||
-        glyph[1] <= 0 || glyph[6] != 1950) return 0;
+        glyph[1] <= 0 || glyph[6] != 1950 || !test_gdi_glyphs(dc, ids[0], glyph[1]) ||
+        D2_DROP(target)) return 0;
     const unsigned char *table;
     void *ctx;
     if (D2_FN(face,12,unsigned,unsigned,const unsigned char **,unsigned *,void **,int *)

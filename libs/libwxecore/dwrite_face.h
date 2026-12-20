@@ -34,6 +34,51 @@ static uint16_t dw_glyph_count(Object *o) {
     (void)o;
     return sizeof dw_glyphs / sizeof *dw_glyphs;
 }
+// GDI and DirectWrite expose the same installed face. Keep its cmap and
+// design metrics in this translation unit instead of duplicating the tables.
+int wxe_font_height(Handle);
+__declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
+                                                int count, uint16_t *out, unsigned flags) {
+    if (!GetCurrentObject(dc, 6) || !text || !out || count < 0 || (flags & ~1u))
+        return UINT32_MAX;
+    for (int i = 0; i < count; ++i) {
+        uint16_t id = dw_glyph_index(text[i]);
+        out[i] = !id && flags ? 0xffff : id;
+    }
+    return count;
+}
+typedef struct { int a; unsigned b; int c; } GdiABC;
+static int glyph_pixels(int units, int em) {
+    int64_t n = (int64_t)units * em;
+    return (int)((n + (n < 0 ? -1024 : 1024)) / 2048);
+}
+static int glyph_widths(Handle dc, unsigned first, unsigned count, const uint16_t *ids,
+                        GdiABC *out, int characters) {
+    Handle font = GetCurrentObject(dc, 6);
+    if (!font || !out || !count) return 0;
+    int em = wxe_font_height(font);
+    if (em <= 0) return 0;
+    unsigned limit = dw_glyph_count(NULL);
+    if (!characters && !ids && (first >= limit || count > limit - first)) return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned id = characters ? dw_glyph_index(first + i) : ids ? ids[i] : first + i;
+        if (id >= limit) return 0;
+        const DwGlyph *g = dw_glyphs + id;
+        int left = glyph_pixels(g->left, em);
+        int width = glyph_pixels(g->xmax - g->xmin, em);
+        // Round the full advance just once so repeated glyphs do not drift.
+        out[i] = (GdiABC){left, width, glyph_pixels(g->width, em) - left - width};
+    }
+    return 1;
+}
+__declspec(dllexport) int GetCharABCWidthsW(Handle dc, unsigned first, unsigned last, GdiABC *out) {
+    if (last > 0xffff || first > last) return 0;
+    return glyph_widths(dc, first, last - first + 1, NULL, out, 1);
+}
+__declspec(dllexport) int GetCharABCWidthsI(Handle dc, unsigned first, unsigned count,
+                                            const uint16_t *ids, GdiABC *out) {
+    return glyph_widths(dc, first, count, ids, out, 0);
+}
 static Hr dw_indices(Object *o, const uint32_t *chars, unsigned n, uint16_t *out) {
     (void)o;
     if (n && (!chars || !out)) return BAD_ARG;
