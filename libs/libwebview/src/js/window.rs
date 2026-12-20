@@ -1403,7 +1403,7 @@ fn install_html_element_constructor(
                         String::from("canPlayType"),
                         native_fn("canPlayType", super::media::can_play_type),
                     );
-                    proto_val.set_property(String::from("load"), native_fn("load", win_noop));
+                    proto_val.set_property(String::from("load"), native_fn("load", super::media::load));
                     proto_val.set_property(String::from("pause"), native_fn("pause", super::media::pause));
                     proto_val.set_property(String::from("play"), native_fn("play", super::media::play));
                     proto_val.set_property(

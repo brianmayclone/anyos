@@ -387,11 +387,16 @@ impl Player {
 }
 
 pub fn clear(index: usize) {
-    if index == state().active_tab { fullscreen::leave(); }
     let st = state();
     st.tabs[index].pending_video = None;
     st.tabs[index].deferred_video = None;
     st.tabs[index].video_activation = None;
+    release_player(index);
+}
+
+fn release_player(index: usize) {
+    if index == state().active_tab { fullscreen::leave(); }
+    let st = state();
     if let Some(player) = st.tabs[index].media.take() {
         crate::defer_kill_timer(player.timer);
         if let Some(canvas) = player.overlay { canvas.remove(); }
@@ -550,6 +555,23 @@ pub fn drain_commands(index: usize) {
     if tab.js_worker_busy || tab.webview.dom().is_none() {
         return;
     }
+    // A reset cancels the previous source before any deferred response
+    // or a new play() from the same script turn can start a decoder.
+    for id in tab.webview.take_video_resets() {
+        let tab = &mut state().tabs[index];
+        if tab.pending_video.as_ref().is_some_and(|p| p.node == id) {
+            tab.pending_video = None;
+        }
+        if tab.deferred_video.as_ref().is_some_and(|p| p.node == id) {
+            tab.deferred_video = None;
+        }
+        if tab.media.as_ref().is_some_and(|p| {
+            matches!(p.target, Target::Embedded(node, _, _) if node == id)
+        }) {
+            release_player(index);
+        }
+    }
+    let tab = &mut state().tabs[index];
     if let Some((node, enter)) = tab.webview.take_video_fullscreen_request() {
         fullscreen::request(index, node, enter);
     }

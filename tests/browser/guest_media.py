@@ -149,6 +149,23 @@ def serve_clip(clip, javascript, mse, late_end, seek, progressive, stall, volume
                         console.log("clip-buffers", all === ms.sourceBuffers,
                             active === ms.activeSourceBuffers, all.length, active.length, added, activated);
                     });
+                    v.addEventListener("ended", () => {
+                        const previous = v.currentSrc;
+                        const events = [];
+                        for (const name of ["abort", "emptied", "timeupdate"]) {
+                            v.addEventListener(name, () => {
+                                events.push(name);
+                                if (name === "timeupdate") {
+                                    console.log("clip-reset", events.join(","), v.networkState, ms.readyState,
+                                        all.length, active.length, v.currentSrc === previous);
+                                }
+                            });
+                        }
+                        v.removeAttribute("src");
+                        v.load();
+                        console.log("clip-unload", v.readyState, v.networkState, v.paused, v.currentTime,
+                            v.videoWidth, v.videoHeight, Number.isNaN(v.duration), v.error === null);
+                    });
                     let completed = 0;
                     function load(type, url) {
                         const b = ms.addSourceBuffer(type);
@@ -405,6 +422,8 @@ def main():
             match = re.search(pattern, guest.wait(pattern, 30))
             if args.javascript:
                 guest.wait(rb"clip-end true 6", 5)
+                if args.mse:
+                    guest.wait(rb"clip-reset abort,emptied,timeupdate 0 closed 0 0 true", 5)
                 log = guest.log.read_bytes()
                 shown, dropped = map(int, match.groups()[:2])
                 check(f"clip-frames 480 270 {shown + dropped} {dropped}".encode() in log,
@@ -417,6 +436,7 @@ def main():
                 check(log.index(b"clip-loaded ") < log.index(b"clip-start false"),
                       "play promise settled before the playing event")
                 if args.mse:
+                    check(b"clip-unload 0 3 true 0 0 0 true true" in log, "stale metadata after load")
                     check(b"clip-error 4 3 0 true" in log, "missing media initialization error")
                     check(b"clip-buffers true true 2 2 2 2" in log,
                           "missing live source buffers or track activation events")

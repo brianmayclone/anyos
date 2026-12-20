@@ -3486,7 +3486,7 @@ fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     make_array(ids.into_iter().map(|id| make_element(vm, id)).collect())
 }
 
-fn find_first_descendant_matching(vm: &mut Vm, root_id: i64, sel: &str) -> Option<i64> {
+pub(super) fn find_first_descendant_matching(vm: &mut Vm, root_id: i64, sel: &str) -> Option<i64> {
     find_descendants(vm, root_id, ElementQuery::Selector(sel), true).into_iter().next()
 }
 

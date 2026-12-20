@@ -36,6 +36,7 @@ pub(super) struct Queue {
     fullscreen: fullscreen::State,
     store: alloc::rc::Rc<core::cell::RefCell<source::Store>>,
     requests: Vec<(i64, bool)>,
+    resets: Vec<i64>,
     seeks: BTreeMap<i64, u64>,
     pending: BTreeMap<i64, Vec<JsValue>>,
 }
@@ -45,6 +46,7 @@ impl Queue {
         self.store = Default::default();
         self.fullscreen = Default::default();
         self.requests.clear();
+        self.resets.clear();
         self.seeks.clear();
         self.pending.clear();
     }
@@ -164,6 +166,70 @@ pub(super) fn play(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     promise
 }
 
+/// Retire the previous decoder when script explicitly removes all sources.
+/// Selection with a src or a source child remains demand-driven by play().
+pub(super) fn load(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let id = this_node_id(vm);
+    let video = vm.current_this.clone();
+    if id == -9999 || video.get_property("tagName").to_js_string() != "VIDEO"
+        || !matches!(super::live_attribute(vm, id, "src"), JsValue::Null)
+        || super::element::find_first_descendant_matching(vm, id, "source").is_some()
+    {
+        return JsValue::Undefined;
+    }
+    let network = video.get_property("networkState").to_number() as u8;
+    let moved = video.get_property("currentTime").to_number() != 0.;
+    source::attach(vm, "");
+    video.set_property("currentTime".into(), JsValue::Number(0.));
+    video.set_property("error".into(), JsValue::Null);
+    video.set_property("paused".into(), JsValue::Bool(true));
+    video.set_property("seeking".into(), JsValue::Bool(false));
+    video.set_property("networkState".into(), JsValue::Number(3.));
+    let Some(bridge) = get_bridge(vm) else { return JsValue::Undefined };
+    let pending = {
+        let mut queue = bridge.media.borrow_mut();
+        queue.requests.retain(|(node, _)| *node != id);
+        queue.seeks.remove(&id);
+        if queue.enabled && queue.resets.len() < 128 && !queue.resets.contains(&id) {
+            queue.resets.push(id);
+        }
+        queue.pending.remove(&id).unwrap_or_default()
+    };
+    for promise in pending {
+        let error = vm.make_error("The play request was interrupted by a new load request");
+        error.set_property("name".into(), JsValue::String("AbortError".into()));
+        native_promise::settle_host_promise(vm, &promise, Err(error));
+    }
+    vm.enqueue_microtask(
+        libjs::vm::native_fn("emptyVideo", empty_video),
+        alloc::vec![video, JsValue::Number(network as f64), JsValue::Bool(moved)],
+    );
+    JsValue::Undefined
+}
+
+fn empty_video(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [video, JsValue::Number(network), JsValue::Bool(moved)] = args else {
+        return JsValue::Undefined;
+    };
+    let saved = core::mem::replace(&mut vm.current_this, video.clone());
+    let key = super::event_listener_node_key(this_node_id(vm));
+    if video.get_property("networkState").to_number() == 3. {
+        video.set_property("networkState".into(), JsValue::Number(0.));
+    }
+    for (name, send) in [
+        ("abort", matches!(*network as u8, 1 | 2)),
+        ("emptied", *network != 0.),
+        ("timeupdate", *moved),
+    ] {
+        if send {
+            let evt = super::build_event_object(vm, name, &EventData::None, video.clone(), false, false);
+            super::element::dispatch_synthetic_event(vm, key, name, Some(evt));
+        }
+    }
+    vm.current_this = saved;
+    JsValue::Undefined
+}
+
 pub(super) fn pause(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let id = this_node_id(vm);
     if let Some(bridge) = get_bridge(vm) {
@@ -245,6 +311,19 @@ impl WebView {
         }
     }
 
+    pub fn take_video_resets(&mut self) -> Vec<usize> {
+        let ids = core::mem::take(&mut self.js_runtime.media.borrow_mut().resets);
+        let nodes: Vec<_> = ids.into_iter()
+            .filter_map(|key| self.js_runtime.resolve_style_node(key)).collect();
+        if !nodes.is_empty() {
+            // The decoder may have reported progress while JS owned the DOM.
+            self.js_runtime.video_events.retain(|update| {
+                matches!(update.event, VideoEvent::Fullscreen(_)) || !nodes.contains(&update.id)
+            });
+        }
+        nodes
+    }
+
     pub fn take_video_commands(&mut self) -> Vec<(usize, bool)> {
         let requests = core::mem::take(&mut self.js_runtime.media.borrow_mut().requests);
         let mut commands = Vec::new();
@@ -298,6 +377,10 @@ impl JsRuntime {
         let event = update.event;
         if let VideoEvent::Fullscreen(active) = event {
             self.fullscreen_reply(dom, id, active);
+            return;
+        }
+        // An earlier callback in this worker turn may have unloaded the video.
+        if self.media.borrow().resets.iter().any(|&key| self.resolve_style_node(key) == Some(id)) {
             return;
         }
         // Snapshot before invoking page code. A playing listener can start
@@ -488,6 +571,51 @@ mod tests {
             page.finish_js_execution_state(worker);
             assert_eq!(page.js_console().join(" "), expected);
         }
+    }
+
+    #[test]
+    fn loading_a_video_without_sources_empties_only_that_player() {
+        let mut page = WebView::new_headless(300, 180);
+        page.set_html_no_js("<video id=v src='clip.webm'></video><video id=b></video>");
+        page.enable_video_playback(true);
+        page.execute_js(&[r##"
+            var v = document.querySelector("#v"), other = document.querySelector("#b");
+            v.play();
+        "##.into()]);
+        let id = page.take_video_commands()[0].0;
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::Playing, position_ms: 1250, duration_ms: 6000,
+            frames: VideoFrames { width: 480, height: 270, displayed: 38, ..Default::default() },
+        });
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        page.execute_js(&[r##"
+            const events = [];
+            for (const name of ["abort","emptied","timeupdate"]) {
+                v.addEventListener(name, e => events.push(e.type));
+            }
+            other.play();
+            v.play().catch(e=>console.log(e.name));
+            v.removeAttribute("src");
+            v.load();
+            console.log(v.readyState,v.networkState,v.paused,v.currentTime,v.videoWidth,v.videoHeight,
+                        Number.isNaN(v.duration),v.error===null,events.length);
+        "##.into()]);
+        page.queue_video_update(VideoUpdate {
+            id, event: VideoEvent::TimeUpdate, position_ms: 1300, duration_ms: 6000,
+            frames: VideoFrames { width: 480, height: 270, displayed: 39, ..Default::default() },
+        });
+        let mut worker = page.take_js_execution_state().unwrap();
+        worker.run_timers_with_budget(5, 8);
+        page.finish_js_execution_state(worker);
+        page.execute_js(&["console.log(events.join(','),v.networkState);".into()]);
+        assert_eq!(page.js_console().join(" "), "0 3 true 0 0 0 true true 0 AbortError abort,emptied,timeupdate 0");
+        let commands = page.take_video_commands();
+        assert_eq!(commands.len(), 1);
+        assert_ne!(commands[0].0, id);
+        assert_eq!(page.take_video_resets(), alloc::vec![id]);
+        assert_eq!(page.take_video_seek(id), None);
     }
 
     #[test]
