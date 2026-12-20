@@ -108,6 +108,7 @@ api-ms-win-core-handle-l1-1-0.dll
 api-ms-win-core-namedpipe-l1-1-0.dll
 shcore.dll
 api-ms-win-shcore-scaling-l1-1-1.dll
+api-ms-win-shcore-obsolete-l1-1-0.dll
 api-ms-win-shcore-stream-winrt-l1-1-0.dll
 psapi.dll
 hid.dll
@@ -2658,6 +2659,7 @@ shcore.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
 shcore.dll!GetDpiForMonitor=forward:wxegdi.dll!GetDpiForMonitor
 shcore.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 shcore.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
+api-ms-win-shcore-obsolete-l1-1-0.dll!CommandLineToArgvW=forward:shell32.dll!CommandLineToArgvW
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateRandomAccessStreamOverStream=forward:wxegdi.dll!CreateRandomAccessStreamOverStream
 api-ms-win-shcore-stream-winrt-l1-1-0.dll!CreateStreamOverRandomAccessStream=forward:wxegdi.dll!CreateStreamOverRandomAccessStream
 api-ms-win-shcore-scaling-l1-1-1.dll!GetProcessDpiAwareness=forward:wxegdi.dll!GetProcessDpiAwareness
@@ -3107,6 +3109,7 @@ const BASE_DLLS: &[&str] = &[
     "osppc.dll",
     "shcore.dll",
     "api-ms-win-shcore-scaling-l1-1-1.dll",
+    "api-ms-win-shcore-obsolete-l1-1-0.dll",
     "api-ms-win-shcore-stream-winrt-l1-1-0.dll",
     "api-ms-win-core-com-l1-1-0.dll",
     "api-ms-win-core-libraryloader-l1-1-0.dll",

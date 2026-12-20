@@ -488,6 +488,13 @@ void test_runtime(void) {
         || result_code != 0x1234 || !CloseHandle(worker) || !profile_type(&flags_out) ||
         !release(userenv))
         ExitProcess(597);
+    uintptr_t shcore = LoadLibraryA("api-ms-win-shcore-obsolete-l1-1-0.dll");
+    Unit **(*split_args)(const Unit *, int *) = GetProcAddress(shcore, "CommandLineToArgvW");
+    int nargs = 0;
+    Unit **words = split_args ? split_args(L"demo \"a b\" c", &nargs) : NULL;
+    if (!words || nargs != 3 || words[1][0] != 'a' || words[1][1] != ' ' ||
+        words[1][2] != 'b' || words[1][3] || words[2][0] != 'c' || words[3] ||
+        LocalFree(words) || !release(shcore)) ExitProcess(623);
     static const struct { const char *contract, *host, *symbol; } contracts[] = {
         {"api-ms-win-core-synch-l1-2-0.dll", "kernel32.dll", "InitializeCriticalSectionEx"},
         {"api-ms-win-core-fibers-l1-1-1.dll", "kernel32.dll", "FlsAlloc"},
@@ -496,6 +503,7 @@ void test_runtime(void) {
         {"api-ms-win-appmodel-runtime-l1-1-2.dll", "kernel32.dll", "GetCurrentPackageFullName"},
         {"api-ms-win-appmodel-runtime-l1-1-0.dll", "kernel32.dll", "GetCurrentPackageId"},
         {"api-ms-win-security-systemfunctions-l1-1-0.dll", "advapi32.dll", "SystemFunction036"},
+        {"api-ms-win-shcore-obsolete-l1-1-0.dll", "shell32.dll", "CommandLineToArgvW"},
     };
     for (unsigned i = 0; i < sizeof contracts / sizeof *contracts; ++i) {
         uintptr_t api = LoadLibraryA(contracts[i].contract);
