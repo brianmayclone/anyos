@@ -85,6 +85,7 @@ static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
 }
 
 #include "windows_station.h"
+#include "windows_ansi_queries.h"
 
 static void test_process(void) {
     test_identity();
@@ -94,7 +95,7 @@ static void test_process(void) {
         ProcessIdToSessionId(0, &session) || GetLastError() != 87 ||
         ProcessIdToSessionId(pid, NULL) || GetLastError() != 87)
         ExitProcess(210);
-    if (!test_station(session)) ExitProcess(210);
+    if (!test_station(session) || !test_ansi_queries()) ExitProcess(210);
     uintptr_t self = GetCurrentProcess(), allowed, active, info[6];
     uintptr_t module = GetModuleHandleA("kernel32.dll");
     uintptr_t (*open_process)(unsigned, int, unsigned) = GetProcAddress(module, "OpenProcess");

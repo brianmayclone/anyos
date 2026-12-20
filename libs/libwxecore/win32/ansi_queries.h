@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+// Use the same locale and process stores as the UTF-16 entry points.
+#ifdef _M_IX86
+#define QUERY_IMPORT
+extern void *malloc(size_t);
+extern void free(void *);
+#define query_alloc malloc
+#define query_free free
+#else
+#define QUERY_IMPORT __declspec(dllimport)
+QUERY_IMPORT uintptr_t GetProcessHeap(void);
+QUERY_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
+QUERY_IMPORT int HeapFree(uintptr_t, u32, void *);
+static void *query_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
+static void query_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#endif
+QUERY_IMPORT u32 __stdcall GetLastError(void);
+QUERY_IMPORT u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+QUERY_IMPORT u32 __stdcall GetTempPathW(u32, u16 *);
+QUERY_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int,
+                                               const char *, int *);
+#undef QUERY_IMPORT
+
+int WIN(GetLocaleInfoA, 16) GetLocaleInfoA(u32 id, u32 type, char *out, int cap) {
+    if (cap < 0 || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    u16 text[128];
+    int units = locale_info(id, type, text, 128);
+    if (!units) return 0;
+    if (type & 0x20000000) { // LOCALE_RETURN_NUMBER returns a DWORD in both ABIs.
+        if (cap && cap < 4) {
+            SetLastError(122);
+            return 0;
+        }
+        if (cap) __builtin_memcpy(out, text, 4);
+        return 4;
+    }
+    // Existing locale data supplies CP1252 strings or ASCII locale names.
+    u32 page = type & 0x40000000 ? 0 : 1252;
+    int bytes = WideCharToMultiByte(page, 0, text, units, NULL, 0, NULL, NULL);
+    if (!cap || !bytes) return bytes;
+    if (cap < bytes) {
+        SetLastError(122);
+        return 0;
+    }
+    return WideCharToMultiByte(page, 0, text, units, out, bytes, NULL, NULL);
+}
+
+// For environment and path queries the required capacity includes the
+// terminator, but a successful write returns only the payload byte count.
+static u32 query_string(const u16 *text, char *out, u32 cap) {
+    int bytes = WideCharToMultiByte(0, 0, text, -1, NULL, 0, NULL, NULL);
+    if (!bytes || cap < (u32)bytes) return bytes;
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    return WideCharToMultiByte(0, 0, text, -1, out, bytes, NULL, NULL) ? bytes - 1 : 0;
+}
+
+u32 WIN(GetTempPathA, 8) GetTempPathA(u32 cap, char *out) {
+    u16 path[261];
+    u32 units = GetTempPathW(261, path);
+    if (!units || units >= 261) return 0;
+    return query_string(path, out, cap);
+}
+
+u32 WIN(GetEnvironmentVariableA, 12) GetEnvironmentVariableA(const char *name, char *out, u32 cap) {
+    if (!name || (cap && !out)) {
+        SetLastError(87);
+        return 0;
+    }
+    int count = MultiByteToWideChar(0, 0, name, -1, NULL, 0);
+    if (!count) return 0;
+    if (count > 32768) {
+        SetLastError(206);
+        return 0;
+    }
+    u16 *key = query_alloc(2 * count);
+    if (!key) {
+        SetLastError(8);
+        return 0;
+    }
+    u16 *value = NULL;
+    u32 result = 0;
+    if (MultiByteToWideChar(0, 0, name, -1, key, count)) {
+        u32 units = GetEnvironmentVariableW(key, NULL, 0);
+        if (units > 32768) SetLastError(206);
+        else if (units) {
+            value = query_alloc(2 * units);
+            if (!value) SetLastError(8);
+            else {
+                u32 n = GetEnvironmentVariableW(key, value, units);
+                if (n >= units) SetLastError(122);
+                else if (n || !GetLastError()) result = query_string(value, out, cap);
+            }
+        }
+    }
+    u32 error = GetLastError();
+    if (value) query_free(value);
+    query_free(key);
+    SetLastError(error);
+    return result;
+}

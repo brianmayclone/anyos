@@ -739,6 +739,7 @@ int WIN(GetStringTypeExW, 20) GetStringTypeExW(u32 locale, u32 type, const u16 *
 __declspec(dllimport)
 #endif
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+#include "ansi_queries.h"
 
 // Both ANSI entry points take an LCID. Use the locale's ANSI page even on
 // PE32, whose process default is UTF-8. Only Western locales in the table
