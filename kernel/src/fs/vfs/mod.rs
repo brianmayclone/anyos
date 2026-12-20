@@ -3869,9 +3869,20 @@ pub(crate) fn try_read_user(
     if !(1..=4096).contains(&len) {
         return None;
     }
-    // This path is opportunistic. Never queue behind a metadata writer.
-    // The fallback takes the regular instrumented lock after staging.
-    let mut vfs = VFS.try_lock()?;
+    // A competing resident read often releases VFS before we can even
+    // stage a fallback buffer. Retry briefly on SMP, never wait for I/O
+    // here. The fallback takes the regular instrumented lock after staging.
+    let mut vfs = VFS.try_lock().or_else(|| {
+        if crate::arch::hal::cpu_count() > 1 {
+            for _ in 0..12 {
+                core::hint::spin_loop();
+                if let Some(guard) = VFS.try_lock() {
+                    return Some(guard);
+                }
+            }
+        }
+        None
+    })?;
     // A detached writer can own the cursor while outside VFS. Defer to
     // the serialized path in that case. Otherwise a new writer must take
     // this same VFS lock before it can observe or change the position.

@@ -534,6 +534,27 @@ sich wegen unterschiedlicher Systemaufrufe und Puffer nicht einfach addieren.
 einen seitenübergreifenden Zielpuffer, einen schreibgeschützten Zielbereich
 und den erneuten Lesezugriff nach Wiederherstellung der Schreibrechte.
 
+### Parallele Lesezugriffe auf dieselbe Datei
+
+```sh
+cc -static -O2 -Wall -Wextra tests/compat/linux_parallel_reads.c -o build/anycompare/parallel
+build/anycompare/parallel
+```
+
+Für den Gast die Binärdatei im privaten Overlay unter
+`/System/var/lxe/rootfs/opt/parallel` ablegen und `lxe run /opt/parallel`
+aufrufen. Pro Durchlauf lesen ein, zwei oder vier Prozesse zusammen
+524.288 Blöcke von jeweils 4 KiB. Jeder Prozess öffnet die Datei selbst
+und prüft bei jedem Zugriff die Randbytes der abwechselnd gelesenen Seiten.
+Vor dem Startsignal liegen die Seiten bereits im Cache.
+
+`total_us` umfasst die Zeit vom gemeinsamen Startsignal bis zum letzten
+Leser. `batch_p95_us` ist das 95. Perzentil der Laufzeit von 128 Gruppen
+zu je 4.096 Zugriffen, einschließlich Unterbrechungen durch den Scheduler.
+Die Gastuhr kann auf ganze Millisekunden runden. Der Test meldet nach drei
+Durchläufen je Prozesszahl `PARALLEL_OK`. Nur Messungen mit identischer
+CPU-Zahl und gleichem Gastaufbau vergleichen.
+
 ### Gemeinsame Dateiposition nach fork
 
 ```sh
