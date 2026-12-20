@@ -2871,6 +2871,7 @@ user32.dll!DeleteMenu=forward:wxegdi.dll!DeleteMenu
 user32.dll!GetMenuItemCount=forward:wxegdi.dll!GetMenuItemCount
 user32.dll!GetMenuCheckMarkDimensions=forward:wxegdi.dll!GetMenuCheckMarkDimensions
 user32.dll!GetDoubleClickTime=anyui:profile:double-click-time
+user32.dll!GetCaretBlinkTime=anyui:profile:caret-blink-time
 user32.dll!GetSystemMetrics=anyui:profile:system-metrics
 user32.dll!GetSystemMetricsForDpi=anyui:profile:dpi-metrics
 user32.dll!GetDpiForSystem=anyui:profile:system-dpi

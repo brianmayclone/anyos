@@ -550,6 +550,8 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:display:color" => raw_syscall_stub(libwxeui::SYSTEM_COLOR),
         // Match the effective DOUBLE_CLICK_MS in libanyui's event loop.
         "anyui:profile:double-click-time" => return_u32(400),
+        // WXE paints a steady caret on every GDI present. INFINITE means no blink.
+        "anyui:profile:caret-blink-time" => return_u32(u32::MAX),
         "anyui:profile:system-metrics" => raw_syscall_stub(libwxeui::METRICS),
         "anyui:profile:dpi-metrics" => raw_syscall_stub(libwxeui::DPI_METRICS),
         "anyui:profile:system-dpi" => raw_syscall_stub(libwxeui::SYSTEM_DPI),

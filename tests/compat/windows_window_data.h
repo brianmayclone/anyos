@@ -349,6 +349,8 @@ static int test_window_data(int visible) {
     if (!shell || shell()) ExitProcess(3540);
     short (*key_state)(int) = GetProcAddress(user, "GetAsyncKeyState");
     unsigned (*double_click)(void) = GetProcAddress(user, "GetDoubleClickTime");
+    unsigned (*caret_blink)(void) = GetProcAddress(user, "GetCaretBlinkTime");
+    if (!caret_blink || caret_blink() != 0xffffffffu) return 0;
     if (!foreground || !active || active() || !key_state || !double_click || !double_click() ||
         foreground() || key_state(65) || key_state(-1))
         return 0;
