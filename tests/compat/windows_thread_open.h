@@ -26,6 +26,8 @@ static int test_thread_open(void) {
         return 218;
     if (OpenThread(0x800, 0, 0) || GetLastError() != 87 ||
         OpenThread(0x800, 1, tid) || GetLastError() != 50 ||
+        OpenThread(0x08, 0, tid) || GetLastError() != 50 ||
+        OpenThread(0x10, 0, tid) || GetLastError() != 50 ||
         OpenThread(0x00800000, 0, tid) || GetLastError() != 87)
         return 219;
     Handle original = CreateThread(NULL, 0, opened_worker, &tid, 4, &tid);

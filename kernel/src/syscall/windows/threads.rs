@@ -418,6 +418,12 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
     let Some(access) = security::Kind::Thread.access(access) else {
         return fail(87, 0);
     };
+    // Context access is not supported on WXE handles. Do not grant the
+    // right and then route context requests to an unresolved import.
+    const CONTEXT_ACCESS: u32 = 0x0008 | 0x0010;
+    if access & CONTEXT_ACCESS != 0 {
+        return fail(50, 0);
+    }
     let Some(pd) = current_process_pd() else { return fail(6, 0) };
     let worker = {
         let processes = WXE_PROCESSES.lock();
