@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, UI_SOURCE, UI_WEAK, NETWORK_INFO, NETWORK_PROFILE, INTERACTIVE_SESSION, COMPOSITOR_FACTORY, COMPOSITOR, COLOR_BRUSH, BASE_BRUSH, DESKTOP_INTEROP, DESKTOP_TARGET, COMPOSITION_TARGET, CONTAINER, SPRITE, SPRITE_CONTAINER, VISUAL, VISUAL_LIST, VISUAL2, COMPOSITION_OBJECT, CORE_APP, CORE_PROPERTIES, COMP_INTEROP, GRAPHICS_DEVICE, GRAPHICS_INTEROP, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -239,6 +239,9 @@ static const Guid iid[] = {
     {0xbcb4ad45, 0x7609, 0x4550, {0x93, 0x4f, 0x16, 0x00, 0x2a, 0x68, 0xfd, 0xed}},
     {0x0aacf7a4, 0x5e1d, 0x49df, {0x80, 0x34, 0xfb, 0x6a, 0x68, 0xbc, 0x5e, 0xd1}},
     {0x8a43ed9f, 0xf4e6, 0x4421, {0xac, 0xf9, 0x1d, 0xab, 0x29, 0x86, 0x82, 0x0c}},
+    {0x25297d5c, 0x3ad4, 0x4c9c, {0xb5, 0xcf, 0xe3, 0x6a, 0x38, 0x51, 0x23, 0x30}},
+    {0xfb22c6e1, 0x80a2, 0x4667, {0x99, 0x36, 0xdb, 0xea, 0xf6, 0xee, 0xfe, 0x95}},
+    {0xa116ff71, 0xf8bf, 0x4c8a, {0x9c, 0x98, 0x70, 0x77, 0x9a, 0x32, 0xa9, 0xc8}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -282,6 +285,7 @@ typedef struct { Object base; uintptr_t hwnd; int top; Object *root; } DesktopTa
 #ifdef _WIN64
 u32 wxe_bind_target(uintptr_t, int, void *, int);
 #include "visual.h"
+#include "composition_device.h"
 #endif
 static void free_matches(Match *head) {
     while (head) {
@@ -300,6 +304,7 @@ static u32 __stdcall release(Object *o) {
         }
 #ifdef _WIN64
         if (o->kind == CONTAINER || o->kind == SPRITE) visual_cleanup((Visual *)o);
+        if (o->kind == GRAPHICS_DEVICE) drop_renderer((GraphicsDevice *)o);
         if (o->kind == DESKTOP_TARGET) {
             DesktopTarget *target = (DesktopTarget *)o;
             detach_root(target);
@@ -362,12 +367,14 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
     // Secondary interfaces share IUnknown with the owning object.
     if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
          o->kind == UI_SCALING || o->kind == UI_SOURCE || o->kind == BASE_BRUSH ||
+         o->kind == COMP_INTEROP || o->kind == GRAPHICS_INTEROP ||
          o->kind == DESKTOP_INTEROP || o->kind == COMPOSITION_TARGET || o->kind == VISUAL ||
          o->kind == SPRITE_CONTAINER || o->kind == VISUAL2 || o->kind == COMPOSITION_OBJECT) && !same_guid(which, o->kind))
         return query(o->snapshot, which, out);
     if (o->kind == UI_WEAK && !(same_guid(which, UNKNOWN) || same_guid(which, UI_WEAK)))
         return NO_INTERFACE;
-    if ((o->kind == CONTAINER || o->kind == SPRITE || o->kind == COLOR_BRUSH || o->kind == DESKTOP_TARGET) &&
+    if ((o->kind == CONTAINER || o->kind == SPRITE || o->kind == COLOR_BRUSH ||
+         o->kind == GRAPHICS_DEVICE || o->kind == DESKTOP_TARGET) &&
         same_guid(which, COMPOSITION_OBJECT))
         return make(COMPOSITION_OBJECT, o, NULL, out);
     if ((o->kind == CONTAINER || o->kind == SPRITE) && same_guid(which, VISUAL2))
@@ -376,6 +383,10 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return make(VISUAL, o, NULL, out);
     if (o->kind == SPRITE && same_guid(which, CONTAINER))
         return make(SPRITE_CONTAINER, o, NULL, out);
+    if (o->kind == COMPOSITOR && same_guid(which, COMP_INTEROP))
+        return make(COMP_INTEROP, o, NULL, out);
+    if (o->kind == GRAPHICS_DEVICE && same_guid(which, GRAPHICS_INTEROP))
+        return make(GRAPHICS_INTEROP, o, NULL, out);
     if (o->kind == COMPOSITOR && same_guid(which, DESKTOP_INTEROP))
         return make(DESKTOP_INTEROP, o, NULL, out);
     if (o->kind == DESKTOP_TARGET && same_guid(which, COMPOSITION_TARGET))
@@ -430,6 +441,7 @@ static u32 __stdcall classname(Object *o, void **out) {
                    : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
                    : o->kind == STORAGE_FOLDER || o->kind == STORAGE_ITEM ? L"Windows.Storage.StorageFolder"
                    : o->kind == LOCAL_SETTINGS ? L"Windows.Storage.ApplicationDataContainer"
+                   : o->kind == GRAPHICS_DEVICE ? L"Windows.UI.Composition.CompositionGraphicsDevice"
                    : o->kind == CORE_APP ? core_name
                    : o->kind == LOCAL_VALUES || o->kind == CORE_PROPERTIES ? L"Windows.Foundation.Collections.PropertySet"
                    : o->kind == PROPERTY_STATICS || o->kind == BOXED_VALUE ? property_name
@@ -930,6 +942,9 @@ static void *const *methods(u32 kind) {
         core_unsupported, core_unsupported, core_properties, unavailable, core_unsupported, core_unsupported};
     static void *const properties[] = {INSPECT, core_lookup, core_size, core_has, unavailable,
                                        core_insert, core_remove, core_clear};
+    static void *const comp_interop[] = {query, retain, release, unsupported3, unsupported3, graphics_create};
+    static void *const graphics[] = {INSPECT, graphics_no_surface, core_unsupported, core_unsupported};
+    static void *const graphics_interop[] = {query, retain, release, graphics_get, graphics_set};
     // ICompositor v1, in WinRT metadata order.
     static void *const compositor[] = {INSPECT, unavailable, empty_brush, color_brush, create_container,
         no_bezier, unsupported3, unsupported4, unavailable, unsupported3, unavailable, no_insets,
@@ -963,6 +978,7 @@ static void *const *methods(u32 kind) {
 #ifdef _WIN64
                                          factory, compositor, brush, base_brush, interop, desktop_target, composition_target,
                                          container, sprite, container, visual, children, visual2, composition_object, core, properties,
+                                         comp_interop, graphics, graphics_interop,
 #endif
                                          };
 #undef INSPECT

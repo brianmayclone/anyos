@@ -259,6 +259,34 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     return 1;
 }
 
+static __declspec(noinline) int test_composition_device(D2Object *first, D2Object *second) {
+    static const unsigned bridge[] = {0x25297d5c,0x4c9c3ad4,0x6ae3cfb5,0x30235138};
+    static const unsigned interop[] = {0xa116ff71,0x4c8af8bf,0x7770989c,0xc8a9329a};
+    static const unsigned graphics[] = {0xfb22c6e1,0x466780a2,0xeadb3699,0x95feeef6};
+    struct { unsigned fields[4]; const Unit *value; } name =
+        {{1,33,0,0},L"Windows.UI.Composition.Compositor"};
+    uintptr_t base = LoadLibraryA("combase.dll");
+    unsigned (*init)(unsigned) = GetProcAddress(base,"RoInitialize");
+    void (*leave)(void) = GetProcAddress(base,"RoUninitialize");
+    unsigned (*activate)(void *,D2Object **) = GetProcAddress(base,"RoActivateInstance");
+    D2Object *owner, *link, *device, *access, *copy;
+    if (!init || !leave || !activate || init(1) > 1 || activate(&name,&owner) ||
+        D2_QUERY(owner,bridge,&link) ||
+        D2_FN(link,5,unsigned,D2Object *,D2Object **)(link,owner,&device) != 0x80004002 || device ||
+        D2_FN(link,5,unsigned,D2Object *,D2Object **)(link,first,&device) ||
+        D2_QUERY(device,interop,&access) || D2_QUERY(access,graphics,&copy) || copy != device)
+        return 0;
+    D2_DROP(copy);
+    if (D2_FN(access,3,unsigned,D2Object **)(access,&copy) || copy != first) return 0;
+    D2_DROP(copy);
+    if (D2_FN(access,4,unsigned,D2Object *)(access,second) ||
+        D2_FN(access,3,unsigned,D2Object **)(access,&copy) || copy != second) return 0;
+    D2_DROP(copy);
+    if (D2_DROP(access) || D2_DROP(device) || D2_DROP(link) || D2_DROP(owner)) return 0;
+    leave();
+    return 1;
+}
+
 static __declspec(noinline) int test_factory2(D2Object *f, D2Object *dx) {
     static const unsigned factory2[] = {0x94f81a73,0x43769212,0x6ab1589c,0x92390d3a};
     static const unsigned device1[] = {0xd21768e1,0x482323a4,0x3e7c4ba1,0x58d685ba};
@@ -299,7 +327,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
-    if (!test_factory2(f, dx) || !test_context_target(a, d, b)) return 0;
+    if (!test_factory2(f, dx) || !test_composition_device(a,b) || !test_context_target(a, d, b)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
     D2_FN(a, 3, void, D2Object **)(a, &copy);

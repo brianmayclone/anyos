@@ -106,6 +106,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/network_profile.h");
     println!("cargo:rerun-if-changed=win32/composition.h");
     println!("cargo:rerun-if-changed=win32/visual.h");
+    println!("cargo:rerun-if-changed=win32/composition_device.h");
     println!("cargo:rerun-if-changed=win32/core_application.h");
     println!("cargo:rerun-if-changed=win32/ro_error.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
