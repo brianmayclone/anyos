@@ -118,6 +118,30 @@ static int test_winrt(void) {
             (*(ColorValue **)colors)[6](colors, 1, &value) || value != (color(8) << 8 | 255) ||
             (*(ColorValue **)settings)[18](settings, 11, &value) || value != (color(5) << 8 | 255))
             return 3281;
+        static const unsigned scaling_id[] = {0xbad82401, 0x44f92721, 0xb22b91bb, 0x2f44be28};
+        static const uint16_t scale_name[] = L"TextScaleFactor";
+        typedef unsigned (*TextScale)(void *, double *);
+        void *scaling;
+        double scale;
+        if ((*(ViewQuery **)colors)[0](colors, scaling_id, &scaling) ||
+            (*(TextScale **)scaling)[6](scaling, NULL) != 0x80004003 ||
+            (*(TextScale **)scaling)[6](scaling, &scale) || scale < 1.0)
+            return 3290;
+        TestKey key;
+        if (RegCreateKeyExW(0x80000001u, L"Software\\Microsoft\\Accessibility", 0, NULL,
+                            0, 3, NULL, &key, NULL))
+            return 3291;
+        // Only exercise mutations on an otherwise unconfigured guest.
+        unsigned percent = 125, bytes = 4;
+        if (RegGetValueW(key, NULL, scale_name, 0xffff, NULL, &value, &bytes) == 2) {
+            int ok = scale == 1.0 && !RegSetValueExW(key, scale_name, 0, 4, &percent, 4) &&
+                     !(*(TextScale **)scaling)[6](scaling, &scale) && scale == 1.25;
+            if (RegDeleteValueW(key, scale_name) || !ok ||
+                (*(TextScale **)scaling)[6](scaling, &scale) || scale != 1.0)
+                return 3292;
+        }
+        if (RegCloseKey(key) || (*(Release **)scaling)[2](scaling))
+            return 3293;
         if ((*(Release **)owner)[2](owner) != 2 || (*(Release **)settings)[2](settings) != 1 ||
             (*(Release **)colors)[2](colors) || RoActivateInstance(&ui, &settings) ||
             (*(Release **)settings)[2](settings))

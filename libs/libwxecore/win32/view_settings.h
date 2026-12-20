@@ -66,3 +66,18 @@ static u32 __stdcall ui_subscribe(Object *o, void *handler, int64_t *token) {
     *token = 0;
     return NOT_IMPL;
 }
+
+long __stdcall RegGetValueW(uintptr_t, const u16 *, const u16 *, u32, u32 *, void *, u32 *);
+// The accessibility slider applies to text only, independently of monitor
+// DPI. Re-read it on each call so a retained interface sees user changes.
+static u32 __stdcall ui_text_scale(Object *o, double *out) {
+    (void)o;
+    if (!out) return POINTER;
+    u32 value = 0, bytes = sizeof value;
+    long err = RegGetValueW(0x80000001u, L"Software\\Microsoft\\Accessibility",
+                            L"TextScaleFactor", 0x10, NULL, &value, &bytes);
+    if (err || bytes != sizeof value || value < 100 || value > 225)
+        value = 100;
+    *out = value / 100.0;
+    return 0;
+}

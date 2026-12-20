@@ -179,7 +179,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, AGILE, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, STAGE_FACTORY, STAGE_OPTIONS, LIMITED, FEATURE_RESULT, PROPERTY_STATICS, BOXED_VALUE, APP_STATICS, APP_DATA, LOCAL_SETTINGS, LOCAL_VALUES, VALUE_MAP, APP_DATA2, STORAGE_FOLDER, STORAGE_ITEM, PREFS, STRING_VIEW, UI_FACTORY, UI_SETTINGS, UI_COLORS, UI_SCALING, AGILE, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -217,6 +217,7 @@ static const Guid iid[] = {
     {0x35, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0x85361600, 0x1c63, 0x4627, {0xbc, 0xb1, 0x3a, 0x89, 0xe0, 0xbc, 0x9c, 0x55}},
     {0x03021be4, 0x5254, 0x4781, {0x81, 0x94, 0x51, 0x68, 0xf7, 0xd0, 0x6d, 0x7b}},
+    {0xbad82401, 0x2721, 0x44f9, {0xbb, 0x91, 0x2b, 0xb2, 0x28, 0xbe, 0x44, 0x2f}},
     {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
@@ -307,8 +308,11 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return POINTER;
     *out = NULL;
     // Secondary interfaces share IUnknown with the owning object.
-    if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS) && !same_guid(which, o->kind))
+    if ((o->kind == APP_DATA2 || o->kind == STORAGE_ITEM || o->kind == UI_COLORS ||
+         o->kind == UI_SCALING) && !same_guid(which, o->kind))
         return query(o->snapshot, which, out);
+    if (o->kind == UI_SETTINGS && same_guid(which, UI_SCALING))
+        return make(UI_SCALING, o, NULL, out);
     if (o->kind == UI_SETTINGS && same_guid(which, UI_COLORS))
         return make(UI_COLORS, o, NULL, out);
     if (o->kind == APP_DATA && same_guid(which, APP_DATA2))
@@ -336,7 +340,7 @@ static u32 __stdcall classname(Object *o, void **out) {
     if (!out)
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
-                   : o->kind == UI_SETTINGS || o->kind == UI_COLORS || o->kind == UI_FACTORY ? ui_name
+                   : o->kind >= UI_FACTORY && o->kind <= UI_SCALING ? ui_name
                    : o->kind == PREFS ? prefs_name
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
                    : o->kind == APP_STATICS || o->kind == APP_DATA || o->kind == APP_DATA2 ? app_data_name
@@ -788,10 +792,11 @@ static void *const *methods(u32 kind) {
                                ui_unsupported, ui_unsupported, ui_unsupported, ui_unsupported,
                                ui_unsupported, ui_unsupported, ui_unsupported, ui_element};
     static void *const colors[] = {INSPECT, ui_color, ui_subscribe, remove_changed};
+    static void *const scaling[] = {INSPECT, ui_text_scale, ui_subscribe, remove_changed};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
                                          analytics, version, uri_factory, uri, stage_factory, stage,
                                          limited, result, property_statics, boxed, app_statics, app_data, local, values,
-                                         values, data2, folder, item, prefs, view, factory, ui, colors};
+                                         values, data2, folder, item, prefs, view, factory, ui, colors, scaling};
 #undef INSPECT
     return tables[kind];
 }
