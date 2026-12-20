@@ -67,6 +67,43 @@ void mainCRTStartup(void) {
     logcode("PROBE device ", p.deviceID);
     logcode("PROBE type ", p.deviceType);
     logcode("PROBE API ", p.apiVersion);
+    static VkExtensionProperties extensions[512];
+    uint32_t extension_count = ARRAYSIZE(extensions);
+    PFN_vkEnumerateDeviceExtensionProperties list_ext =
+        (void *)get(instance, "vkEnumerateDeviceExtensionProperties");
+    if (list_ext(list[0], NULL, &extension_count, extensions) != VK_SUCCESS)
+        ExitProcess(30);
+    int has_budget = 0;
+    for (unsigned j = 0; j < extension_count; j++) {
+        const char *name = extensions[j].extensionName;
+        const char *match = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+        while (*match && *match == *name) {
+            name++;
+            match++;
+        }
+        if (!*match && !*name)
+            has_budget = 1;
+    }
+    logcode("PROBE memory_budget ", has_budget);
+    if (has_budget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 heaps = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget};
+        PFN_vkGetPhysicalDeviceMemoryProperties2 get_heaps =
+            (void *)get(instance, "vkGetPhysicalDeviceMemoryProperties2");
+        get_heaps(list[0], &heaps);
+        if (!heaps.memoryProperties.memoryHeapCount)
+            ExitProcess(31);
+        for (unsigned j = 0; j < heaps.memoryProperties.memoryHeapCount; j++) {
+            VkDeviceSize size = heaps.memoryProperties.memoryHeaps[j].size;
+            logcode("PROBE heap MiB ", size >> 20);
+            logcode("PROBE budget MiB ", budget.heapBudget[j] >> 20);
+            logcode("PROBE usage MiB ", budget.heapUsage[j] >> 20);
+            if (!budget.heapBudget[j] || budget.heapBudget[j] > size)
+                ExitProcess(32);
+        }
+    }
     VkQueueFamilyProperties qprops[16];
     uint32_t n = 16, i = 0;
     ((PFN_vkGetPhysicalDeviceQueueFamilyProperties)get(
@@ -81,11 +118,11 @@ void mainCRTStartup(void) {
                                    .queueFamilyIndex = i,
                                    .queueCount = 1,
                                    .pQueuePriorities = &priority};
-    const char *dext[] = {"VK_KHR_swapchain"};
+    const char *dext[] = {"VK_KHR_swapchain", VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                               .queueCreateInfoCount = 1,
                               .pQueueCreateInfos = &qci,
-                              .enabledExtensionCount = 1,
+                              .enabledExtensionCount = 1 + has_budget,
                               .ppEnabledExtensionNames = dext};
     VkDevice dev = NULL;
     r = ((PFN_vkCreateDevice)get(instance, "vkCreateDevice"))(list[0], &dci, NULL, &dev);

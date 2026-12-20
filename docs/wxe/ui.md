@@ -324,6 +324,12 @@ compares 1,024 mapped words after a GPU buffer fill and alternates orange
 and blue window clears at two-second intervals. Capture two successive
 desktop frames to verify the colors actually change.
 
+When both the renderer and Venus transport support `VK_EXT_memory_budget`,
+the probe enables it and verifies each dynamic heap budget is nonzero and
+no larger than the corresponding heap. The driver queries the renderer for
+current usage and budget. These values describe Vulkan heaps on the host
+adapter. The separate guest mapping limit still applies.
+
 Vulkan renders on the host adapter. Mesa copies each completed image
 through a host-visible staging buffer to a Win32 DIB and flushes GDI.
 One simultaneous instance per process is supported. Long runs, large

@@ -291,6 +291,18 @@
     }
 
     /* VK_EXT_pci_bus_info is required by common wsi to decide whether native
+@@ -1092,8 +1089,9 @@
+       .EXT_index_type_uint8 = true,
+       .EXT_line_rasterization = true,
+       .EXT_load_store_op_none = true,
+-      /* TODO: re-enable after generic app compat issues are resolved */
+-      .EXT_memory_budget = false,
++      /* Venus wire extension 238. The driver also intersects this
++       * table with the physical device renderer extensions. */
++      .EXT_memory_budget = vn_cs_renderer_protocol_has_extension(238),
+       .EXT_multi_draw = true,
+       .EXT_mutable_descriptor_type = true,
+       .EXT_non_seamless_cube_map = true,
 --- a/src/vulkan/wsi/wsi_common_win32.cpp
 +++ b/src/vulkan/wsi/wsi_common_win32.cpp
 @@ -532,7 +532,8 @@
