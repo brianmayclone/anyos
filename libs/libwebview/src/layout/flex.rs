@@ -1021,7 +1021,7 @@ pub fn layout_flex(
                 Some((item_main - item_margins).max(0))
             };
 
-            let mut child_box = if let Some(existing) = items[i].layout.take() {
+            let mut child_box = if let Some(mut existing) = items[i].layout.take() {
                 let existing_main = if is_row {
                     existing.width + existing.margin.left + existing.margin.right
                 } else {
@@ -1030,7 +1030,16 @@ pub fn layout_flex(
                 // Re-layout if the resolved size differs from the initial measurement.
                 // This is common when flex-grow/shrink changed the size from the
                 // max-content base, or when Phase 1 didn't cache a layout.
-                if existing_main != item_main {
+                if matches!(dom.get(items[i].node_id).node_type, NodeType::Text(_)) {
+                    // Anonymous flex text has no child nodes for build_block to
+                    // traverse. Preserve its measured run and cross-axis metrics.
+                    if is_row {
+                        existing.width = item_main.max(0);
+                    } else {
+                        existing.height = item_main.max(0);
+                    }
+                    existing
+                } else if existing_main != item_main {
                     if let Some(forced_h) = forced_child_outer_height {
                         build_block_with_forced_outer_height(
                             dom,

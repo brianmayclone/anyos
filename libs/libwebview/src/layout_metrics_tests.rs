@@ -1023,6 +1023,21 @@ fn explicit_transparent_fields_leave_parent_visible() {
 }
 
 #[test]
+fn narrow_flex_labels_keep_their_anonymous_text_runs() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(
+        "<style>nav{display:flex;width:48px;height:40px;align-items:center;white-space:nowrap}
+         section{display:flex;flex-direction:column;height:10px}</style>
+         <body><nav>Navigation</nav><section>Label</section></body>",
+    );
+    let root = view.layout_root_ref().unwrap();
+    for label in ["Navigation", "Label"] {
+        let (_, _, w, h) = text_rect(root, label).expect("flex text missing");
+        assert!(w > 0 && h > 0);
+    }
+}
+
+#[test]
 fn intrinsic_grid_column_reserves_space_before_flexible_navigation() {
     let mut view = WebView::new_headless(886, 547);
     view.set_html_no_js(r#"<style>body{margin:0}
