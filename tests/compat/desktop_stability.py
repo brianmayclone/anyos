@@ -49,7 +49,8 @@ def exercise(guest, mouse, rounds):
         await_log(start, rb"first_present tid=.*size=580x64")
         time.sleep(.4)
         guest.enter(name.lower())
-        app = re.escape(name.encode() + b".app'")
+        relative = "Management/" + name if name == "Activity Monitor" else name
+        app = re.escape(relative.encode() + b".app'")
         prompt = rb"PERM_NEEDED for '/Applications/" + app
         spawn = rb"spawn: '/Applications/" + app + rb" -> T(\d+) "
         if await_log(start, prompt + b"|" + spawn).group(0).startswith(b"PERM"):
@@ -103,8 +104,7 @@ def exercise(guest, mouse, rounds):
     installer = await_log(start, rb"spawn: '/System/bin/lxe' -> T(\d+) ")[1]
     time.sleep(1)
     click(620, 505)
-    click(540, 730)
-    await_log(start, rb"spawn: '/Applications/Management/Activity Monitor.app'")
+    launch("Activity Monitor")
     await_log(start, rb"lxe exit: tid=" + installer + rb" parent=\d+ code=0 ", 600)
     await_log(start, rb"lxe: installed /Applications/Screen Magnifier.app")
     time.sleep(2)
