@@ -83,7 +83,14 @@ typedef struct {
     Object base;
     Surface *dxgi;
     uint64_t cache_limit;
+    int surface_domain;
 } Device;
+// Explicit ID2D1Device instances each own a domain. Legacy DXGI render
+// targets instead share resources on the same underlying Direct3D device.
+static int shared_device(Device *a, Device *b) {
+    return a && b && (a == b || (a->surface_domain && b->surface_domain &&
+            a->base.owner == b->base.owner && a->dxgi == b->dxgi));
+}
 static const void *const device_methods[9];
 typedef struct Registration Registration;
 struct Factory {
@@ -472,6 +479,7 @@ static Hr bind_context_image(Factory *f, Surface *owner, Target *image, Target *
     SURFACE_FN(owner, 2)(owner);
     if (!hr) {
         image->base.methods = bitmap_methods;
+        device->surface_domain = image->surface != NULL;
         image->options = 3; // TARGET | CANNOT_DRAW
         image->device = device;
         hr = create_context(device, 0, out);
@@ -588,6 +596,10 @@ static Hr end_draw(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b
 static Hr flush(Target *t, uint64_t *a, uint64_t *b) { return present(t, a, b, 0); }
 
 static float unit(float x) { return x > 0 ? (x < 1 ? x : 1) : 0; }
+static int valid_brush(Target *t, Brush *b) {
+    return b && b->base.methods == brush_methods &&
+           (b->target == t || shared_device(b->target->device, t->device));
+}
 static Hr create_brush(Target *t, const Color *color, const BrushProperties *p, Brush **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -796,7 +808,7 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
                    enum Shape kind) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (!b || b->base.methods != brush_methods || b->target != t) {
+    if (!valid_brush(t, b)) {
         GFX_COUNT(GS_BAD_BRUSH);
         fail(t, WRONG_DOMAIN);
         return;
@@ -1073,7 +1085,7 @@ static void get_target(Target *t, Target **out) {
 }
 static void set_target(Target *t, Target *image) {
     LOCK(t->base.owner);
-    if (image && (image->base.methods != bitmap_methods || image->device != t->device)) {
+    if (image && (image->base.methods != bitmap_methods || !shared_device(image->device, t->device))) {
         GFX_COUNT(GS_BAD_TARGET);
         fail(t, WRONG_DOMAIN);
         return;

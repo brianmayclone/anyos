@@ -19,7 +19,7 @@ typedef struct { unsigned width, height; } D2Size;
 #include "windows_d3d10.h"
 #include "windows_swap.h"
 
-static int test_context_target(D2Object *device, D2Object *d) {
+static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     static const unsigned surface_id[] = {0xcafcb56c,0x48896ac3,0x239e47bf,0xec60d2bb};
     static const unsigned context_id[] = {0xe8f7fe7a,0x466d191c,0x569795ad,0x98a9bd78};
     unsigned desc[11];
@@ -69,6 +69,16 @@ static int test_context_target(D2Object *device, D2Object *d) {
     const float color[] = {0, 1, 0, 1};
     D2_BEGIN(ctx);
     D2_FN(ctx,47,void,const float *)(ctx, color);
+    // A solid brush from another context on the same D2D device remains
+    // usable after its original context is released.
+    D2Object *peer, *shared;
+    static const float one[] = {0,0,1,1};
+    if (D2_FN(device,4,unsigned,unsigned,D2Object **)(device,0,&peer) ||
+        D2_FN(peer,8,unsigned,const float *,void *,D2Object **)(peer,color,NULL,&shared))
+        return 0;
+    D2_DROP(peer);
+    D2_FN(ctx,17,void,const float *,D2Object *)(ctx,one,shared);
+    D2_DROP(shared);
     // Source-only 2x1 atlas with a padded stride, sampled into a separate
     // target. The D2D bitmap must pin the source after the caller drops it.
     static const unsigned atlas_desc[11] = {2,1,1,1,87,1,0,0,8,0,0};
@@ -124,9 +134,20 @@ static int test_context_target(D2Object *device, D2Object *d) {
     const float top_right[] = {2,0};
     draw_image(ctx,output,top_right,cell,0,5); // destination out
     draw_image(ctx,output,top_right,cell,0,6); // source atop transparent
+    draw_image(ctx,output,NULL,cell,0,12); // mask invert over blue
     D2_DROP(output);
     D2_DROP(image);
     if (D2_END(ctx, NULL, NULL)) return 0;
+    // An explicitly separate ID2D1Device remains a distinct resource domain
+    // even when both were created with the same IDXGIDevice.
+    if (D2_FN(other,4,unsigned,unsigned,D2Object **)(other,0,&peer) ||
+        D2_FN(peer,8,unsigned,const float *,void *,D2Object **)(peer,color,NULL,&shared))
+        return 0;
+    D2_BEGIN(ctx);
+    D2_FN(ctx,17,void,const float *,D2Object *)(ctx,one,shared);
+    D2_DROP(peer);
+    D2_DROP(shared);
+    if (D2_END(ctx,NULL,NULL) != 0x88990015) return 0;
     D2_FN(ctx,74,void,D2Object *)(ctx, NULL);
     D2_DROP(surface);
     if (D2_DROP(ctx)) return 0;
@@ -139,7 +160,7 @@ static int test_context_target(D2Object *device, D2Object *d) {
     struct { unsigned *data; unsigned pitch, depth; } view;
     if (D2_FN(immediate,14,unsigned,D2Object *,unsigned,unsigned,unsigned,void *)(
             immediate, read, 0, 1, 0, &view) || !view.data || view.pitch < 12 ||
-        view.data[0] != 0xff0000ff || view.data[1] != 0xff807f00 || view.data[2] != 0 ||
+        view.data[0] != 0xff563400 || view.data[1] != 0xff807f00 || view.data[2] != 0 ||
         view.data[view.pitch / 4] != 0xff563412 || view.data[2 * (view.pitch / 4) + 2] != 0xffabcdef ||
         view.data[2 * (view.pitch / 4) + 1] != 0xff123456 ||
         view.data[view.pitch / 4 + 1] != 0xff807f00 || view.data[view.pitch / 4 + 2] != 0xff0000ff ||
@@ -165,7 +186,7 @@ static int test_factory_device(D2Object *f) {
         create(f, dx, &b) || !b || a == b || D2_QUERY(a, device, &copy) || copy != a)
         return 0;
     D2_DROP(copy);
-    if (!test_context_target(a, d)) return 0;
+    if (!test_context_target(a, d, b)) return 0;
     D2_DROP(dx);
     D2_DROP(d);
     D2_FN(a, 3, void, D2Object **)(a, &copy);

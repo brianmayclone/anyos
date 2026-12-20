@@ -167,6 +167,14 @@ static Pixel bitmap_composite(Pixel src, Pixel dst, unsigned mode, int opaque) {
     case 8: s -= da; d -= sa; break;         // xor
     case 9: break;                           // plus
     case 10: case 11: return opaque ? src | 0xff000000 : src;
+    case 12: { // mask invert preserves destination alpha
+        Pixel result = dst & 0xff000000;
+        for (unsigned shift = 0; shift < 24; shift += 8) {
+            unsigned sc = src >> shift & 255, dc = dst >> shift & 255;
+            result |= (((255 - dc)*sc + (255 - sa)*dc + 127) / 255) << shift;
+        }
+        return result;
+    }
     default: return dst;
     }
     Pixel out = opaque ? 0xff000000 : 0;
@@ -181,7 +189,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                           unsigned linear, const Box *source, const Point *offset, unsigned composite) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
-    if (composite > 11) {
+    if (composite > 12) {
         GFX_COUNT(GS_COMPOSITE_REJECT);
         fail(t, UNSUPPORTED);
         return;
@@ -189,7 +197,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
     Effect *matrix = NULL;
     if (image && image->base.methods == output_methods) {
         Effect *fx = image_effect((Surface *)image);
-        if (fx->device != t->device) { fail(t, WRONG_DOMAIN); return; }
+        if (!shared_device(fx->device, t->device)) { fail(t, WRONG_DOMAIN); return; }
         if (fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
             matrix = fx;
             image = (Target *)fx->inputs[0];
@@ -200,7 +208,7 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
             return;
         }
     }
-    if (!image || image->base.methods != bitmap_methods || image->device != t->device) {
+    if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
         GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
         fail(t, WRONG_DOMAIN);
         return;
