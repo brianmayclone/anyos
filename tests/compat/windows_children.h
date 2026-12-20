@@ -136,7 +136,10 @@ static void test_child_job(void) {
         GetLastError() != 6 || CloseHandle(job) || !CloseHandle(port)) ExitProcess(3258);
     int (*terminate)(uintptr_t, unsigned) = GetProcAddress(base, "TerminateJobObject");
     if (!terminate) ExitProcess(3259);
-    for (unsigned explicit_exit = 0; explicit_exit <= 1; ++explicit_exit) {
+    // Exercise both termination paths while a newly dispatched PE child
+    // may still be entering its trampoline on another CPU.
+    for (unsigned trial = 0; trial < 8; ++trial) {
+        unsigned explicit_exit = trial & 1;
         job = create(NULL, NULL);
         limits[4] = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if (!job || !set(job, 9, limits, sizeof limits) ||

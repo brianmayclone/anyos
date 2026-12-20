@@ -462,6 +462,25 @@ pub fn exit_current(mut code: u32) {
         }
         abi_tag = sched.threads[idx].abi.event_tag();
 
+        // A parent can terminate its PE child on another CPU while the
+        // child's own exit syscall is still closing descriptors. kill_target
+        // already detached the address space, woke waiters and published
+        // the job exit code. Do not overwrite or republish a reaped status.
+        #[cfg(target_arch = "x86_64")]
+        if sched.threads[idx].state == ThreadState::Terminated
+            && matches!(
+                sched.threads[idx].abi,
+                crate::task::abi::AbiPersonality::WindowsI386
+                    | crate::task::abi::AbiPersonality::WindowsX86_64
+            )
+        {
+            guard.release_no_irq_restore();
+            schedule();
+            loop {
+                crate::arch::hal::halt();
+            }
+        }
+
         // A concurrent exit_group can win while we close descriptors above.
         // Its status belongs to the leader, even if a different pthread won.
         let retiring = sched.threads[idx].linux_retire_requested;
