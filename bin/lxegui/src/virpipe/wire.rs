@@ -355,87 +355,92 @@ pub fn bc_bytes(target: u32, format: u32) -> Option<u32> {
     }
 }
 
-/// Build complete RESOURCE_INLINE_WRITE packets, including subresources and
-/// partial rows. Keep packets small enough for the legacy submit buffer.
-pub fn upload_region(
-    id: u32,
-    level: u32,
-    [x, y, z]: [u32; 3],
-    [width, height]: [u32; 2],
-    pitch: u32,
-    texel: u32,
-    data: &[u8],
-    submit: impl FnMut(&[u32]) -> bool,
-) -> Result<()> {
-    upload_blocks(id, level, [x, y, z], [width, height], pitch, texel, 1, data, submit)
+/// Keep the packet header and payload within both the device submission
+/// limit and the 16-bit VirGL payload count. One instance per client.
+pub struct InlineUpload {
+    limit: u32,
+    cmd: alloc::vec::Vec<u32>,
 }
 
-/// Source strides are in bytes per block row. VirGL boxes still use pixels,
-/// including for mip tails smaller than one compression block.
-pub fn upload_blocks(
-    id: u32,
-    level: u32,
-    [x, y, z]: [u32; 3],
-    [pixels, lines]: [u32; 2],
-    pitch: u32,
-    texel: u32,
-    block: u32,
-    data: &[u8],
-    mut submit: impl FnMut(&[u32]) -> bool,
-) -> Result<()> {
-    const LIMIT: u32 = 48 * 1024;
-    if !matches!(block, 1 | 4) || x % block != 0 || y % block != 0 {
-        return Err("invalid block alignment");
-    }
-    let width = pixels.div_ceil(block);
-    let height = lines.div_ceil(block);
-    if !(1..=16).contains(&texel)
-        || width == 0
-        || height == 0
-        || width.checked_mul(texel).is_none_or(|n| n > pitch)
-        || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
-        || x.checked_add(pixels).is_none()
-        || y.checked_add(lines).is_none()
-    {
-        return Err("invalid inline transfer");
-    }
-    let mut cmd = alloc::vec::Vec::new();
-    for left in (0..width).step_by((LIMIT / texel) as usize) {
-        let w = (width - left).min(LIMIT / texel);
-        let stride = w * texel;
-        for top in (0..height).step_by((LIMIT / stride) as usize) {
-            let h = (height - top).min(LIMIT / stride);
-            let len = h * stride;
-            cmd.clear();
-            cmd.extend_from_slice(&[
-                ((11 + len.div_ceil(4)) << 16) | 9,
-                id,
-                level,
-                0,
-                stride,
-                len,
-                x + left * block,
-                y + top * block,
-                z,
-                (pixels - left * block).min(w.saturating_mul(block)),
-                (lines - top * block).min(h.saturating_mul(block)),
-                1,
-            ]);
-            cmd.resize(12 + len.div_ceil(4) as usize, 0u32);
-            // SAFETY: the initialized payload is at least len bytes long.
-            let dst = unsafe {
-                core::slice::from_raw_parts_mut(cmd[12..].as_mut_ptr().cast::<u8>(), len as usize)
-            };
-            for (row, line) in dst.chunks_exact_mut(stride as usize).enumerate() {
-                let src = ((top + row as u32) * pitch + left * texel) as usize;
-                line.copy_from_slice(&data[src..src + stride as usize]);
-            }
-            if !submit(&cmd) {
-                return Err("VirGL inline upload failed");
-            }
+impl InlineUpload {
+    pub fn new(words: usize) -> Self {
+        Self {
+            limit: (words.min(MAX_SUBMIT_WORDS).saturating_sub(12) * 4) as u32,
+            cmd: alloc::vec::Vec::new(),
         }
     }
-    Ok(())
+
+    /// Source strides are in bytes per block row. VirGL boxes still use pixels,
+    /// including for mip tails smaller than one compression block.
+    pub fn upload_blocks(
+        &mut self,
+        id: u32,
+        level: u32,
+        [x, y, z]: [u32; 3],
+        [pixels, lines]: [u32; 2],
+        pitch: u32,
+        texel: u32,
+        block: u32,
+        data: &[u8],
+        mut submit: impl FnMut(&[u32]) -> bool,
+    ) -> Result<()> {
+        let limit = self.limit;
+        if !matches!(block, 1 | 4) || x % block != 0 || y % block != 0 {
+            return Err("invalid block alignment");
+        }
+        let width = pixels.div_ceil(block);
+        let height = lines.div_ceil(block);
+        if !(1..=16).contains(&texel) || texel > limit
+            || width == 0
+            || height == 0
+            || width.checked_mul(texel).is_none_or(|n| n > pitch)
+            || pitch.checked_mul(height).map(|v| v as usize) != Some(data.len())
+            || x.checked_add(pixels).is_none()
+            || y.checked_add(lines).is_none()
+        {
+            return Err("invalid inline transfer");
+        }
+        let cmd = &mut self.cmd;
+        for left in (0..width).step_by((limit / texel) as usize) {
+            let w = (width - left).min(limit / texel);
+            let stride = w * texel;
+            for top in (0..height).step_by((limit / stride) as usize) {
+                let h = (height - top).min(limit / stride);
+                let len = h * stride;
+                cmd.resize(12 + len.div_ceil(4) as usize, 0u32);
+                cmd[..12].copy_from_slice(&[
+                    ((11 + len.div_ceil(4)) << 16) | 9,
+                    id,
+                    level,
+                    0,
+                    stride,
+                    len,
+                    x + left * block,
+                    y + top * block,
+                    z,
+                    (pixels - left * block).min(w.saturating_mul(block)),
+                    (lines - top * block).min(h.saturating_mul(block)),
+                    1,
+                ]);
+                // A shorter upload can reuse a previous nonzero final word.
+                if len % 4 != 0 {
+                    *cmd.last_mut().unwrap() = 0;
+                }
+                // SAFETY: the initialized payload is at least len bytes long.
+                let dst = unsafe {
+                    core::slice::from_raw_parts_mut(cmd[12..].as_mut_ptr().cast::<u8>(), len as usize)
+                };
+                for (row, line) in dst.chunks_exact_mut(stride as usize).enumerate() {
+                    let src = ((top + row as u32) * pitch + left * texel) as usize;
+                    line.copy_from_slice(&data[src..src + stride as usize]);
+                }
+                if !submit(cmd) {
+                    return Err("VirGL inline upload failed");
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Mesa selects its subcontext at the start of each command buffer. IDs

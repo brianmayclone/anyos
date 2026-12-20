@@ -129,7 +129,7 @@ fn inline_upload_preserves_mip_slice_offsets_and_ignores_row_padding() {
         let src: Vec<_> = (0..h * pitch).map(|p| (p % 251) as u8).collect();
         let mut received = vec![0; (w * h * texel) as usize];
         let mut total = 0;
-        upload_region(42, 3, [11, 23, 4], [w, h], pitch, texel, &src, |cmd| {
+        InlineUpload::new(12288 + 12).upload_blocks(42, 3, [11, 23, 4], [w, h], pitch, texel, 1, &src, |cmd| {
             assert_eq!(&cmd[1..4], &[42, 3, 0]);
             assert_eq!((cmd[0] >> 16) as usize + 1, cmd.len());
             assert_eq!(cmd[8], 4);
@@ -168,9 +168,9 @@ fn inline_upload_checks_sizes_and_propagates_submission_errors() {
         (1, 2, 4, 4),
         (u32::MAX, 1, 4, 4),
     ] {
-        assert!(upload_region(2, 0, [0; 3], [w, h], pitch, texel, &[0; 4], |_| panic!()).is_err());
+        assert!(InlineUpload::new(12288 + 12).upload_blocks(2, 0, [0; 3], [w, h], pitch, texel, 1, &[0; 4], |_| panic!()).is_err());
     }
-    assert!(upload_region(2, 0, [0; 3], [1, 1], 4, 4, &[0; 4], |_| false).is_err());
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(2, 0, [0; 3], [1, 1], 4, 4, 1, &[0; 4], |_| false).is_err());
 }
 
 #[test]
@@ -467,7 +467,7 @@ fn bc_upload_keeps_pixel_boxes_and_block_row_pitch() {
         let src: Vec<_> = (0..size).map(|p| (p % 251) as u8).collect();
         let mut got = vec![0; src.len()];
         let mut total = 0;
-        upload_blocks(23, 1, [4, 8, 0], [w, h], stride, block_bytes, 4, &src, |cmd| {
+        InlineUpload::new(12288 + 12).upload_blocks(23, 1, [4, 8, 0], [w, h], stride, block_bytes, 4, &src, |cmd| {
             assert_eq!(cmd[6] % 4, 0);
             assert_eq!(cmd[7] % 4, 0);
             assert!(cmd[6] + cmd[9] <= w + 4 && cmd[7] + cmd[10] <= h + 8);
@@ -485,6 +485,33 @@ fn bc_upload_keeps_pixel_boxes_and_block_row_pitch() {
         assert_eq!(total, size);
         assert_eq!(src, got);
     }
-    assert!(upload_blocks(1, 0, [1, 0, 0], [4, 4], 8, 8, 4, &[0; 8], |_| panic!()).is_err());
-    assert!(upload_blocks(1, 0, [0; 3], [4, 4], 8, 8, 4, &[0; 7], |_| panic!()).is_err());
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(1, 0, [1, 0, 0], [4, 4], 8, 8, 4, &[0; 8], |_| panic!()).is_err());
+    assert!(InlineUpload::new(12288 + 12).upload_blocks(1, 0, [0; 3], [4, 4], 8, 8, 4, &[0; 7], |_| panic!()).is_err());
+}
+
+#[test]
+fn inline_upload_obeys_device_limit_and_clears_reused_tail() {
+    let n = (65_536 - 12) * 4;
+    let src = vec![0xabu8; n];
+    for (limit, expected) in [(65_536, 1), (usize::MAX, 1), (LEGACY_WORDS, 5)] {
+        let mut upload = InlineUpload::new(limit);
+        let mut packets = 0;
+        let mut offset = 0;
+        upload.upload_blocks(7, 0, [0; 3], [n as u32, 1], n as u32, 1, 1, &src, |cmd| {
+            assert!(cmd.len() <= limit);
+            assert_eq!(cmd.len(), (cmd[0] >> 16) as usize + 1);
+            assert_eq!(cmd[6], offset);
+            offset += cmd[9];
+            packets += 1;
+            true
+        }).unwrap();
+        assert_eq!(offset, n as u32);
+        assert_eq!(packets, expected);
+        upload.upload_blocks(8, 0, [0; 3], [1, 1], 1, 1, 1, &[5], |cmd| {
+            assert_eq!(cmd[12], 5);
+            true
+        }).unwrap();
+    }
+    assert!(InlineUpload::new(12)
+        .upload_blocks(1, 0, [0; 3], [1, 1], 1, 1, 1, &[0], |_| panic!()).is_err());
 }

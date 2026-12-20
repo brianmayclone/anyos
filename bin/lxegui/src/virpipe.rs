@@ -61,6 +61,8 @@ struct Client {
     sent: usize,
     stalls: u8,
     front: Vec<u8>,
+    inline: InlineUpload,
+    upload: Vec<u8>,
 }
 
 fn append(out: &mut Vec<u8>, values: &[u32]) {
@@ -111,7 +113,7 @@ impl Server {
                 if TRACE {
                     anyos_std::println!("virpipe accepted client {}", slot);
                 }
-                self.clients.push(Client::new(slot, client));
+                self.clients.push(Client::new(slot, client, self.caps.submit_words));
             }
         }
         let mut busy = false;
@@ -138,7 +140,7 @@ impl Drop for Client {
 }
 
 impl Client {
-    fn new(slot: u8, client: LxeStream) -> Self {
+    fn new(slot: u8, client: LxeStream, submit_words: usize) -> Self {
         Self {
             client,
             slot,
@@ -154,6 +156,8 @@ impl Client {
             sent: 0,
             stalls: 0,
             front: Vec::new(),
+            inline: InlineUpload::new(submit_words),
+            upload: Vec::new(),
         }
     }
 
@@ -431,11 +435,16 @@ impl Client {
             return Err("shared buffer seek failed");
         }
         if op == PUT2 {
-            let mut data = vec![0; size as usize];
+            let mut data = core::mem::take(&mut self.upload);
+            data.resize(size as usize, 0);
             if fs::read(fd, &mut data[..span as usize]) != span {
                 return Err("shared upload failed");
             }
             self.transfer(PUT, &args, &data)?;
+            // Retain small streaming buffers, not large one-off textures.
+            if data.capacity() <= 1024 * 1024 {
+                self.upload = data;
+            }
         } else {
             self.transfer(GET, &args, &[])?;
             let bytes = if self.front.is_empty() {
@@ -494,7 +503,7 @@ impl Client {
                 return Err("unsupported compressed texture region");
             }
             let pitch = if stride == 0 { w.div_ceil(4) * bytes } else { stride };
-            return upload_blocks(res.id, level, [x, y, z], [w, h], pitch, bytes, 4, data,
+            return self.inline.upload_blocks(res.id, level, [x, y, z], [w, h], pitch, bytes, 4, data,
                 |cmd| gpu::gpu_3d_submit(cmd) == 0);
         }
         let texel = gpu::virgl_texel_bytes(res.target, res.format)
@@ -513,13 +522,14 @@ impl Client {
             // Inline writes include the actual mip level and texel offsets.
             // Pack only the requested rows so a sub-rectangle never requires
             // a read/modify/write of the entire texture.
-            return upload_region(
+            return self.inline.upload_blocks(
                 res.id,
                 level,
                 [x, y, z],
                 [w, h],
                 pitch,
                 texel,
+                1,
                 data,
                 |cmd| gpu::gpu_3d_submit(cmd) == 0,
             );
