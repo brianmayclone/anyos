@@ -16,6 +16,8 @@ mod vendor_archive;
 mod desktop_entry;
 #[cfg(not(feature = "host"))]
 mod desktop;
+#[cfg(not(feature = "host"))]
+pub use desktop::application_name;
 pub mod config;
 pub mod model;
 

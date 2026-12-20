@@ -168,6 +168,7 @@ struct TrayItem {
 
 #[derive(Default)]
 struct Display {
+    application: String,
     tray: BTreeMap<u32, TrayItem>,
     tree: Drawables,
     base: u32,
@@ -308,7 +309,7 @@ impl Display {
         let (w, h) = (surface.w as u32, surface.h as u32);
         let xid = self.tree.top;
         let inputs = Events::default();
-        let title = String::from_utf8_lossy(self.state.title(xid).unwrap_or(b"Linux"));
+        let title = self.state.caption(xid, &self.application);
         let (cw, ch) = self.display_size(xid, w, h);
         let (lw, lh) = self.desktop.logical(cw, ch);
         let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
@@ -1495,9 +1496,14 @@ impl Display {
                     {
                         self.publish_icon(xid);
                     }
-                    if let (Some(view), Some(title)) = (self.views.get(&xid), self.state.title(xid))
-                    {
-                        view.window.set_title(&String::from_utf8_lossy(title));
+                }
+                // GetProperty with delete set can also retire the current title.
+                if (matches!(b[0], 18 | 19) || (b[0] == 20 && b[1] != 0))
+                    && b.len() >= 12 && self.state.title_property(id(b, 8))
+                {
+                    let xid = id(b, 4);
+                    if let Some(view) = self.views.get(&xid) {
+                        view.window.set_title(&self.state.caption(xid, &self.application));
                     }
                 }
             }
@@ -2082,6 +2088,7 @@ pub(super) fn serve(
     listener: Socket,
     mut mesa: Option<crate::virpipe::Server>,
     child: &mut super::Client,
+    application: &str,
 ) -> Result<()> {
     let mut clients: Vec<Connection> = Vec::new();
     let mut selections = protocol::Selections::default();
@@ -2110,6 +2117,7 @@ pub(super) fn serve(
                 }
                 idle_ms = 5;
                 let mut connection = Connection::new(socket, next << 21);
+                connection.display.application = String::from(application);
                 if let Some(first) = clients.first() {
                     connection.display.state.share_atoms(&first.display.state);
                 }

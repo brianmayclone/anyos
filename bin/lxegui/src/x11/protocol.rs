@@ -11,6 +11,7 @@ pub(super) mod randr;
 use core::cell::RefCell;
 use alloc::{
     rc::Rc,
+    string::String,
     collections::{BTreeMap, BTreeSet},
     vec,
     vec::Vec,
@@ -911,6 +912,8 @@ impl State {
         let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
+        self.intern(b"UTF8_STRING");
+        let title = self.intern(b"_NET_WM_NAME");
         let state = self.intern(b"_NET_WM_STATE");
         let fullscreen = self.intern(b"_NET_WM_STATE_FULLSCREEN");
         let horizontal = self.intern(b"_NET_WM_STATE_MAXIMIZED_HORZ");
@@ -929,6 +932,7 @@ impl State {
             atom
         };
         let supported = [
+            title,
             state,
             fullscreen,
             horizontal,
@@ -1071,12 +1075,42 @@ impl State {
             && self.atom(b"_NET_WM_WINDOW_TYPE_SPLASH") == Some(id(&p.bytes, 0))
     }
 
+    pub(super) fn title_property(&self, atom: u32) -> bool {
+        matches!(atom, 39 | 67) || self.atom(b"_NET_WM_NAME") == Some(atom)
+    }
+
     pub(super) fn title(&self, window: u32) -> Option<&[u8]> {
-        let name = self
-            .atom(b"_NET_WM_NAME")
-            .and_then(|id| self.properties.get(&(window, id)))
-            .or_else(|| self.properties.get(&(window, 39)))?;
-        (name.format == 8).then(|| &name.bytes[..name.bytes.len().min(255)])
+        // ICCCM WM_CLASS holds instance and class, each terminated by NUL.
+        // Prefer the application class over a per-process instance name.
+        let text = |atom| self.properties.get(&(window, atom))
+            .filter(|p| p.format == 8).map(|p| p.bytes.as_slice());
+        let useful = |s: &&[u8]| s.iter().any(|b| !b.is_ascii_whitespace() && !b.is_ascii_control());
+        let first = |atom| text(atom)?.split(|&c| c == 0).next().filter(useful);
+        self.atom(b"_NET_WM_NAME").and_then(first)
+            .or_else(|| first(39))
+            .or_else(|| {
+                // Some SDL versions inherit the dynamic loader as WM_CLASS.
+                text(67)?.split(|&c| c == 0).nth(1).filter(useful)
+                    .or_else(|| first(67))
+                    .filter(|s| !s.starts_with(b"ld-linux-") && !s.starts_with(b"ld-musl-"))
+            })
+    }
+
+    pub(super) fn caption(&self, window: u32, fallback: &str) -> String {
+        let bytes = self.title(window).unwrap_or(fallback.as_bytes());
+        // WM_NAME can be Latin-1. Bound the native caption without splitting
+        // UTF-8 code points or forwarding embedded control characters.
+        let truncated = bytes.len() > 255;
+        let bytes = &bytes[..bytes.len().min(255)];
+        let valid = match core::str::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) if truncated && e.error_len().is_none() => {
+                core::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or("")
+            }
+            Err(_) => return bytes.iter().copied().map(char::from)
+                .filter(|c| !c.is_control()).take(127).collect(),
+        };
+        valid.chars().filter(|c| !c.is_control()).collect()
     }
 
     /// _NET_WM_ICON is a sequence of CARDINAL width, height and ARGB

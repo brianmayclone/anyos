@@ -123,7 +123,13 @@ fn launch(args: &str) -> Result<(), &'static str> {
     }
     let _ = daemon::track_process(tid);
     let mut client = Client { tid, exit: None };
-    let result = x11::serve(listener, mesa, &mut client);
+    let program = args.strip_prefix("/usr/local/bin/lxe-user ").unwrap_or(args)
+        .split_ascii_whitespace().next().unwrap_or("");
+    let name = liblxecore::application_name(&config, program);
+    let application = name.as_deref().unwrap_or_else(|| {
+        program.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("LXE")
+    });
+    let result = x11::serve(listener, mesa, &mut client, application);
     let code = client.exit.unwrap_or_else(|| {
         if let Err(message) = &result {
             let code = process::try_waitpid(tid);

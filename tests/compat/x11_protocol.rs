@@ -70,6 +70,39 @@ fn property(mode: u8, data: &[u8]) -> Vec<u8> {
     b
 }
 #[test]
+fn title_uses_modern_then_legacy_name_then_class_and_executable() {
+    let mut s = State::default();
+    s.set_desktop((1024, 768), (0, 0, 1024, 768));
+    let name = intern(&mut s, b"_NET_WM_NAME", true);
+    let utf8 = intern(&mut s, b"UTF8_STRING", true);
+    assert_ne!(name, 0);
+    assert_ne!(utf8, 0);
+    assert_eq!(s.caption(7, "app"), "app");
+    let mut loader = property(0, b"ld-linux-x86-64.so.2\0ld-linux-x86-64.so.2\0");
+    put32(&mut loader, 8, 67);
+    s.handle(0, &loader).unwrap();
+    assert_eq!(s.caption(7, "app"), "app");
+    let mut class = property(0, b"instance\0Application\0");
+    put32(&mut class, 8, 67);
+    s.handle(0, &class).unwrap();
+    assert_eq!(s.caption(7, "app"), "Application");
+    s.handle(0, &property(0, b"Caf\xe9")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Café");
+    let mut modern = property(0, "Sitzung • 2\0".as_bytes());
+    put32(&mut modern, 8, name);
+    put32(&mut modern, 12, utf8);
+    s.handle(0, &modern).unwrap();
+    s.handle(0, &property(0, b"Legacy")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Sitzung • 2");
+    let mut del = req(19, 0, 12);
+    put32(&mut del, 4, 7);
+    put32(&mut del, 8, name);
+    s.handle(0, &del).unwrap();
+    assert_eq!(s.caption(7, "app"), "Legacy");
+    s.handle(0, &property(0, b"  \0")).unwrap();
+    assert_eq!(s.caption(7, "app"), "Application");
+}
+#[test]
 fn property_offsets_are_four_byte_units_and_deletion_waits_for_last_matching_read() {
     let mut s = State::default();
     for (mode, bytes) in [(0, &b"ab"[..]), (1, b"0123"), (2, b"c")] {
