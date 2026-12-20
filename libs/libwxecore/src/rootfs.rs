@@ -1223,6 +1223,7 @@ kernel32.dll!GetSystemPreferredUILanguages=forward:wxegdi.dll!GetSystemPreferred
 kernel32.dll!GetUserPreferredUILanguages=forward:wxegdi.dll!GetUserPreferredUILanguages
 kernel32.dll!IsValidLocaleName=forward:wxegdi.dll!IsValidLocaleName
 kernel32.dll!GetLocaleInfoEx=forward:wxegdi.dll!GetLocaleInfoEx
+kernel32.dll!GetCalendarInfoEx=forward:wxegdi.dll!GetCalendarInfoEx
 kernel32.dll!GetUserGeoID=forward:wxegdi.dll!GetUserGeoID
 kernel32.dll!IsValidLocale=forward:wxegdi.dll!IsValidLocale
 kernel32.dll!ResolveLocaleName=forward:wxegdi.dll!ResolveLocaleName

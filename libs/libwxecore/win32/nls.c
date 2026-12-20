@@ -585,6 +585,7 @@ invalid:
     SetLastError(1004);
     return 0;
 }
+#include "calendar.h"
 int WIN(GetLocaleInfoEx, 16) GetLocaleInfoEx(const u16 *name, u32 type, u16 *out, int cap) {
     u32 id = LocaleNameToLCID(name, 0x08000000);
     return id ? locale_info(id, type, out, cap) : 0;

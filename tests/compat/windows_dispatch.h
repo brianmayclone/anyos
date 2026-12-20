@@ -386,7 +386,27 @@ IMPORT int SystemTimeToTzSpecificLocalTime(const int *, const Unit *, Unit *);
 IMPORT int TzSpecificLocalTimeToSystemTime(const int *, const Unit *, Unit *);
 IMPORT int QueryUnbiasedInterruptTime(uint64_t *);
 
+static void test_calendar_locale(void) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (*info)(const Unit *, unsigned, const Unit *, unsigned, Unit *, int, unsigned *) =
+        GetProcAddress(module, "GetCalendarInfoEx");
+    Unit data[32];
+    unsigned value = 0;
+    if (!info || info(L"de-DE", 1, NULL, 0x17, NULL, 0, NULL) != 5 ||
+        info(L"de-DE", 1, NULL, 0x17, data, 5, NULL) != 5 ||
+        data[0] != 'M' || data[1] != 0xe4 || data[2] != 'r' || data[3] != 'z' || data[4] ||
+        info(L"en-US", 1, NULL, 7, data, 6, NULL) || GetLastError() != 122 ||
+        info(L"en-US", 1, NULL, 7, data, 7, NULL) != 7 || data[0] != 'M' || data[6] ||
+        info(L"en-GB", 1, NULL, 5, data, 32, NULL) != 11 || data[0] != 'd' ||
+        info(NULL, 1, NULL, 0x21, data, 1, NULL) != 1 || data[0] ||
+        info(L"de-DE", 1, NULL, 0x20000001, NULL, 0, &value) != 2 || value != 1 ||
+        info(L"de-DE", 1, NULL, 0x20000001, data, 32, &value) || GetLastError() != 87 ||
+        info(L"en-US", 1, NULL, 0xffff, data, 32, NULL) || GetLastError() != 1004)
+        ExitProcess(381);
+}
+
 static void test_calendar(void) {
+    test_calendar_locale();
     Unit time[8], back[8], leap[8] = {2000, 2, 0, 29, 1, 41, 12, 150};
     int zone[43];
     int64_t ft = 0;
