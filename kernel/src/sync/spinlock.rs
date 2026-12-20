@@ -155,6 +155,12 @@ fn lock_contended(owner: &AtomicU32, addr: u64, was_enabled: bool) {
         }
         let mut backoff = 1u32;
         while owner.load(Ordering::Relaxed) != 0 {
+            // A VMA lock holder can synchronously invalidate this CPU's
+            // translations. IRQ-off callers cannot take its normal IPI.
+            #[cfg(target_arch = "x86_64")]
+            if !was_enabled {
+                crate::arch::x86::smp::poll_tlb_shootdown();
+            }
             for _ in 0..backoff {
                 core::hint::spin_loop();
             }

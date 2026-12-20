@@ -553,6 +553,16 @@ unsafe fn invpcid_single_context(pcid: u16) {
     );
 }
 
+/// A lock owner can be waiting for this CPU's invalidation acknowledgement.
+/// Call only with IF clear. Service just the mailbox, without sending an EOI.
+/// The real IPI may still arrive later and will recheck the pending bit.
+#[inline]
+pub(crate) fn poll_tlb_shootdown() {
+    if TLB_ACK_PENDING.load(Ordering::Relaxed) != 0 {
+        tlb_shootdown_ipi_handler(0);
+    }
+}
+
 /// IRQ 20 handler: invalidate the TLB entry for `TLB_FLUSH_VA` and acknowledge.
 fn tlb_shootdown_ipi_handler(_irq: u8) {
     // A retry or a contender that serviced its own request can leave an
@@ -686,12 +696,7 @@ fn tlb_shootdown_mask_pcid(va: u64, cpu_mask: u64, pcid: u16) {
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
     {
-        // The current owner may be waiting for this CPU. Invoking just the
-        // invalidation body (no EOI) is safe with IF clear. The queued IPI
-        // will find no pending bit when normal interrupts resume.
-        if TLB_ACK_PENDING.load(Ordering::Acquire) & (1u64 << my_cpu) != 0 {
-            tlb_shootdown_ipi_handler(0);
-        }
+        poll_tlb_shootdown();
         core::hint::spin_loop();
     }
 

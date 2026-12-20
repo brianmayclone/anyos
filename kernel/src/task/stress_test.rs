@@ -66,11 +66,48 @@ static SMP_WORKER_CPUS: AtomicU64 = AtomicU64::new(0);
 static SMP_SPAWNED: AtomicU32 = AtomicU32::new(0);
 static SMP_COMPLETED: AtomicU32 = AtomicU32::new(0);
 
+// Exercise the lock ordering seen during virtual memory retirement. A
+// waiter with IRQs masked must acknowledge a shootdown by the lock owner.
+#[cfg(target_arch = "x86_64")]
+static TLB_TESTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_arch = "x86_64")]
+fn stress_irq_off_wait() {
+    use crate::arch::hal;
+    static LOCK: crate::sync::spinlock::Spinlock<()> = crate::sync::spinlock::Spinlock::new(());
+    static CONTENDERS: AtomicU32 = AtomicU32::new(0);
+    if hal::cpu_count() < 2 || TLB_TESTED.load(Ordering::Acquire) {
+        return;
+    }
+    let irq = hal::save_and_disable_interrupts();
+    CONTENDERS.fetch_add(1, Ordering::AcqRel);
+    {
+        let _guard = LOCK.lock();
+        if !TLB_TESTED.load(Ordering::Acquire) {
+            // A uniprocessor scheduling interval must not strand the first
+            // worker. Subsequent batches retry until two CPUs overlap.
+            for _ in 0..8192 {
+                if CONTENDERS.load(Ordering::Acquire) > 1 {
+                    crate::arch::x86::smp::tlb_shootdown_full();
+                    TLB_TESTED.store(true, Ordering::Release);
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        CONTENDERS.fetch_sub(1, Ordering::Release);
+        assert!(!hal::interrupts_enabled());
+    }
+    hal::restore_interrupt_state(irq);
+}
+
 /// Concurrent worker: forces the block→wake→migrate→exit transitions a
 /// run-queue lock change is most likely to break. A short timed sleep makes
 /// the thread block and later be woken by the timer/sleeper path (re-enqueued,
 /// possibly on a different CPU), instead of just running straight to exit.
 extern "C" fn smp_stress_worker() {
+    #[cfg(target_arch = "x86_64")]
+    stress_irq_off_wait();
     SMP_WORKER_CPUS.fetch_or(1u64 << crate::arch::hal::cpu_id(), Ordering::Relaxed);
     let hz = crate::arch::hal::timer_frequency_hz().max(1) as u32;
     // ~2 ms: long enough to actually block and be re-scheduled, short enough
@@ -146,6 +183,15 @@ pub extern "C" fn smp_stress_master() {
                 SMP_COMPLETED.load(Ordering::Relaxed),
                 leftover
             );
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    if crate::arch::hal::cpu_count() > 1 {
+        if TLB_TESTED.load(Ordering::Acquire) {
+            crate::serial_println!("SCHEDSTRESS: IRQ-off TLB acknowledged");
+        } else {
+            crate::serial_println!("SCHEDSTRESS: no concurrent IRQ-off wait");
         }
     }
 

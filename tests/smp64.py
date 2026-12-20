@@ -40,6 +40,8 @@ def stress(guest, count):
     guest.wait(rb'Boot entry: .*schedstress', 15)
     out = guest.wait(rb"SCHEDSTRESS: (PASS|FAIL)[^\n]*\n", 120)
     check(b"PASS spawned=1920 completed=1920 worst_leftover=0" in out, "worker failure")
+    if count > 1:
+        check(b"SCHEDSTRESS: IRQ-off TLB acknowledged" in out, "missing IRQ-off TLB handshake")
     if count > 64:
         check(b"SMP: capped at 64 logical CPUs" in out, "missing CPU limit")
     online = min(64, count)
