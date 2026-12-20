@@ -277,6 +277,75 @@ static unsigned dw_glyph_text(unsigned id, uint16_t *out) {
     return 0;
 }
 
+typedef struct { unsigned width, height; int x, y; int16_t dx, dy; } GdiGlyphMetrics;
+_Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
+
+// Use the same single-glyph mask as DirectWrite, including its baseline.
+// Centering in a padded cell preserves negative left bearings.
+__declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned flags,
+        GdiGlyphMetrics *metrics, unsigned capacity, uint8_t *data, const int32_t *matrix) {
+    unsigned format = flags & ~0x80u;
+    Handle font = GetCurrentObject(dc, 6);
+    if (!font || !metrics || !matrix || matrix[0] != 65536 || matrix[1] ||
+        matrix[2] || matrix[3] != 65536 || ch > 0xffff ||
+        (format > 1 && (format < 4 || format > 6))) return UINT32_MAX;
+    unsigned id = flags & 0x80 ? ch : dw_glyph_index(ch);
+    if (id >= dw_glyph_count(NULL)) return UINT32_MAX;
+    uint16_t text[2];
+    unsigned n = dw_glyph_text(id, text);
+    unsigned size = wxe_font_height(font);
+    Handle surface = WxeGetSurface(0);
+    if (!n || !size || size > 256 || !surface || surface == UINT32_MAX) return UINT32_MAX;
+    unsigned side = 2 * size + 8;
+    uint8_t *mask = HeapAlloc(GetProcessHeap(), 0, side * side);
+    if (!mask) return UINT32_MAX;
+    DwRequest r = {.flags = 0x821, .size = size, .width = side, .height = side};
+    unsigned result = UINT32_MAX;
+    for (unsigned top = 0; top < side; top += r.rows) {
+        r.top = top;
+        r.rows = side - top < 65536 / side ? side - top : 65536 / side;
+        r.mask = (uintptr_t)(mask + top * side);
+        if (!wxe_text_request(surface, text, n, &r)) goto done;
+    }
+    unsigned x0 = side, y0 = side, x1 = 0, y1 = 0;
+    for (unsigned y = 0; y < side; ++y)
+        for (unsigned x = 0; x < side; ++x) {
+            if (mask[y * side + x] <= 1) continue;
+            if (x < x0) x0 = x;
+            if (y < y0) y0 = y;
+            if (x >= x1) x1 = x + 1;
+            if (y >= y1) y1 = y + 1;
+        }
+    *metrics = (GdiGlyphMetrics){.dx = glyph_pixels(dw_glyphs[id].width, size)};
+    if (!x1) { result = 0; goto done; }
+    metrics->width = x1 - x0;
+    metrics->height = y1 - y0;
+    metrics->x = (int)x0 - ((int)side - (int)r.measured) / 2;
+    metrics->y = (int)(r.extent * 4 / 5) - (int)y0;
+    if (!format) { result = 0; goto done; }
+    unsigned width = format == 1 ? (metrics->width + 7) / 8 : metrics->width;
+    unsigned stride = (width + 3) & ~3u;
+    result = stride * metrics->height;
+    if (!data) goto done;
+    if (capacity < result) { result = UINT32_MAX; goto done; }
+    __builtin_memset(data, 0, result);
+    for (unsigned y = y0; y < y1; ++y) {
+        uint8_t *row = data + stride * (y - y0);
+        for (unsigned x = x0; x < x1; ++x) {
+            unsigned a = mask[y * side + x];
+            if (format == 1) {
+                if (a >= 128) row[(x-x0)/8] |= 0x80u >> ((x-x0)%8);
+            } else {
+                unsigned levels = 1u << (2 * (format - 3));
+                row[x-x0] = (a * levels + 127) / 255;
+            }
+        }
+    }
+done:
+    HeapFree(GetProcessHeap(), 0, mask);
+    return result;
+}
+
 static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b, unsigned mode) {
     LOCK(t->base.owner);
     if (!ready(t)) return;

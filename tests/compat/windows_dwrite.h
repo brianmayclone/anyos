@@ -126,6 +126,40 @@ static int test_dwrite(void) {
     return D2_DROP(t) == 0;
 }
 
+static int test_gdi_outline(uintptr_t dc, uint16_t a) {
+    uintptr_t dll = LoadLibraryA("gdi32.dll");
+    unsigned (*outline)(uintptr_t,unsigned,unsigned,void *,unsigned,void *,const int *) =
+        GetProcAddress(dll, "GetGlyphOutlineW");
+    const int matrix[4] = {65536, 0, 0, 65536};
+    unsigned m[5], second[5];
+    static unsigned char first[4096], next[4096];
+    if (!outline || outline(dc,'A',0,m,0,NULL,matrix) == ~0u || !m[0] || !m[1]) return 0;
+    unsigned n = outline(dc,'A',6,m,0,NULL,matrix);
+    if (!n || n >= sizeof first || n != ((m[0]+3)&~3u)*m[1]) return 0;
+    first[n] = 77;
+    if (outline(dc,'A',6,m,n-1,first,matrix) != ~0u ||
+        outline(dc,'A',6,m,n,first,matrix) != n || first[n] != 77 ||
+        outline(dc,a,0x86,second,n,next,matrix) != n) return 0;
+    for (unsigned j = 0; j < 5; ++j) if (m[j] != second[j]) return 0;
+    unsigned ink = 0;
+    for (unsigned j = 0; j < n; ++j) {
+        if (first[j] != next[j] || first[j] > 64) return 0;
+        ink += first[j];
+    }
+    if (!ink || outline(dc,'A',1,m,sizeof next,next,matrix) != ((m[0]+31)/32)*4*m[1] ||
+        outline(dc,'A',2,m,0,NULL,matrix) != ~0u) return 0;
+    const uint16_t text[] = L"äöüß € „“ – …";
+    for (unsigned i = 0; text[i]; ++i) {
+        if (text[i] == ' ') continue;
+        n = outline(dc,text[i],6,m,sizeof next,next,matrix);
+        if (!n || n > sizeof next) return 0;
+        ink = 0;
+        for (unsigned j = 0; j < n; ++j) ink += next[j];
+        if (!ink) return 0;
+    }
+    return 1;
+}
+
 static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
                               unsigned (*pixel)(uintptr_t, int, int)) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
@@ -142,7 +176,7 @@ static int test_dwrite_layout(D2Object *target, D2Object *brush, uintptr_t dc,
     if (D2_FN(f,17,unsigned,D2Object **)(f,&interop) ||
         D2_FN(interop,6,unsigned,uintptr_t,D2Object **)(interop,dc,&face) ||
         D2_FN(face,11,unsigned,unsigned *,unsigned,uint16_t *)(face,chars,2,ids) ||
-        !ids[0] || ids[0] != ids[1]) return 0;
+        !ids[0] || ids[0] != ids[1] || !test_gdi_outline(dc, ids[0])) return 0;
     D2_DROP(interop);
     static const unsigned params_id[] = {0x2f0da53a,0x47cd2add,0xecd9ee82,0x758e6834};
     D2Object *params, *same;

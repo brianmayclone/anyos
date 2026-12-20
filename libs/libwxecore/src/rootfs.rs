@@ -2373,6 +2373,7 @@ gdi32.dll!GetOutlineTextMetricsA=forward:wxegdi.dll!GetOutlineTextMetricsA
 gdi32.dll!GetFontData=forward:wxegdi.dll!GetFontData
 gdi32.dll!GetCharWidth32W=forward:wxegdi.dll!GetCharWidth32W
 gdi32.dll!GetGlyphIndicesW=forward:wxegdi.dll!GetGlyphIndicesW
+gdi32.dll!GetGlyphOutlineW=forward:wxegdi.dll!GetGlyphOutlineW
 gdi32.dll!GetCharABCWidthsW=forward:wxegdi.dll!GetCharABCWidthsW
 gdi32.dll!GetCharABCWidthsI=forward:wxegdi.dll!GetCharABCWidthsI
 gdi32.dll!GetCharWidth32A=forward:wxegdi.dll!GetCharWidth32A
