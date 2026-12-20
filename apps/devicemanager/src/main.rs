@@ -5,6 +5,7 @@ mod drivers;
 mod icons;
 mod inventory;
 mod model;
+mod online;
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 use anyos_std::i18n;
@@ -61,6 +62,8 @@ struct Manager {
     expand: ui::IconButton,
     refresh: ui::IconButton,
     copy: ui::IconButton,
+    online: ui::IconButton,
+    job: Option<online::Job>,
     driver: ui::IconButton,
     eject: ui::IconButton,
     report: String,
@@ -103,6 +106,11 @@ impl Manager {
         let expand = action("");
         let refresh = action(t("Refresh devices", "Geräte aktualisieren"));
         let copy = action(t("Copy driver issues", "Treiberprobleme kopieren"));
+        let online = action(t(
+            "Search online for drivers",
+            "Online nach Treibern suchen",
+        ));
+        win.add(&online);
         let driver = action("");
         let eject = action(t("Safely remove drive", "Laufwerk sicher entfernen"));
         win.add(&driver);
@@ -139,6 +147,8 @@ impl Manager {
             expand,
             refresh,
             copy,
+            online,
+            job: None,
             driver,
             eject,
             report: String::new(),
@@ -168,6 +178,7 @@ impl Manager {
         place(&self.picture, x + 2, 72, 56, 56);
         place(&self.heading, x + 74, 73, right - 114, 31);
         place(&self.caption, x + 74, 105, right - 114, 24);
+        place(&self.online, w - 93, 85, 32, 30);
         place(&self.driver, w - 54, 85, 32, 30);
         place(&self.eject, w - 54, 85, 32, 30);
         let stride = self.row_height();
@@ -207,6 +218,10 @@ impl Manager {
             .set_system_icon("player-eject", ui::IconType::Outline, tc.text, 19);
         self.eject.set_visible(false);
         self.driver.set_visible(false);
+        self.driver.set_enabled(self.job.is_none());
+        let mut show_online = false;
+        self.online
+            .set_system_icon("world", ui::IconType::Outline, tc.text, 19);
         self.caption.set_text_color(tc.text_secondary);
         self.summary.set_text_color(tc.text_secondary);
         let mut fields: Vec<(&str, String)> = Vec::new();
@@ -218,6 +233,10 @@ impl Manager {
                 self.eject.set_visible(d.eject.is_some());
                 if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware {
                     let remove = drivers::installed(hw);
+                    if !remove && d.binding.problem() {
+                        show_online = true;
+                        self.online.set_enabled(self.job.is_none());
+                    }
                     if remove || d.binding.problem() {
                         self.driver.set_visible(true);
                         self.driver.set_system_icon(
@@ -305,6 +324,15 @@ impl Manager {
                     "Suche ändern oder aktualisieren.",
                 ));
             }
+        }
+        let w = self.win.get_size().0.max(720);
+        let right = w - (w * 40 / 100).clamp(298, 460) - 56;
+        self.online.set_visible(show_online);
+        let width = right - if show_online { 153 } else { 114 };
+        self.heading.set_size(width, 31);
+        self.caption.set_size(width, 24);
+        if let Some(job) = &self.job {
+            self.summary.set_text(job.status());
         }
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {
@@ -511,6 +539,7 @@ fn main() {
     let (copy, driver, eject) = (m.copy, m.driver, m.eject);
     let state = Rc::new(RefCell::new(m));
     let s = state.clone();
+    online::connect(&state);
     driver.on_click(move |_| change(&s, false));
     let s = state.clone();
     eject.on_click(move |_| change(&s, true));

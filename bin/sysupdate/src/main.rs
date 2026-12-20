@@ -13,6 +13,8 @@ use libtls::crypto::{
 
 anyos_std::entry!(main);
 
+mod driver_index;
+mod driver_update;
 mod manifest;
 mod transaction;
 use manifest::version;
@@ -89,21 +91,28 @@ impl Source {
     fn verified(&self) -> Result<Vec<u8>> {
         let data = self.get("manifest", 2 * 1024 * 1024)?;
         let sig = self.get("sig", KEY_BYTES)?;
-        let digest = sha256(&data);
-        if sig.len() != KEY_BYTES || !TRUSTED.iter().any(|&modulus| {
-            if sig.as_slice() >= &modulus[..] {
+        verify(&data, &sig)?;
+        Ok(data)
+    }
+}
+
+fn verify(data: &[u8], sig: &[u8]) -> Result<()> {
+    let digest = sha256(data);
+    if sig.len() != KEY_BYTES
+        || !TRUSTED.iter().any(|&modulus| {
+            if sig >= &modulus[..] {
                 return false;
             }
             let key = RsaPublicKey {
                 n: BigUint::from_be_bytes(modulus),
                 e: BigUint::from_be_bytes(&[1, 0, 1]),
             };
-            verify_pkcs1_v15(&key, &sig, &digest, HashAlgorithm::Sha256)
-        }) {
-            return Err("signature");
-        }
-        Ok(data)
+            verify_pkcs1_v15(&key, sig, &digest, HashAlgorithm::Sha256)
+        })
+    {
+        return Err("signature");
     }
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -111,6 +120,9 @@ fn run() -> Result<()> {
     let raw = process::args(&mut buf);
     let mut args = raw.split_ascii_whitespace();
     let action = args.next().unwrap_or("check");
+    if action.starts_with("driver-") {
+        return driver_update::run(action, args);
+    }
     let install = matches!(action, "install" | "install-local");
     if install && process::getuid() != 0 {
         return Err("admin");

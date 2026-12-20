@@ -27,7 +27,7 @@ aneinandergehängten SHA-256-Prüfsummen von `Info.conf` und der
 Treiberdatei in dieser Reihenfolge, als 128 kleine Hexziffern. Die Liste
 muss aus einer vertrauenswürdigen Quelle stammen. Sie ist eine Prüfung
 im Gerätemanager und keine allgemeine Signaturprüfung des Kernelladers.
-Fehlt sie, bleibt die Installation gesperrt. Das Standardabbild enthält
+Fehlt sie, bleibt die lokale Ordnerinstallation gesperrt. Das Standardabbild enthält
 keine Freigabe für den Beispieltreiber.
 
 Der [VM-Test](../tests/drivers/manager.py) baut den PCI-Beispieltreiber
@@ -35,6 +35,64 @@ und legt seine Freigabe nur auf einer privaten Testplatte ab. Er prüft
 die Ablehnung eines veränderten Manifests, die Zuordnung an zwei
 PCI-Geräte nach einem Neustart und die Entfernung nach einem weiteren
 Neustart.
+
+### Online-Suche und Einzelpakete
+
+Wähle ein PCI-Gerät mit fehlendem oder fehlgeschlagenem Treiber und
+klicke auf die Weltkugel. Der Gerätemanager startet `sysupdate` im
+Hintergrund. Die Suche lädt den Katalog und dessen Signatur. Der Abgleich
+der Hardware-IDs erfolgt lokal. Erst nach Bestätigung lädt das System das
+gewählte Paket. Der Download ist anhand seines Hashwerts einem Paket
+zuordenbar. Alle passenden Geräte verwenden es nach dem Neustart.
+Entferne ein bereits installiertes optionales Paket über den Papierkorb,
+bevor du ein anderes für dieselbe PCI-ID installierst.
+
+Die Suche unterscheidet einen fehlenden Katalog für diesen Systembuild von
+einem signierten Katalog ohne Treffer. Für Entwicklungsabbilder kann die
+Veröffentlichung fehlen. USB-, Bluetooth- und andere integrierte Treiber
+werden weiterhin mit dem System ausgeliefert. Die Online-Suche umfasst
+zunächst optionale PCI-Module für x86-64 mit KDRV 2 und ABI 2.
+
+### Treiberkatalog veröffentlichen
+
+Die Paketquellen können in einem eigenen Repository mit eigenen Tests und
+Reviews gepflegt werden. Eine Veröffentlichung enthält nur geprüfte
+Treiber. Das Beispiel `pci_identity` dient ausschließlich dem VM-Test.
+Der Katalog ist an die exakte dreiteilige Versionsnummer des gebauten
+`sysupdate` gebunden. Ein Paket besteht aus `Info.conf` gefolgt von der
+KDRV-Datei. Der signierte Index enthält PCI-ID, SHA-256, Gesamtgröße und
+Länge der Konfiguration. Unterstützt werden ein exaktes `match=VVVV:DDDD`
+je Paket, höchstens 16 KiB Konfiguration und insgesamt 4 MiB je Paket.
+
+```sh
+python3 scripts/pack_drivers.py "$VERSION" "$OUTPUT" "$BUNDLE"
+openssl dgst -sha256 -sign "$SIGNING_KEY" -out "$OUTPUT/anyos-x86_64.drivers.sig" "$OUTPUT/anyos-x86_64.drivers"
+```
+
+Der Signierdienst muss einen der im Systemupdate hinterlegten
+RSA-3072-Schlüssel verwenden. Private Schlüssel bleiben außerhalb des
+Repositories und der Paketdateien. Veröffentliche den vollständigen
+Ausgabeordner als einzelne Assets unter dem GitHub-Tag
+`drivers-v<VERSION>` in `brianmayclone/anyos`. Markiere diesen Release als
+Vorabversion, damit die Systemaktualisierung weiterhin den regulären
+Release findet. Veröffentliche pro Build einen unveränderlichen Katalog.
+Für einen neuen Satz einen neuen Systembuild verwenden. Der Client führt
+keinen eigenen Zähler für frühere Kataloge desselben Builds.
+
+Ein separates Auslieferungsrepository erfordert eine neue feste
+`REPO`-Adresse in [driver_update.rs](../bin/sysupdate/src/driver_update.rs)
+und ein reguläres Systemupdate für die Umstellung. Auch dort gelten
+dieselben Vertrauensanker. Die Katalogdatei kann keine Downloadadresse,
+Installationspfade oder Skripte vorgeben.
+
+Der [Integrationstest](../tests/drivers/updates.py) ersetzt einen
+öffentlichen Schlüssel ausschließlich in seiner privaten VM-Kopie durch
+einen temporären Testschlüssel. Er prüft Abweisung, Paketinstallation,
+Bindung an zwei PCI-Geräte nach dem Neustart und Entfernung.
+
+```sh
+python3 tests/drivers/updates.py --version "$VERSION" --output build/driver-test
+```
 
 ## Was bereits vorhanden ist
 

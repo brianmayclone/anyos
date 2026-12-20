@@ -76,8 +76,27 @@ pub struct Bundle {
     exec: String,
 }
 
+fn valid_exec(exec: &str) -> bool {
+    exec.ends_with(".kdrv")
+        && exec
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
 impl Bundle {
     pub fn load(folder: &str, hw: Hardware) -> Result<Self> {
+        let info = read(&format!("{folder}/Info.conf"), 16384)?;
+        let manifest = catalog::parse(core::str::from_utf8(&info).map_err(|_| invalid())?)
+            .ok_or_else(invalid)?;
+        let exec = manifest.exec.as_str();
+        if !valid_exec(exec) {
+            return Err(invalid());
+        }
+        let data = read(&format!("{folder}/{exec}"), MAX_IMAGE)?;
+        Self::validate(info, data, hw, false)
+    }
+
+    fn validate(info: Vec<u8>, data: Vec<u8>, hw: Hardware, online: bool) -> Result<Self> {
         let Hardware::Pci {
             id: [v, d],
             class: [a, b, c],
@@ -86,22 +105,29 @@ impl Bundle {
         else {
             return Err(invalid());
         };
-        let info = read(&format!("{folder}/Info.conf"), 16384)?;
-        let manifest = catalog::parse(core::str::from_utf8(&info).map_err(|_| invalid())?)
-            .ok_or_else(invalid)?;
-        let exec = manifest.exec.as_str();
-        if !exec.ends_with(".kdrv")
-            || !exec
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-            || manifest.rank((v, d), (a, b, c)).is_none()
-        {
+        let text = core::str::from_utf8(&info).map_err(|_| invalid())?;
+        let manifest = catalog::parse(text).ok_or_else(invalid)?;
+        let rank = manifest.rank((v, d), (a, b, c)).ok_or_else(invalid)?;
+        if !valid_exec(&manifest.exec) {
             return Err(invalid());
         }
-        let data = read(&format!("{folder}/{exec}"), MAX_IMAGE)?;
+        // A catalog entry for one ID must not bind to a wider PCI class.
+        if online {
+            let keys = text
+                .lines()
+                .filter_map(|line| line.split_once('=').map(|(key, _)| key.trim()));
+            if rank != 3
+                || keys
+                    .filter(|key| matches!(*key, "match" | "match_class"))
+                    .count()
+                    != 1
+            {
+                return Err(invalid());
+            }
+        }
         let layout =
             image::prepare(&mut data.clone(), 0, MAX_IMAGE as u64).map_err(|_| invalid())?;
-        if !manifest.accepts_image(layout.abi) {
+        if !manifest.accepts_image(layout.abi) || (online && layout.abi != abi::ABI_V2) {
             return Err(invalid());
         }
         Ok(Self {
@@ -128,6 +154,15 @@ impl Bundle {
     }
 
     pub fn apply(&self, hw: Hardware, remove: bool) -> Result<()> {
+        self.commit(hw, remove, false)
+    }
+
+    /// The caller in sysupdate authenticates the exact bytes with the release key.
+    pub fn install_verified(info: Vec<u8>, data: Vec<u8>, hw: Hardware) -> Result<()> {
+        Self::validate(info, data, hw, true)?.commit(hw, false, true)
+    }
+
+    fn commit(&self, hw: Hardware, remove: bool, signed: bool) -> Result<()> {
         if process::getuid() != 0 {
             return Err(t(
                 "Administrator access required.",
@@ -155,7 +190,7 @@ impl Bundle {
             }
             fs::sync();
         } else {
-            if !self.approved() {
+            if !signed && !self.approved() {
                 return Err(t(
                     "This package is not approved by the system.",
                     "Das System hat dieses Paket nicht freigegeben.",
