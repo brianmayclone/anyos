@@ -153,7 +153,7 @@ pub extern "C" fn smp_stress_master() {
     for round in 0..SMP_ROUNDS {
         tids.clear();
         for _ in 0..SMP_BATCH {
-            let tid = crate::task::scheduler::spawn(smp_stress_worker, 60, "smp_stress_w");
+            let tid = crate::task::scheduler::spawn_worker(smp_stress_worker, 60, "smp_stress_w");
             if tid != 0 {
                 SMP_SPAWNED.fetch_add(1, Ordering::Relaxed);
                 tids.push(tid);

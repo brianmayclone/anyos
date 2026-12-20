@@ -6,12 +6,26 @@ use crate::task::thread::Thread;
 
 /// Create a new kernel thread and add it to the ready queue.
 pub fn spawn(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
+    spawn_kernel(entry, priority, name, Thread::new)
+}
+
+/// For bounded kernel workers that do not load images or enter userspace.
+pub(crate) fn spawn_worker(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
+    spawn_kernel(entry, priority, name, Thread::new_worker)
+}
+
+fn spawn_kernel(
+    entry: extern "C" fn(),
+    priority: u8,
+    name: &str,
+    build: fn(extern "C" fn(), u8, &str) -> Option<Thread>,
+) -> u32 {
     let priority = clamp_priority(priority, name);
     let tid = {
         // Allocate the Thread object BEFORE acquiring SCHEDULER. The object
         // comes from the task::Thread slab cache, keeping scheduler metadata
         // isolated from the general heap.
-        let thread = match Thread::new(entry, priority, name).and_then(alloc_thread_box) {
+        let thread = match build(entry, priority, name).and_then(alloc_thread_box) {
             Some(thread) => thread,
             None => return 0,
         };
@@ -372,7 +386,7 @@ pub fn create_linux_clone_thread(
     let priority = parent_pri.min(crate::task::abi::LINUX_MAX_USER_PRIORITY);
     // Build the child in private. Neither a deferred wake nor exit_group
     // may observe a partially initialized stack, FD table or fork frame.
-    let Some(mut thread) = Thread::new_linux_worker(
+    let Some(mut thread) = Thread::new_worker(
         crate::task::loader::fork_child_trampoline, clamp_priority(priority, name), name,
     ).and_then(alloc_thread_box) else {
         return 0;

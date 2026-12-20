@@ -429,10 +429,10 @@ impl Thread {
         Self::with_stack(entry, priority, name, KERNEL_STACK_SIZE)
     }
 
-    /// CLONE_THREAD workers enter through the fork trampoline, with the
-    /// Linux user stack supplied by the caller. Keep the kernel guard page
-    /// and canary, but avoid reserving a full loader stack per pthread.
-    pub(super) fn new_linux_worker(
+    /// Workers that never run the executable loader can use a smaller
+    /// guarded stack. CLONE_THREAD workers use the fork trampoline with a
+    /// caller-supplied user stack. Kernel workers must opt in explicitly.
+    pub(super) fn new_worker(
         entry: extern "C" fn(),
         priority: u8,
         name: &str,
