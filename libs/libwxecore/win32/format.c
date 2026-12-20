@@ -928,6 +928,8 @@ static void scan_store(void *ptr, uint64_t value, int bytes) {
         value >>= 8;
     }
 }
+extern uint64_t wxe_scan_number(const void *, u32, int, int, u32 *);
+
 static int scan(uint64_t options, const void *src, size_t count, const void *fmt,
                 void *locale, const Arg *args, int wide) {
     int assignments = 0, matched = 0;
@@ -969,12 +971,15 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
         }
         if (limited && !width)
             goto invalid;
+        int long_float = FMT == 'l' || FMT == 'L';
         int bytes = 4, text = -1;
         if (FMT == 'h') {
             ++at;
             text = 0;
             bytes = FMT == 'h' ? 1 : 2;
             at += bytes == 1;
+        } else if (FMT == 'L') {
+            ++at;
         } else if (FMT == 'l' || FMT == 'w') {
             ++at;
             text = 1;
@@ -1069,6 +1074,13 @@ static int scan(uint64_t options, const void *src, size_t count, const void *fmt
                 if (c != 'c')
                     put(&b, units, 0);
             }
+        } else if (c == 'f' || c == 'F' || c == 'e' || c == 'E' ||
+                   c == 'g' || c == 'G' || c == 'a' || c == 'A') {
+            uint64_t bits = wxe_scan_number(start, available, wide, !long_float, &n);
+            if (!n)
+                break;
+            if (dst)
+                scan_store(dst, bits, long_float ? 8 : 4);
         } else {
             int base;
             switch (c) {

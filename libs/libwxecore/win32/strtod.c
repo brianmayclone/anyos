@@ -120,9 +120,12 @@ static int digit(unsigned c) {
 typedef struct {
     const unsigned char *narrow;
     const u16 *wide;
+    size_t limit;
 } NumberText;
 
 static unsigned at(NumberText text, size_t index) {
+    if (text.limit && index >= text.limit)
+        return 0;
     return text.wide ? text.wide[index] : text.narrow[index];
 }
 
@@ -213,6 +216,16 @@ static uint64_t parse_number(NumberText text, size_t *used, int single) {
     *used = p;
     if (minus)
         bits |= UINT64_C(1) << (single ? 31 : 63);
+    return bits;
+}
+
+// scanf may supply a counted buffer with no terminator or a narrower
+// field width. Bound all lookahead, including inf/nan and exponent probes.
+uint64_t wxe_scan_number(const void *src, u32 count, int wide, int single, u32 *length) {
+    NumberText input = {wide ? NULL : src, wide ? src : NULL, count};
+    size_t used = 0;
+    uint64_t bits = count ? parse_number(input, &used, single) : 0;
+    *length = (u32)used;
     return bits;
 }
 

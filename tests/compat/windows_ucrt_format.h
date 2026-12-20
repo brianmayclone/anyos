@@ -132,6 +132,15 @@ static int test_ucrt_format(void) {
                                    numbers) != sizeof(printed) / 2 - 1 ||
         wcsncmp(buf, printed, 80))
         return 623;
+    uint32_t binary32 = 0;
+    uint64_t binary64 = 0;
+    const uintptr_t floats[] = {(uintptr_t)&binary32, (uintptr_t)&binary64};
+    if (__stdio_common_vsscanf(0, "16.0 -2.5e9", 9, "%f %lf", NULL, floats) != 2 ||
+        binary32 != 0x41800000u || binary64 != 0xc004000000000000ULL ||
+        __stdio_common_vswscanf(0, L"3.5 2e2 8.25", SIZE_MAX, L"%*g %E %3lf", NULL, floats) != 2 ||
+        binary32 != 0x43480000u || binary64 != 0x4020666666666666ULL ||
+        __stdio_common_vsscanf(0, "inf", 2, "%f", NULL, floats) != 0)
+        return 627;
     unsigned major = 0, minor = 0;
     uint64_t build = 0;
     const uintptr_t versions[] = {(uintptr_t)&major, (uintptr_t)&minor, (uintptr_t)&build,
