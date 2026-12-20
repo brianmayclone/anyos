@@ -26,6 +26,9 @@ API volatile H *MapViewOfFile(H, U, U, U, size_t);
 API int UnmapViewOfFile(const volatile void *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int ReadFile(H, void *, U, U *, void *);
+API int WriteFile(H, const void *, U, U *, void *);
+API int DeleteFileW(const W *);
+static const W scratch[] = L"wxe-child-transfer.tmp";
 API int DuplicateHandle(H, H, H, H *, U, int, U);
 static const W exchange[] = L"Local\\WXEChildHandleExchange";
 static void check_received(void) {
@@ -38,6 +41,8 @@ static void check_received(void) {
     U size;
     if (!CloseHandle(box[2]) || !ReadFile(file, &byte, 1, &size, NULL) || size != 1 || byte != 'Z' ||
         CreateFileMappingW(file, NULL, 4, 0, 0, NULL) || !CloseHandle(file)) ExitProcess(17);
+    if (!WriteFile(box[3], "child", 5, &size, NULL) || size != 5 || !CloseHandle(box[3]))
+        ExitProcess(21);
     if (!UnmapViewOfFile(box) || !h || MapViewOfFile(h, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(11);
     volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
@@ -72,6 +77,16 @@ static H send_readonly(H child, H event, const W *file_path) {
     box[2] = target;
     if (CreateFileW(file_path, 0x80000000u, 0, NULL, 3, 0, 0) != UINTPTR_MAX ||
         GetLastError() != 32) ExitProcess(20);
+    file = CreateFileW(scratch, 0x40000000u, 3, NULL, 1, 0, 0);
+    if (file == UINTPTR_MAX || DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2) ||
+        !CloseHandle(file)) ExitProcess(25);
+    file = CreateFileW(scratch, 0xc0000000u, 3, NULL, 3, 0x40000000u, 0);
+    if (file == UINTPTR_MAX || DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 2) ||
+        !CloseHandle(file)) ExitProcess(26);
+    file = CreateFileW(scratch, 0xc0000000u, 3, NULL, 3, 0, 0);
+    if (file == UINTPTR_MAX || !DuplicateHandle(UINTPTR_MAX, file, child, &target, 0, 0, 3) ||
+        CloseHandle(file)) ExitProcess(22);
+    box[3] = target;
     if (!UnmapViewOfFile(box)) ExitProcess(15);
     return channel;
 }
@@ -138,6 +153,12 @@ void mainCRTStartup(void) {
     worker(wait_child);
 #ifdef _WIN64
     if (!CloseHandle(channel)) ExitProcess(16);
+    H result = CreateFileW(scratch, 0x80000000u, 1, NULL, 3, 0, 0);
+    U count;
+    char data[5];
+    if (result == UINTPTR_MAX || !ReadFile(result, data, sizeof data, &count, NULL) ||
+        count != sizeof data || !CloseHandle(result) || !DeleteFileW(scratch)) ExitProcess(23);
+    for (U i = 0; i < count; ++i) if (data[i] != "child"[i]) ExitProcess(24);
 #endif
     if (status != 43 || !GetExitCodeProcess(process[0], &status) || status != 43 ||
         !CloseHandle(process[0]) || !CloseHandle(process[1]) || !CloseHandle(ev)) ExitProcess(8);

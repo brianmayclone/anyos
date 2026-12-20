@@ -282,7 +282,7 @@ pub(super) fn duplicate_file(fd: u32) -> Result<u32, u32> {
     Err(6)
 }
 
-/// Publish a synchronous, read-only regular file to a verified Win64 child.
+/// Publish a synchronous, readable regular file to a verified Win64 child.
 /// Pin the existing VFS description rather than reopening by path. Serialize
 /// its shared offset across processes, but keep lock ownership process-local.
 #[cfg(target_arch = "x86_64")]
@@ -296,7 +296,7 @@ pub(super) fn send_file(
     use crate::fs::{fd_table::FdKind, file::FileType, vfs};
     let pd = current_process_pd().ok_or(6u32)?;
     let io = io(fd).ok_or(6u32)?;
-    if io.overlapped || io.can_write || io.write_attributes {
+    if io.overlapped {
         return Err(50);
     }
     let _position = io.position.lock();
@@ -307,7 +307,8 @@ pub(super) fn send_file(
     let install = || -> Result<u32, u32> {
         if files::regular_file(fd) != Some(id)
             || !matches!(vfs::fstat(id), Ok((FileType::Regular, ..)))
-            || !vfs::get_fd_flags(id).is_ok_and(|flags| flags.read && !flags.write)
+            || !vfs::get_fd_flags(id).is_ok_and(|flags|
+                flags.read && !flags.append && flags.write == io.can_write)
         {
             return Err(5);
         }
@@ -316,13 +317,15 @@ pub(super) fn send_file(
             .and_then(|p| p.open_files.iter().flatten().find(|f|
                 (f.fd == Some(fd) || f.aliases.contains(&fd))
                 && f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, &io)))).ok_or(6u32)?;
-        if src.access != READ {
+        // A native descriptor may be readable even for a write-only Windows
+        // open. Never turn that implementation detail into an access grant.
+        if src.access != READ && src.access != (READ | WRITE) {
             return Err(5);
         }
         let mut entry = Open {
             path: src.path.clone(),
-            access: READ,
-            write_attributes: false,
+            access: src.access,
+            write_attributes: src.write_attributes,
             share: src.share,
             fd: None,
             aliases: Vec::new(),
@@ -331,8 +334,8 @@ pub(super) fn send_file(
                 completion: Mutex::new(None),
                 list_directory: false,
                 overlapped: false,
-                can_write: false,
-                write_attributes: false,
+                can_write: io.can_write,
+                write_attributes: io.write_attributes,
                 range_count: src.range_count.clone(),
             })),
             ranges: Vec::new(),

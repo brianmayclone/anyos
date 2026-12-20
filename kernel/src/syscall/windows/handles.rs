@@ -303,7 +303,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
-/// Copy an existing section or read-only file, with the original access, to
+/// Copy an existing section or regular file, with the original access, to
 /// a direct Win64 child. No remote handle lookup or arbitrary PID access.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
