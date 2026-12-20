@@ -296,7 +296,6 @@ fn location_reload(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 ///               `document.cookie`.  Writes to `document.cookie` are recorded
 ///               as `DomMutation::SetCookie` mutations.
 pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValue {
-    let title = dom.find_title().unwrap_or_else(|| String::from(""));
 
     // Parse URL into location fields.
     let href = String::from(url);
@@ -321,7 +320,10 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     );
     obj.set(String::from("nodeValue"), JsValue::Null);
     obj.set(String::from("ownerDocument"), JsValue::Null);
-    obj.set(String::from("title"), JsValue::String(title));
+    obj.properties.insert("title".into(), Property::accessor(
+        Some(native_fn("get title", doc_get_title)),
+        Some(native_fn("set title", doc_set_title)),
+    ));
     obj.set(String::from("parentNode"), JsValue::Null);
     obj.set(String::from("parentElement"), JsValue::Null);
     obj.set(String::from("childElementCount"), JsValue::Number(1.0));
@@ -566,6 +568,38 @@ fn doc_get_body(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         }
     }
     JsValue::Null
+}
+
+fn title_element(vm: &mut Vm, head: &JsValue) -> Option<JsValue> {
+    let children = element::read_all_child_ids(vm, element::extract_node_id_pub(head));
+    children.into_iter().find(|&id| super::read_tag_name(vm, id).eq_ignore_ascii_case("title"))
+        .map(|id| element::make_element(vm, id))
+}
+
+fn doc_get_title(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let head = doc_get_head(vm, &[]);
+    let value = title_element(vm, &head)
+        .map(|el| element::live_descendant_text(vm, &el))
+        .unwrap_or_default();
+    JsValue::String(crate::dom::normalize_title(&value))
+}
+
+fn doc_set_title(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let head = doc_get_head(vm, &[]);
+    if head.is_null() {
+        return JsValue::Undefined;
+    }
+    let previous = vm.current_this.clone();
+    let title = title_element(vm, &head).unwrap_or_else(|| {
+        let title = doc_create_element(vm, &[JsValue::String("title".into())]);
+        vm.current_this = head;
+        element::el_append_child(vm, core::slice::from_ref(&title));
+        title
+    });
+    vm.current_this = title;
+    element::reflected_set(vm, &[JsValue::String(arg_string(args, 0))], "textContent".into());
+    vm.current_this = previous;
+    JsValue::Undefined
 }
 
 fn doc_get_head(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -1242,4 +1276,28 @@ pub(super) fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
 /// Image constructor: `new Image()` → `document.createElement('img')`.
 pub fn native_image_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     doc_create_element(vm, &[JsValue::String(String::from("img"))])
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn live_title_updates_document_and_caption_without_using_svg_titles() {
+    let mut page = crate::WebView::new(300, 180);
+    page.set_url("https://example.test/");
+    page.set_html_no_js("<head></head><body><svg><title>Icon</title></svg></body>");
+    assert_eq!(page.get_title(), None);
+    page.execute_js(&[String::from(r#"
+        document.title = "  My   search ";
+        console.log(document.title, document.head.querySelector("title").textContent);
+    "#)]);
+    assert!(page.js_console().join(" ").contains("My search   My   search"));
+    assert_eq!(page.take_changed_title().as_deref(), Some("My search"));
+    assert_eq!(page.take_changed_title(), None);
+    page.execute_js(&[String::from(r#"
+        document.head.querySelector("title").textContent = "Next";
+        console.log(document.title);
+    "#)]);
+    assert_eq!(page.take_changed_title().as_deref(), Some("Next"));
+    assert!(page.js_console().join(" ").contains("Next"));
+    page.execute_js(&[String::from(r#"document.head.querySelector("title").remove()"#)]);
+    assert_eq!(page.take_changed_title().as_deref(), Some(""));
 }

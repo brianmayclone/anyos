@@ -797,18 +797,13 @@ impl Dom {
 
     /// Find the first `<title>` element and return its text content.
     pub fn find_title(&self) -> Option<String> {
-        for (i, node) in self.nodes.iter().enumerate() {
-            if let NodeType::Element {
-                tag: Tag::Title, ..
-            } = &node.node_type
-            {
-                let text = self.text_content(i);
-                if !text.is_empty() {
-                    return Some(text);
-                }
-            }
-        }
-        None
+        // Follow attached children in tree order. The arena also contains
+        // detached titles and SVG tooltips that are not document metadata.
+        let head = self.nodes.first()?.children.iter().copied()
+            .find(|&id| self.tag(id) == Some(Tag::Head))?;
+        let title = self.nodes[head].children.iter().copied()
+            .find(|&id| self.tag(id) == Some(Tag::Title))?;
+        Some(normalize_title(&self.text_content(title)))
     }
 
     // -- mutation methods ---------------------------------------------------
@@ -1709,4 +1704,16 @@ mod tests {
             Some("https://cdn.example.com/current.jpg")
         );
     }
+}
+
+/// HTML document titles collapse ASCII whitespace without losing NBSP.
+pub(crate) fn normalize_title(value: &str) -> String {
+    let mut result = String::new();
+    for word in value.split_ascii_whitespace() {
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(word);
+    }
+    result
 }

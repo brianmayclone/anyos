@@ -550,6 +550,7 @@ pub struct WebView {
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
     current_url: String,
+    title_dirty: bool,
     waiting_frames: Vec<(usize, String, String, alloc::boxed::Box<WebView>)>,
     /// All @keyframes blocks from the last parsed stylesheets (for animation tick).
     keyframes: Vec<css::KeyframeSet>,
@@ -688,6 +689,7 @@ impl WebView {
             submit_cb_ud: 0,
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
+            title_dirty: false,
             waiting_frames: Vec::new(),
             keyframes: Vec::new(),
             layout_root: None,
@@ -1624,6 +1626,16 @@ impl WebView {
         } else {
             self.next_timer_delay_ms()
         }
+    }
+
+    /// Read the title once after a batch of DOM edits, after the script
+    /// worker has returned this document to the UI thread.
+    pub fn take_changed_title(&mut self) -> Option<String> {
+        if !self.title_dirty || self.dom_val.is_none() {
+            return None;
+        }
+        self.title_dirty = false;
+        Some(self.get_title().unwrap_or_default())
     }
 
     /// Get the page title from the current DOM (if any).
@@ -5630,6 +5642,12 @@ impl WebView {
     }
 
     fn flush_pending_mutations(&mut self, dom: &mut dom::Dom) -> MutationImpact {
+        self.title_dirty |= self.js_runtime.mutations.iter().any(|change| matches!(change,
+            js::DomMutation::SetTextContent { .. } | js::DomMutation::AppendChild { .. }
+            | js::DomMutation::RemoveChild { .. } | js::DomMutation::RemoveNode { .. }
+            | js::DomMutation::ReplaceChild { .. } | js::DomMutation::InsertBefore { .. }
+            | js::DomMutation::SetInnerHTML { .. } | js::DomMutation::SetOuterHTML { .. }
+        ));
         let impact = self.classify_pending_mutations();
         let mut pending_mutations = self.js_runtime.mutations.clone();
         if impact == MutationImpact::None {

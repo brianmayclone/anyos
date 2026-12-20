@@ -1401,7 +1401,7 @@ fn el_reflected_property_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     reflected_set(vm, args, vm.current_property_name.clone())
 }
 
-fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
+pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
     let value = args.first().cloned().unwrap_or(JsValue::Undefined);
     if name == "src" {
         super::media::source::attach(vm, &value.to_js_string());
@@ -1672,7 +1672,7 @@ fn frag_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Read ALL child node IDs of a real DOM node (elements + text nodes).
 /// Unlike `read_child_ids` which filters to elements only, this returns
 /// every child so that deep cloning preserves text nodes.
-fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
+pub(super) fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
     if let Some(bridge) = get_bridge(vm) {
             // Fragment insertions and moves update the live collections
             // synchronously, before virtual nodes are committed to the DOM.
@@ -3611,7 +3611,7 @@ fn connect_fragment(vm: &mut Vm, parent: &JsValue, children: &[JsValue]) {
     }
 }
 
-fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent = vm.current_this.clone();
     ensure_children(vm, &parent);
     frame_dom::adopt(vm, args);

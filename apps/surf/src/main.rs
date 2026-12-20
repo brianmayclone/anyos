@@ -816,6 +816,20 @@ pub(crate) fn queue_iframe_snapshots_for_tab(tab_index: usize) -> usize {
     queued
 }
 
+fn apply_title_changes(index: usize) {
+    let st = state();
+    let Some(tab) = st.tabs.get_mut(index) else { return };
+    let Some(title) = tab.webview.take_changed_title() else { return };
+    if tab.page_title == title || tab.load_state.phase == tab::PageLoadPhase::FetchingDocument {
+        return;
+    }
+    tab.page_title = title;
+    if index == st.active_tab {
+        ui::update_title();
+    }
+    ui::update_tab_labels();
+}
+
 /// Synchronize URL changes without tearing down the document, rerunning its
 /// scripts or dropping earlier entries made in the same JavaScript turn.
 fn apply_history_changes(index: usize) {
@@ -848,6 +862,7 @@ fn apply_history_changes(index: usize) {
 
 fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     media::drain_commands(tab_index);
+    apply_title_changes(tab_index);
     apply_history_changes(tab_index);
     let st = state();
     if tab_index >= st.tabs.len() {
