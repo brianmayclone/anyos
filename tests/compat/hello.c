@@ -511,6 +511,16 @@ void mainCRTStartup(void) {
   seconds++;
   if (gmt_time(&seconds) || local_time(0))
     ExitProcess(622);
+  int (*draw)(void) = GetProcAddress(ucrt_case, "rand");
+  void (*seed)(unsigned) = GetProcAddress(ucrt_case, "srand");
+  if (!draw || !seed || draw() != 41 || draw() != 18467)
+    ExitProcess(624);
+  seed(0);
+  if (draw() != 38)
+    ExitProcess(625);
+  seed(1);
+  if (draw() != 41 || draw() != 18467 || draw() != 6334)
+    ExitProcess(626);
   int (*blank)(int) = GetProcAddress(ucrt_case, "isblank");
   char **(*tz_names)(void) = GetProcAddress(ucrt_case, "__tzname");
   double (*diff_seconds)(long long, long long) = GetProcAddress(ucrt_case, "_difftime64");
