@@ -596,10 +596,9 @@ u32 WIN(CreateStreamOnHGlobal, 12) CreateStreamOnHGlobal(void *h, int owned, Str
     *out = s;
     return 0;
 }
-#ifdef _M_IX86
 // SHLWAPI ordinal 12 owns a copy of the input. Reuse the seekable OLE
 // memory stream, whose final Release frees the backing block.
-Stream *__stdcall SHCreateMemStream(const Byte *data, u32 count) {
+WIN(SHCreateMemStream, 8) Stream *SHCreateMemStream(const Byte *data, u32 count) {
     Stream *s;
     if (CreateStreamOnHGlobal(NULL, 1, &s)) return NULL;
     if (data && count && (write_stream(s, data, count, NULL) || seek(s, 0, 0, NULL))) {
@@ -608,7 +607,6 @@ Stream *__stdcall SHCreateMemStream(const Byte *data, u32 count) {
     }
     return s;
 }
-#endif
 u32 WIN(GetHGlobalFromStream, 8) GetHGlobalFromStream(Stream *s, void **out) {
     if (!out)
         return INVALID_ARG;

@@ -19,12 +19,29 @@ class Fixture(BaseHTTPRequestHandler):
             return
         html = """<title>History</title><body style="background:#5b93ab">
             <div id="panel">History</div>
+            <div style="position:absolute;left:40px;top:50px;width:150px;height:40px"
+                 id="prev">Script Back</div>
+            <div style="position:absolute;left:240px;top:50px;width:150px;height:40px"
+                 id="next">Script Forward</div>
+            <div style="position:absolute;left:440px;top:50px;width:150px;height:40px"
+                 id="go">Script Go</div>
             <script>
                 const marker = document.getElementById("panel");
-                history.replaceState({color:"#b97a4e"}, "", "/results");
-                history.pushState({color:"#598277"}, "", "/video");
+                document.getElementById("prev").addEventListener("click", () => history.back());
+                document.getElementById("next").addEventListener("click", () => history.forward());
+                document.getElementById("go").addEventListener("click", () => history.go(-1));
+                const data = {color:"#b97a4e"};
+                history.replaceState(data, "", "/results");
+                data.color = "#598277";
+                const initial = history.state;
+                const copied = initial === history.state && initial.color === "#b97a4e";
+                initial.color = "#000000";
+                history.pushState(data, "", "/video");
+                data.color = "#000000";
+                const independent = copied && history.state.color === "#598277";
+                history.state.color = "#000000";
                 window.addEventListener("popstate", e => {
-                    if (document.getElementById("panel") === marker && history.state === e.state &&
+                    if (independent && document.getElementById("panel") === marker && history.state === e.state &&
                         e instanceof PopStateEvent && e instanceof Event && e.eventPhase === 2 &&
                         e.currentTarget === window && e.target === window && !e.composed) {
                         document.body.style.backgroundColor = e.state.color;
@@ -51,11 +68,14 @@ def exercise(args, port):
         time.sleep(2)
         for name, button, color, states in [
             ("initial", None, (91, 147, 171), (True, False)),
-            ("back", 86, (185, 122, 78), (False, True)),
-            ("forward", 122, (89, 130, 119), (True, False)),
+            ("back", (86, 73), (185, 122, 78), (False, True)),
+            ("forward", (122, 73), (89, 130, 119), (True, False)),
+            ("script-back", (130, 187), (185, 122, 78), (False, True)),
+            ("script-forward", (330, 187), (89, 130, 119), (True, False)),
+            ("script-go", (530, 187), (185, 122, 78), (False, True)),
         ]:
             if button:
-                mouse((button, 73), "left-down", "left-up")
+                mouse(button, "left-down", "left-up")
             mouse((480, 360))
             time.sleep(1)
             capture(guest, name)
@@ -65,7 +85,7 @@ def exercise(args, port):
             active = tuple(frame.crop((x-10, 63, x+10, 83)).convert("L").getextrema()[1] > 160
                            for x in (86, 122))
             check(active == states, f"toolbar state on {name}")
-    print("PASS replaceState, pushState, native Back and Forward")
+    print("PASS replaceState, pushState, native Back and Forward, script back/forward/go")
 
 
 if __name__ == "__main__":

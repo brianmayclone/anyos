@@ -859,7 +859,14 @@ static u32 load(const void *s, int wide, u32 file, u32 flags) {
         search |= 0xe00;
     EnterCriticalSection(&loader_lock);
     u32 loaded = lookup(s, wide, search, image_policy & 4);
-    if (!loaded && (search & 0x300))
+    // Search directories constrain bare names and dependencies. A fully
+    // qualified drive path names the requested image directly. The PE32
+    // mapper resolves its imports only against the built-in system APIs.
+    const u16 *w = s;
+    const char *a = s;
+    int absolute = wide ? ((w[0] | 32) == 'c' && w[1] == ':' && w[2] == '\\')
+                        : ((a[0] | 32) == 'c' && a[1] == ':' && a[2] == '\\');
+    if (!loaded && ((search & 0x300) || absolute))
         loaded = map_plugin(s, wide);
     LeaveCriticalSection(&loader_lock);
     if (!loaded && GetLastError() == 1114)

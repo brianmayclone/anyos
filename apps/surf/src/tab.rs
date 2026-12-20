@@ -1090,27 +1090,41 @@ pub(crate) fn resume_traversal(index: usize) -> bool {
 fn traverse(forward: bool) {
     let st = crate::state();
     let tab = &mut st.tabs[st.active_tab];
-    let Some(pos) = tab.history_pos.checked_add_signed(if forward { 1 } else { -1 }) else { return };
+    let offset = if forward { 1 } else { -1 };
+    let Some(pos) = tab.history_pos.checked_add_signed(offset) else { return };
     let Some(url) = tab.history.get(pos) else { return };
     if tab.js_worker_busy {
         tab.pending_traversal = Some(forward);
         return;
     }
     let url = url.clone();
-    tab.history_pos = pos;
-    if tab.load_state.phase != PageLoadPhase::FetchingDocument {
-        if let Ok(parsed) = crate::http::parse_url(&url) {
-            if tab.webview.traverse_document_history(&url, forward) {
-                tab.current_url = Some(parsed);
-                tab.url_text = libwebview::url_privacy::display_url(&url);
-                st.url_field.set_text(&tab.url_text);
-                crate::ui::update_status();
-                crate::schedule_js_runtime_timer();
-                return;
-            }
-        }
+    if !move_within_document(st.active_tab, offset) {
+        let st = crate::state();
+        st.tabs[st.active_tab].history_pos = pos;
+        navigate(&url);
     }
-    navigate(&url);
+}
+
+/// A script may traverse only entries in its active document. Unlike a
+/// toolbar action, a mismatch must never fall back to fetching a URL.
+pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
+    let st = crate::state();
+    if index != st.active_tab { return false; }
+    let Some(tab) = st.tabs.get_mut(index) else { return false };
+    if tab.js_worker_busy || tab.load_state.phase == PageLoadPhase::FetchingDocument {
+        return false;
+    }
+    let Some(pos) = tab.history_pos.checked_add_signed(offset) else { return false };
+    let Some(url) = tab.history.get(pos) else { return false };
+    let Ok(parsed) = crate::http::parse_url(url) else { return false };
+    if !tab.webview.traverse_document_history_by(url, offset) { return false; }
+    tab.history_pos = pos;
+    tab.current_url = Some(parsed);
+    tab.url_text = libwebview::url_privacy::display_url(url);
+    st.url_field.set_text(&tab.url_text);
+    crate::ui::update_status();
+    crate::schedule_js_runtime_timer();
+    true
 }
 
 /// Reload the current page in the active tab.

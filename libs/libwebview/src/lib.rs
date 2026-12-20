@@ -1609,8 +1609,18 @@ impl WebView {
 
     /// Traverse an adjacent route only if this document created both entries.
     pub fn traverse_document_history(&mut self, url: &str, forward: bool) -> bool {
+        self.traverse_document_history_by(url, if forward { 1 } else { -1 })
+    }
+
+    /// Take a pending script traversal for verification against the tab.
+    pub fn take_history_offset(&mut self) -> Option<isize> {
+        self.js_runtime.take_history_offset()
+    }
+
+    /// Move only when this document owns the tab's expected destination.
+    pub fn traverse_document_history_by(&mut self, url: &str, offset: isize) -> bool {
         if self.dom_val.is_none()
-            || !self.js_runtime.traverse_history(&self.current_url, url, forward)
+            || !self.js_runtime.traverse_history(&self.current_url, url, offset)
         {
             return false;
         }
@@ -6274,6 +6284,11 @@ impl WebView {
         self.js_runtime.get_console()
     }
 
+    /// Clear the current document's developer console.
+    pub fn clear_js_console(&mut self) {
+        self.js_runtime.console.clear();
+    }
+
     /// Get all rendered form controls (for form submission).
     pub fn form_controls(&self) -> &[FormControl] {
         &self.renderer.form_controls
@@ -6870,20 +6885,15 @@ fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: u
     let mut out = String::new();
     let node = &dom.nodes[node_id];
 
-    out.push_str("DOM\n");
-    out.push_str("----------------------------------------\n");
     append_devtools_dom_path(dom, node_id, &mut out);
+    if let Some((x, y, w, h)) = webview.node_bounds(node_id) {
+        out.push_str(&format!("  {} × {} px     x {}   y {}\n", w, h, x, y));
+    }
+    out.push('\n');
     append_devtools_node_syntax(node, &mut out);
 
-    if let Some((x, y, w, h)) = webview.node_bounds(node_id) {
-        out.push_str("\nBox Model\n");
-        out.push_str("----------------------------------------\n");
-        out.push_str(&format!("  document: x={} y={} size={}x{}\n", x, y, w, h));
-    }
-
     if let Some(style) = webview.resolved_style_ref(node_id) {
-        out.push_str("\nComputed Style\n");
-        out.push_str("----------------------------------------\n");
+        out.push_str("\nComputed CSS\n");
         out.push_str(&format!("  display:          {:?}\n", style.display));
         out.push_str(&format!(
             "  position:         {}\n",
@@ -6904,8 +6914,9 @@ fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: u
         out.push_str(&format!("  font-size:        {}px\n", style.font_size));
         out.push_str(&format!("  line-height:      {}px\n", style.line_height));
         out.push_str(&format!(
-            "  width / height:   {:?} / {:?}\n",
-            style.width, style.height
+            "  width / height:   {} / {}\n",
+            style.width.map_or_else(|| String::from("auto"), |n| format!("{n}px")),
+            style.height.map_or_else(|| String::from("auto"), |n| format!("{n}px"))
         ));
         out.push_str(&format!(
             "  margin:           {} {} {} {}\n",
@@ -6927,19 +6938,15 @@ fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: u
             style.overflow_x, style.overflow_y
         ));
         out.push_str(&format!("  z-index:          {}\n", style.z_index));
-        out.push_str(&format!(
-            "  transform:        translate({}px, {}px) scale({}, {}) rotate({})\n",
-            style.transform_tx,
-            style.transform_ty,
-            devtools_css_num(style.transform_sx),
-            devtools_css_num(style.transform_sy),
-            devtools_css_num(style.transform_rotate)
-        ));
+        if (style.transform_tx, style.transform_ty, style.transform_sx, style.transform_sy,
+            style.transform_rotate) != (0, 0, 1000, 1000, 0) {
+            out.push_str(&format!(
+                "  transform: translate({}px, {}px) scale({}, {}) rotate({}deg)\n",
+                style.transform_tx, style.transform_ty, style.transform_sx as f32 / 1000.0,
+                style.transform_sy as f32 / 1000.0, style.transform_rotate as f32 / 100.0
+            ));
+        }
     }
-
-    out.push_str("\nMatched Rules\n");
-    out.push_str("----------------------------------------\n");
-    out.push_str("  Regel-/Cascade-Details werden hier aufgebaut.\n");
     out
 }
 
@@ -6997,7 +7004,7 @@ fn append_devtools_node_syntax(node: &dom::DomNode, out: &mut String) {
                 devtools_push_escaped_preview(out, &attr.value, 160);
                 out.push('"');
             }
-            out.push_str("\n  >\n");
+            out.push_str(if attrs.is_empty() { ">\n" } else { "\n  >\n" });
         }
         dom::NodeType::Comment(text) => devtools_push_escaped_preview(out, text, 300),
         dom::NodeType::Text(text) => {
@@ -7038,14 +7045,6 @@ fn devtools_css_color(c: u32) -> String {
         c & 0xFF,
         (c >> 24) & 0xFF
     )
-}
-
-fn devtools_css_num(v: i32) -> String {
-    if v % 100 == 0 {
-        format!("{}", v / 100)
-    } else {
-        format!("{}.{:02}", v / 100, (v.abs() % 100))
-    }
 }
 
 fn devtools_position_name(v: style::Position) -> &'static str {

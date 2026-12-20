@@ -4,6 +4,30 @@
 
 DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
 
+#ifdef _WIN64
+DISPATCH_IMPORT size_t VirtualQuery(const void *, void *, size_t);
+
+// DiscardVirtualMemory accepts only complete writable private pages.
+// MEM_RESET then checks the calling address space, reservation and commit
+// range again while discarding frames. It never grants write permission.
+u32 WIN(DiscardVirtualMemory, 8) DiscardVirtualMemory(void *address, size_t size) {
+    uintptr_t base = (uintptr_t)address;
+    if (!base || !size || ((base | size) & 4095) || size > UINTPTR_MAX - base)
+        return 87;
+    struct {
+        uintptr_t base, allocation;
+        u32 initial, partition;
+        size_t size;
+        u32 state, protect, type, pad;
+    } region;
+    if (VirtualQuery(address, &region, sizeof region) != sizeof region ||
+        region.state != 0x1000 || region.protect != 4 || region.type != 0x20000 ||
+        base < region.base || size > region.size || base - region.base > region.size - size)
+        return 87;
+    return VirtualAlloc(address, size, 0x80000, 4) == address ? 0 : 87;
+}
+#endif
+
 // Only the current-process pseudo handle can reach this data allocator.
 // Preserve the native reservation, ownership and page protection checks.
 typedef void *DataPage;

@@ -105,6 +105,22 @@ static int test_device_name(uintptr_t self, const Unit *path, unsigned n) {
 #include "windows_ansi_queries.h"
 #include "windows_thread_power.h"
 
+static __declspec(noinline) void test_module_info(uintptr_t kernel, uintptr_t psapi, uintptr_t self,
+                                                   uintptr_t main_base, const unsigned *header) {
+    struct ModuleInfo { uintptr_t base; unsigned size; uintptr_t entry; } mi;
+    int (*module_info)(uintptr_t, uintptr_t, struct ModuleInfo *, unsigned) =
+        GetProcAddress(kernel, "K32GetModuleInformation");
+    int (*legacy_info)(uintptr_t, uintptr_t, struct ModuleInfo *, unsigned) =
+        GetProcAddress(psapi, "GetModuleInformation");
+    if (!module_info || !legacy_info || !module_info(self, main_base, &mi, sizeof mi) ||
+        mi.base != main_base || mi.size != header[20] || mi.entry != main_base + header[10] ||
+        !legacy_info(self, kernel, &mi, sizeof mi) || mi.base != kernel ||
+        module_info(self, main_base + 4096, &mi, sizeof mi) || GetLastError() != 6 ||
+        module_info(self, kernel, &mi, sizeof mi - 1) || GetLastError() != 122 ||
+        module_info(0, kernel, &mi, sizeof mi) || GetLastError() != 6 || mi.base != kernel)
+        ExitProcess(1837);
+}
+
 static void test_process(void) {
     test_address_wait64();
     test_loader_lock();
@@ -209,6 +225,7 @@ static void test_process(void) {
         !GetProcAddress(psapi, "GetProcessImageFileNameW"))
         ExitProcess(1831);
     uintptr_t kernel = GetModuleHandleA("kernel32.dll");
+    test_module_info(kernel, psapi, self, main_base, header);
     size = 260;
     if (!kernel || !K32GetModuleFileNameExA(self, kernel, ansi, size) ||
         !QueryFullProcessImageNameW(self, 0, wide, &size) || size != n)

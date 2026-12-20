@@ -326,21 +326,14 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         }
     }
     #[cfg(target_arch = "x86_64")]
-    if let Object::Section(..) = &copy {
-        // No rights reduction support yet. Never silently retain more
-        // access than requested on a duplicated handle.
-        if flags & !1 != 2 {
-            return fail(50);
-        }
-        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
-    }
-    #[cfg(target_arch = "x86_64")]
     if matches!(copy, Object::VenusMemory { .. })
         && (flags & !1 != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0))
     {
         return fail(50);
     }
     let restricted = match &mut copy {
+        #[cfg(target_arch = "x86_64")]
+        Object::Section(_, access) => Some((access, Kind::Section)),
         Object::Thread { access, .. } => Some((access, Kind::Thread)),
         Object::Mutex { access, .. } => Some((access, Kind::Mutex)),
         Object::Event { access, .. } => Some((access, Kind::Event)),
@@ -352,9 +345,8 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(87);
         }
         let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
-        if kind == Kind::Thread {
-            // The same-ABI child handle table retains the original thread
-            // identity, worker status and access mask, including reductions.
+        if matches!(kind, Kind::Thread | Kind::Section) {
+            // Same-ABI children retain the object and the reduced access mask.
             inheritance = Some(inherit as u32 != 0);
         } else if inherit as u32 != 0 {
             return fail(50);

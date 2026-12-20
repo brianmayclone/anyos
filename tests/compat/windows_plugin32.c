@@ -5,6 +5,7 @@ typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
 API U GetCurrentThreadId(void);
 #ifdef PROBE
+API int SetDefaultDllDirectories(U);
 API U GetModuleHandleW(const uint16_t *);
 API U LoadLibraryExW(const uint16_t *, U, U);
 API U LoadLibraryW(const uint16_t *);
@@ -22,6 +23,9 @@ void mainCRTStartup(void) {
     if (!attached || attached() != GetCurrentThreadId()) ExitProcess(3);
     if (LoadLibraryA("C:\\plugin32.dll") != h || !FreeLibrary(h) || attached() != GetCurrentThreadId())
         ExitProcess(4);
+    if (!SetDefaultDllDirectories(0x800) || LoadLibraryW(L"reject32.dll") || GetLastError() != 126 ||
+        LoadLibraryW(L"C:reject32.dll") || GetLastError() != 126)
+        ExitProcess(7);
     if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114 ||
         GetModuleHandleW(L"reject32.dll")) ExitProcess(5);
     ExitProcess(FreeLibrary(h) ? 0 : 6);

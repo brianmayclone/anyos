@@ -170,7 +170,11 @@ fn handle_page_click(ctrl_id: u32, point: Option<(i32, i32, i32)>) {
     // DevTools element-picker mode: route the click to the inspector instead
     // of the page's normal link/submit handling.
     if st.devtools.picker_active {
-        if let Some(node_id) = tab.webview.hit_test_node_canvas(ctrl_id) {
+        let picked = match point {
+            Some((x, y, scroll)) => tab.webview.hit_test_node_viewport(x, y, scroll),
+            None => tab.webview.hit_test_node_canvas(ctrl_id),
+        };
+        if let Some(node_id) = picked {
             crate::devtools::select_dom_node(node_id);
         }
         return;

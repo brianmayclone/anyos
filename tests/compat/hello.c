@@ -135,6 +135,21 @@ void mainCRTStartup(void) {
   DWORD pid = GetCurrentProcessId();
   if (pid <= 1 || pid != GetCurrentThreadId())
     ExitProcess(10);
+  HANDLE shell_util = LoadLibraryA("shlwapi.dll");
+  int (*is_os)(unsigned) = GetProcAddress(shell_util, "IsOS");
+  MemoryStream *(*make_stream)(const void *, unsigned) = GetProcAddress(shell_util, "SHCreateMemStream");
+  if (!is_os || (void *)is_os != GetProcAddress(shell_util, (const char *)437) ||
+      !is_os(1) || !is_os(3) || !is_os(7) || is_os(0) || is_os(23) || is_os(28) || is_os(30))
+    ExitProcess(3522);
+  if (!make_stream || (void *)make_stream != GetProcAddress(shell_util, (const char *)12))
+    ExitProcess(3523);
+  char initial[3] = {'x','y','z'}, copied[3];
+  unsigned read_count = 0;
+  MemoryStream *mem_stream = make_stream(initial, 3);
+  initial[0] = 'a';
+  if (!mem_stream || mem_stream->v->read(mem_stream, copied, 3, &read_count) ||
+      read_count != 3 || copied[0] != 'x' || copied[2] != 'z' || mem_stream->v->release(mem_stream))
+    ExitProcess(3524);
   int stream_error = test_memory_stream();
   if (stream_error)
     ExitProcess(stream_error);

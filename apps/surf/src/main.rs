@@ -869,6 +869,8 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     media::drain_commands(tab_index);
     apply_title_changes(tab_index);
     apply_history_changes(tab_index);
+    let offset = state().tabs.get_mut(tab_index)
+        .and_then(|tab| tab.webview.take_history_offset());
     if tab::resume_traversal(tab_index) { return true; }
     let st = state();
     if tab_index >= st.tabs.len() {
@@ -879,7 +881,7 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
         .take_pending_navigation_requests()
         .pop()
     else {
-        return false;
+        return offset.is_some_and(|delta| tab::move_within_document(tab_index, delta));
     };
     let url = nav.url;
     let replace = nav.replace;
@@ -3667,7 +3669,8 @@ fn main() {
     let content_view = ui_lib::View::new();
     content_view.set_dock(ui_lib::DOCK_FILL);
     content_view.set_color(tc.window_bg);
-    win.add(&content_view);
+    devtools.workspace.add(&content_view);
+    win.add(&devtools.workspace);
 
     // ── Initial tab ──────────────────────────────────────────────────────────
     let mut initial_tab = tab::TabState::new();
@@ -3765,7 +3768,7 @@ fn main() {
         .item(20, i18n::t("Reload"), 0)
         .item(22, i18n::t("Fullscreen"), 0)
         .separator()
-        .item(21, i18n::t("DevTools Console"), 0)
+        .item(21, "DevTools  ·  F12", 0)
         .end_menu()
         .menu(i18n::t("Navigate"))
         .item(30, i18n::t("Back"), 0)
@@ -3872,12 +3875,6 @@ fn main() {
         st.devtools.tab_bar.on_active_changed(|e| {
             devtools::switch_panel(e.index);
         });
-        st.devtools.win.on_close(|_| {
-            let st = state();
-            st.devtools.open = false;
-            st.devtools.win.set_visible(false);
-        });
-
         // Network panel: clear / pause / search / kind filters.
         st.devtools.net_clear_btn.on_click(|_| {
             devtools::clear_network();
@@ -3927,8 +3924,9 @@ fn main() {
         } else if ctrl && key == b'R' as u32 {
             tab::reload();
         } else if ctrl && shift && key == b'J' as u32 {
-            // Ctrl+Shift+J — toggle DevTools console (Chrome shortcut).
-            ui::toggle_devtools();
+            devtools::open_console();
+        } else if key == ui_lib::KEY_F12 {
+            devtools::toggle();
         } else if ctrl && shift && key == b'I' as u32 {
             // Ctrl+Shift+I — also toggle DevTools (Chrome/Firefox shortcut).
             ui::toggle_devtools();

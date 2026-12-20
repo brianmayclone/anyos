@@ -2081,7 +2081,7 @@ fn resolve_absolute_alignment_rec(
                         let preferred = measure_abs_auto_width(
                             dom, styles, pseudo, id, images, viewport_w, available,
                         );
-                        if preferred != child.width {
+                        if preferred != child.width + child.margin.left + child.margin.right {
                             let mut group = build_block(
                                 dom, styles, pseudo, id, preferred, images, viewport_w, vertical_cb_size,
                             );
@@ -3675,7 +3675,12 @@ fn measure_abs_auto_width(
         }
     }
 
-    (content_w + pad_border).min(max_width).max(1)
+    // build_block takes an available width and deducts the item's own
+    // margins. Include them here so a shrink-to-fit group does not lose
+    // that space a second time before its children are laid out.
+    let (_, right, _, left) = resolve_margins(style, max_width);
+    (content_w + pad_border).saturating_add(left).saturating_add(right)
+        .min(max_width).max(1)
 }
 
 #[cfg(all(test, feature = "host"))]

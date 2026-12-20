@@ -356,3 +356,124 @@ __declspec(dllexport) void CloseThreadpoolCleanupGroup(Group *g) {
     }
     leave();
 }
+
+// A registration owns one wait worker. The caller retains the target and
+// completion handles. A one-shot worker can exit before it is unregistered.
+typedef void (*WaitCallback)(void *, unsigned char);
+typedef struct {
+    Handle id, target, stop, thread, completion;
+    WaitCallback callback;
+    void *context;
+    u32 timeout, tid;
+    int once, running, cancelled;
+} Registration;
+static Registration registrations[64];
+static u32 generation;
+DISPATCH_IMPORT u32 GetCurrentThreadId(void);
+u32 WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
+
+static u32 watch(void *arg) {
+    Registration *r = arg;
+    enter();
+    Handle handles[2] = {r->stop, r->target};
+    while (!r->cancelled) {
+        leave();
+        u32 status = WaitForMultipleObjectsEx(2, handles, 0, r->timeout, 0);
+        enter();
+        if (r->cancelled || (status != 1 && status != 0x81 && status != 258))
+            break;
+        r->running = 1;
+        leave();
+        r->callback(r->context, status == 258);
+        enter();
+        r->running = 0;
+        if (r->once)
+            break;
+    }
+    // Asynchronous cancellation during a callback transfers ownership
+    // of both private handles to the worker until the callback returns.
+    if (r->cancelled && !r->thread) {
+        dispatch_close(r->stop);
+        if (r->completion)
+            SetEvent(r->completion);
+        *r = (Registration){0};
+    }
+    leave();
+    return 0;
+}
+
+__declspec(dllexport) int RegisterWaitForSingleObject(Handle *out, Handle target, WaitCallback callback,
+                                                      void *context, u32 timeout, u32 flags) {
+    if (!out || !callback || !target || target == UINTPTR_MAX || (flags & ~0x1cu)) {
+        SetLastError(87);
+        return 0;
+    }
+    enter();
+    for (u32 i = 0; i < 64; ++i) {
+        Registration *r = &registrations[i];
+        if (r->id)
+            continue;
+        Handle stop = CreateEventW(NULL, 1, 0, NULL);
+        if (!stop) {
+            leave();
+            return 0;
+        }
+        Handle id = 0x5f00000000ull | ((++generation & 0x3ffffu) << 6) | i;
+        *r = (Registration){.id = id, .target = target, .stop = stop, .callback = callback,
+                            .context = context, .timeout = timeout, .once = !!(flags & 8)};
+        r->thread = CreateThread(NULL, 0, watch, r, 0, &r->tid);
+        if (!r->thread) {
+            dispatch_close(stop);
+            *r = (Registration){0};
+            leave();
+            SetLastError(8);
+            return 0;
+        }
+        *out = id;
+        leave();
+        return 1;
+    }
+    leave();
+    SetLastError(8);
+    return 0;
+}
+
+__declspec(dllexport) int UnregisterWaitEx(Handle id, Handle completion) {
+    Registration *r = &registrations[id & 63];
+    enter();
+    if (!id || r->id != id || r->cancelled) {
+        leave();
+        SetLastError(6);
+        return 0;
+    }
+    if (completion == UINTPTR_MAX && r->running && GetCurrentThreadId() == r->tid) {
+        leave();
+        SetLastError(1131); // ERROR_POSSIBLE_DEADLOCK
+        return 0;
+    }
+    r->cancelled = 1;
+    SetEvent(r->stop);
+    Handle thread = r->thread;
+    if (r->running && completion != UINTPTR_MAX) {
+        r->completion = completion;
+        r->thread = 0;
+        leave();
+        dispatch_close(thread);
+        SetLastError(997);
+        return 0;
+    }
+    leave();
+    // Drain any last object poll before the caller can close its handle.
+    u32 status = dispatch_wait(thread, UINT32_MAX);
+    dispatch_close(thread);
+    enter();
+    dispatch_close(r->stop);
+    *r = (Registration){0};
+    leave();
+    if (status)
+        return 0;
+    return !completion || completion == UINTPTR_MAX || SetEvent(completion);
+}
+__declspec(dllexport) int UnregisterWait(Handle id) {
+    return UnregisterWaitEx(id, 0);
+}

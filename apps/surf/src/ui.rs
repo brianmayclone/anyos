@@ -161,7 +161,7 @@ pub(crate) fn apply_theme() {
     st.status_label.set_text_color(tc.text_secondary);
     st.content_view.set_color(tc.window_bg);
     st.devtools.console_output.set_color(tc.input_bg);
-    st.devtools.console_output.set_text_color(tc.success);
+    st.devtools.console_output.set_text_color(tc.text);
     update_navigation();
 }
 
@@ -232,6 +232,7 @@ pub(crate) fn add_tab() {
 
     st.tabs.push(tab);
     st.active_tab = st.tabs.len() - 1;
+    update_devtools();
     crate::resize_active_webview_now();
     st.url_field.set_text("");
     st.url_field.focus();
@@ -260,6 +261,7 @@ pub(crate) fn close_tab(idx: usize) {
         st.active_tab -= 1;
     } else if st.active_tab >= st.tabs.len() {
         st.active_tab = st.tabs.len() - 1;
+    update_devtools();
     }
     switch_tab(st.active_tab);
 }
@@ -299,6 +301,7 @@ pub(crate) fn switch_tab(idx: usize) {
         t.webview.scroll_view().set_visible(i == idx && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
     st.active_tab = idx;
+    update_devtools();
     if crate::active_tab_has_viewport_size_mismatch() {
         crate::schedule_active_webview_resize(0);
     }

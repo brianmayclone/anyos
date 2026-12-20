@@ -25,6 +25,7 @@ fn pair(hi: u64, lo: u64) -> u64 {
 pub(super) struct Section {
     data: Backing,
     writer: Option<Writer>,
+    attributes: u32,
     writable: bool,
 }
 
@@ -144,7 +145,17 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
         let (data, writer) = file_section(regs.r10, limit, writable, image)?;
         (Backing::Fixed(data), writer)
     };
+    let attributes = if image {
+        flags & !2
+    } else if regs.r10 != invalid_handle {
+        0x0080_0000 // SEC_FILE
+    } else if reserved {
+        SEC_RESERVE
+    } else {
+        SEC_COMMIT
+    };
     let section = Arc::new(Section {
+        attributes,
         data,
         writer,
         writable,
@@ -161,6 +172,39 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
         ))
     })?;
     publish(object, inherit, if existed { 183 } else { 0 })
+}
+
+/// Win64 SECTION_BASIC_INFORMATION describes the section, not one of its
+/// views. No preferred address is assigned to these objects.
+pub(super) fn query_basic(regs: &SyscallRegs) -> u32 {
+    if regs.rdx as u32 != 0 {
+        return 0xc0000003; // STATUS_INVALID_INFO_CLASS
+    }
+    let Some(returned) = stack_arg(regs, 5) else { return STATUS_ACCESS_VIOLATION };
+    let mut info = [0u8; 24];
+    if regs.r9 < info.len() as u64 {
+        return 0xc0000004; // STATUS_INFO_LENGTH_MISMATCH
+    }
+    let (section, rights) = match handles::lookup(regs.r10) {
+        Some(handles::Object::Section(section, rights)) => (section, rights),
+        Some(_) => return 0xc0000024, // STATUS_OBJECT_TYPE_MISMATCH
+        None => return STATUS_INVALID_HANDLE,
+    };
+    if rights & 1 == 0 { // SECTION_QUERY
+        return STATUS_ACCESS_DENIED;
+    }
+    let size = match &section.data {
+        Backing::Fixed(data) => data.size,
+        Backing::Reserved(limit, _) => *limit,
+    };
+    info[8..12].copy_from_slice(&section.attributes.to_le_bytes());
+    info[16..24].copy_from_slice(&size.to_le_bytes());
+    if !handlers::helpers::copy_to_user_bytes(regs.r8, &info, info.len())
+        || (returned != 0 && !write_user_u64(returned, info.len() as u64))
+    {
+        return STATUS_ACCESS_VIOLATION;
+    }
+    STATUS_SUCCESS
 }
 
 fn file_section(
@@ -218,6 +262,18 @@ fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
     let pd = current_process_pd()?;
     let mut processes = WXE_PROCESSES.lock();
     Some(f(&mut processes.iter_mut().find(|p| p.pd == pd)?.views))
+}
+
+/// Fixed mappings have one protection for their entire lifetime. Reserved
+/// views instead expose their per-range commit state through reservation::query.
+pub(super) fn query_fixed(page: u64) -> Option<(u64, u64, u32, u32, bool)> {
+    with_views(|views| {
+        let v = views.iter().find(|v| {
+            page >= v.base && page - v.base < v.size && matches!(v.section.data, Backing::Fixed(_))
+        })?;
+        let protection = if v.writable { 4 } else { 2 };
+        Some((v.base, v.base + v.size, protection, protection, true))
+    })?
 }
 
 pub(super) fn overlaps(base: u64, size: u64) -> bool {
