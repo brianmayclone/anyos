@@ -15,6 +15,8 @@ pub const MAX_FIELD: usize = 200;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Entry {
+    /// Network identity captured when this run completes. Empty for legacy data.
+    pub network: String,
     pub kind: &'static str,
     /// Wall-clock label "YYYY-MM-DD HH:MM", sorts chronologically as text.
     pub at: String,
@@ -47,6 +49,7 @@ pub fn make(kind: &str, at: &str, target: &str, summary: &str, detail: &str) -> 
         return None;
     }
     Some(Entry {
+        network: String::new(),
         kind,
         at: clamp(at, MAX_FIELD),
         target: clamp(target.trim(), MAX_FIELD),
@@ -78,7 +81,7 @@ pub fn push(list: &mut Vec<Entry>, e: Entry) {
 pub fn merge(list: &mut Vec<Entry>, other: &[Entry]) -> usize {
     let mut added = 0;
     for e in other {
-        let same = |x: &Entry| x.kind == e.kind && x.at == e.at && x.target == e.target && x.summary == e.summary;
+        let same = |x: &Entry| x.network == e.network && x.kind == e.kind && x.at == e.at && x.target == e.target && x.summary == e.summary;
         if !list.iter().any(same) {
             list.push(e.clone());
             added += 1;

@@ -414,6 +414,7 @@ pub fn sys_rename(old_ptr: u64, new_ptr: u64) -> u32 {
 }
 
 pub fn sys_mount(mount_path_ptr: u64, device_path_ptr: u64, fs_type: u32) -> u32 {
+    if matches!(fs_type,9|10) && crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_NETWORK == 0 {return fs_err(crate::fs::vfs::FsError::PermissionDenied);}
     if mount_path_ptr == 0 {
         return u32::MAX;
     }
@@ -574,6 +575,22 @@ pub fn sys_smb_mount_private(ptr: u64, len: usize, output: u64, capacity: usize)
     ) else {
         return u32::MAX;
     };
+    if suffix == Some("@shares") {
+        if output==0 || !(32..=65536).contains(&capacity) || fields.next().is_some()
+            || host.is_empty() || host.len()>253 || !host.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'.'|b'-'))
+            || login.len()>512 || password.len()>1024 { return u32::MAX; }
+        let (domain,user)=login.split_once('\\').unwrap_or(("",login));
+        let ip=[data[8],data[9],data[10],data[11]];
+        let device=alloc::format!("//{}.{}.{}.{}/IPC$",ip[0],ip[1],ip[2],ip[3]);
+        let account=if login.is_empty(){None}else{Some(Account{host,domain,user,password})};
+        let mut smb=match crate::fs::smbfs::SmbFs::connect_as(&device,account){Ok(v)=>v,Err(e)=>return fs_err(e)};
+        let result=smb.enumerate_shares();smb.disconnect();
+        let names=match result{Ok(v)=>v,Err(e)=>return fs_err(e)};
+        let result=names.join("\n");
+        if result.len()+1>capacity as usize{return u32::MAX;}
+        let mut bytes=result.into_bytes();bytes.push(0);
+        return if copy_to_user_bytes(output,&bytes,capacity as usize){bytes.len()as u32}else{u32::MAX};
+    }
     // Legacy callers supply only four fields and leave the last two
     // syscall registers unspecified. Never access output for that ABI.
     if let Some(path) = suffix {

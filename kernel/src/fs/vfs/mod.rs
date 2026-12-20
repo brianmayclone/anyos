@@ -6932,6 +6932,7 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    if fs_type_id==9||fs_type_id==10{return crate::drivers::storage::network_block::mount(mount_path,device,fs_type_id);}
     if mount_path.starts_with("/Volumes/SMB-private-") {
         return Err(FsError::PermissionDenied);
     }
@@ -7388,6 +7389,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 }
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
+    if crate::drivers::storage::network_block::is_mount(mount_path){return crate::drivers::storage::network_block::unmount(mount_path);}
     if let Some(result) = tmpfs::squashfs::unmount(mount_path) {
         return result;
     }
@@ -8149,7 +8151,8 @@ pub fn statfs(path: &str) -> Option<StatFs> {
                         free_bytes: 0,
                     })
                 }),
-                FsType::DevFs | FsType::Smb | FsType::Overlay => None,
+                FsType::Smb => state.smbfs.iter().find(|(mount,smb)|mount==path && smb.visible_to(crate::task::scheduler::current_thread_uid())).and_then(|(_,smb)|smb.cached_volume_stats()).map(|(total,free)|StatfsSource::Ready(StatFs{total_bytes:total,free_bytes:free,used_bytes:total.saturating_sub(free)})),
+                FsType::DevFs | FsType::Overlay => None,
                 FsType::CoreFs => {
                     let drv = if path == "/" {
                         if state.root_fs_type == Some(FsType::CoreFs) {

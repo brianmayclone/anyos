@@ -10,6 +10,8 @@ pub mod ethernet;
 mod forward;
 pub mod icmp;
 pub mod icmpv6;
+pub mod trace6_wire;
+pub mod probe_budget;
 pub mod interfaces;
 pub mod ipv4;
 pub mod ipv6;

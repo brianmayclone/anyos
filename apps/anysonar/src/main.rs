@@ -11,11 +11,40 @@
 
 
 mod activity;
+mod page_drives;
+mod nfs_discovery;
+mod file_discovery;
+mod storage_discovery;
+mod drive_transport;
+mod remote_paths;
+mod remote_credentials;
+mod drive_rules;
+mod speed;
+mod page_speed;
+mod subnet;
+mod page_tools;
+mod security_rules;
+mod security_model;
+mod security;
+mod page_security;
+mod tools_worker;
+mod tools_report;
+mod report_rules;
+mod address;
+mod inventory;
+mod dual_health;
 mod diag;
 mod diag_stats;
 mod dns;
 mod gfx;
+mod geo;
+mod geo_db;
+mod geo_city;
+mod wan;
+mod wan_rules;
+mod worldmap;
 mod graph;
+mod graph_routes;
 mod names;
 mod devid;
 mod osfp;
@@ -68,7 +97,7 @@ const FRAME_MS: u32 = 40;
 /// Interval of the background watcher.
 const WATCH_MS: u32 = 300_000;
 
-pub const PAGES: [(&str, &str); 8] = [
+pub const PAGES: [(&str, &str); 12] = [
     ("Sonar", "Geräte-Radar"),
     ("Port-Scanner", "Dienste aufspüren"),
     ("Ping-Monitor", "Latenz & Verlust"),
@@ -77,6 +106,10 @@ pub const PAGES: [(&str, &str); 8] = [
     ("Mein Netzwerk", "Schnittstellen"),
     ("Gesundheitscheck", "Verbindung prüfen"),
     ("Gerätemonitor", "Alle Daten eines Geräts"),
+    ("Netzlaufwerke", "NAS verbinden"),
+    ("Speedtest", "Datenrate & Latenz"),
+    ("Werkzeuge", "Subnetz & Zertifikat"),
+    ("Sicherheit", "Befunde & Empfehlungen"),
 ];
 
 pub const TF_PORTS_TARGET: usize = 0;
@@ -91,9 +124,27 @@ pub const TF_SCAN_PARALLEL: usize = 8;
 pub const TF_SCAN_TIMEOUT: usize = 9;
 pub const TF_SSH_USER: usize = 10;
 pub const TF_SCAN_DELAY: usize = 11;
-const TF_COUNT: usize = 12;
+pub const TF_DRIVE_SOURCE: usize = 12;
+pub const TF_DRIVE_MOUNT: usize = 13;
+pub const TF_SPEED: usize = 14;
+pub const TF_SUBNET: usize = 15;
+pub const TF_CERT: usize = 16;
+pub const TF_DRIVE_USER: usize = 17;
+pub const TF_DRIVE_PASSWORD: usize = 18;
+pub const TF_SECURITY_REASON: usize = 19;
+pub const TF_SPEED_HOST: usize = 20;
+pub const TF_SPEED_PORT: usize = 21;
+pub const TF_SPEED_URL: usize = 22;
+pub const TF_CERT_CA: usize = 23;
+pub const TF_DRIVE_SEARCH: usize = 24;
+const TF_COUNT: usize = 25;
 
 pub struct App {
+    pub drives: page_drives::DrivePage,
+    pub speed_consent: bool,
+    pub report_private: bool,
+    pub tool_scroll: [usize;3],
+    pub extra_pool: util::Pool,
     pub win: anyui::Window,
     pub canvas: anyui::Canvas,
     pub ui: Ui,
@@ -122,9 +173,9 @@ pub struct App {
     pub health_auto: bool,
     watch_at: u32,
     auto_pending: bool,
-    net_sig: Option<([u8; 4], [u8; 4], bool)>,
+    net_sig: Option<([u8;4],[u8;4],bool,[u8;16],[u8;16])>,
     net_sig_at: u32,
-    pub editor: Option<[u8;4]>,
+    pub editor: Option<core::net::IpAddr>,
     pub edit_kind: usize,
     wake_was_running: bool,
     // Embedded text fields: wanted vs. applied frame rects.
@@ -132,8 +183,13 @@ pub struct App {
     pub tf_want: [Option<Rect>; TF_COUNT],
     tf_applied: [Option<Rect>; TF_COUNT],
     // Sonar.
-    pub selected: Option<[u8; 4]>,
+    pub selected: Option<core::net::IpAddr>,
     pub dev_scroll: usize,
+    /// Sonar: device row hovered last frame (lights its radar blip).
+    pub dev_hover: Option<core::net::IpAddr>,
+    /// Sonar: keep the selected device's row in view until this time (ms);
+    /// the list still reorders while a scan runs.
+    pub dev_reveal: u32,
     pub mon_scroll: usize,
     pub mon_tab: u8,
     pub mon_range: u8,
@@ -142,9 +198,9 @@ pub struct App {
     pub ports_mode: u8,
     pub ports_expert: bool,
     pub ports_settings: bool,
-    pub port_detail: Option<([u8;4], ports::PortResult)>,
+    pub port_detail: Option<(core::net::IpAddr, ports::PortResult)>,
     pub detail_scroll: usize,
-    pub ssh_target: Option<([u8;4],u16)>,
+    pub ssh_target: Option<(core::net::IpAddr,u16)>,
     pub ports_proto: u8,
     pub port_scroll: usize,
     /// 0 = single target, 1 = multiple targets with graph.
@@ -155,7 +211,7 @@ pub struct App {
     /// Probe external ports again even if an earlier run checked them.
     pub rescan: bool,
     pub hist_scroll: usize,
-    pub hist_detail: Option<([u8; 4], u16, bool)>,
+    pub hist_detail: Option<(crate::address::PortAddress, u16, bool)>,
     pub hist_detail_scroll: usize,
     /// Time of the first click on "Historie löschen" (needs a second click).
     pub hist_clear_at: u32,
@@ -175,6 +231,21 @@ pub struct App {
     pub ping_sel: u8,
     // Traceroute.
     pub trace_scroll: usize,
+    /// Traceroute: marked hops (TTL range, 0 = own location), hops hovered
+    /// last frame in route, map or table, scroll the marked rows into view.
+    pub trace_sel: Option<(u8, u8)>,
+    pub trace_hover: Option<(u8, u8)>,
+    pub trace_reveal: bool,
+    /// World map as 3D globe (else flat 2D map).
+    pub trace_map_3d: bool,
+    pub map_view: worldmap::MapView,
+    /// Loads the geo tables in the background.
+    pub geo_pool: util::Pool,
+    /// Asks the router for its WAN address (UPnP IGD).
+    pub wan_pool: util::Pool,
+    /// Traceroute settings dialog open / showing the DB-IP consent step.
+    pub trace_settings: bool,
+    pub geo_confirm: bool,
     // DNS.
     pub dns_type: u16,
     pub dns_server: usize,
@@ -249,11 +320,15 @@ impl App {
             self.page_since = util::now_ms();
             if page == 5 {
                 self.net.enter(&mut self.pub_pool);
+                if !wan::ROUTER.lock().done { wan::start(&mut self.wan_pool); }
             }
         }
     }
 
     fn reap(&mut self) {
+        self.extra_pool.reap();
+        security::tick(&mut self.extra_pool);
+        security::persist();
         self.scan_pool.reap();
         self.ports_pool.reap();
         self.ping_pool.reap();
@@ -261,7 +336,7 @@ impl App {
         self.dns_pool.reap();
         self.pub_pool.reap();
         self.netscan_pool.reap();
-        self.health_pool.reap(); self.wake_pool.reap(); self.check_pool.reap(); self.save_pool.reap();
+        self.health_pool.reap(); self.wake_pool.reap(); self.check_pool.reap(); self.save_pool.reap(); self.geo_pool.reap(); self.wan_pool.reap();
     }
 
     fn settings(&self) -> anyos_std::json::Value {
@@ -270,19 +345,29 @@ impl App {
         for (key,num) in [("page",self.page as i64),("ports_mode",self.ports_mode as i64),("ports_proto",self.ports_proto as i64),
             ("ports_tab",self.ports_tab as i64),("multi_mode",self.multi_mode as i64),("ping_interval",self.ping_interval as i64),("ping_window",self.ping_window as i64),
             ("dns_type",self.dns_type as i64),("dns_server",self.dns_server as i64)] { v.set(key,num.into()); }
+        v.set("ping_family",(util::PING_FAMILY.load(Ordering::Acquire) as i64).into());
+        v.set("view_family",(util::VIEW_FAMILY.load(Ordering::Acquire)as i64).into());
+        v.set("port_family",(util::PORT_FAMILY.load(Ordering::Acquire) as i64).into());
         v.set("ports_expert", self.ports_expert.into());
         v.set("scan_parallel",self.field_text(TF_SCAN_PARALLEL).into());
         v.set("scan_timeout",self.field_text(TF_SCAN_TIMEOUT).into());
         v.set("scan_delay",self.field_text(TF_SCAN_DELAY).into());
         v.set("slow_scan",self.slow_scan.into()); v.set("syn_scan",self.syn_scan.into()); v.set("rescan",self.rescan.into());
-        v.set("flat_graph",self.graph.flat.into()); v.set("internet_tests",self.health_external.into()); v.set("health_watch",self.health_watch.into()); v.set("health_auto",self.health_auto.into());
+        v.set("trace_map_3d",self.trace_map_3d.into());
+        v.set("geo_source",(geo::SOURCE.load(Ordering::Acquire) as i64).into()); v.set("geo_dbip_ok",geo::DBIP_OK.load(Ordering::Acquire).into()); v.set("geo_city",geo::CITY_ON.load(Ordering::Acquire).into()); v.set("home_country",wan::home_str().into());
+        v.set("flat_graph",self.graph.flat.into()); v.set("route_graph",self.graph.routes.into()); v.set("internet_tests",self.health_external.into()); v.set("health_watch",self.health_watch.into()); v.set("health_auto",self.health_auto.into());
+        let mut tools=Value::new_array();for i in [TF_SPEED,TF_SUBNET,TF_CERT,TF_CERT_CA,TF_SPEED_HOST,TF_SPEED_PORT,TF_SPEED_URL]{tools.push(self.field_text(i).into());}v.set("tool_fields",tools);
         let mut fields=Value::new_array(); for i in 0..TF_ALIAS { fields.push(self.field_text(i).into()); } v.set("fields",fields);
         v
     }
     fn restore_settings(&mut self) {
         let v=store::settings();
+        for (index,field) in [TF_SPEED,TF_SUBNET,TF_CERT,TF_CERT_CA,TF_SPEED_HOST,TF_SPEED_PORT,TF_SPEED_URL].iter().enumerate(){if let Some(text)=v["tool_fields"][index].as_str(){if !text.is_empty(){self.set_field(*field,&text.chars().take(512).collect::<String>());}}}
         let num=|key:&str,default:usize,max:usize|v[key].as_u64().map(|n|(n as usize).min(max)).unwrap_or(default);
-        self.page=num("page",6,7); self.ports_mode=num("ports_mode",0,2) as u8;
+        util::PING_FAMILY.store(num("ping_family",0,2) as u32,Ordering::Release);
+        util::VIEW_FAMILY.store(num("view_family",0,2)as u32,Ordering::Release);
+        util::PORT_FAMILY.store(num("port_family",0,2) as u32,Ordering::Release);
+        self.page=num("page",6,PAGES.len()-1); self.ports_mode=num("ports_mode",0,2) as u8;
         self.ports_proto=num("ports_proto",0,2) as u8; self.ports_tab=num("ports_tab",0,2) as u8;
         self.slow_scan=v["slow_scan"].as_bool().unwrap_or(false); self.syn_scan=v["syn_scan"].as_bool().unwrap_or(false); self.rescan=v["rescan"].as_bool().unwrap_or(false);
         if let Some(text)=v["scan_delay"].as_str() { self.set_field(TF_SCAN_DELAY,&text.chars().take(8).collect::<String>()); }
@@ -297,6 +382,13 @@ impl App {
             if let Some(text)=v[key].as_str() { self.set_field(i,&text.chars().take(5).collect::<String>()); }
         }
         self.graph.flat=v["flat_graph"].as_bool().unwrap_or(false);
+        self.graph.routes=v["route_graph"].as_bool().unwrap_or(false);
+        self.trace_map_3d=v["trace_map_3d"].as_bool().unwrap_or(true);
+        let ok=v["geo_dbip_ok"].as_bool().unwrap_or(false);
+        geo::DBIP_OK.store(ok,Ordering::Release);
+        geo::CITY_ON.store(ok && v["geo_city"].as_bool().unwrap_or(false),Ordering::Release);
+        geo::SOURCE.store(if ok && num("geo_source",0,1)==1 {geo::SRC_DBIP}else{geo::SRC_RIR},Ordering::Release);
+        wan::set_home(v["home_country"].as_str().unwrap_or(""));
         self.health_external=v["internet_tests"].as_bool().unwrap_or(false);
         self.health_watch=v["health_watch"].as_bool().unwrap_or(false); self.health_auto=v["health_auto"].as_bool().unwrap_or(true);
         if let Some(fields)=v["fields"].as_array() {
@@ -332,7 +424,8 @@ impl App {
         if now.wrapping_sub(self.net_sig_at)>=2000 {
             self.net_sig_at=now;
             let c=util::net_cfg();
-            let sig=(c.ip,c.gw,c.link);
+            let c6=util::net_cfg6();
+            let sig=(c.ip,c.gw,c.link,c6.global,c6.gateway);
             let changed=self.net_sig.map(|old|old!=sig).unwrap_or(false);
             self.net_sig=Some(sig);
             if changed && self.health_auto && idle && c.link {
@@ -400,13 +493,24 @@ impl App {
         self.ui.scrolls.clear();
         self.tf_want = [None; TF_COUNT];
         self.graph.rect = None;
+        self.radar.forget_rect();
+        self.map_view.rect = None;
 
         let t = self.ui.t;
         self.bg.ensure(w, h);
         self.bg.draw(&mut self.ui.fb, t, dt);
         self.draw_nav(h);
 
-        let area = Rect::new(NAV_W + 26, 22, w - NAV_W - 50, h - 44);
+        let viewport = Rect::new(NAV_W + 26, 22, w - NAV_W - 50, h - 44);
+        let mut area=viewport;
+        let page_hits=self.ui.hits.len();let page_texts=self.ui.fb.texts.len();
+        if (8..=10).contains(&self.page) {
+            let extent=if self.page==8 {1100}else{820};
+            let scroll=&mut self.tool_scroll[self.page-8];
+            *scroll=(*scroll).min((extent-viewport.h).max(0)as usize);
+            area.y-=*scroll as i32;area.h=extent.max(viewport.h);area.w-=12;
+            self.ui.fb.set_clip(viewport.x,viewport.y,viewport.w,viewport.h);
+        }
         match self.page {
             0 => page_sonar::draw(self, area),
             1 => page_ports::draw(self, area),
@@ -415,11 +519,27 @@ impl App {
             4 => page_diag::draw_dns(self, area),
             5 => page_net::draw(self, area),
             6 => page_health::draw(self, area),
+            8 => page_drives::draw(self, area),
+            9 => tools_worker::draw_speed(self, area),
+            10 => tools_worker::draw_tools(self, area),
+            11 => page_security::draw(self, area),
             _ => page_device::draw(self, area),
+        }
+        if (8..=10).contains(&self.page) {
+            let hits=self.ui.hits.split_off(page_hits);
+            for (r,a) in hits {if r.y>=viewport.y&&r.bottom()<=viewport.bottom(){self.ui.hits.push((r,a));}}
+            let texts=self.ui.fb.texts.split_off(page_texts);
+            for t in texts {if t.y>=viewport.y&&t.y+t.size as i32+4<=viewport.bottom(){self.ui.fb.texts.push(t);}}
+            for r in &mut self.tf_want {if let Some(rect)=r{if rect.y<viewport.y||rect.bottom()>viewport.bottom(){*r=None;}}}
+            self.ui.scrolls.push((viewport,230+(self.page-8)as u8));
+            self.ui.fb.reset_clip();
+            let extent=if self.page==8{1100}else{820};
+            ui::scrollbar(&mut self.ui.fb,Rect::new(viewport.right()-6,viewport.y,5,viewport.h),extent as usize,viewport.h as usize,self.tool_scroll[self.page-8]);
         }
         if self.editor.is_some() { self.draw_editor(w,h); }
         if self.ports_settings || self.port_detail.is_some() || self.ssh_target.is_some() || self.hist_detail.is_some() { page_ports::draw_modal(self,w,h); }
         if self.act_view.is_some() { page_activity::draw_modal(self,w,h); }
+        if self.trace_settings { page_diag::draw_geo_modal(self,w,h); }
         self.draw_toast(w, h);
 
         // Present: pixels first, then queued text on top.
@@ -447,8 +567,9 @@ impl App {
 
         // Items.
         let mut y = 120;
+        let nav_step = ((h - 145) / PAGES.len() as i32).clamp(30,58);
         for (i, (title, sub)) in PAGES.iter().enumerate() {
-            let r = Rect::new(14, y, NAV_W - 28, 52);
+            let r = Rect::new(14, y, NAV_W - 28, nav_step - 4);
             let active = self.page == i;
             let hov = self.ui.hovered(&r);
             let fb = &mut self.ui.fb;
@@ -464,9 +585,9 @@ impl App {
             if active {
                 fb.glow(r.x as f32 + 30.0, r.y as f32 + 26.0, 22.0, ui::CYAN, 0.35);
             }
-            ui::nav_icon(fb, i, r.x as f32 + 30.0, r.y as f32 + 26.0, ic, t);
+            ui::nav_icon(fb, i, r.x as f32 + 30.0, r.y as f32 + r.h as f32/2.0, ic, t);
             fb.text(r.x + 54, r.y + 9, 14, FONT_BOLD, if active { ui::TEXT } else { ui::TEXT_DIM }, title);
-            fb.text(r.x + 54, r.y + 29, 11, FONT_REG, if active { ui::CYAN } else { ui::TEXT_FAINT }, sub);
+            if nav_step >= 48 { fb.text(r.x + 54, r.y + 29, 11, FONT_REG, if active { ui::CYAN } else { ui::TEXT_FAINT }, sub); }
             // Live activity dot per tool.
             let busy = match i {
                 0 => scan::RUN.load(core::sync::atomic::Ordering::Relaxed),
@@ -484,7 +605,7 @@ impl App {
                 fb.disc(r.right() as f32 - 16.0, r.y as f32 + 26.0, 3.0, ui::GREEN, 255);
             }
             self.ui.hit(r, Act::Nav(i));
-            y += 58;
+            y += nav_step;
         }
 
         // Status card at the bottom.
@@ -498,7 +619,8 @@ impl App {
             let fb = &mut self.ui.fb;
             fb.rrect(r.x, r.y, r.w, r.h, 12, ui::PANEL, 200);
             fb.rrect_stroke(r.x, r.y, r.w, r.h, 12, 1, ui::CYAN, 50);
-            let link = cfg.link && cfg.ip != [0; 4];
+            let cfg6=util::net_cfg6();
+            let link = cfg.link && (cfg.ip != [0;4] || cfg6.global != [0;16] || cfg6.link_local != [0;16]);
             let col = if link { ui::GREEN } else { ui::RED };
             let p = 0.5 + 0.5 * gfx::sin(t * 3.0);
             fb.glow(r.x as f32 + 20.0, r.y as f32 + 22.0, 10.0, col, 0.3 + 0.4 * p);
@@ -544,32 +666,40 @@ impl App {
             self.click(x, y);
         } else if self.page == 1 && self.ports_tab == 1 {
             self.graph.mouse_down(x, y);
+        } else if self.page == 0 {
+            self.radar.mouse_down(x, y);
+        } else if self.page == 3 {
+            self.map_view.mouse_down(x, y);
         }
     }
 
-    fn show_graph_port(&mut self,ip:[u8;4],port:u16,proto:ports::Proto) {
+    fn show_graph_port(&mut self,ip:core::net::IpAddr,port:u16,proto:ports::Proto) {
         let result={ let st=netscan::ST.lock(); st.hosts.iter().find(|h|h.ip==ip)
             .and_then(|h|h.ports.iter().find(|p|p.port==port && p.proto==proto)).cloned() };
-        if let Some(result)=result { self.port_detail=Some((ip,result)); self.detail_scroll=0; }
+        if let Some(result)=result { self.port_detail=Some((ip.into(),result)); self.detail_scroll=0; }
     }
 
-    fn open_port_service(&mut self,ip:[u8;4],port:u16,service:&str) {
-        if service.eq_ignore_ascii_case("SSH") || port==22 {
+    fn open_port_service(&mut self,ip:impl Into<core::net::IpAddr>,port:u16,service:&str) {
+        let ip = ip.into();
+        if ip.is_ipv4() && (service.eq_ignore_ascii_case("SSH") || port==22) {
             self.ssh_target=Some((ip,port)); self.set_field(TF_SSH_USER,"");
         } else { self.toast(&ports::open_service(ip,port,service)); }
     }
 
     fn mouse_up(&mut self, x: i32, y: i32) {
+        self.radar.mouse_up();
+        self.map_view.mouse_up();
         let Some(node) = self.graph.mouse_up(x, y) else { return };
         match node {
             graph::Node::Host(ip) => {
                 self.graph.selected = if self.graph.selected == Some(ip) { None } else { Some(ip) };
+                self.graph.reveal = true;
             }
             graph::Node::Port(ip, port, ports::Proto::Tcp) => {
                 self.show_graph_port(ip,port,ports::Proto::Tcp);
             }
             graph::Node::Port(ip,port,proto) => self.show_graph_port(ip,port,proto),
-            graph::Node::Net(_) => {
+            graph::Node::Net(_) | graph::Node::Branch(_) => {
                 self.graph.wheel(1, x, y);
                 self.graph.wheel(1, x, y);
             }
@@ -596,6 +726,57 @@ impl App {
 
     pub fn perform(&mut self, act: Act, double: bool) {
         match act {
+            Act::SecurityWatch => security::toggle_watch(),
+            Act::SecurityOwn => security::toggle_owned(),
+            Act::SecurityAccept(index) => {let reason=self.field_text(TF_SECURITY_REASON);if !security::accept(index,&reason){self.toast("Bitte eine Begründung eingeben");}}
+            Act::SecuritySave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-sicherheit.txt"){if anyos_std::fs::write_bytes(&path,page_security::report().as_bytes()).is_err(){self.toast("Bericht konnte nicht gespeichert werden");}}}
+            Act::SecurityPage(d) => page_security::step(d),
+            Act::SecurityCopy => {anyui::clipboard_set(&page_security::report());self.toast("Geschwärzter Sicherheitsbericht kopiert");}
+            Act::DriveMounted(index) => page_drives::mounted(self,index),
+            Act::DriveForget(index) => page_drives::forget(self,index),
+            Act::DriveView(view) => page_drives::view(self,view),
+            Act::DriveSharePage(delta) => page_drives::share_page(self,delta),
+            Act::DriveServer(index) => page_drives::server(self,index),
+            Act::DriveScan => page_drives::scan(self),
+            Act::DriveScanStop => page_drives::scan_stop(self),
+            Act::DriveDiscover => page_drives::discover(self),
+            Act::DriveShare(index) => page_drives::share(self,index),
+            Act::DriveRefresh => page_drives::refresh(self),
+            Act::DriveChoosePath => {
+                if let Some(path) = anyui::FileDialog::open_folder() {
+                    self.tf[TF_DRIVE_MOUNT].set_text(&path);
+                }
+            }
+            Act::SpeedChoosePath => {
+                if let Some(path) = anyui::FileDialog::open_folder() {
+                    self.set_field(TF_SPEED, &path);
+                }
+            }
+            Act::CertChoosePath => {
+                if let Some(path) = anyui::FileDialog::open_file() {
+                    self.set_field(TF_CERT_CA, &path);
+                }
+            }
+            Act::DriveOpen => page_drives::open(self),
+            Act::DriveSaved(index) => page_drives::saved(self,index),
+            Act::DriveSavedPage(delta) => page_drives::saved_page(self,delta),
+            Act::DriveAuto => page_drives::toggle_auto(self),
+            Act::DriveRemember => page_drives::toggle_remember(self),
+            Act::DriveMount => page_drives::mount(self),
+            Act::DriveUnmount => page_drives::unmount(self),
+            Act::SpeedStart => { let path=self.field_text(TF_SPEED); if let Err(e)=speed::start(&mut self.extra_pool,&path) {self.toast(e);} }
+            Act::SpeedConsent => self.speed_consent = !self.speed_consent,
+            Act::SpeedHttp => {let url=self.field_text(TF_SPEED_URL);if !self.speed_consent {self.toast("Zuerst dem Testendpunkt zustimmen");} else if let Err(e)=speed::http_start(&mut self.extra_pool,&url){self.toast(e);}}
+            Act::SpeedPeerClient | Act::SpeedPeerServer => {let host=self.field_text(TF_SPEED_HOST);let port=self.field_text(TF_SPEED_PORT).parse::<u16>().unwrap_or(0);if let Err(e)=speed::peer_start(&mut self.extra_pool,&host,port,act==Act::SpeedPeerServer){self.toast(e);}}
+            Act::SpeedStop => speed::cancel(),
+            Act::ReportPrivate => self.report_private = !self.report_private,
+            Act::ReportCopy => {anyui::clipboard_set(&tools_report::build(self.report_private,false));self.toast("Diagnosebericht kopiert");}
+            Act::ReportSave => {if let Some(path)=anyui::FileDialog::save_file("anysonar-diagnose.html"){let extension=path.to_ascii_lowercase();let html=extension.ends_with(".html")||extension.ends_with(".htm");if anyos_std::fs::write_bytes(&path,tools_report::build(self.report_private,html).as_bytes()).is_err(){self.toast("Bericht konnte nicht gespeichert werden");}}}
+            Act::ToolsCopy => {anyui::clipboard_set(&tools_worker::report());self.toast("Werkzeug-Ergebnis kopiert (enthält Zielinformationen)");}
+            Act::DomainConsent => {tools_worker::PUBLIC.fetch_xor(true,Ordering::AcqRel);}
+            Act::DomainStart => {let host=self.field_text(TF_CERT);let consent=tools_worker::PUBLIC.load(Ordering::Acquire);if let Err(e)=tools_worker::domain_start(&mut self.extra_pool,&host,consent){self.toast(e);}}
+            Act::SubnetProbe => {let input=self.field_text(TF_SUBNET);if let Err(e)=tools_worker::subnet_probe(&mut self.extra_pool,&input){self.toast(e);}}
+            Act::CertStart => {let host=self.field_text(TF_CERT); let ca=self.field_text(TF_CERT_CA); if let Err(e)=tools_worker::start(&mut self.extra_pool,&host,&ca) {self.toast(e);} }
             Act::Nav(p) => self.goto(p),
             Act::ScanStart => {
                 if scan::start(&mut self.scan_pool) {
@@ -646,6 +827,13 @@ impl App {
                 }
             }
             Act::EditCancel => self.editor=None,
+            Act::DeviceAddress(ip,index)=>{
+                let target={let st=scan::ST.lock();st.devices.iter().find(|d|d.ip==ip).and_then(|d|d.addresses.get(index)).map(|a|a.target.clone())};
+                if let Some(target)=target{
+                    if let Err(e)=util::validate_target(&target){self.toast(&e);}
+                    else{let mut st=scan::ST.lock();if let Some(d)=st.devices.iter_mut().find(|d|d.ip==ip){d.ip=target.ip;d.address_choice=true;d.ports.clear();d.fingerprinted=false;self.selected=Some(target.ip);}}
+                }
+            }
             Act::DeviceTrust(ip) => { scan::trust(ip); self.toast("Gerät als bekannt markiert"); }
             Act::DeviceWake(ip) => {
                 match wake::start(&mut self.wake_pool,ip) {
@@ -653,16 +841,21 @@ impl App {
                     Ok(())=>{ self.wake_was_running=true; self.toast("Wake-on-LAN gestartet – warte auf Antwort"); }
                 }
             }
+            Act::Family(ping) => {
+                let value=if ping{&util::PING_FAMILY}else{&util::PORT_FAMILY};
+                value.store((value.load(Ordering::Acquire)+1)%3,Ordering::Release);
+            }
             Act::WakeStop => wake::stop(),
             Act::SelectDevice(ip) => {
                 self.selected = Some(ip);
+                self.dev_reveal = util::now_ms().wrapping_add(2500);
                 if double {
                     self.perform(Act::DeviceTool(ip, 1), false);
                 }
             }
             Act::DeviceOpen(ip) => { self.selected = Some(ip); self.mon_scroll = 0; self.goto(7); }
             Act::DeviceTool(ip, tool) => {
-                let s = util::ip_str(&ip);
+                let s = util::target_for_ip(ip).display();
                 match tool {
                     1 => {
                         self.set_field(TF_PORTS_TARGET, &s);
@@ -675,6 +868,11 @@ impl App {
                         self.goto(2);
                         diag::ping_stop();
                         self.pending = Some((Act::PingStart, util::now_ms()));
+                    }
+                    4 => {
+                        self.set_field(TF_DNS, &util::ip_str(&ip));
+                        self.goto(4);
+                        self.pending = Some((Act::DnsRun, util::now_ms()));
                     }
                     _ => {
                         self.set_field(TF_TRACE, &s);
@@ -697,11 +895,7 @@ impl App {
                 page_device::J_PORTS => self.perform(Act::DeviceTool(ip, 1), false),
                 page_device::J_PING => self.perform(Act::DeviceTool(ip, 2), false),
                 page_device::J_TRACE => self.perform(Act::DeviceTool(ip, 3), false),
-                page_device::J_DNS => {
-                    self.set_field(TF_DNS, &util::ip_str(&ip));
-                    self.goto(4);
-                    self.pending = Some((Act::DnsRun, util::now_ms()));
-                }
+                page_device::J_DNS => self.perform(Act::DeviceTool(ip, 4), false),
                 _ => {
                     self.selected = Some(ip);
                     self.goto(0);
@@ -709,6 +903,31 @@ impl App {
                 }
             },
             Act::PortsSettings => self.ports_settings = true,
+            Act::TraceSettings => { self.trace_settings=true; self.geo_confirm=false; }
+            Act::TraceSettingsClose => { self.trace_settings=false; self.geo_confirm=false; }
+            Act::TraceMap(on) => { if self.trace_map_3d != on { self.map_view.reset_view(); } self.trace_map_3d=on; }
+            Act::GeoSource(src) => {
+                if src==geo::SRC_DBIP && !geo::DBIP_OK.load(Ordering::Acquire) { self.geo_confirm=true; }
+                else { geo::SOURCE.store(src,Ordering::Release); }
+            }
+            Act::GeoAgree => {
+                geo::DBIP_OK.store(true,Ordering::Release);
+                geo::SOURCE.store(geo::SRC_DBIP,Ordering::Release);
+                self.geo_confirm=false;
+                self.toast("DB-IP Lite aktiv – Quelle wird unter der Weltkarte genannt");
+            }
+            Act::GeoCancel => { self.geo_confirm=false; if !geo::DBIP_OK.load(Ordering::Acquire) { geo::CITY_ON.store(false,Ordering::Release); } }
+            Act::GeoCity => {
+                let on=!(geo::CITY_ON.load(Ordering::Acquire) && geo::DBIP_OK.load(Ordering::Acquire));
+                geo::CITY_ON.store(on,Ordering::Release);
+                if on && !geo::DBIP_OK.load(Ordering::Acquire) { self.geo_confirm=true; }
+            }
+            Act::GeoRevoke => {
+                geo::DBIP_OK.store(false,Ordering::Release);
+                geo::CITY_ON.store(false,Ordering::Release);
+                geo::SOURCE.store(geo::SRC_RIR,Ordering::Release);
+                self.toast("Zustimmung widerrufen – Registrierungsdaten der RIRs aktiv");
+            }
             Act::PortsExpert => {
                 self.ports_expert = !self.ports_expert;
                 if !self.ports_expert { self.ports_mode=0; self.multi_mode=0; }
@@ -760,7 +979,7 @@ impl App {
             }
             Act::SshConnect => {
                 if let Some((ip,port))=self.ssh_target {
-                    if let Some(cmd)=port_rules::ssh_command(&util::ip_str(&ip),port,&self.field_text(TF_SSH_USER)) {
+                    if let Some(cmd)=port_rules::ssh_command(&format!("{}", ip),port,&self.field_text(TF_SSH_USER)) {
                         anyui::clipboard_set(&cmd);
                         let tid=anyos_std::process::launch_app("/Applications/Terminal.app", &anyos_std::format!("Terminal --run {}",cmd));
                         self.toast(if tid==u32::MAX {"Terminal konnte nicht gestartet werden"}else{"SSH im Terminal gestartet"});
@@ -781,6 +1000,11 @@ impl App {
             Act::MultiSelect(ip) => {
                 self.graph.selected = if self.graph.selected == Some(ip) { None } else { Some(ip) };
             }
+            Act::GraphFamily=>{util::VIEW_FAMILY.store((util::VIEW_FAMILY.load(Ordering::Acquire)+1)%3,Ordering::Release);}
+            Act::GraphRoutes => {
+                self.graph.routes = !self.graph.routes;
+                self.graph.reset_view();
+            }
             Act::GraphView(flat) => {
                 if self.graph.flat != flat {
                     self.graph.flat = flat;
@@ -789,6 +1013,14 @@ impl App {
             }
             Act::GraphZoom(d) => self.graph.zoom_by(if d > 0 { 1.4 } else { 1.0 / 1.4 }),
             Act::GraphReset => self.graph.reset_view(),
+            Act::TraceSelect(a, b) => {
+                self.trace_sel = if self.trace_sel == Some((a, b)) { None } else { Some((a, b)) };
+                self.trace_reveal = true;
+            }
+            Act::MapReset => self.map_view.reset_view(),
+            Act::MapZoom(d) => self.map_view.zoom_by(if d > 0 { 1.4 } else { 1.0 / 1.4 }, self.trace_map_3d),
+            Act::RadarReset => self.radar.reset_view(),
+            Act::RadarZoom(d) => self.radar.zoom_by(if d > 0 { 1.4 } else { 1.0 / 1.4 }),
             Act::PortOpen(port, udp) => {
                 let result = { let st=ports::ST.lock(); st.results.iter().find(|r|r.port==port && (r.proto==ports::Proto::Udp)==udp).cloned().map(|r|(st.ip,r)) };
                 if let Some(result)=result { self.port_detail=Some(result); self.detail_scroll=0; }
@@ -816,7 +1048,7 @@ impl App {
                 let mut list: Vec<String> = text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
                     .filter(|t| !t.is_empty()).map(String::from).collect();
                 if let Some(p) = list.iter().position(|t| *t == value) { list.remove(p); }
-                else if list.len() >= diag::MAX_TARGETS { self.toast("Höchstens 4 Ziele gleichzeitig"); return; }
+                else if list.len() >= diag::MAX_TARGETS { self.toast(&format!("Höchstens {} Ziele gleichzeitig", diag::MAX_TARGETS)); return; }
                 else { list.push(value); }
                 self.set_field(TF_PING, &list.join(", "));
             }
@@ -831,6 +1063,8 @@ impl App {
             Act::TraceStart => {
                 let target = self.field_text(TF_TRACE);
                 self.trace_scroll = 0;
+                self.trace_sel = None;
+                self.map_view.reset_view();
                 match diag::trace_start(&mut self.trace_pool, &target) {
                     Ok(_) => book::record(book::K_TRACE, &target),
                     Err(e) => self.toast(&e),
@@ -840,7 +1074,9 @@ impl App {
             Act::DnsType(t) => self.dns_type = t,
             Act::DnsServer(i) => self.dns_server = i,
             Act::DnsRun => page_diag::dns_run(self),
-            Act::PublicIp => diag::public_ip_start(&mut self.pub_pool),
+            Act::PublicIp => { diag::public_ip_start(&mut self.pub_pool); wan::start(&mut self.wan_pool); }
+            Act::WanRemember => { if let Some(cc)=wan::public_ip().and_then(geo::code) { wan::set_home(&cc); self.toast("Anschlussland gemerkt"); } }
+            Act::WanForget => wan::set_home(""),
             Act::Sort(list, col) => {
                 let l = list as usize;
                 if l < ui::SORT_LISTS {
@@ -867,11 +1103,20 @@ impl App {
             self.graph.wheel(dz, mx, my);
             return;
         }
+        if self.page == 0 && self.radar.contains(mx, my) {
+            self.radar.wheel(dz);
+            return;
+        }
+        if self.page == 3 && self.map_view.contains(mx, my) {
+            self.map_view.wheel(dz, mx, my, self.trace_map_3d);
+            return;
+        }
         let Some(id) = self.ui.scrolls.iter().rev().find(|(r, _)| r.contains(mx, my)).map(|(_, id)| *id) else {
             return;
         };
+        if (230..=232).contains(&id) {let value=&mut self.tool_scroll[(id-230)as usize];if dz>0{*value=value.saturating_sub(56);}else if dz<0{*value=value.saturating_add(56);}return;}
         let target = match id {
-            0 => &mut self.dev_scroll,
+            0 => { self.dev_reveal = 0; &mut self.dev_scroll }
             1 => &mut self.port_scroll,
             2 => &mut self.trace_scroll,
             3 => &mut self.dns_scroll,
@@ -894,6 +1139,9 @@ impl App {
             TF_ALIAS => self.perform(Act::EditSave,false),
             TF_SSH_USER => self.perform(Act::SshConnect, false),
             TF_SCAN_PARALLEL | TF_SCAN_TIMEOUT | TF_SCAN_DELAY => {},
+            TF_DRIVE_SEARCH => self.perform(Act::DriveScan, false),
+            TF_DRIVE_SOURCE => self.perform(Act::DriveDiscover, false),
+            TF_DRIVE_MOUNT | TF_DRIVE_USER | TF_DRIVE_PASSWORD => self.perform(Act::DriveMount, false),
             TF_MULTI => self.perform(Act::MultiStart, false),
             TF_PORTS_RANGE if self.ports_tab == 1 => self.perform(Act::MultiStart, false),
             TF_PORTS_TARGET | TF_PORTS_RANGE => self.perform(Act::PortsStart, false),
@@ -924,11 +1172,27 @@ fn read_import(path:&str)->Result<Vec<u8>,&'static str>{
 }
 
 fn main() {
+    let mut raw=[0u8;512];let raw_args=anyos_std::process::args(&mut raw);
+    let args=anyos_std::args::tokenize(raw_args);
+    if let Some(i)=args.iter().position(|a|a=="--tools-selftest") {
+        if let (Some(endpoint),Some(ca))=(args.get(i+1),args.get(i+2)){tools_worker::acceptance(endpoint,ca);}return;
+    }
+    if args.iter().any(|a|a=="--nas-auto-launch-setup") {page_drives::acceptance_auto_launch_setup();return;}
+    if args.iter().any(|a|a=="--nas-auto-setup") {page_drives::acceptance_auto_setup();return;}
+    if args.iter().any(|a|a=="--nas-auto-verify") {page_drives::acceptance_auto_verify();return;}
+    if args.iter().any(|a|a=="--nas-auth-selftest") {page_drives::acceptance_auth();return;}
+    if let Some(i)=args.iter().position(|a|a=="--network-block-selftest"){if let Some(source)=args.get(i+1){page_drives::block_selftest(source);}return;}
+    if args.iter().any(|a|a=="--protocol-discovery-selftest") {page_drives::protocol_selftest();return;}
+    if args.iter().any(|a|a=="--drive-discovery-selftest") {page_drives::discovery_selftest();return;}
+    if args.iter().any(|a|a=="--nas-selftest") {page_drives::acceptance();return;}
+    if let Some(i)=args.iter().position(|a|a=="--speed-selftest") {if let Some(endpoint)=args.get(i+1){speed::acceptance(endpoint);}return;}
+    if args.iter().any(|a|a=="--reconnect") {page_drives::reconnect_saved();return;}
     if !anyui::init() {
         return;
     }
     gfx::init_math();
     store::init();
+    security::init();
     port_history::init();
     devdata::init();
 
@@ -936,6 +1200,7 @@ fn main() {
     let w = 1280u32.min(sw.saturating_sub(40)).max(900);
     let h = 820u32.min(sh.saturating_sub(80)).max(600);
     let win = anyui::Window::new("anySonar", -1, -1, w, h);
+    win.set_min_size(900, 600);
     win.set_color(0xFF02_0814);
 
     let canvas = anyui::Canvas::new(w, h);
@@ -953,6 +1218,7 @@ fn main() {
         "Eigener Gerätename (leer = automatisch)",
         "", "", "",
         "z. B. 500ms, 5s, 2min",
+        "//server/freigabe", "/mnt/nas", "/mnt/nas", "192.168.1.42/24", "example.org", "Benutzer", "Passwort", "Begründung", "LAN-Gegenstelle", "5201", "http://server/test", "CA-Datei (PEM/DER, leer = System)", "IP-Bereich oder mehrere Server",
     ];
     let mut tf = Vec::new();
     for (i, ph) in placeholders.iter().enumerate() {
@@ -968,6 +1234,10 @@ fn main() {
         f.on_submit(move |_| app().submit(idx));
         tf.push(f);
     }
+    tf[TF_DRIVE_PASSWORD].set_password_mode(true);
+    let cfg=util::net_cfg();
+    tf[TF_SUBNET].set_text(&format!("{}/{}",util::ip_str(&cfg.ip),util::prefix_len(&cfg.mask)));
+    tf[TF_SPEED_PORT].set_text("5201");
     tf[TF_SCAN_PARALLEL].set_text("32");
     tf[TF_SCAN_TIMEOUT].set_text("1200");
     tf[TF_PORTS_RANGE].set_text("1-1024");
@@ -976,6 +1246,7 @@ fn main() {
     tf[TF_PING].set_text("1.1.1.1");
     tf[TF_TRACE].set_text("1.1.1.1");
     tf[TF_MULTI].set_text(&util::own_subnet());
+    tf[TF_DRIVE_SEARCH].set_text(&util::own_subnet());
     let gw = util::net_cfg().gw;
     if gw != [0; 4] {
         tf[TF_PORTS_TARGET].set_text(&util::ip_str(&gw));
@@ -1007,7 +1278,7 @@ fn main() {
             tf_want: [None; TF_COUNT],
             tf_applied: [Some(Rect::new(-1, -1, 0, 0)); TF_COUNT],
             selected: None,
-            dev_scroll: 0,
+            dev_scroll: 0, dev_hover: None, dev_reveal: 0,
             ports_mode: 0,
             ports_expert:false, ports_settings:false, port_detail:None, detail_scroll:0, ssh_target:None,
             ports_proto: 0,
@@ -1020,12 +1291,18 @@ fn main() {
             ping_interval: 1000,
             ping_window: 60_000,
             ping_sel: 1,
-            trace_scroll: 0,
+            trace_scroll: 0, trace_sel: None, trace_hover: None, trace_reveal: false,
+            trace_map_3d: true, map_view: worldmap::MapView::new(), geo_pool: util::Pool::new(), wan_pool: util::Pool::new(), trace_settings: false, geo_confirm: false,
             dns_type: dns::T_A,
             dns_server: 0,
             dns_scroll: 0,
             sorts: [ui::Sort::NONE; ui::SORT_LISTS],
             net: page_net::NetPage::new(),
+            drives: page_drives::DrivePage::new(),
+            speed_consent: false,
+            report_private: false,
+            tool_scroll: [0;3],
+            extra_pool: util::Pool::new(),
             toast: None,
             last_click: (0, Act::Noop),
             pending: None,
@@ -1038,6 +1315,8 @@ fn main() {
 
     let a = app();
     a.restore_settings();
+    if let Some(i)=args.iter().position(|s|s=="--page") {if let Some(page)=args.get(i+1).and_then(|s|s.parse::<usize>().ok()).filter(|p|*p<PAGES.len()){a.goto(page);}}
+
     let error=store::error(); if !error.is_empty() { a.toast(&error); }
     let error=port_history::error(); if !error.is_empty() { a.toast(&error); }
     a.canvas.on_mouse_down(|x, y, b| {
@@ -1051,6 +1330,9 @@ fn main() {
         a.ui.mx = x;
         a.ui.my = y;
         a.graph.mouse_move(x, y);
+        a.radar.mouse_move(x, y);
+        let three_d = a.trace_map_3d;
+        a.map_view.mouse_move(x, y, three_d);
     });
     a.canvas.on_wheel(|dz| app().wheel(dz));
     a.win.on_close(|_| {

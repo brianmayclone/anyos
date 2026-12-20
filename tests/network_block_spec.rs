@@ -1,0 +1,6 @@
+#[path="../kernel/src/drivers/storage/network_spec.rs"]mod spec;
+#[test]fn defaults(){let s=spec::parse("iscsi://10.0.0.1/iqn.2026-01.org.anyos:test",false).unwrap();assert_eq!((s.port,s.unit,s.fs,s.part),(3260,0,None,None));let s=spec::parse("nvme+tcp://10.0.0.1:4421/nqn.test?nsid=4&fs=exfat&part=2",true).unwrap();assert_eq!((s.port,s.unit,s.fs,s.part),(4421,4,Some(0),Some(2)));}
+#[test]fn rejects_ambiguous(){for url in ["iscsi://u:p@10.0.0.1/iqn.test","iscsi://10.0.0.1:0/iqn.test","iscsi://10.0.0.1/iqn.test?lun=0&lun=1","iscsi://10.0.0.1/iqn.test?fs=unknown","iscsi://10.0.0.1/iqn.test?password=x","iscsi://256.0.0.1/iqn.test","iscsi://10.0.0.1/iqn.test?part=256","iscsi://10.0.0.1/iqn.test?lun=256"]{assert!(spec::parse(url,false).is_none(),"{url}");}}
+#[test]fn namespaces(){assert!(spec::parse("nvme+tcp://10.0.0.1/nqn.test?nsid=0",true).is_none());assert!(spec::parse("nvme+tcp://10.0.0.1/nqn.test?nsid=4294967296",true).is_none());assert!(spec::parse("iscsi://10.0.0.1/iqn.test",true).is_none());}
+
+#[test]fn complete_transfer_bounds(){assert!(spec::transfer_fits(16,8,8,4096));assert!(!spec::transfer_fits(16,8,9,4608));assert!(!spec::transfer_fits(16,15,2,1024));assert!(!spec::transfer_fits(u64::MAX,u64::MAX,1,512));assert!(!spec::transfer_fits(16,0,1,511));assert!(spec::transfer_fits(16,16,0,0));}

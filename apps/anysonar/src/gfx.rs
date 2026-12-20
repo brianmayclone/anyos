@@ -578,6 +578,20 @@ impl Fb {
 
     // ── Composite ───────────────────────────────────────────────────────────
 
+    /// Blend a packed RGB image (`w*h*3` bytes) with alpha `a` at (x, y).
+    pub fn blit_rgb(&mut self, x: i32, y: i32, w: i32, h: i32, rgb_px: &[u8], a: u32) {
+        if rgb_px.len() < (w * h * 3) as usize {
+            return;
+        }
+        for yy in 0..h {
+            for xx in 0..w {
+                let i = ((yy * w + xx) * 3) as usize;
+                let c = rgb(rgb_px[i] as u32, rgb_px[i + 1] as u32, rgb_px[i + 2] as u32);
+                self.blend_px(x + xx, y + yy, c, a);
+            }
+        }
+    }
+
     /// Copy a same-sized layer into this framebuffer.
     pub fn copy_from(&mut self, src: &[u32]) {
         if src.len() == self.px.len() {

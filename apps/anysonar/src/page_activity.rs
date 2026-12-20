@@ -4,7 +4,7 @@ use crate::activity::{self, Entry};
 use crate::gfx::{FONT_BOLD, FONT_MONO, FONT_REG};
 use crate::page_ports::wrapped;
 use crate::ui::{self, Act, BtnStyle, Rect};
-use crate::{store, util, App};
+use crate::{geo, store, util, App};
 use anyos_std::{format, String};
 
 const ROW_H: i32 = 50;
@@ -53,7 +53,7 @@ pub fn clear(app: &mut App) {
 }
 
 fn report(e: &Entry) -> String {
-    format!("{}\n{}\n{}\n\n{}", e.at, if e.target.is_empty() { "–" } else { e.target.as_str() }, e.summary, e.detail)
+    format!("{}\nNetz bei Abschluss {}\n{}\n{}\n\n{}", e.at, if e.network.is_empty(){"unbekannt (alter Eintrag)"}else{e.network.as_str()}, if e.target.is_empty() { "–" } else { e.target.as_str() }, e.summary, e.detail)
 }
 
 pub fn draw_modal(app: &mut App, w: i32, h: i32) {
@@ -67,6 +67,7 @@ pub fn draw_modal(app: &mut App, w: i32, h: i32) {
     let mw = 700.min(w - 40);
     let mh = 520.min(h - 40);
     let r = Rect::new((w - mw) / 2, (h - mh) / 2, mw, mh);
+    geo::ensure(&mut app.geo_pool);
     let title = format!("VERLAUF · {}", activity::kind_label(kind).to_uppercase());
     let c = ui::card_opaque(&mut app.ui, r, &title);
     let list = store::activity_list(kind);
@@ -96,7 +97,14 @@ pub fn draw_modal(app: &mut App, w: i32, h: i32) {
             fb.rrect(rr.x, rr.y, rr.w, rr.h, 9, if hov { ui::PANEL_HI } else { ui::PANEL }, if hov { 220 } else { 140 });
             fb.text(rr.x + 12, y + 8, 13, FONT_BOLD, ui::TEXT, &e.at);
             let tx = rr.x + 150;
-            fb.text_fit(tx, y + 8, 13, FONT_BOLD, ui::TEAL, if e.target.is_empty() { "–" } else { &e.target }, rr.right() - tx - 12);
+            // Address targets carry their country at the end of the row.
+            let ip = crate::address::Target::parse(e.target.trim()).ok().map(|t| t.ip);
+            let tag = ip.map(|ip| geo::tag_width(ip, true).min(160)).unwrap_or(0);
+            let room = rr.right() - tx - 12 - if tag > 0 { tag + 12 } else { 0 };
+            fb.text_fit(tx, y + 8, 13, FONT_BOLD, ui::TEAL, if e.target.is_empty() { "–" } else { &e.target }, room);
+            if let (Some(ip), true) = (ip, tag > 0) {
+                geo::draw_tag(fb, rr.right() - 12 - tag, y + 9, ip, true, tag);
+            }
             fb.text_fit(rr.x + 12, y + 28, 12, FONT_REG, ui::TEXT_DIM, &e.summary, rr.w - 24);
             app.ui.hit(rr, Act::ActSelect(vi));
         }

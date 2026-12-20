@@ -3,10 +3,13 @@
 //! are made: an open port marks the log "urgent" and the UI timer writes it
 //! to disk within a frame or two, so even a port that was open for a few
 //! seconds survives a crash or an aborted scan.
-use crate::port_log::{self, Event, HostLog, Log, PortLog, PortSet, State};
-use crate::util::{self, Lock};
+use crate::port_log::{self, Event, PortLog, PortSet, State};
+use crate::util::Lock;
 use anyos_std::{format, json::Value, String, Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
+
+type Log = port_log::Log<crate::address::PortAddress>;
+type HostLog = port_log::HostLog<crate::address::PortAddress>;
 
 static LOG: Lock<Log> = Lock::new(Log::new());
 static PATH: Lock<String> = Lock::new(String::new());
@@ -46,7 +49,7 @@ pub fn init() {
         anyos_std::fs::close(fd);
         let parsed = core::str::from_utf8(&bytes).ok().and_then(|s| Value::parse(s).ok());
         match parsed {
-            Some(v) if bytes.len() <= MAX_BYTES && v["version"].as_i64() == Some(1) => {
+            Some(v) if bytes.len() <= MAX_BYTES && matches!(v["version"].as_i64(), Some(1 | 2 | 3)) => {
                 *LOG.lock() = from_json(&v);
             }
             _ => {
@@ -69,13 +72,16 @@ pub fn urgent() -> bool {
     URGENT.load(Ordering::Acquire)
 }
 
-pub fn begin_scan(ip: [u8; 4]) {
+pub fn begin_scan(ip: impl Into<core::net::IpAddr>) {
+    let ip = address_key(ip.into());
     LOG.lock().begin_scan(ip, &now());
     DIRTY.store(true, Ordering::Release);
 }
 
 /// Record one probe. Open ports are flagged for immediate saving.
-pub fn record(ip: [u8; 4], port: u16, udp: bool, state: State, service: &str, banner: &str) {
+pub fn record(ip: impl Into<core::net::IpAddr>, port: u16, udp: bool, state: State, service: &str, banner: &str) {
+    let ip = address_key(ip.into());
+    crate::security::port(ip,port,udp,state,service);
     let stamp = now();
     let important = LOG.lock().record(ip, port, udp, state, &stamp, service, banner);
     DIRTY.store(true, Ordering::Release);
@@ -84,22 +90,27 @@ pub fn record(ip: [u8; 4], port: u16, udp: bool, state: State, service: &str, ba
     }
 }
 
-pub fn set_info(ip: [u8; 4], port: u16, udp: bool, service: &str, banner: &str) {
+pub fn set_info(ip: impl Into<core::net::IpAddr>, port: u16, udp: bool, service: &str, banner: &str) {
+    let ip = address_key(ip.into());
     LOG.lock().set_info(ip, port, udp, service, banner);
+    crate::security::port(ip,port,udp,State::Open,service);
     DIRTY.store(true, Ordering::Release);
 }
 
-pub fn checked(ip: [u8; 4], port: u16, udp: bool) -> bool {
+pub fn checked(ip: impl Into<core::net::IpAddr>, port: u16, udp: bool) -> bool {
+    let ip = address_key(ip.into());
     LOG.lock().checked(ip, port, udp)
 }
 
 /// Ports not probed yet on this host.
-pub fn unchecked(ip: [u8; 4], ports: &[u16], udp: bool) -> Vec<u16> {
+pub fn unchecked(ip: impl Into<core::net::IpAddr>, ports: &[u16], udp: bool) -> Vec<u16> {
+    let ip = address_key(ip.into());
     LOG.lock().unchecked(ip, ports, udp)
 }
 
 /// Log of one host only (cheap alternative to `snapshot` for per-frame use).
-pub fn host(ip: [u8; 4]) -> Option<HostLog> {
+pub fn host(ip: impl Into<core::net::IpAddr>) -> Option<HostLog> {
+    let ip = address_key(ip.into());
     LOG.lock().host(ip).cloned()
 }
 
@@ -145,7 +156,7 @@ pub fn to_json(log: &Log) -> Value {
     let mut hosts = Value::new_array();
     for h in &log.hosts {
         let mut o = Value::new_object();
-        o.set("ip", util::ip_str(&h.ip).into());
+        o.set("ip", util_key(h.ip).into());
         o.set("first_scan", h.first_scan.clone().into());
         o.set("last_scan", h.last_scan.clone().into());
         o.set("scans", num(h.scans));
@@ -159,7 +170,7 @@ pub fn to_json(log: &Log) -> Value {
         hosts.push(o);
     }
     let mut root = Value::new_object();
-    root.set("version", 1i64.into());
+    root.set("version", 3i64.into());
     root.set("hosts", hosts);
     root
 }
@@ -170,9 +181,12 @@ fn text(v: &Value) -> String {
 
 pub fn from_json(v: &Value) -> Log {
     let mut log = Log::new();
+    if !matches!(v["version"].as_i64(), Some(1 | 2 | 3)) { return log; }
     let Some(hosts) = v["hosts"].as_array() else { return log };
     for h in hosts.iter().take(port_log::MAX_HOSTS) {
-        let Some(ip) = h["ip"].as_str().and_then(util::parse_ip) else { continue };
+        let Some(ip) = h["ip"].as_str().and_then(|s| crate::address::Target::parse(s).ok()).and_then(|t| {
+            let zone=match t.zone{Some(z)=>Some(crate::address::InterfaceName::new(&z)?),None=>None};Some(crate::address::PortAddress{ip:t.ip,zone})
+        }) else { continue };
         let mut host = HostLog {
             ip,
             first_scan: text(&h["first_scan"]),
@@ -210,7 +224,9 @@ pub fn from_json(v: &Value) -> Log {
                 });
             }
         }
-        log.hosts.push(host);
+        let mut one = Log::new();
+        one.hosts.push(host);
+        log.merge(&one);
     }
     log
 }
@@ -245,6 +261,9 @@ pub fn import_all(bytes: &[u8]) -> Result<String, String> {
     }
     if v["version"].as_i64() != Some(1) {
         return Err(String::from("Export stammt von einer neueren Version"));
+    }
+    if !matches!(v["port_history"]["version"].as_i64(), Some(1 | 2 | 3)) {
+        return Err(String::from("Nicht unterstützte Port-Historie-Version"));
     }
     let incoming = from_json(&v["port_history"]);
     let hosts = incoming.hosts.len();
@@ -298,3 +317,11 @@ pub fn flush() {
     DIRTY.store(true, Ordering::Release);
     *ERROR.lock() = String::from("Port-Historie konnte nicht gespeichert werden");
 }
+
+
+pub fn address_key(ip:core::net::IpAddr)->crate::address::PortAddress{
+    let zone=if matches!(ip,core::net::IpAddr::V6(ip)if ip.is_unicast_link_local()){crate::address::InterfaceName::new(&crate::util::active_link())}else{None};
+    crate::address::PortAddress{ip,zone}
+}
+fn util_key(key:crate::address::PortAddress)->String{key.display()}
+pub fn host_key(key:crate::address::PortAddress)->Option<HostLog>{LOG.lock().host(key).cloned()}

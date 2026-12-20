@@ -27,7 +27,8 @@ pub const TOP20: &[u16] = &[
 
 #[derive(Clone)]
 pub struct Host {
-    pub ip: [u8; 4],
+    pub device_id: String,
+    pub ip: core::net::IpAddr,
     pub name: String,
     pub name_src: &'static str,
     pub vendor: String,
@@ -46,8 +47,9 @@ pub struct Host {
 }
 
 impl Host {
-    fn new(ip: [u8; 4]) -> Self {
+    fn new(ip: core::net::IpAddr) -> Self {
         Host {
+            device_id:format!("address:{}",ip),
             ip,
             name: String::new(),
             name_src: "",
@@ -55,7 +57,7 @@ impl Host {
             mac: [0; 6],
             rtt_us: u32::MAX,
             alive: false,
-            local: util::is_local(&ip),
+            local: util::is_local_ip(ip),
             down: false,
             ports: Vec::new(),
             closed: 0,
@@ -66,7 +68,7 @@ impl Host {
     }
 
     pub fn title(&self) -> String {
-        if self.name.is_empty() { util::ip_str(&self.ip) } else { self.name.clone() }
+        if self.name.is_empty() { format!("{}", self.ip) } else { self.name.clone() }
     }
 }
 
@@ -136,7 +138,7 @@ static PORTS: Lock<Vec<(u16, bool)>> = Lock::new(Vec::new());
 /// (host index, port, is_udp) triples, port-major.
 static JOBS: Lock<Vec<(u16, u16, bool)>> = Lock::new(Vec::new());
 /// Per host: (ip, probe timeout ms).
-static TARGETS: Lock<Vec<([u8; 4], u32)>> = Lock::new(Vec::new());
+static TARGETS: Lock<Vec<(core::net::IpAddr, u32)>> = Lock::new(Vec::new());
 static OPTIONS: Lock<Options> = Lock::new(Options::DEFAULT);
 static UDP_LIMIT: AtomicU32 = AtomicU32::new(ports::UDP_MAX);
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -150,10 +152,15 @@ fn running() -> bool {
 
 /// Parse the target list into IPs and host names. Checks rights for
 /// literal addresses right away; names are checked after resolution.
-pub fn parse_targets(spec: &str) -> Result<(Vec<[u8; 4]>, Vec<String>), String> {
-    let (ips, names) = crate::targets::parse(spec)?;
-    for ip in &ips {
-        util::check_scan_target(ip)?;
+pub fn parse_targets(spec: &str) -> Result<(Vec<core::net::IpAddr>, Vec<String>), String> {
+    let mut known:Vec<crate::address::Target>=scan::ST.lock().devices.iter().flat_map(|d|d.addresses.iter().filter(|a|a.probeable(util::now_ms())).map(|a|a.target.clone())).collect();
+    for e in anyos_std::net::ndp_table().into_iter().filter(|e|e.interface==1&&e.age_ms<120_000){known.push(util::target_for_ip(core::net::IpAddr::V6(e.ip.into())));}
+    let (targets,names)=crate::targets::parse_with_known(spec,&known)?;
+    let mut ips=Vec::new();
+    for target in targets{
+        util::validate_target(&target)?;
+        if !crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire)).accepts(target.ip){return Err(String::from("Ziel passt nicht zur gewählten Adressfamilie"));}
+        util::check_scan_ip(target.ip)?;if !ips.contains(&target.ip){ips.push(target.ip);}
     }
     Ok((ips, names))
 }
@@ -253,31 +260,31 @@ fn coordinator() {
         if !running() {
             break;
         }
-        match util::resolve(&n) {
-            Some(ip) if util::check_scan_target(&ip).is_ok() => {
-                let mut st = ST.lock();
-                if let Some(h) = st.hosts.iter_mut().find(|h| h.ip == ip) {
-                    h.name = n;
-                    h.name_src = "Eingabe";
-                } else {
-                    let mut h = Host::new(ip);
-                    h.name = n;
-                    h.name_src = "Eingabe";
-                    st.hosts.push(h);
-                }
+        let family=crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire));
+        let candidates=if family==crate::address::Family::Auto{util::resolve_all_targets(&n)}else{util::resolve_family(&n,family).ok().into_iter().collect()};
+        if candidates.is_empty() { ST.lock().unresolved += 1; }
+        for target in candidates {
+            let ip = target.ip;
+            if util::check_scan_ip(ip).is_err() { ST.lock().blocked += 1; continue; }
+            let mut st = ST.lock();
+            if let Some(h) = st.hosts.iter_mut().find(|h| h.ip == ip) {
+                h.name = n.clone(); h.name_src = "Eingabe";
+            } else if st.hosts.len() < MAX_HOSTS {
+                let mut h = Host::new(ip); h.name = n.clone(); h.name_src = "Eingabe"; st.hosts.push(h);
+            } else {
+                st.error=true;st.status=format!("Mehr als {} aufgelöste Adressen; Scan nicht gestartet",MAX_HOSTS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
             }
-            Some(_) => ST.lock().blocked += 1,
-            None => ST.lock().unresolved += 1,
         }
     }
     {
         let mut st = ST.lock();
-        st.hosts.sort_by_key(|h| util::ip_u32(&h.ip));
+        st.hosts.sort_by_key(|h| h.ip);
         st.hosts.truncate(MAX_HOSTS);
         // What the sonar already knows about these hosts.
         let devs = scan::ST.lock().devices.clone();
         for h in st.hosts.iter_mut() {
-            if let Some(d) = devs.iter().find(|d| d.ip == h.ip) {
+            if let Some(d) = devs.iter().find(|d| (d.ip == h.ip || d.addresses.iter().any(|a|a.target.ip == h.ip))) {
+                h.device_id=d.device_id.clone();
                 h.mac = d.mac;
                 h.vendor = d.vendor.clone();
                 if h.name.is_empty() && (!d.alias.is_empty() || !d.name.is_empty()) {
@@ -288,9 +295,20 @@ fn coordinator() {
         }
     }
 
+    if ST.lock().hosts.len().saturating_mul(PORTS.lock().len())>MAX_ITEMS{
+        let mut st=ST.lock();st.error=true;st.status=format!("Aufgelöste Ziele überschreiten das Limit von {} Proben",MAX_ITEMS);st.phase=Phase::Done;st.finished=util::now_ms();RUN.store(false,Ordering::Release);return;
+    }
     // 2. Discovery: ARP for local hosts, ICMP for everyone.
     if running() {
         discover();
+    }
+    {
+        let mut st=ST.lock();let devs=scan::ST.lock().devices.clone();
+        for h in &mut st.hosts {
+            if h.local && h.mac!=[0;6] && h.mac[0]&1==0 {
+                h.device_id=devs.iter().find(|d|d.mac==h.mac && d.link==util::active_link()).map(|d|d.device_id.clone()).unwrap_or_else(||format!("neighbor:{}:{}",util::active_link(),util::mac_str(&h.mac)));
+            }
+        }
     }
     // 3. Names for hosts that answered.
     if running() {
@@ -324,7 +342,7 @@ fn coordinator() {
     if st.skipped > 0 {
         msg.push_str(&format!(" · {} Proben übersprungen (schon geprüft)", st.skipped));
     }
-    st.status = msg;
+    if !st.error { st.status = msg; }
     st.phase = Phase::Done;
     for h in st.hosts.iter_mut() {
         h.ports.sort_by_key(|p| (p.port, p.proto == Proto::Udp));
@@ -338,24 +356,21 @@ fn coordinator() {
 static DISC_DONE: AtomicU32 = AtomicU32::new(0);
 
 fn discover() {
-    let list: Vec<([u8; 4], bool)> = ST.lock().hosts.iter().map(|h| (h.ip, h.local)).collect();
+    let list: Vec<(core::net::IpAddr, bool)> = ST.lock().hosts.iter().map(|h| (h.ip, h.local)).collect();
     set_phase(Phase::Discover, format!("Suche aktive Hosts unter {} Adressen…", list.len()));
     let own = util::net_cfg().ip;
-    // ARP sweep over the local addresses, in runs of consecutive IPs.
+    // Only IPv4 participates in ARP. IPv6 candidates are explicit addresses;
+    // never sweep their prefix or infer absence from a missing NDP entry.
+    let v4: Vec<[u8; 4]> = list.iter().filter_map(|(ip, local)| match ip {
+        core::net::IpAddr::V4(ip) if *local => Some(ip.octets()), _ => None,
+    }).collect();
     let mut i = 0;
-    while i < list.len() && running() {
-        if !list[i].1 {
-            i += 1;
-            continue;
-        }
-        let start = util::ip_u32(&list[i].0);
+    while i < v4.len() && running() {
+        let start = util::ip_u32(&v4[i]);
         let mut n = 1;
-        while i + n < list.len() && list[i + n].1 && util::ip_u32(&list[i + n].0) == start + n as u32 && n < 32 {
-            n += 1;
-        }
-        anyos_std::net::arp_sweep(&list[i].0, n as u32);
-        i += n;
-        util::sleep(8);
+        while i+n < v4.len() && start.checked_add(n as u32) == Some(util::ip_u32(&v4[i+n])) && n < 32 { n += 1; }
+        anyos_std::net::arp_sweep(&v4[i], n as u32);
+        i += n; util::sleep(8);
     }
     // ICMP in parallel (also gives the latency for the graph).
     *TARGETS.lock() = list.iter().map(|(ip, local)| (*ip, if *local { 700 } else { 1200 })).collect();
@@ -365,10 +380,13 @@ fn discover() {
     // ARP answers decide for local hosts.
     util::sleep(150);
     let arp = anyos_std::net::arp_table_aged();
+    let ndp = anyos_std::net::ndp_table();
+    let mut cfg6 = [0; 80]; anyos_std::net::get_ipv6_config(&mut cfg6);
+    let mut own6 = [0; 16]; own6.copy_from_slice(&cfg6[16..32]);
     let now = util::now_ms();
     let mut st = ST.lock();
     for h in st.hosts.iter_mut() {
-        if h.ip == own {
+        if h.ip == core::net::IpAddr::from(own) || (own6 != [0; 16] && h.ip == core::net::IpAddr::V6(own6.into())) {
             h.alive = true;
             h.found_at = now;
             if h.name.is_empty() {
@@ -377,10 +395,15 @@ fn discover() {
             }
             continue;
         }
+        if let core::net::IpAddr::V6(ip) = h.ip {
+            if let Some(entry) = ndp.iter().find(|e| e.ip == ip.octets() && e.mac != [0; 6] && e.mac[0] & 1 == 0) {
+                h.mac = entry.mac; h.vendor = names::vendor(&entry.mac);
+            }
+        }
         if !h.local {
             continue;
         }
-        if let Some(e) = arp.iter().find(|e| e.ip == h.ip && e.age_ms < 30_000 && e.mac != [0; 6] && e.mac != [0xFF; 6]) {
+        if let Some(e) = arp.iter().find(|e| core::net::IpAddr::from(e.ip) == h.ip && e.age_ms < 30_000 && e.mac != [0; 6] && e.mac != [0xFF; 6]) {
             if !h.alive {
                 h.alive = true;
                 h.found_at = now;
@@ -390,7 +413,7 @@ fn discover() {
                 h.vendor = names::vendor(&e.mac);
             }
         }
-        if !h.alive && h.ip[0] != 127 {
+        if !h.alive && matches!(h.ip, core::net::IpAddr::V4(ip) if !ip.is_loopback()) {
             h.down = true;
         }
     }
@@ -405,7 +428,7 @@ fn ping_worker() {
         let i = NEXT.fetch_add(1, Ordering::AcqRel) as usize;
         let Some((ip, timeout)) = TARGETS.lock().get(i).copied() else { return };
         seq = seq.wrapping_add(1);
-        let rtt = scan::ping_us(&ip, 20000 + (i as u16 % 9000) + seq % 7, timeout);
+        let rtt = util::ping_ip(ip, 20000 + (i as u16 % 9000) + seq % 7, timeout);
         let done = DISC_DONE.fetch_add(1, Ordering::AcqRel) + 1;
         let mut st = ST.lock();
         let total = st.hosts.len();
@@ -428,7 +451,7 @@ fn ping_worker() {
 // ── Names ───────────────────────────────────────────────────────────────────
 
 fn lookup_names() {
-    let list: Vec<([u8; 4], u32)> = ST.lock().hosts.iter().filter(|h| h.alive && h.name.is_empty()).map(|h| (h.ip, 0)).collect();
+    let list: Vec<(core::net::IpAddr, u32)> = ST.lock().hosts.iter().filter(|h| h.alive && h.name.is_empty()).map(|h| (h.ip, 0)).collect();
     if list.is_empty() {
         return;
     }
@@ -449,7 +472,11 @@ fn name_worker() {
         }
         let i = NEXT.fetch_add(1, Ordering::AcqRel) as usize;
         let Some((ip, _)) = TARGETS.lock().get(i).copied() else { return };
-        if let Some((n, src)) = names::hostname(ip, &servers) {
+        let name = match ip {
+            core::net::IpAddr::V4(ip) => names::hostname(ip.octets(), &servers),
+            core::net::IpAddr::V6(_) => dns_name(ip).map(|n| (n, "DNS-PTR")),
+        };
+        if let Some((n, src)) = name {
             let mut st = ST.lock();
             if let Some(h) = st.hosts.iter_mut().find(|h| h.ip == ip) {
                 if h.name.is_empty() {
@@ -466,7 +493,7 @@ fn name_worker() {
 fn scan_ports() {
     let ports = PORTS.lock().clone();
     // TARGETS is indexed like ST.hosts (which no longer changes order).
-    let (targets, live, proto): (Vec<([u8; 4], u32)>, Vec<u16>, Proto) = {
+    let (targets, live, proto): (Vec<(core::net::IpAddr, u32)>, Vec<u16>, Proto) = {
         let st = ST.lock();
         (
             st.hosts.iter().map(|h| (h.ip, OPTIONS.lock().timeout)).collect(),
@@ -486,7 +513,7 @@ fn scan_ports() {
     for &(p, udp) in &ports {
         for &hi in &live {
             let ip = targets[hi as usize].0;
-            if !options.rescan && !util::is_local(&ip) && crate::port_history::checked(ip, p, udp) {
+            if !options.rescan && !util::is_local_ip(ip) && crate::port_history::checked(ip, p, udp) {
                 skipped += 1;
                 continue;
             }
@@ -507,6 +534,11 @@ fn scan_ports() {
             if live.len() == 1 { "Host" } else { "Hosts" }
         );
     }
+    if jobs.len() > MAX_ITEMS {
+        let mut st = ST.lock(); st.error = true;
+        st.status = format!("Aufgelöste Adressen ergeben zu viele Proben (höchstens {})", MAX_ITEMS);
+        return;
+    }
     let n = jobs.len();
     *TARGETS.lock() = targets;
     *JOBS.lock() = jobs;
@@ -520,7 +552,7 @@ fn scan_ports() {
     util::run_parallel(worker, threads.min(n), "netscan-w");
 }
 
-fn next_job() -> Option<(usize, [u8; 4], u32, u16, bool)> {
+fn next_job() -> Option<(usize, core::net::IpAddr, u32, u16, bool)> {
     if !running() {
         return None;
     }
@@ -565,14 +597,14 @@ fn worker() {
     }
 }
 
-fn tcp_one(hi: usize, ip: [u8; 4], timeout: u32, port: u16) {
+fn tcp_one(hi: usize, ip: core::net::IpAddr, timeout: u32, port: u16) {
     {
         let t0 = util::now_ms();
-        let r = ports::tcp_probe_mode(ip, port, timeout);
+        let r = ports::tcp_probe_ip(ip, port, timeout);
         let elapsed_ms = util::now_ms().wrapping_sub(t0);
         // Remember the finding right away, before the (slower) banner grab.
         crate::port_history::record(ip, port, false, ports::to_state(r), ports::service_name(port, Proto::Tcp), "");
-        let info = if r == Probe::Open && running() { Some(ports::grab_detail(ip, port)) } else { None };
+        let info = if r == Probe::Open && running() { Some(ports::grab_detail_ip(ip, port)) } else { None };
         if let Some((service, banner, _)) = &info {
             crate::port_history::set_info(ip, port, false, service, banner);
         }
@@ -581,7 +613,7 @@ fn tcp_one(hi: usize, ip: [u8; 4], timeout: u32, port: u16) {
             match r {
                 Probe::Open => {
                     let (service, banner, raw) = info.unwrap_or_default();
-                    h.ports.push(PortResult { port, proto: Proto::Tcp, service, banner, raw, elapsed_ms, found_at: now });
+                    h.ports.push(PortResult { address:ip, port, proto: Proto::Tcp, service, banner, raw, elapsed_ms, found_at: now });
                 }
                 Probe::Closed => h.closed += 1,
                 Probe::Filtered => h.filtered += 1,
@@ -594,10 +626,10 @@ fn tcp_one(hi: usize, ip: [u8; 4], timeout: u32, port: u16) {
     }
 }
 
-fn udp_one(hi: usize, ip: [u8; 4], port: u16) {
+fn udp_one(hi: usize, ip: core::net::IpAddr, port: u16) {
     {
         let t0 = util::now_ms();
-        let r = ports::udp_probe(ip, port);
+        let r = ports::udp_probe_ip(ip, port);
         let elapsed_ms = util::now_ms().wrapping_sub(t0);
         crate::port_history::record(
             ip,
@@ -611,6 +643,7 @@ fn udp_one(hi: usize, ip: [u8; 4], port: u16) {
             Some(info) => {
                 let now = util::now_ms();
                 h.ports.push(PortResult {
+                    address:ip,
                     port,
                     proto: Proto::Udp,
                     service: String::from(ports::service_name(port, Proto::Udp)),
@@ -627,4 +660,28 @@ fn udp_one(hi: usize, ip: [u8; 4], port: u16) {
             None => h.filtered += 1,
         });
     }
+}
+
+fn dns_name(ip: core::net::IpAddr) -> Option<String> {
+    let cfg = util::net_cfg();
+    let mut v6 = [0; 80]; anyos_std::net::get_ipv6_config(&mut v6);
+    let mut dns6 = [0; 16]; dns6.copy_from_slice(&v6[51..67]);
+    let server = if cfg.dns != [0; 4] { core::net::IpAddr::from(cfg.dns) }
+        else { core::net::IpAddr::V6(dns6.into()) };
+    let answer = crate::dns::query_ip(server, &format!("{}", ip), crate::dns::T_PTR, 900).ok()?;
+    answer.records.iter().find(|r| r.rtype == crate::dns::T_PTR && r.section == 0).map(|r| r.data.clone())
+}
+
+
+/// Display grouping only. Original per-address results remain in ST.
+pub fn grouped(hosts:&[Host])->Vec<Host>{
+    let mut out:Vec<Host>=Vec::new();
+    for h in hosts {
+        if let Some(group)=out.iter_mut().find(|g|g.device_id==h.device_id){
+            group.ports.extend(h.ports.iter().cloned());group.alive|=h.alive;group.down&=h.down;
+            group.scanned+=h.scanned;group.closed+=h.closed;group.filtered+=h.filtered;
+            group.rtt_us=group.rtt_us.min(h.rtt_us);
+        }else{out.push(h.clone());}
+    }
+    out
 }

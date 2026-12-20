@@ -19,7 +19,7 @@ pub fn header(app: &mut App, area: Rect, title: &str, subtitle: &str) -> Rect {
 fn sorted_devices() -> (Vec<Device>, Phase, u32, String, Option<(u32, String)>, u32, u32) {
     let st = scan::ST.lock();
     let mut devs = st.devices.clone();
-    devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, util::ip_u32(&d.ip)));
+    devs.sort_by_key(|d| (!d.is_self, !d.is_new, !d.online, d.ip));
     let last = st.feed.last().cloned();
     (devs, st.phase, st.progress, st.status.clone(), last, st.started, st.finished)
 }
@@ -57,7 +57,20 @@ pub fn draw(app: &mut App, area: Rect) {
         let fb = &mut app.ui.fb;
         fb.glow(radar_r.x as f32 + rs as f32 / 2.0, radar_r.y as f32 + rs as f32 / 2.0, rs as f32 * 0.62, ui::CYAN, 0.10);
     }
-    app.radar.draw(&mut app.ui, radar_r, &devs, app.selected, running && phase != Phase::Live);
+    // Row hovered in the table last frame lights up its blip.
+    let linked = app.dev_hover.take();
+    app.radar.draw(&mut app.ui, radar_r, &devs, app.selected, linked, running && phase != Phase::Live);
+    // Zoom chips; reset once the view was changed.
+    let mut cx = radar_r.x;
+    cx += ui::chip(&mut app.ui, cx, radar_r.y + 2, "+", false, Act::RadarZoom(1), true) + 6;
+    cx += ui::chip(&mut app.ui, cx, radar_r.y + 2, "-", false, Act::RadarZoom(-1), app.radar.zoom > 1.01) + 6;
+    if app.radar.zoom > 1.01 {
+        app.ui.fb.text(cx + 2, radar_r.y + 9, 11, FONT_BOLD, ui::CYAN, &format!("×{:.1}", app.radar.zoom));
+    }
+    // Reset in the free bottom-left corner, clear of the compass labels.
+    if app.radar.zoom > 1.01 || app.radar.rot != 0.0 {
+        ui::chip(&mut app.ui, radar_r.x, radar_r.bottom() - 30, "Zurücksetzen", false, Act::RadarReset, true);
+    }
 
     // Right column.
     let rx = radar_r.right() + 18;
@@ -101,6 +114,9 @@ pub fn draw(app: &mut App, area: Rect) {
     let table = Rect::new(body.x, radar_r.bottom() + 14, body.w, body.bottom() - radar_r.bottom() - 14-reserve);
     draw_table(app, table, &devs);
     if !error.is_empty() { app.ui.fb.text_fit(body.x,body.bottom()-14,11,FONT_REG,ui::ORANGE,&error,body.w); }
+    // Hover card last, above the table.
+    let sel = app.selected;
+    app.radar.draw_tooltip(&mut app.ui, &devs, sel, body);
 }
 
 fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
@@ -117,6 +133,7 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         fb.disc(cx, cy, 3.0, ui::CYAN, 255);
         fb.text_center(cx as i32, cy as i32 + 44, 13, FONT_BOLD, ui::TEXT_DIM, "Kein Ziel ausgewählt");
         fb.text_center(cx as i32, cy as i32 + 64, 12, FONT_REG, ui::TEXT_FAINT, "Klicke einen Punkt im Radar oder eine Zeile der Liste an");
+        fb.text_center(cx as i32, cy as i32 + 82, 11, FONT_REG, ui::TEXT_FAINT, "Radar: Mausrad zoomt, Ziehen dreht");
         return;
     };
     ui::button(&mut app.ui,Rect::new(content.right()-100,content.y+27,100,26),"Bearbeiten",Act::DeviceEdit(d.ip),BtnStyle::Secondary,true);
@@ -225,6 +242,7 @@ fn draw_detail(app: &mut App, r: Rect, devs: &[Device]) {
         ("Ports scannen", Act::DeviceTool(d.ip, 1), BtnStyle::Primary),
         ("Ping", Act::DeviceTool(d.ip, 2), BtnStyle::Secondary),
         ("Traceroute", Act::DeviceTool(d.ip, 3), BtnStyle::Secondary),
+        ("DNS-Abfrage", Act::DeviceTool(d.ip, 4), BtnStyle::Secondary),
         ("Gerätemonitor", Act::DeviceOpen(d.ip), BtnStyle::Secondary),
     ]);
     if let Some(p) = web {
@@ -267,7 +285,7 @@ fn sort_devices(devs: &mut Vec<Device>, s: ui::Sort) {
             _ => false,
         },
         |a, b, k| match k {
-            D_IP => util::ip_u32(&a.ip).cmp(&util::ip_u32(&b.ip)),
+            D_IP => a.ip.cmp(&b.ip),
             D_NAME => ui::cmp_ci(&a.title(), &b.title()),
             D_VENDOR => ui::cmp_ci(&a.vendor, &b.vendor),
             D_KIND => ui::cmp_ci(a.kind.label(), b.kind.label()),
@@ -308,6 +326,19 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
     let row_h = 30;
     let list = Rect::new(content.x - 6, content.y + 14, content.w + 12, content.bottom() - content.y - 10);
     let visible = (list.h / row_h).max(1) as usize;
+    // A device picked in the radar scrolls its row into view.
+    if app.dev_reveal != 0 && (app.dev_reveal.wrapping_sub(util::now_ms()) as i32) < 0 {
+        app.dev_reveal = 0;
+    }
+    if app.dev_reveal != 0 {
+        if let Some(pos) = app.selected.and_then(|ip| devs.iter().position(|d| d.ip == ip)) {
+            if pos < app.dev_scroll {
+                app.dev_scroll = pos;
+            } else if pos >= app.dev_scroll + visible {
+                app.dev_scroll = pos + 1 - visible;
+            }
+        }
+    }
     let max_scroll = devs.len().saturating_sub(visible);
     if app.dev_scroll > max_scroll {
         app.dev_scroll = max_scroll;
@@ -318,13 +349,22 @@ fn draw_table(app: &mut App, r: Rect, devs: &[Device]) {
         let y = list.y + vi as i32 * row_h;
         let rr = Rect::new(list.x, y, list.w - 8, row_h - 2);
         let sel = app.selected == Some(d.ip);
-        let hov = app.ui.hovered(&rr);
+        let own_hov = app.ui.hovered(&rr);
+        if own_hov {
+            app.dev_hover = Some(d.ip);
+        }
+        // Hovering its blip in the radar marks the row too.
+        let hov = own_hov || app.radar.hover == Some(d.ip);
         let fb = &mut app.ui.fb;
         if sel {
             fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, rgb(14, 80, 130), 200);
             fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::CYAN, 160);
+            if hov {
+                fb.add_rect(rr.x, rr.y, rr.w, rr.h, ui::CYAN, 30);
+            }
         } else if hov {
             fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, ui::PANEL_HI, 170);
+            fb.rrect_stroke(rr.x, rr.y, rr.w, rr.h, 8, 1, ui::CYAN_DIM, 140);
         } else if vi % 2 == 1 {
             fb.rrect(rr.x, rr.y, rr.w, rr.h, 8, ui::PANEL_HI, 50);
         }

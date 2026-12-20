@@ -63,13 +63,17 @@ impl PortSet {
         }
     }
     pub fn insert(&mut self, port: u16) {
-        let i = self.ranges.partition_point(|&(_, b)| (b as u32) + 1 < port as u32);
+        let i = self
+            .ranges
+            .partition_point(|&(_, b)| (b as u32) + 1 < port as u32);
         if i < self.ranges.len() && self.ranges[i].0 as u32 <= port as u32 + 1 {
             let r = &mut self.ranges[i];
             r.0 = r.0.min(port);
             r.1 = r.1.max(port);
             // Merge with following ranges that now touch.
-            while i + 1 < self.ranges.len() && self.ranges[i + 1].0 as u32 <= self.ranges[i].1 as u32 + 1 {
+            while i + 1 < self.ranges.len()
+                && self.ranges[i + 1].0 as u32 <= self.ranges[i].1 as u32 + 1
+            {
                 let next = self.ranges.remove(i + 1);
                 self.ranges[i].1 = self.ranges[i].1.max(next.1);
             }
@@ -164,8 +168,8 @@ pub struct PortLog {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct HostLog {
-    pub ip: [u8; 4],
+pub struct HostLog<A = [u8; 4]> {
+    pub ip: A,
     pub first_scan: String,
     pub last_scan: String,
     pub scans: u32,
@@ -174,15 +178,31 @@ pub struct HostLog {
     pub ports: Vec<PortLog>,
 }
 
-impl HostLog {
-    fn new(ip: [u8; 4], now: &str) -> HostLog {
-        HostLog { ip, first_scan: String::from(now), last_scan: String::from(now), ..Default::default() }
+impl<A: Copy + Eq> HostLog<A> {
+    fn new(ip: A, now: &str) -> HostLog<A> {
+        HostLog {
+            ip,
+            first_scan: String::from(now),
+            last_scan: String::from(now),
+            scans: 0,
+            tcp_checked: PortSet::new(),
+            udp_checked: PortSet::new(),
+            ports: Vec::new(),
+        }
     }
     fn set(&self, udp: bool) -> &PortSet {
-        if udp { &self.udp_checked } else { &self.tcp_checked }
+        if udp {
+            &self.udp_checked
+        } else {
+            &self.tcp_checked
+        }
     }
     fn set_mut(&mut self, udp: bool) -> &mut PortSet {
-        if udp { &mut self.udp_checked } else { &mut self.tcp_checked }
+        if udp {
+            &mut self.udp_checked
+        } else {
+            &mut self.tcp_checked
+        }
     }
     pub fn find(&self, port: u16, udp: bool) -> Option<&PortLog> {
         self.ports.iter().find(|p| p.port == port && p.udp == udp)
@@ -190,20 +210,20 @@ impl HostLog {
 }
 
 #[derive(Default, Clone)]
-pub struct Log {
-    pub hosts: Vec<HostLog>,
+pub struct Log<A = [u8; 4]> {
+    pub hosts: Vec<HostLog<A>>,
 }
 
-impl Log {
-    pub const fn new() -> Log {
+impl<A: Copy + Eq> Log<A> {
+    pub const fn new() -> Log<A> {
         Log { hosts: Vec::new() }
     }
 
-    pub fn host(&self, ip: [u8; 4]) -> Option<&HostLog> {
+    pub fn host(&self, ip: A) -> Option<&HostLog<A>> {
         self.hosts.iter().find(|h| h.ip == ip)
     }
 
-    fn host_mut(&mut self, ip: [u8; 4], now: &str) -> Option<&mut HostLog> {
+    fn host_mut(&mut self, ip: A, now: &str) -> Option<&mut HostLog<A>> {
         if let Some(i) = self.hosts.iter().position(|h| h.ip == ip) {
             return Some(&mut self.hosts[i]);
         }
@@ -214,7 +234,8 @@ impl Log {
                 .iter()
                 .enumerate()
                 .min_by(|(_, a), (_, b)| {
-                    (!a.ports.is_empty(), a.last_scan.as_str()).cmp(&(!b.ports.is_empty(), b.last_scan.as_str()))
+                    (!a.ports.is_empty(), a.last_scan.as_str())
+                        .cmp(&(!b.ports.is_empty(), b.last_scan.as_str()))
                 })
                 .map(|(i, _)| i)?;
             if !self.hosts[victim].ports.is_empty() {
@@ -227,7 +248,7 @@ impl Log {
     }
 
     /// Note that a scan run starts on this host.
-    pub fn begin_scan(&mut self, ip: [u8; 4], now: &str) {
+    pub fn begin_scan(&mut self, ip: A, now: &str) {
         if let Some(h) = self.host_mut(ip, now) {
             h.scans += 1;
             h.last_scan = String::from(now);
@@ -235,15 +256,28 @@ impl Log {
     }
 
     /// Has this port been probed on this host before (any outcome)?
-    pub fn checked(&self, ip: [u8; 4], port: u16, udp: bool) -> bool {
-        self.host(ip).map(|h| h.set(udp).contains(port)).unwrap_or(false)
+    pub fn checked(&self, ip: A, port: u16, udp: bool) -> bool {
+        self.host(ip)
+            .map(|h| h.set(udp).contains(port))
+            .unwrap_or(false)
     }
 
     /// Record one probe result. Returns true when something worth saving
     /// immediately changed: a port seen open for the first time, or a state
     /// change of a port that was open before.
-    pub fn record(&mut self, ip: [u8; 4], port: u16, udp: bool, state: State, now: &str, service: &str, banner: &str) -> bool {
-        let Some(h) = self.host_mut(ip, now) else { return false };
+    pub fn record(
+        &mut self,
+        ip: A,
+        port: u16,
+        udp: bool,
+        state: State,
+        now: &str,
+        service: &str,
+        banner: &str,
+    ) -> bool {
+        let Some(h) = self.host_mut(ip, now) else {
+            return false;
+        };
         h.set_mut(udp).insert(port);
         h.last_scan = String::from(now);
         if let Some(p) = h.ports.iter_mut().find(|p| p.port == port && p.udp == udp) {
@@ -286,7 +320,7 @@ impl Log {
     }
 
     /// Attach service/banner found after the open port was already recorded.
-    pub fn set_info(&mut self, ip: [u8; 4], port: u16, udp: bool, service: &str, banner: &str) {
+    pub fn set_info(&mut self, ip: A, port: u16, udp: bool, service: &str, banner: &str) {
         if let Some(h) = self.hosts.iter_mut().find(|h| h.ip == ip) {
             if let Some(p) = h.ports.iter_mut().find(|p| p.port == port && p.udp == udp) {
                 if !service.is_empty() {
@@ -301,8 +335,12 @@ impl Log {
 
     /// Ports of `ports` that should still be probed on `ip` when only
     /// unchecked ports are wanted.
-    pub fn unchecked(&self, ip: [u8; 4], ports: &[u16], udp: bool) -> Vec<u16> {
-        ports.iter().copied().filter(|&p| !self.checked(ip, p, udp)).collect()
+    pub fn unchecked(&self, ip: A, ports: &[u16], udp: bool) -> Vec<u16> {
+        ports
+            .iter()
+            .copied()
+            .filter(|&p| !self.checked(ip, p, udp))
+            .collect()
     }
 
     pub fn open_ever(&self) -> usize {
@@ -318,21 +356,27 @@ impl Log {
     /// the larger value instead of the sum for that reason. Returns the number
     /// of hosts that could not be taken over because the log is full of hosts
     /// with findings.
-    pub fn merge(&mut self, other: &Log) -> usize {
+    pub fn merge(&mut self, other: &Log<A>) -> usize {
         let mut skipped = 0;
         for oh in &other.hosts {
             if self.host(oh.ip).is_none() && self.host_mut(oh.ip, &oh.first_scan).is_none() {
                 skipped += 1;
                 continue;
             }
-            let Some(h) = self.hosts.iter_mut().find(|h| h.ip == oh.ip) else { continue };
+            let Some(h) = self.hosts.iter_mut().find(|h| h.ip == oh.ip) else {
+                continue;
+            };
             h.first_scan = earlier(&h.first_scan, &oh.first_scan);
             h.last_scan = later(&h.last_scan, &oh.last_scan);
             h.scans = h.scans.max(oh.scans);
             h.tcp_checked.merge(&oh.tcp_checked);
             h.udp_checked.merge(&oh.udp_checked);
             for op in &oh.ports {
-                match h.ports.iter_mut().find(|p| p.port == op.port && p.udp == op.udp) {
+                match h
+                    .ports
+                    .iter_mut()
+                    .find(|p| p.port == op.port && p.udp == op.udp)
+                {
                     None => h.ports.push(op.clone()),
                     Some(p) => merge_port(p, op),
                 }
@@ -345,10 +389,18 @@ impl Log {
 
 /// Smaller non-empty stamp ("YYYY-MM-DD HH:MM:SS" sorts as text).
 fn earlier(a: &str, b: &str) -> String {
-    if a.is_empty() || (!b.is_empty() && b < a) { String::from(b) } else { String::from(a) }
+    if a.is_empty() || (!b.is_empty() && b < a) {
+        String::from(b)
+    } else {
+        String::from(a)
+    }
 }
 fn later(a: &str, b: &str) -> String {
-    if b > a { String::from(b) } else { String::from(a) }
+    if b > a {
+        String::from(b)
+    } else {
+        String::from(a)
+    }
 }
 
 fn merge_port(p: &mut PortLog, o: &PortLog) {
@@ -392,14 +444,24 @@ fn push_event(events: &mut Vec<Event>, now: &str, state: State) {
         // Keep the very first observation, drop the oldest after it.
         events.remove(1.min(events.len() - 1));
     }
-    events.push(Event { at: String::from(now), state });
+    events.push(Event {
+        at: String::from(now),
+        state,
+    });
 }
 
 /// "YYYY-MM-DD HH:MM:SS" from the RTC bytes (year LE, month, day, h, m, s).
 pub fn stamp(t: &[u8; 8]) -> String {
     let mut out = String::new();
     let year = u16::from_le_bytes([t[0], t[1]]) as u32;
-    let parts = [(year, 4), (t[2] as u32, 2), (t[3] as u32, 2), (t[4] as u32, 2), (t[5] as u32, 2), (t[6] as u32, 2)];
+    let parts = [
+        (year, 4),
+        (t[2] as u32, 2),
+        (t[3] as u32, 2),
+        (t[4] as u32, 2),
+        (t[5] as u32, 2),
+        (t[6] as u32, 2),
+    ];
     for (i, (v, width)) in parts.iter().enumerate() {
         out.push_str(match i {
             1 | 2 => "-",

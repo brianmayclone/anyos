@@ -70,7 +70,7 @@ pub fn draw(app: &mut App, area: Rect) {
         app,
         area,
         "Gesundheitscheck",
-        "Verbindung, Router, DNS und Internet – mit verständlicher Diagnose",
+        "IPv4 und IPv6: Verbindung, Router, DNS und Internet",
     );
     ui::button(
         &mut app.ui,
@@ -107,7 +107,7 @@ pub fn draw(app: &mut App, area: Rect) {
     // Verdict + signal path.
     let vr = Rect::new(body.x, body.y + 38, body.w, 140);
     let c = ui::card(&mut app.ui, vr, "ERGEBNIS");
-    let level = s.diagnosis.map(|d| d.level());
+    let level=s.diagnosis.map(|d|crate::dual_health::overall_level(&s.families,d.level()));
     let vcol = level.map(level_color).unwrap_or(ui::CYAN_DIM);
     let t = app.ui.t;
     if running {
@@ -117,8 +117,9 @@ pub fn draw(app: &mut App, area: Rect) {
         app.ui.fb.disc((c.x + 11) as f32, (c.y + 8) as f32, 7.0, vcol, 255);
     }
     let action = if running { None } else { s.diagnosis.and_then(|d| action_for(d, s.public_tested)) };
+    let family_title = crate::dual_health::summary(&s.families[0],&s.families[1]);
     let title = match s.diagnosis {
-        Some(d) => d.verdict(),
+        Some(_) => family_title.as_str(),
         None if running => "Prüfung läuft…",
         None if !s.status.is_empty() => s.status.as_str(),
         None => "Bereit für den Netzwerkcheck",

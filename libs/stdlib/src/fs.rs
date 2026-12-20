@@ -742,3 +742,11 @@ pub fn mount_private_smb_folder(request: &[u8], reply: &mut [u8]) -> Option<usiz
     ) as usize;
     (n == 0 || (8..=reply.len().min(65536)).contains(&n)).then_some(n)
 }
+
+/// Enumerate SMB shares using a private IPC session. The request uses the
+/// private SMB header, four credential fields, and a final NUL + @shares.
+/// Returns the UTF-8 newline-separated reply size including its NUL terminator.
+pub fn smb_shares(request:&[u8],reply:&mut[u8])->Option<usize>{
+ let n=syscall4(SYS_SMB_MOUNT_PRIVATE,request.as_ptr()as u64,request.len()as u64,reply.as_mut_ptr()as u64,reply.len()as u64)as usize;
+ (n>0&&n<=reply.len()).then_some(n)
+}

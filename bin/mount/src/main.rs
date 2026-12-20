@@ -11,7 +11,7 @@ const FS_TYPE_COREFS: u32 = 6;
 const FS_TYPE_SQUASHFS: u32 = 8;
 
 fn main() {
-    let mut args_buf = [0u8; 256];
+    let mut args_buf = [0u8; 2048];
     let args = anyos_std::process::args(&mut args_buf);
 
     if args.contains("--help") {
@@ -20,6 +20,9 @@ fn main() {
         anyos_std::println!("Usage: mount [-t TYPE] DEVICE MOUNTPOINT");
         anyos_std::println!("       mount                (list mounts)");
         anyos_std::println!("");
+        anyos_std::println!("Network block: -t iscsi iscsi://IP:3260/IQN?lun=0&fs=auto&part=1 /mnt/data");
+        anyos_std::println!("               -t nvme-tcp nvme+tcp://IP:4420/NQN?nsid=1&fs=auto&part=1 /mnt/data");
+        anyos_std::println!("No formatting is performed. Quote URIs containing shell metacharacters.");
         anyos_std::println!("Options:");
         anyos_std::println!("  -t TYPE   Filesystem type:");
         anyos_std::println!("              fat, vfat     FAT/exFAT filesystem");
@@ -79,7 +82,8 @@ fn main() {
     // Parse arguments: mount [-t fstype] device mountpoint
     // Or:              mount -t iso9660 /dev/cdrom0 /mnt/cdrom0
     let args_str = args.trim();
-    let mut tokens = TokenIter::new(args_str);
+    let parsed=anyos_std::args::tokenize(args_str);
+    let mut tokens=parsed.iter().map(|s|s.as_str());
 
     let mut fs_type_str: Option<&str> = None;
     let mut device: Option<&str> = None;
@@ -88,11 +92,14 @@ fn main() {
     while let Some(tok) = tokens.next() {
         if tok == "-t" {
             fs_type_str = tokens.next();
+            if fs_type_str.is_none(){anyos_std::println!("mount: -t requires a type");anyos_std::process::exit(1);}
+        } else if tok.starts_with('-') {
+            anyos_std::println!("mount: unknown option {}",tok);anyos_std::process::exit(1);
         } else if device.is_none() {
             device = Some(tok);
-        } else {
+        } else if mount_point.is_none() {
             mount_point = Some(tok);
-        }
+        }else{anyos_std::println!("mount: too many arguments");anyos_std::process::exit(1);}
     }
 
     let (device, mount_point_str) = match (device, mount_point) {
@@ -130,6 +137,8 @@ fn main() {
         Some("smb") | Some("cifs") | Some("samba") => FS_TYPE_SMB,
         Some("squashfs") => FS_TYPE_SQUASHFS,
         Some("corefs") => FS_TYPE_COREFS,
+        Some("iscsi") => 9,
+        Some("nvme-tcp") | Some("nvme") => 10,
         Some(other) => {
             anyos_std::println!("mount: unknown filesystem type '{}'", other);
             anyos_std::println!("Supported types: fat, exfat, iso9660, smb, corefs, squashfs");
@@ -137,7 +146,7 @@ fn main() {
         }
         None => {
             // Try to auto-detect from device name
-            if device.contains("cdrom") || device.contains("dvd") {
+            if device.starts_with("iscsi://") {9} else if device.starts_with("nvme+tcp://") {10} else if device.contains("cdrom") || device.contains("dvd") {
                 FS_TYPE_ISO9660
             } else if device.starts_with("//") {
                 FS_TYPE_SMB
@@ -150,7 +159,7 @@ fn main() {
     };
 
     let result = anyos_std::fs::mount(&mount_point_str, device, fs_type);
-    if result == u32::MAX {
+    if result != 0 {
         anyos_std::println!("mount: failed to mount {} on {}", device, mount_point_str);
         anyos_std::process::exit(1);
     }

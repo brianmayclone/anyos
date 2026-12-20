@@ -20,6 +20,15 @@ pub struct Radar {
     angle: Vec<u16>,
     trail: Vec<u8>,
     face_r: f32,
+    /// User view: zoom into the inner latency bands, rotation of the blips.
+    pub zoom: f32,
+    pub rot: f32,
+    /// Face of the last frame: centre and radius (input routing).
+    face: Option<(f32, f32, f32)>,
+    /// Drag in progress: last cursor angle, start point, moved.
+    drag: Option<(f32, i32, i32, bool)>,
+    /// Device under the cursor (last frame).
+    pub hover: Option<core::net::IpAddr>,
 }
 
 /// Latency bands: (upper bound µs, inner fraction, outer fraction, label).
@@ -31,7 +40,7 @@ const BANDS: [(u32, f32, f32, &str); 5] = [
     (u32::MAX, 0.86, 0.96, "langsam"),
 ];
 
-fn hash(ip: &[u8; 4]) -> u32 {
+fn hash(ip: &[u8]) -> u32 {
     let mut h = 2166136261u32;
     for &b in ip {
         h ^= b as u32;
@@ -47,7 +56,7 @@ pub fn placement(d: &Device) -> (f32, f32) {
     if d.is_self {
         return (0.0, 0.0);
     }
-    let h = hash(&d.ip);
+    let h = hash(d.device_id.as_bytes());
     let ang = (h % 3600) as f32 / 3600.0 * gfx::TAU;
     let rtt = if d.rtt_us == u32::MAX { u32::MAX - 1 } else { d.rtt_us };
     let band = BANDS.iter().find(|b| rtt < b.0).unwrap_or(&BANDS[4]);
@@ -62,7 +71,69 @@ impl Radar {
             let f = 1.0 - i as f32 / TRAIL as f32;
             trail.push((f * f * 120.0) as u8);
         }
-        Radar { size: 0, layer: Vec::new(), angle: Vec::new(), trail, face_r: 0.0 }
+        Radar { size: 0, layer: Vec::new(), angle: Vec::new(), trail, face_r: 0.0, zoom: 1.0, rot: 0.0, face: None, drag: None, hover: None }
+    }
+
+    // ── Input: drag rotates, wheel zooms toward the centre ("Du") ──────────
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        self.face.map(|(cx, cy, r)| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            dx * dx + dy * dy <= (r + 16.0) * (r + 16.0)
+        }).unwrap_or(false)
+    }
+
+    pub fn forget_rect(&mut self) {
+        self.face = None;
+    }
+
+    pub fn mouse_down(&mut self, x: i32, y: i32) -> bool {
+        let Some((cx, cy, _)) = self.face else { return false };
+        if !self.contains(x, y) {
+            return false;
+        }
+        self.drag = Some((gfx::atan2(y as f32 - cy, x as f32 - cx), x, y, false));
+        true
+    }
+
+    pub fn mouse_move(&mut self, x: i32, y: i32) {
+        let (Some((last, sx, sy, mut moved)), Some((cx, cy, _))) = (self.drag, self.face) else { return };
+        if (x - sx).abs() + (y - sy).abs() > 4 {
+            moved = true;
+        }
+        let a = gfx::atan2(y as f32 - cy, x as f32 - cx);
+        let mut d = a - last;
+        while d > gfx::PI {
+            d -= gfx::TAU;
+        }
+        while d < -gfx::PI {
+            d += gfx::TAU;
+        }
+        if moved {
+            self.rot = (self.rot + d) % gfx::TAU;
+        }
+        self.drag = Some((a, sx, sy, moved));
+    }
+
+    pub fn mouse_up(&mut self) {
+        self.drag = None;
+    }
+
+    pub fn wheel(&mut self, dz: i32) {
+        if dz > 0 {
+            self.zoom_by(1.25);
+        } else if dz < 0 {
+            self.zoom_by(0.8);
+        }
+    }
+
+    pub fn zoom_by(&mut self, f: f32) {
+        self.zoom = (self.zoom * f).clamp(1.0, 6.0);
+    }
+
+    pub fn reset_view(&mut self) {
+        self.zoom = 1.0;
+        self.rot = 0.0;
     }
 
     fn build(&mut self, size: i32) {
@@ -168,7 +239,8 @@ impl Radar {
     }
 
     /// Draw the radar into `r` (a square area). `selected` highlights a device.
-    pub fn draw(&mut self, ui: &mut Ui, r: Rect, devices: &[Device], selected: Option<[u8; 4]>, scanning: bool) {
+    /// `linked`: device hovered elsewhere (the table), highlighted like a hover.
+    pub fn draw(&mut self, ui: &mut Ui, r: Rect, devices: &[Device], selected: Option<core::net::IpAddr>, linked: Option<core::net::IpAddr>, scanning: bool) {
         let size = r.w.min(r.h).max(160);
         if size != self.size {
             self.build(size);
@@ -208,6 +280,9 @@ impl Radar {
         let c = size as f32 / 2.0;
         let (cx, cy) = (ox as f32 + c, oy as f32 + c);
         let face_r = self.face_r;
+        self.face = Some((cx, cy, face_r));
+        let zoom = self.zoom;
+        let rot = self.rot;
         // Sweep (radar angle: radians clockwise from east, screen space).
         let sweep = (t / SWEEP_PERIOD) * gfx::TAU;
         let sweep_n = ((sweep / gfx::TAU * ANG_N as f32) as u32) % ANG_N;
@@ -255,7 +330,13 @@ impl Radar {
         // Band labels along the 45° spoke.
         let la = -gfx::PI / 4.0;
         for b in BANDS.iter().take(4) {
-            let rr = face_r * b.2 + 2.0;
+            let rr = face_r * b.2 * zoom + 2.0;
+            if rr > face_r - 8.0 {
+                break;
+            }
+            if zoom > 1.01 {
+                fb.ring(cx, cy, rr - 2.0, 0.8, rgb(90, 160, 215), 70);
+            }
             fb.text((cx + rr * gfx::cos(la)) as i32 + 4, (cy + rr * gfx::sin(la)) as i32 - 6, 10, FONT_REG, rgb(90, 160, 215), b.3);
         }
 
@@ -269,8 +350,14 @@ impl Radar {
         let now = crate::util::now_ms();
         let mut hit_list = Vec::new();
         let mut labels = Vec::new();
+        let mut hover: Option<(f32, core::net::IpAddr)> = None;
+        let dragging = self.drag.map(|d| d.3).unwrap_or(false);
         for d in devices.iter().filter(|d| !d.is_self) {
             let (ang, rf) = placement(d);
+            let ang = ang + rot;
+            // Zoomed out of view: parked on the rim, dimmed.
+            let outside = rf * zoom > 0.97;
+            let rf = (rf * zoom).min(0.97);
             let bx = cx + face_r * rf * gfx::cos(ang);
             let by = cy + face_r * rf * gfx::sin(ang);
             // Brightness since the beam last passed.
@@ -292,7 +379,7 @@ impl Radar {
                 rgb(110, 225, 255)
             };
             let base = if d.online { 0.35 } else { 0.18 };
-            let k = base + lit * lit * 0.9;
+            let k = (base + lit * lit * 0.9) * if outside { 0.4 } else { 1.0 };
             fb.glow(bx, by, 10.0 + 10.0 * lit, col, k * 0.8);
             fb.disc(bx, by, 2.2 + 1.2 * lit, gfx::mix(col, rgb(255, 255, 255), lit * 0.7), (120.0 + 135.0 * k.min(1.0)) as u32);
             // New-device ripple.
@@ -302,7 +389,17 @@ impl Radar {
                 fb.ring(bx, by, 4.0 + p * 34.0, 1.6, col, ((1.0 - p) * 220.0) as u32);
             }
             let is_sel = selected == Some(d.ip);
-            let hovered = (ui.mx as f32 - bx).abs() < 12.0 && (ui.my as f32 - by).abs() < 12.0;
+            let (hx, hy) = (ui.mx as f32 - bx, ui.my as f32 - by);
+            let under = !dragging && hx.abs() < 12.0 && hy.abs() < 12.0;
+            if under && hover.map(|(dd, _)| hx * hx + hy * hy < dd).unwrap_or(true) {
+                hover = Some((hx * hx + hy * hy, d.ip));
+            }
+            let linked_here = linked == Some(d.ip);
+            if (linked_here || under) && !is_sel {
+                fb.ring(bx, by, 10.0, 1.4, rgb(255, 255, 255), 220);
+                fb.ring(bx, by, 16.0 + 3.0 * gfx::sin(t * 6.0), 1.0, rgb(160, 235, 255), 150);
+            }
+            let hovered = under || linked_here;
             if is_sel {
                 // Target lock rings like a tracked contact.
                 let sp = (t * 1.2) % 1.0;
@@ -325,6 +422,7 @@ impl Radar {
             }
             hit_list.push((Rect::new(bx as i32 - 12, by as i32 - 12, 24, 24), Act::SelectDevice(d.ip)));
         }
+        self.hover = hover.map(|(_, ip)| ip);
         // Labels: most important first; a label that would overlap one
         // already placed tries the left side of its blip, else is skipped.
         labels.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(core::cmp::Ordering::Equal));
@@ -345,6 +443,56 @@ impl Radar {
         for (rc, a) in hit_list {
             ui.hit(rc, a);
         }
+    }
+}
+
+impl Radar {
+    /// Detail card for the device under the cursor.
+    pub fn draw_tooltip(&self, ui: &mut Ui, devices: &[Device], selected: Option<core::net::IpAddr>, bounds: Rect) {
+        if self.drag.map(|d| d.3).unwrap_or(false) {
+            return;
+        }
+        let Some(d) = self.hover.and_then(|ip| devices.iter().find(|d| d.ip == ip)) else { return };
+        let mut lines: Vec<(anyos_std::String, u32, u16, u32)> = Vec::new();
+        lines.push((d.title(), ui::TEXT, 14, FONT_BOLD));
+        lines.push((crate::util::ip_str(&d.ip), ui::CYAN, 13, crate::gfx::FONT_MONO));
+        let state = if d.is_new { "NEU · noch nicht als bekannt markiert" } else if d.online { "online" } else { "offline" };
+        lines.push((format!("{} · {}", d.kind.label(), state), if d.is_new { ui::YELLOW } else if d.online { ui::GREEN } else { ui::TEXT_FAINT }, 12, FONT_REG));
+        if !d.vendor.is_empty() {
+            lines.push((format!("Hersteller: {}", d.vendor), ui::TEXT_DIM, 11, FONT_REG));
+        }
+        if d.mac != [0; 6] {
+            lines.push((format!("MAC {}", crate::util::mac_str(&d.mac)), ui::TEXT_DIM, 11, crate::gfx::FONT_MONO));
+        }
+        if !d.name.is_empty() && !d.name_src.is_empty() {
+            lines.push((format!("Name via {}", d.name_src), ui::TEXT_FAINT, 11, FONT_REG));
+        }
+        if let Some(p) = &d.product {
+            lines.push((format!("Gerät: {} (ca. {} %)", p.name, p.confidence), ui::TEXT_DIM, 11, FONT_REG));
+        }
+        if let Some(o) = &d.os {
+            lines.push((format!("System: {} (ca. {} %)", o.label, o.confidence), ui::TEXT_DIM, 11, FONT_REG));
+        }
+        lines.push((
+            if d.rtt_us == u32::MAX { anyos_std::String::from("Keine Ping-Antwort") } else { format!("Antwortzeit {} · Verlust {} %", crate::util::fmt_us(d.rtt_us), d.loss_pct()) },
+            ui::latency_color(d.rtt_us),
+            12,
+            FONT_BOLD,
+        ));
+        if !d.ports.is_empty() {
+            let list: Vec<anyos_std::String> = d.ports.iter().take(8).map(|p| {
+                let n = crate::ports::service_name(*p, crate::ports::Proto::Tcp);
+                if n.is_empty() { format!("{}", p) } else { format!("{} {}", p, n) }
+            }).collect();
+            let more = if d.ports.len() > 8 { format!(" +{}", d.ports.len() - 8) } else { anyos_std::String::new() };
+            lines.push((format!("Ports: {}{}", list.join(", "), more), ui::TEAL, 11, FONT_REG));
+        }
+        if !d.last_date.is_empty() {
+            lines.push((format!("Zuletzt gesehen {}", d.last_date), ui::TEXT_FAINT, 11, FONT_REG));
+        }
+        let hint = if selected == Some(d.ip) { "Doppelklick: Port-Scan" } else { "Klick: markieren · Doppelklick: Port-Scan" };
+        lines.push((anyos_std::String::from(hint), ui::TEXT_FAINT, 11, FONT_REG));
+        ui::tooltip(&mut ui.fb, ui.mx, ui.my, bounds, &lines);
     }
 }
 

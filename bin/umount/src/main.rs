@@ -4,23 +4,20 @@
 anyos_std::entry!(main);
 
 fn main() {
-    let mut args_buf = [0u8; 256];
-    let args = anyos_std::process::args(&mut args_buf);
-
-    if args.contains("--help") {
+    let mut args_buf = [0u8; 1024];
+    let raw = anyos_std::process::args(&mut args_buf);
+    let args = anyos_std::args::tokenize(raw);
+    if args.len() == 1 && args[0] == "--help" {
         anyos_std::println!("umount - Unmount a filesystem\n\nUsage: umount MOUNTPOINT");
         return;
     }
-
-    if args.is_empty() {
-        anyos_std::println!("Usage: umount mountpoint");
-        anyos_std::println!("Example: umount /mnt/cdrom0");
-        return;
+    if args.len() != 1 {
+        anyos_std::println!("Usage: umount MOUNTPOINT");
+        anyos_std::process::exit(1);
     }
-
-    let mount_point = args.trim();
-    let result = anyos_std::fs::umount(mount_point);
-    if result == u32::MAX {
-        anyos_std::println!("umount: failed to unmount {}", mount_point);
+    let result = anyos_std::fs::umount(&args[0]);
+    if result != 0 {
+        anyos_std::println!("umount: failed to unmount {}", args[0]);
+        anyos_std::process::exit(1);
     }
 }

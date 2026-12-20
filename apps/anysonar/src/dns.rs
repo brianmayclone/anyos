@@ -127,11 +127,22 @@ pub fn read_name(msg: &[u8], mut pos: usize) -> Option<(String, usize)> {
             out.push('.');
         }
         for &b in label {
-            out.push(if (0x21..0x7F).contains(&b) { b as char } else { '?' });
+            out.push(if (0x21..0x7F).contains(&b) {
+                b as char
+            } else {
+                '?'
+            });
         }
         pos += 1 + len;
     }
-    Some((if out.is_empty() { String::from(".") } else { out }, next.unwrap_or(pos)))
+    Some((
+        if out.is_empty() {
+            String::from(".")
+        } else {
+            out
+        },
+        next.unwrap_or(pos),
+    ))
 }
 
 fn be16(m: &[u8], p: usize) -> Option<u16> {
@@ -139,7 +150,12 @@ fn be16(m: &[u8], p: usize) -> Option<u16> {
 }
 
 fn be32(m: &[u8], p: usize) -> Option<u32> {
-    Some(u32::from_be_bytes([*m.get(p)?, *m.get(p + 1)?, *m.get(p + 2)?, *m.get(p + 3)?]))
+    Some(u32::from_be_bytes([
+        *m.get(p)?,
+        *m.get(p + 1)?,
+        *m.get(p + 2)?,
+        *m.get(p + 3)?,
+    ]))
 }
 
 fn ipv6_str(b: &[u8]) -> String {
@@ -216,7 +232,11 @@ fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
                 }
                 s.push('"');
                 for &b in part {
-                    s.push(if (0x20..0x7F).contains(&b) { b as char } else { '.' });
+                    s.push(if (0x20..0x7F).contains(&b) {
+                        b as char
+                    } else {
+                        '.'
+                    });
                 }
                 s.push('"');
                 i += 1 + l;
@@ -224,12 +244,19 @@ fn rdata(msg: &[u8], rtype: u16, p: usize, len: usize) -> String {
             s
         }
         T_SOA => {
-            let Some((mname, p2)) = read_name(msg, p) else { return String::new() };
-            let Some((rname, p3)) = read_name(msg, p2) else { return String::new() };
+            let Some((mname, p2)) = read_name(msg, p) else {
+                return String::new();
+            };
+            let Some((rname, p3)) = read_name(msg, p2) else {
+                return String::new();
+            };
             let serial = be32(msg, p3).unwrap_or(0);
             let refresh = be32(msg, p3 + 4).unwrap_or(0);
             let minimum = be32(msg, p3 + 16).unwrap_or(0);
-            format!("{} {}  Serial {}  Refresh {}s  Min-TTL {}s", mname, rname, serial, refresh, minimum)
+            format!(
+                "{} {}  Serial {}  Refresh {}s  Min-TTL {}s",
+                mname, rname, serial, refresh, minimum
+            )
         }
         T_CAA if len >= 2 => {
             let tl = rd[1] as usize;
@@ -256,7 +283,11 @@ pub fn parse(msg: &[u8], id: u16) -> Option<Answer> {
     }
     let flags = be16(msg, 2)?;
     let qd = be16(msg, 4)? as usize;
-    let counts = [be16(msg, 6)? as usize, be16(msg, 8)? as usize, be16(msg, 10)? as usize];
+    let counts = [
+        be16(msg, 6)? as usize,
+        be16(msg, 8)? as usize,
+        be16(msg, 10)? as usize,
+    ];
     let mut pos = 12;
     for _ in 0..qd {
         let (_, p) = read_name(msg, pos)?;
@@ -265,8 +296,12 @@ pub fn parse(msg: &[u8], id: u16) -> Option<Answer> {
     let mut records = Vec::new();
     for (section, &count) in counts.iter().enumerate() {
         for _ in 0..count {
-            let Some((name, p)) = read_name(msg, pos) else { break };
-            let (Some(rtype), Some(ttl), Some(rdlen)) = (be16(msg, p), be32(msg, p + 4), be16(msg, p + 8)) else {
+            let Some((name, p)) = read_name(msg, pos) else {
+                break;
+            };
+            let (Some(rtype), Some(ttl), Some(rdlen)) =
+                (be16(msg, p), be32(msg, p + 4), be16(msg, p + 8))
+            else {
                 break;
             };
             let rdpos = p + 10;
@@ -293,8 +328,15 @@ pub fn parse(msg: &[u8], id: u16) -> Option<Answer> {
     })
 }
 
-fn query_tcp(server: [u8; 4], q: &[u8], id: u16, timeout_ms: u32) -> Option<Answer> {
-    let sock = anyos_std::net::tcp_connect(&server, 53, timeout_ms);
+pub(crate) fn matches_question(q: &[u8], reply: &[u8]) -> bool {
+    q.len() >= 17 && reply.len() >= q.len() && reply[..2] == q[..2]
+        && reply[2] & 0xf8 == 0x80 && reply[4..6] == [0, 1]
+        && reply[12..q.len()-4].eq_ignore_ascii_case(&q[12..q.len()-4])
+        && reply[q.len()-4..q.len()] == q[q.len()-4..]
+}
+
+fn query_tcp(server: core::net::IpAddr, q: &[u8], id: u16, timeout_ms: u32) -> Option<Answer> {
+    let sock = util::connect_ip(server, 53, timeout_ms);
     if sock == u32::MAX {
         return None;
     }
@@ -331,7 +373,9 @@ fn query_tcp(server: [u8; 4], q: &[u8], id: u16, timeout_ms: u32) -> Option<Answ
     if resp.len() < 14 {
         return None;
     }
+    if !matches_question(q, &resp[2..]) { return None; }
     let mut a = parse(&resp[2..], id)?;
+    if a.truncated { return None; }
     a.via_tcp = true;
     Some(a)
 }
@@ -339,21 +383,47 @@ fn query_tcp(server: [u8; 4], q: &[u8], id: u16, timeout_ms: u32) -> Option<Answ
 /// Query `server` for `name`/`qtype`. Reverse names are built
 /// automatically for PTR queries on dotted addresses.
 pub fn query(server: [u8; 4], name: &str, qtype: u16, timeout_ms: u32) -> Result<Answer, String> {
-    let qname = match (qtype, util::parse_ip(name)) {
-        (T_PTR, Some(ip)) => reverse_name(&ip),
+    query_ip(
+        core::net::IpAddr::V4(server.into()),
+        name,
+        qtype,
+        timeout_ms,
+    )
+}
+
+pub fn query_ip(
+    server: core::net::IpAddr,
+    name: &str,
+    qtype: u16,
+    timeout_ms: u32,
+) -> Result<Answer, String> {
+    util::validate_target(&util::target_for_ip(server))?;
+    let qname = match (qtype, crate::address::Target::parse(name)) {
+        (T_PTR, Ok(ip)) => ip.reverse_name(),
         _ => String::from(name.trim()),
     };
     if qname.is_empty() {
         return Err(String::from("Kein Name angegeben"));
     }
-    let id = (NEXT_ID.fetch_add(0x1F3, Ordering::Relaxed) & 0xFFFF) as u16;
+    let domain = qname.strip_suffix('.').unwrap_or(&qname);
+    if domain.len() > 253 || domain.split('.').any(|l| l.is_empty() || l.len() > 63) {
+        return Err(String::from("Ungültiger DNS-Name"));
+    }
+    let mut nonce = [0; 2];
+    #[cfg(not(test))]
+    anyos_std::sys::random(&mut nonce);
+    let id = u16::from_be_bytes(nonce) ^ (NEXT_ID.fetch_add(0x1F3, Ordering::Relaxed) & 0xFFFF) as u16;
     let q = build_query(&qname, qtype, id, true);
     let start = util::now_ms();
     // Two UDP attempts before giving up.
     for attempt in 0..2 {
-        let wait = if attempt == 0 { timeout_ms / 2 } else { timeout_ms - timeout_ms / 2 };
-        let resp = util::udp_exchange(server, 53, &q, wait.max(200), &|p: &[u8]| {
-            p.len() >= 12 && u16::from_be_bytes([p[0], p[1]]) == id
+        let wait = if attempt == 0 {
+            timeout_ms / 2
+        } else {
+            timeout_ms - timeout_ms / 2
+        };
+        let resp = util::udp_exchange_ip(server, 53, &q, wait.max(200), &|p: &[u8]| {
+            matches_question(&q, p)
         });
         if let Some(resp) = resp {
             if let Some(mut a) = parse(&resp, id) {
@@ -362,6 +432,7 @@ pub fn query(server: [u8; 4], name: &str, qtype: u16, timeout_ms: u32) -> Result
                         t.time_ms = util::now_ms().wrapping_sub(start);
                         return Ok(t);
                     }
+                    continue;
                 }
                 a.time_ms = util::now_ms().wrapping_sub(start);
                 return Ok(a);
@@ -373,7 +444,7 @@ pub fn query(server: [u8; 4], name: &str, qtype: u16, timeout_ms: u32) -> Result
         t.time_ms = util::now_ms().wrapping_sub(start);
         return Ok(t);
     }
-    Err(format!("Keine Antwort von {}", util::ip_str(&server)))
+    Err(format!("Keine Antwort von {}", server))
 }
 
 /// Types asked for by "Alle", in display order.
@@ -383,10 +454,29 @@ pub const ALL_TYPES: [u16; 8] = [T_A, T_AAAA, T_CNAME, T_MX, T_NS, T_TXT, T_SOA,
 /// answers (duplicates removed). Real `ANY` queries are refused or minimized
 /// by most resolvers (RFC 8482), so this asks for each type itself. An
 /// address is looked up as PTR only. `on_step` names the type being asked.
-pub fn query_all(server: [u8; 4], name: &str, timeout_ms: u32, on_step: &dyn Fn(u16)) -> Result<Answer, String> {
-    if util::parse_ip(name).is_some() {
+pub fn query_all(
+    server: [u8; 4],
+    name: &str,
+    timeout_ms: u32,
+    on_step: &dyn Fn(u16),
+) -> Result<Answer, String> {
+    query_all_ip(
+        core::net::IpAddr::V4(server.into()),
+        name,
+        timeout_ms,
+        on_step,
+    )
+}
+
+pub fn query_all_ip(
+    server: core::net::IpAddr,
+    name: &str,
+    timeout_ms: u32,
+    on_step: &dyn Fn(u16),
+) -> Result<Answer, String> {
+    if crate::address::Target::parse(name).is_ok() {
         on_step(T_PTR);
-        return query(server, name, T_PTR, timeout_ms);
+        return query_ip(server, name, T_PTR, timeout_ms);
     }
     let start = util::now_ms();
     let mut merged: Option<Answer> = None;
@@ -394,7 +484,7 @@ pub fn query_all(server: [u8; 4], name: &str, timeout_ms: u32, on_step: &dyn Fn(
     let mut last_err = None;
     for t in ALL_TYPES {
         on_step(t);
-        let a = match query(server, name, t, timeout_ms) {
+        let a = match query_ip(server, name, t, timeout_ms) {
             Ok(a) => a,
             Err(e) => {
                 last_err = Some(e);
@@ -407,14 +497,24 @@ pub fn query_all(server: [u8; 4], name: &str, timeout_ms: u32, on_step: &dyn Fn(
             a.time_ms = util::now_ms().wrapping_sub(start);
             return Ok(a);
         }
-        let m = merged.get_or_insert_with(|| Answer { records: Vec::new(), ..a.clone() });
+        let m = merged.get_or_insert_with(|| Answer {
+            records: Vec::new(),
+            ..a.clone()
+        });
         m.authoritative |= a.authoritative;
         m.recursion |= a.recursion;
         m.via_tcp |= a.via_tcp;
         m.truncated |= a.truncated;
         for r in a.records {
-            let list = if r.section == 0 { &mut m.records } else { &mut authority };
-            if !list.iter().any(|x| x.rtype == r.rtype && x.name == r.name && x.data == r.data) {
+            let list = if r.section == 0 {
+                &mut m.records
+            } else {
+                &mut authority
+            };
+            if !list
+                .iter()
+                .any(|x| x.rtype == r.rtype && x.name == r.name && x.data == r.data)
+            {
                 list.push(r);
             }
         }
@@ -428,7 +528,7 @@ pub fn query_all(server: [u8; 4], name: &str, timeout_ms: u32, on_step: &dyn Fn(
             m.time_ms = util::now_ms().wrapping_sub(start);
             Ok(m)
         }
-        None => Err(last_err.unwrap_or_else(|| format!("Keine Antwort von {}", util::ip_str(&server)))),
+        None => Err(last_err.unwrap_or_else(|| format!("Keine Antwort von {}", server))),
     }
 }
 

@@ -82,7 +82,7 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
     // to the initial stack. Private stacks expose a single loopback link.
     if isolated {
         match cmd {
-            0 | 7 | 10 => {}
+            0 | 7 | 10 | 29 | 30 | 31 | 32 | 33 => {}
             4 | 5 | 9 | 12 => return 0,
             _ => return u32::MAX,
         }
@@ -294,17 +294,18 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             if buf_ptr == 0 {
                 return u32::MAX;
             }
-            let entries = crate::net::ndp::entries();
+            let entries = crate::net::ndp::entries_aged();
             let count = entries.len().min(32);
             if count == 0 {
                 return 0;
             }
             let mut out = [0u8; 32 * 28];
-            for (i, (ip, mac)) in entries.iter().enumerate().take(count) {
+            for (i, (ip, mac, age_ms)) in entries.iter().enumerate().take(count) {
                 let off = i * 28;
                 out[off..off + 16].copy_from_slice(&ip.0);
                 out[off + 16..off + 22].copy_from_slice(&mac.0);
-                // padding bytes [off+22 .. off+28] already zero
+                out[off+22..off+26].copy_from_slice(&age_ms.to_le_bytes());
+                out[off+26..off+28].copy_from_slice(&1u16.to_le_bytes());
             }
             if !copy_to_user_bytes(buf_ptr, &out[..count * 28], 32 * 28) {
                 return u32::MAX;
@@ -334,10 +335,38 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             }
             n
         }
-        // Traceroute probe. In (12 bytes): [ip:4, ttl:u8, pad:u8, seq:u16le,
-        // timeout_ms:u32le]. Out (same buffer, 12 bytes): [from_ip:4,
+        // Traceroute probe. In (12 bytes): [ip:4, ttl:u8, proto:u8, seq:u16le,
+        // timeout_ms:u32le]; proto 0 = ICMP echo, 1 = UDP, 2 = TCP SYN to
+        // port 443, 3 = TCP SYN to port 80 (fixed ports: a TCP probe reports
+        // SYN-ACK and RST alike as "reached", it is no port scanner). Out (same buffer, 12 bytes): [from_ip:4,
         // kind:u8 (0=reached, 1=time exceeded, 2=unreachable), pad:3,
         // rtt_us:u32le]. Returns 0 on an answer, u32::MAX on timeout.
+        // Versioned IPv6 operations with an explicit runtime interface ID.
+        33 => {
+            let Some(p)=copy_user_bytes(buf_ptr,32,32) else{return u32::MAX};
+            let ip=crate::net::types::Ipv6Addr(p[..16].try_into().unwrap());
+            let scope=u32::from_le_bytes(p[16..20].try_into().unwrap());
+            let timeout=u32::from_le_bytes(p[20..24].try_into().unwrap()).clamp(10,10_000);
+            let sequence=u16::from_le_bytes([p[24],p[25]]);let hop=p[26];
+            if !ipv6_scope_valid(ip,scope) || ip.is_multicast() || hop==0{return u32::MAX;}
+            let hz=crate::arch::hal::timer_frequency_hz().max(1);
+            let ticks=((timeout as u64*hz)/1000).max(1) as u32;
+            match crate::net::icmpv6::trace_probe(ip,hop,sequence,ticks){
+                Ok((from,kind,rtt))=>{let mut out=[0;32];out[..16].copy_from_slice(&from.0);out[16]=kind;
+                    out[20..24].copy_from_slice(&((rtt as u64*1_000_000/hz).min(u32::MAX as u64)as u32).to_le_bytes());
+                    if copy_to_user_bytes(buf_ptr,&out,32){0}else{u32::MAX}},
+                Err(crate::net::icmp::TraceError::Throttled)=>u32::MAX-1,Err(_)=>u32::MAX,
+            }
+        }
+        29 | 30 | 31 => sys_ipv6_scoped(cmd, buf_ptr),
+        32 => {
+            let Some(p) = copy_user_bytes(buf_ptr, 16, 16) else { return u32::MAX };
+            let port = u16::from_le_bytes([p[0],p[1]]) as u32;
+            let len = u16::from_le_bytes([p[2],p[3]]) as u32;
+            let scope = u32::from_le_bytes(p[4..8].try_into().unwrap());
+            let ptr = u64::from_le_bytes(p[8..16].try_into().unwrap());
+            udp_recvfrom_v6_impl(port, ptr, len, true, scope)
+        }
         22 => {
             let raw = match copy_user_bytes(buf_ptr, 12, 12) {
                 Some(v) => v,
@@ -345,6 +374,13 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             };
             let ip = crate::net::types::Ipv4Addr([raw[0], raw[1], raw[2], raw[3]]);
             let ttl = raw[4].max(1);
+            let proto = match raw[5] {
+                0 => crate::net::icmp::TraceProto::Icmp,
+                1 => crate::net::icmp::TraceProto::Udp,
+                2 => crate::net::icmp::TraceProto::Tcp(443),
+                3 => crate::net::icmp::TraceProto::Tcp(80),
+                _ => return u32::MAX,
+            };
             let seq = u16::from_le_bytes([raw[6], raw[7]]);
             let timeout_ms = u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]).clamp(10, 10_000);
             let hz = crate::arch::hal::timer_frequency_hz().max(1);
@@ -355,13 +391,17 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             // through the normal route; never the host itself, loopback,
             // multicast or broadcast.
             let cfg = stack.config();
-            if ip.0 == [0; 4] || ip.0[0] == 127 || ip.is_multicast() || ip == cfg.ip || ip.0 == [255; 4] {
+            let directed_broadcast = cfg.mask.to_u32().count_ones() < 31
+                && cfg.mask.0 != [0; 4]
+                && (ip.to_u32() & cfg.mask.to_u32()) == (cfg.ip.to_u32() & cfg.mask.to_u32())
+                && ip.is_broadcast_for(cfg.mask);
+            if ip.0 == [0; 4] || ip.0[0] == 127 || ip.is_multicast() || ip == cfg.ip || ip.0 == [255; 4] || directed_broadcast {
                 return u32::MAX;
             }
             if !crate::drivers::network::is_available() || !crate::drivers::network::is_enabled() {
                 return u32::MAX;
             }
-            match crate::net::icmp::trace_probe(uid, owner, ip, ttl, seq, ticks) {
+            match crate::net::icmp::trace_probe(uid, owner, ip, ttl, seq, ticks, proto) {
                 Ok((from, kind, rtt_ticks)) => {
                     let mut out = [0u8; 12];
                     out[0..4].copy_from_slice(&from.0);
@@ -1020,7 +1060,15 @@ pub fn sys_udp_sendto_v6(params_ptr: u64) -> u32 {
 /// sys_udp_recvfrom_v6 - Receive a UDP datagram on a bound port.
 /// Writes [src_ip:16, src_port:u16, payload_len:u16] then payload.
 pub fn sys_udp_recvfrom_v6(port: u32, buf_ptr: u64, buf_len: u32) -> u32 {
-    if port == 0 || port > 65535 || buf_ptr == 0 || buf_len < 20 {
+    udp_recvfrom_v6_impl(port, buf_ptr, buf_len, false, 0)
+}
+fn udp_recvfrom_v6_impl(port: u32, buf_ptr: u64, buf_len: u32, scoped: bool, wanted: u32) -> u32 {
+    if scoped {
+        let owner=crate::task::scheduler::current_tid();
+        if wanted>2 || (wanted==1 && crate::net::namespace::current().id()!=0) || !crate::net::udp::list_bindings().iter().any(|b|b.port==port as u16 && b.owner_tid==owner){return DENIED;}
+    }
+    let header = if scoped { 24 } else { 20 };
+    if port == 0 || port > 65535 || buf_ptr == 0 || buf_len < header as u32 {
         return u32::MAX;
     }
 
@@ -1036,8 +1084,9 @@ pub fn sys_udp_recvfrom_v6(port: u32, buf_ptr: u64, buf_len: u32) -> u32 {
 
     match dgram {
         Some(d) => {
-            let payload_len = d.data.len().min((buf_len as usize).saturating_sub(20));
-            let total = 20 + payload_len;
+            let payload_len = d.data.len().min((buf_len as usize).saturating_sub(header));
+            if scoped && wanted != 0 && d.interface != wanted { return 0; }
+            let total = header + payload_len;
             let mut out = alloc::vec![0u8; total];
 
             match d.src_ip {
@@ -1051,7 +1100,8 @@ pub fn sys_udp_recvfrom_v6(port: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             }
             out[16..18].copy_from_slice(&d.src_port.to_le_bytes());
             out[18..20].copy_from_slice(&(payload_len as u16).to_le_bytes());
-            out[20..20 + payload_len].copy_from_slice(&d.data[..payload_len]);
+            if scoped { out[20..24].copy_from_slice(&d.interface.to_le_bytes()); }
+            out[header..header + payload_len].copy_from_slice(&d.data[..payload_len]);
 
             if !copy_to_user_bytes(buf_ptr, &out, total) {
                 return u32::MAX;
@@ -1532,4 +1582,42 @@ pub fn sys_smb_dfs(input: u64, len: usize, output: u64, capacity: usize) -> u32 
         return u32::MAX;
     }
     data.len() as u32
+}
+
+
+/// IDs describe actual routing backends, never arbitrary configured names:
+/// 1 is the initial stack's single active physical link, 2 is loopback.
+fn ipv6_scope_valid(ip: crate::net::types::Ipv6Addr, scope: u32) -> bool {
+    if ip.is_unspecified() { return false; }
+    if ip.is_loopback() { return scope == 0 || scope == 2; }
+    if crate::net::namespace::current().id() != 0 { return false; }
+    (scope == 1 || (scope == 0 && !ip.is_link_local() && !ip.is_multicast()))
+        && crate::drivers::network::is_available() && crate::drivers::network::is_enabled()
+}
+
+fn sys_ipv6_scoped(op: u32, ptr: u64) -> u32 {
+    let Some(p) = copy_user_bytes(ptr, 40, 40) else { return u32::MAX };
+    let ip = crate::net::types::Ipv6Addr(p[..16].try_into().unwrap());
+    let scope = u32::from_le_bytes(p[16..20].try_into().unwrap());
+    let timeout = u32::from_le_bytes(p[20..24].try_into().unwrap()).clamp(1,10_000);
+    let port = u16::from_le_bytes([p[24],p[25]]);
+    let source = u16::from_le_bytes([p[26],p[27]]);
+    if !ipv6_scope_valid(ip,scope) { return u32::MAX; }
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let ticks = ((timeout as u64 * hz)/1000).max(1) as u32;
+    match op {
+        29 => crate::net::icmpv6::ping6(ip,port,ticks).map(|r|r.0).unwrap_or(u32::MAX),
+        30 => crate::net::tcp::connect_v6(ip,port,ticks),
+        31 => {
+            let owner=crate::task::scheduler::current_tid();
+            if source==68 || (source<1024 && !caller_is_root()) || !crate::net::udp::list_bindings().iter().any(|b|b.port==source && b.owner_tid==owner){return DENIED;}
+            let len = u32::from_le_bytes(p[28..32].try_into().unwrap()) as usize;
+            let data_ptr = u64::from_le_bytes(p[32..40].try_into().unwrap());
+            let Some(data) = copy_user_bytes(data_ptr,len,1452) else { return u32::MAX };
+            if crate::net::udp::send_v6_hop(ip,source,port,&data,timeout.min(255) as u8) {
+                crate::task::scheduler::record_net_tx(len as u64); len as u32
+            } else { u32::MAX }
+        }
+        _ => u32::MAX,
+    }
 }

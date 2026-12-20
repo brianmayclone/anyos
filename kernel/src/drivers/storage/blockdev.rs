@@ -24,6 +24,8 @@ pub enum Transport {
     Sata = 2,
     Usb = 3,
     Sd = 4,
+    Iscsi = 5,
+    NvmeTcp = 6,
 }
 
 /// Block device representing a whole disk or a partition on a disk.
@@ -163,6 +165,7 @@ impl BlockDevice {
 
     /// Human-readable device name in Linux convention (e.g. "sda", "sda1").
     pub fn name(&self) -> alloc::string::String {
+        if (26..32).contains(&self.disk_id){return alloc::format!("sda{}{}",(b'a'+self.disk_id-26)as char,self.partition.map(|p|alloc::format!("{}",p+1)).unwrap_or_default());}
         let letter = if self.disk_id < 26 {
             (b'a' + self.disk_id) as char
         } else {
@@ -539,20 +542,12 @@ pub fn parse_device_path(path: &str) -> Option<(u8, Option<u8>)> {
     let name = path.strip_prefix("/dev/").unwrap_or(path);
 
     if let Some(rest) = name.strip_prefix("sd") {
-        // Linux form: sd<letter>[<part>]
-        let b = rest.as_bytes();
-        if b.is_empty() || !(b[0] >= b'a' && b[0] <= b'z') {
-            return None;
-        }
-        let disk_id = b[0] - b'a';
-        if rest.len() == 1 {
-            return Some((disk_id, None));
-        }
-        let part_num: u8 = rest[1..].parse().ok()?;
-        if part_num == 0 {
-            return None;
-        }
-        Some((disk_id, Some(part_num - 1)))
+        let letters=rest.bytes().take_while(|b|b.is_ascii_lowercase()).count();
+        if letters==0||letters>2{return None;}
+        let mut number=0u16;for byte in rest[..letters].bytes(){number=number.checked_mul(26)?.checked_add((byte-b'a'+1)as u16)?;}
+        let disk_id=u8::try_from(number.checked_sub(1)?).ok()?;
+        if rest.len()==letters{return Some((disk_id,None));}
+        let part:u8=rest[letters..].parse().ok()?;Some((disk_id,Some(part.checked_sub(1)?)))
     } else if let Some(rest) = name.strip_prefix("hd") {
         // Legacy form: hd<digit>[p<part>]
         if let Some(p_pos) = rest.find('p') {

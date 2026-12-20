@@ -136,9 +136,9 @@ class Guest:
 
     def enter(self, text):
         keys = {" ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
-                "+": "bracket_right", "*": "shift-bracket_right", "y": "z", "z": "y"}
+                "+": "bracket_right", ":": "shift-dot", "*": "shift-bracket_right", "?": "shift-minus", "=": "shift-0", "&": "shift-6", ">": "shift-less", "<": "less", "y": "z", "z": "y"}
         for char in text:
-            self.key(keys.get(char, char))
+            self.key("shift-" + keys.get(char.lower(), char.lower()) if char.isascii() and char.isupper() else keys.get(char, char))
         self.key("ret")
 
     def wait_login_ready(self, timeout=90):

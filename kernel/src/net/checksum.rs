@@ -85,3 +85,14 @@ pub fn pseudo_header_checksum_v6(
     sum += next_header as u32;
     sum
 }
+
+/// Verify a complete IPv6 upper-layer message including its checksum.
+pub fn valid_v6(src: &[u8; 16], dst: &[u8; 16], protocol: u8, data: &[u8]) -> bool {
+    if data.len() > u16::MAX as usize { return false; }
+    let mut sum = pseudo_header_checksum_v6(src, dst, protocol, data.len() as u32);
+    for pair in data.chunks(2) {
+        sum += u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]) as u32;
+    }
+    while sum >> 16 != 0 { sum = (sum & 0xffff) + (sum >> 16); }
+    sum == 0xffff
+}

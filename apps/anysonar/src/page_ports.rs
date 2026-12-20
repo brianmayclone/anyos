@@ -48,7 +48,7 @@ pub fn start(app: &mut App) {
 
 struct Snap {
     target: String,
-    ip: [u8; 4],
+    ip: core::net::IpAddr,
     proto: Proto,
     results: Vec<ports::PortResult>,
     total: u32,
@@ -117,6 +117,7 @@ pub fn draw(app: &mut App, area: Rect) {
     if app.ports_tab == 2 {
         return draw_history(app, area);
     }
+    crate::geo::ensure(&mut app.geo_pool);
     let s = snap();
     let running = ports::RUN.load(Ordering::Relaxed);
     let body = header(app, area, "Port-Scanner", "Findet offene Ports und liest aus, welcher Dienst dahinter läuft");
@@ -187,11 +188,16 @@ fn draw_progress(app: &mut App, r: Rect, s: &Snap, running: bool) {
     let elapsed = if s.finished != 0 { s.finished.wrapping_sub(s.started) } else if s.started != 0 { util::now_ms().wrapping_sub(s.started) } else { 0 };
     let rate = if elapsed > 500 { s.scanned as u64 * 1000 / elapsed as u64 } else { 0 };
     let eta = if running && rate > 0 { util::fmt_duration(((s.total - s.scanned.min(s.total)) as u64 * 1000 / rate) as u32) } else { String::from("—") };
-    let target = if s.ip != [0; 4] && util::parse_ip(&s.target).is_none() {
-        format!("{} ({})", s.target, util::ip_str(&s.ip))
+    let mut target = if !s.ip.is_unspecified() && util::parse_ip(&s.target).is_none() {
+        format!("{} ({})", s.target, format!("{}", s.ip))
     } else {
         ui::or_dash(&s.target)
     };
+    if !s.ip.is_unspecified() {
+        if let crate::geo::Tag::Country(c) = crate::geo::tag(s.ip) {
+            target = format!("{} · {}", target, crate::geo::name(c));
+        }
+    }
     let facts = [
         ("ZIEL", target),
         ("TECHNIK", {
@@ -442,16 +448,19 @@ fn draw_multi(app: &mut App, area: Rect) {
 fn draw_graph_card(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
     let visible: Vec<&Host> = s.hosts.iter().filter(|h| h.alive || !h.ports.is_empty()).collect();
     let open: usize = visible.iter().map(|h| h.ports.len()).sum();
-    let title = format!("NETZWERK-GRAPH · {} {} · {} {}", visible.len(), if visible.len() == 1 { "HOST" } else { "HOSTS" }, open, if open == 1 { "PORT" } else { "PORTS" });
+    let title = format!("{} · {} {} · {} {}", if app.graph.routes { "PFAD-GRAPH" } else { "NETZWERK-GRAPH" }, visible.len(), if visible.len() == 1 { "HOST" } else { "HOSTS" }, open, if open == 1 { "PORT" } else { "PORTS" });
     ui::card(&mut app.ui, r, "");
     {
         let fb = &mut app.ui.fb;
         fb.rrect(r.x + 16, r.y + 15, 3, 13, 1, ui::CYAN, 230);
-        fb.text_fit(r.x + 26, r.y + 13, 12, FONT_BOLD, ui::TEXT_DIM, &title, r.w - 360);
+        fb.text_fit(r.x + 26, r.y + 13, 12, FONT_BOLD, ui::TEXT_DIM, &title, (r.w - 510).max(0));
     }
     let g = Rect::new(r.x + 2, r.y + 44, r.w - 4, r.h - 74);
     app.graph.draw(&mut app.ui, g, &s.hosts, s.gen, running);
     app.graph.draw_controls(&mut app.ui, r);
+    if app.graph.routes {
+        app.ui.fb.text_fit(g.x + 12, g.y + 6, 11, FONT_REG, ui::TEXT_DIM, "Pfade aus Netzkonfiguration abgeleitet · keine Traceroute-Messung", g.w - 24);
+    }
     if visible.is_empty() {
         let fb = &mut app.ui.fb;
         let cx = g.x + g.w / 2;
@@ -529,7 +538,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
     let lr = Rect::new(r.x, r.y + ph + 14, r.w, r.h - ph - 14);
     let c = ui::card(&mut app.ui, lr, "AKTIVE HOSTS");
     let mut list: Vec<&Host> = s.hosts.iter().filter(|h| h.alive || !h.ports.is_empty()).collect();
-    list.sort_by(|a, b| b.ports.len().cmp(&a.ports.len()).then(util::ip_u32(&a.ip).cmp(&util::ip_u32(&b.ip))));
+    list.sort_by(|a, b| b.ports.len().cmp(&a.ports.len()).then(a.ip.cmp(&b.ip)));
     let sort = app.sorts[ui::SORT_HOSTS as usize];
     ui::sort_chips(&mut app.ui, lr.right() - 18, lr.y + 14, &[("Ports", H_PORTS), ("Name", H_NAME), ("IP", H_IP)], ui::SORT_HOSTS, sort);
     ui::apply_sort(
@@ -541,7 +550,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
         },
         |a, b, k| match k {
             H_PORTS => a.ports.len().cmp(&b.ports.len()),
-            H_IP => util::ip_u32(&a.ip).cmp(&util::ip_u32(&b.ip)),
+            H_IP => a.ip.cmp(&b.ip),
             H_NAME => ui::cmp_ci(&a.name, &b.name),
             _ => core::cmp::Ordering::Equal,
         },
@@ -549,6 +558,17 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
     let row_h = 44;
     let area = Rect::new(c.x - 6, c.y - 4, c.w + 12, c.h + 6);
     let visible = (area.h / row_h).max(1) as usize;
+    // A host picked in the graph scrolls into view.
+    if app.graph.reveal {
+        app.graph.reveal = false;
+        if let Some(pos) = app.graph.selected.and_then(|ip| list.iter().position(|h| h.ip == ip)) {
+            if pos < app.multi_scroll {
+                app.multi_scroll = pos;
+            } else if pos >= app.multi_scroll + visible {
+                app.multi_scroll = pos + 1 - visible;
+            }
+        }
+    }
     app.multi_scroll = app.multi_scroll.min(list.len().saturating_sub(visible));
     app.ui.scrolls.push((area, 5));
     let sel = app.graph.selected;
@@ -556,7 +576,12 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
     for (vi, h) in list.iter().skip(app.multi_scroll).take(visible).enumerate() {
         let y = area.y + vi as i32 * row_h;
         let rr = Rect::new(area.x, y, area.w - 8, row_h - 4);
-        let hov = app.ui.hovered(&rr) || hov_node == Some(crate::graph::Node::Host(h.ip));
+        let own = app.ui.hovered(&rr);
+        if own {
+            // Lights the host up in the graph next frame.
+            app.graph.linked = Some(h.ip);
+        }
+        let hov = own || hov_node == Some(crate::graph::Node::Host(h.ip));
         let active = sel == Some(h.ip);
         let fb = &mut app.ui.fb;
         if active {
@@ -575,7 +600,7 @@ fn draw_multi_side(app: &mut App, r: Rect, s: &MultiSnap, running: bool) {
         let sub = if h.name.is_empty() {
             if h.rtt_us != u32::MAX { util::fmt_us(h.rtt_us) } else { String::new() }
         } else {
-            util::ip_str(&h.ip)
+            format!("{}", h.ip)
         };
         fb.text_fit(rr.x + 30, rr.y + 23, 11, FONT_MONO, ui::TEXT_DIM, &sub, rr.w - 44);
         if !badge.is_empty() {
@@ -621,7 +646,7 @@ fn settings_button(app:&mut App, body:Rect) {
 fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
     let y=body.y+18;
     let field=if multi {TF_MULTI}else{TF_PORTS_TARGET};
-    app.want_field(field,Rect::new(body.x,y,body.w,34),if multi {"ZIELE · IPv4, Hostnamen, Bereiche, CIDR"}else{"ZIEL · IPv4 oder Hostname"});
+    app.want_field(field,Rect::new(body.x,y,body.w,34),if multi {"ZIELE · IPv4/IPv6, Namen, Bereiche, Präfixfilter"}else{"ZIEL · IPv4, IPv6%Schnittstelle oder Hostname"});
     crate::book::draw_row(app,body.x,y+42,body.w,if multi {crate::book::K_MULTI}else{crate::book::K_PORTS});
     let mut x=body.x;
     let mut row=y+52+crate::book::ROW_H;
@@ -648,6 +673,10 @@ fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
     x+=ui::chip(&mut app.ui,x,row,"SYN-Scan",app.syn_scan,Act::PortsSyn,!running)+8;
     ui::chip(&mut app.ui,x,row,"Slow-Scan",app.slow_scan,Act::PortsSlow,!running);
     row+=34;
+    if multi && !running {
+        let preview=match crate::netscan::parse_targets(&app.field_text(TF_MULTI)){Ok((ips,names))=>format!("{} konkrete Adressen · {} Namen vor der Auflösung",ips.len(),names.len()),Err(e)=>e};
+        app.ui.fb.text_fit(body.x,row,11,FONT_REG,ui::TEXT_DIM,&preview,body.w);row+=22;
+    }
     let slow=if app.slow_scan {format!("Slow-Scan: eine Probe, dann {} Pause (Einstellungen). ",app.field_text(TF_SCAN_DELAY))}else{String::new()};
     let syn=if app.syn_scan {"SYN-Scan: halb offene TCP-Proben über den Kernel (SYN-ACK = offen, RST = geschlossen, Stille = gefiltert); ohne Root nur im eigenen Netz, sonst Connect. "}else{""};
     let base=if app.ports_proto==2 {"TCP + UDP: beide Proben laufen in einem Durchgang; UDP nur für bekannte Dienste, keine Antwort bedeutet offen oder gefiltert."}
@@ -659,12 +688,12 @@ fn controls(app:&mut App, body:Rect, running:bool, multi:bool)->i32 {
     row+28
 }
 
-pub fn detail_report(ip:[u8;4],p:&ports::PortResult)->String {
-    let mut out=format!("{}:{}/{}\n{} · {}\nAntwortzeit: {} ms\nDienst/Banner: {}\n",util::ip_str(&ip),p.port,
+pub fn detail_report(ip:core::net::IpAddr,p:&ports::PortResult)->String {
+    let mut out=format!("{}:{}/{}\n{} · {}\nAntwortzeit: {} ms\nDienst/Banner: {}\n",format!("{}", ip),p.port,
         if p.proto==Proto::Udp {"UDP"}else{"TCP"},port_rules::label(p.port,&p.service),p.service,p.elapsed_ms,p.banner);
     for h in port_rules::advisories(p.port,p.proto==Proto::Udp,&p.service,&p.banner) {out.push_str(h);out.push('\n');}
     out.push_str("Portbasierte Dienstnamen sind Vermutungen; Banner sind Angaben des Gegenübers.\n");
-    if p.proto==Proto::Tcp && crate::ports::SYN.load(Ordering::Acquire) {out.push_str("Erkannt per SYN-Probe: SYN-ACK des Gegenübers, Verbindung wurde mit RST verworfen. Der Banner kam danach über einen normalen Verbindungsaufbau. Timeout kann Filterung, Verlust oder einen ausgeschalteten Host bedeuten.\n");}
+    if p.proto==Proto::Tcp && ip.is_ipv4() && crate::ports::SYN.load(Ordering::Acquire) {out.push_str("Erkannt per SYN-Probe: SYN-ACK des Gegenübers, Verbindung wurde mit RST verworfen. Der Banner kam danach über einen normalen Verbindungsaufbau. Timeout kann Filterung, Verlust oder einen ausgeschalteten Host bedeuten.\n");}
     else if p.proto==Proto::Tcp {out.push_str("Antwortzeit = TCP-Verbindungsaufbau, ohne Banner. Schneller Verbindungsfehler ist kein sicherer RST-Nachweis; Timeout kann auch Verlust oder einen ausgeschalteten Host bedeuten.\n");}
     else {out.push_str("Antwortzeit umfasst die UDP-Protokollanfrage. Keine Antwort unterscheidet offen und gefiltert nicht.\n");}
     out.push_str("Rohbanner (max. 2048 Bytes, Steuerzeichen maskiert):\n"); out.push_str(&p.raw);
@@ -694,6 +723,8 @@ pub fn draw_modal(app:&mut App,w:i32,h:i32) {
     let idle=!ports::RUN.load(Ordering::Acquire) && !netscan::RUN.load(Ordering::Acquire) && !app.ports_pool.busy() && !app.netscan_pool.busy();
     if app.ports_settings {
         ui::button(&mut app.ui,Rect::new(c.x,c.y+8,220,34),if app.ports_expert {"Expertenmodus: An"}else{"Expertenmodus: Aus"},Act::PortsExpert,BtnStyle::Secondary,idle);
+        let family=crate::address::Family::from_u32(util::PORT_FAMILY.load(Ordering::Acquire));
+        ui::button(&mut app.ui,Rect::new(c.x+232,c.y+8,290,34),&format!("Adressfamilie: {}",family.label()),Act::Family(false),BtnStyle::Secondary,idle);
         app.ui.fb.text_fit(c.x,c.y+60,12,FONT_REG,ui::TEXT_DIM,"Normal prüft 40 häufige Dienste. Experten wählen Bereiche oder alle Ports.",c.w);
         app.want_field(TF_SCAN_PARALLEL,Rect::new(c.x,c.y+112,200,34),"PARALLELITÄT · 1–64");
         app.want_field(TF_SCAN_TIMEOUT,Rect::new(c.x+224,c.y+112,200,34),"TCP-TIMEOUT · 100–10000 ms");
@@ -731,7 +762,7 @@ pub fn draw_modal(app:&mut App,w:i32,h:i32) {
             app.ui.fb.text_fit(c.x,c.y+4+i as i32*19,12,FONT_MONO,ui::TEXT_DIM,line,c.w-4);
         }
         let y=c.bottom()-38;
-        let action=if ip==util::net_cfg().gw && (p.service.starts_with("HTTP") || matches!(p.port,80|443|8080|8443)) {"Router-Menü"}else{action_label(p.port,&p.service)};
+        let action=if ip==core::net::IpAddr::from(util::net_cfg().gw) && (p.service.starts_with("HTTP") || matches!(p.port,80|443|8080|8443)) {"Router-Menü"}else{action_label(p.port,&p.service)};
         ui::button(&mut app.ui,Rect::new(c.x,y,138,34),action,Act::PortsDetailAction,BtnStyle::Primary,p.proto==Proto::Tcp);
         ui::button(&mut app.ui,Rect::new(c.x+146,y,100,34),"Kopieren",Act::PortsCopy,BtnStyle::Secondary,true);
         ui::button(&mut app.ui,Rect::new(c.x+254,y,34,34),"↑",Act::PortsDetailScroll(-5),BtnStyle::Secondary,app.detail_scroll>0);
@@ -744,7 +775,7 @@ pub fn draw_modal(app:&mut App,w:i32,h:i32) {
 
 #[derive(Clone)]
 struct HistRow {
-    ip: [u8; 4],
+    ip: crate::address::PortAddress,
     port: u16,
     udp: bool,
     service: String,
@@ -774,22 +805,22 @@ fn history_rows() -> (Vec<HistRow>, usize, usize) {
         }
     }
     // Most recently seen open first.
-    rows.sort_by(|a, b| b.last_open.cmp(&a.last_open).then(util::ip_u32(&a.ip).cmp(&util::ip_u32(&b.ip))).then(a.port.cmp(&b.port)));
+    rows.sort_by(|a, b| b.last_open.cmp(&a.last_open).then(a.ip.cmp(&b.ip)).then(a.port.cmp(&b.port)));
     let hosts = log.hosts.len();
     let total = log.open_ever();
     *HIST.lock() = (now | 1, rows.clone(), hosts, total);
     (rows, hosts, total)
 }
 
-pub fn history_report(ip: [u8; 4], port: u16, udp: bool) -> String {
+pub fn history_report(ip: crate::address::PortAddress, port: u16, udp: bool) -> String {
     let log = port_history::snapshot();
     let Some(h) = log.host(ip) else { return String::from("Keine Daten") };
     let proto = if udp { "UDP" } else { "TCP" };
     let Some(p) = h.find(port, udp) else {
-        return format!("{}:{}/{}\nNie offen festgestellt.\nErster Scan des Hosts: {}\n", util::ip_str(&ip), port, proto, h.first_scan);
+        return format!("{}:{}/{}\nNie offen festgestellt.\nErster Scan des Hosts: {}\n", ip.display(), port, proto, h.first_scan);
     };
     let state = |s: port_log::State| match s { port_log::State::Open => "offen", port_log::State::Closed => "geschlossen", port_log::State::Filtered => "gefiltert / keine Antwort" };
-    let mut out = format!("{}:{}/{}\n{} · {}\n\n", util::ip_str(&ip), port, proto, port_rules::label(port, &p.service), p.service);
+    let mut out = format!("{}:{}/{}\n{} · {}\n\n", ip.display(), port, proto, port_rules::label(port, &p.service), p.service);
     out.push_str(&format!("Zuletzt gesehen: {}\nLetzte Prüfung:  {}\n", state(p.last_state), p.last_checked));
     out.push_str(&format!("Erstmals offen:  {}\nZuletzt offen:   {}\nOffen gemessen:  {}×\n", p.first_open, p.last_open, p.open_count));
     out.push_str(&format!("Scans des Hosts: {} (erster {})\n\nVerlauf (nur Änderungen):\n", h.scans, h.first_scan));
@@ -828,7 +859,7 @@ fn draw_history(app: &mut App, area: Rect) {
         let col = if open_now { ui::GREEN } else { ui::ORANGE };
         fb.glow(c.x as f32 + 5.0, y as f32 + 16.0, 8.0, col, 0.5);
         fb.disc(c.x as f32 + 5.0, y as f32 + 16.0, 3.0, col, 255);
-        let name = format!("{}:{}", util::ip_str(&h.ip), h.port);
+        let name = format!("{}:{}", h.ip.display(), h.port);
         fb.text(c.x + 16, y + 9, 14, FONT_MONO, ui::TEXT, &name);
         let mut x = c.x + 16 + Fb::text_w(&name, 14, FONT_MONO) + 12;
         x += ui::pill(fb, x, y + 7, if h.udp { "UDP" } else { "TCP" }, if h.udp { ui::VIOLET } else { ui::CYAN }) + 8;

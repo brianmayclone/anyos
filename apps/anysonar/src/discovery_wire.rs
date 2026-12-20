@@ -11,7 +11,7 @@ pub struct Service {
 #[derive(Default)]
 pub struct Mdns {
     pub services: Vec<Service>,
-    pub addresses: Vec<(String, [u8; 4])>,
+    pub addresses: Vec<(String, core::net::IpAddr)>,
     pub queries: Vec<(String, u16)>,
 }
 fn word(p: &[u8], i: usize) -> Option<u16> {
@@ -105,7 +105,8 @@ pub fn mdns(p: &[u8]) -> Option<Mdns> {
             continue;
         }
         match ty {
-            1 if len == 4 => out.addresses.push((owner, [rd[0], rd[1], rd[2], rd[3]])),
+            1 if len == 4 => out.addresses.push((owner, core::net::IpAddr::from([rd[0], rd[1], rd[2], rd[3]]))),
+            28 if len == 16 => out.addresses.push((owner, core::net::IpAddr::V6(<[u8;16]>::try_from(rd).ok()?.into()))),
             12 => {
                 let (instance, next) = name(p, start)?;
                 if next > end {
@@ -128,7 +129,8 @@ pub fn mdns(p: &[u8]) -> Option<Mdns> {
                     s.target = target.clone();
                     s.port = word(p, start + 4)?;
                 }
-                out.queries.push((target, 1));
+                out.queries.push((target.clone(), 1));
+                out.queries.push((target,28));
             }
             16 => {
                 let mut offset = 0;
@@ -197,21 +199,22 @@ pub fn http_location(s: &str) -> Option<(String, u16, String)> {
     let (authority, path) = tail.split_once('/').unwrap_or((tail, ""));
     if authority.is_empty()
         || authority.contains('@')
-        || authority.contains('[')
         || authority.contains('?')
         || authority.contains('#')
     {
         return None;
     }
-    let (host, port) = if let Some((h, p)) = authority.split_once(':') {
-        (h, p.parse::<u16>().ok()?)
-    } else {
-        (authority, 80)
-    };
+    let (host, port) = if let Some(tail)=authority.strip_prefix('[') {
+        let (ip,tail)=tail.split_once(']')?;
+        let literal=ip.split_once('%').map(|(ip,_)|ip).unwrap_or(ip);
+        literal.parse::<core::net::Ipv6Addr>().ok()?;
+        let port=if tail.is_empty(){80}else{tail.strip_prefix(':')?.parse::<u16>().ok()?};
+        (ip,port)
+    } else if let Some((h,p))=authority.split_once(':'){(h,p.parse::<u16>().ok()?)}else{(authority,80)};
     if host.is_empty() || port == 0 {
         return None;
     }
-    Some((String::from(host), port, alloc::format!("/{}", path)))
+    Some((String::from(host.replace("%25","%")), port, alloc::format!("/{}", path)))
 }
 pub fn xml_field(s: &str, tag: &str) -> String {
     let open = alloc::format!("<{}>", tag);

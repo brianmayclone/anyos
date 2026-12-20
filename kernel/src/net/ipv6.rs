@@ -18,6 +18,7 @@ pub const PROTO_UDP: u8 = 17;
 /// A parsed IPv6 packet with a reference to its payload.
 #[derive(Debug)]
 pub struct Ipv6Packet<'a> {
+    pub interface: u32,
     pub src: Ipv6Addr,
     pub dst: Ipv6Addr,
     pub next_header: u8,
@@ -54,6 +55,7 @@ pub fn parse(data: &[u8]) -> Option<Ipv6Packet<'_>> {
     let payload = &data[IPV6_HEADER_LEN..total_len];
 
     Some(Ipv6Packet {
+        interface: 0,
         src: Ipv6Addr(src),
         dst: Ipv6Addr(dst),
         next_header,
@@ -65,15 +67,31 @@ pub fn parse(data: &[u8]) -> Option<Ipv6Packet<'_>> {
 
 /// Only the initial stack owns a link with NDP neighbors.
 pub(super) fn send_ndp(dst: Ipv6Addr, payload: &[u8]) -> bool {
-    send_ipv6_in(&namespace::INITIAL, dst, PROTO_ICMPV6, payload)
+    send_ipv6_hop(&namespace::INITIAL, dst, PROTO_ICMPV6, payload, 255)
+}
+
+pub(super) fn send_ndp_from(src: Ipv6Addr, dst: Ipv6Addr, payload: &[u8]) -> bool {
+    send_ipv6_from(&namespace::INITIAL, Some(src), dst, PROTO_ICMPV6, payload, 255)
 }
 
 pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header: u8, payload: &[u8]) -> bool {
+    send_ipv6_hop(stack,dst,next_header,payload,64)
+}
+
+pub(super) fn send_ipv6_hop(stack: &NetworkNamespace, dst: Ipv6Addr, next_header: u8, payload: &[u8], hop:u8) -> bool {
+    send_ipv6_from(stack, None, dst, next_header, payload, hop)
+}
+
+/// Keep the wire source consistent with transport pseudo-header checksums.
+pub(super) fn send_ipv6_from(stack: &NetworkNamespace, source: Option<Ipv6Addr>, dst: Ipv6Addr, next_header: u8, payload: &[u8], hop: u8) -> bool {
     if stack.id() != 0 && !dst.is_loopback() { return false; }
     let cfg = stack.config();
 
     // Determine source address
-    let src_ip = if dst.is_loopback() {
+    if let Some(src) = source {
+        if src.is_unspecified() || !(src == cfg.ipv6_link_local || src == cfg.ipv6_addr || (src.is_loopback() && dst.is_loopback())) { return false; }
+    }
+    let src_ip = if let Some(src) = source { src } else if dst.is_loopback() {
         // ::1 remains reachable without a configured interface.
         Ipv6Addr::LOOPBACK
     } else if dst.is_link_local() || dst.is_multicast() {
@@ -95,12 +113,12 @@ pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header:
 
     if is_loopback {
         if !stack.loopback_up() { return false; }
-        let lo_src = if dst.is_loopback() {
+        let lo_src = if let Some(src) = source { src } else if dst.is_loopback() {
             Ipv6Addr::LOOPBACK
         } else {
             dst
         };
-        let packet = build_packet(lo_src, dst, next_header, 64, payload);
+        let packet = build_packet(lo_src, dst, next_header, hop, payload);
         handle_ipv6_in(stack, &packet);
         return true;
     }
@@ -114,7 +132,7 @@ pub(super) fn send_ipv6_in(stack: &NetworkNamespace, dst: Ipv6Addr, next_header:
         return false;
     }
 
-    let packet = build_packet(src_ip, dst, next_header, 64, payload);
+    let packet = build_packet(src_ip, dst, next_header, hop, payload);
 
     // Resolve destination MAC
     let dst_mac = if dst.is_multicast() {
@@ -183,15 +201,23 @@ fn build_packet(
 
 /// Handle an incoming IPv6 packet.
 pub fn handle_ipv6(data: &[u8]) {
-    handle_ipv6_in(&namespace::INITIAL, data)
+    handle_ipv6_on(&namespace::INITIAL, data, 1)
 }
 
 fn handle_ipv6_in(stack: &NetworkNamespace, data: &[u8]) {
-    let pkt = match parse(data) {
+    handle_ipv6_on(stack, data, 2)
+}
+fn handle_ipv6_on(stack: &NetworkNamespace, data: &[u8], interface: u32) {
+    let mut pkt = match parse(data) {
         Some(p) => p,
         None => return,
     };
 
+    if pkt.dst.is_unspecified() || pkt.src.is_multicast()
+        || (interface != 2 && (pkt.src.is_loopback() || pkt.dst.is_loopback()))
+        || (pkt.src.is_unspecified() && !(pkt.next_header == PROTO_ICMPV6 && pkt.payload.first() == Some(&135)))
+    { return; }
+    pkt.interface = interface;
     // Check if this packet is addressed to us
     let cfg = stack.config();
     let for_us = pkt.dst.is_multicast()

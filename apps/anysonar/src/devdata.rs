@@ -28,16 +28,20 @@ pub fn code_rtt_us(code: u32) -> Option<u32> {
     if code >= 2 { Some((code - 2) * 100) } else { None }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Rec {
     pub key: String,
-    pub ip: [u8; 4],
+    pub ip: core::net::IpAddr,
     /// Minute (see `now_min`) of the last update.
     pub last: u32,
     pub evidence: Vec<Syn>,
     pub pages: Vec<Page>,
     /// (minute, code), oldest first.
     pub samples: Vec<(u32, u32)>,
+}
+
+impl Default for Rec {
+    fn default() -> Self { Self { key: String::new(), ip: crate::address::UNRESOLVED, last: 0, evidence: Vec::new(), pages: Vec::new(), samples: Vec::new() } }
 }
 
 static DB: Lock<Vec<Rec>> = Lock::new(Vec::new());
@@ -203,7 +207,7 @@ fn from_json(v: &Value) -> Vec<Rec> {
         if key.len() != 17 {
             continue;
         }
-        let mut r = Rec { key, ip: util::parse_ip(o["ip"].as_str().unwrap_or("")).unwrap_or([0; 4]), last: o["last"].as_u64().unwrap_or(0) as u32, ..Default::default() };
+        let mut r = Rec { key, ip: crate::address::Target::parse(o["ip"].as_str().unwrap_or("")).map(|t|t.ip).unwrap_or(crate::address::UNRESOLVED), last: o["last"].as_u64().unwrap_or(0) as u32, ..Default::default() };
         r.evidence = o["ev"].as_array().into_iter().flatten().take(MAX_EVIDENCE).filter_map(syn_from).collect();
         r.pages = o["pages"].as_array().into_iter().flatten().take(MAX_PAGES).filter_map(page_from).collect();
         if let Some(a) = o["s"].as_array() {
@@ -265,7 +269,24 @@ pub fn flush() {
         return;
     }
     DIRTY.store(false, Ordering::Release);
-    let json = to_json(&DB.lock()).to_json_string();
+    let mut dropped = 0usize;
+    let json = {
+        let mut json = to_json(&DB.lock()).to_json_string();
+        // Over the size limit: drop the devices not seen for the longest time
+        // (a tenth of them per round) instead of no longer saving anything.
+        while json.len() > MAX_BYTES {
+            let mut db = DB.lock();
+            if db.is_empty() {
+                break;
+            }
+            db.sort_by_key(|r| core::cmp::Reverse(r.last));
+            let keep = db.len() - (db.len() / 10).max(1);
+            dropped += db.len() - keep;
+            db.truncate(keep);
+            json = to_json(&db).to_json_string();
+        }
+        json
+    };
     if json.len() > MAX_BYTES {
         *ERROR.lock() = String::from("Speicherlimit der Gerätedaten erreicht");
         return;
@@ -274,7 +295,11 @@ pub fn flush() {
     if anyos_std::fs::write_bytes(&tmp, json.as_bytes()).is_ok() {
         anyos_std::fs::chmod(&tmp, 0o600);
         if anyos_std::fs::rename(&tmp, &path) == 0 {
-            ERROR.lock().clear();
+            *ERROR.lock() = if dropped > 0 {
+                format!("Speicherlimit: {} älteste Geräte aus dem Verlauf entfernt", dropped)
+            } else {
+                String::new()
+            };
             return;
         }
     }
@@ -314,7 +339,7 @@ pub fn sample() {
     let mut db = DB.lock();
     let mut changed = false;
     for d in devs.iter().filter(|d| d.mac != [0; 6] && d.mac != [255; 6]) {
-        let key = util::mac_str(&d.mac);
+        let key = d.device_id.clone();
         let i = match db.iter().position(|r| r.key == key) {
             Some(i) => i,
             None => {
@@ -360,9 +385,13 @@ pub fn sample() {
 }
 
 /// Data of one device, if any was recorded.
-pub fn get(mac: &[u8; 6]) -> Option<Rec> {
-    let key = util::mac_str(mac);
-    DB.lock().iter().find(|r| r.key == key).cloned()
+pub fn get(d:&Device)->Option<Rec>{
+    let legacy=util::mac_str(&d.mac);
+    let mut db=DB.lock();
+    if let Some(row)=db.iter_mut().find(|r|r.key==d.device_id){return Some(row.clone());}
+    // Consume a legacy row once, so later contacts cannot inherit another link's telemetry.
+    if let Some(row)=db.iter_mut().find(|r|r.key==legacy){row.key=d.device_id.clone();DIRTY.store(true,Ordering::Release);return Some(row.clone());}
+    None
 }
 
 /// Fill in observations and pages of a device restored from `state.json`.
@@ -370,7 +399,7 @@ pub fn restore(d: &mut Device) {
     if d.mac == [0; 6] {
         return;
     }
-    if let Some(r) = get(&d.mac) {
+    if let Some(r) = get(d) {
         if d.evidence.is_empty() {
             d.evidence = r.evidence;
         }

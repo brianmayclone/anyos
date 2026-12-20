@@ -511,3 +511,9 @@ mod tests {
 pub fn peer_certificate(handle: TlsHandle) -> alloc::vec::Vec<u8> {
     with_conn(handle, |c| c.peer_certificate().to_vec()).unwrap_or_default()
 }
+
+/// Peer chain metadata, without a trust decision.
+pub fn peer_chain(handle:TlsHandle)->alloc::vec::Vec<u8>{with_conn(handle,|c|c.peer_chain().to_vec()).unwrap_or_default()}
+
+/// Negotiated protocol and cipher identifiers, without a strength assessment.
+pub fn negotiated(handle:TlsHandle)->alloc::string::String{with_conn(handle,|c|c.negotiated()).unwrap_or_default()}

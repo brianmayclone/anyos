@@ -264,7 +264,9 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libkeyring",
  "libtls",
+ "sha2 0.11.3",
 ]
 
 [[package]]

@@ -135,6 +135,21 @@ pub fn mdns(ip: [u8; 4], timeout_ms: u32) -> Option<String> {
     if name.is_empty() { None } else { Some(String::from(name)) }
 }
 
+/// Unicast LLMNR PTR query (UDP 5355, RFC 4795) to the host itself: Windows
+/// PCs that no longer answer NetBIOS (NBT disabled) still resolve their name.
+pub fn llmnr(ip: [u8; 4], timeout_ms: u32) -> Option<String> {
+    let id = 0x4C4Cu16;
+    let q = dns::build_query(&dns::reverse_name(&ip), dns::T_PTR, id, false);
+    // QR set, same transaction id as ours.
+    let resp = util::udp_exchange(ip, 5355, &q, timeout_ms, &|p: &[u8]| {
+        p.len() >= 12 && p[2] & 0x80 != 0 && u16::from_be_bytes([p[0], p[1]]) == id
+    })?;
+    let a = dns::parse(&resp, id)?;
+    let r = a.records.iter().find(|r| r.rtype == dns::T_PTR)?;
+    let name = r.data.trim_end_matches('.');
+    if name.is_empty() || name.len() > 63 { None } else { Some(String::from(name)) }
+}
+
 /// Best hostname from all sources. Returns (name, source).
 pub fn hostname(ip: [u8; 4], dns_servers: &[[u8; 4]]) -> Option<(String, &'static str)> {
     for &srv in dns_servers {
@@ -153,6 +168,9 @@ pub fn hostname(ip: [u8; 4], dns_servers: &[[u8; 4]]) -> Option<(String, &'stati
     }
     if let Some(n) = netbios(ip, 600) {
         return Some((n, "NetBIOS"));
+    }
+    if let Some(n) = llmnr(ip, 500) {
+        return Some((n, "LLMNR"));
     }
     None
 }

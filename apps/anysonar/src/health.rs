@@ -13,6 +13,7 @@ pub struct Step {
 }
 #[derive(Clone)]
 pub struct State {
+    pub families: [crate::dual_health::Family;2],
     pub steps: Vec<Step>,
     pub diagnosis: Option<Diagnosis>,
     /// Ping series: [0] gateway, [1] and [2] the two external targets.
@@ -28,6 +29,7 @@ pub struct State {
     pub notes: Vec<String>,
 }
 pub static ST: Lock<State> = Lock::new(State {
+    families:[crate::dual_health::Family::empty(),crate::dual_health::Family::empty()],
     steps: Vec::new(),
     diagnosis: None,
     series: Vec::new(),
@@ -57,6 +59,7 @@ pub fn start(pool: &mut util::Pool, external: bool, compare_dns: bool, quiet: bo
         return Err("Gesundheitscheck läuft bereits".into());
     }
     *ST.lock() = State {
+        families:[crate::dual_health::Family::empty(),crate::dual_health::Family::empty()],
         steps: (0..4)
             .map(|_| Step {
                 state: 0,
@@ -104,12 +107,14 @@ fn worker() {
         external,
         ..Evidence::default()
     };
+    let mut dns_transport4=false;
     let mask = util::ip_u32(&cfg.mask);
     e.address = health_rules::valid_config(cfg.ip, cfg.mask, cfg.gw);
     step(
         0,
-        if e.link && e.address { 2 } else { 4 },
-        if !cfg.link {
+        if cfg.ip == [0;4] {0} else if e.link && e.address { 2 } else { 4 },
+        if cfg.ip == [0;4] { "IPv4 nicht konfiguriert".into() }
+        else if !cfg.link {
             "Kein aktiver Netzwerk-Link".into()
         } else if cfg.ip[..2] == [169, 254] {
             "Selbst zugewiesene Adresse (169.254): DHCP prüfen".into()
@@ -152,10 +157,11 @@ fn worker() {
     } else {
         step(1, 3, "Kein Gateway oder kein Link".into());
     }
-    if running() && cfg.link {
+    if running() && cfg.link && cfg.ip != [0;4] {
         step(2, 1, "Frage den konfigurierten DNS-Server…".into());
         let t0 = util::now_ms();
         let answer = if cfg.dns != [0; 4] { dns::query(cfg.dns, "example.com", dns::T_A, 1200).ok() } else { None };
+        dns_transport4=answer.is_some();
         let dns_ms = util::now_ms().wrapping_sub(t0);
         e.dns = answer
             .as_ref()
@@ -220,7 +226,7 @@ fn worker() {
     } else {
         step(2, 3, "Kein DNS-Server oder kein Link".into());
     }
-    if running() && external && cfg.link {
+    if running() && external && cfg.link && cfg.ip != [0;4] {
         step(3, 1, "Prüfe externe IPs, TCP 443 und HTTP-Prüfantwort…".into());
         for (n, ip) in [[1, 1, 1, 1], [9, 9, 9, 9]].into_iter().enumerate() {
             if !running() {
@@ -293,7 +299,28 @@ fn worker() {
         step(3, 0, if !external { "Nicht geprüft – externe Tests ausgeschaltet" } else { "Nicht geprüft – kein Link oder abgebrochen" }.into());
     }
     if running() {
-        let diagnosis = health_rules::diagnose(e);
+        use crate::dual_health::{Family,Result as Check};
+        let mut v4=Family::empty();v4.configured=cfg.ip!=[0;4];
+        if v4.configured {
+            v4.address=if e.address&&e.link{Check::Passed}else{Check::Failed};
+            v4.router=if e.gateway {Check::Passed}else{Check::Failed};
+            v4.dns_transport=if cfg.dns==[0;4]{Check::NotConfigured}else if dns_transport4{Check::Passed}else{Check::Failed};
+            v4.a=if e.dns{Check::Passed}else{Check::Failed};
+            if external {v4.internet=if e.tcp||e.http_ok{Check::Passed}else{Check::Failed};}
+            if cfg.dns!=[0;4] && running() {v4.aaaa=record_answer(core::net::IpAddr::from(cfg.dns),dns::T_AAAA);}
+        }
+        let v6=check_ipv6(external);
+        if !running(){let mut st=ST.lock();st.status=String::from("Gesundheitscheck abgebrochen");return;}
+        let mut diagnosis=health_rules::diagnose(e);
+        if !v4.configured && v6.configured {
+            diagnosis=if v6.address==Check::Failed{Diagnosis::Address}
+                else if v6.internet==Check::Passed && v6.dns_transport==Check::Passed{Diagnosis::Healthy}
+                else if v6.dns_transport==Check::Failed{Diagnosis::Dns}
+                else if v6.internet==Check::Failed{Diagnosis::Upstream}
+                else{Diagnosis::LocalOnly};
+        }
+        let family_summary=crate::dual_health::summary(&v4,&v6);
+        ST.lock().families=[v4,v6];
         let quality = {
             let st = ST.lock();
             st.series
@@ -305,7 +332,7 @@ fn worker() {
         let net = util::own_subnet();
         let prev = RUNS.lock().last().cloned();
         let base = health_rules::baseline(&RUNS.lock());
-        let mut notes = Vec::new();
+        let mut notes = alloc::vec![family_summary];
         if let Some(n) = health_rules::change_note(prev.as_ref(), diagnosis) {
             notes.push(n);
         }
@@ -359,4 +386,34 @@ fn worker() {
         }
     }
     RUN.store(false, Ordering::Release);
+}
+
+
+fn record_answer(server:core::net::IpAddr,kind:u16)->crate::dual_health::Result{
+    use crate::dual_health::Result;
+    if !running(){return Result::NotTested;}
+    let answer=dns::query_ip(server,"example.com",kind,1200);
+    if answer.ok().filter(|a|a.rcode==0).map(|a|a.records.iter().any(|r|r.section==0 && r.rtype==kind && crate::address::Target::parse(&r.data).ok().map(|t|match (kind,t.ip){(dns::T_A,core::net::IpAddr::V4(_))|(dns::T_AAAA,core::net::IpAddr::V6(_))=>true,_=>false}).unwrap_or(false))).unwrap_or(false){Result::Passed}else{Result::Failed}
+}
+fn check_ipv6(external:bool)->crate::dual_health::Family{
+    use crate::dual_health::{Family,Result};
+    let cfg=util::net_cfg6();let mut result=Family::empty();
+    result.configured=cfg.global!=[0;16]||cfg.link_local!=[0;16];
+    if !result.configured||!running(){return result;}
+    result.address=if util::net_cfg().link && (cfg.global==[0;16]||(cfg.prefix>0&&cfg.prefix<=128)){Result::Passed}else{Result::Failed};
+    if result.address==Result::Failed{return result;}
+    result.router=if cfg.gateway==[0;16]{Result::NotConfigured}else if util::ping_ip(core::net::IpAddr::V6(cfg.gateway.into()),54001,800)!=u32::MAX{Result::Passed}else{Result::Failed};
+    if cfg.dns!=[0;16]&&running(){
+        let server=core::net::IpAddr::V6(cfg.dns.into());
+        let a=dns::query_ip(server,"example.com",dns::T_A,1200);
+        let aaaa=if running(){dns::query_ip(server,"example.com",dns::T_AAAA,1200).ok()}else{None};
+        result.dns_transport=if a.is_ok()||aaaa.is_some(){Result::Passed}else{Result::Failed};
+        result.a=if a.as_ref().ok().filter(|a|a.rcode==0).map(|a|a.records.iter().any(|r|r.section==0&&r.rtype==dns::T_A&&util::parse_ip(&r.data).is_some())).unwrap_or(false){Result::Passed}else{Result::Failed};
+        result.aaaa=if aaaa.as_ref().filter(|a|a.rcode==0).map(|a|a.records.iter().any(|r|r.section==0&&r.rtype==dns::T_AAAA&&crate::address::Target::parse(&r.data).ok().map(|t|t.ip.is_ipv6()).unwrap_or(false))).unwrap_or(false){Result::Passed}else{Result::Failed};
+    }
+    if external&&running(){
+        let ip="2606:4700:4700::1111".parse().unwrap();let sock=util::connect_ip(ip,443,1500);
+        result.internet=if sock!=u32::MAX{anyos_std::net::tcp_close(sock);Result::Passed}else{Result::Failed};
+    }
+    result
 }

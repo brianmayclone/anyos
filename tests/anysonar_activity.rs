@@ -69,3 +69,5 @@ fn merge_respects_the_limit() {
     assert_eq!(mine.len(), MAX_PER_KIND);
     assert_eq!(mine.last().unwrap().summary, format!("q{}", MAX_PER_KIND + 9));
 }
+
+#[test]fn same_run_on_distinct_networks_remains_distinct(){let mut a=e("scan","2026-12-20 10:00","scan");a.network="network-a".into();let mut b=a.clone();b.network="network-b".into();let mut list=vec![a];assert_eq!(merge(&mut list,&[b]),1);assert_eq!(list.len(),2);}
