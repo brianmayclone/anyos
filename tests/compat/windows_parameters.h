@@ -23,6 +23,25 @@ static int test_window_rect(uintptr_t module) {
     Metric metric = GetProcAddress(module, "GetSystemMetrics");
     if (!adjust || !adjust_ex || !metric || adjust(0, 0, 0) || GetLastError() != 87)
         return 0;
+    int (__stdcall *clip)(const int *) = GetProcAddress(module, "ClipCursor");
+    int (__stdcall *bounds)(int *) = GetProcAddress(module, "GetClipCursor");
+    int area[4];
+    if (!clip || !bounds || !clip(NULL) || !bounds(area) || area[0] || area[1] ||
+        area[2] != metric(0) || area[3] != metric(1) || !clip(area))
+        return 0;
+    int (__stdcall *position)(int *) = GetProcAddress(module, "GetCursorPos");
+    int (__stdcall *move)(int, int) = GetProcAddress(module, "SetCursorPos");
+    int single[] = {21, 33, 22, 34}, point[2];
+    if (!position || !move || !clip(single) || !bounds(area) ||
+        area[0] != 21 || area[1] != 33 || area[2] != 22 || area[3] != 34 ||
+        !move(200, 1) || !position(point) || point[0] != 21 || point[1] != 33 ||
+        bounds(NULL) || GetLastError() != 87)
+        return 0;
+    area[0] = area[2] + 1;
+    if (clip(area) || GetLastError() != 87 || !bounds(area) || area[0] != 21 ||
+        !clip(NULL) || !bounds(area) || area[0] || area[1] ||
+        area[2] != metric(0) || area[3] != metric(1))
+        return 0;
     unsigned (__stdcall *dimensions)(void) = GetProcAddress(module, "GetMenuCheckMarkDimensions");
     if (!dimensions || metric(71) <= 0 || metric(72) <= 0 ||
         dimensions() != ((unsigned)metric(71) | (unsigned)metric(72) << 16))

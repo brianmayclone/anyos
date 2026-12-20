@@ -654,20 +654,103 @@ void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
     if (!style) SetLastError(1400);
 }
 
-// Position is reported by the native compositor. A PE client can
-// preserve the current position, but has no right to move the shared
-// desktop pointer. Never claim that an unavailable warp succeeded.
+// A process may confine its virtual pointer. The compositor's shared
+// desktop pointer and other processes' input are never moved or captured.
+DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
+#ifndef _M_IX86
+DISPATCH_IMPORT int WxeNativeCursorPos(int *);
+#endif
+static int cursor_limited, cursor_area[4];
+
+static int cursor_bounds(int *rect) {
+    enter();
+    int limited = cursor_limited;
+    if (limited)
+        for (unsigned i = 0; i < 4; ++i) rect[i] = cursor_area[i];
+    leave();
+    return limited;
+}
+
+int WIN(GetClipCursor, 4) GetClipCursor(int *rect) {
+    if (!rect) return fail(87);
+    int area[4];
+    if (!cursor_bounds(area)) {
+        area[0] = area[1] = 0;
+        area[2] = GetSystemMetrics(0);
+        area[3] = GetSystemMetrics(1);
+        if (area[2] <= 0 || area[3] <= 0) return fail(5);
+    }
+    for (unsigned i = 0; i < 4; ++i) rect[i] = area[i];
+    return 1;
+}
+
+int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
+    int area[4];
+    if (rect) {
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        if (w <= 0 || h <= 0) return fail(5);
+        area[0] = rect[0] < 0 ? 0 : rect[0];
+        area[1] = rect[1] < 0 ? 0 : rect[1];
+        area[2] = rect[2] > w ? w : rect[2];
+        area[3] = rect[3] > h ? h : rect[3];
+        if (area[0] >= area[2] || area[1] >= area[3]) return fail(87);
+    }
+    enter();
+    cursor_limited = rect != NULL;
+    if (rect)
+        for (unsigned i = 0; i < 4; ++i) cursor_area[i] = area[i];
+    leave();
+    return 1;
+}
+
+static void confine_point(int *point, const int *area) {
+    for (unsigned i = 0; i < 2; ++i) {
+        if (point[i] < area[i]) point[i] = area[i];
+        if (point[i] >= area[i + 2]) point[i] = area[i + 2] - 1;
+    }
+}
+
 #ifdef _M_IX86
 int WIN(GetCursorPos, 4) GetCursorPos(int *pt) {
-    return wxe_call(0x13c, U(pt), 0, 0, 0);
-}
 #else
 DISPATCH_IMPORT int GetCursorPos(int *);
+int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
 #endif
+    if (!pt) return fail(87);
+    int area[4];
+    int limited = cursor_bounds(area);
+#ifdef _M_IX86
+    int available = wxe_call(0x13c, U(pt), 0, 0, 0);
+#else
+    int available = WxeNativeCursorPos(pt);
+#endif
+    // A one-pixel clip fixes the position even before the first event.
+    if (!available) {
+        if (!limited || area[2] - area[0] != 1 || area[3] - area[1] != 1) return 0;
+        pt[0] = area[0]; pt[1] = area[1];
+    }
+    if (limited) confine_point(pt, area);
+    return 1;
+}
+
 int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
-    int pos[2];
-    if (GetCursorPos(pos) && pos[0] == x && pos[1] == y) return 1;
+    int pos[2], target[] = {x, y}, area[4];
+    if (cursor_bounds(area)) confine_point(target, area);
+    if (GetCursorPos(pos) && pos[0] == target[0] && pos[1] == target[1]) return 1;
     return fail(5);
+}
+
+// Native mouse coordinates are client relative except for wheel messages.
+// Apply the screen-space clip before capture and child hit testing.
+static void confine_mouse(uint64_t *event) {
+    int area[4];
+    if (event[1] < 0x200 || event[1] > 0x20e || !cursor_bounds(area)) return;
+    int wheel = event[1] == 0x20a || event[1] == 0x20e;
+    int point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+    if (!wheel) MapWindowPoints(event[0], 0, (u32 *)point, 1);
+    confine_point(point, area);
+    if (!wheel) MapWindowPoints(0, event[0], (u32 *)point, 1);
+    event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
 }
 
 #include "user_timers.h"
@@ -1123,6 +1206,7 @@ static int poll_native(uintptr_t painting) {
     uint64_t event[6];
 #ifdef _M_IX86
     int status = wxe_call(0x14c, U(event), 0, 0, 0);
+    if (status == 1) confine_mouse(event);
 #else
     int status = WxeTryMessage(event);
     if (status == 1) {
@@ -1138,6 +1222,7 @@ static int poll_native(uintptr_t painting) {
             }
             leave();
         }
+        confine_mouse(event);
         capture_mouse(event);
     }
 #endif
