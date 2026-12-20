@@ -887,10 +887,36 @@ impl VirtioGpu {
     /// that already had a contiguous allocation. New scatter-gather
     /// callers should use [`cmd_attach_backing_pages`] directly.
     fn cmd_attach_backing(&mut self, resource_id: u32, pages_phys: u64, num_pages: usize) -> bool {
-        let pages: alloc::vec::Vec<u64> = (0..num_pages as u64)
-            .map(|i| pages_phys + i * 4096)
-            .collect();
-        self.cmd_attach_backing_pages(resource_id, &pages)
+        // A contiguous range always coalesces to exactly one entry.
+        // Avoid allocating per-page addresses and rebuilding that same run
+        // while the GPU lock is held for each readback or upload.
+        let Some(length) = num_pages.checked_mul(4096).and_then(|n| u32::try_from(n).ok())
+        else { return false; };
+        if length == 0 || pages_phys.checked_add(length as u64).is_none() {
+            return false;
+        }
+        #[repr(C)]
+        struct Attach {
+            request: ResourceAttachBacking,
+            entry: MemEntry,
+        }
+        const _: () = assert!(core::mem::size_of::<Attach>() == 48);
+        let cmd = Attach {
+            request: ResourceAttachBacking {
+                hdr: GpuCtrlHdr::new(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING),
+                resource_id,
+                nr_entries: 1,
+            },
+            entry: MemEntry { addr: pages_phys, length, padding: 0 },
+        };
+        // SAFETY: the C layout has no implicit padding and every field is
+        // initialized. send_ctrl_cmd copies the request synchronously.
+        let bytes = unsafe {
+            core::slice::from_raw_parts(
+                core::ptr::addr_of!(cmd).cast::<u8>(), core::mem::size_of::<Attach>(),
+            )
+        };
+        self.send_ctrl_cmd(bytes) == VIRTIO_GPU_RESP_OK_NODATA
     }
 
     /// Attach a list of physical pages as the backing store for a
@@ -2824,11 +2850,11 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
         }
     };
 
-    // A single 2 MiB staging area handles an 800x600 color target in
-    // one transfer. Use stripes if contiguous memory is fragmented. No
-    // allocation is made for simple 2D devices.
+    // Prefer a whole 1080p BGRA frame on machines with at least 1 GiB
+    // free. Keep striped transfers for fragmented and low-memory guests.
     let (cmd_3d_buf, staging_pages) = if virgl_capable {
-        [512usize, 128, 16].into_iter().find_map(|pages| {
+        let pages = super::surface::staging_candidates(physical::free_frame_count());
+        pages.iter().copied().find_map(|pages| {
             let p = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
             unsafe {
                 core::ptr::write_bytes(physmap::phys_to_virt_or_identity(p), 0, pages * 4096);

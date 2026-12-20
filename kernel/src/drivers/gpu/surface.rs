@@ -3,6 +3,14 @@
 
 pub const MAX_SURFACE_BYTES: usize = 4096 * 2160 * 4;
 
+pub fn staging_candidates(free_pages: usize) -> &'static [usize] {
+    if free_pages >= 1 << 18 {
+        &[2048, 1024, 512, 128, 16]
+    } else {
+        &[512, 128, 16]
+    }
+}
+
 pub fn color_bytes(width: u32, height: u32, capacity: usize) -> Option<usize> {
     image_bytes(width, height, 4, capacity)
 }
