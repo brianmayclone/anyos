@@ -24,6 +24,20 @@ static int test_shlwapi(void) {
     if (!lib || !qi || GetProcAddress(lib, (const char *)219) != qi ||
         GetProcAddress(lib, (const char *)218) || GetLastError() != 127)
         return 0;
+    MemoryStream *(__stdcall *make)(const void *, u32) = GetProcAddress(lib, "SHCreateMemStream");
+    if (!make || GetProcAddress(lib, (const char *)12) != (void *)make) return 0;
+    char data[] = "abc";
+    MemoryStream *stream = make(data, 3);
+    data[0] = 'x';
+    u32 count;
+    if (!stream || stream->v->read(stream, data, 4, &count) != 1 || count != 3 ||
+        data[0] != 'a' || data[2] != 'c' || stream->v->read(stream, data, 1, &count) != 1 ||
+        count || stream->v->write(stream, "d", 1, &count) || count != 1 ||
+        stream->v->seek(stream, 0, 0, 0) || stream->v->read(stream, data, 4, &count) ||
+        count != 4 || data[3] != 'd' || stream->v->release(stream)) return 0;
+    stream = make(0, 0);
+    if (!stream || stream->v->read(stream, data, 1, &count) != 1 || count ||
+        stream->v->release(stream)) return 0;
     if (!test_dos_paths())
         return 0;
     const u32 first[4] = {1}, second[4] = {2}, other[4] = {3}, unknown[4] = {0,0,0xc0,0x46000000};

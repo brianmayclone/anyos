@@ -690,6 +690,10 @@ static unsigned system_prefix(const char *name) {
     }
     return 0;
 }
+// SHLWAPI ordinal 12 has an incompatible signature with OLEAUT32
+// ordinal 12. Keep its dynamic lookup namespace distinct despite the
+// shared implementation image.
+static const u32 shlwapi_module = 0;
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -761,7 +765,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "powrprof.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll")))
-        return U(&__ImageBase);
+        return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
     if ((search & 0x200) && prefer_system)
         app = wxe_call(wide ? 0x101 : 0x100, U(raw), 0, 0, 0);
     if (app == image() || (app && application_module(app)))
@@ -889,7 +893,7 @@ u32 WIN(LoadLibraryW, 4) LoadLibraryW(const u16 *s) { return load(s, 1, 0, 0); }
 u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); }
 int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
-    if (base == U(&__ImageBase) || application_module(base))
+    if (base == U(&__ImageBase) || base == U(&shlwapi_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -899,6 +903,14 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
     ExitThread(status);
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
+    if (base == U(&shlwapi_module)) {
+        if (U(name) == 12) name = "SHCreateMemStream";
+        else if (U(name) <= 65535 && U(name) != 219) {
+            SetLastError(127);
+            return NULL;
+        }
+        base = U(&__ImageBase);
+    }
     if (base != U(&__ImageBase) && base != image() && !application_module(base)) {
         SetLastError(6);
         return NULL;

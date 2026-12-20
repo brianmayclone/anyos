@@ -274,6 +274,7 @@ pub fn build() {
                 "accprop32.obj",
                 "http32.obj",
                 "stream32.obj",
+                "/export:SHCreateMemStream=_SHCreateMemStream@8",
                 "adapter32.obj",
                 "urls32.obj",
                 "crypt32.obj",
