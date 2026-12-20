@@ -163,8 +163,13 @@ fn status(model: &Monitor) -> &'static str {
             return "Could not save this device";
         }
         return match p.phase() {
-            9 | 10 | 11 if model.bonds.get(p.address()).is_some() => "Connected",
-            6 | 9 | 10 | 11 => "Connected for this session",
+            9 if model.bonds.get(p.address()).is_some() => {
+                model.selected.as_ref().map_or("Input", |d| d.kind())
+            }
+            10 => "Audio",
+            11 => "Stereo · 48 kHz · SBC",
+            6 => "Encrypted link only",
+            9 => "This session only",
             8 => "Disconnecting…",
             _ => "Pairing",
         };
@@ -260,7 +265,7 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
     for i in -4i32..=4 {
         s.fill_rect(295 - i.abs(), footer + i, 2, 1, c.dim)
     }
-    if let Some(p) = model.pairing {
+    if let Some(p) = model.prompt() {
         if let Some(device) = &model.selected {
             let name = fit_name(&s, &device.display_name());
             let x = (WIDTH as i32 - s.text_width(0, 13, &name) as i32 - 28) / 2;
@@ -273,21 +278,10 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             3 => ("Pair this device?", "Its identity cannot be verified."),
             4 => ("Type on the keyboard, then Enter", ""),
             5 => ("Securing connection…", "Waiting for encryption"),
-            6 if p.input_kind() != 0 => ("Encrypted link", "Connecting input channels…"),
-            6 => ("Encrypted link", "No active input or audio profile"),
-            9 => (
-                "Input connected",
-                match p.input_kind() {
-                    1 => "Keyboard",
-                    2 => "Mouse",
-                    _ => "Keyboard and mouse",
-                },
-            ),
             10 => (
-                "Stereo headset available",
+                "Stereo audio available",
                 "Switch system audio to this device?",
             ),
-            11 => ("Bluetooth audio", "Stereo output · 48 kHz · SBC"),
             12 => ("Connecting audio…", "Checking the stereo connection"),
             8 => ("Disconnecting…", ""),
             _ => ("Connection failed", "Please search again"),
@@ -422,12 +416,32 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
                 },
             )
         }
-        let base = if hovered { c.card } else { c.tint };
+        let active = model.pairing.is_some_and(|p| p.address() == device.address);
+        let base = if active {
+            c.accent
+        } else if hovered {
+            c.card
+        } else {
+            c.tint
+        };
         s.fill_circle_aa(33, y, 14, base);
-        symbol(&mut s, 33, y, device.kind(), c.accent, base);
+        symbol(
+            &mut s,
+            33,
+            y,
+            device.kind(),
+            if active { 0xffffffff } else { c.accent },
+            base,
+        );
         let name = fit_name(&s, &device.display_name());
         label(&s, 56, y, c.text, false, 13, &name);
-        let state = if model.status != Some(State::Ready) {
+        let state = if active {
+            if hovered {
+                "Disconnect"
+            } else {
+                "Connected"
+            }
+        } else if model.status != Some(State::Ready) {
             "Nearby"
         } else if saved.is_some() {
             "Connect"
@@ -438,7 +452,17 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
             &s,
             294 - s.text_width(0, 12, state) as i32,
             y,
-            if hovered { c.accent } else { c.dim },
+            if active && !hovered {
+                if model.light {
+                    0xff177046
+                } else {
+                    0xff65d994
+                }
+            } else if hovered {
+                c.accent
+            } else {
+                c.dim
+            },
             false,
             12,
             state,

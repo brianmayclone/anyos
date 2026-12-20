@@ -43,6 +43,7 @@ struct Monitor {
     pairing: Option<BluetoothPairing>,
     bonds: bonds::List,
     selected: Option<BluetoothDevice>,
+    switch_to: Option<[u8; 6]>,
     status: Option<State>,
     light: bool,
     first: usize,
@@ -60,6 +61,7 @@ impl Monitor {
             pairing: BluetoothPairing::current(),
             bonds: bonds::List::new(sys::uptime_ms()),
             selected: None,
+            switch_to: None,
             status: sys::bluetooth_status(),
             light: anyos_std::ui::window::get_theme() != 0,
             first: 0,
@@ -96,8 +98,11 @@ impl Monitor {
         }
     }
 
+    fn prompt(&self) -> Option<BluetoothPairing> {
+        self.pairing.filter(|p| !matches!(p.phase(), 6 | 9 | 11))
+    }
     fn height(&self) -> u32 {
-        if self.pairing.is_some() || self.devices.is_empty() || self.status != Some(State::Ready) {
+        if self.prompt().is_some() || self.devices.is_empty() || self.status != Some(State::Ready) {
             return HEIGHT;
         }
         HEIGHT - (4 - self.devices.len().min(4)) as u32 * 34
@@ -106,7 +111,7 @@ impl Monitor {
         if (12..308).contains(&x) && (self.height() - 44..self.height() - 8).contains(&y) {
             return Some(Action::Settings);
         }
-        if let Some(p) = self.pairing {
+        if let Some(p) = self.prompt() {
             return match (x, y) {
                 (16..150, 184..218) if matches!(p.phase(), 2 | 3 | 10) => {
                     Some(Action::Answer(p, false))
@@ -165,6 +170,13 @@ impl Monitor {
                 all.push(d)
             }
         }
+        if let Some(active) = self.pairing {
+            if let Some(i) = all.iter().position(|d| d.address == active.address()) {
+                all[..=i].rotate_right(1);
+            } else if let Some(d) = self.selected.clone() {
+                all.insert(0, d);
+            }
+        }
         let total = all.len();
         let devices = all.into_iter().skip(self.first).take(4).collect::<Vec<_>>();
         if self.first > 0 && self.first >= total {
@@ -188,6 +200,21 @@ impl Monitor {
                 );
             }
             Action::Pair(addr) => {
+                if let Some(p) = self.pairing {
+                    if self.prompt().is_some() {
+                        return;
+                    }
+                    if !p.answer(false) {
+                        self.error = true;
+                        return;
+                    }
+                    if self.bonds.get(p.address()).is_some_and(|e| e.automatic) {
+                        self.bonds.edit(2, p.address());
+                    }
+                    self.switch_to = (addr != p.address()).then_some(addr);
+                    self.first = 0;
+                    return;
+                }
                 if self.bonds.get(addr).is_some() {
                     self.error = !self.bonds.edit(1, addr)
                 } else {
@@ -335,6 +362,7 @@ fn main() {
                 } else {
                     model.selected = None
                 }
+                model.first = 0;
                 model.pairing = pairing;
                 model.bonds.publish(pairing);
                 dirty = true;
@@ -347,6 +375,15 @@ fn main() {
                 model.error = false;
                 client.set_icon(ICON, &panel::icon(&model));
                 dirty = true;
+            }
+            if matches!(model.status, Some(State::Detached | State::Failed) | None) {
+                model.switch_to = None;
+            }
+            if model.status == Some(State::Ready) && model.pairing.is_none() {
+                if let Some(addr) = model.switch_to.take() {
+                    model.activate(Action::Pair(addr));
+                    dirty = true
+                }
             }
             if popup.is_some() || !model.available() {
                 dirty |= model.rows();

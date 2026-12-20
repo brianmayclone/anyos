@@ -448,7 +448,7 @@ def exercise_tray(guest, adapter, qmp):
         guest.screenshot("hid-escape")
         click(qmp, icon, 12)
         time.sleep(0.5)
-        click(qmp, 901, 282)
+        click(qmp, 901, 249)
         time.sleep(2)
         guest.screenshot("settings")
         if adapter.manage:
@@ -522,7 +522,7 @@ def run(args, work, fail, restart=None):
                     time.sleep(.6)
                     guest.screenshot("bond")
                     if restart == "auto":
-                        click(qmp, 851, 229)
+                        click(qmp, 851, 135)
                         deadline = time.monotonic() + 9
                         while len(adapter.commands) < 12:
                             adapter.pump()

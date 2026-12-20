@@ -426,7 +426,9 @@ impl Adapter {
                 // Reset also cancels a pending connection without a handle.
                 self.hci = Controller::new(now);
                 self.hci.addr = None;
-                super::clear_discovered();
+                // Keep the last inquiry on a logical disconnect. The user
+                // can select another peer immediately. A new search, port
+                // removal or transport failure clears the discovery cache.
             }
         }
         if self.hci.expired(now, TICK_HZ) {
