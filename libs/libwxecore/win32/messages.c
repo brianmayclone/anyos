@@ -1829,7 +1829,9 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         fail(87);
         return UINT32_MAX;
     }
-    if ((n && (flags & 1)) || (flags & 2)) {
+    // An alertable wait observes the same empty APC queue as the dispatcher.
+    // Still wait for handles, input and timeout instead of returning WAIT_FAILED.
+    if (n && (flags & 1)) {
         fail(50);
         return UINT32_MAX;
     }

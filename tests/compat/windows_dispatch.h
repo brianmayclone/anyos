@@ -366,6 +366,14 @@ static void test_messages(void) {
         MsgWaitForMultipleObjectsEx(2, handles, 0, 8, 1) != UINT32_MAX || GetLastError() != 50 ||
         MsgWaitForMultipleObjectsEx(64, handles, 0, 8, 0) != UINT32_MAX || GetLastError() != 87)
         ExitProcess(194);
+    // MWMO_ALERTABLE with an empty APC queue must still block or wake
+    // on normal inputs. An automatic event is consumed exactly once.
+    if (!SetEvent(handles[1]) || MsgWaitForMultipleObjectsEx(2, handles, 20, 8, 2) != 1 ||
+        MsgWaitForMultipleObjectsEx(2, handles, 2, 8, 2) != 258 ||
+        !PostThreadMessageW(self, 0x403, 0, 0) ||
+        MsgWaitForMultipleObjectsEx(2, handles, 20, 8, 2) != 2 ||
+        !PeekMessageW(&msg, UINTPTR_MAX, 0x403, 0x403, 1))
+        ExitProcess(197);
     unsigned id, code;
     uintptr_t thread = CreateThread(NULL, 0, message_worker, &self, 0, &id);
     if (!thread || MsgWaitForMultipleObjects(2, handles, 0, 5000, 8) != 2 ||
