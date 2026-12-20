@@ -52,14 +52,49 @@ pub fn catalog() -> Option<Vec<PackageInfo>> {
     )
 }
 
-pub fn refresh_cached() -> Option<u32> {
-    let pid = process::spawn("/System/bin/axe", "axe catalog-cache");
-    (!matches!(pid, 0 | u32::MAX)).then_some(pid)
+// The catalog can update while an unrelated package is installing.
+// Keep its pipe and progress separate from the install transaction.
+pub struct Refresh {
+    pub pid: u32,
+    pipe: u32,
+    decoder: crate::progress::Decoder,
+    pub percent: Option<u32>,
 }
 
-pub fn refresh() -> Option<u32> {
-    let pid = process::spawn("/System/bin/axe", "axe catalog");
-    (!matches!(pid, 0 | u32::MAX)).then_some(pid)
+impl Refresh {
+    pub fn drain(&mut self) {
+        if self.pipe == 0 { return; }
+        let mut buf = [0; 1024];
+        for _ in 0..8 {
+            let n = anyos_std::ipc::pipe_read(self.pipe, &mut buf) as usize;
+            if n == 0 || n > buf.len() { break; }
+            self.decoder.records(&buf[..n], |(phase, done, _)| {
+                if phase == crate::progress::Phase::Android {
+                    self.percent = self.percent.max(Some(done));
+                }
+            });
+        }
+    }
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        if self.pipe != 0 { anyos_std::ipc::pipe_close(self.pipe); }
+    }
+}
+
+pub fn refresh(cached: bool) -> Option<Refresh> {
+    let args = if cached { "axe catalog-cache" } else { "axe catalog" };
+    let pipe = anyos_std::ipc::pipe_create(&format!("store-axe-{}", process::getpid()));
+    let pipe = if pipe == u32::MAX { 0 } else { pipe };
+    let pid = if pipe == 0 {
+        process::spawn("/System/bin/axe", args)
+    } else {
+        process::spawn_piped("/System/bin/axe", args, pipe)
+    };
+    (!matches!(pid, 0 | u32::MAX)).then_some(Refresh {
+        pid, pipe, decoder: crate::progress::Decoder::new(), percent: None,
+    })
 }
 
 pub fn confirmed(id: &str, present: bool) -> bool {

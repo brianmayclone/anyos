@@ -8,6 +8,12 @@ pub struct Android {
     pub upstream: bool,
 }
 
+impl Android {
+    pub fn visible(&self, hide_unsupported: bool) -> bool {
+        !hide_unsupported || self.runnable
+    }
+}
+
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn valid_id(id: &str) -> bool {
@@ -143,4 +149,12 @@ fn artwork_stays_in_package_directory() {
     }
     assert!(icon(&row.replace("/org.app", "/org.other")).is_none());
     assert!(icon(&row.replace("120", "9999999")).is_none());
+}
+
+#[test]
+fn hide_unsupported_preserves_runnable_experimental_apps() {
+    let rows = parse("org.example.one\tOne\t1\tExample\t0\t1\norg.example.two\tTwo\t1\tExample\t0\t0").unwrap();
+    assert_eq!(rows.iter().filter(|row| row.0.visible(false)).count(), 2);
+    assert!(rows[0].0.visible(true));
+    assert!(!rows[1].0.visible(true));
 }
