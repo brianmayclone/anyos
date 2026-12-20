@@ -494,3 +494,42 @@ int API getaddrinfo(const char *node, const char *service, const struct Info *hi
 void API freeaddrinfo(struct Info *info) {
     FreeAddrInfoW(info);
 }
+
+// Legacy numbers-and-dots syntax. Only the final field may occupy more
+// than one octet. Keep getaddrinfo's numeric-host parser independent.
+uint32_t API inet_addr(const char *text) {
+    if (!text || !*text) return UINT32_MAX;
+    if (*text == ' ' && !text[1]) return 0;
+    uint32_t address = 0;
+    for (unsigned index = 0; index < 4; ++index) {
+        unsigned base = 10;
+        if (*text == '0') {
+            base = 8;
+            if (text[1] == 'x' || text[1] == 'X') {
+                base = 16;
+                text += 2;
+            }
+        }
+        const char *start = text;
+        uint32_t value = 0;
+        for (;; ++text) {
+            unsigned c = (unsigned char)*text, digit;
+            if (c >= '0' && c <= '9') digit = c - '0';
+            else if ((c | 32) >= 'a' && (c | 32) <= 'f') digit = (c | 32) - 'a' + 10;
+            else break;
+            if (digit >= base || value > (UINT32_MAX - digit) / base) return UINT32_MAX;
+            value = value * base + digit;
+        }
+        if (start == text) return UINT32_MAX;
+        if (*text == '.') {
+            if (value > 255) return UINT32_MAX;
+            address |= value << (24 - index * 8);
+            ++text;
+            continue;
+        }
+        if (*text && *text != ' ' && (*text < '\t' || *text > '\r')) return UINT32_MAX;
+        if (value > (UINT32_MAX >> (index * 8))) return UINT32_MAX;
+        return __builtin_bswap32(address | value);
+    }
+    return UINT32_MAX;
+}

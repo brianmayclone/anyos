@@ -271,6 +271,7 @@ fn link(
                     6 => exports.get("getsockname"),
                     8 => exports.get("htonl"),
                     9 => exports.get("htons"),
+                    10 => exports.get("inet_addr"),
                     12 => exports.get("ioctlsocket"),
                     13 => exports.get("listen"),
                     14 => exports.get("ntohl"),

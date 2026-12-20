@@ -279,6 +279,7 @@ pub fn build() {
                 "/export:getsockname=_getsockname@12",
                 "/export:htonl=_htonl@4",
                 "/export:htons=_htons@4",
+                "/export:inet_addr=_inet_addr@4",
                 "/export:ioctlsocket=_ioctlsocket@12",
                 "/export:listen=_listen@8",
                 "/export:ntohl=_ntohl@4",

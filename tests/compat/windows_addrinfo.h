@@ -9,6 +9,7 @@ struct AnsiInfo {
 
 #ifdef _M_IX86
 API int getaddrinfo(const char *, const char *, const struct AnsiInfo *, struct AnsiInfo **);
+API uint32_t inet_addr(const char *);
 API void freeaddrinfo(struct AnsiInfo *);
 static void test_ansi_lookup(void) {
 #else
@@ -16,8 +17,16 @@ static void test_ansi_lookup(uintptr_t dll) {
     int (*getaddrinfo)(const char *, const char *, const struct AnsiInfo *, struct AnsiInfo **) =
         GetProcAddress(dll, "getaddrinfo");
     void (*freeaddrinfo)(struct AnsiInfo *) = GetProcAddress(dll, "freeaddrinfo");
-    if (!getaddrinfo || !freeaddrinfo) ExitProcess(61);
+    uint32_t (*inet_addr)(const char *) = GetProcAddress(dll, "inet_addr");
+    if (!getaddrinfo || !freeaddrinfo || !inet_addr ||
+        inet_addr != GetProcAddress(dll, (const char *)10)) ExitProcess(61);
 #endif
+    if (inet_addr("4.003.002.0x10") != 0x10020304 || inet_addr("127.1") != 0x0100007f ||
+        inet_addr("127.0.0x0102") != 0x0201007f || inet_addr("0x7f000001") != 0x0100007f ||
+        inet_addr(" ") != 0 || inet_addr("") != UINT32_MAX || inet_addr("0x") != UINT32_MAX ||
+        inet_addr("256.0.0.1") != UINT32_MAX || inet_addr("1.2.65536") != UINT32_MAX ||
+        inet_addr("1.2.3.4.5") != UINT32_MAX || inet_addr("4294967296") != UINT32_MAX ||
+        inet_addr("08") != UINT32_MAX || inet_addr("127.") != UINT32_MAX) ExitProcess(66);
     static struct AnsiInfo hints = {.flags = 2, .type = 1};
     struct AnsiInfo *list = 0;
     if (getaddrinfo("localhost", "https", &hints, &list) || !list || !list->next ||

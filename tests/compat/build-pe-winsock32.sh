@@ -13,6 +13,7 @@ EXPORTS
  getaddrinfo@16
  freeaddrinfo@4
  socket@12 @23 NONAME
+ inet_addr@4 @10 NONAME
  WSASocketA@24
  WSASocketW@24
  bind@12 @2 NONAME
