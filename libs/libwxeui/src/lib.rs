@@ -319,6 +319,9 @@ pub struct Surface {
     pub frame_protocol: AtomicU32,
     pub frame_child: AtomicU32,
     pub frame_size: AtomicU32,
+    // Zero for an older host or an unused slot. The native host is the
+    // only writer, including rebar-driven visibility changes.
+    visibility: [AtomicU8; CONTROL_LIMIT as usize],
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -428,6 +431,22 @@ fn asynchronous_state_consumes_only_press_edges() {
 }
 
 impl Surface {
+    pub fn publish_visibility(&self, hwnd: u32, visible: Option<bool>) {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        if let Some(value) = self.visibility.get(slot) {
+            value.store(visible.map_or(0, |v| 1 + v as u8), Ordering::Release);
+        }
+    }
+
+    pub fn child_visibility(&self, hwnd: u32) -> Option<bool> {
+        let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
+        match self.visibility.get(slot)?.load(Ordering::Acquire) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn push(&self, message: u32, wparam: u32, lparam: u32) {
         self.push_to(0, message, wparam, lparam);
     }

@@ -17,7 +17,7 @@ imports user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow Get
     AttachThreadInput GetActiveWindow SetActiveWindow EnumWindows EnumChildWindows EnumThreadWindows ChildWindowFromPoint ChildWindowFromPointEx ClientToScreen WindowFromPoint SetParent GetParent SetFocus GetFocus \
     SetScrollRange GetScrollRange SetScrollPos GetScrollPos SetScrollInfo GetScrollInfo \
     ReleaseDC MoveWindow SetWindowPos GetClientRect InvalidateRect PeekMessageW TranslateMessage DispatchMessageW BeginPaint EndPaint FillRect \
-    GetKeyState GetKeyboardState PostMessageW
+    GetKeyState GetKeyboardState PostMessageW ShowWindow IsWindowVisible
 imports gdi32 GetObjectType GetDeviceCaps CreateSolidBrush DeleteObject
 extra=()
 if [[ ${2:-} == --keyboard ]]; then extra+=(-DTEST_KEYBOARD); fi

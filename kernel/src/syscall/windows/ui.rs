@@ -701,7 +701,8 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             let origin = if nr == GET_RECT { 0 } else { surface.window_position.load(Ordering::Acquire) };
             Some(copy_rect(a, x.wrapping_add(origin as u32), y.wrapping_add((origin >> 32) as u32), w, h))
         }
-        SET_FOCUS | GET_PARENT | DESTROY | IS_VISIBLE | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
+        IS_VISIBLE => surface.child_visibility(target).map(u64::from).or_else(|| send(nr, &[], "")),
+        SET_FOCUS | GET_PARENT | DESTROY | IS_ENABLED | WINDOW_DPI | BRING_TO_TOP => {
             send(nr, &[], "")
         }
         SHOW | GET_DLG_ITEM | ENABLE_WINDOW | FONT_SIZE => send(nr, &[a as u32], ""),

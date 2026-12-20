@@ -662,6 +662,7 @@ impl Controls {
                 label_color: 0,
             });
             self.children.last()?.reflow();
+            surface.publish_visibility(hwnd, Some(visible));
             return Some(hwnd);
         }
         if target == self.parent {
@@ -795,6 +796,7 @@ impl Controls {
                     let child = self.children.iter_mut().find(|ch| ch.hwnd == hwnd)?;
                     child.visible = c != 0;
                     child.ctrl.set_visible(child.visible);
+                    surface.publish_visibility(hwnd, Some(child.visible));
                     self.layout_bands(idx);
                     Some(1)
                 }
@@ -1137,6 +1139,7 @@ impl Controls {
                 if e & 0xc0 != 0 {
                     child.visible = e & 0x40 != 0;
                     ctrl.set_visible(child.visible);
+                    surface.publish_visibility(target, Some(child.visible));
                 }
                 if e & 1 == 0 {
                     if child.kind == TAB_CONTROL {
@@ -1157,6 +1160,7 @@ impl Controls {
             SHOW => {
                 if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
                 ctrl.set_visible(a != 0);
+                surface.publish_visibility(target, Some(a != 0));
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }
             DESTROY => {
@@ -1178,6 +1182,9 @@ impl Controls {
                     if !changed { break; }
                 }
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);
+                for ch in &self.children {
+                    if gone(ch.hwnd) { surface.publish_visibility(ch.hwnd, None); }
+                }
                 self.children.retain(|ch| !gone(ch.hwnd));
                 self.tools.retain(|tool| {
                     if gone(tool.target) {

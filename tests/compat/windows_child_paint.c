@@ -35,6 +35,8 @@ API int CloseHandle(H);
 API int AttachThreadInput(U, U, int);
 API int MoveWindow(H, int, int, int, int, int);
 API int SetWindowPos(H, H, int, int, int, int, U);
+API int ShowWindow(H, int);
+API int IsWindowVisible(H);
 API int GetClientRect(H, int *);
 API H GetDC(H);
 API int GetScrollRange(H, U, int *, int *);
@@ -259,6 +261,14 @@ void mainCRTStartup(void) {
     H panel = CreateWindowExW(0, atom, NULL, 0x50000000, 220, 10, 90, 75,
                              root, 101, module, 0);
     int from[2] = {0, 0}, to[2] = {0, 0};
+    if (!IsWindowVisible(replacement)) ExitProcess(38);
+    ShowWindow(replacement, 0);
+    if (IsWindowVisible(replacement) ||
+        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x57) || !IsWindowVisible(replacement) ||
+        !SetWindowPos(replacement, 0, 0, 0, 0, 0, 0x97) || IsWindowVisible(replacement))
+        ExitProcess(39);
+    ShowWindow(replacement, 5);
+    if (!IsWindowVisible(replacement)) ExitProcess(40);
     SetFocus(replacement);
     if (!panel || GetFocus() != replacement || !ClientToScreen(replacement, from) ||
         SetParent(replacement, panel) != host || GetParent(replacement) != panel ||
@@ -280,7 +290,7 @@ void mainCRTStartup(void) {
     Sleep(2000);
 #endif
     if (!DestroyWindow(panel) || GetParent(replacement) || GetFocus() == replacement ||
-        GetDC(replacement)) ExitProcess(28);
+        GetDC(replacement) || IsWindowVisible(replacement)) ExitProcess(28);
 #ifdef TEST_KEYBOARD
     key_probe(root);
 #endif

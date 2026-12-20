@@ -307,7 +307,7 @@ pub fn cleanup_process(pd: u64) {
 // Synchronous serial output for every file probe can dominate deployment.
 fn trace_service(nr: u32) -> bool {
     use core::sync::atomic::{AtomicU32, Ordering};
-    static COUNTS: [AtomicU32; 36] = [const { AtomicU32::new(0) }; 36];
+    static COUNTS: [AtomicU32; 41] = [const { AtomicU32::new(0) }; 41];
     let index = match nr {
         WXE_PRIV_MULTIBYTE_TO_WIDE => 0,
         WXE_PRIV_WIDE_TO_MULTIBYTE => 1,
@@ -347,6 +347,12 @@ fn trace_service(nr: u32) -> bool {
         0x02b4 => 33, // RemoveDirectoryW
         0x02d3 => 34, // CreateHardLinkW
         handles::TLS_GET => 35, // TlsGetValue in CRT hot paths
+        // Text layout and painting can issue thousands of these per frame.
+        libwxeui::GET_DC => 36,
+        libwxeui::IS_VISIBLE => 37,
+        libwxeui::DISPLAY_CAPS => 38,
+        libwxeui::SET_THREAD_DPI_CONTEXT => 39,
+        libwxeui::WINDOW_DPI_CONTEXT => 40,
         _ => return true,
     };
     let count = COUNTS[index].fetch_add(1, Ordering::Relaxed);
