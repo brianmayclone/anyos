@@ -1970,6 +1970,23 @@ mod tests {
     }
 
     #[test]
+    fn generator_call_and_apply_create_suspended_iterators() {
+        let mut engine = JsEngine::new();
+        let result = engine.eval(r#"
+            let steps = 0;
+            function* build(start) {
+                steps++;
+                yield this.offset + start;
+                return steps;
+            }
+            const a = build.call({offset: 10}, 1);
+            const b = build.apply({offset: 20}, [2]);
+            [steps, a.next().value, b.next().value, a.next().value].join("/");
+        "#);
+        assert_eq!(result.to_js_string(), "0/11/22/2");
+    }
+
+    #[test]
     fn delegated_generator_forwards_values_and_completion() {
         let mut engine = JsEngine::new();
         let result = engine.eval(r#"

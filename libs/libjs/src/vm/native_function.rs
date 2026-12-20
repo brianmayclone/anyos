@@ -125,6 +125,11 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
     match func {
         JsValue::Function(func_rc) => {
             let kind = func_rc.borrow().kind.clone();
+            // GeneratorStart suspends a dedicated prologue run. Entering it
+            // as an ordinary bytecode frame would stop the caller instead.
+            if matches!(&kind, FnKind::Bytecode(chunk) if chunk.is_generator) {
+                return vm.call_value(func, args, this_val.clone());
+            }
             let this_bind = func_rc.borrow().this_binding.clone();
             let captured_upvalues = func_rc.borrow().upvalues.clone();
             let bound_args = func_rc.borrow().bound_args.clone();
