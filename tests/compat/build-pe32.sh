@@ -160,6 +160,7 @@ EXPORTS
  K32GetModuleFileNameExW@16
  GetSystemPowerStatus@4
  GetModuleHandleExW@12
+ GetComputerNameExW@12
  GetComputerNameW@8
  GetSystemTimePreciseAsFileTime@4
  GetLocaleInfoEx@16

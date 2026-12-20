@@ -1418,6 +1418,7 @@ API int DispatchMessageW(u32 *);
 API u32 MsgWaitForMultipleObjectsEx(u32, const u32 *, u32, u32, u32);
 API int IdnToAscii(u32, const uint16_t *, int, uint16_t *, int);
 API int IdnToUnicode(u32, const uint16_t *, int, uint16_t *, int);
+API int GetComputerNameExW(u32, uint16_t *, u32 *);
 API int GetComputerNameW(uint16_t *, u32 *);
 API int GetUserNameW(uint16_t *, u32 *);
 API unsigned char GetUserNameExW(u32, uint16_t *, u32 *);
@@ -1531,6 +1532,17 @@ static int name_test(void) {
     u32 n = 520, h, proxy[4];
     if (!GetComputerNameW(a, &n) || !n || a[n])
         return 0;
+    int (__stdcall *physical)(u32, uint16_t *, u32 *) =
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetComputerNameExW");
+    if (!physical || GetComputerNameExW(8, NULL, &n) || GetLastError() != 87)
+        return 0;
+    for (u32 kind = 0; kind < 4; ++kind) {
+        u32 count = 0, cap = 520;
+        if (GetComputerNameExW(kind, NULL, &count) || GetLastError() != 234 ||
+            !count || count > 520 || !GetComputerNameExW(kind, a, &count) || a[count] ||
+            !physical(kind + 4, b, &cap) || count != cap || b[cap] || !text_equal(a, b))
+            return 0;
+    }
     n = 520;
     if (!GetUserNameW(a, &n) || n < 2 || a[n - 1])
         return 0;
