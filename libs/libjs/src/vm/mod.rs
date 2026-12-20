@@ -4875,7 +4875,7 @@ impl Vm {
                 }
                 return None; // data property found, no getter
             }
-            if matches!(o.internal_tag.as_deref(), Some(crate::value::HTML_DDA_TAG | "StyleSheetList"))
+            if matches!(o.internal_tag.as_deref(), Some(crate::value::HTML_DDA_TAG | "StyleSheetList" | "CSSRuleList"))
                 && try_parse_index(key).is_some()
             {
                 return o.properties.get("\0index").map(|p| p.value.clone());

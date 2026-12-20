@@ -1273,7 +1273,7 @@ fn reflected_attribute_name(name: &str) -> &str {
 
 /// Follow the live collection, including detached nodes and edits queued
 /// for the next layout. Comments do not contribute to descendant text.
-fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
+pub(super) fn live_descendant_text(vm: &mut Vm, root: &JsValue) -> String {
     let mut ids = match fragment_children(root) {
         Some(nodes) => nodes.iter().map(extract_node_id).collect(),
         None => read_all_child_ids(vm, extract_node_id(root)),

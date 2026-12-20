@@ -860,6 +860,8 @@ struct MotionFinalStyle {
 /// A recorded DOM mutation from JavaScript.
 #[derive(Clone)]
 pub enum DomMutation {
+    /// A CSSOM edit invalidates the cascade without touching style text nodes.
+    StyleSheetChanged,
     SetAttribute {
         node_id: i64,
         name: String,
@@ -3157,6 +3159,7 @@ impl JsRuntime {
                         }
                     }
                 }
+                DomMutation::StyleSheetChanged => {}
                 DomMutation::SetTextContent { node_id, text } => {
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
                         if let Some(node) = dom.nodes.get(real_id) {

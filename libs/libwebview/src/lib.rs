@@ -973,7 +973,8 @@ impl WebView {
                 ..
             } = &node.node_type
             {
-                let css_text = dom.text_content(i);
+                let mut css_text = dom.text_content(i);
+                self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
                     let media = css::MediaList::parse(dom.attr(i, "media").unwrap_or(""));
                     let mut sheet = css::parse_stylesheet(&css_text);
@@ -4258,7 +4259,8 @@ impl WebView {
             }
             matches!(
                 mutation,
-                SetTextContent { .. }
+                StyleSheetChanged
+                    | SetTextContent { .. }
                     | SetInnerHTML { .. }
                     | SetOuterHTML { .. }
                     | AppendChild { .. }

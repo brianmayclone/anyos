@@ -174,3 +174,33 @@ fn parse_block_node_ast(
         items,
     })
 }
+
+/// CSSOM edits operate on complete top-level rules. Reuse the parser's token
+/// boundaries so comments, strings and nested blocks cannot split a rule.
+pub(crate) fn cssom_rules(input: &str, strict: bool) -> Option<Vec<&str>> {
+    let tokens = lex_css(input);
+    let mut cursor = 0;
+    let mut rules = Vec::new();
+    while let Some(token) = tokens.get(cursor) {
+        let start = token.start;
+        let valid = match token.kind {
+            CssTokenKind::Whitespace | CssTokenKind::Comment => {
+                cursor += 1;
+                continue;
+            }
+            CssTokenKind::CloseBrace => {
+                cursor += 1;
+                false
+            }
+            CssTokenKind::AtKeyword => parse_at_rule_ast(input, &tokens, &mut cursor).is_some(),
+            _ => parse_qualified_rule_ast(input, &tokens, &mut cursor)
+                .is_some_and(|rule| !rule.prelude.is_empty()),
+        };
+        if valid {
+            rules.push(&input[start..tokens[cursor - 1].end]);
+        } else if strict {
+            return None;
+        }
+    }
+    Some(rules)
+}

@@ -1,5 +1,6 @@
 //! Document-owned stylesheet metadata. Only expose external sheets recorded
 //! in the last applied CSS snapshot. No cross-origin rule text is exposed.
+mod rules;
 use super::{element, get_bridge, native_fn, selector, JsValue, Property, Query, Vec, Vm};
 
 pub(super) fn collection() -> JsValue {
@@ -136,6 +137,7 @@ fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {
         } else {
             JsValue::Null
         };
+        rules::install(&mut o);
         o.properties.insert("href".into(), Property::readonly(href));
         o.properties.insert(
             "type".into(),
@@ -197,12 +199,14 @@ fn loaded_sheet_metadata_excludes_unloaded_links_and_nested_imports() {
     page.execute_js(&[alloc::string::String::from(r#"
         const sheets = document.styleSheets;
         const link = document.getElementById('loaded');
-        console.log(sheets.length, sheets.item(0).href, sheets[0]===link.sheet, !sheets[0].cssRules);
+        console.log(sheets.length, sheets.item(0).href, sheets[0]===link.sheet);
+        try { link.sheet.cssRules; } catch (e) { console.log(e.name); }
+        try { link.sheet.insertRule('p{}'); } catch (e) { console.log(e.name); }
         link.removeAttribute('rel');
         console.log(sheets.length, link.sheet===null);
     "#)]);
     assert_eq!(
         page.js_console().join(" "),
-        "2 https://cdn.test/theme.css true true 1 true"
+        "2 https://cdn.test/theme.css true SecurityError SecurityError 1 true"
     );
 }
