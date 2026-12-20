@@ -185,7 +185,15 @@ fn traversal_matches_adjacent_entries_and_copies_route_data() {
         var data={names:['one']}, trace='';
         history.replaceState(data, '', '/results');
         data.names[0]='edit';
-        history.pushState({names:['two']}, '', '/watch');
+        const current = history.state;
+        trace += current !== data && current === history.state &&
+            current.names[0] === 'one' ? 'copy:' : 'alias:';
+        current.names[0] = 'local';
+        var next = {names:['two']};
+        history.pushState(next, '', '/watch');
+        next.names[0] = 'edit';
+        trace += history.state.names[0] + ':';
+        history.state.names[0] = 'local';
         window.onpopstate=e=>trace += e.state.names[0] + location.pathname;
         window.addEventListener('popstate', e=>trace += e.state===history.state ? '!' : '?');
     "#,
@@ -200,7 +208,7 @@ fn traversal_matches_adjacent_entries_and_copies_route_data() {
     assert!(
         page.js_console()
             .join(" ")
-            .contains("one/results!two/watch!"),
+            .contains("copy:two:one/results!two/watch!"),
         "{:?}",
         page.js_console()
     );

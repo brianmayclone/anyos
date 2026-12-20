@@ -1184,8 +1184,8 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
     let Some(history) = get_bridge(vm).map(|b| b.history.clone()) else {
         return JsValue::Undefined;
     };
-    let state = args.first().cloned().unwrap_or(JsValue::Null);
-    let href = {
+    let source = args.first().unwrap_or(&JsValue::Null);
+    let (href, state) = {
         let mut history = history.borrow_mut();
         let raw = raw.as_deref().unwrap_or("").trim();
         let target = if raw.is_empty() {
@@ -1205,15 +1205,20 @@ fn history_state_update(vm: &mut Vm, args: &[JsValue], replace: bool) -> JsValue
                 return JsValue::Undefined;
             }
         }
-        let Some(snapshot) = super::history::snapshot(&state) else {
+        // The script-visible deserialized value must be stable for repeated
+        // reads but share no mutable objects with the caller or saved entry.
+        let copies = super::history::snapshot(source).and_then(|saved| {
+            super::history::snapshot(&saved).map(|live| (saved, live))
+        });
+        let Some((saved, live)) = copies else {
             let error = vm.make_type_error("Unsupported history state");
             error.set_property("name".into(), JsValue::String("DataCloneError".into()));
             vm.throw_native(error);
             return JsValue::Undefined;
         };
-        history.record(&target, snapshot, replace);
+        history.record(&target, saved, replace);
         vm.current_this.set_property("length".into(), JsValue::Number(history.length() as f64));
-        target
+        (target, live)
     };
     vm.current_this.set_property("state".into(), state);
 

@@ -21,10 +21,18 @@ class Fixture(BaseHTTPRequestHandler):
             <div id="panel">History</div>
             <script>
                 const marker = document.getElementById("panel");
-                history.replaceState({color:"#b97a4e"}, "", "/results");
-                history.pushState({color:"#598277"}, "", "/video");
+                const data = {color:"#b97a4e"};
+                history.replaceState(data, "", "/results");
+                data.color = "#598277";
+                const initial = history.state;
+                const copied = initial === history.state && initial.color === "#b97a4e";
+                initial.color = "#000000";
+                history.pushState(data, "", "/video");
+                data.color = "#000000";
+                const independent = copied && history.state.color === "#598277";
+                history.state.color = "#000000";
                 window.addEventListener("popstate", e => {
-                    if (document.getElementById("panel") === marker && history.state === e.state &&
+                    if (independent && document.getElementById("panel") === marker && history.state === e.state &&
                         e instanceof PopStateEvent && e instanceof Event && e.eventPhase === 2 &&
                         e.currentTarget === window && e.target === window && !e.composed) {
                         document.body.style.backgroundColor = e.state.color;
