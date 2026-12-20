@@ -579,6 +579,31 @@ static int test_system_file_version(const u32 *profile) {
            fixed[0] == 0xfeef04bd && fixed[2] == (profile[1] << 16 | profile[2]) &&
            fixed[3] >> 16 == profile[3] && fixed[9] == 2;
 }
+static int test_local_uri(void) {
+    static const u32 iid[] = {0x44a9796f, 0x4fdf723e, 0x3e0318a2, 0x84c0b075};
+    static const uint16_t name[] = L"Windows.Foundation.Uri";
+    static const uint16_t path[] = L"C:\\folder a\\local.msix";
+    static const uint16_t canonical[] = L"file:///C:/folder%20a/local.msix";
+    u32 cls, factory, input, uri, absolute, raw, ext, n;
+    if (WindowsCreateString(name, sizeof name / 2 - 1, &cls) ||
+        RoGetActivationFactory(cls, iid, &factory) || WindowsDeleteString(cls) ||
+        WindowsCreateString(path, sizeof path / 2 - 1, &input) ||
+        PKG_CALL(factory, 6, FindFamily)(factory, input, &uri) || WindowsDeleteString(input) ||
+        PKG_CALL(factory, 2, ReleaseObject)(factory) ||
+        PKG_CALL(uri, 6, ObjectMethod)(uri, &absolute) ||
+        PKG_CALL(uri, 16, ObjectMethod)(uri, &raw) ||
+        PKG_CALL(uri, 9, ObjectMethod)(uri, &ext) || PKG_CALL(uri, 2, ReleaseObject)(uri))
+        return 0;
+    const uint16_t *value = WindowsGetStringRawBuffer(absolute, &n);
+    if (!value || n != sizeof canonical / 2 - 1) return 0;
+    for (u32 j = 0; j < n; ++j)
+        if (value[j] != canonical[j]) return 0;
+    value = WindowsGetStringRawBuffer(raw, &n);
+    if (!value || n != sizeof path / 2 - 1 || value[2] != '\\') return 0;
+    value = WindowsGetStringRawBuffer(ext, &n);
+    return value && n == 5 && value[0] == '.' && value[4] == 'x' &&
+           !WindowsDeleteString(ext) && !WindowsDeleteString(raw) && !WindowsDeleteString(absolute);
+}
 static int test_desktop_version(void) {
     static const u32 iid[] = {0x1d5ee066, 0x5ba9188d, 0xaeac8743, 0x05e3e7b0};
     static const uint16_t name[] = L"Windows.System.Profile.AnalyticsInfo";
@@ -611,7 +636,7 @@ static int test_desktop_version(void) {
 static int package_manager(const uint16_t *family, const uint16_t *full, u32 units) {
     static const u32 factory_iid[4] = {0x35, 0, 0xc0, 0x46000000};
     u32 cls, filter, factory, manager, list, iter, pkg, id, result, length;
-    if (RoInitialize(1) || !test_desktop_version() ||
+    if (RoInitialize(1) || !test_desktop_version() || !test_local_uri() ||
         WindowsCreateString(L"Windows.Management.Deployment.PackageManager", 44, &cls) ||
         WindowsCreateString(family, 24, &filter) ||
         RoGetActivationFactory(cls, factory_iid, &factory) ||

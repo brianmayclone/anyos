@@ -159,7 +159,7 @@ enum {
     DENIED = 0x80070005,
     UNREGISTERED = 0x80040154
 };
-enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, UNKNOWN, INSPECTABLE };
+enum { FACTORY, MANAGER, SEQUENCE, ITERATOR, PACKAGE, IDENTITY, POLICY_STATICS2, ANALYTICS, VERSION_INFO, URI_FACTORY, URI, UNKNOWN, INSPECTABLE };
 typedef struct {
     u32 a;
     u16 b, c;
@@ -176,9 +176,12 @@ static const Guid iid[] = {
     {0xb68f9a8c, 0x39e0, 0x4649, {0xb2, 0xe4, 0x07, 0x0a, 0xb8, 0xa5, 0x79, 0xb3}},
     {0x1d5ee066, 0x188d, 0x5ba9, {0x43, 0x87, 0xac, 0xae, 0xb0, 0xe7, 0xe3, 0x05}},
     {0x926130b8, 0x9955, 0x4c74, {0xbd, 0xc1, 0x7c, 0xd0, 0xde, 0xcf, 0x9b, 0x03}},
+    {0x44a9796f, 0x723e, 0x4fdf, {0xa2, 0x18, 0x03, 0x3e, 0x75, 0xb0, 0xc0, 0x84}},
+    {0x9e365e57, 0x48b2, 0x4160, {0x95, 0x6f, 0xc7, 0x38, 0x51, 0x20, 0xbb, 0xfc}},
     {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
     {0xaf86e2e0, 0xb12d, 0x4c6a, {0x9c, 0x5a, 0xd7, 0xaa, 0x65, 0x10, 0x1e, 0x90}},
 };
+static const u16 uri_name[] = L"Windows.Foundation.Uri";
 static const u16 analytics_name[] = L"Windows.System.Profile.AnalyticsInfo";
 static const u16 class_name[] = L"Windows.Management.Deployment.PackageManager";
 static const u16 policy_name[] = L"Windows.Security.EnterpriseData.ProtectionPolicyManager";
@@ -258,6 +261,7 @@ static u32 __stdcall classname(Object *o, void **out) {
         return POINTER;
     const u16 *s = o->kind == PACKAGE    ? L"Windows.ApplicationModel.Package"
                    : o->kind == IDENTITY ? L"Windows.ApplicationModel.PackageId"
+                   : o->kind == URI_FACTORY || o->kind == URI ? uri_name
                    : o->kind == ANALYTICS ? analytics_name
                    : o->kind == VERSION_INFO ? L"Windows.System.Profile.AnalyticsVersionInfo"
                    : o->kind == POLICY_STATICS2 ? policy_name
@@ -276,6 +280,12 @@ static u32 __stdcall trust(Object *o, u32 *out) {
     return 0;
 }
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
+    if (length == sizeof uri_name / 2 - 1) {
+        for (u32 j = 0; j < length; j++)
+            if (name[j] != uri_name[j]) return UNREGISTERED;
+        if (!which || !supports(URI_FACTORY, which)) return NO_INTERFACE;
+        return make(URI_FACTORY, NULL, NULL, out);
+    }
     if (length == sizeof analytics_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != analytics_name[j])
@@ -559,6 +569,7 @@ static u32 __stdcall family_version(Object *o, void **out) {
     }
     return WindowsCreateString(digits + start, 20 - start, out);
 }
+#include "file_uri.h"
 static void *const *methods(u32 kind) {
 #define INSPECT query, retain, release, interfaces, classname, trust
     static void *const factory[] = {INSPECT, activate};
@@ -576,8 +587,13 @@ static void *const *methods(u32 kind) {
                                    remove_changed, protection_enabled};
     static void *const analytics[] = {INSPECT, version_info, device_form};
     static void *const version[] = {INSPECT, device_family, family_version};
+    static void *const uri_factory[] = {INSPECT, create_uri, unsupported4};
+    static void *const uri[] = {INSPECT, uri_absolute, uri_absolute, uri_empty, uri_extension,
+                                uri_empty, uri_empty, uri_empty, uri_path, uri_empty, unavailable,
+                                uri_raw, uri_scheme, uri_empty, uri_port, uri_suspicious,
+                                uri_equal, unsupported3};
     static void *const *const tables[] = {factory, manager, sequence, iterator, package, id, policy,
-                                         analytics, version};
+                                         analytics, version, uri_factory, uri};
 #undef INSPECT
     return tables[kind];
 }
