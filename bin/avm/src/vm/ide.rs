@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 #[path = "atapi.rs"]
 mod atapi;
 #[path = "dma.rs"]
@@ -52,6 +52,9 @@ enum IdeStorage {
 pub(super) struct IdeController {
     storage: IdeStorage,
     slave_storage: IdeStorage,
+    // Optional ATA slave sharing the secondary channel with the DVD.
+    secondary: Option<Box<IdeController>>,
+    secondary_channel: bool,
     cd: Atapi,
     control: u8,
     irq: bool,
@@ -91,6 +94,8 @@ impl IdeController {
         Self {
             storage: IdeStorage::None,
             slave_storage: IdeStorage::None,
+            secondary: None,
+            secondary_channel: false,
             cd: Atapi::new(IdeStorage::None),
             control: 0,
             irq: false,
@@ -123,8 +128,13 @@ impl IdeController {
     }
 
     #[cfg(any(test, not(target_os = "linux")))]
-    pub fn open_vm_disks(primary: &str, secondary: &str, iso: &str) -> Result<Self, VmError> {
-        let paths = [primary, secondary, iso];
+    pub fn open_drives(
+        primary: &str,
+        secondary: &str,
+        third: &str,
+        iso: &str,
+    ) -> Result<Self, VmError> {
+        let paths = [primary, secondary, third, iso];
         for (i, path) in paths.iter().enumerate() {
             if !path.is_empty()
                 && paths[..i]
@@ -142,6 +152,12 @@ impl IdeController {
             }
             if !secondary.is_empty() {
                 controller.slave_storage = open_file_disk(secondary, true)?;
+            }
+            if !third.is_empty() {
+                let mut slave = Self::disabled();
+                slave.secondary_channel = true;
+                slave.slave_storage = open_file_disk(third, true)?;
+                controller.secondary = Some(Box::new(slave));
             }
             if iso.is_empty() {
                 // Keep a discoverable empty DVD tray on disk-only boots.
@@ -336,6 +352,9 @@ fn open_file_disk(path: &str, writable: bool) -> Result<IdeStorage, VmError> {
 
 impl IdeController {
     pub(super) fn close(&self) {
+        if let Some(secondary) = &self.secondary {
+            secondary.close();
+        }
         for storage in [&self.storage, &self.slave_storage, &self.cd.media] {
             if let IdeStorage::File { fd, .. } = storage {
                 if !storage.flush() {
@@ -355,7 +374,12 @@ impl IdeController {
     pub(super) fn pending_irqs(&self) -> [Option<u8>; 2] {
         [
             (self.irq && self.control & 2 == 0).then_some(14),
-            self.cd.pending_irq().then_some(15),
+            (self.cd.pending_irq()
+                || self
+                    .secondary
+                    .as_ref()
+                    .is_some_and(|s| s.irq && s.control & 2 == 0))
+            .then_some(15),
         ]
     }
 
@@ -371,6 +395,9 @@ impl IdeController {
             self.irq = false;
         } else if line == 15 {
             self.cd.irq = false;
+            if let Some(secondary) = &mut self.secondary {
+                secondary.ack_irq(14);
+            }
         }
     }
 
@@ -381,6 +408,24 @@ impl IdeController {
 
         if (atapi::DATA..=atapi::DATA + 7).contains(&exit.io_port) || exit.io_port == atapi::CONTROL
         {
+            // The drive select and control writes address both devices. All
+            // other cycles are decoded by the selected device only.
+            if let Some(slave) = &mut self.secondary {
+                let broadcast = exit.is_read == 0
+                    && (exit.io_port == atapi::DATA + 6 || exit.io_port == atapi::CONTROL);
+                if broadcast || slave.selected_slave() {
+                    let mut translated = *exit;
+                    translated.io_port = if exit.io_port == atapi::CONTROL {
+                        PRIMARY_ALT_STATUS_CONTROL
+                    } else {
+                        PRIMARY_DATA + (exit.io_port - atapi::DATA)
+                    };
+                    let result = slave.io_action(&translated);
+                    if !broadcast || slave.dma_write.is_some() {
+                        return result;
+                    }
+                }
+            }
             let width = (exit.access_size as usize).clamp(1, 4);
             let read_value = if exit.is_read != 0 {
                 Some(self.cd.read(exit.io_port, width))
@@ -493,6 +538,11 @@ impl IdeController {
 
         let n = buffer.len() / exit.access_size as usize * exit.access_size as usize;
         if exit.io_port == atapi::DATA {
+            if let Some(slave) = self.secondary.as_mut().filter(|s| s.selected_slave()) {
+                let mut translated = *exit;
+                translated.io_port = PRIMARY_DATA;
+                return slave.data_string_read_into(&translated, buffer);
+            }
             self.cd.read_data(&mut buffer[..n]);
         } else if self.has_disk() && self.write_target.is_none() {
             let count = n.min(self.data.len().saturating_sub(self.data_offset));
@@ -518,6 +568,11 @@ impl IdeController {
             return None;
         }
         if exit.io_port == atapi::DATA {
+            if let Some(slave) = self.secondary.as_mut().filter(|s| s.selected_slave()) {
+                let mut translated = *exit;
+                translated.io_port = PRIMARY_DATA;
+                return slave.data_string_write_from(&translated, buffer);
+            }
             for chunk in buffer.chunks_exact(2) {
                 self.cd.write(
                     atapi::DATA,
@@ -646,7 +701,11 @@ impl IdeController {
         self.data.resize(SECTOR_SIZE, 0);
         write_ide_word(&mut self.data, 0, 0x0040);
         let device = self.selected_slave() as usize;
-        let serial = ["ANYOS000000000000000", "ANYOS000000000000001"][device];
+        let serial = if self.secondary_channel {
+            "ANYOS000000000000002"
+        } else {
+            ["ANYOS000000000000000", "ANYOS000000000000001"][device]
+        };
         write_ide_ascii(&mut self.data, 10, 10, serial);
         write_ide_ascii(&mut self.data, 23, 4, "1.0");
         write_ide_ascii(&mut self.data, 27, 20, "anyOS AVM ATA disk");
@@ -1066,6 +1125,53 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn third_disk_keeps_pio_data_across_reopen_and_dvd_selection() {
+        use std::{env, fs::File, process};
+        let paths = [0, 1, 2].map(|i| {
+            env::temp_dir()
+                .join(format!("avm-drive-{i}-{}.img", process::id()))
+                .to_str()
+                .unwrap()
+                .to_string()
+        });
+        for path in &paths {
+            File::create_new(path).unwrap().set_len(4096).unwrap();
+        }
+        let start = || IdeController::open_drives(&paths[0], &paths[1], &paths[2], "").unwrap();
+        let base = super::atapi::DATA;
+        let mut d = start();
+        out(&mut d, base + 6, 0xf0);
+        out(&mut d, base + 2, 1);
+        out(&mut d, base + 3, 1);
+        out(&mut d, base + 7, 0x30);
+        let mut io = pio(false);
+        io.io_port = base;
+        assert_eq!(d.data_string_write_from(&io, &[0x5a; 512]), Some(512));
+        assert_eq!(d.pending_irq(), Some(15));
+        d.ack_irq(15);
+        out(&mut d, base + 6, 0xa0);
+        assert_eq!(read_register(&mut d, base + 4), 0x14);
+        d.close();
+        for path in &paths[..2] {
+            assert_eq!(std::fs::read(path).unwrap(), vec![0; 4096]);
+        }
+        let mut d = start();
+        out(&mut d, base + 6, 0xf0);
+        out(&mut d, base + 2, 1);
+        out(&mut d, base + 3, 1);
+        out(&mut d, base + 7, 0x20);
+        let mut bytes = [0; 512];
+        io.is_read = 1;
+        assert_eq!(d.data_string_read_into(&io, &mut bytes), Some(512));
+        assert_eq!(bytes, [0x5a; 512]);
+        d.close();
+        for path in paths {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn image_lock_is_released_after_close_or_failed_start() {
         use anyos_std::fs;
         use std::{env, fs::File, process};
@@ -1073,7 +1179,7 @@ mod tests {
         let path = env::temp_dir().join(format!("avm-lock-{}.img", process::id()));
         let name = path.to_str().unwrap();
         File::create_new(&path).unwrap().set_len(4096).unwrap();
-        let start = || IdeController::open_vm_disks(name, "", "");
+        let start = || IdeController::open_drives(name, "", "", "");
         let primary = start().unwrap();
         assert!(start().is_err());
         assert_eq!(
@@ -1083,7 +1189,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 4096);
         primary.close();
         // A failed secondary open must also release the first image.
-        assert!(IdeController::open_vm_disks(name, "/dev/invalid", "").is_err());
+        assert!(IdeController::open_drives(name, "/dev/invalid", "", "").is_err());
         let restarted = start().unwrap();
         restarted.close();
         std::fs::remove_file(path).unwrap();
@@ -1113,7 +1219,7 @@ mod tests {
         file.write_all(&metadata).unwrap();
         file.set_len(PREFIX + (4 << 30)).unwrap();
         drop(file);
-        let start = || IdeController::open_vm_disks(path.to_str().unwrap(), "", "").unwrap();
+        let start = || IdeController::open_drives(path.to_str().unwrap(), "", "", "").unwrap();
         let mut d = start();
         let sectors = (SIZE / SECTOR_SIZE as u64) as u32;
         assert_eq!(d.sector_count(), sectors);
@@ -1143,7 +1249,7 @@ mod tests {
         let renamed = path.with_extension("img");
         std::fs::hard_link(&path, &renamed).unwrap();
         std::fs::remove_file(path).unwrap();
-        let d = IdeController::open_vm_disks(renamed.to_str().unwrap(), "", "").unwrap();
+        let d = IdeController::open_drives(renamed.to_str().unwrap(), "", "", "").unwrap();
         assert_eq!(d.sector_count(), sectors);
         d.close();
         std::fs::remove_file(renamed).unwrap();

@@ -497,7 +497,9 @@ fn profiles_preserve_two_distinct_network_adapters() {
             }
             assert_eq!(decode(&encoded), Some(vec![vm.clone()]));
             assert_eq!(
-                profile::Profile::parse(&vm.boot_config().unwrap()).unwrap().nics,
+                profile::Profile::parse(&vm.boot_config().unwrap())
+                    .unwrap()
+                    .nics,
                 vm.nics
             );
         }
@@ -505,4 +507,28 @@ fn profiles_preserve_two_distinct_network_adapters() {
     for value in ["1,1", "3,3", "2,4", "", "2,0,1", "NAT"] {
         assert!(profile::Profile::parse(&format!("disk=/d\nnics={value}")).is_err());
     }
+}
+
+#[test]
+fn third_disk_survives_reload_and_detaches_without_reordering() {
+    let mut vm = installer();
+    vm.disk3 = "/Lab/Données.avmdisk".into();
+    vm.nics = [2, 1];
+    let cfg = vm.boot_config().unwrap();
+    let p = profile::Profile::parse(&cfg).unwrap();
+    assert_eq!(
+        (p.disk, p.disk2, p.disk3),
+        (vm.disk.as_str(), vm.disk2.as_str(), vm.disk3.as_str())
+    );
+    assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm.clone()]));
+    vm.disk2.clear();
+    vm.nics = [1, 0];
+    assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm.clone()]));
+    vm.disk3 = vm.disk.to_ascii_uppercase();
+    assert!(vm.validate().is_err());
+    vm.disk3.clear();
+    assert!(vm.validate().is_ok());
+    assert!(!vm.boot_config().unwrap().contains("disk3="));
+    assert!(profile::Profile::parse("disk=/a.img\ndisk3=/A.img").is_err());
+    assert!(profile::Profile::parse("boot=iso\niso=/a.iso\ndisk3=/d.img").is_err());
 }

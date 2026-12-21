@@ -193,6 +193,7 @@ fn boot(input: &str) -> Result<()> {
         cmdline: profile.append,
         disk: profile.disk,
         disk2: profile.disk2,
+        disk3: profile.disk3,
         nics: profile.nics,
         iso: profile.iso,
         boot_iso: profile.boot_iso,

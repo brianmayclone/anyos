@@ -1,4 +1,4 @@
-//! PCI IDE bus master, primary-channel ATA multiword DMA.
+//! PCI IDE bus master, dual-channel ATA multiword DMA.
 //! Addresses in the PRD table are guest physical, never host addresses.
 //! ATAPI stays in PIO mode and does not advertise DMA support.
 use super::*;
@@ -90,6 +90,11 @@ impl BusMaster {
 impl IdeController {
     pub(in crate::vm) fn bus_master_io(&mut self, offset: u16, exit: &VmExitInfo) -> IdeIoAction {
         let channel = (offset / 8) as usize;
+        if channel == 1 {
+            if let Some(slave) = &mut self.secondary {
+                return slave.bus_master_io(offset - 8, exit);
+            }
+        }
         let bm = &mut self.bm[channel];
         let mut result = 0;
         for i in 0..exit.access_size.min(4) {
@@ -104,10 +109,14 @@ impl IdeController {
 
     pub(in crate::vm) fn dma_ready(&self) -> bool {
         self.dma_write.is_some() && self.bm[0].status & ACTIVE != 0
+            || self.secondary.as_ref().is_some_and(|s| s.dma_ready())
     }
 
     pub(in crate::vm) fn run_dma(&mut self, ram: &mut [u8]) {
-        if !self.dma_ready() {
+        if let Some(slave) = &mut self.secondary {
+            slave.run_dma(ram);
+        }
+        if self.dma_write.is_none() || self.bm[0].status & ACTIVE == 0 {
             return;
         }
         let write = self.dma_write.take().unwrap();
@@ -174,7 +183,7 @@ mod tests {
         ide.bus_master_io(
             reg,
             &VmExitInfo {
-                access_size: if reg == 4 { 4 } else { 1 },
+                access_size: if reg % 8 == 4 { 4 } else { 1 },
                 io_data: data.into(),
                 ..Default::default()
             },
@@ -185,6 +194,32 @@ mod tests {
         ram[at + 4..at + 6].copy_from_slice(&count.to_le_bytes());
         ram[at + 7] = if last { 0x80 } else { 0 };
     }
+    #[test]
+    fn secondary_dma_uses_an_independent_prd_and_irq_15() {
+        let mut d = IdeController::with_memory_disk(vec![3; 512]);
+        let mut slave = IdeController::disabled();
+        slave.secondary_channel = true;
+        slave.slave_storage = IdeStorage::Memory(vec![5; 512]);
+        d.secondary = Some(Box::new(slave));
+        let mut ram = vec![0; 16384];
+        let base = atapi::DATA;
+        bm(&mut d, 12, 0x400);
+        desc(&mut ram, 0x400, 0x800, 512, true);
+        out(&mut d, base + 6, 0xf0);
+        out(&mut d, base + 2, 1);
+        out(&mut d, base + 3, 0);
+        out(&mut d, base + 7, 0xc8);
+        bm(&mut d, 8, 9);
+        assert!(d.dma_ready());
+        d.run_dma(&mut ram);
+        assert_eq!(&ram[0x800..0xa00], &[5; 512]);
+        assert_eq!(d.bm[0].status, 0);
+        assert_eq!(d.pending_irq(), Some(15));
+        d.ack_irq(15);
+        assert_eq!(d.pending_irq(), None);
+        assert_eq!(d.secondary.as_ref().unwrap().bm[0].status, INTERRUPT);
+    }
+
     #[test]
     fn zero_count_write_and_read_scatter_gather() {
         let mut d = IdeController::with_memory_disk(vec![0; 131072]);

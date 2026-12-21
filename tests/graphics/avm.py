@@ -94,34 +94,34 @@ def exercise(guest, click, args):
     if args.download:
         installers(guest, click)
 
-    # Disk creation only writes two small AVMDISK1 headers to the snapshot.
+    # Disk creation only writes three small AVMDISK1 headers to the snapshot.
     choose_preset(click, "windows")
     click(783, 580)
-    for y in (339, 409):
+    for y in (286, 356, 426):
         click(705, y)
         click(772, 580)
     guest.screenshot("hardware")
-    click(783, 580)
+    click(783, 633)
     guest.wait(rb"avmmanager: library saved, 1 machines", 15)
     click(249, 351)
     time.sleep(1)
     open_app(guest)
     guest.screenshot("reopened")
-    # Editing a saved machine checks that ConfD returned both drive paths.
+    # Editing a saved machine checks that ConfD returned all three drive paths.
     click(702, 410)
     click(783, 580)
     guest.screenshot("reopened-hardware")
-    click(783, 580)
+    click(783, 633)
     guest.wait(rb"avmmanager: library saved, 1 machines", 15)
 
     if args.input:
         click(765, 351)
         choose_preset(click, "linux")
         click(783, 580)
-        click(454, 269)
-        click(442, 339)
+        click(454, 216)
+        click(442, 286)
         write(guest, "/key.img")
-        click(783, 580)
+        click(783, 633)
         guest.wait(rb"avmmanager: library saved, 2 machines", 15)
         click(750, 455)
         guest.wait(rb"AVM input ready", 40)
@@ -173,8 +173,8 @@ def exercise(guest, click, args):
         click(443, 339)
         write(guest, "/t.iso")
         click(783, 580)
-        click(454, 269)
-        click(783, 580)
+        click(454, 216)
+        click(783, 633)
         guest.wait(rb"avmmanager: library saved, 2 machines", 15)
         click(750, 455)
         guest.wait(rb"AVM MBR PASS", 60)
@@ -190,7 +190,7 @@ def exercise(guest, click, args):
         click(443, 409)
         write(guest, "/initrd")
         click(783, 580)
-        click(783, 580)
+        click(783, 633)
         guest.wait(rb"avmmanager: library saved, 3 machines", 15)
         time.sleep(.5)
         guest.screenshot("library")
@@ -201,10 +201,10 @@ def exercise(guest, click, args):
         click(443, 339)
         write(guest, "/t.iso")
         click(783, 580)
-        click(783, 580)  # Empty system disk opens the creation assistant
+        click(783, 633)  # Empty system disk opens the creation assistant
         click(772, 580)
         guest.screenshot("custom-iso-disk")
-        click(783, 580)
+        click(783, 633)
         guest.wait(rb"avmmanager: library saved, 4 machines", 15)
         guest.screenshot("last-page")
         click(669, 261)

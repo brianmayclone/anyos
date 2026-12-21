@@ -495,7 +495,7 @@ fn form(p: &ui::View) -> (ui::ImageView, ui::Label, ui::Label) {
     let art = image(p, 20, 30);
     let platform = label(p, 20, 113, 165, "", 16, colors().text);
     let note = label(p, 20, 140, 165, "", 12, colors().text_secondary);
-    line(p, 0, 341, W);
+
     (art, platform, note)
 }
 
@@ -503,6 +503,7 @@ impl SourcePage {
     pub fn new(win: &ui::Window) -> Self {
         let p = panel(win);
         let (art, platform, note) = form(&p);
+        line(&p, 0, 341, W);
         label(&p, L, 16, 475, t("Name"), 13, colors().text);
         let name = field(&p, L, 43, 475, "", 64);
         let media_label = label(&p, L, 86, 475, "", 13, colors().text);
@@ -578,7 +579,7 @@ pub struct Hardware {
     pub note: ui::Label,
     pub ram: ui::SegmentedControl,
     pub cpus: ui::TextField,
-    pub disks: [ui::TextField; 2],
+    pub disks: [ui::TextField; 3],
     pub order: ui::SegmentedControl,
     pub nics: [ui::SegmentedControl; 2],
     pub nic_labels: [ui::Label; 2],
@@ -603,15 +604,23 @@ impl Hardware {
                 L,
                 y,
                 475,
-                t(if i == 0 {
-                    "System disk"
-                } else {
-                    "Additional disk (optional)"
+                t(match i {
+                    0 => "System disk",
+                    1 => "Data disk 1",
+                    _ => "Data disk 2",
                 }),
                 13,
                 colors().text,
             );
-            let f = field(&p, L, y + 27, 303, t("No disk attached"), 255);
+            let f = field(&p, L, y + 27, 264, t("No disk attached"), 255);
+            tool(
+                &p,
+                467,
+                y + 25,
+                "x",
+                t("Detach disk without deleting the file"),
+                move || f.set_text(""),
+            );
             choose(&p, y + 27, move |path| f.set_text(path));
             plain(&p, 508, y + 27, 68, t("New…"), move || app().disk(i));
             f
@@ -620,7 +629,7 @@ impl Hardware {
             label(
                 &p,
                 L + i as i32 * 243,
-                287,
+                357,
                 232,
                 t(if i == 0 {
                     "Network adapter 1"
@@ -633,24 +642,25 @@ impl Hardware {
         });
         let nics = core::array::from_fn(|i| {
             let modes = ui::SegmentedControl::new(t("Off|NAT|LAN 1|LAN 2"));
-            attach(&p, &modes, L + i as i32 * 243, 312, 232, 30);
+            attach(&p, &modes, L + i as i32 * 243, 382, 232, 30);
             modes
         });
-        let order_label = label(&p, L, 226, 475, t("Start first from"), 13, colors().text);
+        let order_label = label(&p, L, 296, 475, t("Start first from"), 13, colors().text);
         let order = ui::SegmentedControl::new(t("ISO image|System disk"));
-        attach(&p, &order, L, 253, 340, 30);
+        attach(&p, &order, L, 323, 340, 30);
         let direct = label(
             &p,
             L,
-            248,
+            318,
             475,
             t("Direct boot from the Linux kernel"),
             13,
             colors().text_secondary,
         );
-        plain(&p, 10, 354, 98, t("Back"), || app().source_page());
-        plain(&p, 444, 354, 106, t("Cancel"), || app().library(false));
-        let save = btn(&p, 562, 354, 114, t("Save"), true, || app().save());
+        line(&p, 0, 447, W);
+        plain(&p, 10, 460, 98, t("Back"), || app().source_page());
+        plain(&p, 444, 460, 106, t("Cancel"), || app().library(false));
+        let save = btn(&p, 562, 460, 114, t("Save"), true, || app().save());
         Self {
             root: p,
             art,

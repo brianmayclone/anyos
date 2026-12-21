@@ -53,6 +53,7 @@ pub struct Machine {
     pub initrd: String,
     pub disk: String,
     pub disk2: String,
+    pub disk3: String,
     pub nics: [u8; 2],
     pub append: String,
     pub ram: u32,
@@ -97,6 +98,7 @@ impl Machine {
             initrd: String::new(),
             disk: String::new(),
             disk2: String::new(),
+            disk3: String::new(),
             nics: [1, 0],
             append: String::new(),
             ram: 256,
@@ -105,8 +107,14 @@ impl Machine {
         }
     }
 
-    pub fn paths(&self) -> [&str; 4] {
-        [&self.medium, &self.initrd, &self.disk, &self.disk2]
+    pub fn paths(&self) -> [&str; 5] {
+        [
+            &self.medium,
+            &self.initrd,
+            &self.disk,
+            &self.disk2,
+            &self.disk3,
+        ]
     }
 
     pub fn can_eject_and_boot(&self) -> bool {
@@ -162,7 +170,7 @@ impl Machine {
                 return Err("Choose a different file for each drive.");
             }
         }
-        if !self.disk2.is_empty() && self.disk.is_empty() {
+        if (!self.disk2.is_empty() || !self.disk3.is_empty()) && self.disk.is_empty() {
             return Err("Select a system disk first.");
         }
         if self.source == Source::Kernel {
@@ -201,7 +209,11 @@ impl Machine {
         if self.source != Source::Kernel && self.nics != [1, 0] {
             let _ = writeln!(out, "nics={},{}", self.nics[0], self.nics[1]);
         }
-        for (key, value) in [("disk", &self.disk), ("disk2", &self.disk2)] {
+        for (key, value) in [
+            ("disk", &self.disk),
+            ("disk2", &self.disk2),
+            ("disk3", &self.disk3),
+        ] {
             if !value.is_empty() {
                 let _ = writeln!(out, "{}={}", key, value);
             }
@@ -246,8 +258,14 @@ pub fn encode(vms: &[Machine]) -> String {
                 let _ = write!(s, "{:02x}", byte);
             }
         }
-        if vm.nics != [1, 0] {
+        if vm.nics != [1, 0] || !vm.disk3.is_empty() {
             let _ = write!(s, ":n{}{}", vm.nics[0], vm.nics[1]);
+        }
+        if !vm.disk3.is_empty() {
+            s.push_str(":d");
+            for byte in vm.disk3.as_bytes() {
+                let _ = write!(s, "{:02x}", byte);
+            }
         }
     }
     s
@@ -294,6 +312,11 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
                 None => [1, 0],
                 Some([b'n', x @ b'0'..=b'3', y @ b'0'..=b'3']) => [x - b'0', y - b'0'],
                 _ => return None,
+            },
+            disk3: match f.next() {
+                Some(field) if field.len() > 1 => unhex(field.strip_prefix('d')?)?,
+                Some(_) => return None,
+                None => String::new(),
             },
         };
         if f.next().is_some() || vm.validate().is_err() {

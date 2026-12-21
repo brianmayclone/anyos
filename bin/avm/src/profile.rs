@@ -14,6 +14,7 @@ pub struct Profile<'a> {
     pub append: &'a str,
     pub disk: &'a str,
     pub disk2: &'a str,
+    pub disk3: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
     pub nics: [u8; 2],
@@ -30,6 +31,7 @@ impl<'a> Profile<'a> {
             append: "",
             disk: "",
             disk2: "",
+            disk3: "",
             iso: "",
             boot_iso: false,
             nics: [1, 0],
@@ -75,6 +77,10 @@ impl<'a> Profile<'a> {
                     profile.disk2 = value;
                     64
                 }
+                "disk3" => {
+                    profile.disk3 = value;
+                    2048
+                }
                 "iso" => {
                     profile.iso = value;
                     128
@@ -119,12 +125,18 @@ impl<'a> Profile<'a> {
                 return Err("missing boot disk");
             }
         }
+        if profile.disk.is_empty() && (!profile.disk2.is_empty() || !profile.disk3.is_empty()) {
+            return Err("missing system disk");
+        }
         for (disk, other) in [
+            (profile.disk, profile.disk3),
+            (profile.disk2, profile.disk3),
+            (profile.iso, profile.disk3),
             (profile.disk, profile.disk2),
             (profile.disk, profile.iso),
             (profile.disk2, profile.iso),
         ] {
-            if !disk.is_empty() && disk == other {
+            if !disk.is_empty() && disk.eq_ignore_ascii_case(other) {
                 return Err("repeated disk path");
             }
         }

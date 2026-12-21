@@ -140,6 +140,8 @@ impl App {
         self.active.set(target.id());
         let (w, h) = if target.id() == self.lib.root.id() {
             (LIST_W, self.library_height())
+        } else if target.id() == self.hw.root.id() {
+            (W, H + 106)
         } else if target.id() == self.console.root.id() {
             (CONSOLE_W, CONSOLE_H)
         } else if target.id() == self.confirm.id() {
@@ -313,6 +315,7 @@ impl App {
         h.cpus.set_text(&format!("{}", vm.cpus));
         h.disks[0].set_text(&vm.disk);
         h.disks[1].set_text(&vm.disk2);
+        h.disks[2].set_text(&vm.disk3);
         for i in 0..2 {
             h.nics[i].set_state(vm.nics[i] as u32);
             h.nics[i].set_visible(!direct);
@@ -410,6 +413,7 @@ impl App {
             append: value(self.media.append),
             disk: value(self.hw.disks[0]),
             disk2: value(self.hw.disks[1]),
+            disk3: value(self.hw.disks[2]),
             nics: core::array::from_fn(|i| self.hw.nics[i].get_state() as u8),
             cpus: value(self.hw.cpus).parse().unwrap_or(0),
             ram: model::RAM
@@ -613,6 +617,12 @@ impl App {
         self.console.import.hide();
         ui::kill_timer(self.timer);
         let s = self.session.take().unwrap();
+        // The worker writes to a private pipe. Mirror the fixed self-test
+        // result for diagnostics without exposing arbitrary guest output.
+        let test_passed = s.task == Task::Test && code == 0 && s.log.contains("AVM TEST PASS");
+        if test_passed {
+            anyos_std::println!("avmmanager: AVM TEST PASS");
+        }
         anyos_std::println!("avmmanager: {:?} exited {}", s.task, code);
         if s.close_after {
             drop(s);
@@ -649,7 +659,7 @@ impl App {
         self.console_bar();
         self.console.status.set_text(t(if code != 0 {
             "The machine stopped with an error."
-        } else if s.task == Task::Test && s.log.contains("AVM TEST PASS") {
+        } else if test_passed {
             "Hardware test passed."
         } else if self.console.ejectable.is_some() {
             "Stopped. Eject the ISO to start from disk. The ISO file is kept."

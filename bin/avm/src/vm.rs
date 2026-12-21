@@ -115,6 +115,7 @@ pub struct MachineOptions<'a> {
     pub disk: &'a str,
     pub nics: [u8; 2],
     pub disk2: &'a str,
+    pub disk3: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
     pub read_only: bool,
@@ -324,7 +325,7 @@ fn start_with_plan(
         let open = if options.read_only {
             IdeController::open_read_only(disk)
         } else {
-            IdeController::open_vm_disks(disk, disk2, iso)
+            IdeController::open_drives(disk, disk2, options.disk3, iso)
         };
         open?
     } else {
