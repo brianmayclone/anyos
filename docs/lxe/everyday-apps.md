@@ -16,7 +16,7 @@ usage on anyOS.
 
 ## Verified runs
 
-Of the 50 applications, **50 installed, 49 opened a window and 49 completed
+**All 50 applications installed, opened a window and completed
 the selected task**. Each package counts once. ✓ means the named check passed, ✗ records a
 reproduced failure and ? means that check is still inconclusive. The task
 column applies only to the workflow described. A separate exit warning
@@ -63,7 +63,7 @@ does not invalidate a verified save or extraction.
 | 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
 | 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
 | 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | FONT and X_GrabButton issues fixed in cd3a11da7 and 9093d6d0e. On retest urxvt displayed 42 and a new prompt with no BadMatch error. |
-| 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. The shell returned 0 but MATE Terminal exited with status 255. |
+| 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. After a successful shell exit MATE Terminal returned 255 in factory mode and 0 with `--disable-factory`, matching Linux in both cases. |
 | 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
 | 42 | meld | 1,546 | 3.22.0-2 | ✓ | ✓ | ✓ | The tmpfs fix in 915973ada resolved multiprocessing.SemLock. Meld highlighted line one. Alt+Right transferred the change and the saved target matched the SHA-256 of the original. |
 | 43 | diffuse | 79 | 0.7.7-1 | ✓ | ✓ | ✓ | Fixed missing distutils.util by installing python3-distutils alongside Diffuse (b6e77c671). On retest a two-pane comparison highlighted sample against the empty file on line one. |
@@ -73,7 +73,7 @@ does not invalidate a verified save or extraction.
 | 47 | gnome-2048 | 747 | 3.38.2-3 | ✓ | ✓ | ✓ | Four arrow moves changed the board, combined two tiles into 4 and increased the score from 0 to 4. The Dock overlapped the bottom row. |
 | 48 | gnome-mines | 828 | 1:40.1-1 | ✓ | ✓ | ✓ | Selected an 8 × 8 board and clicked a tile. The board uncovered numbered squares and started the timer. |
 | 49 | gnome-sudoku | 802 | 1:43.1-1 | ✓ | ✓ | ✓ | Started an easy puzzle and entered 7. A duplicate in the column was highlighted in red. The Dock overlapped the lower margin. |
-| 50 | ghex | 207 | 43.1-1 | ✓ | ✗ | ✗ | GTK 4 reported missing XInput2 support at startup. The document window did not appear. |
+| 50 | ghex | 207 | 43.1-1 | ✓ | ✓ | ✓ | XInput2 startup failure fixed in 28d5c90d3. Selected the first byte by mouse, changed 73 to 53 in hex, saved via the toolbar and reopened. Both cat and the editor showed Sample. |
 
 ## Editors and archives
 
@@ -139,9 +139,20 @@ The VTE retest also used a private kernel build with Unix98 PTY packet
 mode. The [PTY test](../../tests/compat/linux_ptmx.c) passed in the guest,
 including control packets, partial reads and shared descriptor state.
 
-The [MATE Terminal exit](https://github.com/brianmayclone/anyos/issues/1951)
-and [early input in Qalculate](https://github.com/brianmayclone/anyos/issues/1952)
-still need investigation.
+The [MATE Terminal comparison](https://github.com/brianmayclone/anyos/issues/1951)
+used the same Debian 1.26.0-2 executable under Linux with Xvfb and a private
+D-Bus session. The default first instance returns 255 after a successful
+shell exit in both environments. LXE preserves that status.
+[Early input in Qalculate](https://github.com/brianmayclone/anyos/issues/1952)
+still needs investigation.
+
+The [GHex retest](https://github.com/brianmayclone/anyos/issues/1961)
+used a writable copy of a seven-byte document containing `sample` and a
+line feed. After reopening the modified document in GHex, Mousepad (GTK 3)
+and FeatherPad (Qt) appended `hi` and `bc` respectively. A separate read
+confirmed both edits. The [libXi probe](../../tests/compat/linux_x11_xi2.c)
+passed under Linux and in LXE. See [input support](README.md#keyboard-and-pointer-input)
+for the current XInput2 scope.
 
 For [gThumb](https://github.com/brianmayclone/anyos/issues/1953) the
 [pipe readiness test](../../tests/compat/linux_pipe_poll.c) verified that
