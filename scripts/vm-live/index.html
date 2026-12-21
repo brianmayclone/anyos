@@ -373,6 +373,7 @@ function updateFrame(item, now) {
     waiting.add(item);
     return;
   }
+  waiting.delete(item);
   const url = new URL(vm.frame, document.baseURI);
   if (url.origin !== location.origin) return;
   const image = new Image();
@@ -388,7 +389,6 @@ function updateFrame(item, now) {
   image.onload = image.onerror = event => {
     if (item.pending !== image || machines.get(vm.id) !== item) return;
     releaseFrame(item);
-    pumpFrames();
     item.failed = event.type === 'error';
     if (!item.failed) {
       item.shown = vm.frame;
@@ -399,6 +399,7 @@ function updateFrame(item, now) {
     }
     if (selected === vm.id) preview(item);
     refresh();
+    pumpFrames();
   };
   image.src = url.href;
 }
