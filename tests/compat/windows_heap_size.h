@@ -172,7 +172,7 @@ static int test_heap_size(void) {
     block[4080] = 87;
     block = realloc(block, 48);
     if (!block || _msize(block) != 48 || block[0] != 15 || block[47] != 23)
-        return 2332;
+        return 3961; // 2332 identifies GetThreadTimes in the Win64 suite.
 #ifdef _WIN64
     block = HeapReAlloc(heap, 8, block, 4096);
     if (!block || _msize(block) != 4096 || block[0] != 15 || block[47] != 23 ||

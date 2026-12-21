@@ -314,7 +314,10 @@ pub(crate) fn prepare_thread_in_current_process(
         };
         // The process mask may have changed while the new worker was
         // blocked without an address space. Join it under the same lock.
-        let mask = sched.current_idx(get_cpu_id()).and_then(|i| sched.worker_parent_mask(i, pd));
+        let parent = sched.current_idx(get_cpu_id());
+        let mask = parent.and_then(|i| sched.worker_parent_mask(i, pd));
+        #[cfg(target_arch = "x86_64")]
+        let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
         if let (Some(mask), Some(thread)) = (mask, sched.thread_by_tid_mut(tid).filter(|t| {
             t.state == ThreadState::Blocked && t.worker_start.preparing()
         })) {
@@ -324,9 +327,10 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.page_directory = Some(pd);
             thread.pcid = parent_pcid; // Same address space = same PCID
             #[cfg(target_arch = "x86_64")]
-            thread
-                .context
-                .set_page_table(pd.as_u64() | parent_pcid as u64);
+            {
+                thread.windows_generation = generation;
+                thread.context.set_page_table(pd.as_u64() | parent_pcid as u64);
+            }
             #[cfg(target_arch = "aarch64")]
             thread.context.set_page_table(pd.as_u64());
             thread.context.checksum = thread.context.compute_checksum();

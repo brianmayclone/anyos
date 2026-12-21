@@ -309,6 +309,41 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     );
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_times_reused_pd(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let pd = crate::memory::address::PhysAddr::new(0x45000);
+    let mut add = |generation, created, shared, state| {
+        let mut t = kunit_make_pinned_user_thread(state, 0, 0);
+        t.abi = crate::task::abi::AbiPersonality::WindowsX86_64;
+        t.windows_generation = generation;
+        t.pd_shared = shared;
+        t.created_ticks = created;
+        t.cpu_ticks = 5;
+        t.kernel_ticks = 2;
+        if state == ThreadState::Terminated {
+            t.retiring_pd = Some(pd);
+        } else {
+            t.page_directory = Some(pd);
+        }
+        insert(&mut sched, t)
+    };
+    add(1, 10, false, ThreadState::Terminated);
+    add(1, 12, true, ThreadState::Terminated);
+    let leader = add(2, 20, false, ThreadState::Running);
+    let worker = add(2, 21, true, ThreadState::Ready);
+    add(2, 22, true, ThreadState::Terminated);
+    ctx.expect_true(
+        sample_windows_times(&sched, leader, true) == Some((20, 6, 9))
+            && sample_windows_times(&sched, worker, true) == Some((20, 6, 9)),
+        "only current generation workers contribute creation time and CPU ticks",
+    );
+    ctx.expect_true(
+        sample_windows_times(&sched, leader, false) == Some((20, 2, 3)),
+        "the initial thread and its process have the same timestamp",
+    );
+}
+
 pub(crate) fn old_pd_after_switch(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let pd = crate::memory::address::PhysAddr::new(0x42000);

@@ -215,7 +215,12 @@ pub(crate) fn current_cpu_times() -> Option<(u64, u64)> {
 pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
-    let me = &sched.threads[sched.current_idx(get_cpu_id())?];
+    sample_windows_times(sched, sched.current_idx(get_cpu_id())?, process)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn sample_windows_times(sched: &Scheduler, idx: usize, process: bool) -> Option<(u64, u64, u64)> {
+    let me = &sched.threads[idx];
     let pd = me.page_directory?;
     if !process {
         return Some((me.created_ticks, me.kernel_ticks as u64,
@@ -223,7 +228,8 @@ pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
     }
     let (mut created, mut kernel, mut user) = (me.created_ticks, 0, 0);
     for t in &sched.threads {
-        if t.page_directory.or(t.retiring_pd) != Some(pd) {
+        // A zombie can outlive its released and subsequently reused PD.
+        if t.windows_generation != me.windows_generation || t.page_directory.or(t.retiring_pd) != Some(pd) {
             continue;
         }
         created = created.min(t.created_ticks);
@@ -1803,6 +1809,7 @@ impl Scheduler {
                         if let Some(pd) = thread.retiring_pd.or(thread.page_directory) {
                             if let Some(leader) = self.threads.iter_mut().find(|t| {
                                 t.page_directory == Some(pd) && !t.pd_shared
+                                    && t.windows_generation == thread.windows_generation
                             }) {
                                 leader.windows_retired_ticks.0 += thread.kernel_ticks as u64;
                                 leader.windows_retired_ticks.1 +=

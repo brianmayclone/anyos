@@ -392,7 +392,7 @@ pub struct Thread {
     pub(crate) linux_subreaper: bool,
     /// TID of the parent process (set by fork/spawn, 0 for init/kernel threads).
     pub parent_tid: u32,
-    /// WXE process leaders keep an identity independent of recycled TIDs.
+    /// WXE leaders and workers share an identity independent of recycled TIDs and page directories.
     #[cfg(target_arch = "x86_64")]
     pub(crate) windows_generation: u64,
     #[cfg(target_arch = "x86_64")]

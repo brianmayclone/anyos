@@ -134,6 +134,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_worker_publication",
             run: scheduler::scheduling_tests::windows_worker_publication,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_times_reused_pd",
+            run: scheduler::scheduling_tests::windows_times_reused_pd,
+        },
         TestCase {
             name: "old_pd_after_switch",
             run: scheduler::scheduling_tests::old_pd_after_switch,
