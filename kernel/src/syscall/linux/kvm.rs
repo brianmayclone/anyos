@@ -166,7 +166,7 @@ fn extension(cap: u64) -> u64 {
         9 | 66 => MAX_CPUS,
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
-        4 | 7 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
+        4 | 7 | 8 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 14 | 105 | 136 => 1,
         _ => 0,
     }

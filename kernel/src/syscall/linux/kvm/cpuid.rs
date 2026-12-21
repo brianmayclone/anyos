@@ -12,6 +12,36 @@ fn count(ptr: u64) -> Result<usize, u64> {
     Ok(u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as usize)
 }
 
+// These leaves describe the guest ABI implemented by LXE, independently
+// of the outer CPU. Native AVM keeps its own hypervisor signature.
+const CLOCK_FEATURES: u32 = (1 << 0) | (1 << 3);
+
+fn filter(entry: &mut CpuidEntry, supported: bool) {
+    match entry.function {
+        0x4000_0000 => {
+            entry.eax = if supported {
+                0x4000_0001
+            } else {
+                entry.eax.min(0x4000_0001)
+            };
+            entry.ebx = u32::from_le_bytes(*b"KVMK");
+            entry.ecx = u32::from_le_bytes(*b"VMKV");
+            entry.edx = u32::from_le_bytes([b'M', 0, 0, 0]);
+        }
+        0x4000_0001 => {
+            entry.eax = if supported {
+                CLOCK_FEATURES
+            } else {
+                entry.eax & CLOCK_FEATURES
+            };
+            entry.ebx = 0;
+            entry.ecx = 0;
+            entry.edx = 0;
+        }
+        _ => svm::filter_cpuid(entry),
+    }
+}
+
 fn supported() -> Vec<svm::IndexedCpuid> {
     let mut list = Vec::new();
     let max = crate::arch::x86::cpuid::cpuid(0, 0).0.min(7);
@@ -19,7 +49,7 @@ fn supported() -> Vec<svm::IndexedCpuid> {
         .0
         .min(0x80000008);
     for function in (0..=max)
-        .chain(core::iter::once(0x4000_0000))
+        .chain(0x4000_0000..=0x4000_0001)
         .chain(0x80000000..=ext)
     {
         let (eax, ebx, ecx, edx) = crate::arch::x86::cpuid::cpuid(function, 0);
@@ -31,7 +61,7 @@ fn supported() -> Vec<svm::IndexedCpuid> {
             ecx,
             edx,
         };
-        svm::filter_cpuid(&mut entry);
+        filter(&mut entry, true);
         match function {
             0 => entry.eax = max,
             1 => {
@@ -115,7 +145,7 @@ pub(super) fn set(id: u32, cpu: u32, ptr: u64) -> u64 {
             ecx: at(5),
             edx: at(6),
         };
-        svm::filter_cpuid(&mut entry);
+        filter(&mut entry, false);
         list.push(svm::IndexedCpuid {
             entry,
             indexed: at(2) & 1 != 0,

@@ -24,7 +24,14 @@ static int set_cpuid(int sys, int cpu) {
     CHECK(ioctl(sys, KVM_GET_SUPPORTED_CPUID, table) == -1 && errno == E2BIG);
     table->nent = 256;
     CHECK(ioctl(sys, KVM_GET_SUPPORTED_CPUID, table) == 0);
-    unsigned i;
+    CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_CLOCKSOURCE) > 0);
+    unsigned i, features = table->nent;
+    for (i = 0; i < table->nent; i++) {
+        if (table->entries[i].function == 0x40000001) features = i;
+    }
+    CHECK(features < table->nent && (table->entries[features].eax & 9) == 9);
+    // A VMM can hide the legacy interface while retaining the modern one.
+    table->entries[features].eax &= ~1U;
     for (i = 0; i < table->nent; i++) {
         if (table->entries[i].function == 0x80000002) break;
     }
@@ -43,6 +50,8 @@ static int set_cpuid(int sys, int cpu) {
     CHECK(ioctl(cpu, KVM_GET_CPUID2, table) == 0);
     CHECK(i < table->nent && table->entries[i].function == 0x80000002);
     CHECK(table->entries[i].eax == 42);
+    CHECK(features < table->nent && (table->entries[features].eax & 9) == 8);
+    puts("LXE_KVM_CLOCK_FEATURES_OK");
     CHECK(desc < table->nent && table->entries[desc].flags ==
           (KVM_CPUID_FLAG_STATEFUL_FUNC | KVM_CPUID_FLAG_STATE_READ_NEXT));
     free(table);
