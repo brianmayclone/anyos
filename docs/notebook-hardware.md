@@ -131,6 +131,9 @@ and copy identical halves on unrotated live displays. [RAM framebuffer
 tests](../tests/compositor_pixels.rs) check clipping, pitch padding, busy
 devices and CPU recovery when acceleration becomes unavailable.
 
+See the [GPU generation matrix](gpu-generations.md) for individual models,
+PCI IDs and the scope of each test.
+
 Run `gpuinfo --adapters` to identify the display and render devices. Use
 `gpuinfo --gpu 1 --test` with the desired index to test a renderer in a new
 process. [Adapter selection](../tests/graphics/routing.md) applies before

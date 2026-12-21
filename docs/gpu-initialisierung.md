@@ -1,5 +1,8 @@
 # GPU-Initialisierung unter anyOS auf x86-64
 
+Die [Übersicht nach GPU-Generation](gpu-generations.md) trennt PCI-Erkennung,
+Bildausgabe, 2D-Beschleunigung, 3D und den jeweiligen Teststand.
+
 Mit **Esc** während des UEFI-Starts lässt sich für einen Start ein
 Gerätetest auswählen. Zum Prüfen des Abbilds zuerst **7** wählen und in
 anyOS `gpuinfo --video` ausführen. Die Optionen **8** und **9** greifen
