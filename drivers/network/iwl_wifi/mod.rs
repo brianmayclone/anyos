@@ -43,7 +43,11 @@ static PROBED: Spinlock<Vec<Location>> = Spinlock::new(Vec::new());
 // Static diagnostic strings only. Never return firmware bytes or addresses.
 static AX201_REASON: Spinlock<Option<&'static str>> = Spinlock::new(None);
 pub(crate) fn ax201_reason() -> Option<&'static str> {
-    *AX201_REASON.lock()
+    if let Some(reason) = *AX201_REASON.lock() {
+        return Some(reason);
+    }
+    let radio = RADIOS.lock().iter().find(|r| r.candidate.quz_0074() && r.phase == 6).copied()?;
+    ax200_pci::board(&radio).err()
 }
 fn failure(why: &'static str) {
     *AX201_REASON.lock() = Some(why)

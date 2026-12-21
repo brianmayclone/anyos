@@ -403,6 +403,7 @@ static uacpi_status dependencies(uacpi_namespace_node *node,
 }
 
 #include "../../../../../drivers/usb4/osc.h"
+#include "../../../../../drivers/network/iwl_wifi/board.h"
 
 uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
                                      uacpi_u8 *usb4)
@@ -418,6 +419,7 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     st = uacpi_namespace_load();
     if (st != UACPI_STATUS_OK) return st; /* loader already reset its state */
     if (usb4) *usb4 = usb4_osc_probe();
+    quz_collect();
     if (!out) goto done;
     // The interpreter is ready at NAMESPACE_LOADED. Calling the full
     // namespace initializer here would touch devices already in use.

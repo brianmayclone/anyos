@@ -66,7 +66,16 @@ pub(super) struct Channels {
     sku: u32,
     lar: bool,
     eligible: u32,
+    // Passive reception does not imply permission to initiate traffic.
+    factory_active: u32,
+    current_active: u32,
 }
+// Single legacy 2.4 GHz station. Never select indoor-only, DFS or
+// passive-only channels. Per Intel iwl-nvm-parse.c NVM_CHANNEL_*.
+fn active20(ch: u8, flags: u32) -> bool {
+    (1..=11).contains(&ch) && flags & 0x139 == 0x109
+}
+
 impl Channels {
     pub(super) fn nvm(prefix: &[u8; 28], mut channel: impl FnMut(usize) -> u32) -> Self {
         let mut profile = Self {
@@ -81,6 +90,9 @@ impl Channels {
             // With location-aware regulation channel validity comes from the
             // current firmware regulatory profile, not the factory bitmap.
             let flags = channel(idx as usize);
+            if active20(ch, flags) {
+                profile.factory_active |= 1 << i;
+            }
             if profile.lar || flags & 0x101 == 0x101 {
                 profile.sku |= 1 << i
             }
@@ -89,6 +101,7 @@ impl Channels {
     }
 
     fn current(&mut self, reply: &[u8]) -> Result<()> {
+        self.current_active = 0;
         if reply.len() < 20 || word(reply, 0) > 1 {
             return Err("AX201 current regulatory profile unavailable");
         }
@@ -97,9 +110,17 @@ impl Channels {
             return Err("AX201 malformed regulatory profile");
         }
         self.eligible = 0;
-        for (i, &(idx, _)) in CHANNELS.iter().enumerate() {
+        // MCC_UPDATE v5. A world/default or uninitialized domain is
+        // adequate for listening only. Recheck on every profile response.
+        let local = reply[4..6].iter().all(u8::is_ascii_uppercase)
+            && &reply[4..6] != b"ZZ"
+            && matches!(reply[12], 1..=5 | 9);
+        for (i, &(idx, ch)) in CHANNELS.iter().enumerate() {
             if (idx as usize) < n && word(reply, 20 + idx as usize * 4) & 0x101 == 0x101 {
                 self.eligible |= self.sku & (1 << i);
+                if local && active20(ch, word(reply, 20 + idx as usize * 4)) {
+                    self.current_active |= self.factory_active & self.sku & (1 << i);
+                }
             }
         }
         Ok(())
@@ -215,6 +236,14 @@ impl<'a> Transport<'a> {
     pub(crate) fn station(&mut self, mac: Option<[u8; 6]>) {
         self.station = mac
     }
+    pub(crate) fn active_candidate(&self, channel: u8) -> bool {
+        !self.busy()
+            && self.done
+            && self.station.is_some()
+            && (1..=11).contains(&channel)
+            && self.channels.current_active & (1 << (channel - 1)) != 0
+    }
+
     fn recycle(&mut self, bus: &mut impl Bus, index: usize) -> Result<()> {
         owned(bus)?;
         let slot = self.tail;
@@ -361,6 +390,10 @@ impl<'a> Transport<'a> {
             let id_group = (header[4], header[5]);
             if seq & 0x8000 != 0 {
                 match id_group {
+                    // MCC_CHUB_UPDATE supersedes the last channel map.
+                    // Keep the passive sweep but require a new GET_CURRENT
+                    // before considering any station operation.
+                    (0xc9, 0 | 1) => self.channels.current_active = 0,
                     (MPDU, 0) if self.scanning => {
                         if let Some((frame, rssi, ch)) = beacon(&self.channels, data) {
                             if !self.station.is_some_and(|mac| mac == frame[10..16]) {

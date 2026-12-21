@@ -14,6 +14,27 @@ use crate::{
 
 #[path = "quz_mac.rs"]
 mod quz_mac;
+extern "C" {
+    fn anyos_quz_request(slot: u8, function: u8);
+    fn anyos_quz_limits(slot: u8, function: u8, out: *mut u8, n: usize) -> u8;
+}
+
+// Only the integrated device directly below segment 0, bus 0 can use
+// this profile. The AML worker publishes a copy once during late boot.
+pub(super) fn board(radio: &Radio) -> Result<[u8; 10]> {
+    let (b, d, f) = radio.location;
+    if b != 0 || !radio.candidate.quz_0074() {
+        return Err("AX201 TX requires matching integrated board");
+    }
+    let mut limits = [0; 10];
+    match unsafe { anyos_quz_limits(d, f, limits.as_mut_ptr(), limits.len()) } {
+        3 if limits.iter().all(|&v| v != 0 && v != u8::MAX) => Ok(limits),
+        2 => Err("AX201 TX needs additional ACPI radio policy"),
+        0 => Err("AX201 TX board policy not available"),
+        _ => Err("AX201 TX requires valid enabled ACPI WRDS limits"),
+    }
+}
+
 struct Mmio {
     regs: DeviceMapping,
     radio: Radio,
@@ -152,6 +173,11 @@ pub(super) fn start_scan(
     let mut slot = WORK.lock();
     if slot.is_some() {
         return Err("AX201 worker queued");
+    }
+    // Boot queues discovery only after storage initialization. No worker
+    // calls into the AML interpreter once the namespace has been released.
+    if radio.location.0 == 0 {
+        unsafe { anyos_quz_request(radio.location.1, radio.location.2) };
     }
     *slot = Some(work);
     drop(slot);

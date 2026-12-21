@@ -100,6 +100,7 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/third_party/uacpi/include/*.h"
   "${CMAKE_SOURCE_DIR}/drivers/usb/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/network/*.rs"
+  "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/board.h"
   "${CMAKE_SOURCE_DIR}/drivers/input/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/platform/*.rs"
   "${CMAKE_SOURCE_DIR}/drivers/storage/*.rs"

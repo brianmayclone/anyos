@@ -503,3 +503,59 @@ fn loss_before_descriptor_or_doorbell_aborts_without_publication() {
         }
     }
 }
+
+#[test]
+fn station_candidate_requires_both_active_profiles_and_expires_on_chub() {
+    for case in 0..10 {
+        let live = Cell::new(0);
+        let mut ctx = scanner_context(&live, true);
+        let mut prefix = [0; 28];
+        prefix[8] = 3;
+        prefix[20] = 1;
+        prefix[24] = 51;
+        ctx.quz.as_mut().unwrap().channels =
+            scan::Channels::nvm(&prefix, |_| if case == 1 { 0x101 } else { 0x109 });
+        let rx = ctx.receiver().unwrap();
+        let mut bus = Scanner::default();
+        let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+        if case != 2 {
+            rings.station(Some([2, 0, 0, 0, 0, 1]));
+        }
+        rings.begin(&mut bus).unwrap();
+        let mut profile = [0u8; 20 + 51 * 4];
+        profile[16] = 51;
+        profile[12] = if case == 3 { 8 } else { 2 };
+        profile[4..6].copy_from_slice(match case {
+            4 => b"00",
+            5 => b"ZZ",
+            _ => b"ED",
+        });
+        let mask: u32 = match case {
+            6 => 0x101,
+            7 => 0x119,
+            8 => 0x129,
+            _ => 0x109,
+        };
+        for i in [5, 11, 14] {
+            profile[20 + i * 4..24 + i * 4].copy_from_slice(&mask.to_le_bytes());
+        }
+        bus.ack(&rx, 0xc8, &profile);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        assert!(!rings.active_candidate(6));
+        bus.ack(&rx, 13, &[]);
+        let mut end = [0u8; 16];
+        end[6] = 1;
+        if case == 9 {
+            bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4])
+        }
+        bus.reply(&rx, 15, 0, 0x8000, &end);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        assert_eq!(rings.active_candidate(6), case == 0);
+        for ch in [0, 1, 12, 36, 255] {
+            assert!(!rings.active_candidate(ch))
+        }
+        bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4]);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        assert!(!rings.active_candidate(6));
+    }
+}
