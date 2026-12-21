@@ -327,9 +327,11 @@ python3 tests/compat/windows_blender.py --app /path/to/blender-4.5.18-windows-x6
 
 Der erste Test verlangt eine Versionsnummer und Exitcode 0. Nur mit
 `--render` startet danach ein zweiter Prozess, der die Standardszene mit
-Cycles auf der CPU rendert und die PNG-Datei wieder einliest. Bildinhalt
-und interaktive Bedienung sind in [#10](https://github.com/brianmayclone/anyos/issues/10)
-gesondert zu prüfen. Für jeden Lauf ein neues Ausgabeverzeichnis wählen.
+Cycles auf der CPU rendert und die PNG-Datei wieder einliest. Der Test
+prüft die Bildgröße von 192 × 108 Pixeln, Helligkeitsunterschiede im
+Rotkanal und den Exitcode 0. Die interaktive Bedienung des 3D-Fensters
+ist in [#10](https://github.com/brianmayclone/anyos/issues/10) gesondert
+zu prüfen. Für jeden Lauf ein neues Ausgabeverzeichnis wählen.
 
 ## Java 25 und LWJGL
 

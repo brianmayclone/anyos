@@ -32,6 +32,9 @@ scene.render.filepath = 'C:/Blender/check.png'
 bpy.ops.render.render(write_still=True)
 image = bpy.data.images.load(scene.render.filepath)
 assert tuple(image.size) == (192, 108)
+# Check the cube against the background without requiring a bit-exact render.
+red = image.pixels[:][::4]
+assert max(red) - min(red) > 0.05
 print('WXE_RENDER_OK', flush=True)
 """)
         files.append((script, DEST + "/render.py"))
