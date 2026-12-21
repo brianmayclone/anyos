@@ -38,7 +38,7 @@ struct FirmwareGpu {
 impl FirmwareGpu {
     fn blit(&mut self, submit: impl FnOnce(&mut dyn Blitter) -> bool) -> bool {
         let Some(blitter) = self.blitter.as_deref_mut() else { return false };
-        let ok = submit(blitter);
+        let ok = blitter.ready() && submit(blitter);
         if ok { self.completed_blits = self.completed_blits.wrapping_add(1); }
         // A rejected rectangle can still fall back for one operation.
         // On permanent loss release the queue and its power lease now.

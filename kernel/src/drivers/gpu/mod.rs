@@ -1056,10 +1056,11 @@ pub(crate) fn try_scanout_blit(cmd: [u32; 9]) -> u32 {
     if is_gpu_poisoned()
         || !validate_gpu_vtable(driver)
         || !driver.live_scanout()
-        || !driver.has_accel()
     {
         return u32::MAX;
     }
+    // Give the display owner a chance to release a lost power lease.
+    // The driver validates readiness immediately before submission.
     let done = match cmd[0] {
         2 => driver.accel_fill_rect(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5]),
         3 => driver.accel_copy_rect(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]),

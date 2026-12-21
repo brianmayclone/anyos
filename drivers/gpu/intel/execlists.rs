@@ -110,10 +110,15 @@ impl<H: LogicalIo> Logical<H> {
 
     fn panel(&self) -> bool {
         let p = self.plane;
-        if self.io.read(p + 0x1c) != self.start || self.io.read(p + 0x24) != 0 {
+        // SURF may hold a pending flip. SURFLIVE is the current fetch
+        // address. Refuse asynchronous flips and non-zero panning.
+        if self.io.read(p + 0x2c) != self.start || self.io.read(p + 0x24) != 0 {
             return false;
         }
         let ctl = self.io.read(p);
+        if ctl & (1 << 9) != 0 {
+            return false;
+        }
         if self.bdw {
             let mask = (1 << 31) | (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10);
             ctl & mask == (1 << 31) | (6 << 26) && self.io.read(p + 8) == self.pitch

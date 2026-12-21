@@ -51,7 +51,7 @@ impl Mock {
             (0x70180, if bdw { 0x98000000 } else { 0x84000000 }),
             (0x70188, if bdw { FB.pitch } else { FB.pitch / 64 }),
             (0x70190, (FB.height - 1) << 16 | (FB.width - 1)),
-            (0x7019c, 0x200000),
+            (0x701ac, 0x200000),
         ]);
         Self(Arc::new(Mutex::new(State {
             regs,
@@ -317,4 +317,34 @@ fn unreadable_mode_and_incompatible_gpus_are_never_programmed() {
     assert_eq!(m.regs[&MASK], 0x1234);
     assert_eq!(m.submissions, 0);
     assert!(!m.retained);
+}
+
+#[test]
+fn live_plane_change_releases_power_before_next_submission() {
+    let io = Mock::new(false);
+    crate::BOOT_FB.set(Some(&FB));
+    assert!(crate::firmware::register_2d(
+        &DEV,
+        "Intel firmware framebuffer",
+        "intel",
+        "Intel",
+        |pci, fb| probe(pci, fb, io.clone()),
+    ));
+    crate::ACTIVE.with_borrow_mut(|g| {
+        let gpu = g.as_mut().unwrap();
+        assert!(gpu.has_accel());
+        {
+            let mut m = io.0.lock().unwrap();
+            m.regs.insert(0x7019c, 0x200000);
+            m.regs.insert(0x701ac, 0x400000);
+        }
+        assert!(!gpu.has_accel());
+        assert!(!gpu.accel_fill_rect(1, 1, 1, 1, 1));
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 3);
+        assert!(m.retained);
+        for (_, ack) in WAKE {
+            assert_eq!(m.regs[&ack], 0);
+        }
+    });
 }
