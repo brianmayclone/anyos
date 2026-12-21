@@ -178,7 +178,7 @@ def emulate(listener, controller, rndis):
         check(count >= 2, 'missing DHCP exchange')
 
 
-def run(args, monitor):
+def run(args, monitor, asix=None):
     log = args.log.absolute()
     log.write_text('')
     with args.disk.open('rb') as image:
@@ -207,10 +207,15 @@ def run(args, monitor):
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
             time.sleep(1)
             guest.key('v')
-            name = b'RNDIS' if args.rndis else b'CDC-NCM'
+            name = b'AX88772' if asix else b'RNDIS' if args.rndis else b'CDC-NCM'
             guest.wait(b"Network: registered 'USB " + name + b" Ethernet'", 20)
+            if asix:
+                asix.lease()
             guest.wait(rb'DHCP: ACK received', 20)
             print('PASS', name.decode(), 'DHCP with two incoming datagrams per block')
+            if asix:
+                asix.cycle()
+                asix.exercise(guest)
             guest.send('device_del nic')
             guest.wait(name + b': USB Ethernet removed', 10)
             print('PASS detach')

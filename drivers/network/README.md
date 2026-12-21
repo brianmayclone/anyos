@@ -75,3 +75,29 @@ done
 rustc --edition 2021 --test drivers/usb/cdc_ecm/rndis.rs -o build/rndis-host
 build/rndis-host >build/rndis-host.log 2>&1
 ```
+
+## ASIX AX88772
+
+The native USB driver targets 0b95:7720 with the embedded PHY on xHCI and
+OHCI. It powers the PHY, negotiates 10/100 Ethernet, configures the MAC
+from the link partner's advertisement and checks carrier every 500 ms.
+The USB worker drains a bounded queue so protocol callers do not wait on a
+synchronous bulk transfer while holding the primary network lock. A lost
+carrier discards queued transmits. The x86 kernel includes the driver in
+both installer and installed system. No external firmware is needed.
+
+The fixture supplies vendor controls, the PHY, bulk endpoints and a private
+network peer. It checks startup, cable loss and reconnect on the same USB
+device, renewed DHCP, DNS, four pings, 256 variable-size echoes and detach.
+It includes odd-size alignment and two Ethernet frames per bulk transfer.
+Physical adapters, external PHY variants, AX88772A/B and sustained throughput
+are unverified. Run against a private guest disk as above.
+
+```sh
+rustc --edition 2021 --test drivers/usb/cdc_ecm/asix_frame.rs -o build/ax-frame-test
+build/ax-frame-test >build/ax-frame-test.log 2>&1
+for hc in qemu-xhci pci-ohci; do
+    python3 tests/drivers/asix.py --controller "$hc" --disk "$DISK" \
+        --log "build/ax-$hc.serial" >"build/ax-$hc.test" 2>&1 || exit 1
+done
+```

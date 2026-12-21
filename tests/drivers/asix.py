@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""ASIX AX88772 usbredir fixture. One local socketpair, no outside traffic."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from struct import pack, unpack
+import argparse
+import select
+import socket
+import tempfile
+import time
+from threading import Event
+
+from ncm import run, check
+from ethernet_peer import CLIENT, SERVER, Peer
+
+DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
+
+
+class Cable(Peer):
+    def __init__(self, sock):
+        super().__init__(sock)
+        self.unplug = Event()
+        self.stopped = Event()
+        self.restarted = Event()
+
+    def cycle(self):
+        self.unplug.set()
+        check(self.stopped.wait(5), "MAC did not stop after PHY lost carrier")
+        time.sleep(3)
+        self.unplug.clear()
+        check(self.restarted.wait(5), "MAC did not restart on link-up")
+        self.lease()
+        print("PASS cable removal, reconnect and renewed DHCP")
+
+
+def emulate(listener, controller, lan, cable):
+    full = controller == 'pci-ohci'
+    mps = 64 if full else 512
+    config = bytes([
+        9, 2, 39, 0, 1, 1, 0, 128, 50,
+        9, 4, 0, 0, 3, 255, 255, 0, 0,
+        7, 5, 131, 3, 8, 0, 8,
+        7, 5, 129, 2, *pack('<H', mps), 0,
+        7, 5, 2, 2, *pack('<H', mps), 0,
+    ])
+    with listener.accept()[0] as sock:
+        def send(kind, data, ident=0):
+            sock.sendall(pack('<IIQ' if kind else '<III', kind, len(data), ident) + data)
+
+        def endpoints():
+            send(4, pack('<I32s32s32s32s', 1, b'\0', b'\xff', b'\xff', b'\0'))
+            types, intervals = bytearray([255] * 32), bytearray(32)
+            packets = [0] * 32
+            types[0] = types[16] = 0
+            packets[0] = packets[16] = 64
+            types[19], intervals[19], packets[19] = 3, 8, 8
+            for ep in (2, 17):
+                types[ep], packets[ep] = 2, mps
+            send(5, types + intervals + bytes(32) + pack('<32H', *packets))
+
+        def packet(frame):
+            n = len(frame)
+            return pack('<HH', n, n ^ 65535) + frame + bytes(n % 2)
+
+        def control(req, bm, value, index, payload):
+            if req == 6 and bm == 128:
+                return {0x100: DEVICE, 0x200: config}.get(value)
+            if bm == 192:
+                if req == 0x19:
+                    return bytes([255, 16])
+                if req == 0x13:
+                    return CLIENT
+                if req == 7 and value == 16:
+                    return pack('<H', {1: 0 if cable.unplug.is_set() else 0x24, 4: 0x1e1, 5: 0x1e1}[index])
+            if bm == 64:
+                if req == 8:
+                    check(value == 16 and payload == pack('<H', {4: 0x1e1, 0: 0x1200}[index]), 'PHY')
+                if req == 0x1b and value == 4:
+                    cable.stopped.set()
+                if req == 0x1b and value == 0x306 and cable.stopped.is_set():
+                    cable.restarted.set()
+                if req in (0x20, 0x10, 0x1b):
+                    states.append((req, value))
+                return b''
+            return None
+
+        send(0, pack('<64sI', b'ASIX NIC fixture', 0x72))
+        states, incoming, replies = [], [], []
+        outgoing = bytearray()
+        header_size = 12
+        while True:
+            ready = select.select([sock, lan], [], [], 45)[0]
+            check(ready, 'timeout')
+            if lan in ready:
+                length, = unpack('!I', lan.recv(4, socket.MSG_WAITALL))
+                frame = lan.recv(length, socket.MSG_WAITALL)
+                replies.append(packet(CLIENT + SERVER + b'\x88\xb5' + bytes(45)) + packet(frame))
+            if sock in ready:
+                header = sock.recv(header_size, socket.MSG_WAITALL)
+                if not header:
+                    break
+                kind, length, ident = unpack('<III' if header_size == 12 else '<IIQ', header)
+                header_size = 16
+                check(length <= 65536, 'oversized packet')
+                data = sock.recv(length, socket.MSG_WAITALL)
+                if kind == 0:
+                    endpoints()
+                    send(1, bytes([1 if full else 2]) + DEVICE[4:7] + DEVICE[8:14])
+                elif kind == 6:
+                    endpoints()
+                    send(8, bytes([0]) + data, ident)
+                elif kind == 100:
+                    ep, req, bm, _, value, index, size = unpack('<4B3H', data[:10])
+                    result = control(req, bm, value, index, data[10:])
+                    status = 4 if result is None else 0
+                    result = (result or b'')[:size]
+                    n = len(result) if bm & 128 else size
+                    send(100, pack('<4B3H', ep, req, bm, status, value, index, n) + result, ident)
+                elif kind == 101:
+                    ep, _, n, stream, high = unpack('<BBHIH', data[:10])
+                    if ep == 129:
+                        if full and not replies:
+                            send(101, pack('<BBHIH', 129, 0, 0, 0, 0), ident)
+                        else:
+                            incoming.append((ident, n))
+                    else:
+                        check(ep == 2, 'wrong output endpoint')
+                        outgoing.extend(data[10:])
+                        if n % mps:
+                            size, inverse = unpack('<HH', outgoing[:4])
+                            check(size ^ inverse == 65535 and 14 <= size <= 1514, 'TX length')
+                            check(outgoing[4+size:] == (bytes.fromhex('0000ffff') if (size+4)%mps == 0 else b''), 'padding')
+                            lan.sendall(pack('!I', size) + outgoing[4:4+size])
+                            outgoing.clear()
+                        send(101, data[:10], ident)
+            while incoming and replies:
+                token, limit = incoming.pop(0)
+                data = replies[0][:limit]
+                replies[0] = replies[0][limit:]
+                if not replies[0]:
+                    replies.pop(0)
+                send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
+        check(states[:7] == [(32,0),(32,72),(32,8),(32,40),(16,0),(16,138),(27,774)], str(states))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--disk', type=Path, required=True)
+    parser.add_argument('--log', type=Path, required=True)
+    parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
+    parser.add_argument('--qemu', default='qemu-system-x86_64')
+    parser.add_argument('--controller', choices=('qemu-xhci','pci-ohci'), default='qemu-xhci')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(Path(tmp)/'device'))
+        listener.listen()
+        left,right=socket.socketpair()
+        with left,right,ThreadPoolExecutor(max_workers=1) as pool:
+            peer = Cable(left)
+            fixture=pool.submit(emulate,listener,args.controller,right,peer)
+            try:
+                run(args,Path(tmp)/'monitor',peer)
+            finally:
+                fixture.result()

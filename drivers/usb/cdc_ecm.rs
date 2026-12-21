@@ -5,6 +5,7 @@
 //! so the network stack can transmit/receive Ethernet frames.
 
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
+mod asix;
 pub(super) mod layout;
 mod ncm;
 mod rndis;
@@ -33,16 +34,21 @@ const MAX_RX_QUEUE: usize = 64;
 const DRIVER: &str = "USB CDC-ECM Ethernet";
 
 const RNDIS_DRIVER: &str = "USB RNDIS Ethernet";
+const AX_DRIVER: &str = "USB AX88772 Ethernet";
 const NCM_DRIVER: &str = "USB CDC-NCM Ethernet";
 
 fn primary() -> bool {
     crate::drivers::network::with_net(|driver| {
-        matches!(driver.driver_name(), DRIVER | NCM_DRIVER | RNDIS_DRIVER)
+        matches!(
+            driver.driver_name(),
+            DRIVER | NCM_DRIVER | RNDIS_DRIVER | AX_DRIVER
+        )
     })
     .unwrap_or(false)
 }
 
 struct CdcEcmDevice {
+    asix: Option<asix::Link>,
     ncm: Option<ncm::Transport>,
     rndis: Option<rndis::Transport>,
     usb_addr: u8,
@@ -194,11 +200,26 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         iface.number
     );
 
+    let is_asix = iface.class == 255
+        && iface.number == 0
+        && dev.vendor_id == 0x0b95
+        && dev.product_id == 0x7720
+        && matches!(dev.controller, ControllerType::Ohci | ControllerType::Xhci);
+    if iface.class == 255 && !is_asix {
+        return false;
+    }
     let is_rndis = matches!(
         (iface.class, iface.subclass, iface.protocol),
         (2, 2, 255) | (0xe0, 1, 3)
     );
     let function = match iface.subclass {
+        _ if is_asix => Some(layout::Function {
+            line_control: false,
+            mac_index: 0,
+            ncm_capabilities: None,
+            data: 0,
+            alternate: 0,
+        }),
         _ if is_rndis => layout::rndis(&dev.config_raw, iface.number),
         6 => layout::select(&dev.config_raw, iface.number),
         13 => layout::ncm(&dev.config_raw, iface.number),
@@ -217,7 +238,14 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     } else {
         None
     };
-    let mac = if let Some(t) = &rndis {
+    let mut asix = None;
+    let mac = if is_asix {
+        let Some((mac, link)) = asix::Bus::initialize(dev) else {
+            return false;
+        };
+        asix = Some(link);
+        mac
+    } else if let Some(t) = &rndis {
         t.mac
     } else {
         match super::get_string_descriptor(
@@ -253,16 +281,17 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     };
 
     // 3. Find the companion Data Interface (class 0x0A)
-    let data_iface =
-        match dev.interfaces.iter().find(|i| {
-            i.class == 0x0A && i.number == function.data && i.alternate == function.alternate
-        }) {
-            Some(di) => di,
-            None => {
-                crate::serial_verbose_println!("  USB CDC: no Data Interface (class 0x0A) found");
-                return false;
-            }
-        };
+    let data_iface = match dev.interfaces.iter().find(|i| {
+        i.class == (if is_asix { 255 } else { 0x0A })
+            && i.number == function.data
+            && i.alternate == function.alternate
+    }) {
+        Some(di) => di,
+        None => {
+            crate::serial_verbose_println!("  USB CDC: no Data Interface (class 0x0A) found");
+            return false;
+        }
+    };
 
     // 4. Find bulk IN and bulk OUT endpoints on the Data Interface
     let bulk_in = data_iface
@@ -354,7 +383,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         w_index: iface.number as u16,
         w_length: 0,
     };
-    if !is_rndis && function.ncm_capabilities.map_or(true, |caps| caps & 1 != 0) {
+    if !is_asix && !is_rndis && function.ncm_capabilities.map_or(true, |caps| caps & 1 != 0) {
         let result = super::hid_control_transfer(
             dev.address,
             dev.controller,
@@ -372,6 +401,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     }
 
     let ecm_dev = CdcEcmDevice {
+        asix,
         rndis,
         ncm,
         usb_addr: dev.address,
@@ -392,7 +422,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         rx_queue: VecDeque::new(),
     };
 
-    let name = if ecm_dev.rndis.is_some() {
+    let name = if ecm_dev.asix.is_some() {
+        "AX88772"
+    } else if ecm_dev.rndis.is_some() {
         "RNDIS"
     } else if ecm_dev.ncm.is_some() {
         "CDC-NCM"
@@ -424,6 +456,20 @@ fn ecm_transmit(data: &[u8]) -> bool {
 
     if !(14..=4096).contains(&data.len()) || data.get(6..12) != Some(dev.mac.as_slice()) {
         return false;
+    }
+    if let Some(link) = &mut dev.asix {
+        // Never submit synchronous USB transfers while the network registry
+        // and protocol stack are locked. The USB poller is the sole writer.
+        if link.media == 0 || link.pending.len() >= 64 || data.len() > 1514 {
+            return false;
+        }
+        let mut frame = alloc::vec![0;data.len()+8];
+        let Some(n) = asix::frame::encode(data, dev.max_packet_out as usize, &mut frame) else {
+            return false;
+        };
+        frame.truncate(n);
+        link.pending.push_back(frame);
+        return true;
     }
     let tx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.tx_bounce_phys), 4096) };
     let to_send = if let Some(t) = &dev.rndis {
@@ -471,10 +517,100 @@ fn ecm_get_mac() -> [u8; 6] {
 
 /// Only the first ECM function supplies both RX and TX to the network
 /// stack. Do not mix frames from other USB ports into a PCI adapter.
+fn refresh_asix() {
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    let (bus, old, tag) = {
+        let mut devs = CDC_ECM_DEVICES.lock();
+        let Some(dev) = devs.first_mut() else {
+            return;
+        };
+        let Some(link) = dev.asix.as_mut() else {
+            return;
+        };
+        if link.checking
+            || (timer_current_ticks().wrapping_sub(link.last) as u64) < timer_frequency_hz() / 2
+        {
+            return;
+        }
+        link.checking = true;
+        (link.bus, link.media, dev.rx_bounce_phys)
+    };
+    let media = bus.refresh(old).unwrap_or(0);
+    let mut devs = CDC_ECM_DEVICES.lock();
+    if let Some(link) = devs
+        .first_mut()
+        .filter(|d| d.rx_bounce_phys == tag)
+        .and_then(|d| d.asix.as_mut())
+        .filter(|link| link.checking)
+    {
+        if media == 0 {
+            link.pending.clear();
+        }
+        link.media = media;
+        link.last = timer_current_ticks();
+        link.checking = false;
+    }
+}
+
+fn send_asix_queue() {
+    // Borrow the TX page across a bounded USB submission. On detach the
+    // submitter retains ownership until the controller releases the buffer.
+    for _ in 0..4 {
+        let (addr, host, speed, ep, mps, mut toggle, page, n) = {
+            let mut devs = CDC_ECM_DEVICES.lock();
+            let Some(dev) = devs.first_mut() else {
+                return;
+            };
+            let Some(link) = dev.asix.as_mut() else {
+                return;
+            };
+            if link.media == 0 || dev.tx_bounce_phys == 0 {
+                return;
+            }
+            let Some(frame) = link.pending.pop_front() else {
+                return;
+            };
+            let page = core::mem::take(&mut dev.tx_bounce_phys);
+            unsafe {
+                core::ptr::copy_nonoverlapping(frame.as_ptr(), dma_ptr(page), frame.len());
+            }
+            (
+                dev.usb_addr,
+                dev.controller,
+                dev.speed,
+                dev.ep_bulk_out,
+                dev.max_packet_out,
+                dev.toggle_out,
+                page,
+                frame.len(),
+            )
+        };
+        let success = super::bulk_transfer(addr, host, speed, ep, mps, &mut toggle, page, n)
+            .is_ok_and(|done| done == n);
+        let mut devs = CDC_ECM_DEVICES.lock();
+        if let Some(dev) = devs
+            .iter_mut()
+            .find(|d| d.usb_addr == addr && d.controller == host && d.tx_bounce_phys == 0)
+        {
+            dev.tx_bounce_phys = page;
+            dev.toggle_out = toggle;
+            if !success {
+                return;
+            }
+        } else {
+            drop(devs);
+            physical::free_frame(PhysAddr::new(page));
+            return;
+        }
+    }
+}
+
 pub fn poll_all() {
     if !primary() {
         return;
     }
+    refresh_asix();
+    send_asix_queue();
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
         // Try to receive up to one frame per poll cycle
@@ -511,7 +647,9 @@ pub fn poll_all() {
                     dev.rx_queue.push_back(frame.to_vec());
                 }
             };
-            if dev.rndis.is_some() {
+            if dev.asix.is_some() {
+                let _ = asix::frame::decode(data, queue);
+            } else if dev.rndis.is_some() {
                 let _ = rndis::Transport::decode(data, queue);
             } else if let Some(ncm) = &dev.ncm {
                 let _ = ncm.decode(data, queue);
@@ -531,8 +669,12 @@ pub fn disconnect(port: u8, controller: ControllerType) {
     {
         let dev = devs.remove(idx);
         physical::free_frame(PhysAddr::new(dev.rx_bounce_phys));
-        physical::free_frame(PhysAddr::new(dev.tx_bounce_phys));
-        let name = if dev.rndis.is_some() {
+        if dev.tx_bounce_phys != 0 {
+            physical::free_frame(PhysAddr::new(dev.tx_bounce_phys));
+        }
+        let name = if dev.asix.is_some() {
+            "AX88772"
+        } else if dev.rndis.is_some() {
             "RNDIS"
         } else if dev.ncm.is_some() {
             "CDC-NCM"
@@ -553,6 +695,7 @@ impl NetworkDriver for CdcEcmNetworkDriver {
     fn name(&self) -> &str {
         let devs = CDC_ECM_DEVICES.lock();
         match devs.first() {
+            Some(dev) if dev.asix.is_some() => AX_DRIVER,
             Some(dev) if dev.rndis.is_some() => RNDIS_DRIVER,
             Some(dev) if dev.ncm.is_some() => NCM_DRIVER,
             _ => DRIVER,
@@ -576,6 +719,9 @@ impl NetworkDriver for CdcEcmNetworkDriver {
     }
 
     fn link_up(&self) -> bool {
-        !CDC_ECM_DEVICES.lock().is_empty()
+        CDC_ECM_DEVICES
+            .lock()
+            .first()
+            .is_some_and(|d| d.asix.as_ref().is_none_or(|link| link.media != 0))
     }
 }
