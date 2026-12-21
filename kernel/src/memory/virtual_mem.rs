@@ -968,6 +968,48 @@ pub fn is_page_mapped(virt: VirtAddr) -> bool {
     }
 }
 
+/// Count resident user leaves over a page-aligned range in the active
+/// address space. Skip missing subtrees and release the mutation lock
+/// after at most one page table. Never materialize pages for accounting.
+pub(crate) fn current_resident_pages(mut start: u64, end: u64) -> u64 {
+    let end = end.min(1 << 47);
+    let mut pages = 0;
+    while start < end {
+        let saved = lock_page_table_mutation();
+        let mut entry = current_cr3();
+        let mut step = 21;
+        for shift in [39, 30, 21, 12] {
+            step = shift.max(21);
+            let Some(table) = physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK)) else {
+                break;
+            };
+            let table = table.cast::<u64>();
+            let index = ((start >> shift) & 511) as usize;
+            if shift == 12 {
+                let count = (ENTRIES_PER_TABLE - index).min(((end - start) >> 12) as usize);
+                for i in index..index + count {
+                    // SAFETY: active page tables are stable under the mutation lock.
+                    let pte = unsafe { table.add(i).read_volatile() };
+                    if pte & (PAGE_PRESENT | PTE_PRIVATE_DEVICE) == PAGE_PRESENT
+                        && pte & (PAGE_USER | PTE_USER_NONE) != 0
+                    {
+                        pages += 1;
+                    }
+                }
+                break;
+            }
+            // SAFETY: the upper indices are limited to one page of entries.
+            entry = unsafe { table.add(index).read_volatile() };
+            if entry & (PAGE_PRESENT | PAGE_USER | PAGE_HUGE) != PAGE_PRESENT | PAGE_USER {
+                break;
+            }
+        }
+        unlock_page_table_mutation(saved);
+        start = ((start >> step) + 1) << step;
+    }
+    pages
+}
+
 /// Return the first occupied page at or after a user address in the
 /// current address space. Skip missing page-table subtrees. Non-present
 /// software entries (e.g. swapped pages) also terminate a free interval.

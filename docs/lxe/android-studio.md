@@ -114,6 +114,7 @@ nor the app launched.
   A second file created with `touch` in Studio's terminal appeared
   without switching windows. **Generate APKs** succeeded again.
 * One separate reopen aborted in glibc's allocator. Its cause is still
-  unknown. The IDE also reported an error during the successful retest.
-  The log recorded division by zero in `AppIdleMemoryCleaner` when switching
-  windows. Whether that exception caused the notification remains open.
+  unknown. A separate division by zero in `AppIdleMemoryCleaner` occurred
+  when switching windows. LXE now reports anonymous, file-backed, shared
+  and swapped memory in `/proc/self/status`. Two switches to a separate
+  Terminal and back completed without the exception on the next reopen.

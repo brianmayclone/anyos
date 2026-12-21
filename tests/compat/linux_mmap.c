@@ -24,6 +24,22 @@ static void guard_fault(int sig) {
     _exit(sig == SIGSEGV ? 77 : 1);
 }
 
+static long anon_kb(void) {
+    char text[4096];
+    int fd = open("/proc/self/status", O_RDONLY);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    if (n <= 0) return -1;
+    text[n] = 0;
+    char *rss = strstr(text, "VmRSS:"), *anon = strstr(text, "RssAnon:");
+    char *file = strstr(text, "RssFile:"), *shmem = strstr(text, "RssShmem:");
+    if (!rss || !anon || !file || !shmem || !strstr(text, "VmSwap:")) return -1;
+    long a = atol(anon + 8);
+    if (atol(rss + 6) != a + atol(file + 8) + atol(shmem + 9)) return -1;
+    return a;
+}
+
 // Two unrelated opens of a large library should cost one copy of its
 // contents, plus page tables. The last, short page must never leak bytes.
 static int private_files(void) {
@@ -356,6 +372,17 @@ int main(int argc, char **argv) {
     CHECK(!mincore(p, 4096, &byte) && (byte & 1) && p[0] == 0);
     CHECK(!munmap(p, stack));
     puts("DEMAND ZERO PASS");
+    // /proc/self/status must count resident pages, not reservations.
+    long before = anon_kb();
+    CHECK(before > 0);
+    p = mmap(NULL, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    long reserved = anon_kb();
+    CHECK(reserved >= before && reserved < before + 512);
+    for (size_t i = 0; i < stack; i += 4096) p[i] = 1;
+    CHECK(anon_kb() >= reserved + (long)stack / 1024);
+    CHECK(!munmap(p, stack) && anon_kb() < reserved + 512);
+    puts("RESIDENT BREAKDOWN PASS");
     // Private namespaces require privileges in the owning user namespace.
     // Their positive cases are exercised by linux_namespace.c.
     CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);

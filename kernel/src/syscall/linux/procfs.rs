@@ -1677,8 +1677,8 @@ fn linux_proc_pid_status(pid: u32) -> String {
         return String::new();
     };
     let state = proc_state_name(thread.state);
-    format!(
-        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\nVmSize:\t{} kB\nVmRSS:\t{} kB\n",
+    let mut status = format!(
+        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\n",
         sanitize_comm(&thread.name),
         state,
         thread.tid,
@@ -1692,9 +1692,38 @@ fn linux_proc_pid_status(pid: u32) -> String {
         thread.gid,
         thread.gid,
         thread.gid,
-        thread.user_pages.saturating_mul(4),
-        thread.user_pages.saturating_mul(4)
-    )
+    );
+    #[cfg(target_arch = "x86_64")]
+    if same_address_space(pid) {
+        if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+            // Snapshot mapping provenance before walking page tables. The
+            // caller may be a worker thread with no private memory charge.
+            let mut regions = Vec::new();
+            crate::memory::vma::edit_maps(pd, |maps| regions = maps.regions.clone());
+            if !regions.is_empty() {
+                let (mut size, mut anon, mut file, mut shmem) = (0, 0, 0, 0);
+                for m in regions {
+                    size += (m.end - m.start) / 1024;
+                    let kb = crate::memory::virtual_mem::current_resident_pages(m.start, m.end) * 4;
+                    match m.name.as_deref() {
+                        Some(path) if path.starts_with("/dev/shm/") || path.starts_with("/memfd:") => shmem += kb,
+                        Some(path) if path.starts_with('/') => file += kb,
+                        _ if m.shared => shmem += kb,
+                        _ => anon += kb,
+                    }
+                }
+                let rss = anon + file + shmem;
+                let swap = crate::memory::pager::swapped_pages(pd) * 4;
+                status.push_str(&format!(
+                    "VmSize:\t{size} kB\nVmRSS:\t{rss} kB\nRssAnon:\t{anon} kB\nRssFile:\t{file} kB\nRssShmem:\t{shmem} kB\nVmSwap:\t{swap} kB\n"
+                ));
+                return status;
+            }
+        }
+    }
+    let kb = u64::from(thread.user_pages) * 4;
+    status.push_str(&format!("VmSize:\t{kb} kB\nVmRSS:\t{kb} kB\n"));
+    status
 }
 
 fn linux_proc_pid_cmdline(pid: u32) -> Vec<u8> {

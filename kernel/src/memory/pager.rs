@@ -53,6 +53,11 @@ impl SwapMap {
     }
 }
 
+/// Number of swapped-out pages, without touching or restoring their images.
+pub(crate) fn swapped_pages(pd: PhysAddr) -> u64 {
+    vma::with_swap(pd, |map| map.pages.len() as u64).unwrap_or(0)
+}
+
 /// Opt in only anonymous private mappings whose owner may fault them back.
 pub fn track(addr: u64, len: u64) {
     if let Some(pd) = scheduler::current_thread_page_directory() {
