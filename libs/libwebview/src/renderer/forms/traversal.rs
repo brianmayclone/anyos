@@ -38,8 +38,6 @@ impl Renderer {
             (offset_x + bx.x, offset_y + bx.y)
         };
 
-        self.maybe_push_text_link_hit_region(bx, abs_x, abs_y);
-
         if let Some(kind) = bx.form_field {
             self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
         }
@@ -85,8 +83,6 @@ impl Renderer {
             abs_y < visible_y_end && abs_y + bx.height.max(1) > visible_y_start;
 
         if overlaps_visible_band {
-            self.maybe_push_text_link_hit_region(bx, abs_x, abs_y);
-
             if let Some(kind) = bx.form_field {
                 self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
             }
@@ -104,22 +100,6 @@ impl Renderer {
                 visible_y_start,
                 visible_y_end,
             );
-        }
-    }
-
-    fn maybe_push_text_link_hit_region(&mut self, bx: &LayoutBox, abs_x: i32, abs_y: i32) {
-        if let Some(ref text) = bx.text {
-            if !text.is_empty() && bx.form_field.is_none() {
-                if let Some(ref url) = bx.link_url {
-                    self.hit_regions.push(HitRegion {
-                        x: abs_x,
-                        y: abs_y,
-                        w: bx.width,
-                        h: bx.height,
-                        kind: HitKind::Link(url.clone()),
-                    });
-                }
-            }
         }
     }
 }

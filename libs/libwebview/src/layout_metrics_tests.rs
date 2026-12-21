@@ -1940,3 +1940,40 @@ fn large_theme_keeps_cascade_and_nearest_custom_property() {
         assert_eq!((w, h), (1, 12));
     }
 }
+
+#[test]
+fn link_hit_follows_the_topmost_node_including_padding_and_children() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        a { display:block; width:240px; height:100px; padding:10px }
+        span { display:block; width:80px; height:40px }
+        aside { position:absolute; left:0; top:0; width:50px; height:100px; z-index:5 }
+    </style>
+    <a href="/detail"><span>Details</span></a><aside>Dialog</aside>"#);
+    assert_eq!(view.hit_test_link_viewport(254, 113, 0), Some("/detail"));
+    assert_eq!(view.hit_test_link_viewport(64, 42, 0), Some("/detail"));
+    assert_eq!(view.hit_test_link_viewport(64, 9, 100), Some("/detail"));
+    assert_eq!(view.hit_test_link_viewport(260, 100, 0), None);
+    assert_eq!(view.hit_test_link_viewport(20, 15, 0), None);
+}
+
+#[test]
+fn closing_an_overlay_does_not_transfer_its_click_to_a_link() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html(r#"<style>
+        body { margin:0 }
+        a,aside { position:absolute; left:0; top:0; width:160px; height:40px }
+        aside { z-index:5 }
+    </style>
+    <a href="/detail">Details</a><aside id="prompt">Close</aside>
+    <script>
+      const promptBox = document.getElementById("prompt");
+      promptBox.addEventListener("click", () => { promptBox.style.display = "none"; });
+    </script>"#);
+    view.mouse_button_click_target(12, 8, 0, true);
+    let target = view.mouse_button_click_target(12, 8, 0, false).unwrap();
+    assert!(view.dispatch_click(Some(target), 12, 8, 0));
+    assert_eq!(view.link_url_for_node(target), None);
+    assert_eq!(view.hit_test_link_viewport(12, 8, 0), Some("/detail"));
+}

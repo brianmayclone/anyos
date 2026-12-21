@@ -18,7 +18,6 @@ pub(super) struct HitRegion {
 }
 
 pub enum HitKind {
-    Link(String),
     Submit(usize),
     /// Reset button — node_id of the reset element.
     Reset(usize),

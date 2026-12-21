@@ -214,8 +214,8 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
     }
 
     // Try link hit first.
-    let link = match point {
-        Some((x, y, scroll)) => tab.webview.hit_test_link_viewport(x, y, scroll),
+    let link = match canvas {
+        Some((_, target)) => tab.webview.link_url_for_node(target),
         None => tab.webview.link_url_for(ctrl_id),
     };
     if let Some(link_url) = link {

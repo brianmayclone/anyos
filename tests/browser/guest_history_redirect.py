@@ -55,7 +55,8 @@ def exercise(args, server):
         enter(guest, f"/Applications/Surf.app http://10.0.2.2:{server.server_port}/home")
         for name, button, color, states in [
             ("home", None, (91, 147, 171), (False, False)),
-            ("details", (90, 141), (89, 130, 119), (True, False)),
+            # Click the empty part of the block link, away from the text.
+            ("details", (260, 200), (89, 130, 119), (True, False)),
             ("back-redirect", (86, 73), (185, 122, 78), (False, True)),
             ("reload-redirect", (158, 73), (114, 76, 168), (False, True)),
             ("forward", (122, 73), (89, 130, 119), (True, False)),

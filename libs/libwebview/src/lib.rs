@@ -2296,7 +2296,7 @@ impl WebView {
     pub fn link_url_for(&self, control_id: u32) -> Option<&str> {
         // Tile canvas click: translate mouse to document coords and hit-test.
         if let Some((mx, doc_y)) = self.renderer.tile_hit_coords(control_id) {
-            return self.renderer.hit_test_link_at(mx, doc_y);
+            return self.link_url_for_node(self.hit_test_node_document(mx, doc_y)?);
         }
         // Legacy: real control link_map lookup.
         self.renderer
@@ -3060,7 +3060,22 @@ impl WebView {
     /// Find the link URL at viewport position (vx, vy) given a scroll offset.
     /// Returns the URL string if a link was hit, else None.
     pub fn hit_test_link_viewport(&self, vx: i32, vy: i32, scroll_y: i32) -> Option<&str> {
-        self.renderer.hit_test_link_at(vx, scroll_y + vy)
+        self.link_url_for_node(self.hit_test_node_viewport(vx, vy, scroll_y)?)
+    }
+
+    /// Resolve the default action from the original click target. A dialog
+    /// that hides itself on click must not activate a link underneath it.
+    pub fn link_url_for_node(&self, mut id: usize) -> Option<&str> {
+        use dom::Tag;
+        let dom = self.dom_val.as_ref()?;
+        while let Some(node) = dom.nodes.get(id) {
+            match dom.tag(id) {
+                Some(Tag::A) => return dom.attr(id, "href"),
+                Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea) => return None,
+                _ => id = node.parent?,
+            }
+        }
+        None
     }
 
     /// Find the submit-button DOM node_id at viewport position (vx, vy).
