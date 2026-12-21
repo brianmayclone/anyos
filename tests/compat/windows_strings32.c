@@ -9,6 +9,10 @@ API int lstrlenA(const char *);
 API int lstrlenW(const uint16_t *);
 API char *lstrcpynA(char *, const char *, int);
 API uint16_t *lstrcpynW(uint16_t *, const uint16_t *, int);
+API char *lstrcpyA(char *, const char *);
+API uint16_t *lstrcpyW(uint16_t *, const uint16_t *);
+API char *lstrcatA(char *, const char *);
+API uint16_t *lstrcatW(uint16_t *, const uint16_t *);
 API __declspec(noreturn) void ExitProcess(uint32_t);
 #ifdef _M_IX86
 #define CRT __declspec(dllimport)
@@ -53,7 +57,6 @@ static void crt_strings(void) {
 }
 
 typedef uint16_t W;
-API W *lstrcatW(W *, const W *);
 API uint32_t GetVersion(void);
 API uint32_t GetWindowsDirectoryW(W *, uint32_t);
 __declspec(dllimport) int __cdecl wsprintfA(char *, const char *, ...);
@@ -108,6 +111,15 @@ void mainCRTStartup(void) {
     if (lstrcpynW(wide_copy, pair, 4) != wide_copy || wide_copy[0] != 'A' ||
         wide_copy[1] != 0xd83d || wide_copy[2] != 0xde00 || wide_copy[3] ||
         wide_copy[4] != 123) ExitProcess(22);
+    char name[5];
+    uint16_t path[6];
+    if (lstrcpyA(name, "A") != name || lstrcatA(name, "bc") != name ||
+        name[0] != 'A' || name[1] != 'b' || name[2] != 'c' || name[3])
+        ExitProcess(24);
+    if (lstrcpyW(path, pair) != path || lstrcatW(path, L"42") != path ||
+        path[0] != 'A' || path[1] != pair[1] || path[2] != pair[2] ||
+        path[3] != '4' || path[4] != '2' || path[5])
+        ExitProcess(25);
     char bytes[8];
     int used = 1;
     // PE32 resolves the legacy code pages to UTF-8. Win64 uses ANSI 1252.

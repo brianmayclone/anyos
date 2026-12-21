@@ -28,12 +28,11 @@ BOUNDED_COPY(char, A)
 BOUNDED_COPY(u16, W)
 #undef BOUNDED_COPY
 
-#ifdef _M_IX86
 #define LEGACY_STRINGS(T, S) \
-    T *WIN(lstrcpy##S, 8) lstrcpy##S(T *out, const T *src) { \
+    WIN(lstrcpy##S, 8) T *lstrcpy##S(T *out, const T *src) { \
         return lstrcpyn##S(out, src, INT32_MAX); \
     } \
-    T *WIN(lstrcat##S, 8) lstrcat##S(T *out, const T *src) { \
+    WIN(lstrcat##S, 8) T *lstrcat##S(T *out, const T *src) { \
         if (!out || !src) return NULL; \
         T *end = out; \
         while (*end) ++end; \
@@ -43,7 +42,6 @@ BOUNDED_COPY(u16, W)
 LEGACY_STRINGS(char, A)
 LEGACY_STRINGS(u16, W)
 #undef LEGACY_STRINGS
-#endif
 
 int WIN(lstrlenA, 4) lstrlenA(const char *s) {
     if (!s)
