@@ -1,7 +1,10 @@
 # Live test desktops
 
 Start the read-only dashboard before launching the guests from the same
-checkout and user account.
+checkout and user account. A linked Git worktree without a local dashboard
+can publish to the primary checkout by setting a valid
+`ANYOS_VM_PREVIEW_LABEL` such as `WXE/Blender` on the test process.
+Unnamed previews stay local to their checkout.
 
 ```sh
 python3 scripts/vm-live/server.py

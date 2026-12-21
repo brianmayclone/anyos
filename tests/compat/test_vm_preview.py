@@ -21,6 +21,33 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.details(root / "build/Office/Setup/verify.log"),
                          {"group": "Office", "name": "Setup"})
 
+    def test_linked_worktree_requires_public_label(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, {"XDG_RUNTIME_DIR": tmp}, clear=True):
+            main = Path(tmp).resolve() / "source"
+            linked = main.parent / "linked"
+            def git(*args):
+                subprocess.run(["git", *args], check=True, capture_output=True)
+            git("init", str(main))
+            git("-C", str(main), "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit", "--allow-empty", "-m", "Init")
+            git("-C", str(main), "worktree", "add", "--detach", str(linked))
+            primary = vm_preview.runtime(main)
+            local = vm_preview.runtime(linked)
+            primary.mkdir()
+            (primary / "enabled").touch()
+            with patch.object(vm_preview, "__file__", str(linked / "tests/compat/vm_preview.py")):
+                self.assertEqual(vm_preview.publisher_runtime(), local)
+                for label in ("bad", "WXE/Blender"):
+                    os.environ["ANYOS_VM_PREVIEW_LABEL"] = label
+                    self.assertEqual(vm_preview.publisher_runtime(), primary if "/" in label else local)
+                with patch.dict(os.environ, {"ANYOS_VM_PREVIEW": "0"}):
+                    self.assertEqual(vm_preview.publisher_runtime(), local)
+                local.mkdir()
+                (local / "enabled").touch()
+                self.assertEqual(vm_preview.publisher_runtime(), local)
+
     def test_external_log_needs_explicit_label(self):
         path = "/dev/shm/private/verify.log"
         self.assertIsNone(self.details(path))

@@ -12,13 +12,32 @@ import threading
 import time
 
 
-def runtime():
-    key = hashlib.sha256(os.fsencode(Path(__file__).resolve().parents[2])).hexdigest()[:12]
+def runtime(checkout=None):
+    key = hashlib.sha256(os.fsencode(checkout or Path(__file__).resolve().parents[2])).hexdigest()[:12]
     return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / ("anyos-vms-" + key)
 
 
-def start(guest):
+def publisher_runtime():
+    """Only explicitly named desktops may cross checkout boundaries."""
     root = runtime()
+    if (root / "enabled").is_file() or not os.getenv("ANYOS_VM_PREVIEW_LABEL"):
+        return root
+    checkout = Path(__file__).resolve().parents[2]
+    if not (checkout / ".git").is_file() or preview_details(None) is None:
+        return root
+    try:
+        common = Path(subprocess.check_output(
+            ["git", "-C", str(checkout), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            stderr=subprocess.DEVNULL, text=True, timeout=2,
+            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        ).strip()).resolve()
+    except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError):
+        return root
+    return runtime(common.parent) if common.name == ".git" else root
+
+
+def start(guest):
+    root = publisher_runtime()
     if not (root / "enabled").is_file() or os.getenv("ANYOS_VM_PREVIEW") == "0":
         return
     details = preview_details(guest.log)
@@ -209,7 +228,7 @@ def standalone_monitor(command):
     """
     import socket
 
-    root = runtime()
+    root = publisher_runtime()
     if not (root / "enabled").is_file() or os.getenv("ANYOS_VM_PREVIEW") == "0":
         return lambda process, log: None
     try:
