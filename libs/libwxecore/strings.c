@@ -833,6 +833,47 @@ static int64_t unix_seconds(const unsigned *words) {
     return ticks ? (int64_t)(ticks / 10000000) - INT64_C(11644473600) : 0;
 }
 
+IMPORT int GetFileInformationByHandle(uintptr_t, unsigned *);
+
+// _stat64i32 keeps the same narrow file size as _stat32, but the
+// three timestamps are naturally aligned signed 64-bit time_t values.
+typedef struct {
+    uint32_t drive;
+    uint16_t ino, mode, links, uid, gid, reserved;
+    uint32_t rdev;
+    int32_t size;
+    int64_t accessed, modified, created;
+} Stat64i32;
+_Static_assert(sizeof(Stat64i32) == 48 && offsetof(Stat64i32, size) == 20 &&
+               offsetof(Stat64i32, accessed) == 24, "_stat64i32 ABI");
+
+EXPORT int _fstat64i32(int fd, Stat64i32 *out) {
+    if (!out) {
+        *_errno() = 22;
+        return -1;
+    }
+    unsigned info[13];
+    if (fd < 0 || !GetFileInformationByHandle((uintptr_t)fd, info)) {
+        *_errno() = 9;
+        return -1;
+    }
+    int directory = (info[0] & 16) != 0;
+    if (!directory && (info[8] || info[9] > INT32_MAX)) {
+        *_errno() = 132;
+        return -1;
+    }
+    unsigned mode = directory ? 0x4000 | 0111 : 0x8000;
+    mode |= 0444;
+    if (directory || !(info[0] & 1)) mode |= 0222;
+    int64_t modified = unix_seconds(info + 5);
+    int64_t accessed = unix_seconds(info + 3);
+    int64_t created = unix_seconds(info + 1);
+    *out = (Stat64i32){2, 0, (uint16_t)mode, (uint16_t)info[10], 0, 0, 0, 2,
+                       directory ? 0 : (int32_t)info[9], accessed ? accessed : modified,
+                       modified, created ? created : modified};
+    return 0;
+}
+
 EXPORT int _wstat64(const Unit *path, Stat64 *out) {
     if (!path || !out) {
         *_errno() = 22;

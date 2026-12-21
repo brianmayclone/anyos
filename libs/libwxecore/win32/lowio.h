@@ -84,9 +84,13 @@ static int descriptor_transfer(int fd, void *data, unsigned count, int writing) 
 CRT int _read(int fd, void *dst, unsigned count) { return descriptor_transfer(fd, dst, count, 0); }
 CRT int _write(int fd, const void *src, unsigned count) { return descriptor_transfer(fd, (void *)src, count, 1); }
 
-#ifdef _M_IX86
 #include <stdarg.h>
+#ifdef _M_IX86
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+#else
+IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+IMPORT void *malloc(size_t);
+#endif
 
 CRT int _wopen(const u16 *path, int flags, ...) {
     int fd, permissions = 0;
@@ -129,6 +133,7 @@ CRT int _open(const char *path, int flags, ...) {
     return fd;
 }
 
+#ifdef _M_IX86
 CRT intptr_t _get_osfhandle(int fd) {
     u32 handle = (unsigned)fd < 3 ? GetStdHandle(-10 - fd) : (u32)fd;
     if (fd < 0 || !GetFileType(handle)) {
@@ -146,6 +151,8 @@ CRT int _close(int fd) {
     return 0;
 }
 
+#endif
+
 CRT long _lseek(int fd, long offset, int method) {
     int64_t result = _lseeki64(fd, offset, method);
     if (result > INT32_MAX) {
@@ -154,4 +161,3 @@ CRT long _lseek(int fd, long offset, int method) {
     }
     return (long)result;
 }
-#endif

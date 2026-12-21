@@ -10,12 +10,12 @@ CRT int _read(int, void *, unsigned);
 CRT int _write(int, const void *, unsigned);
 CRT int64_t _lseeki64(int, int64_t, int);
 CRT int _close(int);
-#ifdef _M_IX86
 CRT int _open(const char *, int, ...);
 CRT int _wopen(const uint16_t *, int, ...);
 CRT long _lseek(int, long, int);
 CRT intptr_t _get_osfhandle(int);
-#else
+#ifdef _M_X64
+CRT int _fstat64i32(int, void *);
 API uintptr_t LoadLibraryA(const char *);
 API void *GetProcAddress(uintptr_t, const char *);
 API unsigned GetCurrentProcessId(void);
@@ -45,12 +45,18 @@ void mainCRTStartup(void) {
 #ifdef _M_IX86
     if (_read(fd, out, 1) != -1 || _close(-1) != -1 || _get_osfhandle(-1) != -1)
         ExitProcess(5);
+#endif
     fd = _open("C:\\wxe-lowio.bin", 0x8000);
+#ifdef _M_X64
+    uint32_t status[13] = { [12] = 0x12345678 };
+    if (_fstat64i32(fd, status) || status[5] != 6 || (status[1] >> 28) != 8 ||
+        status[12] != 0x12345678 || _fstat64i32(-1, status) != -1 ||
+        _fstat64i32(fd, 0) != -1) ExitProcess(12);
+#endif
     if (fd < 3 || _get_osfhandle(fd) != fd || _lseek(fd, -1, 2) != 5 ||
         _read(fd, out, 2) != 1 || out[0] != 'Z' || _close(fd)) ExitProcess(6);
     if (_wopen(file, 0x8501, 0x180) != -1) ExitProcess(7);
     fd = _wopen(file, 0x8201);
     if (fd < 3 || _close(fd)) ExitProcess(8);
-#endif
     ExitProcess(DeleteFileW(file) ? 0 : 9);
 }
