@@ -1289,6 +1289,7 @@ CRT int _fileno(Stream *s) { return s ? (int)s->fd : -1; }
 CRT int fflush(Stream *s) { return s && s->error ? -1 : 0; }
 CRT int ferror(Stream *s) { return s ? s->error : 1; }
 #include "stdio_files.h"
+#include "lowio.h"
 CRT int fputc(int c, Stream *s) {
     u8 ch = (u8)c;
     return fwrite(&ch, 1, 1, s) == 1 ? ch : -1;

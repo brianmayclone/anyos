@@ -231,6 +231,7 @@ fn build_graphics() {
                "/out:schtasks.exe", "schtasks.obj", "kernel32.lib"])
         .status().expect("linking schtasks").success());
     println!("cargo:rerun-if-changed=win32/stdio_files.h");
+    println!("cargo:rerun-if-changed=win32/lowio.h");
     println!("cargo:rerun-if-changed=win32/directory_watch.h");
     println!("cargo:rerun-if-changed=exception64.asm");
     println!("cargo:rerun-if-changed=unwind64.h");

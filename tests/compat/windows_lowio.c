@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+// Binary descriptors must preserve NUL, CRLF and DOS EOF in both WXE ABIs.
+#include <stdint.h>
+#define CRT __declspec(dllimport)
+#define API CRT __stdcall
+API __declspec(noreturn) void ExitProcess(uint32_t);
+API int DeleteFileW(const uint16_t *);
+CRT int _wsopen_s(int *, const uint16_t *, int, int, int);
+CRT int _read(int, void *, unsigned);
+CRT int _write(int, const void *, unsigned);
+CRT int64_t _lseeki64(int, int64_t, int);
+CRT int _close(int);
+#ifdef _M_IX86
+CRT int _open(const char *, int, ...);
+CRT int _wopen(const uint16_t *, int, ...);
+CRT long _lseek(int, long, int);
+CRT intptr_t _get_osfhandle(int);
+#endif
+
+void mainCRTStartup(void) {
+    const uint16_t *file = L"C:\\wxe-lowio.bin";
+    char out[9] = {0};
+    int fd = 9;
+    if (_wsopen_s(&fd, file, 0x8303, 0x40, 0x180) != 22 || fd != -1) ExitProcess(1);
+    if (_wsopen_s(&fd, file, 0x8502, 0x40, 0x180) || fd < 3) ExitProcess(2);
+    if (_write(fd, "A\0\r\n\032Z", 6) != 6 || _lseeki64(fd, 0, 0) != 0 ||
+        _read(fd, out, sizeof out) != 6 || _read(fd, out, 1) != 0 ||
+        out[0] != 'A' || out[1] || out[2] != '\r' || out[3] != '\n' ||
+        out[4] != 26 || out[5] != 'Z') ExitProcess(3);
+    if (_lseeki64(fd, -1, 2) != 5 || _close(fd)) ExitProcess(4);
+#ifdef _M_IX86
+    if (_read(fd, out, 1) != -1 || _close(-1) != -1 || _get_osfhandle(-1) != -1)
+        ExitProcess(5);
+    fd = _open("C:\\wxe-lowio.bin", 0x8000);
+    if (fd < 3 || _get_osfhandle(fd) != fd || _lseek(fd, -1, 2) != 5 ||
+        _read(fd, out, 2) != 1 || out[0] != 'Z' || _close(fd)) ExitProcess(6);
+    if (_wopen(file, 0x8501, 0x180) != -1) ExitProcess(7);
+    fd = _wopen(file, 0x8201);
+    if (fd < 3 || _close(fd)) ExitProcess(8);
+#endif
+    ExitProcess(DeleteFileW(file) ? 0 : 9);
+}
