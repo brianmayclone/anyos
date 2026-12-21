@@ -146,6 +146,39 @@ void mainCRTStartup(void) {
     query(0x9126, &profile);
     if (major < 4 || (major == 4 && minor < 3) || !(profile & 1)) ExitProcess(35);
     OutputDebugStringA(get_string(0x1f02));
+    // A nonzero cube face and mip must survive a GPU readback without
+    // substituting the pixels at level zero or from the first face.
+    void (*gen)(int, U *) = GetProcAddress(driver, "glGenTextures");
+    void (*bind)(U, U) = GetProcAddress(driver, "glBindTexture");
+    void (*image)(U, int, int, int, int, int, U, U, const void *) =
+        GetProcAddress(driver, "glTexImage2D");
+    void (*get_image)(U, int, U, U, void *) = GetProcAddress(driver, "glGetTexImage");
+    void (*drop)(int, const U *) = GetProcAddress(driver, "glDeleteTextures");
+    if (!gen || !bind || !image || !get_image || !drop) ExitProcess(36);
+    U texture = 0, pixels[4] = {0xff010203, 0xff405060, 0xff008090, 0xff906040};
+    gen(1, &texture);
+    bind(0x8513, texture); // GL_TEXTURE_CUBE_MAP
+    for (U face = 0x8515; face <= 0x851a; ++face) {
+        image(face, 0, 0x8058, 2, 2, 0, 0x1908, 0x1401, pixels);
+        U value = 0xff112200 + face;
+        image(face, 1, 0x8058, 1, 1, 0, 0x1908, 0x1401, &value);
+    }
+    void (*gen_fbos)(int, U *) = lookup("glGenFramebuffers");
+    void (*bind_fbo)(U, U) = lookup("glBindFramebuffer");
+    void (*attach)(U, U, U, U, int) = lookup("glFramebufferTexture2D");
+    void (*drop_fbos)(int, const U *) = lookup("glDeleteFramebuffers");
+    if (!gen_fbos || !bind_fbo || !attach || !drop_fbos) ExitProcess(37);
+    U fbo = 0, actual = 0;
+    gen_fbos(1, &fbo);
+    bind_fbo(0x8d40, fbo);
+    attach(0x8d40, 0x8ce0, 0x8517, texture, 1);
+    color(1.0f, 0.0f, 0.0f, 1.0f);
+    clear(0x4000);
+    bind_fbo(0x8d40, 0);
+    drop_fbos(1, &fbo);
+    get_image(0x8517, 1, 0x1908, 0x1401, &actual);
+    if (actual != 0xff0000ff) ExitProcess(38);
+    drop(1, &texture);
 #endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
     clear(0x4000);

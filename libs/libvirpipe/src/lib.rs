@@ -659,7 +659,41 @@ impl<T: Stream> Client<T> {
             );
         }
         if level != 0 || z != 0 {
-            return Err("unsupported layered VirGL readback");
+            // Native surface DMA reads only level zero, layer zero. Stage
+            // exactly one validated rectangle in the same isolated context.
+            let desc = [2, res.format, 1 << 3, w, h, 1, 1, 0, 0];
+            if op != GET || self.resource_units + FULL_CHARGE > RESOURCE_BUDGET
+                || !gpu::valid_resource_shape(&desc)
+            {
+                return Err("invalid VirGL layer transfer");
+            }
+            self.output.resize(size as usize, 0);
+            let scratch = gpu::gpu_3d_resource_create_ext(&desc);
+            if scratch == u32::MAX {
+                return Err("VirGL layer allocation failed");
+            }
+            // VIRGL_CCMD_RESOURCE_COPY_REGION, destination then source box.
+            let cmd = [13 << 16 | 17, scratch, 0, 0, 0, 0,
+                       res.id, level, x, y, z, w, h, 1];
+            let row = (w * texel) as usize;
+            let packed_size = row * h as usize;
+            let read = gpu::gpu_3d_submit(&cmd) == 0 &&
+                gpu::gpu_3d_surface_dma_read(scratch, &mut self.output[..packed_size], w, h) == 0;
+            let released = gpu::gpu_3d_resource_destroy(scratch) == 0;
+            if !read || !released {
+                return Err("VirGL layer readback failed");
+            }
+            // Expand in reverse so destination padding cannot clobber
+            // packed rows that have not yet been copied.
+            let stride = pitch as usize;
+            if stride != row {
+                for i in (0..h as usize).rev() {
+                    let dst = i * stride;
+                    self.output.copy_within(i * row..(i + 1) * row, dst);
+                    self.output[dst + row..dst + stride].fill(0);
+                }
+            }
+            return Ok(());
         }
         let bytes = res.w * res.h * texel;
         if bytes > MAX_TRANSFER as u32 {
