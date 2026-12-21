@@ -148,7 +148,7 @@ impl InputLine {
                 pci_msi::register_msi_handler(vector, irq);
                 Some(Self::Direct(*gsi))
             }
-            pad_aml::Interrupt::Gpio(target) if matches!(&target.controller, b"AMDI0030" | b"AMD0030\0") => {
+            pad_aml::Interrupt::Gpio(target) if matches!(&target.controller, b"AMDI0030" | b"AMDI0031" | b"AMD0030\0") => {
                 Some(Self::Amd(amd_platform::Pin::claim(target)?))
             }
             pad_aml::Interrupt::Gpio(target) => {
@@ -209,6 +209,12 @@ fn run(t: pad_aml::Device) -> Option<()> {
     match &t.interrupt {
         pad_aml::Interrupt::Direct(gsi) => {
             crate::serial_verbose_println!("I2C-HID: interrupt GSI {}", gsi);
+        }
+        pad_aml::Interrupt::Gpio(target) if t.amd_base.is_some() => {
+            crate::serial_verbose_println!(
+                "I2C-HID: AMD GPIO pin {} sampled active-{}",
+                target.pin, if target.active_high { "high" } else { "low" }
+            );
         }
         pad_aml::Interrupt::Gpio(target) => {
             crate::serial_verbose_println!(

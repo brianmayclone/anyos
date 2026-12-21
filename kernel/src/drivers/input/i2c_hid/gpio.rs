@@ -16,7 +16,8 @@ pub(crate) struct Target {
     /// Parent GPIO controller interrupt, distinct from the GPIO pin.
     pub gsi: u32,
     pub shared_parent: bool,
-    /// Exclusive active-low, level-triggered GPIO connection.
+    pub active_high: bool,
+    /// Exclusive level-triggered GPIO connection.
     pub pin: u16,
 }
 
@@ -63,7 +64,7 @@ pub(super) struct ClaimedLine {
 
 impl ClaimedLine {
     pub(super) fn claim(target: Target) -> Option<Self> {
-        if !matches!(&target.controller, b"INTC1055" | b"INT34C5\0") {
+        if target.active_high || !matches!(&target.controller, b"INTC1055" | b"INT34C5\0") {
             return None;
         }
         let pin = pins::locate(target.pin)?;

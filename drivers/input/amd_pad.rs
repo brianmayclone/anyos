@@ -1,7 +1,7 @@
 //! AMD FCH GPIO input sampling and PSP doorbell arbitration.
 //! Single HID worker, no IRQ or scheduler lock held during a request.
 
-/// The AMDI0030 register file starts at FED81500. Pin 63 is the
+/// The supported AMD FCH register file starts at FED81500. Pin 63 is the
 /// interrupt master register, and the final words contain bank status.
 pub fn pin_offset(pin: u16, length: u64) -> Option<u32> {
     let offset = u32::from(pin) * 4;
@@ -9,12 +9,12 @@ pub fn pin_offset(pin: u16, length: u64) -> Option<u32> {
 }
 
 /// Never drive the line or acknowledge another device's interrupt.
-/// HID requests a level-low interrupt and keeps it low until the read.
-pub fn asserted(value: u32) -> Option<bool> {
+/// The firmware specifies which level signals a report.
+pub fn asserted(value: u32, active_high: bool) -> Option<bool> {
     if value & ((1 << 23) | (1 << 25)) != 0 {
         return None;
     }
-    Some(value & (1 << 16) == 0)
+    Some((value & (1 << 16) != 0) == active_high)
 }
 
 pub trait Doorbell {

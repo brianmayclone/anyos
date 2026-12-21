@@ -28,10 +28,17 @@ fn pin_not_irq_and_no_control_registers() {
         assert_eq!(amd::pin_offset(pin, 0x300), None);
     }
     assert_eq!(amd::pin_offset(67, 268), None);
-    assert_eq!(amd::asserted(0), Some(true));
-    assert_eq!(amd::asserted(1 << 16), Some(false));
+    assert_eq!(amd::pin_offset(67, 0x400), Some(0x60c));
+    for pin in [190, 191, 192, 255, 256] {
+        assert_eq!(amd::pin_offset(pin, 0x400), None);
+    }
+    assert_eq!(amd::asserted(0, false), Some(true));
+    assert_eq!(amd::asserted(1 << 16, false), Some(false));
+    assert_eq!(amd::asserted(0, true), Some(false));
+    assert_eq!(amd::asserted(1 << 16, true), Some(true));
     for v in [u32::MAX, 1 << 23, 1 << 25] {
-        assert_eq!(amd::asserted(v), None)
+        assert_eq!(amd::asserted(v, false), None);
+        assert_eq!(amd::asserted(v, true), None);
     }
 }
 #[test]

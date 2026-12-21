@@ -6,13 +6,14 @@ use crate::drivers::{hal, pci};
 pub(super) struct Pin {
     page: DeviceMapping,
     offset: u32,
+    active_high: bool,
     pub armed: bool,
 }
 
 impl Pin {
     pub fn claim(target: &gpio::Target) -> Option<Self> {
         let (base, len) = target.regions[0];
-        if base != 0xfed8_1500 || len > 0x300 || len & 3 != 0 {
+        if base != 0xfed8_1500 || (len > 0x300 && len != 0x400) || len & 3 != 0 {
             return None;
         }
         let offset = amd_pad::pin_offset(target.pin, len)?;
@@ -20,6 +21,7 @@ impl Pin {
         let pin = Self {
             page,
             offset,
+            active_high: target.active_high,
             armed: false,
         };
         pin.active()?;
@@ -28,7 +30,10 @@ impl Pin {
 
     fn active(&self) -> Option<bool> {
         let addr = self.page.base() + u64::from(self.offset);
-        amd_pad::asserted(unsafe { core::ptr::read_volatile(addr as *const u32) })
+        amd_pad::asserted(
+            unsafe { core::ptr::read_volatile(addr as *const u32) },
+            self.active_high,
+        )
     }
 
     pub fn take(&mut self) -> Option<bool> {

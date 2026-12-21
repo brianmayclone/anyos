@@ -39,11 +39,22 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "AMDPAD", 1)
                     GpioInt (Level, ActiveLow, Exclusive, PullDefault, 0,
                         "\\_SB.AGPO", 0, ResourceConsumer, , ) { 67 }
                 })
+                Name (RHI0, ResourceTemplate () {
+                    I2cSerialBusV2 (0x2C, ControllerInitiated, 400000,
+                        AddressingMode7Bit, "\\_SB.I2CA", 0, ResourceConsumer, , Exclusive)
+                    GpioInt (Level, ActiveHigh, Exclusive, PullDefault, 0,
+                        "\\_SB.AGPO", 0, ResourceConsumer, , ) { 67 }
+                })
+                Name (POLR, Zero)
                 Method (_CRS, 0, Serialized) {
-                    If (LEqual (\_SB.DMOD, Ones)) { Return (RGPO) }
+                    If (LEqual (\_SB.DMOD, Ones)) {
+                        If (LEqual (POLR, One)) { Return (RHI0) }
+                        Return (RGPO)
+                    }
                     Return (RTPL)
                 }
                 Method (_PS0, 0, Serialized) {
+                    If (LEqual (POLR, Ones)) { Store (One, POLR) }
                     If (LEqual (\_SB.DMOD, Zero)) { Store (0x2D, SADD) }
                 }
                 Method (_DSM, 4, Serialized) {

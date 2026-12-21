@@ -33,6 +33,7 @@ struct PadInfo {
     shared_parent: u8,
     amd_base: u32,
     arbitrated: u8,
+    active_high: u8,
 }
 
 extern "C" {
@@ -100,6 +101,7 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
             gsi: info.gsi,
             pin: info.pin,
             shared_parent: info.shared_parent != 0,
+            active_high: info.active_high != 0,
         })
     } else {
         Interrupt::Direct(info.gsi)

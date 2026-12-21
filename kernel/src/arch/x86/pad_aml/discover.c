@@ -16,7 +16,7 @@ struct pad_info {
     uacpi_u8 controller[8];
     uacpi_u8 shared_parent;
     uacpi_u32 amd_base;
-    uacpi_u8 arbitrated;
+    uacpi_u8 arbitrated, active_high;
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -230,11 +230,14 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
             uacpi_namespace_node *controller;
             if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT ||
                 g->direction != UACPI_CONSUMER || g->intr.triggering != UACPI_TRIGGERING_LEVEL ||
-                g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW || g->intr.sharing != UACPI_EXCLUSIVE ||
+                (g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW &&
+                 !(out->amd_base && g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH)) ||
+                g->intr.sharing != UACPI_EXCLUSIVE ||
                 g->pin_table_length != 1 || !g->source.string || g->vendor_data_length ||
                 uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK ||
                 !(out->amd_base ? amd_gpio_info(controller, out) : gpio_info(state, controller, out)))
                 goto done;
+            out->active_high = g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH;
             out->pin = g->pin_table[0];
             if (out->amd_base) {
                 uacpi_u64 length = out->regions[0][1];
@@ -447,10 +450,17 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
         if (!usable(scan.pad) ||
             !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
             bus != scan.bus || gpio != scan.gpio || current.pin != out->pin ||
+            current.active_high != out->active_high ||
             current.regions[0][1] != out->regions[0][1] || current.address != out->address ||
             current.hz != out->hz || current.gsi != out->gsi) {
             st = UACPI_STATUS_AML_INVALID_RESOURCE;
             goto done;
+        }
+        for (unsigned i = 0; i < sizeof current.controller; ++i) {
+            if (current.controller[i] != out->controller[i]) {
+                st = UACPI_STATUS_AML_INVALID_RESOURCE;
+                goto done;
+            }
         }
     }
     *found = UACPI_TRUE;

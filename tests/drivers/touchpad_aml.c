@@ -243,6 +243,37 @@ static void verify_amd(void)
     assert(info.arbitrated && info.gpio && info.pin == 67 && !info.gsi);
     assert(!memcmp(info.controller, "AMDI0030", 8));
     assert(info.regions[0][0] == 0xfed81500 && info.regions[0][1] == 0x300);
+    assert(!info.active_high);
+    size_t gpio, polarity;
+    for (gpio = 36; gpio + 8 < ssdt_len && memcmp(ssdt + gpio, "AMDI0030", 8); ++gpio) {}
+    for (polarity = 36; polarity + 5 < ssdt_len && memcmp(ssdt + polarity, "POLR", 4); ++polarity) {}
+    assert(gpio + 8 < ssdt_len && polarity + 5 < ssdt_len && !ssdt[polarity + 4]);
+    ssdt[gpio + 7] = '1';
+    ssdt[polarity + 4] = 1;
+    checksum(ssdt, ssdt_len, 9);
+    tables(0xff, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.active_high && info.arbitrated && info.gpio && info.pin == 67);
+    assert(!memcmp(info.controller, "AMDI0031", 8));
+    size_t window;
+    for (window = 36; window + 8 < ssdt_len &&
+        memcmp(ssdt + window, "\x00\x15\xd8\xfe\x00\x03\x00\x00", 8); ++window) {}
+    assert(window + 8 < ssdt_len);
+    ssdt[window + 5] = 4;
+    checksum(ssdt, ssdt_len, 9);
+    tables(0xff, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.regions[0][1] == 0x400 && info.pin == 67 && info.active_high);
+    ssdt[polarity + 4] = 0xff; // _PS0 switches the reported polarity.
+    checksum(ssdt, ssdt_len, 9);
+    tables(0xff, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_AML_INVALID_RESOURCE && !found);
+    ssdt[polarity + 4] = 0;
+    ssdt[gpio + 7] = '2'; // Do not infer the register layout of unknown devices.
+    checksum(ssdt, ssdt_len, 9);
+    tables(0xff, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && !found);
+    ssdt[gpio + 7] = '0';
     ssdt[i + 7] = '0';
     for (i = 36; i + 4 < ssdt_len && memcmp(ssdt + i, "\x00\x30\xdc\xfe", 4); ++i) {}
     assert(i + 4 < ssdt_len);

@@ -56,7 +56,8 @@ static uacpi_bool amd_gpio_info(uacpi_namespace_node *node, struct pad_info *out
     uacpi_id_string *id;
     if (!usable(node) || uacpi_eval_hid(node, &id) != UACPI_STATUS_OK)
         return UACPI_FALSE;
-    const char *name = id->size == 8 ? "AMD0030" : "AMDI0030";
+    const char *name = id->size == 8 ? "AMD0030" :
+        (id->size == 9 && id->value[7] == '1' ? "AMDI0031" : "AMDI0030");
     uacpi_bool match = id->size == 8 || id->size == 9;
     for (unsigned i = 0; match && i < id->size; ++i)
         match = name[i] == id->value[i];
@@ -71,7 +72,7 @@ static uacpi_bool amd_gpio_info(uacpi_namespace_node *node, struct pad_info *out
         if (r->type != UACPI_RESOURCE_TYPE_FIXED_MEMORY32) continue;
         uacpi_resource_fixed_memory32 *m = &r->fixed_memory32;
         if (m->address != 0xfed81500u) continue;
-        if (found || !m->length || m->length > 0x300 || (m->length & 3)) {
+        if (found || !m->length || (m->length > 0x300 && m->length != 0x400) || (m->length & 3)) {
             found = UACPI_FALSE;
             break;
         }
