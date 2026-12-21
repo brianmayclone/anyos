@@ -43,6 +43,11 @@ struct State {
     target: Option<DiskEntry>,
     failure: Option<&'static str>,
     free: u64,
+    fd: String,
+    fsync_failure: bool,
+    after_swap: Option<&'static str>,
+    ambiguous: bool,
+    rollback_failure: bool,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::default();}
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
@@ -82,8 +87,13 @@ pub mod fs {
                 write: true,
             })
         }
-        pub fn fd(&self) -> &Self {
-            self
+        pub fn fd(&self) -> u32 {
+            with(|s| s.fd = self.path.clone());
+            if self.write {
+                2
+            } else {
+                1
+            }
         }
     }
     impl Drop for File {
@@ -109,14 +119,19 @@ pub mod fs {
             Ok(())
         }
     }
-    pub fn lseek(_: &File, n: i32, _: i32) -> u32 {
+    pub fn lseek(_: u32, n: i32, _: i32) -> u32 {
         assert_eq!(n, 0);
         0
     }
-    pub fn read(f: &File, b: &mut [u8]) -> u32 {
-        let v = f.cursor.get_ref();
+    pub fn fsync(fd: i32) -> bool {
+        assert_eq!(fd, 2);
+        with(|s| !s.fsync_failure)
+    }
+    pub fn read(fd: u32, b: &mut [u8]) -> u32 {
+        assert_eq!(fd, 1);
+        let v = with(|s| s.files[&s.fd].clone());
         assert_eq!(v.len(), b.len());
-        b.copy_from_slice(v);
+        b.copy_from_slice(&v);
         b.len() as u32
     }
     pub fn read_to_vec(p: &str) -> Result<Vec<u8>, ()> {
@@ -173,6 +188,9 @@ pub mod fs {
             if s.failure == Some(new) && old.ends_with(".new") {
                 return 1;
             }
+            if s.rollback_failure && old.ends_with(".bak") {
+                return 1;
+            }
             let Some(data) = s.files.remove(old) else {
                 return 1;
             };
@@ -180,6 +198,12 @@ pub mod fs {
                 assert!(matches!(new, EFI | KERNEL));
                 let (prefix, _) = old.rsplit_once('.').unwrap();
                 s.files.insert(format!("{prefix}.bak"), previous);
+                if old.ends_with(".new") && s.after_swap == Some(new) {
+                    if s.ambiguous {
+                        s.files.insert(old.into(), vec![2; 512]);
+                    }
+                    return 1;
+                }
             }
             0
         })
@@ -399,5 +423,47 @@ fn incompatible_architecture_stays_untouched() {
         apply(&d),
         Err("The existing system is not a supported x86-64 installation.")
     );
+    with(|s| assert_eq!(s.files, before));
+}
+
+#[test]
+fn failed_flush_after_atomic_swap_reverts_current_file_too() {
+    for active in [EFI, KERNEL] {
+        let d = setup(true);
+        with(|s| s.after_swap = Some(active));
+        assert_eq!(apply(&d), Err("Update cancelled. Previous files restored."));
+        for path in [EFI, KERNEL, "/mnt/target/System/init"] {
+            assert_eq!(fs::read_to_vec(path).unwrap(), [1; 512]);
+        }
+        with(|s| assert!(!s.dirs.iter().any(|d| d == "/mnt/target/System/.sysupdate")));
+    }
+}
+
+#[test]
+fn uncertain_or_unwritable_esp_keeps_lock_and_backup() {
+    for ambiguous in [true, false] {
+        let d = setup(true);
+        with(|s| {
+            s.after_swap = Some(KERNEL);
+            s.ambiguous = ambiguous;
+            s.rollback_failure = !ambiguous;
+        });
+        assert_eq!(
+            apply(&d),
+            Err("Rollback incomplete. Keep the backup files.")
+        );
+        with(|s| {
+            assert!(s.dirs.iter().any(|d| d == "/mnt/target/System/.sysupdate"));
+            assert_eq!(s.files["/mnt/updateesp/System/kernel.bak"], [1; 512]);
+        });
+    }
+}
+
+#[test]
+fn fsync_failure_during_staging_does_not_publish_any_files() {
+    let d = setup(true);
+    with(|s| s.fsync_failure = true);
+    let before = with(|s| s.files.clone());
+    assert!(apply(&d).is_err());
     with(|s| assert_eq!(s.files, before));
 }

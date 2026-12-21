@@ -96,6 +96,9 @@ pub(super) fn prepare(
         out.write_all(&buf[..n]).map_err(|_| "storage")?;
         left -= n;
     }
+    if !fs::fsync(out.fd() as i32) {
+        return Err("storage");
+    }
     drop(out);
     if hash.finalize() != file.hash {
         return Err("signature");
@@ -114,11 +117,31 @@ pub(super) fn prepare(
     Ok(())
 }
 
+// An ESP rename can fail after writing its directory sector but before
+// confirming the hardware flush. Only the two well-defined name sets allow
+// us to infer whether the swap happened. A failed stat is never "absent".
+fn revert_failed_swap(change: &Change) -> bool {
+    let present = |name| match stat(name) {
+        Ok(Some(s)) if s[0] == 0 && s[1] > 0 => Some(true),
+        Ok(None) => Some(false),
+        _ => None,
+    };
+    match (
+        present(change.target),
+        present(&change.temp),
+        present(&change.backup),
+    ) {
+        (Some(true), Some(true), Some(false)) => true,
+        (Some(true), Some(false), Some(true)) => fs::rename(&change.backup, change.target) == 0,
+        _ => false,
+    }
+}
+
 pub(super) fn publish(changes: &[Change]) -> Result<()> {
     for (i, c) in changes.iter().enumerate() {
         let saved = c.atomic_swap || !c.existed || fs::rename(c.target, &c.backup) == 0;
         if !saved || fs::rename(&c.temp, c.target) != 0 {
-            let mut ok = true;
+            let mut ok = !c.atomic_swap || revert_failed_swap(c);
             if saved && c.existed && !c.atomic_swap {
                 ok &= fs::rename(&c.backup, c.target) == 0;
             }
