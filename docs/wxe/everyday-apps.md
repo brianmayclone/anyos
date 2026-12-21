@@ -24,9 +24,15 @@ The results below distinguish the two paths.
 | Application | Package | Tested interaction | Limits |
 |---|---|---|---|
 | [OpenTTD 16.0](https://github.com/brianmayclone/anyos/issues/1991) | Win64 ZIP and OpenGFX 7.1 | Generated a 256 × 256 temperate world, zoomed out, selected railway construction and built track. With the default font, Nanford Transport spent £90 and the simulation advanced to 11 January 1950. A separate sprite-font run also completed the task. | Used the Win32 video driver. Audio disabled. Saving, multiplayer and longer sessions untested. |
-| Godot 4.8 | Win64 portable editor | Tried to open a local 2D project with Vulkan and dismissed the error dialog. | The editor failed to create its main window. The project could not be edited. |
+| Godot 4.8 | Win64 portable editor | Opened the project manager and the import dialog. With the working directory set to the project, opened `main.tscn`, switched to 2D and selected the Label node. The Inspector displayed its text. | Missing toolbar icons, a blank alignment menu and shader compilation errors. Ctrl+S did not visibly clear the modified flag. Saving and reopening remain unverified. |
 
 ## Retests
+
+- **Godot 4.8** previously stopped at window creation. The retest used
+  Vulkan 1.3.269 with Forward Mobile on Virtio-GPU Venus (GeForce RTX
+  5090) and dummy audio. Starting from the editor folder with `--path`
+  led to the project manager. Starting in the project folder opened the
+  editor. The scene tree and 2D canvas responded to mouse input.
 
 - **7-Zip** initially failed before the setup window. The installer now
   reaches completion. [7zFM](https://github.com/brianmayclone/anyos/issues/1954)
