@@ -245,21 +245,8 @@ fn main() -> u32 {
     ui::set_blur_behind(&win, 9);
     let count = user_list().len();
     let layout = Layout::new(sw, sh, count);
-    let center = layout.center;
-    let date_y = (sh / 10).clamp(16, 158) as i32;
-    let date_h = (sh / 28).clamp(24, 36);
-    let time_h = (sh / 7).clamp(68, 160);
-    let date = label(&win, "", 0, date_y, sw, date_h, (sh / 43).clamp(15, 24), 1);
-    let time = label(
-        &win,
-        "",
-        0,
-        date_y + date_h as i32,
-        sw,
-        time_h,
-        (sh / 8).clamp(56, 130),
-        0,
-    );
+    let date = label(&win, "", 0, 0, sw, 24, 15, 1);
+    let time = label(&win, "", 0, 0, sw, 68, 56, 0);
     let mut shown = [0u8; 6];
     update_clock(&date, &time, &mut shown);
     ui::set_timer(1000, move || update_clock(&date, &time, &mut shown));
@@ -269,29 +256,13 @@ fn main() -> u32 {
 
     let mut accounts = Vec::new();
     for (idx, (uid, username, display)) in user_list().iter().enumerate() {
-        let origin = layout.origin(idx, count);
-        let x = origin.0 + layout.diameter as i32 / 2 - layout.cell as i32 / 2;
-        let y = origin.1;
         let portrait = Portrait::new(layout.diameter, *uid, username, display);
-        portrait.place(origin.0, origin.1);
         win.add(&portrait.canvas);
-        let size = if layout.cell < 150 { 12 } else { 14 };
-        let short = fitted(display, layout.cell.saturating_sub(12), 1, size);
-        let name = label(
-            &win,
-            &short,
-            x,
-            y + layout.diameter as i32 + 12,
-            layout.cell,
-            24,
-            size as u32,
-            1,
-        );
+        let name = label(&win, "", 0, 0, layout.cell, 24, 14, 1);
 
         // A stable hit region includes the name. Lifting a portrait on
         // hover cannot cause spurious enter/leave pairs at its edge.
         let hit = ui::Canvas::new(layout.cell.saturating_sub(8), layout.diameter + 54);
-        hit.set_position(x + 4, y - 12);
         hit.set_pixel_size(1, 1);
         hit.on_mouse_enter(move |_| screen().highlight(idx, 255));
         hit.on_mouse_leave(move |_| screen().highlight(idx, 0));
@@ -304,31 +275,21 @@ fn main() -> u32 {
             portrait,
             label: name,
             hit,
-            origin,
+            origin: (0, 0),
             hover: 0,
             start: 0,
             target: 0,
             since: 0,
         });
     }
-    let pager_y = layout.picker_y + layout.diameter as i32 / 2 - 20;
-    let prev = icon(&win, "chevron-left", 8, pager_y, 23);
-    let next = icon(&win, "chevron-right", sw as i32 - 48, pager_y, 23);
+    let prev = icon(&win, "chevron-left", 8, 0, 23);
+    let next = icon(&win, "chevron-right", 0, 0, 23);
     prev.on_click(|_| screen().page_by(-1));
     next.on_click(|_| screen().page_by(1));
 
-    let name_y = layout.form_y + layout.diameter as i32 + 12;
-    let name = label(&win, "", 0, name_y, sw, 30, 20, 1);
-    let field_y = name_y + 46;
-    let field_x = center - layout.field_width as i32 / 2;
-    let back = icon(&win, "chevron-left", field_x - 50, field_y, 23);
-    let submit = icon(
-        &win,
-        "arrow-right",
-        field_x + layout.field_width as i32 + 10,
-        field_y,
-        23,
-    );
+    let name = label(&win, "", 0, 0, sw, 30, 20, 1);
+    let back = icon(&win, "chevron-left", 0, 0, 23);
+    let submit = icon(&win, "arrow-right", 0, 0, 23);
     let field = ui::TextField::new();
     field.set_password_mode(true);
     field.set_placeholder(i18n::t("Enter password"));
@@ -337,10 +298,8 @@ fn main() -> u32 {
     field.set_text_color(0xFFFFFFFF);
     field.set_style(ui::STYLE_BORDER, 0x60FFFFFF);
     field.set_style(ui::STYLE_ACCENT, 0xC6FFFFFF);
-    field.set_position(field_x, field_y);
-    field.set_size(layout.field_width, PASS_H);
     win.add(&field);
-    let error = label(&win, "", 0, field_y + PASS_H as i32 + 10, sw, 24, 14, 1);
+    let error = label(&win, "", 0, 0, sw, 24, 14, 1);
     error.set_text_color(0xFFFFC4BF);
 
     unsafe {
@@ -362,6 +321,7 @@ fn main() -> u32 {
             timer: 0,
         });
     }
+    screen().arrange(sw, sh, date, time, power);
     let pf_id = field.id();
     let submitted = move || {
         if screen().selected.is_some() && attempt_login(pf_id) {
@@ -389,10 +349,22 @@ fn main() -> u32 {
     win.on_key_down(|key| screen().key(key));
     if has_last_user {
         screen().open(current, false);
-    } else {
-        screen().show_picker();
     }
 
+    // A saved mode can become active after the first frame. Keep the
+    // controls and pending sign-in alive when replacing the window surface.
+    let mut dimensions = (sw, sh);
+    ui::set_timer(250, move || {
+        let (w, h) = ui::screen_size();
+        if w == 0 || h == 0 || dimensions == (w, h) {
+            return;
+        }
+        win.resize(w, h);
+        if win.get_size() == (w, h) {
+            dimensions = (w, h);
+            screen().arrange(w, h, date, time, power);
+        }
+    });
     println!("login: ui ready");
     ui::run();
 
@@ -427,6 +399,67 @@ impl Screen {
     fn wake(&mut self) {
         if self.timer == 0 {
             self.timer = ui::set_timer_raw(16, animate, 0);
+        }
+    }
+
+    fn arrange(&mut self, w: u32, h: u32, date: ui::Label, time: ui::Label, power: ui::IconButton) {
+        let count = self.accounts.len();
+        let layout = Layout::new(w, h, count);
+        let anchor = self.selected.or(self.focused)
+            .unwrap_or(self.page * self.layout.visible);
+        self.page = anchor / layout.visible;
+        self.transition = None;
+
+        let date_y = (h / 10).clamp(16, 158) as i32;
+        let date_h = (h / 28).clamp(24, 36);
+        date.set_position(0, date_y);
+        date.set_size(w, date_h);
+        date.set_font_size((h / 43).clamp(15, 24));
+        time.set_position(0, date_y + date_h as i32);
+        time.set_size(w, (h / 7).clamp(68, 160));
+        time.set_font_size((h / 8).clamp(56, 130));
+        power.set_position(w as i32 - 60, 18);
+
+        for (i, account) in self.accounts.iter_mut().enumerate() {
+            let (uid, username, display) = &user_list()[i];
+            if self.layout.diameter != layout.diameter {
+                account.portrait = Portrait::render(
+                    account.portrait.canvas, layout.diameter, *uid, username, display,
+                );
+            }
+            let (left, y) = layout.origin(i, count);
+            account.origin = (left, y);
+            let x = left + layout.diameter as i32 / 2 - layout.cell as i32 / 2;
+            let size = if layout.cell < 150 { 12 } else { 14 };
+            account.label.set_text(&fitted(display, layout.cell.saturating_sub(12), 1, size));
+            account.label.set_font_size(size as u32);
+            account.label.set_position(x, y + layout.diameter as i32 + 12);
+            account.label.set_size(layout.cell, 24);
+            account.hit.set_position(x + 4, y - 12);
+            account.hit.set_size(layout.cell.saturating_sub(8), layout.diameter + 54);
+        }
+        let pager_y = layout.picker_y + layout.diameter as i32 / 2 - 20;
+        self.prev.set_position(8, pager_y);
+        self.next.set_position(w as i32 - 48, pager_y);
+        let name_y = layout.form_y + layout.diameter as i32 + 12;
+        self.name.set_position(0, name_y);
+        self.name.set_size(w, 30);
+        let x = layout.center - layout.field_width as i32 / 2;
+        let y = name_y + 46;
+        self.back.set_position(x - 50, y);
+        self.submit.set_position(x + layout.field_width as i32 + 10, y);
+        self.field.set_position(x, y);
+        self.field.set_size(layout.field_width, PASS_H);
+        self.error.set_position(0, y + PASS_H as i32 + 10);
+        self.error.set_size(w, 24);
+        self.layout = layout;
+        if let Some(i) = self.selected {
+            self.name.set_text(&fitted(current_displayname(), layout.field_width + 60, 1, 20));
+            let portrait = &mut self.accounts[i].portrait;
+            portrait.emphasis(165);
+            portrait.place(layout.center - layout.diameter as i32 / 2, layout.form_y);
+        } else {
+            self.show_picker();
         }
     }
 

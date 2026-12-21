@@ -24,10 +24,15 @@ fn circle(x: i32, y: i32, size: i32, inset: i32) -> u32 {
 
 impl Portrait {
     pub fn new(logical: u32, uid: u32, username: &str, display: &str) -> Self {
+        let side = logical + (2 * PAD) as u32;
+        Self::render(ui::Canvas::new(side, side), logical, uid, username, display)
+    }
+
+    pub fn render(canvas: ui::Canvas, logical: u32, uid: u32, username: &str, display: &str) -> Self {
         let scale = ui::theme::get_scale_factor();
         let physical = |n| ui::dpi::scale_size(n, scale);
         let side = logical + (2 * PAD) as u32;
-        let canvas = ui::Canvas::new(side, side);
+        canvas.set_size(side, side);
         let native = canvas.set_pixel_size(physical(side), physical(side));
         let scaled = |n| if native { physical(n) } else { n };
         let size = scaled(side) as i32;
