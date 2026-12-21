@@ -35,6 +35,8 @@ struct Controller {
     keyboard_enables: usize,
     aux_enables: usize,
     keyboard_commands: Vec<u8>,
+    lose_clock_after_disable: bool,
+    independent_latch: bool,
     ignore_config_write: bool,
     reset_reply: u8,
     bat_reply: Option<u8>,
@@ -75,6 +77,8 @@ impl Controller {
             keyboard_enables: 0,
             aux_enables: 0,
             keyboard_commands: Vec::new(),
+            lose_clock_after_disable: false,
+            independent_latch: false,
             ignore_config_write: false,
             reset_reply: 0xfa,
             bat_reply: Some(0xaa),
@@ -143,7 +147,7 @@ impl ps2::Io for Controller {
                     return;
                 }
                 self.keyboard_inhibited = false;
-                self.config &= !0x10;
+                if !self.independent_latch { self.config &= !0x10; }
             }
             0xa7 => {
                 self.aux_inhibited = true;
@@ -160,7 +164,10 @@ impl ps2::Io for Controller {
             }
             0xa8 => (),
             0x20 => {
-                assert_ne!(self.config & 0x10, 0, "config read with active keyboard");
+                assert!(self.config & 0x10 != 0 || (!self.scanning && self.keyboard_commands.last() == Some(&0xf5)), "config read with active keyboard");
+                if self.lose_clock_after_disable && self.keyboard_commands.last() == Some(&0xf5) {
+                    self.config |= 0x10;
+                }
                 self.output.push_back((false, self.config));
             }
             0x60 => self.next_config = true,
@@ -560,4 +567,25 @@ fn translated_keyboard_works_on_single_port_controller() {
     assert_eq!(devices.mouse, None);
     assert_eq!(io.config, 0x65);
     assert!(io.aux_inhibited);
+}
+
+#[test]
+fn translated_keyboard_releases_independent_clock_latch() {
+    let mut io = Controller::new();
+    io.independent_latch = true;
+    let mut stages = Vec::new();
+    let devices = ps2::probe_translated_keyboard(&mut io, |s| stages.push(*s)).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(io.config & 0x51, 0x41);
+    assert!(stages.contains(&"PS/2 keyboard active config verified"));
+}
+
+#[test]
+fn translated_keyboard_rejects_inhibited_readback() {
+    let mut io = Controller::new();
+    io.lose_clock_after_disable = true;
+    let devices = ps2::probe_translated_keyboard(&mut io, |_| {}).unwrap();
+    assert!(!devices.keyboard && devices.mouse.is_some());
+    assert_eq!(io.config & 3, 2);
+    assert_eq!(io.keyboard_commands, [0xf5]);
 }

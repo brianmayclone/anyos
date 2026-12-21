@@ -219,6 +219,9 @@ impl<T: Io> Controller<'_, T> {
         if self.read_config()? & mask != config & mask {
             return None;
         }
+        // Release both the configuration latch and the physical port.
+        // Some ECs keep the two controls separate even when commands ACK.
+        self.write_config(config & !CLOCK_KEYBOARD_DISABLED)?;
         self.command(0xae)
     }
 
@@ -387,6 +390,15 @@ impl<T: Io> Controller<'_, T> {
         // controllers refuse it but still accept the remaining commands.
         if self.device_command(false, 0xf5).is_none() {
             stage(&"PS/2 keyboard deactivate failed");
+        } else {
+            // With scanning stopped and AUX inhibited a command-byte reply
+            // cannot be mistaken for a new scan code.
+            let mask = IRQ_KEYBOARD | CLOCK_KEYBOARD_DISABLED | TRANSLATE;
+            if self.read_config()? & mask != IRQ_KEYBOARD | TRANSLATE {
+                stage(&"PS/2 keyboard active config rejected");
+                return None;
+            }
+            stage(&"PS/2 keyboard active config verified");
         }
         let settings = match self.optional_keyboard_setting(0xed, 0) {
             Some(true) => self.optional_keyboard_setting(0xf3, 0),

@@ -7,6 +7,7 @@ mod amd_pad;
 mod amd_platform;
 mod designware;
 mod event;
+mod lpss;
 pub(crate) mod gpio;
 use super::pointer::{precision, Kind, Pointer};
 use crate::arch::x86::{ioapic, pad_aml, pit};
@@ -61,7 +62,20 @@ extern "C" fn anyos_pad_bus_supported(slot: u8, function: u8) -> u8 {
     u8::from(unclaimed_controller(slot, function).is_some())
 }
 
-struct Controller(DeviceMapping);
+#[derive(Clone, Copy)]
+struct PciConfig { slot: u8, function: u8 }
+
+impl lpss::Config for PciConfig {
+    fn read(&self, offset: u8) -> u32 {
+        pci::pci_config_read32(0, self.slot, self.function, offset)
+    }
+    fn write16(&self, offset: u8, value: u16) -> bool {
+        pci::config_access(0, self.slot, self.function, offset, 2, Some(value.into())).is_some()
+    }
+    fn wait_ms(&self, ms: u32) { sleep(ms); }
+}
+
+struct Controller(DeviceMapping, #[allow(dead_code)] Option<lpss::Lease<PciConfig>>);
 impl designware::Registers for Controller {
     fn read(&mut self, reg: u32) -> u32 {
         unsafe { core::ptr::read_volatile((self.0.base() + u64::from(reg)) as *const u32) }
@@ -75,23 +89,42 @@ impl designware::Registers for Controller {
 }
 
 fn controller(p: &pci::PciDevice) -> Option<Controller> {
-    // Intel LPSS I2C, already powered and memory decoding enabled.
-    // No PCI writes, no reset of a shared LPSS block and no bus mastering.
-    if !designware::intel_i2c(p.vendor_id, p.device_id)
-        || pci::pci_config_read16(0, p.device, p.function, 4) & 2 == 0
-    {
+    if !designware::intel_i2c(p.vendor_id, p.device_id) {
         return None;
     }
-    let high = match p.bars[0] & 15 {
-        0 => 0,
-        4 => u64::from(p.bars[1]) << 32,
-        _ => return None,
+    let cfg = PciConfig { slot: p.device, function: p.function };
+    crate::serial_verbose_println!("I2C-HID: LPSS {:04x} command={:04x} BAR={:08x}/{:08x}",
+        p.device_id, pci::pci_config_read16(0, p.device, p.function, 4), p.bars[0], p.bars[1]);
+    let id = u32::from(p.vendor_id) | (u32::from(p.device_id) << 16);
+    let address = match lpss::checked_bar(&cfg, id, &p.bars) {
+        Ok(address) => address,
+        Err(error) => {
+            crate::serial_verbose_println!("I2C-HID: LPSS PCI validation {:?} BAR0={:#x}/{:#x}",
+                error, p.bars[0], p.bars[1]);
+            return None;
+        }
     };
-    let address = high | u64::from(p.bars[0] & !15);
-    if address < 0x100000 || address & 4095 != 0 || address >= 1 << 52 {
+    let Some(mapping) = DeviceMapping::new(address, 4096) else {
+        crate::serial_verbose_println!("I2C-HID: LPSS BAR mapping denied {:#x}", address);
         return None;
-    }
-    Some(Controller(DeviceMapping::new(address, 4096)?))
+    };
+    let lease = match lpss::Lease::acquire(cfg, id, &p.bars) {
+        Ok(lease) => lease,
+        Err(error) => {
+            crate::serial_verbose_println!("I2C-HID: LPSS PCI access failed {:?}", error);
+            return None;
+        }
+    };
+    crate::serial_verbose_println!("I2C-HID: LPSS PCI access enabled {:#x}", address);
+    let mut controller = Controller(mapping, Some(lease));
+    let dw = &mut controller;
+    use designware::Registers;
+    let (ty, en, status, dma, high, low, reset) = (dw.read(0xfc), dw.read(0x6c),
+        dw.read(0x70), dw.read(0x88), dw.read(0x1c), dw.read(0x20), dw.read(0x204));
+    crate::serial_verbose_println!(
+        "I2C-HID: DW type={:08x} en={:x} sts={:x} dma={:x} scl={:x}/{:x} rst={:x}",
+        ty, en, status, dma, high, low, reset);
+    Some(controller)
 }
 
 /// The worker owns the controller exclusively. Input arrives via the existing
@@ -233,9 +266,12 @@ fn run(t: pad_aml::Device) -> Option<()> {
         if !anyos_pad_amd_platform() {
             return None;
         }
-        (None, Controller(DeviceMapping::new(u64::from(base), 4096)?))
+        (None, Controller(DeviceMapping::new(u64::from(base), 4096)?, None))
     } else {
-        let pci = unclaimed_controller(t.slot, t.function)?;
+        let Some(pci) = unclaimed_controller(t.slot, t.function) else {
+            crate::serial_verbose_println!("I2C-HID: LPSS controller no longer unclaimed");
+            return None;
+        };
         let bus = controller(&pci)?;
         (Some(pci), bus)
     };

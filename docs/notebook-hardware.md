@@ -123,7 +123,10 @@ for lost interrupts.
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
 the UEFI splash on the next boot. With an AT device path, K uses the translated
 notebook sequence from [Linux atkbd](https://github.com/torvalds/linux/blob/master/drivers/input/keyboard/atkbd.c).
-It disables scanning, sets LEDs and repeat rate, then enables scanning.
+It explicitly clears the keyboard clock inhibit bit and enables the port.
+After the keyboard acknowledges scanning suspension, the driver verifies
+clock, translation and IRQ settings before setting LEDs and repeat rate
+and resuming scanning.
 No initial reset, keyboard ID or scan-set command is required. An uncertain
 parameter transaction or failed activation triggers a reset and self-test.
 On the first Setup query, K can re-enable the keyboard port and scanning
@@ -212,7 +215,13 @@ the device's D0 power method. It leaves enabled resources powered for the boot.
 
 The native transport recognizes selected Sunrise Point-LP, Comet Lake-LP, Tiger Lake, Alder Lake and
 Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
-with memory decoding already enabled. It requires the [DesignWare component ID](https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-designware-core.h),
+with a valid firmware-assigned BAR. It verifies the live device identity
+and BAR before mapping registers. With bus mastering disabled, an unclaimed
+function can temporarily enable memory decoding and leave D3hot if the
+device advertises No_Soft_Reset. The driver rechecks the BAR after wake
+and restores its changes when the worker releases the controller. It never
+enables bus mastering. LPSS and DW diagnostics distinguish mapping, PCI
+power, decode and register state. It requires the [DesignWare component ID](https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-designware-core.h),
 a disabled idle controller with programmed standard or fast SCL counts and
 no active DMA. It sends a 16-bit register address and repeated START in one
 transfer. Timeouts and NACKs abort the operation. A separate polling
