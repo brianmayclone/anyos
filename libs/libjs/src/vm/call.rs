@@ -94,7 +94,7 @@ impl Vm {
             JsValue::Function(func_rc) => {
                 let func = func_rc.borrow();
                 match &func.kind {
-                    FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
+                    FnKind::Bytecode(chunk) => chunk.is_constructable(),
                     FnKind::Native(_) => matches!(
                         func.own_props.get("__constructable__"),
                         Some(JsValue::Bool(true))
@@ -272,7 +272,7 @@ impl Vm {
                     let constructable = {
                         let f = func_rc.borrow();
                         match &f.kind {
-                            FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
+                            FnKind::Bytecode(chunk) => chunk.is_constructable(),
                             FnKind::Native(_) => matches!(
                                 f.own_props.get("__constructable__"),
                                 Some(JsValue::Bool(true))

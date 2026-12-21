@@ -100,7 +100,7 @@ pub(super) fn function_has_own(func: &JsFunction, key: &str) -> bool {
     let builtin = match key {
         "name" | "length" => true,
         "prototype" => match &func.kind {
-            FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
+            FnKind::Bytecode(chunk) => chunk.is_constructable(),
             FnKind::Native(_) => matches!(
                 func.own_props.get("__constructable__"), Some(JsValue::Bool(true))
             ),

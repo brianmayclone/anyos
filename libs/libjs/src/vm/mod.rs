@@ -236,6 +236,7 @@ pub struct Vm {
     pub string_proto: Rc<RefCell<JsObject>>,
     pub symbol_proto: Rc<RefCell<JsObject>>,
     pub function_proto: Rc<RefCell<JsObject>>,
+    async_function_proto: Option<Rc<RefCell<JsObject>>>,
     pub number_proto: Rc<RefCell<JsObject>>,
     pub boolean_proto: Rc<RefCell<JsObject>>,
     pub error_proto: Rc<RefCell<JsObject>>,
@@ -348,6 +349,9 @@ impl Vm {
     /// destruction. This never invalidates user-visible handles by itself.
     pub fn take_realm_allocations(&mut self, roots: &mut Vec<JsValue>) {
         let Some(allocations) = self.realm_allocations.take() else { return };
+        if let Some(proto) = &self.async_function_proto {
+            roots.push(JsValue::Object(proto.clone()));
+        }
         roots.extend(allocations.objects.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Object));
         roots.extend(allocations.arrays.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Array));
         roots.extend(allocations.functions.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Function));
@@ -372,6 +376,7 @@ impl Vm {
             string_proto: Rc::new(RefCell::new(JsObject::new())),
             symbol_proto: Rc::new(RefCell::new(JsObject::new())),
             function_proto: Rc::new(RefCell::new(JsObject::new())),
+            async_function_proto: None,
             number_proto: Rc::new(RefCell::new(JsObject::new())),
             boolean_proto: Rc::new(RefCell::new(JsObject::new())),
             error_proto: Rc::new(RefCell::new(JsObject::new())),
@@ -2456,7 +2461,11 @@ impl Vm {
                         name: chunk.name.clone(),
                         params: Vec::new(),
                         kind: FnKind::Bytecode(chunk.clone()),
-                        object_proto: None,
+                        object_proto: if chunk.is_async && !chunk.is_generator {
+                            Some(self.async_function_prototype())
+                        } else {
+                            None
+                        },
                         this_binding,
                         bound_args: Vec::new(),
                         bound_target: None,
@@ -5103,7 +5112,7 @@ impl Vm {
             JsValue::Function(f) => {
                 let func = f.borrow();
                 let constructable = match &func.kind {
-                    FnKind::Bytecode(chunk) => !chunk.is_arrow && !chunk.is_generator,
+                    FnKind::Bytecode(chunk) => chunk.is_constructable(),
                     FnKind::Native(_) => matches!(
                         func.own_props.get("__constructable__"),
                         Some(JsValue::Bool(true))

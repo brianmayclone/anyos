@@ -1443,6 +1443,29 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_async_expression_supports_promises_and_scope() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            var Ctor = Object.getPrototypeOf(async function () {}).constructor;
+            var run = new Ctor("scope", "with (scope) { return isOpen; }");
+            var trace = "";
+            run({isOpen: true}).catch(() => false).then(value => trace += value);
+            run({}).catch(error => trace += ":" + error.name);
+        "#);
+        assert_eq!(engine.eval("trace").to_js_string(), ":ReferenceErrortrue");
+        assert_eq!(engine.eval("Ctor.name").to_js_string(), "AsyncFunction");
+        assert!(engine.eval("run.constructor === Ctor").to_boolean());
+        assert!(engine.eval("Object.getPrototypeOf(Ctor) === Function").to_boolean());
+        assert!(engine.eval("typeof AsyncFunction === 'undefined'").to_boolean());
+        assert!(engine.eval("run.prototype === undefined").to_boolean());
+        assert!(engine.eval("!run.hasOwnProperty('prototype')").to_boolean());
+        assert!(engine.eval(
+            "var failed = false; try { new run({}); } catch (e) { failed = e.name === 'TypeError'; } failed"
+        ).to_boolean());
+        assert!(engine.eval("new Function('return 42')() === 42").to_boolean());
+    }
+
+    #[test]
     fn implicit_async_return_settles_without_an_extra_await() {
         let mut engine = JsEngine::new();
         engine.eval(r#"

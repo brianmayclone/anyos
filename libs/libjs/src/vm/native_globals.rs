@@ -540,6 +540,14 @@ fn expr_contains_strict_with(expr: &Expr, is_strict: bool) -> bool {
 /// This is a deliberately small but real implementation because many modern
 /// sites use `new Function(code)()` for deferred actions or configuration hooks.
 pub fn ctor_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    dynamic_function(vm, args, "function")
+}
+
+pub(super) fn ctor_async_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    dynamic_function(vm, args, "async function")
+}
+
+fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     // The Function constructor converts each argument to source text, in
     // order. Code generators often pass objects with a custom toString().
     let mut parts = Vec::with_capacity(args.len());
@@ -558,11 +566,7 @@ pub fn ctor_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let body = parts.pop().unwrap_or_default();
     let params = parts.join(",");
 
-    let source = if params.is_empty() {
-        alloc::format!("(function anonymous() {{\n{}\n}})", body)
-    } else {
-        alloc::format!("(function anonymous({}) {{\n{}\n}})", params, body)
-    };
+    let source = alloc::format!("({kind} anonymous({params}) {{\n{body}\n}})");
 
     let tokens = Lexer::tokenize(&source);
     let mut parser = Parser::new(tokens);

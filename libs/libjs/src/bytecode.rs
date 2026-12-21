@@ -451,6 +451,10 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    pub(crate) fn is_constructable(&self) -> bool {
+        !self.is_async && !self.is_arrow && !self.is_generator
+    }
+
     pub fn new() -> Self {
         Chunk {
             code: Vec::new(),

@@ -1777,6 +1777,24 @@ impl Vm {
                 .set(String::from("constructor"), ctor);
         }
     }
+
+    // AsyncFunction is an intrinsic reached through async functions, not a
+    // global binding. All async functions in this realm share its prototype.
+    pub(super) fn async_function_prototype(&mut self) -> JsValue {
+        if let Some(proto) = &self.async_function_proto {
+            return JsValue::Object(proto.clone());
+        }
+        let ctor = super::native_ctor_fn_with_length(
+            "AsyncFunction", native_globals::ctor_async_function, 1,
+        );
+        let JsValue::Function(f) = &ctor else { unreachable!() };
+        f.borrow_mut().object_proto = Some(self.globals.borrow().get("Function"));
+        let proto = f.borrow().prototype.clone().unwrap();
+        proto.borrow_mut().prototype = Some(self.function_proto.clone());
+        proto.borrow_mut().set_hidden(String::from("constructor"), ctor);
+        self.async_function_proto = Some(proto.clone());
+        JsValue::Object(proto)
+    }
 }
 
 /// `queueMicrotask(callback)`
