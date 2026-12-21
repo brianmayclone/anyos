@@ -358,7 +358,7 @@ static int key_component(Key *key, unsigned marker, int create, unsigned *dispos
 
 static int package_key(const Key *key);
 
-static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
+static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
         return INVALID;
     *out = 0;
@@ -435,6 +435,30 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         *disp = disposition;
     return err;
 }
+// A named read of HKCR must also find classes published by MSI. Return a
+// handle in the actual backing hive to preserve relative opens, account
+// isolation and WOW64 view. Mutating opens stay in their explicit hive.
+static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
+    if (root_id(h) != 0x80000000u || create || !name || !*name ||
+        !(access & (ACCESS_QUERY | ACCESS_ENUMERATE)) ||
+        (access & ~(0x20019u | VIEW_32 | VIEW_64)))
+        return open_direct(h, name, access, create, out, disp);
+    Unit path[MAX_PATH_UNITS] = L"Software\\Classes\\";
+    unsigned n = sizeof(L"Software\\Classes\\") / sizeof(Unit) - 1;
+    for (unsigned i = 0; name[i]; ++i) {
+        if (n + 1 >= MAX_PATH_UNITS)
+            return open_direct(h, name, access, create, out, disp);
+        path[n++] = name[i];
+    }
+    path[n] = 0;
+    int err = open_direct(USER, path, access, 0, out, NULL);
+    if (err == MISSING || err == PATH_NOT_FOUND)
+        err = open_direct(h, name, access, 0, out, NULL);
+    if (err == MISSING || err == PATH_NOT_FOUND)
+        err = open_direct(MACHINE, path, access, 0, out, NULL);
+    return err;
+}
+
 long API(RegOpenKeyExW, 20)
     RegOpenKeyExW(Handle key, const Unit *name, unsigned options, unsigned access, Handle *out) {
     if (options)
