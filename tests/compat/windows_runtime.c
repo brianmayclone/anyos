@@ -86,6 +86,7 @@ IMPORT short VkKeyScanExW(Unit, uintptr_t);
 IMPORT short VkKeyScanW(Unit);
 IMPORT long RegGetValueW(uintptr_t, const Unit *, const Unit *, unsigned, unsigned *, void *, unsigned *);
 #include "windows_regdelete.h"
+#include "windows_regstrings.h"
 #include "windows_device_inventory.h"
 IMPORT long CoCreateGuid(uint8_t *);
 IMPORT int StringFromGUID2(const uint8_t *, Unit *, int);
@@ -797,8 +798,10 @@ void test_runtime(void) {
     if (!known_folder_test()) ExitProcess(187);
     int devices = device_inventory();
     if (devices) ExitProcess(2860 + devices);
-    int deletion = test_registry_delete();
-    if (deletion) ExitProcess(deletion);
+    int registry_error = test_registry_strings();
+    if (registry_error) ExitProcess(registry_error);
+    registry_error = test_registry_delete();
+    if (registry_error) ExitProcess(registry_error);
     int sc_error = test_services();
     if (sc_error) ExitProcess(sc_error);
     int inventory = test_inventory();

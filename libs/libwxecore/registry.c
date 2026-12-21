@@ -745,6 +745,39 @@ static int value_filter(unsigned kind, unsigned flags) {
     return 0;
 }
 
+// RegGetValue repairs absent terminators without changing the stored bytes
+// returned by RegQueryValueEx. Counted REG_MULTI_SZ may contain embedded NULs.
+static int get_string(Handle file, unsigned kind, unsigned size, void *data, unsigned *bytes) {
+    if (size & 1)
+        return CORRUPT;
+    Unit local[256];
+    Unit *text = size + 4 <= sizeof local ? local : HeapAlloc(GetProcessHeap(), 0, size + 4);
+    if (!text)
+        return 8;
+    unsigned got = 0;
+    int err = 0;
+    if (size && (!ReadFile(file, text, size, &got, NULL) || got != size))
+        err = CORRUPT;
+    else {
+        unsigned count = size / sizeof(Unit);
+        if (!count || text[count - 1])
+            text[count++] = 0;
+        if (kind == 7 && (count < 2 || text[count - 2]))
+            text[count++] = 0;
+        unsigned needed = count * sizeof(Unit);
+        if (bytes) {
+            if (data && *bytes < needed)
+                err = MORE;
+            else if (data)
+                copy(data, text, needed);
+            *bytes = needed;
+        }
+    }
+    if (text != local)
+        HeapFree(GetProcessHeap(), 0, text);
+    return err;
+}
+
 // Filter and copy from the same open value, even if another process replaces it.
 static int query_value(Handle h, const Unit *name, unsigned *type, void *data, unsigned *bytes,
                        int filtered, unsigned flags) {
@@ -809,12 +842,16 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
         unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0;
         if (type)
             *type = kind;
-        if (bytes)
-            *bytes = n;
-        if (data && cap < n)
-            err = MORE;
-        else if (data && n && (!ReadFile(file, data, n, &got, NULL) || got != n))
-            err = CORRUPT;
+        if (filtered && (kind == 1 || kind == 2 || kind == 7))
+            err = get_string(file, kind, n, data, bytes);
+        else {
+            if (bytes)
+                *bytes = n;
+            if (data && cap < n)
+                err = MORE;
+            else if (data && n && (!ReadFile(file, data, n, &got, NULL) || got != n))
+                err = CORRUPT;
+        }
     }
     CloseHandle(file);
     return err;
@@ -1179,7 +1216,7 @@ static long query_ansi(Handle key, const Unit *path, const Unit *name, unsigned 
                    : RegQueryValueExW(key, name, NULL, &kind, NULL, &size);
     if (err)
         return err;
-    if (size > LIMIT)
+    if (size > LIMIT + 4) // RegGetValueW can append two UTF-16 terminators
         return MORE;
     if (type)
         *type = kind;
@@ -1198,10 +1235,6 @@ static long query_ansi(Handle key, const Unit *path, const Unit *name, unsigned 
             err = CORRUPT;
         else {
             unsigned count = size / 2;
-            if (get && (!count || buffer[count - 1]))
-                buffer[count++] = 0;
-            if (get && kind == 7 && (count < 2 || buffer[count - 2]))
-                buffer[count++] = 0;
             int n = count ? WideCharToMultiByte(0, 0, buffer, count, NULL, 0, NULL, NULL) : 0;
             *bytes = n;
             if (count && !n)
