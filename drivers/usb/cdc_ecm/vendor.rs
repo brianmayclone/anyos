@@ -1,18 +1,52 @@
 // SPDX-License-Identifier: MIT
-//! Shared ASIX USB transport and AX88772 embedded PHY initialization.
+//! Vendor USB Ethernet transport and AX88772 embedded PHY initialization.
 //! AX88772A/B and external PHY boards require different startup sequences.
-use super::{ControllerType, SetupPacket, UsbDevice, UsbSpeed};
+use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 use alloc::{collections::VecDeque, vec::Vec};
 
 #[path = "ax88179.rs"]
 mod ax88179;
 #[path = "ax88179_frame.rs"]
 mod gigabit;
+#[path = "smsc95xx.rs"]
+mod smsc95xx;
+#[path = "smsc95xx_frame.rs"]
+mod smsc_frame;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Chip {
+    Ax88772,
+    Ax88179,
+    Lan95xx,
+}
+
+impl Chip {
+    pub(super) fn detect(dev: &UsbDevice, iface: &UsbInterface) -> Option<Self> {
+        if iface.class != 255
+            || iface.number != 0
+            || !matches!(dev.controller, ControllerType::Ohci | ControllerType::Xhci)
+        {
+            return None;
+        }
+        match (
+            dev.vendor_id,
+            dev.product_id,
+            iface.subclass,
+            iface.protocol,
+        ) {
+            (0x0b95, 0x7720, _, _) => Some(Self::Ax88772),
+            (0x0b95, 0x1790, 255, 0) => Some(Self::Ax88179),
+            (0x0424, 0x9500 | 0x9e00 | 0xec00, _, _) => Some(Self::Lan95xx),
+            _ => None,
+        }
+    }
+}
+
 const PHY: u16 = 0x10;
 
 #[derive(Clone, Copy)]
 pub(super) struct Bus {
-    pub gigabit: bool,
+    chip: Chip,
     address: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -83,18 +117,18 @@ impl Bus {
         result
     }
 
-    pub(super) fn initialize(dev: &UsbDevice) -> Option<([u8; 6], Link)> {
+    pub(super) fn initialize(dev: &UsbDevice, chip: Chip) -> Option<([u8; 6], Link)> {
         let bus = Self {
-            gigabit: dev.product_id == 0x1790,
+            chip,
             address: dev.address,
             controller: dev.controller,
             speed: dev.speed,
             ep0: dev.max_packet_size,
         };
-        let mac = if bus.gigabit {
-            bus.start_gigabit()?
-        } else {
-            bus.start_fast()?
+        let mac = match chip {
+            Chip::Ax88772 => bus.start_fast()?,
+            Chip::Ax88179 => bus.start_gigabit()?,
+            Chip::Lan95xx => bus.start_lan95xx()?,
         };
         let media = bus.refresh(0)?;
         Some((
@@ -143,7 +177,10 @@ impl Bus {
     }
 
     pub(super) fn refresh(&self, old: u16) -> Option<u16> {
-        if self.gigabit {
+        if self.chip == Chip::Lan95xx {
+            return self.lan95xx_link(old);
+        }
+        if self.chip == Chip::Ax88179 {
             return self.gigabit_link(old);
         }
 
@@ -186,24 +223,31 @@ pub(super) mod frame;
 
 impl Link {
     pub(super) fn name(&self) -> &'static str {
-        if self.bus.gigabit {
-            "AX88179"
-        } else {
-            "AX88772"
+        match self.bus.chip {
+            Chip::Ax88772 => "AX88772",
+            Chip::Ax88179 => "AX88179",
+            Chip::Lan95xx => "LAN95xx",
+        }
+    }
+    pub(super) fn driver(&self) -> &'static str {
+        match self.bus.chip {
+            Chip::Ax88772 => super::AX_DRIVER,
+            Chip::Ax88179 => super::AX_GE_DRIVER,
+            Chip::Lan95xx => super::LAN_DRIVER,
         }
     }
     pub(super) fn encode(&self, frame: &[u8], packet: usize, out: &mut [u8]) -> Option<usize> {
-        if self.bus.gigabit {
-            gigabit::encode(frame, packet, out)
-        } else {
-            frame::encode(frame, packet, out)
+        match self.bus.chip {
+            Chip::Ax88772 => frame::encode(frame, packet, out),
+            Chip::Ax88179 => gigabit::encode(frame, packet, out),
+            Chip::Lan95xx => smsc_frame::encode(frame, out),
         }
     }
     pub(super) fn decode(&self, data: &[u8], deliver: impl FnMut(&[u8])) -> Option<()> {
-        if self.bus.gigabit {
-            gigabit::decode(data, deliver)
-        } else {
-            frame::decode(data, deliver)
+        match self.bus.chip {
+            Chip::Ax88772 => frame::decode(data, deliver),
+            Chip::Ax88179 => gigabit::decode(data, deliver),
+            Chip::Lan95xx => smsc_frame::decode(data, deliver),
         }
     }
 }

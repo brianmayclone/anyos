@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ASIX AX88772 usbredir fixture. One local socketpair, no outside traffic."""
+"""ASIX and SMSC USB Ethernet usbredir fixtures. One local socketpair, no outside traffic."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from struct import pack, unpack
@@ -11,6 +11,7 @@ import time
 from threading import Event
 
 import ax88179_peer
+import smsc95xx_peer
 from ncm import run, check
 from ethernet_peer import CLIENT, SERVER, Peer, echo, ip_packet
 
@@ -18,9 +19,9 @@ DEVICE = bytes.fromhex('12 01 0002 ff ff 00 40 950b 2077 0100 000000 01')
 
 
 class Cable(Peer):
-    def __init__(self, sock, benchmark, gigabit):
-        self.gigabit = gigabit
-        self.name = b"AX88179" if gigabit else b"AX88772"
+    def __init__(self, sock, benchmark, transport):
+        self.transport = transport
+        self.name = {ax88179_peer: b"AX88179", smsc95xx_peer: b"LAN95xx", None: b"AX88772"}[transport]
         self.benchmark = benchmark
         super().__init__(sock)
         self.unplug = Event()
@@ -62,8 +63,9 @@ class Cable(Peer):
 
 
 def emulate(listener, controller, lan, cable):
-    device = ax88179_peer.DEVICE if cable.gigabit else DEVICE
-    registers = ax88179_peer.Registers(cable)
+    transport = cable.transport
+    device = transport.DEVICE if transport else DEVICE
+    registers = transport.Registers(cable) if transport else None
     full = controller == 'pci-ohci'
     mps = 64 if full else 512
     config = bytes([
@@ -95,7 +97,7 @@ def emulate(listener, controller, lan, cable):
         def control(req, bm, value, index, payload):
             if req == 6 and bm == 128:
                 return {0x100: device, 0x200: config}.get(value)
-            if cable.gigabit:
+            if transport:
                 return registers.request(req, bm, value, index, payload)
             if bm == 192:
                 if req == 0x19:
@@ -116,7 +118,7 @@ def emulate(listener, controller, lan, cable):
                 return b''
             return None
 
-        send(0, pack('<64sI', b'ASIX NIC fixture', 0x72))
+        send(0, pack('<64sI', b'USB NIC fixture', 0x72))
         states, incoming, replies = [], [], []
         outgoing = bytearray()
         header_size = 12
@@ -130,12 +132,12 @@ def emulate(listener, controller, lan, cable):
                 if length == 60 and frame[23] == 1 and frame[34] == 8:
                     burst.append(frame)
                     if len(burst) == 16:
-                        replies.append(ax88179_peer.block(burst) if cable.gigabit else
+                        replies.append(transport.block(burst) if transport else
                                        b''.join(map(packet, burst)) + bytes.fromhex('0000ffff'))
                         burst.clear()
                 else:
                     filler = CLIENT + SERVER + b'\x88\xb5' + bytes(45)
-                    replies.append(ax88179_peer.block([filler, frame]) if cable.gigabit else
+                    replies.append(transport.block([filler, frame]) if transport else
                                    packet(filler) + packet(frame))
             if sock in ready:
                 header = sock.recv(header_size, socket.MSG_WAITALL)
@@ -168,9 +170,9 @@ def emulate(listener, controller, lan, cable):
                     else:
                         check(ep == 2, 'wrong output endpoint')
                         outgoing.extend(data[10:])
-                        if cable.gigabit:
+                        if transport:
                             assert registers.active
-                            frame = ax88179_peer.unpack_packet(outgoing, mps)
+                            frame = transport.unpack_packet(outgoing, mps)
                             if frame:
                                 lan.sendall(pack('!I', len(frame)) + frame)
                                 outgoing.clear()
@@ -188,7 +190,7 @@ def emulate(listener, controller, lan, cable):
                 if not replies[0]:
                     replies.pop(0)
                 send(101, pack('<BBHIH', 129, 0, len(data), 0, 0) + data, token)
-        if cable.gigabit:
+        if transport:
             assert registers.active and cable.restarted.is_set()
             return
         check(states[:7] == [(32,0),(32,72),(32,8),(32,40),(16,0),(16,138),(27,774)], str(states))
@@ -196,7 +198,9 @@ def emulate(listener, controller, lan, cable):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--ax88179', action='store_true')
+    family = parser.add_mutually_exclusive_group()
+    family.add_argument('--ax88179', action='store_const', dest='transport', const=ax88179_peer)
+    family.add_argument('--smsc95xx', action='store_const', dest='transport', const=smsc95xx_peer)
     parser.add_argument('--benchmark', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
@@ -209,7 +213,7 @@ if __name__ == '__main__':
         listener.listen()
         left,right=socket.socketpair()
         with left,right,ThreadPoolExecutor(max_workers=1) as pool:
-            peer = Cable(left, args.benchmark, args.ax88179)
+            peer = Cable(left, args.benchmark, args.transport)
             fixture=pool.submit(emulate,listener,args.controller,right,peer)
             try:
                 run(args,Path(tmp)/'monitor',peer)

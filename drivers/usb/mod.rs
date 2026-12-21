@@ -142,13 +142,7 @@ pub fn register_device(mut dev: UsbDevice) {
             Class::Storage | Class::Uas => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
-            Class::Vendor
-                if dev.vendor_id == 0x0b95
-                    && (dev.product_id == 0x7720
-                        || (dev.product_id == 0x1790 && iface.subclass == 255 && iface.protocol == 0)) =>
-            {
-                cdc_ecm::probe(&dev, iface)
-            }
+            Class::Vendor if cdc_ecm::vendor_matches(&dev, iface) => cdc_ecm::probe(&dev, iface),
             Class::Vendor => {
                 crate::drivers::network::rtl8188eu::probe(&dev, iface);
                 false

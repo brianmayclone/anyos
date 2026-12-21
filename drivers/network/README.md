@@ -132,3 +132,33 @@ python3 tests/drivers/asix.py --ax88179 --benchmark --disk "$DISK" \
 python3 tests/drivers/asix.py --ax88179 --controller pci-ohci --disk "$DISK" \
     --log build/axge-ohci.serial >build/axge-ohci.test 2>&1
 ```
+
+## Microchip LAN95xx
+
+The built-in USB Ethernet driver supports the integrated PHY protocol of
+LAN9500 (0424:9500), LAN9500A (0424:9e00) and LAN951x (0424:ec00).
+The driver checks the silicon ID and requires a valid device MAC. It
+declines external PHY configurations and boards requiring a MAC supplied
+by platform firmware. The driver needs no separate firmware download.
+
+The driver bounds MAC reset, MDIO and PHY reset waits. It negotiates
+10/100 Ethernet, configures duplex from the common capabilities and
+rechecks carrier every 500 ms. A 4 KiB receive page holds aligned
+aggregates with per-frame status and FCS. The decoder validates the
+entire transfer before queueing frames and drops packets flagged by
+the MAC. The transmit path sends one segment per frame.
+
+The LAN9500 USB redirection model checks address restoration, PHY
+configuration, a switch from 100 full-duplex to 10 half-duplex across
+cable reconnect, DHCP renewal, DNS, ICMP and USB detach. The xHCI
+benchmark adds short bursts and simultaneous keyboard input. Physical
+adapters and hub variants still need hardware testing.
+
+```sh
+rustc --edition 2021 --test tests/drivers/smsc95xx.rs -o build/lan95xx-test
+build/lan95xx-test >build/lan95xx-test.log 2>&1
+python3 tests/drivers/asix.py --smsc95xx --benchmark --disk "$DISK" \
+    --log build/lan95xx.serial >build/lan95xx.test 2>&1
+python3 tests/drivers/asix.py --smsc95xx --controller pci-ohci --disk "$DISK" \
+    --log build/lan95xx-ohci.serial >build/lan95xx-ohci.test 2>&1
+```
