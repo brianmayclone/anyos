@@ -105,9 +105,9 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     drivers::storage::atapi::init();
 
     drivers::hal::init();
-    if acpi.is_some_and(|info| info.tpm_crb) {
+    if acpi.is_some_and(|info| info.tpm_supported) {
         crate::drivers::rsod::stage(&"TPM 2.0");
-        arch::x86::acpi::tpm2::probe();
+        arch::x86::acpi::tpm2::probe(arch::x86::acpi::tpm2_method());
     }
     drivers::boot_console::tick_spinner();
     crate::drivers::rsod::stage(&"PCI enumeration");

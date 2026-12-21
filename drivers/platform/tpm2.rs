@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! TPM 2.0 discovery and read-only PC Client CRB probe.
+//! TPM 2.0 discovery and read-only PC Client CRB and FIFO probes.
+#[path = "tis.rs"]
+mod tis;
 pub fn start_method(table: &[u8]) -> Option<u32> {
     if table.len() < 52
         || &table[..4] != b"TPM2"
@@ -19,6 +21,10 @@ const DATA: usize = 0x80;
 
 pub fn standard_crb(table: &[u8]) -> bool {
     start_method(table) == Some(7) && table[40..48] == (PAGE + 0x40).to_le_bytes()
+}
+
+pub fn standard_fifo(table: &[u8]) -> bool {
+    start_method(table) == Some(6) && table[40..48] == [0; 8]
 }
 
 const LOCALITY: usize = 0;
@@ -181,25 +187,46 @@ mod native {
         }
     }
 
-    pub fn probe() {
+    struct FifoPage<'a>(&'a Page, u64);
+    impl tis::Port for FifoPage<'_> {
+        fn byte(&self, reg: usize) -> u8 {
+            unsafe { self.0.0.add(reg).read_volatile() }
+        }
+        fn put(&mut self, reg: usize, value: u8) {
+            unsafe { self.0.0.add(reg).write_volatile(value) }
+        }
+        fn word(&self, reg: usize) -> u32 {
+            self.0.read(reg)
+        }
+        fn expired(&self) -> bool {
+            pit::rdtsc().wrapping_sub(self.1) >= pit::tsc_hz() / 2
+        }
+    }
+
+    pub fn probe(method: u32) {
         let Some(page) = map_mmio(PhysAddr::new(PAGE), 1) else {
             return;
         };
         let mut io = Page(page.as_u64() as *mut u8);
-        match identify(&mut io) {
+        let (transport, result) = match method {
+            6 => ("FIFO", tis::identify(&mut FifoPage(&io, pit::rdtsc()))),
+            7 => ("CRB", identify(&mut io)),
+            _ => return,
+        };
+        match result {
             Ok(()) => {
-                hal::register_device("/dev/tpm0", Box::new(Tpm), None);
-                crate::serial_println!("[TPM2] CRB GetCapability family 2.0");
+                hal::register_device("/dev/tpm0", Box::new(Tpm(method)), None);
+                crate::serial_println!("[TPM2] {transport} GetCapability family 2.0");
             }
-            Err(e) => crate::serial_println!("[TPM2] CRB probe failed: {:?}", e),
+            Err(e) => crate::serial_println!("[TPM2] {transport} probe failed: {:?}", e),
         }
     }
 
     // Only the confirmed family indicator is readable. No raw TPM transport.
-    struct Tpm;
+    struct Tpm(u32);
     impl Driver for Tpm {
         fn name(&self) -> &str {
-            "TPM 2.0 CRB"
+            if self.0 == 6 { "TPM 2.0 FIFO" } else { "TPM 2.0 CRB" }
         }
         fn driver_type(&self) -> DriverType {
             DriverType::Char

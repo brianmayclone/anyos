@@ -35,6 +35,9 @@ fn tpm_requires_valid_table_and_method() {
     assert!(tpm2::standard_crb(&table(b"TPM2", &body)));
     body[12] = 6;
     assert!(!tpm2::standard_crb(&table(b"TPM2", &body)));
+    assert!(!tpm2::standard_fifo(&table(b"TPM2", &body)));
+    body[4..12].fill(0);
+    assert!(tpm2::standard_fifo(&table(b"TPM2", &body)));
     assert_eq!(tpm2::start_method(&table(b"TEST", &body)), None);
     for n in 0..valid.len() {
         assert_eq!(tpm2::start_method(&valid[..n]), None);

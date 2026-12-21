@@ -56,7 +56,7 @@ pub struct AcpiInfo {
     /// Every root child header was readable, so absent DMA tables are known absent.
     pub(crate) dma_tables_complete: bool,
     pub(crate) vfct: Vfct,
-    pub(crate) tpm_crb: bool,
+    pub(crate) tpm_supported: bool,
 }
 
 #[repr(C, packed)]
@@ -105,7 +105,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
     let mut acpi_info: Option<AcpiInfo> = None;
     let mut mcfg_segments: Vec<McfgSegment> = Vec::new();
     let mut mcfg_trusted = None;
-    let mut tpm_crb = None;
+    let mut tpm_supported = None;
     let mut srat = Vec::new();
     let mut slit = Vec::new();
     let mut dmar = None;
@@ -147,7 +147,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
                 }
                 b"IVRS" => ivrs = Some(Err("invalid IVRS table")),
                 b"VFCT" => vfct = Some(Err("invalid VFCT table")),
-                b"TPM2" => tpm_crb = Some(false),
+                b"TPM2" => tpm_supported = Some(false),
                 _ => {}
             }
             continue;
@@ -163,7 +163,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
             }
             b"TPM2" => {
                 // Conflicting firmware descriptions must never trigger MMIO.
-                tpm_crb = Some(tpm_crb.is_none() && tpm2::standard_crb(&bytes));
+                tpm_supported = Some(tpm_supported.is_none() && (tpm2::standard_crb(&bytes) || tpm2::standard_fifo(&bytes)));
                 if let Some(method) = tpm2::start_method(&bytes) {
                     TPM2_METHOD.store(method, core::sync::atomic::Ordering::Release);
                 }
@@ -232,7 +232,7 @@ pub fn init(rsdp_hint: u32) -> Option<AcpiInfo> {
         info.ivrs = ivrs;
         info.dma_tables_complete = dma_tables_complete;
         info.vfct = vfct;
-        info.tpm_crb = tpm_crb.unwrap_or(false);
+        info.tpm_supported = tpm_supported.unwrap_or(false);
     }
 
     if acpi_info.is_none() {
@@ -368,6 +368,6 @@ fn parse_madt(madt_virt: u64, table_len: u32) -> Option<AcpiInfo> {
         ivrs: None,
         dma_tables_complete: false,
         vfct: None,
-        tpm_crb: false,
+        tpm_supported: false,
     })
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check read-only CRB binding in Q35 guests with disposable TPM state."""
+"""Check read-only CRB and FIFO binding in Q35 guests with disposable TPM state."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -58,7 +58,11 @@ def run(args, disk):
                         raise RuntimeError("No HAL inventory returned")
                     devices = [row for row in rows if row.startswith(b"/dev/tpm")]
                     log = guest.log.read_bytes()
-                    if model == "crb":
+                    if model == "tis":
+                        if (len(devices) != 1 or b"TPM 2.0 FIFO" not in devices[0]
+                                or b"FIFO GetCapability family 2.0" not in log):
+                            raise RuntimeError("FIFO driver failed to bind")
+                    elif model == "crb":
                         if (len(devices) != 1 or b"TPM 2.0 CRB" not in devices[0]
                                 or b"CRB GetCapability family 2.0" not in log):
                             raise RuntimeError("CRB driver failed to bind")
