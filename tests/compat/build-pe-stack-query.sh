@@ -6,10 +6,10 @@ trap 'rm -rf "$work"' EXIT
 for arch in x86 x64; do
     if [[ $arch == x86 ]]; then
         target=i686; machine=i386
-        imports=(VirtualQuery@12 CreateThread@24 ResumeThread@4 SetLastError@4 GetLastError@0 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4 ExitProcess@4)
+        imports=(VirtualQuery@12 GetCurrentThreadStackLimits@8 CreateThread@24 ResumeThread@4 SetLastError@4 GetLastError@0 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4 ExitProcess@4)
     else
         target=x86_64; machine=i386:x86-64
-        imports=(VirtualQuery CreateThread ResumeThread SetLastError GetLastError WaitForSingleObject GetExitCodeThread CloseHandle ExitProcess TlsAlloc TlsFree TlsSetValue TlsGetValue)
+        imports=(VirtualQuery GetCurrentThreadStackLimits CreateThread ResumeThread SetLastError GetLastError WaitForSingleObject GetExitCodeThread CloseHandle ExitProcess TlsAlloc TlsFree TlsSetValue TlsGetValue)
     fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${imports[@]}" >"$work/kernel32.def"
     llvm-dlltool -m "$machine" -k -d "$work/kernel32.def" -l "$work/kernel32.lib"

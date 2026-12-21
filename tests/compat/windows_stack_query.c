@@ -6,6 +6,7 @@ typedef uint32_t U;
 typedef struct { P base, allocation; U initial; P size; U state, protection, kind; } Info;
 #define API __declspec(dllimport) __stdcall
 API P VirtualQuery(const void *, Info *, P);
+API void GetCurrentThreadStackLimits(P *, P *);
 API P CreateThread(void *, P, U (__stdcall *)(void *), void *, U, U *);
 API U ResumeThread(P);
 API void SetLastError(U);
@@ -37,6 +38,9 @@ static U __stdcall inspect(void *parent) {
     __asm__ volatile ("movq %%gs:16, %0; movq %%gs:8, %1" : "=r"(low), "=r"(top));
 #endif
     if (!low || low >= (P)&info || top <= (P)&info) return 1;
+    P reported_low = 0, reported_top = 0;
+    GetCurrentThreadStackLimits(&reported_low, &reported_top);
+    if (reported_low != low || reported_top != top) return 17;
     // The requested 0x30001 reservation rounds up to 64 KiB granularity.
     // Dropping the reservation flag would instead allocate a 1 MiB stack.
     if (parent && top - low != 0x40000) return 9;

@@ -4,6 +4,19 @@
 
 DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
 
+// NT_TIB starts with ExceptionList, StackBase, StackLimit. Read the
+// calling thread's actual bounds, including non-default worker stacks.
+void WIN(GetCurrentThreadStackLimits, 8) GetCurrentThreadStackLimits(uintptr_t *low, uintptr_t *high) {
+    uintptr_t limit, base;
+#ifdef _WIN64
+    __asm__ volatile ("movq %%gs:16, %0; movq %%gs:8, %1" : "=r"(limit), "=r"(base));
+#else
+    __asm__ volatile ("movl %%fs:8, %0; movl %%fs:4, %1" : "=r"(limit), "=r"(base));
+#endif
+    *low = limit;
+    *high = base;
+}
+
 // Both ABIs have fixed committed stacks and no separate overflow recovery
 // reserve. Reporting an increase would promise unavailable dispatch space.
 int WIN(SetThreadStackGuarantee, 4) SetThreadStackGuarantee(u32 *bytes) {
