@@ -21,6 +21,7 @@ OS Handle GetProcessHeap(void);
 OS void *HeapAlloc(Handle, unsigned, size_t);
 OS int HeapFree(Handle, unsigned, void *);
 OS unsigned GetLastError(void);
+OS unsigned ExpandEnvironmentStringsW(const Unit *, Unit *, unsigned);
 OS unsigned GetCurrentProcessId(void);
 OS unsigned GetFileAttributesW(const Unit *);
 OS int GetFileAttributesExW(const Unit *, unsigned, void *);
@@ -740,14 +741,28 @@ static int value_filter(unsigned kind, unsigned flags) {
     unsigned mask = kind <= 4 ? 1u << kind : kind == 7 ? 32 : kind == 11 ? 64 : 0;
     if ((flags & 0xffff) && !(flags & mask))
         return 1630;
-    if (kind == 2 && !(flags & 0x10000000))
-        return UNSUPPORTED;
     return 0;
+}
+
+// Use the caller's WXE process environment and return byte lengths, while
+// ExpandEnvironmentStringsW measures UTF-16 units including the terminator.
+static int expand_string(const Unit *text, unsigned count, void *data, unsigned *bytes) {
+    if (count > 4096) // MAX_WXE_STRING in the native API
+        return TOO_LONG;
+    unsigned cap = data ? *bytes / sizeof(Unit) : 0;
+    unsigned units = ExpandEnvironmentStringsW(text, data, cap);
+    if (!units)
+        return CORRUPT;
+    if (units > LIMIT / sizeof(Unit))
+        return TOO_LONG;
+    if (bytes)
+        *bytes = units * sizeof(Unit);
+    return data && units > cap ? MORE : 0;
 }
 
 // RegGetValue repairs absent terminators without changing the stored bytes
 // returned by RegQueryValueEx. Counted REG_MULTI_SZ may contain embedded NULs.
-static int get_string(Handle file, unsigned kind, unsigned size, void *data, unsigned *bytes) {
+static int get_string(Handle file, unsigned kind, unsigned size, int expand, void *data, unsigned *bytes) {
     if (size & 1)
         return CORRUPT;
     Unit local[256];
@@ -764,8 +779,10 @@ static int get_string(Handle file, unsigned kind, unsigned size, void *data, uns
             text[count++] = 0;
         if (kind == 7 && (count < 2 || text[count - 2]))
             text[count++] = 0;
-        unsigned needed = count * sizeof(Unit);
-        if (bytes) {
+        if (expand)
+            err = expand_string(text, count, data, bytes);
+        else if (bytes) {
+            unsigned needed = count * sizeof(Unit);
             if (data && *bytes < needed)
                 err = MORE;
             else if (data)
@@ -838,12 +855,19 @@ static int query_value(Handle h, const Unit *name, unsigned *type, void *data, u
     if (!GetFileSizeEx(file, &len) || len < 4 || len > LIMIT + 4 || !ReadFile(file, &kind, 4, &got, NULL) ||
         got != 4)
         err = CORRUPT;
-    else if (!filtered || !(err = value_filter(kind, flags))) {
+    else {
+        int expand = filtered && kind == 2 && !(flags & 0x10000000); // RRF_NOEXPAND
+        if (expand)
+            kind = 1; // REG_EXPAND_SZ becomes REG_SZ
+        if (filtered && (err = value_filter(kind, flags))) {
+            CloseHandle(file);
+            return err;
+        }
         unsigned n = (unsigned)len - 4, cap = data ? *bytes : 0;
         if (type)
             *type = kind;
         if (filtered && (kind == 1 || kind == 2 || kind == 7))
-            err = get_string(file, kind, n, data, bytes);
+            err = get_string(file, kind, n, expand, data, bytes);
         else {
             if (bytes)
                 *bytes = n;

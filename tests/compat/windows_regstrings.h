@@ -24,7 +24,20 @@ static int test_registry_strings(void) {
     text[0] = text[1] = 9;
     if (RegSetValueExW(key, L"List", 0, 7, NULL, 0) ||
         RegGetValueW(key, NULL, L"List", 32, &type, text, &bytes) ||
-        bytes != 4 || text[0] || text[1] || RegCloseKey(key))
+        bytes != 4 || text[0] || text[1])
         return 185;
+    uint16_t path[16];
+    bytes = sizeof(path);
+    if (RegSetValueExW(key, L"Path", 0, 2, L"%SystemRoot%", 24) ||
+        RegGetValueW(key, NULL, L"Path", 0x10000004, &type, path, &bytes) ||
+        type != 2 || bytes != 26 || path[0] != '%' || path[11] != '%' || path[12])
+        return 186;
+    bytes = 0;
+    if (RegGetValueW(key, NULL, L"Path", 2, &type, NULL, &bytes) ||
+        type != 1 || bytes != 22 ||
+        RegGetValueW(key, NULL, L"Path", 0, &type, path, &bytes) ||
+        type != 1 || bytes != 22 || path[0] != 'C' || path[3] != 'W' || path[9] != 's' || path[10] ||
+        RegCloseKey(key))
+        return 187;
     return 0;
 }
