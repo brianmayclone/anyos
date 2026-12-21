@@ -5,8 +5,28 @@ use anyos_std::crypto::Md5;
 
 pub fn verify(
     size: usize,
-    mut read: impl FnMut(usize, &mut [u8]) -> Option<()>,
+    read: impl FnMut(usize, &mut [u8]) -> Option<()>,
 ) -> Option<(usize, usize, usize)> {
+    let payload = stage(size, read, usize::MAX, |_| Some(()))?;
+    Some((payload.files.len(), payload.bytes, payload.hashes))
+}
+
+pub struct Payload {
+    // File table primary keys, never destination paths.
+    pub files: BTreeMap<alloc::string::String, core::ops::Range<usize>>,
+    pub bytes: usize,
+    pub hashes: usize,
+}
+
+/// Append untrusted chunks to a private, initially empty scratch stream.
+/// Only a fully validated cabinet yields a file index. Discard the scratch
+/// stream on failure, including a failed flush or close by the caller.
+pub fn stage(
+    size: usize,
+    mut read: impl FnMut(usize, &mut [u8]) -> Option<()>,
+    budget: usize,
+    mut append: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<Payload> {
     let db = compound::decode_metadata(size, &mut read)?;
     let pool = strings(&db)?;
     let media = db.get("!Media")?;
@@ -66,12 +86,14 @@ pub fn verify(
             return None;
         }
         total = total.checked_add(n)?;
-        entries.push((folder, offset, n, hashes.remove(key)));
+        entries.push((folder, offset, n, hashes.remove(key), key));
         rest = &rest[end + 1..];
     }
-    if !rest.is_empty() || !sizes.is_empty() || !hashes.is_empty() {
+    if total > budget || !rest.is_empty() || !sizes.is_empty() || !hashes.is_empty() {
         return None;
     }
+    let mut index = BTreeMap::new();
+    let mut cursor = 0usize;
     entries.sort_unstable();
     let mut entries = entries.into_iter().peekable();
     let mut packet = vec![0; 65535 + 8];
@@ -92,7 +114,7 @@ pub fn verify(
         history.clear();
         let mut available = 0;
         while entries.peek().is_some_and(|e| e.0 == folder) {
-            let (_, start, n, expected) = entries.next()?;
+            let (_, start, n, expected, key) = entries.next()?;
             if offset != start {
                 return None;
             }
@@ -148,17 +170,25 @@ pub fn verify(
                 if expected.is_some() {
                     md5.update(&history[at..at + take]);
                 }
+                append(&history[at..at + take])?;
                 left -= take;
                 available -= take;
             }
             if expected.is_some_and(|hash| !super::matches_file_hash(n, md5.finish(), hash)) {
                 return None;
             }
+            index.insert(key.into(), cursor..cursor + n);
+            cursor += n;
             offset += n;
         }
         if available != 0 || frame != blocks {
             return None;
         }
     }
-    (pos == cab.len && entries.next().is_none()).then_some((rows, total, checked))
+    (pos == cab.len && entries.next().is_none() && cursor == total && index.len() == rows)
+        .then_some(Payload {
+            files: index,
+            bytes: total,
+            hashes: checked,
+        })
 }

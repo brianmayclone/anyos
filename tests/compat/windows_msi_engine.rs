@@ -346,3 +346,48 @@ fn checked_payload_rejects_late_failure() {
         assert_eq!(result, None, "I/O failure = {io_error}");
     }
 }
+
+#[test]
+#[ignore = "WXE_STREAM_MSI with a nonempty stored or MSZIP cabinet"]
+fn stage_payload_to_private_scratch() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut file = std::fs::File::open(std::env::var("WXE_STREAM_MSI").unwrap()).unwrap();
+    let size = file.metadata().unwrap().len() as usize;
+    let mut read = |at: usize, buf: &mut [u8]| {
+        file.seek(SeekFrom::Start(at as u64)).ok()?;
+        file.read_exact(buf).ok()
+    };
+    let path = std::env::temp_dir().join(format!("wxe-stage-{}", std::process::id()));
+    let mut spool = std::fs::File::create_new(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let payload = msi::stream::stage(size, &mut read, usize::MAX, |bytes| {
+        assert!(!bytes.is_empty() && bytes.len() <= 32768);
+        spool.write_all(bytes).ok()
+    }).unwrap();
+    spool.flush().unwrap();
+    assert_eq!(spool.metadata().unwrap().len(), payload.bytes as u64);
+    let mut ranges: Vec<_> = payload.files.values().map(|r| (r.start, r.end)).collect();
+    ranges.sort_unstable();
+    let mut offset = 0;
+    for (start, end) in ranges {
+        assert_eq!(start, offset);
+        offset = end;
+    }
+    assert_eq!(offset, payload.bytes);
+    println!("{} staged files, {} bytes", payload.files.len(), offset);
+    if let Ok(reference) = std::env::var("WXE_STREAM_REFERENCE") {
+        let key = std::env::var("WXE_STREAM_KEY").unwrap();
+        let range = &payload.files[&key];
+        spool.seek(SeekFrom::Start(range.start as u64)).unwrap();
+        let mut actual = vec![0; range.len()];
+        spool.read_exact(&mut actual).unwrap();
+        assert!(actual == std::fs::read(reference).unwrap());
+    }
+    assert!(msi::stream::stage(size, &mut read, offset - 1, |_| panic!("over budget")).is_none());
+    let mut written = 0;
+    assert!(msi::stream::stage(size, read, offset, |bytes| {
+        written += bytes.len();
+        (written < offset).then_some(())
+    }).is_none());
+    assert_eq!(written, offset);
+}
