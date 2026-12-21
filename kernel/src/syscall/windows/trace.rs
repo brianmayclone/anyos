@@ -1,5 +1,5 @@
 //! Repetitive WXE diagnostics. Counts are one-based, scoped to a service
-//! (or polling operation) and to the PE process for resolved stub indices.
+//! (or polling operation) and to the PE process for unresolved stub indices.
 use core::sync::atomic::{AtomicU32, Ordering};
 
 pub(super) const SLOTS: usize = 256;
@@ -50,8 +50,8 @@ mod tests {
     fn first_calls_and_totals_survive_sampling() {
         let a = AtomicU32::new(0);
         let b = AtomicU32::new(0);
-        let emitted: Vec<_> = (0..10000).filter_map(|_| sample(&a, 4096)).collect();
-        assert_eq!(emitted, [1, 2, 3, 4, 4096, 8192]);
+        let emitted = (0..10000).filter_map(|_| sample(&a, 4096));
+        assert!(emitted.eq([1, 2, 3, 4, 4096, 8192]));
         assert_eq!(sample(&b, 4096), Some(1));
     }
 }

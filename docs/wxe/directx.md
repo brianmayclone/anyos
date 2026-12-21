@@ -160,3 +160,44 @@ The probe copies a cleared render target to staging memory, maps every
 row using the returned pitch, and releases the context, device, adapter
 and factory. Expect exit 0. This verifies the optional Vulkan-backed
 provider independently of WXE's built-in offscreen D3D11 renderer.
+
+### AirSim Blocks on Win64 (#1990)
+
+[AirSim v1.8.1 for Windows](https://github.com/microsoft/AirSim/releases)
+rendered the Blocks scene and responded to throttle and steering in a private
+four-vCPU KVM guest. Unreal Engine 4 selected `Virtio-GPU Venus (NVIDIA
+GeForce RTX 5090)` at D3D11 feature level 11_0. DXVK translated D3D11
+to Vulkan via Mesa Venus (`blob=on,hostmem=2G,venus=on`). Window presentation
+still copies pixels through WXE GDI from a renderer thread.
+
+For this test, place the optional Win64 libraries beside
+`Blocks/Binaries/Win64/Blocks.exe` under the extracted WindowsNoEditor directory.
+The run used DXVK 2.7.1 (`d3d11.dll`, `dxgi.dll`), `vulkan-1.dll`,
+`libvulkan_virtio.dll`, `venus.json` and the Visual C++ runtimes
+`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`. Supply these
+separately. Set `WXE_D3D11_PROVIDER=application` in the child environment, point `VK_DRIVER_FILES`
+at the absolute Windows path of `venus.json`, and set `DXVK_LOG_LEVEL=warn`
+and `DXVK_HUD=fps,frametimes`. Use the executable directory as the working
+directory and choose the car when prompted.
+
+```text
+Blocks.exe -windowed -ResX=854 -ResY=480 -NoSplash -nosound -csvCaptureFrames=1500 -ExecCmds="stat fps" -stdout -FullStdOutLogOutput
+```
+
+The scene render target was 848×452. Run the [frame counter](../../tests/compat/airsim_frames.py)
+on the CSV under `Blocks/Saved/Profiling/CSV` to skip the first 500 frames.
+
+```sh
+python3 tests/compat/airsim_frames.py "$capture" --warmup 500
+```
+
+| Verbose serial diagnostics | 1,000 frames | Engine FPS | Median frame | p95 frame |
+|---|---:|---:|---:|---:|
+| Previous logging | 20.513 s | 48.75 | 20.28 ms | 24.97 ms |
+| Repetitive calls sampled by type | 10.996 s | 90.94 | 10.47 ms | 14.96 ms |
+
+Each row represents one complete warm sample during a short drive. An earlier
+control run stalled and ended before Unreal flushed its CSV. The comparison
+measures logging overhead in this VM. It does not predict gains with verbose
+logging off. Physical display refresh, fullscreen, bare-metal performance
+and audio remain unverified. The default audio path requested XAudio 2.7.
