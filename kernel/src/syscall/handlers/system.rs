@@ -278,9 +278,27 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             count as u32
         }
         #[cfg(target_arch = "x86_64")]
+        20 => {
+            // Cached USB inventory revision. Reserve MAX for denied/old kernels.
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            (crate::drivers::hotplug::next_sequence() % u32::MAX as u64) as u32
+        }
+        #[cfg(target_arch = "x86_64")]
         13 => {
             if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
                 return u32::MAX;
+            }
+            // Preserve the allocation-free fast path for normal requests.
+            if buf_size > 64 * 32 {
+                let capacity = (256 * 32).min(buf_size as usize);
+                let mut rows = alloc::vec![0; capacity];
+                let n = crate::drivers::usb::interface_inventory(&mut rows, false);
+                if n > 0 && !copy_to_user_bytes(buf_ptr, &rows[..n * 32], capacity) {
+                    return u32::MAX;
+                }
+                return n as u32;
             }
             let mut rows = [0; 64 * 32];
             let capacity = rows.len().min(buf_size as usize);

@@ -137,6 +137,20 @@ on older kernels. The inventory excludes serial numbers, PCI BARs, DMA
 addresses and TPM control area addresses. See the
 [typed accessors](../libs/stdlib/src/sys.rs).
 
+### USB arrival notifications
+
+Connect a USB peripheral after login. The desktop waits for two consistent
+samples about a second apart. A dock with several newly bound peripherals
+produces one banner. Composite devices count once. The initial inventory,
+hubs alone and interfaces without a successful driver binding stay silent.
+A network adapter banner confirms attachment only. Check network settings
+for a working connection.
+
+The desktop reads the cached interface list on USB inventory changes.
+If the list fills the 256-interface limit, notifications pause until a
+complete snapshot can be taken. Very brief disconnections between samples
+may be invisible when the same USB address is reused.
+
 ### USB-C connectors on x86-64
 
 Search for `USB-C` in Device Manager. A connector reports its panel, host

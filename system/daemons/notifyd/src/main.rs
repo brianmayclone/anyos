@@ -20,6 +20,7 @@ mod framebuffer;
 #[path = "../../../compositor/shared/src/panel.rs"]
 mod panel;
 mod render;
+mod usb;
 
 use framebuffer::Framebuffer;
 use render::{BANNER_H, BANNER_W, MARGIN_RIGHT, MARGIN_TOP, MAX_VISIBLE, STACK_GAP};
@@ -279,7 +280,37 @@ fn main() {
     println!("notifyd: ready (screen {}x{})", screen_width, screen_height);
     // Wait on the notification subscription itself. The UI loop only
     // receives window replies and cannot wake on another app's request.
+    anyos_std::i18n::init();
+    let mut usb = usb::Monitor::default();
+    let mut last_scan = None;
+    let mut revision = None;
+    let interval = anyos_std::sys::tick_hz().max(1);
     loop {
+        let now = anyos_std::sys::uptime();
+        if last_scan.map_or(true, |last| now.wrapping_sub(last) >= interval) {
+            last_scan = Some(now);
+            // On older kernels poll the small inventory directly. Otherwise
+            // read it only after a change and once more to settle the group.
+            let seq = anyos_std::sys::sysinfo(20, &mut []);
+            if seq == u32::MAX || revision != Some(seq) || usb.pending() {
+                revision = Some(seq);
+                let mut rows = [0; 64 * 32];
+                let count = anyos_std::sys::sysinfo(13, &mut rows) as usize;
+                let de = anyos_std::i18n::lang().starts_with("de");
+                let text = if count == 64 && seq != u32::MAX {
+                    let mut large = alloc::vec![0; 256 * 32];
+                    let count = anyos_std::sys::sysinfo(13, &mut large) as usize;
+                    usb.sample(&large, count, de)
+                } else {
+                    usb.sample(&rows, count, de)
+                };
+                if let Some(text) = text {
+                    let mut title = [0; 64];
+                    title[..text.len()].copy_from_slice(text.as_bytes());
+                    enqueue(anyos_std::process::getpid(), 4000, title, text.len(), [0; 128], 0, None);
+                }
+            }
+        }
         tick();
         if !anyui::run_once() {
             break;
@@ -431,6 +462,11 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32, reply
         return;
     }
 
+    enqueue(sender_tid, timeout_ms, title, tlen, msg, mlen, icon);
+}
+
+fn enqueue(sender_tid: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
+           msg: [u8; 128], mlen: usize, icon: Option<[u32; 256]>) {
     let a = app();
     let id = a.next_id;
     a.next_id = a.next_id.wrapping_add(1);
