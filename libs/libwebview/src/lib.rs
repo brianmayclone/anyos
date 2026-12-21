@@ -7893,7 +7893,7 @@ fn default_stylesheet() -> css::Stylesheet {
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title { display: none; }
 html, body { display: block; }
-body { margin: 8px; font-size: 16px; }
+body { margin: 8px; }
 h1 { font-size: 32px; font-weight: bold; margin: 21px 0; }
 h2 { font-size: 24px; font-weight: bold; margin: 19px 0; }
 h3 { font-size: 19px; font-weight: bold; margin: 18px 0; }

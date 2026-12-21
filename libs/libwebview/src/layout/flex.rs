@@ -891,8 +891,9 @@ pub fn layout_flex(
     let single_line = lines.len() == 1 && wrap == FlexWrap::Nowrap;
     let definite_cross: Option<i32> = if is_row {
         // For row flex, cross axis is vertical. Use the resolved definite container height.
-        definite_container_height
-            .map(|h| h - parent.padding.top - parent.padding.bottom - 2 * bw)
+        // The layout hint already excludes padding and borders.
+        container_height_hint.or_else(|| definite_container_height
+            .map(|h| h - parent.padding.top - parent.padding.bottom - 2 * bw))
             .filter(|&h| h > 0)
     } else {
         Some(available_width - parent.padding.left - parent.padding.right - 2 * bw)
@@ -1132,9 +1133,10 @@ pub fn layout_flex(
                 is_row && single_line && st.height.is_none()
                     && st.height_pct.is_none() && st.height_calc.is_none()
                     && matches!(resolve_align(align, st), AlignItems::Stretch)
-                    && dom.get(items[i].node_id).children.iter().any(|&child| {
-                        styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
-                    })
+                    && (dom.tag(items[i].node_id) == Some(Tag::Button)
+                        || dom.get(items[i].node_id).children.iter().any(|&child| {
+                            styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
+                        }))
             });
             let mut child_box = if let Some(height) = stretch_height {
                 let outer = (height - st.margin_top - st.margin_bottom).max(0);

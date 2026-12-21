@@ -1977,3 +1977,46 @@ fn closing_an_overlay_does_not_transfer_its_click_to_a_link() {
     assert_eq!(view.link_url_for_node(target), None);
     assert_eq!(view.hit_test_link_viewport(12, 8, 0), Some("/detail"));
 }
+
+#[test]
+fn block_buttons_center_icons_unless_author_alignment_overrides() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        button { display:block; width:64px; height:40px; padding:0; border:1px solid; text-align:center }
+        span { display:inline-flex; width:24px; height:24px; vertical-align:middle }
+        #start { align-content:start }
+    </style>
+    <button><span id="icon"></span></button>
+    <button id="start"><span id="second"></span></button>"#);
+    assert_eq!(rect(&view, "icon"), (20, 8, 24, 24));
+    assert_eq!(rect(&view, "second"), (20, 41, 24, 24));
+}
+
+#[test]
+fn body_inherits_root_font_size_until_author_override() {
+    for (style, expected) in [("", 16), ("html{font-size:10px}", 10),
+                              ("html{font-size:10px}body{font-size:14px}", 14)] {
+        let mut view = WebView::new_headless(900, 547);
+        view.set_html_no_js(&alloc::format!(
+            "<!doctype html><style>{style}</style><body><header><span id='code'>DE</span></header></body>"
+        ));
+        let dom = view.dom().unwrap();
+        let code = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("code")).unwrap();
+        assert_eq!(view.resolved_style_ref(code).unwrap().font_size, expected, "{style}");
+    }
+}
+
+#[test]
+fn stretched_toolbar_buttons_center_the_icon_in_the_final_height() {
+    let mut view = WebView::new_headless(900, 547);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        div { display:flex; height:40px }
+        button { width:64px; padding:0; border:1px solid; text-align:center }
+        span { display:inline-flex; width:24px; height:24px; vertical-align:middle }
+    </style>
+    <div><button id="button"><span id="icon"></span></button></div>"#);
+    assert_eq!(rect(&view, "button"), (0, 0, 64, 40));
+    assert_eq!(rect(&view, "icon"), (20, 8, 24, 24));
+}

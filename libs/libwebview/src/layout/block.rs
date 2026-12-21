@@ -1443,7 +1443,9 @@ pub(super) fn build_block_internal(
         }
     }
 
-    if !style.align_content_is_normal
+    // A block button centers its in-flow contents in the available
+    // height by default. Explicit alignment and flex/grid rules still win.
+    if (!style.align_content_is_normal || tag == Some(Tag::Button))
         && !matches!(
             style.display,
             Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
@@ -1643,35 +1645,22 @@ fn append_out_of_flow_children(
 }
 
 fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical_border: i32) {
-    let flow_indices: Vec<usize> = bx
-        .children
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, child)| (!child.is_out_of_flow).then_some(idx))
-        .collect();
-    if flow_indices.is_empty() {
+    let mut group_top = i32::MAX;
+    let mut group_bottom = i32::MIN;
+    for child in bx.children.iter().filter(|child| !child.is_out_of_flow) {
+        group_top = group_top.min(child.y - child.margin.top);
+        group_bottom = group_bottom.max(child.y + child.height + child.margin.bottom);
+    }
+    if group_top == i32::MAX {
         return;
     }
-
-    let group_top = flow_indices
-        .iter()
-        .map(|&idx| bx.children[idx].y - bx.children[idx].margin.top)
-        .min()
-        .unwrap_or(0);
-    let group_bottom = flow_indices
-        .iter()
-        .map(|&idx| {
-            let child = &bx.children[idx];
-            child.y + child.height + child.margin.bottom
-        })
-        .max()
-        .unwrap_or(group_top);
     let group_h = (group_bottom - group_top).max(0);
     let content_top = bx.border_width + bx.padding.top;
     let content_h = (bx.height - bx.padding.top - bx.padding.bottom - vertical_border).max(0);
     let free = content_h - group_h;
     let unsafe_align = !matches!(style.overflow_y, OverflowVal::Visible);
     let offset = match style.align_content {
+        _ if style.align_content_is_normal => free.max(0) / 2,
         AlignContent::FlexEnd => {
             if unsafe_align {
                 free
