@@ -34,6 +34,12 @@ static void classic_controls(H parent, H module) {
         !InitCommonControlsEx(legacy)) ExitProcess(12);
     const uint16_t *names[] = {L"SysHeader32", L"SysTreeView32", L"msctls_trackbar32",
                                L"msctls_updown32", L"msctls_hotkey32", L"SysAnimate32"};
+    H combo = CreateWindowExW(0,L"ComboBox",0,0x50000003,0,30,120,200,parent,91,module,0);
+    if (!combo || SendMessageW(combo,0x143,0,(H)L"One") != 0 ||
+        SendMessageW(combo,0x14a,0,(H)L"Two") != 0 ||
+        SendMessageW(combo,0x146,0,0) != 2 || SendMessageW(combo,0x14e,1,0) != 1 ||
+        SendMessageW(combo,0x147,0,0) != 1 || SendMessageW(combo,0x14b,0,0) ||
+        SendMessageW(combo,0x146,0,0) || !DestroyWindow(combo)) ExitProcess(47);
     for (U i = 0; i < 6; i++) {
         H h = CreateWindowExW(0,names[i],0,0x50000000,0,30,120,40,parent,80+i,module,0);
         if (!h) ExitProcess(20+i);

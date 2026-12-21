@@ -621,7 +621,10 @@ impl Controls {
                 }
                 COMBO => {
                     let list = ui::ComboBox::new();
-                    list.set_editable(true);
+                    list.set_editable((a >> 16) & 3 != 3); // CBS_DROPDOWNLIST
+                    list.on_selection_changed(move |_| {
+                        surface.push(WM_COMMAND, (1 << 16) | (b & 0xffff), hwnd); // CBN_SELCHANGE
+                    });
                     combo = Some(list);
                     *list
                 }
@@ -639,7 +642,12 @@ impl Controls {
                     }
                     area.set_text(text);
                     let dirty = modified.clone();
-                    area.on_text_changed(move |_| dirty.set(true));
+                    area.on_text_changed(move |_| {
+                        dirty.set(true);
+                        if kind == EDIT {
+                            surface.push(WM_COMMAND, (0x300 << 16) | (b & 0xffff), hwnd); // EN_CHANGE
+                        }
+                    });
                     edit = Some(area);
                     *area
                 }
@@ -1240,6 +1248,13 @@ impl Controls {
             }
             SEND_W if child.combo.is_some() => match a {
                 0x406 | 0x407 => return Some(child.hwnd),
+                0x146 => return Some(child.items.len() as u32),
+                0x147 => return Some(child.combo?.selected_index().unwrap_or(u32::MAX)),
+                0x14e => {
+                    let selection = ((b as usize) < child.items.len()).then_some(b);
+                    child.combo?.set_selected_index(selection);
+                    return Some(selection.unwrap_or(u32::MAX));
+                }
                 0x14b => {
                     child.items.clear();
                     child.combo?.set_items("");

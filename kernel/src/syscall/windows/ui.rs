@@ -1065,6 +1065,14 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 _ => None,
             },
+            0x143 | 0x14a if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
+                let index = if a == 0x143 { u32::MAX } else { b as u32 };
+                send(COMBO_INSERT, &[index, 0, 0], &read_control_text(c, nr == SEND_W)?)
+                    .map(|v| v as i32 as i64 as u64)
+            }
+            0x146 | 0x147 | 0x14e if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
+                send(SEND_W, &[a as u32, b as u32], "").map(|v| v as i32 as i64 as u64)
+            }
             0x158 => send(
                 COMBO_FIND,
                 &[b as u32],
