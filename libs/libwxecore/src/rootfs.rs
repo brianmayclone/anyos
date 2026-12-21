@@ -3162,6 +3162,7 @@ user32.dll!ReleaseCapture=forward:wxegdi.dll!ReleaseCapture
 user32.dll!GetCurrentInputMessageSource=forward:wxegdi.dll!GetCurrentInputMessageSource
 user32.dll!GetQueueStatus=forward:wxegdi.dll!GetQueueStatus
 user32.dll!GetInputState=forward:wxegdi.dll!GetInputState
+user32.dll!GetMessagePos=forward:wxegdi.dll!GetMessagePos
 user32.dll!GetMessageTime=forward:wxegdi.dll!GetMessageTime
 user32.dll!GetMessageW=forward:wxegdi.dll!GetMessageW
 user32.dll!PeekMessageA=forward:wxegdi.dll!PeekMessageA

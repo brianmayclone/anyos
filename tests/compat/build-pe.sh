@@ -247,6 +247,7 @@ cat >> "$tmp/user32.def" <<'DEF'
  RegisterRawInputDevices
  GetRegisteredRawInputDevices
  GetRawInputData
+ GetMessagePos
  ToUnicodeEx
  ToUnicode
  DefWindowProcW

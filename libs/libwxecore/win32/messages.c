@@ -24,9 +24,9 @@ typedef struct {
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
 static u32 last_message_time[THREADS], last_device[THREADS];
-#ifdef _M_IX86
-static u32 last_position[THREADS];
-#else
+static u32 last_position[THREADS], native_position[THREADS];
+static unsigned queue_slot(u32 tid);
+#ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
 #endif
 // The input association is symmetric. Keep the edges, not just the
@@ -155,9 +155,8 @@ static int ensure_queue(void) {
     if (free_slot >= 0) {
         threads[free_slot] = tid;
         last_message_time[free_slot] = last_device[free_slot] = 0;
-#ifdef _M_IX86
-        last_position[free_slot] = 0;
-#else
+        last_position[free_slot] = native_position[free_slot] = 0;
+#ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
 #endif
     }
@@ -253,17 +252,6 @@ u32 WIN(CallWindowProcA, 20) CallWindowProcA(WindowProc32 proc, u32 h, u32 m, u3
     return CallWindowProcW(proc, h, m, w, l);
 }
 
-u32 WIN(GetMessagePos, 0) GetMessagePos(void) {
-    u32 tid = me(), point = 0;
-    enter();
-    for (int i = 0; i < THREADS; ++i)
-        if (threads[i] == tid) {
-            point = last_position[i];
-            break;
-        }
-    leave();
-    return point;
-}
 #else
 static u32 raw_owner(uintptr_t h);
 static void release_children(uintptr_t h);
@@ -275,7 +263,6 @@ static void free_properties(struct WindowProperty *list);
 #include "raw_input.h"
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
-static unsigned queue_slot(u32 tid);
 #include "message_hooks64.h"
 #include "window64.h"
 #include "dialog64.h"
@@ -1402,6 +1389,16 @@ static int poll_native(uintptr_t painting) {
         wxe_link_click((uintptr_t)event[0], (uintptr_t)event[3], (u32)event[2]);
         return POLL_STAGED;
     }
+    // Mouse lParam is client relative, but MSG.pt and GetMessagePos use
+    // screen coordinates. Convert before taking the queue lock.
+    int point[2] = {0, 0};
+    int mouse = status == 1 && event[1] >= 0x200 && event[1] <= 0x20e;
+    if (mouse) {
+        point[0] = (int16_t)event[3];
+        point[1] = (int16_t)(event[3] >> 16);
+        if (event[1] != 0x20a && event[1] != 0x20e)
+            mouse = ClientToScreen(event[0], point);
+    }
     enter();
     --reserved;
     if (status < 0 || status == 2) {
@@ -1436,6 +1433,16 @@ static int poll_native(uintptr_t painting) {
         leave();
         return POLL_PAINT;
     }
+    unsigned slot = queue_slot(me());
+    if (slot < THREADS) {
+        if (mouse)
+            native_position[slot] = (u16)point[0] | ((u32)point[1] << 16);
+        else {
+            point[0] = (int16_t)native_position[slot];
+            point[1] = (int16_t)(native_position[slot] >> 16);
+        }
+    }
+    u32 start = count;
     raw_event(event[0], msg, event[2], event[3]);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
@@ -1446,6 +1453,11 @@ static int poll_native(uintptr_t painting) {
     queue[count++] = (Message){.tid = me(), .category = category,
                                .data = {.h = event[0], .msg = msg, .w = event[2], .l = event[3],
                                         .ticks = GetTickCount()}};
+    // WM_INPUT and the matching legacy event describe the same sample.
+    for (u32 i = start; i < count; ++i) {
+        queue[i].data.x = point[0];
+        queue[i].data.y = point[1];
+    }
     leave();
     return msg == 0x12 ? POLL_IDLE : POLL_STAGED;
 }
@@ -1661,6 +1673,17 @@ int WIN(RedrawWindow, 16) RedrawWindow(u32 h, const int *rect, u32 region, u32 f
 
 #endif
 
+u32 WIN(GetMessagePos, 0) GetMessagePos(void) {
+    u32 tid = me(), point = 0;
+    enter();
+    for (int i = 0; i < THREADS; ++i)
+        if (threads[i] == tid) {
+            point = last_position[i];
+            break;
+        }
+    leave();
+    return point;
+}
 // Queue inspection and sent messages do not advance the last removal time.
 int WIN(GetMessageTime, 0) GetMessageTime(void) {
     u32 tid = me(), ticks = 0;
@@ -1777,9 +1800,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             for (int j = 0; j < THREADS; ++j)
                 if (threads[j] == tid) {
                     last_message_time[j] = out->ticks;
-#ifdef _M_IX86
                     last_position[j] = (u16)out->x | ((u32)out->y << 16);
-#endif
                     // Posted messages, including posted key codes, are
                     // not evidence of an input device.
                     last_device[j] = m->category == 1 ? 1 :

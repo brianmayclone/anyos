@@ -246,6 +246,7 @@ static int test_keyboard_text(void) {
     return ToUnicodeEx('Q', 16, keys, out, 1, 0, 0x04070407) == 1 &&
            out[0] == '@' && out[1] == 0xaaaau;
 }
+IMPORT unsigned GetMessagePos(void);
 int test_raw_window(void) {
     if (!test_keyboard_text()) return 75;
     static const uintptr_t wc[10] = {80, (uintptr_t)window_proc, 0, 0, 0, 0, 0, 0, (uintptr_t)L"WXE64Raw", 0};
@@ -260,7 +261,8 @@ int test_raw_window(void) {
         ProbeMessage msg;
         if (PeekMessageW(&msg, 0, 0, 0, 1)) {
             if (msg.message == 0xff) {
-                if (msg.h != h || !raw_message_test(h, msg.l))
+                if (GetMessagePos() != ((uint16_t)msg.x | ((unsigned)msg.y << 16)) ||
+                    (!msg.x && !msg.y) || msg.h != h || !raw_message_test(h, msg.l))
                     return 72;
             } else {
                 DispatchMessageW(&msg);
