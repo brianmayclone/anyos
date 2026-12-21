@@ -1241,3 +1241,63 @@ fn gfx11_mes_matches_scheduler_abi_and_versioned_counter_address() {
         assert_eq!(&remove.words[..5], &[0x40031, 128, 4096, 4, 0]);
     }
 }
+
+#[test]
+#[ignore = "reads local uncompressed GC11 scheduler and compute firmware"]
+fn gfx11_queue_firmware_matches_each_gc_and_pipe() {
+    use amd::compute::gfx11::firmware::select;
+    let base = std::env::var_os("ANYOS_AMD_FIRMWARE").unwrap();
+    let mut verified = 0;
+    for (pci, version) in [
+        (0x744c, (11, 0, 0)),
+        (0x15bf, (11, 0, 1)),
+        (0x7480, (11, 0, 2)),
+        (0x747e, (11, 0, 3)),
+        (0x15c8, (11, 0, 4)),
+        (0x150e, (11, 5, 0)),
+        (0x1586, (11, 5, 1)),
+        (0x1114, (11, 5, 2)),
+    ] {
+        let adapter = native::Adapter {
+            pci_id: pci << 16 | 0x1002,
+            location: 0x80,
+        };
+        let chip = Inventory::parse(
+            adapter,
+            &ip_table([version, (13, 0, 0), (3, 0, 0)], true, |_| {}),
+        )
+        .unwrap();
+        let set = select(chip).unwrap();
+        for (index, file) in set.files.iter().enumerate() {
+            let name = format!(
+                "gc_11_{}_{}_{}.bin",
+                version.1,
+                version.2,
+                ["mec", "mes_2", "mes1"][index]
+            );
+            assert!(file.path.ends_with(&name));
+            let mut blob = std::fs::read(std::path::Path::new(&base).join(name)).unwrap();
+            let parts = set
+                .parse(index, &blob, digest::sha256_hex)
+                .expect(file.path);
+            assert_eq!(
+                parts.instructions.len() + parts.extra.len() + 256,
+                blob.len()
+            );
+            if index > 0 {
+                assert_eq!(parts.extra.len(), 0x20000);
+            }
+            if index == 0 && (version.1 == 5 || matches!(version.2, 1 | 4)) {
+                assert_eq!(parts.extra.len(), 224 * 4);
+            }
+            assert!(set
+                .parse((index + 1) % 3, &blob, digest::sha256_hex)
+                .is_none());
+            assert!(set.parse(index, &blob[1..], digest::sha256_hex).is_none());
+            blob[256] ^= 1;
+            assert!(set.parse(index, &blob, digest::sha256_hex).is_none());
+            verified += 1;
+        }
+    }
+    assert_eq!(verified, 24);
+}

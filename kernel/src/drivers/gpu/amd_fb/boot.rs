@@ -726,12 +726,31 @@ fn discover(p: &PciDevice) -> Result<(Registers, u32, Aperture, Vec<u8>), u32> {
     Ok((mp, mib, vram, table))
 }
 
-static INVENTORY: Spinlock<Option<(super::compute::radeon::Inventory, u32)>> = Spinlock::new(None);
+#[derive(Clone, Copy)]
+struct Record {
+    chip: super::compute::radeon::Inventory,
+    mib: u32,
+    queue_files: bool,
+}
+static INVENTORY: Spinlock<Option<Record>> = Spinlock::new(None);
+
+pub(super) fn queue_device(
+    adapter: super::native::Adapter,
+) -> Option<super::compute::radeon::Inventory> {
+    let record = (*INVENTORY.lock())?;
+    if record.chip.adapter() != adapter
+        || (record.chip.graphics().gc.0 == 11 && !record.queue_files)
+    {
+        return None;
+    }
+    Some(record.chip)
+}
 
 pub(crate) fn inventory(
     adapter: super::native::Adapter,
 ) -> Option<(super::compute::radeon::Inventory, u32)> {
-    (*INVENTORY.lock()).filter(|(device, _)| device.adapter() == adapter)
+    let record = (*INVENTORY.lock())?;
+    (record.chip.adapter() == adapter).then_some((record.chip, record.mib))
 }
 
 /// Inspect the private discovery table twice before trusting its contents.
@@ -766,7 +785,11 @@ pub(crate) fn probe_inventory(p: &PciDevice) -> u32 {
     if !matches!(Registers::new(p, 0x3000), Ok(regs) if regs.read(0x1e3) == mib) {
         return FAULT;
     }
-    *INVENTORY.lock() = Some((inventory, mib));
+    let mut record = Record {
+        chip: inventory,
+        mib,
+        queue_files: false,
+    };
     let ip = inventory.graphics();
     crate::serial_println!(
         "AMD: {:04x} GC={:?} MP0={:?} MMHUB={:?} local={} MiB (inventory only)",
@@ -776,7 +799,38 @@ pub(crate) fn probe_inventory(p: &PciDevice) -> u32 {
         ip.mmhub,
         mib
     );
-    CHIP_OK
+    let mut flags = CHIP_OK;
+    if let Some(set) = super::compute::gfx11::firmware::select(inventory) {
+        match check_queue_files(set) {
+            Ok(bytes) => {
+                record.queue_files = true;
+                crate::serial_println!(
+                    "AMD: MEC and both MES files verified, {} payload bytes, DMA unpublished",
+                    bytes
+                );
+            }
+            Err(error) => flags |= error,
+        }
+    }
+    *INVENTORY.lock() = Some(record);
+    flags
+}
+
+// Check one file at a time. Never start the PSP or claim a verified
+// encoder image based on the graphics scheduler's files.
+fn check_queue_files(set: super::compute::gfx11::firmware::Set) -> Result<usize, u32> {
+    let mut total = 0;
+    for (index, file) in set.files.iter().enumerate() {
+        let bytes = read(file.path, file.size)?;
+        let parts = set
+            .parse(index, &bytes, crate::crypto::sha256::sha256_hex)
+            .ok_or_else(|| {
+                crate::serial_println!("AMD: rejected queue firmware {}", file.path);
+                FAULT
+            })?;
+        total += parts.instructions.len() + parts.extra.len();
+    }
+    Ok(total)
 }
 
 fn probe_chip(

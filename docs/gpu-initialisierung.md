@@ -14,7 +14,7 @@ beim nächsten Einschalten die Standardauswahl verwenden.
 |---|---|---|
 | 1 oder 2 | ohne `gpu=` | Firmware-Bildschirm übernehmen, unterstützte PCI-Geräte und lokale Firmware prüfen |
 | 7 | `gpu=stage` | AMD und NVIDIA nacheinander in privatem RAM vorbereiten, Speicher freigeben, keine GPU-Aufträge |
-| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei anderen gelisteten RDNA-GPU-Geräten nur IP-Erkennung |
+| 8 | `gpu=amd` | Granite Ridge, PCI `1002:13c0`. Geräte- und Speicherprüfung, SMU-Abfragen, kontrollierte PSP-Kommandos. Bei weiteren RDNA-Geräten IP-Erkennung und für GC11 zusätzliche Dateiprüfung |
 | 9 | `gpu=nvidia` | GeForce-Chip prüfen und Speicherkapazität auslesen. Nur GB202 `10de:2b85` auf FSP prüfen und GSP-Startdaten vorbereiten |
 
 [![UEFI-Menü mit den drei GPU-Tests](../assets/screenshots/anyos-gpu-boot.png)](../assets/screenshots/anyos-gpu-boot.png)
@@ -115,6 +115,13 @@ Granite Ridge sind nur drei feste Registerseiten freigegeben. Der Treiber
 prüft die Firmwarebereitschaft und liest die Erkennungstabelle zweimal
 über die Indexregister. Er stellt die ursprünglichen Indizes wieder her.
 Die Diagnose schreibt weder in den Grafikspeicher noch in die PSP-Mailbox.
+
+Für GC11 sucht die Diagnose im Verzeichnis `/System/Drivers/amdgpu/`
+nach `gc_11_<Minor>_<Revision>_mec.bin`, `..._mes_2.bin` und `..._mes1.bin`.
+Die Dateien sind optional und werden nicht mitgeliefert. Die
+[Formatprüfung](../tests/graphics/amd.md#prüfung-der-gc11-firmware)
+erfolgt im Arbeitsspeicher. Eine fehlende oder falsche Datei verhindert
+die Vorbereitung der Queue. Die Firmware-Bildausgabe bleibt erhalten.
 
 Die Zeile `AMD: ... GC=... MP0=... MMHUB=... (inventory only)` bestätigt
 die Erkennung. Die PCI-Funktion einschließlich Revision und die Grafik-IP

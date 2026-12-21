@@ -2,6 +2,7 @@
 //! the device manager binds a VM or loads a queue. No register or DMA access.
 use super::{interval, Binding, WORKSPACE_SIZE};
 use alloc::vec::Vec;
+pub(crate) mod firmware;
 pub(crate) mod mes;
 
 /// RS64 ME, PFP and MEC each use the v2.0 GFX firmware envelope. The device
@@ -48,14 +49,7 @@ impl<'a> Rs64<'a> {
         {
             return None;
         }
-        let mut crc = u32::MAX;
-        for &byte in &image[32..] {
-            crc ^= byte as u32;
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
-            }
-        }
-        if !crc != word(7) {
+        if !valid_crc(image, word(7)) {
             return None;
         }
         Some(Self {
@@ -337,4 +331,15 @@ pub(crate) fn prepare_glass(
         dst.copy_from_slice(&word.to_le_bytes());
     }
     Ok((binding, tables.root()))
+}
+
+fn valid_crc(image: &[u8], expected: u32) -> bool {
+    let mut crc = u32::MAX;
+    for &byte in &image[32..] {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc == expected
 }

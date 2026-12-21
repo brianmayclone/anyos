@@ -375,6 +375,25 @@ gesperrt. Die [Zeitscheiben](https://codebrowser.dev/linux/linux/drivers/gpu/drm
 betragen 10 ms für den Prozess und 1 ms für die Queue-Gruppe.
 Die Tests prüfen den Nachrichteninhalt ohne Ringübertragung an ein Gerät.
 
+### Prüfung der GC11-Firmware
+
+Der [Treiber](../../drivers/gpu/amd/gfx11/firmware.rs) ordnet der erkannten
+GC-Version drei getrennte Dateien zu. MEC verwendet auf Navi 31 bis 33
+das [RS64-Format](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdgpu/amdgpu_ucode.h.html).
+Phoenix, Phoenix 2, Strix Point, Strix Halo und Krackan verwenden das
+Format 1 mit einer Sprungtabelle in 32-Bit-Wörtern. Die beiden
+[MES-Pipelines](https://codebrowser.dev/linux/linux/drivers/gpu/drm/amd/amdgpu/amdgpu_mes.c.html)
+verwenden Byte-Offsets und getrennte Instruktions- und Datenbereiche.
+
+Der Test verwendet die unkomprimierten Dateien aus linux-firmware
+`217ca6e4` (Ubuntu `20260319.git217ca6e4.1ubuntu`). Er prüft für acht
+GC-Versionen alle 24 Dateien auf Größe, SHA-256, Header und CRC. Eine
+vertauschte, gekürzte oder veränderte Datei wird verworfen. Bei
+`gc_11_0_2_mes1.bin` fehlt im Summenfeld des Headers ein Umfang von
+512 Byte. Nur für diese konkrete SHA-256-Prüfsumme akzeptiert der Treiber
+diese Abweichung. Die Längen beider Abschnitte müssen weiterhin exakt
+bis zum Dateiende reichen. Die PSP-Authentifizierung bleibt erforderlich.
+
 ## Offline-Tests ohne physische GPU
 
 LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die sechs Binärdateien.
@@ -402,14 +421,20 @@ Binärdateien. Es wird keine Firmware in das anyOS-Abbild kopiert.
 export ANYOS_AMD_FIRMWARE="$d"
 export ANYOS_AMD_MEC="$d/gc_10_3_6_mec.bin"
 zstd -qd -c /lib/firmware/amdgpu/gc_10_3_6_mec.bin.zst >"$ANYOS_AMD_MEC"
-for fw in mec me pfp; do
+for gc in 0_0 0_1 0_2 0_3 0_4 5_0 5_1 5_2; do
+    for fw in mec mes_2 mes1; do
+        name="gc_11_${gc}_${fw}.bin"
+        zstd -qd -c "$(realpath "/lib/firmware/amdgpu/$name.zst")" >"$d/$name"
+    done
+done
+for fw in me pfp; do
     name="gc_11_0_0_${fw}.bin"
     zstd -qd -c "/lib/firmware/amdgpu/$name.zst" >"$d/$name"
 done
 "$d/amd-isa" --include-ignored --nocapture --test-threads=1
 ```
 
-Alle 31 Tests einschließlich beider Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
+Alle 57 Tests einschließlich der drei Firmwareprüfungen bestanden. Das [Testgerät](amd_aql.rs)
 bildet nur Speicher, Ringkonsument, Doorbell und Signale in Prozessspeicher
 nach. [Remu](https://github.com/Qazalin/remu) führt die echten GFX1100-
 Instruktionen aus dem vom AQL-Paket adressierten Kernel aus. 80 Aufträge

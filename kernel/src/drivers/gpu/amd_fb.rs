@@ -30,7 +30,7 @@ pub(crate) fn attach_compute(
     };
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if adapter.pci_id != 0x13c01002
-        && !inventory(adapter).is_some_and(|(chip, _)| chip.matches(lease.binding()))
+        && !boot::queue_device(adapter).is_some_and(|chip| chip.matches(lease.binding()))
     {
         return false;
     }
@@ -54,7 +54,7 @@ pub(crate) fn prepare_gfx11_glass(
     vmid: u8,
     context: compute::gfx11::mes::Context,
 ) -> Result<compute::gfx11::mes::Queue, compute::glass_queue::Error> {
-    let (device, _) = inventory(resources.adapter).ok_or(compute::glass_queue::Error::Device)?;
+    let device = boot::queue_device(resources.adapter).ok_or(compute::glass_queue::Error::Device)?;
     compute::gfx11::mes::Queue::prepare(arena, device, resources, vmid, context)
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn attach_glass(
     };
     #[cfg(all(target_arch = "x86_64", not(test)))]
     if adapter.pci_id != 0x13c01002
-        && !inventory(adapter).is_some_and(|(chip, _)| chip.matches(lease.binding()))
+        && !boot::queue_device(adapter).is_some_and(|chip| chip.matches(lease.binding()))
     {
         return false;
     }
