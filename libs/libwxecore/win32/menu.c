@@ -10,7 +10,7 @@ typedef struct Entry {
     struct Entry *next;
     uintptr_t checked, unchecked;
     const u16 *text;
-    u32 id, type, state;
+    u32 id, type, state, submenu;
     int allocated;
 } Entry;
 
@@ -19,60 +19,97 @@ static const u16 *labels[] = {L"&Restore", L"&Move", L"&Size", L"Mi&nimize", L"M
 #define COMMANDS (sizeof commands / sizeof commands[0])
 
 typedef struct {
-    u32 handle, busy;
+    u32 handle, parent;
     Entry *items;
     Entry defaults[COMMANDS];
 } Menu;
 static Menu menus[256];
 static u32 sequence;
 
+// A menu has at most one owner. Serialize tree mutations as well as item
+// access, with no callbacks or heap operations while holding this lock.
+static u32 tree_lock;
+static void enter_tree(void) {
+    while (__atomic_exchange_n(&tree_lock, 1, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+}
+static void leave_tree(void) { __atomic_store_n(&tree_lock, 0, __ATOMIC_RELEASE); }
+
 uintptr_t WIN(CreateMenu, 0) CreateMenu(void) {
-    u32 generation = __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED);
+    enter_tree();
+    u32 generation = ++sequence;
     for (u32 i = 0; i < 256; i++) {
+        if (__atomic_load_n(&menus[i].handle, __ATOMIC_RELAXED)) continue;
         u32 handle = 0x6d000000u | ((generation & 0xffffu) << 8) | i;
-        u32 empty = 0;
-        if (__atomic_compare_exchange_n(&menus[i].handle, &empty, handle, 0,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-            return handle;
+        __atomic_store_n(&menus[i].handle, handle, __ATOMIC_RELEASE);
+        leave_tree();
+        return handle;
     }
+    leave_tree();
     SetLastError(1158);
     return 0;
 }
+uintptr_t WIN(CreatePopupMenu, 0) CreatePopupMenu(void) { return CreateMenu(); }
 
 int WIN(IsMenu, 4) IsMenu(uintptr_t menu) {
     return menu && __atomic_load_n(&menus[menu & 255].handle, __ATOMIC_ACQUIRE) == menu;
 }
 
-// Never call the allocator or window manager with a menu slot locked.
-static void unlock_menu(Menu *m) { __atomic_store_n(&m->busy, 0, __ATOMIC_RELEASE); }
 static Menu *lock_menu(uintptr_t h) {
-    Menu *m = &menus[h & 255];
-    while (__atomic_exchange_n(&m->busy, 1, __ATOMIC_ACQUIRE))
-        __asm__ volatile("pause");
-    if (IsMenu(h)) return m;
-    unlock_menu(m);
+    enter_tree();
+    if (IsMenu(h)) return &menus[h & 255];
+    leave_tree();
     SetLastError(1401);
     return NULL;
 }
-int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
-    Menu *m = lock_menu(h);
-    if (!m) return 0;
-    Entry *release = NULL;
-    for (Entry *e = m->items, *next; e; e = next) {
-        next = e->next;
-        if (e->allocated) {
-            e->next = release;
-            release = e;
-        }
+static void queue_release(Entry *e, Entry **release) {
+    if (e->allocated) {
+        e->next = *release;
+        *release = e;
     }
-    m->items = NULL;
-    __atomic_store_n(&m->handle, 0, __ATOMIC_RELEASE);
-    unlock_menu(m);
+}
+static void free_entries(Entry *release) {
     while (release) {
         Entry *next = release->next;
         free(release);
         release = next;
     }
+}
+// The root has already been detached. Walk back along ownership links
+// to destroy arbitrarily nested submenus without growing the PE stack.
+static void destroy_tree(Menu *m, Entry **release) {
+    for (;;) {
+        Entry *e = m->items;
+        if (e) {
+            m->items = e->next;
+            queue_release(e, release);
+            if (e->submenu) m = &menus[e->submenu & 255];
+        } else {
+            u32 parent = m->parent;
+            m->parent = 0;
+            __atomic_store_n(&m->handle, 0, __ATOMIC_RELEASE);
+            if (!parent) return;
+            m = &menus[parent & 255];
+        }
+    }
+}
+int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
+    Menu *m = lock_menu(h);
+    if (!m) return 0;
+    Entry *release = NULL;
+    if (m->parent) {
+        Entry **p = &menus[m->parent & 255].items;
+        while (*p && (*p)->submenu != h) p = &(*p)->next;
+        if (*p) {
+            Entry *e = *p;
+            *p = e->next;
+            queue_release(e, &release);
+        }
+        m->parent = 0;
+    }
+    destroy_tree(m, &release);
+    leave_tree();
+    free_entries(release);
     return 1;
 }
 
@@ -91,7 +128,7 @@ void wxe_init_system_menu(uintptr_t menu, u32 style) {
         if (!(style & 0x20000) || (style & 0x20000000)) m->defaults[3].state = 3;
         if (!(style & 0x10000) || (style & 0x01000000)) m->defaults[4].state = 3;
     }
-    unlock_menu(m);
+    leave_tree();
 }
 
 static Entry **find_item(Menu *m, u32 id, int by_position) {
@@ -100,10 +137,12 @@ static Entry **find_item(Menu *m, u32 id, int by_position) {
     return p;
 }
 int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 *text) {
-    if (flags & (4 | 0x10 | 0x100)) { // bitmap, submenu or owner-drawn
+    if (flags & (4 | 0x100)) { // bitmap or owner-drawn
         SetLastError(50);
         return 0;
     }
+    if (flags & 0x10 && flags & 0x800) { SetLastError(87); return 0; }
+    if (!text && (flags & 0x10)) text = L"";
     if (!text || flags & 0x800) {
         flags |= 0x800;
         text = L"";
@@ -121,23 +160,48 @@ int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr
     if (!m) { free(e); return 0; }
     Entry **p = find_item(m, before, flags & 0x400);
     if (!*p && !(flags & 0x400)) {
-        unlock_menu(m);
+        leave_tree();
         free(e);
         SetLastError(1456);
         return 0;
     }
+    if (flags & 0x10) {
+        Menu *child = &menus[id & 255];
+        int valid = IsMenu(id) && !child->parent;
+        for (u32 ancestor = (u32)h; valid && ancestor; ancestor = menus[ancestor & 255].parent)
+            if (ancestor == id) valid = 0;
+        if (!valid) {
+            leave_tree();
+            free(e);
+            SetLastError(1401);
+            return 0;
+        }
+        child->parent = (u32)h;
+        e->submenu = (u32)id;
+    }
     e->next = *p;
     *p = e;
-    unlock_menu(m);
+    leave_tree();
     return 1;
 }
 
+int WIN(AppendMenuW, 16) AppendMenuW(uintptr_t h, u32 flags, uintptr_t id, const u16 *text) {
+    return InsertMenuW(h, ~0u, flags | 0x400, id, text);
+}
+uintptr_t WIN(GetSubMenu, 8) GetSubMenu(uintptr_t h, int index) {
+    Menu *m = lock_menu(h);
+    if (!m) return 0;
+    Entry *e = *find_item(m, index, 1);
+    uintptr_t sub = e ? e->submenu : 0;
+    leave_tree();
+    return sub;
+}
 u32 WIN(GetMenuItemID, 8) GetMenuItemID(uintptr_t h, int index) {
     Menu *m = lock_menu(h);
     if (!m) return ~0u;
     Entry *e = *find_item(m, index, 1);
-    u32 id = e ? e->id : ~0u;
-    unlock_menu(m);
+    u32 id = e && !e->submenu ? e->id : ~0u;
+    leave_tree();
     return id;
 }
 int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t h, u32 command, u32 flags) {
@@ -149,28 +213,40 @@ int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t h, u32 command, u32 flags) 
         old = e->state & 3;
         e->state = (e->state & ~3u) | (flags & 3);
     }
-    unlock_menu(m);
+    leave_tree();
     if (old < 0) SetLastError(1456);
     return old;
 }
-int WIN(DeleteMenu, 12) DeleteMenu(uintptr_t h, u32 command, u32 flags) {
+static int remove_item(uintptr_t h, u32 command, u32 flags, int destroy) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
     Entry **p = find_item(m, command, flags & 0x400);
     Entry *e = *p;
-    if (e) *p = e->next;
-    int allocated = e && e->allocated;
-    unlock_menu(m);
-    if (!e) { SetLastError(1456); return 0; }
-    if (allocated) free(e);
+    if (!e) { leave_tree(); SetLastError(1456); return 0; }
+    *p = e->next;
+    Entry *release = NULL;
+    if (e->submenu) {
+        Menu *child = &menus[e->submenu & 255];
+        child->parent = 0;
+        if (destroy) destroy_tree(child, &release);
+    }
+    queue_release(e, &release);
+    leave_tree();
+    free_entries(release);
     return 1;
+}
+int WIN(DeleteMenu, 12) DeleteMenu(uintptr_t h, u32 command, u32 flags) {
+    return remove_item(h, command, flags, 1);
+}
+int WIN(RemoveMenu, 12) RemoveMenu(uintptr_t h, u32 command, u32 flags) {
+    return remove_item(h, command, flags, 0);
 }
 int WIN(GetMenuItemCount, 4) GetMenuItemCount(uintptr_t h) {
     Menu *m = lock_menu(h);
     if (!m) return -1;
     int count = 0;
     for (Entry *e = m->items; e; e = e->next) ++count;
-    unlock_menu(m);
+    leave_tree();
     return count;
 }
 
@@ -189,11 +265,11 @@ int WIN(GetMenuItemInfoW, 16) GetMenuItemInfoW(uintptr_t h, u32 item, int by_pos
     Menu *m = lock_menu(h);
     if (!m) return 0;
     Entry *e = *find_item(m, item, by_position);
-    if (!e) { unlock_menu(m); SetLastError(1456); return 0; }
+    if (!e) { leave_tree(); SetLastError(1456); return 0; }
     u32 mask = info->mask;
     if (mask & 1) info->state = e->state;
     if (mask & 2) info->id = e->id;
-    if (mask & 4) info->submenu = 0;
+    if (mask & 4) info->submenu = e->submenu;
     if (mask & 8) { info->checked = e->checked; info->unchecked = e->unchecked; }
     if (mask & 0x110) info->type = e->type;
     if (mask & 0x20) info->data = 0;
@@ -209,7 +285,7 @@ int WIN(GetMenuItemInfoW, 16) GetMenuItemInfoW(uintptr_t h, u32 item, int by_pos
         info->length = n;
     }
     if ((mask & 0x80) && info->size == sizeof *info) info->bitmap = 0;
-    unlock_menu(m);
+    leave_tree();
     return 1;
 }
 int WIN(SetMenuItemBitmaps, 20) SetMenuItemBitmaps(uintptr_t h, u32 item, u32 flags,
@@ -218,7 +294,7 @@ int WIN(SetMenuItemBitmaps, 20) SetMenuItemBitmaps(uintptr_t h, u32 item, u32 fl
     if (!m) return 0;
     Entry *e = *find_item(m, item, flags & 0x400);
     if (e) { e->unchecked = unchecked; e->checked = checked; }
-    unlock_menu(m);
+    leave_tree();
     if (!e) SetLastError(1456);
     return e != NULL;
 }

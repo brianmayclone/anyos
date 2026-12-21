@@ -4,6 +4,11 @@ typedef unsigned U;
 typedef uintptr_t H;
 #define API __declspec(dllimport) __stdcall
 H API CreateMenu(void);
+H API CreatePopupMenu(void);
+int API AppendMenuW(H, U, H, const unsigned short *);
+H API GetSubMenu(H, int);
+int API RemoveMenu(H, U, U);
+int API IsMenu(H);
 int API DestroyMenu(H);
 int API InsertMenuW(H, U, U, H, const unsigned short *);
 int API GetMenuItemCount(H);
@@ -44,5 +49,27 @@ void mainCRTStartup(void) {
     H fresh = CreateMenu();
     if (!fresh || GetMenuItemCount(fresh) || InsertMenuW(m, 0, 0x400, 42, L"Stale") ||
         DestroyMenu(m) || !DestroyMenu(fresh)) ExitProcess(17);
+    H root = CreateMenu(), sub = CreatePopupMenu(), leaf = CreatePopupMenu();
+    if (!root || !sub || !leaf || !AppendMenuW(leaf, 0, 77, L"Save && Close") ||
+        !AppendMenuW(sub, 0x10, leaf, L"&More") || !AppendMenuW(root, 0x10, sub, L"&File") ||
+        GetSubMenu(root, 0) != sub || GetSubMenu(sub, 0) != leaf || GetSubMenu(leaf, 0) ||
+        GetMenuItemID(root, 0) != ~0u || GetMenuItemID(leaf, 0) != 77) ExitProcess(18);
+    info.mask = 4;
+    if (!GetMenuItemInfoW(root, 0, 1, &info) || info.submenu != sub ||
+        AppendMenuW(leaf, 0x10, root, L"Cycle") || AppendMenuW(root, 0x10, leaf, L"Second parent") ||
+        AppendMenuW(root, 0x10, m, L"Stale") || GetMenuItemCount(root) != 1) ExitProcess(19);
+    if (!RemoveMenu(root, 0, 0x400) || !IsMenu(sub) || GetSubMenu(sub, 0) != leaf ||
+        GetMenuItemCount(root) || !InsertMenuW(root, 0, 0x410, sub, L"Again") ||
+        !DeleteMenu(root, 0, 0x400) || IsMenu(sub) || IsMenu(leaf)) ExitProcess(20);
+    sub = CreatePopupMenu();
+    if (!AppendMenuW(root, 0x10, sub, L"Direct") || !DestroyMenu(sub) ||
+        GetMenuItemCount(root)) ExitProcess(21);
+    H parent = root;
+    for (U i = 0; i < 80; ++i) {
+        H next = CreatePopupMenu();
+        if (!next || !AppendMenuW(parent, 0x10, next, L"Nested")) ExitProcess(22);
+        parent = next;
+    }
+    if (!DestroyMenu(root) || IsMenu(root) || IsMenu(parent)) ExitProcess(23);
     ExitProcess(0);
 }
