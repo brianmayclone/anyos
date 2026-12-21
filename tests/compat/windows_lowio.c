@@ -15,6 +15,13 @@ CRT int _wopen(const uint16_t *, int, ...);
 CRT long _lseek(int, long, int);
 CRT intptr_t _get_osfhandle(int);
 #ifdef _M_X64
+CRT void *fopen(const char *, const char *);
+CRT size_t fread(void *, size_t, size_t, void *);
+CRT int fclose(void *);
+CRT char *strrchr(const char *, int);
+CRT char *strstr(const char *, const char *);
+CRT uint16_t *wcschr(const uint16_t *, uint16_t);
+CRT uint16_t *wcsrchr(const uint16_t *, uint16_t);
 CRT int _fstat64i32(int, void *);
 API uintptr_t LoadLibraryA(const char *);
 API void *GetProcAddress(uintptr_t, const char *);
@@ -45,6 +52,15 @@ void mainCRTStartup(void) {
 #ifdef _M_IX86
     if (_read(fd, out, 1) != -1 || _close(-1) != -1 || _get_osfhandle(-1) != -1)
         ExitProcess(5);
+#endif
+#ifdef _M_X64
+    const char *path = "C:\\wxe-lowio.bin";
+    if (strrchr(path, 'w') != path + 9 || strstr(path, "low") != path + 7 ||
+        wcschr(file, 'w') != file + 3 || wcsrchr(file, 'w') != file + 9) ExitProcess(13);
+    void *stream = fopen(path, "rb");
+    out[5] = 0;
+    if (!stream || fread(out, 1, sizeof out, stream) != 6 ||
+        out[5] != 'Z' || fclose(stream)) ExitProcess(14);
 #endif
     fd = _open("C:\\wxe-lowio.bin", 0x8000);
 #ifdef _M_X64
