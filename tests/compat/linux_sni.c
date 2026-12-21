@@ -50,6 +50,19 @@ int main(int argc, char **argv) {
     if (*name != '/') TRY(sd_bus_request_name(bus, name, 0));
     TRY(sd_bus_call_method(bus, WATCHER, "/StatusNotifierWatcher", WATCHER,
                            "RegisterStatusNotifierItem", NULL, NULL, "s", name));
+    sd_bus_message *props = NULL;
+    TRY(sd_bus_call_method(bus, WATCHER, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
+                           "GetAll", NULL, &props, "s", WATCHER));
+    if (sd_bus_message_has_signature(props, "a{sv}") <= 0) return 2;
+    sd_bus_message_unref(props);
+    props = NULL;
+    TRY(sd_bus_call_method(bus, WATCHER, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
+                           "Get", NULL, &props, "ss", WATCHER, "RegisteredStatusNotifierItems"));
+    TRY(sd_bus_message_enter_container(props, 'v', "as"));
+    TRY(sd_bus_message_enter_container(props, 'a', "s"));
+    const char *id;
+    if (sd_bus_message_read(props, "s", &id) <= 0 || !strstr(id, PATH)) return 3;
+    sd_bus_message_unref(props);
     for (int i = 0; !done && i < 180; ++i) {
         int n = sd_bus_process(bus, NULL);
         if (n < 0) return 1;

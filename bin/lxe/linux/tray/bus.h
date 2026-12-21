@@ -17,6 +17,13 @@ typedef int (*sd_bus_message_handler_t)(sd_bus_message *, void *, sd_bus_error *
 int sd_bus_open_user(sd_bus **);
 int sd_bus_get_fd(sd_bus *);
 int sd_bus_get_events(sd_bus *);
+int sd_bus_get_timeout(sd_bus *, uint64_t *);
+int sd_bus_message_new_method_return(sd_bus_message *, sd_bus_message **);
+int sd_bus_message_open_container(sd_bus_message *, char, const char *);
+int sd_bus_message_close_container(sd_bus_message *);
+int sd_bus_message_append(sd_bus_message *, const char *, ...);
+sd_bus_message *sd_bus_message_unref(sd_bus_message *);
+int sd_bus_send(sd_bus *, sd_bus_message *, uint64_t *);
 int sd_bus_process(sd_bus *, sd_bus_message **);
 int sd_bus_request_name(sd_bus *, const char *, uint64_t);
 int sd_bus_get_name_creds(sd_bus *, const char *, uint64_t, sd_bus_creds **);

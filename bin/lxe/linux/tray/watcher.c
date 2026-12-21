@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // One watcher per LXE desktop session. Convert the KDE StatusNotifierItem
 // pixmap and Activate method to the private X11 server's native XEmbed path.
+#define _POSIX_C_SOURCE 200809L
 #include "bus.h"
+#include <limits.h>
+#include <time.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -150,18 +153,51 @@ static int invalid(sd_bus_message *m) {
     return sd_bus_reply_method_errorf(m, "org.freedesktop.DBus.Error.InvalidArgs", "Invalid tray item");
 }
 
+static int properties(sd_bus_message *m, int all) {
+    const char *interface, *key = NULL;
+    if ((all ? sd_bus_message_read(m, "s", &interface) :
+               sd_bus_message_read(m, "ss", &interface, &key)) <= 0 ||
+        strcmp(interface, WATCHER)) return invalid(m);
+
+    sd_bus_message *reply = NULL;
+    int rc = sd_bus_message_new_method_return(m, &reply);
+    if (rc < 0) return rc;
+#define ADD(call) do { rc = (call); if (rc < 0) goto finish; } while (0)
+    if (all) ADD(sd_bus_message_open_container(reply, 'a', "{sv}"));
+    const char *keys[] = {"IsStatusNotifierHostRegistered", "ProtocolVersion", "RegisteredStatusNotifierItems"};
+    int matched = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (key && strcmp(key, keys[i])) continue;
+        matched = 1;
+        if (all) {
+            ADD(sd_bus_message_open_container(reply, 'e', "sv"));
+            ADD(sd_bus_message_append(reply, "s", keys[i]));
+        }
+        if (i == 0) ADD(sd_bus_message_append(reply, "v", "b", 1));
+        if (i == 1) ADD(sd_bus_message_append(reply, "v", "i", 0));
+        if (i == 2) {
+            ADD(sd_bus_message_open_container(reply, 'v', "as"));
+            ADD(sd_bus_message_open_container(reply, 'a', "s"));
+            for (int j = 0; j < LIMIT; ++j)
+                if (items[j].id[0]) ADD(sd_bus_message_append(reply, "s", items[j].id));
+            ADD(sd_bus_message_close_container(reply));
+            ADD(sd_bus_message_close_container(reply));
+        }
+        if (all) ADD(sd_bus_message_close_container(reply));
+    }
+    if (all) ADD(sd_bus_message_close_container(reply));
+    rc = matched ? sd_bus_send(bus, reply, NULL) :
+         sd_bus_reply_method_errorf(m, "org.freedesktop.DBus.Error.UnknownProperty", "Unknown tray property");
+finish:
+    sd_bus_message_unref(reply);
+    return rc;
+#undef ADD
+}
+
 static int watcher(sd_bus_message *m, void *data, sd_bus_error *error) {
     (void)data; (void)error;
-    if (sd_bus_message_is_method_call(m, PROPS, "Get")) {
-        const char *interface, *key;
-        if (sd_bus_message_read(m, "ss", &interface, &key) <= 0 || strcmp(interface, WATCHER))
-            return invalid(m);
-        if (!strcmp(key, "IsStatusNotifierHostRegistered"))
-            return sd_bus_reply_method_return(m, "v", "b", 1);
-        if (!strcmp(key, "ProtocolVersion"))
-            return sd_bus_reply_method_return(m, "v", "i", 0);
-        return 0;
-    }
+    if (sd_bus_message_is_method_call(m, PROPS, "Get")) return properties(m, 0);
+    if (sd_bus_message_is_method_call(m, PROPS, "GetAll")) return properties(m, 1);
     if (!sd_bus_message_is_method_call(m, WATCHER, "RegisterStatusNotifierItem")) return 0;
     const char *arg, *owner = sd_bus_message_get_sender(m);
     if (!owner || sd_bus_message_read(m, "s", &arg) <= 0) return invalid(m);
@@ -255,7 +291,19 @@ int main(void) {
             {sd_bus_get_fd(bus), sd_bus_get_events(bus), 0},
             {x ? xcb_get_file_descriptor(x) : -1, POLLIN, 0},
         };
-        if (fds[0].fd < 0 || fds[0].events < 0 || poll(fds, 2, -1) < 0) break;
+        // An unresponsive item must expire even if no more bus events
+        // arrive. sd-bus reports absolute deadlines in monotonic usec.
+        uint64_t deadline;
+        if (sd_bus_get_timeout(bus, &deadline) < 0) break;
+        int wait = -1;
+        if (deadline != UINT64_MAX) {
+            struct timespec ts;
+            if (clock_gettime(CLOCK_MONOTONIC, &ts)) break;
+            uint64_t now = (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+            uint64_t us = deadline <= now ? 0 : deadline - now;
+            wait = us > (uint64_t)INT_MAX * 1000 ? INT_MAX : (int)((us + 999) / 1000);
+        }
+        if (fds[0].fd < 0 || fds[0].events < 0 || poll(fds, 2, wait) < 0) break;
     }
     return 0;
 }
