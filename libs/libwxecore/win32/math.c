@@ -98,6 +98,8 @@ static float narrow_result(double value) {
     return narrow;
 }
 
+CRT double exp2(double x) { return pow(2.0, x); }
+CRT float exp2f(float x) { return narrow_result(exp2(x)); }
 CRT float powf(float x, float y) { return narrow_result(pow(x, y)); }
 #ifndef _M_IX86
 CRT float expf(float x) { return narrow_result(exp(x)); }
@@ -176,23 +178,27 @@ CRT double ldexp(double x, int n) {
 }
 #endif
 
-static double logarithm(double x, int decimal) {
+static double logarithm(double x, int base) {
     if (x < 0)
         return domain();
     if (x == 0)
         return range(-__builtin_inf());
     double out;
-    if (decimal)
+    if (base == 2)
+        __asm__ volatile("fld1; fldl %1; fyl2x; fstpl %0" : "=m"(out) : "m"(x) : "st", "st(1)");
+    else if (base == 10)
         __asm__ volatile("fldlg2; fldl %1; fyl2x; fstpl %0" : "=m"(out) : "m"(x) : "st", "st(1)");
     else
         __asm__ volatile("fldln2; fldl %1; fyl2x; fstpl %0" : "=m"(out) : "m"(x) : "st", "st(1)");
     return out;
 }
+CRT double log2(double x) { return logarithm(x, 2); }
+CRT float log2f(float x) { return (float)logarithm(x, 2); }
 CRT double log(double x) { return logarithm(x, 0); }
 #ifndef _M_IX86
 CRT float logf(float x) { return (float)logarithm(x, 0); }
 #endif
-CRT double log10(double x) { return logarithm(x, 1); }
+CRT double log10(double x) { return logarithm(x, 10); }
 
 // Keep the x87 control-word change local to the
 // rounding instruction so a caller's rounding mode survives the call.

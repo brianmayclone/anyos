@@ -28,6 +28,10 @@ IMPORT short _fdclass(float);
 IMPORT int _fdsign(float);
 IMPORT double round(double);
 IMPORT double log(double);
+IMPORT double log2(double);
+IMPORT float log2f(float);
+IMPORT double exp2(double);
+IMPORT float exp2f(float);
 IMPORT double log10(double);
 IMPORT double exp(double);
 IMPORT int _strnicmp_l(const char *, const char *, size_t, const void *);
@@ -77,6 +81,8 @@ static int test_crt_numbers(void) {
 
     *_errno() = 0;
     if (pow(-2, 3) != -8 || pow(2, -3) != 0.125 || pow(9, 0.5) != 3 ||
+        log2(0.125) != -3 || log2f(1024.0f) != 10.0f ||
+        exp2(9) != 512 || exp2f(-2.0f) != 0.25f ||
         log(1) != 0 || log10(10) != 1 || exp(0) != 1 ||
         floor(-1.25) != -2 || ceil(-1.25) != -1 || round(-1.5) != -2 || *_errno())
         return 2264;
