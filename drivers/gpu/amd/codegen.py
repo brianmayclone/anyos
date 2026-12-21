@@ -64,10 +64,12 @@ def compile_program(work, arch, unit):
 # Keep one copy per byte-identical group. A compiler change that
 # separates sibling targets must stop regeneration before writing files.
 GROUPS = {
+    "gfx1010": ("gfx1011", "gfx1012"),
     "gfx1036": ("gfx1030", "gfx1031", "gfx1032", "gfx1034", "gfx1035"),
     "gfx1100": ("gfx1102",),
     "gfx1101": ("gfx1103",),
-    "gfx1150": ("gfx1151",),
+    "gfx1150": ("gfx1151", "gfx1152"),
+    "gfx1200": ("gfx1201",),
 }
 
 

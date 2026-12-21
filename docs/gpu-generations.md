@@ -21,14 +21,17 @@ An entry alone does not give the compositor permission to submit work.
 
 The [Radeon driver](../drivers/gpu/amd/radeon.rs) checks both PCI ID and
 graphics IP before selecting a compute program. The [program tests](../tests/graphics/amd.md)
-cover twelve LLVM targets. The listed GC mappings apply to mobile and
+cover 18 LLVM targets. The listed GC mappings apply to mobile and
 desktop variants only when both identifiers match. The new families still
 need their own firmware startup, isolated address space and queue provisioning.
 
 | Generation and examples | PCI ID, vendor 1002 | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
+| RDNA 4 Navi 48, RX 9070 / 9070 XT / GRE | 7550 | Firmware | Open | Open | gfx1201 build and queue model |
+| RDNA 4 Navi 44, RX 9060 XT | 7590 | Firmware | Open | Open | gfx1200 build and queue model |
 | RDNA 3.5 Strix Halo, 8060S / 8050S | 1586 | Firmware | Open | Open | gfx1151 build, shader upload and timeout model |
 | RDNA 3.5 Strix Point, 890M / 880M | 150e | Firmware | Open | Open | gfx1150 build, shader upload and timeout model |
+| RDNA 3.5 Krackan, 840M / 860M | 1114 | Firmware | Open | Open | gfx1152 build and queue model |
 | RDNA 3 Navi 31, RX 7900 XT / XTX / GRE / 7900M | 744c | Firmware | Open | Open | gfx1100 instruction emulator, 80 AQL dispatches |
 | RDNA 3 Navi 32, RX 7700 XT / 7800 XT | 747e | Firmware | Open | Open | gfx1101 build and queue model |
 | RDNA 3 Navi 33, RX 7600 / 7600M / 7700S | 73f0, 7480, 7483 | Firmware | Open | Open | gfx1102 build and queue model |
@@ -39,7 +42,9 @@ need their own firmware startup, isolated address space and queue provisioning.
 | RDNA 2 Navi 24, RX 6400 / 6500 XT / 6500M | 7424, 743f | Firmware | Open | Open | gfx1034 build |
 | RDNA 2 Rembrandt, 680M | 1681 | Firmware | Open | Open | gfx1035 build |
 | RDNA 2 Raphael / Granite Ridge | 164e, 13c0 | Firmware | Open | Open | gfx1036 build, [Granite Ridge queue model](../tests/graphics/amd_gfx1036.rs) |
-| RDNA 1, RX 5000 / 5000M | Generic | Firmware | Open | Open | — |
+| RDNA 1 Navi 10, RX 5600 XT / 5700 XT | 731f | Firmware | Open | Open | gfx1010 build and queue model |
+| RDNA 1 Navi 12, Pro 5600M | 7360 | Firmware | Open | Open | gfx1011 build and queue model |
+| RDNA 1 Navi 14, RX 5500 / 5500M | 7340 | Firmware | Open | Open | gfx1012 build and queue model |
 | GCN, including Vega APUs, Polaris and selected HD 8000 | Generic | Firmware | Open | Open | — |
 | Earlier Radeon HD and Radeon X families | Generic | Firmware | Open | Open | — |
 | RV100, Radeon VE / 7000 | 5159 | Firmware | Probe | Open | [Emulated RV100](../tests/graphics/amd.md), 786,432 pixels compared |

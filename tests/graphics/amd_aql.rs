@@ -784,6 +784,42 @@ mod granite;
 fn radeon_families_require_matching_discovery_and_completed_probe() {
     for (id, name, gc, expected) in [
         (
+            0x731f,
+            "Navi 10",
+            (10, 1, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1010").as_slice(),
+        ),
+        (
+            0x7360,
+            "Navi 12",
+            (10, 1, 2),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1010").as_slice(),
+        ),
+        (
+            0x7340,
+            "Navi 14",
+            (10, 1, 1),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1010").as_slice(),
+        ),
+        (
+            0x1114,
+            "Krackan",
+            (11, 5, 2),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1150").as_slice(),
+        ),
+        (
+            0x7590,
+            "Navi 44",
+            (12, 0, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1200").as_slice(),
+        ),
+        (
+            0x7550,
+            "Navi 48",
+            (12, 0, 1),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1200").as_slice(),
+        ),
+        (
             0x73af,
             "Navi 21",
             (10, 3, 0),

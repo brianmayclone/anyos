@@ -12,15 +12,20 @@ pub(crate) struct Family {
 
 #[derive(Clone, Copy)]
 enum Isa {
+    Rdna1,
+    Rdna4,
     Rdna2,
     Navi31Or33,
     Navi32OrPhoenix,
-    Strix,
+    Rdna35,
 }
 
 pub(crate) fn family(id: u16) -> Option<Family> {
     use Isa::*;
     let (chip, gc, isa) = match id {
+        0x731f => ("AMD Navi 10 firmware", (10, 1, 0), Rdna1),
+        0x7360 => ("AMD Navi 12 firmware", (10, 1, 2), Rdna1),
+        0x7340 => ("AMD Navi 14 firmware", (10, 1, 1), Rdna1),
         0x73a5 | 0x73af | 0x73bf => ("AMD Navi 21 firmware", (10, 3, 0), Rdna2),
         0x73df => ("AMD Navi 22 firmware", (10, 3, 2), Rdna2),
         0x73ef | 0x73ff => ("AMD Navi 23 firmware", (10, 3, 4), Rdna2),
@@ -33,8 +38,11 @@ pub(crate) fn family(id: u16) -> Option<Family> {
         0x73f0 | 0x7480 | 0x7483 => ("AMD Navi 33 firmware", (11, 0, 2), Navi31Or33),
         0x15bf => ("AMD Phoenix firmware", (11, 0, 1), Navi32OrPhoenix),
         0x15c8 => ("AMD Phoenix 2 firmware", (11, 0, 4), Navi32OrPhoenix),
-        0x150e => ("AMD Strix Point firmware", (11, 5, 0), Strix),
-        0x1586 => ("AMD Strix Halo firmware", (11, 5, 1), Strix),
+        0x150e => ("AMD Strix Point firmware", (11, 5, 0), Rdna35),
+        0x1586 => ("AMD Strix Halo firmware", (11, 5, 1), Rdna35),
+        0x1114 => ("AMD Krackan firmware", (11, 5, 2), Rdna35),
+        0x7590 => ("AMD Navi 44 firmware", (12, 0, 0), Rdna4),
+        0x7550 => ("AMD Navi 48 firmware", (12, 0, 1), Rdna4),
         _ => return None,
     };
     Some(Family {
@@ -69,9 +77,11 @@ pub(super) fn programs(binding: super::Binding) -> Option<Programs> {
         };
     }
     Some(match chip.isa {
+        Isa::Rdna1 => images!("gfx1010"),
+        Isa::Rdna4 => images!("gfx1200"),
         Isa::Rdna2 => images!("gfx1036"),
         Isa::Navi31Or33 => images!("gfx1100"),
         Isa::Navi32OrPhoenix => images!("gfx1101"),
-        Isa::Strix => images!("gfx1150"),
+        Isa::Rdna35 => images!("gfx1150"),
     })
 }
