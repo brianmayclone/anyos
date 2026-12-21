@@ -47,6 +47,7 @@ def _build_disk(root, disk, args, prepare, shared=False):
     pictures(opt)
     for name, program in [("linux_mmap", "checkmmap"), ("inotify", "notify"), ("linux_namespace", "testns"),
                           ("linux_path_cache", "checkpaths"), ("linux_clone3_pidfd", "checkclone"),
+                          ("linux_open_files", "checkfiles"),
                           ("linux_clone_detached", "checkdetached"),
                           ("linux_seqpacket", "checkseq"),
                           ("linux_nosignal", "checknosignal"), ("linux_adopt", "checkadopt"),
@@ -426,6 +427,9 @@ def main():
             verify_tray(guest, qmp, sni="org.test.tray")
         if args.namespace_test or not args.image:
             check(b"NAMESPACE PASS" in guest.command("lxe run /opt/testns"), "namespace tests failed")
+        if not args.image:
+            check(b"LXE_OPEN_FILES_OK" in guest.command("lxe run --user /opt/checkfiles", 60),
+                  "concurrent global VFS slots failed")
         for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK")]:
             check(marker in guest.command("lxe run /opt/" + path), f"{path} failed")
         if args.sqlite_test:

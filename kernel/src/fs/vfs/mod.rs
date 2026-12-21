@@ -35,8 +35,10 @@ use core::ops::{Deref, DerefMut};
 use core::panic::Location;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-/// Maximum number of simultaneously open file descriptors (system-wide).
-const MAX_OPEN_FILES: usize = 1024;
+/// Bound the system-wide pool separately from a process's descriptor
+/// limit. An IDE and its build workers can each hold hundreds of archives.
+/// The slot vector grows on demand. Only the gates and bitmap are fixed.
+const MAX_OPEN_FILES: usize = 4096;
 
 // An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
 // execution and completion with writers, metadata commits and final close
@@ -393,7 +395,6 @@ fn commit_open_exfat_entry(
 // Keep a conservative bitmap under the VFS lock. A buffered append must
 // be indexed even before a cluster is allocated. Recheck the live slot
 // (including its current name) so rename and forced unmount are safe.
-#[derive(Default)]
 struct PendingExfat {
     // At most 64 words. Readers only visit words with live candidates.
     occupied: u64,
@@ -401,6 +402,12 @@ struct PendingExfat {
 }
 
 const _: () = assert!(MAX_OPEN_FILES <= 64 * 64);
+
+impl Default for PendingExfat {
+    fn default() -> Self {
+        Self { occupied: 0, words: [0; MAX_OPEN_FILES.div_ceil(64)] }
+    }
+}
 
 impl PendingExfat {
     fn mark(&mut self, slot: usize) {
