@@ -479,7 +479,11 @@ impl Surface {
         let (dx, dy) = (coord(b, 16), coord(b, 18));
         let pad = b[20] as usize;
         let stride = match (self.depth, b[21], b[1], pad) {
-            (1, 1, 0..=1, 0..=31) | (1, 1, 2, 0) => (w as usize + pad).div_ceil(32) * 4,
+            // XYBitmap sources select GC foreground/background at any
+            // destination depth. XYPixmap and ZPixmap must match depth.
+            (_, 1, 0, 0..=31) | (1, 1, 1, 0..=31) | (1, 1, 2, 0) => {
+                (w as usize + pad).div_ceil(32) * 4
+            }
             (24, 24, 2, 0) | (32, 32, 2, 0) => w as usize * 4,
             _ => return Err("unsupported image format"),
         };
@@ -496,7 +500,7 @@ impl Surface {
                 let off = y as usize * self.w as usize + r.x as usize;
                 let dst = &mut self.pixels[off..off + count];
                 let src = 24 + (y - dy) as usize * stride;
-                if self.depth == 1 {
+                if b[21] == 1 {
                     for (i, dst) in dst.iter_mut().enumerate() {
                         let bit = x + i + pad;
                         let set = (b[src + bit / 8] >> (bit % 8)) & 1;
@@ -509,7 +513,7 @@ impl Surface {
                         } else {
                             set as u32
                         };
-                        *dst = gc.pixel(value & 1, *dst);
+                        *dst = gc.pixel(if self.depth == 1 { value & 1 } else { value }, *dst);
                     }
                 } else {
                     let row = b[src + x * 4..src + (x + count) * 4].chunks_exact(4);

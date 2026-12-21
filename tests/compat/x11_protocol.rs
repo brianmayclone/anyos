@@ -2236,3 +2236,23 @@ fn xfixes_cursor_atom_lifetime_and_failed_changes() {
     assert_ne!(id(&empty, 8), 0);
     assert_eq!(Some(id(&empty, 8)), peer.atom(b""));
 }
+
+#[test]
+fn xybitmap_applies_gc_colors_to_truecolor_destinations() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 3, 1)).unwrap();
+    let mut gc = GraphicsContext::default();
+    gc.color = 0x123456;
+    gc.change(1 << 3, &0xabcdefu32.to_le_bytes()).unwrap();
+    let mut put = req(72, 0, 28);
+    put16(&mut put, 12, 3);
+    put16(&mut put, 14, 1);
+    put[20] = 2;
+    put[21] = 1;
+    put[24] = 0b10100;
+    let dst = tree.get_mut(4).unwrap();
+    dst.put_image(&put, &gc).unwrap();
+    assert_eq!(dst.pixels, [0xff123456, 0xffabcdef, 0xff123456]);
+    put[1] = 1;
+    assert!(dst.put_image(&put, &gc).is_err());
+}
