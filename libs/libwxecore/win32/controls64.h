@@ -138,12 +138,26 @@ static int edit_class(uintptr_t cls, int wide) {
     return 0;
 }
 
+// Applications may use the common-controls classes before their first
+// explicit InitCommonControls call. Register the toolbar on demand.
+static int register_toolbar(void);
+static int toolbar_class(uintptr_t cls, int wide) {
+    if (cls <= 65535) return 0;
+    const char name[] = "toolbarwindow32";
+    for (unsigned i = 0; i < sizeof name; ++i) {
+        unsigned c = wide ? ((const u16 *)cls)[i] : ((const uint8_t *)cls)[i];
+        if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned)name[i]) return 0;
+    }
+    return 1;
+}
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
     __declspec(dllexport) uintptr_t CreateWindowEx##S(u32 ex, uintptr_t cls, const void *title, \
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
+        if ((style & 0x40000000) && toolbar_class(cls, #S[0] == 'W')) register_toolbar(); \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
         return remember_control(h, parent, id, module, style, ex, \

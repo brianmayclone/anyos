@@ -17,6 +17,7 @@ API H CreateBitmap(int,int,U,U,const void *);
 API int DeleteObject(H);
 API int ImageList_AddMasked(H,H,U);
 API int ImageList_GetImageCount(H);
+API H CreateStatusWindowW(U,const uint16_t *,H,U);
 API H CreateToolbarEx(H,U,U,int,H,H,const Button *,int,int,int,int,int,U);
 static volatile int command, tree_notice;
 static H bar;
@@ -116,7 +117,14 @@ void mainCRTStartup(void) {
     static const U init[] = {8,4};
     H module = GetModuleHandleA(0);
     H root = CreateDialogIndirectParamW(module, classic, 0, proc, 0);
-    if (!root || !InitCommonControlsEx(init)) ExitProcess(1);
+    if (!root) ExitProcess(1);
+    H panel = CreateWindowExW(0,L"ToolbarWindow32",0,0x50000000,0,0,240,100,root,60,module,0);
+    if (!panel || !SendMessageW(panel,0x41e,sizeof(Button),0)) ExitProcess(52);
+    H band = CreateWindowExW(0,L"ReBarWindow32",0,0x50000000,0,0,120,24,panel,61,module,0);
+    H status = CreateStatusWindowW(0x50000000,L"status",panel,62);
+    if (!band || !status || !DestroyWindow(status) || !DestroyWindow(band) ||
+        !DestroyWindow(panel)) ExitProcess(53);
+    if (!InitCommonControlsEx(init)) ExitProcess(1);
     classic_controls(root, module);
     bar = CreateWindowExW(0,L"ToolbarWindow32",0,0x50000000,0,0,180,28,root,70,module,0);
     if (!bar || !SendMessageW(bar,0x41e,sizeof(Button),0)) ExitProcess(2);

@@ -2683,7 +2683,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 write_user_u32(last_error_address(), 1407);
                 0
             }),
-        CREATE_STATUS_W if regs.r8 == s.shm as u64 => {
+        CREATE_STATUS_W if regs.r8 == s.shm as u64
+            || regs.r8.wrapping_sub(s.control_base as u64) < CONTROL_LIMIT as u64 => {
             let text = if regs.rdx == 0 {
                 String::new()
             } else {
@@ -2694,7 +2695,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             };
             request(
                 surface,
-                s.shm,
+                regs.r8 as u32,
                 CREATE_CONTROL,
                 &[STATUS, regs.r9 as u32, 0, 0, 0, 0],
                 &text,

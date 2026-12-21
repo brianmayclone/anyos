@@ -571,13 +571,11 @@ impl Controls {
             } else if target == self.parent {
                 None
             } else {
-                if kind == REBAR {
-                    return None;
-                }
                 let parent = self
                     .children
                     .iter_mut()
                     .find(|ch| ch.hwnd == target && matches!(ch.kind, REBAR | CUSTOM_CHILD))?;
+                if kind == REBAR && parent.kind != CUSTOM_CHILD { return None; }
                 if parent.kind == CUSTOM_CHILD {
                     parent.backing_view();
                 }
@@ -695,9 +693,9 @@ impl Controls {
             }
             if kind == REBAR {
                 ctrl.set_position(0, 0);
-                ctrl.set_size(win.get_size().0, 0);
+                ctrl.set_size(parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size()).0, 0);
             } else if kind == STATUS {
-                let (width, height) = win.get_size();
+                let (width, height) = parent_view.as_ref().map_or_else(|| win.get_size(), |v| v.get_size());
                 ctrl.set_position(10, height.saturating_sub(25) as i32);
                 ctrl.set_size(width.saturating_sub(20), 25);
             } else {
@@ -1306,7 +1304,9 @@ impl Controls {
                         links.render(ctrl, target, surface);
                     }
                 }
-                if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
+                if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
+                    self.layout_bands(idx, surface);
+                } else if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
                     self.publish_geometry(surface, target);
                 }
             }
