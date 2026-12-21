@@ -869,7 +869,7 @@ static int paint_test(u32 h) {
         return 0;
     return 1;
 }
-static u32 default_commands;
+static u32 default_commands, details_commands;
 static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     if (msg == 15) {
         if (!paint_count && !paint_client(h)) {
@@ -938,6 +938,8 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
     }
     if (msg == 0x111 && wp == 2)
         return EndDialog(h, 34);
+    if (msg == 0x111 && wp == 3 && lp && lp == GetDlgItem(h, 3))
+        return ++details_commands;
     if (msg == 0x111 && wp == 1 && lp && lp == GetDlgItem(h, 1))
         return ++default_commands;
     if (msg == 2)
@@ -952,6 +954,13 @@ static int template_test(void) {
         return result == 48 ? 48 : 50;
     u32 second = CreateDialogParamW(loaded, (const uint16_t *)102, 0, on_dialog, 456);
     u32 button = GetDlgItem(second, 1), enter[7] = {second, 0x100, 13};
+    u32 details = GetDlgItem(second, 3);
+    if (!details || SendMessageW(details, 0x87, 0, 0) != 0x2020 ||
+        SendMessageW(button, 0x87, 0, 0) != 0x2010) return 52;
+    SetFocus(details);
+    if (!IsDialogMessageW(second, enter) || details_commands != 1 || default_commands)
+        return 53;
+    SetFocus(button);
     if (!second || !button || init_count != 2 || EnableWindow(button, 0) ||
         !IsDialogMessageA(second, enter) || default_commands || !EnableWindow(button, 1) ||
         !IsDialogMessageW(second, enter) || default_commands != 1 || !DestroyWindow(second) ||

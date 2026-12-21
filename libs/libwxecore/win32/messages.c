@@ -435,6 +435,23 @@ enum {
 };
 // Copy the current procedure under the queue lock, then invoke it with
 // the lock released. The kernel knows only the original class procedure.
+u32 wxe_button_dialog_code(u32 hwnd) {
+    enter();
+    Owner *owner = find_window(hwnd);
+    u32 code = 0;
+    if (owner && owner->info.button) {
+        code = 0x2000; // DLGC_BUTTON
+        switch (owner->info.style & 15) {
+        case 0: case 12: case 14: code |= 0x20; break; // DLGC_UNDEFPUSHBUTTON
+        case 1: case 13: case 15: code |= 0x10; break; // DLGC_DEFPUSHBUTTON
+        case 4: case 9: code |= 0x40; break; // DLGC_RADIOBUTTON
+        case 7: code = 0x100; break; // Group boxes behave as static labels.
+        }
+    }
+    leave();
+    return code;
+}
+
 int wxe_richedit_target(u32 h) {
     enter();
     Owner *owner = find_window(h);

@@ -27,7 +27,7 @@ extern u32 wxe_call12(u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32
 
 // USER32 metadata shares the lifetime of the owning thread's message queue.
 typedef struct {
-    u32 proc, instance, parent, id, style, extended, dialog_proc, extra_size, rich_edit;
+    u32 proc, instance, parent, id, style, extended, dialog_proc, extra_size, rich_edit, button;
 } WindowInfo;
 int bind_window(u32 h, WindowInfo info);
 void wxe_owner_button(u32 h);
@@ -35,6 +35,7 @@ void wxe_draw_buttons(u32 parent, u32 only);
 u32 wxe_button_dc(u32 parent, u32 *pixels, u32 width, u32 height);
 void unbind_window(u32 h);
 void wxe_finish_input(u32 h, u32 token);
+u32 wxe_button_dialog_code(u32 hwnd);
 int wxe_dialog_target(u32 dialog, u32 target);
 u32 __stdcall GetNextDlgTabItem(u32 dialog, u32 current, int back);
 

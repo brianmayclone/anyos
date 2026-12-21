@@ -140,7 +140,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
-    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0};
+    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0, 0};
+    binding.button = !proc && is_button(cls, wide);
     binding.rich_edit = !proc && rich_edit_class(cls, wide);
     u32 icon = 0;
     if (index < 128) {
@@ -160,7 +161,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             wxe_call(0x147, h, 0, 0, 0);
         if (!(style & 0x10000000))
             wxe_call(0x117, h, 0, 0, 0);
-        if ((style & 15) == 11 && is_button(cls, wide)) {
+        if ((style & 15) == 11 && binding.button) {
             wxe_owner_button(h);
             wxe_call(0x13a, parent, 0, 0, 0);
         }
@@ -345,6 +346,7 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 // redispatching through the replacement GWL_WNDPROC.
 #include "edit_stream.h"
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (msg == 0x87) return wxe_button_dialog_code(hwnd); // WM_GETDLGCODE
     if (msg == 0x449 && wxe_richedit_target(hwnd)) return edit_stream_in(hwnd, w, PTR(l)); // EM_STREAMIN
     if (msg == 0x170 || msg == 0x171)
         return wxe_image_message(hwnd, msg + 2, w, 0, 1);
@@ -411,7 +413,8 @@ static int dialog_key(u32 window, const u32 *msg) {
     if (s && target == window && s->focus && wxe_dialog_target(window, s->focus))
         target = s->focus;
     DialogProc proc = window_proc(target);
-    int code = proc && proc != forward ? proc(target, 0x87, key, U(msg)) : 0; // WM_GETDLGCODE
+    int code = proc && proc != forward ? proc(target, 0x87, key, U(msg)) :
+               wxe_button_dialog_code(target); // WM_GETDLGCODE
     if ((code & 4) || (key == 9 && (code & 2)))
         return 0; // DLGC_WANTALLKEYS / DLGC_WANTTAB
     if (key == 9) {
@@ -422,7 +425,12 @@ static int dialog_key(u32 window, const u32 *msg) {
         return 1;
     }
     u32 id = 2; // IDCANCEL
-    if (key == 13) {
+    // A focused push button handles Enter even if another button is
+    // the dialog default. A checkbox or an edit keeps the default action.
+    int focused = key == 13 && (code & 0x30) && GetParent(target) == window;
+    if (focused) {
+        id = GetWindowLongW(target, -12) & 0xffff; // GWL_ID
+    } else if (key == 13) {
         id = s ? s->default_id : 0;
         if (!s) {
             u32 def = SendMessageW(window, 0x400, 0, 0); // DM_GETDEFID
@@ -432,7 +440,7 @@ static int dialog_key(u32 window, const u32 *msg) {
         if (!id)
             id = 1;
     }
-    u32 button = GetDlgItem(window, id);
+    u32 button = focused ? target : GetDlgItem(window, id);
     if (button && !IsWindowEnabled(button))
         return 1;
     if (!button && !s)
@@ -487,7 +495,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0, 0};
+    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0, 0, 0};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
