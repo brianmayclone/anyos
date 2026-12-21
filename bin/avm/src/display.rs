@@ -91,7 +91,7 @@ impl Drop for Display {
 /// packet, including embedded Ctrl-C bytes, before normal parsing resumes.
 #[derive(Default)]
 pub struct Input {
-    pending: [u8; 4],
+    pending: [u8; 5],
     len: usize,
 }
 impl Input {
@@ -100,7 +100,7 @@ impl Input {
             if self.len == 0 {
                 match b {
                     3 => return false,
-                    0xff | 0xfe => {}
+                    0xff | 0xfe | 0xfd => {}
                     _ => {
                         inst.console_input(&[b]);
                         continue;
@@ -112,7 +112,13 @@ impl Input {
             if self.pending[0] == 0xff && self.len == 2 {
                 inst.key_input(b);
                 self.len = 0;
-            } else if self.len == 4 {
+            } else if self.pending[0] == 0xfd && self.len == 5 {
+                inst.pointer_position(
+                    u16::from_le_bytes([self.pending[1], self.pending[2]]),
+                    u16::from_le_bytes([self.pending[3], b]),
+                );
+                self.len = 0;
+            } else if self.pending[0] == 0xfe && self.len == 4 {
                 inst.mouse_input(self.pending[1], self.pending[2] as i8, b as i8);
                 self.len = 0;
             }

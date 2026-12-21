@@ -21,6 +21,7 @@ mod serial;
 mod smp;
 #[cfg(test)]
 mod tests;
+mod uhci;
 #[cfg(not(target_os = "linux"))]
 mod vcpu;
 mod vga;
@@ -81,6 +82,7 @@ pub struct VmInstance {
     serial: SerialPortState,
     platform_io: PlatformIoState,
     pci: PciBus,
+    usb: uhci::Controller,
     ide: IdeController,
     display: vga::GuestFramebuffer,
     apic: ApicState,
@@ -141,14 +143,22 @@ impl VmInstance {
     }
 
     pub fn key_input(&mut self, code: u8) {
-        self.platform_io.ps2.key(code);
+        if !self.usb.key(code) {
+            self.platform_io.ps2.key(code);
+        }
     }
     pub fn insert_dvd(&mut self, data: alloc::vec::Vec<u8>) -> bool {
         self.ide.insert_dvd(data)
     }
 
     pub fn mouse_input(&mut self, buttons: u8, x: i8, y: i8) {
-        self.platform_io.ps2.mouse(buttons, x, y);
+        if !self.usb.mouse(buttons) {
+            self.platform_io.ps2.mouse(buttons, x, y);
+        }
+    }
+
+    pub fn pointer_position(&mut self, x: u16, y: u16) {
+        self.usb.position(x, y);
     }
 
     pub fn console_input(&mut self, data: &[u8]) {
@@ -339,6 +349,7 @@ fn start_with_plan(
         serial: SerialPortState::default(),
         platform_io,
         pci: PciBus::default(),
+        usb: uhci::Controller::default(),
         ide,
         display: vga::GuestFramebuffer::default(),
         apic: ApicState::default(),
@@ -738,6 +749,24 @@ fn handle_pci_io_exit(
     vcpu: &libavm::AvmVcpu,
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
+    if exit.reason == exit_reason::IO_INSTRUCTION {
+        if let Some((base, _, _)) = instance
+            .pci
+            .usb()
+            .filter(|(base, _, _)| exit.io_port.wrapping_sub(*base) < 32)
+        {
+            let v = instance.usb.io(
+                exit.io_port - base,
+                exit.access_size,
+                (exit.is_read == 0).then_some(exit.io_data as u32),
+            );
+            if exit.is_read != 0 {
+                write_io_read_value(vcpu, exit.access_size, v)?;
+            }
+            advance_guest_rip(vcpu, exit.instruction_len)?;
+            return Ok(true);
+        }
+    }
     let Some(action) = instance.pci.io_action(exit) else {
         return Ok(false);
     };
@@ -797,13 +826,31 @@ fn inject_pending_device_irqs(
 ) -> Result<bool, VmError> {
     // Latch routed edges before considering the running CPU's IF and
     // priority. Linux may assign the two IDE channels to different CPUs.
-    let [timer, ps2, rtc] = instance
-        .platform_io
-        .pending_irqs(anyos_std::sys::uptime_ms());
+    let now = anyos_std::sys::uptime_ms();
+    let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
+    let mut usb = None;
+    if let Some((_, true, line)) = instance.pci.usb() {
+        if instance.guest_memory_addr != 0 {
+            // The serial vCPU loop owns the stopped guest at this point.
+            let ram = unsafe {
+                core::slice::from_raw_parts_mut(
+                    instance.guest_memory_addr as *mut u8,
+                    instance.guest_memory_size,
+                )
+            };
+            instance.usb.tick(now, ram);
+            if instance.usb.irq() {
+                usb = line;
+            }
+        }
+    }
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, serial, ata, cd].into_iter().flatten() {
+    for line in [timer, ps2, rtc, serial, ata, cd, usb]
+        .into_iter()
+        .flatten()
+    {
         if let Some(route) = instance.apic.route(line) {
             if smp::route_device(
                 instance.vcpu_id as usize,

@@ -1,0 +1,350 @@
+//! PIIX3 UHCI. Only USB guest physical addresses in regular RAM are
+//! accepted. A cyclic guest schedule never keeps the host in this loop.
+mod hid;
+use hid::Device;
+const ACTIVE: u32 = 1 << 23;
+const IOC: u32 = 1 << 24;
+const SPD: u32 = 1 << 29;
+const STALL: u32 = 1 << 22;
+const NAK: u32 = 1 << 19;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Controller {
+    cmd: u16,
+    status: u16,
+    intr: u16,
+    sources: u16,
+    frame: u16,
+    base: u32,
+    sof: u8,
+    port: [u16; 2],
+    devices: [Device; 2],
+    last: u32,
+    extended: bool,
+    pos: (u16, u16),
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            cmd: 0,
+            status: 0,
+            intr: 0,
+            sources: 0,
+            frame: 0,
+            base: 0,
+            sof: 64,
+            port: [0x1a3; 2],
+            devices: [Device::new(true), Device::new(false)],
+            last: 0,
+            extended: false,
+            pos: (0, 0),
+        }
+    }
+}
+
+fn read(ram: &[u8], addr: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        ram.get(addr..addr + 4)?.try_into().ok()?,
+    ))
+}
+fn write(ram: &mut [u8], addr: usize, data: u32) -> Option<()> {
+    ram.get_mut(addr..addr + 4)?
+        .copy_from_slice(&data.to_le_bytes());
+    Some(())
+}
+
+impl Controller {
+    fn online(&self, index: usize) -> bool {
+        self.cmd & 1 != 0 && self.port[index] & 0x1204 == 4 && self.devices[index].configured
+    }
+    pub fn key(&mut self, code: u8) -> bool {
+        let active = self.online(0);
+        if code == 0xe0 {
+            self.extended = true;
+        } else {
+            let sc = (code & 127) | ((core::mem::take(&mut self.extended) as u8) << 7);
+            if active {
+                self.devices[0].key(sc, code < 128);
+            }
+        }
+        active
+    }
+    pub fn position(&mut self, x: u16, y: u16) {
+        self.pos = (x, y);
+    }
+    pub fn mouse(&mut self, buttons: u8) -> bool {
+        if !self.online(1) {
+            return false;
+        }
+        self.devices[1].mouse(buttons, self.pos.0, self.pos.1, -((buttons as i8) >> 4));
+        true
+    }
+    pub fn irq(&self) -> bool {
+        self.status & 0x18 != 0 || self.intr & self.sources != 0
+    }
+    pub fn io(&mut self, offset: u16, size: u8, value: Option<u32>) -> u32 {
+        // UHCI register accesses are word wide, except FLBASEADD and SOFMOD.
+        if offset == 8 && size == 4 {
+            if let Some(v) = value {
+                self.base = v & !4095;
+            }
+            return self.base;
+        }
+        if offset == 12 && size == 1 {
+            if let Some(v) = value {
+                self.sof = v as u8 & 127;
+            }
+            return self.sof as u32;
+        }
+        if size != 2 {
+            return !0;
+        }
+        let value = value.map(|v| v as u16);
+        let v = match offset {
+            0 => {
+                if let Some(v) = value {
+                    if v & 6 != 0 {
+                        *self = Self::default();
+                        self.cmd = v & 4;
+                    } else {
+                        self.cmd = v & 0xf9;
+                    }
+                }
+                self.cmd
+            }
+            2 => {
+                if let Some(v) = value {
+                    self.status &= !(v & 31);
+                    if v & 1 != 0 {
+                        self.sources &= !12;
+                    }
+                    if v & 2 != 0 {
+                        self.sources &= !1;
+                    }
+                    if v & 4 != 0 {
+                        self.sources &= !2;
+                    }
+                }
+                self.status | if self.cmd & 1 == 0 { 32 } else { 0 }
+            }
+            4 => {
+                if let Some(v) = value {
+                    self.intr = v & 15;
+                }
+                self.intr
+            }
+            6 => {
+                if let Some(v) = value.filter(|_| self.cmd & 1 == 0) {
+                    self.frame = v & 2047;
+                }
+                self.frame
+            }
+            8 => {
+                if let Some(v) = value {
+                    self.base = (self.base & 0xffff0000) | u32::from(v & 0xf000);
+                }
+                self.base as u16
+            }
+            10 => {
+                if let Some(v) = value {
+                    self.base = (self.base & 0xffff) | (u32::from(v) << 16);
+                }
+                (self.base >> 16) as u16
+            }
+            16 | 18 => {
+                let p = ((offset - 16) / 2) as usize;
+                if let Some(v) = value {
+                    let mut flags = v & 0x1244;
+                    if flags & 0x200 != 0 {
+                        flags &= !4;
+                        self.devices[p] = Device::new(p == 0);
+                    }
+                    self.port[p] = (self.port[p] & !(0x1244 | (v & 10))) | flags;
+                }
+                self.port[p]
+            }
+            _ => 0xffff,
+        };
+        u32::from(v)
+    }
+    pub fn tick(&mut self, now: u32, ram: &mut [u8]) {
+        let elapsed = now.wrapping_sub(self.last);
+        self.last = now;
+        if self.cmd & 1 == 0 {
+            return;
+        }
+        // Retain a complete 8ms HID polling interval after a host scheduling delay.
+        for _ in 0..elapsed.min(8) {
+            if self.schedule(ram).is_none() {
+                self.status |= 8;
+                self.cmd &= !1;
+                break;
+            }
+            self.frame = (self.frame + 1) & 2047;
+        }
+    }
+    fn schedule(&mut self, ram: &mut [u8]) -> Option<()> {
+        let mut link = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023))?;
+        let mut queue = None;
+        let mut next = 1;
+        let mut recent = [usize::MAX; 16];
+        for step in 0..256 {
+            if link & 1 != 0 {
+                break;
+            }
+            let addr = (link & !15) as usize;
+            if link & 2 != 0 {
+                if recent.contains(&addr) {
+                    break;
+                }
+                recent[step % 16] = addr;
+                queue = Some(addr + 4);
+                next = read(ram, addr)?;
+                link = read(ram, addr + 4)?;
+                if link & 1 != 0 {
+                    link = next;
+                    queue = None;
+                }
+                continue;
+            }
+            let follow = read(ram, addr)?;
+            let flags = read(ram, addr + 4)?;
+            let mut advance = false;
+            if flags & ACTIVE != 0 {
+                let token = read(ram, addr + 8)?;
+                let len = (((token >> 21) + 1) & 0x7ff) as usize;
+                let start = if len == 0 {
+                    0
+                } else {
+                    read(ram, addr + 12)? as usize
+                };
+                let data = ram.get_mut(start..start + len)?;
+                let address = ((token >> 8) & 127) as u8;
+                let mut result = Err(true);
+                for port in 0..2 {
+                    if self.port[port] & 0x1204 == 4 && self.devices[port].addr == address {
+                        result = self.devices[port].transact(
+                            token as u8,
+                            ((token >> 15) & 15) as u8,
+                            data,
+                        );
+                        break;
+                    }
+                }
+                let mut done = flags & !(0x7ff | NAK | ACTIVE);
+                match result {
+                    Ok(n) => {
+                        done |= (n as u32).wrapping_sub(1) & 0x7ff;
+                        if flags & SPD != 0 && token as u8 == 0x69 && n < len {
+                            self.status |= 1;
+                            self.sources |= 8;
+                        } else {
+                            advance = true;
+                        }
+                    }
+                    Err(false) => done = flags | NAK,
+                    Err(true) => {
+                        done |= STALL | 0x7ff;
+                        self.status |= 2;
+                        self.sources |= 1;
+                    }
+                }
+                write(ram, addr + 4, done)?;
+                if flags & IOC != 0 && done & ACTIVE == 0 {
+                    self.status |= 1;
+                    self.sources |= 4;
+                }
+            } else if flags & IOC != 0 {
+                // An inactive TD with IOC is used by host drivers as a frame fence.
+                self.status |= 1;
+                self.sources |= 4;
+            }
+            if let Some(q) = queue {
+                if advance {
+                    write(ram, q, follow)?;
+                }
+                if !advance || follow & 5 != 4 {
+                    queue = None;
+                    link = next;
+                    continue;
+                }
+            }
+            link = follow;
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ps2_fallback_then_usb_deferred_address_and_ordered_input() {
+        let mut u = Controller::default();
+        assert!(!u.key(0x1d));
+        assert!(!u.mouse(1));
+        u.io(0, 2, Some(1));
+        for n in 0..2 {
+            u.io(16 + n * 2, 2, Some(0x200));
+            u.io(16 + n * 2, 2, Some(4));
+            let d = &mut u.devices[n as usize];
+            d.transact(0x2d, 0, &mut [0, 5, n as u8 + 1, 0, 0, 0, 0, 0])
+                .unwrap();
+            assert_eq!(d.addr, 0);
+            d.transact(0x69, 0, &mut []).unwrap();
+            assert_eq!(d.addr, n as u8 + 1);
+            d.transact(0x2d, 0, &mut [0, 9, 1, 0, 0, 0, 0, 0]).unwrap();
+            d.transact(0x69, 0, &mut []).unwrap();
+        }
+        let mut buf = [0; 8];
+        for k in [0x1d, 0x38, 0xe0, 0x53, 0xe0, 0xd3, 0xb8, 0x9d] {
+            assert!(u.key(k));
+        }
+        for (m, key) in [(1, 0), (5, 0), (5, 76), (5, 0), (1, 0), (0, 0)] {
+            assert_eq!(u.devices[0].transact(0x69, 1, &mut buf), Ok(8));
+            assert_eq!(buf, [m, 0, key, 0, 0, 0, 0, 0]);
+        }
+        assert_eq!(u.devices[0].transact(0x69, 1, &mut buf), Err(false));
+        u.position(32767, 16384);
+        assert!(u.mouse(1));
+        assert!(u.mouse(0xf0));
+        assert_eq!(u.devices[1].transact(0x69, 1, &mut buf), Ok(6));
+        assert_eq!(buf[..6], [1, 255, 127, 0, 64, 0]);
+        assert_eq!(u.devices[1].transact(0x69, 1, &mut buf), Ok(6));
+        assert_eq!(buf[..6], [0, 255, 127, 0, 64, 1]);
+        u.io(0, 2, Some(2));
+        assert!(!u.mouse(0));
+        assert!(!u.key(0x0f));
+    }
+
+    #[test]
+    fn dma_frame_completes_queue_and_invalid_dma_halts() {
+        let mut u = Controller::default();
+        let mut ram = alloc::vec![0;8192];
+        write(&mut ram, 0, 0x1002).unwrap();
+        write(&mut ram, 0x1000, 0x1002).unwrap();
+        write(&mut ram, 0x1004, 0x1100).unwrap();
+        write(&mut ram, 0x1100, 0x1124).unwrap();
+        write(&mut ram, 0x1104, ACTIVE).unwrap();
+        write(&mut ram, 0x1108, 0x2d | (7 << 21)).unwrap();
+        write(&mut ram, 0x110c, 0x1200).unwrap();
+        ram[0x1200..0x1208].copy_from_slice(&[0x80, 6, 0, 1, 0, 0, 8, 0]);
+        write(&mut ram, 0x1120, 1).unwrap();
+        write(&mut ram, 0x1124, ACTIVE | IOC).unwrap();
+        write(&mut ram, 0x1128, 0x69 | (7 << 21)).unwrap();
+        write(&mut ram, 0x112c, 0x1210).unwrap();
+        u.io(16, 2, Some(4));
+        u.io(4, 2, Some(4));
+        u.io(0, 2, Some(1));
+        u.tick(1, &mut ram);
+        assert_eq!(read(&ram, 0x1004), Some(1));
+        assert_eq!(ram[0x1210..0x1218], [18, 1, 16, 1, 0, 0, 0, 8]);
+        assert!(u.irq());
+        u.io(2, 2, Some(1));
+        assert!(!u.irq());
+        write(&mut ram, 4, 0xfffffff0).unwrap();
+        u.tick(2, &mut ram);
+        assert_eq!(u.io(2, 2, None), 40);
+    }
+}

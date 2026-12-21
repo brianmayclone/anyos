@@ -34,6 +34,16 @@ impl Viewport {
         })
     }
 
+    /// Absolute HID coordinates, followed by the ordinary button/motion packet.
+    pub fn absolute(self, (x, y): (i32, i32)) -> [u8; 5] {
+        let encode = |v: i32, span: u32| {
+            ((v.max(0) as u32).min(span - 1) * 32767 / (span - 1).max(1)) as u16
+        };
+        let [xl, xh] = encode(x, self.guest_width).to_le_bytes();
+        let [yl, yh] = encode(y, self.guest_height).to_le_bytes();
+        [0xfd, xl, xh, yl, yh]
+    }
+
     pub fn origin(self) -> (i32, i32) {
         (
             ((self.area.0 - self.width) / 2) as i32,

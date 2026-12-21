@@ -47,6 +47,7 @@ impl Default for PciBus {
         bus.devices.push(PciDevice::host_bridge());
         bus.devices.push(PciDevice::isa_bridge());
         bus.devices.push(PciDevice::piix_ide());
+        bus.devices.push(PciDevice::piix_usb());
         bus.devices.push(PciDevice::power_management());
         bus.devices.push(PciDevice::bochs_vga());
         bus
@@ -61,6 +62,19 @@ impl PciBus {
         let base = u16::try_from(dev.bars[4].value).ok()? & !15;
         (dev.config[4] & 1 != 0 && base != 0 && !dev.bars[4].probe)
             .then_some((base, dev.config[4] & 4 != 0))
+    }
+
+    pub(super) fn usb(&self) -> Option<(u16, bool, Option<u8>)> {
+        let dev = self.find_device(0, 1, 2)?;
+        let base = u16::try_from(dev.bars[4].value).ok()? & !31;
+        let irq = self.find_device(0, 1, 0)?.config[0x63];
+        let line =
+            (matches!(irq, 3..=7 | 9..=12 | 14..=15) && dev.config[5] & 4 == 0).then_some(irq);
+        (dev.config[4] & 1 != 0 && base != 0 && !dev.bars[4].probe).then_some((
+            base,
+            dev.config[4] & 4 != 0,
+            line,
+        ))
     }
 
     pub(super) fn io_action(&mut self, exit: &VmExitInfo) -> Option<PciIoAction> {
@@ -155,6 +169,8 @@ impl PciDevice {
         dev.write_ro8(0x0a, 0x01);
         dev.write_ro8(0x0b, 0x06);
         dev.write_ro8(0x0e, 0x80);
+        // BIOS/ACPI programs PIRQ A through D in the ISA bridge.
+        dev.write_rw32(0x60, 0x0b0b0a0a, 0x8f8f8f8f);
         dev
     }
 
@@ -176,6 +192,27 @@ impl PciDevice {
         dev.write_ro8(0x0b, 1);
         dev.write_rw16(0x40, 0x8000, 0xffff);
         dev.write_rw16(0x42, 0x8000, 0xffff);
+        dev
+    }
+
+    fn piix_usb() -> Self {
+        let mut dev = Self::new(0, 1, 2);
+        dev.write_ro16(0, 0x8086);
+        dev.write_ro16(2, 0x7020);
+        dev.write_rw16(4, 0, 0x405);
+        dev.write_ro8(8, 1);
+        dev.write_ro8(10, 3);
+        dev.write_ro8(11, 12);
+        dev.write_rw32(0x20, 1, 0xffff_ffe0);
+        dev.bars[4] = PciBar {
+            offset: 0x20,
+            value: 1,
+            size_mask: 0xffff_ffe1,
+            probe: false,
+        };
+        dev.write_rw16(0x3c, 0x040b, 255);
+        dev.write_ro8(0x60, 0x10);
+        dev.write_rw16(0xc0, 0, 0x2000);
         dev
     }
 

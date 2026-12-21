@@ -128,8 +128,11 @@ impl App {
         let prev = d.pointer.unwrap_or(pos);
         let mask = buttons.unwrap_or(d.buttons);
         let mut bytes = [0; PACKET_BYTES];
-        if (pos == prev && mask == d.buttons) || s.send(mouse_packets(&mut bytes, prev, pos, mask))
-        {
+        if d.pointer == Some(pos) && mask == d.buttons {
+            return;
+        }
+        let absolute = viewport.absolute(pos);
+        if s.send(&absolute) && s.send(mouse_packets(&mut bytes, prev, pos, mask)) {
             let d = s.display.as_mut().unwrap();
             d.pointer = Some(pos);
             d.buttons = mask;

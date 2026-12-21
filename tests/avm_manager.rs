@@ -293,6 +293,11 @@ fn guest_pixels_use_the_visible_area() {
         assert!((HEIGHT - v.height).abs_diff(2 * top as u32) <= 1);
         assert!((v.width * h).abs_diff(v.height * w) <= w.max(h) / 2);
         assert_eq!(v.position(-1, -1), (0, 0));
+        assert_eq!(v.absolute((-1, -1)), [0xfd, 0, 0, 0, 0]);
+        assert_eq!(
+            v.absolute(v.position(3000, 3000)),
+            [0xfd, 255, 127, 255, 127]
+        );
         assert_eq!(
             v.position(v.width as i32 - 1, v.height as i32 - 1),
             ((w - 1) as i32, (h - 1) as i32)
