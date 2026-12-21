@@ -3,7 +3,7 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS CreateMenu@0 CreatePopupMenu@0 AppendMenuW@16 GetSubMenu@8 RemoveMenu@12 IsMenu@4 DestroyMenu@4 InsertMenuW@20 GetMenuItemCount@4 GetMenuItemID@8 GetMenuItemInfoW@16 EnableMenuItem@12 DeleteMenu@12 SetMenuItemBitmaps@20 >"$tmp/user32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS CreateMenu@0 CreatePopupMenu@0 AppendMenuW@16 ModifyMenuW@20 GetMenuStringW@20 GetMenuState@12 CheckMenuItem@12 GetSubMenu@8 RemoveMenu@12 IsMenu@4 DestroyMenu@4 InsertMenuW@20 GetMenuItemCount@4 GetMenuItemID@8 GetMenuItemInfoW@16 EnableMenuItem@12 DeleteMenu@12 SetMenuItemBitmaps@20 >"$tmp/user32.def"
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >"$tmp/kernel32.def"
 for arch in 32 64; do
     target=i686; machine=x86; cpu=i386

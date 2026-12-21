@@ -6,6 +6,10 @@ typedef uintptr_t H;
 H API CreateMenu(void);
 H API CreatePopupMenu(void);
 int API AppendMenuW(H, U, H, const unsigned short *);
+int API ModifyMenuW(H, U, U, H, const unsigned short *);
+int API GetMenuStringW(H, U, unsigned short *, int, U);
+U API GetMenuState(H, U, U);
+U API CheckMenuItem(H, U, U);
 H API GetSubMenu(H, int);
 int API RemoveMenu(H, U, U);
 int API IsMenu(H);
@@ -54,6 +58,21 @@ void mainCRTStartup(void) {
         !AppendMenuW(sub, 0x10, leaf, L"&More") || !AppendMenuW(root, 0x10, sub, L"&File") ||
         GetSubMenu(root, 0) != sub || GetSubMenu(sub, 0) != leaf || GetSubMenu(leaf, 0) ||
         GetMenuItemID(root, 0) != ~0u || GetMenuItemID(leaf, 0) != 77) ExitProcess(18);
+    if (GetMenuState(root, 0, 0x400) != 0x110 ||
+        GetMenuStringW(leaf, 77, 0, 0, 0) != 13 ||
+        GetMenuStringW(root, 0, s, 4, 0x400) != 3 || s[0] != '&' || s[2] != 'i' || s[3])
+        ExitProcess(24);
+    if (EnableMenuItem(leaf, 77, 3) || CheckMenuItem(leaf, 0, 0x408) ||
+        GetMenuState(leaf, 77, 0) != 11 || CheckMenuItem(leaf, 77, 0) != 8 ||
+        GetMenuState(leaf, 0, 0x400) != 3) ExitProcess(25);
+    if (ModifyMenuW(leaf, 2, 0x400, 55, L"Missing") || CheckMenuItem(leaf, 55, 8) != ~0u ||
+        GetMenuState(leaf, 55, 0) != ~0u || !ModifyMenuW(leaf, 77, 8, 78, L"OK") ||
+        GetMenuState(leaf, 78, 0) != 8 || GetMenuItemCount(leaf) != 1 ||
+        GetMenuStringW(leaf, 78, s, 5, 0) != 2 || s[0] != 'O' || s[1] != 'K' || s[2])
+        ExitProcess(26);
+    if (!ModifyMenuW(root, 0, 0x410, sub, L"File") || GetSubMenu(root, 0) != sub ||
+        GetSubMenu(sub, 0) != leaf || ModifyMenuW(root, 0, 0x410, leaf, L"Owned"))
+        ExitProcess(27);
     info.mask = 4;
     if (!GetMenuItemInfoW(root, 0, 1, &info) || info.submenu != sub ||
         AppendMenuW(leaf, 0x10, root, L"Cycle") || AppendMenuW(root, 0x10, leaf, L"Second parent") ||
@@ -64,6 +83,10 @@ void mainCRTStartup(void) {
     sub = CreatePopupMenu();
     if (!AppendMenuW(root, 0x10, sub, L"Direct") || !DestroyMenu(sub) ||
         GetMenuItemCount(root)) ExitProcess(21);
+    sub = CreatePopupMenu();
+    if (!sub || !AppendMenuW(root, 0x10, sub, L"Submenu") ||
+        !ModifyMenuW(root, 0, 0x400, 42, L"Command") || IsMenu(sub) ||
+        GetMenuItemID(root, 0) != 42 || !DeleteMenu(root, 42, 0)) ExitProcess(28);
     H parent = root;
     for (U i = 0; i < 80; ++i) {
         H next = CreatePopupMenu();

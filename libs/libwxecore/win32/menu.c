@@ -136,7 +136,7 @@ static Entry **find_item(Menu *m, u32 id, int by_position) {
     while (*p && !(by_position ? id-- == 0 : (*p)->id == id)) p = &(*p)->next;
     return p;
 }
-int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 *text) {
+static int put_item(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 *text, int replace) {
     if (flags & (4 | 0x100)) { // bitmap or owner-drawn
         SetLastError(50);
         return 0;
@@ -159,7 +159,7 @@ int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr
     Menu *m = lock_menu(h);
     if (!m) { free(e); return 0; }
     Entry **p = find_item(m, before, flags & 0x400);
-    if (!*p && !(flags & 0x400)) {
+    if (!*p && (replace || !(flags & 0x400))) {
         leave_tree();
         free(e);
         SetLastError(1456);
@@ -167,7 +167,8 @@ int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr
     }
     if (flags & 0x10) {
         Menu *child = &menus[id & 255];
-        int valid = IsMenu(id) && !child->parent;
+        int same = replace && (*p)->submenu == id && child->parent == h;
+        int valid = IsMenu(id) && (!child->parent || same);
         for (u32 ancestor = (u32)h; valid && ancestor; ancestor = menus[ancestor & 255].parent)
             if (ancestor == id) valid = 0;
         if (!valid) {
@@ -179,10 +180,27 @@ int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr
         child->parent = (u32)h;
         e->submenu = (u32)id;
     }
-    e->next = *p;
+    Entry *release = NULL;
+    if (replace) {
+        Entry *old = *p;
+        if (old->submenu && old->submenu != e->submenu) {
+            Menu *child = &menus[old->submenu & 255];
+            child->parent = 0;
+            destroy_tree(child, &release);
+        }
+        e->next = old->next;
+        queue_release(old, &release);
+    } else e->next = *p;
     *p = e;
     leave_tree();
+    free_entries(release);
     return 1;
+}
+int WIN(InsertMenuW, 20) InsertMenuW(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 *text) {
+    return put_item(h, before, flags, id, text, 0);
+}
+int WIN(ModifyMenuW, 20) ModifyMenuW(uintptr_t h, u32 item, u32 flags, uintptr_t id, const u16 *text) {
+    return put_item(h, item, flags, id, text, 1);
 }
 
 int WIN(AppendMenuW, 16) AppendMenuW(uintptr_t h, u32 flags, uintptr_t id, const u16 *text) {
@@ -204,18 +222,58 @@ u32 WIN(GetMenuItemID, 8) GetMenuItemID(uintptr_t h, int index) {
     leave_tree();
     return id;
 }
-int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t h, u32 command, u32 flags) {
+static u32 copy_label(const Entry *e, u16 *out, u32 cap) {
+    u32 n = 0;
+    if (out && cap) {
+        while (n + 1 < cap && e->text[n]) {
+            out[n] = e->text[n];
+            ++n;
+        }
+        out[n] = 0;
+    } else while (e->text[n]) ++n;
+    return n;
+}
+int WIN(GetMenuStringW, 20) GetMenuStringW(uintptr_t h, u32 item, u16 *out, int cap, u32 flags) {
+    Menu *m = lock_menu(h);
+    if (!m) return 0;
+    Entry *e = *find_item(m, item, flags & 0x400);
+    if (!e) { leave_tree(); SetLastError(1456); return 0; }
+    int length = copy_label(e, out, cap > 0 ? (u32)cap : 0);
+    leave_tree();
+    return length;
+}
+u32 WIN(GetMenuState, 12) GetMenuState(uintptr_t h, u32 item, u32 flags) {
+    Menu *m = lock_menu(h);
+    if (!m) return ~0u;
+    Entry *e = *find_item(m, item, flags & 0x400);
+    if (!e) { leave_tree(); SetLastError(1456); return ~0u; }
+    u32 state = e->type | e->state;
+    if (e->submenu) {
+        u32 count = 0;
+        for (Entry *i = menus[e->submenu & 255].items; i; i = i->next) ++count;
+        state = (state & 255) | 0x10 | ((count & 255) << 8);
+    }
+    leave_tree();
+    return state;
+}
+static int update_state(uintptr_t h, u32 command, u32 flags, u32 mask) {
     Menu *m = lock_menu(h);
     if (!m) return -1;
     Entry *e = *find_item(m, command, flags & 0x400);
     int old = -1;
     if (e) {
-        old = e->state & 3;
-        e->state = (e->state & ~3u) | (flags & 3);
+        old = e->state & mask;
+        e->state = (e->state & ~mask) | (flags & mask);
     }
     leave_tree();
     if (old < 0) SetLastError(1456);
     return old;
+}
+int WIN(EnableMenuItem, 12) EnableMenuItem(uintptr_t h, u32 command, u32 flags) {
+    return update_state(h, command, flags, 3);
+}
+u32 WIN(CheckMenuItem, 12) CheckMenuItem(uintptr_t h, u32 command, u32 flags) {
+    return update_state(h, command, flags, 8);
 }
 static int remove_item(uintptr_t h, u32 command, u32 flags, int destroy) {
     Menu *m = lock_menu(h);
@@ -273,17 +331,7 @@ int WIN(GetMenuItemInfoW, 16) GetMenuItemInfoW(uintptr_t h, u32 item, int by_pos
     if (mask & 8) { info->checked = e->checked; info->unchecked = e->unchecked; }
     if (mask & 0x110) info->type = e->type;
     if (mask & 0x20) info->data = 0;
-    if (mask & 0x50) {
-        u32 n = 0;
-        if (info->text && info->length) {
-            while (n + 1 < info->length && e->text[n]) {
-                info->text[n] = e->text[n];
-                ++n;
-            }
-            info->text[n] = 0;
-        } else while (e->text[n]) ++n;
-        info->length = n;
-    }
+    if (mask & 0x50) info->length = copy_label(e, info->text, info->length);
     if ((mask & 0x80) && info->size == sizeof *info) info->bitmap = 0;
     leave_tree();
     return 1;
