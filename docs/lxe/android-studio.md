@@ -93,8 +93,9 @@ repeatable checks include the following.
 | --- | --- |
 | Execution | Code at the reset vector runs `MOV`, `WBINVD` and `HLT`. RAX is 42 at RIP 0xfff6. `immediate_exit` interrupts entry. |
 | Guest RAM | Shared memfd and a 2 MiB + 4 KiB private mapping work. An overlapping slot is rejected. Adjacent slots can be split and joined on AMD-V. Forking before or after registration preserves the child's private copy. |
-| CPU state | Guest `CPUID` and `RDMSR` read the supplied values. DS, GDT limit, CR2 and an XMM register survive a round trip. A reserved PAT memory type is rejected. |
-| Clocks | Guest `RDMSR` and `RDTSC` see the vCPU timestamp offset. The [KVM clock records](https://docs.kernel.org/virt/kvm/x86/msr.html) contain versioned wall and per-vCPU time data. |
+| CPU state | Guest `CPUID` and `RDMSR` read the supplied values. DS, GDT limit, CR2 and an XMM register survive a round trip. Disabled MTRR ranges survive a restore. Reserved PAT and fixed-range memory types are rejected. |
+| Interrupts | After the guest enables interrupts and retires the next instruction, the VMM gets an interrupt window. Injecting vector 0x41 runs the guest handler at 0000:0200. |
+| Clocks | Guest `RDMSR` and `RDTSC` see the vCPU timestamp offset. The [KVM clock records](https://docs.kernel.org/virt/kvm/x86/msr.html) contain versioned wall and per-vCPU time data. After setting the VM clock to 5 seconds, the published vCPU time falls between the set value and the following VM clock read. |
 | Virtual devices | A guest writes 0x8f to virtual port 0x70 and reads 42 at 0x71. Another transfers 300 bytes via `REP INSB` and `REP OUTSB` with both guard bytes intact. A 16-bit MMIO read returns 42 and a write sends it back through an adjacent register. |
 
 The tests access virtual devices only. On LXE, private guest pages remain
@@ -115,7 +116,12 @@ A later memory registration at 0xfeb80000 failed after a helper fork.
 Resolving copy-on-write pages before pinning let the same BIOS reach
 `WBINVD` at 0xec75e. The subsequent run with `-show-kernel` printed the
 Android Linux 6.12.81 kernel banner and enumerated the APIC and HPET ACPI
-tables. Full Android boot and app execution remain open.
+tables. After interrupt delivery was added, Android reported its timer
+vector at 8 ms of guest time but could not calibrate its clock. Enabling
+KVM clock discovery exposed a missing `KVM_GET_CLOCK` at startup. The
+execution test now covers that ioctl and `KVM_SET_CLOCK`. The full AVD
+still needs a retest with these changes. Android boot and app execution
+remain open.
 See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks

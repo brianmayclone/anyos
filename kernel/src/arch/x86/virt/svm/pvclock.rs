@@ -3,18 +3,24 @@
 use super::super::pinned::Slots;
 use crate::arch::x86::pit;
 
-pub(super) fn write_wall(ram: &Slots, gpa: u64) -> bool {
+pub(super) fn now() -> u64 {
+    pit::elapsed_100ns().wrapping_mul(100)
+}
+
+pub(super) fn write_wall(ram: &Slots, gpa: u64, bias: u64) -> bool {
     if gpa == 0 {
         return true;
     }
-    let epoch = crate::time::unix_ms_at_boot_ms(0);
+    let epoch = crate::time::unix_ms_at_boot_ms(0)
+        .wrapping_mul(1_000_000)
+        .wrapping_sub(bias);
     let mut page = [0u8; 12];
-    page[4..8].copy_from_slice(&((epoch / 1000) as u32).to_le_bytes());
-    page[8..].copy_from_slice(&((epoch % 1000 * 1_000_000) as u32).to_le_bytes());
+    page[4..8].copy_from_slice(&((epoch / 1_000_000_000) as u32).to_le_bytes());
+    page[8..].copy_from_slice(&((epoch % 1_000_000_000) as u32).to_le_bytes());
     ram.publish(gpa, &mut page)
 }
 
-pub(super) fn write_time(ram: &Slots, registration: u64, offset: u64) -> bool {
+pub(super) fn write_time(ram: &Slots, registration: u64, offset: u64, bias: u64) -> bool {
     if registration & 1 == 0 {
         return true;
     }
@@ -36,7 +42,7 @@ pub(super) fn write_time(ram: &Slots, registration: u64, offset: u64) -> bool {
         return false;
     }
     let mut page = [0u8; 32];
-    let time = pit::elapsed_100ns() * 100;
+    let time = now().wrapping_add(bias);
     let tsc = pit::rdtsc().wrapping_add(offset);
     page[8..16].copy_from_slice(&tsc.to_le_bytes());
     page[16..24].copy_from_slice(&time.to_le_bytes());
@@ -53,6 +59,7 @@ pub(super) fn access(
     wall: &mut u64,
     time: &mut u64,
     offset: u64,
+    bias: u64,
     index: u32,
     value: Option<u64>,
 ) -> Option<u64> {
@@ -60,9 +67,9 @@ pub(super) fn access(
     let slot = if global { wall } else { time };
     if let Some(v) = value {
         if !(if global {
-            write_wall(ram, v)
+            write_wall(ram, v, bias)
         } else {
-            write_time(ram, v, offset)
+            write_time(ram, v, offset, bias)
         }) {
             return None;
         }

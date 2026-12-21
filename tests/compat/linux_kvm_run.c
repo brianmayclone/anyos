@@ -264,6 +264,13 @@ static int run_guest(int shared, enum probe op) {
         }
         memcpy(ram + bytes - 16, query, sizeof(query));
     } else if (op == TSC) {
+        struct kvm_clock_data epoch = {.clock = 5000000000ULL};
+        CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_ADJUST_CLOCK) > 0);
+        CHECK(ioctl(vm, KVM_SET_CLOCK, &epoch) == 0);
+        epoch.clock = 0;
+        CHECK(ioctl(vm, KVM_GET_CLOCK, &epoch) == 0);
+        CHECK(epoch.clock >= 5000000000ULL && epoch.clock < 10000000000ULL);
+        puts("LXE_KVM_CLOCK_OK");
         struct kvm_msrs *batch = calloc(1, sizeof(*batch) + sizeof(struct kvm_msr_entry));
         CHECK(batch);
         batch->nmsrs = 1;
@@ -445,6 +452,11 @@ static int run_guest(int shared, enum probe op) {
         memcpy(info, ram + 0x240, sizeof(info));
         CHECK(wall[0] && !(wall[0] & 1) && wall[1] && wall[2] < 1000000000U);
         CHECK(info[0] && !(info[0] & 1) && (info[3] >> 24) == 0x40 && info[6]);
+        uint64_t published;
+        memcpy(&published, &info[4], sizeof(published));
+        struct kvm_clock_data after = {0};
+        CHECK(ioctl(vm, KVM_GET_CLOCK, &after) == 0);
+        CHECK(published >= 5000000000ULL && published <= after.clock);
         puts("LXE_KVM_PVCLOCK_OK");
     } else if (op == MMIO) {
         CHECK(regs.rax == 42 && regs.rip == 0xfff7);

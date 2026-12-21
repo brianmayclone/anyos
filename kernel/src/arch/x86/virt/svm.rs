@@ -96,6 +96,23 @@ fn guest_msr(state: &mut VmcbStateSave, index: u32) -> Option<&mut u64> {
     }
 }
 
+// KVM_GET_CLOCK and the vCPU time pages share one epoch. Rebase at a
+// stopped-vCPU boundary so a restore never reads an active VMCB.
+pub(crate) fn kvm_clock(id: u32, set: Option<u64>) -> Option<u64> {
+    let mut vms = VMS.lock();
+    let vm = find_vm_mut(&mut vms, id)?;
+    let now = pvclock::now();
+    if let Some(value) = set {
+        if vm.vcpus.iter().flatten().any(|v| v.running) { return None; }
+        vm.clock_bias = value.wrapping_sub(now);
+        pvclock::write_wall(&vm.pinned, vm.wall_clock, vm.clock_bias);
+        for vcpu in vm.vcpus.iter_mut().flatten() {
+            vcpu.last_time_update = 0;
+        }
+    }
+    Some(now.wrapping_add(vm.clock_bias))
+}
+
 pub(crate) fn access_guest_msr(
     vm: u32, cpu: u32, index: u32, value: Option<u64>,
 ) -> Option<u64> {
@@ -111,6 +128,7 @@ pub(crate) fn access_guest_msr(
             &mut vm.wall_clock,
             &mut vcpu.system_time,
             vmcb.control.tsc_offset,
+            vm.clock_bias,
             index,
             value,
         );
@@ -371,6 +389,7 @@ struct SvmVcpu {
 
 struct SvmVm {
     wall_clock: u64,
+    clock_bias: u64,
     owner: u64,
     id: u32,
     active: bool,
@@ -451,6 +470,7 @@ pub fn create_vm() -> u32 {
 
     let vm = SvmVm {
         wall_clock: 0,
+        clock_bias: pvclock::now().wrapping_neg(),
         owner: super::current_owner(),
         id,
         active: true,
@@ -868,7 +888,7 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         if kvm && vcpu.system_time & 1 != 0 {
             let now = crate::arch::x86::pit::get_ticks64();
             if vcpu.last_time_update == 0 || now.wrapping_sub(vcpu.last_time_update) >= 1000 {
-                pvclock::write_time(&vm.pinned, vcpu.system_time, vmcb.control.tsc_offset);
+                pvclock::write_time(&vm.pinned, vcpu.system_time, vmcb.control.tsc_offset, vm.clock_bias);
                 vcpu.last_time_update = now;
             }
         }
@@ -1000,6 +1020,7 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
                     &mut vm.wall_clock,
                     &mut vcpu.system_time,
                     vmcb.control.tsc_offset,
+                    vm.clock_bias,
                     index,
                     value,
                 ) {

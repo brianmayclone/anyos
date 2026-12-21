@@ -166,7 +166,7 @@ fn extension(cap: u64) -> u64 {
         9 | 66 => MAX_CPUS,
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
-        4 | 7 | 8 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
+        4 | 7 | 8 | 21 | 30 | 39 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 14 | 105 | 136 => 1,
         _ => 0,
     }
@@ -212,6 +212,9 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
         Object::Machine(vm) | Object::Cpu(vm, _, _, _) if vm.owner != owner() => linux_err(EIO),
         Object::Machine(vm) => match cmd {
             0xae03 => extension(arg),
+            0x8030ae7c | 0x4030ae7b if virt::virt_type() == virt::VirtType::Svm => {
+                clock(vm.id, arg, cmd == 0x4030ae7b)
+            }
             0x4020ae46 => set_memory(vm.id, arg),
             0xae47 if virt::virt_type() == virt::VirtType::Svm => {
                 if virt::svm::reserve_tss(vm.id, arg) {
@@ -432,6 +435,34 @@ pub(super) fn mmap(
 
 /// The run page is shared with userspace. Access individual ABI fields
 /// through the owned frame, never through an mmap address that can go stale.
+fn clock(id: u32, arg: u64, set: bool) -> u64 {
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    const SIZE: usize = 48;
+    if set {
+        let Some(data) = copy_user_bytes(arg, SIZE, SIZE) else {
+            return linux_err(EFAULT);
+        };
+        // No stable-TSC or realtime-adjustment capability advertised.
+        if data[8..12] != [0; 4] {
+            return linux_err(EINVAL);
+        }
+        let value = u64::from_le_bytes(data[..8].try_into().unwrap());
+        if virt::svm::kvm_clock(id, Some(value)).is_none() {
+            return linux_err(EBUSY);
+        }
+    } else {
+        let Some(value) = virt::svm::kvm_clock(id, None) else {
+            return linux_err(EIO);
+        };
+        let mut data = [0; SIZE];
+        data[..8].copy_from_slice(&value.to_le_bytes());
+        if !copy_to_user_bytes(arg, &data, SIZE) {
+            return linux_err(EFAULT);
+        }
+    }
+    0
+}
+
 fn interrupt(id: u32, cpu: u32, arg: u64) -> u64 {
     let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
         return linux_err(EFAULT);
