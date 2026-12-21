@@ -16,6 +16,7 @@ pub mod hub;
 pub mod media;
 pub mod ohci;
 pub mod storage;
+mod synaptics;
 mod uas;
 pub mod uhci;
 pub mod xhci;
@@ -74,6 +75,7 @@ pub struct UsbDevice {
 pub struct UsbInterface {
     /// Outcome of the actual default-interface probe, exported by sysinfo 13.
     binding: u8,
+    sensor_query: Option<synaptics::Query>,
     pub alternate: u8,
     pub number: u8,
     pub class: u8,
@@ -143,6 +145,14 @@ pub fn register_device(mut dev: UsbDevice) {
             Class::Storage | Class::Uas => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),
             Class::Bluetooth => crate::drivers::bluetooth::usb_transport::probe(&dev, iface),
+            Class::Vendor if synaptics::matches(&dev, iface) => {
+                // Pending is not a successful bind. The USB worker finishes
+                // the one-shot version request outside enumeration.
+                let query = synaptics::prepare(&dev);
+                dev.interfaces[i].sensor_query = query;
+                dev.interfaces[i].binding = if query.is_some() { 0 } else { 2 };
+                continue;
+            }
             Class::Vendor if cdc_ecm::vendor_matches(&dev, iface) => cdc_ecm::probe(&dev, iface),
             Class::Vendor => {
                 crate::drivers::network::rtl8188eu::probe(&dev, iface);
@@ -179,6 +189,9 @@ pub fn register_device(mut dev: UsbDevice) {
     }
     let change = super::hotplug::UsbChange::from_device(&dev, true);
     let mut devices = USB_DEVICES.lock();
+    if dev.interfaces.iter().any(|i| i.sensor_query.is_some()) {
+        synaptics::wake();
+    }
     devices.push(dev);
     super::hotplug::publish(change);
 }
@@ -264,7 +277,9 @@ pub(crate) fn interface_inventory(out: &mut [u8], extended: bool) -> usize {
         for iface in dev.interfaces.iter().filter(|i| i.alternate == 0) {
             let Some(row) = rows.next() else { return count };
             let kind = class::Class::identify(iface.class, iface.subclass, iface.protocol);
-            let name = if kind == class::Class::Other && dfu_runtime(dev, iface) {
+            let name = if kind == class::Class::Vendor && synaptics::matches(dev, iface) {
+                "Synaptics FP sensor"
+            } else if kind == class::Class::Other && dfu_runtime(dev, iface) {
                 "USB DFU runtime"
             } else {
                 kind.name()
@@ -383,6 +398,7 @@ pub extern "C" fn poll_thread() {
             hid::poll_all();
             gamepad::poll();
             cdc_acm::poll_all();
+            synaptics::poll();
             crate::drivers::bluetooth::usb_transport::poll();
         }
         if ports {
@@ -616,6 +632,7 @@ pub fn parse_config(data: &[u8]) -> Vec<UsbInterface> {
             4 if len >= 9 => {
                 let iface = UsbInterface {
                     binding: 0,
+                    sensor_query: None,
                     alternate: data[offset + 3],
                     number: data[offset + 2],
                     class: data[offset + 5],

@@ -6,6 +6,7 @@
 //! Class probes and removals run outside the controller lock. UAS uses one
 //! stream. Supports routed USB 2 and SuperSpeed devices behind external hubs.
 
+pub(super) mod synaptics_probe;
 pub(crate) mod camera;
 pub(super) mod iso;
 pub(crate) mod microphone;
