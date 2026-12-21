@@ -620,14 +620,16 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
 
         // Set the PTE
         let pt_ptr = recursive_pt_base(virt) as *mut u64;
-        pt_ptr
-            .add(pti)
-            .write_volatile(phys.as_u64() | flags | PAGE_PRESENT);
-
-        // Invalidate TLB for the mapped page
-        asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
+        publish_leaf(pt_ptr.add(pti), virt, phys, flags);
     }
     true
+}
+
+/// The caller must own the mutation lock and supply the live leaf for virt.
+#[inline(always)]
+unsafe fn publish_leaf(slot: *mut u64, virt: VirtAddr, phys: PhysAddr, flags: u64) {
+    slot.write_volatile(phys.as_u64() | flags | PAGE_PRESENT);
+    asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
 }
 
 /// Permanent supervisor-only alias for the text console. IRQs and con_write
@@ -1053,6 +1055,14 @@ pub(crate) fn try_read_user_frame(bp: u64, width: u64) -> Option<(u64, u64)> {
 /// Read the raw PTE value for a virtual address.
 /// Returns 0 if any level of the page table hierarchy is not present.
 pub fn read_pte(virt: VirtAddr) -> u64 {
+    lookup_pte(virt, 0).0
+}
+
+/// Return the entry and, for an existing 4 KiB table with sufficient
+/// ancestor permissions, its slot. Only reuse the slot while continuously
+/// holding the page-table mutation lock in the same address space.
+#[inline(always)]
+fn lookup_pte(virt: VirtAddr, flags: u64) -> (u64, Option<*mut u64>) {
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
     let pdi = virt.pd_index();
@@ -1060,27 +1070,30 @@ pub fn read_pte(virt: VirtAddr) -> u64 {
 
     unsafe {
         let pml4_ptr = RECURSIVE_PML4_BASE as *const u64;
-        if pml4_ptr.add(pml4i).read_volatile() & PAGE_PRESENT == 0 {
-            return 0;
+        let pml4e = pml4_ptr.add(pml4i).read_volatile();
+        if pml4e & PAGE_PRESENT == 0 {
+            return (0, None);
         }
         let pdpt_ptr = recursive_pdpt_base(virt) as *const u64;
         let pdpte = pdpt_ptr.add(pdpti).read_volatile();
         if pdpte & PAGE_PRESENT == 0 {
-            return 0;
+            return (0, None);
         }
         if pdpte & PAGE_HUGE != 0 {
-            return pdpte;
+            return (pdpte, None);
         }
         let pd_ptr = recursive_pd_base(virt) as *const u64;
         let pde = pd_ptr.add(pdi).read_volatile();
         if pde & PAGE_PRESENT == 0 {
-            return 0;
+            return (0, None);
         }
         if pde & PAGE_HUGE != 0 {
-            return pde;
+            return (pde, None);
         }
-        let pt_ptr = recursive_pt_base(virt) as *const u64;
-        pt_ptr.add(pti).read_volatile()
+        let slot = (recursive_pt_base(virt) as *mut u64).add(pti);
+        let allowed = pml4e & pdpte & pde;
+        let required = flags & (PAGE_USER | PAGE_WRITABLE);
+        (slot.read_volatile(), (allowed & required == required).then_some(slot))
     }
 }
 
@@ -2089,6 +2102,27 @@ pub fn kunit_cow_fork_and_fault() -> bool {
     }
 
     fn check() -> Option<bool> {
+        // A missing table and a supervisor-only ancestor both require
+        // the general mapper. Promotion must not change the first leaf.
+        let empty = TestPd(create_user_page_directory_no_low_identity()?);
+        let promoted = empty.with_tables(|| {
+            let first = VirtAddr::new(DATA);
+            let second = VirtAddr::new(DATA + FRAME_SIZE as u64);
+            if demand_zero_page(first, PAGE_WRITABLE) != Some(true) {
+                return false;
+            }
+            let created = demand_zero_page(second, PAGE_USER | PAGE_WRITABLE);
+            let (_, entries) = fault_walk(second.as_u64());
+            let original = take_page(first);
+            release_user_frame(original);
+            release_user_frame(take_page(second));
+            created == Some(true) && original & (PAGE_PRESENT | PAGE_USER) == PAGE_PRESENT
+                && entries.iter().all(|e| e & PAGE_USER != 0)
+        });
+        drop(empty);
+        if !promoted {
+            return Some(false);
+        }
         let parent = TestPd(create_user_page_directory()?);
         let data = parent.map(DATA, PAGE_USER | PAGE_WRITABLE | page_nx_flag())?;
         // A newly installed PT must have no present entries except the
@@ -2111,6 +2145,41 @@ pub fn kunit_cow_fork_and_fault() -> bool {
             {
                 return false;
             }
+            // Time first touches in an existing PT, excluding teardown. Keep
+            // this diagnostic relative: TSC frequency and VM load vary.
+            let free = physical::free_frame_count();
+            let mut timings = [0u64; 11];
+            for sample in &mut timings {
+                let start = crate::arch::x86::pit::rdtsc();
+                for i in 1..=128 {
+                    let page = VirtAddr::new(DATA + i * FRAME_SIZE as u64);
+                    if demand_zero_page(page, PAGE_USER | PAGE_WRITABLE) != Some(true) {
+                        return false;
+                    }
+                }
+                *sample = crate::arch::x86::pit::rdtsc().wrapping_sub(start) / 128;
+                for i in 1..=128 {
+                    let page = VirtAddr::new(DATA + i * FRAME_SIZE as u64);
+                    let entry = take_page(page);
+                    let valid = entry & required == required
+                        && physmap::phys_to_virt(PhysAddr::new(entry & ADDR_MASK)).is_some_and(|ptr| unsafe {
+                            let last = ptr.add(FRAME_SIZE - 1);
+                            let clean = ptr.read_volatile() == 0 && last.read_volatile() == 0;
+                            ptr.write_volatile(0xa5);
+                            last.write_volatile(0x5a);
+                            clean
+                        });
+                    release_user_frame(entry);
+                    if !valid {
+                        return false;
+                    }
+                }
+                if physical::free_frame_count() != free {
+                    return false;
+                }
+            }
+            timings.sort_unstable();
+            crate::serial_println!("[kunit] demand-zero 4KiB median TSC ticks/page={}", timings[5]);
             let page = VirtAddr::new(DATA + FRAME_SIZE as u64);
             if demand_zero_page(page, PAGE_USER | PAGE_WRITABLE) != Some(true) {
                 return false;
@@ -2123,6 +2192,12 @@ pub fn kunit_cow_fork_and_fault() -> bool {
             restore_guard_page(page);
             let removed = take_page(page);
             release_user_frame(removed);
+            // An unpublished address space allows a synthetic reserved slot.
+            // A demand fault must leave even a non-guard marker untouched.
+            let marker = unsafe { pt.cast::<u64>().add(page.pt_index()) };
+            unsafe { marker.write_volatile(PTE_USER_NONE) };
+            ok &= demand_zero_page(page, PAGE_USER).is_none() && read_pte(page) == PTE_USER_NONE;
+            unsafe { marker.write_volatile(0) };
             ok && removed == installed
         });
         if !fresh {
@@ -2135,6 +2210,28 @@ pub fn kunit_cow_fork_and_fault() -> bool {
         }
         let shared_frame = parent.map(SHARED, PAGE_USER | PAGE_WRITABLE | PTE_SHARED)?;
         let shared_ptr = physmap::phys_to_virt(shared_frame)?;
+        let refs = cow_slot(shared_frame.as_u64())?;
+        if !parent.with_tables(|| {
+            let alias = VirtAddr::new(DATA + FRAME_SIZE as u64);
+            for access in [0, PAGE_WRITABLE] {
+                let flags = PAGE_USER | access;
+                let expected = shared_frame.as_u64() | PAGE_PRESENT | PTE_SHARED | flags
+                    | if access == 0 { PTE_SHARED_READONLY } else { 0 };
+                if demand_page(alias, flags, Some(shared_frame)) != Some(true)
+                    || demand_page(alias, flags, Some(shared_frame)) != Some(false)
+                    || refs.load(Ordering::Acquire) != 2 || read_pte(alias) != expected
+                {
+                    return false;
+                }
+                release_user_frame(take_page(alias));
+                if refs.load(Ordering::Acquire) != 1 {
+                    return false;
+                }
+            }
+            true
+        }) {
+            return Some(false);
+        }
         let data_ptr = physmap::phys_to_virt(data)?;
         unsafe { data_ptr.write_volatile(0xa5) };
         let before = physical::free_frame_count();
@@ -2636,28 +2733,39 @@ fn demand_zero_page(virt: VirtAddr, flags: u64) -> Option<bool> {
 fn demand_page(virt: VirtAddr, flags: u64, shared: Option<PhysAddr>) -> Option<bool> {
     let saved = lock_page_table_mutation();
     let result = (|| {
-        let pte = read_pte(virt);
+        let (pte, slot) = lookup_pte(virt, flags);
         if pte & PAGE_PRESENT != 0 {
             // A sibling installed this mapping while we entered the fault.
             // A write to a CoW page retries with a protection fault.
             unsafe { asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags)) };
             return Some(false);
         }
-        // Never replace a non-present kernel stack guard (retained frame).
-        if pte & PTE_GUARD != 0 {
+        // Only a genuinely empty slot can be faulted in. Non-present
+        // entries can still own a frame (e.g. a kernel stack guard).
+        if pte != 0 {
             return None;
         }
+        let install = |frame: PhysAddr, bits: u64| {
+            let Some(slot) = slot else {
+                // Missing table or ancestor PAGE_USER promotion.
+                return map_page_locked(virt, frame, bits);
+            };
+            // No other mapping writer can change the walk above while
+            // this lock is held. Publish only after zeroing or retaining.
+            unsafe { publish_leaf(slot, virt, frame, bits) };
+            true
+        };
         if let Some(frame) = shared {
             if !retain_shared_frame(frame) { return None; }
             let extra = if flags & PAGE_WRITABLE == 0 { PTE_SHARED_READONLY } else { 0 };
-            if !map_page_locked(virt, frame, flags | PTE_SHARED | extra) {
+            if !install(frame, flags | PTE_SHARED | extra) {
                 release_shared_frame(frame);
                 return None;
             }
             return Some(true);
         }
         let phys = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
-        if !zero_frame(phys) || !map_page_locked(virt, phys, flags) {
+        if !zero_frame(phys) || !install(phys, flags) {
             physical::free_frame(phys);
             return None;
         }
