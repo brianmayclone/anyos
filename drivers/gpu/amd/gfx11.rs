@@ -291,3 +291,49 @@ impl Placement {
         Some(m)
     }
 }
+
+/// Populate an unpublished, CPU-exclusive Glassy arena. Resources are
+/// supplied by the device owner, including a real VM0 mapping of only the
+/// MQD page. The caller must install the five IOMMU runs and hold the
+/// VMID and 64-bit doorbell exclusively before submitting to MES.
+/// This function never publishes an address or accesses a register.
+pub(crate) fn prepare_glass(
+    arena: &mut [u8],
+    device: super::radeon::Inventory,
+    resources: super::glass_queue::Resources,
+    vmid: u8,
+) -> Result<(Binding, u64), super::glass_queue::Error> {
+    use super::glass_queue::{stage_program, Error, BYTES, COUNTERS, EOP, MQD, ROOT, VA};
+    if arena.len() != BYTES || resources.cpu != arena.as_mut_ptr() as usize {
+        return Err(Error::Mapping);
+    }
+    let gfx = device.graphics().gc;
+    if gfx.0 != 11 || resources.adapter != device.adapter() {
+        return Err(Error::Device);
+    }
+    let binding = resources.layout(gfx)?;
+    let code = super::radeon::programs(binding).ok_or(Error::Device)?.glass;
+    let tables = resources.tables()?;
+    let mqd = Placement {
+        mqd_vm0: resources.mqd_vm0,
+        ring: VA,
+        read_index: VA + (COUNTERS + 64) as u64,
+        write_index: VA + COUNTERS as u64,
+        eop: VA + EOP as u64,
+        doorbell_dword: resources.bell_dword,
+        vmid,
+        atomics_ack: false,
+    }
+    .descriptor(binding, &tables, &device)
+    .ok_or(Error::Mapping)?;
+    // No partial contents on failure. Clear every counter, reserved word,
+    // guard and previous command before installing this chip's program.
+    stage_program(arena, code)?;
+    for (dst, word) in arena[MQD..ROOT].chunks_exact_mut(4).zip(mqd) {
+        dst.copy_from_slice(&word.to_le_bytes());
+    }
+    for (dst, word) in arena[ROOT..].chunks_exact_mut(8).zip(tables.image()) {
+        dst.copy_from_slice(&word.to_le_bytes());
+    }
+    Ok((binding, tables.root()))
+}

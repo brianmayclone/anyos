@@ -1010,3 +1010,105 @@ fn radeon_families_require_matching_discovery_and_completed_probe() {
         });
     }
 }
+
+#[test]
+fn gfx11_builds_private_inactive_queue_with_device_shader() {
+    use amd::compute::{
+        gfx11::prepare_glass,
+        glass_queue::{Resources, BYTES, MQD_OFFSET},
+    };
+    let page = 4096;
+    let pages = Pages::new(BYTES);
+    let arena = unsafe { std::slice::from_raw_parts_mut(pages.0 as *mut u8, BYTES) };
+    for (id, gc, program) in [
+        (
+            0x744c,
+            (11, 0, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1100").as_slice(),
+        ),
+        (
+            0x747e,
+            (11, 0, 3),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1101").as_slice(),
+        ),
+        (
+            0x150e,
+            (11, 5, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1150").as_slice(),
+        ),
+        (
+            0x1586,
+            (11, 5, 1),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1150").as_slice(),
+        ),
+    ] {
+        let adapter = native::Adapter {
+            pci_id: id << 16 | 0x1002,
+            location: 0x20,
+        };
+        let table = ip_table([gc, (13, 0, 0), (3, 0, 0)], true, |_| {});
+        let chip = Inventory::parse(adapter, &table).unwrap();
+        let r = Resources {
+            adapter,
+            cpu: pages.0,
+            dma: 0x6000_0000,
+            bytes: BYTES,
+            mqd_vm0: 0x8000_0000,
+            bell_cpu: 0x7000,
+            bell_dword: 128,
+        };
+        arena.fill(0xcc);
+        let mut wrong = r;
+        wrong.adapter.location ^= 1;
+        assert!(prepare_glass(arena, chip, wrong, 8).is_err());
+        assert!(prepare_glass(arena, chip, r, 7).is_err());
+        assert!(prepare_glass(
+            arena,
+            chip,
+            Resources {
+                bell_cpu: pages.0 + page,
+                ..r
+            },
+            8
+        )
+        .is_err());
+        assert!(prepare_glass(
+            arena,
+            chip,
+            Resources {
+                cpu: pages.0 + page,
+                ..r
+            },
+            8
+        )
+        .is_err());
+        assert!(arena.iter().all(|&b| b == 0xcc));
+        let (b, root) = prepare_glass(arena, chip, r, 9).unwrap();
+        assert_eq!(b.gfx, gc);
+        assert_eq!(root, (r.dma + (MQD_OFFSET + page) as u64) | 7);
+        assert!(arena[..page]
+            .chunks_exact(64)
+            .all(|s| s[0] == 1 && s[1..].iter().all(|&v| v == 0)));
+        let start = 4 * page + WORKSPACE_SIZE;
+        assert!(arena[page..start].iter().all(|&v| v == 0));
+        assert_eq!(&arena[start..start + program.len()], program);
+        assert!(arena[start + program.len()..MQD_OFFSET]
+            .iter()
+            .all(|&v| v == 0));
+        let word = |n: usize| {
+            u32::from_le_bytes(
+                arena[MQD_OFFSET + n * 4..MQD_OFFSET + n * 4 + 4]
+                    .try_into()
+                    .unwrap(),
+            )
+        };
+        assert_eq!(word(0), 0xc0310800);
+        assert_eq!(word(128), r.mqd_vm0 as u32);
+        assert_eq!(word(130), 0);
+        assert_eq!(word(131), 9);
+        assert_eq!(word(139), 4160);
+        assert_eq!(word(141), 4096);
+        assert_eq!(word(143) >> 30, 0);
+        assert!(arena[MQD_OFFSET + page..].iter().any(|&v| v != 0));
+    }
+}

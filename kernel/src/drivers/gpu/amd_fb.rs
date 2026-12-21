@@ -45,6 +45,18 @@ pub(crate) mod granite;
 #[cfg(all(target_arch = "x86_64", not(test)))]
 pub(crate) use boot::{boot_video, inventory, load_graphics, probe_inventory, stage_vcn, GraphicsAuthority};
 
+/// Prepare a single unpublished graphics queue for an assigned PCI
+/// function. No firmware or BAR operation is authorized by this step.
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) fn prepare_gfx11_glass(
+    arena: &mut [u8],
+    resources: compute::glass_queue::Resources,
+    vmid: u8,
+) -> Result<(compute::Binding, u64), compute::glass_queue::Error> {
+    let (device, _) = inventory(resources.adapter).ok_or(compute::glass_queue::Error::Device)?;
+    compute::gfx11::prepare_glass(arena, device, resources, vmid)
+}
+
 /// A dedicated queue keeps graphics and GEMV lifetimes independent.
 /// Probe the exact Glassy shader before publishing its capability.
 pub(crate) fn attach_glass(

@@ -2,140 +2,27 @@
 //! tables never appear in the shader address space. All addresses below
 //! are offsets in an adapter-private coherent DMA allocation, except VA,
 //! the base of its isolated GCVM mapping.
-use super::super::{
-    gfx11::{Region, Tables, Usage},
-    interval, Access, Adapter, Allocation, AqlLease, Binding, PACKET_INVALID, WORKSPACE_SIZE,
-};
+use super::super::{Access, Adapter, Allocation, AqlLease, Binding};
 use alloc::{boxed::Box, sync::Arc};
 use core::{
     ptr::copy_nonoverlapping,
     sync::atomic::{fence, AtomicBool, Ordering},
 };
 
-const PAGE: usize = 4096;
-const VA: u64 = 1 << 32;
-const SLOTS: u32 = 64;
-const COUNTERS: usize = PAGE;
-const EOP: usize = 2 * PAGE;
-const WORK: usize = 3 * PAGE;
-const PROGRAM: usize = WORK + WORKSPACE_SIZE + PAGE;
+pub use super::super::glass_queue::{runs, Error, Resources, BYTES, MQD_OFFSET};
+use super::super::glass_queue::{
+    stage_program, COUNTERS, EOP, INPUT, MQD, PROGRAM, ROOT, SCENE, SLOTS, VA,
+};
 const CODE: &[u8] = include_bytes!("../glass.gfx1036");
-const SCENE: usize = PROGRAM + CODE.len().next_multiple_of(PAGE) + PAGE;
-const INPUT: usize = (libgpu_abi::glass::MAX_PIXELS * 4).next_multiple_of(PAGE);
-const MQD: usize = SCENE + INPUT;
-const ROOT: usize = MQD + PAGE;
-pub const BYTES: usize = ROOT + 8 * PAGE;
 const VMID: u32 = 8;
-const SELECT: u32 = (1 << 2) | 1; // MEC1, pipe 1, queue 0. No VMID0 shader access.
-const _: () = assert!(WORKSPACE_SIZE % PAGE == 0 && SLOTS as usize * 64 == PAGE);
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Error {
-    Device,
-    Busy,
-    Mapping,
-    Tables,
-    Readback,
-    Timeout,
-    Fault,
-}
-
-/// Immutable resource assignment from the owner of the PCI function.
-#[derive(Clone, Copy)]
-pub struct Resources {
-    pub adapter: Adapter,
-    pub cpu: usize,
-    pub dma: u64,
-    pub bytes: usize,
-    /// Privileged mapping of the MQD page at offset MQD in this allocation.
-    pub mqd_vm0: u64,
-    pub bell_cpu: usize,
-    pub bell_dword: u32,
-}
-
-pub const MQD_OFFSET: usize = MQD;
-
-/// A 4 KiB aligned run in a private IOMMU aperture. Keep the two guard
-/// pages unmapped in both the IOMMU and GCVM. Only queue data and the MQD
-/// can receive device writes. Device page-table walks are read-only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Run {
-    pub phys: u64,
-    pub io: u64,
-    pub bytes: usize,
-    pub writable: bool,
-}
-
-pub fn runs(phys: u64, aperture: u64) -> Result<[Run; 5], Error> {
-    if !interval(phys, BYTES, PAGE as u64) || !interval(aperture, BYTES, PAGE as u64) {
-        return Err(Error::Mapping);
-    }
-    let map = |offset: usize, bytes, writable| Run {
-        phys: phys + offset as u64,
-        io: aperture + offset as u64,
-        bytes,
-        writable,
-    };
-    Ok([
-        map(0, WORK + WORKSPACE_SIZE, true),
-        map(PROGRAM, CODE.len().next_multiple_of(PAGE), false),
-        map(SCENE, INPUT, false),
-        map(MQD, PAGE, true),
-        map(ROOT, BYTES - ROOT, false),
-    ])
-}
+const SELECT: u32 = (1 << 2) | 1; // MEC1, pipe 1, queue 0.
 
 impl Resources {
     pub(crate) fn binding(self) -> Result<Binding, Error> {
         if self.adapter.pci_id != 0x13c0_1002 {
             return Err(Error::Device);
         }
-        if self.cpu == 0
-            || self.cpu % PAGE != 0
-            || self.cpu.checked_add(BYTES).is_none()
-            || self.bytes != BYTES
-            || !interval(self.dma, BYTES, PAGE as u64)
-            || !interval(self.mqd_vm0, PAGE, PAGE as u64)
-            || self.bell_dword == 0
-            || self.bell_dword >= 1 << 26
-            || self.bell_dword & 1 != 0
-            || self.bell_cpu.checked_add(8).is_none()
-            || (self.cpu < self.bell_cpu + 8 && self.bell_cpu < self.cpu + BYTES)
-        {
-            return Err(Error::Mapping);
-        }
-        let b = Binding {
-            adapter: self.adapter,
-            gfx: (10, 3, 6),
-            ring: self.cpu,
-            slots: SLOTS,
-            producer: self.cpu + COUNTERS,
-            consumer: self.cpu + COUNTERS + 64,
-            workspace: self.cpu + WORK,
-            workspace_va: VA + WORK as u64,
-            bytes: WORKSPACE_SIZE,
-            doorbell: self.bell_cpu,
-        };
-        b.valid().then_some(b).ok_or(Error::Mapping)
-    }
-
-    fn tables(self) -> Result<Tables, Error> {
-        let map = |offset: usize, len, usage| Region {
-            va: VA + offset as u64,
-            dma: self.dma + offset as u64,
-            len,
-            usage,
-        };
-        Tables::build(
-            self.dma + ROOT as u64,
-            BYTES - ROOT,
-            &[
-                map(0, WORK + WORKSPACE_SIZE, Usage::Coherent),
-                map(PROGRAM, CODE.len().next_multiple_of(PAGE), Usage::Program),
-                map(SCENE, INPUT, Usage::CoherentInput),
-            ],
-        )
-        .ok_or(Error::Tables)
+        self.layout((10, 3, 6))
     }
 
     /// v10_compute_mqd, non-preemptive. The preloaded 0x53 words and SE
@@ -396,18 +283,9 @@ unsafe impl<O: Owner> AqlLease for Lease<O> {
     }
 }
 
-/// CPU-only staging, shared by gpu=stage and the device loader. No
-/// addresses are embedded until an isolated DMA domain has been obtained.
+/// CPU-only staging for Granite Ridge.
 pub fn stage(arena: &mut [u8]) -> Result<(), Error> {
-    if arena.len() != BYTES {
-        return Err(Error::Mapping);
-    }
-    arena.fill(0);
-    for slot in arena[..PAGE].chunks_exact_mut(64) {
-        slot[..4].copy_from_slice(&PACKET_INVALID.to_le_bytes());
-    }
-    arena[PROGRAM..PROGRAM + CODE.len()].copy_from_slice(CODE);
-    Ok(())
+    stage_program(arena, CODE)
 }
 
 /// Publish one newly installed queue. The caller must pass the returned

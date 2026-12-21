@@ -344,6 +344,18 @@ inaktiven Gerätekontext vor. Freigabe und Hardwarestart bleiben getrennt.
   beziehen sich auf einen exklusiven Kontext ohne CWSR. Queue und Doorbell
   bleiben deaktiviert.
 
+- `prepare_glass` schreibt bei gültiger Zuweisung den inaktiven MQD,
+  die GCVM-Tabellen, 64 ungültige Slots und das geprüfte Shaderprogramm
+  in einen privaten Puffer. Die [Aufteilung](../../drivers/gpu/amd/glass_queue.rs)
+  ist dieselbe wie für Granite Ridge. Zwei Schutzseiten bleiben im IOMMU
+  und in der GCVM ausgespart. Der MQD und die Seitentabellen bleiben
+  außerhalb des Shader-Adressraums.
+- Der Speichertest prüft Navi 31, Navi 32, Strix Point und Strix Halo.
+  Ein fremdes Gerät, VMID 7 oder eine im Puffer liegende Doorbell lassen
+  den Puffer unverändert. Ein Hardwarestart benötigt weiterhin die
+  Firmware-Authentifizierung, einen exklusiven MES-Kontext, tatsächlich
+  installierte DMA-Zuordnungen und ein geprüftes Ergebnis vom Gerät.
+
 ## Offline-Tests ohne physische GPU
 
 LLVM 21.1.8 mit AMDGPU-Backend und LLD erzeugten die sechs Binärdateien.
