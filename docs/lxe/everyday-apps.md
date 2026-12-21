@@ -61,7 +61,7 @@ does not invalidate a verified save or extraction.
 | 35 | lximage-qt | 621 | 1.2.0-2 | ✓ | ✓ | ✓ | After a14da6420 a fresh installation showed the missing toolbar icons. A click on Next and a press of Left switched blue → red → blue with 57,344 marker pixels each. |
 | 36 | qpdfview | 792 | 0.5.0+ds-2 | ✓ | ✓ | ✓ | Ctrl+End and Ctrl+Home showed red → blue → red with 35,777, 35,798 and 35,777 marker pixels. |
 | 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
-| 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
+| 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. After c0c1969a0 the Dock showed the QTerminal icon in a fresh installation. |
 | 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | FONT and X_GrabButton issues fixed in cd3a11da7 and 9093d6d0e. On retest urxvt displayed 42 and a new prompt with no BadMatch error. |
 | 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. After a successful shell exit MATE Terminal returned 255 in factory mode and 0 with `--disable-factory`, matching Linux in both cases. |
 | 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
