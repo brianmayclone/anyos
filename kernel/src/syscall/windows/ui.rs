@@ -425,7 +425,7 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "edit" => EDIT,
         "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
         "rebarwindow32" => REBAR,
-        "comboboxex32" => COMBO,
+        "combobox" | "comboboxex32" => COMBO,
         "static" => STATIC,
         "button" => BUTTON,
         "msctls_statusbar32" => STATUS,

@@ -13,10 +13,13 @@ API H SendMessageW(H,U,H,H);
 API int InitCommonControlsEx(const U *);
 API H ImageList_Create(int,int,U,int,int);
 API int ImageList_Destroy(H);
-static volatile int command;
+static volatile int command, tree_notice;
 static H bar;
 static H proc(H h, U msg, H w, H l) {
     (void)h;
+    if (msg == 0x4e && w == 81 && ((U *)l)[4] == -402u &&
+        ((U *)l)[6] == 1 && ((H *)l)[17] == 0x100000077ull)
+        tree_notice++;
     if (msg == 0x111 && l == bar)
         command = (int)w;
     return 0;
@@ -56,6 +59,19 @@ static void classic_controls(H parent, H module) {
             SendMessageW(h,15,0,0);
             if (!SendMessageW(h,0x1101,0,root) || SendMessageW(h,0x1105,0,0))
                 ExitProcess(32);
+            struct { H parent, after, mask, id, state; char *text; U len, pad[3]; H data; }
+                ansi = {0,0,5,0,0,"Choice",0,{0},0x100000077ull};
+            SendMessageW(h,0x2005,0,0);
+            ansi.id = SendMessageW(h,0x1100,0,(H)&ansi);
+            char test[4];
+            ansi.text = test;
+            ansi.len = sizeof test;
+            ansi.data = 0;
+            if (!ansi.id || !SendMessageW(h,0x110c,0,(H)&ansi.mask) ||
+                test[0] != 'C' || test[2] != 'o' || test[3] || ansi.data != 0x100000077ull)
+                ExitProcess(45);
+            SendMessageW(h,0x201,0,0);
+            if (tree_notice != 1) ExitProcess(46);
             break;
         }
         case 2:
