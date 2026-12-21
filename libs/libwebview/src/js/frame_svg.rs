@@ -1,5 +1,5 @@
-//! Inline SVG images in headless child documents. The embedder supplies its
-//! existing markup and raster backends. Neither callback may navigate the page.
+//! Inline SVGs and embedded images in headless child documents. The embedder
+//! supplies its markup and raster backends. Callbacks must not navigate the page.
 use crate::{
     dom::{Dom, Tag},
     layout, WebView,
@@ -7,11 +7,13 @@ use crate::{
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 type Markup = fn(&Dom, usize, Option<u32>) -> Option<String>;
+type DataImage = fn(&str) -> Option<(Vec<u32>, u32, u32)>;
 type Decode = fn(&[u8]) -> Option<(Vec<u32>, u32, u32)>;
 
 pub(crate) struct FrameSvg {
     markup: Markup,
     decode: Decode,
+    data_image: Option<DataImage>,
     hashes: BTreeMap<usize, u64>,
 }
 
@@ -19,7 +21,19 @@ impl WebView {
     /// Register the embedder's inline SVG pipeline on a child view. A script
     /// can create an SVG or replace a path long after the document was loaded.
     pub fn set_frame_svg_renderer(&mut self, markup: Markup, decode: Decode) {
+        self.set_frame_image_renderers(markup, decode, None);
+    }
+
+    /// The optional data URI decoder runs on the child document's worker.
+    /// It must return pixels directly, without accessing the outer tab.
+    pub fn set_frame_image_renderers(
+        &mut self,
+        markup: Markup,
+        decode: Decode,
+        data_image: Option<DataImage>,
+    ) {
         self.frame_svg = Some(FrameSvg {
+            data_image,
             markup,
             decode,
             hashes: BTreeMap::new(),
@@ -39,6 +53,27 @@ impl WebView {
         let mut next = BTreeMap::new();
         let mut changed = false;
         for id in super::selector::tree_order(dom, 0, true) {
+            if let Some(decode) = handler.data_image {
+                let background = self
+                    .resolved_styles_cache
+                    .get(id)
+                    .and_then(|style| match &style.background_image {
+                        crate::style::BackgroundImageVal::Url(url) => Some(url.as_str()),
+                        _ => None,
+                    });
+                for source in [background, dom.image_source(id).map(|src| src.url)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if !source.starts_with("data:image/") || self.images.has_pixels_for(source) {
+                        continue;
+                    }
+                    if let Some((pixels, w, h)) = decode(source) {
+                        self.images.add(String::from(source), pixels, w, h);
+                        changed = true;
+                    }
+                }
+            }
             if dom.tag(id) != Some(Tag::Svg) || layout::is_inside_svg(dom, id) {
                 continue;
             }
@@ -82,6 +117,62 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
     use core::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn embedded_backgrounds_in_child_documents_decode_once_and_paint() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let mut page = WebView::new_child_frame(240, 96);
+        page.set_html_no_js(
+            r#"
+            <style>
+                a {display:inline-block;width:40px;height:16px;
+                    background-image:url("data:image/svg+xml,%3Csvg%2F%3E")}
+            </style>
+            <a></a><a></a><img src="https://example.test/other.png">
+            <div style="background-image:url(https://example.test/banner.png)"></div>
+        "#,
+        );
+        page.set_frame_image_renderers(
+            |_, _, _| None,
+            |_| None,
+            Some(|url| {
+                assert_eq!(url, "data:image/svg+xml,%3Csvg%2F%3E");
+                CALLS.fetch_add(1, Ordering::Relaxed);
+                Some((alloc::vec![0xffaabbcc; 40*16], 40, 16))
+            }),
+        );
+        page.refresh_frame_svgs();
+        page.refresh_frame_svgs();
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        page.render_viewport_at(0);
+        let mut pixels = alloc::vec![0;240*96];
+        page.snapshot_viewport_pixels(&mut pixels, 240, 96, 0);
+        assert!(pixels.iter().filter(|&&px| px == 0xffaabbcc).count() >= 2 * 40 * 16);
+    }
+
+    #[test]
+    fn child_rechecks_image_sources_after_script_changes() {
+        let mut page = WebView::new_child_frame(240, 96);
+        page.set_html_no_js("<body><img src='data:image/png;base64,QQ=='></body>");
+        page.set_frame_image_renderers(
+            |_, _, _| None,
+            |_| None,
+            Some(|url| Some((alloc::vec![if url.ends_with("QQ==") { 1 } else { 2 }], 1, 1))),
+        );
+        page.refresh_frame_svgs();
+        assert!(page.has_decoded_image("data:image/png;base64,QQ=="));
+        page.execute_js(&[String::from(
+            "document.querySelector('img').setAttribute('src','data:image/png;base64,Qg==')",
+        )]);
+        page.refresh_frame_svgs();
+        assert_eq!(
+            page.images
+                .get_ref("data:image/png;base64,Qg==")
+                .unwrap()
+                .pixels[0],
+            2
+        );
+    }
 
     #[test]
     fn positioned_images_and_charts_preserve_their_intrinsic_width() {

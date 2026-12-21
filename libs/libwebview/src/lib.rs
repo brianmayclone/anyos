@@ -7219,6 +7219,19 @@ mod tests {
     }
 
     #[test]
+    fn negative_text_indent_only_offsets_the_first_line() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(
+            "<a id='brand' style='display:inline-block;width:90px;overflow:hidden;text-indent:-10000px'>Logo<br>Next</a>"
+        );
+        let id = find_node_by_id(view.dom().unwrap(), "brand");
+        let link = find_layout_box_by_node(view.layout_root_ref().unwrap(), id).unwrap();
+        let mut text = link.children.iter().flat_map(visible_text_children);
+        assert_eq!(text.next().unwrap().x, -10000);
+        assert_eq!(text.next().unwrap().x, 0);
+    }
+
+    #[test]
     fn dark_canvas_restyles_default_body_text() {
         let mut view = WebView::new_headless(640, 480);
         view.set_html_no_js("<html><body><h1 id='heading'>Heading</h1><p id='explicit' style='color:#123456'>Explicit</p></body></html>");

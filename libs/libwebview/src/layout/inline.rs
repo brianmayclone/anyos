@@ -567,7 +567,7 @@ pub fn layout_inline_content_with_pseudo(
     line.x = start_x;
     line.width = available_width;
     // Apply text-indent to the first line
-    let mut line_x: i32 = if text_indent > 0 { text_indent } else { 0 };
+    let mut line_x = text_indent;
     let mut line_h: i32 = 0;
     let first_line_width = available_width - line_x;
 

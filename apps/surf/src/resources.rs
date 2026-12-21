@@ -1563,10 +1563,18 @@ pub(crate) fn render_iframe_snapshot_pixels(
         frame.execute_js_with_limits(&scripts, limits);
     }
     frame.relayout();
-    frame.set_frame_svg_renderer(frame_svg_markup, |data| {
+    frame.set_frame_image_renderers(frame_svg_markup, |data| {
         let image = decode_svg_to_image(data).ok()?;
         Some((image.pixels, image.width, image.height))
-    });
+    }, Some(|source| {
+        let (bytes, is_svg) = decode_data_uri(source)?;
+        let image = if is_svg {
+            decode_svg_to_image(&bytes).ok()?
+        } else {
+            decode_raster_to_image(&bytes, None, None).ok()?
+        };
+        Some((image.pixels, image.width, image.height))
+    }));
     frame.refresh_frame_svgs();
 
     let mut pending = true;
