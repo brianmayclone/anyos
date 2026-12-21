@@ -658,6 +658,8 @@ int WIN(DispatchMessageA, 4) DispatchMessageA(const u32 *msg) { return DispatchM
 // WXE's UI bridge pre-registers the progress, bar and extended combo
 // classes at startup. InitCommonControls requests the legacy set without
 // a result. The Ex variant must report unsupported class groups.
+#include "property_sheet.h"
+
 void WIN(InitCommonControls, 0) InitCommonControls(void) {}
 int WIN(InitCommonControlsEx, 4) InitCommonControlsEx(const u32 *request) {
     if (!request || request[0] != 8) {
