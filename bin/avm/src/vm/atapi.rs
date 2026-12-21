@@ -25,6 +25,9 @@ pub(super) struct Atapi {
     remaining: usize,
     limit: usize,
     sense: (u8, u8),
+    locked: bool,
+    changed: bool,
+    event: u8,
     pub(super) irq: bool,
 }
 
@@ -44,6 +47,9 @@ impl Atapi {
             remaining: 0,
             limit: 0,
             sense: (0, 0),
+            locked: false,
+            changed: false,
+            event: 0,
             irq: false,
         };
         cd.reset();
@@ -51,6 +57,7 @@ impl Atapi {
     }
     fn reset(&mut self) {
         self.identify = false;
+        self.locked = false;
         self.cached.clear();
         self.packet.clear();
         self.phase.clear();
@@ -63,7 +70,30 @@ impl Atapi {
         self.media.sectors() as usize / 4
     }
     fn selected(&self) -> bool {
-        self.registers[6] & 0x10 == 0 && self.blocks() > 0
+        self.registers[6] & 0x10 == 0 && !matches!(self.media, IdeStorage::None)
+    }
+
+    /// Import discs are transient. The host cannot overwrite configured
+    /// media, an in-flight reply, or a mounted volume locked by a guest.
+    pub(super) fn insert(&mut self, data: Vec<u8>) -> bool {
+        if data.is_empty()
+            || !data.len().is_multiple_of(BLOCK)
+            || !matches!(self.media, IdeStorage::Memory(_))
+            || self.locked
+            || self.registers[7] & STATUS_DRQ != 0
+        {
+            return false;
+        }
+        self.exchange(data);
+        true
+    }
+
+    fn exchange(&mut self, data: Vec<u8>) {
+        self.event = if data.is_empty() { 3 } else { 2 };
+        self.media = IdeStorage::Memory(data);
+        self.cached.clear();
+        self.phase.clear();
+        self.changed = true;
     }
 
     // nIEN masks the line while retaining the completion. The regular
@@ -260,7 +290,22 @@ impl Atapi {
         let allocation = u16::from_be_bytes([c[7], c[8]]) as usize;
         let blocks = self.blocks() as u32;
         match c[0] {
-            0x00 | 0x1b | 0x1e | 0x35 => self.finish(),
+            // GET EVENT STATUS NOTIFICATION, polled media class.
+            // INQUIRY, REQUEST SENSE and GESN may precede UNIT ATTENTION.
+            0x4a => {
+                if c[1] & 1 == 0 {
+                    self.fail(5, 0x24);
+                } else if c[4] & 0x10 == 0 {
+                    self.reply(alloc::vec![0, 2, 0x80, 0x10], allocation);
+                } else {
+                    let status = if blocks > 0 { 2 } else { 0 };
+                    let event = self.event;
+                    if allocation >= 8 {
+                        self.event = 0;
+                    }
+                    self.reply(alloc::vec![0, 6, 4, 0x10, event, status, 0, 0], allocation);
+                }
+            }
             0x03 => {
                 let mut data = alloc::vec![0;18];
                 data[0] = 0x70;
@@ -276,6 +321,26 @@ impl Atapi {
                 data[8..].copy_from_slice(b"anyOS   AVM DVD-ROM     1.0 ");
                 self.reply(data, c[4] as usize);
             }
+            _ if self.changed => {
+                self.changed = false;
+                self.fail(6, 0x28);
+            }
+            0x1e => {
+                self.locked = c[4] & 1 != 0;
+                self.finish();
+            }
+            0x1b => {
+                if c[4] & 3 == 2 && blocks != 0 && matches!(self.media, IdeStorage::Memory(_)) {
+                    if self.locked {
+                        self.fail(5, 0x53);
+                        return;
+                    }
+                    self.exchange(Vec::new());
+                }
+                self.finish();
+            }
+            0x00 | 0x25 | 0x28 | 0xa8 | 0x43 | 0x35 if blocks == 0 => self.fail(2, 0x3a),
+            0x00 | 0x35 => self.finish(),
             0x25 => {
                 let mut data = alloc::vec![0;8];
                 data[..4].copy_from_slice(&(blocks - 1).to_be_bytes());
@@ -350,6 +415,34 @@ mod tests {
             drive.write(DATA, u16::from_le_bytes(pair.try_into().unwrap()) as u32, 2);
         }
     }
+    #[test]
+    fn removable_dvd_reports_empty_insertion_lock_and_ejection() {
+        let mut d = Atapi::new(IdeStorage::Memory(Vec::new()));
+        let capacity = [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let event = [0x4a, 1, 0, 0, 16, 0, 0, 0, 8, 0, 0, 0];
+        packet(&mut d, capacity, 2048);
+        assert_eq!(d.sense, (2, 0x3a));
+        assert!(d.insert(alloc::vec![0; 2 * BLOCK]));
+        packet(&mut d, event, 2048);
+        assert!(!d.insert(alloc::vec![0; BLOCK]));
+        let mut bytes = [0; 8];
+        d.read_data(&mut bytes);
+        assert_eq!(bytes, [0, 6, 4, 16, 2, 2, 0, 0]);
+        packet(&mut d, [0; 12], 2048);
+        assert_eq!(d.sense, (6, 0x28));
+        packet(&mut d, capacity, 2048);
+        d.read_data(&mut bytes);
+        assert_eq!(bytes, [0, 0, 0, 1, 0, 0, 8, 0]);
+        packet(&mut d, [0x1e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], 2048);
+        assert!(!d.insert(alloc::vec![0; BLOCK]));
+        packet(&mut d, [0x1e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2048);
+        packet(&mut d, [0x1b, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], 2048);
+        assert_eq!(d.blocks(), 0);
+        packet(&mut d, event, 2048);
+        d.read_data(&mut bytes);
+        assert_eq!(bytes, [0, 6, 4, 16, 3, 0, 0, 0]);
+    }
+
     #[test]
     fn mask_does_not_discard_packet_completion() {
         let mut d = drive();

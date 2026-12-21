@@ -322,7 +322,11 @@ pub const LIST_W: u32 = 554;
 
 pub fn list_height(count: usize) -> u32 {
     // All pages have the same size, including a partial last page.
-    let rows = if count == 0 { crate::CHOICES.len() } else { count.min(crate::PAGE_SIZE) };
+    let rows = if count == 0 {
+        crate::CHOICES.len()
+    } else {
+        count.min(crate::PAGE_SIZE)
+    };
     ROW_H * rows as u32
 }
 
@@ -690,7 +694,8 @@ pub const CONSOLE_H: u32 = crate::viewport::HEIGHT;
 pub struct Console {
     pub root: ui::View,
     pub status: ui::Label,
-    backdrop: ui::View,
+    pub backdrop: ui::View,
+    pub import: crate::import::Import,
     pub screen: ui::Canvas,
     pub key_menu: ui::View,
     pub power_menu: ui::View,
@@ -756,6 +761,7 @@ impl Console {
             output,
             input,
             send,
+            import: crate::import::Import::new(&p, screen),
             backdrop,
             screen,
             key_menu,

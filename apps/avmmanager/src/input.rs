@@ -35,6 +35,12 @@ fn scan(code: u32) -> Option<u8> {
 
 pub fn register(win: &ui::Window, screen: ui::Canvas) {
     win.on_key_down(|e| {
+        if app().console.import.visible {
+            if e.keycode == ui::KEY_ESCAPE {
+                app().dismiss_import();
+            }
+            return;
+        }
         app().header_key(e);
         if let Some(sc) = scan(e.keycode) {
             app().key(sc, true);

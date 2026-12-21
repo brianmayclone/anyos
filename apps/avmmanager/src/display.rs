@@ -6,10 +6,12 @@ use anyos_std::{ipc, Vec};
 use core::sync::atomic::{fence, AtomicU32, Ordering};
 use libanyui_client::{dpi, theme, Canvas};
 
-const SIZE: u32 = 16 + 4 * MAX_WIDTH * MAX_HEIGHT;
+const _: () = assert!(16 + 4 * MAX_WIDTH * MAX_HEIGHT == crate::transfer::OFFSET as u32);
+const SIZE: u32 = crate::transfer::SIZE as u32;
 
 pub struct Display {
     pub id: u32,
+    pub tray: crate::transfer::Slot,
     base: *const u32,
     last: u32,
     scale: u32,
@@ -38,6 +40,7 @@ impl Display {
         }
         Ok(Self {
             id,
+            tray: unsafe { crate::transfer::Slot::new(base) },
             base,
             last: 0,
             scale: 0,

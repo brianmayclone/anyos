@@ -1,4 +1,5 @@
 //! Optional shared-memory video link to the desktop application.
+use crate::transfer;
 use anyos_std::{ipc, sys, Vec};
 use avm::vm::VmInstance;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -12,6 +13,7 @@ pub struct Display {
     last: u32,
     published_size: (usize, usize),
     frame: Vec<u32>,
+    tray: Option<(transfer::Slot, transfer::Receiver)>,
 }
 
 impl Display {
@@ -29,7 +31,15 @@ impl Display {
         }
         let mut frame = Vec::with_capacity(PIXELS);
         frame.resize(PIXELS, 0);
+        let tray = if ipc::shm_size(id) as usize >= transfer::SIZE {
+            let slot = unsafe { transfer::Slot::new(base as *mut u32) };
+            slot.set(transfer::IDLE);
+            Some((slot, transfer::Receiver::default()))
+        } else {
+            None
+        };
         Ok(Some(Self {
+            tray,
             id,
             address: base as usize,
             seq: 0,
@@ -37,6 +47,12 @@ impl Display {
             published_size: (0, 0),
             frame,
         }))
+    }
+
+    pub fn receive(&mut self, inst: &mut VmInstance) {
+        if let Some((tray, receiver)) = &mut self.tray {
+            receiver.step(tray, |image| inst.insert_dvd(image));
+        }
     }
 
     pub fn update(&mut self, inst: &VmInstance) {

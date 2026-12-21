@@ -143,6 +143,10 @@ impl VmInstance {
     pub fn key_input(&mut self, code: u8) {
         self.platform_io.ps2.key(code);
     }
+    pub fn insert_dvd(&mut self, data: alloc::vec::Vec<u8>) -> bool {
+        self.ide.insert_dvd(data)
+    }
+
     pub fn mouse_input(&mut self, buttons: u8, x: i8, y: i8) {
         self.platform_io.ps2.mouse(buttons, x, y);
     }

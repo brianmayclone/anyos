@@ -4,12 +4,16 @@
 //! Native AVM Control Center. All guest execution lives in the avm worker.
 anyos_std::entry!(main);
 
+mod disc;
 mod display;
 mod download;
 mod header;
+mod import;
 mod input;
 mod io;
 mod model;
+#[path = "../../../bin/avm/src/transfer.rs"]
+mod transfer;
 mod viewport;
 mod views;
 
@@ -239,7 +243,11 @@ impl App {
     fn select(&mut self, i: usize) {
         if self.choosing {
             let kind = CHOICES[i];
-            let title = if kind == Source::CustomIso { "Custom ISO" } else { "Linux kernel" };
+            let title = if kind == Source::CustomIso {
+                "Custom ISO"
+            } else {
+                "Linux kernel"
+            };
             let vm = Machine::preset(kind, t(title), &self.vms);
             self.edit_form(None, &vm);
         } else {
@@ -287,7 +295,9 @@ impl App {
         media.append.set_text(&vm.append);
         media.append.set_visible(direct);
         media.append_label.set_visible(direct);
-        media.download.set_visible(matches!(self.kind, Source::Linux | Source::Windows));
+        media
+            .download
+            .set_visible(matches!(self.kind, Source::Linux | Source::Windows));
         media.download.set_text(t(if self.kind == Source::Windows {
             "Download Windows…"
         } else {
@@ -338,8 +348,12 @@ impl App {
             return self.error("A machine already has this name.");
         }
         let attached = !value(self.media.medium).is_empty();
-        if self.kind == Source::CustomIso && attached &&
-            !value(self.media.medium).to_ascii_lowercase().ends_with(".iso") {
+        if self.kind == Source::CustomIso
+            && attached
+            && !value(self.media.medium)
+                .to_ascii_lowercase()
+                .ends_with(".iso")
+        {
             return self.error("Choose an installation ISO.");
         }
         if !attached && self.kind == Source::Kernel {
@@ -493,6 +507,8 @@ impl App {
                     }));
                     self.console.output.set_text("");
                     self.console.input.set_text("");
+                    self.console.import.enabled =
+                        vm.is_some_and(|v| v.source != Source::Kernel && v.medium.is_empty());
                     self.console.prefer_screen = vm.is_some_and(|v| v.source != Source::Kernel);
                     self.console.view(false, vm.is_some());
                 }
@@ -531,6 +547,7 @@ impl App {
         let (changed, exit) = s.poll();
         let mut refresh_bar = false;
         if let Some(display) = s.display.as_mut() {
+            self.console.import.poll(&display.tray);
             let first = !display.ready();
             if first || self.console.viewing {
                 display.refresh(self.console.screen);
@@ -560,6 +577,7 @@ impl App {
             }
             return;
         };
+        self.console.import.hide();
         ui::kill_timer(self.timer);
         let s = self.session.take().unwrap();
         anyos_std::println!("avmmanager: {:?} exited {}", s.task, code);

@@ -15,6 +15,7 @@ const KEYS: u32 = 8;
 const STOP: u32 = 9;
 const DONE: u32 = 10;
 const EJECT: u32 = 11;
+const IMPORT: u32 = 12;
 
 impl App {
     // Older AnyUI builds and clients out of SHM can still operate through
@@ -75,7 +76,12 @@ impl App {
                 Action::new(NEXT, "chevron-right", t("Next"))
                     .enabled(self.offset + crate::PAGE_SIZE < self.vms.len()),
             );
-            format!("AVM  ·  {}  ·  {} / {}", name, self.offset / crate::PAGE_SIZE + 1, pages)
+            format!(
+                "AVM  ·  {}  ·  {} / {}",
+                name,
+                self.offset / crate::PAGE_SIZE + 1,
+                pages
+            )
         } else {
             format!("AVM  ·  {}", name)
         };
@@ -115,6 +121,13 @@ impl App {
         if session.task == Task::Guest {
             if !session.stopping && session.display.as_ref().is_some_and(|d| d.ready()) {
                 if self.console.viewing {
+                    if self.console.import.enabled {
+                        actions.push(Action::new(
+                            IMPORT,
+                            "file-import",
+                            t("Import as a data DVD"),
+                        ));
+                    }
                     actions.push(Action::new(SERIAL, "terminal", t("Serial console")));
                     actions.push(Action::new(KEYS, "keyboard", t("Ctrl + Alt + Del")));
                 } else {
@@ -150,6 +163,12 @@ impl App {
             }
             STOP => self.request_stop(false),
             EJECT => self.console.eject_menu.open_popup(),
+            IMPORT => {
+                self.release_input();
+                if let Some(path) = ui::FileDialog::open_file() {
+                    self.offer_import(alloc::vec![path]);
+                }
+            }
             _ => {}
         }
     }
@@ -167,7 +186,9 @@ impl App {
         match key.keycode {
             ui::KEY_ESCAPE if self.choosing && !self.vms.is_empty() => self.command(BACK),
             ui::KEY_PAGE_UP if !self.choosing && self.offset > 0 => self.command(PREV),
-            ui::KEY_PAGE_DOWN if !self.choosing && self.offset + crate::PAGE_SIZE < self.vms.len() => {
+            ui::KEY_PAGE_DOWN
+                if !self.choosing && self.offset + crate::PAGE_SIZE < self.vms.len() =>
+            {
                 self.command(NEXT)
             }
             0x31 if key.ctrl()

@@ -7,6 +7,7 @@ anyos_std::entry!(main);
 
 mod display;
 mod profile;
+mod transfer;
 use avm::vm::MachineOptions;
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -259,6 +260,7 @@ fn drive(inst: &mut avm::vm::VmInstance, screen: &mut Option<display::Display>) 
             return Ok(());
         }
         if let Some(display) = screen {
+            display.receive(inst);
             display.update(inst);
         }
         if let Some(event) = avm::vm::poll_runtime(inst).map_err(|e| {

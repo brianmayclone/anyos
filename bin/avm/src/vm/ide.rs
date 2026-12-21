@@ -135,7 +135,10 @@ impl IdeController {
             if !secondary.is_empty() {
                 controller.slave_storage = open_file_disk(secondary, true)?;
             }
-            if !iso.is_empty() {
+            if iso.is_empty() {
+                // Keep a discoverable empty DVD tray on disk-only boots.
+                controller.cd = Atapi::new(IdeStorage::Memory(Vec::new()));
+            } else {
                 let media = match iso {
                     #[cfg(not(target_os = "linux"))]
                     "/dev/sdb" => open_optical_block()?,
@@ -335,6 +338,10 @@ impl IdeController {
                 }
             }
         }
+    }
+
+    pub(super) fn insert_dvd(&mut self, data: Vec<u8>) -> bool {
+        self.cd.insert(data)
     }
 
     pub(super) fn pending_irqs(&self) -> [Option<u8>; 2] {

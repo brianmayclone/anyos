@@ -12,7 +12,10 @@ fn ubuntu_is_the_default_linux_installer_and_accepts_local_media() {
     assert_eq!((vm.cpus, vm.ram, vm.iso_first), (2, 2048, true));
     assert!(vm.medium.is_empty());
     vm.medium = "/Volumes/disk1/other.iso".into();
-    assert!(vm.boot_config().unwrap().contains("iso=/Volumes/disk1/other.iso\n"));
+    assert!(vm
+        .boot_config()
+        .unwrap()
+        .contains("iso=/Volumes/disk1/other.iso\n"));
     vm.name = "ubuntu desktop".into();
     let next = Machine::preset(Source::Linux, "Linux kernel", &[vm.clone()]);
     assert_eq!(next.name, "Ubuntu Desktop 2");
@@ -80,7 +83,10 @@ fn memory_choices_round_trip_through_saved_profiles() {
     assert_eq!(ram_choices(), "128|256|512|1024|2048|3072");
     for ram in RAM {
         let vm = Machine { ram, ..installer() };
-        assert!(vm.boot_config().unwrap().starts_with(&format!("memory={ram}\n")));
+        assert!(vm
+            .boot_config()
+            .unwrap()
+            .starts_with(&format!("memory={ram}\n")));
         assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm]));
     }
 }
@@ -332,4 +338,78 @@ fn wheel_packets_preserve_buttons_and_reverse_host_direction() {
     assert_eq!(wheel_packet(5, -1), [0xfe, 0x15, 0, 0]);
     assert_eq!(wheel_packet(1, i32::MIN), [0xfe, 0x71, 0, 0]);
     assert_eq!(wheel_packet(0, i32::MAX), [0xfe, 0x80, 0, 0]);
+}
+
+#[path = "../apps/avmmanager/src/disc.rs"]
+mod disc;
+
+#[test]
+fn import_disc_keeps_original_joliet_names_and_shared_extents() {
+    use disc::BLOCK;
+    let files = [("Zürich.md".into(), 5), ("App.txt".into(), 2049)];
+    let (mut bytes, size) = disc::build(&files, 128 * 1024).unwrap();
+    assert_eq!(size, disc::HEADER + 3 * BLOCK);
+    assert_eq!(&bytes[16 * BLOCK + 1..16 * BLOCK + 6], b"CD001");
+    assert_eq!(&bytes[17 * BLOCK + 88..17 * BLOCK + 91], b"%/E");
+    let plain = &bytes[23 * BLOCK + 68..];
+    let joliet = &bytes[24 * BLOCK + 68..];
+    assert_eq!(plain[2], 25);
+    assert_eq!(joliet[2], 26);
+    assert_eq!(&joliet[33..39], &[0, b'A', 0, b'p', 0, b'p']);
+    if let Some(output) = std::env::var_os("AVM_TEST_DISC") {
+        bytes.resize(size, 0);
+        bytes[disc::HEADER..disc::HEADER + 5].copy_from_slice(b"hello");
+        std::fs::write(output, bytes).unwrap();
+    }
+}
+
+#[test]
+fn import_disc_rejects_bad_names_duplicates_and_overflow() {
+    for name in ["", "../file", "a:b", "test.", "test ", "f\n", "📁"] {
+        assert!(disc::build(&[(name.into(), 0)], usize::MAX).is_none());
+    }
+    assert!(disc::build(&[("a".into(), 0), ("A".into(), 0)], usize::MAX).is_none());
+    assert!(disc::build(&[("a".into(), usize::MAX)], usize::MAX).is_none());
+    assert!(disc::build(&[("a".into(), 1)], disc::HEADER).is_none());
+    let names = (0..disc::MAX_FILES)
+        .map(|n| (format!("{n:064}"), 1))
+        .collect::<Vec<_>>();
+    assert!(disc::build(&names, 1024 * 1024).is_some());
+}
+
+#[path = "../bin/avm/src/transfer.rs"]
+mod transfer;
+
+#[test]
+fn import_transfer_is_atomic_bounded_and_cancelable() {
+    use transfer::*;
+    let mut buffer = vec![0u32; SIZE / 4];
+    let slot = unsafe { Slot::new(buffer.as_mut_ptr()) };
+    let mut receiver = Receiver::default();
+    for size in [0, 100, LIMIT + 2048] {
+        slot.set(REQUEST | size as u32);
+        receiver.step(&slot, |_| panic!());
+        assert_eq!(slot.state(), FAILED);
+    }
+    for cancel in [true, false] {
+        slot.set(REQUEST | (CHUNK + 2048) as u32);
+        receiver.step(&slot, |_| panic!());
+        assert_eq!(slot.state(), READY);
+        slot.send(&vec![5; CHUNK]);
+        receiver.step(&slot, |_| panic!());
+        assert_eq!(slot.state(), READY);
+        if cancel {
+            slot.set(CANCEL);
+            receiver.step(&slot, |_| panic!());
+            assert_eq!(slot.state(), IDLE);
+        } else {
+            slot.send(&[7; 2048]);
+            receiver.step(&slot, |v| {
+                v.len() == CHUNK + 2048
+                    && v[..CHUNK].iter().all(|b| *b == 5)
+                    && v[CHUNK..].iter().all(|b| *b == 7)
+            });
+            assert_eq!(slot.state(), INSERTED);
+        }
+    }
 }
