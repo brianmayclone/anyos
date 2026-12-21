@@ -290,6 +290,8 @@ static unsigned queue_slot(u32 tid);
 u32 __stdcall GetWindowLongW(u32, int);
 int __stdcall GetClientRect(u32, void *);
 #endif
+int WIN(GetDlgCtrlID, 4) GetDlgCtrlID(uintptr_t h) { return (int)GetWindowLongW(h, -12); }
+
 static int point_origin(uintptr_t h, u32 *origin, int *rtl) {
     if (!h || h == 1) return 1;
     if (!ClientToScreen(h, origin)) return 0;

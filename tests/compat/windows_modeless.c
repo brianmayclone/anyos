@@ -12,6 +12,7 @@ API __declspec(noreturn) void ExitProcess(U);
 API H CreateDialogIndirectParamW(H, const void *, H, Proc, H);
 API H CreateDialogParamW(H, H, H, Proc, H);
 API H GetDlgItem(H, int);
+API int GetDlgCtrlID(H);
 API H SendDlgItemMessageW(H, int, U, H, H);
 API int CheckDlgButton(H, int, U);
 API U IsDlgButtonChecked(H, int);
@@ -82,7 +83,7 @@ static int count, destroyed, disabled, enabled, cancelled;
 static H callback(H hwnd, U message, H w, H l) {
     if (message == 0x110) {
         ++count;
-        if (!GetDlgItem(hwnd, 10) || GetWindowLongPtrW(hwnd, 8) != (H)callback)
+        if (GetDlgCtrlID(GetDlgItem(hwnd, 10)) != 10 || GetWindowLongPtrW(hwnd, 8) != (H)callback)
             ExitProcess(3);
         SetWindowLongPtrW(hwnd, 16, l);
         return 0;

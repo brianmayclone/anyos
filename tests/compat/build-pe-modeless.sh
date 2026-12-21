@@ -13,7 +13,7 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree GetLastError
-imports user32 SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
+imports user32 GetDlgCtrlID SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
     SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked ChangeWindowMessageFilterEx \
     SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \

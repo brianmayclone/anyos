@@ -402,6 +402,7 @@ API u32 CreateDialogParamW(u32, const uint16_t *, u32, DialogProc, u32);
 API int DestroyWindow(u32);
 API int EndDialog(u32, int);
 API u32 GetDlgItem(u32, int);
+API int GetDlgCtrlID(u32);
 API int SetDlgItemTextW(u32, int, const uint16_t *);
 API int GetDlgItemTextW(u32, int, uint16_t *, int);
 API int EnableWindow(u32, int);
@@ -920,7 +921,7 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
                 !SetForegroundWindow(h) || SetForegroundWindow(label) || GetLastError() != 1400 ||
                 !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
                 SetWindowLongA(h, 8, 567) || GetWindowLongW(h, 8) != 567 || GetWindowLongA(h, -21) ||
-                GetWindowLongW(label, -12) != 10 || GetWindowLongA(label, -8) != h ||
+                GetDlgCtrlID(label) != 10 || GetWindowLongW(label, -12) != 10 || GetWindowLongA(label, -8) != h ||
                 (GetWindowLongW(check, -16) & 0x58000000) != 0x50000000 ||
                 !SetDlgItemTextW(h, 10, L"Press Escape to close.") || GetDlgItemTextW(h, 10, buf, 48) != 22 ||
                 buf[0] != 'P' || buf[21] != '.' || !IsWindowEnabled(check) || EnableWindow(check, 0) ||

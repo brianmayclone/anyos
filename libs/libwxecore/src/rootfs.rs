@@ -2875,6 +2875,7 @@ user32.dll!FindWindowW=anyui:window:find-w
 user32.dll!FindWindowA=anyui:window:find-a
 user32.dll!GetTopWindow=anyui:window:top
 user32.dll!GetDlgItem=anyui:window:child
+user32.dll!GetDlgCtrlID=forward:wxegdi.dll!GetDlgCtrlID
 user32.dll!SendDlgItemMessageW=forward:wxegdi.dll!SendDlgItemMessageW
 user32.dll!IsDlgButtonChecked=forward:wxegdi.dll!IsDlgButtonChecked
 user32.dll!CheckDlgButton=forward:wxegdi.dll!CheckDlgButton
