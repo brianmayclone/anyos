@@ -177,5 +177,5 @@ cover planned components.
   smoke-test expectations.
 - [Microsoft Payload Policy](microsoft-payloads.md)
   describes the license boundary for optional Microsoft-provided tools.
-- [Roadmap](roadmap.md)
-  tracks the intended compatibility tiers and next milestones.
+- [anyOS roadmap](../roadmaps/anyos-roadmap.md) covers future priorities.
+  See [tested applications](../app-compatibility.md) for current results.

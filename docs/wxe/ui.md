@@ -277,19 +277,10 @@ above. Keep the desktop resolution, VM configuration and WXE build fixed.
 -autostart=skirmishes/acropolis_bay_2p -autostart-seed=42 -autostart-aiseed=42 -autostart-civ=1:athen -autostart-civ=2:spart -autostart-ai=2:petra -conf=overlay.fps:true
 ```
 
-On the 06f15fd3c489 overlay with the WXE updates, AC97 and a 1600×1200
-desktop, selecting the Athenian civic centre gave the following in-game
-counter readings. Each run sampled 11 values two seconds apart. The runs
-share the initial game state, with slightly different simulation times.
-
-| Win64 renderer | Mean FPS | Range |
-| --- | ---: | ---: |
-| VirGL on GeForce RTX 5090 | 39.91 | 34–48 |
-| llvmpipe with LLVM 23.1.7 | 4.00 | 4–4 |
-
-A subsequent independent run with the rebuilt provider and MSVCRT binary
-search support averaged 29.18 FPS (20–34). The counter samples describe
-the observed runs and vary with the build and host load.
+Select the Athenian civic centre at the same simulation time in each run.
+Read the in-game counter every two seconds for 11 samples. Record the mean
+and range alongside the renderer, build and host load. These readings
+measure the game loop. Measure compositor presentation separately.
 
 To test a decorated 1280×800 client area instead, append
 `-conf=windowed:true -conf=xres:1280 -conf=yres:800` to the launch command.

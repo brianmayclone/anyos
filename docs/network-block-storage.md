@@ -46,7 +46,7 @@ reconnect are not implemented. Unsupported protocol events fail the session.
 Kernel, mount, umount and anySonar must be updated together. UEFI installations
 need the matching kernel in both the data filesystem and ESP boot copy.
 
-Verified release artifacts are collected in `/daten1/development/brian/anyos/build/network-block-release-49ce304af823-cc4430ea`. Native shell/API,
+Native shell/API,
 GUI, failed-probe and failed-flush runs passed for both protocols. Four host
 regressions cover URI parsing and complete-transfer bounds. Hardware NAS
 interoperability is not claimed by these fixture runs.

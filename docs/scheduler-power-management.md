@@ -1,11 +1,6 @@
-# Scheduler, Memory, and CPU Power Management Plan
+# CPU scheduling and power management
 
-This document tracks the stability contract and rollout plan for scheduler,
-context-switch, memory-management, and CPU power-management work.
-
-## Current State
-
-Implemented in this branch:
+## Context and power policy
 
 - x86-64 context switching validates context canary, checksum, stack pointer,
   and return address before loading a saved context.
@@ -129,19 +124,6 @@ or corrupted return address. The invariant is:
    low-level switch path and may only requeue a thread as eligible after the save
    side marks it complete.
 
-Near-term hardening:
-
-- Add KUnit tests for `CpuContext::compute_checksum()` and corrupted context
-  rejection on both x86-64 and AArch64.
-- Add a context-switch torture test that forces migration, timer preemption,
-  thread exit, signal delivery, and address-space switches under load.
-- Add per-thread counters for `save_in_progress`, context restore failures,
-  and stale TID discard events.
-- Add explicit linker-provided kernel text bounds so assembly range checks do not
-  rely on fixed constants.
-- Add stack metadata validation against the scheduler's known kernel-stack
-  allocations once a lock-free or interrupt-safe lookup is available.
-
 ## Memory-Management Hot Paths
 
 Stability expectations:
@@ -156,15 +138,6 @@ Stability expectations:
   runnable or save-in-progress thread.
 - Deferred thread reaping must keep stacks and contexts alive until no CPU can be
   executing, saving, or restoring them.
-
-Planned checks:
-
-- Audit all paths that free `Thread`, kernel stack, user page table, signal
-  frame, and FPU state.
-- Add a "poison after safe point" mode for freed kernel stacks and contexts.
-- Add per-CPU epoch accounting for scheduler-critical reclamation.
-- Add stress tests for fork/exec/exit with forced preemption and cross-CPU wakeup.
-- Add MMU fault telemetry that records current TID, CPU, CR3/TTBR, PC, and SP.
 
 ## CPU Power HAL
 
@@ -196,17 +169,6 @@ Behavior:
   using TSC/APERF data, but does not perform unsafe host P-state writes unless a
   safe synthetic backend is added later.
 
-Next steps:
-
-- Add APERF/MPERF per-CPU sampling instead of global deltas.
-- Add CPPC/ACPI support for modern AMD/Intel systems where firmware owns
-  frequency selection.
-- Add explicit virtualization backends for KVM paravirtual hints if the host
-  exposes them.
-- Add package/core idle state tracking and residency counters.
-- Add thermal throttling and battery/AC state input once platform firmware
-  surfaces are available.
-
 ## confd Schema
 
 Namespace: `profile/power`
@@ -230,117 +192,3 @@ Settings behavior:
 - Profile changes are applied immediately through the kernel sysinfo control path.
 - Scheduler placement and efficiency bias are currently persisted and ready for
   the next scheduler integration stage.
-
-## Power-Aware Scheduler Roadmap
-
-Current scheduler strengths:
-
-- O(1) priority selection using bitmap-indexed per-priority FIFO queues.
-- Per-CPU run queues.
-- Work stealing from the lowest-priority queued task.
-- Cross-CPU wakeup support.
-- AArch64 continuation pinning for contexts that must resume on the last CPU.
-- Context-save gating with `save_complete`.
-
-Current scheduler gaps versus Linux and Windows:
-
-- No virtual runtime or EEVDF-style fairness model.
-- No utilization tracking comparable to Linux PELT.
-- No CPU capacity model for heterogeneous cores.
-- No energy model for idle consolidation or package-level savings.
-- No dynamic priority boosting similar to Windows interactive scheduling.
-- No deadline scheduling class.
-- No NUMA/cache topology awareness.
-- No policy feedback from actual frequency, APERF/MPERF, thermal state, or idle
-  residency.
-
-Target design:
-
-1. CPU topology model
-   - Track package, core, SMT sibling, NUMA node, cache domain, and capacity.
-   - Classify cores as performance, efficiency, or symmetric.
-   - Store per-CPU capacity and energy cost.
-
-2. Task utilization model
-   - Track runnable time, sleep time, wakeup frequency, latency sensitivity, and
-     migration cost.
-   - Maintain an EWMA utilization signal per task and per CPU.
-   - Record interactive wakeups separately from CPU-bound behavior.
-
-3. Scheduler classes
-   - Realtime class: strict priority and affinity.
-   - Deadline class: later phase, EDF/constant-bandwidth style.
-   - Fair class: virtual runtime or EEVDF-style eligible deadline.
-   - Idle/background class: explicitly migratable and energy biased.
-
-4. Energy profiles
-   - Power saver: consolidate background/fair work onto efficiency cores or a
-     minimal CPU set, keep performance cores idle longer, avoid turbo requests.
-   - Balanced: prefer efficiency cores for low utilization, use performance
-     cores for latency-sensitive or bursty tasks.
-   - Performance: spread load earlier, prefer performance cores, allow higher
-     frequency requests.
-
-5. Placement policy
-   - Wakeup path chooses the cheapest CPU that satisfies latency and capacity.
-   - Periodic balancer moves long-running work away from saturated CPUs.
-   - Work stealing becomes capacity- and energy-aware rather than simply taking
-     the lowest-priority queued task.
-   - Migration must respect affinity, pinned continuations, realtime/deadline
-     classes, and cache-hot thresholds.
-
-6. Frequency feedback
-   - Scheduler profile changes update the CPU power HAL.
-   - Per-CPU frequency sampling feeds capacity estimates.
-   - Sustained saturation can request higher profile behavior within policy.
-   - Low utilization can bias toward idle consolidation and lower caps.
-
-7. Validation
-   - Compare fairness with `hackbench`-style and mixed interactive workloads.
-   - Compare latency with timer wakeup and input-event microbenchmarks.
-   - Compare throughput with CPU-bound multi-thread tests.
-   - Compare efficiency with idle residency, average MHz, and work-per-joule
-     proxies where hardware data is available.
-
-## Linux and Windows Parity Assessment
-
-AnyOS is not yet equivalent to Linux or Windows scheduling. The current design is
-deterministic and fast for priority selection, but Linux and Windows both have
-many years of work in fairness, utilization estimation, heterogeneous CPU
-placement, thermal response, and interactive latency.
-
-Linux comparison:
-
-- Linux CFS/EEVDF provides fine-grained fairness and lag/deadline based
-  selection.
-- Linux energy-aware scheduling uses CPU capacity, utilization, and energy
-  models.
-- Linux has mature cpufreq/cpuidle integration and topology-aware load balance.
-
-Windows comparison:
-
-- Windows uses priority-driven scheduling with dynamic boosts, quantum behavior,
-  processor groups, core parking, and heterogeneous scheduling policies.
-- Modern Windows integrates preferred-core and performance/efficiency-core data
-  from firmware and hardware feedback.
-
-AnyOS target:
-
-- Keep the current O(1) priority queues for realtime and fast dispatch.
-- Add a fair scheduling class for general tasks.
-- Add CPU capacity and energy models before claiming heterogeneous-core parity.
-- Add benchmark gates so changes are measured against fairness, tail latency,
-  throughput, migration rate, and energy proxy metrics.
-
-## Rollout Order
-
-1. Stabilize context switch invariants on all architectures.
-2. Add context/MM torture tests and scheduler telemetry.
-3. Land CPU power HAL backends and userspace settings persistence.
-4. Add per-CPU power/frequency telemetry.
-5. Add topology discovery and P/E-core classification.
-6. Integrate persisted scheduler placement and efficiency bias.
-7. Add fair scheduling class and utilization tracking.
-8. Make work stealing and wakeup placement energy/capacity aware.
-9. Add benchmark suite and publish Linux/Windows comparison data.
-

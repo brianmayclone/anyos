@@ -1,6 +1,6 @@
 # anyOS documentation
 
-[Desktop tour](https://get-anyos.com/) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing)
+[Desktop tour](https://get-anyos.com/) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing) · [Roadmap](roadmaps/anyos-roadmap.md)
 
 ## Using anyOS
 
@@ -51,6 +51,7 @@ count, memory, display adapter and host graphics backend with your results.
 - [Compatibility](../tests/compat/README.md) covers guest setup and application checks.
 - [Linux desktop apps](../tests/compat/linux_gui.md) cover input, windows and rendering.
 - [Graphics](../tests/graphics/README.md) includes [Forger](../tests/graphics/forger.md), [VirGL](../tests/graphics/virgl.md) and [compute](../tests/graphics/compute.md).
+- [x86-64 regression checks](revision-x86_64.md) cover the kernel, desktop and graphics.
 - [Browser tests](../tests/browser/README.md) cover Surf and the web engine.
 
 ## Architecture and APIs
@@ -66,7 +67,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libsvg API](libsvg-api.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md)
-- [CoreFS](corefs.md)
+- [CoreFS](corefs.md) · [CPU scheduling and power profiles](scheduler-power-management.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
 ## Contributing

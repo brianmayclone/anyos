@@ -4,7 +4,7 @@
 
 # anyOS - your choice - your freedom!
 
-**[Explore anyOS at get-anyos.com](https://get-anyos.com/)** · [Download](https://github.com/brianmayclone/anyos/releases/latest) · [App compatibility](docs/app-compatibility.md) · [Documentation](docs/README.md)
+**[Explore anyOS at get-anyos.com](https://get-anyos.com/)** · [Download](https://github.com/brianmayclone/anyos/releases/latest) · [App compatibility](docs/app-compatibility.md) · [Roadmap](docs/roadmaps/anyos-roadmap.md) · [Documentation](docs/README.md)
 
 </div>
 

@@ -32,7 +32,7 @@ The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics en
   - [Math Library](#math-library)
   - [Physics Engine](#physics-engine)
 - [C ABI Exports](#c-abi-exports)
-  - [anyOS Extensions (5)](#anyos-extensions-5)
+  - [anyOS Extensions (6)](#anyos-extensions-6)
   - [Fullscreen & Cursor (5)](#fullscreen--cursor-5)
   - [State Management (17)](#state-management-17)
   - [Buffer Objects (21)](#buffer-objects-21)
@@ -56,7 +56,6 @@ The **libgl** shared library provides an OpenGL ES 2.0 compatible 3D graphics en
 - [Constants Reference](#constants-reference)
 - [Constraints](#constraints)
 - [Hardware-Accelerated 3D (GPU Driver HAL)](#hardware-accelerated-3d-gpu-driver-hal)
-- [Future Roadmap](#future-roadmap)
 
 ---
 
@@ -1104,26 +1103,6 @@ The following GLSL features are **not yet supported** and will be added in futur
 
 ---
 
-## Performance Optimization Summary
-
-The software rasterizer has been tuned for maximum throughput under QEMU TCG emulation (which adds 5–10× overhead, especially for indirect function calls):
-
-| Optimization | Location | Impact |
-|-------------|----------|--------|
-| JIT compilation | `backend_jit.rs` | Eliminates ~15-cycle branch misprediction per IR instruction |
-| Fast-path rasterizer | `raster.rs` | Zero per-pixel function calls for textured+lit geometry |
-| Scanline span clipping | `raster.rs` | Eliminates ~95% of rejected pixel iterations |
-| Incremental edge functions | `raster.rs` | 3 additions/pixel vs 6 multiplications |
-| SIMD Vec4 interpolation | `simd.rs` + `raster.rs` | 1 SSE instruction vs 4 scalar operations per varying |
-| SSE fast reciprocal | `raster.rs` | ~4 cycles vs ~20 for division |
-| Early depth test | `raster.rs` | Skips fragment shader for occluded pixels |
-| Trivial frustum accept | `rasterizer/mod.rs` | Skips clipping (and its Vec allocation) for fully-visible triangles |
-| Post-transform vertex cache | `rasterizer/mod.rs` | Avoids re-executing VS for shared vertices in indexed draws |
-| Pre-divided varyings | `raster.rs` | Moves per-vertex division out of per-pixel loop |
-| Gouraud (per-vertex) shading | Application-side | Lighting at ~187 vertices vs ~90K pixels (500× reduction) |
-
----
-
 ## Hardware-Accelerated 3D (GPU Driver HAL)
 
 libgl supports hardware-accelerated 3D rendering via loadable userspace GPU drivers (`.drv` shared libraries). The driver is selected automatically at init based on the detected GPU hardware.
@@ -1176,13 +1155,3 @@ Drivers are installed to `sysroot/System/Drivers/gpu/`:
 - **VMware SVGA3D**: `-vga vmware` (default SVGA II, 3D supported)
 - **VirtIO GPU + virgl**: `-vga virtio -display gtk,gl=on`
 - **Software only**: `-vga std` (Bochs VGA, no .drv loaded)
-
-## Future Roadmap
-
-- GLSL `if/else`, `for`, `while` with proper control flow (currently parsed but flattened)
-- GLSL `discard` statement (currently parsed, no-op)
-- User-defined GLSL functions
-- `struct` types
-- Mipmap generation
-- Full FBO render-to-texture
-- 2D GPU operations extracted into .drv drivers (stdvga fallback)

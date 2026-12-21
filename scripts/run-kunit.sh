@@ -12,7 +12,7 @@
 #   QEMU exit 124 -> timeout / hang            (script exits 1)
 #
 # No display, no userspace build, no log scraping. This is the regression gate
-# for the kernel-hardening work (see docs/kernel-hardening/ROADMAP.md).
+# for the kernel-hardening work.
 #
 # Usage:
 #   scripts/run-kunit.sh [-v|--verbose]

@@ -125,7 +125,7 @@ writable disk image. A second writer must wait for the first instance
 to close it. Failed startup also releases the lock. The sparse image
 regression test writes above 4 GiB, reopens the disk and verifies the data.
 
-[ATA tests](../system/daemons/asld/src/vm/ide.rs) cover write caching
+[ATA tests](../bin/avm/src/vm/ide.rs) cover write caching
 and flushes. [The file system tests](../kernel/src/fs/exfat/overwrite.rs)
 check the bounds for overwrites within existing files. Set
 `AVM_LOCK_TEST=1` when building the [fixtures](../tests/compat/avm/fixtures.sh)
@@ -137,6 +137,7 @@ exercise competing opens.
 Run the model tests from the project root without booting anyOS.
 
 ```sh
+cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 rustc --edition 2021 --test tests/avm_manager.rs -o /tmp/avm-manager
 /tmp/avm-manager
 ```

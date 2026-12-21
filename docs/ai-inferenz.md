@@ -27,34 +27,16 @@ ai bench-chat --cpu /q.gguf 24 write a rust function to add two integers
 ai bench-chat --gpu /q.gguf 24 write a rust function to add two integers
 ```
 
-| Pfad | Erste Antwort | Drei weitere Antworten | Ausgabe-Tokens/s bei geladenem Modell |
-|---|---:|---|---:|
-| CPU mit AVX2/FMA | 2.614 ms | 2.638, 2.869 und 2.626 ms | 8,85 |
-| VirGL-Fragmentshader und CPU | 2.447 ms | 710, 690 und 696 ms | 34,35 |
-
-Die Uhr startet nach dem Laden der Datei. Die erste GPU-Anfrage enthält
-Gewichtstransfer, Übersetzung der Shader und CPU-Gegenprüfung. Jede
-Antwort beginnt mit einem leeren KV-Cache. Der Durchsatz ist die Zahl
-der erzeugten Tokens geteilt durch die Summe der drei Folgezeiten,
-einschließlich der erneuten Verarbeitung von jeweils 27 Prompt-Tokens.
-Die CLI zeigt nur den ganzzahligen Anteil an.
-
-Alle acht Ausgaben stimmten mit der 24-Token-Referenz überein. Je Antwort
-erledigten 560 Gruppenaufrufe und 3.244 Einzelaufrufe alle 7.024 geeigneten
-Projektionen. Die CPU übernimmt unter anderem die restlichen kleinen
-Projektionen und die Attention-Berechnung. Der QEMU-Grafikprozess belegte
-bei einer Stichprobe 1.884 MiB auf der RTX. Der Test verwendet weder CUDA
-noch einen exklusiven Zugriff auf die Karte.
-
-Bei der kurzen Antwort „Paris“ war der Kaltstart mit der CPU schneller
-(1.294 gegenüber 3.332 ms). Die Ergebnisse hängen von Frage, Modell und
-Auslastung ab. Auf dem früheren Stand `cd702b3bf` benötigte dieselbe
-24-Token-Antwort beim ersten Aufruf 3.292 ms auf der CPU und 7.704 ms
-auf dem gemischten Pfad. Für diesen Stand liegen keine Warmzeiten vor.
+Die Messung beginnt nach dem Laden der Datei. Beim ersten GPU-Aufruf
+fallen zusätzlich die Übertragung der Gewichte, die Übersetzung der Shader
+und die CPU-Gegenprüfung an. Notiere diesen Lauf getrennt und vergleiche
+anschließend die drei Folgezeiten bei gleicher Tokenzahl. Prüfe, ob die
+Ausgaben mit der CPU-Referenz übereinstimmen. Der gemischte Pfad nutzt die
+CPU unter anderem für die kleineren Projektionen und die Attention-Berechnung.
 
 ## Ausprobieren
 
-Das [x86-64-Abbild](revision-x86_64.md#bauen-und-starten) enthält Assistant,
+Das [x86-64-Abbild](README.md#build-and-boot) enthält Assistant,
 das Programm `ai`, ein kleines englisches Modell und standardmäßig Qwen2.5 für System-MCP. Im anyOS-Terminal
 öffnet `ai` die Oberfläche. Ohne Einrichtung funktionieren auch diese Befehle.
 
@@ -156,11 +138,7 @@ dass jede Anfrage alle geeigneten Projektionen auf der GPU ausführt.
 Fehlende GPU-Unterstützung oder eine fehlgeschlagene Gegenprüfung führt
 bei dieser Option zu einer Fehlermeldung im Werkzeugergebnis. Der
 Aufruf `ai selftest --gpu /q.gguf` prüft zwei Anfragen über denselben
-MCP-Prozess. Mit Qwen2.5-Coder 1.5B Q8_0 und geteilter RTX 5090 dauerte
-die erste kurze Antwort 2.475 ms und die zweite 264 ms. Beide ergaben
-„Paris“. Bei der Wiederholung des 24-Token-Tests dauerten drei warme
-Antworten 2.352 ms auf der GPU mit CPU-Unterstützung und 8.173 ms allein
-auf der CPU. Der Server stellt drei Werkzeuge zur Verfügung.
+MCP-Prozess. Der Server stellt drei Werkzeuge zur Verfügung.
 
 | Werkzeug | Funktion |
 |---|---|
@@ -326,24 +304,10 @@ Mit `--installed` prüft der Test das gebaute UEFI-Abbild direkt im Snapshot.
 Er vergleicht den leeren und den gefüllten Ausgabebereich im Standarddesign
 bei 1024 × 768 Pixeln und prüft den Zeilenumbruch der Antwort.
 
-## Messergebnisse für TinyStories 15M Q8_0
+## TinyStories vergleichen
 
-Jede Anfrage wertete `Once upon a time` aus und erzeugte 24 Token.
-Die Zeiten enthalten die Prompt-Verarbeitung bei bereits geladenem Modell.
-
-| Umgebung | Implementierung | Tokens/s |
-|---|---|---:|
-| Einzelner fest zugewiesener Host-Kern | libinfer AVX2/FMA | 2.494 |
-| Derselbe Host-Kern | llama.cpp Haswell | 2.037 |
-| anyOS unter KVM, 2 GiB, zwei Läufe | libinfer AVX2/FMA | 2.423 und 2.354 |
-| Separater anyOS-Gast unter KVM, 6 GiB | llama.cpp Haswell unter LXE | 1.923 |
-
-Der [kontrollierte CPU-Vergleich](../libs/libinfer/README.md#host-cpu-measurements)
-auf dem Ryzen 9 9950X ergab für dieses Modell rund 22 Prozent mehr Durchsatz.
-Beide Modelle lieferten jeweils dieselben 24 Ausgabe-Token wie llama.cpp.
-Die vorbereitete Q8_0-Ausgabematrix belegt zusätzlich 9.792.000 Byte.
-Die Gastläufe umfassen je 744 Ausgabe-Token. Nativ dauerten sie 307
-und 316 ms, unter LXE 387 ms. Die
-[LXE-Messung](../tests/compat/linux_gui.md#linux-llamacpp-cpu-reference-in-the-guest)
-hat eine andere Gastkonfiguration. Weder diese kurzen Läufe noch der
-CPU-Vergleich belegen einen Vorsprung bei großen Sprachmodellen.
+Verwende für den [CPU-Vergleich](../libs/libinfer/README.md#host-cpu-measurements)
+und den [LXE-Gasttest](../tests/compat/linux_gui.md#linux-llamacpp-cpu-reference-in-the-guest)
+dasselbe Q8_0-Modell, den Prompt `Once upon a time` und 24 Ausgabe-Token.
+Vergleiche bei geladenem Modell einschließlich Prompt-Verarbeitung.
+Dokumentiere die CPU-Zuweisung und den verfügbaren Speicher je Umgebung.

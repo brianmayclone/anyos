@@ -314,7 +314,7 @@ incomplete. The checker reports missing pairs instead of inferring timings.
 It prints per-suite median timings. Read the
 score and uncertainty from the actual result page. Tracing, virtualized
 display, concurrent workloads and video capture affect results. See the
-[measured guest runs](../../docs/revision-x86_64.md) for context.
+[guest testing guide](../../docs/surf.md#checking-a-guest-run) for context.
 
 ### Comparing live page geometry
 

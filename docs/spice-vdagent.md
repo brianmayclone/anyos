@@ -261,9 +261,6 @@ vdagent[DEBUG]: received clipboard data (42 bytes) ← host
 - **Display-Resolution-Sync** (`MONITORS_CONFIG`) noch nicht angebunden.
 - **Datei-Transfer (Drag&Drop)** noch nicht implementiert.
 
-Die offenen Punkte sind in `todos/github-issue-import.md` als SPICE-/virtio-
-input-Folgeaufgaben zusammengefasst.
-
 ## Referenzen
 
 - [SPICE Protocol Specification — VDAgent](https://www.spice-space.org/spice-protocol.html)

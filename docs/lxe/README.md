@@ -5,11 +5,9 @@
 `lxe` is the Linux Experience Extension for anyOS. It runs selected Linux
 x86-64 and i386 binaries on the anyOS kernel without starting a Linux VM.
 
-ASL remains the VM-first Linux environment for full distributions, kernel
-modules, systemd-heavy workloads and high compatibility. `lxe` is an
-opt-in, process-level ABI personality for smaller Linux programs and for
-incrementally bootstrapping one Debian-based Linux base inside an anyOS
-directory.
+LXE stores its Debian environment in an anyOS directory. To boot a
+separate guest operating system with its own kernel, use the
+[AVM control center](../avm-control-center.md).
 
 The [guest tests](../../tests/compat/README.md) cover Debian setup,
 package extraction, execution after reboot and tools including Node.js,
@@ -175,8 +173,8 @@ no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.m
 - [Debugging](debugging.md)
   describes the current diagnostics for missing syscalls, loader failures,
   package downloads, gzip/tar extraction and Linux process crashes.
-- [Roadmap](roadmap.md)
-  tracks the intended compatibility tiers and next milestones.
+- [anyOS roadmap](../roadmaps/anyos-roadmap.md) covers future priorities.
+  See [tested applications](../app-compatibility.md) for current results.
 
 ## Current Scope
 

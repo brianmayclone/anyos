@@ -70,13 +70,7 @@ asynchronous measurement pairs per round. Read the score and uncertainty
 from the benchmark result page. The measured iteration total excludes
 time outside those rounds.
 
-[Runs 128–130](revision-x86_64.md#speedometer-31) scored **1.57 ± 0.082**,
-**1.45 ± 0.098** and **1.26 ± 0.087** on four virtual CPUs, 4 GiB of RAM
-and standard VGA at 1024 × 768. Each completed all 580 pairs. Run 131 in a
-maximized window completed all 580 pairs in 430.635 seconds of measured
-iterations and displayed **1.24 ± 0.061**. The wider window displayed the
-gauge and the vertical logo. The fixed-size panel still needs more height
-than the content area offers at 1024 × 768. WebView now composes nested
-rotations for images, SVGs, clips and tiled painting. Other guests and builds overlapped the tests.
-The isolated selector and JavaScript timings improved, while the latest
-end-to-end scores declined. The target score of 10 remains open.
+Compare runs at the same viewport size with the same vCPU count, memory
+and graphics backend. Record competing guest or build activity. Confirm that
+the result panel is fully visible and keep partial runs separate from
+completed ones.

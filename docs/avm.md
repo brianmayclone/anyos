@@ -2,8 +2,9 @@
 
 AVM runs x86 guests inside anyOS. The `avm` process owns a machine and its
 guest RAM. See the [control center guide](avm-control-center.md) for
-desktop configuration. The command-line tool talks to the anyOS kernel through `libavm` and uses the same
-Rust device code as ASL. The graphical front end launches this process with
+desktop configuration. The command-line tool communicates with the
+anyOS kernel through `libavm` and emulates devices in Rust.
+The graphical front end launches this process with
 a boot profile and exchanges frames and input without a second hypervisor.
 
 ## Requirements

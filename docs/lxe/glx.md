@@ -63,11 +63,8 @@ The display requests VirGL2 from virtio-gpu and falls back to the original
 supported commands and storage modes. It maps Linux
 resource handles to its context's resources, submits complete commands
 and releases the resources on disconnect. On the shared RTX 5090, Mesa
-reported `GLXGPU direct vendor=Mesa/X.org renderer=virgl`. A 448 × 256
-test took 3,099 ms for 120 swaps in the first working version and 585 ms
-after optimizing transfers. An integrated desktop retest took 771 ms.
-The timings measure guest swap calls and
-include IPC. They do not measure displayed frames per second.
+reported `GLXGPU direct vendor=Mesa/X.org renderer=virgl`. Measure guest swap calls
+including IPC separately from the displayed frame rate.
 
 This path supports up to eight concurrent Mesa streams and a subset of
 VirGL packets. Contiguous base-level transfers use DMA. Inline uploads
@@ -212,9 +209,7 @@ and compositor presentation rates require separate measurements.
 
 The RTX 5090 run returned `anyOS virgl indirect GLX`. Both desktop
 captures matched, the transformed frame passed all six pixel checks,
-and the client and launcher exited successfully. The 448 × 256 burst
-took 44 ms on that run. Earlier runs with the two original frames
-measured 51–68 ms under varying load. The GPU remained shared via the
+and the client and launcher exited successfully. The GPU remained shared via the
 host's EGL context. A different VirGL host can use a CPU renderer.
 
 ## Matrix and protocol checks
