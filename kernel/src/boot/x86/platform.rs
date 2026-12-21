@@ -231,28 +231,8 @@ fn register_input_irqs(has_acpi: bool) {
         drivers::rsod::stage(&"Mouse IRQ routing");
         unmask(12);
     }
-    if keyboard || mouse {
-        // The controller may already have asserted an edge while its route
-        // was masked, especially during a verbose boot checkpoint. Service
-        // pending data now, before CPU interrupts are enabled.
-        for _ in 0..64 {
-            let status = unsafe { arch::x86::port::inb(0x64) };
-            if status == 0xff || status & 1 == 0 {
-                break;
-            }
-            let byte = unsafe { arch::x86::port::inb(0x60) };
-            if status & 0xc0 != 0 {
-                continue;
-            }
-            if status & 0x20 != 0 {
-                if mouse {
-                    drivers::input::mouse::handle_byte(byte);
-                }
-            } else if keyboard {
-                drivers::input::keyboard::handle_scancode(byte);
-            }
-        }
-    }
+    drivers::input::legacy::enable(keyboard, mouse);
+    drivers::input::legacy::service();
 }
 
 struct Ps2Io;

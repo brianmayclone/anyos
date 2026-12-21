@@ -360,28 +360,8 @@ pub fn irq_handler(_irq: u8) {
         );
     }
 
-    // Try vmmouse first — if the backdoor has data, it handles the IRQ and
-    // consumes the PS/2 byte. If the backdoor is empty (returns false),
-    // fall through to standard PS/2 processing.
-    if super::vmmouse::is_active() {
-        if super::vmmouse::handle_irq() {
-            crate::syscall::handlers::wake_compositor_if_blocked();
-            return;
-        }
-        // Vmmouse backdoor empty — process as normal PS/2 mouse packet
-    }
-
-    let status = unsafe { crate::arch::x86::port::inb(0x64) };
-    // Bit 0: Output Buffer Full — data is available
-    // Bit 5: AUX data — byte is from mouse, not keyboard
-    if status & 0x01 == 0 {
-        return; // no data available (spurious IRQ)
-    }
-    if status & 0x20 == 0 {
-        return; // Leave keyboard data in the shared controller for IRQ1.
-    }
-    let byte = unsafe { crate::arch::x86::port::inb(0x60) };
-    handle_byte(byte);
+    #[cfg(target_arch = "x86_64")]
+    super::legacy::service();
 }
 
 /// Report-protocol devices keep independent button histories.

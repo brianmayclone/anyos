@@ -200,19 +200,11 @@ pub fn handle_irq() -> bool {
 }
 
 fn drain_packets() -> bool {
-    // Check if the backdoor has pending data BEFORE reading port 0x60.
-    // If the backdoor is empty (e.g. QEMU in grab mode routes events via PS/2
-    // instead of the VMware backdoor), we must NOT consume the PS/2 byte —
-    // the caller needs it for standard PS/2 mouse processing.
+    // The shared controller already consumed one verified AUX byte.
+    // If the backdoor is empty the caller decodes that byte as PS/2.
     let status = backdoor(CMD_ABSPOINTER_STATUS, 0);
     if (status.eax & 0xFFFF) < 4 {
         return false; // No vmmouse data — let PS/2 handle this IRQ
-    }
-
-    // Vmmouse has data — read and discard PS/2 byte to clear the IRQ
-    // (port 0x60 contains garbage when vmmouse is active)
-    unsafe {
-        crate::arch::x86::port::inb(0x60);
     }
 
     // First packet is guaranteed (checked above). Drain all pending packets.

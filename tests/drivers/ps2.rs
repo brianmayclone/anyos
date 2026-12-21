@@ -21,6 +21,7 @@ struct Controller {
     next_sample_rate: bool,
     keyboard_resend: bool,
     stray_aux_ack: bool,
+    basic_only: bool,
     reject_scan_set: bool,
     stuck: bool,
     disconnected: bool,
@@ -43,6 +44,7 @@ impl Controller {
             next_sample_rate: false,
             keyboard_resend: false,
             stray_aux_ack: false,
+            basic_only: false,
             reject_scan_set: false,
             stuck: false,
             disconnected: false,
@@ -110,6 +112,10 @@ impl ps2::Io for Controller {
             if !self.mouse_present {
                 return;
             }
+            if self.basic_only && byte == 0xf3 {
+                self.output.push_back((true, 0xfc));
+                return;
+            }
             self.output.push_back((true, 0xfa));
             if self.next_sample_rate {
                 self.next_sample_rate = false;
@@ -118,7 +124,7 @@ impl ps2::Io for Controller {
             }
             match byte {
                 0xf3 => self.next_sample_rate = true,
-                0xf2 => self.output.push_back((true, 3)),
+                0xf2 => self.output.push_back((true, if self.basic_only { 0 } else { 3 })),
                 0xf6 | 0xf4 => (),
                 _ => panic!("unexpected AUX command {byte:#x}"),
             }
@@ -136,7 +142,7 @@ impl ps2::Io for Controller {
             self.output.push_back((false, 0xfe));
             return;
         }
-        if self.reject_scan_set && byte == 0xf0 {
+        if (self.reject_scan_set && byte == 0xf0) || (self.basic_only && byte == 0xf5) {
             self.output.push_back((false, 0xfc));
             return;
         }
@@ -229,4 +235,16 @@ fn keyboard_remains_available_on_single_port_controller() {
     assert_eq!(devices.mouse, None);
     assert_eq!(io.config, 0x65);
     assert!(io.scanning);
+}
+
+#[test]
+fn basic_laptop_controller_rejecting_optional_commands_keeps_both_ports() {
+    let mut io = Controller::new();
+    io.basic_only = true;
+    io.scan_set = 2;
+    let devices = io.probe().unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(devices.mouse, Some(0));
+    assert_eq!(io.config, 0x47);
+    assert!(io.output.is_empty());
 }

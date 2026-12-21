@@ -115,19 +115,40 @@ impl<T: Io> Controller<'_, T> {
             return None;
         }
         stage(&"PS/2 mouse defaults");
-        self.device_command(true, 0xf6)?;
+        // Some embedded controllers only implement basic relative reporting.
+        // Never require IntelliMouse negotiation to enable a pointing stick.
+        if self.device_command(true, 0xf6).is_none() {
+            self.device_command(true, 0xf4)?;
+            return Some(0);
+        }
+        let id = match self.identify_mouse(stage) {
+            Some(id) => id,
+            None => {
+                // F6 alone does not guarantee a return to 3-byte packets.
+                self.device_command(true, 0xf6)?;
+                self.mouse_id()?
+            }
+        };
+        stage(&"PS/2 mouse reporting");
+        self.device_command(true, 0xf4)?;
+        Some(id)
+    }
+
+    fn identify_mouse(&mut self, stage: &mut impl FnMut(&'static &'static str)) -> Option<u8> {
         stage(&"PS/2 mouse identification");
         for rate in [200, 100, 80] {
             self.device_command(true, 0xf3)?;
             self.device_command(true, rate)?;
         }
+        self.mouse_id()
+    }
+
+    fn mouse_id(&mut self) -> Option<u8> {
         self.device_command(true, 0xf2)?;
         let id = self.receive(true, |_| true)?;
         if !matches!(id, 0 | 3 | 4) {
             return None;
         }
-        stage(&"PS/2 mouse reporting");
-        self.device_command(true, 0xf4)?;
         Some(id)
     }
 
@@ -135,10 +156,12 @@ impl<T: Io> Controller<'_, T> {
         stage(&"PS/2 keyboard port");
         self.command(0xae)?;
         stage(&"PS/2 keyboard scan set");
-        self.device_command(false, 0xf5)?; // Stop scanning while selecting the scan set.
+        // A firmware keyboard may reject Set Defaults and Disable Scanning.
+        // Keep its scan set in that case, but still request reporting.
+        let stopped = self.device_command(false, 0xf5).is_some();
         // F5 restores the keyboard's default set 2. Some laptop controllers
         // reject explicit scan-set selection, but still accept F4.
-        if self.device_command(false, 0xf0).is_some() {
+        if stopped && self.device_command(false, 0xf0).is_some() {
             let _ = self.device_command(false, 2);
         }
         stage(&"PS/2 keyboard reporting");
