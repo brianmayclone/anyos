@@ -25,6 +25,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/nt_registry.h");
     println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");
+    println!("cargo:rerun-if-changed=local_activation.h");
     println!("cargo:rerun-if-changed=bind_context.h");
     println!("cargo:rerun-if-changed=keyboard.h");
     println!("cargo:rerun-if-changed=appv_registry.h");

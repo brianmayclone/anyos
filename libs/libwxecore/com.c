@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// COM activation is process-private. Local RPC transport does not provide
-// a COM activation service. Cross-process activation and proxying fail closed.
+// Apartment-local activation and limited PE32 single-use local servers.
 #include <stddef.h>
 #include <stdint.h>
 #include "win32/accprop.h"
@@ -123,6 +122,10 @@ typedef struct {
     Guid id;
     Object *object;
     uint32_t cookie, apartment, owner, readers;
+#ifdef _M_IX86
+    uint32_t ticket, local;
+    Object *instance;
+#endif
 } Registration;
 static Registration classes[MAX_CLASSES];
 static uint32_t sequence;
@@ -354,6 +357,11 @@ uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **o
 }
 #endif
 
+static Object *detach(Registration *r);
+#ifdef _M_IX86
+#include "local_activation.h"
+#endif
+
 uint32_t WIN(CoRegisterClassObject, 20)
 CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t mode, uint32_t *cookie) {
     if (!cookie)
@@ -361,6 +369,40 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
     *cookie = 0;
     if (!id || !object || !object->vt)
         return INVALID_ARG;
+#ifdef _M_IX86
+    if (context == 4 && mode == 0) {
+        u32 apt, owner, hr = caller(&apt, &owner);
+        if (hr || !apt) return hr ? hr : NOT_IMPL;
+        object->vt->add_ref(object);
+        enter();
+        Registration *r = classes;
+        while (r != classes + MAX_CLASSES && r->object) ++r;
+        if (r == classes + MAX_CLASSES || sequence == UINT32_MAX) {
+            leave();
+            object->vt->release(object);
+            return 0x8007000e;
+        }
+        u32 key = ++sequence;
+        r->object = object;
+        leave();
+        u32 ticket = local_call(1, U(id), 0);
+        enter();
+        if (!ticket || ticket >> 31) {
+            r->object = NULL;
+            leave();
+            object->vt->release(object);
+            return ticket ? ticket : NOT_IMPL;
+        }
+        r->ticket = ticket;
+        r->local = 1;
+        r->apartment = apt;
+        r->owner = owner;
+        *cookie = r->cookie = key;
+        __atomic_add_fetch(&local_count, 1, __ATOMIC_RELAXED);
+        leave();
+        return 0;
+    }
+#endif
     if (context != INPROC_SERVER || (mode != MULTIPLEUSE && mode != MULTI_SEPARATE))
         return NOT_IMPL;
     uint32_t apt, owner, hr = caller(&apt, &owner);
@@ -395,7 +437,19 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
 static Object *detach(Registration *r) {
     if (r->readers || r->cookie)
         return NULL;
+#ifdef _M_IX86
+    if (r->ticket) {
+        ++r->readers;
+        leave();
+        local_clear(r);
+        enter();
+        --r->readers;
+    }
+#endif
     Object *object = r->object;
+#ifdef _M_IX86
+    r->local = 0;
+#endif
     r->object = NULL;
     return object;
 }
@@ -485,7 +539,11 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     *out = NULL;
     if (!id || !iid || !context)
         return INVALID_ARG;
-    if (server || !(context & INPROC_SERVER))
+    if (server || (!(context & INPROC_SERVER)
+#ifdef _M_IX86
+                   && context != 4
+#endif
+                   ))
         return NOT_IMPL;
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr)
@@ -507,11 +565,17 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         if (hr)
             return hr;
     }
+#ifdef _M_IX86
+    if (context == 4) return local_get(id, iid, out);
+#endif
     Registration *match = NULL;
     hr = CLASS_NOT_REG;
     enter();
     for (unsigned i = 0; i < MAX_CLASSES; ++i) {
         Registration *r = classes + i;
+#ifdef _M_IX86
+        if (r->local) continue;
+#endif
         if (!r->cookie || !equal_id(&r->id, id))
             continue;
         if (r->owner != owner)

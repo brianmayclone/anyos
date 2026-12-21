@@ -116,12 +116,28 @@ boot. The worker plans duplicate files, conditional directory assignments,
 registry entries and demand-start service registration in the WXE prefix.
 It does not start the service. When equal-version Itanium and AMD64 PE
 images share the same target, the x86-64 build selects AMD64 after
-validating both payloads. The original setup launches `IDriver.exe` but
+validating both payloads. The original setup launches `IDriver.exe`, registers two classes but
 cannot retrieve its running object. After 40 seconds it reports
 [InstallDriver activation error 1608](https://github.com/brianmayclone/anyos/issues/1997)
 (`0x800401E3`, `MK_E_UNAVAILABLE`). Item monikers currently support lookup
 within the same apartment only.
 The game itself remains uninstalled.
+
+PE32 supports single-use local COM factories on a pumping STA for an
+explicit `CLSCTX_LOCAL_SERVER` request from a second process under the
+same UID and GID. The client can request one `IUnknown` instance. Only
+identity and reference lifetime are proxied. The server must keep the
+registration and apartment alive until the client releases the instance.
+Automatic server launch, weak running object registration, custom
+interfaces and Automation calls are still unsupported on this path.
+
+Build both regression fixtures with
+`tests/compat/build_windows_local_server.sh build/local-server-test`.
+Copy both executables to the WXE C drive root in a fresh test overlay.
+Run `wxe run c:/localtest.exe`. The server starts the client and checks
+the calling thread, single activation, identity and final reference counts.
+Exit code zero indicates success. The broker tests run separately with
+`rustc --edition 2021 --test kernel/src/syscall/windows/activation.rs -o build/activation-test && build/activation-test`.
 
 The preview evaluates component conditions using the
 [Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)

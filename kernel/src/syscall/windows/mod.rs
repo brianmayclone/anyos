@@ -34,6 +34,7 @@ pub(crate) mod registry;
 #[cfg(target_arch = "x86_64")]
 mod appv;
 mod resources;
+mod activation;
 mod rpc;
 mod named_pipe;
 mod security;
@@ -328,6 +329,7 @@ pub fn register_process(init: WxeProcessInit) {
 
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
+    activation::cleanup(pd);
     #[cfg(target_arch = "x86_64")]
     services::cleanup(pd);
     // Dropping the last section reference can close a VFS descriptor.
@@ -522,6 +524,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        #[cfg(target_arch = "x86_64")]
+        0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0311 => return handles::send_section(a1, a2, a3),
         0x0310 => {
