@@ -416,6 +416,8 @@ def main():
         if args.tray_test:
             verify_tray(guest, qmp)
         if args.sni_test:
+            for helper in ("lxe-tray", "lxe-tray-session"):
+                guest.command("lxe run --user /usr/bin/test -x /usr/local/bin/" + helper)
             verify_tray(guest, qmp, sni="")
             verify_tray(guest, qmp, sni="org.test.tray")
         if args.namespace_test or not args.image:

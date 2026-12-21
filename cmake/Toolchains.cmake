@@ -51,6 +51,11 @@ endif()
 # and must not depend on either the native libc or a guest package.
 set(LXE_USER_DIR "${SYSROOT_DIR}/System/var/lxe/rootfs/usr/local/bin")
 set(LXE_USER_ELF "${LXE_USER_DIR}/lxe-user")
+# mkimage recognizes LXE executables by exact POSIX mode 0755. Linkers
+# inherit the builder's umask, so always stage helper binaries explicitly.
+if(CMAKE_HOST_UNIX)
+  set(LXE_USER_PERMISSIONS COMMAND chmod 0755 "${LXE_USER_ELF}")
+endif()
 add_custom_command(
   OUTPUT "${LXE_USER_ELF}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}" "${SYSROOT_DIR}/System/var/lxe/rootfs/home"
@@ -58,6 +63,7 @@ add_custom_command(
     --target=x86_64-linux-gnu -Oz -Wall -Wextra -ffreestanding
     -fno-stack-protector -fno-pie -nostdlib -static -fuse-ld=lld -Wl,-s
     -o "${LXE_USER_ELF}" "${CMAKE_SOURCE_DIR}/bin/lxe/linux/user.c"
+  ${LXE_USER_PERMISSIONS}
   DEPENDS "${CMAKE_SOURCE_DIR}/bin/lxe/linux/user.c"
   COMMENT "Building unprivileged Linux launcher for LXE"
   VERBATIM
@@ -103,6 +109,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
         "${LXE_TRAY_SRC}/watcher.c" "${LXE_XCB_LIBRARY}" "${LXE_BUS_LIBRARY}" -o "${LXE_TRAY_ELF}"
       COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s
         "${LXE_TRAY_SRC}/session.c" -o "${LXE_SESSION_ELF}"
+      COMMAND chmod 0755 "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}"
       DEPENDS "${LXE_TRAY_SRC}/session.c" "${LXE_TRAY_SRC}/watcher.c" "${LXE_TRAY_SRC}/bus.h"
       COMMENT "Building LXE StatusNotifierItem bridge"
       VERBATIM
@@ -120,6 +127,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -Wl,-s
       "${LXE_GRID_SRC}/compute/main.c" "${LXE_GRID_SRC}/compute/opencl.c"
       "${LXE_GRID_SRC}/vulkan/compute.c" -o "${LXE_GRID_ELF}"
+    COMMAND chmod 0755 "${LXE_GRID_ELF}"
     DEPENDS "${LXE_GRID_SRC}/compute/main.c" "${LXE_GRID_SRC}/compute/opencl.c"
       "${LXE_GRID_SRC}/compute/opencl.h" "${LXE_GRID_SRC}/compute/grid_emit.h"
       "${LXE_GRID_SRC}/vulkan/compute.c" "${LXE_GRID_SRC}/vulkan/compute.h"

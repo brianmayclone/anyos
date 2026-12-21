@@ -33,6 +33,9 @@ def verify(args, disk, source):
             return guest.command("lxe run --user " + command)
 
         check(b"GNU bash" in run("/bin/bash --version"), "missing Bash")
+        # Presence alone misses a launcher built under a non-default host
+        # umask. The Linux guest needs access(X_OK) for its desktop helpers.
+        run("/usr/bin/test -x /usr/local/bin/lxe-user")
         run("/usr/bin/test -s /etc/machine-id")
         run("/usr/bin/test -s /usr/bin/env")
         run("/usr/bin/test -s /etc/ssl/certs/ca-certificates.crt")
