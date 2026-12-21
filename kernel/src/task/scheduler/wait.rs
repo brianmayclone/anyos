@@ -618,7 +618,7 @@ pub fn prepare_to_block_until(wake_at: u32) {
         // Close the race between a group wake and arming a long futex or
         // syscall deadline. Unconditional I/O completion waits below must
         // still run to completion before a borrowed buffer can be released.
-        if sched.threads[idx].linux_retire_requested {
+        if sched.threads[idx].retirement_requested() {
             return;
         }
         sched.threads[idx].last_cpu = cpu_id;
@@ -642,7 +642,7 @@ pub fn sleep_until(wake_at: u32) {
             // CRITICAL: Set Blocked first, then clear save_complete
             // (same rationale as waitpid — no window where state==Ready
             // with save_complete==0).
-            let wake_at = if sched.threads[idx].linux_retire_requested {
+            let wake_at = if sched.threads[idx].retirement_requested() {
                 crate::arch::hal::timer_current_ticks().wrapping_add(1)
             } else {
                 wake_at

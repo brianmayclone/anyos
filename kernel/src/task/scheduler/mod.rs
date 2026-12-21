@@ -185,7 +185,7 @@ pub(crate) fn user_retirement_requested() -> bool {
         let guard = SCHEDULER.lock();
         let cpu = crate::arch::hal::cpu_id();
         guard.as_ref().is_some_and(|s| s.current_idx(cpu)
-            .is_some_and(|i| s.threads[i].linux_retire_requested))
+            .is_some_and(|i| s.threads[i].retirement_requested()))
     }
 }
 
@@ -3422,7 +3422,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         if switch_info.is_some() {
             let bit = 1u64 << cpu_id;
             let requested = sched.per_cpu[cpu_id].current_idx
-                .is_some_and(|i| sched.threads[i].linux_retire_requested);
+                .is_some_and(|i| sched.threads[i].retirement_requested());
             if requested {
                 RETIRE_USER_CPUS.fetch_or(bit, Ordering::Release);
             } else if RETIRE_USER_CPUS.load(Ordering::Relaxed) & bit != 0 {

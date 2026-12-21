@@ -1384,6 +1384,9 @@ pub(crate) extern "C" fn user_thread_trampoline() {
     );
     let tid = crate::task::scheduler::current_tid();
     let (entry, user_stack, user_lr) = take_pending_program(tid, "trampoline");
+    // Consume the launch record even if a job was closed before first dispatch.
+    #[cfg(target_arch = "x86_64")]
+    crate::task::scheduler::stop_retired_user_thread();
 
     #[cfg(target_arch = "x86_64")]
     crate::serial_verbose_println!(

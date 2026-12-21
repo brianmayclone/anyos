@@ -248,6 +248,9 @@ pub struct Thread {
     /// A sibling won exit_group/exec. Unwind any in-flight kernel operation
     /// before detaching the address space at the next user return.
     pub linux_retire_requested: bool,
+    /// External WXE termination. Unlike a retiring sibling this leader
+    /// still owns the PD and must finish its own cleanup and exit status.
+    pub(crate) windows_exit_requested: bool,
     /// Current program break (end of data/heap segment) for user processes.
     /// 64-bit virtual address; current user space still lives below 4 GiB
     /// but the field is widened to permit a future upper-half user layout.
@@ -421,6 +424,11 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    #[inline]
+    pub(crate) fn retirement_requested(&self) -> bool {
+        self.linux_retire_requested || self.windows_exit_requested
+    }
+
     /// Create a new kernel thread that will begin executing at `entry`.
     ///
     /// The thread is initialized in the `Ready` state with its own kernel stack
@@ -553,6 +561,7 @@ impl Thread {
             cleanup: Default::default(),
             cascade: Default::default(),
             linux_retire_requested: false,
+            windows_exit_requested: false,
             brk: 0,
             brk_start: 0,
             args: [0u8; 256],

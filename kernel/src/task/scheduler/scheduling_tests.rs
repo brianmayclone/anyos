@@ -188,6 +188,48 @@ pub(crate) fn cooperative_group_retirement(ctx: &mut TestContext) {
     ctx.expect_true(pd_still_referenced(&sched, pd), "retiring threads keep the PD alive");
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_job_retirement(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let pd = crate::memory::address::PhysAddr::new(0x43000);
+    let mut add = |state, shared| {
+        let mut t = kunit_make_pinned_user_thread(state, 0, 0);
+        t.abi = crate::task::abi::AbiPersonality::WindowsI386;
+        t.page_directory = Some(pd);
+        t.pd_shared = shared;
+        t.parent_tid = 123;
+        insert(&mut sched, t)
+    };
+    let leader = add(ThreadState::Blocked, false);
+    let worker = add(ThreadState::Running, true);
+    let tid = sched.threads[leader].tid;
+    ctx.expect_true(
+        sched.request_windows_exit(leader, 73).is_some_and(|(mask, _)| mask == 1),
+        "notify the running worker",
+    );
+    ctx.expect_true(
+        sched.request_windows_exit(leader, 99) == Some((0, 0)),
+        "duplicate job termination cannot replace the winning exit",
+    );
+    let t = &sched.threads[leader];
+    ctx.expect_true(
+        t.state == ThreadState::Ready && t.retirement_requested()
+            && t.exit_code == Some(73) && t.parent_tid == 123 && t.page_directory == Some(pd)
+            && kunit_count_tid_in_runqueues(&sched, tid) == 1,
+        "resume the leader once to release any descriptor and writeback guards",
+    );
+    ctx.expect_true(
+        sched.threads[worker].linux_retire_requested
+            && sched.last_pd_to_retire(worker).is_none()
+            && sched.last_pd_to_retire(leader) == Some(pd),
+        "the PE leader remains responsible for final PD teardown",
+    );
+    ctx.expect_true(
+        sched.request_linux_retirement(tid, pd, Some(99)).is_none(),
+        "a racing ExitProcess cannot reassign ownership",
+    );
+}
+
 pub(crate) fn old_pd_after_switch(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     let pd = crate::memory::address::PhysAddr::new(0x42000);

@@ -130,7 +130,7 @@ impl Scheduler {
         }
         for i in 0..self.threads.len() {
             let t = &self.threads[i];
-            let skip = t.is_idle || t.linux_retire_requested || self.is_idle_tid(t.tid);
+            let skip = t.is_idle || t.retirement_requested() || self.is_idle_tid(t.tid);
             self.threads[i].cascade = Link {
                 mark: if skip { Mark::Outside } else { Mark::Unknown },
                 ..Link::default()

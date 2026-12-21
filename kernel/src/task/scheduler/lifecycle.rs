@@ -309,7 +309,7 @@ impl super::Scheduler {
         group_code: Option<u32>,
     ) -> Option<(u64, u64)> {
         let caller = &self.threads[self.find_idx(owner)?];
-        if caller.linux_retire_requested || caller.state == ThreadState::Terminated
+        if caller.retirement_requested() || caller.state == ThreadState::Terminated
             || caller.page_directory != Some(pd)
         {
             return None;
@@ -330,7 +330,6 @@ impl super::Scheduler {
             }
 
             let thread = &mut self.threads[idx];
-            let tid = thread.tid;
             thread.linux_retire_requested = true;
             thread.exit_code = Some(group_code.unwrap_or(9));
             // Keep the leader waitable until it reaches its own exit. All
@@ -339,21 +338,45 @@ impl super::Scheduler {
                 thread.retain_exit_status = false;
                 thread.parent_tid = 0;
             }
-            for (cpu_id, cpu) in self.per_cpu.iter().enumerate() {
-                if cpu.current_tid == Some(tid) {
-                    running |= 1 << cpu_id;
-                }
-            }
-            match thread.state.get() {
-                ThreadState::Blocked => {
-                    if let Some(cpu) = self.wake_thread_inner(tid) {
-                        wake |= 1 << cpu;
-                    }
-                }
-                ThreadState::Stopped => self.resume_stopped_thread(idx),
-                _ => {}
+            self.wake_for_retirement(idx, &mut running, &mut wake);
+        }
+        Some((running, wake))
+    }
+
+    fn wake_for_retirement(&mut self, idx: usize, running: &mut u64, wake: &mut u64) {
+        let tid = self.threads[idx].tid;
+        for (cpu_id, cpu) in self.per_cpu.iter().enumerate() {
+            if cpu.current_tid == Some(tid) {
+                *running |= 1 << cpu_id;
             }
         }
+        match self.threads[idx].state.get() {
+            ThreadState::Blocked => {
+                if let Some(cpu) = self.wake_thread_inner(tid) {
+                    *wake |= 1 << cpu;
+                }
+            }
+            ThreadState::Stopped => self.resume_stopped_thread(idx),
+            _ => {}
+        }
+    }
+
+    /// Keep a PE leader schedulable through in-flight syscalls and descriptor
+    /// cleanup. Its final close can yield with a disk writeback guard held.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn request_windows_exit(&mut self, idx: usize, code: u32) -> Option<(u64, u64)> {
+        let target = &self.threads[idx];
+        if target.is_idle || self.is_idle_tid(target.tid) {
+            return None;
+        }
+        if target.retirement_requested() || target.state == ThreadState::Terminated {
+            return Some((0, 0));
+        }
+        let (mut running, mut wake) =
+            self.request_linux_retirement(target.tid, target.page_directory?, Some(code))?;
+        self.threads[idx].windows_exit_requested = true;
+        self.threads[idx].exit_code = Some(code);
+        self.wake_for_retirement(idx, &mut running, &mut wake);
         Some((running, wake))
     }
 }
@@ -482,7 +505,7 @@ pub fn exit_current(mut code: u32) {
         abi_tag = sched.threads[idx].abi.event_tag();
 
         // A parent can terminate its PE child on another CPU while the
-        // child's own exit syscall is still closing descriptors. kill_target
+        // child's own exit syscall is still closing descriptors. kill_thread
         // already detached the address space, woke waiters and published
         // the job exit code. Do not overwrite or republish a reaped status.
         #[cfg(target_arch = "x86_64")]
@@ -503,7 +526,7 @@ pub fn exit_current(mut code: u32) {
         // A concurrent exit_group can win while we close descriptors above.
         // Its status belongs to the leader, even if a different pthread won.
         let retiring = sched.threads[idx].linux_retire_requested;
-        if retiring {
+        if sched.threads[idx].retirement_requested() {
             code = sched.threads[idx].exit_code.unwrap_or(code);
         }
         parent_tid = sched.threads[idx].parent_tid;
@@ -906,21 +929,27 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
     enter_idle_recovery(cpu_id, idle_stack_top, idle_ctx);
 }
 
-/// Kill a thread by TID. Returns 0 on success, u32::MAX on error.
-/// Also cascade-kills all child threads of the target.
-pub fn kill_thread(tid: u32) -> u32 {
-    kill_target(tid, None)
-}
-
-/// Request termination for an owned WXE process. Ownership validation
-/// and retirement use the same scheduler lock, including the exit code.
+/// Request cooperative process termination through a WXE job or child handle.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
-    kill_target(tid, Some(code)) == 0
+    let kicks = {
+        let mut guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_mut() else { return false };
+        // Validate ownership and mark the same generation under one lock.
+        let Some(idx) = super::wait::owned_windows_child(sched, tid) else { return false };
+        let Some((running, wake)) = sched.request_windows_exit(idx, code) else { return false };
+        if running != 0 {
+            super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);
+        }
+        running | wake
+    };
+    kick_after_exit(kicks, None);
+    true
 }
 
-fn kill_target(tid: u32, child_exit: Option<u32>) -> u32 {
-    let code = child_exit.unwrap_or(u32::MAX - 1);
+/// Force a native task exit and cascade to its descendants.
+pub fn kill_thread(tid: u32) -> u32 {
+    let code = u32::MAX - 1;
     if tid == 0 {
         return u32::MAX;
     }
@@ -944,10 +973,6 @@ fn kill_target(tid: u32, child_exit: Option<u32>) -> u32 {
             None => return u32::MAX,
         };
 
-        #[cfg(target_arch = "x86_64")]
-        if child_exit.is_some() && super::wait::owned_windows_child(sched, tid).is_none() {
-            return u32::MAX;
-        }
         let target_idx = match sched.find_idx(tid) {
             Some(idx) => idx,
             None => return u32::MAX,
@@ -957,7 +982,7 @@ fn kill_target(tid: u32, child_exit: Option<u32>) -> u32 {
         }
         // A group owner already scheduled teardown. A duplicate kill must
         // not strand a live kernel continuation or enqueue its PD twice.
-        if sched.threads[target_idx].linux_retire_requested
+        if sched.threads[target_idx].retirement_requested()
             || (sched.threads[target_idx].state == ThreadState::Terminated
                 && sched.per_cpu[cpu_id].current_tid != Some(tid))
         {
