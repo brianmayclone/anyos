@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Driver compatibility · anyOS</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:2rem 5%;max-width:85rem;background:#f4f6fa;color:#192637;font:1rem/1.5 system-ui,sans-serif}
+header,form,.row,summary{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+header{justify-content:space-between}
+header b{font-size:1.3rem;letter-spacing:-.04em}
+h1{font-size:clamp(2rem,4vw,3rem);margin:2rem 0 0;letter-spacing:-.045em}
+p{margin:.5rem 0 1.25rem}
+a{color:#14539f}
+form{align-items:end;margin:1.5rem 0}
+label{font-weight:600;font-size:.88rem;min-width:0}
+label:first-child{flex:1 1 19rem}
+input,select,button{display:block;width:100%;margin-top:.35rem;font:inherit;color:inherit;padding:.75rem;border-radius:.6rem;border:1px solid #bec9d8;background:white}
+button{width:auto;cursor:pointer}
+summary{cursor:pointer;padding:1rem 1.2rem;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:before{content:'+';color:#14539f;font-size:1.2rem}
+details[open] summary:before{content:'−'}
+summary strong{flex:1 1 17rem}
+summary small{font-weight:400;display:block;color:#546679}
+details{border:1px solid #dfe4ec;background:white;border-radius:.8rem;margin:.7rem 0}
+section{padding:0 1.2rem 1.2rem;overflow-wrap:anywhere}
+code,span{display:inline-block;background:#eff3f9;padding:.16rem .52rem;border-radius:.35rem;font-size:.85rem}
+code{font-family:ui-monospace,monospace;margin:.12rem}
+.row{gap:.5rem;font-size:.9rem}
+.verified{background:#d9f3ea;color:#14604a}
+output{font-weight:600}
+@media(max-width:650px){body{padding:1rem}form{gap:.65rem}label{flex:1 1 40%}summary{gap:.65rem}summary .row{width:100%}}
+</style>
+<header><b>anyOS</b><a href="driver-compatibility.json">Download JSON</a></header>
+<main>
+<h1>Driver compatibility</h1>
+<p>Search by hardware ID, model or driver. Test results apply to the scope described in each entry.
+A matched ID alone does not confirm that a device works.</p>
+<form id="filters">
+<label>Device or hardware ID
+<input type="search" id="query" placeholder="8086:02F0, AX201, Quadro…" autocomplete="off"></label>
+<label>Category<select id="category"><option value="">All categories</option></select></label>
+<label>Tested<select id="tested"><option value="">All tests</option><option value="hardware">Hardware</option><option value="vm">VM</option><option value="host">Host</option><option value="unknown">Unknown</option></select></label>
+<label>Stable<select id="stable"><option value="">All statuses</option><option value="true">Yes</option><option value="false">No</option><option value="null">Unknown</option></select></label>
+<button type="reset">Reset</button>
+</form>
+<output id="count" aria-live="polite">Loading catalog…</output>
+<div id="results"></div>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const labels = {true:'Yes', false:'No', null:'Unknown', hardware:'Hardware', vm:'VM', host:'Host', unknown:'Unknown'};
+const entries = [];
+function add(parent, tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+function link(parent, path) {
+  const node = add(parent, 'a', path);
+  node.href = 'https://github.com/brianmayclone/anyos/blob/main/' + path.split('/').map(encodeURIComponent).join('/');
+}
+function render(record) {
+  const box = document.createElement('details');
+  const summary = add(box, 'summary', '');
+  const name = add(summary, 'strong', record.name);
+  add(name, 'small', record.category + ' · ' + record.bus.toUpperCase());
+  const status = add(summary, 'div', '');
+  status.className = 'row';
+  for (const [label, key] of [['Present','present'],['Tested','tested'],['Stable','stable']]) {
+    const value = record[key];
+    const badge = add(status, 'span', label + ' ' + labels[value]);
+    if (value === true || value === 'hardware') badge.className = 'verified';
+  }
+  const info = add(box, 'section', '');
+  add(info, 'p', record.scope);
+  for (const [title, list] of [['Models',record.models],['Device IDs',record.devices],['Class codes',record.classes]]) {
+    if (!list.length) continue;
+    add(info, 'strong', title);
+    const line = add(info, 'p', '');
+    for (const value of list) add(line, 'code', value);
+  }
+  add(info, 'strong', 'Source and evidence');
+  for (const path of [record.source,...record.evidence]) link(add(info,'div',''), path);
+  return box;
+}
+function search() {
+  const term = byId('query').value.trim().toLowerCase();
+  const id = term.match(/(ven|vid)_([a-f0-9]{4})&(?:dev|pid)_([a-f0-9]{4})/);
+  const words = term.split(/\s+/);
+  const matches = entries.filter(r => {
+    if (['category','tested','stable'].some(key => byId(key).value && String(r[key]) !== byId(key).value)) return false;
+    if (id) return r.bus === (id[1] === 'ven' ? 'pci' : 'usb') &&
+      r.devices.includes((id[2] + ':' + id[3]).toUpperCase());
+    return words.every(w => r.index.includes(w));
+  });
+  byId('count').textContent = matches.length ? matches.length + ' of ' + entries.length + ' entries' :
+    'No matching entries. Try a model name or clear the filters.';
+  const boxes = matches.map(render);
+  if (boxes.length === 1) boxes[0].open = true;
+  byId('results').replaceChildren(...boxes);
+}
+function populate(records) {
+  for (const r of records) {
+    r.index = [r.id,r.name,r.category,r.bus,r.scope,r.source,...r.models,...r.devices,...r.classes].join(' ').toLowerCase();
+    entries.push(r);
+  }
+  for (const category of [...new Set(entries.map(r => r.category))].sort())
+    add(byId('category'), 'option', category).value = category;
+  byId('filters').oninput = search;
+  byId('filters').onsubmit = e => e.preventDefault();
+  byId('filters').onreset = () => setTimeout(search);
+  byId('query').value = new URLSearchParams(location.search).get('q') || '';
+  search();
+}
+async function load() {
+  const response = await fetch('driver-compatibility.json');
+  if (!response.ok) throw Error(response.status);
+  populate(await response.json());
+}
+if (location.protocol === 'file:') {
+  const picker = add(byId('count'), 'input', '');
+  picker.type = 'file';
+  picker.accept = '.json';
+  byId('count').firstChild.textContent = 'Open driver-compatibility.json to search the local catalog.';
+  picker.onchange = async () => {
+    if (!picker.files.length) return;
+    try {
+      populate(JSON.parse(await picker.files[0].text()));
+    } catch {
+      entries.length = 0;
+      byId('count').firstChild.textContent = 'Choose a valid driver-compatibility.json file.';
+    }
+  };
+} else load().catch(() => {
+  byId('count').textContent = 'Cannot load driver-compatibility.json. Serve this directory over HTTP alongside the catalog.';
+});
+</script>
+</html>
