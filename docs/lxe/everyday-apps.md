@@ -5,8 +5,8 @@
 Tested on 21 December 2026 using the x86-64 LXE image at `56a54035ddea`,
 Debian 12 Bookworm, two KVM vCPUs, 6 GiB RAM and standard VGA at 1024 × 768.
 Each group used a separate writable overlay. The tests installed packages
-through LXE APT, restarted anyOS and launched apps with `lxe gui` as the
-unprivileged Linux user. No account or real user files were required.
+through LXE APT and launched apps with `lxe gui` as the unprivileged Linux
+user. Some retests ran directly after installation, others after a reboot. No account or real user files were required.
 
 We selected applications from the [Debian Popularity Contest](https://popcon.debian.org/)
 that lacked a workflow in our compatibility table. Votes are reports of
@@ -16,7 +16,7 @@ usage on anyOS.
 
 ## Verified runs
 
-Of the 50 applications, **50 installed, 47 opened a window and 45 completed
+Of the 50 applications, **50 installed, 49 opened a window and 49 completed
 the selected task**. Each package counts once. ✓ means the named check passed, ✗ records a
 reproduced failure and ? means that check is still inconclusive. The task
 column applies only to the workflow described. A separate exit warning
@@ -43,18 +43,18 @@ does not invalidate a verified save or extraction.
 | 17 | galculator | 1,081 | 2.1.4-1.2 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 18 | mate-calc | 1,287 | 1.26.0-1 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
 | 19 | speedcrunch | 198 | 0.12.0-6 | ✓ | ✓ | ✓ | Entered 7 × 6 and saw 42. |
-| 20 | qalculate-gtk | 412 | 4.5.1-1 | ✓ | ✓ | ✗ | Black window followed by a segmentation fault before calculation. See #1952. |
+| 20 | qalculate-gtk | 412 | 4.5.1-1 | ✓ | ✓ | ✓ | On retest after the first complete window paint, 7 × 6 returned 42. Pressing Enter during startup previously crashed the application in execute_expression. Early input remains open in #1952. |
 | 21 | gpicview | 764 | 0.2.5-3+b2 | ✓ | ✓ | ✓ | Switched red → blue → red with 57,344 marker pixels per image. |
 | 22 | viewnior | 144 | 1.6-1+b3 | ✓ | ✓ | ✓ | Switched blue → red → blue with 57,286 marker pixels per image. |
-| 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✗ | ✗ | Startup stalled in GStreamer plugin discovery. See #1953. |
+| 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✓ | ✓ | The GStreamer startup stall cleared after 4edd22480. Opened both thumbnails and clicked blue → red → blue. Each full image showed 57,344 pixels of the selected color. |
 | 24 | mupdf | 345 | 1.21.1+ds2-1+deb12u1 | ✓ | ✓ | ✓ | Page Down and Page Up showed red → blue → red with 35,523, 35,545 and 35,523 marker pixels. |
 | 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✓ | ✓ | Fixed nested windows, close-down mode and X_GrabKey. After 39f0fdf54, Page Down and Page Up showed red → blue → red with 31,532, 31,550 and 31,532 marker pixels. Toolbar and both page numbers were visible. |
 | 26 | thunar | 20,373 | 4.18.4-1 | ✓ | ✓ | ✓ | Opened /tmp/demo and used F2 to rename file.txt to one.txt. PCManFM read the new name. |
 | 27 | pcmanfm | 2,848 | 1.3.2-1 | ✓ | ✓ | ✓ | Renamed one.txt to two.txt in the rename dialog. Caja read the new name. |
 | 28 | caja | 5,637 | 1.26.1-1+deb12u1 | ✓ | ✓ | ✓ | Renamed two.txt to three.txt in place. The extension remained intact. |
-| 29 | xfe | 116 | 1.45-2 | ✓ | ✓ | ✗ | Nested X11 windows fixed in 7925f6c19. The file tree and toolbar now draw and selection works. Rename remained disabled after selection. |
+| 29 | xfe | 116 | 1.45-2 | ✓ | ✓ | ✓ | Nested windows fixed in 7925f6c19 and missing parent entry fixed in 90bf31d09. F2 renamed the only file from edit.txt to new.txt. A separate ls confirmed the change. |
 | 30 | engrampa | 5,107 | 1.26.0-1+deb12u2 | ✓ | ✓ | ✓ | Extracted the TAR to /tmp/demo with Ctrl+E. The SHA-256 of note.txt matched the input. |
-| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | TrueColor XYBitmap, PolyArc and GrabKey fixed in 48e8b390b and 39f0fdf54. Retest progressed to a BadMatch error for X_GrabButton. |
+| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✓ | ✓ | X11 drawing and grabs fixed in 48e8b390b, 39f0fdf54, 9093d6d0e and 6e3450d1b. Clicked in the editor, saved test with Ctrl+S, verified with cat and reopened the document. |
 | 32 | sxiv | 148 | 26-1 | ✓ | ✓ | ✓ | Opened copies in /tmp. The n and p keys switched red → blue → red with 57,344 marker pixels. |
 | 33 | qiv | 143 | 2.3.3-1 | ✓ | ✓ | ✓ | Space and Backspace switched blue → red → blue with 57,286 marker pixels. |
 | 34 | geeqie | 879 | 1:2.0.1-8+b1 | ✓ | ✓ | ✓ | Opened /tmp copies and switched red → blue → red with 57,344 marker pixels. The original files in /opt showed broken-image symbols. |
@@ -62,7 +62,7 @@ does not invalidate a verified save or extraction.
 | 36 | qpdfview | 792 | 0.5.0+ds-2 | ✓ | ✓ | ✓ | Ctrl+End and Ctrl+Home showed red → blue → red with 35,777, 35,798 and 35,777 marker pixels. |
 | 37 | zathura | 731 | 0.5.2-1 | ✓ | ✓ | ✓ | Shift+G and gg showed red → blue → red with 45,513, 45,560 and 45,513 marker pixels. |
 | 38 | qterminal | 2,197 | 1.2.0-2 | ✓ | ✓ | ✓ | Ran echo 42 and saw 42 followed by a new shell prompt. The Dock showed a placeholder icon. |
-| 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | The missing FONT property was fixed in cd3a11da7. On retest urxvt displayed 42 and a new prompt. X_GrabButton still reported BadMatch. |
+| 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | FONT and X_GrabButton issues fixed in cd3a11da7 and 9093d6d0e. On retest urxvt displayed 42 and a new prompt with no BadMatch error. |
 | 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. The shell returned 0 but MATE Terminal exited with status 255. |
 | 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
 | 42 | meld | 1,546 | 3.22.0-2 | ✓ | ✓ | ✓ | The tmpfs fix in 915973ada resolved multiprocessing.SemLock. Meld highlighted line one. Alt+Right transferred the change and the saved target matched the SHA-256 of the original. |
@@ -139,9 +139,17 @@ The VTE retest also used a private kernel build with Unix98 PTY packet
 mode. The [PTY test](../../tests/compat/linux_ptmx.c) passed in the guest,
 including control packets, partial reads and shared descriptor state.
 
-The remaining problems with [VTE](https://github.com/brianmayclone/anyos/issues/1951),
-[Qalculate](https://github.com/brianmayclone/anyos/issues/1952) and
-[gThumb](https://github.com/brianmayclone/anyos/issues/1953) remain open.
+The [MATE Terminal exit](https://github.com/brianmayclone/anyos/issues/1951)
+and [early input in Qalculate](https://github.com/brianmayclone/anyos/issues/1952)
+still need investigation.
+
+For [gThumb](https://github.com/brianmayclone/anyos/issues/1953) the
+[pipe readiness test](../../tests/compat/linux_pipe_poll.c) verified that
+reading a single byte from a full pipe does not promise another atomic
+write. For Xfe the [directory test](../../tests/compat/linux_dir_dots.c)
+verified both Linux directory ABIs with 24-byte reads and checked the
+inode and type of each entry. Both tests passed on Linux and in LXE.
+The guest used private kernels on the same baseline.
 
 Meld was retested after the kernel gained regular-file hard links on
 tmpfs. The [shared-memory probe](../../tests/compat/linux_shm_link.c)
