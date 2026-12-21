@@ -488,18 +488,16 @@ const SUBSTRUCTURE_NOTIFY: u32 = 1 << 19;
 const FOCUS_CHANGE: u32 = 1 << 21;
 
 /// MapState distinguishes mapped children of an unmapped parent from
-/// genuinely unmapped windows. LXE supports the top level and its children.
+/// genuinely unmapped windows.
 pub(super) fn map_state(tree: &super::drawable::Drawables, xid: u32) -> u8 {
-    match tree.get(xid) {
-        Ok(s) if s.mapped && s.parent != 0 => {
-            if s.parent == ROOT || tree.get(s.parent).is_ok_and(|t| t.mapped) {
-                2
-            } else {
-                1
-            }
-        }
-        _ => 0,
+    let mut id = xid;
+    while id != ROOT {
+        let Ok(s) = tree.get(id) else { return 0 };
+        if s.parent == 0 { return 0; }
+        if !s.mapped { return if id == xid { 0 } else { 1 }; }
+        id = s.parent;
     }
+    2
 }
 
 /// A mapped child becomes viewable when its unmapped parent is shown.
@@ -559,7 +557,7 @@ pub(super) fn unmap(
         }
     }
     if let Some((old, revert)) = *focus {
-        if old == xid || tree.get(old).is_ok_and(|w| w.parent == xid) {
+        if tree.belongs(old, xid) {
             let next = match revert {
                 0 => 0, // None
                 2 if map_state(tree, parent) == 2 => parent,
@@ -595,9 +593,7 @@ pub(super) fn destroy(
         return Ok(Vec::new());
     }
     let mut events = unmap(tree, focus, xid, root_events, sequence)?.unwrap_or_default();
-    // Drawables supports root children and one nested window level.
-    let children = tree.surfaces.iter()
-        .filter_map(|(&id, s)| (s.parent == xid).then_some(id));
+    let children = tree.descendants(xid).into_iter().rev();
     for win in children.chain(core::iter::once(xid)) {
         let surface = tree.get(win).map_err(|_| 3u8)?;
         let parent = surface.parent;

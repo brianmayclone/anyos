@@ -600,7 +600,7 @@ impl Display {
                         // releases pressed keys and suspends disabled-cursor
                         // mode. Ignore late blur events from another view.
                         let belongs = |xid| {
-                            xid == top || self.tree.get(xid).is_ok_and(|s| s.parent == top)
+                            self.tree.belongs(xid, top)
                         };
                         if self.focus.is_some_and(|(xid, _)| belongs(xid)) {
                             self.state.clear_keys();
@@ -739,24 +739,20 @@ impl Display {
                         }
                         continue;
                     }
-                    if let Some((id, s)) = self
-                        .tree
-                        .children
-                        .iter()
-                        .rev()
-                        .filter_map(|&id| Some((id, self.tree.surfaces.get(&id)?)))
-                        .find(|(_, s)| {
-                            s.mapped
-                                && x >= s.x
-                                && y >= s.y
-                                && x < s.x + s.w as i32
-                                && y < s.y + s.h as i32
-                        })
-                    {
+                    let mut target = None;
+                    let (mut current, mut cx, mut cy) = (top, x, y);
+                    loop {
+                        let child = self.tree.translate(current, current, cx, cy)?.0;
+                        if child == 0 { break; }
+                        let s = self.tree.get(child)?;
+                        (current, cx, cy) = (child, cx - s.x, cy - s.y);
                         if s.events & mask != 0 {
-                            input(fd, id, kind, detail, root, (x - s.x, y - s.y), state);
-                            continue;
+                            target = Some((current, cx, cy));
                         }
+                    }
+                    if let Some((id, lx, ly)) = target {
+                        input(fd, id, kind, detail, root, (lx, ly), state);
+                        continue;
                     }
                 }
                 if main.events & mask != 0 {
@@ -815,10 +811,8 @@ impl Display {
     fn expose(&self, fd: u32, xid: u32) -> Result<()> {
         let s = self.tree.get(xid)?;
         if s.events & (1 << 15) != 0
-            && s.mapped
-            && self
-                .views
-                .contains_key(&if s.parent == ROOT { xid } else { s.parent })
+            && protocol::map_state(&self.tree, xid) == 2
+            && self.views.keys().any(|&top| self.tree.belongs(xid, top))
         {
             let mut expose = packet(12);
             put32(&mut expose, 4, xid);
@@ -899,9 +893,9 @@ impl Display {
             if activate {
                 Self::set_focus(&self.tree, &mut self.focus, fd, xid, 1)?;
             }
-            for &child in &self.tree.children {
-                self.newly_visible(fd, child)?;
-            }
+        }
+        for child in self.tree.descendants(xid) {
+            self.newly_visible(fd, child)?;
         }
         self.newly_visible(fd, xid)
     }
@@ -1381,13 +1375,7 @@ impl Display {
             }
             15 if b.len() == 8 => {
                 let win = id(b, 4);
-                let children = if win == ROOT {
-                    self.tree.roots.as_slice()
-                } else if win == self.tree.top {
-                    self.tree.children.as_slice()
-                } else {
-                    &[]
-                };
+                let children = self.tree.children(win);
                 let mut out = protocol::reply(SEQUENCE.load(Ordering::Relaxed), children.len() * 4);
                 put32(&mut out, 8, ROOT);
                 if win != ROOT {
@@ -1405,10 +1393,10 @@ impl Display {
                 // Resolve grabs before removal changes tree.top and drops children.
                 if self.tree.get(xid).is_ok_and(|s| s.parent != 0) {
                     self.release_grabs(xid);
-                    if self.pointer_grab.is_some_and(|g| self.tree.get(g.0).is_ok_and(|s| s.parent == xid)) {
+                    if self.pointer_grab.is_some_and(|g| self.tree.belongs(g.0, xid)) {
                         self.release_pointer();
                     }
-                    if self.keyboard_grab.is_some_and(|g| self.tree.get(g.0).is_ok_and(|s| s.parent == xid)) {
+                    if self.keyboard_grab.is_some_and(|g| self.tree.belongs(g.0, xid)) {
                         self.keyboard_grab = None;
                     }
                 }
@@ -1437,9 +1425,9 @@ impl Display {
             }
             8 if b.len() == 8 => self.map(fd, id(b, 4))?,
             10 | 25 => self.window_event(fd, b, fd, SEQUENCE.load(Ordering::Relaxed))?,
-            9 if b.len() == 8 && id(b, 4) == self.tree.top => {
-                for i in 0..self.tree.children.len() {
-                    self.map(fd, self.tree.children[i])?;
+            9 if b.len() == 8 => {
+                for child in self.tree.children(id(b, 4)).to_vec() {
+                    self.map(fd, child)?;
                 }
             }
             12 if b.len() >= 12 => {

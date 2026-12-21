@@ -361,6 +361,10 @@ fn cached_pixmaps_do_not_exhaust_window_slots_or_abort_pipelined_create_gc() {
         tree.create(&window(0x201000 + i, 1, 1, 1)).unwrap();
     }
     assert!(tree.create(&window(0x201080, 1, 1, 1)).is_err());
+    for i in 0..1024 {
+        tree.create(&window(0x201100 + i, 0x201000, 1, 1)).unwrap();
+    }
+    assert!(tree.create(&window(0x201500, 0x201000, 1, 1)).is_err());
     let rejected = 0x200400;
     put32(&mut pix, 4, rejected);
     assert!(tree.create(&pix).is_err());
@@ -516,7 +520,7 @@ fn unmapped_leader_is_distinct_from_the_first_visible_root_child() {
     tree.create(&window(6, 5, 2, 1)).unwrap();
     tree.select_top(5);
     assert_eq!(&tree.roots, &[4, 5]);
-    assert_eq!(&tree.children, &[6]);
+    assert_eq!(tree.children(5), &[6]);
     let visible = tree.get_mut(5).unwrap();
     visible.x = 7;
     visible.y = 3;
@@ -1545,7 +1549,7 @@ fn modal_and_document_keep_their_own_map_state() {
     }
     tree.remove(6);
     assert_eq!(tree.top, 4);
-    assert_eq!(tree.children, [5]);
+    assert_eq!(tree.children(4), [5]);
     assert!(tree.get(7).is_err());
 }
 
@@ -2255,4 +2259,27 @@ fn xybitmap_applies_gc_colors_to_truecolor_destinations() {
     assert_eq!(dst.pixels, [0xff123456, 0xffabcdef, 0xff123456]);
     put[1] = 1;
     assert!(dst.put_image(&put, &gc).is_err());
+}
+
+#[test]
+fn nested_widgets_clip_compose_translate_and_follow_ancestor_lifetime() {
+    let mut tree = Drawables::default();
+    for (id, parent, x, w) in [(4, 1, 2, 6), (5, 4, 1, 3), (6, 5, 1, 4), (7, 4, 3, 1)] {
+        tree.create(&window(id, parent, w, 1)).unwrap();
+        let s = tree.get_mut(id).unwrap();
+        s.mapped = true;
+        s.x = x;
+        s.pixels.fill(id);
+    }
+    let mut pixels = Vec::new();
+    assert_eq!(tree.compose(&mut pixels).unwrap(), [4, 5, 6, 7, 4, 4]);
+    assert_eq!(tree.translate(1, 5, 5, 0).unwrap(), (6, 2, 0));
+    assert_eq!(tree.translate(6, 1, 0, 0).unwrap(), (4, 4, 0));
+    tree.get_mut(7).unwrap().mapped = false;
+    assert_eq!(tree.compose(&mut pixels).unwrap(), [4, 5, 6, 6, 4, 4]);
+    tree.get_mut(4).unwrap().mapped = false;
+    assert_eq!(protocol::map_state(&tree, 6), 1);
+    tree.remove(5);
+    assert!(tree.get(6).is_err());
+    assert_eq!(tree.children(4), [7]);
 }

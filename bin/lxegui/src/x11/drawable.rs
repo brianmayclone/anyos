@@ -285,6 +285,7 @@ struct Tile {
 
 pub(super) struct Surface {
     pub parent: u32,
+    children: Vec<u32>,
     pub depth: u8,
     pub w: u16,
     pub h: u16,
@@ -539,7 +540,6 @@ pub(super) struct Drawables {
     /// Toolkits create hidden leader/selection windows before the visible one.
     pub roots: Vec<u32>,
     pub top: u32,
-    pub children: Vec<u32>,
 }
 impl Drawables {
     // A client can pipeline CreatePixmap and CreateGC. If the pixmap was
@@ -676,18 +676,24 @@ impl Drawables {
         } else {
             (coord(b, 12), coord(b, 14), word(b, 16), word(b, 18))
         };
-        // Keep the window cap independent of small pixmaps cached by desktop
-        // toolkits. Both types still share the same pixel budget in available().
-        let limit = if pixmap { 1024 } else { 128 };
+        // A widget toolkit can create hundreds of child windows inside
+        // a single native view. Keep the top-level cap and shared pixel
+        // budget independent of the child and pixmap quotas.
+        let limit = match parent {
+            0 => 1024,
+            1 => 128,
+            _ => 1024,
+        };
+        let class = |p: u32| p.min(2);
         if xid <= 3 || xid == super::protocol::ARGB_VISUAL
             || self.surfaces.contains_key(&xid)
             || (self.surfaces.len() >= limit
-                && self.surfaces.values().filter(|s| (s.parent == 0) == pixmap).count() >= limit)
+                && self.surfaces.values().filter(|s| class(s.parent) == class(parent)).count() >= limit)
             || w == 0
             || h == 0
             || w > 4096
             || h > 4096
-            || (!pixmap && parent != 1 && !self.roots.contains(&parent))
+            || (!pixmap && parent != 1 && !self.get(parent).is_ok_and(|s| s.parent != 0))
         {
             return Err("invalid or unsupported X11 drawable");
         }
@@ -698,6 +704,7 @@ impl Drawables {
         }
         let depth = if pixmap { b[1] } else { self.window_depth(b).ok_or("invalid visual")? };
         let mut s = Surface {
+            children: Vec::new(),
             parent,
             depth,
             w,
@@ -723,8 +730,8 @@ impl Drawables {
                 if self.top == 0 {
                     self.top = xid;
                 }
-            } else if parent == self.top {
-                self.children.push(xid);
+            } else {
+                self.get_mut(parent)?.children.push(xid);
             }
         }
         s.pixels = vec![s.bg; count];
@@ -769,43 +776,64 @@ impl Drawables {
     pub fn select_top(&mut self, window: u32) {
         if self.top != window && self.roots.contains(&window) {
             self.top = window;
-            self.children = self
-                .surfaces
-                .iter()
-                .filter_map(|(&xid, s)| (s.parent == window).then_some(xid))
-                .collect();
         }
+    }
+
+    pub fn children(&self, window: u32) -> &[u32] {
+        if window == 1 { &self.roots } else {
+            self.surfaces.get(&window).map_or(&[], |s| s.children.as_slice())
+        }
+    }
+
+    // The creation path requires an existing parent and a fresh XID. Walk
+    // this bounded tree iteratively, even for deeply nested widget windows.
+    pub fn descendants(&self, window: u32) -> Vec<u32> {
+        let mut ids = self.children(window).to_vec();
+        let mut i = 0;
+        while i < ids.len() {
+            ids.extend_from_slice(self.children(ids[i]));
+            i += 1;
+        }
+        ids
+    }
+
+    pub fn belongs(&self, mut window: u32, ancestor: u32) -> bool {
+        while window != ancestor {
+            let Some(s) = self.surfaces.get(&window) else { return false };
+            window = s.parent;
+        }
+        true
     }
 
     pub fn remove(&mut self, window: u32) {
-        if self.roots.contains(&window) {
+        let Some(s) = self.surfaces.get(&window) else { return };
+        let parent = s.parent;
+        if parent == 1 {
             self.roots.retain(|&id| id != window);
-            self.surfaces.retain(|_, s| s.parent != window);
             if self.top == window {
-                self.top = 0;
-                self.children.clear();
-                if let Some(&next) = self.roots.first() {
-                    self.select_top(next);
-                }
+                self.top = self.roots.first().copied().unwrap_or(0);
             }
+        } else if let Some(p) = self.surfaces.get_mut(&parent) {
+            p.children.retain(|&id| id != window);
         }
-        self.children.retain(|&child| child != window);
+        for child in self.descendants(window) {
+            self.surfaces.remove(&child);
+        }
         self.surfaces.remove(&window);
     }
 
-    fn origin(&self, window: u32) -> Result<(i32, i32)> {
-        if window == 1 {
-            return Ok((0, 0));
+    fn origin(&self, mut window: u32) -> Result<(i32, i32)> {
+        let (mut x, mut y) = (0, 0);
+        while window != 1 {
+            let s = self.get(window)?;
+            if s.parent == 0 {
+                return Err("cannot translate pixmap coordinates");
+            }
+            x += s.x;
+            y += s.y;
+            window = s.parent;
         }
-        let s = self.get(window)?;
-        if s.parent == 0 {
-            return Err("cannot translate pixmap coordinates");
-        }
-        if s.parent == 1 {
-            return Ok((s.x, s.y));
-        }
-        let top = self.get(s.parent)?;
-        Ok((top.x + s.x, top.y + s.y))
+        Ok((x, y))
     }
     /// X11 WarpPointer uses a source rectangle as a condition, and a
     /// destination of None makes the signed offsets relative to the pointer.
@@ -851,13 +879,7 @@ impl Drawables {
         let (sx, sy) = self.origin(from)?;
         let (dx, dy) = self.origin(to)?;
         let (x, y) = (x + sx - dx, y + sy - dy);
-        let children = if to == 1 {
-            self.roots.as_slice()
-        } else if to == self.top {
-            self.children.as_slice()
-        } else {
-            &[]
-        };
+        let children = self.children(to);
         let child = children
             .iter()
             .copied()
@@ -999,33 +1021,33 @@ impl Drawables {
         let top = self.surfaces.get(&self.top)?;
         // Avoid staging a whole frame when a single surface supplies every
         // pixel. Child composition below is opaque, including for depth 32.
-        let front = self.children.iter().rev()
+        let front = top.children.iter().rev()
             .filter_map(|id| self.surfaces.get(id))
             .find(|s| s.mapped && s.x < top.w as i32 && s.y < top.h as i32
                 && s.x + s.w as i32 > 0 && s.y + s.h as i32 > 0);
         let Some(front) = front else {
             return Some(&top.pixels);
         };
-        if (front.x, front.y, front.w, front.h) == (0, 0, top.w, top.h) {
+        if front.children.is_empty() && (front.x, front.y, front.w, front.h) == (0, 0, top.w, top.h) {
             return Some(&front.pixels);
         }
         buffer.clone_from(&top.pixels);
-        for id in &self.children {
-            let s = self.surfaces.get(id)?;
-            if !s.mapped {
-                continue;
-            }
-            let x = s.x.max(0);
-            let end = (s.x + s.w as i32).min(top.w as i32);
-            if x >= end {
-                continue;
-            }
-            let count = (end - x) as usize;
-            for y in s.y.max(0)..(s.y + s.h as i32).min(top.h as i32) {
-                let to = y as usize * top.w as usize + x as usize;
-                let from = (y - s.y) as usize * s.w as usize + (x - s.x) as usize;
+        // Clip each descendant against every ancestor and draw a whole
+        // subtree before the next sibling, preserving X stacking order.
+        let bounds = Rect::new(0, 0, top.w, top.h);
+        let mut stack: Vec<_> = top.children.iter().rev().map(|&id| (id, 0, 0, bounds)).collect();
+        while let Some((id, ox, oy, clip)) = stack.pop() {
+            let s = self.surfaces.get(&id)?;
+            if !s.mapped { continue; }
+            let (x, y) = (ox + s.x, oy + s.y);
+            let Some(r) = clip.intersect(Rect::new(x, y, s.w, s.h)) else { continue };
+            let count = (r.right - r.x) as usize;
+            for row in r.y..r.bottom {
+                let to = row as usize * top.w as usize + r.x as usize;
+                let from = (row - y) as usize * s.w as usize + (r.x - x) as usize;
                 buffer[to..to + count].copy_from_slice(&s.pixels[from..from + count]);
             }
+            stack.extend(s.children.iter().rev().map(|&child| (child, x, y, r)));
         }
         Some(buffer)
     }
