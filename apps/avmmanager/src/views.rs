@@ -698,6 +698,7 @@ pub struct Console {
     pub ejectable: Option<usize>,
     pub close_after_stop: bool,
     pub viewing: bool,
+    pub wheel_pending: bool,
     pub prefer_screen: bool,
     pub output: ui::TextArea,
     pub input: ui::TextField,
@@ -763,6 +764,7 @@ impl Console {
             ejectable: None,
             close_after_stop: false,
             viewing: false,
+            wheel_pending: false,
             prefer_screen: false,
         }
     }

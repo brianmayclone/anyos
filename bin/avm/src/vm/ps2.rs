@@ -1,5 +1,5 @@
-//! i8042 controller with raw set 2, translated set 1 and a three-byte
-//! relative PS/2 mouse. The output queue carries its source on every byte.
+//! i8042 controller with raw set 2, translated set 1 and a PS/2 mouse
+//! with optional IntelliMouse wheel negotiation. The output queue carries its source on every byte.
 use alloc::collections::VecDeque;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub(super) struct Controller {
     delivered: bool,
     params: [u8; 2],
     mouse_stream: bool,
+    mouse_rates: [u8; 3],
+    wheel: bool,
     mouse_remote: bool,
     keyboard_disabled: bool,
     set_one: bool,
@@ -105,7 +107,13 @@ impl Controller {
         }
         self.send(&[0xfa], mouse);
         if param != 0 {
-            if !mouse && param == 0xf0 {
+            if mouse && param == 0xf3 {
+                self.mouse_rates.rotate_left(1);
+                self.mouse_rates[2] = value;
+                if self.mouse_rates == [200, 100, 80] {
+                    self.wheel = true;
+                }
+            } else if !mouse && param == 0xf0 {
                 if value == 0 {
                     let report = match (self.command_byte & 0x40 != 0, self.set_one) {
                         (false, false) => 2,
@@ -142,26 +150,32 @@ impl Controller {
             ),
             (false, 0xf4) => self.keyboard_disabled = false,
             (true, 0xff | 0xf6) => {
+                self.mouse_rates = [0, 0, 100];
                 self.mouse_remote = false;
                 self.mouse_stream = false;
                 if value == 0xff {
+                    self.wheel = false;
                     self.send(&[0xaa, 0], true);
                 }
             }
-            (true, 0xf2) => self.send(&[0], true),
+            (true, 0xf2) => self.send(&[if self.wheel { 3 } else { 0 }], true),
             (false, 0xed | 0xf0) | (true, 0xe8) | (_, 0xf3) => self.params[mouse as usize] = value,
             (true, 0xf4) => self.mouse_stream = true,
             (true, 0xf5) => self.mouse_stream = false,
             (true, 0xf0) => self.mouse_remote = true,
             (true, 0xea) => self.mouse_remote = false,
-            (true, 0xeb) => self.send(&[8 | self.buttons, 0, 0], true),
+            (true, 0xeb) => self.motion(0, 0, 0),
             (true, 0xe9) => self.send(
                 &[
                     self.buttons
                         | ((self.mouse_stream as u8) << 5)
                         | ((self.mouse_remote as u8) << 6),
                     2,
-                    100,
+                    if self.mouse_rates[2] == 0 {
+                        100
+                    } else {
+                        self.mouse_rates[2]
+                    },
                 ],
                 true,
             ),
@@ -207,9 +221,20 @@ impl Controller {
         if !self.mouse_stream || self.mouse_remote || self.command_byte & 0x20 != 0 {
             return;
         }
+        // The FE input packet stores a signed wheel nibble above the
+        // three button bits. Do not send a fourth byte to legacy drivers.
+        let wheel = (buttons as i8) >> 4;
+        if wheel != 0 && !self.wheel && x == 0 && y == 0 {
+            return;
+        }
+        self.motion(x, y, wheel);
+    }
+
+    fn motion(&mut self, x: i8, y: i8, wheel: i8) {
         let y = -(y as i16);
         let flags = 8 | self.buttons | (((x < 0) as u8) << 4) | (((y < 0) as u8) << 5);
-        self.send(&[flags, x as u8, y as u8], true);
+        let packet = [flags, x as u8, y as u8, wheel as u8];
+        self.send(&packet[..3 + usize::from(self.wheel)], true);
     }
 }
 
@@ -306,4 +331,35 @@ fn reset_keyboard_and_mouse() {
         assert_eq!(c.read(), b);
     }
     assert_eq!(c.pending(), None);
+}
+
+#[test]
+fn wheel_protocol_requires_sample_rate_handshake_and_resets() {
+    fn aux(c: &mut Controller, byte: u8) {
+        c.command(0xd4);
+        c.data(byte);
+        assert_eq!(c.read(), 0xfa);
+    }
+    let mut c = Controller::default();
+    aux(&mut c, 0xf4);
+    c.mouse(0xf0, 0, 0);
+    assert_eq!(c.status() & 1, 0);
+    for rate in [200, 100, 80] {
+        aux(&mut c, 0xf3);
+        aux(&mut c, rate);
+    }
+    aux(&mut c, 0xf2);
+    assert_eq!(c.read(), 3);
+    c.mouse(0xf2, 0, 0);
+    c.mouse(4, 1, -2);
+    c.mouse(0x10, 0, 0);
+    for b in [10, 0, 0, 255, 12, 1, 2, 0, 8, 0, 0, 1] {
+        assert_eq!(c.status() & 0x21, 0x21);
+        assert_eq!(c.read(), b);
+    }
+    aux(&mut c, 0xff);
+    assert_eq!(c.read(), 0xaa);
+    assert_eq!(c.read(), 0);
+    aux(&mut c, 0xf2);
+    assert_eq!(c.read(), 0);
 }

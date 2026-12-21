@@ -48,14 +48,26 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
     win.on_blur(|_| app().release_input());
     screen.set_console_input();
     screen.on_mouse_move(|x, y| app().mouse(x, y, None));
+    screen.on_wheel(|dz| {
+        // anyUI dispatches a legacy mouse-down immediately after every
+        // typed wheel callback. It must not latch a guest mouse button.
+        app().console.wheel_pending = true;
+        if !app().console.viewing || dz == 0 {
+            return;
+        }
+        if let Some(s) = app().session.as_ref() {
+            if let Some(d) = s.display.as_ref() {
+                let _ = s.send(&crate::viewport::wheel_packet(d.buttons, dz));
+            }
+        }
+    });
     screen.on_mouse_down(move |x, y, b| {
+        if core::mem::take(&mut app().console.wheel_pending) {
+            return;
+        }
         screen.focus();
-        let mask = match b {
-            1 => 1,
-            3 => 2,
-            _ => return,
-        };
-        app().mouse(x, y, Some(mask));
+        // The compositor sends a bit mask (left, right, middle).
+        app().mouse(x, y, Some((b & 7) as u8));
     });
     screen.on_mouse_up(|x, y, _| app().mouse(x, y, Some(0)));
     screen.on_mouse_leave(|_| app().release_pointer());

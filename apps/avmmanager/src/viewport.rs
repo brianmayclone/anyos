@@ -79,3 +79,9 @@ pub fn mouse_packets(
     }
     &buf[..count as usize * 4]
 }
+
+/// anyUI reports positive steps for wheel up. IntelliMouse uses negative.
+pub fn wheel_packet(buttons: u8, delta: i32) -> [u8; 4] {
+    let scroll = -delta.clamp(-7, 8);
+    [0xfe, (buttons & 7) | ((scroll as u8) << 4), 0, 0]
+}

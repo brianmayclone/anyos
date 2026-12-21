@@ -324,3 +324,12 @@ fn fast_mouse_drags_keep_distance_and_buttons() {
         assert_eq!((dx, dy), (x, y));
     }
 }
+
+#[test]
+fn wheel_packets_preserve_buttons_and_reverse_host_direction() {
+    use viewport::wheel_packet;
+    assert_eq!(wheel_packet(2, 1), [0xfe, 0xf2, 0, 0]);
+    assert_eq!(wheel_packet(5, -1), [0xfe, 0x15, 0, 0]);
+    assert_eq!(wheel_packet(1, i32::MIN), [0xfe, 0x71, 0, 0]);
+    assert_eq!(wheel_packet(0, i32::MAX), [0xfe, 0x80, 0, 0]);
+}
