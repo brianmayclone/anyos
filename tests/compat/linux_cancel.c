@@ -13,6 +13,8 @@ struct task {
     int ready[2];
     int wait[2];
     int cleaned;
+    int cancel;
+    int expired;
 };
 
 static void cleanup(void *arg) {
@@ -24,23 +26,34 @@ static void *worker(void *opaque) {
     fd_set readers;
     FD_ZERO(&readers);
     FD_SET(task->wait[0], &readers);
-    struct timespec limit = {8, 0};
+    struct timespec limit = task->cancel ? (struct timespec){8, 0}
+                                        : (struct timespec){0, 250000000};
     pthread_cleanup_push(cleanup, task);
     if (write(task->ready[1], "!", 1) == 1) {
-        pselect(task->wait[0] + 1, &readers, NULL, NULL, &limit, NULL);
-        puts("FAIL pselect returned normally");
+        struct timespec start, end;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        int ready = pselect(task->wait[0] + 1, &readers, NULL, NULL, &limit, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        long long ns = (end.tv_sec - start.tv_sec) * 1000000000LL + end.tv_nsec - start.tv_nsec;
+        task->expired = ready == 0 && ns >= 200000000LL;
     }
     pthread_cleanup_pop(0);
     return NULL;
 }
 
-static int cancel_wait(void) {
-    struct task task = {0};
+static int check_wait(int cancel) {
+    struct task task = {.cancel = cancel};
     if (pipe(task.ready) || pipe(task.wait) || task.wait[0] >= FD_SETSIZE) return 2;
     pthread_t tid;
     if (pthread_create(&tid, NULL, worker, &task)) return 3;
     char byte;
     if (read(task.ready[0], &byte, 1) != 1) return 4;
+    if (!cancel) {
+        void *status = NULL;
+        if (pthread_join(tid, &status) || status || task.cleaned || !task.expired) return 10;
+        puts("PASS ordinary pselect timeout");
+        return 0;
+    }
     usleep(300000); // Allow the worker to enter its blocking syscall.
     puts("requesting cancellation");
     if (pthread_cancel(tid)) return 5;
@@ -76,6 +89,7 @@ static int monitor(void) {
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 2 && !strcmp(argv[1], "monitor")) return monitor();
-    if (argc == 2 && !strcmp(argv[1], "cancel")) return cancel_wait();
+    if (argc == 2 && !strcmp(argv[1], "cancel")) return check_wait(1);
+    if (argc == 2 && !strcmp(argv[1], "timeout")) return check_wait(0);
     return 1;
 }

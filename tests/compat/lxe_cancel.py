@@ -24,17 +24,21 @@ def main():
     out.mkdir(parents=True)
     args.output = out
     disk = out / "test.qcow2"
-    overlay(base, disk, [(args.binary.resolve(strict=True), "/System/var/lxe/rootfs/opt/cancel")])
+    files = [(args.binary.resolve(strict=True), "/System/var/lxe/rootfs/opt/cancel")]
     if args.kernel:
         flat = out / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+        files.append((flat, "/System/kernel.bin"))
+    overlay(base, disk, files)
+    if args.kernel:
         inject_esp_kernel(base / DISK, disk, flat)
     args.persistent_overlay = True
     with boot(args, disk, install=True, fresh=True) as guest:
         guest.command("lxe apt install -y libusbmuxd6 libgcc-s1", 300)
     args.persistent_overlay = False
     failures = []
-    for mode, marker in (("cancel", b"PASS cancelled pselect"),
+    for mode, marker in (("timeout", b"PASS ordinary pselect timeout"),
+                         ("cancel", b"PASS cancelled pselect"),
                          ("monitor", b"PASS device monitor stopped")):
         args.output = out / mode
         args.output.mkdir()
