@@ -65,9 +65,22 @@ Länge der Konfiguration. Unterstützt werden ein exaktes `match=VVVV:DDDD`
 je Paket, höchstens 16 KiB Konfiguration und insgesamt 4 MiB je Paket.
 
 ```sh
-python3 scripts/pack_drivers.py "$VERSION" "$OUTPUT" "$BUNDLE"
-openssl dgst -sha256 -sign "$SIGNING_KEY" -out "$OUTPUT/anyos-x86_64.drivers.sig" "$OUTPUT/anyos-x86_64.drivers"
+bash scripts/driver-release.sh build "$VERSION" "$OUTPUT"
+bash scripts/driver-release.sh check "$VERSION" "$OUTPUT"
+# Erst nach Codeprüfung und erfolgreichen Tests auf dem Zielrelease
+bash scripts/driver-release.sh sign "$VERSION" "$OUTPUT"
 ```
+
+Der [Release-Build](../scripts/driver-release.sh) nimmt ausschließlich die
+explizit ausgewählten Pakete auf. Er baut den Katalog vor der Signatur
+erneut und verlangt eine bytegenaue Übereinstimmung. Der Signierdienst
+verwendet den verschlüsselten lokalen Release-Schlüssel. In den
+Veröffentlichungsordner gelangen nur Katalog, Signatur und Treiberpakete.
+
+Die ersten drei Pakete unterstützen [virtuelle PCI-16550A-Adapter](../drivers/serial/pci16550/README.md)
+mit den IDs `1b36:0002`, `1b36:0003` und `1b36:0004`. Der Test überträgt
+Binärdaten in beide Richtungen auf allen sieben Anschlüssen. Physische
+PCI-Karten mit anderen Kennungen bleiben bis zur Hardwareprüfung ausgenommen.
 
 Der Signierdienst muss einen der im Systemupdate hinterlegten
 RSA-3072-Schlüssel verwenden. Private Schlüssel bleiben außerhalb des

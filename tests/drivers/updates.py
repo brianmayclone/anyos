@@ -13,6 +13,24 @@ from linux_gui import boot, parser
 from pack_drivers import pack
 
 
+def test_sign(updater, out, folders):
+    """Use a disposable key and private updater copy only for guest fixtures."""
+    name = "anyos-x86_64.drivers"
+    with tempfile.TemporaryDirectory() as work:
+        key = Path(work) / "test.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
+                        "rsa_keygen_bits:3072", "-out", key], check=True, stderr=subprocess.PIPE)
+        modulus = bytes.fromhex(subprocess.check_output(
+            ["openssl", "rsa", "-in", key, "-modulus", "-noout"]).decode().split("=")[1])
+        trusted = (ROOT / "bin/sysupdate/src/release.modulus").read_bytes()
+        exe = updater.read_bytes()
+        assert len(trusted) == len(modulus) == 384 and exe.count(trusted) == 1
+        (out / "updater").write_bytes(exe.replace(trusted, modulus))
+        for folder in folders:
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
+                            folder / (name + ".sig"), folder / name], check=True)
+
+
 def main():
     cli = parser()
     cli.add_argument("--version", required=True)
@@ -50,19 +68,7 @@ def main():
         folder.mkdir()
         (folder / f"anyos-x86_64.{digest}.ddv").write_bytes(data)
         (folder / index.name).write_text(index.read_text().replace(pin, digest))
-    with tempfile.TemporaryDirectory() as work:
-        key = Path(work) / "test.pem"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
-                        "rsa_keygen_bits:3072", "-out", key], check=True, stderr=subprocess.PIPE)
-        modulus = bytes.fromhex(subprocess.check_output(
-            ["openssl", "rsa", "-in", key, "-modulus", "-noout"]).decode().split("=")[1])
-        trusted = (ROOT / "bin/sysupdate/src/release.modulus").read_bytes()
-        exe = args.updater.read_bytes()
-        assert len(trusted) == len(modulus) == 384 and exe.count(trusted) == 1
-        (out / "updater").write_bytes(exe.replace(trusted, modulus))
-        for folder in (pkg, other, incompatible, mismatch):
-            subprocess.run(["openssl", "dgst", "-sha256", "-sign", key, "-out",
-                            folder / (index.name + ".sig"), folder / index.name], check=True)
+    test_sign(args.updater, out, (pkg, other, incompatible, mismatch))
     bad = out / "bad"
     bad.write_bytes(bytes(384))
     damaged = out / "damaged"

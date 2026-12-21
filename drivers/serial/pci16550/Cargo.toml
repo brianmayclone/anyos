@@ -1,0 +1,11 @@
+[package]
+name = "pci16550"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+
+[workspace]
