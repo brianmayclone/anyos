@@ -1723,18 +1723,11 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
     let bytes = child_frame_bytes(w, h, root.capacity)?;
     let len = PIXELS + bytes;
-    let end = root.address.checked_add(len as u64)?;
-    let source_end = regs.r9.checked_add(bytes as u64)?;
-    // A resizable window already reserves room for a screen-sized drawable.
-    // Use that bound for custom children too. Copy directly into the claimed
-    // slot instead of allocating another full-screen buffer in the kernel.
-    if regs.r9 < end && source_end > root.address {
-        return None;
-    }
+    // Snapshot user pixels before taking the desktop lock. The source may
+    // change while waiting for the renderer to release the previous frame.
+    let pixels = helpers::copy_user_bytes(regs.r9, bytes, root.capacity - PIXELS)?;
     for _ in 0..200 {
-        if !helpers::is_user_range_accessible(regs.r9, bytes as u64)
-            || !helpers::is_user_range_writable(root.address, len as u64)
-        {
+        if !helpers::is_user_range_writable(root.address, len as u64) {
             return None;
         }
         // Recheck the live mapping and the child after each sleep. The owner
@@ -1758,8 +1751,8 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
                 return Some(0);
             }
             unsafe {
-                core::ptr::copy_nonoverlapping(regs.r9 as *const u8,
-                    (root.address as usize + PIXELS) as *mut u8, bytes);
+                core::ptr::copy_nonoverlapping(pixels.as_ptr(),
+                    (root.address as usize + PIXELS) as *mut u8, pixels.len());
             }
             surface.frame_child.store(hwnd, Ordering::Relaxed);
             surface.frame_size.store(w | (h << 16), Ordering::Relaxed);
