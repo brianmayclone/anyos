@@ -34,6 +34,9 @@ The results below distinguish the two paths.
   panels accessible. [Edit notifications](https://github.com/brianmayclone/anyos/issues/1955)
   fixed a subsequent loss of text when changing panels. The protocol
   dropdown now displays a selection.
+- **VLC** first jumped to a null address while initializing its threading
+  library. After correcting the Win64 address-wait exports, it passed that
+  stage. The next fault is in the C runtime before the player window opens.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 

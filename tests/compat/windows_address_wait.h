@@ -8,6 +8,12 @@ static unsigned address_wait_worker(void *p) {
     return 0;
 }
 static void test_address_wait64(void) {
+    uintptr_t kernel = GetModuleHandleA("kernel32.dll");
+    uintptr_t base = LoadLibraryA("kernelbase.dll");
+    if (!kernel || !base || GetProcAddress(kernel, "WaitOnAddress") ||
+        GetProcAddress(kernel, "WakeByAddressSingle") || GetProcAddress(kernel, "WakeByAddressAll") ||
+        !GetProcAddress(base, "WaitOnAddress") || !GetProcAddress(base, "WakeByAddressSingle") ||
+        !GetProcAddress(base, "WakeByAddressAll")) ExitProcess(2698);
     uintptr_t api = LoadLibraryA("api-ms-win-core-synch-l1-2-0.dll");
     address_wait64 = GetProcAddress(api, "WaitOnAddress");
     void (*single)(void *) = GetProcAddress(api, "WakeByAddressSingle");
