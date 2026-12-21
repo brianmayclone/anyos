@@ -81,6 +81,21 @@ impl BlockDevice {
                 let f = handler.read_fn;
                 let did = self.disk_id;
                 drop(overrides);
+                // A new SD card may reuse the physical slot. Public device
+                // IDs are retired on detach, so a saved clone must never
+                // return bytes from a replacement card.
+                #[cfg(target_arch = "x86_64")]
+                if crate::drivers::rts522a::native::read_only(did) {
+                    if get_device(self.id).is_none() {
+                        return false;
+                    }
+                    let ok = f(did, abs_lba, count, buf);
+                    if !ok || get_device(self.id).is_none() {
+                        buf[..count as usize * 512].fill(0);
+                        return false;
+                    }
+                    return true;
+                }
                 return f(did, abs_lba, count, buf);
             }
         }

@@ -349,7 +349,7 @@ pub(crate) fn disk_write_generation(disk_id: u8) -> u64 {
     DISK_WRITE_GENERATION[disk_id as usize].load(Ordering::Acquire)
 }
 
-fn has_io_override(disk_id: u8) -> bool {
+pub(crate) fn has_io_override(disk_id: u8) -> bool {
     IO_OVERRIDES.lock().iter().any(|h| h.disk_id == disk_id)
 }
 
@@ -1103,6 +1103,10 @@ pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
 
 /// Write `count` sectors to a specific physical disk from `buf`.
 pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::rts522a::native::read_only(disk_id) {
+        return false;
+    }
     if count == 0 {
         return true;
     }
@@ -1161,6 +1165,10 @@ fn write_sectors_raw(lba: u32, count: u32, buf: &[u8]) -> bool {
 
 fn write_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: &[u8]) -> bool {
     let disk_id = attachment.disk;
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::rts522a::native::read_only(disk_id) {
+        return false;
+    }
     if !check_backend_io_bounds(disk_id, lba, count, "direct write") {
         return false;
     }
@@ -1225,6 +1233,10 @@ pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8
 }
 
 fn issue_direct_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::rts522a::native::read_only(disk_id) {
+        return false;
+    }
     if count == 0 {
         return true;
     }
@@ -1362,6 +1374,10 @@ pub fn ide_probe(_pci: &crate::drivers::pci::PciDevice) -> Option<Box<dyn Driver
 /// can authorize this path. Never widen the general write-back range.
 pub(crate) fn write_esp_sectors(esp: &crate::fs::fat::esp::Esp, lba: u32, data: &[u8]) -> bool {
     let disk = esp.reader().device_id as u8;
+    #[cfg(target_arch = "x86_64")]
+    if crate::drivers::rts522a::native::read_only(disk) {
+        return false;
+    }
     let count = (data.len() / 512) as u32;
     if data.len() % 512 != 0
         || !esp.permits(lba, count)
