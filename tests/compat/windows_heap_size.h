@@ -167,9 +167,18 @@ static int test_heap_size(void) {
     if (!block || _msize(block) != 4081 || HeapSize(heap, 1, block) != 4081)
         return 2331;
     block[0] = 15;
+    block[47] = 23;
+    block[48] = 51;
+    block[4080] = 87;
     block = realloc(block, 48);
-    if (!block || _msize(block) != 48 || block[0] != 15)
+    if (!block || _msize(block) != 48 || block[0] != 15 || block[47] != 23)
         return 2332;
+#ifdef _WIN64
+    block = HeapReAlloc(heap, 8, block, 4096);
+    if (!block || _msize(block) != 4096 || block[0] != 15 || block[47] != 23 ||
+        block[48] || block[4080] || block[4095])
+        return 3960;
+#endif
     free(block);
     block = HeapAlloc(heap, 0, 27);
     if (!block || HeapSize(heap, 0, block) != 27 ||

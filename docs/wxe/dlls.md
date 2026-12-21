@@ -253,6 +253,8 @@ It reserves a contiguous address range for ten size classes (32 bytes to
 initialization. Each class commits data in 1 MiB increments. The heap
 retains these pages for reuse until the process exits. Each reused block
 is cleared for the requested length. Heap size queries report that length.
+Resizing a pooled allocation within its slot preserves the address. Growing
+a previously shortened block clears the newly visible bytes.
 
 The kernel services requests larger than 16 KiB and requests that would
 round three pages up to four. It also handles allocations during pool

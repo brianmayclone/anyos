@@ -65,7 +65,9 @@ static SmallHeap *heap_for(const void *p) {
     return heap;
 }
 
-static size_t slot_size(SmallHeap *heap, const void *p, int drop) {
+// Inspect and optionally update a live slot under its own bin lock. A
+// zero resize is a query. WXE normalizes zero-byte allocations to one.
+static size_t slot_size(SmallHeap *heap, const void *p, int drop, size_t resize) {
     size_t off = (uintptr_t)p - (uintptr_t)heap;
     u32 cls = off / BIN_BYTES, stride = MIN_BLOCK << cls;
     if (off % stride)
@@ -80,6 +82,8 @@ static size_t slot_size(SmallHeap *heap, const void *p, int drop) {
     if (drop && size) {
         records[slot] = FREE_SLOT | bin->head;
         bin->head = slot + 1;
+    } else if (size && resize && resize <= stride) {
+        records[slot] = (u32)resize;
     }
     unlock_bin(bin);
     return size;
@@ -87,7 +91,7 @@ static size_t slot_size(SmallHeap *heap, const void *p, int drop) {
 
 CRT size_t PoolSize(const void *p) {
     SmallHeap *heap = heap_for(p);
-    return heap ? slot_size(heap, p, 0) : WxeRawSize(p);
+    return heap ? slot_size(heap, p, 0, 0) : WxeRawSize(p);
 }
 
 CRT void *PoolAlloc(size_t size) {
@@ -153,7 +157,7 @@ CRT size_t PoolFree(void *p) {
     if (!p)
         return 1;
     SmallHeap *heap = heap_for(p);
-    return heap ? slot_size(heap, p, 1) != 0 : WxeRawFree(p);
+    return heap ? slot_size(heap, p, 1, 0) != 0 : WxeRawFree(p);
 }
 
 CRT void *PoolRealloc(void *p, size_t size) {
@@ -162,9 +166,19 @@ CRT void *PoolRealloc(void *p, size_t size) {
     SmallHeap *heap = heap_for(p);
     if (!heap)
         return WxeRawRealloc(p, size);
-    size_t old = slot_size(heap, p, 0);
+    if (!size)
+        size = 1;
+    size_t old = slot_size(heap, p, 0, size);
     if (!old)
         return NULL;
+    // Keep shrinks and growth within a committed slot independent of
+    // other bins. A later regrowth must not expose the truncated tail.
+    u32 cls = ((uintptr_t)p - (uintptr_t)heap) / BIN_BYTES;
+    if (size <= (MIN_BLOCK << cls)) {
+        for (size_t j = old; j < size; ++j)
+            ((uint8_t *)p)[j] = 0;
+        return p;
+    }
     void *result = PoolAlloc(size);
     if (result) {
         memcpy(result, p, old < size ? old : size);
