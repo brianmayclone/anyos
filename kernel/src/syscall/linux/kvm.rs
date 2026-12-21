@@ -257,6 +257,9 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
                 0x81a0ae8c | 0x41a0ae8d => io::fpu(vm.id, *cpu, arg, cmd == 0x41a0ae8d),
                 0x8004ae98 => mp_state(vm.id, *cpu, arg, false),
                 0x4004ae99 => mp_state(vm.id, *cpu, arg, true),
+                0x4004ae86 if virt::virt_type() == virt::VirtType::Svm => {
+                    interrupt(vm.id, *cpu, arg)
+                }
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),
                 0x8090ae81 => regs(vm.id, *cpu, arg, false),
                 0x4090ae82 => regs(vm.id, *cpu, arg, true),
@@ -429,6 +432,21 @@ pub(super) fn mmap(
 
 /// The run page is shared with userspace. Access individual ABI fields
 /// through the owned frame, never through an mmap address that can go stale.
+fn interrupt(id: u32, cpu: u32, arg: u64) -> u64 {
+    let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
+        return linux_err(EFAULT);
+    };
+    let irq = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    if irq > 255 {
+        return linux_err(EINVAL);
+    }
+    match virt::svm::kvm_interrupt(id, cpu, irq as u8) {
+        Some(true) => 0,
+        Some(false) => linux_err(EEXIST),
+        None => linux_err(EIO),
+    }
+}
+
 fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
     use virt::exit_reason as reason;
     let Some(ptr) = crate::memory::physmap::phys_to_virt(page.page.frames()[0]) else {
@@ -447,7 +465,24 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
     }
     let result = match virt::virt_type() {
         virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
-        virt::VirtType::Svm => virt::svm::kvm_run(id, cpu),
+        virt::VirtType::Svm => {
+            let request = unsafe { ptr.read_volatile() } != 0;
+            let cr8 = unsafe { ptr.add(16).cast::<u64>().read_volatile() };
+            if cr8 > 15 {
+                return linux_err(EINVAL);
+            }
+            let exit = virt::svm::kvm_run(id, cpu, request, cr8);
+            let Some((ready, enabled, tpr, base)) = virt::svm::kvm_run_state(id, cpu) else {
+                return linux_err(EIO);
+            };
+            unsafe {
+                ptr.add(12).write_volatile(ready as u8);
+                ptr.add(13).write_volatile(enabled as u8);
+                ptr.add(16).cast::<u64>().write_volatile(tpr);
+                ptr.add(24).cast::<u64>().write_volatile(base);
+            }
+            exit
+        }
         virt::VirtType::None => return linux_err(ENODEV),
     };
     let Some(exit) = result else {
@@ -459,6 +494,7 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
             return page.mmio(id, cpu, ptr, &exit)
         }
         reason::HLT_EMULATED => 5,
+        reason::IRQ_WINDOW => 7,
         reason::SHUTDOWN | reason::TRIPLE_FAULT => 8,
         reason::PREEMPTION_TIMER
         | reason::EXTERNAL_INTERRUPT

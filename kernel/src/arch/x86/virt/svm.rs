@@ -756,14 +756,50 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
 /// Run a vCPU via VMRUN. Returns exit info.
 pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
-    run_inner(vm_id, vcpu_id, false)
+    run_inner(vm_id, vcpu_id, None)
 }
 
-pub(crate) fn kvm_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
-    run_inner(vm_id, vcpu_id, true)
+const V_IRQ: u64 = 1 << 8;
+const V_IGN_TPR: u64 = 1 << 20;
+const V_VECTOR: u64 = 0xff << 32;
+const INTERCEPT_VINTR: u32 = 1 << 4;
+const VMEXIT_VINTR: u64 = 0x64;
+
+// With a userspace irqchip the VMM has already applied APIC priority.
+// Leave the vector pending in hardware until IF and the STI shadow permit it.
+pub(crate) fn kvm_interrupt(id: u32, cpu: u32, vector: u8) -> Option<bool> {
+    let mut vms = VMS.lock();
+    let vcpu = find_vm_mut(&mut vms, id)?.vcpus[vcpu_index(cpu)?].as_mut()?;
+    if vcpu.running { return None; }
+    let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    if vmcb.control.vintr & V_IRQ != 0 { return Some(false); }
+    vmcb.control.vintr = (vmcb.control.vintr & !V_VECTOR)
+        | V_IRQ | V_IGN_TPR | ((vector as u64) << 32);
+    if vcpu.mp_state == VcpuMpState::Halted {
+        vcpu.mp_state = VcpuMpState::Runnable;
+    }
+    Some(true)
 }
 
-fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
+pub(crate) fn kvm_run_state(id: u32, cpu: u32) -> Option<(bool, bool, u64, u64)> {
+    let mut vms = VMS.lock();
+    let vcpu = find_vm_mut(&mut vms, id)?.vcpus[vcpu_index(cpu)?].as_mut()?;
+    if vcpu.running { return None; }
+    let vmcb = unsafe { &*(super::phys_to_virt(vcpu.vmcb_phys) as *const Vmcb) };
+    let enabled = vmcb.state.rflags & (1 << 9) != 0;
+    let ready = enabled && vmcb.control.vintr & V_IRQ == 0
+        && vmcb.control.interrupt_shadow & 1 == 0
+        && vmcb.control.event_inj & (1 << 31) == 0;
+    Some((ready, enabled, vmcb.control.vintr & 15,
+        vcpu.kvm_apic_base.unwrap_or(if cpu == 0 { 0xfee00900 } else { 0xfee00800 })))
+}
+
+pub(crate) fn kvm_run(vm_id: u32, vcpu_id: u32, window: bool, cr8: u64) -> Option<VmExitInfo> {
+    run_inner(vm_id, vcpu_id, Some((window, cr8)))
+}
+
+fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmExitInfo> {
+    let kvm = input.is_some();
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm_id)?;
     let idx = vcpu_index(vcpu_id)?;
@@ -779,6 +815,17 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
     unsafe {
         let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
 
+        // A dummy V_IRQ with VINTR intercepted asks hardware for the first
+        // open interrupt window without delivering a spurious interrupt.
+        let mut window = false;
+        if let Some((request, cr8)) = input {
+            vmcb.control.vintr = (vmcb.control.vintr & !15) | (cr8 & 15);
+            window = request && vmcb.control.vintr & V_IRQ == 0;
+            if window {
+                vmcb.control.intercepts_low |= INTERCEPT_VINTR;
+                vmcb.control.vintr |= V_IRQ | V_IGN_TPR;
+            }
+        }
         if kvm && vcpu.system_time & 1 != 0 {
             let now = crate::arch::x86::pit::get_ticks64();
             if vcpu.last_time_update == 0 || now.wrapping_sub(vcpu.last_time_update) >= 1000 {
@@ -814,6 +861,10 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
 
         let vmcb = &mut *(super::phys_to_virt(vmcb_phys) as *mut Vmcb);
 
+        if window {
+            vmcb.control.intercepts_low &= !INTERCEPT_VINTR;
+            vmcb.control.vintr &= !(V_IRQ | V_IGN_TPR);
+        }
         vcpu.running = false;
         vcpu.guest_fpu = fpu;
         vcpu.guest_gprs = gprs;
@@ -1032,6 +1083,7 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
         } else {
             match exit_code {
                 VMEXIT_CPUID => super::exit_reason::CPUID,
+                VMEXIT_VINTR if window => super::exit_reason::IRQ_WINDOW,
                 VMEXIT_INTR => super::exit_reason::EXTERNAL_INTERRUPT,
                 VMEXIT_HLT => super::exit_reason::HLT,
                 VMEXIT_IOIO => super::exit_reason::IO_INSTRUCTION,

@@ -85,7 +85,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC, MSR_GP, LONG_MMIO };
+enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC, MSR_GP, IRQ, LONG_MMIO };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -214,15 +214,15 @@ static int run_guest(int shared, enum probe op) {
         CHECK(ioctl(cpu, KVM_SET_SREGS, &sr) == 0);
         struct kvm_regs initial = {.rip = 0x5ffd, .rflags = 2};
         CHECK(ioctl(cpu, KVM_SET_REGS, &initial) == 0);
-    } else if (op == MSR_GP) {
+    } else if (op == MSR_GP || op == IRQ) {
         low = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         CHECK(low != MAP_FAILED);
         struct kvm_userspace_memory_region dest = {
             .slot = 1, .memory_size = 4096, .userspace_addr = (unsigned long)low,
         };
         CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &dest) == 0);
-        // Real-mode #GP vector points to 0000:0200.
-        low[13 * 4 + 1] = 2;
+        // Route #GP and the test interrupt to 0000:0200.
+        low[0x41 * 4 + 1] = low[13 * 4 + 1] = 2;
         unsigned char handler[] = {0xb8, 42, 0, 0xf4};
         memcpy(low + 0x200, handler, sizeof(handler));
         struct kvm_regs initial;
@@ -231,6 +231,10 @@ static int run_guest(int shared, enum probe op) {
         initial.rcx = 0xdeadbeef;
         CHECK(ioctl(cpu, KVM_SET_REGS, &initial) == 0);
         unsigned char query[] = {0x0f, 0x32, 0xf4}; // unsupported RDMSR
+        if (op == IRQ) {
+            query[0] = 0xfb; // STI
+            query[1] = 0x90; // NOP to retire interrupt shadow
+        }
         memcpy(ram + bytes - 16, query, sizeof(query));
     } else if (op == TSC) {
         struct kvm_msrs *batch = calloc(1, sizeof(*batch) + sizeof(struct kvm_msr_entry));
@@ -318,11 +322,20 @@ static int run_guest(int shared, enum probe op) {
     run->immediate_exit = 1;
     CHECK(ioctl(cpu, KVM_RUN, 0) == -1 && errno == EINTR);
     run->immediate_exit = 0;
+    if (op == IRQ) run->request_interrupt_window = 1;
     int rc, ports = 0;
     unsigned in = 0, out = 0;
     // Linux can exit once per byte of REP OUTSB. Allow all 600 transfers and EINTR.
     for (int i = 0; i < 1024; i++) {
         rc = ioctl(cpu, KVM_RUN, 0);
+        if (rc == 0 && run->exit_reason == KVM_EXIT_IRQ_WINDOW_OPEN) {
+            CHECK(op == IRQ && run->request_interrupt_window);
+            CHECK(run->ready_for_interrupt_injection && run->if_flag);
+            run->request_interrupt_window = 0;
+            struct kvm_interrupt irq = {.irq = 0x41};
+            CHECK(ioctl(cpu, KVM_INTERRUPT, &irq) == 0);
+            continue;
+        }
         if (rc == 0 && run->exit_reason == KVM_EXIT_MMIO) {
             unsigned width = op == LONG_MMIO ? 4 : 2;
             unsigned base = op == LONG_MMIO ? 0x80000 : 0x3000;
@@ -393,10 +406,10 @@ static int run_guest(int shared, enum probe op) {
         CHECK(regs.rax == 42 && regs.rip == 0x6010);
         CHECK(munmap(low, 32768) == 0);
         puts("LXE_KVM_LONG_MMIO_OK");
-    } else if (op == MSR_GP) {
+    } else if (op == MSR_GP || op == IRQ) {
         CHECK(regs.rax == 42 && regs.rip == 0x204);
         CHECK(munmap(low, 4096) == 0);
-        puts("LXE_KVM_MSR_GP_OK");
+        puts(op == IRQ ? "LXE_KVM_IRQ_OK" : "LXE_KVM_MSR_GP_OK");
     } else if (op == TSC) {
         CHECK(regs.rbx >> 24 == 0x40 && regs.rdx >> 24 == 0x40 && regs.rip == 0xfffe);
         puts("LXE_KVM_TSC_OK");
@@ -427,6 +440,7 @@ int main(void) {
     CHECK(run_guest(1, MMIO) == 0);
     CHECK(run_guest(1, TSC) == 0);
     CHECK(run_guest(1, MSR_GP) == 0);
+    CHECK(run_guest(1, IRQ) == 0);
     CHECK(run_guest(1, LONG_MMIO) == 0);
     puts("LXE_KVM_RUN_OK");
 }
