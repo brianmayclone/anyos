@@ -67,7 +67,7 @@ cover these additional workflows on x86-64.
 | `inkscape` | Open an SVG, drag a rectangle, save and export the edited file to PNG. The exported pixels matched the new position. | Complex documents and extensions |
 | `sqlitebrowser` | Create a database in Home, import CSV using the mouse or keyboard, run SQL and read back a committed row after restart. SQLite’s integrity check passed. | Large imports and simultaneous writers |
 | `kicad` | Create a project, edit and save a two-pad PCB, then rotate and zoom the board in 3D. | The test covered a copper trace, drill holes and silkscreen. Component models and hardware acceleration remain unverified. |
-| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | Drag the clip to the timeline to keep every frame. [Closing the window](https://github.com/brianmayclone/anyos/issues/774) can leave the editor running. |
+| `kdenlive` | Import a clip, insert its video and audio on the timeline and render an H.264/AAC MP4. | Drag the clip to the timeline to keep every frame. [Quitting after export](https://github.com/brianmayclone/anyos/issues/774) returns to the shell. |
 
 Kdenlive requires a [session bus](https://github.com/brianmayclone/anyos/issues/750).
 LXE starts it automatically when you open the installed desktop entry with
@@ -90,13 +90,15 @@ decoded to all 50 frames with 2.005 s of AAC audio. To repeat the measurement,
 use **Generate Script** and **Render to File** on the same timeline and
 check the files with [lxe_kdenlive.py](../../tests/compat/lxe_kdenlive.py).
 
-Save your work before quitting. After a successful export, closing the
-render dialog, pressing **Ctrl+Q** and choosing **Do Not Save** closed
-the window but left the terminal busy for over 50 seconds. Both render
-workers had already exited successfully. The problem also occurred with a
-fresh, empty project. After **Ctrl+Q**, Kdenlive and its session bus
-remained open for at least 60 seconds. To check a single empty-project
-run, use `python3 tests/compat/lxe_kdenlive.py --empty-log serial.log`.
+After export, close the render dialog and press **Ctrl+Q**. Save the
+project if you want to keep editing it. In the test with **Do Not Save**,
+the editor and both render workers returned status 0. The private D-Bus
+session also stopped. Closing an empty project worked as well.
+
+To verify cleanup, run `ps -ax` when the shell returns and include its
+output in the guest serial log. Use `--log serial.log` with the export
+check above or `python3 tests/compat/lxe_kdenlive.py --empty-log serial.log`
+for the empty project.
 
 ### DaVinci Resolve Free
 

@@ -13,6 +13,7 @@ duration from the MP4 container or the length of the background track.
 
 Use --log on the serial log of a single run to check teardown. Capture
 through Ctrl+Q, Do Not Save, and the return to the shell (or timeout).
+Run ps -ax after returning to the shell to verify cascaded daemon exits.
 
 For the control, launch a fresh project, dismiss the optional packages
 prompt and press Ctrl+Q without importing or exporting anything.
@@ -81,6 +82,30 @@ def inspect_mlt(path, clip):
     return entries[0], span(consumer)
 
 
+def absent_from_processes(stream, tid):
+    # A cascade may not log a separate daemon status. Only accept a complete
+    # post-exit ps snapshot, including ps itself and below its 128-row cap.
+    rows = set()
+    ps = None
+    scanning = False
+    for line in stream:
+        start = re.search(rb"spawn: '/System/bin/ps' -> T(\d+) ", line)
+        if start:
+            ps = int(start[1])
+            rows.clear()
+            scanning = False
+        elif ps and re.match(rb"TID +PPID +USER +PRI +STATE +NAME", line):
+            scanning = True
+        elif scanning:
+            row = re.match(rb"(\d+) +\d+ +\S+ +\d+ +\S+ +", line)
+            if row:
+                rows.add(int(row[1]))
+            total = re.match(rb"Total: (\d+) thread\(s\)", line)
+            if total:
+                return ps in rows and len(rows) == int(total[1]) < 128 and tid not in rows
+    return False
+
+
 def check_exit(path, *, empty=False):
     # The render helper double-forks, so follow the successful exec's TID
     # rather than treating the immediate child's wait status as its result.
@@ -89,6 +114,8 @@ def check_exit(path, *, empty=False):
     names = session if empty else session + workers
     launched = {}
     finished = {}
+    cascade_log = []
+    cascaded = False
     with path.open("rb") as stream:
         for line in stream:
             start = re.search(rb"lxe linux execve: tid=(\d+) linux='/usr/bin/([^']+)'", line)
@@ -102,6 +129,15 @@ def check_exit(path, *, empty=False):
             end = re.search(rb"lxe exit: tid=(\d+) parent=\d+ code=(-?\d+) ", line)
             if end and int(end[1]) in launched.values():
                 finished[int(end[1])] = int(end[2])
+                if (int(end[1]) == launched.get("dbus-run-session") and int(end[2]) == 0
+                        and re.search(rb"children_killed=[1-9]", line)):
+                    cascaded = True
+            if cascaded and (cascade_log or b"spawn: '/System/bin/ps'" in line):
+                if len(cascade_log) < 160:
+                    cascade_log.append(line)
+    daemon = launched.get("dbus-daemon")
+    if daemon and daemon not in finished and absent_from_processes(cascade_log, daemon):
+        finished[daemon] = "cascade confirmed by ps"
     check(set(launched) == set(names), f"missing launches: {sorted(set(names) - launched.keys())}")
     for name in names:
         tid = launched[name]
