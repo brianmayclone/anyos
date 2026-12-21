@@ -437,6 +437,11 @@ fn resolve_styles_prepared_impl(
                     }
                 }
             }
+            // The cascade has resolved duplicate names. Descendants can
+            // now search large theme palettes without scanning every token.
+            if node_cp.len() >= SORTED_CUSTOM_PROPERTIES {
+                node_cp.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            }
         }
 
         // A later border-width must not revive a none/hidden border. Wait until
@@ -1177,6 +1182,9 @@ fn unit_suffix(unit: Unit) -> &'static str {
     }
 }
 
+// Small local lists stay linear to avoid sorting overhead.
+const SORTED_CUSTOM_PROPERTIES: usize = 32;
+
 /// Look up a custom property by walking the DOM parent chain.
 ///
 /// Checks the current node's own custom properties first, then walks up
@@ -1195,8 +1203,15 @@ fn lookup_custom_property<'a>(
     // Walk up the parent chain.
     let mut cur = dom.nodes[node_id].parent;
     while let Some(pid) = cur {
-        if pid < ancestors_cp.len() {
-            if let Some((_, val)) = ancestors_cp[pid].iter().find(|(k, _)| k == name) {
+        if let Some(props) = ancestors_cp.get(pid) {
+            let found = if props.len() >= SORTED_CUSTOM_PROPERTIES {
+                props.binary_search_by(|(key, _)| key.as_str().cmp(name))
+                    .ok()
+                    .map(|index| &props[index])
+            } else {
+                props.iter().find(|(key, _)| key == name)
+            };
+            if let Some((_, val)) = found {
                 return Some(val.as_str());
             }
         }

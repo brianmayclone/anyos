@@ -1919,3 +1919,24 @@ fn search_input_respects_border_box_and_icon_space() {
     bx.border_right_width = 1;
     assert_eq!(bx.text_editor_bounds(0), (28, 148));
 }
+
+#[test]
+fn large_theme_keeps_cascade_and_nearest_custom_property() {
+    for count in [31, 32, 96] {
+        let mut view = WebView::new_headless(640, 480);
+        let mut tokens = String::new();
+        for n in (0..count).rev() {
+            tokens.push_str(&format!("--token{n}:{}px;", n + 1));
+        }
+        view.set_html_no_js(&format!(
+            r#"<style>body{{{tokens}--token7:41px}}section{{--token9:17px}}
+            #item{{width:var(--token7);height:var(--token9)}}
+            #other{{width:var(--token0);height:var(--absent, 12px)}}</style>
+            <body><section><div id="item"></div><div id="other"></div></section></body>"#
+        ));
+        let (_, _, w, h) = rect(&view, "item");
+        assert_eq!((w, h), (41, 17));
+        let (_, _, w, h) = rect(&view, "other");
+        assert_eq!((w, h), (1, 12));
+    }
+}
