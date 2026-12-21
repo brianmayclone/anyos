@@ -1,33 +1,39 @@
 # Notebook power sources
 
-The x86 ACPI PM driver visits checksum-validated DSDT and SSDT bodies
-during boot. It recognizes PNP0C0A control-method batteries and ACPI0003
-adapters. The decoder accepts literal objects, simple named references,
-single-return no-argument methods and direct fields of a parent PNP0C09
-embedded controller with a literal legacy I/O pair. The EC must use an
-offset-zero EmbeddedControl region, unlocked byte or any-access fields
-and no global lock. Only RD_EC transactions are issued. The driver
-caches readings for two seconds and abandons a sample on controller
-timeout. Unsupported AML methods, missing values and incompatible
-capacity units do not produce an estimated charge.
+Click the battery icon in the menu bar for the current charge, battery
+state and power adapter connection. The icon is also available on the
+login screen. Settings → Power shows the same readings. A computer with
+no battery slots or no installed battery has no battery icon.
 
-This is a bounded AML subset. It does not execute arbitrary firmware
-methods, issue ACPI notifications, select vendor battery modes or support
-SMBus batteries. Hardware and firmware coverage still needs notebook
-testing. The current RSDT path inspects the first 256 entries. Individual
-tables must fit the early ACPI mapping window below 4 GiB.
+The desktop warns once at 15% remaining and again at 5%, or when the
+battery reports critical status. The warnings rearm at 20% and 9%
+respectively. A connected dock can supply too little power. Explicit
+discharge or critical status from the battery takes precedence in that
+case, and the warning asks the user to check the adapter. Missing
+telemetry and brief disconnects do not rearm the warnings.
 
-## Native interface
+## Firmware and API
 
-Use `anyos_std::sys::power_sources()`. Settings → Power updates every
-five seconds when a power source was discovered. Run Settings with
-`--power` to open this page directly. The capacity denominator is the
-last full charge reported by _BIX or _BIF. Do not infer AC status from
-charging flags. See [ACPI power sources](https://uefi.org/specs/ACPI/6.6/10_Power_Source_and_Power_Meter_Devices.html).
+A background worker reads PNP0C0A batteries and ACPI0003 adapters from
+the x86 firmware namespace using uACPI. It takes ownership after pad and
+USB4 discovery. The static DSDT and SSDT decoder remains a fallback when
+the namespace cannot load. The EmbeddedControl handler only issues RD_EC
+on an unambiguous PNP0C09 device with ports 0x62 and 0x66 and no global
+lock requirement. An EC timeout aborts further EC reads in that sample.
+Firmware requiring EC writes, vendor-specific transactions, a shared EC
+or SMBus batteries needs further hardware support.
+
+The worker samples every five seconds. Callers of
+`anyos_std::sys::power_sources()` read a snapshot without running firmware
+or waiting for the controller. After 20 seconds without a fresh snapshot,
+the slot count is preserved and all measurements are marked unknown.
+Charge is measured relative to the last full capacity from _BIX or _BIF.
+Packs with incompatible units have no aggregate percentage.
+See [ACPI power sources](https://uefi.org/specs/ACPI/6.6/10_Power_Source_and_Power_Meter_Devices.html).
 
 SYS_SYSINFO command 12 returns 20 bytes (five little-endian u32 values)
-on success, zero if no supported source was discovered, or u32::MAX on
-error. Unknown values are u32::MAX.
+on success, zero before the first reading or when no supported source
+exists, and u32::MAX on error. Unknown fields use u32::MAX.
 
 | Word | Meaning |
 | --- | --- |
@@ -39,14 +45,28 @@ error. Unknown values are u32::MAX.
 
 ## Reproduce
 
+Run from the repository root with Rust, a C compiler and ACPICA iasl.
+
 ```sh
-rustc --edition 2021 --test tests/power/acpi.rs -o build/power-test
-ANYOS_TEST_SSDT=build/power.aml build/power-test >build/power-test.log 2>&1
+mkdir -p build/power
+rustc --edition 2021 --test tests/power/acpi.rs -o build/power/acpi
+ANYOS_TEST_SSDT=build/power/static.aml build/power/acpi >build/power/acpi.log 2>&1
+rustc --edition 2021 --test tests/power/alerts.rs -o build/power/alerts
+build/power/alerts >build/power/alerts.log 2>&1
+iasl -p build/power/control tests/power/control.asl
+cc -std=gnu11 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
+  third_party/uacpi/source/*.c tests/power/control.c -o build/power/firmware
+build/power/firmware build/power/control.aml >build/power/firmware.log 2>&1
+iasl -p build/power/desktop tests/power/desktop.asl
 ```
 
-The test models controller responses in memory and performs no host port
-access. For the guest check, add `-acpitable file=build/power.aml` to a
-private QEMU snapshot with matching kernel and Settings. Expect one pack
-at 63%, charging, with the adapter connected. Boot without the injected
-table to check that no synthetic battery appears. The guest check uses
-literal firmware responses and does not exercise a physical EC.
+The host control test emulates a changing EC and injects one expected
+timeout. Check the final PASS line for recovery. No host ports are accessed.
+
+For a desktop check add `-acpitable file=build/power/desktop.aml` to a
+private QEMU snapshot with matching kernel and inputmon. Log in promptly
+and click the battery icon. The synthetic battery starts at 63%, drops to
+14% and 4% and then charges at 70% with the adapter connected. Check for
+one banner per threshold. The static fixture instead stays at 63% and
+charging. Boot without any fixture to check that no synthetic battery
+appears. Actual notebook EC access requires a separate hardware run.

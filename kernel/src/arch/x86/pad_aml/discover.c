@@ -34,6 +34,8 @@ static uacpi_bool optional_zero(uacpi_namespace_node *node, const char *name)
     return st == UACPI_STATUS_NOT_FOUND || (st == UACPI_STATUS_OK && value == 0);
 }
 
+#include "../../../../../drivers/platform/acpi_power.h"
+
 /* Record only devices whose _INI ran successfully. The namespace itself is
    loaded, but unrelated firmware devices may already have live OS drivers. */
 struct initialization {
@@ -470,6 +472,8 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     }
     *found = UACPI_TRUE;
 done:
-    uacpi_state_reset();
+    /* The power worker is the sole namespace user after this handoff. */
+    if (power_bus.requested) power_bus.retained = UACPI_TRUE;
+    else uacpi_state_reset();
     return st;
 }

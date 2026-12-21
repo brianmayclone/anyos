@@ -423,6 +423,27 @@ impl Sources {
         }
         count
     }
+    pub(super) fn static_power(&self) -> Self {
+        Self { batteries: self.batteries, adapter: self.adapter, ..Self::new() }
+    }
+
+    /// Convert one firmware generation to the same units and validity rules
+    /// used by the static decoder. Never combine fields from different polls.
+    pub(super) fn firmware_sample(packs: &[[u32; 5]], online: u32) -> Option<[u32; 5]> {
+        let mut sources = Self::new();
+        sources.adapter = Some(Value::Number(online));
+        for (slot, &[status, state, remaining, full, unit]) in sources.batteries.iter_mut().zip(packs) {
+            *slot = Some(Battery {
+                status: Value::Number(status),
+                state: Value::Number(state),
+                remaining: Value::Number(remaining),
+                full: Value::Number(full),
+                unit: Value::Number(unit),
+            });
+        }
+        sources.sample(|_| None)
+    }
+
     pub fn sample(&self, mut read: impl FnMut(u8) -> Option<u8>) -> Option<[u32; 5]> {
         let mut count = 0;
         let mut present = Some(0u32);

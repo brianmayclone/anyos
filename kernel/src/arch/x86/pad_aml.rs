@@ -1,4 +1,4 @@
-//! One shared AML namespace load for HID-over-I2C and USB4 discovery.
+//! One shared AML namespace load for HID-over-I2C, USB4 and battery discovery.
 use crate::drivers::input::i2c_hid::gpio;
 
 pub(crate) enum Interrupt {
@@ -37,6 +37,7 @@ struct PadInfo {
 }
 
 extern "C" {
+    fn anyos_request_power();
     fn anyos_firmware_discover(out: *mut PadInfo, found: *mut u8, usb4: *mut u8) -> u32;
 }
 
@@ -56,9 +57,9 @@ pub(crate) fn has_usb4() -> bool {
 }
 
 // Boot selects exactly one worker. uACPI state is global.
-pub(crate) extern "C" fn usb4_worker() {
+pub(crate) extern "C" fn firmware_worker() {
     if let Err(status) = scan(false) {
-        crate::serial_println!("[USB4] AML unavailable ({})", status);
+        crate::serial_println!("[ACPI] AML unavailable ({})", status);
     }
     crate::task::scheduler::exit_current(0);
 }
@@ -74,13 +75,20 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
     let mut info = PadInfo::default();
     let mut found = 0;
     let mut offer = 0xff;
+    let power = super::acpi_pm::has_power_methods();
     let status = unsafe {
+        if power {
+            anyos_request_power();
+        }
         anyos_firmware_discover(
             if pad { &mut info } else { core::ptr::null_mut() },
             &mut found,
             if has_usb4() { &mut offer } else { core::ptr::null_mut() },
         )
     };
+    if power {
+        crate::task::scheduler::spawn(super::acpi_pm::power_worker, 20, "acpi_power");
+    }
     if offer != 0xff {
         crate::serial_println!("[USB4] _OSC query: {}, ownership unchanged", match offer {
             2 => "DP tunneling offered",

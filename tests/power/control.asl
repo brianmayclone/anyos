@@ -1,0 +1,41 @@
+DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
+    Name (DMOD, Zero)
+    Scope (\_SB) {
+        Device (EC0) {
+            Name (_HID, EisaId ("PNP0C09"))
+            Name (_CRS, ResourceTemplate () {
+                IO (Decode16, 0x62, 0x62, 1, 1)
+                IO (Decode16, 0x66, 0x66, 1, 1)
+            })
+            OperationRegion (ERAM, EmbeddedControl, 0, 0x100)
+            Field (ERAM, ByteAcc, NoLock, Preserve) {
+                Offset (0x20), ACIN, 8, PACK, 8, LEFT, 16, FULL, 16
+            }
+            Device (AC) {
+                Name (_HID, "ACPI0003")
+                Method (_PSR, 0) { Return (ACIN) }
+            }
+            Device (BAT0) {
+                Name (_HID, EisaId ("PNP0C0A"))
+                Method (_STA, 0) {
+                    If (PACK) { Return (0x1f) }
+                    Return (0x0f)
+                }
+                Method (_BIF, 0, Serialized) {
+                    Local0 = Package (13) {
+                        Zero, 5000, Zero, One, 11200, 300, 100, 1, 1,
+                        "Test", "000", "LION", "anyOS"
+                    }
+                    Local0[2] = FULL
+                    Return (Local0)
+                }
+                Method (_BST, 0, Serialized) {
+                    Local0 = Package (4) { One, 200, Zero, 11000 }
+                    If (ACIN) { Local0[0] = 2 }
+                    Local0[2] = LEFT
+                    Return (Local0)
+                }
+            }
+        }
+    }
+}

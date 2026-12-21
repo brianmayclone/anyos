@@ -5,6 +5,8 @@ anyos_std::entry!(main);
 
 #[path = "../../shared/src/tray.rs"]
 mod tray;
+mod power;
+mod power_policy;
 use tray::Popup;
 
 use libcompositor_client::{
@@ -209,6 +211,8 @@ fn main() {
     };
 
     load_config();
+    anyos_std::i18n::init();
+    let mut battery = power::Monitor::default();
 
     let mut layouts = [anyos_std::kbd::LayoutInfo {
         id: 0,
@@ -228,7 +232,14 @@ fn main() {
     loop {
         while let Some(event) = client.poll_event() {
             match event.event_type {
+                EVT_STATUS_ICON_CLICK if event.arg1 == power::ICON => {
+                    if let Some(win) = popup.take() {
+                        client.destroy_window(&win);
+                    }
+                    battery.toggle(&client, theme != 0);
+                }
                 EVT_STATUS_ICON_CLICK if event.arg1 == ICON_ID => {
+                    battery.close(&client);
                     if popup.is_some() {
                         if let Some(ref p) = popup {
                             client.destroy_window(p);
@@ -273,6 +284,7 @@ fn main() {
                 }
                 EVT_KEY_DOWN if event.arg1 != 0x103 => {}
                 EVT_FOCUS_LOST | EVT_WINDOW_CLOSE | EVT_KEY_DOWN => {
+                    battery.dismiss(&client, event.window_id);
                     if let Some(ref win) = popup {
                         if event.window_id == win.id {
                             client.destroy_window(win);
@@ -284,6 +296,7 @@ fn main() {
             }
         }
         let next = anyos_std::ui::window::get_theme();
+        battery.update(&client, next != 0, theme != next);
         if theme != next {
             theme = next;
             draw_layout_icon(&mut icon_pixels, &layouts[..layout_count], current_id);

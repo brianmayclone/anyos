@@ -146,3 +146,19 @@ fn at_keyboard_requires_a_device_with_an_enabled_keyboard_id() {
     assert!(!found(b"KBD0\x08_HID\x0dPNP0303\0\x08_STA\x00"));
     assert!(!found(b"USB0\x08_NOTE\x0dPNP0303\0"));
 }
+
+#[test]
+fn live_snapshots_do_not_mix_generations() {
+    let sample = Sources::firmware_sample;
+    assert_eq!(sample(&[[31, 1, 140, 1000, 0]], 1), Some([1, 1, 1, 1, 14]));
+    assert_eq!(sample(&[[X; 5]], X), Some([1, X, X, X, X]));
+    assert_eq!(sample(&[[31, 5, 0, 1000, 0]], 1), Some([1, 1, 1, 5, 0]));
+    assert_eq!(
+        sample(&[[31, 2, 100, 1000, 0], [31, 2, 500, 1000, 0]], 1),
+        Some([2, 2, 1, 2, 30])
+    );
+    assert_eq!(
+        sample(&[[31, 2, 100, 1000, 0], [31, 2, 500, 1000, 1]], 1),
+        Some([2, 2, 1, 2, X])
+    );
+}

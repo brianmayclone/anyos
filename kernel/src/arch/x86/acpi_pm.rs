@@ -955,7 +955,20 @@ pub fn has_at_keyboard() -> bool {
     SUPPLIES.lock().at_keyboard
 }
 
+use core::sync::atomic::{AtomicBool, Ordering};
+static POWER_HINT: AtomicBool = AtomicBool::new(false);
+static POWER: Spinlock<Option<(u64, [u32; 5])>> = Spinlock::new(None);
+
+pub(crate) fn has_power_methods() -> bool {
+    POWER_HINT.load(Ordering::Acquire)
+}
+
 fn inspect_aml_table(data: &[u8]) {
+    // A name is a scheduling hint only. The worker must still find a real
+    // device and validate its resources in the checksum-checked namespace.
+    if data.windows(4).any(|s| matches!(s, b"_BST" | b"_PSR")) {
+        POWER_HINT.store(true, Ordering::Release);
+    }
     SUPPLIES.lock().discover(data);
 }
 
@@ -991,25 +1004,58 @@ pub fn fans(out: &mut [u32; 16]) -> usize {
     SUPPLIES.lock().fans(out, |_| None)
 }
 
-/// Limit controller traffic to one sample per two seconds across callers.
-pub fn power_sources() -> Option<[u32;5]> {
-    static LAST: Spinlock<Option<(u64,Option<[u32;5]>)>> = Spinlock::new(None);
-    let mut last = LAST.lock();
-    let now = super::pit::real_ms_since_boot();
-    if let Some((then,status)) = *last {
-        if now.wrapping_sub(then) < 2000 { return status; }
+extern "C" {
+    fn anyos_power_init(read: extern "C" fn(u8) -> u32) -> u32;
+    fn anyos_power_read(packs: *mut [u32; 5], online: *mut u32) -> u32;
+}
+
+extern "C" fn read_ec_byte(offset: u8) -> u32 {
+    read_ec(offset).map(u32::from).unwrap_or(u32::MAX)
+}
+
+/// The interpreter and EC are owned by this thread after boot discovery.
+/// No locks are held while reading hardware, running AML or sleeping.
+pub(crate) extern "C" fn power_worker() {
+    let dynamic = unsafe { anyos_power_init(read_ec_byte) } != 0;
+    let fallback = SUPPLIES.lock().static_power();
+    // Only a permanently empty inventory can terminate this worker. A
+    // missing runtime sample expires the snapshot, never the polling loop.
+    if !dynamic && fallback.sample(|_| None).is_none() {
+        return crate::task::scheduler::exit_current(0);
     }
-    let mut cache = [None;256];
-    let mut failed = false;
-    let status = SUPPLIES.lock().sample(|offset| {
-        if failed { return None; }
-        let entry = &mut cache[offset as usize];
-        if entry.is_none() {
-            *entry = read_ec(offset);
-            failed = entry.is_none();
+    loop {
+        let status = if dynamic {
+            let mut packs = [[u32::MAX; 5]; 8];
+            let mut online = u32::MAX;
+            let count = unsafe { anyos_power_read(packs.as_mut_ptr(), &mut online) };
+            battery::Sources::firmware_sample(&packs[..(count as usize).min(8)], online)
+        } else {
+            let mut cache = [None; 256];
+            let mut failed = false;
+            fallback.sample(|offset| {
+                if failed { return None; }
+                let entry = &mut cache[offset as usize];
+                if entry.is_none() {
+                    *entry = read_ec(offset);
+                    failed = entry.is_none();
+                }
+                *entry
+            })
+        };
+        if let Some(data) = status {
+            let now = super::pit::real_ms_since_boot();
+            *POWER.lock() = Some((now, data));
         }
-        *entry
-    });
-    *last = Some((now,status));
-    status
+        crate::task::scheduler::sleep_until(super::pit::get_ticks().wrapping_add(5000));
+    }
+}
+
+/// Sysinfo reads a snapshot. Slow or stuck firmware cannot block callers
+/// or leave a stale charge level visible indefinitely.
+pub fn power_sources() -> Option<[u32; 5]> {
+    let (then, mut data) = (*POWER.lock())?;
+    if super::pit::real_ms_since_boot().wrapping_sub(then) > 20_000 {
+        data[1..].fill(u32::MAX);
+    }
+    Some(data)
 }

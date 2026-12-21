@@ -5,6 +5,7 @@ use std::{
 };
 
 fn build_aml() {
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_power.h");
     println!("cargo:rerun-if-changed=../drivers/usb4/osc.h");
     println!("cargo:rerun-if-changed=../drivers/input/amd_i2c.h");
     let upstream = Path::new("../third_party/uacpi");
