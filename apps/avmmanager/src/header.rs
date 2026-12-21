@@ -17,6 +17,7 @@ const DONE: u32 = 10;
 const EJECT: u32 = 11;
 const IMPORT: u32 = 12;
 const ZOOM: u32 = 13;
+const GAMEPAD: u32 = 14;
 
 impl App {
     // Older AnyUI builds and clients out of SHM can still operate through
@@ -122,6 +123,9 @@ impl App {
         if session.task == Task::Guest {
             if !session.stopping && session.display.as_ref().is_some_and(|d| d.ready()) {
                 if self.console.viewing {
+                    if self.console.prefer_screen {
+                        actions.push(Action::new(GAMEPAD, "device-gamepad-2", t("USB gamepad")));
+                    }
                     actions.push(
                         if self.console.area == (crate::CONSOLE_W, crate::CONSOLE_H) {
                             Action::new(ZOOM, "arrows-maximize", t("Expand guest display"))
@@ -158,6 +162,63 @@ impl App {
         self.set_commands(&actions);
     }
 
+    fn gamepad_menu(&mut self) {
+        self.release_input();
+        let Some(display) = self.session.as_ref().and_then(|s| s.display.as_ref()) else {
+            return;
+        };
+        let active = display.gamepad();
+        let options = &mut self.console.pad_choices;
+        options.clear();
+        let mut labels = anyos_std::String::new();
+        if active != 0 && active != u32::MAX {
+            options.push(0);
+            labels.push_str(t("Disconnect USB gamepad"));
+        } else {
+            if active == u32::MAX {
+                labels.push_str("\u{1d}");
+                labels.push_str(t("Gamepad unavailable"));
+                labels.push('|');
+                options.push(u32::MAX);
+            }
+            let mut candidates = [libavm::gamepad::Candidate::default(); 8];
+            let n = libavm::gamepad::available(&mut candidates);
+            if n == 0 {
+                labels.push_str("\u{1d}");
+                labels.push_str(t("No compatible USB gamepad"));
+            }
+            for (i, pad) in candidates[..n].iter().enumerate() {
+                if i > 0 {
+                    labels.push('|');
+                }
+                options.push(pad.token);
+                labels.push_str(&format!(
+                    "{} {}   ·   {:04X}:{:04X}",
+                    t("Connect gamepad"),
+                    i + 1,
+                    pad.vendor,
+                    pad.product
+                ));
+            }
+        }
+        self.console.pad_menu.set_text(&labels);
+        self.console.pad_anchor.open_popup();
+    }
+    pub fn select_pad(&mut self, index: u32) {
+        let Some(token) = self.console.pad_choices.get(index as usize).copied() else {
+            return;
+        };
+        if token == u32::MAX {
+            return;
+        }
+        self.console.pad_choices.clear();
+        let mut packet = [0xfc; 5];
+        packet[1..].copy_from_slice(&token.to_le_bytes());
+        if let Some(session) = self.session.as_mut() {
+            let _ = session.send(&packet);
+        }
+    }
+
     pub fn command(&mut self, id: u32) {
         match id {
             ADD => self.library(true),
@@ -165,6 +226,7 @@ impl App {
             TEST => self.launch(Task::Test, None),
             PREV | NEXT => self.page(id == NEXT),
             SERIAL | SCREEN => self.console_tab(id == SCREEN),
+            GAMEPAD => self.gamepad_menu(),
             KEYS => {
                 self.release_input();
                 self.console.key_menu.open_popup();

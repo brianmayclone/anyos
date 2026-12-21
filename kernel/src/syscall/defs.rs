@@ -350,6 +350,7 @@ pub const SYS_VCPU_GET_MP_STATE: u32 = 619;
 pub const SYS_VCPU_SET_MP_STATE: u32 = 620;
 pub const SYS_VCPU_TRANSLATE: u32 = 621;
 pub const SYS_AVM_LAN: u32 = 622;
+pub const SYS_AVM_GAMEPAD: u32 = 623;
 
 // AVM (anyOS Virtual Machine) KVM-style ioctl ABI.
 pub const SYS_AVM_IOCTL: u32 = 630;

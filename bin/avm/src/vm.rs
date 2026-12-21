@@ -147,6 +147,16 @@ impl VmInstance {
         &mut self.direct_console
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub fn select_pad(&mut self, token: u32) {
+        if let Some(bus) = self.usb.get_mut(2) {
+            bus.select_pad(token);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn pad_token(&self) -> u32 {
+        self.usb.get(2).map_or(0, uhci::Controller::pad_token)
+    }
     pub fn key_input(&mut self, code: u8) {
         if !self.usb[0].key(code) {
             self.platform_io.ps2.key(code);
@@ -316,10 +326,9 @@ fn start_with_plan(
     let mut usb = alloc::vec![uhci::Controller::default()];
     if options.kernel.is_empty() {
         usb.push(uhci::Controller::peripherals(options.nics[0], true)?);
-        if options.nics[1] != 0 {
-            pci.add_adapter();
-            usb.push(uhci::Controller::peripherals(options.nics[1], false)?);
-        }
+        // The third bus also exposes a hot-pluggable gamepad slot.
+        pci.add_adapter();
+        usb.push(uhci::Controller::peripherals(options.nics[1], false)?);
     }
     let ide = if !disk.is_empty() || !iso.is_empty() {
         let open = if options.read_only {

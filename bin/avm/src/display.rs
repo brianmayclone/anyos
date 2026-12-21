@@ -61,6 +61,11 @@ impl Display {
             return;
         }
         self.last = now;
+        // The worker is the sole writer of the session's attachment status.
+        unsafe {
+            (&*((self.address as *const AtomicU32).add(3)))
+                .store(inst.pad_token(), Ordering::Release);
+        }
         if let Some((w, h, changed)) = inst.render_frame(&mut self.frame) {
             if !changed && self.published_size == (w, h) {
                 return;
@@ -100,7 +105,7 @@ impl Input {
             if self.len == 0 {
                 match b {
                     3 => return false,
-                    0xff | 0xfe | 0xfd => {}
+                    0xff | 0xfe | 0xfd | 0xfc => {}
                     _ => {
                         inst.console_input(&[b]);
                         continue;
@@ -111,6 +116,9 @@ impl Input {
             self.len += 1;
             if self.pending[0] == 0xff && self.len == 2 {
                 inst.key_input(b);
+                self.len = 0;
+            } else if self.pending[0] == 0xfc && self.len == 5 {
+                inst.select_pad(u32::from_le_bytes(self.pending[1..5].try_into().unwrap()));
                 self.len = 0;
             } else if self.pending[0] == 0xfd && self.len == 5 {
                 inst.pointer_position(

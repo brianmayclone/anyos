@@ -804,7 +804,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
 
     match syscall_num {
         SYS_SBRK | SYS_MMAP | SYS_MUNMAP | SYS_MMAP64 | SYS_MMAP_PAGEABLE | SYS_MUNMAP64 | SYS_MAP_FRAMEBUFFER
-        | SYS_AVM_LAN | SYS_AVM_IOCTL | SYS_VM_SET_MEMORY | SYS_VCPU_RUN | SYS_VCPU_GET_REGS
+        | SYS_AVM_GAMEPAD | SYS_AVM_LAN | SYS_AVM_IOCTL | SYS_VM_SET_MEMORY | SYS_VCPU_RUN | SYS_VCPU_GET_REGS
         | SYS_VCPU_SET_REGS | SYS_VCPU_GET_SREGS | SYS_VCPU_SET_SREGS | SYS_VM_SET_CPUID
         | SYS_VM_GET_DIRTY_LOG | SYS_VCPU_GET_FPU | SYS_VCPU_SET_FPU | SYS_VCPU_TRANSLATE => {
             if !syscall_capability_allowed(syscall_num) {
@@ -870,6 +870,13 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     // them before the u32 truncation below so kernel addresses are preserved.
     #[cfg(target_arch = "x86_64")]
     match syscall_num {
+        SYS_AVM_GAMEPAD => {
+            let r = crate::drivers::usb::gamepad::syscall(
+                arg1_64 as u32, arg2_64 as u32, arg3_64, arg4_64,
+            );
+            handlers::deliver_pending_signal_default();
+            return r as u64;
+        }
         SYS_AVM_LAN => {
             let r = crate::net::avm::syscall(arg1_64 as u32, arg2_64 as u32, arg3_64, arg4_64);
             handlers::deliver_pending_signal_default();

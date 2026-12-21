@@ -750,6 +750,9 @@ pub struct Console {
     pub import: crate::import::Import,
     pub screen: ui::Canvas,
     pub key_menu: ui::View,
+    pub pad_anchor: ui::View,
+    pub pad_menu: ui::ContextMenu,
+    pub pad_choices: Vec<u32>,
     pub power_menu: ui::View,
     pub eject_menu: ui::View,
     pub ejectable: Option<usize>,
@@ -779,6 +782,11 @@ impl Console {
         let menu = ui::ContextMenu::new(&keys);
         menu.on_item_click(|e| app().guest_shortcut(e.index));
         key_menu.set_context_menu(&menu);
+        let pad_anchor = ui::View::new();
+        attach(&p, &pad_anchor, CONSOLE_W as i32 - 320, 0, 1, 1);
+        let pad_menu = ui::ContextMenu::new("");
+        pad_menu.on_item_click(|e| app().select_pad(e.index));
+        pad_anchor.set_context_menu(&pad_menu);
         let power_menu = ui::View::new();
         attach(&p, &power_menu, CONSOLE_W as i32 - 222, 0, 1, 1);
         let menu = ui::ContextMenu::new(t("Turn off virtual machine"));
@@ -825,6 +833,9 @@ impl Console {
             backdrop,
             screen,
             key_menu,
+            pad_anchor,
+            pad_menu,
+            pad_choices: Vec::new(),
             power_menu,
             eject_menu,
             ejectable: None,

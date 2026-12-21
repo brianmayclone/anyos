@@ -11,6 +11,7 @@ pub mod cdc_ecm;
 pub mod digitizer;
 pub mod ehci;
 pub mod hid;
+pub(crate) mod gamepad;
 pub mod hub;
 pub mod media;
 pub mod ohci;
@@ -333,6 +334,7 @@ pub fn remove_device(port: u8, controller: ControllerType) {
         let dev = devs.remove(pos);
         super::hotplug::publish(super::hotplug::UsbChange::from_device(&dev, false));
         drop(devs);
+        gamepad::disconnect(&dev);
         hid::disconnect(&dev);
         if controller == ControllerType::Ohci { ohci::disconnect(dev.address); }
         audio::disconnect(&dev);
@@ -367,6 +369,7 @@ pub extern "C" fn poll_thread() {
         let (classes, ports) = schedule.due(get_ticks());
         if classes {
             hid::poll_all();
+            gamepad::poll();
             cdc_acm::poll_all();
             crate::drivers::bluetooth::usb_transport::poll();
         }

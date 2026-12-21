@@ -503,6 +503,7 @@ impl App {
         match Session::spawn(task, vm) {
             Ok(session) => {
                 if task != Task::Probe {
+                    self.console.pad_choices.clear();
                     self.console.ejectable = if vm.is_some_and(Machine::can_eject_and_boot) {
                         index
                     } else {
@@ -564,6 +565,7 @@ impl App {
         self.fit_window(self.console.root, w, h);
         self.console.backdrop.set_size(w, h);
         self.console.key_menu.set_position(w as i32 - 200, 0);
+        self.console.pad_anchor.set_position(w as i32 - 320, 0);
         self.console.power_menu.set_position(w as i32 - 222, 0);
         self.console.screen.focus();
     }

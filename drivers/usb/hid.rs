@@ -167,7 +167,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
                 pointer = Some(layout);
                 HidType::Pointer
             } else {
-                return false;
+                return super::gamepad::probe(dev, iface, desc);
             }
         }
         _ => {

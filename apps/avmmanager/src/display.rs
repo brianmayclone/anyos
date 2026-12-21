@@ -1,6 +1,6 @@
 //! Single-producer display mapped for the lifetime of an avm child.
 //! Header words are sequence (zero = idle, odd = writing), width, height and
-//! reserved. The worker stores a tightly packed 32-bit image after the header.
+//! attached gamepad token (zero = none). The worker stores a tightly packed 32-bit image after the header.
 use crate::viewport::{Viewport, MAX_HEIGHT, MAX_WIDTH};
 use anyos_std::{ipc, Vec};
 use core::sync::atomic::{fence, AtomicU32, Ordering};
@@ -52,6 +52,9 @@ impl Display {
         })
     }
 
+    pub fn gamepad(&self) -> u32 {
+        unsafe { (&*(self.base.add(3) as *const AtomicU32)).load(Ordering::Acquire) }
+    }
     pub fn ready(&self) -> bool {
         self.last != 0
     }

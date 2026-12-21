@@ -9,6 +9,8 @@
 pub mod media;
 #[cfg(not(target_os = "linux"))]
 pub mod lan;
+#[cfg(not(target_os = "linux"))]
+pub mod gamepad;
 
 pub const AVM_SYSTEM_HANDLE: u64 = 0;
 pub const AVM_API_VERSION: u32 = 1;

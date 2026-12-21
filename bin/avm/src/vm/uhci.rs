@@ -1,6 +1,7 @@
 //! PIIX3 UHCI. Only USB guest physical addresses in regular RAM are
 //! accepted. A cyclic guest schedule never keeps the host in this loop.
 mod audio;
+mod gamepad;
 mod hid;
 mod rndis;
 use hid::Device;
@@ -24,6 +25,8 @@ pub(super) struct Controller {
     audio: bool,
     pub network: Option<rndis::Adapter>,
     speaker: audio::Speaker,
+    pad: Option<gamepad::Pad>,
+    pad_error: bool,
     devices: [Device; 2],
     last: u32,
     extended: bool,
@@ -45,6 +48,8 @@ impl Default for Controller {
             audio: false,
             network: None,
             speaker: audio::Speaker::default(),
+            pad: None,
+            pad_error: false,
             devices: [Device::new(true), Device::new(false)],
             last: 0,
             extended: false,
@@ -86,6 +91,31 @@ impl Controller {
             audio,
             network,
             ..Self::default()
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn select_pad(&mut self, token: u32) {
+        if self.audio || !self.peripheral {
+            return;
+        }
+        if token == 0 {
+            self.pad = None;
+            self.pad_error = false;
+            self.port[1] = 0x82;
+        } else if self.pad.is_none() {
+            self.pad = gamepad::Pad::open(token);
+            self.pad_error = self.pad.is_none();
+            if !self.pad_error {
+                self.port[1] = 0x83;
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn pad_token(&self) -> u32 {
+        if self.pad_error {
+            u32::MAX
+        } else {
+            self.pad.as_ref().map_or(0, gamepad::Pad::token)
         }
     }
     fn online(&self, index: usize) -> bool {
@@ -142,7 +172,13 @@ impl Controller {
                             if let Some(adapter) = self.network.as_mut() {
                                 adapter.reset();
                             }
-                            Self::with_ports(self.network.take(), self.audio)
+                            let mut reset = Self::with_ports(self.network.take(), self.audio);
+                            if let Some(mut pad) = self.pad.take() {
+                                pad.reset();
+                                reset.pad = Some(pad);
+                                reset.port[1] = 0x83;
+                            }
+                            reset
                         } else {
                             Self::default()
                         };
@@ -204,6 +240,9 @@ impl Controller {
                                     adapter.reset();
                                 }
                             } else {
+                                if let Some(pad) = self.pad.as_mut() {
+                                    pad.reset();
+                                }
                                 self.speaker = audio::Speaker::default();
                             }
                         } else {
@@ -221,6 +260,10 @@ impl Controller {
     pub fn tick(&mut self, now: u32, ram: &mut [u8]) {
         let elapsed = now.wrapping_sub(self.last);
         self.last = now;
+        #[cfg(not(target_os = "linux"))]
+        if self.pad.as_mut().is_some_and(|p| !p.poll(now)) {
+            self.select_pad(0);
+        }
         if self.cmd & 1 == 0 {
             return;
         }
@@ -287,6 +330,12 @@ impl Controller {
                         .filter(|a| self.port[0] & 0x1204 == 4 && a.addr == address)
                     {
                         result = adapter.transact(token as u8, ((token >> 15) & 15) as u8, data);
+                    } else if let Some(pad) = self
+                        .pad
+                        .as_mut()
+                        .filter(|p| self.port[1] & 0x1204 == 4 && p.addr == address)
+                    {
+                        result = pad.transact(token as u8, ((token >> 15) & 15) as u8, data);
                     } else if self.audio
                         && self.port[1] & 0x1204 == 4
                         && self.speaker.addr == address
