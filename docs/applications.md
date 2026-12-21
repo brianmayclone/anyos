@@ -100,9 +100,17 @@ corresponding LXE packages installed.
 | `Makefile` | Make, `g++` and `libc6-dev` | Compile and link a C++ program, then run its `run` target |
 | `package.json` | `nodejs` | Launch `index.js` with Node.js |
 
-For C#, a selected `.csproj` remained active after reopening a folder that
-also contained `Cargo.toml`. A full build with the Windows .NET SDK in WXE
-has yet to be verified.
+#### Choose a .NET target
+
+When a Windows workspace has multiple projects, open **Choose .NET target**
+in the toolbar. Select a solution to build the group or choose a specific
+`.csproj` to run. The list includes local subprojects referenced by
+`.sln` and `.slnx` files. For example, choose `src/Gui/Gui.csproj` to work
+on the desktop client instead of its test project.
+
+The editor restores that choice when you reopen the workspace. Project
+selection works without an SDK. Building and running a project with the
+Windows .NET SDK in WXE still needs verification.
 
 ---
 
