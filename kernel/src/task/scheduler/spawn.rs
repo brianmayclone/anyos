@@ -371,6 +371,7 @@ pub fn create_linux_clone_thread(
     clear_child_tid: u64,
     share_files: bool,
     share_fs: bool,
+    share_sighand: bool,
 ) -> u32 {
     let (
         pd,
@@ -400,7 +401,6 @@ pub fn create_linux_clone_thread(
         parent_mmap_next,
         parent_user_pages,
         parent_fd_table,
-        parent_signals,
         parent_args,
         parent_name,
         parent_fpu_data,
@@ -457,7 +457,6 @@ pub fn create_linux_clone_thread(
             thread.mmap_next,
             thread.user_pages,
             fd_table,
-            thread.signals.clone(),
             thread.args,
             thread.name,
             thread.fpu_state.data,
@@ -514,11 +513,6 @@ pub fn create_linux_clone_thread(
         let Some(files) = InheritedFiles::fork() else { return 0 };
         Some(files)
     };
-    let mut signals = parent_signals;
-    signals.clear_pending(u32::MAX);
-    // CLONE_VM threads must not share the parent's signal stack.
-    signals.altstack = (0, 0);
-    thread.signals = signals;
     thread.args = parent_args;
     thread.fpu_state.data = parent_fpu_data;
     thread.linux_fs_base = regs.fs_base;
@@ -545,7 +539,18 @@ pub fn create_linux_clone_thread(
                 thread.linux_job = parent.linux_job;
                 thread.linux_subreaper = parent.linux_subreaper;
                 thread.fd_table = copied.map_or(parent_fd_table, InheritedFiles::into_shared);
-                Some(sched.add_thread_blocked(thread))
+                // Snapshot actions under the publication lock so a concurrent
+                // rt_sigaction cannot miss a new CLONE_SIGHAND peer.
+                thread.signals = parent.signals.clone();
+                thread.signals.clear_pending(u32::MAX);
+                thread.signals.altstack = (0, 0);
+                let tid = sched.add_thread_blocked(thread);
+                if !share_sighand {
+                    if let Some(child) = sched.thread_by_tid_mut(tid) {
+                        child.signals.disposition_group = tid;
+                    }
+                }
+                Some(tid)
             } else {
                 None
             }

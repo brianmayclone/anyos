@@ -465,9 +465,23 @@ pub fn current_signal_set_action(
     if let Some(sched) = guard.as_mut() {
         let cpu = get_cpu_id();
         if let Some(idx) = sched.current_idx(cpu) {
-            return sched.threads[idx]
-                .signals
-                .set_action(sig, handler, flags, restorer, mask);
+            let current = &sched.threads[idx];
+            let pd = current.page_directory;
+            let group = current.signals.disposition_group;
+            let old = current.signals.get_action(sig);
+            if current.abi.is_linux() && pd.is_some() {
+                // NPTL installs its cancellation disposition lazily, after
+                // another thread may already have entered a blocking syscall.
+                for peer in &mut sched.threads {
+                    if peer.page_directory == pd && peer.abi.is_linux()
+                        && peer.signals.disposition_group == group
+                    {
+                        peer.signals.set_action(sig, handler, flags, restorer, mask);
+                    }
+                }
+                return old;
+            }
+            return sched.threads[idx].signals.set_action(sig, handler, flags, restorer, mask);
         }
     }
     (crate::ipc::signal::SIG_DFL, 0, 0, 0)

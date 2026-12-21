@@ -1,6 +1,7 @@
 //! POSIX-style process signals with bitmask-based pending/blocked tracking.
 //!
-//! Supports up to 32 signal numbers (1-31, signal 0 is reserved for error checking).
+//! Native signals use bits 1..=31. Linux signal 32 occupies the otherwise
+//! unused bit zero. This adds the NPTL cancellation slot, not a queued RT range.
 //! Each thread has a [`SignalState`] with pending/blocked bitmasks and a handler table.
 //!
 //! Handler types:
@@ -61,6 +62,9 @@ impl SignalInfo {
 /// Handler values: 0 = SIG_DFL, 1 = SIG_IGN, >1 = user-space function address.
 #[derive(Clone)]
 pub struct SignalState {
+    /// Threads with CLONE_SIGHAND share actions inside one address space.
+    /// A clone with private dispositions starts its own group.
+    pub disposition_group: u32,
     /// Bitmask of signals that have been sent but not yet delivered.
     pending: u32,
     // Linux SI_TKILL coalesces independently from process signals.
@@ -74,8 +78,8 @@ pub struct SignalState {
     pub blocked: u32,
     /// Mask to restore on return from an interrupted Linux masked wait.
     pub wait_restore_mask: Option<u32>,
-    /// Linux permits installing dispositions for 1..=64. Only the classic
-    /// signals participate in the native 32-bit pending/delivery mask.
+    /// Linux permits installing dispositions for 1..=64. Delivery
+    /// currently covers 1..=32 for Linux and 1..=31 for native callers.
     /// Handler address for each signal (0=SIG_DFL, 1=SIG_IGN, else user addr).
     pub handlers: [u64; 65],
     /// Per-signal action flags, as passed by Linux rt_sigaction.
@@ -95,6 +99,7 @@ impl SignalState {
     /// Create a new signal state with default handlers and nothing pending/blocked.
     pub const fn new() -> Self {
         SignalState {
+            disposition_group: 0,
             pending: 0,
             private_pending: 0,
             private_infos: [SignalInfo::empty(); 32],
@@ -130,24 +135,25 @@ impl SignalState {
     }
 
     pub fn enqueue(&mut self, sig: u32, info: SignalInfo, linux: bool) {
-        if !(1..32).contains(&sig) {
+        if !(1..32).contains(&sig) && !(linux && sig == 32) {
             return;
         }
-        let bit = 1 << sig;
+        let slot = (sig % 32) as usize;
+        let bit = 1 << slot;
         let (pending, infos) = if linux && info.code == -6 {
             (&mut self.private_pending, &mut self.private_infos)
         } else {
             (&mut self.pending, &mut self.infos)
         };
         if *pending & bit == 0 {
-            let seq = &mut self.arrivals[sig as usize];
+            let seq = &mut self.arrivals[slot];
             *seq = seq.wrapping_add(1);
         } else if linux {
             // Preserve the first sender and status within this queue.
             return;
         }
         *pending |= bit;
-        infos[sig as usize] = info;
+        infos[slot] = info;
     }
 
     /// Linux checks the private queue first, then the process queue.
@@ -158,12 +164,15 @@ impl SignalState {
         } else {
             (&mut self.pending, &self.infos)
         };
-        let sig = (*pending & mask).trailing_zeros();
-        if sig == 32 {
+        let eligible = *pending & mask;
+        if eligible == 0 {
             return None;
         }
-        *pending &= !(1 << sig);
-        Some((sig, infos[sig as usize]))
+        // Select in Linux numbering so signal 32 follows all classic signals.
+        let sig = eligible.rotate_right(1).trailing_zeros() + 1;
+        let slot = (sig % 32) as usize;
+        *pending &= !(1 << slot);
+        Some((sig, infos[slot]))
     }
 
     pub fn dequeue(&mut self) -> Option<u32> {
@@ -183,7 +192,7 @@ impl SignalState {
     pub fn interrupts_io(&self) -> bool {
         let mut pending = self.pending() & (!self.blocked | (1 << SIGKILL) | (1 << SIGSTOP));
         while pending != 0 {
-            let sig = pending.trailing_zeros();
+            let sig = (pending.trailing_zeros().wrapping_sub(1) & 31) + 1;
             pending &= pending - 1;
             match self.get_handler(sig) {
                 SIG_IGN => continue,
@@ -301,6 +310,7 @@ impl SignalState {
                 | SIGPIPE
                 | SIGALRM
                 | SIGTERM
+                | 32
         )
     }
 

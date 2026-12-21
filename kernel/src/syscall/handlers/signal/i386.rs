@@ -227,7 +227,7 @@ fn install(
     }
     let mut next = active | mask as u32;
     if flags & LINUX_SA_NODEFER == 0 {
-        next |= 1 << sig;
+        next |= 1u32.rotate_left(sig);
     }
     scheduler::current_signal_set_blocked(next);
     frame.rsp = base;
@@ -263,7 +263,7 @@ pub(crate) fn linux_sigreturn32(frame: &mut InterruptFrame, rt: bool) -> u64 {
         return fault;
     }
     let mask = if rt { get(&buf, RT_MASK) } else { word(20) };
-    let blocked = ((mask as u32) << 1) & !((1 << SIGKILL) | (1 << SIGSTOP));
+    let blocked = (mask as u32).rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
     scheduler::current_signal_set_blocked(blocked);
     frame.rdi = word(4);
     frame.rsi = word(5);

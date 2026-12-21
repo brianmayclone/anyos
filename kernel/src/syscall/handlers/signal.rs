@@ -161,13 +161,7 @@ const LINUX_UC_SIGCONTEXT_SS: u64 = 0x2;
 const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x4;
 
 fn linux_mask_from_internal(mask: u32) -> u64 {
-    let mut linux = 0u64;
-    for sig in 1..32u32 {
-        if (mask & (1u32 << sig)) != 0 {
-            linux |= 1u64 << (sig - 1);
-        }
-    }
-    linux
+    mask.rotate_right(1) as u64
 }
 
 unsafe fn write_siginfo(base: u64, sig: u32, info: crate::ipc::signal::SignalInfo) {
@@ -485,7 +479,7 @@ fn install_linux_signal(
     }
     let mut new_blocked = active_mask | (mask as u32);
     if (flags & LINUX_SA_NODEFER) == 0 {
-        new_blocked |= 1u32 << sig;
+        new_blocked |= 1u32.rotate_left(sig);
     }
     crate::task::scheduler::current_signal_set_blocked(new_blocked);
 
@@ -549,7 +543,7 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
     }
     let mask = unsafe { *((uc + LINUX_UCONTEXT_SIGMASK_OFFSET) as *const u64) };
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
-    let old_blocked = ((mask as u32) << 1) & !((1 << SIGKILL) | (1 << SIGSTOP));
+    let old_blocked = (mask as u32).rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
     crate::task::scheduler::current_signal_set_blocked(old_blocked);
 
     regs.r8 = get(0);

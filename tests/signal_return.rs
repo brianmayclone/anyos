@@ -19,7 +19,44 @@ mod ipc {
 }
 mod task {
     pub mod thread {
-        pub(crate) use crate::{Thread, ThreadState};
+        pub(crate) use crate::{Thread, ThreadState, WorkerStart};
+    }
+}
+mod memory {
+    pub mod address {
+        pub type PhysAddr = u64;
+    }
+}
+#[derive(Default, PartialEq)]
+enum WorkerStart {
+    #[default]
+    Normal,
+    Preparing,
+}
+
+#[derive(Default)]
+struct Abi(bool);
+impl Abi {
+    fn is_linux(&self) -> bool {
+        self.0
+    }
+}
+struct Namespace;
+impl Namespace {
+    fn contains(&self, _: Option<&Self>) -> bool {
+        unreachable!()
+    }
+}
+#[derive(Default)]
+struct Identity {
+    pids: Option<Box<Namespace>>,
+}
+impl Identity {
+    fn is_init(&self, _: u32) -> bool {
+        false
+    }
+    fn display(&self, _: bool, id: u16) -> u16 {
+        id
     }
 }
 mod arch {
@@ -92,6 +129,15 @@ impl Default for SignalState {
 }
 #[derive(Default)]
 struct Thread {
+    worker_start: WorkerStart,
+    abi: Abi,
+    linux_identity: Identity,
+    linux_subreaper: bool,
+    linux_real_uid: u16,
+    linux_pdeathsig: u8,
+    page_directory: Option<u64>,
+    pd_shared: bool,
+    exit_code: Option<u32>,
     tid: u32,
     signals: SignalState,
     pty_id: u32,
@@ -104,6 +150,11 @@ struct Thread {
     parent_tid: u32,
     wake_at_tick: Option<u32>,
     exit_waiter_tid: Option<u32>,
+}
+impl Thread {
+    fn retirement_requested(&self) -> bool {
+        self.linux_retire_requested
+    }
 }
 struct Cpu {
     current_tid: Option<u32>,
@@ -120,6 +171,20 @@ struct Scheduler {
     per_cpu: Vec<Cpu>,
 }
 impl Scheduler {
+    fn find_idx(&self, id: u32) -> Option<usize> {
+        self.threads.iter().position(|t| t.tid == id)
+    }
+    fn thread_by_tid(&self, id: u32) -> Option<&Thread> {
+        self.threads.get(self.find_idx(id)?)
+    }
+    fn thread_by_tid_mut(&mut self, id: u32) -> Option<&mut Thread> {
+        let i = self.find_idx(id)?;
+        self.threads.get_mut(i)
+    }
+    fn linux_adopter(&self, _: usize) -> Option<u32> {
+        unreachable!()
+    }
+
     fn current_idx(&self, cpu: usize) -> Option<usize> {
         let current = self.per_cpu[cpu].current_tid?;
         self.threads.iter().position(|t| t.tid == current)
@@ -130,8 +195,9 @@ impl Scheduler {
     fn adopt_affinity_if_movable(&mut self, _: usize, _: usize) {
         unreachable!()
     }
-    fn wake_thread_inner(&mut self, tid: u32) {
+    fn wake_thread_inner(&mut self, tid: u32) -> Option<usize> {
         assert_eq!(WOKEN.replace(Some(tid)), None);
+        None
     }
     fn remove_from_all_queues(&mut self, _: u32) {
         unreachable!()
@@ -140,7 +206,11 @@ impl Scheduler {
 fn schedule() {
     unreachable!()
 }
-fn note_sleeper_deadline(tick: u32) {
+fn linux_exit_info(_: u32) -> (i32, u32) {
+    unreachable!()
+}
+fn arm_sleeper(thread: &mut Thread, tick: u32) {
+    thread.wake_at_tick = Some(tick);
     DEADLINE.set(Some(tick));
 }
 struct Lock(Mutex<Option<Scheduler>>);
@@ -283,6 +353,31 @@ fn invalidate_across_cpus_and_abis() {
         assert_eq!(sleeper.wake_at_tick, Some(112));
     }
 
+    // A disposition installed after clone is visible only to CLONE_SIGHAND
+    // peers in the same address space. The caller's mask stays private.
+    {
+        let mut guard = SCHEDULER.lock();
+        let threads = &mut guard.as_mut().unwrap().threads;
+        for (i, pd) in [(63, 1), (62, 1), (61, 1), (60, 2)] {
+            threads[i].abi = Abi(true);
+            threads[i].page_directory = Some(pd);
+        }
+        threads[61].signals.disposition_group = tid(61);
+    }
+    let mask = current_signal_set_blocked(1);
+    current_signal_set_action(32, 123, 456, 789, 0);
+    for (cpu, action) in [
+        (62, (123, 456, 789, 0)),
+        (61, (0, 0, 0, 0)),
+        (60, (0, 0, 0, 0)),
+    ] {
+        CPU.set(cpu);
+        assert_eq!(current_signal_action(32), action);
+        assert_eq!(current_signal_get_blocked(), 0);
+    }
+    CPU.set(63);
+    current_signal_set_blocked(mask);
+
     // An empty signal queue must not mask a group exit from interruptible
     // waits, and a late stop must not strand the retiring continuation.
     SCHEDULER.lock().as_mut().unwrap().threads[63].linux_retire_requested = true;
@@ -290,4 +385,30 @@ fn invalidate_across_cpus_and_abis() {
     assert!(!is_thread_stopped(tid(63)));
     assert!(current_has_pending_signal());
     assert!(current_signal_interrupts_io());
+}
+
+#[test]
+fn linux_cancellation_does_not_alias_zero_or_jump_the_queue() {
+    let mut state = SignalState::new();
+    let info = SignalInfo {
+        code: -6,
+        pid: 7,
+        uid: 8,
+        status: 0,
+    };
+    state.send(32);
+    state.enqueue(0, info, true);
+    state.enqueue(33, info, true);
+    assert_eq!(state.pending(), 0);
+    state.enqueue(32, info, true);
+    state.enqueue(SIGUSR1, info, true);
+    assert_eq!(state.dequeue(), Some(SIGUSR1));
+    state.blocked = 1;
+    assert!(!state.interrupts_io());
+    assert_eq!(state.dequeue(), None);
+    state.blocked = 0;
+    assert!(state.interrupts_io());
+    assert_eq!(state.dequeue(), Some(32));
+    assert_eq!(state.get_info(32).pid, 7);
+    assert_eq!(state.dequeue(), None);
 }

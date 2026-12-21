@@ -345,6 +345,7 @@ pub(super) fn linux_clone(
             clear_child_tidptr,
             flags & CLONE_FILES != 0,
             flags & CLONE_FS != 0,
+            flags & CLONE_SIGHAND != 0,
         );
         if child_tid == 0 {
             return fork_failure();
@@ -1273,24 +1274,12 @@ pub(super) fn linux_getrandom(buf_ptr: u64, len: u64) -> u64 {
 #[inline]
 pub(super) fn linux_signal_mask(mask: u64) -> u32 {
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
-    let mut internal = 0u32;
-    for sig in 1..32u32 {
-        if (mask & (1u64 << (sig - 1))) != 0 {
-            internal |= 1u32 << sig;
-        }
-    }
-    internal & !((1u32 << SIGKILL) | (1u32 << SIGSTOP))
+    (mask as u32).rotate_left(1) & !((1u32 << SIGKILL) | (1u32 << SIGSTOP))
 }
 
 #[inline]
 fn internal_signal_mask(mask: u32) -> u64 {
-    let mut linux = 0u64;
-    for sig in 1..32u32 {
-        if (mask & (1u32 << sig)) != 0 {
-            linux |= 1u64 << (sig - 1);
-        }
-    }
-    linux
+    mask.rotate_right(1) as u64
 }
 
 fn signal_word(bytes: &[u8], width: usize) -> u64 {

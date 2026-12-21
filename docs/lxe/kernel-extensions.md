@@ -59,6 +59,16 @@ including the guard page and canary. Process startup keeps the standard
 [worker test](../../tests/compat/linux_workers.c) holds 320 pthreads open
 at once, wakes them with a futex and checks every join result.
 
+Threads created with `CLONE_SIGHAND` see changes to signal handlers made
+after the thread starts. Each thread keeps its own blocked and pending
+sets. On Linux, glibc uses signal 32 to cancel a thread in a blocking
+operation such as `pselect`. The [cancellation test](../../tests/compat/lxe_cancel.py)
+checks that the cleanup handler runs once, `pthread_join` reports
+`PTHREAD_CANCELED` and the Debian `libusbmuxd6` device monitor can stop.
+
+LXE currently coalesces repeated pending instances of signal 32 in each
+queue. Delivery of signals 33 through 64 remains unsupported.
+
 `waitid` accepts `P_PID` or `P_ALL` with `WEXITED`. A monitoring thread
 can inspect a sibling thread's child with `WNOWAIT` and leave the status
 for a later `waitpid` or `waitid`. With `WNOHANG`, a live child yields
