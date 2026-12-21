@@ -84,7 +84,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO };
+enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -157,7 +157,21 @@ static int run_guest(int shared, enum probe op) {
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
     unsigned char *low = NULL;
-    if (op == MMIO) {
+    if (op == TSC) {
+        struct kvm_msrs *batch = calloc(1, sizeof(*batch) + sizeof(struct kvm_msr_entry));
+        CHECK(batch);
+        batch->nmsrs = 1;
+        batch->entries[0].index = 0x10;
+        batch->entries[0].data = 0x4000000000000000ULL;
+        CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+        batch->entries[0].data = 0;
+        CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
+        CHECK(batch->entries[0].data >> 56 == 0x40);
+        free(batch);
+        // mov cx,0x10; rdmsr; mov ebx,edx; rdtsc; hlt
+        unsigned char query[] = {0x66, 0xb9, 0x10, 0, 0, 0, 0x0f, 0x32, 0x66, 0x89, 0xd3, 0x0f, 0x31, 0xf4};
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    } else if (op == MMIO) {
         // mov ax,[0x3000]; mov [0x3002],ax; hlt
         unsigned char query[] = {0xa1, 0, 0x30, 0xa3, 2, 0x30, 0xf4};
         memcpy(ram + bytes - 16, query, sizeof(query));
@@ -290,6 +304,9 @@ static int run_guest(int shared, enum probe op) {
         CHECK(low[63] == 0 && low[64] == 1 && low[363] == 44 && low[364] == 0);
         CHECK(munmap(low, 4096) == 0);
         puts("LXE_KVM_STRING_IO_OK");
+    } else if (op == TSC) {
+        CHECK(regs.rbx >> 24 == 0x40 && regs.rdx >> 24 == 0x40 && regs.rip == 0xfffe);
+        puts("LXE_KVM_TSC_OK");
     } else if (op == MMIO) {
         CHECK(regs.rax == 42 && regs.rip == 0xfff7);
         puts("LXE_KVM_MMIO_OK");
@@ -309,5 +326,6 @@ int main(void) {
     CHECK(run_guest(1, PIO) == 0);
     CHECK(run_guest(1, STRING_IO) == 0);
     CHECK(run_guest(1, MMIO) == 0);
+    CHECK(run_guest(1, TSC) == 0);
     puts("LXE_KVM_RUN_OK");
 }

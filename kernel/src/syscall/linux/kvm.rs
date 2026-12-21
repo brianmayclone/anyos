@@ -393,6 +393,7 @@ fn set_memory(id: u32, ptr: u64) -> u64 {
     if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3)) {
         0
     } else {
+        crate::serial_verbose_println!("lxe kvm: rejected slot={} gpa={:#x} size={:#x}",val(0),val(1),val(2));
         linux_err(EINVAL)
     }
 }
@@ -446,7 +447,7 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
     }
     let result = match virt::virt_type() {
         virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
-        virt::VirtType::Svm => virt::svm::vcpu_run(id, cpu),
+        virt::VirtType::Svm => virt::svm::kvm_run(id, cpu),
         virt::VirtType::None => return linux_err(ENODEV),
     };
     let Some(exit) = result else {

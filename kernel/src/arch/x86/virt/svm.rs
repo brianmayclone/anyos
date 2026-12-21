@@ -23,6 +23,7 @@ pub use state::{
 
 // ── MSR addresses ────────────────────────────────────────────────────────
 
+const MSR_TSC: u32 = 0x10;
 const MSR_PAT: u32 = 0x277;
 fn valid_pat(value: u64) -> bool {
     value.to_le_bytes().iter().all(|v| matches!(*v, 0 | 1 | 4..=7))
@@ -35,7 +36,7 @@ const EFER_SVME: u64 = 1 << 12;
 // These are guest VMCB fields. Never pass a user supplied index to RDMSR
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
-    0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
+    MSR_TSC, 0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
     0xc000_0100, 0xc000_0101, 0xc000_0102,
 ];
 
@@ -65,6 +66,14 @@ pub(crate) fn access_guest_msr(
     let vcpu = find_vm_mut(&mut vms, vm)?.vcpus[vcpu_index(cpu)?].as_mut()?;
     if vcpu.running { return None; }
     let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    if index == MSR_TSC {
+        // SVM applies this per-vCPU offset to RDTSC in hardware.
+        let now = crate::arch::x86::pit::rdtsc();
+        if let Some(tsc) = value {
+            vmcb.control.tsc_offset = tsc.wrapping_sub(now);
+        }
+        return Some(now.wrapping_add(vmcb.control.tsc_offset));
+    }
     let slot = guest_msr(&mut vmcb.state, index)?;
     if let Some(val) = value {
         if index == MSR_PAT && !valid_pat(val) { return None; }
@@ -706,6 +715,14 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
 /// Run a vCPU via VMRUN. Returns exit info.
 pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
+    run_inner(vm_id, vcpu_id, false)
+}
+
+pub(crate) fn kvm_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
+    run_inner(vm_id, vcpu_id, true)
+}
+
+fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm_id)?;
     let idx = vcpu_index(vcpu_id)?;
@@ -817,7 +834,10 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         if exit_code == VMEXIT_MSR {
             let state = &mut vmcb.state;
             let input = state.rax;
-            let msr = if vcpu.guest_gprs.rcx as u32 == 0x1b {
+            let tsc = vcpu.guest_gprs.rcx as u32 == MSR_TSC && kvm;
+            let msr = if tsc {
+                Some(&mut vmcb.control.tsc_offset)
+            } else if vcpu.guest_gprs.rcx as u32 == 0x1b {
                 vcpu.kvm_apic_base.as_mut()
             } else {
                 guest_msr(state, vcpu.guest_gprs.rcx as u32)
@@ -825,7 +845,13 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
             if let Some(msr) = msr {
                 let efer = vcpu.guest_gprs.rcx as u32 == MSR_EFER;
                 if exit_info1 == 0 {
-                    let val = if efer { svm_efer_to_avm(*msr) } else { *msr };
+                    let val = if tsc {
+                        crate::arch::x86::pit::rdtsc().wrapping_add(*msr)
+                    } else if efer {
+                        svm_efer_to_avm(*msr)
+                    } else {
+                        *msr
+                    };
                     vcpu.guest_gprs.rax = val as u32 as u64;
                     state.rax = vcpu.guest_gprs.rax;
                     vcpu.guest_gprs.rdx = val >> 32;
@@ -840,7 +866,9 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                             ..Default::default()
                         });
                     }
-                    *msr = if efer {
+                    *msr = if tsc {
+                        val.wrapping_sub(crate::arch::x86::pit::rdtsc())
+                    } else if efer {
                         avm_efer_to_svm((val & 0x901) | (*msr & 0x400))
                     } else {
                         val
