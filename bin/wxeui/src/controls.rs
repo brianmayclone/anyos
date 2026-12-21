@@ -588,7 +588,7 @@ impl Controls {
             self.next_child = (hwnd - self.control_base + 1) % CONTROL_LIMIT;
             let mut edit = None;
             let modified = Rc::new(Cell::new(false));
-            let read_only = kind == EDIT && (a >> 16) & 0x800 != 0;
+            let read_only = matches!(kind, EDIT | RICHEDIT) && (a >> 16) & 0x800 != 0;
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
             let aligned_edit = read_only && (a >> 16) & 0x84 == 4 && matches!((a >> 16) & 3, 1 | 2);
             let button_type = (a >> 16) & 15;
@@ -626,6 +626,10 @@ impl Controls {
                     if aligned_edit {
                         area.set_state(button_type & 3);
                         area.set_color(0);
+                    } else if (a >> 16) & 0x87 == 4 {
+                        // Left-aligned ES_MULTILINE without ES_AUTOHSCROLL.
+                        // Visual wrapping must not add bytes to EM_GETSEL.
+                        area.set_state(3);
                     }
                     area.set_text(text);
                     let dirty = modified.clone();

@@ -45,9 +45,16 @@ impl TextArea {
     }
 
     fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        let width = self
-            .aligned()
-            .then(|| crate::theme::scale(self.text_base.base.w));
+        let base = &self.text_base.base;
+        let width = if self.aligned() {
+            Some(crate::theme::scale(base.w))
+        } else if base.state == 3 {
+            // Left-aligned soft wrap keeps the text box padding and leaves
+            // room for the scrollbar. Selection offsets refer to original bytes.
+            Some(crate::theme::scale(base.w).saturating_sub(2 * crate::theme::scale(8)))
+        } else {
+            None
+        };
         let size = crate::draw::scale_font(self.font_size());
         layout::rows(&self.text_base.text, width, move |s| {
             crate::draw::text_width_n_at(s, s.len(), size)
