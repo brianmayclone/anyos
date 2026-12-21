@@ -132,6 +132,9 @@ static void key_probe(H expected) {
         if (message[0] != expected) ExitProcess(29);
         if (message[1] == 0x100 && message[2] == vk) {
             if (!key_is_down(vk, 1)) ExitProcess(34);
+#ifdef TEST_CTRL
+            if (!key_is_down(0x11, 1)) ExitProcess(97);
+#endif
             seen |= 1;
             if (!TranslateMessage(message)) ExitProcess(30);
         }
@@ -462,7 +465,15 @@ void mainCRTStartup(void) {
     if (!atom || !root)
         ExitProcess(1);
 #if defined(TEST_COMMA) || defined(TEST_CTRL)
+#ifdef TEST_CTRL
+    // A newer hidden top-level window must not override the focused queue.
+    H helper = CreateWindowExW(0, atom, L"Helper", 0x80000000, 0, 0, 16, 16, 0, 0, module, 0);
+    if (!helper) ExitProcess(96);
+#endif
     key_probe(root);
+#ifdef TEST_CTRL
+    DestroyWindow(helper);
+#endif
     DestroyWindow(root);
     ExitProcess(0);
 #endif
