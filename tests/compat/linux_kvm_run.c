@@ -110,7 +110,32 @@ static int run_guest(int shared, enum probe op) {
         .slot = 0, .guest_phys_addr = 0x100000000ULL - bytes,
         .memory_size = bytes, .userspace_addr = (unsigned long)ram,
     };
-    CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &slot) == 0);
+    if (!shared) {
+        // Keep a child alive over registration. Parent and child must own
+        // distinct writable frames before AVM can write the guest's data.
+        int pipefd[2];
+        CHECK(pipe(pipefd) == 0);
+        ram[0] = 17;
+        pid_t child = fork();
+        CHECK(child >= 0);
+        if (!child) {
+            unsigned char b;
+            close(pipefd[1]);
+            int ok = read(pipefd[0], &b, 1) == 1 && ram[0] == 17;
+            _exit(ok ? 0 : 1);
+        }
+        close(pipefd[0]);
+        int rc = ioctl(vm, KVM_SET_USER_MEMORY_REGION, &slot);
+        ram[0] = 77;
+        CHECK(write(pipefd[1], "x", 1) == 1);
+        close(pipefd[1]);
+        int status;
+        CHECK(waitpid(child, &status, 0) == child && status == 0);
+        CHECK(rc == 0);
+        puts("LXE_KVM_PRE_FORK_OK");
+    } else {
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &slot) == 0);
+    }
     struct kvm_userspace_memory_region overlap = slot;
     overlap.slot = 1;
     CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &overlap) == -1);

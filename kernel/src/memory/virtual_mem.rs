@@ -1630,7 +1630,18 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         }
         let saved = lock_page_table_mutation();
         let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
-        let (pte, leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
+        let (mut pte, mut leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
+        // A fork before KVM registration leaves even writable anonymous RAM
+        // read-only until its first write. Resolve that write under the same
+        // VMA and PTE locks as the pin, before granting guest write access.
+        // Old references are retired by the normal deferred CoW shootdown.
+        if !m.shared && leaf.is_some()
+            && pte & (PTE_COW | PTE_COW_READONLY | PTE_BORROWED | PTE_FILE_COW | PTE_SHARED)
+                == PTE_COW
+            && handle_cow_fault_locked(virt, true).is_some()
+        {
+            (pte, leaf) = lookup_pte(virt, PAGE_USER | PAGE_WRITABLE);
+        }
         let frame = PhysAddr::new(pte & ADDR_MASK);
         let forbidden = PTE_BORROWED | PTE_COW | PTE_SHARED_READONLY | PTE_FILE_COW;
         if let Some(slot) = leaf {
