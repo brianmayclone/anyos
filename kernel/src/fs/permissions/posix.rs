@@ -43,6 +43,24 @@ pub(crate) fn decode(mode: u16) -> Option<u16> {
     Some(bits)
 }
 
+/// Project native RMDC classes into the mode seen by Linux stat and
+/// access. Native read permits directory lookup. Directory writes need
+/// create permission. A regular file needs explicit POSIX metadata for
+/// execute, never a native read or delete bit.
+pub(crate) fn native_bits(mode: u16, directory: bool) -> u16 {
+    let mut bits = 0;
+    for i in 0..3 {
+        let class = (mode >> (4 * i)) & 0xf;
+        let rwx = if directory {
+            ((class & 1) * 5) | ((class & 8) >> 2)
+        } else {
+            ((class & 1) << 2) | (class & 2)
+        };
+        bits |= rwx << (3 * i);
+    }
+    bits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +91,24 @@ mod tests {
                     assert_eq!(native & 4, 0);
                     assert_eq!(native & 8 != 0, directory && rwx & 3 == 3);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn native_permissions_stay_in_their_class() {
+        assert_eq!(native_bits(0xf11, true), 0o755);
+        assert_eq!(native_bits(0xf11, false), 0o644);
+        for mode in 0..=0xfff {
+            let file = native_bits(mode, false);
+            let dir = native_bits(mode, true);
+            assert_eq!(file & 0o111, 0);
+            for i in 0..3 {
+                let class = (mode >> (4 * i)) & 15;
+                assert_eq!((file >> (3 * i)) & 4 != 0, class & 1 != 0);
+                assert_eq!((file >> (3 * i)) & 2 != 0, class & 2 != 0);
+                assert_eq!((dir >> (3 * i)) & 5, if class & 1 != 0 { 5 } else { 0 });
+                assert_eq!((dir >> (3 * i)) & 2 != 0, class & 8 != 0);
             }
         }
     }

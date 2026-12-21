@@ -347,7 +347,10 @@ pub(super) fn linux_visible_mode(anyos_type: u32, mode: u32) -> u32 {
             _ => 0o644,
         };
     }
-    mode & 0o777
+    if anyos_type == 3 {
+        return 0o777;
+    }
+    posix::native_bits(mode as u16, anyos_type == 1) as u32
 }
 
 pub(super) fn linux_fsync(fd: u32) -> u64 {
