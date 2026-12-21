@@ -2,6 +2,7 @@
 #![no_main]
 
 mod helpers;
+mod tools;
 mod progress;
 mod script;
 mod state;
@@ -547,11 +548,19 @@ fn install_menu(id: u32) {
             .separator()
             .item(2, t("Quit"), 0)
             .end_menu()
+            .menu(t("Tools"))
+            .item(5, t("System overview"), 0)
+            .item(4, t("Device Manager"), 0)
+            .item(6, t("Drives and partitions"), 0)
+            .separator()
+            .item(3, t("Startup log"), 0)
+            .end_menu()
             .build(),
     );
     menu.on_item(|e| match e.item_id {
         1 => app().show_log(),
         2 => quit(),
+        3..=6 => tools::show(e.item_id),
         _ => {}
     });
 }

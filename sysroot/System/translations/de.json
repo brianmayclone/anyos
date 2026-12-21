@@ -1,4 +1,13 @@
 {
+  "Tools": "Werkzeuge",
+  "Device Manager": "Gerätemanager",
+  "Startup log": "Startprotokoll",
+  "System overview": "Systemübersicht",
+  "Drives and partitions": "Laufwerke und Partitionen",
+  "Installation media": "Installationsmedium",
+  "No data available.": "Keine Daten verfügbar.",
+  "logical processors": "logische Prozessoren",
+  "Could not start Device Manager.": "Der Gerätemanager konnte nicht gestartet werden.",
   "Estimating time remaining…": "Restzeit wird geschätzt…",
   "About {} min remaining": "Noch etwa {} Min.",
   "About {} sec remaining": "Noch etwa {} Sek.",

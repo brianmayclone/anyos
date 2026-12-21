@@ -159,6 +159,8 @@ pub struct InstallerApp {
     pub estimate: crate::progress::Estimate,
     pub timer_id: u32,
     pub license_accepted: bool,
+    pub device_pid: Option<u32>,
+    pub startup_log: String,
     pub log_text: String,
     pub log_win: Option<ui::Window>,
     pub log_textarea: Option<ui::TextArea>,

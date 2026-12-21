@@ -647,6 +647,8 @@ pub fn build() -> InstallerApp {
         estimate: Default::default(),
         timer_id: 0,
         license_accepted: false,
+        device_pid: None,
+        startup_log: crate::tools::startup(),
         log_text: String::new(),
         log_win: None,
         log_textarea: None,

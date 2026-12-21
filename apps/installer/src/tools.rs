@@ -1,0 +1,130 @@
+//! Installer diagnostics. Never probe a volume by mounting it here.
+use crate::{app, helpers};
+use anyos_std::{format, i18n::t, net, process, sys, String};
+use core::fmt::Write;
+use libanyui_client as ui;
+use ui::Widget;
+
+pub fn startup() -> String {
+    // Capture once before installation traffic displaces early kernel messages.
+    let mut bytes = anyos_std::vec![0; 32 * 1024];
+    let n = sys::dmesg(&mut bytes) as usize;
+    let Some(log) = bytes.get(..n) else {
+        return String::new();
+    };
+    String::from_utf8_lossy(log)
+        .replace('\r', "")
+        .replace('\0', "")
+}
+
+fn system() -> String {
+    let mode = if helpers::is_uefi_boot() {
+        "UEFI"
+    } else {
+        "BIOS"
+    };
+    let mut report = format!(
+        "anyOS {}   ·   {}\n{} {}\n",
+        env!("ANYOS_VERSION"),
+        mode,
+        sys::cpu_count(),
+        t("logical processors")
+    );
+    let mut memory = [0; 28];
+    if sys::sysinfo(0, &mut memory) == 0 {
+        let pages = u32::from_le_bytes(memory[..4].try_into().unwrap());
+        let _ = writeln!(report, "{} MiB RAM", pages / 256);
+    }
+    if let Some(percent) = sys::power_sources().and_then(|p| p.percent) {
+        let _ = writeln!(report, "{}   {}%", t("Battery"), percent);
+    }
+    let mut reason = [0; 192];
+    for gpu in (0..32).map_while(libgpu::adapters::get) {
+        let name = core::str::from_utf8(&gpu.driver)
+            .unwrap_or("")
+            .trim_end_matches('\0');
+        let _ = writeln!(
+            report,
+            "\nGPU   {:04X}:{:04X}   {}",
+            gpu.vendor, gpu.device, name
+        );
+    }
+    if let Some(why) = libgpu::adapters::intel_fallback(&mut reason) {
+        let _ = writeln!(report, "Intel 2D   {}", why);
+    }
+    if let Some(why) = net::wifi_ax201_reason(&mut reason) {
+        let _ = writeln!(report, "\nIntel AX201   {}", why);
+    }
+    report
+}
+
+fn drives() -> String {
+    let mut report = String::new();
+    for d in helpers::devices() {
+        let _ = writeln!(
+            report,
+            "{}   ·   {}   {}\n{}   ·   LBA {}\n",
+            d.name(),
+            d.size(),
+            if d.installer_media {
+                t("Installation media")
+            } else {
+                ""
+            },
+            d.label,
+            d.start_lba
+        );
+    }
+    report
+}
+
+pub fn show(id: u32) {
+    if id == 4 {
+        if let Some(pid) = app().device_pid {
+            if process::try_waitpid(pid) == process::STILL_RUNNING {
+                return;
+            }
+            app().device_pid = None;
+        }
+        let pid = process::spawn(
+            "/Applications/Device Manager.app/Device Manager",
+            "devicemanager --read-only",
+        );
+        if pid == 0 || pid == u32::MAX {
+            ui::MessageBox::show(
+                ui::MessageBoxType::Warning,
+                t("Could not start Device Manager."),
+                None,
+            );
+        } else {
+            // Check and reap on the next launch, without polling during install.
+            app().device_pid = Some(pid);
+        }
+        return;
+    }
+    let (title, text) = match id {
+        3 => ("Startup log", app().startup_log.clone()),
+        5 => ("System overview", system()),
+        6 => ("Drives and partitions", drives()),
+        _ => return,
+    };
+    let (_, _, w, h) = ui::work_area();
+    let win = ui::Window::new(
+        t(title),
+        -1,
+        -1,
+        w.saturating_sub(28).min(684),
+        h.saturating_sub(60).min(406),
+    );
+    let area = ui::TextArea::new();
+    area.set_dock(ui::DOCK_FILL);
+    area.set_font_size(13);
+    area.set_read_only(true);
+    area.set_text(if text.is_empty() {
+        t("No data available.")
+    } else {
+        &text
+    });
+    area.set_cursor(0);
+    win.add(&area);
+}

@@ -56,6 +56,7 @@ enum Node {
 }
 
 struct Manager {
+    read_only: bool,
     win: ui::Window,
     search: ui::SearchField,
     tree: ui::TreeView,
@@ -79,10 +80,14 @@ struct Manager {
 }
 
 impl Manager {
-    fn new() -> Self {
+    fn new(read_only: bool) -> Self {
         let (_, _, w, h) = ui::work_area();
         let win = ui::Window::new(
-            t("Device Manager", "Gerätemanager"),
+            if read_only {
+                t("Device Manager (read-only)", "Gerätemanager (schreibgeschützt)")
+            } else {
+                t("Device Manager", "Gerätemanager")
+            },
             -1,
             -1,
             w.saturating_sub(28).min(872),
@@ -134,6 +139,7 @@ impl Manager {
         scroll.add(&panel);
         win.add(&scroll);
         Self {
+            read_only,
             win,
             search,
             tree,
@@ -232,8 +238,8 @@ impl Manager {
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
                 let d = &self.devices[*idx];
-                self.eject.set_visible(d.eject.is_some());
-                if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware {
+                self.eject.set_visible(!self.read_only && d.eject.is_some());
+                if let Some(hw @ model::Hardware::Pci { .. }) = d.hardware.filter(|_| !self.read_only) {
                     let remove = drivers::installed(hw);
                     if !remove && d.binding.problem() {
                         show_online = true;
@@ -540,17 +546,25 @@ fn main() {
         return;
     }
     i18n::init();
-    let mut m = Manager::new();
+    let mut args = [0; 256];
+    // The setup-only manifest also covers launches without command-line flags.
+    let read_only = anyos_std::fs::stat("/install/update.manifest", &mut [0; 7]) == 0
+        || anyos_std::process::args(&mut args)
+            .split_ascii_whitespace()
+            .any(|arg| arg == "--read-only");
+    let mut m = Manager::new(read_only);
     m.layout();
     m.populate(true);
     let (win, search, tree, refresh, expand) = (m.win, m.search, m.tree, m.refresh, m.expand);
     let (copy, driver, eject) = (m.copy, m.driver, m.eject);
     let state = Rc::new(RefCell::new(m));
-    let s = state.clone();
-    online::connect(&state);
-    driver.on_click(move |_| change(&s, false));
-    let s = state.clone();
-    eject.on_click(move |_| change(&s, true));
+    if !read_only {
+        online::connect(&state);
+        let s = state.clone();
+        driver.on_click(move |_| change(&s, false));
+        let s = state.clone();
+        eject.on_click(move |_| change(&s, true));
+    }
     let s = state.clone();
     win.on_resize(move |_| {
         let m = s.borrow();
