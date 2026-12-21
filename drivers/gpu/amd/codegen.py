@@ -61,13 +61,29 @@ def compile_program(work, arch, unit):
     return descriptors + bytes(gap + padding - len(descriptors)) + text
 
 
+# Keep one copy per byte-identical group. A compiler change that
+# separates sibling targets must stop regeneration before writing files.
+GROUPS = {
+    "gfx1036": ("gfx1030", "gfx1031", "gfx1032", "gfx1034", "gfx1035"),
+    "gfx1100": ("gfx1102",),
+    "gfx1101": ("gfx1103",),
+    "gfx1150": ("gfx1151",),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="compare without writing")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        for name, arch in product(("gemv", "grid", "glass"), ("gfx1036", "gfx1100")):
+        images = {}
+        for name, arch in product(("gemv", "grid", "glass"), GROUPS):
             binary = compile_program(Path(work), arch, name)
+            for sibling in GROUPS[arch]:
+                if binary != compile_program(Path(work), sibling, name):
+                    raise SystemExit(f"{name} needs a separate image for {sibling}")
+            images[name, arch] = binary
+        for (name, arch), binary in images.items():
             dst = HERE / (name + "." + arch)
             if args.check:
                 if dst.read_bytes() != binary:

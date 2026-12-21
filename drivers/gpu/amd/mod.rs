@@ -3,6 +3,7 @@
 //! See tests/graphics/amd.md for the queue contract and offline ISA tests.
 pub mod gfx1036;
 pub mod gfx11;
+pub(super) mod radeon;
 use super::native::{Adapter, Engine, Resident};
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::{
@@ -54,20 +55,6 @@ fn interval(va: u64, size: usize, align: u64) -> bool {
 }
 
 impl Binding {
-    fn programs(self) -> Option<(&'static [u8], &'static [u8])> {
-        match self.gfx {
-            (10, 3, 6) => Some((
-                include_bytes!("gemv.gfx1036"),
-                include_bytes!("grid.gfx1036"),
-            )),
-            (11, 0, 0) => Some((
-                include_bytes!("gemv.gfx1100"),
-                include_bytes!("grid.gfx1100"),
-            )),
-            _ => None,
-        }
-    }
-
     fn valid(self) -> bool {
         if self.adapter.pci_id as u16 != 0x1002
             || self.bytes < WORKSPACE_SIZE
@@ -359,7 +346,7 @@ pub(super) fn verified(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box
     if adapter != b.adapter || !b.valid() || lease.faulted() {
         return None;
     }
-    let (gemv, grid) = b.programs()?;
+    let radeon::Programs { gemv, grid, .. } = radeon::programs(b)?;
     let offset = gemv.len().next_multiple_of(256);
     let mut code = Vec::new();
     code.try_reserve_exact(offset + grid.len()).ok()?;

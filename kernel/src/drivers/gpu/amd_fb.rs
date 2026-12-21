@@ -80,7 +80,8 @@ pub fn init_and_register(pci: &PciDevice) -> bool {
     pci.vendor_id == 0x1002
         && super::firmware::register_2d(
             pci,
-            "AMD/ATI firmware framebuffer",
+            compute::radeon::family(pci.device_id)
+                .map_or("AMD/ATI firmware framebuffer", |family| family.name),
             "amd",
             "AMD/ATI",
             rv100::probe,

@@ -1,5 +1,41 @@
 # Firmware-Anzeige für AMD/ATI und NVIDIA auf x86-64
 
+## RDNA 2, 3 und 3.5
+
+Der [Treiber](../../drivers/gpu/amd/radeon.rs) unterscheidet die PCI-Familie
+von der Grafik-IP des Warteschlangenbesitzers. Nur eine passende Kombination
+darf Programme hochladen. Bei Navi 32 etwa entspricht GC 11.0.3 dem LLVM-Ziel
+`gfx1101`. Die [GC-Zuordnung](https://github.com/torvalds/linux/blob/v6.15/drivers/gpu/drm/amd/amdkfd/kfd_device.c#L393-L459)
+und [AMDs Prozessorübersicht](https://rocm.docs.amd.com/en/docs-7.2.2/reference/gpu-arch-specs.html)
+beschreiben die beiden Nummernsysteme.
+
+| Beispiele | GC | LLVM-Ziel |
+|---|---|---|
+| RX 6900 XT | 10.3.0 | gfx1030 |
+| RX 6700 XT, 6800M | 10.3.2 | gfx1031 |
+| RX 6600 XT, 6600M | 10.3.4 | gfx1032 |
+| RX 6500 XT | 10.3.5 | gfx1034 |
+| 680M | 10.3.3 | gfx1035 |
+| Raphael, Granite Ridge | 10.3.6 | gfx1036 |
+| RX 7900 XT, XTX, 7900M | 11.0.0 | gfx1100 |
+| RX 7700 XT, 7800 XT | 11.0.3 | gfx1101 |
+| RX 7600, 7600M | 11.0.2 | gfx1102 |
+| Phoenix, Phoenix 2 | 11.0.1, 11.0.4 | gfx1103 |
+| 880M, 890M | 11.5.0 | gfx1150 |
+| 8050S, 8060S | 11.5.1 | gfx1151 |
+
+`python3 drivers/gpu/amd/codegen.py --check` baut GEMV, Grid und Glassy
+für jedes der zwölf Ziele. Nur wenn Deskriptoren und Maschinencode
+bytegenau übereinstimmen, teilen sich mehrere Ziele eine Datei. LLVM 21
+bestand alle 36 Vergleiche. Die [Tests](amd_aql.rs) prüfen zusätzlich
+die Gerätezuordnung, den hochgeladenen Shader und die Rücknahme bei
+ausbleibender Antwort. Remu führt nur den gfx1100-Pfad aus.
+Die anderen Prüfungen simulieren Speicher und Warteschlange.
+Der Code setzt für jedes Gerät eine vom Treiber isolierte und eingerichtete
+Warteschlange voraus. Das Bereitstellen der Firmware und das Starten der
+Warteschlange auf den neuen Geräten stehen aus.
+
+
 ## Unterstützter Weg
 
 Die gemeinsame Implementierung in `firmware.rs` übernimmt für AMD und NVIDIA die von GOP oder VBE eingerichtete lineare

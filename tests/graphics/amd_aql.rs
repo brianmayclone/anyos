@@ -625,9 +625,18 @@ fn glass_rejects_bad_extents_and_quarantines_stalled_queue() {
     bad.b.gfx = (11, 0, 1);
     assert!(amd::compute::glass::engine(bad.b.adapter, bad).is_none());
     assert_eq!(state.program.load(Ordering::Relaxed), 0);
-    for gfx in [(10, 3, 6), (11, 0, 0)] {
+    for (id, gfx) in [
+        (0x73bf, (10, 3, 0)),
+        (0x13c0, (10, 3, 6)),
+        (0x744c, (11, 0, 0)),
+        (0x747e, (11, 0, 3)),
+        (0x15bf, (11, 0, 1)),
+        (0x150e, (11, 5, 0)),
+        (0x1586, (11, 5, 1)),
+    ] {
         let state = Arc::new(State::default());
         let mut lease = EmulatedQueue::new(&state);
+        lease.b.adapter.pci_id = id << 16 | 0x1002;
         lease.b.gfx = gfx;
         let mut glass = amd::compute::glass::engine(lease.b.adapter, lease).unwrap();
         state.stall.store(true, Ordering::Release);
@@ -770,3 +779,82 @@ fn gfx1036_mec_file_integrity() {
 
 #[path = "amd_gfx1036.rs"]
 mod granite;
+
+#[test]
+fn radeon_families_require_matching_discovery_and_completed_probe() {
+    for (id, name, gc, expected) in [
+        (
+            0x73af,
+            "Navi 21",
+            (10, 3, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1036").as_slice(),
+        ),
+        (
+            0x744c,
+            "Navi 31",
+            (11, 0, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1100").as_slice(),
+        ),
+        (
+            0x747e,
+            "Navi 32",
+            (11, 0, 3),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1101").as_slice(),
+        ),
+        (
+            0x7480,
+            "Navi 33",
+            (11, 0, 2),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1100").as_slice(),
+        ),
+        (
+            0x150e,
+            "Strix Point",
+            (11, 5, 0),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1150").as_slice(),
+        ),
+        (
+            0x1586,
+            "Strix Halo",
+            (11, 5, 1),
+            include_bytes!("../../drivers/gpu/amd/glass.gfx1150").as_slice(),
+        ),
+    ] {
+        BOOT_FB.set(Some(&SCREEN));
+        ACTIVE.with_borrow_mut(|g| *g = None);
+        assert!(amd::init_and_register(&PciDevice {
+            device_id: id,
+            ..CARD
+        }));
+        ACTIVE.with_borrow_mut(|g| {
+            let gpu = g.as_mut().unwrap().as_mut();
+            assert!(gpu.name().contains(name));
+            let state = Arc::new(State::default());
+            state.stall.store(true, Ordering::Release);
+            let make = || {
+                let mut lease = EmulatedQueue::new(&state);
+                lease.b.adapter.pci_id = (id as u32) << 16 | 0x1002;
+                lease.b.gfx = gc;
+                lease
+            };
+            let mut bad = make();
+            bad.b.gfx.2 ^= 1;
+            assert!(!amd::attach_compute(gpu, bad));
+            assert_eq!(state.program.load(Ordering::Acquire), 0);
+            let good = make();
+            let shader = amd::compute::glass::engine(good.b.adapter, good).unwrap();
+            assert_eq!(state.size.load(Ordering::Acquire), expected.len());
+            // The live engine retains our fixture's uploaded allocation.
+            let ptr = state.program.load(Ordering::Acquire) as *const u8;
+            assert_eq!(
+                unsafe { std::slice::from_raw_parts(ptr, expected.len()) },
+                expected
+            );
+            drop(shader);
+            assert!(!amd::attach_compute(gpu, make()));
+            assert!(state.lost.load(Ordering::Acquire));
+            assert_eq!(gpu.compute_caps(), 0);
+            assert!(!gpu.has_accel());
+        });
+    }
+}

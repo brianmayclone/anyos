@@ -13,11 +13,7 @@ pub(crate) fn engine(adapter: Adapter, lease: Box<dyn AqlLease>) -> Option<Box<d
     if binding.adapter != adapter || !binding.valid() || lease.faulted() {
         return None;
     }
-    let code: &[u8] = match binding.gfx {
-        (10, 3, 6) => include_bytes!("glass.gfx1036"),
-        (11, 0, 0) => include_bytes!("glass.gfx1100"),
-        _ => return None,
-    };
+    let code = super::radeon::programs(binding)?.glass;
     Some(Box::new(Glass(upload_program(lease, code, 0)?)))
 }
 
