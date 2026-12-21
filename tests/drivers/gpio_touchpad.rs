@@ -1,4 +1,4 @@
-//! Host register model for the Intel Tiger Lake-LP GPIO touchpad provider.
+//! Host register model for Intel notebook GPIO touchpad providers.
 #[path = "../../kernel/src/drivers/input/i2c_hid/gpio/pins.rs"]
 mod pins;
 
@@ -204,5 +204,54 @@ fn cannon_lake_lp_uses_three_windows_and_samples_physical_pads_only() {
     assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(false));
     regs.data.insert(pin.ownership, 1);
     assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    assert!(regs.writes.is_empty());
+}
+
+#[test]
+fn alder_lake_n_uses_sparse_physical_groups_in_four_windows() {
+    // Hardware group order and lengths from Intel's INTC1057 layout.
+    // Unlike Tiger Lake, GPP_I precedes GPP_H and GPP_D in community 1.
+    for (number, community, pad) in [
+        (0, 0, 0), (25, 0, 25), (32, 0, 26), (47, 0, 41),
+        (64, 0, 42), (88, 0, 66),
+        (96, 1, 0), (103, 1, 7), (128, 1, 8), (147, 1, 27),
+        (160, 1, 28), (183, 1, 51), (192, 1, 52), (212, 1, 72),
+        (256, 2, 0), (279, 2, 23), (288, 2, 24), (312, 2, 48),
+        (320, 2, 55), (344, 2, 79), (352, 3, 0), (359, 3, 7),
+    ] {
+        let pin = pins::locate_adln(number).unwrap();
+        assert_eq!((pin.community, pin.pad), (community, pad), "pin {number}");
+    }
+    for hole in [
+        26, 31, 48, 63, 89, 95, 104, 127, 148, 159, 184, 191, 213, 223,
+        224, 236, 252, 255, 280, 287, 313, 319, 345, 351, 360, u16::MAX,
+    ] {
+        assert!(pins::locate_adln(hole).is_none(), "hole {hole}");
+    }
+    let pin = pins::locate_adln(320).unwrap();
+    // HVCMOS is not a public pin range, but its six pads still occupy
+    // physical pad slots and a pad-ownership DWORD before GPP_E.
+    assert_eq!(pin.ownership, 0x40);
+    assert_eq!(pin.ownership_mask, 0xf);
+    assert_eq!(pin.host_ownership, 0xbc);
+    assert_eq!((pin.enable, pin.status, pin.bit), (0x12c, 0x10c, 1));
+}
+
+#[test]
+fn alder_lake_n_sampling_preserves_gpio_registers() {
+    let pin = pins::locate_adln(192).unwrap();
+    let mut regs = bank(pin);
+    let cfg = 0x700 + pin.pad * 16;
+    regs.data.insert(pin.enable, 2);
+    regs.data.insert(pin.status, 2);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(true));
+    regs.data.insert(cfg, (1 << 8) | 2);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), Some(false));
+    regs.data.insert(pin.host_ownership, 0);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    regs.data.insert(pin.host_ownership, pin.bit);
+    regs.data.insert(pin.enable, 2 | pin.bit);
+    assert_eq!(pin.sample_low(&mut regs, 0x1000), None);
+    assert_eq!(regs.read(pin.status), 2);
     assert!(regs.writes.is_empty());
 }

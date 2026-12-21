@@ -186,6 +186,31 @@ fn resolve<'a>(body: Bytes<'a>, v: Bytes<'a>) -> Bytes<'a> {
     }
 }
 
+fn keyboard_id(id: &[u8]) -> bool {
+    matches!(id, b"\x0dPNP0303\0" | b"\x0dPNP030B\0" |
+                 b"\x0c\x41\xd0\x03\x03" | b"\x0c\x41\xd0\x03\x0b")
+}
+
+// _CID may be one ID or a package of compatible IDs. Only examine complete
+// literal package elements, including every element after a matching ID.
+fn keyboard_cid(mut value: &[u8]) -> Option<bool> {
+    if value.first() != Some(&0x12) {
+        return Some(keyboard_id(value));
+    }
+    byte(&mut value)?;
+    let mut entries = package(&mut value)?;
+    let count = byte(&mut entries)?;
+    let mut found = false;
+    for _ in 0..count {
+        let id = data(&mut entries)?;
+        if !matches!(id.first(), Some(0x0c | 0x0d)) {
+            return None;
+        }
+        found |= keyboard_id(id);
+    }
+    (entries.is_empty() && value.is_empty()).then_some(found)
+}
+
 #[derive(Clone, Copy)]
 enum Value {
     Missing,
@@ -355,14 +380,12 @@ impl Sources {
             }
             // Reuse the bounded namespace walk. A laptop keyboard may
             // advertise a vendor HID and a standard compatible ID.
-            if [b"_HID", b"_CID"].iter().any(|id| matches!(
-                lookup(body, *id).flatten(),
-                Some(b"\x0dPNP0303\0" | b"\x0dPNP030B\0" |
-                     b"\x0c\x41\xd0\x03\x03" | b"\x0c\x41\xd0\x03\x0b")
-            )) {
+            if lookup(body, b"_HID").flatten().is_some_and(keyboard_id)
+                || lookup(body, b"_CID").flatten().and_then(keyboard_cid) == Some(true)
+            {
                 self.at_keyboard |= match lookup(body, b"_STA") {
                     Some(None) => true,
-                    Some(Some(v)) => matches!(number(body, ec, v), Value::Number(n) if n & 3 == 3),
+                    Some(Some(v)) => matches!(number(body, ec, v), Value::Number(n) if n != UNKNOWN && n & 3 == 3),
                     None => false,
                 };
             }

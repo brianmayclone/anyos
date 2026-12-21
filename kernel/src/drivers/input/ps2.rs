@@ -215,6 +215,6 @@ pub(crate) fn probe(
 
 /// A missing FADT bit is weaker evidence than a device enumerated by
 /// firmware. The explicit boot opt-out still prohibits any port access.
-pub(crate) fn should_probe(disabled: bool, absent: bool, uefi: bool, aml: bool) -> bool {
-    !disabled && (!absent || uefi || aml)
+pub(crate) fn should_probe(disabled: bool, absent: bool, uefi: bool, aml: bool, requested: bool) -> bool {
+    !disabled && (!absent || uefi || aml || requested)
 }

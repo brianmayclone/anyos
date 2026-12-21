@@ -69,6 +69,7 @@ impl ClaimedLine {
         }
         let (pin, windows) = match &target.controller {
             b"INTC1055" | b"INT34C5\0" => (pins::locate(target.pin)?, 4),
+            b"INTC1057" => (pins::locate_adln(target.pin)?, 4),
             b"INT34BB\0" if target.regions[3] == (0, 0) => (pins::locate_cnl(target.pin)?, 3),
             _ => return None,
         };
@@ -93,9 +94,9 @@ impl ClaimedLine {
 
         // The touchpad owns its individual GpioInt pin, not the community
         // interrupt. On shared parents sample the existing input only.
-        // On INT34BB always sample an existing input. Do not program its
+        // On INT34BB and INTC1057 always sample an existing input. Do not program its
         // pin configuration or interrupt registers even on exclusive parents.
-        if target.shared_parent || windows == 3 {
+        if target.shared_parent || windows == 3 || &target.controller == b"INTC1057" {
             let (base, len) = target.regions[pin.community];
             let regs = Mmio(DeviceMapping::new(base, len as usize)?);
             return Some(Self {

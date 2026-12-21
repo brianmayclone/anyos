@@ -116,8 +116,13 @@ def boot(iso, out, firmware, raw, keys, expected):
             assert (b"nopad" in flags) == (expected == "nopad")
             if expected == "nopad":
                 assert b"I2C touchpad skipped" in data
+            assert (b"probeps2" in flags) == (expected == "probeps2")
+            if expected == "probeps2":
+                assert b"requested=true" in data
             assert (b"nops2" in flags) == (expected == "nops2")
             if expected in ("nops2", "absent"):
+                assert b"[USB-HID] registered Keyboard" in data, serial
+                assert b"[USB-HID] registered Mouse" in data, serial
                 assert b"PS/2 keyboard initialized" not in data
                 assert b"PS/2 mouse initialized" not in data
                 if expected == "nops2":
@@ -137,6 +142,8 @@ def boot(iso, out, firmware, raw, keys, expected):
                 monitor.sendall(b"sendkey caps_lock\n")
                 time.sleep(0.5)
                 assert b"[mouse] first IRQ12" in serial.read_bytes()
+            check_navigation = raw and expected in ("verbose", "probeps2", "nops2", "absent")
+            if check_navigation:
                 monitor.sendall(b"sendkey ret\n")
                 time.sleep(1)
                 monitor.sendall(b"screendump license.ppm\n")
@@ -151,7 +158,7 @@ def boot(iso, out, firmware, raw, keys, expected):
             monitor.sendall(b"screendump result.ppm\n")
             time.sleep(0.5)
             assert (out / "result.ppm").stat().st_size > 0
-            if raw and expected == "verbose":
+            if check_navigation:
                 visible = subprocess.check_output(
                     ["tesseract", str(out / "result.ppm"), "stdout", "--psm", "11"],
                     stderr=subprocess.DEVNULL, text=True,
@@ -176,6 +183,7 @@ if __name__ == "__main__":
         ("usb-ax201-client", True, ["esc"] + ["down"] * 12 + ["ret"], "client"),
         ("optical-ax201-client", False, ["esc"] + ["down"] * 12 + ["ret"], "client"),
         ("usb-no-pad", True, ["t"], "nopad"),
+        ("usb-probe-ps2", True, ["k"], "probeps2"),
         ("usb-no-ps2", True, ["p"], "nops2"),
         ("usb-absent", True, ["v"], "absent"),
         ("optical", False, [], "default"),

@@ -228,6 +228,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
         crate::serial_println!("I2C-HID: synthetic AML discovery complete");
         return None;
     }
+    crate::serial_verbose_println!("I2C-HID: checking controller access");
     let (pci_device, mut bus) = if let Some(base) = t.amd_base {
         if !anyos_pad_amd_platform() {
             return None;
@@ -251,6 +252,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
             None => op(),
         }.then_some(())
     };
+    crate::serial_verbose_println!("I2C-HID: reading HID descriptor");
     let mut hid = [0u8; 30];
     transfer(&t.descriptor.to_le_bytes(), &mut hid)?;
     let word = |i: usize| u16::from_le_bytes([hid[i], hid[i + 1]]);
@@ -266,6 +268,7 @@ fn run(t: pad_aml::Device) -> Option<()> {
     {
         return None;
     }
+    crate::serial_verbose_println!("I2C-HID: claiming input line");
     let mut line = InputLine::claim(&t.interrupt)?;
     let result = run_device(&mut line, &hid, &mut transfer, pci_device.as_ref());
     line.mask();
@@ -291,6 +294,7 @@ fn run_device(
     let input_len = usize::from(word(10));
     let command = word(16);
     let [lo, hi] = command.to_le_bytes();
+    crate::serial_verbose_println!("I2C-HID: powering on and resetting");
     transfer(&[lo, hi, 0, 8], &mut [])?; // SET_POWER
     sleep(20);
     transfer(&[lo, hi, 0, 1], &mut [])?; // RESET
@@ -310,8 +314,10 @@ fn run_device(
         sleep(2);
     }
     if !reset {
+        crate::serial_verbose_println!("I2C-HID: reset timed out");
         return None;
     }
+    crate::serial_verbose_println!("I2C-HID: checking touchpad report descriptor");
     let mut report = alloc::vec![0u8;rd_len];
     transfer(&word(6).to_le_bytes(), &mut report)?;
     let mut pointer = Pointer::parse(&report)?;
@@ -386,6 +392,10 @@ fn run_device(
 
 pub extern "C" fn worker() {
     let target = match pad_aml::discover() {
+        Ok(None) => {
+            crate::serial_verbose_println!("I2C-HID: no supported ACPI touchpad resources");
+            None
+        }
         Ok(target) => target,
         Err(status) => {
             crate::serial_verbose_println!("I2C-HID: AML discovery failed ({})", status);

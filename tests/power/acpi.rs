@@ -144,7 +144,42 @@ fn at_keyboard_requires_a_device_with_an_enabled_keyboard_id() {
     assert!(found(b"KBD0\x08_HID\x0c\x41\xd0\x03\x03"));
     assert!(found(b"KBD0\x08_HID\x0dLEN0071\0\x08_CID\x0dPNP0303\0"));
     assert!(!found(b"KBD0\x08_HID\x0dPNP0303\0\x08_STA\x00"));
+    assert!(!found(b"KBD0\x08_HID\x0dPNP0303\0\x08_STA\xff"));
     assert!(!found(b"USB0\x08_NOTE\x0dPNP0303\0"));
+}
+
+#[test]
+fn at_keyboard_reads_literal_compatible_id_packages() {
+    fn found(body: &[u8]) -> bool {
+        let mut sources = Sources::new();
+        sources.discover(&table(&pkg(&[91, 130], body)));
+        sources.at_keyboard
+    }
+    let base = b"KBD0\x08_HID\x0dLEN0071\0";
+    for id in [b"\x0dPNP0303\0".as_slice(), b"\x0c\x41\xd0\x03\x0b"] {
+        let elements = [&[2][..], b"\x0dLEN0071\0", id].concat();
+        let value = pkg(&[0x12], &elements);
+        let body = [base.as_slice(), b"\x08_CID", &value].concat();
+        assert!(found(&body));
+        assert!(found(&[base.as_slice(), &method(b"_CID", &value)].concat()));
+        assert!(!found(&[body.as_slice(), b"\x08_STA\x00"].concat()));
+        for end in base.len()..body.len() {
+            assert!(!found(&body[..end]));
+        }
+    }
+    // An incorrect count, unsupported nested data, or a keyboard ID in a
+    // buffer cannot serve as firmware evidence that an i8042 exists.
+    for elements in [
+        b"\x02\x0dPNP0303\0".as_slice(),
+        b"\x01\x0dPNP0303\0\x0dLEN0071\0",
+        b"\x02\x0dPNP0303\0\x11\x02\x00",
+        b"\x01\x0c\x41\xd0\x00\x00",
+    ] {
+        let value = pkg(&[0x12], elements);
+        assert!(!found(&[base.as_slice(), b"\x08_CID", &value].concat()));
+    }
+    let buffer = pkg(&[0x11], b"\x0a\x09\x0dPNP0303\0");
+    assert!(!found(&[base.as_slice(), b"\x08_CID", &buffer].concat()));
 }
 
 #[test]

@@ -199,8 +199,9 @@ fn register_input_irqs(has_acpi: bool) {
     let uefi = crate::boot::UEFI_AT_KEYBOARD.load(core::sync::atomic::Ordering::Relaxed);
     let aml = arch::x86::acpi_pm::has_at_keyboard();
     let absent = fadt.and_then(|f| f.i8042_present) == Some(false);
-    let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml);
-    crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={}", absent, uefi, aml);
+    let requested = crate::boot::PROBE_PS2.load(core::sync::atomic::Ordering::Relaxed);
+    let probe = drivers::input::ps2::should_probe(disabled, absent, uefi, aml, requested);
+    crate::serial_verbose_println!("[BOOT] PS/2 FADT absent={} UEFI keyboard={} AML keyboard={} requested={}", absent, uefi, aml, requested);
     let mut detected = (false, false);
     let mut keyboard = false;
     let mut mouse = false;

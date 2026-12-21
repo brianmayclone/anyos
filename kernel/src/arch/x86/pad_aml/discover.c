@@ -105,7 +105,7 @@ static uacpi_bool irq_valid(uacpi_resource_extended_irq *irq, uacpi_bool shared)
 // Require the controller's actual _HID. A compatible _CID alone cannot
 // establish either the pad layout or the number of community windows.
 static const char cnl_lp_id[] = "INT34BB";
-static const char *gpio_ids[] = {"INTC1055", "INT34C5", cnl_lp_id, UACPI_NULL};
+static const char *gpio_ids[] = {"INTC1055", "INT34C5", "INTC1057", cnl_lp_id, UACPI_NULL};
 
 static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *out)
 {

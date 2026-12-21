@@ -38,6 +38,23 @@ fn system() -> String {
     if let Some(percent) = sys::power_sources().and_then(|p| p.percent) {
         let _ = writeln!(report, "{}   {}%", t("Battery"), percent);
     }
+    // The pad worker can finish after the startup snapshot was captured.
+    let live = startup();
+    let mut messages = anyos_std::Vec::new();
+    for line in app().startup_log.lines().chain(live.lines()) {
+        for marker in ["PS/2 ", "I2C-HID:", "I2C-HID touchpad", "I2C touchpad skipped"] {
+            if let Some(i) = line.find(marker) {
+                let message = &line[i..];
+                if !messages.contains(&message) {
+                    messages.push(message);
+                }
+                break;
+            }
+        }
+    }
+    for message in messages.iter().skip(messages.len().saturating_sub(18)) {
+        let _ = writeln!(report, "{}", message);
+    }
     let mut reason = [0; 192];
     for gpu in (0..32).map_while(libgpu::adapters::get) {
         let name = core::str::from_utf8(&gpu.driver)

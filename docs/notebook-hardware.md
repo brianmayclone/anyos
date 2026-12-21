@@ -109,11 +109,21 @@ keyboard, pointing stick, touchpad and external USB results separately.
 On a normal boot, anyOS checks UEFI text input device paths and ACPI keyboard
 IDs before accepting a negative FADT controller flag. A matching keyboard
 allows the [i8042 driver](../kernel/src/drivers/input/ps2.rs) to probe both
-ports after PCI handoff. The explicit **P** opt-out still takes precedence.
+ports after PCI handoff. Static ACPI compatible-ID packages are checked
+alongside single IDs. The explicit **P** opt-out still takes precedence.
 The driver tolerates rejected optional commands, restores each responding
 port and sends Caps Lock LED updates without waiting in an interrupt handler.
 The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
+
+If the internal keyboard works in UEFI but fails in Setup, use a USB mouse
+to open **Tools → System overview**. Check the PS/2 and I2C-HID lines. If
+firmware reports the controller absent and the kernel skips PS/2, press
+**K** at the UEFI splash on the next boot to request one bounded probe.
+This leaves I²C enabled. It cannot recover a device that fails the probe.
+Use the normal boot first. If probing causes a shutdown, use **P** and
+external USB input on the next boot. Record the installer version and the
+last input message from each boot before changing any disk.
 
 An OVMF/KVM test with a deliberately negative FADT result detected both ports.
 The installer received keyboard and pointer input and the text console echoed
@@ -181,7 +191,11 @@ occurs. The worker yields between batches of consecutive interrupts.
 
 On Intel LP systems with an ACPI INT34BB controller, the
 [GPIO map](../drivers/input/intel_cnl_gpio.rs) covers three firmware resource
-windows. The driver samples only host-owned, preconfigured active-low inputs.
+windows. [INTC1057](https://github.com/torvalds/linux/blob/v6.16/drivers/pinctrl/intel/pinctrl-alderlake.c)
+uses four windows with a distinct pin map. For both controllers the driver
+only samples host-owned, preconfigured active-low inputs. INTC1057 virtual
+GPIOs and HVCMOS pads are excluded. A notebook's PCI ID alone does not
+establish its ACPI GPIO controller or touchpad connection.
 
 Press **T** on the UEFI splash screen to skip the I²C touchpad worker for
 one boot. This leaves USB and PS/2 input enabled. Use **V** on a subsequent

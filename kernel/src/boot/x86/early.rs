@@ -65,6 +65,7 @@ fn parse_boot_params(boot_info: &BootInfo) {
                 }
                 "nopad" => crate::boot::NO_I2C_PAD.store(true, Ordering::Relaxed),
                 "atkbd" => crate::boot::UEFI_AT_KEYBOARD.store(true, Ordering::Relaxed),
+                "probeps2" => crate::boot::PROBE_PS2.store(true, Ordering::Relaxed),
                 "nops2" => crate::boot::NO_PS2.store(true, Ordering::Relaxed),
                 "bootlog" => crate::drivers::rsod::enable_boot_log(),
                 "nogui" => {

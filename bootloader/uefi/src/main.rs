@@ -200,7 +200,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 13] = [
+const BOOT_ENTRIES: [BootEntry; 14] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -254,6 +254,10 @@ const BOOT_ENTRIES: [BootEntry; 13] = [
     BootEntry {
         title: "anyOS (Intel AX201 Wi-Fi client test)",
         params: b"bootlog ax201=client",
+    },
+    BootEntry {
+        title: "anyOS (Verbose, probe PS/2 despite firmware flags)",
+        params: b"bootlog probeps2",
     },
 ];
 
@@ -437,6 +441,7 @@ fn main() -> Status {
         b"bootlog ax201=scan" => " bootlog ax201=scan",
         b"bootlog ax201=client" => " bootlog ax201=client",
         b"bootlog nopad" => " bootlog nopad",
+        b"bootlog probeps2" => " bootlog probeps2",
         b"bootlog nops2" => " bootlog nops2",
         b"nogui" => " nogui bootlog",
         b"verbose" | b"verbose res=1920x1080" => " bootlog",
@@ -797,6 +802,7 @@ fn poll_splash_key() -> Option<BootDecision> {
             '\r' | '\n' => Some(BootDecision::Default),
             'v' | 'V' => Some(BootDecision::Entry(1)),
             't' | 'T' => Some(BootDecision::Entry(10)),
+            'k' | 'K' => Some(BootDecision::Entry(13)),
             'p' | 'P' => Some(BootDecision::Entry(9)),
             'n' | 'N' => Some(BootDecision::Entry(2)),
             '1' => Some(BootDecision::Entry(0)),
@@ -999,7 +1005,7 @@ fn draw_splash_text(
         fb_format,
         base_y + FONT_HEIGHT * 2,
         (0x68, 0x72, 0x80),
-        "Esc Menu   V Verbose   N Textmode   P No PS/2   T No I2C pad   Enter Boot",
+        "Esc Menu  V Verbose  N Textmode  K Probe PS/2  P No PS/2  T No I2C pad  Enter Boot",
     );
 
     let countdown_y = base_y + FONT_HEIGHT * 3;

@@ -289,10 +289,12 @@ fn basic_laptop_controller_rejecting_optional_commands_keeps_both_ports() {
 fn firmware_keyboard_overrides_missing_fadt_flag_but_not_explicit_opt_out() {
     for uefi in [false, true] {
         for aml in [false, true] {
-            assert_eq!(ps2::should_probe(false, true, uefi, aml), uefi || aml);
-            assert!(ps2::should_probe(false, false, uefi, aml));
+            assert_eq!(ps2::should_probe(false, true, uefi, aml, false), uefi || aml);
+            assert!(ps2::should_probe(false, false, uefi, aml, false));
             for absent in [false, true] {
-                assert!(!ps2::should_probe(true, absent, uefi, aml));
+                assert!(!ps2::should_probe(true, absent, uefi, aml, false));
+                assert!(!ps2::should_probe(true, absent, uefi, aml, true));
+                assert!(ps2::should_probe(false, absent, uefi, aml, true));
             }
         }
     }

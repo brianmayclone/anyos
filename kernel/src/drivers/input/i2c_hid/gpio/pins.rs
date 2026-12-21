@@ -226,3 +226,15 @@ impl<R: Registers> SampledLine<R> {
         Some(true)
     }
 }
+
+// INTC1057 (Alder Lake-N), in _CRS order. See Linux pinctrl-alderlake.c,
+// adln_communities. Never sample vGPIO or the HVCMOS group.
+pub(super) fn locate_adln(pin: u16) -> Option<Pin> {
+    const ADLN: [&[(u16, u32)]; 4] = [
+        &[(0, 26), (32, 16), (64, 25)],
+        &[(96, 8), (128, 20), (160, 24), (192, 21), (u16::MAX, 29)],
+        &[(256, 24), (288, 25), (u16::MAX, 6), (320, 25)],
+        &[(352, 8)],
+    ];
+    locate_in(pin, &ADLN)
+}

@@ -190,7 +190,8 @@ uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2])
     return UACPI_TRUE;
 }
 
-static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
+static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value,
+                           const char *controller)
 {
     struct pad_info info = {0};
     uacpi_bool found = 0;
@@ -202,7 +203,7 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value)
     assert(info.slot == 21 && info.function == 0);
     assert(info.hz == 400000 && info.address == address && info.descriptor == descriptor_value);
     assert(info.gpio && info.pin == 32 && info.gsi == 30 && info.shared_parent);
-    assert(!memcmp(info.controller, cnl ? "INT34BB" : "INTC1055", 8));
+    assert(!memcmp(info.controller, controller, 8));
     assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == (cnl ? 0 : 0x10000));
     assert(powered == 0x81);
     assert(gpio_registered);
@@ -301,15 +302,32 @@ int main(int argc, char **argv)
     tables(1, 1);
     assert(anyos_firmware_discover(NULL, &detected, &offer) == UACPI_STATUS_OK);
     assert(offer == 2 && !detected && !powered && !gpio_registered);
-    verify_enabled(1, 0x2c, 0x1234);
-    verify_enabled(0, 0x2d, 0x4321);
+    verify_enabled(1, 0x2c, 0x1234, "INTC1055");
+    verify_enabled(0, 0x2d, 0x4321, "INTC1055");
+    // Exercise the distinct four-window Alder Lake-N GPIO controller
+    // through the same dynamically evaluated firmware resources.
+    size_t hid;
+    for (hid = 36; hid + 8 < dsdt_len && memcmp(dsdt + hid, "INTC1055", 8); ++hid) {}
+    assert(hid + 8 < dsdt_len);
+    dsdt[hid + 7] = '7';
+    verify_enabled(1, 0x2c, 0x1234, "INTC1057");
+    verify_enabled(0, 0x2d, 0x4321, "INTC1057");
+    // INTC1056 uses the Alder Lake-S five-window layout and different
+    // register offsets. It cannot use the four-window fixture.
+    dsdt[hid + 7] = '6';
+    tables(1, 1);
+    struct pad_info wrong_layout = {0};
+    detected = 1;
+    assert(anyos_firmware_discover(&wrong_layout, &detected, NULL) == UACPI_STATUS_OK && !detected);
+    assert(!gpio_registered && !powered);
+    dsdt[hid + 7] = '5';
     // Exercise both controllers through the same dynamic HID-over-I2C SSDT.
     size_t i;
     for (i = 36; i + 5 < dsdt_len && memcmp(dsdt + i, "\x08" "CMOD", 5); ++i) {}
     assert(i + 5 < dsdt_len);
     cnl = 1;
     dsdt[i + 5] = 1;
-    verify_enabled(1, 0x2c, 0x1234);
+    verify_enabled(1, 0x2c, 0x1234, "INT34BB");
     dsdt[i + 5] = 0xff; // INT34BB with a Tiger Lake window layout
     tables(1, 1);
     detected = 1;
