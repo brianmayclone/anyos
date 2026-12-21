@@ -606,7 +606,7 @@ under `$HOME/.config/google-chrome`. This path needs no test launcher.
 
 ## Bootstrap Seed
 
-The default bootstrap seed is:
+The Store, LXE Manager and `lxe setup` use this default desktop package list.
 
 ```text
 base-files
@@ -639,14 +639,18 @@ libcom-err2
 mc
 procps
 htop
-gcc
-libc6-dev
-make
 ```
 
-GCC includes the C headers and startup objects needed to compile and link
-programs offline. On an older installation with GCC but no `stdio.h` or
-`Scrt1.o`, run `lxe apt install -y libc6-dev` once.
+The prebuilt offline LXE image also includes GCC, Make, C headers and
+startup objects. Desktop setup leaves existing development tools in place.
+
+On a **case-sensitive** LXE root filesystem, install the C toolchain
+separately with `lxe apt install -y gcc libc6-dev make`. On exFAT or FAT16,
+the Debian `linux-libc-dev` headers include distinct files such as
+`xt_CONNMARK.h` and `xt_connmark.h`. LXE refuses to unpack these files
+over each other. Desktop applications can still use the standard runtime.
+After a previous setup failed on this conflict, retry setup from the Store
+or run `lxe setup`.
 
 The seed is configurable through:
 
@@ -764,7 +768,7 @@ Defaults:
 | `apt/index_required_packages_csv` | `apt,apt-utils,base-files,base-passwd,bash,ca-certificates,coreutils,dash,debian-archive-keyring,diffutils,dialog,findutils,grep,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,sed,tar,xz-utils,zlib1g` |
 | `apt/download_attempts` | `4` |
 | `apt/download_jobs` | `4` |
-| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,libc6-dev,make` |
+| `bootstrap/packages_csv` | `base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop` |
 | `tools/wget` | `/System/bin/wget` |
 
 All path values are normalized by trimming trailing slashes.

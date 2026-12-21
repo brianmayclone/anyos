@@ -20,7 +20,19 @@ const DEFAULT_DOWNLOAD_JOBS: i64 = 4;
 const DEFAULT_INDEX_REQUIRED_PACKAGES: &str =
     "apt,apt-utils,base-files,base-passwd,bash,ca-certificates,coreutils,dash,debian-archive-keyring,diffutils,dialog,findutils,grep,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,sed,tar,xz-utils,zlib1g";
 const DEFAULT_BOOTSTRAP_SEED: &str =
-    "base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,gcc,libc6-dev,make";
+    "base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop";
+// Prebuilt offline development images include the compiler and headers.
+// Desktop setup must not require unpacking them onto the runtime volume.
+const OFFLINE_DEVELOPMENT_SEED: &str = "gcc,libc6-dev,make";
+
+fn bootstrap_seed(csv: &str) -> Vec<String> {
+    // Older Store, lxed and Manager builds may already have registered
+    // the combined default. Preserve customized lists on upgrades.
+    let old_default = csv.strip_prefix(DEFAULT_BOOTSTRAP_SEED)
+        .and_then(|tail| tail.strip_prefix(','))
+        == Some(OFFLINE_DEVELOPMENT_SEED);
+    parse_csv(if old_default { DEFAULT_BOOTSTRAP_SEED } else { csv })
+}
 
 const LXE_DIRS: &[&str] = &["paths", "apt", "bootstrap", "tools"];
 const LXE_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
@@ -221,7 +233,7 @@ impl LxeConfig {
             }
         }
         if let Some(v) = LXE_SCHEMA.read_string("bootstrap/packages_csv") {
-            let parsed = parse_csv(&v);
+            let parsed = bootstrap_seed(&v);
             if !parsed.is_empty() {
                 self.bootstrap_seed = parsed;
             }
@@ -279,5 +291,24 @@ fn parse_csv(raw: &str) -> Vec<String> {
 fn trim_trailing_slashes(value: &mut String) {
     while value.len() > 1 && value.ends_with('/') {
         value.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_setup_omits_development_packages_even_with_legacy_defaults() {
+        let desktop = LxeConfig::defaults().bootstrap_seed;
+        assert!(desktop.iter().any(|name| name == "apt"));
+        for tool in ["gcc", "libc6-dev", "linux-libc-dev", "make"] {
+            assert!(!desktop.iter().any(|name| name == tool));
+        }
+        let legacy = alloc::format!("{DEFAULT_BOOTSTRAP_SEED},gcc,libc6-dev,make");
+        assert_eq!(bootstrap_seed(&legacy), desktop);
+        let custom = alloc::format!("{legacy},git");
+        assert_eq!(bootstrap_seed(&custom), parse_csv(&custom));
+        assert_eq!(bootstrap_seed("apt,gcc,make"), parse_csv("apt,gcc,make"));
     }
 }

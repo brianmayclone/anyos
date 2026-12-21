@@ -33,8 +33,9 @@ def digest(path):
 def seeds():
     config = (ROOT / "libs/liblxecore/src/config.rs").read_text()
     value = re.search(r'DEFAULT_BOOTSTRAP_SEED: &str =\s*"([^"]+)"', config)
-    require(value, "cannot find LXE bootstrap seed")
-    return value[1].split(",")
+    tools = re.search(r'OFFLINE_DEVELOPMENT_SEED: &str =\s*"([^"]+)"', config)
+    require(value and tools, "cannot find LXE desktop and offline development seeds")
+    return value[1].split(",") + tools[1].split(",")
 
 
 def records(path):

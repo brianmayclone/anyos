@@ -61,16 +61,19 @@ def main():
                 mouse((634, 453), "left-down", "left-up")
                 time.sleep(.6)
                 guest.screenshot("details")
-                output = guest.wait(rb"Setting up make \(|\[ERROR\]\s+pkg:", 900)
-                check(b"Setting up gcc-12-base " in output and b"Setting up gcc " in output
-                      and b"Setting up make " in output, "incomplete GCC bootstrap")
+                output = guest.wait(rb"Setting up htop \(|\[ERROR\]\s+pkg:", 900)
+                check(b"Setting up apt " in output and b"Setting up htop " in output,
+                      "incomplete desktop bootstrap")
+                for name in (b"gcc", b"libc6-dev", b"linux-libc-dev", b"make"):
+                    check(b"Unpacking " + name + b" " not in output,
+                          f"desktop setup pulled development package {name!r}")
                 time.sleep(5)
                 guest.screenshot("ready")
                 mouse((634, 453), "left-down", "left-up")
             time.sleep(1)
             guest.open_terminal()
             check(b"apt " in guest.command("lxe run /usr/bin/apt --version"), "missing apt")
-            check(b"gcc (Debian " in guest.command("lxe run /usr/bin/gcc --version"), "missing gcc")
+            check(b"htop " in guest.command("lxe run /usr/bin/htop --version"), "missing htop")
             guest.screenshot("versions")
 
 

@@ -11,8 +11,9 @@ to report that identity. It checks that no LXE prompt has appeared, opens
 **LXE Manager** from desktop search, clicks **Install LXE**,
 confirms the system action using the disposable image’s default passwordless
 admin account, captures the summary and expanded details, checks the package
-output through GCC and Make, clicks **Done**, then opens
-Terminal and runs `apt --version` and `gcc --version` inside LXE. Keep the
+output through htop and checks that no C development packages were pulled,
+clicks **Done**, then opens
+Terminal and runs `apt --version` and `htop --version` inside LXE. Keep the
 serial log and screenshots in the local output directory under `build`.
 
 Use `--launch-only` for an offline check of login and manual startup.
