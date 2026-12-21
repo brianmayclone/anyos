@@ -41,7 +41,9 @@ The results below distinguish the two paths.
   are still visible issues.
 - **VLC** first jumped to a null address while initializing its threading
   library. After correcting the Win64 address-wait exports, it passed that
-  stage. The next fault is in the C runtime before the player window opens.
+  stage. Exporting the legacy MSVCRT error table as data fixed a second
+  crash while reporting a missing plug-in cache. VLC now scans the plug-in
+  directory but stalls on unresolved wide-character file enumeration.
 - **jq** initially repeated an unresolved `fgets` call while reading JSON.
   The same input now produces the expected three array elements.
 

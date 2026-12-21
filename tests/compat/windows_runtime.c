@@ -539,6 +539,11 @@ static __declspec(noinline) void test_error_table(void) {
     for (int i = 0; i < *nerr(); ++i)
         if (!errlist()[i] || !errlist()[i][0]) ExitProcess(589);
     if (errlist()[2][0] != 'N' || errlist()[80][0] != 'R') ExitProcess(590);
+    uintptr_t legacy = LoadLibraryA("msvcrt.dll");
+    const int *count = GetProcAddress(legacy, "_sys_nerr");
+    const char *const *table = GetProcAddress(legacy, "_sys_errlist");
+    if (!count || !table || *count != *nerr() || !table[2] ||
+        table[2][0] != 'N' || !table[80] || table[80][0] != 'R') ExitProcess(2699);
 }
 
 static __declspec(noinline) void test_path_root(uintptr_t paths) {

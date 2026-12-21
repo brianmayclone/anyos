@@ -711,7 +711,14 @@ EXPORT uint32_t _statusfp(void) { return fp_status(0); }
 
 // C-locale error text. Lookup returns a stable, read-only message. The
 // secure variant copies at most capacity-1 bytes, including on truncation.
-static const char *const crt_errors[] = {
+// Legacy MSVCRT exposes the table itself as data. UCRT uses accessors
+// returning the same stable addresses.
+#ifdef _M_IX86
+static
+#else
+EXPORT
+#endif
+const char *const _sys_errlist[] = {
     [0] = "No error", [1] = "Operation not permitted", [2] = "No such file or directory",
     [3] = "No such process", [4] = "Interrupted function call", [5] = "Input/output error",
     [6] = "No such device or address", [7] = "Arg list too long", [8] = "Exec format error",
@@ -768,16 +775,14 @@ static const char *const crt_errors[] = {
     [78] = "Unknown error",
     [79] = "Unknown error",
 };
-enum { ERROR_COUNT = sizeof crt_errors / sizeof *crt_errors };
+enum { ERROR_COUNT = sizeof _sys_errlist / sizeof *_sys_errlist };
 #ifndef _M_IX86
-EXPORT const int *__sys_nerr(void) {
-    static const int count = ERROR_COUNT;
-    return &count;
-}
-EXPORT const char *const *__sys_errlist(void) { return crt_errors; }
+EXPORT const int _sys_nerr = ERROR_COUNT;
+EXPORT const int *__sys_nerr(void) { return &_sys_nerr; }
+EXPORT const char *const *__sys_errlist(void) { return _sys_errlist; }
 #endif
 static const char *error_message(int err) {
-    return (unsigned)err < ERROR_COUNT ? crt_errors[err] : "Unknown error";
+    return (unsigned)err < ERROR_COUNT ? _sys_errlist[err] : "Unknown error";
 }
 typedef char *ErrorText;
 EXPORT ErrorText strerror(int err) { return (char *)error_message(err); }
