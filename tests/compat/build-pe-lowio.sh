@@ -5,7 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for arch in x86 x64; do
     libs=(io kernel32)
-    printf '%s\n' 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll' EXPORTS _wsopen_s _read _write _close _lseeki64 _open _wopen _lseek _get_osfhandle >"$work/io.def"
+    printf '%s\n' 'LIBRARY api-ms-win-crt-stdio-l1-1-0.dll' EXPORTS _wsopen_s _wsopen_dispatch _read _write _close _lseeki64 _open _wopen _lseek _get_osfhandle >"$work/io.def"
     if [[ $arch == x86 ]]; then
         target=i686; machine=i386
         printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS DeleteFileW@4 ExitProcess@4 >"$work/kernel32.def"

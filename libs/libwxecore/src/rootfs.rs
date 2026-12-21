@@ -1196,6 +1196,7 @@ ucrtbase.dll!__acrt_iob_func=crt:leaf
 ucrtbase.dll!_get_stream_buffer_pointers=crt:leaf
 ucrtbase.dll!fopen=forward:wxegdi.dll!fopen
 ucrtbase.dll!_wsopen_s=forward:wxegdi.dll!_wsopen_s
+ucrtbase.dll!_wsopen_dispatch=forward:wxegdi.dll!_wsopen_dispatch
 ucrtbase.dll!_lseeki64=forward:wxegdi.dll!_lseeki64
 ucrtbase.dll!_read=forward:wxegdi.dll!_read
 ucrtbase.dll!_write=forward:wxegdi.dll!_write

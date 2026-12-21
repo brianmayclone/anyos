@@ -45,6 +45,13 @@ CRT int _wsopen_s(int *out, const u16 *path, int flags, int sharing, int permiss
     return 0;
 }
 
+// The inline UCRT _wopen overloads pass the output descriptor fifth.
+// Only the legacy overload ignores unrelated creation permission bits.
+CRT int _wsopen_dispatch(const u16 *path, int flags, int sharing, int permissions,
+                         int *out, int secure) {
+    return _wsopen_s(out, path, flags, sharing, secure ? permissions : permissions & 0x180);
+}
+
 #ifdef _M_IX86
 int __stdcall SetFilePointerEx(u32, int64_t, int64_t *, u32);
 #else

@@ -6,6 +6,7 @@
 API __declspec(noreturn) void ExitProcess(uint32_t);
 API int DeleteFileW(const uint16_t *);
 CRT int _wsopen_s(int *, const uint16_t *, int, int, int);
+CRT int _wsopen_dispatch(const uint16_t *, int, int, int, int *, int);
 CRT int _read(int, void *, unsigned);
 CRT int _write(int, const void *, unsigned);
 CRT int64_t _lseeki64(int, int64_t, int);
@@ -49,6 +50,11 @@ void mainCRTStartup(void) {
         out[0] != 'A' || out[1] || out[2] != '\r' || out[3] != '\n' ||
         out[4] != 26 || out[5] != 'Z') ExitProcess(3);
     if (_lseeki64(fd, -1, 2) != 5 || _close(fd)) ExitProcess(4);
+    if (_wsopen_dispatch(file, 0x8101, 0x40, 0x181, &fd, 1) != 22 || fd != -1)
+        ExitProcess(15);
+    if (_wsopen_dispatch(file, 0x8000, 0x40, 0, &fd, 0) || fd < 3 ||
+        _get_osfhandle(fd) != fd || _read(fd, out, 1) != 1 || out[0] != 'A' || _close(fd))
+        ExitProcess(16);
 #ifdef _M_IX86
     if (_read(fd, out, 1) != -1 || _close(-1) != -1 || _get_osfhandle(-1) != -1)
         ExitProcess(5);
