@@ -2029,11 +2029,17 @@
     "name": "NVM Express",
     "category": "storage",
     "bus": "pci",
-    "devices": [],
+    "devices": [
+      "80EE:4E56"
+    ],
     "classes": [
       "01:08:02"
     ],
-    "models": [],
+    "models": [
+      "NVMe",
+      "VirtualBox NVMe",
+      "QEMU NVMe"
+    ],
     "present": true,
     "tested": "unknown",
     "stable": null,
@@ -2477,6 +2483,543 @@
     "stable": null,
     "scope": "Selected ACPI HID descriptors and supported I²C controllers.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.digitizer",
+    "name": "HID digitizer report parser",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "03"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "HID usage page 0x0D report parsing. End-to-end tablet input unverified.",
+    "source": "drivers/usb/digitizer.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.gamepad",
+    "name": "HID game controller",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "03"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Input reports for AVM game controllers. No force feedback.",
+    "source": "drivers/usb/gamepad/mod.rs",
+    "evidence": [
+      "tests/compat/avm/gamepad.rs"
+    ]
+  },
+  {
+    "id": "usb.microphone",
+    "name": "USB Audio microphone",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "01:02:00"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "xHCI synchronous UAC1 capture after permission. 48 kHz signed 16-bit mono or stereo.",
+    "source": "drivers/usb/xhci/microphone.rs",
+    "evidence": [
+      "tests/audio/usb.rs",
+      "tests/audio/usb_mic.py"
+    ]
+  },
+  {
+    "id": "usb.media",
+    "name": "USB media mode inventory",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "0E:02",
+      "01:02:00"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Passive video and audio streaming mode discovery. Does not open capture endpoints.",
+    "source": "drivers/usb/media.rs",
+    "evidence": [
+      "tests/media/usb.rs"
+    ]
+  },
+  {
+    "id": "usb.printer",
+    "name": "USB printer inventory",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "07:01:01",
+      "07:01:02"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Interface identification only in the USB class dispatcher.",
+    "source": "drivers/usb/class.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.dfu",
+    "name": "DFU runtime inventory",
+    "category": "usb",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "FE:01:01"
+    ],
+    "models": [],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Recognizes idle runtime interfaces with a DFU descriptor. No firmware upload.",
+    "source": "drivers/usb/mod.rs",
+    "evidence": []
+  },
+  {
+    "id": "input.intel-lpss",
+    "name": "Intel Serial IO I2C touchpads",
+    "category": "input",
+    "bus": "pci",
+    "devices": [
+      "8086:02C5",
+      "8086:02C6",
+      "8086:02E8",
+      "8086:02E9",
+      "8086:02EA",
+      "8086:02EB",
+      "8086:9D60",
+      "8086:9D61",
+      "8086:9D62",
+      "8086:9D63",
+      "8086:9D64",
+      "8086:9D65",
+      "8086:A0C5",
+      "8086:A0C6",
+      "8086:A0D8",
+      "8086:A0D9",
+      "8086:A0E8",
+      "8086:A0E9",
+      "8086:A0EA",
+      "8086:A0EB",
+      "8086:43AD",
+      "8086:43AE",
+      "8086:43D8",
+      "8086:43E8",
+      "8086:43E9",
+      "8086:43EA",
+      "8086:43EB",
+      "8086:51C5",
+      "8086:51C6",
+      "8086:51D8",
+      "8086:51D9",
+      "8086:51E8",
+      "8086:51E9",
+      "8086:51EA",
+      "8086:51EB",
+      "8086:7A4C",
+      "8086:7A4D",
+      "8086:7A4E",
+      "8086:7A4F",
+      "8086:7A7C",
+      "8086:7A7D",
+      "8086:7ACC",
+      "8086:7ACD",
+      "8086:7ACE",
+      "8086:7ACF",
+      "8086:7AFC",
+      "8086:7AFD"
+    ],
+    "classes": [],
+    "models": [
+      "LPSS",
+      "DesignWare",
+      "I2C HID",
+      "Comet Lake LP",
+      "PNP0C50"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Polled HID transfers require a matching ACPI description, an idle controller and valid firmware timing. Controller IDs do not identify individual touchpads.",
+    "source": "kernel/src/drivers/input/i2c_hid/designware.rs",
+    "evidence": [
+      "tests/drivers/i2c_hid.rs"
+    ]
+  },
+  {
+    "id": "input.amd-pad",
+    "name": "AMD I2C touchpad arbitration",
+    "category": "input",
+    "bus": "pci",
+    "devices": [
+      "1022:15DF",
+      "1022:1649",
+      "1022:15C7",
+      "1022:17E0"
+    ],
+    "classes": [],
+    "models": [
+      "AMD PSP",
+      "Cezanne",
+      "DesignWare"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Companion controller for shared I2C access. Requires matching platform and ACPI resources. No general PSP service.",
+    "source": "drivers/input/amd_platform.rs",
+    "evidence": [
+      "tests/drivers/amd_pad.rs"
+    ]
+  },
+  {
+    "id": "input.intel-gpio",
+    "name": "Intel Cannon Lake LP GPIO",
+    "category": "input",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "INT34BB",
+      "Cannon Lake LP"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "GPIO group mapping for ACPI touchpad interrupts.",
+    "source": "drivers/input/intel_cnl_gpio.rs",
+    "evidence": [
+      "tests/drivers/gpio_touchpad.rs"
+    ]
+  },
+  {
+    "id": "input.vmmouse",
+    "name": "VMware absolute pointer",
+    "category": "input",
+    "bus": "platform",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "VMMouse",
+      "VMware",
+      "QEMU"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Absolute pointer coordinates on supported virtual machines.",
+    "source": "kernel/src/drivers/input/vmmouse.rs",
+    "evidence": []
+  },
+  {
+    "id": "audio.cavs",
+    "name": "Intel cAVS legacy HDA interface",
+    "category": "audio",
+    "bus": "pci",
+    "devices": [
+      "8086:02C8",
+      "8086:51CA"
+    ],
+    "classes": [],
+    "models": [
+      "Intel cAVS",
+      "Intel Smart Sound Technology"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Routes selected multimedia controllers to the HDA probe. No DSP firmware support.",
+    "source": "drivers/audio/intel_cavs.rs",
+    "evidence": [
+      "tests/drivers/intel_cavs.rs"
+    ]
+  },
+  {
+    "id": "storage.sdhci",
+    "name": "SD host controller",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [],
+    "classes": [
+      "08:05"
+    ],
+    "models": [
+      "SDHCI",
+      "SDHC",
+      "SDXC"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Standard PCI SD host interface. Proprietary PCIe readers require their own drivers.",
+    "source": "kernel/src/drivers/storage/sdhci.rs",
+    "evidence": []
+  },
+  {
+    "id": "platform.smbus",
+    "name": "Intel and AMD SMBus",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:2930"
+    ],
+    "classes": [
+      "0C:05"
+    ],
+    "models": [
+      "Intel ICH",
+      "Intel PCH",
+      "AMD FCH",
+      "SMBus"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "I/O port access on selected Intel and AMD layouts. Guest result covers the Q35 controller.",
+    "source": "kernel/src/drivers/smbus.rs",
+    "evidence": [
+      "docs/device-manager.md"
+    ]
+  },
+  {
+    "id": "platform.watchdog",
+    "name": "Intel i6300ESB watchdog",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:25AB"
+    ],
+    "classes": [],
+    "models": [
+      "i6300ESB"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Watchdog timer for supported PCI hardware.",
+    "source": "kernel/src/drivers/watchdog.rs",
+    "evidence": []
+  },
+  {
+    "id": "platform.vmmdev",
+    "name": "VirtualBox integration",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "80EE:CAFE"
+    ],
+    "classes": [],
+    "models": [
+      "VMMDev"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Host events, capability reporting and absolute pointer input.",
+    "source": "kernel/src/drivers/vmmdev.rs",
+    "evidence": []
+  },
+  {
+    "id": "serial.uart",
+    "name": "PC serial console",
+    "category": "serial",
+    "bus": "platform",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "COM1",
+      "UART"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Legacy serial port for kernel console output.",
+    "source": "kernel/src/drivers/serial.rs",
+    "evidence": []
+  },
+  {
+    "id": "graphics.intel-aux",
+    "name": "Intel Xe-LPD Type-C DisplayPort discovery",
+    "category": "graphics",
+    "bus": "pci",
+    "devices": [
+      "8086:4626",
+      "8086:4628",
+      "8086:462A",
+      "8086:46A0",
+      "8086:46A1",
+      "8086:46A2",
+      "8086:46A3",
+      "8086:46A6",
+      "8086:46A8",
+      "8086:46AA",
+      "8086:46B0",
+      "8086:46B1",
+      "8086:46B2",
+      "8086:46B3",
+      "8086:46C0",
+      "8086:46C1",
+      "8086:46C2",
+      "8086:46C3",
+      "8086:A720",
+      "8086:A7A0",
+      "8086:A7A8",
+      "8086:A7AA",
+      "8086:A7AB"
+    ],
+    "classes": [],
+    "models": [
+      "Alder Lake P",
+      "Raptor Lake P",
+      "Xe-LPD",
+      "USB-C DisplayPort"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "AUX discovery on an already active single-stream firmware route owned by the integrated adapter. No mux switching or graphics acceleration.",
+    "source": "drivers/gpu/intel/aux.rs",
+    "evidence": [
+      "tests/drivers/intel_aux.rs",
+      "tests/drivers/displayport.rs"
+    ]
+  },
+  {
+    "id": "graphics.edid",
+    "name": "Monitor identification",
+    "category": "graphics",
+    "bus": "display",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "EDID",
+      "VESA E-EDID"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Decode the base block for display metadata and available modes. Requires a transport that supplies the data.",
+    "source": "kernel/src/drivers/monitor/edid.rs",
+    "evidence": []
+  },
+  {
+    "id": "usb.type-c",
+    "name": "USB-C connector inventory",
+    "category": "usb",
+    "bus": "acpi",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "USB Type-C",
+      "USB-C",
+      "ACPI _UPC",
+      "ACPI _PLD"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Static ACPI port description decoding. No power delivery or route switching.",
+    "source": "drivers/platform/usb_c.rs",
+    "evidence": [
+      "tests/drivers/usb_c.rs"
+    ]
+  },
+  {
+    "id": "usb.usb4-nhi",
+    "name": "USB4 control transport",
+    "category": "usb",
+    "bus": "usb4",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "USB4",
+      "NHI",
+      "Host router"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Control-ring model requiring an exclusively owned ring pair. No automatic hardware attachment.",
+    "source": "drivers/usb4/nhi.rs",
+    "evidence": [
+      "tests/drivers/usb4_nhi.rs",
+      "tests/drivers/usb4_config.rs"
+    ]
+  },
+  {
+    "id": "usb.usb4-displayport",
+    "name": "USB4 DisplayPort tunnel programming",
+    "category": "usb",
+    "bus": "usb4",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "USB4",
+      "DisplayPort SST",
+      "USB-C dock"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Single directly connected dock with preallocated bandwidth and route resources. Model only. Physical display output is unverified.",
+    "source": "drivers/usb4/dp.rs",
+    "evidence": [
+      "tests/drivers/usb4_dp.rs"
+    ]
+  },
+  {
+    "id": "storage.iscsi",
+    "name": "iSCSI block access",
+    "category": "storage",
+    "bus": "network",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "iSCSI"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Serialized block access to a configured target without CHAP.",
+    "source": "kernel/src/drivers/storage/network_iscsi.rs",
+    "evidence": []
+  },
+  {
+    "id": "storage.nvme-tcp",
+    "name": "NVMe over TCP",
+    "category": "storage",
+    "bus": "network",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "NVMe/TCP"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Synchronous block initiator. Transport errors stop the session.",
+    "source": "kernel/src/drivers/storage/network_nvme.rs",
     "evidence": []
   }
 ]
