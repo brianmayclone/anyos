@@ -19,16 +19,53 @@ pub(super) struct Input {
     hover: u32,
 }
 
+const DEVICES: [(u16, &str); 4] = [
+    (2, "anyOS master pointer"),
+    (3, "anyOS master keyboard"),
+    (4, "anyOS mouse"),
+    (5, "anyOS keyboard"),
+];
+
+// XListInputDevices uses a different wire layout than XIQueryDevice.
+// All device headers precede the variable-length classes. Names form
+// one packed list after the final class, padded only at the end.
+fn legacy_devices(seq: u16) -> Vec<u8> {
+    let mut out = reply(seq, 0);
+    out[1] = 2;
+    out[8] = DEVICES.len() as u8;
+    for ((dev, _), usage) in DEVICES.into_iter().zip([0, 1, 4, 3]) {
+        let classes = if dev % 2 == 0 { 2 } else { 1 };
+        let attached = if dev < 4 { 0 } else { dev as u8 - 2 };
+        out.extend_from_slice(&[0, 0, 0, 0, dev as u8, classes, usage, attached]);
+    }
+    for (dev, _) in DEVICES {
+        if dev % 2 == 0 {
+            out.extend_from_slice(&[1, 4, 5, 0]); // Five buttons including wheel.
+            out.extend_from_slice(&[2, 32, 2, 0, 0, 0, 0, 0]); // Two relative axes.
+            for _ in 0..2 {
+                out.extend_from_slice(&1u32.to_le_bytes());
+                out.extend_from_slice(&(-1i32).to_le_bytes());
+                out.extend_from_slice(&(-1i32).to_le_bytes());
+            }
+        } else {
+            out.extend_from_slice(&[0, 8, 8, 255, 248, 0, 0, 0]);
+        }
+    }
+    for (_, name) in DEVICES {
+        out.push(name.len() as u8);
+        out.extend_from_slice(name.as_bytes());
+    }
+    let words = (out.len() - 32).div_ceil(4);
+    out.resize(32 + 4 * words, 0);
+    put32(&mut out, 4, words as u32);
+    out
+}
+
 fn devices(seq: u16, filter: u16, buttons: u16) -> Vec<u8> {
     let mut out = reply(seq, 0);
     out[1] = 48;
     let mut count = 0;
-    for (dev, name) in [
-        (2, "anyOS master pointer"),
-        (3, "anyOS master keyboard"),
-        (4, "anyOS mouse"),
-        (5, "anyOS keyboard"),
-    ] {
+    for (dev, name) in DEVICES {
         if !(filter == 0 || filter == 1 && dev < 4 || filter == dev) {
             continue;
         }
@@ -123,6 +160,7 @@ impl Input {
                 put16(&mut out, 8, 2);
                 out[12] = 1;
             }
+            2 if b.len() == 4 => return Some(legacy_devices(seq)),
             47 if b.len() == 8 => {
                 if word(b, 4) < 2 {
                     return fail(2, word(b, 4) as u32);

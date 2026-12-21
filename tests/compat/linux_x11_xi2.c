@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Exercise XI2 using the real Xlib and libXi wire decoders.
 #include <X11/Xlib.h>
+#include <X11/extensions/XInput.h>
 #include <X11/extensions/XInput2.h>
 #include <stdio.h>
 
@@ -11,6 +12,24 @@ int main(void) {
     CHECK(d);
     int op, event, error;
     CHECK(XQueryExtension(d, "XInputExtension", &op, &event, &error));
+    // AWT asks for the core pointer through XI1 before negotiating XI2.
+    int n = 0, legacy_buttons = 0, legacy_keys = 0;
+    XDeviceInfo *list = XListInputDevices(d, &n);
+    CHECK(list && n >= 2);
+    for (int i = 0; i < n; ++i) {
+        CHECK(list[i].name && *list[i].name);
+        XAnyClassPtr cls = list[i].inputclassinfo;
+        for (int j = 0; j < list[i].num_classes; ++j) {
+            CHECK(cls && cls->length > 0);
+            if (list[i].use == IsXPointer && cls->class == ButtonClass)
+                legacy_buttons = ((XButtonInfo *)cls)->num_buttons;
+            if (list[i].use == IsXKeyboard && cls->class == KeyClass)
+                legacy_keys = ((XKeyInfo *)cls)->num_keys;
+            cls = (XAnyClassPtr)((char *)cls + cls->length);
+        }
+    }
+    XFreeDeviceList(list);
+    CHECK(legacy_buttons >= 3 && legacy_keys >= 100);
     int major = 2, minor = 0;
     CHECK(XIQueryVersion(d, &major, &minor) == Success && major == 2);
     int count = 0, pointer = -1, keyboard = -1, buttons = 0, keys = 0;
