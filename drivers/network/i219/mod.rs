@@ -45,6 +45,16 @@ impl Bus for Mmio {
     fn write(&mut self, reg: u32, value: u32) {
         unsafe { self.ptr(reg).write_volatile(value) }
     }
+    fn set_bus_master(&mut self, enable: bool) -> bool {
+        // Once the firmware rings have been surrendered, never restore its
+        // old BME on failure or removal. The addresses no longer belong to it.
+        let disabled = (self.original | 0x402) & !4;
+        if !self.command(disabled | if enable { 4 } else { 0 }) {
+            return false;
+        }
+        self.original &= !4;
+        true
+    }
     fn wait_us(&self, us: u64) {
         let start = pit::elapsed_100ns();
         for _ in 0..us * 1000 {
@@ -107,9 +117,6 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
         return Err("PCI command readback failed");
     }
     let mut nic = Controller::new(bus, rx, tx)?;
-    if !nic.bus.command(cmd | 4) {
-        return Err("bus master unavailable");
-    }
     nic.start()?;
     if !super::register_wired_if_absent(Box::new(nic)) {
         return Err("primary NIC already installed");

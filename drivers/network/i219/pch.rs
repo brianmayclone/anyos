@@ -4,6 +4,10 @@
 //! would also affect the shared PHY and require the PCH descriptor flush.
 pub const PCI_ID: u32 = 0x0d4f_8086;
 pub const CTRL: u32 = 0;
+pub const GIO_MASTER_DISABLE: u32 = 1 << 2;
+pub const GIO_MASTER_ENABLE: u32 = 1 << 19;
+pub const RFCTL: u32 = 0x5008;
+pub const NFS_DISABLE: u32 = (1 << 6) | (1 << 7);
 pub const STATUS: u32 = 8;
 pub const EXT: u32 = 0x18;
 pub const MDIC: u32 = 0x20;
@@ -61,6 +65,7 @@ pub fn pci_base(read: impl Fn(u8) -> u32) -> Option<u64> {
 pub trait Bus {
     fn read(&self, reg: u32) -> u32;
     fn write(&mut self, reg: u32, value: u32);
+    fn set_bus_master(&mut self, enable: bool) -> bool;
     fn wait_us(&self, us: u64);
     fn update(&mut self, reg: u32, clear: u32, set: u32) {
         self.write(reg, (self.read(reg) & !clear) | set)
@@ -162,6 +167,37 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
     Err("firmware owns PHY")
 }
 
+/// Engines being idle does not imply all earlier PCIe requests completed.
+/// Stop new transactions first, drain existing requests, then disable PCI
+/// bus mastering before touching either firmware ring.
+pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
+    let ctrl = bus.read(CTRL);
+    if ctrl == u32::MAX {
+        return Err("PCH inaccessible");
+    }
+    bus.write(CTRL, ctrl | GIO_MASTER_DISABLE);
+    let latched = bus.read(CTRL);
+    if latched == u32::MAX || latched & GIO_MASTER_DISABLE == 0 {
+        return Err("PCH master disable not latched");
+    }
+    for _ in 0..800 {
+        let status = bus.read(STATUS);
+        if status == u32::MAX {
+            return Err("PCH disappeared while draining");
+        }
+        if status & GIO_MASTER_ENABLE == 0 {
+            if bus.set_bus_master(false) {
+                return Ok(());
+            }
+            bus.write(CTRL, ctrl);
+            return Err("PCI master disable failed");
+        }
+        bus.wait_us(100);
+    }
+    bus.write(CTRL, ctrl);
+    Err("PCH master requests still pending")
+}
+
 fn queue(bus: &mut impl Bus, reg: u32, base: u64, len: u32) -> Result<()> {
     for (offset, value) in [
         (0, base as u32),
@@ -183,9 +219,11 @@ pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
     let _ = bus.read(0xc0);
     queue(bus, RX, rx, len)?;
     queue(bus, TX, tx, len)?;
-    bus.update(0x5008, 1 << 15, 0); // legacy RX writeback, no packet split
-    if bus.read(0x5008) & (1 << 15) != 0 {
-        return Err("extended RX mode still active");
+    // Disable NFS filtering to avoid the PCH UDP descriptor corruption
+    // erratum. Use legacy RX writeback without packet splitting.
+    bus.update(RFCTL, 1 << 15, NFS_DISABLE);
+    if bus.read(RFCTL) & ((1 << 15) | NFS_DISABLE) != NFS_DISABLE {
+        return Err("PCH receive filtering mode not latched");
     }
 
     // CNP arbitration and descriptor-count quirks, including the idle sibling.

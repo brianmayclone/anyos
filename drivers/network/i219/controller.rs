@@ -33,6 +33,7 @@ pub struct Controller<B: Bus> {
 impl<B: Bus> Controller<B> {
     pub fn new(mut bus: B, rx: Queue, tx: Queue) -> Result<Self> {
         let mac = prepare(&mut bus)?;
+        quiesce(&mut bus)?;
         for index in 0..N {
             unsafe {
                 rx.descriptor(index).write_volatile(Descriptor {
@@ -42,11 +43,18 @@ impl<B: Bus> Controller<B> {
                 tx.descriptor(index).write_volatile(Descriptor::default());
             }
         }
-        if let Err(error) = configure(&mut bus, rx.dma_base(), tx.dma_base(), (N * 16) as u32) {
+        let setup =
+            configure(&mut bus, rx.dma_base(), tx.dma_base(), (N * 16) as u32).and_then(|_| {
+                bus.set_bus_master(true)
+                    .then_some(())
+                    .ok_or("PCI master enable failed")
+            });
+        if let Err(error) = setup {
             // Neither engine was started. Clear the lengths before returning
             // unused pages to the allocator.
             bus.write(RX + 8, 0);
             bus.write(TX + 8, 0);
+            bus.update(EXT, DRV_LOAD, 0);
             let _ = bus.read(STATUS);
             return Err(error);
         }

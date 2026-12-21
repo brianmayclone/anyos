@@ -39,6 +39,9 @@ impl<D: Default, const COUNT: usize> Ring<D, COUNT> {
     }
 }
 struct Model {
+    master: bool,
+    master_fail: Option<bool>,
+    master_transitions: Vec<bool>,
     words: Vec<u32>,
     phy: [u16; 32],
     wait: Cell<u64>,
@@ -49,6 +52,9 @@ struct Model {
 impl Model {
     fn new() -> Self {
         let mut m = Self {
+            master: true,
+            master_fail: None,
+            master_transitions: Vec::new(),
             words: vec![0; 0x6000 / 4],
             phy: [0; 32],
             wait: Cell::new(0),
@@ -69,6 +75,11 @@ impl Bus for Model {
         self.words[(reg / 4) as usize]
     }
     fn write(&mut self, reg: u32, value: u32) {
+        if matches!(reg, RX | TX) {
+            assert!(!self.master, "ring changed while PCI bus mastering enabled");
+            assert_eq!(self.read(STATUS) & GIO_MASTER_ENABLE, 0);
+            assert_ne!(self.read(CTRL) & GIO_MASTER_DISABLE, 0);
+        }
         if self.ignore == Some(reg) {
             return;
         }
@@ -90,6 +101,20 @@ impl Bus for Model {
             self.phy[r] = value as u16
         }
         self.words[(reg / 4) as usize] = value | 1 << 28 | u32::from(self.phy[r]);
+    }
+    fn set_bus_master(&mut self, enable: bool) -> bool {
+        if self.master_fail == Some(enable) {
+            return false;
+        }
+        if enable {
+            assert_eq!(self.read(CTRL) & GIO_MASTER_DISABLE, 0);
+            assert_eq!(self.read(RX + 8), 1024);
+            assert_eq!(self.read(TX + 8), 1024);
+            assert_eq!(self.read(RCTL) & ENABLE, 0);
+        }
+        self.master = enable;
+        self.master_transitions.push(enable);
+        true
     }
     fn wait_us(&self, us: u64) {
         self.wait.set(self.wait.get() + us)
@@ -216,7 +241,7 @@ fn refuse_unlatched_registers() {
     let mut m = Model::new();
     m.ignore = Some(TX);
     assert!(setup(m).is_err());
-    for r in [CTRL, EXT, RCTL, TCTL] {
+    for r in [CTRL, EXT, RCTL, TCTL, RFCTL] {
         let mut m = Model::new();
         m.ignore = Some(r);
         assert!(setup(m).is_err());
@@ -272,4 +297,31 @@ fn rx_wraps_and_drops_bad_or_split_frames() {
     assert_eq!(out.len(), 62);
     assert_eq!(out.last().unwrap()[0], 66);
     assert_eq!(nic.stats, (62, 0, 62 * 64, 0, 4, 0));
+}
+
+#[test]
+fn dma_handoff_requires_idle_master_and_verified_command() {
+    let mut m = Model::new();
+    m.write(CTRL, 0x40);
+    m.write(STATUS, GIO_MASTER_ENABLE);
+    assert!(quiesce(&mut m).is_err());
+    assert_eq!(m.wait.get(), 80_000);
+    assert!(m.master_transitions.is_empty());
+    assert_eq!(m.read(CTRL), 0x40);
+    m.write(STATUS, 0);
+    m.master_fail = Some(false);
+    assert!(quiesce(&mut m).is_err());
+    assert_eq!(m.read(CTRL), 0x40);
+    assert!(m.master_transitions.is_empty());
+    m.master_fail = Some(true);
+    assert!(setup(m).is_err());
+}
+
+#[test]
+fn pch_disables_nfs_filters_before_reenabling_bus_master() {
+    let mut m = Model::new();
+    m.write(RFCTL, 0x9000);
+    let nic = setup(m).unwrap();
+    assert_eq!(nic.bus.master_transitions, [false, true]);
+    assert_eq!(nic.bus.read(RFCTL), 0x10c0);
 }
