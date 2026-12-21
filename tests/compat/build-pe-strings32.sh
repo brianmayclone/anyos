@@ -14,7 +14,11 @@ else
     llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
     printf '%s\n' 'LIBRARY USER32.dll' EXPORTS wsprintfW wsprintfA CallWindowProcW@20 IsWindow@4 >"$work/user32.def"
     printf '%s\n' 'LIBRARY SHELL32.dll' EXPORTS SHGetFileInfoW@20 >"$work/shell32.def"
-    for lib in user32 shell32; do
+    printf '%s\n' 'LIBRARY api-ms-win-crt-string-l1-1-0.dll' EXPORTS strlen wcslen strcpy strncpy \
+        wcscpy strcmp wcscmp strcat wcscat _strdup >"$work/strings.def"
+    printf '%s\n' 'LIBRARY api-ms-win-crt-private-l1-1-0.dll' EXPORTS memchr strchr strrchr wcschr strstr >"$work/private.def"
+    printf '%s\n' 'LIBRARY api-ms-win-crt-heap-l1-1-0.dll' EXPORTS free >"$work/heap.def"
+    for lib in user32 shell32 strings private heap; do
         llvm-dlltool -m i386 -k -d "$work/$lib.def" -l "$work/$lib.lib"
         extra+=("$work/$lib.lib")
     done

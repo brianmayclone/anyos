@@ -1799,6 +1799,90 @@ CRT int strncmp(const char *a, const char *b, size_t n) {
     }
     return n ? (int)(u8)*a - (int)(u8)*b : 0;
 }
+// PE32 UCRT uses unsigned byte comparisons and UTF-16 code units.
+CRT size_t strlen(const char *s) {
+    const char *end = s;
+    while (*end) ++end;
+    return (size_t)(end - s);
+}
+CRT size_t wcslen(const u16 *s) {
+    const u16 *end = s;
+    while (*end) ++end;
+    return (size_t)(end - s);
+}
+CRT int strcmp(const char *a, const char *b) {
+    return strncmp(a, b, SIZE_MAX);
+}
+CRT int wcscmp(const u16 *a, const u16 *b) {
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return (int)*a - *b;
+}
+CRT char *strcpy(char *out, const char *s) {
+    return memcpy(out, s, strlen(s) + 1);
+}
+CRT char *strncpy(char *out, const char *s, size_t count) {
+    size_t i = 0;
+    for (; i < count && s[i]; ++i) out[i] = s[i];
+    for (; i < count; ++i) out[i] = 0;
+    return out;
+}
+CRT u16 *wcscpy(u16 *out, const u16 *s) {
+    return memcpy(out, s, (wcslen(s) + 1) * sizeof(u16));
+}
+CRT char *strcat(char *out, const char *s) {
+    strcpy(out + strlen(out), s);
+    return out;
+}
+CRT u16 *wcscat(u16 *out, const u16 *s) {
+    wcscpy(out + wcslen(out), s);
+    return out;
+}
+CRT char *_strdup(const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1;
+    char *copy = malloc(n);
+    if (!copy) {
+        *_errno() = 12;
+        return NULL;
+    }
+    return memcpy(copy, s, n);
+}
+CRT void *memchr(const void *p, int c, size_t count) {
+    const u8 *s = p;
+    for (size_t i = 0; i < count; ++i)
+        if (s[i] == (u8)c) return (void *)(s + i);
+    return NULL;
+}
+CRT char *strchr(const char *s, int c) {
+    do {
+        if ((u8)*s == (u8)c) return (char *)s;
+    } while (*s++);
+    return NULL;
+}
+CRT char *strrchr(const char *s, int c) {
+    char *last = NULL;
+    do {
+        if ((u8)*s == (u8)c) last = (char *)s;
+    } while (*s++);
+    return last;
+}
+CRT u16 *wcschr(const u16 *s, u16 c) {
+    do {
+        if (*s == c) return (u16 *)s;
+    } while (*s++);
+    return NULL;
+}
+CRT char *strstr(const char *s, const char *needle) {
+    if (!*needle) return (char *)s;
+    size_t n = strlen(needle);
+    for (; *s; ++s)
+        if (*s == *needle && !strncmp(s, needle, n)) return (char *)s;
+    return NULL;
+}
+
 CRT u16 *_wcsdup(const u16 *s) {
     if (!s)
         return NULL;

@@ -9,6 +9,47 @@ API int lstrlenA(const char *);
 API int lstrlenW(const uint16_t *);
 API __declspec(noreturn) void ExitProcess(uint32_t);
 #ifdef _M_IX86
+#define CRT __declspec(dllimport)
+CRT size_t strlen(const char *);
+CRT size_t wcslen(const uint16_t *);
+CRT char *strcpy(char *, const char *);
+CRT char *strncpy(char *, const char *, size_t);
+CRT uint16_t *wcscpy(uint16_t *, const uint16_t *);
+CRT int strcmp(const char *, const char *);
+CRT int wcscmp(const uint16_t *, const uint16_t *);
+CRT char *strcat(char *, const char *);
+CRT uint16_t *wcscat(uint16_t *, const uint16_t *);
+CRT char *_strdup(const char *);
+CRT void free(void *);
+CRT void *memchr(const void *, int, size_t);
+CRT char *strchr(const char *, int);
+CRT char *strrchr(const char *, int);
+CRT uint16_t *wcschr(const uint16_t *, uint16_t);
+CRT char *strstr(const char *, const char *);
+
+static void crt_strings(void) {
+    char s[10];
+    uint16_t wide[8];
+    if (strcpy(s, "\xff" "ab") != s || strcat(s, "aba") != s ||
+        strlen(s) != 6 || strcmp(s, "a") <= 0 || strcmp(s, "\xff" "ababa"))
+        ExitProcess(16);
+    if (memchr(s, 511, 1) != s || memchr(s, 'a', 1) || memchr(s, 255, 0) ||
+        strchr(s, 'a') != s + 1 || strrchr(s, 'a') != s + 5 || strchr(s, 0) != s + 6 ||
+        strrchr(s, 0) != s + 6 || strchr(s, 'x') || strrchr(s, 'x') ||
+        strstr(s, "aba") != s + 1 || strstr(s, "") != s || strstr(s, "ababc"))
+        ExitProcess(17);
+    char *copy = _strdup(s);
+    if (!copy || copy == s || strcmp(s, copy)) ExitProcess(18);
+    free(copy);
+    if (strncpy(s, "h", 4) != s || s[0] != 'h' || s[1] || s[2] || s[3] || s[4] != 'b' ||
+        strncpy(s, "123456", 4) != s || s[3] != '4' || s[4] != 'b')
+        ExitProcess(19);
+    if (wcscpy(wide, L"A\U0001f600") != wide || wcscat(wide, L"B") != wide ||
+        wcslen(wide) != 4 || wcschr(wide, 0xde00) != wide + 2 ||
+        wcschr(wide, 0) != wide + 4 || wcscmp(wide, L"A\U0001f600B") || wcscmp(wide, L"AZ") <= 0)
+        ExitProcess(20);
+}
+
 typedef uint16_t W;
 API W *lstrcpynW(W *, const W *, int);
 API W *lstrcatW(W *, const W *);
@@ -50,6 +91,7 @@ static void legacy(void) {
 void mainCRTStartup(void) {
 #ifdef _M_IX86
     legacy();
+    crt_strings();
 #endif
     static const uint16_t pair[] = { 'A', 0xd83d, 0xde00, 0, 'x' };
     if (lstrlenA(0) || lstrlenA("") || lstrlenA("a\0b") != 1 || lstrlenA("\xc3\xa4") != 2)
