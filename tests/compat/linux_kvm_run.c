@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <linux/kvm.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -13,7 +14,32 @@
 
 #define CHECK(test) do { if (!(test)) { perror(#test); return 1; } } while (0)
 
-static int run_guest(int shared) {
+static int set_cpuid(int sys, int cpu) {
+    CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_EXT_CPUID) > 0);
+    const size_t size = sizeof(struct kvm_cpuid2) + 256 * sizeof(struct kvm_cpuid_entry2);
+    struct kvm_cpuid2 *table = calloc(1, size);
+    CHECK(table);
+    table->nent = 1;
+    CHECK(ioctl(sys, KVM_GET_SUPPORTED_CPUID, table) == -1 && errno == E2BIG);
+    table->nent = 256;
+    CHECK(ioctl(sys, KVM_GET_SUPPORTED_CPUID, table) == 0);
+    unsigned i;
+    for (i = 0; i < table->nent; i++) {
+        if (table->entries[i].function == 0x80000002) break;
+    }
+    CHECK(i < table->nent);
+    table->entries[i].eax = 42;
+    CHECK(ioctl(cpu, KVM_SET_CPUID2, table) == 0);
+    memset(table, 0, size);
+    table->nent = 256;
+    CHECK(ioctl(cpu, KVM_GET_CPUID2, table) == 0);
+    CHECK(i < table->nent && table->entries[i].function == 0x80000002);
+    CHECK(table->entries[i].eax == 42);
+    free(table);
+    return 0;
+}
+
+static int run_guest(int shared, int cpuid) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
     CHECK(sys >= 0);
     int size = ioctl(sys, KVM_GET_VCPU_MMAP_SIZE, 0);
@@ -78,6 +104,12 @@ static int run_guest(int shared) {
     }
     int cpu = ioctl(vm, KVM_CREATE_VCPU, 0);
     CHECK(cpu >= 0);
+    if (cpuid) {
+        CHECK(set_cpuid(sys, cpu) == 0);
+        // mov eax,0x80000002; cpuid; hlt
+        unsigned char query[] = {0x66, 0xb8, 2, 0, 0, 0x80, 0x0f, 0xa2, 0xf4};
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    }
     struct kvm_run *run = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, cpu, 0);
     CHECK(run != MAP_FAILED);
     run->immediate_exit = 1;
@@ -92,14 +124,15 @@ static int run_guest(int shared) {
     CHECK(run->exit_reason == KVM_EXIT_HLT);
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
-    CHECK(regs.rax == 42 && regs.rip == 0xfff4);
+    CHECK(regs.rax == 42 && regs.rip == (cpuid ? 0xfff9 : 0xfff4));
     CHECK(munmap(run, size) == 0 && munmap(ram, bytes) == 0);
     CHECK(close(cpu) == 0 && close(vm) == 0 && close(sys) == 0);
     return 0;
 }
 
 int main(void) {
-    CHECK(run_guest(1) == 0);
-    CHECK(run_guest(0) == 0);
+    CHECK(run_guest(1, 0) == 0);
+    CHECK(run_guest(0, 0) == 0);
+    CHECK(run_guest(1, 1) == 0);
     puts("LXE_KVM_RUN_OK");
 }

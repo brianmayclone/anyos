@@ -164,7 +164,39 @@ const DIRTY_LOG_SLOTS: usize = 32;
 const DIRTY_LOG_WORDS_PER_SLOT: usize = 64;
 const DIRTY_LOG_TOTAL_WORDS: usize = DIRTY_LOG_SLOTS * DIRTY_LOG_WORDS_PER_SLOT;
 
+/// Per-processor CPUID overrides for VMMs which supply complete tables.
+/// None preserves the native AVM machine-wide fallback.
+#[derive(Clone, Copy)]
+pub(crate) struct IndexedCpuid {
+    pub entry: CpuidEntry,
+    pub indexed: bool,
+}
+type CpuidTable = alloc::sync::Arc<alloc::vec::Vec<IndexedCpuid>>;
+
+pub(crate) fn set_vcpu_cpuid(vm: u32, cpu: u32, table: CpuidTable) -> bool {
+    let Some(idx) = vcpu_index(cpu) else { return false };
+    let mut vms = VMS.lock();
+    let Some(vcpu) = find_vm_mut(&mut vms, vm).and_then(|v| v.vcpus[idx].as_mut()) else {
+        return false;
+    };
+    if vcpu.running { return false; }
+    vcpu.cpuid = Some(table);
+    true
+}
+
+pub(crate) fn vcpu_cpuid(vm: u32, cpu: u32) -> Option<CpuidTable> {
+    let vms = VMS.lock();
+    find_vm(&vms, vm)?.vcpus[vcpu_index(cpu)?].as_ref()?.cpuid.clone()
+}
+
+pub(crate) fn filter_cpuid(entry: &mut CpuidEntry) {
+    (entry.eax, entry.ebx, entry.ecx, entry.edx) = cpuid::sanitize(
+        entry.function, entry.index, entry.eax, entry.ebx, entry.ecx, entry.edx,
+    );
+}
+
 struct SvmVcpu {
+    cpuid: Option<CpuidTable>,
     host_vmcb_phys: u64,
     running: bool,
     vmcb_phys: u64,
@@ -576,6 +608,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
         vmcb.state.dr6 = 0xFFFF_0FF0;
 
         vm.vcpus[idx] = Some(SvmVcpu {
+            cpuid: None,
             vmcb_phys,
             host_vmcb_phys,
             running: false,
@@ -1069,6 +1102,23 @@ unsafe fn handle_cpuid_exit(
     let leaf = vmcb.state.rax as u32;
     let subleaf = vcpu.guest_gprs.rcx as u32;
 
+    if let Some(table) = &vcpu.cpuid {
+        let regs = &mut vcpu.guest_gprs;
+        // A missing entry in a complete table must not expose host leaves.
+        let result = table.iter().find(|item| item.entry.function == leaf
+            && (!item.indexed || item.entry.index == subleaf));
+        let (a,b,c,d) = result.map_or((0,0,0,0), |item| {
+            let e = &item.entry;
+            (e.eax, e.ebx, e.ecx, e.edx)
+        });
+        regs.rax = a as u64;
+        regs.rbx = b as u64;
+        regs.rcx = c as u64;
+        regs.rdx = d as u64;
+        vmcb.state.rax = regs.rax;
+        vmcb.state.rip += 2;
+        return;
+    }
     let mut found = false;
     for entry_opt in cpuid_table {
         if let Some(entry) = entry_opt {

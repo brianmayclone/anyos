@@ -11,6 +11,8 @@ use crate::{
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+mod cpuid;
+
 pub(super) const FD: u16 = 0x360;
 const RUN_SIZE: u64 = 8192;
 use crate::fs::vfs::shm;
@@ -161,7 +163,7 @@ fn extension(cap: u64) -> u64 {
         9 | 66 => MAX_CPUS,
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
-        4 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
+        4 | 7 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 105 | 136 => 1,
         _ => 0,
     }
@@ -190,6 +192,7 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
         Object::System => match cmd {
             0xae00 => API_VERSION,
             0xae04 => RUN_SIZE,
+            0xc008ae05 if extension(7) != 0 => cpuid::get(arg, None),
             0xae01 if arg != 0 => linux_err(EINVAL),
             0xae01 => {
                 let id = virt::syscalls::sys_vm_create();
@@ -234,6 +237,8 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
                 return Some(linux_err(EBUSY));
             }
             let ret = match cmd {
+                0x4008ae90 if extension(7) != 0 => cpuid::set(vm.id, *cpu, arg),
+                0xc008ae91 if extension(7) != 0 => cpuid::get(arg, Some((vm.id, *cpu))),
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),
                 0x8090ae81 => regs(vm.id, *cpu, arg, false),
                 0x4090ae82 => regs(vm.id, *cpu, arg, true),
