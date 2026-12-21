@@ -104,25 +104,13 @@ fn signal(s: &mut Surface, x: i32, y: i32, c: u32, muted: u32, bars: u8) {
     }
 }
 
-pub(super) fn icon(m: &Menu) -> [u32; 256] {
-    let mut data = [0; 256];
-    let mut s = Surface::icon(&mut data);
-    let p = palette(m.light);
-    let on = m.wifi.status.connected || m.lan.up();
-    let ink = if on { p.text } else { p.dim };
-    if m.wifi.available && (m.wifi.status.connected || !m.lan.up()) {
-        signal(
-            &mut s,
-            7,
-            14,
-            ink,
-            p.off,
-            if m.wifi.status.connected { 4 } else { 1 },
-        );
-    } else {
-        eth(&mut s, 0, 1, ink);
-    }
-    data
+pub(super) fn icon_state(m: &Menu) -> (crate::status::Link, u32) {
+    let link = crate::status::select(
+        m.wifi.available && m.wifi.status.connected,
+        m.lan.via_wifi,
+        if m.lan.via_wifi { m.lan.link_up } else { m.lan.up() },
+    );
+    (link, palette(m.light).text)
 }
 
 struct Panel<'a> {
@@ -255,7 +243,7 @@ impl Panel<'_> {
         let p = self.p;
         let lan = &self.m.lan;
         self.title(18, 14, "Network");
-        let active = lan.up() || w.status.connected;
+        let active = icon_state(self.m).0 != crate::status::Link::Offline;
         let state = if active { "Connected" } else { "Offline" };
         let start = 302 - self.s.text_width(0, 12, state) as i32;
         self.text(start, 17, p.dim, 0, 12, state);
@@ -283,7 +271,9 @@ impl Panel<'_> {
         eth(&mut self.s, 41, 71, WHITE);
         self.text(78, 57, p.text, 1, 14, "Ethernet");
         let ip_text = ip(lan.ip);
-        let status = if !lan.nic_available {
+        let status = if lan.via_wifi {
+            "Wi-Fi in use"
+        } else if !lan.nic_available {
             "No adapter"
         } else if !lan.nic_enabled {
             "Off"

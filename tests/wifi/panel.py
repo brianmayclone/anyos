@@ -15,10 +15,11 @@ sys.path.insert(0, str(ROOT / "tests/compat"))
 from compat.desktop import Mouse, options
 from common_base import overlay
 from linux_gui import boot
+from overlay_files import inject_esp_kernel
 from compat.run import check
 
 
-def stage(build, work):
+def stage(build, work, kernel):
     target = build / "netmon-test"
     image = work / "test.qcow2"
     env = os.environ.copy()
@@ -30,7 +31,13 @@ def stage(build, work):
     binary = work / "netmon"
     subprocess.run([build / "buildsystem/anyelf", "bin",
                     target / "x86_64-anyos-user/release/netmon.elf", binary], check=True)
-    overlay(build / "common-base/current", image, [(binary, "/System/netmon")])
+    base = build / "common-base/current"
+    files = [(binary, "/System/netmon")]
+    if kernel:
+        files.append((kernel.resolve(), "/System/kernel.bin"))
+    overlay(base, image, files)
+    if kernel:
+        inject_esp_kernel(base / "anyos-uefi.img", image, kernel.resolve())
     return image
 
 
@@ -46,6 +53,16 @@ def verify(guest, mouse):
     check(b"NETMON_TEST empty scan" in trace, "first scan was not empty")
     check(trace.count(b"NETMON_TEST scanning") == 2, "unexpected background scan count")
     print("PASS rediscovery after empty startup scan with closed tray", flush=True)
+    def symbol(frame):
+        # The network item is adjacent to the clock in this desktop fixture.
+        x = frame.width - 78
+        return frame.crop((x - 9, 3, x + 9, 21)).tobytes()
+
+    wired = symbol(shot("wired"))
+    guest.send("set_link n0 off")
+    time.sleep(3)
+    offline = symbol(shot("offline"))
+    check(offline != wired, "link loss did not change the tray icon")
     guest.enter("/system/wifimon")
     guest.wait(rb"first_present tid=\d+ win=\d+ size=320x412", 12)
     menu = shot("networks")
@@ -73,7 +90,13 @@ def verify(guest, mouse):
     mouse.drag(975, 199)
     guest.wait(rb"NETMON_TEST scanning", 5)
     time.sleep(2)
-    shot("disconnected")
+    disconnected = symbol(shot("disconnected"))
+    check(symbol(joined) not in (offline, wired), "missing Wi-Fi icon")
+    check(disconnected == offline, "disconnect did not restore the offline icon")
+    guest.send("set_link n0 on")
+    time.sleep(3)
+    check(symbol(shot("restored")) == wired, "missing Ethernet icon after reconnect")
+    print("PASS Ethernet, offline, Wi-Fi, offline and Ethernet tray icons")
     trace = guest.log.read_bytes()
     check(trace.count(b"NETMON_TEST association requested") == 2, "unexpected reconnect")
     check(b"test1234" not in trace, "input echoed in log")
@@ -83,9 +106,10 @@ def verify(guest, mouse):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser, "build/diagnose/wifi-tray")
+    parser.add_argument("--test-kernel", type=Path, help="override the guest kernel with a flat binary")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        args.image = stage(ROOT / "build", Path(work))
+        args.image = stage(ROOT / "build", Path(work), args.test_kernel)
         args.output.mkdir(parents=True, exist_ok=True)
         qmp = Path(work) / "qmp"
         with boot(args, args.image, fresh=True, qmp=qmp) as guest:

@@ -14,6 +14,7 @@ use libcompositor_client::{
 };
 
 mod panel;
+mod status;
 mod wireless;
 use wireless::{View, Wireless};
 
@@ -40,15 +41,19 @@ struct NetInfo {
     dns: [u8; 4],
     mac: [u8; 6],
     link_up: bool,
+    via_wifi: bool,
     nic_enabled: bool,
     nic_available: bool,
 }
 
 fn read_net_info() -> NetInfo {
-    let nic_available = anyos_std::net::is_nic_available();
     let mut buf = [0u8; 24];
     anyos_std::net::get_config(&mut buf);
-    let nic_enabled = anyos_std::net::is_nic_enabled();
+    // Config describes the selected interface. Never present the radio's
+    // address or its enable switch as an Ethernet adapter.
+    let via_wifi = buf[23] != 0;
+    let nic_available = !via_wifi && net::is_nic_available();
+    let nic_enabled = nic_available && net::is_nic_enabled();
     NetInfo {
         ip: [buf[0], buf[1], buf[2], buf[3]],
         mask: [buf[4], buf[5], buf[6], buf[7]],
@@ -56,6 +61,7 @@ fn read_net_info() -> NetInfo {
         dns: [buf[12], buf[13], buf[14], buf[15]],
         mac: [buf[16], buf[17], buf[18], buf[19], buf[20], buf[21]],
         link_up: buf[22] != 0,
+        via_wifi,
         nic_enabled,
         nic_available,
     }
@@ -252,7 +258,7 @@ impl Menu {
         let lan = read_net_info();
         let light = window::get_theme() == 1;
         let mut dirty = self.wifi.poll(now, open);
-        if lan.up() != self.lan.up() {
+        if !lan.via_wifi && !self.lan.via_wifi && lan.up() != self.lan.up() {
             if lan.up() {
                 client.show_notification("Ethernet connected", &ip(lan.ip), None, 2600);
             } else {
@@ -304,7 +310,7 @@ fn main() {
     let trigger = ipc::evt_chan_create("netmon.show");
     let listener = ipc::evt_chan_subscribe(trigger, 0);
     let mut last = sys::uptime_ms();
-    let mut old_icon = [0u32; 256];
+    let mut old_icon = None;
     menu.wifi.scan(last);
     loop {
         let now = sys::uptime_ms();
@@ -393,11 +399,13 @@ fn main() {
                 client.present(win);
             }
         }
-        if dirty || old_icon == [0; 256] {
-            let pixels = panel::icon(&menu);
-            if old_icon != pixels {
-                client.set_icon(ICON_ID, &pixels);
-                old_icon = pixels;
+        // A scan or disconnect can update the cached status in an event
+        // handler before poll() sees it. Compare the actual link every turn.
+        let icon = panel::icon_state(&menu);
+        if old_icon != Some(icon) {
+            let pixels = status::render(icon.0, icon.1);
+            if client.try_set_icon(ICON_ID, &pixels) {
+                old_icon = Some(icon);
             }
         }
         // Tray input wakes this process immediately. The timeout services
