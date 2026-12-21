@@ -12,6 +12,7 @@ EXPORTS
     MsiGetComponentStateW @51
     MsiGetMode @64
     MsiGetProductCodeW @66
+    MsiGetProductInfoA @67
     MsiGetProductInfoW @70
     MsiGetPropertyA @73
     MsiGetPropertyW @74

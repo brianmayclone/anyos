@@ -248,10 +248,23 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     return finish(ok ? 0 : MORE_DATA);
 }
 
-#ifdef _M_X64
 IMPORT int WideCharToMultiByte(unsigned, unsigned, const Unit *, int, char *, int,
                                const char *, int *);
 
+static unsigned copy_property_a(const Unit *value, unsigned units, char *out, unsigned *size) {
+    int bytes = WideCharToMultiByte(0, 0, value, units + 1, NULL, 0, NULL, NULL);
+    if (bytes <= 0)
+        return 1627;
+    unsigned cap = out ? *size : 0;
+    *size = bytes - 1;
+    if (!out)
+        return 0;
+    if (cap < (unsigned)bytes)
+        return MORE_DATA;
+    return WideCharToMultiByte(0, 0, value, units + 1, out, bytes, NULL, NULL) ? 0 : 1627;
+}
+
+#ifdef _M_X64
 unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsigned *size) {
     if (!name || !*name || !size)
         return INVALID;
@@ -273,18 +286,8 @@ unsigned API MsiGetPropertyA(unsigned handle, const char *name, char *out, unsig
         return NO_MEMORY;
     ++required;
     status = MsiGetPropertyW(handle, key, value, &required);
-    if (!status) {
-        int bytes = WideCharToMultiByte(0, 0, value, required + 1, NULL, 0, NULL, NULL);
-        if (bytes <= 0)
-            status = 1627;
-        else {
-            if (out && *size < (unsigned)bytes)
-                status = MORE_DATA;
-            else if (out && !WideCharToMultiByte(0, 0, value, required + 1, out, bytes, NULL, NULL))
-                status = 1627;
-            *size = bytes - 1;
-        }
-    }
+    if (!status)
+        status = copy_property_a(value, required, out, size);
     discard(value);
     return status;
 }

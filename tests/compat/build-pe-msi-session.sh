@@ -13,6 +13,7 @@ build() {
     local kernel=(ExitProcess@4)
     local msi=('MsiCloseHandle@4 @8 NONAME' 'MsiGetActiveDatabase@4 @49 NONAME'
                'MsiGetPropertyW@16 @74 NONAME' 'MsiOpenPackageW@8 @94 NONAME'
+               'MsiGetProductInfoA@16 @67 NONAME'
                'MsiSetPropertyW@12 @145 NONAME' 'MsiGetProductInfoW@16 @70 NONAME'
                'MsiQueryProductStateW@4 @113 NONAME')
     if [[ $machine == x64 ]]; then

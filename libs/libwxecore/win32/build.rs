@@ -253,6 +253,7 @@ pub fn build() {
                 "/export:WxeMsiActionHost=_WxeMsiActionHost@0",
                 "/export:MsiSetPropertyW=_MsiSetPropertyW@12,@145",
                 "/export:MsiOpenPackageW=_MsiOpenPackageW@8,@94",
+                "/export:MsiGetProductInfoA=_MsiGetProductInfoA@16,@67",
                 "/export:MsiGetProductInfoW=_MsiGetProductInfoW@16,@70",
                 "/export:MsiQueryProductStateW=_MsiQueryProductStateW@4,@113",
                 "/export:MsiGetPropertyW=_MsiGetPropertyW@16,@74",

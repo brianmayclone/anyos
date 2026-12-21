@@ -56,12 +56,17 @@ static void messages(unsigned package) {
         MsiSetExternalUIW(NULL, 0, NULL) != on_text || MsiCloseHandle(record))
         ExitProcess(25);
 }
+API MsiGetProductInfoA(const char *, const char *, char *, unsigned *);
 API MsiGetProductInfoW(const W *, const W *, W *, unsigned *);
 __declspec(dllimport) int __stdcall MsiQueryProductStateW(const W *);
 static void product_info(void) {
     W value[64];
     unsigned n = 64;
     const W *missing = L"{948A50A0-F8FF-41BE-B512-BB217101D335}";
+    char text[64];
+    if (MsiGetProductInfoA("bad", "State", text, &n) != 87 ||
+        MsiGetProductInfoA("{948A50A0-F8FF-41BE-B512-BB217101D335}", "State", text, &n) != 1605)
+        ExitProcess(30);
     if (MsiGetProductInfoW(L"bad", L"State", value, &n) != 87 ||
         MsiQueryProductStateW(L"bad") != -2 ||
         MsiGetProductInfoW(missing, L"State", value, &n) != 1605 ||
@@ -69,6 +74,15 @@ static void product_info(void) {
         ExitProcess(26);
 #ifdef WXE_INSTALLED_MSI_DEMO
     // Run after installing windows_msi_payload.wxs in the same guest.
+    const char *code = "{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
+    n = 1;
+    if (MsiGetProductInfoA(code, "InstalledProductName", text, &n) != 234 || n != 14)
+        ExitProcess(31);
+    n = sizeof(text);
+    if (MsiGetProductInfoA(code, "InstalledProductName", text, &n) || n != 14)
+        ExitProcess(32);
+    for (unsigned i = 0; i <= n; ++i)
+        if (text[i] != "anyOS MSI Demo"[i]) ExitProcess(33);
     const W *product = L"{3BDB6920-8A74-46C9-BDE8-AB876113ADB1}";
     n = 1;
     if (MsiQueryProductStateW(product) != 5 ||

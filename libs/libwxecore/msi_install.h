@@ -489,3 +489,27 @@ unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit 
         property = L"ProductLanguage";
     return property_row(package, property, out, size);
 }
+
+unsigned API MsiGetProductInfoA(const char *product, const char *property, char *out,
+                                unsigned *size) {
+    Unit code[39], key[256];
+    if (!product || !property || (out && !size) ||
+        !MultiByteToWideChar(0, 0, product, -1, code, 39) ||
+        !MultiByteToWideChar(0, 0, property, -1, key, 256))
+        return INVALID;
+    unsigned units = 0;
+    unsigned status = MsiGetProductInfoW(code, key, NULL, &units);
+    if (status || !size)
+        return status;
+    if (units >= 0x7fffffff)
+        return NO_MEMORY;
+    ++units;
+    Unit *value = allocate(units * sizeof(Unit));
+    if (!value)
+        return NO_MEMORY;
+    status = MsiGetProductInfoW(code, key, value, &units);
+    if (!status)
+        status = copy_property_a(value, units, out, size);
+    discard(value);
+    return status;
+}

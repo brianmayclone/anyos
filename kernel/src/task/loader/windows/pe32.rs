@@ -243,6 +243,7 @@ fn link(
                     45 => exports.get("MsiEnumProductsW"),
                     49 => exports.get("MsiGetActiveDatabase"),
                     66 => exports.get("MsiGetProductCodeW"),
+                    67 => exports.get("MsiGetProductInfoA"),
                     70 => exports.get("MsiGetProductInfoW"),
                     74 => exports.get("MsiGetPropertyW"),
                     94 => exports.get("MsiOpenPackageW"),
