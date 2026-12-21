@@ -206,19 +206,26 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     }
 
-    // Some AMD64 executables retain the classic 4 MiB linker base.
-    // Rebase the private file copy before TLS parsing and mapping. Never
-    // reserve low memory or relax the DLL/PE32 address checks.
+    // Prefer relocating classic low-base AMD64 programs. Like PE32, a fixed
+    // main EXE can use the private interval between the 64 KiB null guard
+    // and shared DLIBs. The page directory below has no low identity map.
+    // inspect_pe_inner already checked alignment and the null guard.
     if !info.i386 && info.image_base < PROGRAM_LOAD_ADDR {
         let target = 0x1_4000_0000;
         validate_user_image_range(target, info.size_of_image as u64)?;
-        if info.reloc_rva == 0 || info.reloc_size == 0 {
-            return Err("wxe: low fixed executable base");
+        if info.reloc_rva == 0 && info.reloc_size == 0 {
+            if info.image_base + info.size_of_image as u64 > crate::memory::user_vmap::DLIB_REGION_START {
+                return Err("wxe: fixed executable overlaps reserved libraries");
+            }
+        } else {
+            if info.reloc_rva == 0 || info.reloc_size == 0 {
+                return Err("wxe: invalid base relocation directory");
+            }
+            let dir = rva_to_file_offset(&data, &info, info.reloc_rva, info.reloc_size as usize)
+                .ok_or("wxe: invalid base relocation directory")?;
+            relocate_pe64(&mut data, &info, dir, target)?;
+            info.image_base = target;
         }
-        let dir = rva_to_file_offset(&data, &info, info.reloc_rva, info.reloc_size as usize)
-            .ok_or("wxe: invalid base relocation directory")?;
-        relocate_pe64(&mut data, &info, dir, target)?;
-        info.image_base = target;
     }
 
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
@@ -484,7 +491,8 @@ fn load_pe_image_into_pd(
 
     let brk = image_start
         .checked_add(image_pages * PAGE_SIZE)
-        .ok_or("wxe: image brk overflow")?;
+        .ok_or("wxe: image brk overflow")?
+        .max(PROGRAM_LOAD_ADDR);
 
     // Windows x64 callees expect a 32-byte home area. Entering via iretq is
     // jump-like, so place RSP in a call-compatible state (`RSP % 16 == 8`).
