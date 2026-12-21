@@ -27,6 +27,30 @@ pub(super) struct Slots {
 }
 
 impl Slots {
+    // Limit a firmware port transaction to a small, single-slot range.
+    // The backend holds its lock, so the frames cannot be unmapped here.
+    pub(super) fn port_bytes(&self, gpa: u64, bytes: &mut [u8], write: bool) -> bool {
+        let Some(end) = gpa.checked_add(bytes.len() as u64) else {
+            return false;
+        };
+        let Some(region) = self.ram.iter().find(|r| r.start <= gpa && end <= r.end) else {
+            return false;
+        };
+        let start = (gpa - region.start) as usize;
+        for (i, b) in bytes.iter_mut().enumerate() {
+            let at = start + i;
+            let ptr = super::phys_to_virt(region.frames[at >> 12] + (at & 4095) as u64) as *mut u8;
+            unsafe {
+                if write {
+                    ptr.write_volatile(*b)
+                } else {
+                    *b = ptr.read_volatile()
+                }
+            }
+        }
+        true
+    }
+
     /// Linux KVM API 4.36 reserves three guest pages below 4 GiB.
     /// SVM supports real mode directly and does not populate a fake TSS.
     pub(super) fn reserve_tss(&mut self, start: u64) -> bool {

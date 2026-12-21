@@ -75,7 +75,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR, PIO };
+enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -147,7 +147,24 @@ static int run_guest(int shared, enum probe op) {
     CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
-    if (op == PIO) {
+    unsigned char *low = NULL;
+    if (op == STRING_IO) {
+        low = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(low != MAP_FAILED);
+        struct kvm_userspace_memory_region dest = {
+            .slot = 1, .memory_size = 4096, .userspace_addr = (unsigned long)low,
+        };
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &dest) == 0);
+        struct kvm_regs initial;
+        CHECK(ioctl(cpu, KVM_GET_REGS, &initial) == 0);
+        initial.rdi = initial.rsi = 64;
+        initial.rdx = 0x511;
+        initial.rcx = 300;
+        CHECK(ioctl(cpu, KVM_SET_REGS, &initial) == 0);
+        // rep insb; mov cx,300; rep outsb; mov ax,42; hlt
+        unsigned char query[] = {0xf3, 0x6c, 0xb9, 0x2c, 1, 0xf3, 0x6e, 0xb8, 42, 0, 0xf4};
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    } else if (op == PIO) {
         struct kvm_sregs sr = {0};
         CHECK(ioctl(cpu, KVM_GET_SREGS, &sr) == 0);
         CHECK(sr.cs.base == 0xffff0000 && sr.cs.selector == 0xf000);
@@ -192,12 +209,27 @@ static int run_guest(int shared, enum probe op) {
     CHECK(ioctl(cpu, KVM_RUN, 0) == -1 && errno == EINTR);
     run->immediate_exit = 0;
     int rc, ports = 0;
-    for (int i = 0; i < 128; i++) {
+    unsigned in = 0, out = 0;
+    // Linux can exit once per byte of REP OUTSB. Allow all 600 transfers and EINTR.
+    for (int i = 0; i < 1024; i++) {
         rc = ioctl(cpu, KVM_RUN, 0);
         if (rc == 0 && run->exit_reason == KVM_EXIT_IO) {
-            CHECK(op == PIO && run->io.size == 1 && run->io.count == 1);
             CHECK(run->io.data_offset < (size_t)size);
             unsigned char *data = (unsigned char *)run + run->io.data_offset;
+            if (op == STRING_IO) {
+                unsigned n = run->io.count;
+                CHECK(run->io.size == 1 && run->io.port == 0x511 && n && n <= 300);
+                CHECK(run->io.data_offset + n <= (size_t)size);
+                if (run->io.direction == KVM_EXIT_IO_IN) {
+                    CHECK(in + n <= 300);
+                    for (unsigned j = 0; j < n; j++) data[j] = (unsigned char)++in;
+                } else {
+                    CHECK(in == 300 && out + n <= 300);
+                    for (unsigned j = 0; j < n; j++) CHECK(data[j] == (unsigned char)++out);
+                }
+                continue;
+            }
+            CHECK(op == PIO && run->io.size == 1 && run->io.count == 1);
             if (ports == 0) {
                 CHECK(run->io.direction == KVM_EXIT_IO_OUT && run->io.port == 0x70);
                 CHECK(*data == 0x8f);
@@ -226,7 +258,15 @@ static int run_guest(int shared, enum probe op) {
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
     CHECK(ports == (op == PIO ? 2 : 0));
-    CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : op == PIO ? 0xfff8 : 0xfff9));
+    if (op == STRING_IO) {
+        CHECK(in == 300 && out == 300 && regs.rdi == 364 && regs.rsi == 364);
+        CHECK(!regs.rcx && regs.rip == 0xfffb && regs.rax == 42);
+        CHECK(low[63] == 0 && low[64] == 1 && low[363] == 44 && low[364] == 0);
+        CHECK(munmap(low, 4096) == 0);
+        puts("LXE_KVM_STRING_IO_OK");
+    } else {
+        CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : op == PIO ? 0xfff8 : 0xfff9));
+    }
     CHECK(munmap(run, size) == 0 && munmap(ram, bytes) == 0);
     CHECK(close(cpu) == 0 && close(vm) == 0 && close(sys) == 0);
     return 0;
@@ -238,5 +278,6 @@ int main(void) {
     CHECK(run_guest(1, CPUID) == 0);
     CHECK(run_guest(1, RDMSR) == 0);
     CHECK(run_guest(1, PIO) == 0);
+    CHECK(run_guest(1, STRING_IO) == 0);
     puts("LXE_KVM_RUN_OK");
 }

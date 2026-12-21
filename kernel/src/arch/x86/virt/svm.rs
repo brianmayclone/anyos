@@ -254,6 +254,13 @@ pub(crate) fn kvm_control(id:u32, cpu:u32, value:Option<(u64,u64,u64)>) -> Optio
     Some((vmcb.state.cr2, vcpu.kvm_apic_base.unwrap_or(if cpu==0 {0xfee00900} else {0xfee00800})))
 }
 
+pub(crate) fn port_bytes(id: u32, gpa: u64, bytes: &mut [u8], write: bool) -> bool {
+    let vms = VMS.lock();
+    find_vm(&vms, id).is_some_and(|vm| {
+        bytes.len() <= 256 && vm.pinned.port_bytes(gpa, bytes, write)
+    })
+}
+
 struct SvmVcpu {
     kvm_apic_base: Option<u64>,
     cpuid: Option<CpuidTable>,

@@ -1,9 +1,10 @@
-//! Linux KVM scalar port exits and x87/SSE state.
+//! Linux KVM port exits and x87/SSE state.
 use super::*;
 
 struct Pending {
     len: u32,
     input_bytes: u8,
+    string: Option<StringIo>,
 }
 
 pub(super) struct RunState {
@@ -34,17 +35,13 @@ impl RunState {
         crate::memory::physmap::phys_to_virt(self.page.frames()[1]).ok_or(linux_err(EIO))
     }
 
-    pub fn io(&self, ptr: *mut u8, e: &virt::VmExitInfo) -> u64 {
-        // String I/O needs segmentation, address-size and REP bookkeeping.
+    pub fn io(&self, id: u32, cpu: u32, ptr: *mut u8, e: &virt::VmExitInfo) -> u64 {
         let string = match virt::virt_type() {
             virt::VirtType::Vmx => 1 << 4,
             virt::VirtType::Svm => 1 << 2,
             virt::VirtType::None => return linux_err(ENODEV),
         };
-        if e.qualification & string != 0
-            || !matches!(e.access_size, 1 | 2 | 4)
-            || !(1..=15).contains(&e.instruction_len)
-        {
+        if !matches!(e.access_size, 1 | 2 | 4) || !(1..=15).contains(&e.instruction_len) {
             crate::serial_verbose_println!(
                 "lxe kvm: unsupported port={:#x} flags={:#x} len={}",
                 e.io_port,
@@ -57,21 +54,34 @@ impl RunState {
             return linux_err(EIO);
         };
         let input = e.is_read != 0;
+        let transfer = if e.qualification & string != 0 {
+            match StringIo::prepare(id, cpu, e, data) {
+                Ok(Some(t)) => Some(t),
+                Ok(None) => return linux_err(EINTR),
+                Err(err) => return err,
+            }
+        } else {
+            None
+        };
+        let count = transfer.as_ref().map_or(1, |t| t.count);
         unsafe {
             // kvm_run.io starts at offset 32. The PIO buffer is page 1.
             ptr.add(32).write_volatile(!input as u8);
             ptr.add(33).write_volatile(e.access_size);
             ptr.add(34).cast::<u16>().write_volatile(e.io_port);
-            ptr.add(36).cast::<u32>().write_volatile(1);
+            ptr.add(36).cast::<u32>().write_volatile(count);
             ptr.add(40).cast::<u64>().write_volatile(4096);
-            for i in 0..e.access_size as usize {
-                data.add(i)
-                    .write_volatile(if input { 0 } else { e.io_data.to_le_bytes()[i] });
+            if transfer.is_none() {
+                for i in 0..e.access_size as usize {
+                    data.add(i)
+                        .write_volatile(if input { 0 } else { e.io_data.to_le_bytes()[i] });
+                }
             }
             ptr.add(8).cast::<u32>().write_volatile(2);
         }
         *self.pending.lock() = Some(Pending {
             len: e.instruction_len,
+            string: transfer,
             input_bytes: if input { e.access_size } else { 0 },
         });
         0
@@ -83,7 +93,11 @@ impl RunState {
             return Ok(());
         };
         let mut s = native!(id, cpu, get_sregs).ok_or(linux_err(EIO))?;
-        if p.input_bytes != 0 {
+        if let Some(t) = p.string {
+            if !t.finish(id, cpu, self.data()?)? {
+                return Ok(());
+            }
+        } else if p.input_bytes != 0 {
             let data = self.data()?;
             let mut r = native!(id, cpu, get_regs).ok_or(linux_err(EIO))?;
             let mut bytes = if p.input_bytes == 4 {
@@ -145,4 +159,136 @@ pub(super) fn fpu(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
         }
     }
     0
+}
+
+// Unpaged firmware I/O. Paged guests require page walks and architectural
+// fault delivery and must not be interpreted as physical addresses.
+struct StringIo {
+    gpa: u64,
+    count: u32,
+    bytes: usize,
+    input: bool,
+    next: u64,
+    rcx: Option<u64>,
+    more: bool,
+}
+
+impl StringIo {
+    fn prepare(
+        id: u32,
+        cpu: u32,
+        e: &virt::VmExitInfo,
+        data: *mut u8,
+    ) -> Result<Option<Self>, u64> {
+        use virt::svm;
+        if virt::virt_type() != virt::VirtType::Svm {
+            return Err(linux_err(EOPNOTSUPP));
+        }
+        let mut s = svm::get_sregs(id, cpu).ok_or(linux_err(EIO))?;
+        let r = svm::get_regs(id, cpu).ok_or(linux_err(EIO))?;
+        if s.cr0 & 0x80000000 != 0 || s.cs_selector & 3 != 0 || s.rflags & (1 << 17) != 0 {
+            return Err(linux_err(EOPNOTSUPP));
+        }
+        let mask = match (e.qualification >> 7) & 7 {
+            1 => 0xffffu64,
+            2 => 0xffff_ffff,
+            _ => return Err(linux_err(EOPNOTSUPP)),
+        };
+        let merge = |prev: u64, new: u64| {
+            if mask == 0xffff {
+                (prev & !mask) | (new & mask)
+            } else {
+                new & mask
+            }
+        };
+        let input = e.is_read != 0;
+        let rep = e.qualification & 8 != 0;
+        let remaining = if rep { r.rcx & mask } else { 1 };
+        if remaining == 0 {
+            s.rip = s.rip.wrapping_add(e.instruction_len as u64);
+            return if svm::set_sregs(id, cpu, &s) {
+                Ok(None)
+            } else {
+                Err(linux_err(EIO))
+            };
+        }
+        let reg = if input { r.rdi } else { r.rsi };
+        let off = reg & mask;
+        let (base, limit, ar) = match if input {
+            0
+        } else {
+            (e.qualification >> 10) & 7
+        } {
+            0 => (s.es_base, s.es_limit, s.es_ar),
+            1 => (s.cs_base, s.cs_limit, s.cs_ar),
+            2 => (s.ss_base, s.ss_limit, s.ss_ar),
+            3 => (s.ds_base, s.ds_limit, s.ds_ar),
+            4 => (s.fs_base, s.fs_limit, s.fs_ar),
+            5 => (s.gs_base, s.gs_limit, s.gs_ar),
+            _ => return Err(linux_err(EOPNOTSUPP)),
+        };
+        // Require conventional present data segments and writable INS targets.
+        if ar & 0x9c != 0x90 || input && ar & 2 == 0 {
+            return Err(linux_err(EOPNOTSUPP));
+        }
+        let width = e.access_size as u64;
+        let down = s.rflags & (1 << 10) != 0;
+        let avail = mask.min(limit as u64).saturating_add(1).saturating_sub(off);
+        let count = remaining
+            .min(avail / width)
+            .min(if down { 1 } else { 256 / width });
+        let bytes = (count * width) as usize;
+        let gpa = base.checked_add(off).ok_or(linux_err(EFAULT))?;
+        let mut buf = [0; 256];
+        if bytes == 0
+            || gpa.saturating_add(bytes as u64) > 1 << 32
+            || !svm::port_bytes(id, gpa, &mut buf[..bytes], false)
+        {
+            return Err(linux_err(EFAULT));
+        }
+        for (i, &v) in buf[..bytes].iter().enumerate() {
+            unsafe { data.add(i).write_volatile(if input { 0 } else { v }) };
+        }
+        let next = merge(
+            reg,
+            if down {
+                off.wrapping_sub(width)
+            } else {
+                off + bytes as u64
+            },
+        );
+        Ok(Some(Self {
+            gpa,
+            count: count as u32,
+            bytes,
+            input,
+            next,
+            rcx: rep.then(|| merge(r.rcx, remaining - count)),
+            more: remaining > count,
+        }))
+    }
+
+    fn finish(&self, id: u32, cpu: u32, data: *mut u8) -> Result<bool, u64> {
+        use virt::svm;
+        let mut r = svm::get_regs(id, cpu).ok_or(linux_err(EIO))?;
+        if self.input {
+            let mut buf = [0; 256];
+            for (i, b) in buf[..self.bytes].iter_mut().enumerate() {
+                *b = unsafe { data.add(i).read_volatile() };
+            }
+            if !svm::port_bytes(id, self.gpa, &mut buf[..self.bytes], true) {
+                return Err(linux_err(EFAULT));
+            }
+            r.rdi = self.next;
+        } else {
+            r.rsi = self.next;
+        }
+        if let Some(rcx) = self.rcx {
+            r.rcx = rcx
+        }
+        if !svm::set_regs(id, cpu, &r) {
+            return Err(linux_err(EIO));
+        }
+        Ok(!self.more)
+    }
 }
