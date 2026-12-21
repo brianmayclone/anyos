@@ -2116,6 +2116,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         CREATE_A | CREATE_W => stack_arg(regs, 9).unwrap_or(0),
         CREATE_STATUS_W => regs.r8,
         PROCEDURE | TRANSLATE => read_user_u64(regs.r10).unwrap_or(0),
+        // The first argument points to OPENFILENAMEW, not the owner HWND.
+        // choose() independently validates that its snapshot still names
+        // this thread's selected root before the native picker is opened.
+        OPEN_FILE_W | SAVE_FILE_W => regs.r10.checked_add(8).and_then(read_user_u64).unwrap_or(0),
+        DIALOG_ERROR => 0,
         _ => regs.r10,
     };
     let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
@@ -2645,7 +2650,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         OPEN_FILE_W | SAVE_FILE_W => {
             let result = file_dialog::choose(s, surface, arg, nr);
             let error = result.as_ref().err().copied().unwrap_or(0);
-            let _ = state(pd, s.shm, |w| w.dialog_error = error);
+            // CommDlgExtendedError has no HWND parameter. Keep its value
+            // consistent across the calling thread's windows.
+            let tid = scheduler::current_tid();
+            let _ = desktop(pd, |d| {
+                for window in d.windows.iter_mut().filter(|w| w.owner == tid) {
+                    window.dialog_error = error;
+                }
+            });
             result.unwrap_or(false) as u64
         }
         STREAM_IN | STREAM_OUT => stream(surface, nr, regs).unwrap_or(u64::MAX),

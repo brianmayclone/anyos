@@ -38,10 +38,16 @@ void mainCRTStartup(void) {
     Placement actual = {.length=sizeof p};
     if (!GetWindowPlacement(h,&actual) || actual.x0 != 38 || actual.y0 != 60 ||
         actual.x1 != 238 || actual.y1 != 170 || actual.show != 1) ExitProcess(5);
+#if defined(TEST_OPEN) || defined(TEST_SAVE)
+    // The owner is the visible dialog, not the most recently created helper.
+    H helper = CreateDialogIndirectParamW(GetModuleHandleA(0),classic,0,proc,0);
+    if (!helper || helper == h) ExitProcess(90);
 #ifdef TEST_OPEN
     check_open(h);
 #elif defined(TEST_SAVE)
     check_save(h);
+#endif
+    if (!DestroyWindow(helper)) ExitProcess(91);
 #endif
     p.x1 = p.x0;
     if (SetWindowPlacement(h,&p)) ExitProcess(6);
