@@ -2,7 +2,7 @@
 
 use super::{get_cpu_id, schedule, SCHEDULER};
 use crate::ipc::signal::SignalInfo;
-use crate::task::thread::{Thread, ThreadState};
+use crate::task::thread::{Thread, ThreadState, WorkerStart};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -201,6 +201,9 @@ impl super::Scheduler {
     /// Keep a still-current thread on that CPU without touching its saved
     /// registers or adding a second runnable copy.
     pub(super) fn resume_stopped_thread(&mut self, idx: usize) {
+        if self.threads[idx].worker_start != WorkerStart::Normal {
+            return;
+        }
         let tid = self.threads[idx].tid;
         if self.per_cpu.iter().any(|cpu| cpu.current_tid == Some(tid)) {
             self.threads[idx].state.set(ThreadState::Running);
@@ -218,18 +221,29 @@ pub fn send_signal_to_thread(tid: u32, sig: u32) -> bool {
     send_signal_to_thread_with_info(tid, sig, SignalInfo::empty())
 }
 
-pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: SignalInfo) -> bool {
-    use crate::ipc::signal::{SIGCONT, SIGSTOP, SIGTSTP, SIG_DFL};
+pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, info: SignalInfo) -> bool {
+    SCHEDULER.lock().as_mut().is_some_and(|sched| sched.deliver_thread_signal(tid, sig, info))
+}
 
-    let mut guard = SCHEDULER.lock();
-    if let Some(sched) = guard.as_mut() {
+impl super::Scheduler {
+    pub(super) fn deliver_thread_signal(&mut self, tid: u32, sig: u32, mut info: SignalInfo) -> bool {
+        use crate::ipc::signal::{SIGCONT, SIGSTOP, SIGTSTP, SIG_DFL};
+
+        let sched = self;
         let idx = match sched.find_idx(tid) {
             Some(i) => i,
             None => return false,
         };
 
         // A stop after the final wake would strand the old address space.
-        if sched.threads[idx].linux_retire_requested {
+        if sched.threads[idx].retirement_requested() {
+            return true;
+        }
+        // Only publication and ResumeThread may release these launch gates.
+        // SIGCONT must never dispatch a half-built or suspended worker.
+        if sched.threads[idx].worker_start != WorkerStart::Normal
+            && matches!(sig, SIGSTOP | SIGTSTP | SIGCONT)
+        {
             return true;
         }
         let handler = sched.threads[idx].signals.get_handler(sig);
@@ -310,9 +324,8 @@ pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, mut info: Sign
             }
         }
         queue_signal(&mut sched.threads[idx], sig, info);
-        return true;
+        true
     }
-    false
 }
 
 pub fn send_sigchld_to_thread(tid: u32, child_pid: u32, status: u32) -> bool {
@@ -736,7 +749,9 @@ pub fn stop_current_thread(sig: u32) {
             None => return,
         };
         if let Some(idx) = sched.current_idx(cpu_id) {
-            if sched.threads[idx].linux_retire_requested {
+            if sched.threads[idx].retirement_requested()
+                || sched.threads[idx].worker_start != WorkerStart::Normal
+            {
                 return;
             }
             crate::serial_verbose_println!(

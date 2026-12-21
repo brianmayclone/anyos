@@ -253,7 +253,18 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     let tid = |i: usize| sched.threads[i].tid;
     let (a, b, c, d, e) = (tid(setup), tid(held), tid(resumed), tid(early), tid(cancelled));
     ctx.expect_true(sched.worker_parent_mask(leader, pd).is_some(), "live owner can publish");
+    use crate::ipc::signal::{SignalInfo, SIGCONT, SIGSTOP, SIGTSTP};
     sched.finish_worker(b, false);
+    for (idx, tid) in [(setup, a), (held, b), (early, d)] {
+        for sig in [SIGSTOP, SIGCONT, SIGTSTP, SIGCONT] {
+            ctx.expect_true(
+                sched.deliver_thread_signal(tid, sig, SignalInfo::empty())
+                    && sched.threads[idx].state == ThreadState::Blocked
+                    && kunit_count_tid_in_runqueues(&sched, tid) == 0,
+                "stop/continue preserves unpublished and CREATE_SUSPENDED workers",
+            );
+        }
+    }
     sched.wake_thread_inner(b);
     ctx.expect_true(sched.threads[held].state == ThreadState::Blocked, "CREATE_SUSPENDED waits for ResumeThread");
     sched.finish_worker(c, false);
@@ -276,6 +287,12 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
         "failed setup retires via the trampoline",
     );
     sched.request_windows_exit(leader, 73);
+    let leader_tid = sched.threads[leader].tid;
+    ctx.expect_true(
+        sched.deliver_thread_signal(leader_tid, SIGSTOP, SignalInfo::empty())
+            && sched.threads[leader].state == ThreadState::Running,
+        "SIGSTOP cannot strand the retiring PE leader",
+    );
     ctx.expect_true(sched.worker_parent_mask(leader, pd).is_none(), "retiring owner cannot publish more workers");
     ctx.expect_true(
         sched.threads[held].retirement_requested() && sched.threads[held].state == ThreadState::Ready,
