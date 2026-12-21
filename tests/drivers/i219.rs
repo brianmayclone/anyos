@@ -47,6 +47,7 @@ struct Model {
     wait: Cell<u64>,
     fault: Option<u32>,
     ignore: Option<u32>,
+    reclaim: bool,
     commands: Vec<u32>,
 }
 impl Model {
@@ -60,6 +61,7 @@ impl Model {
             wait: Cell::new(0),
             fault: None,
             ignore: None,
+            reclaim: false,
             commands: Vec::new(),
         };
         m.write(0x5400, 0x44332202);
@@ -94,6 +96,9 @@ impl Bus for Model {
             return;
         }
         assert_ne!(self.words[(EXTCNF / 4) as usize] & 32, 0);
+        if self.reclaim {
+            self.words[(EXTCNF / 4) as usize] = 0x80;
+        }
         let addr = (value >> 21) & 31;
         let r = ((value >> 16) & 31) as usize;
         assert_eq!(addr, if r == 31 { 1 } else { 2 });
@@ -133,15 +138,14 @@ fn running() -> Controller<Model> {
 
 #[test]
 fn pci_preflight_is_specific_and_bounded() {
-    let mut config = [0u32; 64];
-    config[0] = 0x0d4f8086;
-    config[1] = 0x100000;
-    config[2] = 0x02000003;
-    config[4] = 0xf0000000;
-    config[13] = 0xc8;
-    config[50] = 1;
+    let config = config(0x0d4f);
     assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
     for (i, v) in [
+        (0, 0x0d4f1002),
+        (0, 0x0d538086),
+        (0, 0x0d558086),
+        (0, 0x15e38086),
+        (1, u32::MAX),
         (0, 0x100e8086),
         (2, 0x02800000),
         (4, 0xf0000001),
@@ -159,6 +163,12 @@ fn pci_preflight_is_specific_and_bounded() {
 #[test]
 fn skip_active_firmware_and_invalid_receive_addresses() {
     for (reg, val) in [
+        (0x5b54, 0x8004),
+        (0x5b54, 1 << 24),
+        (0x5820, 1),
+        (0x5820, 2),
+        (0x5820, 1 << 17),
+        (0x5820, 1 << 21),
         (RCTL, 2),
         (TCTL, 2),
         (TX + TAIL, 1),
@@ -324,4 +334,75 @@ fn pch_disables_nfs_filters_before_reenabling_bus_master() {
     let nic = setup(m).unwrap();
     assert_eq!(nic.bus.master_transitions, [false, true]);
     assert_eq!(nic.bus.read(RFCTL), 0x10c0);
+}
+
+fn config(id: u16) -> [u32; 64] {
+    let mut config = [0u32; 64];
+    config[0] = u32::from(id) << 16 | 0x8086;
+    config[1] = 0x100000;
+    config[2] = 0x02000003;
+    config[4] = 0xf0000000;
+    config[13] = 0xc8;
+    config[50] = 1;
+    config
+}
+
+#[test]
+fn firmware_reclaim_stops_mdio_before_next_command() {
+    let mut m = Model::new();
+    m.reclaim = true;
+    assert!(prepare(&mut m).is_err());
+    assert_eq!(m.commands.len(), 1);
+    assert_eq!(m.read(EXTCNF), 0x80);
+    assert!(m.master_transitions.is_empty());
+}
+
+#[test]
+fn failed_resume_or_doorbell_stops_both_engines() {
+    for reg in [TCTL, RCTL, RX + TAIL] {
+        let mut nic = setup(Model::new()).unwrap();
+        nic.bus.ignore = Some(reg);
+        assert!(nic.start().is_err());
+        assert!(!nic.enabled);
+        assert_eq!((nic.bus.read(TCTL) | nic.bus.read(RCTL)) & ENABLE, 0);
+    }
+}
+
+#[test]
+fn cnp_family_copper_tx_rx() {
+    for (variant, lm, v) in [
+        (6, 0x15bd, 0x15be),
+        (7, 0x15bb, 0x15bc),
+        (8, 0x15df, 0x15e0),
+        (9, 0x15e1, 0x15e2),
+        (10, 0x0d4e, 0x0d4f),
+        (11, 0x0d4c, 0x0d4d),
+    ] {
+        for (id, kind) in [(lm, "LM"), (v, "V")] {
+            let config = config(id);
+            assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
+            assert_eq!(
+                name(id).unwrap(),
+                format!("Intel Ethernet Connection ({variant}) I219-{kind}")
+            );
+            let mut nic = running();
+            let mut packet = [0u8; 64];
+            packet[0..6].copy_from_slice(&nic.mac);
+            packet[6..12].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+            packet[12..14].copy_from_slice(&[0x88, 0xb5]);
+            packet[14..16].copy_from_slice(&id.to_le_bytes());
+            assert!(nic.send(&packet));
+            assert_eq!(nic.bus.read(TX + TAIL), 1);
+            nic.rx.packets[0].copy_from_slice(&nic.tx.packets[0]);
+            unsafe {
+                (*nic.tx.descriptor(0)).upper = 1;
+                (*nic.rx.descriptor(0)).lower = packet.len() as u32;
+                (*nic.rx.descriptor(0)).upper = 3;
+            }
+            let mut out = Vec::new();
+            nic.poll(&mut out);
+            assert_eq!(out, [packet]);
+            assert_eq!(nic.stats, (1, 1, 64, 64, 0, 0));
+        }
+    }
 }

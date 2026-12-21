@@ -184,7 +184,7 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
     },
     #[cfg(target_arch = "x86_64")]
     PciDriverEntry {
-        match_rule: PciMatch::VendorDevice { vendor: 0x8086, device: 0x0D4F },
+        match_rule: PciMatch::Predicate(crate::drivers::network::i219::matches),
         factory: crate::drivers::network::i219::probe,
         specificity: 2,
     },

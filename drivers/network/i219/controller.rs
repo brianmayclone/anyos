@@ -82,6 +82,7 @@ impl<B: Bus> Controller<B> {
         fence(Ordering::Release);
         self.bus.write(RX + TAIL, (N - 1) as u32);
         if self.bus.read(RX + TAIL) != (N - 1) as u32 {
+            self.enable(false);
             return Err("PCH RX doorbell readback failed");
         }
         Ok(())
@@ -96,6 +97,16 @@ impl<B: Bus> Controller<B> {
         let r = self.bus.read(RCTL);
         let t = self.bus.read(TCTL);
         self.enabled = on && r != u32::MAX && t != u32::MAX && r & t & ENABLE != 0;
+        if on && !self.enabled {
+            // A partial resume must not leave the other engine running.
+            if t != u32::MAX && t & ENABLE != 0 {
+                self.bus.write(TCTL, t & !ENABLE);
+            }
+            if r != u32::MAX && r & ENABLE != 0 {
+                self.bus.write(RCTL, r & !ENABLE);
+            }
+            let _ = self.bus.read(STATUS);
+        }
     }
     pub fn link(&self) -> bool {
         let s = self.bus.read(STATUS);

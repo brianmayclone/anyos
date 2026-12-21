@@ -1,8 +1,39 @@
-//! Comet Lake PCH-LAN. Register definitions cross-checked against the Intel
+//! Cannon, Ice and Comet Lake PCH-LAN. Register definitions cross-checked against the Intel
 //! e1000e CNP board in Linux v6.8 (ich8lan.c, phy.c, regs.h and defines.h).
 //! Only take over D0, firmware-initialized copper devices. A global reset
 //! would also affect the shared PHY and require the PCH descriptor flush.
-pub const PCI_ID: u32 = 0x0d4f_8086;
+/// PCI IDs selected by e1000e's board_pch_cnp (v6.8 netdev.c, hw.h).
+/// The adjacent Comet Lake (12) IDs use board_pch_spt, a different path.
+pub fn name(id: u16) -> Option<&'static str> {
+    Some(match id {
+        0x15bd => "Intel Ethernet Connection (6) I219-LM",
+        0x15be => "Intel Ethernet Connection (6) I219-V",
+        0x15bb => "Intel Ethernet Connection (7) I219-LM",
+        0x15bc => "Intel Ethernet Connection (7) I219-V",
+        0x15df => "Intel Ethernet Connection (8) I219-LM",
+        0x15e0 => "Intel Ethernet Connection (8) I219-V",
+        0x15e1 => "Intel Ethernet Connection (9) I219-LM",
+        0x15e2 => "Intel Ethernet Connection (9) I219-V",
+        0x0d4e => "Intel Ethernet Connection (10) I219-LM",
+        0x0d4f => "Intel Ethernet Connection (10) I219-V",
+        0x0d4c => "Intel Ethernet Connection (11) I219-LM",
+        0x0d4d => "Intel Ethernet Connection (11) I219-V",
+        _ => return None,
+    })
+}
+
+const MANC: u32 = 0x5820;
+const FWSM: u32 = 0x5b54;
+
+// The polled data path cannot service firmware management traffic.
+// Leave active SMBus, ASF, TCO, AMT and ME PCI transfers to firmware.
+fn management_busy(bus: &impl Bus) -> bool {
+    let fw = bus.read(FWSM);
+    fw & (1 << 24) != 0
+        || (fw & (1 << 15) != 0 && fw & (2 << 1) != 0)
+        || bus.read(MANC) & (3 | 1 << 17 | 1 << 21) != 0
+}
+
 pub const CTRL: u32 = 0;
 pub const GIO_MASTER_DISABLE: u32 = 1 << 2;
 pub const GIO_MASTER_ENABLE: u32 = 1 << 19;
@@ -22,7 +53,13 @@ pub const ENABLE: u32 = 2;
 const SWFLAG: u32 = 1 << 5;
 
 pub fn pci_base(read: impl Fn(u8) -> u32) -> Option<u64> {
-    if read(0) != PCI_ID || read(8) >> 8 != 0x020000 || read(12) & 0x007f0000 != 0 {
+    let id = read(0);
+    name((id >> 16) as u16)?;
+    if id as u16 != 0x8086
+        || read(4) as u16 == u16::MAX
+        || read(8) >> 8 != 0x020000
+        || read(12) & 0x007f0000 != 0
+    {
         return None;
     }
     let bar = read(0x10);
@@ -48,7 +85,7 @@ pub fn pci_base(read: impl Fn(u8) -> u32) -> Option<u64> {
         let cap = read(at);
         match cap as u8 {
             1 => {
-                if at > 0xf8 || read(at + 4) & 3 != 0 {
+                if pm || at > 0xf8 || read(at + 4) & 3 != 0 {
                     return None;
                 }
                 pm = true;
@@ -73,7 +110,16 @@ pub trait Bus {
 }
 pub type Result<T> = core::result::Result<T, &'static str>;
 
+fn require_phy(bus: &impl Bus) -> Result<u32> {
+    let held = bus.read(EXTCNF);
+    if held == u32::MAX || held & SWFLAG == 0 || management_busy(bus) {
+        return Err("PHY arbitration lost");
+    }
+    Ok(held)
+}
+
 fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u16> {
+    require_phy(bus)?;
     let target = (addr << 21) | (reg << 16);
     let operation = match value {
         Some(v) => 1 << 26 | u32::from(v),
@@ -87,6 +133,7 @@ fn mdio(bus: &mut impl Bus, addr: u32, reg: u32, value: Option<u16>) -> Result<u
             if result & (1 << 30) != 0 || result & 0x1f0000 != reg << 16 {
                 return Err("MDIC completion error");
             }
+            require_phy(bus)?;
             return Ok(result as u16);
         }
     }
@@ -126,7 +173,8 @@ fn copper(bus: &mut impl Bus) -> Result<()> {
 
 pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
     let ext = bus.read(EXT);
-    if ext & (DRV_LOAD | 0x800) != 0
+    if management_busy(bus)
+        || ext & (DRV_LOAD | 0x800) != 0
         || bus.read(CTRL) & 0x84000000 != 0
         || bus.read(STATUS) == u32::MAX
         || (bus.read(RCTL) | bus.read(TCTL)) & ENABLE != 0
@@ -152,13 +200,14 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
         let ownership = bus.read(EXTCNF);
         if ownership & SWFLAG == 0 {
             bus.write(EXTCNF, ownership | SWFLAG);
+            let result = copper(bus);
             let held = bus.read(EXTCNF);
             if held == u32::MAX || held & SWFLAG == 0 {
                 return Err("PHY arbitration lost");
             }
-            let result = copper(bus);
-            if bus.read(EXTCNF) != u32::MAX {
-                bus.update(EXTCNF, SWFLAG, 0)
+            bus.write(EXTCNF, held & !SWFLAG);
+            if bus.read(EXTCNF) & SWFLAG != 0 {
+                return Err("PHY release failed");
             }
             return result.map(|_| mac);
         }
@@ -171,6 +220,9 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
 /// Stop new transactions first, drain existing requests, then disable PCI
 /// bus mastering before touching either firmware ring.
 pub fn quiesce(bus: &mut impl Bus) -> Result<()> {
+    if management_busy(bus) {
+        return Err("firmware reclaimed controller");
+    }
     let ctrl = bus.read(CTRL);
     if ctrl == u32::MAX {
         return Err("PCH inaccessible");

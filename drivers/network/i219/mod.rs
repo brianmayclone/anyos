@@ -1,4 +1,4 @@
-//! Intel Comet Lake I219-V (10), single-queue polled Ethernet.
+//! Intel I219-LM/V (6–11), single-queue polled Ethernet.
 mod controller;
 mod pch;
 use super::{dma::Ring, NetworkDriver};
@@ -12,12 +12,18 @@ use alloc::{boxed::Box, vec::Vec};
 use controller::{Controller, Queue, Stats};
 use pch::Bus;
 
-const NAME: &str = "Intel Ethernet Connection (10) I219-V";
+pub fn matches(p: &PciDevice) -> bool {
+    p.vendor_id == 0x8086
+        && (p.class_code, p.subclass, p.prog_if) == (2, 0, 0)
+        && pch::name(p.device_id).is_some()
+}
+
 const BAR_LEN: usize = 0x6000;
 type Bdf = (u8, u8, u8);
-static BOUND: Spinlock<Option<Bdf>> = Spinlock::new(None);
+static BOUND: Spinlock<Option<(Bdf, u16)>> = Spinlock::new(None);
 
 struct Mmio {
+    name: &'static str,
     regs: DeviceMapping,
     bdf: Bdf,
     original: u16,
@@ -68,7 +74,7 @@ impl Bus for Mmio {
 
 impl NetworkDriver for Controller<Mmio> {
     fn name(&self) -> &str {
-        NAME
+        self.bus.name
     }
     fn driver_name(&self) -> &str {
         "i219"
@@ -107,7 +113,14 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     let rx = Queue::allocate_with(FrameAllocPolicy::LowIdentity).ok_or("RX allocation")?;
     let tx = Queue::allocate_with(FrameAllocPolicy::LowIdentity).ok_or("TX allocation")?;
     let original = read(4) as u16;
+    if original == u16::MAX
+        || read(0) != u32::from(p.vendor_id) | (u32::from(p.device_id) << 16)
+        || pch::pci_base(read) != Some(base)
+    {
+        return Err("PCI identity or resources changed");
+    }
     let bus = Mmio {
+        name: pch::name(p.device_id).ok_or("unrecognized PCH")?,
         regs,
         bdf,
         original,
@@ -121,12 +134,12 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     if !super::register_wired_if_absent(Box::new(nic)) {
         return Err("primary NIC already installed");
     }
-    *BOUND.lock() = Some(bdf);
+    *BOUND.lock() = Some((bdf, p.device_id));
     Ok(())
 }
 
 pub fn init(acpi: Option<&AcpiInfo>) -> bool {
-    let Some(p) = pci::find_by_id(0x8086, 0x0d4f) else {
+    let Some(p) = pci::devices().into_iter().find(matches) else {
         return false;
     };
     if super::is_available() || BOUND.lock().is_some() {
@@ -134,7 +147,7 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
     }
     match attach(&p, acpi) {
         Ok(()) => {
-            crate::serial_verbose_println!("  i219: {} ready (poll)", NAME);
+            crate::serial_verbose_println!("  i219: 8086:{:04x} ready (poll)", p.device_id);
             true
         }
         Err(reason) => {
@@ -144,12 +157,11 @@ pub fn init(acpi: Option<&AcpiInfo>) -> bool {
     }
 }
 pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
-    if p.vendor_id != 0x8086
-        || p.device_id != 0x0d4f
-        || *BOUND.lock() != Some((p.bus, p.device, p.function))
+    if !matches(p)
+        || *BOUND.lock() != Some(((p.bus, p.device, p.function), p.device_id))
         || !super::is_primary_driver("i219")
     {
         return None;
     }
-    super::create_hal_driver(NAME)
+    super::create_hal_driver(pch::name(p.device_id)?)
 }
