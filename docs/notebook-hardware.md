@@ -117,8 +117,9 @@ The PIT and bootstrap CPU's local APIC timer share one rate-limited check
 for lost interrupts.
 
 If the internal keyboard works in UEFI but fails in Setup, press **K** at
-the UEFI splash on the next boot. With an AT device path, this mode keeps
-the keyboard scan set, enables controller translation for the usual set 2,
+the UEFI splash on the next boot. With an AT device path, this mode resets
+the keyboard, waits for acknowledgement and a passing self-test (BAT),
+enables controller translation for the default scan set 2,
 skips the PS/2 mouse and ends with the enable-scanning command. Native
 set 1 without controller translation is unverified. Without an AT path,
 K requests the bounded standard probe. Both modes leave I²C enabled.

@@ -36,6 +36,10 @@ struct Controller {
     aux_enables: usize,
     keyboard_commands: Vec<u8>,
     ignore_config_write: bool,
+    reset_reply: u8,
+    bat_reply: Option<u8>,
+    bat_delay: usize,
+    pending_bat: Option<(usize, u8)>,
 }
 
 impl Controller {
@@ -68,6 +72,10 @@ impl Controller {
             aux_enables: 0,
             keyboard_commands: Vec::new(),
             ignore_config_write: false,
+            reset_reply: 0xfa,
+            bat_reply: Some(0xaa),
+            bat_delay: 0,
+            pending_bat: None,
         }
     }
 
@@ -77,6 +85,10 @@ impl Controller {
 }
 
 impl ps2::Io for Controller {
+    fn millis(&self) -> u64 {
+        (self.polls / 100) as u64
+    }
+
     fn status(&mut self) -> u8 {
         self.polls += 1;
         assert!(self.polls < 1_000_000, "unbounded controller polling");
@@ -85,6 +97,12 @@ impl ps2::Io for Controller {
         }
         if self.stuck {
             return 2;
+        }
+        if let Some((due, reply)) = self.pending_bat {
+            if self.polls >= due {
+                self.pending_bat = None;
+                self.output.push_back((false, reply));
+            }
         }
         match self.output.front() {
             Some((true, _)) => 0x21,
@@ -193,6 +211,17 @@ impl ps2::Io for Controller {
         }
         if (self.reject_scan_set && byte == 0xf0) || (self.basic_only && byte == 0xf5) {
             self.output.push_back((false, 0xfc));
+            return;
+        }
+        if byte == 0xff {
+            self.output.push_back((false, self.reset_reply));
+            if self.reset_reply == 0xfa {
+                self.scanning = false;
+                self.scan_set = 2;
+                if let Some(reply) = self.bat_reply {
+                    self.pending_bat = Some((self.polls + self.bat_delay, reply));
+                }
+            }
             return;
         }
         self.output.push_back((false, 0xfa));
@@ -316,7 +345,7 @@ fn basic_laptop_controller_rejecting_optional_commands_keeps_both_ports() {
 }
 
 #[test]
-fn firmware_keyboard_handoff_preserves_scan_set_and_finishes_with_reporting() {
+fn firmware_keyboard_handoff_resets_and_finishes_with_reporting() {
     let mut io = Controller::new();
     io.scan_set = 2;
     io.scanning = true;
@@ -328,10 +357,11 @@ fn firmware_keyboard_handoff_preserves_scan_set_and_finishes_with_reporting() {
 
     io.keyboard_commands.clear();
     io.aux_enables = 0;
+    io.scan_set = 1;
     let devices = ps2::probe_firmware_keyboard(&mut io, |_| {}).unwrap();
     assert!(devices.keyboard);
     assert_eq!(devices.mouse, None);
-    assert_eq!(io.keyboard_commands, [0xf4]);
+    assert_eq!(io.keyboard_commands, [0xff, 0xf4]);
     assert_eq!(io.scan_set, 2);
     assert!(io.scanning && !io.keyboard_inhibited && io.aux_inhibited);
     assert_eq!(io.aux_enables, 0);
@@ -350,7 +380,54 @@ fn firmware_keyboard_handoff_requires_successful_enable_and_ack() {
     let mut io = Controller::new();
     io.keyboard_present = false;
     assert!(ps2::probe_firmware_keyboard(&mut io, |_| {}).is_none());
-    assert_eq!(io.keyboard_commands, [0xf4]);
+    assert_eq!(io.keyboard_commands, [0xff]);
+}
+
+#[test]
+fn firmware_keyboard_handoff_waits_for_delayed_bat() {
+    let mut io = Controller::new();
+    io.bat_delay = 70_000; // Model 700ms.
+    let devices = ps2::probe_firmware_keyboard(&mut io, |_| {}).unwrap();
+    assert!(devices.keyboard && io.scanning);
+    assert_eq!(io.keyboard_commands, [0xff, 0xf4]);
+    assert!(io.polls >= io.bat_delay);
+}
+
+#[test]
+fn firmware_keyboard_handoff_rejects_failed_or_missing_bat() {
+    for reply in [Some(0xfc), Some(0xfd), None] {
+        let mut io = Controller::new();
+        io.bat_reply = reply;
+        let mut stages = Vec::new();
+        assert!(ps2::probe_firmware_keyboard(&mut io, |stage| stages.push(*stage)).is_none());
+        assert_eq!(io.keyboard_commands, [0xff]);
+        assert!(!io.scanning);
+        assert!(stages.contains(&"PS/2 keyboard reset acknowledged"));
+        assert!(stages.contains(&if reply.is_none() {
+            "PS/2 keyboard BAT timed out"
+        } else {
+            "PS/2 keyboard BAT failed"
+        }));
+        assert!(io.polls < 101_000);
+    }
+}
+
+#[test]
+fn firmware_keyboard_handoff_requires_reset_ack() {
+    for reply in [0xfc, 0xfd, 0xfe] {
+        let mut io = Controller::new();
+        io.reset_reply = reply;
+        let mut stages = Vec::new();
+        assert!(ps2::probe_firmware_keyboard(&mut io, |stage| stages.push(*stage)).is_none());
+        if reply == 0xfe {
+            assert_eq!(io.keyboard_commands, [0xff; 3]);
+            assert!(stages.contains(&"PS/2 keyboard reset resend limit reached"));
+        } else {
+            assert_eq!(io.keyboard_commands, [0xff]);
+            assert!(stages.contains(&"PS/2 keyboard reset rejected"));
+        }
+        assert!(!io.scanning);
+    }
 }
 
 #[test]

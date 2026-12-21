@@ -19,7 +19,20 @@ use core::{
 
 const BASE: u64 = 0xffff_ffff_d400_0000;
 const PAGES: usize = 4096;
-static USED: Spinlock<[bool; PAGES]> = Spinlock::new([false; PAGES]);
+use crate::drivers::pci_msi::ecam::{AmlRegion, McfgSegment};
+
+#[derive(Clone, Copy)]
+enum PageUse {
+    Free,
+    Mapped,
+    Ecam(u16),
+}
+static USED: Spinlock<[PageUse; PAGES]> = Spinlock::new([PageUse::Free; PAGES]);
+static ECAM: Spinlock<Option<McfgSegment>> = Spinlock::new(None);
+
+pub(crate) fn set_ecam(segment: McfgSegment) {
+    *ECAM.lock() = Some(segment);
+}
 static FIRMWARE: Spinlock<Vec<E820Entry>> = Spinlock::new(Vec::new());
 
 pub(crate) fn init(info: &BootInfo) {
@@ -136,6 +149,24 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
     if len == 0 || end > 1 << 52 {
         return failed;
     }
+    let segment = *ECAM.lock();
+    if let Some(segment) = segment {
+        match segment.aml_region(phys, end) {
+            AmlRegion::Outside => {}
+            AmlRegion::Denied => return failed,
+            AmlRegion::Header => {
+                let page = phys & !4095;
+                if !device_range(page, page + 4096) {
+                    return failed;
+                }
+                let Some(addr) = map_range(phys, len, 0x11) else {
+                    return failed;
+                };
+                USED.lock()[((addr - BASE) / 4096) as usize] = PageUse::Ecam(len as u16);
+                return addr as *mut u8;
+            }
+        }
+    }
     let flags = match firmware_type(phys, end) {
         Some((4, _)) => 3,
         Some((E820_TYPE_RESERVED, UEFI_MMIO)) => 0x13,
@@ -149,6 +180,39 @@ extern "C" fn anyos_aml_region_map(phys: u64, len: usize) -> *mut u8 {
         _ => return failed,
     };
     map_range(phys, len, flags).map_or(failed, |p| p as *mut u8)
+}
+
+// Only the default AML handlers are redirected here. Reject writes before
+// uACPI can issue a volatile store to a read-only mapping.
+fn ecam_len(ptr: *mut u8) -> Option<usize> {
+    let page = (ptr as u64).checked_sub(BASE)? / 4096;
+    match USED.lock().get(page as usize)? {
+        PageUse::Ecam(len) => Some(*len as usize),
+        _ => None,
+    }
+}
+
+extern "C" {
+    fn uacpi_system_memory_read(ptr: *mut u8, off: usize, width: u8, out: *mut u64) -> u32;
+    fn uacpi_system_memory_write(ptr: *mut u8, off: usize, width: u8, value: u64) -> u32;
+}
+
+#[no_mangle]
+unsafe extern "C" fn anyos_aml_memory_read(ptr: *mut u8, off: usize, width: u8, out: *mut u64) -> u32 {
+    if let Some(len) = ecam_len(ptr) {
+        if !McfgSegment::aml_read(ptr as usize, len, off, width) {
+            return 7; // UACPI_STATUS_INVALID_ARGUMENT
+        }
+    }
+    uacpi_system_memory_read(ptr, off, width, out)
+}
+
+#[no_mangle]
+unsafe extern "C" fn anyos_aml_memory_write(ptr: *mut u8, off: usize, width: u8, value: u64) -> u32 {
+    if ecam_len(ptr).is_some() {
+        return 8; // UACPI_STATUS_UNIMPLEMENTED
+    }
+    uacpi_system_memory_write(ptr, off, width, value)
 }
 
 pub(crate) struct DeviceMapping {
@@ -194,13 +258,13 @@ fn map_range(phys: u64, len: usize, flags: u64) -> Option<u64> {
         let mut used = USED.lock();
         let mut count = 0;
         let Some(last) = used.iter().position(|busy| {
-            count = if *busy { 0 } else { count + 1 };
+            count = if matches!(busy, PageUse::Free) { count + 1 } else { 0 };
             count == pages
         }) else {
             return None;
         };
         let first = last + 1 - pages;
-        used[first..=last].fill(true);
+        used[first..=last].fill(PageUse::Mapped);
         first
     };
     let virt = BASE + first as u64 * 4096;
@@ -225,7 +289,7 @@ fn release(first: usize, mapped: usize, reserved: usize) {
     if mapped != 0 {
         super::smp::tlb_shootdown_full();
     }
-    USED.lock()[first..first + reserved].fill(false);
+    USED.lock()[first..first + reserved].fill(PageUse::Free);
 }
 
 #[no_mangle]

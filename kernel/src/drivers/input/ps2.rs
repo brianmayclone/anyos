@@ -1,6 +1,9 @@
 //! Bounded i8042 boot probe for the shared PS/2 controller.
 
 const POLL_LIMIT: usize = 100_000;
+const RESET_TIMEOUT_MS: u64 = 1000;
+// Keep the reset bounded even if the boot clock has stopped.
+const RESET_POLL_LIMIT: usize = 4_000_000;
 const IRQ_KEYBOARD: u8 = 1;
 const IRQ_MOUSE: u8 = 2;
 const CLOCK_KEYBOARD_DISABLED: u8 = 0x10;
@@ -12,6 +15,9 @@ pub(crate) trait Io {
     fn read_data(&mut self) -> u8;
     fn write_command(&mut self, byte: u8);
     fn write_data(&mut self, byte: u8);
+    fn millis(&self) -> u64 {
+        0
+    }
 }
 
 pub(crate) struct Devices {
@@ -86,6 +92,75 @@ impl<T: Io> Controller<'_, T> {
     fn read_config(&mut self) -> Option<u8> {
         self.command(0x20)?;
         self.receive(false, |_| true)
+    }
+
+    /// Reset completion can take much longer than a normal command reply.
+    fn receive_reset_reply(&mut self, accept: impl Fn(u8) -> bool) -> Option<u8> {
+        let start = self.io.millis();
+        for _ in 0..RESET_POLL_LIMIT {
+            if self.io.millis().wrapping_sub(start) >= RESET_TIMEOUT_MS {
+                return None;
+            }
+            let status = self.io.status();
+            if status == 0xff {
+                return None;
+            }
+            if status & 1 != 0 {
+                let byte = self.io.read_data();
+                if status & 0xe0 == 0 && accept(byte) {
+                    return Some(byte);
+                }
+            }
+            core::hint::spin_loop();
+        }
+        None
+    }
+
+    fn reset_keyboard(
+        &mut self,
+        stage: &mut impl FnMut(&'static &'static str),
+    ) -> Option<()> {
+        stage(&"PS/2 keyboard reset");
+        for _ in 0..3 {
+            if self.data(0xff).is_none() {
+                stage(&"PS/2 keyboard reset command failed");
+                return None;
+            }
+            match self.receive_reset_reply(|byte| matches!(byte, 0xfa | 0xfe | 0xfc | 0xfd)) {
+                Some(0xfa) => {
+                    stage(&"PS/2 keyboard reset acknowledged");
+                    return match self.receive_reset_reply(|byte| {
+                        matches!(byte, 0xaa | 0xfc | 0xfd | 0x00 | 0xff)
+                    }) {
+                        Some(0xaa) => {
+                            stage(&"PS/2 keyboard BAT passed");
+                            Some(())
+                        }
+                        Some(_) => {
+                            stage(&"PS/2 keyboard BAT failed");
+                            None
+                        }
+                        None => {
+                            stage(&"PS/2 keyboard BAT timed out");
+                            None
+                        }
+                    };
+                }
+                Some(0xfe) => continue,
+                Some(_) => {
+                    // FC/FD indicate keyboard errors. They cannot establish
+                    // that an embedded controller safely ignored the reset.
+                    stage(&"PS/2 keyboard reset rejected");
+                    return None;
+                }
+                None => {
+                    stage(&"PS/2 keyboard reset ACK timed out");
+                    return None;
+                }
+            }
+        }
+        stage(&"PS/2 keyboard reset resend limit reached");
+        None
     }
 
     fn write_config(&mut self, config: u8) -> Option<()> {
@@ -213,7 +288,9 @@ pub(crate) fn probe(
     Some(Devices { keyboard, mouse })
 }
 
-/// Take over a firmware-enumerated AT keyboard without changing its scan set.
+/// Reset a firmware-enumerated AT keyboard. A successful BAT restores the
+/// standard keyboard defaults, including scan-code set 2. Controller
+/// translation lets the existing decoder consume set 1.
 /// The caller must mask both legacy IRQs before invoking this probe. Keep AUX
 /// inhibited throughout, and finish with F4 so an EC that loses its scanning
 /// state when inhibited cannot be left with reporting disabled.
@@ -238,8 +315,9 @@ pub(crate) fn probe_firmware_keyboard(
         return None;
     }
 
-    stage(&"PS/2 firmware keyboard reporting");
     controller.command(0xae)?;
+    controller.reset_keyboard(&mut stage)?;
+    stage(&"PS/2 firmware keyboard reporting");
     controller.device_command(false, 0xf4)?;
     Some(Devices { keyboard: true, mouse: None })
 }

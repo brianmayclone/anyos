@@ -7,7 +7,7 @@ Open [the search page](driver-search.html) locally and select the [JSON catalog]
 
 Present means code exists for the described scope. Host tests use models or fixtures. VM tests exercise a guest. Hardware tests require a physical device. Evidence applies to the stated scope and may cover only part of a family. Unknown means no conclusion has been recorded.
 
-Hardware 0 · VM 13 · Host 65 · Unknown 45
+Hardware 0 · VM 14 · Host 66 · Unknown 43
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -514,10 +514,10 @@ DISPI display modes and HGSMI cursor and update notifications.
 | Driver | Bus | Present | Tested | Stable |
 | --- | --- | --- | --- | --- |
 | [AMD I2C touchpad arbitration](#driver-input-amd-pad) | PCI | Yes | host | Unknown |
-| [HID over I²C](#driver-input-i2c_hid) | ACPI | Yes | unknown | Unknown |
+| [HID over I²C](#driver-input-i2c_hid) | ACPI | Yes | host | Unknown |
 | [Intel Cannon Lake LP GPIO](#driver-input-intel-gpio) | ACPI | Yes | host | Unknown |
 | [Intel Serial IO I2C touchpads](#driver-input-intel-lpss) | PCI | Yes | host | Unknown |
-| [PS/2 controller](#driver-input-ps2) | PS2 | Yes | unknown | Unknown |
+| [PS/2 controller](#driver-input-ps2) | PS2 | Yes | vm | Unknown |
 | [PS/2 mouse](#driver-input-mouse) | PS2 | Yes | unknown | Unknown |
 | [VMware absolute pointer](#driver-input-vmmouse) | PLATFORM | Yes | unknown | Unknown |
 
@@ -534,10 +534,11 @@ Companion controller for shared I2C access. Requires matching platform and ACPI 
 <a id="driver-input-i2c_hid"></a>
 ### HID over I²C
 
-Selected ACPI HID descriptors and supported I²C controllers.
+Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers via trusted MCFG.
 
 - **Models** `PNP0C50`
 - **Source** [kernel/src/drivers/input/i2c_hid.rs](../kernel/src/drivers/input/i2c_hid.rs)
+- **Evidence** [kernel/src/drivers/pci_ecam.rs](../kernel/src/drivers/pci_ecam.rs)
 
 <a id="driver-input-intel-gpio"></a>
 ### Intel Cannon Lake LP GPIO
@@ -561,10 +562,11 @@ Polled HID transfers require a matching ACPI description, an idle controller and
 <a id="driver-input-ps2"></a>
 ### PS/2 controller
 
-Controller and keyboard initialization.
+Controller and keyboard initialization with optional UEFI K reset and self-test. LOQ input pending hardware verification.
 
 - **Models** `i8042`
 - **Source** [kernel/src/drivers/input/ps2.rs](../kernel/src/drivers/input/ps2.rs)
+- **Evidence** [tests/drivers/ps2.rs](../tests/drivers/ps2.rs), [tests/compat/installer_boot.py](../tests/compat/installer_boot.py)
 
 <a id="driver-input-mouse"></a>
 ### PS/2 mouse

@@ -73,6 +73,9 @@ pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::Acp
         arch::x86::smp::register_resched_ipi();
         arch::x86::syscall_msr::init_bsp();
 
+        if info.mcfg_trusted {
+            arch::x86::pad_host::set_ecam(info.mcfg_segments[0]);
+        }
         drivers::pci_msi::init_ecam(&info.mcfg_segments);
     } else {
         serial_println!("  ACPI not found, using legacy PIC");
@@ -216,7 +219,10 @@ fn register_input_irqs(has_acpi: bool) {
         let handoff = requested && uefi;
         let devices = if handoff {
             serial_println!("[BOOT] PS/2 firmware keyboard handoff (AUX off)");
-            drivers::input::ps2::probe_firmware_keyboard(&mut Ps2Io, drivers::rsod::stage)
+            drivers::input::ps2::probe_firmware_keyboard(&mut Ps2Io, |stage| {
+                drivers::rsod::stage(stage);
+                serial_println!("[BOOT] {}", *stage);
+            })
         } else {
             drivers::input::ps2::probe(&mut Ps2Io, drivers::rsod::stage)
         };
@@ -262,6 +268,10 @@ fn register_input_irqs(has_acpi: bool) {
 struct Ps2Io;
 
 impl drivers::input::ps2::Io for Ps2Io {
+    fn millis(&self) -> u64 {
+        arch::x86::pit::elapsed_100ns() / 10_000
+    }
+
     fn status(&mut self) -> u8 {
         unsafe { arch::x86::port::inb(0x64) }
     }

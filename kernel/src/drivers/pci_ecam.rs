@@ -13,7 +13,37 @@ pub struct McfgSegment {
     pub end_bus: u8,
 }
 
+/// SystemMemory aliases of PCI configuration space may only expose
+/// conventional registers of a single function. Never fall through to
+/// writable MMIO for partial overlaps.
+#[derive(Debug, PartialEq)]
+pub enum AmlRegion {
+    Outside,
+    Denied,
+    Header,
+}
+
 impl McfgSegment {
+    pub fn aml_region(&self, start: u64, end: u64) -> AmlRegion {
+        let first = self.phys(self.start_bus);
+        let limit = self.phys(self.end_bus) + BUS_BYTES;
+        if end <= start {
+            AmlRegion::Denied
+        } else if end <= first || start >= limit {
+            AmlRegion::Outside
+        } else if self.segment_group == 0 && start >= first && end <= (start & !4095) + 256 {
+            AmlRegion::Header
+        } else {
+            AmlRegion::Denied
+        }
+    }
+
+    pub fn aml_read(addr: usize, len: usize, offset: usize, width: u8) -> bool {
+        matches!(width, 1 | 2 | 4)
+            && offset.checked_add(width as usize).is_some_and(|end| end <= len)
+            && (addr + offset) % width as usize == 0
+    }
+
     // MCFG always gives the base for bus zero, even for a partial range.
     fn phys(&self, bus: u8) -> u64 {
         self.base_address + u64::from(bus) * BUS_BYTES
@@ -84,6 +114,23 @@ pub fn offset(device: u8, function: u8, reg: u16) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aml_configuration_headers_only() {
+        use AmlRegion::*;
+        let seg = parse(&table(&[(0xc0000000, 0, 0, 255)])).unwrap()[0];
+        assert_eq!(seg.aml_region(0xc00a3000, 0xc00a3100), Header);
+        assert_eq!(seg.aml_region(0xcff00000, 0xcff00030), Header);
+        assert_eq!(seg.aml_region(0xbfffffff, 0xc0000001), Denied);
+        assert_eq!(seg.aml_region(0xc00000ff, 0xc0000101), Denied);
+        assert_eq!(seg.aml_region(0xc0000fff, 0xc0001001), Denied);
+        assert_eq!(seg.aml_region(0xd0000000, 0xd0000100), Outside);
+        assert!(McfgSegment::aml_read(0x3000, 256, 254, 2));
+        assert!(!McfgSegment::aml_read(0x3000, 256, 256, 1));
+        assert!(!McfgSegment::aml_read(0x3001, 256, 0, 4));
+        assert!(!McfgSegment::aml_read(0x3000, 256, 0, 8));
+        assert!(!McfgSegment::aml_read(0x3000, 256, usize::MAX, 2));
+    }
+
     fn seal(t: &mut [u8]) {
         t[9] = 0;
         t[9] = t.iter().fold(0u8, |n, b| n.wrapping_sub(*b));

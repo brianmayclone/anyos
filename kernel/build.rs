@@ -31,7 +31,11 @@ fn build_aml() {
             // Table mappings are private snapshots. SystemMemory fields
             // require live NVS or device memory.
             if source.file_name().unwrap() == "default_handlers.c" {
-                compiler.arg("-Duacpi_kernel_map=anyos_aml_region_map");
+                compiler.args([
+                    "-Duacpi_kernel_map=anyos_aml_region_map",
+                    "-Duacpi_system_memory_read=anyos_aml_memory_read",
+                    "-Duacpi_system_memory_write=anyos_aml_memory_write",
+                ]);
             }
             let status = compiler
                 .args([

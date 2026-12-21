@@ -2445,11 +2445,14 @@
       "i8042"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "vm",
     "stable": null,
-    "scope": "Controller and keyboard initialization.",
+    "scope": "Controller and keyboard initialization with optional UEFI K reset and self-test. LOQ input pending hardware verification.",
     "source": "kernel/src/drivers/input/ps2.rs",
-    "evidence": []
+    "evidence": [
+      "tests/drivers/ps2.rs",
+      "tests/compat/installer_boot.py"
+    ]
   },
   {
     "id": "input.mouse",
@@ -2479,11 +2482,13 @@
       "PNP0C50"
     ],
     "present": true,
-    "tested": "unknown",
+    "tested": "host",
     "stable": null,
-    "scope": "Selected ACPI HID descriptors and supported I²C controllers.",
+    "scope": "Selected ACPI HID descriptors and supported I²C controllers. AML discovery supports read-only conventional PCI headers via trusted MCFG.",
     "source": "kernel/src/drivers/input/i2c_hid.rs",
-    "evidence": []
+    "evidence": [
+      "kernel/src/drivers/pci_ecam.rs"
+    ]
   },
   {
     "id": "usb.digitizer",
