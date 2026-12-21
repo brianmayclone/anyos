@@ -552,8 +552,9 @@ EXPORT int ReleaseDC(Handle window, Handle id) {
   if (id && contexts[i].id == id && display_thread[i]) {
     if (contexts[i].target != window || display_thread[i] != GetCurrentThreadId())
       return 0;
-    Handle surface = WxeGetSurface(window);
-    int ok = surface && wxe_dc_present(surface);
+    // A desktop metric DC owns no application pixels to publish.
+    Handle surface = window == 1 ? 0 : WxeGetSurface(window);
+    int ok = window == 1 || (surface && wxe_dc_present(surface));
     release_context(&contexts[i]);
     return ok;
   }
@@ -660,8 +661,9 @@ EXPORT Handle CreateDCW(const uint16_t *driver, const uint16_t *device,
 // WXE owns the application surface. anyOS retains the native frame and
 // title bar, so drawing is limited to the application's pixel bounds.
 EXPORT Handle GetWindowDC(Handle window) {
-  Handle surface = WxeGetSurface(window);
-  if (!surface) return 0;
+  // The desktop pseudo-HWND (1) remains a valid display DC after the
+  // application creates windows. It must not alias their backing pixels.
+  if (window != 1 && !WxeGetSurface(window)) return 0;
   Handle id = CreateCompatibleDC(0);
   if (id) {
     contexts[id % DCS].screen = 1;
@@ -671,7 +673,7 @@ EXPORT Handle GetWindowDC(Handle window) {
   return id;
 }
 EXPORT Handle GetDC(Handle window) {
-  return window ? WxeGetSurface(window) : GetWindowDC(0);
+  return window > 1 ? WxeGetSurface(window) : GetWindowDC(window);
 }
 static void release_context(Context *d) {
   unsigned i = d->id % DCS;

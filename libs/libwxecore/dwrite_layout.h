@@ -502,6 +502,48 @@ unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
 typedef struct { unsigned width, height; int x, y; int16_t dx, dy; } GdiGlyphMetrics;
 _Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
 
+// A glyph index can be valid even when it has no Unicode mapping. This
+// includes index zero, the installed font's .notdef glyph. Use the same
+// TrueType outlines and nonzero winding as DirectWrite for those indices.
+static int glyph_outline_mask(unsigned id, unsigned size, unsigned side, Point origin, uint8_t *mask) {
+    Path path = {0};
+    PathSink sink = {.base.methods = path_sink_methods, .path = &path};
+    dw_emit_glyph(&sink.base, id, size / 2048.f, origin);
+    int ok = !path_close(&sink);
+    // Eight samples per axis give the 64 gray levels required by GGO_GRAY8_BITMAP.
+    // The mask is at most 520 pixels across at the maximum supported font size.
+    int *cross = ok ? HeapAlloc(GetProcessHeap(), 0, side * 8 * sizeof(int)) : NULL;
+    ok = cross != NULL;
+    if (ok) {
+        for (unsigned y = 0; y < side; ++y) {
+            uint8_t *row = mask + y * side;
+            __builtin_memset(row, 0, side);
+            for (unsigned j = 0; j < 8; ++j) {
+                __builtin_memset(cross, 0, side * 8 * sizeof(int));
+                float scan = y + (j + .5f) / 8;
+                for (unsigned i = 0; i < path.count; ++i) {
+                    Point a = path.edges[i].a, b = path.edges[i].b;
+                    if ((a.y > scan) == (b.y > scan)) continue;
+                    float first = (a.x + (scan - a.y) * (b.x - a.x) / (b.y - a.y)) * 8 - .5f;
+                    if (first >= side * 8) continue;
+                    unsigned k = first > 0 ? (unsigned)first : 0;
+                    if (k < first) ++k;
+                    if (k < side * 8) cross[k] += a.y < b.y ? 1 : -1;
+                }
+                int winding = 0;
+                for (unsigned x = 0; x < side * 8; ++x) {
+                    winding += cross[x];
+                    if (winding) ++row[x / 8];
+                }
+            }
+            for (unsigned x = 0; x < side; ++x) row[x] = (row[x] * 255 + 32) / 64;
+        }
+        HeapFree(GetProcessHeap(), 0, cross);
+    }
+    if (path.edges) HeapFree(GetProcessHeap(), 0, path.edges);
+    return ok;
+}
+
 // Use the same single-glyph mask as DirectWrite, including its baseline.
 // Centering in a padded cell preserves negative left bearings.
 __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned flags,
@@ -516,19 +558,27 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     uint16_t text[2];
     unsigned n = wxe_glyph_text(id, text);
     unsigned size = wxe_font_height(font);
-    Handle surface = WxeGetSurface(0);
-    if (!n || !size || size > 256 || !surface || surface == UINT32_MAX) return UINT32_MAX;
+    Handle surface = n ? WxeGetSurface(0) : 0;
+    if (!size || size > 256) return UINT32_MAX;
     unsigned side = 2 * size + 8;
     uint8_t *mask = HeapAlloc(GetProcessHeap(), 0, side * side);
     if (!mask) return UINT32_MAX;
     DwRequest r = {.flags = 0x821, .size = size, .width = side, .height = side};
     unsigned result = UINT32_MAX;
-    for (unsigned top = 0; top < side; top += r.rows) {
+    // Font caches can run on a worker or memory DC before any visible HWND.
+    // The local outline also handles those cases without a compositor request.
+    int native = surface && surface != UINT32_MAX;
+    for (unsigned top = 0; native && top < side; top += r.rows) {
         r.top = top;
         r.rows = side - top < 65536 / side ? side - top : 65536 / side;
         r.mask = (uintptr_t)(mask + top * side);
-        if (!wxe_text_request(surface, text, n, &r)) goto done;
+        native = wxe_text_request(surface, text, n, &r);
     }
+    Point origin = {side / 2 - size / 2, side / 2 + size / 4};
+    if (native) {
+        origin.x = ((int)side - (int)r.measured) / 2;
+        origin.y = r.extent * 4 / 5;
+    } else if (!glyph_outline_mask(id, size, side, origin, mask)) goto done;
     unsigned x0 = side, y0 = side, x1 = 0, y1 = 0;
     for (unsigned y = 0; y < side; ++y)
         for (unsigned x = 0; x < side; ++x) {
@@ -542,8 +592,8 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     if (!x1) { result = 0; goto done; }
     metrics->width = x1 - x0;
     metrics->height = y1 - y0;
-    metrics->x = (int)x0 - ((int)side - (int)r.measured) / 2;
-    metrics->y = (int)(r.extent * 4 / 5) - (int)y0;
+    metrics->x = (int)x0 - (int)origin.x;
+    metrics->y = (int)origin.y - (int)y0;
     if (!format) { result = 0; goto done; }
     unsigned width = format == 1 ? (metrics->width + 7) / 8 : metrics->width;
     unsigned stride = (width + 3) & ~3u;

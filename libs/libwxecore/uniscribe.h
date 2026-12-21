@@ -25,18 +25,27 @@ USP_EXPORT ScriptGetProperties(const UspProperties *const **out, int *count) {
     return 0;
 }
 
-// CMap and font properties are immutable. They remain valid even after
-// the application releases its HDC and uses the cache alone.
+// One face, immutable metrics at each CreateFontW pixel size. Keep the
+// size in the opaque cache identity so placement can proceed after the
+// initial HDC has gone away. Never dereference a caller-provided handle.
+static Object usp_sizes[257];
+static int usp_em(Object *token) {
+    uintptr_t offset = (uintptr_t)token - (uintptr_t)usp_sizes;
+    return offset < sizeof usp_sizes && !(offset % sizeof(Object))
+        ? (int)(offset / sizeof(Object)) : 0;
+}
 static Hr usp_cache(Handle dc, Object **cache) {
     if (!cache) return BAD_ARG;
-    if (*cache) return *cache == &dw_face ? 0 : BAD_ARG;
+    if (*cache) return usp_em(*cache) ? 0 : BAD_ARG;
     if (!dc) return USP_PENDING;
-    if (!GetCurrentObject(dc, 6)) return BAD_ARG;
-    *cache = &dw_face;
+    Handle font = GetCurrentObject(dc, 6);
+    int em = font ? wxe_font_height(font) : 0;
+    if (em < 1 || em > 256) return BAD_ARG;
+    *cache = &usp_sizes[em];
     return 0;
 }
 USP_EXPORT ScriptFreeCache(Object **cache) {
-    if (!cache || (*cache && *cache != &dw_face)) return BAD_ARG;
+    if (!cache || (*cache && !usp_em(*cache))) return BAD_ARG;
     *cache = NULL;
     return 0;
 }
@@ -208,15 +217,10 @@ static Hr usp_run(Handle dc, Object **cache, const UspAnalysis *a,
         return USP_NO_FONT;
     return usp_cache(dc, cache);
 }
-USP_EXPORT ScriptShapeOpenType(Handle dc, Object **cache, UspAnalysis *a, unsigned script,
-        unsigned lang, const int *lengths, const void *properties, int ranges,
-        const uint16_t *text, int chars, int capacity, uint16_t *clusters, uint16_t *props,
-        uint16_t *glyphs, UspGlyph *attrs, int *count) {
-    (void)script; (void)lang; (void)properties;
-    if (!text || !count || capacity < 0 || !clusters || !props || !glyphs || !attrs) return BAD_ARG;
-    *count = 0;
-    Hr hr = usp_run(dc, cache, a, lengths, ranges, chars);
-    if (hr) return hr;
+// SCRIPT_VISATTR is two bytes. OpenType embeds it in a four-byte
+// SCRIPT_GLYPHPROP. Preserve each caller's array stride.
+static Hr usp_shape(const uint16_t *text, int chars, int capacity, uint16_t *clusters,
+        uint16_t *props, uint16_t *glyphs, UspGlyph *attrs, uint16_t *legacy, int *count) {
     int n = 0;
     for (int i = 0; i < chars;) {
         if (n == capacity) return NO_MEMORY;
@@ -227,14 +231,54 @@ USP_EXPORT ScriptShapeOpenType(Handle dc, Object **cache, UspAnalysis *a, unsign
         if (pair) cp = 0x10000 + (c - 0xd800) * 1024 + text[i+1] - 0xdc00;
         int mark = i && usp_mark(c);
         clusters[i] = mark ? clusters[i-1] : n;
-        props[i] = !pair && !mark;
-        if (pair) { clusters[i+1] = n; props[i+1] = 0; }
+        if (props) props[i] = !pair && !mark;
+        if (pair) { clusters[i+1] = n; if (props) props[i+1] = 0; }
         glyphs[n] = dw_glyph_index(cp);
-        attrs[n] = (UspGlyph){(mark ? 0x60 : 0x10) | (usp_space(c) ? 4 : 2), 0};
+        uint16_t visual = (mark ? 0x60 : 0x10) | (usp_space(c) ? 4 : 2);
+        if (attrs) attrs[n] = (UspGlyph){visual, 0};
+        else legacy[n] = visual;
         ++n;
         i += 1 + pair;
     }
     *count = n;
+    return 0;
+}
+USP_EXPORT ScriptShapeOpenType(Handle dc, Object **cache, UspAnalysis *a, unsigned script,
+        unsigned lang, const int *lengths, const void *properties, int ranges,
+        const uint16_t *text, int chars, int capacity, uint16_t *clusters, uint16_t *props,
+        uint16_t *glyphs, UspGlyph *attrs, int *count) {
+    (void)script; (void)lang; (void)properties;
+    if (!text || !count || capacity < 0 || !clusters || !props || !glyphs || !attrs) return BAD_ARG;
+    *count = 0;
+    Hr hr = usp_run(dc, cache, a, lengths, ranges, chars);
+    if (hr) return hr;
+    return usp_shape(text, chars, capacity, clusters, props, glyphs, attrs, NULL, count);
+}
+USP_EXPORT ScriptShape(Handle dc, Object **cache, const uint16_t *text, int chars,
+        int capacity, UspAnalysis *a, uint16_t *glyphs, uint16_t *clusters,
+        uint16_t *attrs, int *count) {
+    if (!text || !count || capacity < 0 || !clusters || !glyphs || !attrs) return BAD_ARG;
+    *count = 0;
+    Hr hr = usp_run(dc, cache, a, NULL, 0, chars);
+    if (hr) return hr;
+    return usp_shape(text, chars, capacity, clusters, NULL, glyphs, NULL, attrs, count);
+}
+static Hr usp_place(int em, const uint16_t *glyphs, const UspGlyph *attrs,
+        const uint16_t *legacy, int n, int *advance, UspOffset *offset, GdiABC *abc) {
+
+    int64_t total = 0;
+    int first = 0, last = 0;
+    for (int i = 0; i < n; ++i) {
+        if (glyphs[i] >= dw_glyph_count(NULL)) return BAD_ARG;
+        const DwGlyph *g = dw_glyphs + glyphs[i];
+        uint16_t visual = attrs ? attrs[i].visual : legacy[i];
+        advance[i] = visual & 0x40 ? 0 : glyph_pixels(g->width, em);
+        offset[i] = (UspOffset){0,0};
+        if (!i) first = glyph_pixels(g->left, em);
+        last = advance[i] - glyph_pixels(g->left, em) - glyph_pixels(g->xmax - g->xmin, em);
+        total += advance[i];
+    }
+    if (abc) *abc = (GdiABC){first, total > first + last ? total - first - last : 0, last};
     return 0;
 }
 USP_EXPORT ScriptPlaceOpenType(Handle dc, Object **cache, UspAnalysis *a, unsigned script,
@@ -247,21 +291,33 @@ USP_EXPORT ScriptPlaceOpenType(Handle dc, Object **cache, UspAnalysis *a, unsign
         n <= 0 || n > 65535) return BAD_ARG;
     Hr hr = usp_run(dc, cache, a, lengths, ranges, chars);
     if (hr) return hr;
-    if (!dc) return USP_PENDING;
-    int em = wxe_font_height(GetCurrentObject(dc, 6));
-    if (em <= 0) return BAD_ARG;
-    int64_t total = 0;
-    int first = 0, last = 0;
-    for (int i = 0; i < n; ++i) {
-        if (glyphs[i] >= dw_glyph_count(NULL)) return BAD_ARG;
-        const DwGlyph *g = dw_glyphs + glyphs[i];
-        advance[i] = attrs[i].visual & 0x40 ? 0 : glyph_pixels(g->width, em);
-        offset[i] = (UspOffset){0,0};
-        if (!i) first = glyph_pixels(g->left, em);
-        last = advance[i] - glyph_pixels(g->left, em) - glyph_pixels(g->xmax - g->xmin, em);
-        total += advance[i];
+    return usp_place(usp_em(*cache), glyphs, attrs, NULL, n, advance, offset, abc);
+}
+USP_EXPORT ScriptPlace(Handle dc, Object **cache, const uint16_t *glyphs, int n,
+        const uint16_t *attrs, UspAnalysis *a, int *advance, UspOffset *offset, GdiABC *abc) {
+    if (!glyphs || !attrs || !advance || !offset) return BAD_ARG;
+    Hr hr = usp_run(dc, cache, a, NULL, 0, n);
+    if (hr) return hr;
+    return usp_place(usp_em(*cache), glyphs, NULL, attrs, n, advance, offset, abc);
+}
+USP_EXPORT ScriptGetLogicalWidths(const UspAnalysis *a, int chars, int n, const int *widths,
+        const uint16_t *clusters, const uint16_t *attrs, int *out) {
+    if (!a || chars < 1 || chars > 65535 || n < 1 || n > 65535 ||
+        !widths || !clusters || !attrs || !out) return BAD_ARG;
+    if (a->flags & 0x400) return USP_NO_FONT;
+    if (clusters[0] != 0) return BAD_ARG;
+    for (int i = 0; i < chars;) {
+        int j = i + 1, start = clusters[i];
+        while (j < chars && clusters[j] == start) ++j;
+        int end = j < chars ? clusters[j] : n;
+        if (start >= end || end > n) return BAD_ARG;
+        int64_t total = 0;
+        for (int k = start; k < end; ++k) total += widths[k];
+        if (total < INT32_MIN || total > INT32_MAX) return BAD_ARG;
+        int advance = (int)total / (j - i);
+        out[i] = advance + (int)total % (j - i);
+        for (++i; i < j; ++i) out[i] = advance;
     }
-    if (abc) *abc = (GdiABC){first, total > first + last ? total - first - last : 0, last};
     return 0;
 }
 #undef USP_EXPORT

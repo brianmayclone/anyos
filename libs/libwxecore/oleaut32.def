@@ -12,5 +12,6 @@ EXPORTS
     VariantChangeTypeEx @147
     SysStringByteLen @149
     SysAllocStringByteLen @150
+    LoadRegTypeLib @162
     GetErrorInfo=wxegdi.GetErrorInfo @200
     SetErrorInfo=wxegdi.SetErrorInfo @201
