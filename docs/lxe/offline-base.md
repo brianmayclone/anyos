@@ -52,6 +52,10 @@ using `stdio.h`. It checks the function symbol in the object, links the
 executable and verifies its output when run as a regular user. GCC uses
 the private temporary directory provisioned by the Linux user launcher.
 An explicit nonempty TMPDIR takes precedence.
+With `--image`, the test preserves the supplied disk and uses no C fixture.
+It compiles an empty object and checks the header, startup files and linker
+inputs. Use the default overlay test for linking and execution.
+
 For a visual check, open Blender in the App Store. Its detail view should
 say **LXE is ready** on first login.
 

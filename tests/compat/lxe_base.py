@@ -50,13 +50,22 @@ def verify(args, disk, source):
         run(f"/usr/bin/gcc -x c -c -o /home/lxe-0/test.o {source}")
         run("/usr/bin/test -s /home/lxe-0/test.o")
         run("/usr/bin/readelf -h /home/lxe-0/test.o")
-        if source != "/dev/null":
+        if source == "/dev/null":
+            # An existing image has no injected C source. Check the development
+            # files directly and report this narrower scope in the summary.
+            run("/usr/bin/test -s /usr/include/stdio.h")
+            for name in ("Scrt1.o", "crti.o", "crtn.o", "libc.so", "libc_nonshared.a"):
+                run(f"/usr/bin/test -s /usr/lib/x86_64-linux-gnu/{name}")
+        else:
             check(b"square" in run("/usr/bin/nm /home/lxe-0/test.o"), "compiled symbol missing")
             # A relocatable object does not require the C startup files or libc.
             run("/usr/bin/gcc /home/lxe-0/test.o -o /home/lxe-0/square")
             check(b"LXE square: 49" in run("/home/lxe-0/square"), "linked C program failed")
         guest.screenshot("object")
-    print("PASS offline LXE first launch and unprivileged GCC compilation")
+    if source == "/dev/null":
+        print("PASS offline LXE first launch, GCC object compilation and C development files (no link or execution test)")
+    else:
+        print("PASS offline LXE first launch, unprivileged C compilation, linking and execution")
 
 
 if __name__ == "__main__":
