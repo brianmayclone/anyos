@@ -653,7 +653,9 @@ fn apply_decls_two_pass(
         return;
     }
     for decl in declarations {
-        if decl.important == important && matches!(decl.property, Property::FontSize) {
+        if decl.important == important
+            && matches!(decl.property, Property::FontSize | Property::WritingMode)
+        {
             apply_decl_with_vars(
                 style,
                 decl,
@@ -672,7 +674,7 @@ fn apply_decls_two_pass(
         if decl.important == important
             && !matches!(
                 decl.property,
-                Property::FontSize | Property::CustomProperty(_)
+                Property::FontSize | Property::WritingMode | Property::CustomProperty(_)
             )
         {
             apply_decl_with_vars(

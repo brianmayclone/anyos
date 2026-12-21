@@ -178,6 +178,24 @@ mod layout_regression_tests {
     }
 
     #[test]
+    fn divider_width_does_not_restore_suppressed_borders() {
+        let dom = crate::html::parse("<section></section>");
+        let sheet = crate::css::parse_stylesheet(
+            "section { border: none; border-width: 3px; border-left-style: solid; border-right-style: hidden; }",
+        );
+        let (styles, _) = resolve_styles(&dom, &[&sheet], 1024, 768, &mut Vec::new());
+        let index = (0..styles.len())
+            .find(|&i| dom.tag(i) == Some(Tag::Section))
+            .unwrap();
+        let style = &styles[index];
+        assert_eq!(style.border_top.width, 0);
+        assert_eq!(style.border_bottom.width, 0);
+        assert_eq!(style.border_right.width, 0);
+        assert_eq!(style.border_left.width, 3);
+        assert_eq!(style.border_width, 0);
+    }
+
+    #[test]
     fn border_shorthand_resolves_var_width_and_var_color() {
         let dom = crate::html::parse(r#"<section id="home"></section>"#);
         let stylesheet = crate::css::parse_stylesheet(

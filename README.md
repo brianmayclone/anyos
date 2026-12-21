@@ -55,7 +55,8 @@ and preview display changes before applying them. The desktop has been
 [tested at 4K with 200% scaling](tests/graphics/README.md).
 
 [AnyCode Studio](assets/screenshots/anyos-studio.png) brings project search, Quick Open
-and Git into one native editor. [Visual Studio Code](docs/lxe/vendor-desktops.md)
+and Git into one native editor. [Open a project](docs/applications.md#open-a-project)
+to see which native, Linux and Windows tools are available. [Visual Studio Code](docs/lxe/vendor-desktops.md)
 is also available in Discover. The Linux edition saved and reopened a Python
 file with syntax highlighting intact.
 

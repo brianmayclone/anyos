@@ -392,9 +392,10 @@ pub fn libm_sin(x: f32) -> f32 {
     let half_pi = core::f32::consts::FRAC_PI_2;
     if x > half_pi { x = pi - x; }
     if x < -half_pi { x = -pi - x; }
-    // Taylor: x - x³/6 + x⁵/120 - x⁷/5040
+    // Terms through x¹¹ keep diameter arcs from drifting off center.
     let x2 = x * x;
-    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0)))
+    let tail = 1.0 - x2 / 72.0 * (1.0 - x2 / 110.0);
+    x * (1.0 - x2 / 6.0 * (1.0 - x2 / 20.0 * (1.0 - x2 / 42.0 * tail)))
 }
 
 /// cos(x) = sin(x + π/2).
@@ -412,8 +413,14 @@ pub fn libm_tan(x: f32) -> f32 {
 /// sqrt(x) via Newton-Raphson.
 pub fn libm_sqrt(x: f32) -> f32 {
     if x <= 0.0 { return 0.0; }
-    let mut g = x;
-    for _ in 0..8 {
+    if !x.is_finite() { return x; }
+    // Halve the unbiased exponent before Newton refinement. Starting at
+    // x loses precision for both tiny radii and large transform factors.
+    if x < f32::MIN_POSITIVE {
+        return libm_sqrt(x * 16777216.0) / 4096.0;
+    }
+    let mut g = f32::from_bits((x.to_bits() >> 1) + (127 << 22));
+    for _ in 0..3 {
         g = 0.5 * (g + x / g);
     }
     g

@@ -49,12 +49,12 @@ impl EditorView {
         tab_bar.set_style(ui::STYLE_INACTIVE_TEXT, tc.text_secondary);
         tab_bar.set_style(ui::STYLE_HOVER_BG, tc.sidebar_bg);
         tab_bar.set_style(ui::STYLE_ACCENT, tc.accent);
-        tab_bar.set_style(ui::STYLE_RADIUS, 6);
+        tab_bar.set_style(ui::STYLE_RADIUS, 9);
         panel.add(&tab_bar);
 
         let breadcrumb_bar = ui::View::new();
         breadcrumb_bar.set_dock(ui::DOCK_TOP);
-        breadcrumb_bar.set_size(600, 30);
+        breadcrumb_bar.set_size(600, 32);
         breadcrumb_bar.set_color(tc.editor_bg);
         panel.add(&breadcrumb_bar);
 
@@ -66,9 +66,9 @@ impl EditorView {
 
         let breadcrumb_label = ui::Label::new("No file open");
         breadcrumb_label.set_dock(ui::DOCK_FILL);
-        breadcrumb_label.set_margin(16, 6, 12, 6);
+        breadcrumb_label.set_margin(16, 7, 12, 7);
         breadcrumb_label.set_size(560, 15);
-        breadcrumb_label.set_font_size(12);
+        breadcrumb_label.set_font_size(13);
         breadcrumb_label.set_text_color(tc.text_secondary);
         breadcrumb_bar.add(&breadcrumb_label);
 

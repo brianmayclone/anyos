@@ -229,6 +229,9 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_FONT_STYLE == 0 {
                 style.font_style = parent.font_style;
             }
+            if set_flags & SET_WRITING_MODE == 0 {
+                style.writing_mode = parent.writing_mode;
+            }
             if set_flags & SET_DIRECTION == 0 {
                 style.direction = parent.direction;
             }
@@ -433,6 +436,30 @@ fn resolve_styles_prepared_impl(
                         break;
                     }
                 }
+            }
+            // The cascade has resolved duplicate names. Descendants can
+            // now search large theme palettes without scanning every token.
+            if node_cp.len() >= SORTED_CUSTOM_PROPERTIES {
+                node_cp.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            }
+        }
+
+        // A later border-width must not revive a none/hidden border. Wait until
+        // all declarations have run, since a later style can also make it visible.
+        // Leave the legacy width-only UA defaults for hr and fieldset intact.
+        if style.border_top.width > 0
+            && matches!(style.border_top.style, BorderStyleVal::None | BorderStyleVal::Hidden)
+        {
+            style.border_width = 0;
+        }
+        for side in [
+            &mut style.border_top,
+            &mut style.border_right,
+            &mut style.border_bottom,
+            &mut style.border_left,
+        ] {
+            if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
+                side.width = 0;
             }
         }
 
@@ -1155,6 +1182,9 @@ fn unit_suffix(unit: Unit) -> &'static str {
     }
 }
 
+// Small local lists stay linear to avoid sorting overhead.
+const SORTED_CUSTOM_PROPERTIES: usize = 32;
+
 /// Look up a custom property by walking the DOM parent chain.
 ///
 /// Checks the current node's own custom properties first, then walks up
@@ -1173,8 +1203,15 @@ fn lookup_custom_property<'a>(
     // Walk up the parent chain.
     let mut cur = dom.nodes[node_id].parent;
     while let Some(pid) = cur {
-        if pid < ancestors_cp.len() {
-            if let Some((_, val)) = ancestors_cp[pid].iter().find(|(k, _)| k == name) {
+        if let Some(props) = ancestors_cp.get(pid) {
+            let found = if props.len() >= SORTED_CUSTOM_PROPERTIES {
+                props.binary_search_by(|(key, _)| key.as_str().cmp(name))
+                    .ok()
+                    .map(|index| &props[index])
+            } else {
+                props.iter().find(|(key, _)| key == name)
+            };
+            if let Some((_, val)) = found {
                 return Some(val.as_str());
             }
         }

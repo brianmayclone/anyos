@@ -235,6 +235,26 @@ impl FontManager {
         }
     }
 
+    // Keep measurement and painting on the same face and outline. Prefer
+    // real glyphs, then use a text square for an unavailable empty checkbox.
+    fn missing_glyph(&mut self, primary: u16, ch: char) -> (u16, u16) {
+        if primary != SYSTEM_FONT_EMOJI {
+            if let Some(font) = self.get_font_mut(SYSTEM_FONT_EMOJI) {
+                let gid = font.char_to_glyph_cached(ch as u32);
+                if gid != 0 { return (gid, SYSTEM_FONT_EMOJI); }
+            }
+        }
+        if ch == '☐' {
+            for id in [primary, SYSTEM_FONT_ID] {
+                if let Some(font) = self.get_font_mut(id) {
+                    let gid = font.char_to_glyph_cached('□' as u32);
+                    if gid != 0 { return (gid, id); }
+                }
+            }
+        }
+        (0, primary)
+    }
+
     fn get_font_or_fallback(&mut self, font_id: u16) -> Option<&TtfFont> {
         self.ensure_loaded(font_id);
         if matches!(self.fonts.get(font_id as usize), Some(FontSlot::Loaded(_))) {
@@ -791,30 +811,16 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
             continue;
         }
 
-        // Get glyph from primary font
-        let gid = match mgr.get_font_mut(actual_font_id) {
-            Some(font) => font.char_to_glyph_cached(ch as u32),
-            None => 0,
+        let Some(font) = mgr.get_font_mut(actual_font_id) else { continue };
+        let gid = font.char_to_glyph_cached(ch as u32);
+        let (advance, units) = if gid != 0 {
+            (font.ttf.advance_width(gid), upm)
+        } else {
+            let (gid, face) = mgr.missing_glyph(actual_font_id, ch);
+            let Some(ttf) = mgr.get_font(face) else { continue };
+            (ttf.advance_width(gid), (ttf.units_per_em as u32).max(1))
         };
-
-        // Fallback to emoji font if glyph missing
-        if gid == 0 && actual_font_id != SYSTEM_FONT_EMOJI {
-            if let Some(emoji_font) = mgr.get_font_mut(SYSTEM_FONT_EMOJI) {
-                let emoji_gid = emoji_font.char_to_glyph_cached(ch as u32);
-                if emoji_gid != 0 {
-                    let adv = emoji_font.ttf.advance_width(emoji_gid) as u32;
-                    let emoji_upm = (emoji_font.ttf.units_per_em as u32).max(1);
-                    width += (adv * size as u32 + emoji_upm / 2) / emoji_upm;
-                    continue;
-                }
-            }
-        }
-
-        // Use primary font advance
-        if let Some(font) = mgr.get_font_mut(actual_font_id) {
-            let adv = font.ttf.advance_width(gid) as u32;
-            width += (adv * size as u32 + upm / 2) / upm;
-        }
+        width += (advance as u32 * size as u32 + units / 2) / units;
     }
     max_width = max_width.max(width);
 
@@ -898,15 +904,8 @@ pub fn draw_string_buf_clipped(
             None => continue,
         };
 
-        // Step 2: Fallback to emoji font if glyph missing
-        let (gid, render_font_id) = if primary_gid == 0 && actual_font_id != SYSTEM_FONT_EMOJI {
-            match mgr.get_font_mut(SYSTEM_FONT_EMOJI) {
-                Some(ef) => {
-                    let eid = ef.char_to_glyph_cached(ch as u32);
-                    if eid != 0 { (eid, SYSTEM_FONT_EMOJI) } else { (primary_gid, actual_font_id) }
-                }
-                None => (primary_gid, actual_font_id),
-            }
+        let (gid, render_font_id) = if primary_gid == 0 {
+            mgr.missing_glyph(actual_font_id, ch)
         } else {
             (primary_gid, actual_font_id)
         };
@@ -1159,6 +1158,31 @@ fn concurrent_font_measure_and_draw() {
 #[cfg(all(test, feature = "host"))]
 mod rendering_tests {
     use super::*;
+
+    #[test]
+    fn missing_ballot_box_uses_hollow_square_metrics_and_ink() {
+        for bytes in [
+            &include_bytes!("../../../sysroot/System/fonts/sfpro.ttf")[..],
+            &include_bytes!("../../../sysroot/System/fonts/andale-mono.ttf")[..],
+        ] {
+            let face = load_font_data(bytes.to_vec());
+            assert_ne!(face, u32::MAX);
+            let id = face as u16;
+            for size in [12, 17, 26] {
+                let paint = |text| {
+                    let mut pixels = vec![0; 128 * 48];
+                    draw_string_buf(pixels.as_mut_ptr(), 128, 48, 0, 0, u32::MAX, id, size, text);
+                    pixels
+                };
+                assert_eq!(measure_string("A☐B", id, size), measure_string("A□B", id, size));
+                let ink = paint("☐");
+                assert!(ink.iter().any(|&pixel| pixel != 0));
+                assert!(ink == paint("□"), "wrong outline at {size}px");
+                assert!(paint("A☐B") == paint("A□B"), "wrong pen advance at {size}px");
+            }
+            unload_font(id);
+        }
+    }
 
     #[test]
     fn bidi_controls_have_no_ink_or_advance() {

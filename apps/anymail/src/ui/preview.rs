@@ -1,7 +1,10 @@
 // Copyright (c) 2024-2026 Mike Strathmann
 // SPDX-License-Identifier: MIT
-//! Message preview construction.
+//! Message preview construction, opening messages and adjusting the zoom.
 
+use crate::{app, html_view, load_selected_full, msgview, set_status};
+use super::msgpane;
+use anyos_std::format;
 use libanyui_client as anyui;
 use libanyui_client::Widget;
 
@@ -28,4 +31,37 @@ pub(crate) fn build(
     body.set_show_line_numbers(false);
     panel.add(&body);
     (panel, header, body)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum OpenKind {
+    Tab,
+    Window,
+    Source,
+}
+
+/// Open the selected message in a tab, its own window or as raw source. With
+/// a message tab in front, "source" applies to that tab.
+pub(super) fn open_selected(kind: OpenKind) {
+    if let (OpenKind::Source, Some(full)) = (kind, msgview::active_full()) {
+        msgview::open_source(full);
+        return;
+    }
+    let Some(full) = load_selected_full() else {
+        set_status(anyos_std::i18n::t("Select a message first."));
+        return;
+    };
+    match kind {
+        OpenKind::Tab => msgview::open_tab(full),
+        OpenKind::Window => msgview::open_window(full),
+        OpenKind::Source => msgview::open_source(&full),
+    }
+}
+
+pub(super) fn zoom_preview(delta: i16) {
+    let current = html_view::zoom(0) as i16;
+    let next = if delta == 0 { 100 } else { (current + delta).clamp(50, 200) } as u16;
+    html_view::set_zoom(0, next);
+    msgpane::set_font_size(app().preview_pane, (13u32 * next as u32 / 100).clamp(8, 26));
+    set_status(&format!("{}: {}%", anyos_std::i18n::t("Message zoom"), next));
 }

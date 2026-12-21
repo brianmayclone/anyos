@@ -1803,3 +1803,140 @@ fn svg_percentage_dimensions_preserve_viewbox_ratio() {
     let (_, _, w, h) = rect(&view, "fixed");
     assert_eq!((w, h), (36, 22));
 }
+
+#[test]
+fn grid_divider_uses_logical_size_and_final_track_height() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-template-columns:40px 20px;
+        align-items:center}#label{height:32px}#divider{border:none;border-width:1px;
+        inline-size:1px;block-size:75%}</style>
+        <body><section><div id="label"></div><div id="divider"></div></section></body>"#,
+    );
+    assert_eq!(rect(&view, "divider"), (40, 4, 1, 24));
+}
+
+#[test]
+fn logical_sizes_follow_vertical_axes_and_physical_overrides() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{inline-size:60px;block-size:40px;writing-mode:vertical-rl}
+        #item{block-size:20px;inline-size:10px;height:12px}</style>
+        <body><section id="box"><div id="item"></div></section></body>"#,
+    );
+    let (_, _, w, h) = rect(&view, "box");
+    assert_eq!((w, h), (40, 60));
+    let (_, _, w, h) = rect(&view, "item");
+    assert_eq!((w, h), (20, 12));
+}
+
+#[test]
+fn implicit_grid_tracks_share_only_surplus_after_intrinsic_sizing() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-auto-flow:column;width:400px;
+        gap:calc(10px - 5px)}div{height:20px}</style>
+        <section><div style="width:160px"></div><div id="line" style="width:1px"></div>
+        <div id="action" style="width:64px"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "line"), (220, 0, 1, 20));
+    assert_eq!(rect(&view, "action"), (281, 0, 64, 20));
+}
+
+#[test]
+fn flex_gap_preserves_nested_math_in_two_value_shorthand() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:flex;--extra:11px;
+        gap:calc(6px + 1px) calc(8px + var(--extra) - 6px)}div{width:18px;height:18px}</style>
+        <section><div></div><div id="label"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "label"), (31, 0, 18, 18));
+}
+
+#[test]
+fn narrow_auto_grid_wraps_text_before_displacing_fixed_action() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-auto-flow:column;width:128px}
+        #action{width:24px;height:20px}</style>
+        <section><div>one two three four five six seven eight nine ten</div>
+        <div id="action"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "action"), (104, 0, 24, 20));
+}
+
+#[test]
+fn explicit_grid_start_keeps_auto_tracks_at_content_width() {
+    for align in ["start", "flex-start", "left"] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            r#"<section style="display:grid;grid-auto-flow:column;width:400px;gap:5px;justify-content:{align}">
+            <div id="a" style="width:160px"></div><div id="b" style="width:1px"></div>
+            <div id="c" style="width:64px"></div></section>"#
+        ));
+        assert_eq!(rect(&view, "b").0 - rect(&view, "a").0, 165);
+        assert_eq!(rect(&view, "c").0 - rect(&view, "a").0, 171);
+    }
+}
+
+#[test]
+fn padded_flex_icon_reserves_outer_width_before_label() {
+    for (size, expected) in [
+        ("width:18px", 51),
+        ("flex-basis:18px", 51),
+        ("width:9%", 51),
+        ("width:44px;box-sizing:border-box", 51),
+        ("width:40px;max-width:18px", 51),
+    ] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            r#"<section style="display:flex;width:200px"><svg id="icon" width="18" height="18"
+            style="padding:0 12px 0 14px;margin-right:7px;{size}"></svg>
+            <span id="label">Todo List</span></section>"#
+        ));
+        assert_eq!(rect(&view, "label").0 - rect(&view, "icon").0, expected, "{size}");
+    }
+}
+
+#[test]
+fn search_input_respects_border_box_and_icon_space() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>section{display:flex}input{width:180px;block-size:32px;
+        padding:5px 11px 8px 35px;border:1px solid;appearance:none}
+        #search{box-sizing:border-box}#plain{box-sizing:content-box}</style>
+        <section><input id="search" type="search"><input id="plain"></section>"#,
+    );
+    assert_eq!(rect(&view, "search").3, 32);
+    assert_eq!(rect(&view, "plain").3, 47);
+    let mut bx = LayoutBox::new(None, crate::layout::BoxType::Block);
+    bx.width = 180;
+    bx.appearance_none = true;
+    bx.padding.left = 35;
+    bx.padding.right = 11;
+    bx.border_left_width = 1;
+    bx.border_right_width = 1;
+    assert_eq!(bx.text_editor_bounds(0), (28, 148));
+}
+
+#[test]
+fn large_theme_keeps_cascade_and_nearest_custom_property() {
+    for count in [31, 32, 96] {
+        let mut view = WebView::new_headless(640, 480);
+        let mut tokens = String::new();
+        for n in (0..count).rev() {
+            tokens.push_str(&format!("--token{n}:{}px;", n + 1));
+        }
+        view.set_html_no_js(&format!(
+            r#"<style>body{{{tokens}--token7:41px}}section{{--token9:17px}}
+            #item{{width:var(--token7);height:var(--token9)}}
+            #other{{width:var(--token0);height:var(--absent, 12px)}}</style>
+            <body><section><div id="item"></div><div id="other"></div></section></body>"#
+        ));
+        let (_, _, w, h) = rect(&view, "item");
+        assert_eq!((w, h), (41, 17));
+        let (_, _, w, h) = rect(&view, "other");
+        assert_eq!((w, h), (1, 12));
+    }
+}

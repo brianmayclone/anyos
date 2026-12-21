@@ -1,3 +1,4 @@
+use crate::logic::subsystem;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 
@@ -42,30 +43,73 @@ pub fn build() -> ui::ScrollView {
     line.set_size(200, 1);
     line.set_margin(16, 0, 16, 0);
     body.add(&line);
-    for available in [true, false] {
-        if !tools.iter().any(|tool| tool.available == available) {
-            continue;
-        }
-        let header = ui::Label::new(if available {
-            t("Installed")
-        } else {
-            t("Not installed")
-        });
+    let sdk_hint = subsystem::missing_sdk();
+    let mut groups = alloc::vec![
+        (
+            "anyOS",
+            tools
+                .iter()
+                .map(|tool| (tool.name, tool.description, tool.available))
+                .collect::<alloc::vec::Vec<_>>()
+        ),
+        ("Linux  ·  LXE", alloc::vec![]),
+        (
+            "Windows  ·  WXE",
+            alloc::vec![(
+                "C#  ·  .NET SDK",
+                sdk_hint.unwrap_or("Windows .NET SDK"),
+                sdk_hint.is_none()
+            )]
+        ),
+    ];
+    for (name, binary) in [
+        ("GCC", "gcc"),
+        ("G++", "g++"),
+        ("Make", "make"),
+        ("CMake", "cmake"),
+        ("Rust", "rustc"),
+        ("Cargo", "cargo"),
+        ("Node.js", "node"),
+        ("npm", "npm"),
+    ] {
+        groups[1].1.push((name, binary, subsystem::linux(binary)));
+    }
+    groups[1].1.insert(
+        2,
+        (
+            "C headers & runtime",
+            "Install libc6-dev or build-essential in LXE.",
+            subsystem::libc_dev(),
+        ),
+    );
+    for (source, mut entries) in groups {
+        entries.sort_by_key(|e| !e.2);
+        let header = ui::Label::new(source);
         header.set_dock(ui::DOCK_TOP);
         header.set_size(200, 24);
-        header.set_margin(16, 14, 6, 6);
-        header.set_font_size(12);
-        header.set_text_color(tc.text_secondary);
+        header.set_margin(16, 12, 6, 3);
+        header.set_font_size(13);
+        header.set_font(1);
+        header.set_text_color(tc.text);
         body.add(&header);
-        for tool in tools.iter().filter(|tool| tool.available == available) {
+        let missing = entries.iter().filter(|e| !e.2).count();
+        let hidden = ui::View::new();
+        hidden.set_dock(ui::DOCK_TOP);
+        hidden.set_size(220, missing as u32 * 26);
+        hidden.set_visible(false);
+        for (name, description, available) in entries {
             let row = ui::View::new();
             row.set_dock(ui::DOCK_TOP);
-            row.set_size(240, 29);
-            row.set_tooltip(tool.description);
-            body.add(&row);
+            row.set_size(240, 26);
+            row.set_tooltip(description);
+            if available {
+                body.add(&row);
+            } else {
+                hidden.add(&row);
+            }
             let (glyph, color) = if available {
                 ("circle-check", tc.success)
-            } else if ["crust", "ccargo", "anyrc"].contains(&tool.name) {
+            } else if ["crust", "ccargo", "anyrc"].contains(&name) {
                 ("alert-circle", tc.warning)
             } else {
                 ("circle-dashed", tc.text_secondary)
@@ -73,10 +117,10 @@ pub fn build() -> ui::ScrollView {
             if let Some(icon) = ui::Icon::system(glyph, ui::IconType::Outline, color, 16) {
                 let mark = icon.into_image_view(16, 16);
                 mark.set_dock(ui::DOCK_LEFT);
-                mark.set_margin(16, 6, 9, 7);
+                mark.set_margin(16, 5, 9, 5);
                 row.add(&mark);
             }
-            let label = ui::Label::new(tool.name);
+            let label = ui::Label::new(name);
             label.set_dock(ui::DOCK_FILL);
             label.set_margin(0, 4, 10, 5);
             label.set_font_size(13);
@@ -86,6 +130,27 @@ pub fn build() -> ui::ScrollView {
                 tc.text_secondary
             });
             row.add(&label);
+        }
+        if missing > 0 {
+            let collapsed = alloc::format!("{} ({missing})", t("Show missing"));
+            let toggle = ui::Label::new(&collapsed);
+            toggle.set_dock(ui::DOCK_TOP);
+            toggle.set_size(200, 24);
+            toggle.set_margin(16, 3, 8, 1);
+            toggle.set_text_color(tc.accent);
+            toggle.set_font_size(13);
+            body.add(&toggle);
+            body.add(&hidden);
+            let mut expanded = false;
+            toggle.on_click(move |event| {
+                expanded = !expanded;
+                hidden.set_visible(expanded);
+                ui::Control::from_id(event.id).set_text(if expanded {
+                    t("Hide missing")
+                } else {
+                    &collapsed
+                });
+            });
         }
     }
     list

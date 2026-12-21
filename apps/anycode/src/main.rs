@@ -57,11 +57,12 @@ fn main() {
     // ── Detect project from command-line args ──
     let mut args_buf = [0u8; 256];
     let args = anyos_std::process::args(&mut args_buf);
-    let open_folder = if !args.is_empty() && path::is_directory(args) {
-        Some(String::from(args))
+    let args = args.trim_matches('"');
+    let open_folder = if !args.is_empty() {
+        project::valid_entry(args).then(|| String::from(args))
     } else if config.reopen_last_project
         && !config.last_project.is_empty()
-        && path::is_directory(&config.last_project)
+        && project::valid_entry(&config.last_project)
     {
         Some(config.last_project.clone())
     } else {
@@ -210,8 +211,13 @@ fn build_and_run(
 
     // ── Project setup ──
     let current_project = open_folder.as_deref().map(|folder| {
-        sidebar.populate(folder);
-        project::Project::open(folder)
+        let project = if folder == config.last_project {
+            project::Project::resume(folder, &config.session_project)
+        } else {
+            project::Project::open(folder)
+        };
+        sidebar.populate(&project.root);
+        project
     });
     let solution = current_project.as_ref().map(|project| {
         let metadata = solution::SolutionMetadata::load(project);
@@ -321,16 +327,14 @@ fn build_and_run(
 
     if let Some(ref proj) = app().current_project {
         win.set_title(&format!("{}  —  AnyCode Studio", proj.name));
-        if app().config.last_project != proj.root
-            || app().config.recent_projects.first() != Some(&proj.root)
+        if app().config.last_project != proj.entry_path
+            || app().config.recent_projects.first() != Some(&proj.entry_path)
         {
-            app().config.push_recent_project(&proj.root);
-            app().config.last_project = proj.root.clone();
+            app().config.push_recent_project(&proj.entry_path);
+            app().config.last_project = proj.entry_path.clone();
             app().config.save_workspace();
         }
-        app()
-            .status
-            .set_project_type(proj.project_type.display_name());
+        app().status.set_project_type(&proj.display_context());
     } else {
         app().status.set_project_type("");
     }
@@ -342,6 +346,7 @@ fn build_and_run(
         .item(6, t("New Project..."), 0)
         .item(7, t("New Storyboard / Workflow..."), 0)
         .item(2, t("Open Folder..."), 0)
+        .item(8, t("Open Project..."), 0)
         .separator()
         .item(3, t("Save"), 0)
         .item(4, t("Save All"), 0)
@@ -518,7 +523,8 @@ fn poll_build_output() {
             used += n;
         }
         if used > 0 {
-            let text = String::from_utf8_lossy(&buf[..used]);
+            let visible = proc.output_filter.filter(&mut buf[..used]);
+            let text = String::from_utf8_lossy(&buf[..visible]);
             s.output.append(&text);
             s.build_output_buffer.push_str(&text);
         }
@@ -528,6 +534,15 @@ fn poll_build_output() {
             return;
         }
         if let Some(exit_code) = proc.check_finished() {
+            let exit_code = if proc.windows && exit_code == 0 {
+                logic::workspace::windows_status(&s.build_output_buffer).unwrap_or_else(|| {
+                    s.output
+                        .append_line("[WXE] Missing Windows process status.");
+                    1
+                })
+            } else {
+                exit_code
+            };
             let msg = format!("\n[Process exited with code {}]\n", exit_code);
             s.output.append(&msg);
 
@@ -544,7 +559,6 @@ fn poll_build_output() {
             s.diagnostics.parse_output(&s.build_output_buffer);
             s.problems_panel.update(&s.diagnostics);
             logic::commands::refresh_editor_diagnostics();
-            logic::commands::update_status();
 
             if s.diagnostics.error_count() > 0 {
                 s.output.show_problems();
@@ -562,8 +576,17 @@ fn poll_build_output() {
             }
 
             s.build_process = None;
+            let cmake_built = exit_code == 0
+                && s.active_task_category == Some(tasks::TaskCategory::Build)
+                && s.current_project
+                    .as_ref()
+                    .is_some_and(|p| p.project_type == project::ProjectType::CMake);
             s.active_task_category = None;
             stop_build_timer();
+            if cmake_built {
+                logic::commands::refresh_project_metadata();
+            }
+            logic::commands::update_status();
         }
     } else {
         stop_build_timer();

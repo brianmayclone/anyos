@@ -210,6 +210,18 @@ pub fn new_text_file() {
     update_status();
 }
 
+pub fn open_manifest() {
+    if let Some(file) = libanyui_client::FileDialog::open_file() {
+        if super::workspace::manifest(path::basename(&file)) && path::exists(&file) {
+            open_workspace(&file, false);
+        } else {
+            app()
+                .status
+                .set_analysis_status("Choose a Cargo, CMake, Make, Node.js or .NET project file.");
+        }
+    }
+}
+
 pub fn open_folder() {
     if let Some(folder) = libanyui_client::FileDialog::open_folder() {
         open_workspace(&folder, true);
@@ -258,6 +270,11 @@ pub fn build() {
         s.status
             .set_analysis_status("Open a project before building");
         update_action_state();
+        return;
+    }
+    if let Some(hint) = s.task_mgr.hint {
+        s.output.show_output();
+        s.output.append_line(hint);
         return;
     }
     // Try task manager first
@@ -2165,7 +2182,7 @@ pub fn repair_node_generated_files_on_open() {
     let Some(ref project) = s.current_project else {
         return;
     };
-    if project.project_type != project::ProjectType::NodeJS {
+    if super::subsystem::managed(project) || project.project_type != project::ProjectType::NodeJS {
         return;
     }
     let changed = designer::regenerate_node_forms_for_project(&project.root);
@@ -2207,12 +2224,10 @@ pub fn auto_restore_node_packages_on_open() {
     }
 
     s.status
-        .set_analysis_status("Node dependencies missing; running npm install...");
-    s.output.append_line(&format!(
-        "[Node] {} package dependency/dependencies declared; restoring with npm install",
-        deps.len()
-    ));
-    spawn_node_package_task("install", tasks::TaskCategory::Custom, "npm install");
+        .set_analysis_status("Node dependencies missing. Choose Install/Restore in Node Packages.");
+    s.output.append_line(
+        "[Node] Dependencies missing. Choose Install/Restore in Node Packages to run npm install.",
+    );
 }
 
 pub fn check_node_package_updates() {
@@ -2229,6 +2244,27 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
         s.status.set_analysis_status("Open a Node project first");
         return;
     };
+    if super::subsystem::managed(project) {
+        if project.project_type == project::ProjectType::NodeJS
+            && super::subsystem::linux("node")
+            && super::subsystem::linux("npm")
+        {
+            if let Some(args) = super::workspace::linux_command(
+                &project.root,
+                "node",
+                &format!("/usr/bin/npm {args}"),
+            ) {
+                let mut task =
+                    tasks::Task::new(label, category, "/System/bin/lxe", &args, &project.root);
+                task.display_label = format!("LXE · {label}");
+                execute_task_direct(&task);
+                return;
+            }
+        }
+        s.status
+            .set_analysis_status("Check the LXE project path, nodejs and npm.");
+        return;
+    }
     let cmd = if s.config.npm_path.is_empty() {
         crate::logic::config::find_tool("npm")
     } else {
@@ -2415,7 +2451,7 @@ pub fn update_crate_dependency(name: String, version: String, kind_index: u32) {
     }
 }
 
-fn refresh_project_metadata() {
+pub fn refresh_project_metadata() {
     let s = app();
     if let Some(ref mut project) = s.current_project {
         project.refresh();
@@ -3341,6 +3377,13 @@ fn run_static_analysis_for_editor(editor_index: usize) {
 
 fn start_external_live_check(editor_index: usize, expected_version: u32) -> bool {
     let s = app();
+    // Never launch the native project checker for an LXE or WXE workspace.
+    if s.current_project
+        .as_ref()
+        .is_some_and(super::subsystem::managed)
+    {
+        return false;
+    }
     let file = match s.file_mgr.files.get(editor_index) {
         Some(file) => file,
         None => return false,
@@ -3451,6 +3494,9 @@ pub fn execute_task(task_idx: usize) {
 
 fn execute_task_direct(task: &tasks::Task) {
     let s = app();
+    if s.build_process.is_some() {
+        return;
+    }
     s.output.clear();
     s.diagnostics.clear();
     s.build_output_buffer.clear();
@@ -3475,11 +3521,21 @@ fn execute_task_direct(task: &tasks::Task) {
     s.active_task_category = Some(task.category);
     if s.build_process.is_some() {
         crate::start_build_timer();
+    } else {
+        s.output
+            .append_line("[Task] Failed to start the selected tool.");
+        s.active_task_category = None;
     }
     update_action_state();
 }
 
 fn can_use_legacy_build_fallback(s: &AppState) -> bool {
+    if s.current_project
+        .as_ref()
+        .is_some_and(super::subsystem::managed)
+    {
+        return false;
+    }
     match s.current_project.as_ref().map(|proj| proj.project_type) {
         Some(project::ProjectType::Generic) => true,
         _ => false,
@@ -3500,8 +3556,15 @@ pub fn update_status() {
         .explorer_panel
         .set_visible(s.current_project.is_some());
     if !editing {
-        s.welcome
-            .set_workspace(s.current_project.as_ref().map(|p| p.root.as_str()));
+        s.welcome.set_workspace(
+            s.current_project.as_ref().map(|p| p.root.as_str()),
+            s.task_mgr.hint.or_else(|| {
+                s.task_mgr
+                    .selected_build()
+                    .or_else(|| s.task_mgr.selected_run())
+                    .map(|task| task.display_label.as_str())
+            }),
+        );
     }
     if let Some(f) = s.file_mgr.active_file() {
         let filename = path::basename(&f.path);
@@ -3739,6 +3802,13 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
 pub fn refresh_run_config_selector() {
     let s = app();
     let dropdown = &s.toolbar.run_config;
+    if let Some(targets) = s.current_project.as_ref().and_then(|p| p.dotnet.as_ref()) {
+        dropdown.set_tooltip("Choose a .NET solution to build or a project to build and run");
+        dropdown.set_items(&targets.items());
+        dropdown.set_selected_index(targets.selected_index());
+        return;
+    }
+    dropdown.set_tooltip("Active run configuration");
     if s.current_project.is_none() {
         dropdown.set_text("No project open");
         dropdown.set_state(0);
@@ -3754,6 +3824,31 @@ pub fn select_run_config_from_toolbar(index: usize) {
         s.status.set_analysis_status("Open a project first");
         refresh_run_config_selector();
         update_action_state();
+        return;
+    }
+    if let Some(project) = s.current_project.as_mut().filter(|p| p.dotnet.is_some()) {
+        let Some(targets) = project.dotnet.as_ref() else {
+            return;
+        };
+        let Some(name) = targets.choice(index) else {
+            return;
+        };
+        if Some(name) == targets.selected() || s.build_process.is_some() {
+            return;
+        }
+        let entry = path::join(&project.root, name);
+        if !path::exists(&entry) {
+            refresh_project_metadata();
+            update_status();
+            return;
+        }
+        // Switching build targets keeps all open editors and unsaved buffers.
+        project.entry_path = entry.clone();
+        s.config.last_project = entry.clone();
+        s.config.push_recent_project(&entry);
+        persist_session();
+        refresh_project_metadata();
+        update_status();
         return;
     }
     if let Some(task_idx) = s.task_mgr.run_task_index_for_dropdown(index) {
@@ -3792,6 +3887,12 @@ pub fn rebuild_symbol_index() {
 }
 
 pub fn open_workspace(folder: &str, should_restore_session: bool) {
+    if !project::valid_entry(folder) {
+        app()
+            .status
+            .set_analysis_status("This project is no longer available.");
+        return;
+    }
     let folder = String::from(folder);
     crate::ui::unsaved_dialog::before(None, move || {
         open_confirmed(&folder, should_restore_session)
@@ -3808,6 +3909,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     }
     let project_context = proj.display_context();
     let workspace_root = proj.root.clone();
+    let entry = proj.entry_path.clone();
 
     s.task_mgr.detect_from_project(&proj, &s.config);
     s.test_explorer.refresh_from_project(&proj);
@@ -3846,8 +3948,8 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     let indexed_symbols = s.symbol_index.count();
     s.status
         .set_analysis_status(&format!("Symbol index: {} symbols", indexed_symbols));
-    s.config.last_project = workspace_root.clone();
-    s.config.push_recent_project(&workspace_root);
+    s.config.last_project = entry.clone();
+    s.config.push_recent_project(&entry);
     s.config.save_workspace();
     update_status();
     auto_restore_node_packages_on_open();

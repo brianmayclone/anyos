@@ -81,7 +81,14 @@ pub fn apply_declaration(
     } else {
         decl
     };
-    match decl.property {
+    // Resolve logical dimensions against the element's axes before applying
+    // the same units, percentages and resets as a physical dimension.
+    let property = match decl.property {
+        Property::InlineSize if style.writing_mode.is_vertical() => &Property::Height,
+        Property::BlockSize if style.writing_mode.is_vertical() => &Property::Width,
+        _ => &decl.property,
+    };
+    match *property {
         Property::Display => {
             if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
@@ -307,7 +314,7 @@ pub fn apply_declaration(
             }
             resolve_line_height(style);
         }
-        Property::Width => {
+        Property::Width | Property::InlineSize => {
             // Clear all width variants first.
             style.width_max_content = false;
             style.width_min_content = false;
@@ -367,7 +374,7 @@ pub fn apply_declaration(
                 }
             }
         }
-        Property::Height => match decl.value {
+        Property::Height | Property::BlockSize => match decl.value {
             CssValue::Auto => {
                 style.height = Option::None;
                 style.height_pct = Option::None;
@@ -928,15 +935,9 @@ pub fn apply_declaration(
         }
         Property::JustifyContent => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.justify_content = match kw.as_str() {
-                    "flex-start" | "start" | "left" => JustifyContent::FlexStart,
-                    "flex-end" | "end" | "right" => JustifyContent::FlexEnd,
-                    "center" => JustifyContent::Center,
-                    "space-between" => JustifyContent::SpaceBetween,
-                    "space-around" => JustifyContent::SpaceAround,
-                    "space-evenly" => JustifyContent::SpaceEvenly,
-                    _ => style.justify_content,
-                };
+                if let Some(value) = parse_justify_content_kw(kw) {
+                    style.justify_content = value;
+                }
             }
         }
         Property::AlignItems => {

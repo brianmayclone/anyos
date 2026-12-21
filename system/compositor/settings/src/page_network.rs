@@ -10,6 +10,81 @@ use libanyui_client as ui;
 use ui::Widget;
 
 use crate::layout;
+mod wireless;
+
+fn wireless_card(panel: &ui::View, available: bool) {
+    use net::WifiState::*;
+    let card = layout::build_auto_card(panel);
+    if !available {
+        layout::build_info_row(&card, i18n::t("Wi-Fi"), i18n::t("Not available"), true);
+        return;
+    }
+    let status = net::wifi_status();
+    let (label, color) = match status.state {
+        Connected if status.connected => ("Connected", ui::theme::colors().success),
+        Scanning => ("Scanning…", layout::accent()),
+        Associating | Authenticating => ("Joining…", layout::accent()),
+        _ => ("Disconnected", layout::text_dim()),
+    };
+    layout::build_info_row_colored(&card, i18n::t("Wi-Fi"), i18n::t(label), color, true);
+    let measure = |s: &str| ui::measure_text(s, 0, 13).0;
+    if status.connected {
+        layout::build_separator(&card);
+        let ssid = wireless::title(&status.ssid[..status.ssid_len], measure);
+        layout::build_info_row(
+            &card,
+            i18n::t("Network"),
+            if ssid.is_empty() {
+                i18n::t("Hidden network")
+            } else {
+                &ssid
+            },
+            false,
+        );
+    }
+    let rows = wireless::group(
+        net::wifi_scan_results(128)
+            .into_iter()
+            .map(|b| wireless::Network {
+                name: b.ssid[..b.ssid_len].to_vec(),
+                mode: b.security.label(),
+                signal: b.rssi,
+                active: status.connected && b.bssid == status.bssid,
+            })
+            .collect(),
+    );
+    if rows.is_empty() {
+        return;
+    }
+    let networks = layout::build_auto_card(panel);
+    layout::build_info_row(
+        &networks,
+        i18n::t("Available networks"),
+        &alloc::format!("{}", rows.len()),
+        true,
+    );
+    for row in rows {
+        layout::build_separator(&networks);
+        let mut detail = alloc::string::String::from(i18n::t(row.mode));
+        if row.signal != i8::MIN {
+            detail.push_str(&alloc::format!("  ·  {} dBm", row.signal));
+        }
+        if row.active {
+            detail.insert_str(0, "✓  ");
+        }
+        layout::build_info_row_colored(
+            &networks,
+            &wireless::title(&row.name, measure),
+            &detail,
+            if row.active {
+                ui::theme::colors().success
+            } else {
+                layout::text_dim()
+            },
+            false,
+        );
+    }
+}
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
@@ -44,11 +119,17 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     ];
     let link_up = net_buf[22] != 0;
 
+    let via_wifi = net_buf[23] != 0;
+    let available = net::wifi_available();
+    let detected = available || via_wifi || net::wifi_detected();
+    if detected {
+        wireless_card(&panel, available);
+    }
     let status_card = layout::build_auto_card(&panel);
     let (status_text, status_color) = if link_up {
         (i18n::t("Connected"), ui::theme::colors().success)
     } else {
-        (i18n::t("Disconnected"), ui::theme::colors().destructive)
+        (i18n::t("Disconnected"), layout::text_dim())
     };
     layout::build_info_row_colored(
         &status_card,
@@ -63,7 +144,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     layout::build_info_row(
         &status_card,
         i18n::t("IP Address"),
-        fmt_ip(&mut b, &ip),
+        if ip == [0; 4] {
+            "—"
+        } else {
+            fmt_ip(&mut b, &ip)
+        },
         false,
     );
     layout::build_separator(&status_card);
@@ -72,20 +157,37 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     layout::build_info_row(
         &status_card,
         i18n::t("Subnet Mask"),
-        fmt_ip(&mut b, &mask),
+        if mask == [0; 4] {
+            "—"
+        } else {
+            fmt_ip(&mut b, &mask)
+        },
         false,
     );
     layout::build_separator(&status_card);
 
     let mut b = [0u8; 20];
-    layout::build_info_row(&status_card, i18n::t("Gateway"), fmt_ip(&mut b, &gw), false);
+    layout::build_info_row(
+        &status_card,
+        i18n::t("Gateway"),
+        if gw == [0; 4] {
+            "—"
+        } else {
+            fmt_ip(&mut b, &gw)
+        },
+        false,
+    );
     layout::build_separator(&status_card);
 
     let mut b = [0u8; 20];
     layout::build_info_row(
         &status_card,
         i18n::t("DNS Server"),
-        fmt_ip(&mut b, &dns_addr),
+        if dns_addr == [0; 4] {
+            "—"
+        } else {
+            fmt_ip(&mut b, &dns_addr)
+        },
         false,
     );
     layout::build_separator(&status_card);
@@ -94,13 +196,17 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     layout::build_info_row(
         &status_card,
         i18n::t("MAC Address"),
-        fmt_mac(&mut b, &mac),
+        if mac == [0; 6] {
+            "—"
+        } else {
+            fmt_mac(&mut b, &mac)
+        },
         false,
     );
 
     // ── Detected interfaces card ─────────────────────────────────
     let nic_available = net::is_nic_available();
-    if nic_available {
+    if nic_available && !via_wifi {
         // Get NIC driver name from the kernel
         let mut drv_buf = [0u8; 64];
         let drv_len = net::nic_driver_name(&mut drv_buf) as usize;
@@ -153,7 +259,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
             open_configure_dialog("eth0", cur_method, &iface_buf_copy, method_lbl_id);
         });
         row.add(&btn);
-    } else {
+    } else if !detected {
         let no_nic_card = layout::build_auto_card(&panel);
         layout::build_info_row(
             &no_nic_card,

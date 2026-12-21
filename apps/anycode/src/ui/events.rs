@@ -288,6 +288,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
     menu.on_item(|e| match e.item_id {
         1 => commands::new_file(),
         2 => commands::open_folder(),
+        8 => commands::open_manifest(),
         3 => commands::save(),
         4 => commands::save_all(),
         5 => commands::quit(),

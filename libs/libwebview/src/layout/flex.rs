@@ -83,7 +83,7 @@ fn justify_offset_before_item(
     let count = count as i64;
     let remaining = remaining.max(0) as i64;
     match justify {
-        JustifyContent::FlexStart => 0,
+        JustifyContent::Stretch | JustifyContent::FlexStart => 0,
         JustifyContent::FlexEnd => remaining as i32,
         JustifyContent::Center => round_div_i64(remaining, 2),
         JustifyContent::SpaceBetween => {
@@ -199,6 +199,18 @@ fn has_percent_sized_table_descendant(
         }
     }
     false
+}
+
+// A flex line reserves the outer width. CSS width, basis and limits
+// describe the content only unless the item uses border-box sizing.
+fn row_outer_width(st: &ComputedStyle, available: i32, width: i32) -> i32 {
+    let padding = super::block::resolve_box_padding(st, available);
+    let edges = padding.left + padding.right + st.border_left.width + st.border_right.width;
+    if st.box_sizing == BoxSizing::BorderBox {
+        width.max(edges)
+    } else {
+        width.max(0).saturating_add(edges)
+    }
 }
 
 /// Compute the max-content width of a DOM node by recursively measuring
@@ -737,9 +749,13 @@ pub fn layout_flex(
         } else {
             st.margin_top + st.margin_bottom
         };
+        let outer = |width| {
+            let size = if is_row { row_outer_width(st, available_width, width) } else { width };
+            size.saturating_add(main_margins)
+        };
         if let Some(basis) = st.flex_basis {
             // Case A: definite flex-basis (absolute length).
-            item.main_base = basis + main_margins;
+            item.main_base = outer(basis);
         } else if let Some(pct) = st.flex_basis_pct {
             // Case A: definite flex-basis (percentage of container main size).
             // If container main size is indefinite, fall through to auto handling below.
@@ -749,7 +765,7 @@ pub fn layout_flex(
                 definite_container_height.unwrap_or(-1)
             };
             if container_main > 0 {
-                item.main_base = (container_main as i64 * pct as i64 / 10000) as i32 + main_margins;
+                item.main_base = outer((container_main as i64 * pct as i64 / 10000) as i32);
             } else {
                 // Indefinite container — fall back to max-content
                 if is_row {
@@ -777,15 +793,12 @@ pub fn layout_flex(
             }
         } else if is_row {
             if let Some(w) = st.width {
-                // Case A: definite width.
-                item.main_base = w + main_margins;
+                item.main_base = outer(w);
             } else if let Some(pct) = st.width_pct {
-                item.main_base =
-                    (available_width as i64 * pct as i64 / 10000) as i32 + main_margins;
+                item.main_base = outer((available_width as i64 * pct as i64 / 10000) as i32);
             } else if let Some((px100, pct100)) = st.width_calc {
-                item.main_base = px100 / 100
-                    + (available_width as i64 * pct100 as i64 / 10000) as i32
-                    + main_margins;
+                item.main_base = outer(px100 / 100
+                    + (available_width as i64 * pct100 as i64 / 10000) as i32);
             } else {
                 // Case E: flex-basis:auto + width:auto → max-content size.
                 // Measure the natural content width by recursively walking the
@@ -985,8 +998,6 @@ pub fn layout_flex(
                 base
             };
             // §9.7: Clamp to min/max constraints.
-            // Note: main_base is content-box in most code paths (only the
-            // auto/max-content case adds margins), so clamp without margins.
             //
             // `max_width` is stored with negative values encoding percentages
             // (e.g. -10000 for `max-width: 100%`), matching how block.rs reads
@@ -1021,11 +1032,12 @@ pub fn layout_flex(
                     minimum = minimum.max(min.saturating_add(main_margins));
                 }
                 if st.min_width > 0 {
-                    minimum = minimum.max(st.min_width + main_margins);
+                    minimum = minimum.max(row_outer_width(st, available_width, st.min_width) + main_margins);
                 }
                 let mut s = final_size.max(minimum);
                 if let Some(mw) = st.max_width {
-                    s = s.min(resolve_pct_constraint(mw, available_width) + main_margins);
+                    let limit = resolve_pct_constraint(mw, available_width);
+                    s = s.min(row_outer_width(st, available_width, limit) + main_margins);
                 }
                 if free_space < 0 {
                     hit_minimum |= s > final_size;

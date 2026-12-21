@@ -3,6 +3,8 @@
 #include <stdint.h>
 typedef int (*Handler)(unsigned);
 #define API __declspec(dllimport)
+API uintptr_t GetStdHandle(int);
+API int WriteConsoleW(uintptr_t, const uint16_t *, unsigned, unsigned *, void *);
 API int SetConsoleCtrlHandler(Handler, int);
 API unsigned GetLastError(void);
 API uintptr_t GetModuleHandleW(const uint16_t *);
@@ -90,5 +92,12 @@ void mainCRTStartup(void) {
     if (SleepEx(0, 0) || SleepEx(25, 1) || GetTickCount() - start < 24)
         ExitProcess(8);
     check_loader();
+    // The count is in UTF-16 code units, even when output is redirected.
+    // Use BMP and supplementary characters and exclude the trailing marker.
+    static const uint16_t text[] = L"WXE64_WIDE_Ω_\U0001F600_END\n!";
+    const unsigned count = sizeof(text) / sizeof(*text) - 2;
+    unsigned written = 0;
+    if (!WriteConsoleW(GetStdHandle(-11), text, count, &written, 0) || written != count)
+        ExitProcess(15);
     ExitProcess(0);
 }

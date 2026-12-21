@@ -28,3 +28,6 @@ pub mod symbol_index;
 pub mod symbols;
 pub mod tasks;
 pub mod test_explorer;
+pub mod workspace;
+pub mod subsystem;
+pub mod ansi;

@@ -49,7 +49,6 @@ mod ui;
 
 use alloc::rc::Rc;
 use anyos_std::format;
-use anyos_std::vec;
 use anyos_std::String;
 use anyos_std::Vec;
 use core::cell::Cell;
@@ -67,8 +66,13 @@ use crate::storage::account::*;
 use crate::storage::contacts::{AddressBook, Contact};
 use crate::storage::maildir;
 use crate::sync_worker::SyncPhase;
-use crate::ui::style;
-use crate::state::{AccountProvider, AppState, CategoryFilter, FolderInfo};
+use crate::ui::{
+    compose::{build_contact_suggestions, open_compose, open_compose_from, open_compose_with},
+    list::{apply_filters, passes_flag_filters, refresh_grid, selected_indices, update_category_summary},
+    sidebar::populate_folder_tree,
+    style,
+};
+use crate::state::{AccountProvider, AppState, CategoryFilter};
 
 anyos_std::entry!(main);
 
@@ -109,16 +113,6 @@ fn set_status(text: &str) {
 
 fn tc() -> &'static anyui::theme::ThemeColors {
     anyui::theme::colors()
-}
-
-fn category_label(filter: CategoryFilter) -> &'static str {
-    match filter {
-        CategoryFilter::All => "All Mail",
-        CategoryFilter::Primary => "Primary",
-        CategoryFilter::Transactions => "Transactions",
-        CategoryFilter::Updates => "Updates",
-        CategoryFilter::Promotions => "Promotions",
-    }
 }
 
 /// OAuth2 provider behind a mail provider preset, if any.
@@ -470,52 +464,6 @@ fn update_wizard_step(
     }
 }
 
-fn message_category(summary: &MessageSummary) -> String {
-    if summary.category.is_empty() {
-        String::from("Primary")
-    } else {
-        summary.category.clone()
-    }
-}
-
-fn thread_depth(msg: &MessageSummary, all: &[MessageSummary]) -> usize {
-    let mut depth = 0usize;
-    let mut parent_id = if !msg.in_reply_to.is_empty() {
-        msg.in_reply_to.as_str()
-    } else {
-        ""
-    };
-
-    while !parent_id.is_empty() && depth < 6 {
-        if let Some(parent) = all.iter().find(|m| m.message_id == parent_id) {
-            depth += 1;
-            if !parent.in_reply_to.is_empty() {
-                parent_id = parent.in_reply_to.as_str();
-            } else {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    depth
-}
-
-fn threaded_subject(msg: &MessageSummary, all: &[MessageSummary]) -> String {
-    let depth = thread_depth(msg, all);
-    if depth == 0 {
-        return msg.subject.clone();
-    }
-    let mut out = String::new();
-    for _ in 0..depth {
-        out.push(' ');
-        out.push(' ');
-    }
-    out.push_str("↳ ");
-    out.push_str(&msg.subject);
-    out
-}
-
 fn domain_of_email(email: &str) -> &str {
     email.split('@').nth(1).unwrap_or("localhost")
 }
@@ -811,33 +759,6 @@ fn connect_imap_client_inner(account: &Account) -> Result<ImapClient, String> {
             .map_err(|e| format!("{}", e))?;
     }
     Ok(client)
-}
-
-fn category_matches(summary: &MessageSummary, filter: CategoryFilter) -> bool {
-    let category = message_category(summary);
-    match filter {
-        CategoryFilter::All => true,
-        CategoryFilter::Primary => category == "Primary",
-        CategoryFilter::Transactions => category == "Transactions",
-        CategoryFilter::Updates => category == "Updates",
-        CategoryFilter::Promotions => category == "Promotions",
-    }
-}
-
-fn category_color(category: &str) -> u32 {
-    match category {
-        "Primary" => tc().accent,
-        "Transactions" => tc().success,
-        "Updates" => tc().accent_hover,
-        "Promotions" => tc().warning,
-        _ => tc().text_secondary,
-    }
-}
-
-fn update_category_summary() {
-    let a = app();
-    let unread = a.all_messages.iter().filter(|msg| !msg.is_seen()).count();
-    a.category_summary.set_text(&format!("{} messages   ·   {} unread", a.all_messages.len(), unread));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1215,93 +1136,7 @@ fn main() {
         });
     }
 
-    // ── Menu bar ─────────────────────────────────────────────────────────
-    let mut mb = anyui::MenuBarBuilder::new()
-        .menu("File")
-        .item(1, "Check Mail", 0)
-        .separator()
-        .item(30, "Settings...", 0)
-        .separator()
-        .item(2, "Quit", 0)
-        .end_menu()
-        .menu("Message")
-        .item(10, "Compose", 0)
-        .item(11, "Reply", 0)
-        .item(12, "Forward", 0)
-        .item(19, "Edit as New", 0)
-        .separator()
-        .item(13, "Delete", 0)
-        .separator()
-        .item(14, "Open in New Tab", 0)
-        .item(15, "Open in New Window", 0)
-        .item(16, "View Source", 0)
-        .item(18, "Export Message...", 0)
-        .item(31, "Save Attachment...", 0)
-        .item(17, "Close Tab", 0)
-        .end_menu()
-        .menu("View")
-        .item(40, "Layout: Folders | List above Preview", 0)
-        .item(41, "Layout: Folders | List | Preview", 0)
-        .item(42, "Layout: List above Preview (no folders)", 0)
-        .item(43, "Layout: Folders | List (no preview)", 0)
-        .separator()
-        .item(44, "Columns...", 0)
-        .separator()
-        .item(45, "Zoom In", 0)
-        .item(46, "Zoom Out", 0)
-        .item(47, "Actual Size", 0)
-        .end_menu()
-        .menu("Tools")
-        .item(20, "Account Settings", 0)
-        .item(28, "Add Account", 0)
-        .item(29, "Remove Account", 0)
-        .item(21, "Address Book", 0)
-        .separator()
-        .item(22, "Filters", 0)
-        .item(23, "Run Filters Now", 0)
-        .item(24, "Filter Log", 0)
-        .separator()
-        .item(25, "Local Storage", 0)
-        .item(27, "Log Viewer", 0)
-        .end_menu();
-    anyui::set_about_text(
-        "anyMail\nVersion 1.0\n\nThe mail client of anyOS.\nIMAP, POP3, SMTP, Exchange (EWS) and Microsoft 365 (Graph).\nMultiple accounts, OAuth2, offline storage, filter rules,\nsearch, address book and HTML mail.\n\nTest account: test@anyos (local test mail server).\n\nCopyright (c) 2024-2026 Mike Strathmann",
-    );
-    let menu_data = mb.build();
-    let menu_bar = anyui::MenuBar::set(win.id(), menu_data);
-    menu_bar.on_item(|e| match e.item_id {
-        1 => on_get_mail(),
-        2 => anyui::quit(),
-        10 => open_compose(ComposeMode::New),
-        11 => open_compose(ComposeMode::Reply),
-        12 => open_compose(ComposeMode::Forward),
-        13 => on_delete(),
-        14 => open_selected(OpenKind::Tab),
-        15 => open_selected(OpenKind::Window),
-        16 => open_selected(OpenKind::Source),
-        17 => {
-            msgview::close_active_tab();
-        }
-        18 => export_selected_message(),
-        19 => open_compose(ComposeMode::EditAsNew),
-        31 => save_selected_attachment(),
-        40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
-        44 => open_column_chooser(),
-        45 => zoom_preview(10),
-        46 => zoom_preview(-10),
-        47 => zoom_preview(0),
-        20 => open_account_setup(false),
-        30 => settings::open(settings::Page::Accounts),
-        28 => open_account_add(),
-        29 => confirm_remove_account(),
-        21 => open_contacts(),
-        22 => rules::dialog::open(),
-        23 => run_filters_now(),
-        24 => rules::review::open_log(),
-        25 => open_local_storage(),
-        27 => ui::logview::open(),
-        _ => {}
-    });
+    ui::events::install_menu(&win);
 
     // ── Populate folder tree ───────────────────────────────────────────
     populate_folder_tree();
@@ -1312,238 +1147,11 @@ fn main() {
         }
     }
 
-    // ── Wire up events ─────────────────────────────────────────────────
-    btn_new.on_click(|_| {
-        open_compose(ComposeMode::New);
-    });
-    btn_reply.on_click(|_| {
-        open_compose(ComposeMode::Reply);
-    });
-    btn_reply_all.on_click(|_| {
-        open_compose(ComposeMode::ReplyAll);
-    });
-    btn_forward.on_click(|_| {
-        open_compose(ComposeMode::Forward);
-    });
-    btn_delete.on_click(|_| {
-        on_delete();
-    });
-    btn_archive.on_click(|_| {
-        on_archive();
-    });
-    btn_getmail.on_click(|_| {
-        on_get_mail();
-    });
-    let mut show_filters = false;
-    menu.on_item_click(move |e| match e.index {
-        0 => {
-            show_filters = !show_filters;
-            app().filter_bar.set_visible(show_filters);
-        }
-        1 => on_mark_junk(),
-        2 => open_contacts(),
-        4 => open_account_add(),
-        5 => settings::open(settings::Page::Filters),
-        6 => settings::open(settings::Page::Accounts),
-        7 => internet::manage(),
-        _ => {}
-    });
-
-    body_check.on_checked_changed(|e| {
-        search::BODY.store(e.checked, core::sync::atomic::Ordering::Relaxed);
-        apply_filters();
-    });
-
-    search_field.on_text_changed(|e| {
-        let mut buf = [0u8; 256];
-        let len = app().search_field.get_text(&mut buf);
-        app().filter_text = String::from(core::str::from_utf8(&buf[..len as usize]).unwrap_or(""));
-        apply_filters();
-    });
-
-    filter_all.on_click(|_| {
-        app().category_filter = CategoryFilter::All;
-        apply_filters();
-    });
-
-    filter_primary.on_click(|_| {
-        app().category_filter = CategoryFilter::Primary;
-        apply_filters();
-    });
-
-    filter_transactions.on_click(|_| {
-        app().category_filter = CategoryFilter::Transactions;
-        apply_filters();
-    });
-
-    filter_updates.on_click(|_| {
-        app().category_filter = CategoryFilter::Updates;
-        apply_filters();
-    });
-
-    filter_promotions.on_click(|_| {
-        app().category_filter = CategoryFilter::Promotions;
-        apply_filters();
-    });
-
-    filter_unread.on_click(|_| {
-        app().filter_unread_on = !app().filter_unread_on;
-        apply_filters();
-    });
-
-    filter_starred.on_click(|_| {
-        app().filter_starred_on = !app().filter_starred_on;
-        apply_filters();
-    });
-
-    filter_attach.on_click(|_| {
-        app().filter_attach_on = !app().filter_attach_on;
-        apply_filters();
-    });
-
-    folder_tree.on_selection_changed(|e| {
-        on_folder_selected(e.index);
-    });
-
-    folder_ctx_menu.on_item_click(|e| match e.index {
-        0 => {
-            load_folder_messages();
-            let a = app();
-            trigger_folder_sync(a.current_account, &a.current_folder.clone());
-        }
-        1 => on_get_mail(),
-        3 => open_compose(ComposeMode::New),
-        5 => open_account_add(),
-        6 => confirm_remove_account(),
-        8 => folder_mgmt::new_folder_dialog(),
-        9 => folder_mgmt::delete_current(),
-        10 => folder_mgmt::move_current(-1),
-        11 => folder_mgmt::move_current(1),
-        _ => {}
-    });
-
-    msg_grid.on_selection_changed(|_| {
-        let row = app().msg_grid.selected_row();
-        on_message_selected(row);
-    });
-
-    msg_grid.on_submit(|_| {
-        // Double-click: drafts open in compose, other mails in a tab.
-        if let Some(idx) = app().selected_msg_idx {
-            if idx < app().messages.len() {
-                if app().messages[idx].is_draft() {
-                    open_compose(ComposeMode::Draft);
-                } else {
-                    open_selected(OpenKind::Tab);
-                }
-            }
-        }
-    });
-
-    // Drag a row onto a folder. The payload contains the account and UID so
-    // a stale visual selection cannot move the wrong message.
-    msg_grid.set_selection_mode(anyui::SELECTION_MULTI);
-    msg_grid.set_draggable(true);
-    msg_grid.on_drag_start(|_| {
-        let a = app();
-        let indices = selected_indices();
-        if indices.is_empty() { return };
-        let mut payload = Vec::with_capacity(4 + 4 * indices.len());
-        payload.extend_from_slice(&(a.current_account as u32).to_le_bytes());
-        for &i in &indices {
-            payload.extend_from_slice(&a.messages[i].uid.to_le_bytes());
-        }
-        anyui::drag_set_payload(anyui::DND_FORMAT_CUSTOM, &payload, anyui::DND_EFFECT_MOVE);
-    });
-    folder_tree.set_drop_target(true);
-    folder_tree.set_drop_formats(anyui::dnd_format_mask(anyui::DND_FORMAT_CUSTOM));
-    folder_tree.on_drag_enter(|_| { anyui::drag_accept(anyui::DND_EFFECT_MOVE); });
-    folder_tree.on_drop(|_| {
-        let (payload, format) = anyui::drag_get_payload();
-        if format != anyui::DND_FORMAT_CUSTOM || payload.len() < 8 || payload.len() % 4 != 0 { return; }
-        let account = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
-        let uids: Vec<u32> = payload[4..]
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect();
-        let node = app().folder_tree.hovered();
-        let target = app().folders.iter().find(|f| f.node_id == node).map(|f| (f.account_idx, f.folder_name.clone()));
-        let Some((target_account, folder)) = target else { return };
-        if target_account != account || account != app().current_account { return; }
-        // The drag started from the grid selection, which is still current.
-        if !uids.iter().all(|u| app().messages.iter().any(|m| m.uid == *u)) { return; }
-        move_selected_message_to(&folder, 0, anyos_std::i18n::t("Message moved"));
-    });
-
-    ctx_menu.on_item_click(|e| {
-        on_context_action(e.index);
-    });
-
-    win.on_key_down(|e| {
-        if e.ctrl() {
-            let c = e.char_code;
-            if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
-                html_view::copy_any_selection();
-            } else if c == b'n' as u32 || c == b'N' as u32 {
-                open_compose(ComposeMode::New);
-            } else if c == b'r' as u32 || c == b'R' as u32 {
-                if e.shift() {
-                    open_compose(ComposeMode::ReplyAll);
-                } else {
-                    open_compose(ComposeMode::Reply);
-                }
-            } else if c == b'f' as u32 || c == b'F' as u32 {
-                app().search_field.focus();
-            } else if c == b'm' as u32 || c == b'M' as u32 {
-                on_get_mail();
-            } else if c == b'w' as u32 || c == b'W' as u32 {
-                msgview::close_active_tab();
-            } else if e.keycode == anyui::KEY_TAB {
-                msgview::cycle_tab(if e.shift() { -1 } else { 1 });
-            } else if c == b'u' as u32 || c == b'U' as u32 {
-                open_selected(OpenKind::Source);
-            } else if c == b'+' as u32 || c == b'=' as u32 {
-                zoom_preview(10);
-            } else if c == b'-' as u32 {
-                zoom_preview(-10);
-            } else if c == b'0' as u32 {
-                zoom_preview(0);
-            }
-        } else {
-            let k = e.keycode;
-            let c = e.char_code;
-            if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
-                select_relative_message(1);
-            } else if c == b'k' as u32 || c == b'K' as u32 || k == anyui::KEY_UP {
-                select_relative_message(-1);
-            } else if c == b'r' as u32 || c == b'R' as u32 {
-                open_compose(ComposeMode::Reply);
-            } else if c == b'a' as u32 || c == b'A' as u32 {
-                on_archive();
-            } else if c == b's' as u32 || c == b'S' as u32 {
-                if let Some(idx) = app().selected_msg_idx {
-                    let set = idx < app().messages.len() && !app().messages[idx].is_flagged();
-                    mark_message_flag(idx, FLAG_FLAGGED, set);
-                }
-            } else if c == b'u' as u32 || c == b'U' as u32 {
-                if let Some(idx) = app().selected_msg_idx {
-                    mark_message_flag(idx, FLAG_SEEN, false);
-                }
-            } else if k == anyui::KEY_ENTER {
-                open_selected(OpenKind::Tab);
-            } else if k == anyui::KEY_DELETE {
-                on_delete();
-            } else if k == anyui::KEY_F5 {
-                on_get_mail();
-            } else if k == anyui::KEY_F2 {
-                open_account_setup(false);
-            }
-        }
-    });
-
-    win.on_close(|_| {
-        anyui::quit();
-    });
+    ui::events::bind_toolbar(&menu);
+    ui::list::bind_filters(&body_check);
+    ui::sidebar::bind(&folder_tree, &folder_ctx_menu);
+    ui::list::bind_grid(&msg_grid, &folder_tree, &ctx_menu);
+    ui::events::bind_window(&win);
 
     // ── Start poll timer for async sync (500ms) ────────────────────────
     let sync_poll_timer = anyui::set_timer(500, || {
@@ -1585,112 +1193,6 @@ fn main() {
     if interactive { internet::init(!has_accounts); }
 
     anyui::run();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Folder Tree
-// ═══════════════════════════════════════════════════════════════════════════
-
-fn populate_folder_tree() {
-    let a = app();
-    a.folder_tree.clear();
-    a.folders.clear();
-
-    if a.config.accounts.is_empty() {
-        let root = a
-            .folder_tree
-            .add_root(anyos_std::i18n::t("No accounts configured"));
-        a.folder_tree.set_node_style(root, 0);
-        return;
-    }
-
-    if a.config.accounts.len() > 1 {
-        let unified = a.folder_tree.add_root(anyos_std::i18n::t("Unified Inbox"));
-        ui::style::tree_icon(&a.folder_tree, unified, "inbox", tc().accent);
-        a.folder_tree.set_node_style(unified, 1);
-        a.folders.push(FolderInfo {
-            account_idx: usize::MAX,
-            folder_name: String::from("Unified Inbox"),
-            special_use: SpecialUse::Inbox,
-            node_id: unified,
-        });
-    }
-
-    for (acct_idx, account) in a.config.accounts.iter().enumerate() {
-        let acct_label = if account.display_name.is_empty() {
-            account.email.clone()
-        } else {
-            account.display_name.clone()
-        };
-        let root = a.folder_tree.add_root(&acct_label);
-        ui::style::tree_icon(&a.folder_tree, root, if account.is_local() { "database" } else { "mail" }, tc().text_secondary);
-        a.folder_tree.set_node_style(root, 1); // bold
-        a.folder_tree.set_expanded(root, true);
-
-        // Ensure local dirs
-        maildir::ensure_dirs(&a.base_dir, &account.id);
-
-        // Standard folders, folders the user created and folders the server
-        // reported, in the order the user arranged them.
-        let special_uses = [
-            SpecialUse::Inbox,
-            SpecialUse::Sent,
-            SpecialUse::Drafts,
-            SpecialUse::Archive,
-            SpecialUse::Trash,
-            SpecialUse::Spam,
-        ];
-        let mut entries: Vec<(String, SpecialUse)> = Vec::new();
-        for (i, name) in folder_mgmt::BUILTIN.iter().enumerate() {
-            entries.push((String::from(*name), special_uses[i]));
-        }
-        for name in storage::local::folders(&a.base_dir, &account.id) {
-            if !entries.iter().any(|(n, _)| *n == name) {
-                entries.push((name, SpecialUse::None));
-            }
-        }
-        for (name, su) in folder_mgmt::extra_of(&account.id) {
-            if !entries.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-                entries.push((name, su));
-            }
-        }
-        folder_mgmt::apply_order(&a.base_dir, &account.id, &mut entries);
-
-        for (name, su) in entries {
-            let node_id = a.folder_tree.add_child(root, &name);
-            ui::style::tree_icon(&a.folder_tree, node_id, ui::style::folder_glyph(&name), tc().accent);
-            a.folders.push(FolderInfo {
-                account_idx: acct_idx,
-                folder_name: name,
-                special_use: su,
-                node_id,
-            });
-        }
-    }
-}
-
-fn on_folder_selected(node_idx: u32) {
-    // Find the folder info matching this tree node
-    let a = app();
-    for fi in &a.folders {
-        if fi.node_id == node_idx {
-            let acct_idx = fi.account_idx;
-            let folder_name = fi.folder_name.clone();
-            if acct_idx == usize::MAX {
-                load_unified_inbox();
-                return;
-            }
-            a.current_account = acct_idx;
-            a.current_folder = folder_name.clone();
-            a.has_more_messages = false;
-            a.loading_more = false;
-            // Load from local cache immediately
-            load_folder_messages();
-            // Then trigger background fetch for fresh data
-            trigger_folder_sync(acct_idx, &folder_name);
-            return;
-        }
-    }
 }
 
 fn load_unified_inbox() {
@@ -1764,26 +1266,6 @@ fn load_folder_messages() {
     ));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Filtering & Grid Display
-// ═══════════════════════════════════════════════════════════════════════════
-
-/// Category and unread/starred/attachment toggles (without the text query).
-fn passes_flag_filters(m: &MessageSummary) -> bool {
-    let a = app();
-    category_matches(m, a.category_filter)
-        && !(a.filter_unread_on && m.is_seen())
-        && !(a.filter_starred_on && !m.is_flagged())
-        && !(a.filter_attach_on && !m.has_attachment())
-}
-
-#[derive(Clone, Copy)]
-enum OpenKind {
-    Tab,
-    Window,
-    Source,
-}
-
 /// Parse the selected list entry again for use outside the preview pane.
 fn load_selected_full() -> Option<FullMessage> {
     let a = app();
@@ -1799,24 +1281,6 @@ fn load_selected_full() -> Option<FullMessage> {
     Some(crate::secure::parse_message(&raw))
 }
 
-/// Open the selected message in a tab, its own window or as raw source. With
-/// a message tab in front, "source" applies to that tab.
-fn open_selected(kind: OpenKind) {
-    if let (OpenKind::Source, Some(full)) = (kind, msgview::active_full()) {
-        msgview::open_source(full);
-        return;
-    }
-    let Some(full) = load_selected_full() else {
-        set_status(anyos_std::i18n::t("Select a message first."));
-        return;
-    };
-    match kind {
-        OpenKind::Tab => msgview::open_tab(full),
-        OpenKind::Window => msgview::open_window(full),
-        OpenKind::Source => msgview::open_source(&full),
-    }
-}
-
 /// Mailbox actions work on the list selection; refuse them while a message
 /// tab is in front so nothing else gets deleted by accident.
 fn mailbox_action_blocked() -> bool {
@@ -1829,202 +1293,6 @@ fn mailbox_action_blocked() -> bool {
         return true;
     }
     false
-}
-
-fn apply_filters() {
-    let a = app();
-    let query = a.filter_text.clone();
-    let query_lower = to_lower(&query);
-    let category_filter = a.category_filter;
-    let show_unread = a.filter_unread_on;
-    let show_starred = a.filter_starred_on;
-    let show_attach = a.filter_attach_on;
-    let source: Vec<MessageSummary> =
-        if !query_lower.is_empty() && a.current_account < a.config.accounts.len() {
-            let account = &a.config.accounts[a.current_account];
-            maildir::search_messages(&a.base_dir, &account.id, Some(&a.current_folder), &query)
-        } else {
-            a.all_messages.clone()
-        };
-
-    let any_snoozed = !extras::get().snoozed.is_empty();
-    let snooze_account = a.config.accounts.get(a.current_account).map(|x| x.id.clone()).unwrap_or_default();
-    let snooze_folder = a.current_folder.clone();
-    a.messages = source
-        .into_iter()
-        .filter(|m| {
-            if any_snoozed && extras::get().is_snoozed(&snooze_account, &snooze_folder, m.uid) {
-                return false;
-            }
-            if !query_lower.is_empty() {
-                let from_match = to_lower(m.from.display_short()).contains(&query_lower);
-                let subj_match = to_lower(&m.subject).contains(&query_lower);
-                let prev_match = to_lower(&m.preview).contains(&query_lower);
-                let ref_match = to_lower(&m.references).contains(&query_lower);
-                if !from_match && !subj_match && !prev_match && !ref_match {
-                    return false;
-                }
-            }
-            if !category_matches(m, category_filter) {
-                return false;
-            }
-            if show_unread && m.is_seen() {
-                return false;
-            }
-            if show_starred && !m.is_flagged() {
-                return false;
-            }
-            if show_attach && !m.has_attachment() {
-                return false;
-            }
-            true
-        })
-        .collect();
-
-    // Group into conversations: newest conversation first, replies below
-    // their parent message.
-    {
-        let keys: Vec<conversation::Key> = a
-            .messages
-            .iter()
-            .map(|m| conversation::Key {
-                message_id: &m.message_id,
-                in_reply_to: &m.in_reply_to,
-                references: &m.references,
-                subject: &m.subject,
-                date: &m.date,
-            })
-            .collect();
-        let order: Vec<usize> = conversation::group(&keys).iter().map(|r| r.index).collect();
-        drop(keys);
-        let mut slots: Vec<Option<MessageSummary>> = core::mem::take(&mut a.messages)
-            .into_iter()
-            .map(Some)
-            .collect();
-        a.messages = order.into_iter().filter_map(|i| slots[i].take()).collect();
-    }
-
-    // Optionally look into the message texts of everything the header
-    // search did not match.
-    if search::BODY.load(core::sync::atomic::Ordering::Relaxed) && !query_lower.is_empty() {
-        let rest: Vec<MessageSummary> = a
-            .all_messages
-            .iter()
-            .filter(|m| !a.messages.iter().any(|h| h.uid == m.uid))
-            .cloned()
-            .collect();
-        search::start(rest, &query);
-    } else {
-        search::cancel();
-    }
-
-    let unread = a.all_messages.iter().filter(|m| !m.is_seen()).count();
-    let filter_text = format!(
-        "{} | {} shown | {} unread",
-        category_label(category_filter),
-        a.messages.len(),
-        unread
-    );
-    a.category_summary.set_text(&filter_text);
-    refresh_grid();
-}
-
-fn refresh_grid() {
-    let a = app();
-    let colors = tc();
-    let count = a.messages.len();
-    let folder = if a.current_folder.eq_ignore_ascii_case("inbox") || a.current_folder.is_empty() {
-        anyos_std::i18n::t("Inbox")
-    } else {
-        a.current_folder.rsplit('/').next().unwrap_or("")
-    };
-    a.mailbox_title.set_text(folder);
-    a.msg_grid.set_row_count(count as u32);
-
-    if count == 0 {
-        return;
-    }
-
-    // Build cell data and colors
-    if layout::current() == layout::Layout::Wide {
-        let mut ink = Vec::with_capacity(count);
-        for (row,msg) in a.messages.iter().enumerate() {
-            let from = msg.from.display_short();
-            let subject = threaded_subject(msg, &a.all_messages);
-            let flags = if msg.is_flagged() { "★ " } else if !msg.is_seen() { "•  " } else { "" };
-            let date = if msg.date.is_ascii() && msg.date.as_bytes().get(4) == Some(&b'-') {
-                let formatted = crate::mail::rfc2822::format_date_short(&msg.date);
-                String::from(formatted.split_whitespace().next().unwrap_or(""))
-            } else {
-                msg.date.chars().take(10).filter(|c| !c.is_control()).collect()
-            };
-            let clean = |text: &str| -> String {
-                text.chars().take(100).map(|c| if c.is_control() { ' ' } else { c }).collect()
-            };
-            let cell = format!("{}{}\t{}\n{}\n{}", flags, clean(&from), date,
-                clean(&subject), clean(&msg.preview));
-            a.msg_grid.set_cell(row as u32, 0, &cell);
-            ink.push(colors.text);
-        }
-        a.msg_grid.set_cell_colors(&ink);
-        return;
-    }
-    let cols: Vec<columns::Col> = columns::logical().to_vec();
-    let ncols = cols.len().max(1);
-    let mut text_colors = vec![colors.text_secondary; count * ncols];
-    let bg_colors = vec![0u32; count * ncols];
-
-    for (row, msg) in a.messages.iter().enumerate() {
-        let category = message_category(msg);
-        for (ci, col) in cols.iter().enumerate() {
-            let text = match col {
-                columns::Col::Flags => {
-                    let mut s = String::new();
-                    if msg.is_flagged() {
-                        s.push('*');
-                    }
-                    if !msg.is_seen() {
-                        s.push('!');
-                    }
-                    if msg.has_attachment() {
-                        s.push('@');
-                    }
-                    s
-                }
-                columns::Col::From => String::from(msg.from.display_short()),
-                columns::Col::To => format_to_list(&msg.to),
-                columns::Col::Subject => threaded_subject(msg, &a.all_messages),
-                columns::Col::Category => category.clone(),
-                columns::Col::Date => crate::mail::rfc2822::format_date_short(&msg.date),
-                columns::Col::Size => crate::mail::rfc2822::format_size(msg.size),
-            };
-            a.msg_grid.set_cell(row as u32, ci as u32, &text);
-        }
-
-        // Determine text color based on message state
-        let row_color = if msg.is_deleted() {
-            colors.text_disabled
-        } else if msg.is_junk() {
-            colors.warning
-        } else if msg.is_flagged() {
-            colors.warning
-        } else if !msg.is_seen() {
-            colors.text
-        } else {
-            colors.text_secondary
-        };
-
-        let row_color = rules::tags::color_of(&msg.message_id).unwrap_or(row_color);
-        for ci in 0..cols.len() {
-            text_colors[row * ncols + ci] = row_color;
-        }
-        if let Some(ci) = columns::index_of(columns::Col::Category) {
-            text_colors[row * ncols + ci] = category_color(&category);
-        }
-    }
-
-    a.msg_grid.set_cell_colors(&text_colors);
-    a.msg_grid.set_cell_bg_colors(&bg_colors);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2083,30 +1351,6 @@ fn on_message_selected(row: u32) {
     }
 }
 
-/// Move the list selection by one message (J/K and arrow-key navigation).
-fn select_relative_message(delta: i32) {
-    let a = app();
-    if a.messages.is_empty() {
-        return;
-    }
-    let current = a.selected_msg_idx.unwrap_or(if delta < 0 { a.messages.len() } else { 0 });
-    let next = if delta < 0 {
-        current.saturating_sub(1)
-    } else {
-        current.saturating_add(1).min(a.messages.len() - 1)
-    };
-    a.msg_grid.set_selected_row(next as u32);
-    on_message_selected(next as u32);
-}
-
-fn zoom_preview(delta: i16) {
-    let current = html_view::zoom(0) as i16;
-    let next = if delta == 0 { 100 } else { (current + delta).clamp(50, 200) } as u16;
-    html_view::set_zoom(0, next);
-    ui::msgpane::set_font_size(app().preview_pane, (13u32 * next as u32 / 100).clamp(8, 26));
-    set_status(&format!("{}: {}%", anyos_std::i18n::t("Message zoom"), next));
-}
-
 fn mark_message_seen(idx: usize) {
     let a = app();
     if idx >= a.messages.len() {
@@ -2151,27 +1395,6 @@ fn save_current_index() {
     let idx_path = maildir::index_path(&a.base_dir, &account.id, &a.current_folder);
     maildir::save_index(&idx_path, &a.all_messages);
     update_category_summary();
-}
-
-/// Indices (into `messages`) of every selected row. The grid allows
-/// Ctrl/Shift multi-selection; without any marked row the single selection
-/// counts.
-fn selected_indices() -> Vec<usize> {
-    let a = app();
-    let mut out = Vec::new();
-    for row in 0..a.messages.len() {
-        if a.msg_grid.is_row_selected(row as u32) {
-            out.push(row);
-        }
-    }
-    if out.is_empty() {
-        if let Some(idx) = a.selected_msg_idx {
-            if idx < a.messages.len() {
-                out.push(idx);
-            }
-        }
-    }
-    out
 }
 
 /// Status text with the count for bulk actions ("3 messages moved").
@@ -2335,53 +1558,6 @@ fn on_archive() {
         return;
     }
     move_selected_message_to("Archive", FLAG_SEEN, anyos_std::i18n::t("Message archived"));
-}
-
-fn on_context_action(index: u32) {
-    match index {
-        0 => open_compose(ComposeMode::Reply),
-        1 => open_compose(ComposeMode::ReplyAll),
-        2 => open_compose(ComposeMode::Forward),
-        3 => open_compose(ComposeMode::EditAsNew),
-        5 => {
-            // Mark as Read
-            mark_messages_flag(&selected_indices(), FLAG_SEEN, true);
-        }
-        6 => {
-            // Mark as Unread
-            mark_messages_flag(&selected_indices(), FLAG_SEEN, false);
-        }
-        7 => {
-            // Toggle Star: all selected get the opposite of the first one
-            let sel = selected_indices();
-            if let Some(&first) = sel.first() {
-                let flagged = app().messages[first].is_flagged();
-                mark_messages_flag(&sel, FLAG_FLAGGED, !flagged);
-            }
-        }
-        8 => on_mark_junk(),
-        9 => on_delete(),  // Move to Trash
-        10 => on_archive(), // Move to Archive
-        12 => on_delete(),  // Delete Permanently
-        13 => create_filter_from_selected(),
-        15 => open_selected(OpenKind::Tab),
-        16 => open_selected(OpenKind::Window),
-        17 => open_selected(OpenKind::Source),
-        18 => export_selected_message(),
-        19 => open_column_chooser(),
-        20 => snooze::start(),
-        _ => {}
-    }
-}
-
-fn open_column_chooser() {
-    if layout::current() == layout::Layout::Wide {
-        layout::apply(layout::Layout::Classic, true);
-    }
-    columns::open_chooser(|| {
-        columns::rebuild(&app().msg_grid);
-        refresh_grid();
-    });
 }
 
 /// Save the selected message as an `.eml` file.
@@ -2963,45 +2139,6 @@ fn update_folder_tree(acct_idx: usize, imap_folders: &[ImapFolder]) {
     }
 
     populate_folder_tree();
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Build contact suggestions for autocomplete
-// ═══════════════════════════════════════════════════════════════════════════
-
-fn build_contact_suggestions(address_book: &AddressBook) -> String {
-    let mut suggestions = Vec::new();
-    for contact in &address_book.contacts {
-        if !contact.name.is_empty() {
-            suggestions.push(format!("{} <{}>", contact.name, contact.email));
-        } else {
-            suggestions.push(contact.email.clone());
-        }
-    }
-    suggestions.join("|")
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Compose Window
-// ═══════════════════════════════════════════════════════════════════════════
-
-fn open_compose(mode: ComposeMode) {
-    open_compose_with(mode, None);
-}
-
-/// Open the compose window; `prefill` (from a `mailto:` link) only applies
-/// to new messages.
-fn open_compose_with(mode: ComposeMode, prefill: Option<link::Mailto>) {
-    open_compose_src(mode, prefill, msgview::active_full());
-}
-
-/// Reply/forward `full` (message of a tab or window).
-fn open_compose_from(mode: ComposeMode, full: &FullMessage) {
-    open_compose_src(mode, None, Some(full));
-}
-
-fn open_compose_src(mode: ComposeMode, prefill: Option<link::Mailto>, src: Option<&FullMessage>) {
-    compose_win::open(mode, prefill, src);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

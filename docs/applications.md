@@ -66,7 +66,51 @@ The editor includes the following tools.
 - Find/replace with regex support
 - Multiple file tabs
 
-Reference implementation for complex anyui applications.
+#### Open a project
+
+Use **Open Folder** to discover a workspace or **Open Project** to select a
+specific manifest. For example, if a folder contains both `Cargo.toml` and
+`demo.csproj`, select `demo.csproj` to open the C# project. AnyCode remembers
+the selected manifest when you reopen the project.
+
+The [start page](../assets/screenshots/anyos-studio-home.png) lists installed tools by environment.
+Choose **Show missing** to see additional tools for that environment. Detection reads files
+without starting the tool or installing dependencies. Press **F7** to build
+or **F5** to run the selected target. Check **Output** for the result.
+**Shift+F5** stops the running task.
+
+| Workspace | Tool selection |
+|---|---|
+| Native anyOS folder | Native tools, including ccargo for Cargo projects |
+| LXE folder | Cargo and rustc, CMake and Make, GCC or G++, Node.js and npm |
+| WXE `.csproj`, `.sln` or `.slnx` | .NET SDK for builds. Select a `.csproj` to run a project. |
+
+For an LXE build, open a writable project under `/System/var/lxe/rootfs/`.
+Keep the path short and free of spaces. A native `/Users/Shared` folder
+is outside that filesystem. For a Windows build, open a project under
+`/System/var/wxe/drive_c/`. AnyCode looks for the SDK in
+`C:\Program Files\dotnet\sdk`. A runtime alone cannot build projects.
+
+These workflows ran from the editor in an x86-64 anyOS guest with the
+corresponding LXE packages installed.
+
+| Open | Required tools for the example | Verified action |
+|---|---|---|
+| `Cargo.toml` | `cargo`, `rustc`, GCC and `libc6-dev` | Build and run a Rust binary without external crates |
+| `Makefile` | Make, `g++` and `libc6-dev` | Compile and link a C++ program, then run its `run` target |
+| `package.json` | `nodejs` | Launch `index.js` with Node.js |
+
+#### Choose a .NET target
+
+When a Windows workspace has multiple projects, open **Choose .NET target**
+in the toolbar. Select a solution to build the group or choose a specific
+`.csproj` to run. The list includes local subprojects referenced by
+`.sln` and `.slnx` files. For example, choose `src/Gui/Gui.csproj` to work
+on the desktop client instead of its test project.
+
+The editor restores that choice when you reopen the workspace. Project
+selection works without an SDK. Building and running a project with the
+Windows .NET SDK in WXE still needs verification.
 
 ---
 

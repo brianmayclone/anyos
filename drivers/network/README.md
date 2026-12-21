@@ -75,3 +75,104 @@ done
 rustc --edition 2021 --test drivers/usb/cdc_ecm/rndis.rs -o build/rndis-host
 build/rndis-host >build/rndis-host.log 2>&1
 ```
+
+## ASIX AX88772
+
+The native USB driver targets 0b95:7720 with the embedded PHY on xHCI and
+OHCI. It powers the PHY, negotiates 10/100 Ethernet, configures the MAC
+from the link partner's advertisement and checks carrier every 500 ms.
+The USB worker drains a bounded queue so protocol callers do not wait on a
+synchronous bulk transfer while holding the primary network lock. A lost
+carrier discards queued transmits. The x86 kernel includes the driver in
+both installer and installed system. No external firmware is needed.
+
+The fixture supplies vendor controls, the PHY, bulk endpoints and a private
+network peer. It checks startup, cable loss and reconnect on the same USB
+device, renewed DHCP, DNS, four pings, 256 variable-size echoes and detach.
+It includes odd-size alignment and two Ethernet frames per bulk transfer.
+Physical adapters, external PHY variants, AX88772A/B and sustained throughput
+are unverified. Run against a private guest disk as above.
+
+```sh
+rustc --edition 2021 --test drivers/usb/cdc_ecm/asix_frame.rs -o build/ax-frame-test
+build/ax-frame-test >build/ax-frame-test.log 2>&1
+for hc in qemu-xhci pci-ohci; do
+    python3 tests/drivers/asix.py --controller "$hc" --disk "$DISK" \
+        --log "build/ax-$hc.serial" >"build/ax-$hc.test" 2>&1 || exit 1
+done
+```
+
+Add `--benchmark` to the xHCI AX88772 test to measure 4096 short echoes
+(16 per receive aggregate). The fixture enters a command using a concurrent
+USB keyboard. Its reported elapsed time includes the test harness key
+delays and is a functional check, not a physical input latency estimate.
+The USB worker sleeps at least one timer tick after every batch, briefly
+polls active ASIX queues at 1 ms and returns to a 10 ms idle cadence.
+Other class drivers and hotplug keep independent deadlines.
+
+## ASIX AX88179
+
+The AX88179 (0b95:1790) uses separate PHY control, MAC register access,
+clock startup and frame formats. It shares the USB queue and carrier
+polling with AX88772. RX aggregates are capped at one 4 KiB page and
+validated before delivery. TX offload and jumbo frames are disabled.
+A busy TX FIFO defers link-up to the next scheduled poll.
+
+The USB redirection model checks PHY restart, link state and a busy FIFO,
+then exercises DHCP before and after cable reconnect, DNS, echoes and
+detach. xHCI uses High Speed and OHCI uses Full Speed. SuperSpeed and
+physical device performance remain unverified. These are isolated driver
+tests and do not establish Gigabit line rate.
+
+```sh
+rustc --edition 2021 --test drivers/usb/cdc_ecm/ax88179_frame.rs -o build/axge-frames
+build/axge-frames >build/axge-frames.log 2>&1
+python3 tests/drivers/asix.py --ax88179 --benchmark --disk "$DISK" \
+    --log build/axge.serial >build/axge.test 2>&1
+python3 tests/drivers/asix.py --ax88179 --controller pci-ohci --disk "$DISK" \
+    --log build/axge-ohci.serial >build/axge-ohci.test 2>&1
+```
+
+## Microchip LAN95xx
+
+The built-in USB Ethernet driver supports the integrated PHY protocol of
+LAN9500 (0424:9500), LAN9500A (0424:9e00) and LAN951x (0424:ec00).
+The driver checks the silicon ID and requires a valid device MAC. It
+declines external PHY configurations and boards requiring a MAC supplied
+by platform firmware. The driver needs no separate firmware download.
+
+The driver bounds MAC reset, MDIO and PHY reset waits. It negotiates
+10/100 Ethernet, configures duplex from the common capabilities and
+rechecks carrier every 500 ms. A 4 KiB receive page holds aligned
+aggregates with per-frame status and FCS. The decoder validates the
+entire transfer before queueing frames and drops packets flagged by
+the MAC. The transmit path sends one segment per frame.
+
+The LAN9500 USB redirection model checks address restoration, PHY
+configuration, a switch from 100 full-duplex to 10 half-duplex across
+cable reconnect, DHCP renewal, DNS, ICMP and USB detach. The xHCI
+benchmark adds short bursts and simultaneous keyboard input. Physical
+adapters and hub variants still need hardware testing.
+
+```sh
+rustc --edition 2021 --test tests/drivers/smsc95xx.rs -o build/lan95xx-test
+build/lan95xx-test >build/lan95xx-test.log 2>&1
+python3 tests/drivers/asix.py --smsc95xx --benchmark --disk "$DISK" \
+    --log build/lan95xx.serial >build/lan95xx.test 2>&1
+python3 tests/drivers/asix.py --smsc95xx --controller pci-ohci --disk "$DISK" \
+    --log build/lan95xx-ohci.serial >build/lan95xx-ohci.test 2>&1
+```
+
+## Variable-size Ethernet stress test
+
+For the intermittent AX88772 OHCI timeout tracked in #1919, use the same
+host and guest settings on both revisions. The default exercise sends 256
+echo requests. The extended exercise sends 4096 in groups of eight with
+the same four-second deadline per group, checks each reply byte for byte
+and reports the missing sequence numbers on timeout. The optional
+`--benchmark` adds a separate short-frame test after this exercise.
+
+```sh
+python3 tests/drivers/asix.py --controller pci-ohci --variable-count 4096 \
+    --disk "$DISK" --log build/ax-ohci-long.serial >build/ax-ohci-long.test 2>&1
+```

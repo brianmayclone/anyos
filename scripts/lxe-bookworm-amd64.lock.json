@@ -283,10 +283,24 @@
       "source": "glibc=2.36-9+deb12u14",
       "version": "2.36-9+deb12u14"
     },
+    "libc-dev-bin": {
+      "file": "pool/main/g/glibc/libc-dev-bin_2.36-9+deb12u14_amd64.deb",
+      "sha256": "f61d923b703401023bec2ac3d9d1c9ad7341930fbe11736f7f5ef64b489d03c4",
+      "size": 48056,
+      "source": "glibc=2.36-9+deb12u14",
+      "version": "2.36-9+deb12u14"
+    },
     "libc6": {
       "file": "pool/main/g/glibc/libc6_2.36-9+deb12u14_amd64.deb",
       "sha256": "ba4f88f73dbc3ae9055f3c20f4523bfdbaf1ad13ff95e258924f77d20b4fbedf",
       "size": 2759320,
+      "source": "glibc=2.36-9+deb12u14",
+      "version": "2.36-9+deb12u14"
+    },
+    "libc6-dev": {
+      "file": "pool/main/g/glibc/libc6-dev_2.36-9+deb12u14_amd64.deb",
+      "sha256": "0218fc2befcd784c1b0c6292c0a137ce89fad054efaa579ad083bee0f2c01aae",
+      "size": 1903668,
       "source": "glibc=2.36-9+deb12u14",
       "version": "2.36-9+deb12u14"
     },
@@ -317,6 +331,13 @@
       "size": 20044,
       "source": "e2fsprogs=1.47.0-2",
       "version": "1.47.0-2+b2"
+    },
+    "libcrypt-dev": {
+      "file": "pool/main/libx/libxcrypt/libcrypt-dev_4.4.33-2_amd64.deb",
+      "sha256": "81ccd29130f75a9e3adabc80e61921abff42f76761e1f792fa2d1bb69af7f52f",
+      "size": 118144,
+      "source": "libxcrypt=1:4.4.33-2",
+      "version": "1:4.4.33-2"
     },
     "libcrypt1": {
       "file": "pool/main/libx/libxcrypt/libcrypt1_4.4.33-2_amd64.deb",
@@ -458,6 +479,13 @@
       "source": "binutils=2.40-2",
       "version": "2.40-2"
     },
+    "libgssapi-krb5-2": {
+      "file": "pool/main/k/krb5/libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb",
+      "sha256": "d8b87aea91b956b416c01a28c44ff6228315ae3b73de40acddac3dc5043607d2",
+      "size": 135168,
+      "source": "krb5=1.20.1-2+deb12u5",
+      "version": "1.20.1-2+deb12u5"
+    },
     "libhogweed6": {
       "file": "pool/main/n/nettle/libhogweed6_3.8.1-2_amd64.deb",
       "sha256": "ed8185c28b2cb519744a5a462dcd720d3b332c9b88a1d0002eac06dc8550cb94",
@@ -492,6 +520,34 @@
       "size": 40788,
       "source": "jansson=2.14-2",
       "version": "2.14-2"
+    },
+    "libk5crypto3": {
+      "file": "pool/main/k/krb5/libk5crypto3_1.20.1-2+deb12u5_amd64.deb",
+      "sha256": "7b6e47d15c5c9cdcd456137533d8308aeba608a54cec73b28bd59bfc4b54cf06",
+      "size": 79712,
+      "source": "krb5=1.20.1-2+deb12u5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    "libkeyutils1": {
+      "file": "pool/main/k/keyutils/libkeyutils1_1.6.3-2_amd64.deb",
+      "sha256": "cfac89e6a7a54ff3c6a4f843310e25efeddaa771baeae470bd98bd588c373563",
+      "size": 8808,
+      "source": "keyutils=1.6.3-2",
+      "version": "1.6.3-2"
+    },
+    "libkrb5-3": {
+      "file": "pool/main/k/krb5/libkrb5-3_1.20.1-2+deb12u5_amd64.deb",
+      "sha256": "c90801be09701af221b54dd502a59cb378b7284ff31e480738baca317d2f7653",
+      "size": 332280,
+      "source": "krb5=1.20.1-2+deb12u5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    "libkrb5support0": {
+      "file": "pool/main/k/krb5/libkrb5support0_1.20.1-2+deb12u5_amd64.deb",
+      "sha256": "8b9c05f2d8d461a10d657b118f572af5bf8fd6c8f93dcef81e852c5ab0f428ab",
+      "size": 33212,
+      "source": "krb5=1.20.1-2+deb12u5",
+      "version": "1.20.1-2+deb12u5"
     },
     "liblsan0": {
       "file": "pool/main/g/gcc-12/liblsan0_12.2.0-14+deb12u1_amd64.deb",
@@ -569,6 +625,20 @@
       "size": 21600,
       "source": "libnl3=3.7.0-0.2",
       "version": "3.7.0-0.2+b1"
+    },
+    "libnsl-dev": {
+      "file": "pool/main/libn/libnsl/libnsl-dev_1.3.0-2_amd64.deb",
+      "sha256": "bb81a188c119cd7fdebae723cbc95887b6c549b2fe4fb7e268a9c8846444da99",
+      "size": 66436,
+      "source": "libnsl=1.3.0-2",
+      "version": "1.3.0-2"
+    },
+    "libnsl2": {
+      "file": "pool/main/libn/libnsl/libnsl2_1.3.0-2_amd64.deb",
+      "sha256": "c0d83437fdb016cb289436f49f28a36be44b3e8f1f2498c7e3a095f709c0d6f8",
+      "size": 39480,
+      "source": "libnsl=1.3.0-2",
+      "version": "1.3.0-2"
     },
     "libnumber-compare-perl": {
       "file": "pool/main/libn/libnumber-compare-perl/libnumber-compare-perl_0.03-3_all.deb",
@@ -731,6 +801,27 @@
       "source": "ncurses=6.4-4",
       "version": "6.4-4"
     },
+    "libtirpc-common": {
+      "file": "pool/main/libt/libtirpc/libtirpc-common_1.3.3+ds-1_all.deb",
+      "sha256": "3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85",
+      "size": 14048,
+      "source": "libtirpc=1.3.3+ds-1",
+      "version": "1.3.3+ds-1"
+    },
+    "libtirpc-dev": {
+      "file": "pool/main/libt/libtirpc/libtirpc-dev_1.3.3+ds-1_amd64.deb",
+      "sha256": "03326473eed54ffa27efae19aa5d6aeb402930968f869f318445513093691d55",
+      "size": 191428,
+      "source": "libtirpc=1.3.3+ds-1",
+      "version": "1.3.3+ds-1"
+    },
+    "libtirpc3": {
+      "file": "pool/main/libt/libtirpc/libtirpc3_1.3.3+ds-1_amd64.deb",
+      "sha256": "2a46d5a5e9486da11ffeff5740931740d6deae4f92cd6098df060dc5dff1e1c7",
+      "size": 85192,
+      "source": "libtirpc=1.3.3+ds-1",
+      "version": "1.3.3+ds-1"
+    },
     "libtsan2": {
       "file": "pool/main/g/gcc-12/libtsan2_12.2.0-14+deb12u1_amd64.deb",
       "sha256": "06906663d644a75a1a836382ecd80b61461129c06f02935ce408b25809f6c958",
@@ -772,6 +863,13 @@
       "size": 290036,
       "source": "libzstd=1.5.4+dfsg2-5",
       "version": "1.5.4+dfsg2-5"
+    },
+    "linux-libc-dev": {
+      "file": "pool/main/l/linux/linux-libc-dev_6.1.176-1_amd64.deb",
+      "sha256": "8bb258735b9dffbb111da778ebdd024750878e435ffd9dfcadcb6762ede6b4cf",
+      "size": 2303828,
+      "source": "linux=6.1.176-1",
+      "version": "6.1.176-1"
     },
     "login": {
       "file": "pool/main/s/shadow/login_4.13+dfsg1-1+deb12u2_amd64.deb",
@@ -857,6 +955,13 @@
       "source": "procps=2:4.0.2-3",
       "version": "2:4.0.2-3"
     },
+    "rpcsvc-proto": {
+      "file": "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1_amd64.deb",
+      "sha256": "32ac0692694f8a34cc90c895f4fc739680fb2ef0e2d4870a68833682bf1c81a3",
+      "size": 63268,
+      "source": "rpcsvc-proto=1.4.3-1",
+      "version": "1.4.3-1"
+    },
     "sed": {
       "file": "pool/main/s/sed/sed_4.9-1+deb12u1_amd64.deb",
       "sha256": "fd557efeee8aae4619c2cb7f68aadccb804322ad4a99ab048aaae5901d253885",
@@ -926,6 +1031,7 @@
     "procps",
     "htop",
     "gcc",
+    "libc6-dev",
     "make"
   ],
   "sources": {
@@ -1580,6 +1686,45 @@
         "size": 141500
       }
     ],
+    "keyutils=1.6.3-2": [
+      {
+        "file": "pool/main/k/keyutils/keyutils_1.6.3-2.debian.tar.xz",
+        "sha256": "9b9b40729465d4895860838e82e13d2ee4ffc44a97c9acd1d47a51bd33ade899",
+        "size": 13196
+      },
+      {
+        "file": "pool/main/k/keyutils/keyutils_1.6.3-2.dsc",
+        "sha256": "77e6f0e5018f0f6cfb5a3689d7f185a014b2437d0a097609ffda32bfd3a64f28",
+        "size": 2079
+      },
+      {
+        "file": "pool/main/k/keyutils/keyutils_1.6.3.orig.tar.gz",
+        "sha256": "a61d5706136ae4c05bd48f86186bcfdbd88dd8bd5107e3e195c924cfc1b39bb4",
+        "size": 137022
+      }
+    ],
+    "krb5=1.20.1-2+deb12u5": [
+      {
+        "file": "pool/main/k/krb5/krb5_1.20.1-2+deb12u5.debian.tar.xz",
+        "sha256": "195842a66252dfee21b3402b5048f8dea11ea92056742aedf71b356e26f4513f",
+        "size": 112068
+      },
+      {
+        "file": "pool/main/k/krb5/krb5_1.20.1-2+deb12u5.dsc",
+        "sha256": "643c1e56f5d2022f7685f5d5490a4fc348adc68a4bb42adbc1780e4a5b1bb05e",
+        "size": 3982
+      },
+      {
+        "file": "pool/main/k/krb5/krb5_1.20.1.orig.tar.gz",
+        "sha256": "704aed49b19eb5a7178b34b2873620ec299db08752d6a8574f95d41879ab8851",
+        "size": 8661660
+      },
+      {
+        "file": "pool/main/k/krb5/krb5_1.20.1.orig.tar.gz.asc",
+        "sha256": "2afeec5dbc586cc40b7975645e02b4c41c4d719dd02213e828c72d8239d55666",
+        "size": 833
+      }
+    ],
     "libcap-ng=0.8.3-1": [
       {
         "file": "pool/main/libc/libcap-ng/libcap-ng_0.8.3-1.debian.tar.xz",
@@ -1758,6 +1903,23 @@
         "size": 862
       }
     ],
+    "libnsl=1.3.0-2": [
+      {
+        "file": "pool/main/libn/libnsl/libnsl_1.3.0-2.debian.tar.xz",
+        "sha256": "7f8dccc706931b9e206448ffb475487a4a0abaded27cf611d418f4a34415dca7",
+        "size": 4692
+      },
+      {
+        "file": "pool/main/libn/libnsl/libnsl_1.3.0-2.dsc",
+        "sha256": "1da570eed6693c774cce51f3c33f989d1aa4bf1dcb8660818d8a834a1a3728ef",
+        "size": 1955
+      },
+      {
+        "file": "pool/main/libn/libnsl/libnsl_1.3.0.orig.tar.xz",
+        "sha256": "eac3062957fa302c62eff4aed718a07bacbf9ceb0a058289f12a19bfdda3c8e2",
+        "size": 321488
+      }
+    ],
     "libnumber-compare-perl=0.03-3": [
       {
         "file": "pool/main/libn/libnumber-compare-perl/libnumber-compare-perl_0.03-3.debian.tar.xz",
@@ -1924,6 +2086,23 @@
         "size": 4862
       }
     ],
+    "libtirpc=1.3.3+ds-1": [
+      {
+        "file": "pool/main/libt/libtirpc/libtirpc_1.3.3+ds-1.debian.tar.xz",
+        "sha256": "fd1865c49e905951a641082981c1dab7f018caea1a5e23af1791728a3320800e",
+        "size": 11232
+      },
+      {
+        "file": "pool/main/libt/libtirpc/libtirpc_1.3.3+ds-1.dsc",
+        "sha256": "c05c5d76027d4162d5a29d73eef90076559bde0fa5133b2e0045d82155e1b2af",
+        "size": 2129
+      },
+      {
+        "file": "pool/main/libt/libtirpc/libtirpc_1.3.3+ds.orig.tar.gz",
+        "sha256": "facd98473c3a16fe6564c6458ef96ebb84d144345d1171f034fa019424bba027",
+        "size": 699030
+      }
+    ],
     "libunistring=1.0-2": [
       {
         "file": "pool/main/libu/libunistring/libunistring_1.0-2.debian.tar.xz",
@@ -1983,6 +2162,23 @@
         "file": "pool/main/libz/libzstd/libzstd_1.5.4+dfsg2.orig.tar.xz.asc",
         "sha256": "be007507630aabfc7d88d5d3c467115935ca22025253491d525e0119bbb23d40",
         "size": 833
+      }
+    ],
+    "linux=6.1.176-1": [
+      {
+        "file": "pool/main/l/linux/linux_6.1.176-1.debian.tar.xz",
+        "sha256": "10477b04dc15f7c1c52d8c812c889be5fd37aa178163e352755cd137c73ade6b",
+        "size": 1873136
+      },
+      {
+        "file": "pool/main/l/linux/linux_6.1.176-1.dsc",
+        "sha256": "640124b35c5d7e32af9a9d536c47cfebf723fbb86bfbb25d0f2729b798bca35e",
+        "size": 290776
+      },
+      {
+        "file": "pool/main/l/linux/linux_6.1.176.orig.tar.xz",
+        "sha256": "9aad4025973feea3f0d978e82ab7db97d8d5ce3f59fcc6b1f316153d66e3a504",
+        "size": 137945728
       }
     ],
     "lz4=1.9.4-1": [
@@ -2246,6 +2442,23 @@
         "file": "pool/main/p/procps/procps_4.0.2.orig.tar.xz",
         "sha256": "ee3fcd2ea6ff94aa43a81ba5cc7912b7c9615acd2911c7a3d3ea081287fdf47a",
         "size": 1279196
+      }
+    ],
+    "rpcsvc-proto=1.4.3-1": [
+      {
+        "file": "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1.debian.tar.xz",
+        "sha256": "02034b9dadcf3af5424f72eb65c3842c8d7117b6b78e7a3c798316ceb60843d1",
+        "size": 4228
+      },
+      {
+        "file": "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1.dsc",
+        "sha256": "7d8e122bd18b02fe0de6d467a0ecdafff74035b3e1ed0da1c0c792d9c015682f",
+        "size": 1999
+      },
+      {
+        "file": "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3.orig.tar.xz",
+        "sha256": "69315e94430f4e79c74d43422f4a36e6259e97e67e2677b2c7d7060436bd99b1",
+        "size": 167964
       }
     ],
     "sed=4.9-1+deb12u1": [

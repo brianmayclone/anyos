@@ -27,13 +27,14 @@ def udp(source, dest, data):
     return ip_packet(17, pack('!4H', source, dest, len(data) + 8, 0) + data, source == 67)
 
 
-def echo(kind, seq):
-    body = pack('!BBHHH', kind, 0, 0, 5, seq) + bytes(range(251)) * (seq % 5 + 1)
+def echo(kind, seq, variable_count=256):
+    body = pack('!BBHHH', kind, 0, 0, 5, seq) + (bytes(range(251)) * (seq % 5 + 1) if seq < variable_count else bytes(18))
     return body[:2] + checksum(body) + body[4:]
 
 
 class Peer:
-    def __init__(self, sock):
+    def __init__(self, sock, variable_count=256):
+        self.variable_count = variable_count
         self.socket = sock
         self.sockfile = sock.makefile('rb')
         self.dns = False
@@ -67,7 +68,7 @@ class Peer:
                 assert checksum(packet) == b'\0\0'
                 if packet[0] == 0:
                     seq, = unpack_from('!H', packet, 6)
-                    assert packet == echo(0, seq)
+                    assert packet == echo(0, seq, self.variable_count)
                     self.replies.add(seq)
                 elif packet[0] == 8:
                     reply = bytes(4) + packet[4:]
@@ -107,9 +108,14 @@ class Peer:
         guest.wait(rb'4 packets transmitted, 4 received, 0 lost', 5)
         print("PASS isolated DNS and four guest pings")
         self.replies = set()
-        for start in range(0, 256, 8):
+        for start in range(0, self.variable_count, 8):
             for seq in range(start, start + 8):
-                self.send(ip_packet(1, echo(8, seq)))
-            self.serve(lambda: len(self.replies) >= start + 8, 4)
-        assert self.replies == set(range(256))
-        print("PASS 256 variable-size bidirectional echo frames after reconnect")
+                self.send(ip_packet(1, echo(8, seq, self.variable_count)))
+            try:
+                self.serve(lambda: len(self.replies) >= start + 8, 4)
+            except TimeoutError as error:
+                missing = sorted(set(range(start, start + 8)) - self.replies)
+                raise TimeoutError(f"received {len(self.replies)}/{self.variable_count} echoes, "
+                                   f"missing sequences {missing}") from error
+        assert self.replies == set(range(self.variable_count))
+        print(f"PASS {self.variable_count} variable-size bidirectional echo frames after reconnect")

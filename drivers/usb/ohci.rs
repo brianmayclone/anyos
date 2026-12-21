@@ -124,14 +124,17 @@ impl Host {
         }
         self.put(CONTROL_ED, SKIP);
         self.put(BULK_ED, SKIP);
-        self.put(
-            BULK_ED + 12,
-            self.dma + FIRST_PIPE + PERIODIC_PIPES as u32 * PIPE_SIZE,
-        );
+        // Drain the two receive endpoints before servicing synchronous
+        // bulk requests. Each receive has at most one TD per worker pass.
+        // This keeps an outstanding IN ahead of a newly queued OUT even
+        // on hosts with a single shared transaction buffer.
+        let bulk_head = FIRST_PIPE + PERIODIC_PIPES as u32 * PIPE_SIZE;
         for i in 0..PIPES {
             let ed = FIRST_PIPE + i as u32 * PIPE_SIZE;
             self.put(ed, SKIP);
-            if i + 1 < PIPES && i + 1 != PERIODIC_PIPES {
+            if i + 1 == PIPES {
+                self.put(ed + 12, self.dma + BULK_ED);
+            } else if i + 1 != PERIODIC_PIPES {
                 self.put(ed + 12, self.dma + ed + PIPE_SIZE);
             }
         }
@@ -142,7 +145,7 @@ impl Host {
         fence(Ordering::Release);
         self.write(0x18, self.dma);
         self.write(0x20, self.dma + CONTROL_ED);
-        self.write(0x28, self.dma + BULK_ED);
+        self.write(0x28, self.dma + bulk_head);
         let fi = 11999;
         let fit = (!self.read(FRAME_INTERVAL)) & (1 << 31);
         self.write(FRAME_INTERVAL, fit | (((fi - 210) * 6 / 7) << 16) | fi);

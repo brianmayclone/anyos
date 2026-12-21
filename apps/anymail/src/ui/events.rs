@@ -1,0 +1,211 @@
+// Copyright (c) 2024-2026 Mike Strathmann
+// SPDX-License-Identifier: MIT
+//! Main window commands, menu items and keyboard shortcuts.
+
+use crate::{
+    app, confirm_remove_account, export_selected_message, html_view, internet, layout,
+    mark_message_flag, msgview, on_archive, on_delete, on_get_mail, on_mark_junk,
+    open_account_add, open_account_setup, open_contacts, open_local_storage, rules,
+    run_filters_now, save_selected_attachment, settings, ComposeMode, FLAG_FLAGGED, FLAG_SEEN,
+};
+use super::{
+    compose::open_compose, list::{open_column_chooser, select_relative_message},
+    logview, preview::{open_selected, zoom_preview, OpenKind},
+};
+use libanyui_client as anyui;
+use libanyui_client::Widget;
+
+pub(crate) fn install_menu(win: &anyui::Window) {
+    let mut mb = anyui::MenuBarBuilder::new()
+        .menu("File")
+        .item(1, "Check Mail", 0)
+        .separator()
+        .item(30, "Settings...", 0)
+        .separator()
+        .item(2, "Quit", 0)
+        .end_menu()
+        .menu("Message")
+        .item(10, "Compose", 0)
+        .item(11, "Reply", 0)
+        .item(12, "Forward", 0)
+        .item(19, "Edit as New", 0)
+        .separator()
+        .item(13, "Delete", 0)
+        .separator()
+        .item(14, "Open in New Tab", 0)
+        .item(15, "Open in New Window", 0)
+        .item(16, "View Source", 0)
+        .item(18, "Export Message...", 0)
+        .item(31, "Save Attachment...", 0)
+        .item(17, "Close Tab", 0)
+        .end_menu()
+        .menu("View")
+        .item(40, "Layout: Folders | List above Preview", 0)
+        .item(41, "Layout: Folders | List | Preview", 0)
+        .item(42, "Layout: List above Preview (no folders)", 0)
+        .item(43, "Layout: Folders | List (no preview)", 0)
+        .separator()
+        .item(44, "Columns...", 0)
+        .separator()
+        .item(45, "Zoom In", 0)
+        .item(46, "Zoom Out", 0)
+        .item(47, "Actual Size", 0)
+        .end_menu()
+        .menu("Tools")
+        .item(20, "Account Settings", 0)
+        .item(28, "Add Account", 0)
+        .item(29, "Remove Account", 0)
+        .item(21, "Address Book", 0)
+        .separator()
+        .item(22, "Filters", 0)
+        .item(23, "Run Filters Now", 0)
+        .item(24, "Filter Log", 0)
+        .separator()
+        .item(25, "Local Storage", 0)
+        .item(27, "Log Viewer", 0)
+        .end_menu();
+    anyui::set_about_text(
+        "anyMail\nVersion 1.0\n\nThe mail client of anyOS.\nIMAP, POP3, SMTP, Exchange (EWS) and Microsoft 365 (Graph).\nMultiple accounts, OAuth2, offline storage, filter rules,\nsearch, address book and HTML mail.\n\nTest account: test@anyos (local test mail server).\n\nCopyright (c) 2024-2026 Mike Strathmann",
+    );
+    let menu_data = mb.build();
+    let menu_bar = anyui::MenuBar::set(win.id(), menu_data);
+    menu_bar.on_item(|e| match e.item_id {
+        1 => on_get_mail(),
+        2 => anyui::quit(),
+        10 => open_compose(ComposeMode::New),
+        11 => open_compose(ComposeMode::Reply),
+        12 => open_compose(ComposeMode::Forward),
+        13 => on_delete(),
+        14 => open_selected(OpenKind::Tab),
+        15 => open_selected(OpenKind::Window),
+        16 => open_selected(OpenKind::Source),
+        17 => {
+            msgview::close_active_tab();
+        }
+        18 => export_selected_message(),
+        19 => open_compose(ComposeMode::EditAsNew),
+        31 => save_selected_attachment(),
+        40..=43 => layout::apply(layout::Layout::from_index(e.item_id - 40), true),
+        44 => open_column_chooser(),
+        45 => zoom_preview(10),
+        46 => zoom_preview(-10),
+        47 => zoom_preview(0),
+        20 => open_account_setup(false),
+        30 => settings::open(settings::Page::Accounts),
+        28 => open_account_add(),
+        29 => confirm_remove_account(),
+        21 => open_contacts(),
+        22 => rules::dialog::open(),
+        23 => run_filters_now(),
+        24 => rules::review::open_log(),
+        25 => open_local_storage(),
+        27 => logview::open(),
+        _ => {}
+    });
+}
+
+pub(crate) fn bind_toolbar(menu: &anyui::ContextMenu) {
+    app().btn_new.on_click(|_| {
+        open_compose(ComposeMode::New);
+    });
+    app().btn_reply.on_click(|_| {
+        open_compose(ComposeMode::Reply);
+    });
+    app().btn_reply_all.on_click(|_| {
+        open_compose(ComposeMode::ReplyAll);
+    });
+    app().btn_forward.on_click(|_| {
+        open_compose(ComposeMode::Forward);
+    });
+    app().btn_delete.on_click(|_| {
+        on_delete();
+    });
+    app().btn_archive.on_click(|_| {
+        on_archive();
+    });
+    app().btn_getmail.on_click(|_| {
+        on_get_mail();
+    });
+    let mut show_filters = false;
+    menu.on_item_click(move |e| match e.index {
+        0 => {
+            show_filters = !show_filters;
+            app().filter_bar.set_visible(show_filters);
+        }
+        1 => on_mark_junk(),
+        2 => open_contacts(),
+        4 => open_account_add(),
+        5 => settings::open(settings::Page::Filters),
+        6 => settings::open(settings::Page::Accounts),
+        7 => internet::manage(),
+        _ => {}
+    });
+}
+
+pub(crate) fn bind_window(win: &anyui::Window) {
+    win.on_key_down(|e| {
+        if e.ctrl() {
+            let c = e.char_code;
+            if (c == b'c' as u32 || c == b'C' as u32) && !e.shift() {
+                html_view::copy_any_selection();
+            } else if c == b'n' as u32 || c == b'N' as u32 {
+                open_compose(ComposeMode::New);
+            } else if c == b'r' as u32 || c == b'R' as u32 {
+                if e.shift() {
+                    open_compose(ComposeMode::ReplyAll);
+                } else {
+                    open_compose(ComposeMode::Reply);
+                }
+            } else if c == b'f' as u32 || c == b'F' as u32 {
+                app().search_field.focus();
+            } else if c == b'm' as u32 || c == b'M' as u32 {
+                on_get_mail();
+            } else if c == b'w' as u32 || c == b'W' as u32 {
+                msgview::close_active_tab();
+            } else if e.keycode == anyui::KEY_TAB {
+                msgview::cycle_tab(if e.shift() { -1 } else { 1 });
+            } else if c == b'u' as u32 || c == b'U' as u32 {
+                open_selected(OpenKind::Source);
+            } else if c == b'+' as u32 || c == b'=' as u32 {
+                zoom_preview(10);
+            } else if c == b'-' as u32 {
+                zoom_preview(-10);
+            } else if c == b'0' as u32 {
+                zoom_preview(0);
+            }
+        } else {
+            let k = e.keycode;
+            let c = e.char_code;
+            if c == b'j' as u32 || c == b'J' as u32 || k == anyui::KEY_DOWN {
+                select_relative_message(1);
+            } else if c == b'k' as u32 || c == b'K' as u32 || k == anyui::KEY_UP {
+                select_relative_message(-1);
+            } else if c == b'r' as u32 || c == b'R' as u32 {
+                open_compose(ComposeMode::Reply);
+            } else if c == b'a' as u32 || c == b'A' as u32 {
+                on_archive();
+            } else if c == b's' as u32 || c == b'S' as u32 {
+                if let Some(idx) = app().selected_msg_idx {
+                    let set = idx < app().messages.len() && !app().messages[idx].is_flagged();
+                    mark_message_flag(idx, FLAG_FLAGGED, set);
+                }
+            } else if c == b'u' as u32 || c == b'U' as u32 {
+                if let Some(idx) = app().selected_msg_idx {
+                    mark_message_flag(idx, FLAG_SEEN, false);
+                }
+            } else if k == anyui::KEY_ENTER {
+                open_selected(OpenKind::Tab);
+            } else if k == anyui::KEY_DELETE {
+                on_delete();
+            } else if k == anyui::KEY_F5 {
+                on_get_mail();
+            } else if k == anyui::KEY_F2 {
+                open_account_setup(false);
+            }
+        }
+    });
+
+    win.on_close(|_| {
+        anyui::quit();
+    });
+}

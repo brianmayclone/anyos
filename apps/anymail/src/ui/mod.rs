@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 pub(crate) mod compose;
+pub(crate) mod events;
 pub(crate) mod format_bar;
 pub(crate) mod list;
 pub(crate) mod logview;

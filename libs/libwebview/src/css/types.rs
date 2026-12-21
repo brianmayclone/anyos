@@ -230,6 +230,8 @@ pub enum Property {
     TextIndent,
     LineHeight,
     VerticalAlign,
+    InlineSize,
+    BlockSize,
     Width,
     Height,
     MaxWidth,

@@ -70,7 +70,7 @@ pub(super) fn default_style() -> ComputedStyle {
         z_index_auto: true,
         flex_direction: FlexDirection::Row,
         flex_wrap: FlexWrap::Nowrap,
-        justify_content: JustifyContent::FlexStart,
+        justify_content: JustifyContent::Stretch,
         align_items: AlignItems::Stretch,
         align_self: None,
         align_self_is_normal: false,

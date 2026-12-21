@@ -149,7 +149,11 @@ impl Task {
     }
 
     pub fn toolchain_label(&self) -> &'static str {
-        self.toolchain.label()
+        match self.command.as_str() {
+            "/System/bin/lxe" => "LXE",
+            "/System/bin/wxe" => "WXE",
+            _ => self.toolchain.label(),
+        }
     }
 }
 
@@ -158,6 +162,7 @@ impl Task {
 // ════════════════════════════════════════════════════════════════
 
 pub struct TaskManager {
+    pub hint: Option<&'static str>,
     pub tasks: Vec<Task>,
     pub selected_run_task: usize,
     pub selected_build_task: usize,
@@ -167,6 +172,7 @@ impl TaskManager {
     pub fn new() -> Self {
         Self {
             tasks: Vec::new(),
+            hint: None,
             selected_run_task: 0,
             selected_build_task: 0,
         }
@@ -178,15 +184,31 @@ impl TaskManager {
         self.selected_run_task = 0;
         self.selected_build_task = 0;
 
+        self.hint = None;
+        if super::subsystem::managed(project) {
+            self.hint = super::subsystem::detect(project, &mut self.tasks);
+            self.normalize_selection();
+            return;
+        }
         match project.project_type {
             ProjectType::Cargo => self.detect_cargo_tasks(project, config),
             ProjectType::RustFolder => self.detect_rust_folder_tasks(project, config),
-            ProjectType::CMake | ProjectType::Make => {}
+            ProjectType::CMake => self.detect_cmake_tasks(project, config),
+            ProjectType::Make => self.detect_make_tasks(project, config),
             ProjectType::NodeJS => self.detect_nodejs_tasks(project, config),
             ProjectType::Python => {}
             ProjectType::Generic => self.detect_generic_tasks(project, config),
         }
 
+        if self.tasks.is_empty()
+            && matches!(
+                project.project_type,
+                ProjectType::CMake | ProjectType::Make | ProjectType::NodeJS | ProjectType::Cargo
+            )
+        {
+            self.hint =
+                Some("Configure native tools or open a project under /System/var/lxe/rootfs.");
+        }
         self.normalize_selection();
     }
 
@@ -524,41 +546,26 @@ impl TaskManager {
 
     fn detect_cmake_tasks(&mut self, project: &Project, config: &Config) {
         let root = &project.root;
-        let make = find_tool_path("make", config);
-
-        // cmake configure
         let cmake = find_tool_path("cmake", config);
-        if !cmake.is_empty() {
-            let mut configure = Task::new(
+        if cmake.is_empty() {
+            return;
+        }
+        if !crate::util::path::exists(&format!("{root}/build/CMakeCache.txt")) {
+            self.tasks.push(Task::new(
                 "Configure",
                 TaskCategory::Build,
                 &cmake,
-                ".. -G Ninja",
+                "-S . -B build",
                 root,
-            );
-            configure.display_label = String::from("cmake .. -G Ninja");
-            configure.working_dir = format!("{}/build", root);
-            self.tasks.push(configure);
+            ));
         }
-
-        // ninja/make build
-        let ninja = find_first_tool_path(&["cninja", "ninja"], config);
-        if !ninja.is_empty() {
-            let mut build = Task::new("Build", TaskCategory::Build, &ninja, "", root);
-            build.display_label = String::from(command_basename(&ninja));
-            build.working_dir = format!("{}/build", root);
-            self.tasks.push(build);
-
-            let mut clean = Task::new("Clean", TaskCategory::Clean, &ninja, "-t clean", root);
-            clean.display_label = format!("{} -t clean", command_basename(&ninja));
-            clean.working_dir = format!("{}/build", root);
-            self.tasks.push(clean);
-        } else if !make.is_empty() {
-            let mut build = Task::new("Build", TaskCategory::Build, &make, "", root);
-            build.display_label = String::from("make");
-            build.working_dir = format!("{}/build", root);
-            self.tasks.push(build);
-        }
+        self.tasks.push(Task::new(
+            "Build",
+            TaskCategory::Build,
+            &cmake,
+            "--build build",
+            root,
+        ));
     }
 
     // ── Makefile tasks ─────────────────────────────────────────
