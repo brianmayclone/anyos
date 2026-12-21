@@ -101,8 +101,12 @@ budget for retained streams allows inspection of much larger packages.
 For example, the [Age of Empires III trial](https://github.com/brianmayclone/anyos/issues/1989)
 preview found 306 files, 25 custom actions and 88 execution steps in a
 439,024,128-byte MSI. In an anyOS VM, `/verify` checked 653,125,467 expanded
-bytes and all 294 available file hashes. Installation still needs
-[streaming support](https://github.com/brianmayclone/anyos/issues/1994).
+bytes and all 294 available file hashes. The host transaction test stages
+the same cabinet in a private scratch file, writes the 306 ranges to an
+isolated directory using neutral filenames, verifies them and removes them.
+It runs no MSI actions. The [installer worker](https://github.com/brianmayclone/anyos/issues/1994)
+still needs to connect the large input, action plan and package cache to
+the staged transaction.
 
 The PE32 Windows Installer API can install the trial’s original
 `ISScript11.Msi`. The test confirmed product registration after a cold

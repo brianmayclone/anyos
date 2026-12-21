@@ -383,6 +383,25 @@ fn stage_payload_to_private_scratch() {
         spool.read_exact(&mut actual).unwrap();
         assert!(actual == std::fs::read(reference).unwrap());
     }
+    // Exercise file publication only, never run package actions or derive
+    // installation paths from untrusted cabinet member names.
+    use msi::transaction::{apply_inputs, Input, Mode};
+    use std::cell::RefCell;
+    let spool = RefCell::new(spool);
+    let load = |at: usize, buf: &mut [u8]| {
+        let mut f = spool.borrow_mut();
+        f.seek(SeekFrom::Start(at as u64)).is_ok() && f.read_exact(buf).is_ok()
+    };
+    let names: Vec<_> = (0..payload.files.len()).map(|i| format!("file-{i}")).collect();
+    let files: Vec<_> = names.iter().zip(payload.files.values().map(|r| Input::Staged {
+        at: r.start, len: r.len(), read_at: &load,
+    })).collect();
+    let root = std::env::temp_dir().join(format!("wxe-tx-{}", std::process::id()));
+    let run = |mode| apply_inputs(root.to_str().unwrap(), None, &files, &[], mode, |_| true, || true);
+    run(Mode::Install).unwrap();
+    run(Mode::Verify).unwrap();
+    run(Mode::Remove).unwrap();
+    assert!(!root.exists());
     assert!(msi::stream::stage(size, &mut read, offset - 1, |_| panic!("over budget")).is_none());
     let mut written = 0;
     assert!(msi::stream::stage(size, read, offset, |bytes| {
@@ -390,4 +409,45 @@ fn stage_payload_to_private_scratch() {
         (written < offset).then_some(())
     }).is_none());
     assert_eq!(written, offset);
+}
+
+#[test]
+fn staged_transaction_rollback() {
+    use msi::transaction::{apply_inputs, Input, Mode, CHANGED, IO};
+    use std::cell::Cell;
+    let root = std::env::temp_dir().join(format!("wxe-rollback-{}", std::process::id()));
+    let first = String::from("a.txt");
+    let second = String::from("sub/b.bin");
+    let fail = Cell::new(true);
+    let load = |at: usize, buf: &mut [u8]| {
+        assert!(buf.len() <= 32768);
+        if fail.get() && at >= 32768 {
+            return false;
+        }
+        buf.fill((at >> 15) as u8);
+        true
+    };
+    let files = [
+        (&first, Input::Memory(b"one")),
+        (&second, Input::Staged { at: 5, len: 65537, read_at: &load }),
+    ];
+    let run = |mode, ok| {
+        apply_inputs(root.to_str().unwrap(), None, &files, &[], mode, |_| true, || ok)
+    };
+    assert_eq!(run(Mode::Install, true), Err(IO));
+    assert!(!root.exists());
+    fail.set(false);
+    assert_eq!(run(Mode::Install, false), Err(IO));
+    assert!(!root.exists());
+    run(Mode::Install, true).unwrap();
+    assert_eq!(run(Mode::Remove, false), Err(IO));
+    run(Mode::Verify, true).unwrap();
+    let path = root.join(&second);
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert_eq!((bytes[0], bytes[32768], bytes[65536]), (0, 1, 2));
+    bytes[65536] = 3;
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(run(Mode::Remove, true), Err(CHANGED));
+    assert!(root.join(&first).is_file() && path.exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

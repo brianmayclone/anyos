@@ -3,7 +3,7 @@
 use alloc::{format, vec, vec::Vec};
 use anyos_std::fs;
 
-pub(super) const IO: &str =
+pub(crate) const IO: &str =
     "WXE could not update the application folder. Check access and disk space.";
 pub(crate) const UNSUPPORTED:&str="WXE cannot install this MSI yet. This package is invalid or requires unsupported Windows Installer features.";
 pub(crate) const CHANGED: &str =
@@ -94,7 +94,7 @@ pub(crate) fn transaction_at(
     apply_at(dir, cache, files, explicit, mode, progress, publish)
 }
 
-enum Mode {
+pub(crate) enum Mode {
     Install,
     Remove,
     Verify,
@@ -137,6 +137,111 @@ fn apply_at(
     files: &[(alloc::string::String, Vec<u8>)],
     explicit: &[alloc::string::String],
     mode: Mode,
+    progress: impl FnMut(usize) -> bool,
+    publish: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    let inputs: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name, Input::Memory(bytes)))
+        .collect();
+    apply_inputs(dir, cache, &inputs, explicit, mode, progress, publish)
+}
+
+/// A staged range is relative to an immutable, private scratch stream.
+/// Only in-memory images can replace generated runtime DLLs.
+#[derive(Clone, Copy)]
+pub(crate) enum Input<'a> {
+    Memory(&'a [u8]),
+    Staged {
+        at: usize,
+        len: usize,
+        read_at: &'a dyn Fn(usize, &mut [u8]) -> bool,
+    },
+}
+
+impl Input<'_> {
+    fn transfer(self, fd: u32, compare: bool) -> bool {
+        let Self::Staged { at, len, read_at } = self else {
+            return false;
+        };
+        if at.checked_add(len).is_none() {
+            return false;
+        }
+        let mut chunk = vec![0; len.min(32768)];
+        let mut actual = if compare {
+            vec![0; chunk.len()]
+        } else {
+            Vec::new()
+        };
+        let mut done = 0;
+        while done < len {
+            let count = chunk.len().min(len - done);
+            if !read_at(at + done, &mut chunk[..count]) {
+                return false;
+            }
+            let mut off = 0;
+            while off < count {
+                let n = if compare {
+                    fs::read(fd, &mut actual[off..count])
+                } else {
+                    fs::write(fd, &chunk[off..count])
+                } as usize;
+                if n == 0 || n > count - off {
+                    return false;
+                }
+                off += n;
+            }
+            if compare && actual[..count] != chunk[..count] {
+                return false;
+            }
+            done += count;
+        }
+        true
+    }
+
+    fn matches(self, path: &str) -> bool {
+        match self {
+            Self::Memory(bytes) => read(path, bytes.len()).as_deref() == Some(bytes),
+            Self::Staged { len, .. } => {
+                if check(path, 0) != Some(len) {
+                    return false;
+                }
+                let fd = fs::open(path, 0);
+                if fd == u32::MAX {
+                    return false;
+                }
+                let ok = self.transfer(fd, true);
+                fs::close(fd) == 0 && ok
+            }
+        }
+    }
+
+    fn create(self, path: &str) -> bool {
+        if let Self::Memory(bytes) = self {
+            return write(path, bytes);
+        }
+        if fs::lstat(path, &mut [0; 7]) == 0 {
+            return false;
+        }
+        let fd = fs::open(path, fs::O_CREATE | fs::O_WRITE);
+        if fd == u32::MAX {
+            return false;
+        }
+        let ok = self.transfer(fd, false);
+        if fs::close(fd) == 0 && ok && self.matches(path) {
+            return true;
+        }
+        fs::unlink(path);
+        false
+    }
+}
+
+pub(crate) fn apply_inputs(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(&alloc::string::String, Input<'_>)],
+    explicit: &[alloc::string::String],
+    mode: Mode,
     mut progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
@@ -153,7 +258,7 @@ fn apply_at(
     folders.insert(alloc::string::String::from(dir), 0usize);
     for (name, directory) in files
         .iter()
-        .map(|(name, _)| (name, false))
+        .map(|(name, _)| (*name, false))
         .chain(owner_name.iter().map(|name| (name, false)))
         .chain(explicit.iter().map(|name| (name, true)))
     {
@@ -185,10 +290,7 @@ fn apply_at(
     }
     let mut changed_dirs = Vec::new();
     let mut ownership = vec![1u8; folders.len()];
-    let mut files: Vec<_> = files
-        .iter()
-        .map(|(name, data)| (name, data.as_slice()))
-        .collect();
+    let mut files = files.to_vec();
     let mut defaults = BTreeMap::new();
     if let (Some(cache), Some(owner)) = (cache, owner_name.as_ref()) {
         let private = format!("{dir}/{cache}");
@@ -221,11 +323,12 @@ fn apply_at(
             ownership = saved;
         }
         for &(name, data) in &files {
+            let Input::Memory(data) = data else { continue };
             if let Some(default) = crate::rootfs::redistributable_fallback(name, data) {
                 defaults.insert(name.as_str(), default);
             }
         }
-        files.push((owner, ownership.as_slice()));
+        files.push((owner, Input::Memory(&ownership)));
     }
     if existing {
         for (path, count) in &folders {
@@ -236,7 +339,7 @@ fn apply_at(
             }
         }
         for &(name, data) in &files {
-            if read(&format!("{dir}/{name}"), data.len()).as_deref() != Some(data) {
+            if !data.matches(&format!("{dir}/{name}")) {
                 return Err(CHANGED);
             }
         }
@@ -280,17 +383,18 @@ fn apply_at(
                 return Err(CANCEL);
             }
             let path = format!("{dir}/{name}");
-            let ok = if let Some(builtin) = defaults.get(name.as_str()) {
-                if remove {
-                    replace(&path, data, builtin)
+            let ok =
+                if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), data) {
+                    if remove {
+                        replace(&path, data, builtin)
+                    } else {
+                        replace(&path, builtin, data)
+                    }
+                } else if remove {
+                    fs::unlink(&path) == 0
                 } else {
-                    replace(&path, builtin, data)
-                }
-            } else if remove {
-                fs::unlink(&path) == 0
-            } else {
-                write(&path, data)
-            };
+                    data.create(&path)
+                };
             if !ok {
                 return Err(IO);
             }
@@ -325,17 +429,18 @@ fn apply_at(
     }
     for (name, data) in files[..done].iter().rev() {
         let path = format!("{dir}/{name}");
-        restored &= if let Some(builtin) = defaults.get(name.as_str()) {
-            if remove {
-                replace(&path, builtin, data)
+        restored &=
+            if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), *data) {
+                if remove {
+                    replace(&path, builtin, data)
+                } else {
+                    replace(&path, data, builtin)
+                }
+            } else if remove {
+                data.create(&path)
             } else {
-                replace(&path, data, builtin)
-            }
-        } else if remove {
-            write(&path, data)
-        } else {
-            fs::unlink(&path) == 0
-        };
+                fs::unlink(&path) == 0
+            };
     }
     if !remove {
         for path in changed_dirs.iter().rev() {
