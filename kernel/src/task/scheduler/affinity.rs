@@ -12,6 +12,12 @@ pub(super) fn publish(cpu: usize, mask: u64) {
     HANDOFF[cpu].store(mask & (1 << cpu) == 0, Ordering::Release);
 }
 
+/// Request a load check at the next completed syscall or userspace IRQ.
+/// The scheduler revalidates the running thread, mask and queues there.
+pub(super) fn request_balance(cpu: usize) {
+    HANDOFF[cpu].store(true, Ordering::Release);
+}
+
 #[inline]
 pub(crate) fn user_boundary() {
     while HANDOFF[get_cpu_id()].load(Ordering::Acquire) {

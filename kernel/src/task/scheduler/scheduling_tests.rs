@@ -341,3 +341,35 @@ pub(crate) fn explicit_peer_yield(ctx: &mut TestContext) {
         );
     }
 }
+
+pub(crate) fn busy_user_handoff(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    if sched.num_cpus() < 2 {
+        return;
+    }
+    let pd = crate::memory::address::PhysAddr::new(0x41000);
+    let mut thread = kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+    thread.page_directory = Some(pd);
+    thread.priority = 101;
+    thread.cpu_mask = 3;
+    thread.cpu_ticks = 20;
+    let running = insert(&mut sched, thread);
+    let mut peer = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+    peer.priority = 100;
+    peer.page_directory = Some(pd);
+    let waiting = insert(&mut sched, peer);
+    ctx.expect_true(sched.user_handoff_target(0, running).is_none(), "transient wake stays local");
+    sched.threads[waiting].cpu_ticks = 3;
+    ctx.expect_true(sched.user_handoff_target(0, running) == Some(1), "busy user can leave a sibling the CPU");
+    ctx.expect_true(sched.pick_from_queue(0, 1).is_none(), "queued continuation cannot move");
+    sched.threads[running].cpu_mask = 1;
+    ctx.expect_true(sched.user_handoff_target(0, running).is_none(), "single-CPU mask is binding");
+    sched.threads[running].cpu_mask = 3;
+    sched.threads[waiting].page_directory = None;
+    ctx.expect_true(sched.user_handoff_target(0, running).is_none(), "unrelated task cannot trigger a handoff");
+    sched.threads[waiting].page_directory = Some(pd);
+    insert(&mut sched, kunit_make_pinned_user_thread(ThreadState::Running, 1, 1));
+    ctx.expect_true(sched.user_handoff_target(0, running).is_none(), "busy target is ineligible");
+    sched.threads[running].cpu_mask = 2;
+    ctx.expect_true(sched.user_handoff_target(0, running) == Some(1), "mandatory migration takes precedence");
+}

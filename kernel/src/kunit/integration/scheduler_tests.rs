@@ -133,6 +133,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::resume_during_switch,
         },
         TestCase {
+            name: "busy_user_handoff",
+            run: scheduler::scheduling_tests::busy_user_handoff,
+        },
+        TestCase {
             name: "steal_past_pinned",
             run: scheduler::scheduling_tests::steal_past_pinned,
         },

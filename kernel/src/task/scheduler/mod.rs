@@ -1562,6 +1562,35 @@ impl Scheduler {
         }
     }
 
+    /// Interrupted kernel stacks stay pinned. Only the current thread at
+    /// the completed user boundary can move to make room for a busy peer.
+    fn user_handoff_target(&self, cpu: usize, idx: usize) -> Option<usize> {
+        let t = &self.threads[idx];
+        if !t.is_user || t.state != ThreadState::Running {
+            return None;
+        }
+        if t.cpu_mask & (1 << cpu) == 0 {
+            return Some(self.allowed_cpu(t.cpu_mask, cpu));
+        }
+        if !(98..=102).contains(&t.priority) || t.cpu_mask.is_power_of_two()
+            || t.cpu_ticks.wrapping_sub(t.wake_cpu_ticks) < 8
+        {
+            return None;
+        }
+        // Ignore transient wakeups and unrelated desktop services. A
+        // sleeping sibling whose continuation has just become runnable
+        // should have a chance to block again before we move its peer.
+        let pd = t.page_directory?;
+        self.per_cpu[cpu].run_queue.find_candidate(|tid| {
+            let other = &self.threads[self.find_idx(tid)?];
+            (other.state == ThreadState::Ready && other.is_user
+                && other.page_directory == Some(pd)
+                && other.cpu_ticks.wrapping_sub(other.wake_cpu_ticks) >= 2).then_some(())
+        })?;
+        let dest = self.allowed_cpu(t.cpu_mask, cpu);
+        (dest != cpu && self.effective_cpu_load(dest) == 0).then_some(dest)
+    }
+
     /// Pick a queue for a preempted thread.  If this CPU already has other
     /// ready work, moving the outgoing thread to a genuinely lighter CPU keeps
     /// all cores busy instead of round-robining several hot threads locally.
@@ -3158,10 +3187,8 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         let mut selecting = outgoing_idx;
         if source == ScheduleSource::Affinity {
             if let Some(idx) = outgoing_idx {
-                let t = &sched.threads[idx];
-                if t.is_user && t.state == ThreadState::Running && t.cpu_mask & (1 << cpu_id) == 0 {
+                if let Some(dest) = sched.user_handoff_target(cpu_id, idx) {
                     selecting = None;
-                    let dest = sched.allowed_cpu(t.cpu_mask, cpu_id);
                     let t = &mut sched.threads[idx];
                     t.last_cpu = dest;
                     t.affinity_cpu = dest;
@@ -3381,6 +3408,15 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         });
         if switch_info.is_some() || source == ScheduleSource::Affinity {
             affinity::publish(cpu_id, sched.current_idx(cpu_id).map_or(u64::MAX, |i| sched.threads[i].cpu_mask));
+        }
+        // At most one balance check per 32 timer ticks per CPU. Never
+        // migrate an in-progress kernel continuation on a timer tick.
+        #[cfg(target_arch = "x86_64")]
+        if from_timer && PER_CPU_TOTAL[cpu_id].load(Ordering::Relaxed) % 32 == 0
+            && !sched.per_cpu[cpu_id].run_queue.is_empty()
+            && sched.current_idx(cpu_id).and_then(|i| sched.user_handoff_target(cpu_id, i)).is_some()
+        {
+            affinity::request_balance(cpu_id);
         }
         #[cfg(target_arch = "x86_64")]
         if switch_info.is_some() {
