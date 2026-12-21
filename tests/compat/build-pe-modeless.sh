@@ -16,6 +16,7 @@ imports kernel32 GetModuleHandleA ExitProcess GetProcessHeap HeapAlloc HeapFree 
 imports user32 GetDlgCtrlID SetDlgItemTextW GetDlgItemTextW DialogBoxParamW DialogBoxIndirectParamW EndDialog PostMessageW IsWindowEnabled CreateDialogIndirectParamW CreateDialogParamW GetDlgItem GetWindowLongPtrW \
     SetWindowLongPtrW DestroyWindow SendMessageW GetWindowRect MapWindowPoints GetKeyState GetKeyboardState \
     SendDlgItemMessageW CheckDlgButton IsDlgButtonChecked ChangeWindowMessageFilterEx \
+    CreateDialogParamA DialogBoxParamA GetDlgItemTextA SetDlgItemTextA SendDlgItemMessageA MapDialogRect \
     SetParent GetParent GetAncestor IsChild IsIconic IsZoomed GetAutoRotationState \
     GetSystemMenu IsMenu GetMenuItemCount GetMenuItemID EnableMenuItem DeleteMenu
 imports comctl32 SetWindowSubclass GetWindowSubclass RemoveWindowSubclass DefSubclassProc

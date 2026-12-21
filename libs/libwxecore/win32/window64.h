@@ -28,7 +28,7 @@ typedef struct {
     u32 caption, caption_press;
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
-    int modal_state;
+    int modal_state, dialog_unit;
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;

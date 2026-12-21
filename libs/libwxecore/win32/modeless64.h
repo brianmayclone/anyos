@@ -54,7 +54,8 @@ static u16 dialog_atom(void) {
 }
 
 static int dialog_pixel(int value, int unit) {
-    return (value * unit + (value < 0 ? -4 : 4)) / 8;
+    int64_t scaled = ((int64_t)value * unit + (value < 0 ? -4 : 4)) / 8;
+    return scaled < INT32_MIN || scaled > INT32_MAX ? -1 : (int)scaled;
 }
 static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent,
                                  WindowProc64 proc, uintptr_t param, int modal) {
@@ -105,12 +106,13 @@ static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent
             SetWindowLongPtrW(h, 24, 0x534b0000u | (i->id & 0xffff));
     }
     free(t);
-    if (modal) {
-        enter();
-        Window64 *b = binding(h);
-        if (b) b->modal_state = 1;
-        leave();
+    enter();
+    Window64 *b = binding(h);
+    if (b) {
+        b->dialog_unit = unit;
+        b->modal_state = modal;
     }
+    leave();
     SetWindowLongPtrW(h, 8, (uintptr_t)proc);
     if (SendMessageW(h, 0x110, focus, param) && focus && IsWindow(focus))
         SetFocus(focus);
@@ -245,4 +247,56 @@ u32 WIN(GetDlgItemTextW, 16) GetDlgItemTextW(uintptr_t dialog, int id, u16 *out,
     if (!out || capacity <= 0) return fail(87);
     uintptr_t child = GetDlgItem(dialog, id);
     return child ? (u32)SendMessageW(child, 0x0d, (u32)capacity, (uintptr_t)out) : 0;
+}
+
+// Resource IDs are passed in the low word. Both A and W resources carry
+// UTF-16 templates, so only a string resource name needs conversion.
+DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+static const u16 *dialog_key(const char *key, u16 *name) {
+    if ((uintptr_t)key <= 0xffff)
+        return (const u16 *)key;
+    return MultiByteToWideChar(0, 0, key, -1, name, 256) ? name : NULL;
+}
+
+uintptr_t WIN(CreateDialogParamA, 20)
+CreateDialogParamA(uintptr_t instance, const char *key, uintptr_t parent, WindowProc64 proc, uintptr_t param) {
+    u16 name[256];
+    const u16 *wide = dialog_key(key, name);
+    if (key && !wide) return 0;
+    return CreateDialogParamW(instance, wide, parent, proc, param);
+}
+
+uintptr_t WIN(DialogBoxParamA, 20)
+DialogBoxParamA(uintptr_t instance, const char *key, uintptr_t parent, WindowProc64 proc, uintptr_t param) {
+    u16 name[256];
+    const u16 *wide = dialog_key(key, name);
+    if (key && !wide) return UINTPTR_MAX;
+    return DialogBoxParamW(instance, wide, parent, proc, param);
+}
+
+uintptr_t WIN(SendDlgItemMessageA, 20)
+SendDlgItemMessageA(uintptr_t dialog, int id, u32 message, uintptr_t w, uintptr_t l) {
+    uintptr_t child = GetDlgItem(dialog, id);
+    return child ? SendMessageA(child, message, w, l) : 0;
+}
+
+int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(uintptr_t dialog, int id, const char *text) {
+    return SendDlgItemMessageA(dialog, id, 0x0c, 0, (uintptr_t)text) != 0;
+}
+
+u32 WIN(GetDlgItemTextA, 16) GetDlgItemTextA(uintptr_t dialog, int id, char *out, int capacity) {
+    if (!out || capacity <= 0) return fail(87);
+    return (u32)SendDlgItemMessageA(dialog, id, 0x0d, (u32)capacity, (uintptr_t)out);
+}
+
+int WIN(MapDialogRect, 8) MapDialogRect(uintptr_t dialog, int *rect) {
+    if (!rect) return fail(87);
+    enter();
+    Window64 *b = binding(dialog);
+    int unit = b ? b->dialog_unit : 0;
+    leave();
+    if (!unit) return fail(1400);
+    for (unsigned i = 0; i < 4; ++i)
+        rect[i] = dialog_pixel(rect[i], unit);
+    return 1;
 }

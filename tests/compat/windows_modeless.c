@@ -11,6 +11,12 @@ API H GetModuleHandleA(const char *);
 API __declspec(noreturn) void ExitProcess(U);
 API H CreateDialogIndirectParamW(H, const void *, H, Proc, H);
 API H CreateDialogParamW(H, H, H, Proc, H);
+API H CreateDialogParamA(H, H, H, Proc, H);
+API H DialogBoxParamA(H, H, H, Proc, H);
+API U GetDlgItemTextA(H, int, char *, int);
+API int SetDlgItemTextA(H, int, const char *);
+API H SendDlgItemMessageA(H, int, U, H, H);
+API int MapDialogRect(H, int *);
 API H GetDlgItem(H, int);
 API int GetDlgCtrlID(H);
 API H SendDlgItemMessageW(H, int, U, H, H);
@@ -122,6 +128,11 @@ static H modal_proc(H h, U msg, H w, H l) {
             if (!SetDlgItemTextW(h, 10, L"Test!") || GetDlgItemTextW(h, 10, text, 5) != 4 ||
                 text[0] != 'T' || text[3] != 't' || text[4] || SetDlgItemTextW(h, 999, L"bad"))
                 ExitProcess(34);
+            char label[5];
+            if (!SetDlgItemTextA(h, 10, "Hello") || GetDlgItemTextA(h, 10, label, 5) != 4 ||
+                label[0] != 'H' || label[3] != 'l' || label[4] ||
+                SendDlgItemMessageA(h, 10, 0x0e, 0, 0) != 5)
+                ExitProcess(36);
         }
         if (l == 77) {
             int rect[4];
@@ -191,9 +202,16 @@ void mainCRTStartup(void) {
         DialogBoxParamW(module, 99, first, modal_proc, 0) != UINTPTR_MAX || !IsWindowEnabled(first))
         ExitProcess(33);
     H menu = check_helpers(first);
-    H second = CreateDialogParamW(module, 77, first, callback, 0x600000123ull);
+    if (DialogBoxParamA(module, 77, first, modal_proc, 77) != 77 ||
+        DialogBoxParamA(module, (H)"absent", first, modal_proc, 77) != UINTPTR_MAX)
+        ExitProcess(37);
+    H second = CreateDialogParamA(module, 77, first, callback, 0x600000123ull);
     if (!second || first == second || count != 2)
         ExitProcess(2);
+    int units[4] = {-4, -8, 4, 8};
+    if (!MapDialogRect(second, units) || units[0] != -units[2] || units[1] != -units[3] ||
+        units[2] < 1 || units[3] < 1 || MapDialogRect(0, units) || MapDialogRect(second, 0))
+        ExitProcess(38);
     H style = GetWindowLongPtrW(second, -16);
     if (SetParent(second, first) != 1 || GetParent(second) != first ||
         GetAncestor(second, 1) != first || GetAncestor(second, 2) != first ||
