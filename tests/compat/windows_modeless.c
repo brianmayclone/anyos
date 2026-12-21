@@ -21,6 +21,8 @@ static H custom_dialog(H h, U msg, H w, H l) {
 API void *HeapAlloc(H, U, H);
 API int HeapFree(H, U, void *);
 API H GetModuleHandleA(const char *);
+API H LoadLibraryA(const char *);
+API H GetProcAddress(H, const char *);
 API __declspec(noreturn) void ExitProcess(U);
 API H CreateDialogIndirectParamW(H, const void *, H, Proc, H);
 API H CreateDialogParamW(H, H, H, Proc, H);
@@ -161,6 +163,14 @@ static H modal_proc(H h, U msg, H w, H l) {
 }
 
 void mainCRTStartup(void) {
+    H cc = LoadLibraryA("comctl32.dll");
+    static const char *names[] = {"InitCommonControls", "SetWindowSubclass",
+                                  "GetWindowSubclass", "RemoveWindowSubclass", "DefSubclassProc"};
+    for (H i = 0; i < 5; i++) {
+        H proc = GetProcAddress(cc, names[i]);
+        if (!proc || proc != GetProcAddress(cc, (const char *)(i ? 409 + i : 17)))
+            ExitProcess(41 + i);
+    }
     U rotation = 0;
     if (GetAutoRotationState(0) || !GetAutoRotationState(&rotation) || rotation != 0x30)
         ExitProcess(25);

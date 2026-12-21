@@ -34,6 +34,11 @@ The results below distinguish the two paths.
   panels accessible. [Edit notifications](https://github.com/brianmayclone/anyos/issues/1955)
   fixed a subsequent loss of text when changing panels. The protocol
   dropdown now displays a selection.
+- **Notepad++** initially called unresolved common-control ordinals 410
+  and 411 during startup. The ordinal and named subclass APIs now agree.
+  Saving and reopening two lines still passed with all 15 bytes verified.
+  [The missing menu and toolbar](https://github.com/brianmayclone/anyos/issues/1957)
+  are still visible issues.
 - **VLC** first jumped to a null address while initializing its threading
   library. After correcting the Win64 address-wait exports, it passed that
   stage. The next fault is in the C runtime before the player window opens.

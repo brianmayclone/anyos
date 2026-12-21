@@ -1137,13 +1137,18 @@ fn build_export_section(
             } - 1;
         }
     } else if dll_name.eq_ignore_ascii_case("comctl32.dll") {
-        let (name, slot) = ("LoadIconWithScaleDown", 380);
-        if let Some(idx) = exports.iter().position(|e| e.name == name) {
-            if n > slot {
-                slots.swap(idx, slot);
-            } else {
-                slots[idx] = slot;
-            }
+        // Applications can import common controls by ordinal, including the
+        // subclass helpers. Keep those stable when the named exports change.
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "InitCommonControls" => 17,
+                "LoadIconWithScaleDown" => 381,
+                "SetWindowSubclass" => 410,
+                "GetWindowSubclass" => 411,
+                "RemoveWindowSubclass" => 412,
+                "DefSubclassProc" => 413,
+                _ => 4096 + idx,
+            } - 1;
         }
     }
     let functions = slots.iter().max().map_or(0, |slot| *slot + 1);
