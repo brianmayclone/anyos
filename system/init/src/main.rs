@@ -20,6 +20,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 anyos_std::entry!(main);
 
 mod assets;
+mod retire_asl;
 
 const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "profile/power",
@@ -266,7 +267,11 @@ fn apply_swap_config() {
 // ── Worker thread ───────────────────────────────────────────────────────────
 
 fn worker_entry() {
-    recover_pending_upgrade_if_needed();
+    let recovering = libinstall::has_pending_upgrade("/");
+    if recovering {
+        recover_pending_upgrade();
+    }
+    retire_asl::migrate(recovering);
 
     if wait_for_confd_ready() {
         apply_power_config();
@@ -305,11 +310,7 @@ fn worker_entry() {
     WORKER_DONE.store(true, Ordering::Release);
 }
 
-fn recover_pending_upgrade_if_needed() {
-    if !libinstall::has_pending_upgrade("/") {
-        return;
-    }
-
+fn recover_pending_upgrade() {
     set_status("Recovering interrupted upgrade...");
     PROGRESS.store(2, Ordering::Release);
     println!("init: detected interrupted system upgrade, starting recovery");

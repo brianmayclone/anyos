@@ -573,7 +573,7 @@ pub fn sys_munmap_u64(addr: u64, size: u64) -> u64 {
 ///
 /// This is intentionally separate from `sys_mmap`: many existing syscalls still
 /// take user pointers as `u32`, so the general allocator must keep returning
-/// low addresses. Large native-only buffers, such as ASL guest RAM, can use this
+/// low addresses. Large native-only buffers, such as AVM guest RAM, can use this
 /// high-VA path and pass the resulting pointer to 64-bit-aware syscalls.
 pub fn sys_mmap64(size: u64) -> u64 {
     sys_mmap_impl(size, true, 0)

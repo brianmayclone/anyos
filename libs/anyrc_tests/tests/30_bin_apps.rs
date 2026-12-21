@@ -106,7 +106,6 @@ ccargo_crate_tests! {
     bin_anyrc, "bin/anyrc";
     bin_apkg, "bin/apkg";
     bin_arp, "bin/arp";
-    bin_aslctl, "bin/aslctl";
     bin_awk, "bin/awk";
     bin_banner, "bin/banner";
     bin_base64, "bin/base64";

@@ -9,7 +9,7 @@ if [[ ${GITHUB_REF_TYPE:-} == tag && ${GITHUB_REF_NAME:-} != "v$version" ]]; the
     exit 1
 fi
 mkdir -p build/ci-tests dist
-for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update}.rs \
+for file in tests/{compositor_pixels,title_actions,anyui_controls,anyui_modal,anyui_damage,graphics/render_alpha,avm_manager,desktop_components,desktop_files,system_update,init_retire_asl}.rs \
             tests/{run_queue,cascade_exit,thread_cleanup,event_bus,named_pipes,anyui_queue,compositor_damage,display_transfer,sysinfo,network/ethernet_dma}.rs tests/network/tcp_stream.rs \
             tests/compat/{exfat_timestamps,linux_maps,store,xz_stream,virpipe,x11_protocol,linux_glx_transform,windows_codepage,windows_filename,windows_pe,windows_relocations}.rs \
             drivers/storage/ide/prd.rs tests/drivers/{notebook,intel_wlan,pci_missing}.rs tests/intel_vtd.rs tests/graphics/{amd,gpu_boot,amd_vcn,nvidia_gsp,video_queues}.rs \
@@ -33,7 +33,7 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features h
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt
 build/ci-tests/windows_crt
-cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p asld --lib
+cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 # Keep public media minimal until the matching source bundle is published.
 cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"

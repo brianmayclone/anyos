@@ -7,6 +7,11 @@ from pathlib import Path
 import re
 
 
+# Packaging may be run independently against an older staging directory.
+RETIRED_BUNDLES = {"ASL Manager.app", "ASL Console.app"}
+RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslobsd"}
+
+
 def package(root, kernel, dest, version):
     if not re.fullmatch(
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
@@ -16,6 +21,10 @@ def package(root, kernel, dest, version):
     for tree in ("Applications", "Libraries", "System"):
         for path in (root / tree).rglob("*"):
             rel = path.relative_to(root)
+            if tree == "Applications" and rel.parts[1] in RETIRED_BUNDLES:
+                continue
+            if rel.parent == Path("System/bin") and rel.name in RETIRED_PROGRAMS:
+                continue
             if (
                 path.is_symlink()
                 or not path.is_file()

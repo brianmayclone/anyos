@@ -1,0 +1,8 @@
+//! Foreground virtual machines for the anyOS AVM command.
+#![cfg_attr(not(target_os = "linux"), no_std)]
+extern crate alloc;
+
+mod boot;
+mod errors;
+pub mod vm;
+pub use errors::VmError;

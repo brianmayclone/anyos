@@ -1,6 +1,6 @@
 //! Optional shared-memory video link to the desktop application.
 use anyos_std::{ipc, sys, Vec};
-use asld::vm::VmInstance;
+use avm::vm::VmInstance;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const PIXELS: usize = 1920 * 1080;

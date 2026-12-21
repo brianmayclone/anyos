@@ -6,12 +6,6 @@ amid
 anyrc
 apkg
 arp
-aslconsoled
-aslctl
-asld
-aslfsd
-aslnetd
-aslobsd
 awk
 banner
 base64

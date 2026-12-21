@@ -7,7 +7,7 @@ anyos_std::entry!(main);
 
 mod display;
 mod profile;
-use asld::vm::MachineOptions;
+use avm::vm::MachineOptions;
 type Result<T> = core::result::Result<T, &'static str>;
 
 struct Machine {
@@ -229,13 +229,13 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
         ..opts
     };
     loop {
-        let mut inst = asld::vm::start_machine(machine).map_err(|e| {
+        let mut inst = avm::vm::start_machine(machine).map_err(|e| {
             println!("{}", e.message());
             "cannot initialize VM"
         })?;
         let result = drive(&mut inst, &mut screen);
         let reboot = inst.reset_requested();
-        asld::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
+        avm::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
         result?;
         if !reboot {
             return Ok(());
@@ -249,7 +249,7 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
     }
 }
 
-fn drive(inst: &mut asld::vm::VmInstance, screen: &mut Option<display::Display>) -> Result<()> {
+fn drive(inst: &mut avm::vm::VmInstance, screen: &mut Option<display::Display>) -> Result<()> {
     let mut parser = display::Input::default();
     anyos_std::fs::set_fd_nonblock(0, true);
     let mut bytes = [0; 128];
@@ -261,18 +261,17 @@ fn drive(inst: &mut asld::vm::VmInstance, screen: &mut Option<display::Display>)
         if let Some(display) = screen {
             display.update(inst);
         }
-        if let Some(event) = asld::vm::poll_runtime(inst).map_err(|e| {
+        if let Some(event) = avm::vm::poll_runtime(inst).map_err(|e| {
             println!("{}", e.message());
             "machine error"
         })? {
             println!("VM stopped {}", event.summary);
             return Err("unsupported device or CPU state");
         }
-        if let Some(output) = inst.console_bytes() {
-            if !output.is_empty() {
-                anyos_std::fs::write(1, output);
-                output.clear();
-            }
+        let output = inst.console_bytes();
+        if !output.is_empty() {
+            anyos_std::fs::write(1, output);
+            output.clear();
         }
         if inst.powered_off() || inst.reset_requested() {
             return Ok(());

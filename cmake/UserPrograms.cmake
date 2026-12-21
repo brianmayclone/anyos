@@ -1138,7 +1138,7 @@ add_rust_user_program(vmctl)
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   add_rust_user_program(avm)
 endif()
-add_rust_user_program(aslctl)
+
 add_rust_user_program(lxe)
 add_rust_user_program(lxelaunch)
 add_rust_user_program(lxegui)
@@ -1364,31 +1364,25 @@ add_rust_system_program(login)
 add_rust_system_program(permdialog)
 add_rust_system_program(notifyd)
 add_rust_user_program(amid)
-add_rust_user_program(asld)
-add_rust_user_program(aslconsoled)
-add_rust_user_program(aslfsd)
-add_rust_user_program(aslnetd)
-add_rust_user_program(aslobsd)
 
-# ASL PC boot firmware. Keep SeaBIOS in user space, mirroring KVM/WSL-style VMM
-# ownership: AVM provides virtualization primitives, asld provides firmware.
+# Standalone AVM boots PC guests with SeaBIOS in user space.
 if(NOT ANYOS_ARCH STREQUAL "arm64")
-  set(_ASL_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-stdvga.bin")
-  set(_ASL_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-stdvga.bin")
-  set(_ASL_SEABIOS_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/seabios.bin")
-  set(_ASL_SEABIOS_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/seabios.bin")
+  set(_AVM_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-stdvga.bin")
+  set(_AVM_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-stdvga.bin")
+  set(_AVM_SEABIOS_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/seabios.bin")
+  set(_AVM_SEABIOS_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/seabios.bin")
   add_custom_command(
-    OUTPUT ${_ASL_SEABIOS_SYSROOT} ${_ASL_VGA_SYSROOT}
+    OUTPUT ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${SYSROOT_DIR}/System/firmware/avm
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${_ASL_SEABIOS_SOURCE}
-      ${_ASL_SEABIOS_SYSROOT}
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_ASL_VGA_SOURCE} ${_ASL_VGA_SYSROOT}
-    DEPENDS ${_ASL_SEABIOS_SOURCE} ${_ASL_VGA_SOURCE}
-    COMMENT "Installing ASL SeaBIOS firmware to sysroot"
+      ${_AVM_SEABIOS_SOURCE}
+      ${_AVM_SEABIOS_SYSROOT}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_AVM_VGA_SOURCE} ${_AVM_VGA_SYSROOT}
+    DEPENDS ${_AVM_SEABIOS_SOURCE} ${_AVM_VGA_SOURCE}
+    COMMENT "Installing AVM SeaBIOS firmware to sysroot"
   )
-  add_custom_target(asl_seabios_firmware ALL DEPENDS ${_ASL_SEABIOS_SYSROOT} ${_ASL_VGA_SYSROOT})
-  list(APPEND SYSTEM_BINS ${_ASL_SEABIOS_SYSROOT} ${_ASL_VGA_SYSROOT})
+  add_custom_target(avm_seabios_firmware ALL DEPENDS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
+  list(APPEND SYSTEM_BINS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
 endif()
 add_rust_user_program(confd)
 add_rust_user_program(keyringd)
@@ -1464,8 +1458,8 @@ add_app(contacts    ${CMAKE_SOURCE_DIR}/apps/contacts      "Contacts")
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   add_app(vmmanager   ${CMAKE_SOURCE_DIR}/apps/vmmanager    "VM Manager")
   add_app(avmmanager  ${CMAKE_SOURCE_DIR}/apps/avmmanager   "AVM")
-  add_app(aslmanager  ${CMAKE_SOURCE_DIR}/apps/aslmanager   "ASL Manager")
-  add_app(aslconsole  ${CMAKE_SOURCE_DIR}/apps/aslconsole   "ASL Console")
+
+
 endif()
 add_app(anymail     ${CMAKE_SOURCE_DIR}/apps/anymail       "anyMail")
 add_app(anyzilla    ${CMAKE_SOURCE_DIR}/apps/anyzilla      "anyzilla")
@@ -1709,6 +1703,20 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_SOURCE_DIR}/sysroot
     ${SYSROOT_DIR}
+  # An incremental overlay copy does not remove previously shipped files.
+  COMMAND ${CMAKE_COMMAND} -E rm -rf
+    "${SYSROOT_DIR}/Applications/ASL Manager.app"
+    "${SYSROOT_DIR}/Applications/ASL Console.app"
+    ${SYSROOT_DIR}/System/etc/asl/toolchains
+    ${SYSROOT_DIR}/System/etc/svc/asld
+    ${SYSROOT_DIR}/System/bin/asld
+    ${SYSROOT_DIR}/System/bin/aslctl
+    ${SYSROOT_DIR}/System/bin/aslconsoled
+    ${SYSROOT_DIR}/System/bin/aslfsd
+    ${SYSROOT_DIR}/System/bin/aslnetd
+    ${SYSROOT_DIR}/System/bin/aslobsd
+    ${SYSROOT_DIR}/System/var/asl/firmware/seabios.bin
+    ${SYSROOT_DIR}/System/var/asl/firmware/vgabios-stdvga.bin
   COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/.stamp
   DEPENDS ${CMAKE_SOURCE_DIR}/sysroot ${PROFILE_ART}
           ${CMAKE_SOURCE_DIR}/sysroot/System/translations/de.json
@@ -1788,33 +1796,6 @@ endif()
 
 # WiFi credential storage directory
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/etc/wifi")
-
-# ── ASL toolchain profiles (ADR-0008) ──────────────────────────────────────
-# Per-language bootstrap scripts that run inside an ASL distro to install
-# C/C++, Rust, Node.js, or Java toolchains. Invoked from the host via
-# `aslctl run <distro> -- bash /path/to/<profile>.sh`. They are kept in
-# the host image so they ship with the OS and are versionsgleich with
-# the rest of ASL.
-file(MAKE_DIRECTORY "${SYSROOT_DIR}/System/etc/asl/toolchains")
-# Scripts are executable so `aslctl run <distro> -- bash <path>` is the
-# only operator gesture needed.
-file(GLOB _ASL_TOOLCHAIN_SCRIPTS
-     "${CMAKE_SOURCE_DIR}/defaults/System/etc/asl/toolchains/*.sh")
-foreach(_tc ${_ASL_TOOLCHAIN_SCRIPTS})
-  file(COPY "${_tc}"
-       DESTINATION "${SYSROOT_DIR}/System/etc/asl/toolchains"
-       FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
-                        GROUP_READ GROUP_EXECUTE
-                        WORLD_READ WORLD_EXECUTE)
-endforeach()
-# README ships next to the scripts but is plain documentation.
-if(EXISTS "${CMAKE_SOURCE_DIR}/defaults/System/etc/asl/toolchains/README.md")
-  file(COPY "${CMAKE_SOURCE_DIR}/defaults/System/etc/asl/toolchains/README.md"
-       DESTINATION "${SYSROOT_DIR}/System/etc/asl/toolchains"
-       FILE_PERMISSIONS OWNER_READ OWNER_WRITE
-                        GROUP_READ
-                        WORLD_READ)
-endif()
 
 # FTP public share directory with a test file for download verification.
 file(MAKE_DIRECTORY "${SYSROOT_DIR}/Users/Shared/ftp")

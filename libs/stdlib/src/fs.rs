@@ -196,9 +196,14 @@ pub fn stat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
 /// Writes [type:u32, size:u32, flags:u32, uid:u32, gid:u32, mode:u32, mtime:u32] to buf.
 /// flags: bit 0 = is_symlink
 pub fn lstat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
+    lstat_result(path, stat_buf).unwrap_or(u32::MAX)
+}
+
+/// Like lstat, but distinguishes a missing path from an I/O failure.
+pub fn lstat_result(path: &str, stat_buf: &mut [u32; 7]) -> error::Result<u32> {
     let mut path_buf = [0u8; 257];
     prepare_path(path, &mut path_buf);
-    sys_err(syscall2(
+    error::Error::from_syscall(syscall2(
         SYS_LSTAT,
         path_buf.as_ptr() as u64,
         stat_buf.as_mut_ptr() as u64,

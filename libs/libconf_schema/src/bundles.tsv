@@ -35,8 +35,6 @@ iconview	com.anyos.iconview	/Applications/Icon Browser.app	iconview_icons	ImageV
 store	com.anyos.store	/Applications/App Store.app	store_catalog	Sidebar,ProgressBar,Button	Store catalog navigation and installation progress
 vmmanager	com.anyos.vmmanager	/Applications/VM Manager.app	vmmanager_machines	SegmentedControl,Slider,Toggle,Toolbar	Virtual machine list selection and resource usage
 avmmanager	com.anyos.avm	/Applications/AVM.app	avmmanager_machines	SegmentedControl,ImageView,PlainButton	Virtualization views and resource usage
-aslmanager	com.anyos.aslmanager	/Applications/ASL Manager.app	aslmanager_services	ProgressBar,PlainButton	Subsystem switches and setup progress
-aslconsole	com.anyos.aslconsole	/Applications/ASL Console.app	aslconsole_sessions	Canvas,Toolbar	ASL session tabs and process I/O
 anyzilla	com.anyos.anyzilla	/Applications/anyzilla.app	anyzilla_transfers	DataGrid,ProgressBar	Transfer queue selections and progress
 amiconsole	com.anyos.amiconsole	/Applications/Management/AMI Console.app	amiconsole_sessions	TreeView,DataGrid,Toolbar	AMI console sessions and process I/O
 backuprestore	com.anyos.backuprestore	/Applications/Management/Backup & Restore.app	backuprestore_progress	Button	Backup and restore buttons

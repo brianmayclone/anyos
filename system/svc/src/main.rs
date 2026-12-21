@@ -19,11 +19,6 @@ const MAX_THREADS: usize = 256;
 const WATCH_POLL_MS: u32 = 100;
 
 const SERVICE_NAMES: &[&str] = &[
-    "asld",
-    "aslconsoled",
-    "aslfsd",
-    "aslnetd",
-    "aslobsd",
     "crond",
     "dnsd",
     "ftpd",
@@ -41,16 +36,6 @@ const SERVICE_NAMES: &[&str] = &[
 ];
 
 const SVC_DIRS: &[&str] = &[
-    "asld",
-    "asld/config",
-    "aslconsoled",
-    "aslconsoled/config",
-    "aslfsd",
-    "aslfsd/config",
-    "aslnetd",
-    "aslnetd/config",
-    "aslobsd",
-    "aslobsd/config",
     "crond",
     "crond/config",
     "dnsd",
@@ -82,47 +67,6 @@ const SVC_DIRS: &[&str] = &[
 ];
 
 const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
-    default_string("asld/config/exec", "/System/bin/asld"),
-    default_string("asld/config/args", ""),
-    default_bool("asld/config/enabled", true),
-    default_string("asld/config/depends", ""),
-    default_string(
-        "asld/config/wants",
-        "aslnetd,aslfsd,aslconsoled,aslobsd,logd",
-    ),
-    default_string(
-        "asld/config/after",
-        "aslnetd,aslfsd,aslconsoled,aslobsd,logd",
-    ),
-    default_int("asld/config/startup_timeout_ms", 5000),
-    default_string("aslconsoled/config/exec", "/System/bin/aslconsoled"),
-    default_string("aslconsoled/config/args", ""),
-    default_bool("aslconsoled/config/enabled", true),
-    default_string("aslconsoled/config/depends", ""),
-    default_string("aslconsoled/config/wants", "logd"),
-    default_string("aslconsoled/config/after", "logd"),
-    default_int("aslconsoled/config/startup_timeout_ms", 5000),
-    default_string("aslfsd/config/exec", "/System/bin/aslfsd"),
-    default_string("aslfsd/config/args", ""),
-    default_bool("aslfsd/config/enabled", true),
-    default_string("aslfsd/config/depends", ""),
-    default_string("aslfsd/config/wants", "logd"),
-    default_string("aslfsd/config/after", "logd"),
-    default_int("aslfsd/config/startup_timeout_ms", 5000),
-    default_string("aslnetd/config/exec", "/System/bin/aslnetd"),
-    default_string("aslnetd/config/args", ""),
-    default_bool("aslnetd/config/enabled", true),
-    default_string("aslnetd/config/depends", ""),
-    default_string("aslnetd/config/wants", "networkd,dnsd,logd"),
-    default_string("aslnetd/config/after", "networkd,dnsd,logd"),
-    default_int("aslnetd/config/startup_timeout_ms", 5000),
-    default_string("aslobsd/config/exec", "/System/bin/aslobsd"),
-    default_string("aslobsd/config/args", ""),
-    default_bool("aslobsd/config/enabled", true),
-    default_string("aslobsd/config/depends", ""),
-    default_string("aslobsd/config/wants", "logd"),
-    default_string("aslobsd/config/after", "logd"),
-    default_int("aslobsd/config/startup_timeout_ms", 5000),
     default_string("crond/config/exec", "/System/bin/crond"),
     default_string("crond/config/args", ""),
     default_bool("crond/config/enabled", true),
@@ -279,6 +223,12 @@ fn read_config(name: &str) -> Option<ServiceConfig> {
     read_config_with_client(&mut client, name)
 }
 
+// Older registry databases still contain the former factory services.
+// A custom service using the same name but a different executable is valid.
+fn retired_name(name: &str) -> bool {
+    matches!(name, "asld" | "aslconsoled" | "aslfsd" | "aslnetd" | "aslobsd")
+}
+
 fn read_config_with_client(client: &mut ConfClient, name: &str) -> Option<ServiceConfig> {
     let config_path = format!("{}/{}/config", SVC_NAMESPACE, name);
     anyos_std::println!("svc: read_config('{}') list '{}'", name, config_path);
@@ -311,7 +261,7 @@ fn read_config_with_client(client: &mut ConfClient, name: &str) -> Option<Servic
     let after = config_string(&items, name, "after").unwrap_or_default();
     let startup_timeout_ms = config_u32(&items, name, "startup_timeout_ms").unwrap_or(0);
 
-    if exec.is_empty() || removed {
+    if exec.is_empty() || removed || (retired_name(name) && exec == format!("/System/bin/{}", name)) {
         return None;
     }
 
@@ -388,6 +338,9 @@ fn list_service_names(client: &mut ConfClient) -> Vec<String> {
                 continue;
             };
             if name.is_empty() || contains_name(&emitted, name) {
+                continue;
+            }
+            if retired_name(name) && read_config_with_client(client, name).is_none() {
                 continue;
             }
             emitted.push(String::from(name));

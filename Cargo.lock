@@ -323,87 +323,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
-name = "aslconsole"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "dynlink",
- "libanyui_client",
-]
-
-[[package]]
-name = "aslconsoled"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "libconf_schema",
- "libsvc",
-]
-
-[[package]]
-name = "aslctl"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
-]
-
-[[package]]
-name = "asld"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "libavm",
- "libconf",
- "libconf_schema",
- "libsvc",
-]
-
-[[package]]
-name = "aslfsd"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "libconf_schema",
- "libsvc",
-]
-
-[[package]]
-name = "aslmanager"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "aslmanager_core",
- "dynlink",
- "libanyui_client",
- "libhttp_client",
-]
-
-[[package]]
-name = "aslmanager_core"
-version = "0.1.0"
-dependencies = [
- "libtls",
-]
-
-[[package]]
-name = "aslnetd"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "libconf_schema",
- "libsvc",
-]
-
-[[package]]
-name = "aslobsd"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "libconf_schema",
- "libsvc",
-]
-
-[[package]]
 name = "assistant"
 version = "0.1.0"
 dependencies = [
@@ -436,7 +355,6 @@ name = "avm"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
- "asld",
  "libavm",
 ]
 

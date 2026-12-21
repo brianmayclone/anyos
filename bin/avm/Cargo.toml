@@ -3,7 +3,17 @@ name = "avm"
 version = "0.1.0"
 edition = "2021"
 
+[[bin]]
+name = "avm"
+path = "src/main.rs"
+test = false
+bench = false
+
 [dependencies]
-anyos_std = { path = "../../libs/stdlib" }
 libavm = { path = "../../libs/libavm" }
-asld = { path = "../../system/daemons/asld" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyos_std = { path = "../../libs/stdlib", features = ["host"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+anyos_std = { path = "../../libs/stdlib" }
