@@ -105,7 +105,7 @@ fn cached(base: &str, code: &str) -> Result<Option<(String, Vec<u8>, String)>, u
 // A request shares the existing pair of private pipes. Only the PE
 // caller performs registry access, preserving WOW64 views and identity.
 fn query_registry(root: u32, key: &str, name: &str) -> Result<Option<(u32, Vec<u8>)>, u32> {
-    registry_message(root, key, name, None)
+    registry_message(root, key, name, None, false)
 }
 
 fn registry_message(
@@ -113,6 +113,7 @@ fn registry_message(
     key: &str,
     name: &str,
     change: Option<(&super::registry::Value, bool)>,
+    key_only: bool,
 ) -> Result<Option<(u32, Vec<u8>)>, u32> {
     let mut request = Vec::new();
     let op = match change {
@@ -123,7 +124,9 @@ fn registry_message(
     };
     for field in [
         op,
-        root & 0x1f,
+        // REG_QUERY with bit 5 checks the key itself, regardless of
+        // whether its unnamed default value exists or contains bytes.
+        (root & 0x1f) | if key_only { 0x20 } else { 0 },
         key.encode_utf16().count() as u32,
         name.encode_utf16().count() as u32,
     ] {
@@ -556,7 +559,8 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         super::transaction::verify_at(root, cache, &package.files, &package.folders)
             .map_err(|_| FAILED)?;
         for v in &package.registry {
-            let (kind, data) = query_registry(v.root, &v.key, &v.name)?.ok_or(FAILED)?;
+            let (kind, data) = registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?
+                .ok_or(FAILED)?;
             if kind != v.kind || data != v.data {
                 return Err(FAILED);
             }
@@ -574,7 +578,12 @@ fn request(response: &mut Vec<u8>) -> Result<(), u32> {
         |_| true,
         || {
             let update = |v: &super::registry::Value, remove| {
-                registry_message(v.root, &v.key, &v.name, Some((v, remove))).is_ok()
+                // A "+" row creates a persistent key, never a value. Even
+                // rollback cannot delete a key that may already have existed.
+                if v.kind == 0 && (remove || op == 2) {
+                    return true;
+                }
+                registry_message(v.root, &v.key, &v.name, Some((v, remove)), false).is_ok()
             };
             if !super::registry::apply(&package.registry, op == 2, update) {
                 return false;

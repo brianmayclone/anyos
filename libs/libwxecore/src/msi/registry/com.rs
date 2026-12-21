@@ -118,7 +118,6 @@ pub(super) fn plan(
         membership.insert((feature, component));
     }
     let mut keys = BTreeSet::new();
-    let mut used = BTreeSet::new();
     let mut left = 16usize * 1024 * 1024;
     for v in values.iter() {
         left = left.checked_sub(v.key.len() + v.name.len() + v.data.len())?;
@@ -170,9 +169,6 @@ pub(super) fn plan(
         {
             return None;
         }
-        if !app.is_empty() {
-            used.insert(app);
-        }
         let program = if prog.is_empty() {
             None
         } else {
@@ -223,7 +219,9 @@ pub(super) fn plan(
             }
         }
     }
-    (apps == used && progs.is_empty() && aliases.is_empty()).then_some(())
+    // A validated AppId row only participates when referenced by Class.
+    // Some packages instead publish the entire class through Registry.
+    (progs.is_empty() && aliases.is_empty()).then_some(())
 }
 
 #[cfg(test)]

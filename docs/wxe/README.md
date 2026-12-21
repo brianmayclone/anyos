@@ -104,6 +104,16 @@ preview found 306 files, 25 custom actions and 88 execution steps in a
 bytes and all 294 available file hashes. Installation still needs
 [streaming support](https://github.com/brianmayclone/anyos/issues/1994).
 
+The PE32 Windows Installer API can install the trial’s original
+`ISScript11.Msi`. The test confirmed product registration after a cold
+boot. The worker plans duplicate files, conditional directory assignments,
+registry entries and demand-start service registration in the WXE prefix.
+It does not start the service. When equal-version Itanium and AMD64 PE
+images share the same target, the x86-64 build selects AMD64 after
+validating both payloads. The original game setup then reports
+[InstallDriver activation error 1608](https://github.com/brianmayclone/anyos/issues/1997).
+The game itself remains uninstalled.
+
 The preview evaluates component conditions using the
 [Windows 10 Installer version](https://learn.microsoft.com/en-us/troubleshoot/windows-client/application-management/versionnt-value-for-windows-10-server)
 and supported type 51 property assignments before costing. The optional `--` separator

@@ -151,7 +151,7 @@ pub fn verify(
                 left -= take;
                 available -= take;
             }
-            if expected.is_some_and(|hash| hash != md5.finish()) {
+            if expected.is_some_and(|hash| !super::matches_file_hash(n, md5.finish(), hash)) {
                 return None;
             }
             offset += n;

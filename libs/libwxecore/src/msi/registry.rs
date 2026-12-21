@@ -60,7 +60,8 @@ fn encode_value(
     let mut expanded = String::new();
     while let Some((literal, next)) = rest.split_once('[') {
         let (token, tail) = next.split_once(']')?;
-        let (id, values) = if let Some(id) = token.strip_prefix('#') {
+        // WXE has no separate DOS short names. Fall back to the installed path.
+        let (id, values) = if let Some(id) = token.strip_prefix(['#', '!']) {
             (id, files)
         } else if let Some(id) = token.strip_prefix('$') {
             (id, components)
@@ -112,7 +113,7 @@ pub(super) fn plan(
         return None;
     }
     let mut ids = BTreeSet::new();
-    let mut destinations = BTreeSet::new();
+    let mut destinations = BTreeMap::new();
     let mut values = Vec::new();
     let mut remaining = 16usize * 1024 * 1024;
     for r in 0..n {
@@ -129,6 +130,7 @@ pub(super) fn plan(
         let mut root = (entry(1)? ^ 0x8000) as i16;
         let mut key = String::from(text(2)?);
         let name = text(3)?;
+        let key_only = name == "+" && entry(4)? == 0;
         if root == -1 || root == 0 {
             if root == 0 {
                 key = format!("Software\\Classes\\{key}");
@@ -152,22 +154,30 @@ pub(super) fn plan(
                 .any(|p| p.is_empty() || matches!(p, "." | ".."))
             // The unnamed default value can contain an empty string. Never
             // reinterpret special key creation/deletion markers as values.
-            || (entry(4)? == 0 && !name.is_empty())
+            || (entry(4)? == 0 && !name.is_empty() && !key_only)
         {
             return None;
         }
         if root != 1 && flags & super::WIN64 != 0 {
             root |= 16;
         }
-        if !destinations.insert((root, key.to_ascii_uppercase(), name.to_ascii_uppercase())) {
-            return None;
+        let (kind, data) = if key_only {
+            (0, Vec::new())
+        } else {
+            encode_value(text(4)?, files, directories, components)?
+        };
+        let dest = (root, key.to_ascii_uppercase(), name.to_ascii_uppercase(), key_only);
+        if let Some(&i) = destinations.get(&dest) {
+            let previous: &Value = values.get(i)?;
+            if previous.kind != kind || previous.data != data { return None; }
+            continue;
         }
-        let (kind, data) = encode_value(text(4)?, files, directories, components)?;
+        destinations.insert(dest, values.len());
         remaining = remaining.checked_sub(key.len() + name.len() + data.len())?;
         values.push(Value {
             root: root as u32,
             key,
-            name: name.into(),
+            name: if key_only { String::new() } else { name.into() },
             kind,
             data,
         });
@@ -205,12 +215,13 @@ mod tests {
         assert_eq!(encode("#x0012AF", &files).unwrap(), (3, vec![0, 18, 175]));
         assert_eq!(encode("##A", &files).unwrap(), (1, b"#\0A\0\0\0".to_vec()));
         assert_eq!(encode("#%[#Exe]", &files).unwrap().0, 2);
+        assert_eq!(encode("[!Exe]", &files), encode("[#Exe]", &files));
         for bad in [
             "#x1",
             "#xZZ",
             "[~]",
             "[#Unknown]",
-            "[!Exe]",
+            "[!Unknown]",
             "[PATH]",
             "a\0b",
         ] {

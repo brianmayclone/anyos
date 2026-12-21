@@ -395,10 +395,36 @@ pub(super) fn with_options<'a>(
     cost(db, options, false)
 }
 
+// The WXE token provider maps the guest UID 0 to BUILTIN\Administrators.
+// Host tests model the administrator session, never the build host identity.
+pub(super) fn privileged() -> bool {
+    #[cfg(test)]
+    {
+        true
+    }
+    #[cfg(all(not(test), feature = "host"))]
+    {
+        false
+    }
+    #[cfg(not(any(test, feature = "host")))]
+    {
+        anyos_std::process::getuid() == 0
+    }
+}
+
 pub(super) fn cost<'a>(
     db: &'a Streams,
     options: &super::options::Options,
     strict: bool,
+) -> Option<Preview<'a>> {
+    cost_for_user(db, options, strict, privileged())
+}
+
+fn cost_for_user<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+    strict: bool,
+    admin: bool,
 ) -> Option<Preview<'a>> {
     let pool = super::strings(db)?;
     let actions = ordered_steps(db, &pool)?;
@@ -427,6 +453,15 @@ pub(super) fn cost<'a>(
     for (key, value) in &options.values {
         props.insert(key.as_str(), value.as_str());
     }
+    // Do not infer identity from package properties or caller overrides.
+    props.insert("Version9X", "");
+    for key in ["AdminUser", "Privileged"] {
+        props.insert(key, if admin { "1" } else { "" });
+    }
+    if props.get("ALLUSERS") == Some(&"2") {
+        let machine = admin && props.get("MSIINSTALLPERUSER") != Some(&"1");
+        props.insert("ALLUSERS", if machine { "1" } else { "" });
+    }
     // A fresh install has no removal selection, including in packages
     // whose feature levels test REMOVE~<>"ALL" during CostFinalize.
     props.entry("REMOVE").or_insert("");
@@ -449,7 +484,7 @@ pub(super) fn cost<'a>(
             // the action occurs in this execution sequence. A declaration
             // used exclusively by the UI sequence does not run here.
             if strict
-                && ((ty != 51
+                && ((!matches!(ty, 35 | 51)
                     && !(ty == 1
                         && (options.immediate || !actions.iter().any(|a| a.name == name)))
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
@@ -668,7 +703,10 @@ pub(super) fn cost<'a>(
     if strict {
         super::resources::inactive(db, &pool, &owners)?;
     }
-    if (!strict || options.deferred) && custom.values().any(|(ty, _, _)| ty & 1024 != 0) {
+    if custom
+        .values()
+        .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
+    {
         let states = owners
             .iter()
             .filter_map(|(id, active)| {
@@ -699,6 +737,7 @@ pub(super) fn cost<'a>(
             after.insert(key.as_str(), *state);
         }
         let mut initialized = false;
+        let mut paths_in_use = false;
         let mut installed = false;
         let mut finished = false;
         for step in actions
@@ -706,6 +745,16 @@ pub(super) fn cost<'a>(
             .skip_while(|s| s.name != "CostFinalize")
             .skip(1)
         {
+            paths_in_use |= matches!(
+                step.name,
+                "CreateFolders"
+                    | "RemoveFolders"
+                    | "InstallFiles"
+                    | "RemoveFiles"
+                    | "MoveFiles"
+                    | "DuplicateFiles"
+                    | "WriteRegistryValues"
+            );
             match step.name {
                 "InstallInitialize" => initialized = true,
                 "InstallFiles" => installed = true,
@@ -731,7 +780,34 @@ pub(super) fn cost<'a>(
                 }
             }
             let active = condition(step.condition, &after);
-            if ty == 51 {
+            if ty == 35 {
+                match active {
+                    Some(true) => {
+                        let folder = super::schedule::directory_target(db, &pool, key, value);
+                        if paths_in_use
+                            || finished
+                            || result.aliases.contains_key(key)
+                            || folder.is_none()
+                        {
+                            if strict {
+                                return None;
+                            }
+                            after.remove(key);
+                            continue;
+                        }
+                        let folder = folder?;
+                        result.aliases.insert(key, folder);
+                        after.insert(key, folders::resolve(folder)?);
+                    }
+                    Some(false) => (),
+                    None if strict => return None,
+                    None => {
+                        after.remove(key);
+                        continue;
+                    }
+                }
+                result.handled_actions.push(step.name);
+            } else if ty == 51 {
                 if strict {
                     // After CostFinalize, allow only data for a later DLL
                     // action or a condition proven inactive. An unresolved
@@ -995,10 +1071,13 @@ mod tests {
         assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
 
         // A pre-ExtendedType schema has four fields, all two bytes wide.
-        db.insert("!_Columns".into(), words(&[
-            8, 8, 8, 8, 0x8001, 0x8002, 0x8003, 0x8004, 9, 10, 11, 12,
-            0xad48, 0x8502, 0x9d40, 0x9dff,
-        ]));
+        db.insert(
+            "!_Columns".into(),
+            words(&[
+                8, 8, 8, 8, 0x8001, 0x8002, 0x8003, 0x8004, 9, 10, 11, 12, 0xad48, 0x8502, 0x9d40,
+                0x9dff,
+            ]),
+        );
         db.get_mut("!CustomAction").unwrap().truncate(8);
         assert_eq!(super::super::table_rows(&db, "CustomAction"), Some(1));
         assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
@@ -1006,5 +1085,99 @@ mod tests {
         db.get_mut("!_Columns").unwrap()[10] = 1;
         assert!(preview(&db).is_none());
         assert!(super::super::schedule::early(&db).is_none());
+    }
+
+    #[test]
+    fn set_target_path_uses_guest_identity_and_known_directories() {
+        let mut db = Streams::new();
+        let mut pool = vec![0; 4];
+        let mut data = Vec::new();
+        for s in [
+            "CostFinalize",
+            "SetDir",
+            "INSTALLDIR",
+            "[AppDataFolder]",
+            "TARGETDIR",
+            "NOT Privileged AND NOT AdminUser AND NOT Version9X",
+            "Test",
+            "ALLUSERS",
+            "2",
+            "VersionNT AND Privileged AND ALLUSERS",
+            "InstallFiles",
+            "ExternalState",
+            "C:\\Temp",
+            "Version9X",
+            "Privileged",
+            "AdminUser",
+        ] {
+            pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
+            pool.extend_from_slice(&1u16.to_le_bytes());
+            data.extend_from_slice(s.as_bytes());
+        }
+        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+        db.insert("!_StringPool".into(), pool);
+        db.insert("!_StringData".into(), data);
+        db.insert("!Directory".into(), words(&[3, 5, 0]));
+        db.insert("!Property".into(), words(&[8, 14, 15, 16, 9, 9, 9, 9]));
+        db.insert("!CustomAction".into(), words(&[2, 0x8023, 3, 4, 0, 0]));
+        db.insert("!Component".into(), words(&[7, 0, 3, 0x8000, 10, 0]));
+        let order = |cond, at| words(&[1, 2, 11, 0, cond, 0, 0x8001, at, 0x8003]);
+        db.insert("!InstallExecuteSequence".into(), order(6, 0x8002));
+        let options = Default::default();
+        for admin in [false, true] {
+            let p = cost_for_user(&db, &options, true, admin).unwrap();
+            assert_eq!(p.components, [("Test", Some(admin))]);
+            assert_eq!(
+                p.aliases.get("INSTALLDIR").copied(),
+                (!admin).then_some("AppDataFolder")
+            );
+            assert_eq!(p.handled_actions, ["SetDir"]);
+        }
+        for (cond, at) in [(12, 0x8002), (6, 0x8004)] {
+            db.insert("!InstallExecuteSequence".into(), order(cond, at));
+            assert!(cost_for_user(&db, &options, true, false).is_none());
+        }
+        db.insert("!InstallExecuteSequence".into(), order(6, 0x8002));
+        for (key, value) in [(3, 13), (5, 4), (7, 4)] {
+            db.insert(
+                "!CustomAction".into(),
+                words(&[2, 0x8023, key, value, 0, 0]),
+            );
+            assert!(cost_for_user(&db, &options, true, false).is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "WXE_TEST_ISSCRIPT points at a private ISScript11 installer"]
+    fn installscript_user_and_machine_schedules() {
+        let bytes = std::fs::read(std::env::var("WXE_TEST_ISSCRIPT").unwrap()).unwrap();
+        let db = super::super::compound::decode(&bytes).unwrap();
+        assert!(super::super::schedule::early(&db).unwrap().is_empty());
+        let opts = super::super::options::Options {
+            registry: true,
+            deferred: true,
+            ..Default::default()
+        };
+        for admin in [false, true] {
+            let preview = cost_for_user(&db, &opts, false, admin).unwrap();
+            assert!(cost_for_user(&db, &opts, true, admin).is_some());
+            let owners =
+                local_components(&db, &super::super::strings(&db).unwrap(), &preview).unwrap();
+            for component in ["ISBEW64.exe", "ISBEW64A.exe"] {
+                assert_eq!(owners[component], Some(true));
+            }
+            for (id, expected) in [
+                ("IDriverT.exe", admin),
+                ("PerUser", !admin),
+                ("PerMachine", admin),
+            ] {
+                assert!(preview.components.contains(&(id, Some(expected))));
+            }
+            assert_eq!(
+                preview.aliases.get("INSTALLDIR").copied(),
+                (!admin).then_some("AppDataFolder")
+            );
+            assert!(preview.handled_actions.contains(&"SetBaseToUserFolder"));
+        }
     }
 }

@@ -5,6 +5,7 @@ mod appsearch;
 mod assembly;
 mod compound;
 mod deferred;
+mod duplicate;
 mod folders;
 mod native_image;
 mod options;
@@ -301,6 +302,12 @@ fn file_hashes<'a>(
     Some(hashes)
 }
 
+// Legacy MSI generators record four zero DWORDs for a zero-byte file.
+// The File table and the decoded cabinet must independently agree on size.
+fn matches_file_hash(size: usize, actual: [u8; 16], expected: [u8; 16]) -> bool {
+    actual == expected || (size == 0 && expected == [0; 16])
+}
+
 /// Validate an embedded cabinet independently of action support. Every
 /// File entry must match exactly one payload, including any MSI file hash.
 pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
@@ -328,7 +335,7 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
             return None;
         }
         if let Some(hash) = hashes.remove(id) {
-            if anyos_std::crypto::md5(&bytes) != hash {
+            if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
                 return None;
             }
         }
@@ -552,8 +559,7 @@ fn targets<'a>(
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
-        if flags & (REG_KEY | SHARED_DLL) != 0
-            && (key.is_empty() || flags & (REG_KEY | SHARED_DLL) == (REG_KEY | SHARED_DLL))
+        if flags & REG_KEY != 0 && (key.is_empty() || flags & SHARED_DLL != 0)
         {
             return None;
         }
@@ -593,6 +599,40 @@ fn product_code(code: &str) -> bool {
         })
 }
 
+// Some packages ship both Itanium and AMD64 builds at the same target.
+// Resolve only this exact pair, after checking both original payloads.
+fn select_architecture(files: &mut Vec<(String, Vec<u8>)>, versions: &[&str]) -> Option<()> {
+    fn machine(data: &[u8]) -> Option<usize> {
+        let pe = long(data, 0x3c)?;
+        let header = data.get(pe..)?;
+        if !data.starts_with(b"MZ") || !header.starts_with(b"PE\0\0")
+            || word(header, 24)? != 0x20b || word(header, 22)? & 2 == 0 {
+            return None;
+        }
+        word(header, 4)
+    }
+    let mut seen = BTreeMap::new();
+    let mut discard = Vec::new();
+    for (i, (name, data)) in files.iter().enumerate() {
+        let entry = seen.entry(name.to_ascii_lowercase()).or_insert(Some(i));
+        let j = (*entry)?;
+        if i == j { continue; }
+        let version = *versions.get(i)?;
+        if version.is_empty() || version != *versions.get(j)? || name != &files[j].0 {
+            return None;
+        }
+        discard.push(match (machine(&files[j].1)?, machine(data)?) {
+            (0x0200, 0x8664) => j,
+            (0x8664, 0x0200) => i,
+            _ => return None,
+        });
+        *entry = None;
+    }
+    discard.sort_unstable();
+    for i in discard.into_iter().rev() { files.remove(i); }
+    Some(())
+}
+
 fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     for (key, value) in db {
         if !value.is_empty()
@@ -607,6 +647,10 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     | "!_StringPool"
                     | "!Property"
                     | "!Directory"
+                    | "!DuplicateFile"
+                    // Presentation tables do not participate in the execute sequence.
+                    | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
+                    | "!Dialog" | "!EventMapping" | "!RadioButton" | "!TextStyle" | "!UIText"
                     | "!CreateFolder"
                     | "!ServiceInstall"
                     | "!ServiceControl"
@@ -659,6 +703,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     }
     let preview = sequence::cost(db, options, true)?;
     let mut install = false;
+    let mut duplicate_files = false;
+    let mut install_services = false;
     let mut finalized = false;
     let mut create_folders = false;
     let mut remove_folders = false;
@@ -692,9 +738,11 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             }
             "CostFinalize" => finalized = true,
             "AppSearch" if !finalized => {}
-            "RemoveFolders" if finalized && !install => remove_folders = true,
+            "RemoveFolders" if finalized => remove_folders = true,
             "CreateFolders" if finalized && !install => create_folders = true,
-            "RemoveRegistryValues" if !install => unpublish = true,
+            "RemoveRegistryValues" if !publish => unpublish = true,
+            "DuplicateFiles" if install && !duplicate_files => duplicate_files = true,
+            "InstallServices" if install && !install_services => install_services = true,
             "WriteRegistryValues" if install => publish = true,
             "MsiPublishAssemblies" if install => publish_assembly = true,
             "MsiUnpublishAssemblies" if !install => unpublish_assembly = true,
@@ -718,8 +766,8 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
             | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"
             | "UnregisterFonts" | "UnregisterExtensionInfo" | "UnregisterMIMEInfo" | "RemoveIniValues"
-            | "RemoveShortcuts" | "RemoveDuplicateFiles" | "MoveFiles" | "DuplicateFiles"
-            | "WriteIniValues" | "WriteEnvironmentStrings" | "RegisterFonts" | "InstallServices"
+            | "RemoveShortcuts" | "RemoveDuplicateFiles" | "MoveFiles"
+            | "WriteIniValues" | "WriteEnvironmentStrings" | "RegisterFonts"
             | "StartServices" | "BindImage" | "SelfRegModules" | "InstallODBC" => {}
             _ if custom_action => continue,
             _ => return None,
@@ -791,7 +839,6 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let progids = db.get("!ProgId").is_some_and(|t| !t.is_empty());
     if (classes && !(options.registry && register_class && unregister_class))
         || (progids && !(options.registry && register_progid && unregister_progid))
-        || (!classes && db.get("!AppId").is_some_and(|t| !t.is_empty()))
     {
         return None;
     }
@@ -852,6 +899,7 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
     let require_hash = !hashes.is_empty();
     let mut seen = alloc::vec![false;rows];
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut versions = Vec::new();
     for r in 0..rows {
         let sequence = if width == 20 {
             long(table, 16 * rows + 4 * r)? ^ 0x80000000
@@ -876,7 +924,6 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             alloc::format!("{subdir}/{file}")
         };
         if path.len() > 220
-            || (*active && files.iter().any(|(s, _)| s.eq_ignore_ascii_case(&path)))
             || !matches!(
                 word(table, 14 * rows + 2 * r)?,
                 0 | 0x8000 | 0x8200 | 0x8400 | 0xc000 | 0xc200 | 0xc400
@@ -889,14 +936,14 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             return None;
         }
         if let Some(hash) = hashes.remove(id) {
-            if anyos_std::crypto::md5(&bytes) != hash {
+            if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
                 return None;
             }
         } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
             return None;
         }
         if *active {
-            if registry_rows || classes || assemblies || flags & SHARED_DLL != 0 {
+            if registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -910,12 +957,17 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
                     return None;
                 }
             }
+            versions.push(text(table, 10 * rows + 2 * r)?);
             files.push((path, bytes));
         }
     }
     if files.is_empty() || !missing.is_empty() || !hashes.is_empty() {
         return None;
     }
+    duplicate::append(db, &pool, &paths, &preview.aliases,
+        if multi_root { None } else { Some(directory.as_str()) },
+        duplicate_files, &folders, rows, &mut files)?;
+    select_architecture(&mut files, &versions)?;
     let mut directories = BTreeMap::new();
     let mut component_dirs = BTreeMap::new();
     if registry_rows {
@@ -951,34 +1003,47 @@ fn plan(db: &Streams, options: &options::Options) -> Option<Package> {
             }
         }
     }
+    let all_users = match prop("ALLUSERS") {
+        Some("2") => {
+            // Receipt replay cannot recover a caller-supplied change of scope.
+            let user = prop("MSIINSTALLPERUSER") == Some("1");
+            if options.get("MSIINSTALLPERUSER").is_some_and(|v| (v == "1") != user) {
+                return None;
+            }
+            (sequence::privileged() && !user).then_some("1")
+        }
+        value => value,
+    };
     let mut registry = registry::plan(
         db,
         &pool,
-        prop("ALLUSERS"),
+        all_users,
         &paths,
         &directories,
         &component_dirs,
         &installed,
         &selection,
     )?;
+    registry.extend(resources::services(db, &pool, &paths, &installed,
+        install_services && options.registry && all_users == Some("1") && sequence::privileged())?);
+    let mut shared = BTreeMap::new();
     for (_, key, active, flags) in paths.values() {
-        if *active && flags & SHARED_DLL != 0 {
+        if *active && !key.is_empty() && flags & SHARED_DLL != 0 {
             if !options.registry {
                 return None;
             }
-            // Only a new DLL can be installed. Existing files or counters
-            // conflict, so a first-owner count of one is the only safe write.
-            registry.push(registry::Value {
-                root: if flags & WIN64 != 0 { 18 } else { 2 },
-                key: r"Software\Microsoft\Windows\CurrentVersion\SharedDLLs".into(),
-                name: installed.get(key)?.clone(),
-                kind: 4,
-                data: 1u32.to_le_bytes().to_vec(),
-            });
+            let root = if flags & WIN64 != 0 { 18 } else { 2 };
+            *shared.entry((root, installed.get(key)?.clone())).or_insert(0u32) += 1;
         }
     }
+    for ((root, name), owners) in shared {
+        registry.push(registry::Value {
+            root, key: r"Software\Microsoft\Windows\CurrentVersion\SharedDLLs".into(),
+            name, kind: 4, data: owners.to_le_bytes().to_vec(),
+        });
+    }
     if assemblies {
-        assembly::publish(db, &pool, prop("ALLUSERS"), &paths, &selection, &installed, &mut registry)?;
+        assembly::publish(db, &pool, all_users, &paths, &selection, &installed, &mut registry)?;
     }
     Some(Package {
         multi_root,
@@ -1004,6 +1069,65 @@ pub fn parse(input: &[u8]) -> Option<Package> {
 #[cfg(test)]
 mod cabinet_tests {
     use super::{cabinet, file_hashes, target_name, Streams};
+
+    #[test]
+    #[cfg(wxe_native_lzx)]
+    #[ignore = "WXE_ISSCRIPT_MSI must point to the original trial ISScript11.Msi"]
+    fn installscript_engine_plan() {
+        let input = std::fs::read(std::env::var("WXE_ISSCRIPT_MSI").unwrap()).unwrap();
+        assert_eq!(super::verify_payload(&input), Some((12, 2701271, 2)));
+        let db = super::compound::decode(&input).unwrap();
+        let mut options = super::options::Options::default();
+        options.registry = true;
+        options.deferred = true;
+        let package = super::plan(&db, &options).unwrap();
+        assert_eq!(package.files.len(), 12);
+        let file = |suffix: &str| &package.files.iter()
+            .find(|(path, _)| path.ends_with(suffix)).unwrap().1;
+        assert_eq!(file("/IDriver.exe"), file("/IDriver2.exe"));
+        let helper = file("/ISBEW64.exe");
+        let offset = super::long(helper, 0x3c).unwrap();
+        assert_eq!(super::word(helper, offset + 4), Some(0x8664));
+        assert!(package.registry.iter().any(|v| v.root == 18 && v.name == "Type"
+            && v.key == r"SYSTEM\CurrentControlSet\Services\IDriverT"));
+        assert!(package.registry.iter().any(|v| v.kind == 0 && v.name.is_empty()
+            && v.key.ends_with(r"\Programmable")));
+    }
+
+    #[test]
+    fn empty_file_hash_sentinel_is_size_bound() {
+        let digest = anyos_std::crypto::md5(&[]);
+        assert!(super::matches_file_hash(0, digest, [0; 16]));
+        assert!(super::matches_file_hash(0, digest, digest));
+        assert!(!super::matches_file_hash(1, digest, [0; 16]));
+        assert!(!super::matches_file_hash(0, digest, [1; 16]));
+    }
+
+    #[test]
+    fn only_equal_version_itanium_amd64_pairs_can_share_a_path() {
+        let file = |machine: u16| {
+            let mut data = vec![0; 128];
+            data[..2].copy_from_slice(b"MZ");
+            data[60] = 64;
+            data[64..66].copy_from_slice(b"PE");
+            data[68..70].copy_from_slice(&machine.to_le_bytes());
+            data[86] = 2;
+            data[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
+            (String::from("Bin/Helper.exe"), data)
+        };
+        let choose = |a, b, versions: &[&str]| {
+            let mut files = vec![file(a), file(b)];
+            super::select_architecture(&mut files, versions)?;
+            Some(files)
+        };
+        for (a, b) in [(0x200, 0x8664), (0x8664, 0x200)] {
+            assert_eq!(choose(a, b, &["1.2", "1.2"]), Some(vec![file(0x8664)]));
+            assert!(choose(a, b, &["1.2", "2.0"]).is_none());
+            assert!(choose(a, b, &["", ""]).is_none());
+        }
+        assert!(choose(0x8664, 0x8664, &["1", "1"]).is_none());
+        assert!(choose(0x14c, 0x8664, &["1", "1"]).is_none());
+    }
 
     #[test]
     fn sparse_hash_rows_use_their_own_column_count() {

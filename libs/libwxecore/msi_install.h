@@ -18,7 +18,7 @@ IMPORT long RegCreateKeyExW(uintptr_t, const Unit *, unsigned, Unit *, unsigned,
                             void *, uintptr_t *, unsigned *);
 IMPORT long RegSetValueExW(uintptr_t, const Unit *, unsigned, unsigned, const void *, unsigned);
 IMPORT long RegDeleteValueW(uintptr_t, const Unit *);
-enum { REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, LOCATE, MAX_REG_DATA = 8192 };
+enum { REG_KEY_ONLY = 0x20, REG_QUERY = 0x52564731, REG_PUBLISH, REG_REMOVE, LOCATE, MAX_REG_DATA = 8192 };
 
 IMPORT unsigned ExpandEnvironmentStringsW(const Unit *,Unit *,unsigned);
 
@@ -54,8 +54,13 @@ static int locate_path(unsigned fd, const Unit *path, int mode) {
 
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
-    if (!read_bytes(read_fd, header, sizeof header) ||
-        (op == LOCATE ? (header[0] > 2) : (header[0] & ~0x13u)) ||
+    if (!read_bytes(read_fd, header, sizeof header))
+        return 0;
+    int key_only = op == REG_QUERY && (header[0] & REG_KEY_ONLY);
+    if (key_only)
+        header[0] &= ~REG_KEY_ONLY;
+    if ((op == LOCATE ? (header[0] > 2) : (header[0] & ~0x13u)) ||
+        (key_only && header[2]) ||
         !header[1] || header[1] >= 480 || header[2] >= 480)
         return 0;
     Unit path[480], name[480];
@@ -76,18 +81,25 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     Byte *expected = data + MAX_REG_DATA;
     unsigned change[2] = {0, 0};
     if (op != REG_QUERY) {
-        if (!read_bytes(read_fd, change, sizeof change) || !change[0] || change[0] > 4 ||
+        if (!read_bytes(read_fd, change, sizeof change) || change[0] > 4 ||
+            (!change[0] && (op != REG_PUBLISH || header[2] || change[1])) ||
             change[1] > MAX_REG_DATA || !read_bytes(read_fd, expected, change[1])) {
             discard(data);
             return 0;
         }
-        access |= 2;
+        key_only = change[0] == 0;
+        if (!key_only)
+            access |= 2;
     }
     if (op == REG_PUBLISH)
         reply[0] = RegCreateKeyExW(root, path, 0, NULL, 0, access, NULL, &key, NULL);
     else
         reply[0] = RegOpenKeyExW(root, path, 0, access, &key);
-    if (!reply[0]) {
+    // MSI "+" is a key creation marker. An existing key satisfies it
+    // even if its default value is absent, unrelated or too large to read.
+    if (!reply[0] && key_only) {
+        RegCloseKey(key);
+    } else if (!reply[0]) {
         reply[2] = MAX_REG_DATA;
         reply[0] = RegQueryValueExW(key, name, NULL, reply + 1, data, reply + 2);
         // Never replace an existing value or delete a modified registration.
