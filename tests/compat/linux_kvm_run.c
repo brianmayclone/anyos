@@ -90,6 +90,24 @@ static int set_msr(int sys, int cpu) {
     CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
     CHECK(batch->entries[0].data == 0x0007040600070406ULL);
     puts("LXE_KVM_PAT_OK");
+    // Disabled fixed and variable ranges must survive a VMM save/restore.
+    unsigned ranges[] = {0x250, 0x258, 0x259, 0x268, 0x26f, 0x200, 0x201, 0x20e, 0x20f};
+    unsigned long long types[] = {6, 5, 4, 1, 0x0605040106050401ULL, 0x100006, 0, 0x200004, 0x1000};
+    for (i = 0; i < sizeof(ranges) / sizeof(*ranges); i++) {
+        batch->entries[0].index = ranges[i];
+        batch->entries[0].data = types[i];
+        CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+    }
+    batch->entries[0].index = 0x250;
+    batch->entries[0].data = 2;
+    CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 0);
+    for (i = 0; i < sizeof(ranges) / sizeof(*ranges); i++) {
+        batch->entries[0].index = ranges[i];
+        batch->entries[0].data = 0;
+        CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
+        CHECK(batch->entries[0].data == types[i]);
+    }
+    puts("LXE_KVM_INACTIVE_RANGES_OK");
     free(batch);
     return 0;
 }

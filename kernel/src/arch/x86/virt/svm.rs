@@ -27,6 +27,36 @@ pub use state::{
 const MSR_PATCH_LEVEL: u32 = 0x8b;
 const MSR_MCG_STATUS: u32 = 0x17a;
 const MSR_MTRR_DEFAULT: u32 = 0x2ff;
+
+fn valid_mtrr_type(t: u8) -> bool {
+    matches!(t, 0 | 1 | 4..=6)
+}
+
+// A VMM can restore a CPU with disabled MTRRs before applying the rest
+// of its state. Keep inactive ranges private to that vCPU. No MTRR
+// CPUID bit, guest activation or host cache programming is implied.
+fn inactive_range_index(index: u32, value: Option<u64>) -> Option<usize> {
+    let v = value.unwrap_or(0);
+    if (0x200..=0x20f).contains(&index) {
+        let low = v & 0xfff;
+        let width = crate::arch::x86::cpuid::cpuid(0x8000_0008, 0).0 & 255;
+        if !(32..=52).contains(&width) || v >> width != 0 { return None; }
+        if index & 1 == 0 {
+            if low > 255 || !valid_mtrr_type(low as u8) { return None; }
+        } else if low & !0x800 != 0 {
+            return None;
+        }
+        return Some((index - 0x200) as usize);
+    }
+    let slot = match index {
+        0x250 => 16,
+        0x258..=0x259 => 17 + (index - 0x258) as usize,
+        0x268..=0x26f => 19 + (index - 0x268) as usize,
+        _ => return None,
+    };
+    v.to_le_bytes().into_iter().all(valid_mtrr_type).then_some(slot)
+}
+
 const MSR_TSC: u32 = 0x10;
 const MSR_PAT: u32 = 0x277;
 fn valid_pat(value: u64) -> bool {
@@ -41,6 +71,9 @@ const EFER_SVME: u64 = 1 << 12;
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
     MSR_PATCH_LEVEL, MSR_MCG_STATUS, MSR_MTRR_DEFAULT,
+    0x200, 0x201, 0x202, 0x203, 0x204, 0x205, 0x206, 0x207,
+    0x208, 0x209, 0x20a, 0x20b, 0x20c, 0x20d, 0x20e, 0x20f,
+    0x250, 0x258, 0x259, 0x268, 0x269, 0x26a, 0x26b, 0x26c, 0x26d, 0x26e, 0x26f,
     MSR_TSC, 0x11, 0x12, 0x4b56_4d00, 0x4b56_4d01, 0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
     0xc000_0100, 0xc000_0101, 0xc000_0102,
 ];
@@ -96,8 +129,12 @@ pub(crate) fn access_guest_msr(
     let slot = match index {
         MSR_PATCH_LEVEL => &mut vcpu.patch_level,
         MSR_MCG_STATUS if value.is_none_or(|v| v & !7 == 0) => &mut vcpu.mcg_status,
-        // Range registers are unavailable. Preserve the reset type while
-        // disabled, and reject any attempt to activate them.
+        0x200..=0x20f | 0x250 | 0x258..=0x259 | 0x268..=0x26f => {
+            let slot = inactive_range_index(index, value)?;
+            let ranges = vcpu.inactive_mtrrs.get_or_insert_with(|| alloc::boxed::Box::new([0; 27]));
+            &mut ranges[slot]
+        }
+        // Reject attempts to activate the restored ranges.
         MSR_MTRR_DEFAULT if value.is_none_or(|v| matches!(v, 0 | 1 | 4..=6)) => {
             &mut vcpu.mtrr_default
         }
@@ -315,6 +352,7 @@ struct SvmVcpu {
     patch_level: u64,
     mcg_status: u64,
     mtrr_default: u64,
+    inactive_mtrrs: Option<alloc::boxed::Box<[u64; 27]>>,
     system_time: u64,
     last_time_update: u64,
     kvm_apic_base: Option<u64>,
@@ -736,6 +774,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             patch_level: 0,
             mcg_status: 0,
             mtrr_default: 0,
+            inactive_mtrrs: None,
             system_time: 0,
             last_time_update: 0,
             kvm_apic_base: None,
