@@ -9,6 +9,11 @@ import socket
 import subprocess
 import time
 
+if __package__:
+    from . import vm_preview
+else:
+    import vm_preview
+
 
 def check_text_keyboard(monitor, out):
     """Type digits into the login field through the emulated i8042 keyboard."""
@@ -59,7 +64,9 @@ def boot(iso, out, firmware, raw, keys, expected):
            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={firmware}/OVMF_CODE_4M.fd",
            "-drive", "if=pflash,format=raw,unit=1,file=vars.fd", *media]
     with (out / "qemu.log").open("wb") as log, socket.socket(socket.AF_UNIX) as monitor:
+        attach = vm_preview.standalone_monitor(cmd)
         vm = subprocess.Popen(cmd, cwd=out, stdout=log, stderr=subprocess.STDOUT)
+        attach(vm, serial)
         try:
             deadline = time.monotonic() + 50
             sent = False
