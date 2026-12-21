@@ -53,6 +53,11 @@ For [XBoard](https://github.com/brianmayclone/anyos/issues/483), the Store
 also installs the Fairy-Max chess engine. The equivalent Terminal command
 is `lxe apt install -y xboard fairymax`. If XBoard was installed earlier
 and reports a missing engine, install `fairymax` and reopen XBoard.
+
+For Ristretto the Store also installs Tumbler. If the image viewer reports
+a missing thumbnail service, run `lxe apt install -y tumbler` and restart
+Ristretto. The viewer can open full images without the service.
+
 The Store's [companion list](../../apps/store/debian-companions.tsv)
 pairs each desktop package with a recommended Debian package needed by
 its default configuration. Each row contains two tab-separated package IDs.
