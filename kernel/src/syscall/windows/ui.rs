@@ -1339,9 +1339,16 @@ fn helper_proc(pd: u64, handle: u64, nr: u32, ptr: u64) -> Option<u64> {
 }
 
 fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64> {
-    let Ok((class_atom, procedure)) = class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false) else {
-        write_user_u32(last_error_address(), 1407); // ERROR_CANNOT_FIND_WND_CLASS
-        return None;
+    let (class_atom, procedure) = match class_info(pd, regs.rdx, wide, stack_arg(regs, 11)?, false) {
+        Ok(info) => info,
+        // A system STATIC can also own a top-level DC, e.g. for an
+        // offscreen WGL context. It has no application window procedure.
+        Err(1411) if regs.rdx > 0xffff && read_wxe_string(regs.rdx, wide)?
+            .eq_ignore_ascii_case("STATIC") => (0x82, 0),
+        Err(_) => {
+            write_user_u32(last_error_address(), 1407); // ERROR_CANNOT_FIND_WND_CLASS
+            return None;
+        }
     };
     let width = stack_arg(regs, 7)? as u32;
     let height = stack_arg(regs, 8)? as u32;
@@ -2772,7 +2779,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             if let Some(old) = detach(pd, s.owner, Some(s.shm)) {
                 release_surface(old);
             }
-            s.procedure
+            // The user stub treats 1 as successful built-in destruction.
+            s.procedure.max(1)
         }
         QUIT => {
             // WM_QUIT belongs to the thread. Keep one slot for its code.

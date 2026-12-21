@@ -6,6 +6,7 @@
 // A class's extra bytes are independent of every HWND's extra bytes.
 static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width, int write, uintptr_t value) {
     u32 atom = WxeWindowClassAtom(hwnd, 1);
+    if (atom == 0x82 && !write && index == -32) return atom; // GCW_ATOM for STATIC
     if (atom - FIRST_ATOM >= COUNT) {
         SetLastError(1400); // ERROR_INVALID_WINDOW_HANDLE
         return 0;
@@ -127,9 +128,12 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
     u16 name[256];
     int length = 0;
     lock();
-    u32 index = WxeWindowClassAtom(hwnd, 1) - FIRST_ATOM;
-    if (index < COUNT && classes[index].wc.proc) {
-        const u16 *source = classes[index].name;
+    u32 atom = WxeWindowClassAtom(hwnd, 1);
+    u32 index = atom - FIRST_ATOM;
+    const u16 *source = NULL;
+    if (atom == 0x82) source = L"Static";
+    else if (index < COUNT && classes[index].wc.proc) source = classes[index].name;
+    if (source) {
         while (length < 255 && source[length]) {
             name[length] = source[length];
             ++length;

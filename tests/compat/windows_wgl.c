@@ -8,6 +8,7 @@ typedef uint16_t W;
 API __declspec(noreturn) void ExitProcess(U);
 API H GetModuleHandleA(const char *);
 API W RegisterClassExW(const void *);
+API int GetClassNameW(H, W *, int);
 API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API H SendMessageW(H, U, H, H);
@@ -179,6 +180,21 @@ void mainCRTStartup(void) {
     get_image(0x8517, 1, 0x1908, 0x1401, &actual);
     if (actual != 0xff0000ff) ExitProcess(38);
     drop(1, &texture);
+    // Offscreen contexts often belong to a hidden system window.
+    H hidden = CreateWindowExW(0, (H)L"STATIC", L"Offscreen", 0x06cf0000,
+                               0, 0, 128, 128, 0, 0, module, 0);
+    if (!hidden) ExitProcess(39);
+    W system_class[16];
+    if (GetClassNameW(hidden, system_class, 16) != 6) ExitProcess(43);
+    for (U i = 0; i <= 6; ++i)
+        if (system_class[i] != L"Static"[i]) ExitProcess(43);
+    H aux = GetDC(hidden);
+    if (!aux || WindowFromDC(aux) != hidden || !SetPixelFormat(aux, format, pfd))
+        ExitProcess(40);
+    H shared = create_attribs(aux, rc, attributes);
+    if (!shared || !current(aux, shared) || !current(dc, rc) || !release(shared))
+        ExitProcess(41);
+    if (!ReleaseDC(hidden, aux) || !DestroyWindow(hidden)) ExitProcess(42);
 #endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
     clear(0x4000);
