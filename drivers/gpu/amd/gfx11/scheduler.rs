@@ -2,10 +2,12 @@
 //! Serialized GC11 MES 11.0 scheduler ring 0. See AMD mes_v11_0.c:
 //! WPtr and doorbell are 64-bit dword counters, RPtr is the low dword.
 //! MES ring units differ from the packet counters on the AQL user ring.
+use super::super::super::{glass_queue, radeon, AqlLease};
 use super::{Adapter, Batch, Binding, Error, Queue};
+use alloc::boxed::Box;
 use core::{
     ptr::{read_volatile, write_volatile},
-    sync::atomic::{fence, Ordering},
+    sync::atomic::{fence, AtomicBool, Ordering},
 };
 
 #[derive(Clone, Copy)]
@@ -39,7 +41,7 @@ pub(crate) unsafe trait Owner {
     fn micros(&self) -> u64;
     fn faulted(&self) -> bool;
     fn dispatch_idle(&self) -> bool;
-    fn quarantine(&mut self);
+    fn quarantine(&self);
 }
 
 impl Mapping {
@@ -132,6 +134,9 @@ impl<C: Owner> Active<C> {
         (!self.owner.faulted()).then_some(self.queue.binding)
     }
     pub(crate) fn retire(mut self) -> Result<(), Error> {
+        self.finish()
+    }
+    fn finish(&mut self) -> Result<(), Error> {
         if !self.owner.dispatch_idle() {
             return Err(Error::Fault);
         }
@@ -204,5 +209,54 @@ impl<C: Owner> Drop for Active<C> {
         if self.live {
             self.owner.quarantine()
         }
+    }
+}
+
+struct Scheduled<C: Owner> {
+    active: Active<C>,
+    lost: AtomicBool,
+}
+impl<C: Owner + Send + Sync + 'static> glass_queue::Backing for Scheduled<C> {
+    fn micros(&self) -> u64 {
+        self.active.owner.micros()
+    }
+    fn faulted(&self) -> bool {
+        self.lost.load(Ordering::Acquire) || self.active.owner.faulted()
+    }
+    fn quarantine(&self) {
+        if !self.lost.swap(true, Ordering::AcqRel) {
+            self.active.owner.quarantine()
+        }
+    }
+}
+impl<C: Owner> Drop for Scheduled<C> {
+    fn drop(&mut self) {
+        if self.lost.load(Ordering::Acquire) {
+            // Already quarantined. No more accesses to the scheduler mapping.
+            self.active.live = false;
+        } else {
+            // A failed REMOVE leaves live set, so Active quarantines the
+            // entire assignment on drop, including the private shader arena.
+            let _ = self.active.finish();
+        }
+    }
+}
+
+impl<C: Owner + Send + Sync + 'static> Active<C> {
+    /// Only a confirmed ADD_QUEUE reaches this path. The resulting lease
+    /// still has to pass glass::verified before compositor registration.
+    pub(crate) fn into_lease(self) -> Result<Box<dyn AqlLease>, Error> {
+        let binding = self.binding().ok_or(Error::Fault)?;
+        let code = radeon::programs(binding).ok_or(Error::Device)?.glass;
+        if !self.owner.dispatch_idle() {
+            return Err(Error::Busy);
+        }
+        let backing = Scheduled {
+            active: self,
+            lost: AtomicBool::new(false),
+        };
+        // SAFETY: prepare_glass installed this exact isolated layout,
+        // activate verified its owner and both MES completion slots.
+        Ok(unsafe { glass_queue::lease(backing, binding, code) })
     }
 }

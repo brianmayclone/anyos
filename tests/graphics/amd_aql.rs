@@ -1379,11 +1379,13 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
         },
         glass_queue::{Error, Resources, BYTES},
     };
-    use std::cell::Cell;
     use std::ptr::read_volatile;
     #[derive(Copy, Clone, PartialEq, Debug)]
     enum Case {
         Ok,
+        Lease,
+        QuarantinedLease,
+        HungLease,
         NoAck,
         NoFence,
         Stale,
@@ -1396,43 +1398,45 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
         DirtyRing,
         Overflow,
     }
-    struct Model<'a> {
+    struct Model {
         map: Mapping,
         case: Case,
-        last: Cell<u64>,
-        now: Cell<u64>,
-        submits: &'a Cell<u64>,
-        quarantine: &'a Cell<bool>,
+        last: AtomicU64,
+        now: AtomicU64,
+        submits: Arc<AtomicU64>,
+        quarantine: Arc<AtomicBool>,
     }
     // SAFETY: all addresses below point inside local Pages retained by this
     // test, simulated synchronously with no physical MMIO or asynchronous DMA.
-    unsafe impl Owner for Model<'_> {
+    unsafe impl Owner for Model {
         fn mapping(&self) -> Mapping {
             self.map
         }
         fn micros(&self) -> u64 {
-            self.now.set(self.now.get() + 100000);
-            self.now.get()
+            self.now.fetch_add(100000, Ordering::SeqCst)
         }
         fn dispatch_idle(&self) -> bool {
             self.case != Case::Busy
         }
-        fn quarantine(&mut self) {
-            assert!(!self.quarantine.replace(true))
+        fn quarantine(&self) {
+            assert!(!self.quarantine.swap(true, Ordering::SeqCst))
         }
         fn faulted(&self) -> bool {
             let m = self.map;
             unsafe {
                 let bell = read_volatile(m.doorbell as *const u64);
-                if bell == self.last.get() {
+                if bell == self.last.load(Ordering::SeqCst) {
                     return false;
                 }
-                assert_eq!(bell, self.last.get() + 128);
+                assert_eq!(bell, self.last.load(Ordering::SeqCst) + 128);
                 assert_eq!(bell, read_volatile(m.write as *const u64));
                 let at = |i: usize| {
-                    read_volatile((m.ring as *const u32).add((self.last.get() as usize + i) & 1023))
+                    read_volatile(
+                        (m.ring as *const u32)
+                            .add((self.last.load(Ordering::SeqCst) as usize + i) & 1023),
+                    )
                 };
-                let adding = self.submits.get() == 0;
+                let adding = self.submits.load(Ordering::SeqCst) == 0;
                 let seq = if adding { 1001 } else { 1002 };
                 assert_eq!(at(0), if adding { 0x40021 } else { 0x40031 });
                 assert_eq!(at(64), 0x400b1);
@@ -1442,12 +1446,12 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
                 let completed = (m.status + 64) as *mut u64;
                 assert_eq!(read_volatile(ack), 0);
                 assert_eq!(read_volatile(completed), 0);
-                self.submits.set(self.submits.get() + 1);
-                self.last.set(bell);
+                self.submits.fetch_add(1, Ordering::SeqCst);
+                self.last.store(bell, Ordering::SeqCst);
                 if self.case == Case::Fault {
                     return true;
                 }
-                if self.case == Case::HungRemove && !adding {
+                if matches!(self.case, Case::HungRemove | Case::HungLease) && !adding {
                     return false;
                 }
                 write_volatile(m.read as *mut u32, bell as u32);
@@ -1480,6 +1484,9 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
         let ctrl = Pages::new(4 * 4096);
         for case in [
             Case::Ok,
+            Case::Lease,
+            Case::QuarantinedLease,
+            Case::HungLease,
             Case::NoAck,
             Case::NoFence,
             Case::Stale,
@@ -1552,19 +1559,45 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
             if case == Case::Alias {
                 map.status = pages.0
             }
-            let quarantined = Cell::new(false);
-            let submitted = Cell::new(0);
+            let quarantined = Arc::new(AtomicBool::new(false));
+            let submitted = Arc::new(AtomicU64::new(0));
             let model = Model {
                 map,
                 case,
-                last: Cell::new(start),
-                now: Cell::new(0),
-                submits: &submitted,
-                quarantine: &quarantined,
+                last: AtomicU64::new(start),
+                now: AtomicU64::new(0),
+                submits: submitted.clone(),
+                quarantine: quarantined.clone(),
             };
             let outcome = unsafe { q.activate(model, 1001) }.and_then(|active| {
                 assert_eq!(active.binding().unwrap().gfx, gc);
-                if case == Case::Drop {
+                if matches!(case, Case::Lease | Case::QuarantinedLease | Case::HungLease) {
+                    let lease = active.into_lease()?;
+                    assert!(lease.upload(&[1, 2, 3], Access::Program).is_none());
+                    let source = [0x43; 4096];
+                    let scene = lease.upload(&source, Access::ReadOnly).unwrap();
+                    assert!(lease.upload(&source, Access::ReadOnly).is_none());
+                    let offset = scene.va() - (1 << 32);
+                    assert!(offset as usize + source.len() <= BYTES);
+                    assert_eq!(
+                        unsafe {
+                            std::slice::from_raw_parts(
+                                (pages.0 + offset as usize) as *const u8,
+                                source.len(),
+                            )
+                        },
+                        source
+                    );
+                    if case == Case::QuarantinedLease {
+                        lease.quarantine();
+                        lease.quarantine();
+                        assert!(lease.faulted());
+                    }
+                    drop(lease);
+                    assert_eq!(submitted.load(Ordering::SeqCst), 1);
+                    drop(scene);
+                    Ok(())
+                } else if case == Case::Drop {
                     drop(active);
                     Ok(())
                 } else {
@@ -1572,7 +1605,9 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
                 }
             });
             let expected = match case {
-                Case::Ok => (Ok(()), 2, false),
+                Case::Ok | Case::Lease => (Ok(()), 2, false),
+                Case::QuarantinedLease => (Ok(()), 1, true),
+                Case::HungLease => (Ok(()), 2, true),
                 Case::NoAck | Case::Stale => (Err(Error::Readback), 1, true),
                 Case::NoFence => (Err(Error::Timeout), 1, true),
                 Case::Busy | Case::Fault => (Err(Error::Fault), 1, true),
@@ -1583,7 +1618,11 @@ fn gfx11_mes_publish_wrap_retire_and_quarantine() {
                 Case::DirtyRing => (Err(Error::Readback), 0, true),
             };
             assert_eq!(
-                (outcome, submitted.get(), quarantined.get()),
+                (
+                    outcome,
+                    submitted.load(Ordering::SeqCst),
+                    quarantined.load(Ordering::SeqCst)
+                ),
                 expected,
                 "{case:?}"
             );

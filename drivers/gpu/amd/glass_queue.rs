@@ -3,7 +3,12 @@
 //! This module does not operate a hardware scheduler or touch any registers.
 use super::{
     gfx11::{Region, Tables, Usage},
-    interval, Adapter, Binding, PACKET_INVALID, WORKSPACE_SIZE,
+    interval, Access, Adapter, Allocation, AqlLease, Binding, PACKET_INVALID, WORKSPACE_SIZE,
+};
+use alloc::{boxed::Box, sync::Arc};
+use core::{
+    ptr::copy_nonoverlapping,
+    sync::atomic::{fence, AtomicBool, Ordering},
 };
 
 pub(super) const PAGE: usize = 4096;
@@ -159,4 +164,101 @@ pub(super) fn populate(
         dst.copy_from_slice(&word.to_le_bytes());
     }
     Ok(())
+}
+
+// Both the direct HQD and MES paths pin the same isolated Glassy arena.
+// Keep the device-specific retirement policy with the backing owner.
+pub(super) trait Backing: Send + Sync + 'static {
+    fn micros(&self) -> u64;
+    fn faulted(&self) -> bool;
+    fn quarantine(&self);
+}
+struct Active<O: Backing> {
+    owner: O,
+    binding: Binding,
+    code: &'static [u8],
+    scene_busy: AtomicBool,
+}
+
+/// # Safety
+/// The backing owns the isolated resources returned by layout(), populated
+/// with exactly code. It must keep all mappings stable until the last pin
+/// has been released and hardware retirement completed. Quarantine must
+/// be idempotent and preserve the mappings until DMA is safely stopped.
+pub(super) unsafe fn lease<O: Backing>(
+    owner: O,
+    binding: Binding,
+    code: &'static [u8],
+) -> Box<dyn AqlLease> {
+    Box::new(Lease(Arc::new(Active {
+        owner,
+        binding,
+        code,
+        scene_busy: AtomicBool::new(false),
+    })))
+}
+struct Lease<O: Backing>(Arc<Active<O>>);
+struct Pin<O: Backing> {
+    active: Arc<Active<O>>,
+    offset: usize,
+}
+impl<O: Backing> Allocation for Pin<O> {
+    fn va(&self) -> u64 {
+        VA + self.offset as u64
+    }
+}
+impl<O: Backing> Drop for Pin<O> {
+    fn drop(&mut self) {
+        if self.offset == SCENE {
+            self.active.scene_busy.store(false, Ordering::Release)
+        }
+    }
+}
+
+// SAFETY: the isolated arena has no executable/writable alias. Program
+// bytes are immutable from before queue start until teardown. Only the
+// scene pin holder can refresh the single UC input, never during a draw.
+unsafe impl<O: Backing> AqlLease for Lease<O> {
+    fn binding(&self) -> Binding {
+        self.0.binding
+    }
+    fn upload(&self, bytes: &[u8], access: Access) -> Option<Box<dyn Allocation>> {
+        if self.faulted() {
+            return None;
+        }
+        let offset = match access {
+            Access::Program if bytes == self.0.code => PROGRAM,
+            Access::ReadOnly
+                if !bytes.is_empty()
+                    && bytes.len() <= INPUT
+                    && !self.0.scene_busy.swap(true, Ordering::AcqRel) =>
+            {
+                // SAFETY: extent and ownership checked above. AQL dispatch
+                // waits on the completion signal before dropping this pin.
+                unsafe {
+                    copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        (self.0.binding.ring + SCENE) as *mut u8,
+                        bytes.len(),
+                    )
+                };
+                fence(Ordering::SeqCst);
+                SCENE
+            }
+            _ => return None,
+        };
+        Some(Box::new(Pin {
+            active: self.0.clone(),
+            offset,
+        }))
+    }
+    fn micros(&self) -> u64 {
+        self.0.owner.micros()
+    }
+    fn faulted(&self) -> bool {
+        self.0.owner.faulted()
+    }
+    fn quarantine(&self) {
+        self.0.owner.quarantine()
+    }
 }
