@@ -32,6 +32,14 @@ pub fn raw(d: &DiskEntry) -> libvolume::Result<libvolume::guest::Raw> {
 }
 
 pub fn detect_disks() -> Vec<DiskEntry> {
+    candidates(false)
+}
+
+pub fn detect_upgrades() -> Vec<DiskEntry> {
+    candidates(true)
+}
+
+fn candidates(upgrade: bool) -> Vec<DiskEntry> {
     let all = devices();
     let mut targets = Vec::new();
     let mut buf = [0; 4096];
@@ -58,6 +66,17 @@ pub fn detect_disks() -> Vec<DiskEntry> {
     let efi = is_uefi_boot();
     for disk in &all {
         if disk.installer_media || busy[disk.disk_id as usize] {
+            continue;
+        }
+        if upgrade {
+            #[cfg(target_os = "none")]
+            if disk.setup_target && disk.partition_index.is_some() && disk.eligible(&all) {
+                if let Some(existing) = crate::upgrade::detect(disk, &all) {
+                    let mut target = disk.clone();
+                    target.existing = Some(existing);
+                    targets.push(target);
+                }
+            }
             continue;
         }
         #[cfg(target_os = "none")]
@@ -113,9 +132,6 @@ pub fn detect_disks() -> Vec<DiskEntry> {
         }
         let mut target = disk.clone();
         target.blank_header = header.iter().all(|&b| b == 0);
-        target.upgrade_candidate = target.partition_index.is_some()
-            && header[3..11] == *b"EXFAT   "
-            && header[100..104] == 0x414E594Fu32.to_le_bytes();
         // A zero boot sector alone does not mean that a Linux filesystem,
         // GPT backup, or other partition metadata is absent.
         #[cfg(target_os = "none")]
@@ -157,7 +173,7 @@ pub fn detect_disks() -> Vec<DiskEntry> {
                 continue;
             }
         }
-        if target.blank_header || target.upgrade_candidate {
+        if target.blank_header {
             targets.push(target);
         }
     }

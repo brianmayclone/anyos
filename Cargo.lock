@@ -1717,6 +1717,7 @@ dependencies = [
  "libgpu",
  "libini_client",
  "libinstall",
+ "libtls",
  "libvolume",
  "libzip_client",
 ]

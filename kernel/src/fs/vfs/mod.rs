@@ -759,6 +759,7 @@ struct VfsState {
     /// FAT12/16/32 root driver.
     fat_fs: Option<FatFsDriver>,
     esp: Option<esp::Volume>,
+    update_esp: Option<esp::Volume>,
     /// NTFS root driver (read-only).
     ntfs_fs: Option<NtfsFsDriver>,
     /// Catch-all slot for future plug-in filesystems whose driver
@@ -2267,6 +2268,7 @@ pub fn init() {
         exfat_fs: None,
         fat_fs: None,
         esp: None,
+        update_esp: None,
         ntfs_fs: None,
         root_other: None,
         root_fs_type: None,
@@ -3754,7 +3756,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::CoreFs(driver)
             }
-            esp::ID => DetachedReadBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
+            id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         let seek_hint = if file.seek_cache_cluster >= 2 && file.seek_cache_offset <= file.position {
@@ -4028,7 +4030,7 @@ fn prepare_detached_read_at(
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::CoreFs(driver)
             }
-            esp::ID => DetachedReadBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
+            id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
         };
         // Sequential pread/mmap chunks must not walk the FAT from the
@@ -4137,7 +4139,7 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
             DetachedReadBackend::Esp(driver) => {
                 let driver = driver.lock();
                 let fs = driver.reader();
-                let rel = plan.path.strip_prefix("/boot").ok_or(FsError::BadFd)?;
+                let rel = esp::relative(&plan.path)?;
                 if fs.lookup(rel)?.0 != plan.inode {
                     return Err(FsError::BadFd);
                 }
@@ -4256,7 +4258,7 @@ fn prepare_detached_write(
                 .ok_or(FsError::IoError)?;
             DetachedWriteBackend::CoreFs(driver)
         }
-        esp::ID => DetachedWriteBackend::Esp(state.esp.clone().ok_or(FsError::IoError)?),
+        id @ (esp::ID | esp::UPDATE_ID) => DetachedWriteBackend::Esp(esp::handle(state, id, &path)?),
         _ => return Ok(DetachedWritePrep::Unsupported),
     };
 
@@ -4307,7 +4309,7 @@ fn execute_detached_write(
 ) -> Result<DetachedWriteResult, FsError> {
     match &plan.backend {
         DetachedWriteBackend::Esp(driver) => {
-            let rel = plan.path.strip_prefix("/boot").ok_or(FsError::BadFd)?;
+            let rel = esp::relative(&plan.path)?;
             let inode = driver.lock().append(rel, plan.inode, plan.position, buf)?;
             Ok(DetachedWriteResult::Esp { inode })
         }
@@ -4374,7 +4376,7 @@ fn finish_detached_write(
                 .and_then(|s| s.open_files.get_mut(slot_id as usize))
                 .and_then(Option::as_mut)
                 .ok_or(FsError::BadFd)?;
-            if file.fs_id != esp::ID || file.inode != plan.inode || file.path != plan.path {
+            if file.fs_id != plan.fs_id || file.inode != plan.inode || file.path != plan.path {
                 return Err(FsError::BadFd);
             }
             file.size = plan.position + plan.reserved as u64;
@@ -7038,6 +7040,13 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
 }
 
 fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    if on_volume(mount_path, esp::UPDATE) {
+        #[cfg(target_arch = "x86_64")]
+        if mount_path == esp::UPDATE && fs_type_id == 0 {
+            return esp::mount_update(device);
+        }
+        return Err(FsError::PermissionDenied);
+    }
     if fs_type_id==9||fs_type_id==10{return crate::drivers::storage::network_block::mount(mount_path,device,fs_type_id);}
     if mount_path.starts_with("/Volumes/SMB-private-") {
         return Err(FsError::PermissionDenied);
@@ -7276,8 +7285,8 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
                         .ok_or(FsError::IoError)?,
                 );
             }
-            esp::ID => {
-                let volume = state.esp.clone().ok_or(FsError::IoError)?;
+            esp::ID | esp::UPDATE_ID => {
+                let volume = esp::handle(state, file.fs_id, &file.path)?;
                 drop(vfs);
                 let result = volume.lock().flush();
                 return result;
@@ -7421,7 +7430,7 @@ fn on_volume(path: &str, mount: &str) -> bool {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>> {
     let belongs = |mp: &MountPoint| {
-        matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
+        (matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs) || mp.path == esp::UPDATE)
             && ids.contains(&mp.device_id)
             && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
     };
@@ -7489,6 +7498,10 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
             f.append_buffer.clear();
         }
     }
+    if paths.iter().any(|(path, _)| path == esp::UPDATE) {
+        if !gone { return None; }
+        state.update_esp = None;
+    }
     state.mount_points.retain(|mp| !belongs(mp));
     state
         .mounted_exfat
@@ -7506,6 +7519,9 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
 }
 
 fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
+    if mount_path == esp::UPDATE {
+        return esp::unmount_update();
+    }
     if crate::drivers::storage::network_block::is_mount(mount_path){return crate::drivers::storage::network_block::unmount(mount_path);}
     if let Some(result) = tmpfs::squashfs::unmount(mount_path) {
         return result;
@@ -7521,6 +7537,9 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
         return Err(FsError::PermissionDenied);
     }
 
+    if mount_path == esp::TARGET && state.update_esp.is_some() {
+        return Err(FsError::Busy);
+    }
     // Don't allow unmounting root or /dev
     if mount_path == "/" || mount_path == "/dev" {
         return Err(FsError::PermissionDenied);

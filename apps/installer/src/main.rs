@@ -7,6 +7,7 @@ mod state;
 mod target;
 mod view;
 mod worker;
+mod upgrade;
 
 use anyos_std::i18n::t;
 use anyos_std::{format, process, sys, String};
@@ -88,7 +89,7 @@ impl InstallerApp {
         ));
         self.disk_hint.set_visible(count == 0);
         self.disk_hint
-            .set_text("No suitable destination. Check free space in Disk Utility.");
+            .set_text(if self.upgrade_mode { t("No available anyOS installation.") } else {t("No suitable destination. Check free space in Disk Utility.")});
         for (i, row) in self.rows.iter().enumerate() {
             let idx = self.page_offset + i;
             let Some(d) = self.disks.get(idx) else {
@@ -109,7 +110,7 @@ impl InstallerApp {
                 t("Erase partition · GPT")
             } else if d.uses_unallocated_space() {
                 t("Free space · GPT")
-            } else if d.upgrade_candidate {
+            } else if d.existing.is_some() {
                 t("Upgrade anyOS")
             } else if d.partition_index.is_some() {
                 t("Existing partition")
@@ -118,7 +119,10 @@ impl InstallerApp {
             } else {
                 t("Existing data")
             };
-            let model: String = d.label.chars().take(28).collect();
+            let model: String = if let Some(old) = &d.existing {
+                format!("{} · {}", if old.esp.is_some() { "UEFI" } else { "BIOS" },
+                    old.version.as_deref().unwrap_or(t("Earlier release")))
+            } else { d.label.chars().take(28).collect() };
             row.detail.set_text(&if model.is_empty() {
                 String::from(mode)
             } else {
@@ -132,7 +136,7 @@ impl InstallerApp {
 
     fn review(&self) {
         let Some(d) = self.target() else { return };
-        let upgrade = d.upgrade_candidate;
+        let upgrade = d.existing.is_some();
         let alongside = d.uses_unallocated_space();
         let replacement = d.replaces_gpt_partition();
         let part = d.partition_index.is_some();
@@ -193,7 +197,7 @@ impl InstallerApp {
         if self.page != Page::Review {
             return;
         }
-        let upgrade = self.target().is_some_and(|d| d.upgrade_candidate);
+        let upgrade = self.target().is_some_and(|d| d.existing.is_some());
         let alongside = self
             .target()
             .is_some_and(|d| d.uses_unallocated_space());
@@ -212,16 +216,17 @@ impl InstallerApp {
 
     fn show(&mut self, step: Page) {
         self.page = step;
-        self.advanced.set_visible(step == Page::Destination);
+        self.advanced.set_visible(step == Page::Destination && !self.upgrade_mode);
 
         for (i, page) in self.pages.iter().enumerate() {
             page.set_visible(i == step as usize);
         }
         let tc = ui::theme::colors();
-        let upgrade = self.target().is_some_and(|d| d.upgrade_candidate);
+        let upgrade = self.target().is_some_and(|d| d.existing.is_some());
         for (i, (card, title, iv)) in self.steps.iter().enumerate() {
-            let active = i == step as usize;
-            let done = i < step as usize;
+            let current = if step == Page::Choice { Page::Welcome } else { step };
+            let active = i == current as usize;
+            let done = i < current as usize;
             let skipped = upgrade && i == Page::Account as usize;
             title.set_font(if active { 1 } else { 0 });
             let color = if active {
@@ -248,7 +253,7 @@ impl InstallerApp {
         }
         self.back
             .set_visible(step != Page::Welcome && step != Page::Install);
-        self.next.set_visible(step != Page::Install);
+        self.next.set_visible(!matches!(step, Page::Install | Page::Choice));
         self.show_log.set_visible(step == Page::Install);
         match step {
             Page::Welcome => self.set_action("Continue", true, false),
@@ -262,7 +267,7 @@ impl InstallerApp {
                 self.confirm.set_state(0);
                 self.review();
             }
-            Page::Install => {}
+            Page::Install | Page::Choice => {}
         }
     }
 
@@ -293,7 +298,7 @@ impl InstallerApp {
     }
 
     fn edit_partitions(&mut self) {
-        if self.page != Page::Destination || self.editing {
+        if self.page != Page::Destination || self.editing || self.upgrade_mode {
             return;
         }
         let pid = process::spawn("/Applications/Disk Utility.app/Disk Utility", "");
@@ -334,10 +339,11 @@ impl InstallerApp {
             return;
         }
         match self.page {
-            Page::License => self.show(Page::Welcome),
+            Page::License if self.has_upgrades => self.show(Page::Choice),
+            Page::License | Page::Choice => self.show(Page::Welcome),
             Page::Destination => self.show(Page::License),
             Page::Account => self.show(Page::Destination),
-            Page::Review if self.target().is_some_and(|d| d.upgrade_candidate) => {
+            Page::Review if self.target().is_some_and(|d| d.existing.is_some()) => {
                 self.show(Page::Destination)
             }
             Page::Review => self.show(Page::Account),
@@ -345,16 +351,30 @@ impl InstallerApp {
         }
     }
 
+    fn choose_mode(&mut self, upgrade: bool) {
+        if self.page != Page::Choice {return;}
+        self.upgrade_mode = upgrade;
+        self.license_accepted = false;
+        self.disks.clear();
+        self.selected_disk = None;
+        self.show(Page::License);
+    }
+
     fn advance(&mut self) {
         if self.editing {
             return;
         }
         match self.page {
-            Page::Welcome => self.show(Page::License),
+            Page::Welcome => {
+                self.has_upgrades = !helpers::detect_upgrades().is_empty();
+                self.upgrade_mode = false;
+                self.selected_disk = None;
+                self.show(if self.has_upgrades { Page::Choice } else { Page::License });
+            },
             Page::License => {
                 self.license_accepted = true;
                 let old = self.target().cloned();
-                self.disks = helpers::detect_disks();
+                self.disks = if self.upgrade_mode { helpers::detect_upgrades() } else { helpers::detect_disks() };
                 self.selected_disk = old
                     .and_then(|d| self.disks.iter().position(|v| *v == d))
                     .or_else(|| target::default_target(&self.disks));
@@ -364,7 +384,7 @@ impl InstallerApp {
             }
             Page::Destination => {
                 if let Some(d) = self.target() {
-                    self.show(if d.upgrade_candidate {
+                    self.show(if d.existing.is_some() {
                         Page::Review
                     } else {
                         Page::Account
@@ -390,7 +410,8 @@ impl InstallerApp {
         let Some(d) = self.target().cloned() else {
             return;
         };
-        if !d.upgrade_candidate {
+        if self.upgrade_mode != d.existing.is_some() {return;}
+        if d.existing.is_none() {
             if !self.validate_password() {
                 self.show(Page::Account);
                 return;
@@ -417,7 +438,7 @@ impl InstallerApp {
             d.size(),
             t("Keep this computer on.")
         ));
-        if d.upgrade_candidate {
+        if d.existing.is_some() {
             self.install_title.set_text(t("Upgrading anyOS"));
         }
         self.show(Page::Install);

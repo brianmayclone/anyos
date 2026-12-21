@@ -107,6 +107,7 @@ pub enum Page {
     Account,
     Review,
     Install,
+    Choice,
 }
 
 pub struct Row {
@@ -120,7 +121,9 @@ pub struct Row {
 pub struct InstallerApp {
     pub win: ui::Window,
     pub captions: Vec<(ui::Label, &'static str)>,
-    pub pages: [ui::View; 6],
+    pub upgrade_mode: bool,
+    pub has_upgrades: bool,
+    pub pages: [ui::View; 7],
     pub steps: Vec<(ui::ImageView, ui::Label, ui::ImageView)>,
     pub rows: Vec<Row>,
     pub prev: ui::Button,

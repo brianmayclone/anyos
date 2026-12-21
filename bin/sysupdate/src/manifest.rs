@@ -37,6 +37,14 @@ fn allowed(path: &str) -> bool {
         return false;
     }
     let lower = path.to_ascii_lowercase();
+    // Reserve sidecar names even in parent components: otherwise preparing
+    // one change could overwrite a later change's staged file or backup.
+    if lower
+        .split('/')
+        .any(|p| p.ends_with(".au-new") || p.ends_with(".au-old"))
+    {
+        return false;
+    }
     let mut parts = lower[1..].split('/');
     match (parts.next(), parts.next()) {
         (Some("applications"), Some(_)) => true,
@@ -142,6 +150,8 @@ mod tests {
             "/Applications/A/./test",
             "/System/var/x",
             "/Libraries/sources/x",
+            "/System/init.au-NEW",
+            "/Applications/App.au-old/Info.conf",
         ] {
             assert!(!allowed(p), "{p}");
         }

@@ -14,6 +14,7 @@ anyos_std::entry!(main);
 mod driver_index;
 mod driver_update;
 mod manifest;
+mod replacement;
 mod transaction;
 use manifest::version;
 

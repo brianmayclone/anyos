@@ -14,6 +14,9 @@ pub(crate) struct Esp {
     fs: FatFs,
     sectors: u32,
     system: u32,
+    efi_boot: u32,
+    // Only the offline, validated installer target may rotate BOOTX64.EFI.
+    update_device: Option<u8>,
     writable: bool,
     next_free: u32,
 }
@@ -22,20 +25,43 @@ const ACTIVE: &str = "kernel.bin";
 const BACKUP: &str = "kernel.bak";
 const STAGING: &str = "kernel.new";
 
-fn update_name(path: &str) -> Result<&str, FsError> {
-    if crate::task::scheduler::current_thread_uid() != 0 {
-        return Err(FsError::PermissionDenied);
-    }
-    let name = path
-        .strip_prefix("/System/")
-        .ok_or(FsError::PermissionDenied)?;
-    match name {
-        ACTIVE | BACKUP | STAGING => Ok(name),
-        _ => Err(FsError::PermissionDenied),
-    }
-}
+const LOADER: &str = "BOOTX64.EFI";
+const LOADER_BACKUP: &str = "bootx64.bak";
+const LOADER_STAGING: &str = "bootx64.new";
 
 impl Esp {
+    fn update_name<'a>(&self, path: &'a str) -> Result<(u32, &'a str), FsError> {
+        if crate::task::scheduler::current_thread_uid() != 0 {
+            return Err(FsError::PermissionDenied);
+        }
+        if let Some(name @ (ACTIVE | BACKUP | STAGING)) = path.strip_prefix("/System/") {
+            return Ok((self.system, name));
+        }
+        if self.update_device.is_some() {
+            if let Some(name @ (LOADER | LOADER_BACKUP | LOADER_STAGING)) =
+                path.strip_prefix("/EFI/BOOT/")
+            {
+                return Ok((self.efi_boot, name));
+            }
+        }
+        Err(FsError::PermissionDenied)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn for_upgrade(mut self, id: u8) -> Result<Self, FsError> {
+        // Do not repair a damaged installation or work on divergent FATs.
+        if !self.writable
+            || !matches!(
+                self.fs.lookup("/System/kernel.bin"),
+                Ok((_, FileType::Regular, 1..))
+            )
+        {
+            return Err(FsError::NotSupported);
+        }
+        self.update_device = Some(id);
+        Ok(self)
+    }
+
     #[cfg(target_arch = "x86_64")]
     pub(crate) fn probe(disk: u8, start: u32, sectors: u32) -> Result<Self, FsError> {
         let mut b = [0u8; 512];
@@ -103,7 +129,7 @@ impl Esp {
         for (dir, allowed) in [
             ("/", &["EFI", "System", "NvVars"][..]),
             ("/EFI", &["BOOT"][..]),
-            ("/EFI/BOOT", &["BOOTX64.EFI"][..]),
+            ("/EFI/BOOT", &[LOADER, LOADER_BACKUP, LOADER_STAGING][..]),
         ] {
             let (inode, kind, _) = fs.lookup(dir)?;
             if kind != FileType::Directory
@@ -141,33 +167,39 @@ impl Esp {
             mark(c, 1)?;
             system = c;
         }
-        let (efi, kind, len) = fs.lookup("/EFI/BOOT/BOOTX64.EFI")?;
-        if kind != FileType::Regular || len == 0 {
-            return Err(FsError::NotFound);
-        }
-        mark(efi, len.div_ceil(spc * 512))?;
-        let mut bootable = false;
-        let raw = fs.read_dir_raw(system)?;
-        for entry in fs.read_dir(system)? {
-            if entry.name == "." || entry.name == ".." {
-                continue;
+        let efi_boot = fs.lookup("/EFI/BOOT")?.0;
+        for (dir, allowed) in [
+            (efi_boot, [LOADER, LOADER_BACKUP, LOADER_STAGING]),
+            (system, [ACTIVE, BACKUP, STAGING]),
+        ] {
+            let raw = fs.read_dir_raw(dir)?;
+            let mut found = [false; 3];
+            let mut bootable = false;
+            for entry in fs.read_dir(dir)? {
+                if entry.name == "." || entry.name == ".." {
+                    continue;
+                }
+                let index = allowed
+                    .iter()
+                    .position(|name| name.eq_ignore_ascii_case(&entry.name))
+                    .ok_or(FsError::NotSupported)?;
+                if core::mem::replace(&mut found[index], true) {
+                    return Err(FsError::NotSupported);
+                }
+                let rec = fs
+                    .find_entry_in_buf(&raw, &entry.name)
+                    .ok_or(FsError::IoError)?;
+                if rec.is_dir || rec.offset >= 512 {
+                    return Err(FsError::NotSupported);
+                }
+                mark(rec.cluster, rec.size.div_ceil(spc * 512))?;
+                if rec.size > 0 && (index == 0 || (dir == system && index == 1)) {
+                    bootable = true;
+                }
             }
-            if !matches!(entry.name.as_str(), ACTIVE | BACKUP | STAGING) {
-                return Err(FsError::NotSupported);
+            if !bootable {
+                return Err(FsError::NotFound);
             }
-            let rec = fs
-                .find_entry_in_buf(&raw, &entry.name)
-                .ok_or(FsError::IoError)?;
-            if rec.is_dir || rec.offset >= 512 {
-                return Err(FsError::NotSupported);
-            }
-            mark(rec.cluster, rec.size.div_ceil(spc * 512))?;
-            if entry.name != STAGING && rec.size > 0 {
-                bootable = true;
-            }
-        }
-        if !bootable {
-            return Err(FsError::NotFound);
         }
         let mut mirror = vec![0u8; fat as usize * 512];
         fs.read_sectors(1 + fat, fat, &mut mirror)?;
@@ -179,6 +211,8 @@ impl Esp {
             fs,
             sectors,
             system,
+            efi_boot,
+            update_device: None,
             writable,
             next_free: 2,
         })
@@ -204,6 +238,13 @@ impl Esp {
     pub(crate) fn permits(&self, lba: u32, count: u32) -> bool {
         let start = self.fs.partition_start_lba;
         self.writable
+            && self.update_device.is_none_or(|id| {
+                storage::blockdev::get_device(id).is_some_and(|dev| {
+                    dev.disk_id as u32 == self.fs.device_id
+                        && dev.start_lba == u64::from(start)
+                        && dev.size_sectors == u64::from(self.sectors)
+                })
+            })
             && lba > start
             && count > 0
             && count <= self.sectors
@@ -240,18 +281,18 @@ impl Esp {
         Err(FsError::IoError)
     }
 
-    fn directory(&self) -> Result<[u8; 512], FsError> {
+    fn directory(&self, dir: u32) -> Result<[u8; 512], FsError> {
         if !self.writable {
             return Err(FsError::PermissionDenied);
         }
         let mut buf = [0; 512];
         self.fs
-            .read_sectors(self.fs.cluster_to_lba(self.system), 1, &mut buf)?;
+            .read_sectors(self.fs.cluster_to_lba(dir), 1, &mut buf)?;
         Ok(buf)
     }
 
-    fn publish(&mut self, buf: &[u8; 512]) -> Result<(), FsError> {
-        self.put(self.fs.cluster_to_lba(self.system), buf)?;
+    fn publish(&mut self, dir: u32, buf: &[u8; 512]) -> Result<(), FsError> {
+        self.put(self.fs.cluster_to_lba(dir), buf)?;
         self.flush()
     }
 
@@ -294,11 +335,14 @@ impl Esp {
     }
 
     fn set_name(buf: &mut [u8], name: &str) {
-        buf[..8].copy_from_slice(b"KERNEL  ");
-        buf[8..11].copy_from_slice(&name.as_bytes()[7..]);
+        let (base, ext) = name.split_once('.').unwrap();
+        buf[..8].fill(b' ');
+        buf[..base.len()].copy_from_slice(base.as_bytes());
+        buf[..8].make_ascii_uppercase();
+        buf[8..11].copy_from_slice(ext.as_bytes());
         buf[8..11].make_ascii_uppercase();
         buf[11] = 0x20;
-        buf[12] = 0x18;
+        buf[12] = if name == LOADER { 0 } else { 0x18 };
     }
 
     pub(crate) fn open(
@@ -309,11 +353,11 @@ impl Esp {
         if !flags.write && !flags.create && !flags.truncate && !flags.append {
             return self.fs.lookup(path);
         }
-        let name = update_name(path)?;
-        if name != STAGING || !flags.write {
+        let (directory, name) = self.update_name(path)?;
+        if !matches!(name, STAGING | LOADER_STAGING) || !flags.write {
             return Err(FsError::PermissionDenied);
         }
-        let mut buf = self.directory()?;
+        let mut buf = self.directory(directory)?;
         let rec = self.fs.find_entry_in_buf(&buf, name);
         let (at, old) = if let Some(r) = rec {
             if !flags.truncate {
@@ -333,18 +377,23 @@ impl Esp {
             return Err(FsError::NotFound);
         };
         buf[at + 26..at + 32].fill(0);
-        self.publish(&buf)?;
+        self.publish(directory, &buf)?;
         self.release(old)?;
         Ok((0, FileType::Regular, 0))
     }
 
     pub(crate) fn delete(&mut self, path: &str) -> Result<(), FsError> {
-        let name = update_name(path)?;
-        if name == ACTIVE {
+        let (directory, name) = self.update_name(path)?;
+        if matches!(name, ACTIVE | LOADER) {
             return Err(FsError::PermissionDenied);
         }
-        let mut buf = self.directory()?;
-        if name == BACKUP && self.fs.find_entry_in_buf(&buf, ACTIVE).is_none() {
+        let mut buf = self.directory(directory)?;
+        if matches!(name, BACKUP | LOADER_BACKUP)
+            && self
+                .fs
+                .find_entry_in_buf(&buf, if name == BACKUP { ACTIVE } else { LOADER })
+                .is_none()
+        {
             return Err(FsError::PermissionDenied);
         }
         let r = self
@@ -354,19 +403,32 @@ impl Esp {
         for off in (r.lfn_start.unwrap_or(r.offset)..=r.offset).step_by(32) {
             buf[off] = 0xe5;
         }
-        self.publish(&buf)?;
+        self.publish(directory, &buf)?;
         self.release(r.cluster)
     }
 
     pub(crate) fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        let (old, new) = (update_name(from)?, update_name(to)?);
-        if !matches!(
-            (old, new),
-            (ACTIVE, BACKUP) | (BACKUP, ACTIVE) | (STAGING, ACTIVE)
-        ) {
+        let (directory, old) = self.update_name(from)?;
+        let (target, new) = self.update_name(to)?;
+        if directory != target {
             return Err(FsError::PermissionDenied);
         }
-        let mut buf = self.directory()?;
+        let offline = self.update_device.is_some();
+        let allowed = if offline {
+            matches!(
+                (old, new),
+                (BACKUP | STAGING, ACTIVE) | (LOADER_BACKUP | LOADER_STAGING, LOADER)
+            )
+        } else {
+            matches!(
+                (old, new),
+                (ACTIVE, BACKUP) | (BACKUP, ACTIVE) | (STAGING, ACTIVE)
+            )
+        };
+        if !allowed {
+            return Err(FsError::PermissionDenied);
+        }
+        let mut buf = self.directory(directory)?;
         let src = self
             .fs
             .find_entry_in_buf(&buf, old)
@@ -374,7 +436,25 @@ impl Esp {
         if src.size == 0 {
             return Err(FsError::InvalidPath);
         }
-        if self.fs.find_entry_in_buf(&buf, new).is_some() {
+        if offline {
+            // Publish both names in the same sector. Rolling back swaps the
+            // backup with the current file, never removing the boot path.
+            let backup = if new == ACTIVE { BACKUP } else { LOADER_BACKUP };
+            if old != backup && self.fs.find_entry_in_buf(&buf, backup).is_some() {
+                return Err(FsError::AlreadyExists);
+            }
+            let active = self
+                .fs
+                .find_entry_in_buf(&buf, new)
+                .ok_or(FsError::NotFound)?;
+            if active.offset == src.offset || active.is_dir || active.size == 0 {
+                return Err(FsError::IoError);
+            }
+            for off in (active.lfn_start.unwrap_or(active.offset)..active.offset).step_by(32) {
+                buf[off] = 0xe5;
+            }
+            Self::set_name(&mut buf[active.offset..], backup);
+        } else if self.fs.find_entry_in_buf(&buf, new).is_some() {
             return Err(FsError::AlreadyExists);
         }
         // The original mkimage entry uses VFAT plus an alias. Both that
@@ -383,7 +463,7 @@ impl Esp {
             buf[off] = 0xe5;
         }
         Self::set_name(&mut buf[src.offset..], new);
-        self.publish(&buf)
+        self.publish(directory, &buf)
     }
 
     /// Sequential writes only. Revalidate path, allocation and current
@@ -395,11 +475,11 @@ impl Esp {
         pos: u64,
         data: &[u8],
     ) -> Result<u32, FsError> {
-        let name = update_name(path)?;
-        if name != STAGING {
+        let (directory, name) = self.update_name(path)?;
+        if !matches!(name, STAGING | LOADER_STAGING) {
             return Err(FsError::PermissionDenied);
         }
-        let mut dir = self.directory()?;
+        let mut dir = self.directory(directory)?;
         let rec = self
             .fs
             .find_entry_in_buf(&dir, name)
@@ -468,7 +548,7 @@ impl Esp {
         let off = rec.offset + 26;
         dir[off..off + 2].copy_from_slice(&(first as u16).to_le_bytes());
         dir[off + 2..off + 6].copy_from_slice(&size.to_le_bytes());
-        self.publish(&dir)?;
+        self.publish(directory, &dir)?;
         Ok(first)
     }
 }

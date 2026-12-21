@@ -4,7 +4,7 @@ use anyos_std::format;
 use anyos_std::{fs, process, sys, String};
 use core::sync::atomic::Ordering;
 use libanyui_client as ui;
-use libinstall::{self, ApplyStats, PreflightCheck};
+
 
 use crate::helpers::{devices, fix_case};
 use crate::script::{self, StepAction};
@@ -137,24 +137,12 @@ pub fn install_worker() {
         fail("No destination was confirmed.");
         return;
     };
-    if !crate::helpers::detect_disks().contains(reviewed) {
-        fail("The destination changed. No files were written.");
-        return;
-    }
-    let dev_id = reviewed.device_id as u32;
-    let mode = reviewed.partition_index.is_some() as u32;
-    let operation = reviewed.upgrade_candidate as u32;
-    let disk_id = reviewed.disk_id;
-    let total_sectors = reviewed.size_sectors;
-
-    log_raw(&format!(
-        "Target: dev={} disk={} sectors={} mode={} operation={}",
-        dev_id, disk_id, total_sectors, mode, operation
-    ));
-
-    if operation == 1 {
-        if let Err(msg) = run_upgrade(dev_id) {
-            fail(&msg);
+    if reviewed.existing.is_some() {
+        set_step_prefix("Upgrade");
+        set_phase("Checking the existing installation");
+        set_progress(2);
+        if let Err(why) = crate::upgrade::apply(reviewed, set_progress, set_phase, log) {
+            fail(why);
             return;
         }
         set_progress(100);
@@ -163,6 +151,15 @@ pub fn install_worker() {
         WORKER_ACTIVE.store(false, Ordering::Release);
         return;
     }
+    if !crate::helpers::detect_disks().contains(reviewed) {
+        fail("The destination changed. No files were written.");
+        return;
+    }
+    let dev_id = reviewed.device_id as u32;
+    let mode = reviewed.partition_index.is_some() as u32;
+    let disk_id = reviewed.disk_id;
+    let total_sectors = reviewed.size_sectors;
+    log_raw(&format!("Target: dev={} disk={} sectors={} mode={}", dev_id, disk_id, total_sectors, mode));
 
     // Load install script
     if !installed_files_exist("")
@@ -416,85 +413,6 @@ pub fn install_worker() {
     set_phase("Installation complete!");
     WORKER_DONE.store(true, Ordering::Release);
     WORKER_ACTIVE.store(false, Ordering::Release);
-}
-
-fn run_upgrade(dev_id: u32) -> Result<(), String> {
-    set_step_prefix("Upgrade");
-    log_raw("--- [upgrade] Preparing target ---");
-
-    if !mount_target(dev_id) {
-        return Err(String::from("Could not mount the destination."));
-    }
-    log(&format!("  Mounted /mnt/target (dev={})", dev_id));
-    open_log_file();
-    log_raw("--- anyOS Upgrade Log ---");
-
-    let existing = libinstall::detect_existing_installation("/mnt/target")
-        .ok_or_else(|| String::from("No existing anyOS installation found on target"))?;
-    log(&format!("  Existing anyOS version: {}", existing.version));
-    if existing.has_users {
-        log("  Preserving /Users data");
-    }
-
-    let list = libinstall::load_upgrade_list("/install/upgrade.json")
-        .unwrap_or_else(libinstall::default_upgrade_list);
-    log(&format!(
-        "  UpgradeList: {} -> {} ({} operations)",
-        list.from_version,
-        list.to_version,
-        list.operations.len()
-    ));
-
-    set_phase("Running safety checks");
-    set_progress(15);
-    let preflight = libinstall::preflight_upgrade("/mnt/target", &list);
-    if let Some(free) = preflight.available_bytes {
-        log(&format!(
-            "  Preflight: need about {} bytes, free {} bytes",
-            preflight.estimated_required_bytes, free
-        ));
-    } else {
-        log(&format!(
-            "  Preflight: need about {} bytes, free space unknown",
-            preflight.estimated_required_bytes
-        ));
-    }
-    for issue in &preflight.issues {
-        let level = match issue.level {
-            PreflightCheck::Info => "info",
-            PreflightCheck::Warning => "warning",
-            PreflightCheck::Error => "error",
-        };
-        log(&format!("  Preflight {}: {}", level, issue.message));
-    }
-    if !preflight.ok {
-        return Err(String::from("Upgrade aborted by preflight checks"));
-    }
-
-    set_phase("Applying upgrade plan");
-    set_progress(35);
-    let stats = libinstall::apply_upgrade_list("/mnt/target", &list)
-        .map_err(|e| format!("Upgrade failed: {}", e))?;
-    log_upgrade_stats(stats);
-
-    log("Unmounting target filesystem");
-    close_log_file();
-    fs::sync();
-    if fs::umount("/mnt/target") != 0 {
-        return Err(String::from("Could not unmount the destination."));
-    }
-    Ok(())
-}
-
-fn log_upgrade_stats(stats: ApplyStats) {
-    log(&format!(
-        "  Upgrade applied: {} files copied, {} configs merged, {} preserved, {} dirs, {} errors",
-        stats.files_copied,
-        stats.configs_merged,
-        stats.files_preserved,
-        stats.dirs_created,
-        stats.errors
-    ));
 }
 
 // ── Disk helpers ───────────────────────────────────────────────────────────

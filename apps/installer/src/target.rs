@@ -16,12 +16,21 @@ pub struct DiskEntry {
     pub start_lba: u64,
     pub size_sectors: u64,
     pub label: String,
-    pub upgrade_candidate: bool,
+    pub existing: Option<Installed>,
+    pub setup_target: bool,
     #[cfg(target_os = "none")]
     pub efi: Option<libvolume::table::installer::Destination>,
     pub blank_header: bool,
     pub installer_media: bool,
     pub reset: Option<u32>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Installed {
+    pub version: Option<String>,
+    pub esp: Option<u8>,
+    pub table: u32,
+    pub identity: [u8;32],
 }
 
 fn disk_label() -> &'static str {
@@ -50,7 +59,8 @@ impl DiskEntry {
                 .chars()
                 .filter(|c| !c.is_control())
                 .collect(),
-            upgrade_candidate: false,
+            existing: None,
+            setup_target: record[6] == 1,
             #[cfg(target_os = "none")]
             efi: None,
             blank_header: false,
@@ -117,7 +127,7 @@ impl DiskEntry {
         if self.efi.is_some() {
             return false;
         }
-        !self.upgrade_candidate
+        self.existing.is_none()
             && self.partition_index.is_none()
             && self.size_sectors >= MIN_SECTORS + 128 * 2048
     }
@@ -135,7 +145,7 @@ impl DiskEntry {
 
 pub fn default_target(devices: &[DiskEntry]) -> Option<usize> {
     match devices {
-        [one] if one.partition_index.is_none() && one.blank_header && !one.upgrade_candidate => {
+        [one] if one.partition_index.is_none() && one.blank_header && one.existing.is_none() => {
             Some(0)
         }
         _ => None,

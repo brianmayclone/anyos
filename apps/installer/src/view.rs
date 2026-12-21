@@ -441,6 +441,33 @@ pub fn build() -> InstallerApp {
     );
 
     show_diagnostics(welcome);
+    let choice = &pages[Page::Choice as usize];
+    heading(&mut captions, choice, "Installation options", "An existing anyOS installation was found.");
+    for (upgrade, y, glyph, title, detail) in [
+        (true, 134, "refresh", "Upgrade anyOS", "Keep accounts, files and settings."),
+        (false, 252, "device-desktop", "New installation", "Choose a destination for a fresh system."),
+    ] {
+        let card = ui::Card::new();
+        card.set_position(INSET, y);
+        card.set_size(INNER, 100);
+        card.set_color(tc.card_bg);
+        let iv = icon(glyph, 18, 19, 24, tc.accent);
+        card.add(&iv);
+        let name = text(title, 56, 15, INNER - 100, 17, tc.text);
+        let hint = text(detail, 56, 51, INNER - 85, 13, tc.text_secondary);
+        captions.push((name, title));
+        captions.push((hint, detail));
+        card.add(&name);
+        card.add(&hint);
+        let arrow = icon("chevron-right", INNER as i32 - 40, 41, 18, tc.text_secondary);
+        card.add(&arrow);
+        let hit = text("", 0, 0, INNER, 12, 0);
+        hit.set_size(INNER, 100);
+        hit.on_click(move |_| app().choose_mode(upgrade));
+        card.add(&hit);
+        choice.add(&card);
+    }
+
     let license = &pages[Page::License as usize];
     heading(
         &mut captions,
@@ -606,6 +633,8 @@ pub fn build() -> InstallerApp {
         page_offset: 0,
         disks: Vec::new(),
         selected_disk: None,
+        upgrade_mode: false,
+        has_upgrades: false,
         page: Page::Welcome,
         timer_id: 0,
         license_accepted: false,
