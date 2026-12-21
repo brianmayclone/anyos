@@ -595,3 +595,69 @@ fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
         assert_eq!(m.gtt, before);
     }
 }
+
+#[test]
+fn comet_lake_panel_extents_stride_and_high_gop() {
+    // Exercise both the native and firmware-padded pitches. The GOP address
+    // and scanout backing are above 4 GiB; BLT operands remain GPU offsets.
+    for (width, height, pitch, start, pipe) in [
+        (1920, 1080, 7680, 0, 0),
+        (1920, 1080, 8192, 0x200000, 1),
+        (3840, 2160, 15360, 0x400000, 2),
+        (3840, 2160, 16384, 0, 0),
+    ] {
+        let io = Mock::new(false);
+        let fb = FramebufferInfo {
+            addr: 0x1_8000_0000 + u64::from(start),
+            width,
+            height,
+            pitch,
+            ..FB
+        };
+        let first = (start / PAGE) as usize;
+        let end = first + (pitch * height).div_ceil(PAGE) as usize;
+        let plane = 0x70180 + 0x1000 * pipe;
+        let before = {
+            let mut m = io.0.lock().unwrap();
+            m.gtt.fill(0);
+            for i in first..end {
+                m.gtt[i] = 0x2_0000_0001 + i as u64 * 4096;
+            }
+            if first == 0 {
+                m.expected_ring = (end as u32 + 1) * PAGE;
+            }
+            m.regs.insert(0x70180, 0);
+            m.regs.insert(plane, 0x84000000);
+            m.regs.insert(plane + 8, pitch / 64);
+            m.regs
+                .insert(plane + 0x10, (height - 1) << 16 | (width - 1));
+            m.regs.insert(plane + 0x1c, start);
+            m.regs.insert(plane + 0x2c, start);
+            m.gtt.clone()
+        };
+        let mut engine = probe(&COMET, &fb, io.clone()).unwrap();
+        let entry = |i: usize| {
+            let page = PT + i / 512;
+            let index = 2 * (i % 512);
+            u64::from(io.load(page, index)) | (u64::from(io.load(page, index + 1)) << 32)
+        };
+        assert_eq!(entry(first), before[first] | 2);
+        assert_eq!(entry(end - 1), before[end - 1] | 2);
+        assert_eq!(entry(end), 0);
+        assert!(engine.fill(0, 0, width, height, 0xff012345));
+        assert_eq!(io.load(RING, 1) & 0xffff, pitch);
+        assert_eq!(io.load(RING, 3), height << 16 | width);
+        assert_eq!(io.load(RING, 4), start);
+        assert_eq!(io.load(RING, 5), 0);
+        assert!(!engine.fill(width - 1, height - 1, 2, 1, 0));
+        assert!(engine.copy(0, 0, width - 1, height - 1, 1, 1));
+        assert_eq!(io.load(RING, 7), pitch);
+        assert_eq!(io.load(RING, 8), start);
+        assert_eq!(io.load(RING, 9), 0);
+        io.0.lock().unwrap().regs.insert(plane + 8, pitch / 64 + 1);
+        assert!(!engine.ready());
+        assert!(!engine.fill(0, 0, 1, 1, 0));
+        let m = io.0.lock().unwrap();
+        assert_eq!(m.submissions, 5);
+    }
+}
