@@ -6,6 +6,8 @@ typedef uintptr_t H;
 typedef unsigned U;
 typedef uint16_t W;
 #define API __declspec(dllimport)
+API H VirtualQuery(const void *, void *, H);
+API const void *ImageNtHeader(const void *);
 API H CreateFileW(const W *, U, U, void *, U, U, H);
 API int DeleteFileW(const W *);
 API int CloseHandle(H);
@@ -33,11 +35,36 @@ static void write_image(H h) {
     if (SetFilePointer(h,0,0,0) || !WriteFile(h,image,sizeof image,&n,0) || n != sizeof image)
         ExitProcess(2);
 }
+static int inspect(H file, U flags, U type) {
+    H mapping = CreateFileMappingW(file, 0, flags, 0, 0, 0);
+    if (!mapping) return 0;
+    const U *view = MapViewOfFile(mapping, 4, 0, 0, 0);
+    if (!CloseHandle(mapping) || !view) return 0;
+    struct {
+        H base, allocation;
+        U initial, partition;
+        H size;
+        U state, protection, type, pad;
+    } info;
+    if (VirtualQuery(view, &info, sizeof info) != sizeof info || info.type != type ||
+        info.base != (H)view || info.allocation != (H)view || info.state != 0x1000 ||
+        info.initial != 2 || info.protection != 2) return 0;
+    if (type == 0x1000000) {
+        if (ImageNtHeader(view) != view + 0x80 / 4 ||
+            VirtualQuery(view + 1024, &info, sizeof info) != sizeof info ||
+            info.type != type || info.allocation != (H)view || info.protection != 2)
+            return 0;
+    } else if (ImageNtHeader(view)) return 0;
+    return UnmapViewOfFile(view);
+}
 void mainCRTStartup(void) {
     const W *name = L"wxe-image-section-probe.bin";
     H h = CreateFileW(name,0xc0000000,3,0,1,0,0);
     if (h == UINTPTR_MAX) ExitProcess(1);
     write_image(h);
+    if (!inspect(h, 2, 0x40000)) ExitProcess(9);
+    if (!inspect(h, 0x1000002, 0x1000000)) ExitProcess(10);
+    if (!inspect(h, 0x11000002, 0x1000000)) ExitProcess(11);
     H m = CreateFileMappingW(h,0,0x1000002,0,0,0);
     if (!m || SetFilePointer(h,0,0,1) != sizeof image) ExitProcess(3);
     if (MapViewOfFile(m,2,0,0,0) || GetLastError() != 5 || MapViewOfFile(m,0x24,0,0,0))

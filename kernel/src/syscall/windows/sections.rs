@@ -272,13 +272,16 @@ fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
 
 /// Fixed mappings have one protection for their entire lifetime. Reserved
 /// views instead expose their per-range commit state through reservation::query.
-pub(super) fn query_fixed(page: u64) -> Option<(u64, u64, u32, u32, bool)> {
+pub(super) fn query_fixed(page: u64) -> Option<(u64, u64, u32, u32, u32)> {
     with_views(|views| {
         let v = views.iter().find(|v| {
             page >= v.base && page - v.base < v.size && matches!(v.section.data, Backing::Fixed(_))
         })?;
         let protection = if v.writable { 4 } else { 2 };
-        Some((v.base, v.base + v.size, protection, protection, true))
+        // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
+        // reports both as MEM_IMAGE, independent of page protections.
+        let kind = if v.section.attributes & 0x0100_0000 != 0 { 0x0100_0000 } else { 0x40000 };
+        Some((v.base, v.base + v.size, protection, protection, kind))
     })?
 }
 

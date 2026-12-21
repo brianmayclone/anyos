@@ -1901,6 +1901,7 @@ dbghelp.dll!StackWalk64=forward:wxegdi.dll!StackWalk64
 dhcpcsvc.dll!DhcpCApiInitialize=forward:wxegdi.dll!DhcpCApiInitialize
 dhcpcsvc.dll!DhcpCApiCleanup=forward:wxegdi.dll!DhcpCApiCleanup
 dhcpcsvc.dll!DhcpRequestParams=forward:wxegdi.dll!DhcpRequestParams
+dbghelp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageNtHeader=forward:wxegdi.dll!ImageNtHeader
 imagehlp.dll!ImageDirectoryEntryToData=forward:wxegdi.dll!ImageDirectoryEntryToData
 hid.dll!HidD_GetHidGuid=forward:wxegdi.dll!HidD_GetHidGuid

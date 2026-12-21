@@ -13,7 +13,8 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 CreateFileW DeleteFileW CloseHandle GetLastError WriteFile SetFilePointer \
-    CreateFileMappingW MapViewOfFile UnmapViewOfFile ExitProcess
+    CreateFileMappingW MapViewOfFile UnmapViewOfFile VirtualQuery ExitProcess
+imports dbghelp ImageNtHeader
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_image_section.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" \

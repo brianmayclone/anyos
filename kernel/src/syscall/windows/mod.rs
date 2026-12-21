@@ -1451,9 +1451,13 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
 }
 
 fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
+    const MEM_PRIVATE: u32 = 0x20000;
     let page = address & !(PAGE_SIZE - 1);
     let region = crate::task::scheduler::current_thread_page_directory()
-        .and_then(|pd| crate::memory::vma::reservation::query(pd, page));
+        .and_then(|pd| crate::memory::vma::reservation::query(pd, page))
+        .map(|(start, end, initial, prot, mapped)| {
+            (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
+        });
     #[cfg(target_arch = "x86_64")]
     let region = region.or_else(|| sections::query_fixed(page));
     // The PE loader maps the user stack eagerly, outside the private
@@ -1465,7 +1469,7 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         let processes = WXE_PROCESSES.lock();
         let process = processes.iter().find(|p| p.pd == pd)?;
         if let Some((start, end)) = process.pool.bounds(page) {
-            return Some((start, end, 4, 4, false));
+            return Some((start, end, 4, 4, MEM_PRIVATE));
         }
         let (low, high) = process.main_stack;
         let (start, end) = if (low..high).contains(&page) {
@@ -1473,9 +1477,9 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         } else {
             process.workers.stack_bounds(page)?
         };
-        Some((start, end, 4, 4, false)) // PAGE_READWRITE, MEM_PRIVATE
+        Some((start, end, 4, 4, MEM_PRIVATE)) // PAGE_READWRITE, MEM_PRIVATE
     });
-    if let Some((allocation, end, initial, protection, mapped)) = region {
+    if let Some((allocation, end, initial, protection, kind)) = region {
         if len < 48 { return 0; }
         let mut info = [0; 48];
         info[..8].copy_from_slice(&page.to_le_bytes());
@@ -1484,7 +1488,7 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[24..32].copy_from_slice(&(end - page).to_le_bytes());
         info[32..36].copy_from_slice(&(if protection != 0 { 0x1000u32 } else { 0x2000 }).to_le_bytes());
         info[36..40].copy_from_slice(&protection.to_le_bytes());
-        info[40..44].copy_from_slice(&(if mapped { 0x40000u32 } else { 0x20000 }).to_le_bytes());
+        info[40..44].copy_from_slice(&kind.to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
     let Some((allocation, end)) = image_region(address) else {
