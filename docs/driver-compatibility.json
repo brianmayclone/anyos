@@ -1248,5 +1248,590 @@
       "tests/graphics/virgl.md",
       "tests/graphics/display_modes.py"
     ]
+  },
+  {
+    "id": "net.i219",
+    "name": "Intel PCH Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:15BD",
+      "8086:15BE",
+      "8086:15BB",
+      "8086:15BC",
+      "8086:15DF",
+      "8086:15E0",
+      "8086:15E1",
+      "8086:15E2",
+      "8086:0D4E",
+      "8086:0D4F",
+      "8086:0D4C",
+      "8086:0D4D"
+    ],
+    "classes": [],
+    "models": [
+      "I219-LM",
+      "I219-V"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Generations 6 through 11. Host register and DMA checks, physical link unverified.",
+    "source": "drivers/network/i219/mod.rs",
+    "evidence": [
+      "tests/drivers/i219.rs"
+    ]
+  },
+  {
+    "id": "net.e1000",
+    "name": "Intel Gigabit Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:100E",
+      "8086:10D3"
+    ],
+    "classes": [],
+    "models": [
+      "82540EM",
+      "82574L"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Guest DHCP and link cycle.",
+    "source": "drivers/network/e1000/mod.rs",
+    "evidence": [
+      "tests/drivers/pci_lan.py"
+    ]
+  },
+  {
+    "id": "net.e1000mt",
+    "name": "Intel Gigabit Ethernet MT",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:100F"
+    ],
+    "classes": [],
+    "models": [
+      "82545EM"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "E1000 probe candidate. Device operation unverified.",
+    "source": "drivers/network/e1000/mod.rs",
+    "evidence": []
+  },
+  {
+    "id": "net.pcnet",
+    "name": "AMD PCnet-PCI II",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "1022:2000"
+    ],
+    "classes": [],
+    "models": [
+      "Am79C970A"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "PCI II signature required. DHCP, DNS and bidirectional ICMP after reconnect.",
+    "source": "drivers/network/pcnet/mod.rs",
+    "evidence": [
+      "tests/drivers/pci_lan.py"
+    ]
+  },
+  {
+    "id": "net.virtio",
+    "name": "VirtIO Network",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "1AF4:1000",
+      "1AF4:1041"
+    ],
+    "classes": [],
+    "models": [
+      "VirtIO Net"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Requires modern PCI capabilities including on transitional devices. Guest network transfers.",
+    "source": "kernel/src/drivers/network/virtio_net.rs",
+    "evidence": [
+      "tests/network/download.py"
+    ]
+  },
+  {
+    "id": "net.rtl8139cp",
+    "name": "Realtek Fast Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8139"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8139C+"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Revision 20h or later. DHCP and link events in a guest.",
+    "source": "drivers/network/rtl8139cp/mod.rs",
+    "evidence": [
+      "tests/drivers/pci_lan.py"
+    ]
+  },
+  {
+    "id": "net.rtl8168",
+    "name": "Realtek PCIe Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8168",
+      "10EC:8136",
+      "10EC:8161",
+      "10EC:8167"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8168",
+      "RTL810x",
+      "RTL8161",
+      "RTL8167"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Simulated descriptor and DMA path. Physical PHY unverified.",
+    "source": "kernel/src/drivers/network/rtl8168.rs",
+    "evidence": [
+      "tests/drivers/ethernet.rs",
+      "tests/network/ethernet_dma.rs"
+    ]
+  },
+  {
+    "id": "net.rtl8125",
+    "name": "Realtek 2.5 GbE",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:8125",
+      "10EC:3000"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8125"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Simulated descriptor and DMA path. Physical PHY unverified.",
+    "source": "kernel/src/drivers/network/rtl8125.rs",
+    "evidence": [
+      "tests/drivers/ethernet.rs",
+      "tests/network/ethernet_dma.rs"
+    ]
+  },
+  {
+    "id": "net.igc",
+    "name": "Intel PCIe Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:1533",
+      "8086:1539",
+      "8086:15F6",
+      "8086:15B7",
+      "8086:15B8",
+      "8086:15F4",
+      "8086:15F5",
+      "8086:15F9",
+      "8086:15FA",
+      "8086:15FB",
+      "8086:15FC",
+      "8086:15F2",
+      "8086:15F3",
+      "8086:15F8",
+      "8086:3100",
+      "8086:3101",
+      "8086:5502",
+      "8086:0D9F",
+      "8086:125B",
+      "8086:125C",
+      "8086:125D",
+      "8086:3102",
+      "8086:5503",
+      "8086:15F7",
+      "8086:125E"
+    ],
+    "classes": [],
+    "models": [
+      "I210",
+      "I211",
+      "I220",
+      "I221",
+      "I225",
+      "I226",
+      "Chipset LAN"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "PCI candidates and simulated DMA checks only. Physical link and board compatibility unverified.",
+    "source": "drivers/network/igc.rs",
+    "evidence": [
+      "tests/drivers/ethernet.rs",
+      "tests/network/ethernet_dma.rs"
+    ]
+  },
+  {
+    "id": "net.ax201",
+    "name": "Intel Wi-Fi 6 AX201",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:02F0"
+    ],
+    "classes": [],
+    "models": [
+      "AX201",
+      "QuZ HR2",
+      "8086:0074"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Opt-in client test for subsystem 8086:0074 with board and firmware checks. Channels 1–11, open and WPA2-Personal. Simulated station traffic only, no confirmed hardware connection.",
+    "source": "drivers/network/iwl_wifi/scan.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs",
+      "tests/drivers/ax201.rs"
+    ]
+  },
+  {
+    "id": "net.ax200",
+    "name": "Intel AX200",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:2723"
+    ],
+    "classes": [],
+    "models": [
+      "AX200"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Firmware startup diagnostics. No working client connection verified.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
+    "id": "net.ax210",
+    "name": "Intel AX210",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:2725"
+    ],
+    "classes": [],
+    "models": [
+      "AX210"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Gen3 firmware startup diagnostics. No working client connection verified.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
+    "id": "net.ax211",
+    "name": "Intel AX211",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:51F0",
+      "8086:51F1",
+      "8086:54F0",
+      "8086:7A70",
+      "8086:7AF0"
+    ],
+    "classes": [],
+    "models": [
+      "AX211"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Shared CNVi IDs, MAC and RF checks, Gen3 diagnostics. No working client connection verified.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
+    "id": "net.ac9260",
+    "name": "Intel Wireless-AC 9260",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:2526"
+    ],
+    "classes": [],
+    "models": [
+      "Wireless-AC 9260"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Firmware preflight. No working client connection verified.",
+    "source": "drivers/network/iwl_wifi/preflight.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
+    "id": "net.intel.inventory",
+    "name": "Intel PCI WLAN inventory",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:06F0",
+      "8086:A0F0",
+      "8086:272B",
+      "8086:9DF0",
+      "8086:A370",
+      "8086:24FD"
+    ],
+    "classes": [],
+    "models": [
+      "Intel WLAN PCI candidates"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Inventory only. Registered PCI IDs are declined by the firmware preflight. No radio driver attached.",
+    "source": "kernel/src/drivers/pci_drivers.rs",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
+    "id": "net.ath",
+    "name": "Qualcomm Atheros WLAN",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "168C:003E",
+      "168C:0042",
+      "168C:0046",
+      "17CB:1101",
+      "17CB:1103"
+    ],
+    "classes": [],
+    "models": [
+      "QCA6174",
+      "QCA9377",
+      "QCA9984",
+      "QCA6390",
+      "WCN6855"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "PCI identification only. No WLAN connection.",
+    "source": "kernel/src/drivers/network/ath_wifi.rs",
+    "evidence": []
+  },
+  {
+    "id": "net.rtl8852be",
+    "name": "Realtek Wi-Fi 6",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "10EC:B852"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8852BE"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Firmware, radio and passive receive diagnostics. No verified station connection.",
+    "source": "kernel/src/drivers/network/rtw89/mod.rs",
+    "evidence": [
+      "tests/rtw89/firmware.rs",
+      "tests/rtw89/iqk.rs"
+    ]
+  },
+  {
+    "id": "net.rtl8188eu",
+    "name": "Realtek USB WLAN",
+    "category": "network",
+    "bus": "usb",
+    "devices": [
+      "0BDA:8179",
+      "0BDA:8176",
+      "0BDA:8187",
+      "2001:3319",
+      "7392:7811"
+    ],
+    "classes": [],
+    "models": [
+      "RTL8188EUS",
+      "RTL8188CE-VAU",
+      "RTL8187",
+      "D-Link DWA-131 rev E1",
+      "Edimax EW-7811Un"
+    ],
+    "present": true,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "Inventory only. Different chipsets require distinct initialization, no working station.",
+    "source": "kernel/src/drivers/network/rtl8188eu.rs",
+    "evidence": []
+  },
+  {
+    "id": "net.ecm",
+    "name": "USB CDC ECM",
+    "category": "network",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "02:06"
+    ],
+    "models": [
+      "CDC ECM"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Ethernet control model with CDC data descriptors.",
+    "source": "drivers/usb/cdc_ecm.rs",
+    "evidence": [
+      "tests/drivers/usb_classes.rs"
+    ]
+  },
+  {
+    "id": "net.ncm",
+    "name": "USB CDC NCM",
+    "category": "network",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "02:0D"
+    ],
+    "models": [
+      "CDC NCM"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Network control model, NTB framing and data descriptors.",
+    "source": "drivers/usb/cdc_ecm.rs",
+    "evidence": [
+      "tests/drivers/usb_classes.rs"
+    ]
+  },
+  {
+    "id": "net.rndis",
+    "name": "USB Remote NDIS",
+    "category": "network",
+    "bus": "usb",
+    "devices": [],
+    "classes": [
+      "02:02:FF",
+      "E0:01:03"
+    ],
+    "models": [
+      "Remote NDIS"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "RNDIS 1.0, DHCP after reconnect in an OHCI guest.",
+    "source": "drivers/usb/cdc_ecm.rs",
+    "evidence": [
+      "tests/drivers/pci_lan.py"
+    ]
+  },
+  {
+    "id": "net.ax88772",
+    "name": "ASIX AX88772",
+    "category": "network",
+    "bus": "usb",
+    "devices": [
+      "0B95:7720"
+    ],
+    "classes": [],
+    "models": [
+      "ASIX AX88772"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Embedded PHY only. Excludes A and B variants. USB redirection fixture, physical adapters unverified.",
+    "source": "drivers/usb/cdc_ecm/vendor.rs",
+    "evidence": [
+      "tests/drivers/asix.py"
+    ]
+  },
+  {
+    "id": "net.ax88179",
+    "name": "ASIX AX88179",
+    "category": "network",
+    "bus": "usb",
+    "devices": [
+      "0B95:1790"
+    ],
+    "classes": [],
+    "models": [
+      "ASIX AX88179"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Requires interface FF:FF:00. USB redirection fixture, physical adapters unverified.",
+    "source": "drivers/usb/cdc_ecm/vendor.rs",
+    "evidence": [
+      "tests/drivers/ax88179_peer.py"
+    ]
+  },
+  {
+    "id": "net.smsc95xx",
+    "name": "SMSC LAN95xx",
+    "category": "network",
+    "bus": "usb",
+    "devices": [
+      "0424:9500",
+      "0424:9E00",
+      "0424:EC00"
+    ],
+    "classes": [],
+    "models": [
+      "SMSC LAN95xx"
+    ],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "LAN9500, LAN9500A and LAN951x with integrated PHY only. USB redirection fixture, physical adapters unverified.",
+    "source": "drivers/usb/cdc_ecm/vendor.rs",
+    "evidence": [
+      "tests/drivers/smsc95xx_peer.py"
+    ]
   }
 ]
