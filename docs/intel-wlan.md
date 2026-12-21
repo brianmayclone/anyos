@@ -2,8 +2,8 @@
 
 [Issue #23](https://github.com/brianmayclone/anyos/issues/23) tracks radio bring-up.
 The kernel can identify five Intel families and check the matching files on
-the root filesystem. **Wireless connectivity remains unavailable.** No PCI
-device was accessed in the host tests.
+the root filesystem. Normal boot leaves the radio inactive. The AX201
+client test below requires explicit selection and physical validation.
 
 | PCI vendor and device | MAC family | RF family | Packaged file | CPU sections | Paging data |
 | --- | --- | --- | --- | --- | --- |
@@ -15,7 +15,7 @@ device was accessed in the host tests.
 
 For Comet Lake-LP, PCI ID 02f0 identifies the integrated controller. The
 driver also checks the Intel subsystem, QuZ stepping and HR2 radio before
-selecting the AX201 firmware. This path checks the package offline. It
+selecting the AX201 firmware. By default this path checks the package offline. It
 does not start the radio or use the discrete AX200 power sequence.
 
 Run `wifi status` for the matched family, packaged firmware check and live
@@ -23,6 +23,27 @@ hardware switch. The switch is read twice from CSR_GP_CNTRL after rechecking
 the PCI function, BAR and D0 state. A transition or unavailable register
 reports unknown. An unblocked switch does not imply a functioning radio.
 Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
+
+## AX201 installer test
+
+Use an anyOS test ISO from revision ef82c4971 or later. Press Esc during
+UEFI startup. Entry 12 requests receive-only scanning (`ax201=scan`).
+Entry 13, **Intel AX201 Wi-Fi client test**, requests `ax201=client`.
+Earlier installers could silently drop the client flag. The selection
+applies to the current boot.
+
+On the welcome screen, wait for the diagnostics. Only a compatible
+QuZ-HR radio with subsystem 8086:0074 that passes the firmware and
+board checks can enable the Wi-Fi button. Choose a visible 2.4 GHz
+network on channels 1 through 11. The dialog offers WPA2-Personal
+and open networks and does not save a profile. Open networks have
+no link encryption. Use Scan again if the initial list is empty.
+No disk installation is needed for this test.
+
+USB and optical boot tests verified the flag. A simulated adapter
+exercised scanning, WPA2 selection, masked input, joining and
+disconnecting. The connected label reflects link state. Verify an IP
+lease and actual network traffic separately on physical hardware.
 
 ## Default boot sequence
 
