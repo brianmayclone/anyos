@@ -3,8 +3,8 @@
 typedef uint32_t U;
 typedef uint16_t W;
 #define API __declspec(dllimport) __stdcall
-API U LoadLibraryA(const char *);
-API void *GetProcAddress(U, const char *);
+API uintptr_t LoadLibraryA(const char *);
+API void *GetProcAddress(uintptr_t, const char *);
 API __declspec(noreturn) void ExitProcess(U);
 API W *SysAllocStringByteLen(const char *, U);
 API void SysFreeString(W *);
@@ -12,7 +12,7 @@ API U SysStringLen(const W *);
 API U SysStringByteLen(const W *);
 API U VariantCopy(void *, const void *);
 void mainCRTStartup(void) {
-    U mod = LoadLibraryA("oleaut32.dll");
+    uintptr_t mod = LoadLibraryA("oleaut32.dll");
     if (!mod || GetProcAddress(mod, "SysAllocStringByteLen") != SysAllocStringByteLen ||
         GetProcAddress(mod, (const char *)150) != SysAllocStringByteLen)
         ExitProcess(1);
@@ -20,11 +20,16 @@ void mainCRTStartup(void) {
     if (!s || SysStringLen(s) != 1 || SysStringByteLen(s) != 3 ||
         s[0] != 'A' || s[1] != 'B' || s[2])
         ExitProcess(2);
-    U src[] = {8, 0, (U)s, 0}, dest[4] = {0};
-    if (VariantCopy(dest, src) || dest[0] != 8 || dest[2] == (U)s)
+    struct Variant {
+        W type, reserved[3];
+        W *value;
+        uintptr_t unused;
+    } src = {.type = 8, .value = s}, dest = {0};
+    _Static_assert(sizeof(struct Variant) == 8 + 2 * sizeof(uintptr_t), "VARIANT ABI");
+    if (VariantCopy(&dest, &src) || dest.type != 8 || dest.value == s || !dest.value)
         ExitProcess(3);
     SysFreeString(s);
-    s = (W *)dest[2];
+    s = dest.value;
     if (SysStringByteLen(s) != 3 || s[1] != 'B' || s[2])
         ExitProcess(4);
     SysFreeString(s);
