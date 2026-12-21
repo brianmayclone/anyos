@@ -16,6 +16,23 @@ mod native;
 #[path = "../../kernel/src/drivers/gpu/nvidia_fb.rs"]
 #[allow(dead_code)]
 mod nvidia;
+#[path = "../../drivers/gpu/displayport.rs"]
+#[allow(dead_code)]
+mod displayport;
+#[path = "../../drivers/gpu/intel/aux.rs"]
+#[allow(dead_code)]
+mod intel_aux;
+#[path = "../../drivers/gpu/intel/port.rs"]
+#[allow(dead_code)]
+mod intel_port;
+
+pub mod arch {
+    pub mod x86 {
+        pub mod pit {
+            pub fn elapsed_100ns() -> u64 { panic!("Unexpected AUX access") }
+        }
+    }
+}
 
 thread_local! { static CR3: Cell<u64> = const { Cell::new(0x1000) }; }
 fn register_3d_owner(owner: u64) {
@@ -25,6 +42,7 @@ fn register_3d_owner(owner: u64) {
 pub mod memory {
     pub mod address {
         pub struct PhysAddr(pub u64);
+        pub type VirtAddr = PhysAddr;
         impl PhysAddr {
             pub fn new(addr: u64) -> Self {
                 Self(addr)
@@ -35,6 +53,9 @@ pub mod memory {
         }
     }
     pub mod virtual_mem {
+        pub fn virt_to_phys(_: super::address::VirtAddr) -> Option<u64> {
+            panic!("Unexpected mapping check")
+        }
         pub fn map_mmio(_: super::address::PhysAddr, _: usize) -> Option<super::address::PhysAddr> {
             panic!("Unexpected MMIO mapping")
         }
@@ -50,6 +71,9 @@ pub mod drivers {
         pub trait Driver {}
     }
     pub mod pci {
+        pub fn pci_config_read16(_: u8, _: u8, _: u8, _: u8) -> u16 {
+            panic!("Unexpected PCI access")
+        }
         pub fn devices() -> Vec<PciDevice> {
             let mut list = vec![crate::CARD];
             if crate::MULTI_GPU.get() {
@@ -101,6 +125,7 @@ macro_rules! serial_println {
 mod amd;
 
 trait GpuDriver {
+    fn displayport_aux(&mut self, _: u32) -> Option<Box<dyn displayport::Aux>> { None }
     fn name(&self) -> &str;
     fn driver_type_name(&self) -> &str;
     fn set_mode(&mut self, w: u32, h: u32, bpp: u32) -> Option<(u32, u32, u32, u32)>;
@@ -455,6 +480,8 @@ fn intel_preserves_the_panel_owner_and_padded_high_aperture() {
     ACTIVE.with_borrow_mut(|g| {
         let d = g.as_mut().unwrap();
         assert_eq!(d.driver_type_name(), "intel");
+        assert!(!d.has_accel());
+        assert!(d.displayport_aux(0).is_none());
         assert!(d.live_scanout());
         assert_eq!(d.framebuffer_kernel_addr(), SCREEN.addr);
         assert_eq!(d.get_mode(), (1919, 1081, 7680, 0));

@@ -3,6 +3,9 @@
 //! Keep pitch, ownership and the full physical address supplied at boot.
 use crate::drivers::pci::PciDevice;
 use alloc::boxed::Box;
+#[cfg(target_arch = "x86_64")]
+#[path = "blt.rs"]
+mod blt;
 
 /// A render-only adapter may have no connection to the panel. Require
 /// explicit GOP ownership before the HAL tries a non-VGA display.

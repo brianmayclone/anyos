@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: MIT
+//! Legacy Intel BCS packets for a linear 32-bpp GGTT surface.
+//! The queue owner must supply an exclusive, pinned GGTT scratch page and
+//! a GGTT-addressed blit context. A GOP framebuffer alone provides neither.
+
+use super::super::firmware::Blitter;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Encoding {
+    Gen6_7,
+    Gen8_9,
+}
+
+impl Encoding {
+    // Only documented integrated variants. Never infer a packet format
+    // from an arbitrary prefix, especially not for Xe and discrete devices.
+    pub(super) fn for_id(id: u16) -> Option<Self> {
+        match id {
+            0x0102 | 0x0106 | 0x010a | 0x0112 | 0x0116 | 0x0122 | 0x0126 | 0x0152 | 0x0156
+            | 0x015a | 0x0162 | 0x0166 | 0x016a => Some(Self::Gen6_7),
+            0x1602 | 0x1606 | 0x1612 | 0x1616 | 0x1622 | 0x1626 | 0x1902 | 0x1906 | 0x1912
+            | 0x1916 | 0x1926 | 0x1932 | 0x5902 | 0x5906 | 0x5912 | 0x5916 | 0x5917 | 0x5926
+            | 0x3e92 | 0x3e9b | 0x3ea0 | 0x9b41 => Some(Self::Gen8_9),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Surface {
+    aperture: u64,
+    base: u32,
+    pitch: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Surface {
+    /// Translate the CPU aperture address, never truncate a physical address
+    /// into a BLT operand. Caller verifies GGTT residency and linear tiling.
+    pub(super) fn linear(
+        bar: u64,
+        aperture: u64,
+        addr: u64,
+        pitch: u32,
+        width: u32,
+        height: u32,
+    ) -> Option<Self> {
+        let base = addr.checked_sub(bar)?;
+        let end = base.checked_add(u64::from(pitch) * u64::from(height))?;
+        if bar == 0
+            || !aperture.is_power_of_two()
+            || bar % aperture != 0
+            || bar.checked_add(aperture).is_none()
+            || aperture > 1 << 32
+            || base % 4096 != 0
+            || end > aperture
+            || width == 0
+            || height == 0
+            || height > 32767
+            || pitch % 4 != 0
+            || pitch > 32767
+            || width > pitch / 4
+        {
+            return None;
+        }
+        Some(Self {
+            aperture,
+            base: base as u32,
+            pitch,
+            width,
+            height,
+        })
+    }
+
+    fn fits(self, x: u32, y: u32, w: u32, h: u32) -> bool {
+        w != 0
+            && h != 0
+            && w <= self.width
+            && h <= self.height
+            && x <= self.width - w
+            && y <= self.height - h
+    }
+}
+
+/// One in-order submission at a time. The owner handles ring wrap, idle
+/// checks, CPU/GPU coherency, and retaining the mappings on a timeout.
+pub(super) trait Queue: Send {
+    fn submit(&mut self, commands: &[u32]) -> bool;
+    fn completed(&self) -> u32;
+    fn scratch_pixel(&self, x: u32) -> u32;
+    fn idle(&self) -> bool;
+    fn micros(&self) -> u64;
+}
+
+pub(super) struct Engine<Q> {
+    queue: Q,
+    encoding: Encoding,
+    surface: Surface,
+    fence: u32,
+    sequence: u32,
+    ready: bool,
+}
+
+impl<Q: Queue> Engine<Q> {
+    pub(super) fn probe(queue: Q, id: u16, surface: Surface, scratch: u32) -> Option<Self> {
+        let encoding = Encoding::for_id(id)?;
+        let end = u64::from(surface.base) + u64::from(surface.pitch) * u64::from(surface.height);
+        if scratch == 0
+            || scratch % 4096 != 0
+            || u64::from(scratch) + 4096 > surface.aperture
+            || (u64::from(scratch) < end && u64::from(scratch) + 4096 > u64::from(surface.base))
+            || !queue.idle()
+        {
+            return None;
+        }
+        // Verify both operations off-screen. Keep fence and pixels on
+        // separate cache lines within the driver's reserved scratch page.
+        let mut engine = Self {
+            queue,
+            encoding,
+            surface: Surface {
+                aperture: surface.aperture,
+                base: scratch,
+                pitch: 64,
+                width: 16,
+                height: 1,
+            },
+            fence: scratch + 64,
+            sequence: 0,
+            ready: false,
+        };
+        let pattern = !(engine.queue.scratch_pixel(0) | 1);
+        let other = !pattern;
+        if !engine.execute(0, 0, 1, 1, pattern, None)
+            || engine.queue.scratch_pixel(0) != pattern
+            || !engine.execute(1, 0, 1, 1, other, None)
+            || engine.queue.scratch_pixel(1) != other
+            || !engine.execute(1, 0, 1, 1, 0, Some((0, 0)))
+            || engine.queue.scratch_pixel(1) != pattern
+        {
+            return None;
+        }
+        engine.surface = surface;
+        engine.ready = true;
+        Some(engine)
+    }
+
+    fn execute(
+        &mut self,
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        color: u32,
+        src: Option<(u32, u32)>,
+    ) -> bool {
+        let s = self.surface;
+        if !s.fits(x, y, w, h) {
+            return false;
+        }
+        if let Some((sx, sy)) = src {
+            // Software memmove handles overlap without assuming a BLT direction.
+            if !s.fits(sx, sy, w, h) || (sx.abs_diff(x) < w && sy.abs_diff(y) < h) {
+                return false;
+            }
+        }
+        let wide = self.encoding == Encoding::Gen8_9;
+        let mut cmd = [0u32; 14];
+        let count = if src.is_some() {
+            8 + 2 * wide as usize
+        } else {
+            6 + wide as usize
+        };
+        let (opcode, rop) = if src.is_some() {
+            (0x53, 0xcc)
+        } else {
+            (0x50, 0xf0)
+        };
+        cmd[0] = 2 << 29 | opcode << 22 | 3 << 20 | (count as u32 - 2);
+        cmd[1] = 3 << 24 | rop << 16 | s.pitch;
+        cmd[2] = y << 16 | x;
+        cmd[3] = (y + h) << 16 | (x + w);
+        cmd[4] = s.base;
+        let pos = 5 + wide as usize;
+        if let Some((sx, sy)) = src {
+            cmd[pos] = sy << 16 | sx;
+            cmd[pos + 1] = s.pitch;
+            cmd[pos + 2] = s.base;
+        } else {
+            cmd[pos] = color;
+        }
+
+        // MI_FLUSH_DW with a post-sync write to GGTT. Never accept the
+        // previous value (including the first submission or sequence wrap).
+        self.sequence = self.sequence.wrapping_add(1).max(1);
+        if self.sequence == self.queue.completed() {
+            self.sequence = self.sequence.wrapping_add(1).max(1);
+        }
+        cmd[count] = 0x26 << 23 | 1 << 14 | (1 + wide as u32);
+        cmd[count + 1] = self.fence | 4;
+        cmd[count + 2 + wide as usize] = self.sequence;
+        let words = (count + 3 + wide as usize + 1) & !1; // MI_NOOP padding
+        if self.queue.idle() && self.queue.submit(&cmd[..words]) {
+            let start = self.queue.micros();
+            for _ in 0..100_000 {
+                if self.queue.completed() == self.sequence && self.queue.idle() {
+                    return true;
+                }
+                if self.queue.micros().wrapping_sub(start) >= 5000 {
+                    break;
+                }
+                core::hint::spin_loop();
+            }
+        }
+        self.ready = false;
+        false
+    }
+}
+
+impl<Q: Queue> Blitter for Engine<Q> {
+    fn ready(&self) -> bool {
+        self.ready
+    }
+    fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool {
+        self.ready && self.execute(x, y, w, h, color, None)
+    }
+    fn copy(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool {
+        self.ready && self.execute(dx, dy, w, h, 0, Some((sx, sy)))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/graphics/intel_blt.rs"]
+mod tests;
