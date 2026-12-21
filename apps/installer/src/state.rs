@@ -145,6 +145,7 @@ pub struct InstallerApp {
     pub phase_label: ui::Label,
     pub status_label: ui::Label,
     pub install_title: ui::Label,
+    pub install_logo: ui::ImageView,
     pub install_icon: ui::ImageView,
     pub install_detail: ui::Label,
     pub advanced: ui::Button,

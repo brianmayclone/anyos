@@ -565,18 +565,25 @@ pub fn build() -> InstallerApp {
     let progress = &pages[Page::Install as usize];
     let install_icon = icon("download", (BODY as i32 - 48) / 2, 86, 48, tc.accent);
     progress.add(&install_icon);
-    let install_title = center(
-        &mut captions,
-        progress,
-        "",
-        168,
-        36,
-        tc.text,
-    );
+    let install_logo = ui::ImageView::new(70, 55);
+    install_logo.set_position((BODY as i32 - 70) / 2, 134);
+    let mut mask = anyos_std::vec![0; 140 * 110];
+    if libsvg_client::init() && libsvg_client::render_to_size(
+        include_bytes!("../../../system/compositor/compositor/src/desktop/menulogo.svg"),
+        &mut mask, 140, 110, 0,
+    ) {
+        for pixel in &mut mask {
+            *pixel = (*pixel & 0xff000000) | (tc.text & 0xffffff);
+        }
+        install_logo.set_pixels(&mask, 140, 110);
+        install_logo.set_scale_mode(ui::SCALE_FIT);
+    }
+    progress.add(&install_logo);
+    let install_title = center(&mut captions, progress, "", 172, 26, tc.text);
     let install_detail = center(&mut captions, progress, "", 226, 14, tc.text_secondary);
     let progress_bar = ui::ProgressBar::new(0);
     progress_bar.set_position(INSET + 32, 230);
-    progress_bar.set_size(INNER - 64, 10);
+    progress_bar.set_size(INNER - 64, 8);
     progress.add(&progress_bar);
     let phase_label = center(
         &mut captions,
@@ -586,7 +593,7 @@ pub fn build() -> InstallerApp {
         14,
         tc.text,
     );
-    let status_label = center(&mut captions, progress, "", 260, 14, tc.text_secondary);
+    let status_label = center(&mut captions, progress, "", 255, 13, tc.text_secondary);
 
     let footer_y = WIN_H as i32 - 54;
     let back = button("Back", WIN_W as i32 - INSET - 264, footer_y, 96);
@@ -623,6 +630,7 @@ pub fn build() -> InstallerApp {
         phase_label,
         status_label,
         install_title,
+        install_logo,
         install_icon,
         install_detail,
         advanced,

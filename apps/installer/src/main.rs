@@ -437,7 +437,7 @@ impl InstallerApp {
         self.install_icon.set_visible(false);
         self.install_detail.set_visible(false);
         self.phase_label.set_visible(false);
-        self.install_title.set_text("0%");
+        self.install_title.set_visible(false);
         self.status_label.set_text(t("Estimating time remaining…"));
         unsafe {
             REVIEWED_TARGET = Some(d);
@@ -470,18 +470,18 @@ impl InstallerApp {
             let elapsed = sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Acquire));
             let pct = pct.min(99);
             self.progress_bar.set_state(pct);
-            self.install_title.set_text(&format!("{}%", pct));
             let text = match self.estimate.remaining(elapsed, pct) {
                 None => String::from(t("Estimating time remaining…")),
                 Some(s) if s >= 60 => t("About {} min remaining").replace("{}", &format!("{}", s.div_ceil(60))),
                 Some(s) => t("About {} sec remaining").replace("{}", &format!("{}", s)),
             };
-            self.status_label.set_text(&text);
+            self.status_label.set_text(&format!("{}%   ·   {}", pct, text));
             return;
         }
         self.install_icon.set_visible(true);
         self.install_detail.set_visible(true);
-        self.install_title.set_font_size(26);
+        self.install_logo.set_visible(false);
+        self.install_title.set_visible(true);
         ui::kill_timer(self.timer_id);
         let error = WORKER_ERROR.load(Ordering::Acquire);
         let tc = ui::theme::colors();
