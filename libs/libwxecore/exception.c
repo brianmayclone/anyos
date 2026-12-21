@@ -171,6 +171,8 @@ IMPORT void *HeapAlloc(void *, U32, size_t);
 IMPORT int HeapFree(void *, U32, void *);
 
 typedef struct Dispatch Dispatch;
+typedef struct GnuContinuation GnuContinuation;
+static void release_continuations(GnuContinuation *);
 typedef struct {
     // VCRUNTIME140_1 retrieves the x64 CRT thread-data block through
     // __current_exception and __processing_throw. Its adjacent fields
@@ -190,12 +192,18 @@ typedef struct {
     Dispatch *active;
     void (*terminate)(void);
     struct CatchTransfer *rethrow;
+    GnuContinuation *pending;
 } ThreadState;
 _Static_assert(offsetof(ThreadState, record) == 0x20 && offsetof(ThreadState, context) == 0x28 &&
                offsetof(ThreadState, processing) == 0x30 && offsetof(ThreadState, exception_spec) == 0x38 &&
                offsetof(ThreadState, depth) == 0x78, "x64 VCRUNTIME thread data");
 static U32 slot = UINT32_MAX;
-static void release_state(void *value) { HeapFree(GetProcessHeap(), 0, value); }
+static void release_state(void *value) {
+    if (value) {
+        release_continuations(((ThreadState *)value)->pending);
+        HeapFree(GetProcessHeap(), 0, value);
+    }
+}
 
 static ThreadState *thread_state(void) {
     U32 index = __atomic_load_n(&slot, __ATOMIC_ACQUIRE);
@@ -275,6 +283,8 @@ struct Dispatch {
     volatile int transferred;
     U64 callback_sp;
     Dispatch *parent, *propagate;
+    Frame *unwinding;
+    U64 destination;
 };
 
 static int executable(const Image *img, U64 pc);
@@ -448,12 +458,17 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
 static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target, int has_target) {
     U32 flags = info->record->flags;
     info->record->flags |= 2; // EXCEPTION_UNWINDING
+    Dispatch *pass = thread->active;
     for (Frame *f = first; f <= last; ++f) {
+        if (pass && pass->frame == last && has_target)
+            pass->unwinding = f;
         if (f == last && has_target)
             info->record->flags |= 0x20; // EXCEPTION_TARGET_UNWIND
         if ((f->land.flags & 2) && invoke(thread, f, info, target, NULL, NULL, NULL) != 1)
             fatal_record(info->record->code, info->record, "cleanup");
     }
+    if (pass && pass->frame == last && has_target)
+        pass->unwinding = NULL;
     info->record->flags = flags;
 }
 
@@ -467,6 +482,84 @@ static __declspec(noreturn) void transfer(Dispatch *d, const Context *ctx) {
     wxe_resume_dispatch(d->resume);
 }
 
+enum { FRAME_LIMIT = 128, GNU_THROW = 0x20474343u, GNU_CLEANUP = 0x21474343u };
+
+// MinGW SEH executes destructors in the original function, then resumes
+// phase two via RtlUnwindEx. Preserve only still-unvisited, already checked
+// frames. No walk through the suspended dispatcher or arbitrary new target.
+struct GnuContinuation {
+    GnuContinuation *prev;
+    U64 object, target;
+    Dispatch *parent;
+    unsigned count;
+    Frame frames[];
+};
+static void release_continuations(GnuContinuation *p) {
+    while (p) {
+        GnuContinuation *next = p->prev;
+        HeapFree(GetProcessHeap(), 0, p);
+        p = next;
+    }
+}
+
+static Dispatch *gnu_collision(ThreadState *thread, Pointers *info) {
+    Dispatch *cleanup = thread->active;
+    Record *r = info->record;
+    if (r->code != GNU_CLEANUP || r->count != 4 || !cleanup || !cleanup->parent)
+        return NULL;
+    Dispatch *outer = cleanup->parent;
+    Record *original = cleanup->original->record;
+    Frame *f = cleanup->frame;
+    if (f != outer->unwinding || f == outer->frame ||
+        original->code != GNU_THROW || original->count != 4 ||
+        !(original->flags & 2) || (original->flags & 0x20) ||
+        r->params[0] != original->params[0] || r->params[1] != f->land.frame ||
+        r->params[2] != original->params[2] || r->params[3] != original->params[3] ||
+        !executable(&f->image, r->params[2]))
+        return NULL;
+    // Let the same language handler validate and install the cleanup
+    // context, including RDX in its EXCEPTION_TARGET_UNWIND pass.
+    if (invoke(thread, f, info, 0, NULL, f, NULL) != TRANSFERRED)
+        return NULL;
+    unsigned depth = 1;
+    for (GnuContinuation *cur = thread->pending; cur; cur = cur->prev)
+        if (++depth > 8) fatal_record(GNU_CLEANUP, r, "recursion");
+    unsigned count = outer->frame - f;
+    size_t size = count * sizeof(*f);
+    GnuContinuation *p = HeapAlloc(GetProcessHeap(), 0, sizeof(*p) + size);
+    if (!p) fatal(0xc0000017u);
+    p->object = r->params[0];
+    p->parent = outer->parent;
+    p->target = outer->destination;
+    p->count = count;
+    duplicate(p->frames, f + 1, size);
+    p->prev = thread->pending;
+    thread->pending = p;
+    return outer;
+}
+
+EXPORT __declspec(noreturn) void RtlUnwindEx(U64, U64, Record *, U64, Context *, void *);
+static __declspec(noreturn) void resume_gnu(ThreadState *thread, GnuContinuation *p,
+                                             Record *record, Context *ctx) {
+    Context resume;
+    Pointers info = {record, ctx};
+    Dispatch d;
+    clear(&d, sizeof d);
+    d.original = &info;
+    d.resume = &resume;
+    d.first = p->frames;
+    d.frame = p->frames + p->count - 1;
+    d.parent = thread->active;
+    thread->pending = p->prev;
+    thread->active = &d;
+    RtlCaptureContext(&resume);
+    if (!d.transferred)
+        RtlUnwindEx(d.frame->land.frame, p->target, record, p->object, ctx, NULL);
+    thread->active = d.parent;
+    HeapFree(GetProcessHeap(), 0, p);
+    wxe_resume_dispatch(ctx);
+}
+
 // Support a language handler's second pass to its current establisher.
 // The search has already walked and checked these exact frames. Neither
 // an arbitrary stack address nor a new target outside that frame's image
@@ -477,6 +570,12 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
     enum { BAD_TARGET = 0xc0000029u, CONSOLIDATE = 0x80000029u };
     ThreadState *thread = thread_state();
     Dispatch *d = thread->active;
+    GnuContinuation *p = thread->pending;
+    if (p && d == p->parent && ctx && record && record->code == GNU_THROW && record->count == 4 &&
+        (record->flags & NONCONTINUABLE) && value == p->object && target == p->target &&
+        frame == p->frames[p->count - 1].land.frame && record->params[0] == value &&
+        record->params[1] == frame && record->params[2] == target)
+        resume_gnu(thread, p, record, ctx);
     if (!d || !d->first || !d->resume || !ctx || !frame || d->frame->land.frame != frame)
         fatal(BAD_TARGET);
     Record local;
@@ -500,6 +599,7 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
     Pointers info = {record, ctx};
     Frame *first = d->first;
     d->first = NULL;
+    d->destination = target;
     unwind_frames(thread, first, d->frame, &info, target, 1);
     duplicate(ctx, &d->frame->saved, sizeof *ctx);
     ctx->reg[4] = frame;
@@ -516,7 +616,6 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
     transfer(d, ctx);
 }
 
-enum { FRAME_LIMIT = 128 };
 static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed,
                            CatchTransfer *boundary, const char **stage) {
     Context cursor;
@@ -662,6 +761,8 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     Dispatch *crossed = NULL;
     const char *stage = "dispatch";
     int resume = dispatch_vectors(&info);
+    Dispatch *collision = resume ? NULL : gnu_collision(thread, &info);
+    if (collision) resume = 2;
     if (!resume)
         resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
     HeapFree(GetProcessHeap(), 0, frames);
@@ -672,6 +773,10 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     thread->record = old;
     thread->context = previous;
     --thread->depth;
+    if (collision) {
+        thread->active = collision;
+        transfer(collision, ctx);
+    }
     if (resume == 2 && crossed) {
         // Return through each suspended dispatcher in turn. Jumping straight
         // to the outermost one would leak its inner frame arrays and leave
