@@ -18,6 +18,13 @@ use crate::serial_verbose_println;
 use crate::sync::spinlock::Spinlock;
 use alloc::boxed::Box;
 
+#[path = "../../../../drivers/audio/intel_cavs.rs"]
+mod intel_cavs;
+
+pub(crate) fn is_cavs(pci: &PciDevice) -> bool {
+    intel_cavs::supports_hda(pci.vendor_id, pci.device_id, pci.class_code, pci.subclass)
+}
+
 // No hardcoded MMIO address — uses dynamic virtual_mem::map_mmio() allocator.
 
 // ── HDA Controller Registers (offsets from BAR0) ────────────────────────────
@@ -507,7 +514,7 @@ impl Drop for ResetOnFailure {
 
 /// Initialize the HDA controller from a PCI device.
 pub fn init_from_pci(pci: &PciDevice) {
-    let cavs = pci.vendor_id == 0x8086 && pci.device_id == 0x51ca;
+    let cavs = is_cavs(pci);
     let flags = pci.bars[0] & 0xF;
     let high = match flags & 7 {
         0 => 0,

@@ -97,13 +97,10 @@ pub(super) fn matches_pci(rule: &PciMatch, dev: &PciDevice) -> bool {
 
 pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
     // ── Vendor/Device matches (specificity 2) ──
-    // Alder/Raptor Lake-P cAVS reports multimedia audio class 04:01.
-    // Its BAR0 contains the HDA controller, even in DSP-capable mode.
+    // Match Intel cAVS before the class 04:01 AC97 fallback. Use the same
+    // predicate here and for analog codec discovery in the HDA driver.
     PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x8086,
-            device: 0x51CA,
-        },
+        match_rule: PciMatch::Predicate(crate::drivers::audio::hda::is_cavs),
         factory: |pci| crate::drivers::audio::hda::probe(pci),
         specificity: 2,
     },
