@@ -45,6 +45,12 @@ impl RunState {
             || !matches!(e.access_size, 1 | 2 | 4)
             || !(1..=15).contains(&e.instruction_len)
         {
+            crate::serial_verbose_println!(
+                "lxe kvm: unsupported port={:#x} flags={:#x} len={}",
+                e.io_port,
+                e.qualification,
+                e.instruction_len
+            );
             return linux_err(EOPNOTSUPP);
         }
         let Ok(data) = self.data() else {

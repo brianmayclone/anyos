@@ -239,7 +239,23 @@ pub(crate) fn filter_cpuid(entry: &mut CpuidEntry) {
     );
 }
 
+// KVM supplies APIC state through its userspace interrupt controller.
+// Native AVM continues to receive raw APIC_BASE MSR exits.
+pub(crate) fn kvm_control(id:u32, cpu:u32, value:Option<(u64,u64,u64)>) -> Option<(u64,u64)> {
+    let mut vms = VMS.lock();
+    let vcpu = find_vm_mut(&mut vms, id)?.vcpus[vcpu_index(cpu)?].as_mut()?;
+    if vcpu.running { return None; }
+    let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    if let Some((cr2, cr8, base)) = value {
+        vmcb.state.cr2 = cr2;
+        vmcb.control.vintr = (vmcb.control.vintr & !15) | (cr8 & 15);
+        vcpu.kvm_apic_base = Some(base);
+    }
+    Some((vmcb.state.cr2, vcpu.kvm_apic_base.unwrap_or(if cpu==0 {0xfee00900} else {0xfee00800})))
+}
+
 struct SvmVcpu {
+    kvm_apic_base: Option<u64>,
     cpuid: Option<CpuidTable>,
     host_vmcb_phys: u64,
     running: bool,
@@ -653,6 +669,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
         vm.vcpus[idx] = Some(SvmVcpu {
             cpuid: None,
+            kvm_apic_base: None,
             vmcb_phys,
             host_vmcb_phys,
             running: false,
@@ -781,7 +798,11 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         if exit_code == VMEXIT_MSR {
             let state = &mut vmcb.state;
             let input = state.rax;
-            let msr = guest_msr(state, vcpu.guest_gprs.rcx as u32);
+            let msr = if vcpu.guest_gprs.rcx as u32 == 0x1b {
+                vcpu.kvm_apic_base.as_mut()
+            } else {
+                guest_msr(state, vcpu.guest_gprs.rcx as u32)
+            };
             if let Some(msr) = msr {
                 let efer = vcpu.guest_gprs.rcx as u32 == MSR_EFER;
                 if exit_info1 == 0 {

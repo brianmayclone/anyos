@@ -148,6 +148,19 @@ static int run_guest(int shared, enum probe op) {
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
     if (op == PIO) {
+        struct kvm_sregs sr = {0};
+        CHECK(ioctl(cpu, KVM_GET_SREGS, &sr) == 0);
+        CHECK(sr.cs.base == 0xffff0000 && sr.cs.selector == 0xf000);
+        sr.cr2 = 0x1234;
+        sr.ds.selector = 0x10;
+        sr.ds.base = 0x100;
+        sr.gdt.limit = 0x123;
+        CHECK(ioctl(cpu, KVM_SET_SREGS, &sr) == 0);
+        memset(&sr, 0, sizeof(sr));
+        CHECK(ioctl(cpu, KVM_GET_SREGS, &sr) == 0);
+        CHECK(sr.ds.selector == 0x10 && sr.ds.base == 0x100 &&
+              sr.cr2 == 0x1234 && sr.gdt.limit == 0x123);
+        puts("LXE_KVM_SREGS_OK");
         struct kvm_fpu fpu = {0};
         CHECK(ioctl(cpu, KVM_GET_FPU, &fpu) == 0);
         // Some Linux hosts leave the legacy MXCSR field zero with XSAVE.
