@@ -108,6 +108,9 @@ AXE needs a matching runtime profile to launch an APK. Google Play services are 
 
 ## Updating this page
 
+[How we choose and test everyday apps](desktop-app-testing.md)
+
 1. Reproduce the task on a [shared guest baseline](compat-vms.md). Record the commit, app version, package source, graphics backend and any extra drivers or diagnostic flags.
 2. [Find or open an issue](https://github.com/brianmayclone/anyos/issues). Describe the last successful action and the first failure. Keep credentials, private paths, raw logs and third-party packages out of the report.
-3. Update the two marks independently. Verify saved output by reopening it. Check the [Store catalog](../apps/store/catalog.tsv) and the subsystem guide for stale claims, then update the counts and review date.
+3. Update the two marks independently. Verify saved output by reopening it. Check the [Store catalog](../apps/store/catalog.tsv) and the subsystem guide for stale claims, then update the review date.
+4. Run `python3 tests/compat/app_counts.py --write` to refresh counts. Run without `--write` to verify them and see the separate installation and task totals.
