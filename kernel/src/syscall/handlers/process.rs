@@ -922,14 +922,8 @@ pub fn sys_spawn_streams(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_p
 // Sessionhost and the compositor can start a bundle concurrently. Serialize
 // admission through publication of its TID, never through a permission prompt.
 // The yielding lock is taken only for bundles explicitly requesting reuse.
-struct AppInstance {
-    uid: u16,
-    path: String,
-    tid: u32,
-}
-
-static APP_INSTANCES: crate::sync::mutex::Mutex<alloc::vec::Vec<AppInstance>> =
-    crate::sync::mutex::Mutex::new(alloc::vec::Vec::new());
+mod instances;
+static APP_INSTANCES: instances::Registry = instances::Registry::new();
 
 fn activate_instance(tid: u32) {
     use crate::ipc::event_bus::{channel_create, channel_emit, EventData};
@@ -1035,17 +1029,17 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         use crate::task::scheduler;
         let uid = scheduler::current_thread_uid();
         let key = resolve_path(path);
-        let mut instances = APP_INSTANCES.lock();
-        instances.retain(|entry| scheduler::thread_exists(entry.tid)
-            && scheduler::thread_app_identity(entry.tid).is_some_and(|(_, user, _)| user == entry.uid));
-        if let Some(entry) = instances.iter().find(|e| e.uid == uid && e.path == key) {
-            let tid = entry.tid;
-            drop(instances);
-            // Do not overwrite another process's environment, pipes or parent.
-            activate_instance(tid);
-            return tid;
+        match APP_INSTANCES.reserve(uid, key, |tid, owner| {
+            scheduler::thread_exists(tid)
+                && scheduler::thread_app_identity(tid).is_some_and(|(_, user, _)| user == owner)
+        }) {
+            Ok(slot) => Some(slot),
+            Err(tid) => {
+                // Do not overwrite another process's environment, pipes or parent.
+                activate_instance(tid);
+                return tid;
+            }
         }
-        Some((instances, uid, key))
     } else {
         None
     };
@@ -1058,8 +1052,8 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
 
     match crate::task::loader::load_and_run_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
-            if let Some((mut instances, uid, path)) = admission {
-                instances.push(AppInstance { uid, path, tid });
+            if let Some(slot) = admission {
+                slot.publish(tid);
             }
             // Inherit parent's cwd — but NOT for .app bundles, which already
             // had their CWD set from Info.conf inside load_and_run_with_args.
