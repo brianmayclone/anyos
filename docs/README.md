@@ -1,6 +1,6 @@
 # anyOS documentation
 
-[Desktop tour](../README.md) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing)
+[Desktop tour](https://get-anyos.com/) · [Try anyOS](../README.md#try-anyos) · [Build and boot](#build-and-boot) · [Testing](#testing)
 
 ## Using anyOS
 
