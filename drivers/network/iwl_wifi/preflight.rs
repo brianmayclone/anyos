@@ -307,10 +307,18 @@ pub(super) fn radio_blocked(mut csr: impl FnMut(u32) -> u32) -> Option<bool> {
 }
 
 pub(super) fn scan_requested(params: &str) -> bool {
+    requested(params, "ax201=scan")
+}
+
+pub(super) fn client_requested(params: &str) -> bool {
+    requested(params, "ax201=client")
+}
+
+fn requested(params: &str, token: &str) -> bool {
     let mut flags = params
         .split_ascii_whitespace()
         .filter(|t| t.starts_with("ax201="));
-    flags.next() == Some("ax201=scan") && flags.next().is_none()
+    flags.next() == Some(token) && flags.next().is_none()
 }
 impl Candidate {
     pub fn quz_0074(&self) -> bool {

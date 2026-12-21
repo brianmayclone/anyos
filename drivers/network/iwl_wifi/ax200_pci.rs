@@ -39,6 +39,7 @@ struct Mmio {
     regs: DeviceMapping,
     radio: Radio,
     command: u16,
+    client: bool,
 }
 impl ax200::Bus for Mmio {
     fn phase(&mut self, value: u8) {
@@ -47,7 +48,8 @@ impl ax200::Bus for Mmio {
     fn serve(&mut self, rings: &mut ax200::scan::Transport<'_>, info: ax200::Info) -> Result<()> {
         let mac = quz_mac::read(|reg| Some(self.read(reg)));
         rings.station(mac);
-        super::runtime::run(self, rings, info)
+        let profile = self.client.then_some((self.radio, mac));
+        super::runtime::run(self, rings, info, profile)
     }
     fn read(&self, reg: u32) -> u32 {
         assert!(reg < 0x2000 && reg & 3 == 0);
@@ -91,6 +93,7 @@ fn prepare(
     acpi: Option<&AcpiInfo>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
+    client: bool,
 ) -> Result<Work> {
     use ax200::Bus;
     let (b, d, f) = radio.location;
@@ -113,6 +116,7 @@ fn prepare(
         regs,
         radio: *radio,
         command,
+        client,
     };
     preflight::identify(radio.candidate, |reg| bus.read(reg))?;
     if preflight::radio_blocked(|reg| bus.read(reg)) != Some(false) {
@@ -124,6 +128,9 @@ fn prepare(
     }
     let context = match extra {
         Some(boot) => ax200::Context::prepare(revision, sections, Some(boot), Pages::allocate)?,
+        None if client => {
+            ax200::Context::stage_mode(revision, sections, None, true, Pages::allocate)?
+        }
         None => ax200::Context::build(revision, sections, Pages::allocate)?,
     };
     crate::serial_verbose_println!("Intel WLAN: {} pinned DMA blocks", context.blocks());
@@ -156,20 +163,21 @@ pub(super) fn run(
     extra: Option<(&[u8], &[u8])>,
 ) -> Result<Option<ax200::Info>> {
     if radio.family == preflight::Family::Ax201 {
-        return Err("AX201 requires passive worker");
+        return Err("AX201 requires dedicated worker");
     }
-    execute(prepare(radio, acpi, sections, extra)?)
+    execute(prepare(radio, acpi, sections, extra, false)?)
 }
 
 pub(super) fn start_scan(
     radio: &Radio,
     acpi: Option<&AcpiInfo>,
     sections: &Sections<'_>,
+    client: bool,
 ) -> Result<()> {
     if !radio.candidate.quz_0074() || crate::net::wifi::available() {
         return Err("AX201 radio unavailable");
     }
-    let work = prepare(radio, acpi, sections, None)?;
+    let work = prepare(radio, acpi, sections, None, client)?;
     let mut slot = WORK.lock();
     if slot.is_some() {
         return Err("AX201 worker queued");
@@ -194,7 +202,7 @@ extern "C" fn worker() {
     if let Some(work) = work {
         if let Err(why) = execute(work) {
             super::failure(why);
-            crate::serial_println!("Intel AX201: passive search stopped: {}", why);
+            crate::serial_println!("Intel AX201: worker stopped: {}", why);
         }
     }
     crate::task::scheduler::exit_current(0);

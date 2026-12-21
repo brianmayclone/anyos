@@ -200,7 +200,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 12] = [
+const BOOT_ENTRIES: [BootEntry; 13] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -250,6 +250,10 @@ const BOOT_ENTRIES: [BootEntry; 12] = [
     BootEntry {
         title: "anyOS (Intel AX201 passive scan test)",
         params: b"bootlog ax201=scan",
+    },
+    BootEntry {
+        title: "anyOS (Installed AX201 open network test)",
+        params: b"bootlog ax201=client",
     },
 ];
 

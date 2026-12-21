@@ -10,7 +10,7 @@ fn le32(out: &mut [u8], at: usize, n: u32) {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Target {
+pub(in super::super) struct Target {
     pub peer: [u8; 6],
     pub channel: u8,
     pub security: WifiSecurity,

@@ -156,6 +156,7 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
 fn check_image(
     radio: &Radio,
     ax201: bool,
+    client: bool,
     acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
 ) -> preflight::Result<()> {
     let family = radio.family;
@@ -191,7 +192,7 @@ fn check_image(
             None
         };
         if ax201 {
-            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections) {
+            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections, client) {
                 failure(why);
                 crate::serial_println!("Intel AX201: scan worker unavailable: {}", why);
             }
@@ -238,7 +239,8 @@ fn phase(at: Location, value: u8) {
 }
 /// Run once after mounting the root filesystem. No lock over I/O or hashing.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>, params: &str) {
-    let requested = preflight::scan_requested(params);
+    let client = preflight::client_requested(params);
+    let requested = preflight::scan_requested(params) || client;
     SCAN_BOOT.store(requested, Ordering::Release);
     let snapshot = RADIOS.lock().clone();
     for (i, radio) in snapshot.iter().enumerate() {
@@ -248,10 +250,10 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         if family == Family::Ax201 && requested {
             phase(radio.location, 1);
             if !scan {
-                failure("AX201 passive scan requires QuZ-HR board 0074")
+                failure("AX201 requires QuZ-HR board 0074")
             }
         }
-        match check_image(radio, scan, acpi) {
+        match check_image(radio, scan, client, acpi) {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
                 if family == Family::Ax201 {

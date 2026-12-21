@@ -448,7 +448,11 @@ impl<'a> Transport<'a> {
                             if let Some(frame) =
                                 data.get(RX_DESC..RX_DESC + len).filter(|f| f.len() >= 24)
                             {
-                                if self.selected.is_some_and(|p| frame[10..16] == p) {
+                                // Beacon transmitter and BSSID must both identify our AP.
+                                // For downlink data address 3 is the original source.
+                                if self.selected.is_some_and(|p| {
+                                    frame[10..16] == p && (frame[0] != 0x80 || frame[16..22] == p)
+                                }) {
                                     report(frame, i8::MIN, data[34])
                                 }
                             }

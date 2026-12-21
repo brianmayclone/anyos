@@ -1,7 +1,35 @@
 //! Offline PCI configuration, identity and transport preflight. No hardware I/O.
+extern crate alloc;
 extern crate self as libwifi;
+pub const SCAN_LIMIT: usize = 128;
+mod sync {
+    pub mod spinlock {
+        pub struct Spinlock<T>(std::sync::Mutex<T>);
+        impl<T> Spinlock<T> {
+            pub const fn new(value: T) -> Self {
+                Self(std::sync::Mutex::new(value))
+            }
+            pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+                self.0.try_lock().unwrap()
+            }
+        }
+    }
+}
+mod arch {
+    pub mod hal {
+        pub fn timer_current_ticks() -> u32 {
+            0
+        }
+        pub fn timer_frequency_hz() -> u64 {
+            1000
+        }
+    }
+}
 #[path = "../../libs/libwifi/src/security.rs"]
 mod security;
+#[allow(dead_code)]
+#[path = "../../kernel/src/net/wifi.rs"]
+mod wifi;
 pub use security::{Beacon, WifiSecurity};
 #[path = "../../libs/libwifi/src/iwl_firmware.rs"]
 pub mod iwl_firmware;
@@ -400,4 +428,22 @@ fn ax201_requires_explicit_unambiguous_scan_request() {
             sku == 0x0074
         );
     }
+}
+
+#[test]
+fn ax201_client_requires_unambiguous_separate_boot_token() {
+    for s in [
+        "",
+        "ax201",
+        "test=ax201=client",
+        "ax201=scan",
+        "ax201=client ax201=scan",
+        "ax201=client ax201=client",
+        "ax201=off ax201=client",
+        "ax201=client2",
+    ] {
+        assert!(!preflight::client_requested(s));
+    }
+    assert!(preflight::client_requested("iso_disk ax201=client verbose"));
+    assert!(!preflight::scan_requested("ax201=client"));
 }

@@ -713,12 +713,24 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
         if case == 0 || case >= 13 {
             assert!(!rings.busy());
             assert!(rings.begin(&mut bus).is_err());
-            let mut auth = [0u8; 30];
-            auth[0] = 0xb0;
-            auth[4..10].copy_from_slice(&peer);
-            auth[10..16].copy_from_slice(&local);
-            auth[16..22].copy_from_slice(&peer);
-            auth[26] = 1;
+            use crate::wifi::{
+                open_station::{Event, Station},
+                BssInfo,
+            };
+            let mut ssid = [0; 32];
+            ssid[..2].copy_from_slice(b"ap");
+            let (mut client, auth) = Station::start(
+                local,
+                BssInfo {
+                    bssid: peer,
+                    ssid,
+                    ssid_len: 2,
+                    channel: 6,
+                    rssi: -41,
+                    security: WifiSecurity::Open,
+                },
+            )
+            .unwrap();
             if case == 13 || case == 14 {
                 bus.lost_at = Some(bus.reads.get() + case - 12);
                 assert_eq!(rings.transmit(&mut bus, &auth), Err(scan::LOST));
@@ -755,7 +767,39 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
                 continue;
             }
             result.unwrap();
-            rings.associate(&mut bus, 31).unwrap();
+            let mut response = [0u8; 48 + 30];
+            response[0] = 30;
+            response[12] = 3;
+            response[34] = 6;
+            response[48] = 0xb0;
+            response[52..58].copy_from_slice(&local);
+            response[58..64].copy_from_slice(&peer);
+            response[64..70].copy_from_slice(&peer);
+            response[74] = 2;
+            bus.reply(&rx, 0xc1, 0, 0x8000, &response);
+            let mut event = Event::Ignore;
+            rings
+                .pump(&mut bus, |f, _, _| event = client.receive_management(f))
+                .unwrap();
+            let Event::Associate(request) = event else {
+                panic!()
+            };
+            rings.transmit(&mut bus, &request).unwrap();
+            assert_eq!(bus.txwrite, Some((8 << 16) | 1));
+            ack[44] = 1;
+            bus.reply(&rx, 0x1c, 0, 0x8000, &ack);
+            response[48] = 0x10;
+            response[74] = 0;
+            response[76] = 31;
+            bus.reply(&rx, 0xc1, 0, 0x8000, &response);
+            let mut event = Event::Ignore;
+            rings
+                .pump(&mut bus, |f, _, _| event = client.receive_management(f))
+                .unwrap();
+            let Event::Associated(aid) = event else {
+                panic!()
+            };
+            rings.associate(&mut bus, aid).unwrap();
             let mac = bus.command(&rx, 0x28, 148);
             assert_eq!(mac[4], 2);
             assert_eq!(mac[100], 1);
@@ -767,13 +811,30 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
             bus.ack(&rx, 0x28, &[]);
             rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
             assert!(rings.transmit(&mut bus, &auth).is_err());
-            let mut data = [0u8; 64];
-            data[0..2].copy_from_slice(&[8, 1]);
-            data[4..10].copy_from_slice(&peer);
-            data[10..16].copy_from_slice(&local);
-            data[16..22].fill(255);
-            data[24..32].copy_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 8, 6]);
+            // Neither a neighbour on our channel nor another BSSID
+            // sharing the transmitter may reach the link-loss handler.
+            let mut foreign = mpdu.clone();
+            foreign[64..70].copy_from_slice(&[2, 0, 0, 0, 0, 3]);
+            bus.reply(&rx, 0xc1, 0, 0x8000, &foreign);
+            foreign[58..64].copy_from_slice(&[2, 0, 0, 0, 0, 3]);
+            bus.reply(&rx, 0xc1, 0, 0x8000, &foreign);
+            bus.reply(&rx, 0xc1, 0, 0x8000, &mpdu);
+            let mut received = 0;
+            rings
+                .pump(&mut bus, |f, _, _| {
+                    assert_eq!(f, &mpdu[48..]);
+                    received += 1;
+                })
+                .unwrap();
+            assert_eq!(received, 1);
+            let mut ethernet = [0u8; 46];
+            ethernet[..6].fill(255);
+            ethernet[6..12].copy_from_slice(&local);
+            ethernet[12..14].copy_from_slice(&[8, 0]);
+            ethernet[14..18].copy_from_slice(&[0x45, 0, 0, 32]);
+            let mut data = Vec::new();
             for i in 0..300u32 {
+                data = client.transmit(&ethernet).unwrap();
                 rings.transmit(&mut bus, &data).unwrap();
                 assert_eq!(bus.txwrite, Some((9 << 16) | (i & 255)));
                 ack[36] = 9;
@@ -781,6 +842,24 @@ fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
                 bus.reply(&rx, 0x1c, 1, 0x8000, &ack);
                 rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
             }
+            let mut down = [0u8; 112];
+            down[0] = 64;
+            down[12] = 3;
+            down[34] = 6;
+            down[48..].copy_from_slice(&data);
+            down[49] = 2;
+            down[52..58].copy_from_slice(&local);
+            down[58..64].copy_from_slice(&peer);
+            let original = [2, 0, 0, 0, 0, 4];
+            down[64..70].copy_from_slice(&original);
+            bus.reply(&rx, 0xc1, 0, 0x8000, &down);
+            let mut returned = None;
+            rings
+                .pump(&mut bus, |f, _, _| returned = client.receive_data(f))
+                .unwrap();
+            ethernet[..6].copy_from_slice(&local);
+            ethernet[6..12].copy_from_slice(&original);
+            assert_eq!(returned.unwrap(), ethernet);
             bus.reply(&rx, 0xfe, 4, 0x8000, &[]);
             assert_eq!(
                 rings.pump(&mut bus, |_, _, _| panic!()),
