@@ -65,9 +65,28 @@ pub(super) struct State {
     opened: bool,
     locked: bool,
     eof: bool,
+    // Unix98 packet mode belongs to the master, including all its copies.
+    packet: bool,
+    control: u8,
     // Native session and foreground process group IDs. The master owns
     // the lifetime of the controlling terminal, independent of slave fds.
     controlling: Option<(u32, u32)>,
+}
+
+impl State {
+    pub(super) fn termios_changed(&mut self, before: &Termios, after: &Termios) {
+        if !self.packet {
+            return;
+        }
+        let flow = |t: &Termios| t.iflag & 0x400 != 0 && t.cc[8] == 17 && t.cc[9] == 19;
+        if flow(before) != flow(after) {
+            // DOSTOP/NOSTOP supersede the previous flow control state.
+            self.control = (self.control & !0x30) | if flow(after) { 0x20 } else { 0x10 };
+        }
+        if (before.lflag | after.lflag) & 0x10000 != 0 {
+            self.control |= 0x40; // TIOCPKT_IOCTL for EXTPROC.
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +166,8 @@ impl Endpoint {
                 opened: false,
                 locked: true,
                 eof: false,
+                packet: false,
+                control: 0,
                 controlling: None,
             }),
         });
@@ -300,13 +321,29 @@ impl Endpoint {
         Some(s.locked)
     }
 
-    pub(crate) fn status(self) -> Option<(usize, bool, bool, bool)> {
+    pub(crate) fn packet(self, setting: Option<bool>) -> Option<bool> {
+        if !self.master {
+            return None;
+        }
+        let mut ptys = PTYS.lock();
+        let s = ptys.iter_mut().find(|p| p.id == self.id)?.dynamic.as_mut()?;
+        if let Some(enable) = setting {
+            if s.packet != enable {
+                s.control = 0;
+                s.packet = enable;
+            }
+        }
+        Some(s.packet)
+    }
+
+    pub(crate) fn status(self) -> Option<(usize, bool, bool, bool, bool)> {
         let ptys = PTYS.lock();
         let p = ptys.iter().find(|p| p.id == self.id)?;
         let s = p.dynamic.as_ref()?;
         if self.master {
             let n = s.output.len();
-            Some((n, n != 0, p.accepts_input(), s.opened && s.slaves == 0))
+            let control = s.packet && s.control != 0;
+            Some((n, n != 0 || control, p.accepts_input(), s.opened && s.slaves == 0, control))
         } else {
             let n = p.read_buf.len();
             Some((
@@ -314,6 +351,7 @@ impl Endpoint {
                 n != 0 || s.eof,
                 s.output.len() + 2 <= CAPACITY,
                 s.masters == 0,
+                false,
             ))
         }
     }
@@ -326,18 +364,31 @@ impl Endpoint {
             .ok_or(Error::Missing)?;
         let s = p.dynamic.as_mut().ok_or(Error::Missing)?;
         if self.master {
-            let n = s.output.len().min(buf.len());
-            if n == 0 {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            if s.packet && s.control != 0 {
+                buf[0] = core::mem::take(&mut s.control);
+                return Ok(1);
+            }
+            if s.output.is_empty() {
                 return Err(if s.opened && s.slaves == 0 {
                     Error::Hangup
                 } else {
                     Error::WouldBlock
                 });
             }
-            for b in &mut buf[..n] {
+            // TIOCPKT_DATA is prefixed to each master read, including
+            // partial reads. A one-byte read consumes no payload.
+            let prefix = usize::from(s.packet);
+            if s.packet {
+                buf[0] = 0;
+            }
+            let n = s.output.len().min(buf.len() - prefix);
+            for b in &mut buf[prefix..prefix + n] {
                 *b = s.output.pop_front().unwrap();
             }
-            Ok(n)
+            Ok(prefix + n)
         } else if !p.read_buf.is_empty() {
             let n = if p.termios.lflag & ICANON != 0 {
                 p.read_buf

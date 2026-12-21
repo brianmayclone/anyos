@@ -250,10 +250,13 @@ fn stat_node(master: bool, id: u32, path: Option<Instance>, ptr: u64, extended: 
 }
 
 pub(super) fn poll(end: Endpoint, events: i16) -> i16 {
-    let Some((_, read, write, hup)) = end.status() else {
+    let Some((_, read, write, hup, control)) = end.status() else {
         return 0x20;
     };
     let mut result = 0;
+    if control {
+        result |= events & 2; // POLLPRI for pending master control packets.
+    }
     if read || (hup && !end.master) {
         result |= events & 1;
     }
@@ -317,6 +320,14 @@ pub(super) fn ioctl(fd: u32, req: u64, arg: u64) -> Option<u64> {
         return None;
     };
     let value = match req {
+        0x80045438 if end.master => end.packet(None)? as u32, // TIOCGPKT
+        0x5420 if end.master => { // TIOCPKT
+            let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
+                return Some(linux_err(EFAULT));
+            };
+            let enable = bytes.iter().any(|b| *b != 0);
+            return Some(if end.packet(Some(enable)).is_some() { 0 } else { linux_err(EBADF) });
+        }
         0x80045430 if end.master => Endpoint::owner(end.id, false)?.3, // TIOCGPTN
         0x80045439 if end.master => end.lock(None)? as u32,            // TIOCGPTLCK
         0x40045431 if end.master => {

@@ -73,6 +73,30 @@ static int check(void) {
     CHECK(s >= 0 && isatty(s));
     CHECK(ERROR(read(s, buf, sizeof(buf)), 11));
     CHECK(ERROR(read(m, buf, sizeof(buf)), 11));
+    // VTE requests packet mode before unlocking. Verify control and data
+    // are distinct, even with multiple reads and duplicated master fds.
+    int on = 1, off = 0;
+    CHECK(!ioctl(m, 0x80045438UL, &value) && !value);
+    CHECK(!ioctl(m, 0x5420, &on));
+    int dupmaster = dup(m);
+    CHECK(dupmaster >= 0 && !ioctl(dupmaster, 0x80045438UL, &value) && value);
+    CHECK(ERROR(read(m, buf, sizeof(buf)), 11));
+    CHECK(write(s, "xy", 2) == 2);
+    CHECK(read(m, buf, 1) == 1 && !buf[0]);
+    CHECK(read(m, buf, 2) == 2 && !buf[0] && buf[1] == 'x');
+    CHECK(read(dupmaster, buf, 2) == 2 && !buf[0] && buf[1] == 'y');
+    unsigned original[9];
+    CHECK(!ioctl(s, 0x5401, original));
+    original[0] &= ~0x400U;
+    CHECK(!ioctl(s, 0x5402, original));
+    struct pollfd pri = {m, 3, 0};
+    CHECK(poll(&pri, 1, 200) == 1 && (pri.revents & 3) == 3);
+    CHECK(read(m, buf, sizeof(buf)) == 1 && buf[0] == 0x10);
+    original[0] |= 0x400;
+    CHECK(!ioctl(s, 0x5402, original));
+    CHECK(read(m, buf, sizeof(buf)) == 1 && buf[0] == 0x20);
+    CHECK(!ioctl(dupmaster, 0x5420, &off) && !close(dupmaster));
+    CHECK(!ioctl(m, 0x80045438UL, &value) && !value);
     CHECK(write(m, "ab\177c\r", 5) == 5);
     CHECK(!ioctl(s, 0x541b, &value) && value == 3);
     CHECK(read(s, buf, sizeof(buf)) == 3 && buf[0] == 'a' && buf[1] == 'c' && buf[2] == '\n');

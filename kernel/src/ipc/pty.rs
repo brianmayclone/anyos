@@ -101,6 +101,9 @@ pub fn set_termios(id: u32, termios: Termios) -> bool {
         if pty.dynamic.is_some() && termios.lflag & ICANON == 0 {
             pty.read_buf.extend(pty.line_buf.drain(..));
         }
+        if let Some(state) = pty.dynamic.as_mut() {
+            state.termios_changed(&pty.termios, &termios);
+        }
         pty.termios = termios;
         true
     } else {
