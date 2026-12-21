@@ -36,6 +36,7 @@ struct Child {
     combo: Option<ui::ComboBox>,
     links: Option<crate::syslink::Links>,
     items: Vec<(String, u32, u32)>,
+    list_focus: Option<Rc<Cell<u32>>>,
     hwnd: u32,
     id: u32,
     ctrl: ui::Control,
@@ -591,6 +592,7 @@ impl Controls {
                 .find(|h| self.children.iter().all(|child| child.hwnd != *h))?;
             self.next_child = (hwnd - self.control_base + 1) % CONTROL_LIMIT;
             let mut edit = None;
+            let mut list_focus = None;
             let modified = Rc::new(Cell::new(false));
             let read_only = matches!(kind, EDIT | RICHEDIT) && (a >> 16) & 0x800 != 0;
             // ES_MULTILINE with ES_CENTER or ES_RIGHT, without ES_AUTOHSCROLL.
@@ -607,6 +609,9 @@ impl Controls {
                     grid.set_columns(&[ui::ColumnDef::new("").width(size(e).saturating_sub(16))]);
                     grid.set_header_height(0);
                     grid.set_row_height(20);
+                    let focus = Rc::new(Cell::new(u32::MAX));
+                    list_focus = Some(focus.clone());
+                    grid.on_selection_changed(move |event| focus.set(event.index));
                     *grid
                 }
                 TAB_CONTROL => {
@@ -752,6 +757,7 @@ impl Controls {
                 combo,
                 bands: Vec::new(),
                 items: Vec::new(),
+                list_focus,
                 tab_height: size(f),
                 hwnd,
                 id: b,
@@ -1034,8 +1040,41 @@ impl Controls {
                 let items = &mut child.items;
                 match a {
                     LVM_GETITEMCOUNT => return Some(items.len() as u32),
+                    LVM_GETSELECTEDCOUNT => return Some((grid.selected_row() < items.len() as u32) as u32),
+                    LVM_GETNEXTITEM => {
+                        let selected = grid.selected_row();
+                        let focus = child.list_focus.as_ref()?.get();
+                        let next = if c & !3 != 0 { u32::MAX }
+                            else if c & 2 != 0 { selected }
+                            else if c & 1 != 0 { focus } else { b.wrapping_add(1) };
+                        let valid = next < items.len() as u32 && (b == u32::MAX || next > b)
+                            && (c & 1 == 0 || next == focus);
+                        return Some(if valid { next } else { u32::MAX });
+                    }
+                    LVM_GETITEMSTATE if index < items.len() => {
+                        let selected = grid.selected_row() == b;
+                        let focus = child.list_focus.as_ref()?.get() == b;
+                        return Some((u32::from(focus) | (u32::from(selected) << 1)) & c);
+                    }
+                    LVM_SETITEMSTATE if d & !3 == 0 => {
+                        let focus = child.list_focus.as_ref()?;
+                        if index >= items.len() && (b != u32::MAX || c & d != 0) { return Some(0); }
+                        if d & 2 != 0 {
+                            if c & 2 != 0 { grid.set_selected_row(b); }
+                            else if b == u32::MAX || grid.selected_row() == b { grid.set_selected_row(u32::MAX); }
+                        }
+                        if d & 1 != 0 {
+                            if c & 1 != 0 { focus.set(b); }
+                            else if b == u32::MAX || focus.get() == b { focus.set(u32::MAX); }
+                        }
+                        return Some(1);
+                    }
                     LVM_GETITEMTEXTW => return Some(cmd.set_text(&items.get(index)?.0) as u32),
-                    LVM_DELETEALLITEMS => items.clear(),
+                    LVM_DELETEALLITEMS => {
+                        child.list_focus.as_ref()?.set(u32::MAX);
+                        grid.set_selected_row(u32::MAX);
+                        items.clear();
+                    }
                     LVM_DELETEITEM if index < items.len() => { items.remove(index); }
                     LVM_ENSUREVISIBLE if index < items.len() => {
                         grid.set_scroll_offset(b);

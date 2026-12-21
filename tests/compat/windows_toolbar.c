@@ -156,6 +156,14 @@ void mainCRTStartup(void) {
     row.capacity = 8;
     if (queried != 1 || SendMessageW(report,0x1073,0,(H)&row) != 1 ||
         buffer[0] != 'Q' || buffer[1]) ExitProcess(57);
+    row.state = row.state_mask = 3;
+    if (!SendMessageW(report,0x102b,0,(H)&row) || SendMessageW(report,0x1032,0,0) != 1 ||
+        SendMessageW(report,0x100c,UINTPTR_MAX,2) != 0 ||
+        SendMessageW(report,0x100c,0,2) != UINTPTR_MAX ||
+        SendMessageW(report,0x102c,0,3) != 3) ExitProcess(59);
+    row.state = 0;
+    if (!SendMessageW(report,0x102b,UINTPTR_MAX,(H)&row) || SendMessageW(report,0x1032,0,0) ||
+        SendMessageW(report,0x100c,UINTPTR_MAX,3) != UINTPTR_MAX) ExitProcess(60);
     row.mask = 4;
     row.data = 0;
     if (!SendMessageW(report,0x104b,0,(H)&row) || row.data != 0x100000077ull ||

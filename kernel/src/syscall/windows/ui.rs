@@ -840,6 +840,16 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 send(SEND_W, &[message, owner, id as u32, (id >> 32) as u32, flags], &text)
             }
+            LVM_GETNEXTITEM | LVM_GETITEMSTATE | LVM_GETSELECTEDCOUNT
+                if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                send(SEND_W, &[a as u32, b as u32, c as u32], "")
+                    .map(|v| v as i32 as i64 as u64)
+            }
+            LVM_SETITEMSTATE if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
+                let state = read_user_u32(c.checked_add(12)?)?;
+                let mask = read_user_u32(c.checked_add(16)?)?;
+                send(SEND_W, &[LVM_SETITEMSTATE, b as u32, state, mask], "")
+            }
             LVM_GETITEMCOUNT | LVM_DELETEITEM | LVM_DELETEALLITEMS | LVM_ENSUREVISIBLE
                 if send(CONTROL_KIND, &[], "")? == LIST_VIEW as u64 => {
                 send(SEND_W, &[a as u32, b as u32], "")

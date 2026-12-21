@@ -11,7 +11,7 @@ The results below distinguish the two paths.
 | # | Application and version | Installation | Launch | Task and result | Visible limitations |
 |---:|---|---|---|---|---|
 | 1 | SumatraPDF 3.5.2 | Portable EXE | Yes | Passed 4 of 4 page checks in a two-page PDF using Page Down, Home and End. | Blank toolbar area. |
-| 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | Installed `7z.exe` and `7zG.exe` each packed and extracted a 15-byte file. Both outputs matched exactly. | The File Manager client area stayed dark. The GUI worker was launched with arguments. |
+| 2 | 7-Zip 26.06 | EXE installed to `C:\7-Zip`. The MSI was rejected. | CLI, GUI worker and File Manager opened. | Installed `7z.exe` and `7zG.exe` each packed and extracted a 15-byte file. Both outputs matched exactly. | The File Manager displays filenames and icons. Archive tasks used the GUI worker with arguments. |
 | 3 | Notepad++ 8.9.9.1 | Portable ZIP, all 221 files matched, including bundled plug-ins. | Yes | Typed two lines, saved with Ctrl+S, closed with Ctrl+W and reopened with Ctrl+O. A separate reader verified all 15 bytes including both CRLF line endings. | Tab and text visible. Menu and toolbar missing. Plug-in operations untested. |
 | 4 | PuTTY 0.85 | Portable EXE | Yes | Typed a local host label, switched from Session to Bell and back with the mouse. The label persisted. | Saved-session list and radio selection indicators incomplete. No live connection tested. |
 | 5 | VLC 3.0.24 | Portable ZIP | No | Attempted playback of a 25-second 320 × 240 MP4 with a test tone. | [Startup failure](https://github.com/brianmayclone/anyos/issues/1956) before the player window. No audio, picture or seeking verified. |
@@ -22,7 +22,9 @@ The results below distinguish the two paths.
 
 - **7-Zip** initially failed before the setup window. The installer now
   reaches completion. [7zFM](https://github.com/brianmayclone/anyos/issues/1954)
-  still needs a working file view.
+  first showed a blank client area. After toolbar registration and deferred
+  list-view text retrieval, it showed all seven toolbar icons and all five
+  filenames. Clicking the sample text file highlighted its row.
 - **PuTTY** initially showed no configuration window. ANSI dialogs, custom
   classes and tree selection notifications now make the configuration
   panels accessible. [Edit notifications](https://github.com/brianmayclone/anyos/issues/1955)
@@ -92,6 +94,7 @@ The Notepad++ and 7-Zip setup tests additionally used the kernel from
 `72a539dfd`. The 7-Zip setup test used WXE from `8a0c78ea4`.
 The PuTTY retest included WXE, the UI bridge and the kernel through
 `5af19341e`. The jq retest included `240bab44a`.
+The File Manager retest used the installed binaries and `27edab039`.
 
 - [PDF navigation](../../tests/compat/windows_pdf.py) checks the initial
   page and each subsequent keyboard action against red and blue page markers.
