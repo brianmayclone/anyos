@@ -5,6 +5,19 @@ typedef uint32_t U;
 typedef H (*Proc)(H, U, H, H);
 #define API __declspec(dllimport)
 API H GetProcessHeap(void);
+API uint16_t RegisterClassExW(const void *);
+API H DefDlgProcA(H, U, H, H);
+static int custom_seen;
+static H custom_frame(H h, U msg, H w, H l) {
+    if (msg == 0x110) custom_seen = 1;
+    return DefDlgProcA(h, msg, w, l);
+}
+static H custom_dialog(H h, U msg, H w, H l) {
+    (void)h;
+    (void)w;
+    if (msg == 0x110 && custom_seen == 1 && l == 42) custom_seen = 2;
+    return 0;
+}
 API void *HeapAlloc(H, U, H);
 API int HeapFree(H, U, void *);
 API H GetModuleHandleA(const char *);
@@ -247,5 +260,9 @@ void mainCRTStartup(void) {
     H inner = CreateDialogIndirectParamW(module, classic, 0, callback, 0);
     if (!outer || !inner || SetParent(inner, outer) != 1 || !DestroyWindow(outer) || destroyed != 6)
         ExitProcess(26);
+    H wc[10] = {80, (H)custom_frame, 32ull << 32, module, 0, 0, 16, 0, (H)L"AppDialog", 0};
+    if (!RegisterClassExW(wc)) ExitProcess(39);
+    H custom = CreateDialogParamA(module, 78, 0, custom_dialog, 42);
+    if (!custom || custom_seen != 2 || !DestroyWindow(custom)) ExitProcess(40);
     ExitProcess(0);
 }

@@ -39,6 +39,15 @@ static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// Dialog classes supplied by the program call DefDlgProc from their
+// WNDPROC. The DLGPROC in DWLP_DLGPROC receives the resulting messages.
+uintptr_t WIN(DefDlgProcW, 16) DefDlgProcW(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return modeless_proc(h, m, w, l);
+}
+uintptr_t WIN(DefDlgProcA, 16) DefDlgProcA(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
+    return modeless_proc(h, m, w, l);
+}
+
 static u16 dialog_atom(void) {
     static u16 atom;
     static u32 guard;
@@ -76,13 +85,24 @@ static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent
         free(t);
         return fail(87);
     }
-    u16 atom = dialog_atom();
+    uintptr_t atom = *f->class_name ? (uintptr_t)f->class_name : dialog_atom();
     uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style,
         dialog_pixel(f->x, unit), dialog_pixel(f->y, unit), width, height,
         parent, 0, instance, NULL) : 0;
     if (!h) {
         free(t);
         return 0;
+    }
+    if (*f->class_name) {
+        enter();
+        Window64 *frame = binding(h);
+        int valid = frame && frame->size >= 32;
+        leave();
+        if (!valid) {
+            DestroyWindow(h);
+            free(t);
+            return fail(87);
+        }
     }
     uintptr_t focus = 0;
     for (u32 j = 0; j < t->count; ++j) {

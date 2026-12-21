@@ -76,8 +76,8 @@ static int parse(Reader r, Template *t) {
     const u16 *menu = field(&r);
     f->class_name = field(&r);
     f->title = field(&r);
-    // Custom window classes and menus need their own dispatch.
-    if (r.bad || (uintptr_t)(menu) <= 65535 || *menu || (uintptr_t)(f->class_name) <= 65535 || *f->class_name ||
+    // A named class is dispatched separately by the Win64 dialog manager.
+    if (r.bad || (uintptr_t)(menu) <= 65535 || *menu || (uintptr_t)(f->class_name) <= 65535 ||
         (uintptr_t)(f->title) <= 65535)
         return 0;
     t->font = 8;

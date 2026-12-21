@@ -629,7 +629,7 @@ static int open_dialog(u32 instance, const u16 *key, u32 parent, DialogProc proc
         return -1;
     }
     Reader r = {PTR(ptr), len, 0};
-    if (!parse(r, t)) {
+    if (!parse(r, t) || *t->frame.class_name) {
         free(t);
         SetLastError(13);
         return -1;
