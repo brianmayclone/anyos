@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -14,8 +15,18 @@ static long long millis(void) {
     return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     struct stat st;
+    if (argc == 2 && !strcmp(argv[1], "mount")) {
+        if (stat("/mnt/marker", &st) == 0) {
+            assert(S_ISREG(st.st_mode) && st.st_size != 0);
+            puts("MOUNT_PRESENT");
+        } else {
+            assert(errno == ENOENT);
+            puts("MOUNT_MISSING");
+        }
+        return 0;
+    }
     char path[128];
     assert(mkdir("/tmp/cacheprobe", 0700) == 0);
     for (int i = 0; i < 80; i++) {

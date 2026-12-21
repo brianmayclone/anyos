@@ -6620,6 +6620,14 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
     Ok(path)
 }
 
+// A completed native mount or unmount changes the interpretation of
+// both resolved names and misses, including symlinks into the volume.
+static MOUNT_GENERATION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn mount_generation() -> u64 {
+    MOUNT_GENERATION.load(core::sync::atomic::Ordering::Acquire)
+}
+
 static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 /// Identify the open file description, not its reusable slot or path.
@@ -7009,6 +7017,12 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    mount_fs_inner(mount_path, device, fs_type_id)?;
+    MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
     if fs_type_id==9||fs_type_id==10{return crate::drivers::storage::network_block::mount(mount_path,device,fs_type_id);}
     if mount_path.starts_with("/Volumes/SMB-private-") {
         return Err(FsError::PermissionDenied);
@@ -7471,6 +7485,12 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 }
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
+    umount_fs_inner(mount_path)?;
+    MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
     if crate::drivers::storage::network_block::is_mount(mount_path){return crate::drivers::storage::network_block::unmount(mount_path);}
     if let Some(result) = tmpfs::squashfs::unmount(mount_path) {
         return result;

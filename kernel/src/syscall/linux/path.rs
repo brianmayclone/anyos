@@ -1,4 +1,5 @@
 use super::*;
+use crate::fs::vfs::mount_generation;
 use crate::sync::spinlock::Spinlock;
 
 mod cache;
@@ -7,6 +8,7 @@ type Negative = cache::Cache<LxeNegativePathEntry, 64>;
 
 #[derive(Clone)]
 struct LxeResolveCacheEntry {
+    generation: u64,
     rootfs: String,
     path: String,
     follow_last: bool,
@@ -16,6 +18,7 @@ struct LxeResolveCacheEntry {
 
 #[derive(Clone)]
 struct LxeNegativePathEntry {
+    generation: u64,
     rootfs: String,
     path: String,
 }
@@ -155,8 +158,11 @@ pub(super) fn linux_resolve_translated_path(
             rootfs, &normalized, follow_last, allow_missing_final, 0,
         );
     }
+    // A lookup racing a mount may still finish after it. Tag results
+    // with the generation observed before resolving, never on insertion.
+    let generation = mount_generation();
     if let Some(result) =
-        linux_resolve_cache_get(rootfs, &normalized, follow_last, allow_missing_final)
+        linux_resolve_cache_get(generation, rootfs, &normalized, follow_last, allow_missing_final)
     {
         return result;
     }
@@ -168,6 +174,7 @@ pub(super) fn linux_resolve_translated_path(
         0,
     );
     linux_resolve_cache_put(
+        generation,
         String::from(rootfs),
         normalized.into_owned(),
         follow_last,
@@ -222,6 +229,7 @@ fn linux_cache_path_affected(cached: &str, changed: &str) -> bool {
 }
 
 fn linux_resolve_cache_get(
+    generation: u64,
     rootfs: &str,
     path: &str,
     follow_last: bool,
@@ -232,7 +240,7 @@ fn linux_resolve_cache_get(
     cache.entries(index)
         .iter()
         .find(|entry| {
-            entry.rootfs == rootfs
+            entry.generation == generation && entry.rootfs == rootfs
                 && entry.path == path
                 && entry.follow_last == follow_last
                 && entry.allow_missing_final == allow_missing_final
@@ -241,6 +249,7 @@ fn linux_resolve_cache_get(
 }
 
 fn linux_resolve_cache_put(
+    generation: u64,
     rootfs: String,
     path: String,
     follow_last: bool,
@@ -248,7 +257,7 @@ fn linux_resolve_cache_put(
     result: Result<String, i32>,
 ) {
     let index = Resolved::bucket(&path);
-    let item = LxeResolveCacheEntry { rootfs, path, follow_last, allow_missing_final, result };
+    let item = LxeResolveCacheEntry { generation, rootfs, path, follow_last, allow_missing_final, result };
     LXE_RESOLVE_CACHE.lock().insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
             && old.follow_last == new.follow_last
@@ -256,16 +265,16 @@ fn linux_resolve_cache_put(
     });
 }
 
-fn linux_negative_path_cache_contains(rootfs: &str, path: &str) -> bool {
+fn linux_negative_path_cache_contains(generation: u64, rootfs: &str, path: &str) -> bool {
     let index = Negative::bucket(path);
     LXE_NEGATIVE_PATH_CACHE.lock().entries(index)
         .iter()
-        .any(|entry| entry.rootfs == rootfs && entry.path == path)
+        .any(|entry| entry.generation == generation && entry.rootfs == rootfs && entry.path == path)
 }
 
-fn linux_negative_path_cache_put(rootfs: &str, path: &str) {
+fn linux_negative_path_cache_put(generation: u64, rootfs: &str, path: &str) {
     let index = Negative::bucket(path);
-    let item = LxeNegativePathEntry { rootfs: String::from(rootfs), path: String::from(path) };
+    let item = LxeNegativePathEntry { generation, rootfs: String::from(rootfs), path: String::from(path) };
     LXE_NEGATIVE_PATH_CACHE.lock().insert(index, item, |old, new| {
         old.rootfs == new.rootfs && old.path == new.path
     });
@@ -291,6 +300,7 @@ fn linux_resolve_translated_path_inner(
     let mut candidate = String::with_capacity(path.len());
     candidate.push_str(rootfs);
     let cacheable = mounts::current().is_none();
+    let generation = mount_generation();
     if components.is_empty() {
         return Ok(candidate);
     }
@@ -301,7 +311,7 @@ fn linux_resolve_translated_path_inner(
             candidate.push('/');
         }
         candidate.push_str(component);
-        if cacheable && linux_negative_path_cache_contains(rootfs, &candidate) {
+        if cacheable && linux_negative_path_cache_contains(generation, rootfs, &candidate) {
             if is_last && allow_missing_final {
                 return Ok(candidate);
             }
@@ -337,11 +347,11 @@ fn linux_resolve_translated_path_inner(
                 return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
             }
             Err(crate::fs::vfs::FsError::NotFound) if is_last && allow_missing_final => {
-                if cacheable { linux_negative_path_cache_put(rootfs, &candidate); }
+                if cacheable { linux_negative_path_cache_put(generation, rootfs, &candidate); }
                 return Ok(candidate);
             }
             Err(crate::fs::vfs::FsError::NotFound) => {
-                if cacheable { linux_negative_path_cache_put(rootfs, &candidate); }
+                if cacheable { linux_negative_path_cache_put(generation, rootfs, &candidate); }
                 return Err(ENOENT);
             }
             Err(e) => return Err(fs_errno(e)),
