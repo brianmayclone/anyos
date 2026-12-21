@@ -28,6 +28,9 @@ typedef struct {
     u32 caption, caption_press;
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
+    void *list_rows;
+    u32 list_count, list_capacity, list_version;
+    int list_view, list_busy, list_paused, list_dirty;
     int modal_state, dialog_unit;
     uintptr_t modal_result;
     unsigned char *extra;
@@ -41,6 +44,12 @@ typedef struct {
     uintptr_t subclass_order, subclass_cursor, system_menu;
 } Window64;
 static Window64 bindings[WINDOWS];
+static u32 pending_lists;
+static void list_dirty(Window64 *b, int dirty) {
+    if (b->list_dirty == dirty) return;
+    b->list_dirty = dirty;
+    __atomic_fetch_add(&pending_lists, dirty ? 1u : -1u, __ATOMIC_RELAXED);
+}
 static u32 next_serial;
 
 static Window64 *binding(uintptr_t h) {
@@ -173,6 +182,8 @@ static void release_binding(Window64 *b) {
     free_properties(b->properties);
     if (b->shell_store) wxe_release_window_store(b->shell_store);
     wxe_acc_destroy(b->annotations);
+    list_dirty(b, 0);
+    if (b->list_rows) free(b->list_rows);
     if (b->extra)
         free(b->extra);
     *b = (Window64){0};

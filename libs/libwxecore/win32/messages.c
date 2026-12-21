@@ -1834,6 +1834,9 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
     }
 }
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
+#ifdef _M_X64
+    refresh_list_labels();
+#endif
     return peek_filtered(out, h, low, high, flags, 0);
 }
 #ifdef _M_X64

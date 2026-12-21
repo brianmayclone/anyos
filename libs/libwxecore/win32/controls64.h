@@ -98,7 +98,7 @@ static void release_children(uintptr_t h) {
 }
 
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
-                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit) {
+                                  uintptr_t module, u32 style, u32 extended, int owner_button, int edit, int list_view) {
     if (!h || !(style & 0x40000000))
         return h;
     enter();
@@ -113,7 +113,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial,
-                        .owner_button = owner_button, .edit = edit};
+                        .owner_button = owner_button, .edit = edit, .list_view = list_view};
     }
     leave();
     if (b) {
@@ -141,14 +141,13 @@ static int edit_class(uintptr_t cls, int wide) {
 // Applications may use the common-controls classes before their first
 // explicit InitCommonControls call. Register the toolbar on demand.
 static int register_toolbar(void);
-static int toolbar_class(uintptr_t cls, int wide) {
+static int class_equals(uintptr_t cls, int wide, const char *name) {
     if (cls <= 65535) return 0;
-    const char name[] = "toolbarwindow32";
-    for (unsigned i = 0; i < sizeof name; ++i) {
+    for (unsigned i = 0; ; ++i) {
         unsigned c = wide ? ((const u16 *)cls)[i] : ((const uint8_t *)cls)[i];
         if ((c >= 'A' && c <= 'Z' ? c + 32 : c) != (unsigned)name[i]) return 0;
+        if (!c) return 1;
     }
-    return 1;
 }
 
 #define CREATE_CONTROL(S) \
@@ -157,12 +156,13 @@ static int toolbar_class(uintptr_t cls, int wide) {
     __declspec(dllexport) uintptr_t CreateWindowEx##S(u32 ex, uintptr_t cls, const void *title, \
             u32 style, int x, int y, int w, int height, uintptr_t parent, uintptr_t id, \
             uintptr_t module, void *parameter) { \
-        if ((style & 0x40000000) && toolbar_class(cls, #S[0] == 'W')) register_toolbar(); \
+        if ((style & 0x40000000) && class_equals(cls, #S[0] == 'W', "toolbarwindow32")) register_toolbar(); \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
         return remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
-            h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W')); \
+            h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
+            h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32")); \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
@@ -170,6 +170,7 @@ CREATE_CONTROL(W)
 
 DISPATCH_IMPORT uintptr_t WxeSendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT uintptr_t WxeSendMessageA(uintptr_t, u32, uintptr_t, uintptr_t);
+#include "listview64.h"
 DISPATCH_IMPORT int WxeControlFont(uintptr_t, int);
 int wxe_font_height(uintptr_t);
 
@@ -243,6 +244,11 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
                 leave();
                 return 0;
             }
+        }
+        if (b && b->list_view && (m == 0xb || m == 0x104b || m == 0x104d ||
+                                m == 0x1008 || m == 0x1009 || m == 0x1074)) {
+            leave();
+            return list_message(b, m, w, l);
         }
         if (b && !b->proc && b->edit && (m == 0x317 || m == 0x318)) {
             uintptr_t font = b->font;

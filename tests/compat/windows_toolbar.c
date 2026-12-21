@@ -21,11 +21,27 @@ API H CreateStatusWindowW(U,const uint16_t *,H,U);
 API H CreateToolbarEx(H,U,U,int,H,H,const Button *,int,int,int,int,int,U);
 static volatile int command, tree_notice;
 static H bar;
+API int PeekMessageW(void *,H,U,U,U);
+typedef struct {
+    U mask, index, sub, state, state_mask;
+    uint16_t *text;
+    int capacity, image;
+    H data;
+} Row;
+static int queried;
 static H proc(H h, U msg, H w, H l) {
     (void)h;
     if (msg == 0x4e && w == 81 && ((U *)l)[4] == -402u &&
         ((U *)l)[6] == 1 && ((H *)l)[17] == 0x100000077ull)
         tree_notice++;
+    if (msg == 0x4e && w == 98 && ((U *)l)[4] == -177u) {
+        Row *row = (Row *)(l + 24);
+        if (row->index || row->sub || row->capacity < 2 || row->data != 0x100000077ull)
+            ExitProcess(54);
+        row->text[0] = 'Q';
+        row->text[1] = 0;
+        queried++;
+    }
     if (msg == 0x111 && l == bar)
         command = (int)w;
     return 0;
@@ -126,6 +142,25 @@ void mainCRTStartup(void) {
         !DestroyWindow(panel)) ExitProcess(53);
     if (!InitCommonControlsEx(init)) ExitProcess(1);
     classic_controls(root, module);
+    H report = CreateWindowExW(0,L"SysListView32",0,0x50000001,0,0,240,100,root,98,module,0);
+    Row row = {.mask=5, .text=(uint16_t *)UINTPTR_MAX, .data=0x100000077ull};
+    H message[8];
+    uint16_t buffer[8];
+    SendMessageW(report,0xb,0,0);
+    if (!report || SendMessageW(report,0x104d,0,(H)&row)) ExitProcess(55);
+    PeekMessageW(message,0,0,0,0);
+    if (queried) ExitProcess(56);
+    SendMessageW(report,0xb,1,0);
+    PeekMessageW(message,0,0,0,0);
+    row.text = buffer;
+    row.capacity = 8;
+    if (queried != 1 || SendMessageW(report,0x1073,0,(H)&row) != 1 ||
+        buffer[0] != 'Q' || buffer[1]) ExitProcess(57);
+    row.mask = 4;
+    row.data = 0;
+    if (!SendMessageW(report,0x104b,0,(H)&row) || row.data != 0x100000077ull ||
+        !SendMessageW(report,0x1008,0,0) || SendMessageW(report,0x104b,0,(H)&row) ||
+        !DestroyWindow(report)) ExitProcess(58);
     bar = CreateWindowExW(0,L"ToolbarWindow32",0,0x50000000,0,0,180,28,root,70,module,0);
     if (!bar || !SendMessageW(bar,0x41e,sizeof(Button),0)) ExitProcess(2);
     Button b[3] = {{.image=-2,.id=42,.state=4,.data=0x100000005ull},

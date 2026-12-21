@@ -13,7 +13,7 @@ imports() {
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
 imports kernel32 GetModuleHandleA ExitProcess
-imports user32 SendMessageW CreateWindowExW CreateDialogIndirectParamW DestroyWindow
+imports user32 PeekMessageW SendMessageW CreateWindowExW CreateDialogIndirectParamW DestroyWindow
 imports gdi32 CreateBitmap DeleteObject
 imports comctl32 CreateStatusWindowW CreateToolbarEx ImageList_AddMasked ImageList_GetImageCount InitCommonControlsEx ImageList_Create ImageList_Destroy
 # Two 1x1 BGR frames. No external codec or binary fixture.
