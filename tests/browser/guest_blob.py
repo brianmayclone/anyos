@@ -14,9 +14,21 @@ from common_base import ROOT, overlay
 COLOR = (19, 201, 111)
 PAGE = b"""<!doctype html><body>
 <div id="test" style="width:160px;height:120px;background-color:red"></div>
+<img id="kept" width="160" height="120"><img id="late" width="160" height="120">
+<div id="result" style="width:60px;height:60px"></div>
 <script>
 fetch('/asset.webp').then(r => r.blob()).then(b => {
     const url = URL.createObjectURL(b);
+    const kept = document.getElementById('kept');
+    const late = document.getElementById('late');
+    kept.addEventListener('load', () => {
+        URL.revokeObjectURL(url);
+        late.src = url;
+    });
+    late.addEventListener('error', () => {
+        document.getElementById('result').style.backgroundColor = '#ac2560';
+    });
+    kept.src = url;
     document.getElementById('test').style.backgroundImage = 'url(' + url + ')';
 });
 </script></body>"""
@@ -61,11 +73,14 @@ def exercise(args):
                     time.sleep(1)
                     capture(guest, "blob")
                     with Image.open(args.output / "blob.png") as frame:
-                        count = sum(n for n, rgb in frame.convert("RGB").getcolors(1024 * 768) if rgb == COLOR)
-                    if count >= 18000:
+                        colors = {rgb: n for n, rgb in frame.convert("RGB").getcolors(1024 * 768)}
+                        count = colors.get(COLOR, 0)
+                        done = colors.get((172, 37, 96), 0) >= 3500
+                    if done:
                         break
                 print(requests, count)
-                check(count >= 18000, "missing WebP pixels")
+                check(done, "new node did not report error after revoke")
+                check(count == 38400, "expected only the original background and first image")
                 check(requests.count("/asset.webp") == 1, "unexpected fetch count")
                 check(not any("blob:" in path for path in requests), "object URL sent to server")
         finally:

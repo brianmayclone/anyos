@@ -3237,6 +3237,8 @@ impl JsRuntime {
             .collect();
         let mut id_map: BTreeMap<i64, usize> = BTreeMap::new();
         let mut created_ids: Vec<usize> = Vec::new();
+        let first_new = dom.nodes.len();
+        let mut changed_images = Vec::new();
 
         for m in &mutations {
             match m {
@@ -3325,7 +3327,9 @@ impl JsRuntime {
                         );
                     }
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
-                        self.invalidate_image_outcome(real_id, name);
+                        if real_id < first_new && self.invalidate_image_outcome(real_id, name) {
+                            changed_images.push(real_id);
+                        }
                         dom.set_attr(real_id, name, value);
                     } else if *node_id < 0 {
                         if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
@@ -3349,7 +3353,9 @@ impl JsRuntime {
                         );
                     }
                     if let Some(real_id) = resolve_id(*node_id, &id_map, &self.real_node_ids) {
-                        self.invalidate_image_outcome(real_id, name);
+                        if real_id < first_new && self.invalidate_image_outcome(real_id, name) {
+                            changed_images.push(real_id);
+                        }
                         dom.remove_attr(real_id, name);
                     } else if *node_id < 0 {
                         if let Some(vn) = find_virtual_mut(&mut self.virtual_nodes, *node_id)
@@ -3537,6 +3543,18 @@ impl JsRuntime {
         // innerHTML or replaceChildren in the same commit.
         if !created_ids.is_empty() {
             self.adopt_detached_framework_roots(dom, &created_ids);
+        }
+        for id in changed_images.into_iter().chain(first_new..dom.nodes.len()) {
+            if dom.tag(id) != Some(crate::dom::Tag::Img) && !dom.has_tag_name(id, "a-img") {
+                continue;
+            }
+            dom.blob_sources.remove(&id);
+            if let Some(src) = dom.requested_image_source(id) {
+                if src.url.starts_with("blob:") && self.has_image_blob(src.url) {
+                    let url = String::from(src.url);
+                    dom.blob_sources.insert(id, url);
+                }
+            }
         }
         self.mutations.extend(host_side_effects);
         id_map
@@ -3806,7 +3824,7 @@ impl JsRuntime {
             if id >= dom.nodes.len() || !matches!(listener.event.as_str(), "load" | "error") {
                 continue;
             }
-            let Some(source) = dom.image_source(id) else { continue };
+            let Some(source) = dom.requested_image_source(id) else { continue };
             // Revocation prevents a fresh load, even if another node still
             // displays the decoded pixels. Do not undo that node's load.
             let ok = if source.url.starts_with("blob:") && !self.has_image_blob(source.url) {
@@ -3832,10 +3850,12 @@ impl JsRuntime {
         }
     }
 
-    fn invalidate_image_outcome(&mut self, id: usize, attr: &str) {
+    fn invalidate_image_outcome(&mut self, id: usize, attr: &str) -> bool {
         if attr.eq_ignore_ascii_case("src") || attr.eq_ignore_ascii_case("srcset") {
             self.image_outcomes.remove(&id);
+            return true;
         }
+        false
     }
 
     /// Called by the host after the document's script queue finishes.
@@ -4059,7 +4079,7 @@ impl JsRuntime {
             }
             let Some(id) = self.image_events.pop_front() else { break };
             let Some((url, event)) = self.image_outcomes.get(&id) else { continue };
-            if id < dom.nodes.len() && dom.image_source(id).is_some_and(|s| s.url == url) {
+            if id < dom.nodes.len() && dom.requested_image_source(id).is_some_and(|s| s.url == url) {
                 let event = *event;
                 self.dispatch_event(dom, id, event, &EventData::None);
                 fired += 1;
@@ -6313,6 +6333,8 @@ mod tests {
         assert_eq!(rt.image_outcomes.len(), 2);
         for (&id, (_, event)) in &rt.image_outcomes {
             assert_eq!(*event, if id == first { "load" } else { "error" });
+            assert_eq!(dom.image_url(id).is_some(), id == first);
+            assert!(dom.attr(id, "src").unwrap().starts_with("blob:"));
         }
     }
 

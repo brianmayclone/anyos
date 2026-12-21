@@ -25,6 +25,9 @@ pub struct Dom {
     /// Dialogs promoted by showModal(), in opening order. Plain [open]
     /// dialogs remain part of the ordinary page.
     pub(crate) modal_dialogs: Vec<NodeId>,
+    // Keep an existing request alive after revocation, without allowing
+    // other nodes to reuse its decoded pixels via the shared image cache.
+    pub(crate) blob_sources: alloc::collections::BTreeMap<NodeId, String>,
 }
 
 pub struct DomNode {
@@ -588,7 +591,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false, modal_dialogs: Vec::new() }
+        Dom { nodes: Vec::new(), has_doctype: false, modal_dialogs: Vec::new(), blob_sources: Default::default() }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -675,6 +678,16 @@ impl Dom {
     /// Keep the selected density beside the URL. The same decoded bitmap
     /// can have different intrinsic sizes in two different image elements.
     pub(crate) fn image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
+        let source = self.requested_image_source(id)?;
+        if source.url.starts_with("blob:")
+            && self.blob_sources.get(&id).map(String::as_str) != Some(source.url)
+        {
+            return None;
+        }
+        Some(source)
+    }
+
+    pub(crate) fn requested_image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
         if self.tag(id) != Some(Tag::Img) && !self.has_tag_name(id, "a-img") {
             return None;
         }
