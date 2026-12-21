@@ -679,19 +679,6 @@ int WIN(GetTextMetricsW, 8) GetTextMetricsW(u32 dc, TextMetrics *out) {
     return metrics(dc, out);
 }
 #include "../textmetrics.h"
-int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
-    if (!s || !out || n < 0 || n > 65535) {
-        SetLastError(87);
-        return 0;
-    }
-    TextMetrics m;
-    if (!metrics(dc, &m))
-        return 0;
-    out[0] = n * m.average;
-    out[1] = m.height;
-    return 1;
-}
-
 // The shared rasterizer takes ARGB values. Win32 supplies COLORREFs.
 static u32 opaque_color(u32 value) { return 0xff000000 | swap_rb(value); }
 int WIN(FillRect, 12) FillRect(u32 dc, const Rect *rect, u32 handle) {
@@ -761,6 +748,35 @@ static int request_text(u32 surface, const u16 *s, int n, void *request) {
     return wxe_call(0x152, surface, U(s), n, U(request));
 }
 #include "../gdi_text.h"
+
+int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, int n, int *out) {
+    if (!s || !out || n < 0 || n > 65535) {
+        SetLastError(87);
+        return 0;
+    }
+    TextMetrics m;
+    if (!metrics(dc, &m))
+        return 0;
+    // Use the owning UI thread's font host for display and control DCs
+    // alike. GetDC(NULL) before the first window only has display metrics.
+    if (n > 0 && n <= 4096) {
+        u32 surface = wxe_call(0x118, 0, 0, 0, 0);
+        if (surface && surface != UINT32_MAX) {
+            Rect line = {0};
+            // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX. Ampersands are
+            // literal and the caller's string need not be NUL-terminated.
+            if (!draw_wide(surface, s, n, &line, 0xc20, m.height, NULL, 0, 0, 0,
+                           0, 0, 0, (Rect){0}))
+                return 0;
+            out[0] = line.right;
+            out[1] = line.bottom;
+            return 1;
+        }
+    }
+    out[0] = n * m.average;
+    out[1] = m.height;
+    return 1;
+}
 
 int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags) {
     Context *d = context(dc);

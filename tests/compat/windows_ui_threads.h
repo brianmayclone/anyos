@@ -55,6 +55,13 @@ static int ui_draw_test(u32 dc) {
     if (DrawTextW(dc, L"Hall Hall", -1, a, 0x410) != 2 * line || a[3] != 6 + 2 * line ||
         DrawTextW(dc, L"Hall\r\nHall", -1, b, 0x400) != 2 * line)
         return 0;
+    int size[2], wide[2], literal[4] = {0};
+    const uint16_t text[] = {'&', 'W', 'i', '!'};
+    if (!GetTextExtentPoint32W(dc, word, 4, size) || size[0] != a[2] - 5 || size[1] != line ||
+        !GetTextExtentPoint32W(dc, L"iii", 3, size) || !GetTextExtentPoint32W(dc, L"WWW", 3, wide) ||
+        size[0] >= wide[0] || !GetTextExtentPoint32W(dc, text, 3, size) ||
+        !DrawTextW(dc, L"&Wi", -1, literal, 0xc20) || size[0] != literal[2] || size[1] != literal[3])
+        return 0;
     int box[4] = {-2, 35, 285, 105};
     return DrawTextW(dc, L"Grüße && Text", -1, box, 0x25) == (70 - line) / 2 + line &&
            SetBkMode(dc, 1) == 2 && DrawTextW(dc, L"Right", 5, box, 0x2a) == 70;
