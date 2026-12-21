@@ -15,6 +15,8 @@ pub mod e1000;
 pub mod igc;
 #[path = "../../../../drivers/network/iwl_wifi/mod.rs"]
 pub mod iwl_wifi;
+#[path = "../../../../drivers/network/pcnet/mod.rs"]
+pub mod pcnet;
 pub mod rtl8125;
 #[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
 pub mod rtl8139cp;

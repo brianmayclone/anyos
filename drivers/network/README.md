@@ -7,6 +7,7 @@ the register layout.
 
 | Controller | Path | Verified coverage |
 | --- | --- | --- |
+| AMD Am79C970A | [PCnet-PCI II](pcnet/mod.rs) | Isolated guest, DHCP, link cycle, DNS and bidirectional ICMP after reconnect |
 | Intel 82540EM and 82574L | [E1000](e1000/mod.rs) | Isolated guest, MAC, DHCP, link down and up |
 | Realtek RTL8139C+ | [8139cp](rtl8139cp/mod.rs) | Isolated guest with PCI I/O BAR, DMA descriptors, DHCP and link events |
 | Intel I210, I211, I225, I226 and chipset candidates | [Intel IDs](igc.rs) | Host checks of the ID list and simulated DMA only |
@@ -25,12 +26,26 @@ with the kernel being tested. Each invocation starts a disposable snapshot
 with a single NIC on a restricted user network.
 
 ```sh
-for model in rtl8139 e1000e e1000 ne2k_pci; do
+for model in pcnet rtl8139 e1000e e1000 ne2k_pci; do
     python3 tests/drivers/pci_lan.py --model "$model" --disk "$DISK" \
         --log "build/$model.serial" >"build/$model.test" 2>&1 || exit 1
 done
+python3 tests/drivers/pci_lan.py --model pcnet --exercise --disk "$DISK" \
+    --log build/pcnet-exercise.serial >build/pcnet-exercise.test 2>&1
 rustc --edition 2021 --test tests/drivers/ethernet.rs -o build/ethernet-test
 build/ethernet-test >build/ethernet-test.log 2>&1
 rustc --edition 2021 --test tests/network/ethernet_dma.rs -o build/ethernet-dma-test
 build/ethernet-dma-test >build/ethernet-dma-test.log 2>&1
 ```
+
+The PCnet driver uses software style 2, word I/O and 64 RX and TX
+descriptors with 32-bit physical addresses. It is built into the x86-64
+kernel used by the installer and installed system. Only the PCI II chip
+signature is accepted. The primary network worker polls the adapter.
+There is no live PCI driver replacement path or external firmware.
+
+The optional exercise uses a private socket pair in place of the user
+network. A local DHCP and DNS peer checks the guest MAC, answers four
+guest echo requests, then checks 256 variable-size echo replies byte for
+byte after link recovery. This exercises repeated descriptor wrap in both
+directions. Physical throughput and real card hotplug remain untested.

@@ -282,6 +282,14 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         specificity: 2,
     },
     PciDriverEntry {
+        match_rule: PciMatch::VendorDevice {
+            vendor: 0x1022,
+            device: 0x2000,
+        },
+        factory: |pci| crate::drivers::network::pcnet::probe(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
         match_rule: PciMatch::Revision {
             vendor: 0x10EC,
             device: 0x8139,

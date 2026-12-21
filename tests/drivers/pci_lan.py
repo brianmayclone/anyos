@@ -26,7 +26,15 @@ def run(args, monitor):
         '-device', f'{args.model},id=nic,netdev=lan,mac=52:54:00:12:34:56',
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
-    proc = subprocess.Popen(cmd)
+    if args.exercise:
+        from ethernet_peer import Peer
+        local, remote = socket.socketpair()
+        cmd[cmd.index('-netdev') + 1] = f'socket,id=lan,fd={remote.fileno()}'
+        proc = subprocess.Popen(cmd, pass_fds=(remote.fileno(),))
+        remote.close()
+        peer = Peer(local)
+    else:
+        proc = subprocess.Popen(cmd)
     try:
         with socket.socket(socket.AF_UNIX) as sock:
             sock.settimeout(5)
@@ -49,11 +57,17 @@ def run(args, monitor):
                 print('PASS unsupported Realtek remains unbound')
                 return
             prefix = rb'RTL8139C\+' if args.model == 'rtl8139' else b'E1000'
+            if args.model == 'pcnet':
+                prefix = b'PCnet'
             guest.wait(prefix + rb': MAC = 52:54:00:12:34:56', 45)
             name = b'Intel 82574L' if args.model == 'e1000e' else b'Intel E1000'
             if args.model == 'rtl8139':
                 name = rb'Realtek RTL8139C\+'
+            if args.model == 'pcnet':
+                name = b'AMD PCnet-PCI II'
             guest.wait(b"Network: registered '" + name + b"'", 10)
+            if args.exercise:
+                peer.serve(lambda: False)
             guest.wait(rb'DHCP: ACK received', 45)
             print('PASS', args.model, 'DHCP')
             for state in ('off', 'on'):
@@ -61,14 +75,20 @@ def run(args, monitor):
                 expected = b'DOWN' if state == 'off' else b'UP'
                 guest.wait(prefix + b': link status changed: ' + expected, 10)
             print('PASS', args.model, 'link down/up')
+            if args.exercise:
+                peer.exercise(guest)
     finally:
+        if args.exercise:
+            peer.sockfile.close()
+            local.close()
         proc.terminate()
         proc.wait(timeout=10)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', choices=['e1000', 'e1000e', 'rtl8139', 'ne2k_pci'], default='e1000e')
+    parser.add_argument('--model', choices=['e1000', 'e1000e', 'rtl8139', 'pcnet', 'ne2k_pci'], default='e1000e')
+    parser.add_argument('--exercise', action='store_true', help='run offline DNS and frame tests')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
