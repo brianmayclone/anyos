@@ -15,6 +15,7 @@ dependencies = [
 name = "libgpu"
 version = "0.1.0"
 dependencies = [
+ "libgpu_abi",
  "libsyscall",
 ]
 
