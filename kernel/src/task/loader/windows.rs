@@ -194,6 +194,18 @@ pub(crate) fn load_and_run_with_args_x86_64(
         return Err("wxe: DLL is not a process image");
     }
 
+    // A validated IL-only AnyCPU EXE starts in the Win64 embedding host.
+    // Preserve the original image name and command line in the PEB. Never
+    // dispatch a mixed-mode assembly or 32BITREQUIRED image through this path.
+    if info.i386 && managed::validate(&data, &info).is_ok() {
+        let host = alloc::format!("{WXE_SYSTEM32}/wxemanaged.exe");
+        data = image::program(&host)?;
+        info = inspect_pe_inner(&data, false, false)?;
+        if info.is_dll || info.i386 {
+            return Err("wxe: invalid managed startup host");
+        }
+    }
+
     // Some AMD64 executables retain the classic 4 MiB linker base.
     // Rebase the private file copy before TLS parsing and mapping. Never
     // reserve low memory or relax the DLL/PE32 address checks.

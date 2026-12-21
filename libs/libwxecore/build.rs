@@ -221,6 +221,17 @@ fn build_graphics() {
             link.arg(lib);
         }
     }
+    println!("cargo:rerun-if-changed=win32/managed_host.c");
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding",
+               "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/managed_host.c", "-o"])
+        .arg(dir.join("managed_host.obj"))
+        .status().expect("compiling managed startup").success());
+    assert!(Command::new(&linker).current_dir(&dir)
+        .args(["/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console", "/timestamp:0",
+               "/out:wxemanaged.exe", "managed_host.obj", "kernel32.lib"])
+        .status().expect("linking managed startup").success());
     println!("cargo:rerun-if-changed=schtasks.asm");
     assert!(Command::new(env::var_os("NASM").unwrap_or_else(|| "nasm".into()))
         .args(["-f", "win64", "schtasks.asm", "-o"])

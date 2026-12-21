@@ -1,0 +1,32 @@
+# Running the WXE managed-code probe
+
+WXE can launch a validated IL-only AnyCPU EXE through a Win64 Mono runtime
+installed separately in the guest. The process receives the original program
+path, command line and exit status. Windows API calls from C# use WXE's normal
+PE imports. This path does not install or advertise Microsoft .NET Framework.
+
+## Reproduce the test
+
+1. On the build machine, run `tests/compat/build-pe-managed.sh build/managed`
+   with Mono's C# compiler, Clang, llvm-dlltool and lld-link available.
+2. In a private WXE overlay, place the generated files in `C:\managed`.
+   Use the Windows binaries from [Wine Mono 11.3.0](https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-11.3.0).
+   Preserve the distribution layout under `C:\Windows\Mono`. The probe uses
+   `bin\libmono-2.0-x86_64.dll`, `etc\mono\config` and
+   `lib\mono\4.5\mscorlib.dll`. The project ships no Mono binaries.
+3. Run `wxe setup` and then the commands below. Read the exit status reported
+   by WXE for each Windows process.
+
+| Guest command | Expected result |
+| --- | --- |
+| `wxe run /System/var/wxe/drive_c/managed/imagecheck.exe` | 0 after checking metadata protection and rejecting incompatible images |
+| `wxe run /System/var/wxe/drive_c/managed/managed.exe` | 42 after two matching, nonzero process IDs from P/Invoke |
+| `wxe run /System/var/wxe/drive_c/managed/managed.exe alpha beta` | 43 with both arguments intact |
+| `wxe run /System/var/wxe/drive_c/managed/managed.exe wrong` | 14 from the managed argument check |
+
+A guest without the runtime should report 126 when launching the probe.
+The startup host does not implement the public CLR hosting interfaces.
+Mixed-mode or 32-bit-only executables cannot use this Win64 path.
+[Managed runtime support](https://github.com/brianmayclone/anyos/issues/141)
+and [Visual Studio installation](https://github.com/brianmayclone/anyos/issues/570)
+remain open.

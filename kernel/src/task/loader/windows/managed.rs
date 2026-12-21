@@ -5,7 +5,7 @@ use super::*;
 
 const BAD: &str = "wxe: invalid or incompatible managed image";
 
-fn validate(data: &[u8], info: &PeImageInfo) -> Result<(), &'static str> {
+pub(super) fn validate(data: &[u8], info: &PeImageInfo) -> Result<(), &'static str> {
     let optional = read_u32(data, 0x3c)? as usize + 24;
     let count = read_u32(data, optional + 92)?;
     let (rva, bytes) = read_data_dir(data, optional + 96, count, 14)?;

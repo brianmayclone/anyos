@@ -52,6 +52,7 @@ separate runs. Neither has opened an editor.
 opens its bootstrapper and requests .NET Framework 4.7.2 or later.
 In a separate WXE run, the official .NET Framework 4.8 installer extracted
 its files, loaded localized resources and [selected the x64 packages](https://github.com/brianmayclone/anyos/issues/694).
+The [AnyCPU test](managed.md) runs with a separate Mono installation.
 Installing the framework and launching the IDE remain open. For a tested
 editor, see [Visual Studio Code in the App Store](../lxe/vendor-desktops.md).
 
