@@ -1139,6 +1139,8 @@
   "This path is too long.": "Der Pfad ist zu lang.",
   "To start from an existing disk, leave the ISO field empty.": "Für den Start von einer Festplatte bleibt das ISO-Feld leer.",
   "Type a command": "Befehl eingeben",
+  "Expand guest display": "Gastanzeige vergrößern",
+  "Restore guest display": "Gastanzeige zurücksetzen",
   "Import as a data DVD": "Als Daten-DVD importieren",
   "Insert DVD": "DVD einlegen",
   "The guest can read copies of these files until it restarts or ejects the disc.": "Der Gast kann die Kopien bis zum Neustart oder Auswerfen der DVD lesen.",

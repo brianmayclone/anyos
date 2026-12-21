@@ -534,7 +534,33 @@ impl App {
         self.timer = ui::set_timer(interval, || app().poll());
     }
 
+    fn size_console(&mut self, expanded: bool) {
+        let area = if expanded {
+            let (_, _, w, h) = self.geometry.get().area(self.win);
+            (
+                w.clamp(CONSOLE_W, viewport::MAX_WIDTH),
+                h.saturating_sub(28).clamp(CONSOLE_H, viewport::MAX_HEIGHT),
+            )
+        } else {
+            (CONSOLE_W, CONSOLE_H)
+        };
+        if area == self.console.area {
+            return;
+        }
+        self.release_input();
+        self.console.area = area;
+        let (w, h) = area;
+        self.fit_window(self.console.root, w, h);
+        self.console.backdrop.set_size(w, h);
+        self.console.key_menu.set_position(w as i32 - 200, 0);
+        self.console.power_menu.set_position(w as i32 - 222, 0);
+        self.console.screen.focus();
+    }
+
     fn console_tab(&mut self, screen: bool) {
+        if !screen {
+            self.size_console(false);
+        }
         self.release_input();
         self.console.view(screen, self.session.is_some());
         self.console_bar();
@@ -550,7 +576,7 @@ impl App {
             self.console.import.poll(&display.tray);
             let first = !display.ready();
             if first || self.console.viewing {
-                display.refresh(self.console.screen);
+                display.refresh(self.console.screen, self.console.area);
             }
             if first && display.ready() {
                 anyos_std::println!("avmmanager: guest display ready");
@@ -611,6 +637,7 @@ impl App {
         if code != 0 {
             self.console.ejectable = None;
         }
+        self.size_console(false);
         self.console.view(false, false);
         self.console_bar();
         self.console.status.set_text(t(if code != 0 {

@@ -214,6 +214,9 @@ impl App {
         self.release_input();
         self.console.backdrop.set_visible(false);
         let i = &mut self.console.import;
+        let (width, height) = self.console.area;
+        i.root
+            .set_position((width as i32 - 664) / 2, (height as i32 - 390) / 2);
         i.visible = true;
         i.root.set_visible(true);
         i.root.focus();

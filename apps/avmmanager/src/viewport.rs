@@ -7,6 +7,7 @@ pub const MAX_HEIGHT: u32 = 1080;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Viewport {
+    pub area: (u32, u32),
     pub guest_width: u32,
     pub guest_height: u32,
     pub width: u32,
@@ -14,13 +15,18 @@ pub struct Viewport {
 }
 
 impl Viewport {
-    pub fn fit(w: u32, h: u32) -> Option<Self> {
+    pub fn fit(w: u32, h: u32, area: (u32, u32)) -> Option<Self> {
         if !(1..=MAX_WIDTH).contains(&w) || !(1..=MAX_HEIGHT).contains(&h) {
             return None;
         }
-        let width = WIDTH.min((w * HEIGHT + h / 2) / h).max(1);
-        let height = HEIGHT.min((h * WIDTH + w / 2) / w).max(1);
+        let (aw, ah) = area;
+        if !(1..=MAX_WIDTH).contains(&aw) || !(1..=MAX_HEIGHT).contains(&ah) {
+            return None;
+        }
+        let width = aw.min((w * ah + h / 2) / h).max(1);
+        let height = ah.min((h * aw + w / 2) / w).max(1);
         Some(Self {
+            area,
             guest_width: w,
             guest_height: h,
             width,
@@ -30,8 +36,8 @@ impl Viewport {
 
     pub fn origin(self) -> (i32, i32) {
         (
-            ((WIDTH - self.width) / 2) as i32,
-            ((HEIGHT - self.height) / 2) as i32,
+            ((self.area.0 - self.width) / 2) as i32,
+            ((self.area.1 - self.height) / 2) as i32,
         )
     }
 

@@ -19,6 +19,7 @@ pub const R: i32 = 676;
 pub struct Geometry {
     observed: (i32, i32),
     origin: (i32, i32),
+    compact_origin: Option<(i32, i32)>,
 }
 
 impl Geometry {
@@ -32,13 +33,11 @@ impl Geometry {
         Self {
             observed,
             origin: (x, y - 28),
+            compact_origin: None,
         }
     }
-    pub fn resize(&mut self, win: ui::Window, w: u32, h: u32) {
-        let (old_w, old_h) = win.get_size();
-        if (old_w, old_h) == (w, h) {
-            return;
-        }
+    pub fn area(&mut self, win: ui::Window) -> (i32, i32, u32, u32) {
+        let (old_w, _) = win.get_size();
         let observed = win.get_position();
         if observed != self.observed {
             self.origin = Self::logical(observed);
@@ -49,7 +48,7 @@ impl Geometry {
         let scale = ui::theme::get_scale_factor().clamp(100, 300) as i32;
         let cx = (self.origin.0 + old_w as i32 / 2) * scale / 100;
         let cy = (self.origin.1 + 14) * scale / 100;
-        let (left, top, sw, sh) = match ui::Screen::at(cx, cy) {
+        match ui::Screen::at(cx, cy) {
             Some(m) if !m.primary => {
                 let (x, y) = Self::logical((m.virtual_x, m.virtual_y));
                 let (w, h) = Self::logical((m.width as i32, m.height as i32));
@@ -59,9 +58,27 @@ impl Geometry {
                 let (x, y, w, h) = ui::work_area();
                 (x as i32, y as i32, w, h)
             }
-        };
+        }
+    }
+    pub fn resize(&mut self, win: ui::Window, w: u32, h: u32) {
+        let (old_w, old_h) = win.get_size();
+        if (old_w, old_h) == (w, h) {
+            return;
+        }
+        let (left, top, sw, sh) = self.area(win);
         let x = self.origin.0 + (old_w as i32 - w as i32) / 2;
         let y = self.origin.1 + (old_h as i32 - h as i32) / 2;
+        // Expansion can hit a work-area edge. Preserve the actual window
+        // origin across the round trip, clamped to the current monitor.
+        let (x, y) = if (old_w, old_h) == (CONSOLE_W, CONSOLE_H) && (w > CONSOLE_W || h > CONSOLE_H)
+        {
+            self.compact_origin = Some(self.origin);
+            (x, y)
+        } else if (w, h) == (CONSOLE_W, CONSOLE_H) {
+            self.compact_origin.take().unwrap_or((x, y))
+        } else {
+            (x, y)
+        };
         self.origin = (
             x.clamp(left, left + sw.saturating_sub(w) as i32),
             y.clamp(top, top + sh.saturating_sub(h + 28) as i32),
@@ -692,6 +709,7 @@ impl Disk {
 pub const CONSOLE_W: u32 = crate::viewport::WIDTH;
 pub const CONSOLE_H: u32 = crate::viewport::HEIGHT;
 pub struct Console {
+    pub area: (u32, u32),
     pub root: ui::View,
     pub status: ui::Label,
     pub backdrop: ui::View,
@@ -761,6 +779,7 @@ impl Console {
             output,
             input,
             send,
+            area: (WIDTH, HEIGHT),
             import: crate::import::Import::new(&p, screen),
             backdrop,
             screen,

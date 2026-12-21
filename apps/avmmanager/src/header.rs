@@ -16,6 +16,7 @@ const STOP: u32 = 9;
 const DONE: u32 = 10;
 const EJECT: u32 = 11;
 const IMPORT: u32 = 12;
+const ZOOM: u32 = 13;
 
 impl App {
     // Older AnyUI builds and clients out of SHM can still operate through
@@ -121,6 +122,13 @@ impl App {
         if session.task == Task::Guest {
             if !session.stopping && session.display.as_ref().is_some_and(|d| d.ready()) {
                 if self.console.viewing {
+                    actions.push(
+                        if self.console.area == (crate::CONSOLE_W, crate::CONSOLE_H) {
+                            Action::new(ZOOM, "arrows-maximize", t("Expand guest display"))
+                        } else {
+                            Action::new(ZOOM, "arrows-minimize", t("Restore guest display"))
+                        },
+                    );
                     if self.console.import.enabled {
                         actions.push(Action::new(
                             IMPORT,
@@ -163,6 +171,10 @@ impl App {
             }
             STOP => self.request_stop(false),
             EJECT => self.console.eject_menu.open_popup(),
+            ZOOM if self.console.viewing && !self.console.import.visible => {
+                self.size_console(self.console.area == (crate::CONSOLE_W, crate::CONSOLE_H));
+                self.console_bar();
+            }
             IMPORT => {
                 self.release_input();
                 if let Some(path) = ui::FileDialog::open_file() {

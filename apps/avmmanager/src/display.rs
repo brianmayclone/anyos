@@ -56,14 +56,19 @@ impl Display {
         self.last != 0
     }
 
-    pub fn refresh(&mut self, canvas: Canvas) {
+    pub fn refresh(&mut self, canvas: Canvas, area: (u32, u32)) {
         // The child can change its resolution mid-frame. Always check bounds
         // before trusting dimensions, and avoid holding a reference to pixels
         // while the producer might be writing again.
         let seq = unsafe { &*(self.base as *const AtomicU32) };
         let frame = seq.load(Ordering::Acquire);
         let scale = theme::get_scale_factor();
-        if frame == 0 || (frame == self.last && scale == self.scale) || frame & 1 != 0 {
+        if frame == 0
+            || (frame == self.last
+                && scale == self.scale
+                && self.viewport.is_some_and(|v| v.area == area))
+            || frame & 1 != 0
+        {
             return;
         }
         let (w, h) = unsafe {
@@ -72,7 +77,7 @@ impl Display {
                 self.base.add(2).read_volatile(),
             )
         };
-        let Some(viewport) = Viewport::fit(w, h) else {
+        let Some(viewport) = Viewport::fit(w, h, area) else {
             return;
         };
         let count = (w * h) as usize;

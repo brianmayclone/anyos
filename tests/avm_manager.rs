@@ -287,7 +287,7 @@ fn guest_pixels_use_the_visible_area() {
         (1920, 1080),
         (600, 900),
     ] {
-        let v = Viewport::fit(w, h).unwrap();
+        let v = Viewport::fit(w, h, (WIDTH, HEIGHT)).unwrap();
         let (left, top) = v.origin();
         assert!((WIDTH - v.width).abs_diff(2 * left as u32) <= 1);
         assert!((HEIGHT - v.height).abs_diff(2 * top as u32) <= 1);
@@ -309,7 +309,7 @@ fn guest_pixels_use_the_visible_area() {
         (1920, 1081),
         (u32::MAX, u32::MAX),
     ] {
-        assert!(Viewport::fit(w, h).is_none());
+        assert!(Viewport::fit(w, h, (WIDTH, HEIGHT)).is_none());
     }
 }
 
@@ -412,4 +412,24 @@ fn import_transfer_is_atomic_bounded_and_cancelable() {
             assert_eq!(slot.state(), INSERTED);
         }
     }
+}
+
+#[test]
+fn expanded_display_tracks_monitor_and_maps_corners() {
+    use viewport::Viewport;
+    for area in [(1024, 644), (1440, 900), (1920, 1080)] {
+        let v = Viewport::fit(1024, 768, area).unwrap();
+        let (x, y) = v.origin();
+        assert_eq!(v.position(0, 0), (0, 0));
+        assert_eq!(
+            v.position(v.width as i32 - 1, v.height as i32 - 1),
+            (1023, 767)
+        );
+        assert!(x >= 0 && y >= 0);
+        assert!(v.width == area.0 || v.height == area.1);
+        assert_eq!(x as u32, (area.0 - v.width) / 2);
+        assert_eq!(y as u32, (area.1 - v.height) / 2);
+    }
+    assert!(Viewport::fit(1024, 768, (0, 500)).is_none());
+    assert!(Viewport::fit(1024, 768, (u32::MAX, 500)).is_none());
 }
