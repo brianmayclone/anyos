@@ -127,6 +127,43 @@ CRT float frexpf(float x, int *exponent) {
     return (float)frexp((double)x, exponent);
 }
 
+CRT double copysign(double x, double sign) {
+    Real v = {.x = x}, s = {.x = sign};
+    v.bits = (v.bits & ~SIGN) | (s.bits & SIGN);
+    return v.x;
+}
+
+CRT float copysignf(float x, float sign) {
+    union { float x; uint32_t bits; } v = {.x = x}, s = {.x = sign};
+    v.bits = (v.bits & 0x7fffffffu) | (s.bits & 0x80000000u);
+    return v.x;
+}
+
+// Clear the fractional bits directly to avoid changing the rounding mode.
+CRT double modf(double x, double *whole) {
+    Real v = {.x = x};
+    uint64_t magnitude = v.bits & ~SIGN;
+    int exponent = (int)(magnitude >> 52) - 1023;
+    if (exponent < 0) {
+        *whole = copysign(0., x);
+        return x;
+    }
+    if (exponent >= 52) {
+        *whole = x;
+        return magnitude > INF ? x : copysign(0., x);
+    }
+    v.bits &= ~((UINT64_C(1) << (52 - exponent)) - 1);
+    *whole = v.x;
+    return v.x == x ? copysign(0., x) : x - v.x;
+}
+
+CRT float modff(float x, float *whole) {
+    double integer;
+    double fraction = modf(x, &integer);
+    *whole = (float)integer;
+    return (float)fraction;
+}
+
 CRT double ldexp(double x, int n) {
     if (x == 0 || !__builtin_isfinite(x))
         return x;
