@@ -3,6 +3,7 @@
 import argparse
 import array
 import math
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -44,10 +45,64 @@ def make_iso(work):
                        stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
+def card_options(card, *, clock="sink", trace=False):
+    """Choose one clock for offline WAV capture. Never change live VM defaults."""
+    options = CARDS[card].copy()
+    if card in ("hda", "ich9"):
+        # With independent codec and WAV clocks QEMU can throw away already
+        # transferred DMA data. Keep that mode available as a diagnostic.
+        if clock == "sink":
+            options[3] += ",use-timer=off"
+        elif clock == "codec":
+            options[3] += ",use-timer=on"
+        else:
+            raise ValueError(f"Unknown HDA clock: {clock}")
+        if trace:
+            options[1] += ",debug=2"
+            options += ["-trace", "enable=hda_audio_overrun"]
+    return options
+
+
+def hda_cursors(lines):
+    """Unwrap observed HDA output Link Position in Buffer reads per stream run.
+
+    The guest polls more frequently than one ring period. Return lower bounds,
+    including the driver's final silent drain. Never count an input stream.
+    """
+    running = {}
+    totals = []
+    overruns = 0
+    for line in lines:
+        if "hda_audio_overrun" in line:
+            overruns += 1
+        start = re.search(r"st #(\d+): start \d+ \(ring buf (\d+) bytes\)", line)
+        if start:
+            stream, ring = map(int, start.groups())
+            check(ring > 0 and stream not in running, "invalid HDA stream start")
+            running[stream] = (ring, 0, 0, 0)
+            continue
+        cursor = re.search(r"read +OUT(\d+) LPIB *: 0x([0-9a-fA-F]+)", line)
+        if cursor and int(cursor[1]) in running:
+            stream, pos = int(cursor[1]), int(cursor[2], 16)
+            ring, last, total, reads = running[stream]
+            check(pos < ring and pos % 4 == 0, "invalid HDA stereo DMA cursor")
+            running[stream] = (ring, pos, total + (pos - last) % ring, reads + 1)
+            continue
+        stop = re.search(r"st #(\d+): stop ", line)
+        if stop:
+            run = running.pop(int(stop[1]), None)
+            if run and run[3]:
+                totals.append(run[2])
+    return totals, overruns
+
+
 def play(args, work, card, *, devices=None):
     image_format = "qcow2" if args.image.suffix == ".qcow2" else "raw"
     log = work / (card + ".log")
     wav = work / (card + ".wav")
+    trace = devices is None and card in ("hda", "ich9") and getattr(args, "trace_hda", False)
+    if devices is None:
+        devices = card_options(card, clock=getattr(args, "hda_clock", "sink"), trace=trace)
     with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as sock:
         monitor = str(Path(tmp) / "monitor")
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048M",
@@ -58,7 +113,7 @@ def play(args, work, card, *, devices=None):
                "-drive", f"if=none,id=tones,format=raw,media=cdrom,readonly=on,file={work/'audio.iso'}",
                "-device", "ide-cd,drive=tones,bus=ahci0.1",
                "-audiodev", f"wav,id=wav0,path={wav},out.frequency=48000,out.channels=2,out.format=s16",
-               *(CARDS[card] if devices is None else devices),
+               *devices,
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]
         with (work / (card + ".qemu.log")).open("w") as qlog, subprocess.Popen(
                 cmd, stdout=qlog, stderr=subprocess.STDOUT) as proc:
@@ -97,10 +152,38 @@ def play(args, work, card, *, devices=None):
                     except (OSError, subprocess.TimeoutExpired):
                         proc.terminate()
                         proc.wait(timeout=4)
+    if trace:
+        with (work / (card + ".qemu.log")).open(errors="replace") as stream:
+            totals, overruns = hda_cursors(stream)
+        print(f"{card}: LPIB bytes per completed output run {totals}, "
+              f"QEMU codec overruns {overruns}", flush=True)
+        check(totals, "no completed DMA runs in QEMU HDA trace")
     return wav
 
 
-def analyze(wav, *, lxe=False, wxe=False):
+def stereo_discontinuities(pcm):
+    """Compare every frame in each synthetic section with the previous 10 ms.
+
+    These frequencies all complete an integer number of cycles in 480 frames.
+    The first stereo frame is zero. Allow a small rounding difference.
+    """
+    first = next((i for i in range(0, len(pcm), 2) if pcm[i] or pcm[i + 1]), None)
+    if first is None:
+        return None
+    start = max(0, first - 2)
+    span, period = 28800 * 2, 480 * 2
+    if len(pcm) < start + span * len(TONES):
+        return None
+    mismatches = 0
+    for _ in TONES:
+        mismatches += sum(abs(pcm[i] - pcm[i - period]) > 4 or
+                          abs(pcm[i + 1] - pcm[i + 1 - period]) > 4
+                          for i in range(start + period, start + span, 2))
+        start += span
+    return mismatches
+
+
+def analyze(wav, *, lxe=False, wxe=False, trace_hda=False):
     """Classify both channels by spectral energy in 10 ms windows."""
     with wave.open(str(wav), "rb") as w:
         check((w.getframerate(), w.getsampwidth(), w.getnchannels()) == (48000, 2, 2),
@@ -133,6 +216,9 @@ def analyze(wav, *, lxe=False, wxe=False):
     times = [10 * blocks.count(pair) for pair in expected]
     print(f"{wav.name}: {dict(zip(expected, times))} ms, "
           f"peak {max(map(abs, pcm), default=0)}/32768", flush=True)
+    if trace_hda:
+        mismatches = stereo_discontinuities(pcm)
+        print(f"{wav.name}: nonperiodic stereo frames {mismatches}", flush=True)
     for pair, duration, target in zip(expected, times, durations):
         check(abs(duration - target) <= 20, f"{pair}: {duration} ms instead of {target} ms")
     known = [pair for pair in blocks if pair in expected]
@@ -148,6 +234,8 @@ def analyze(wav, *, lxe=False, wxe=False):
     check(sum(pair != (0, 0) and pair not in expected for pair in blocks) <= 8,
           "unexpected sound or channel distortion")
     check(max(map(abs, pcm), default=0) < 32767, "clipped PCM")
+    if trace_hda:
+        check(mismatches == 0, "discontinuity within HDA stereo segment")
 
 
 def main():
@@ -157,6 +245,10 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--card", choices=CARDS)
+    parser.add_argument("--hda-clock", choices=("sink", "codec"), default="sink",
+                        help="pace HDA DMA from the WAV sink (default) or the independent codec timer")
+    parser.add_argument("--trace-hda", action="store_true",
+                        help="record HDA DMA positions and QEMU codec overruns")
     parser.add_argument("--lxe-result", type=Path,
                         help="analyze an offline LXE stereo and mono WAV sink from lxe_alsa.c")
     parser.add_argument("--wxe-result", type=Path,
@@ -174,7 +266,7 @@ def main():
     print(work, flush=True)
     make_iso(work)
     for card in ([args.card] if args.card else CARDS):
-        analyze(play(args, work, card))
+        analyze(play(args, work, card), trace_hda=args.trace_hda and card in ("hda", "ich9"))
         print(f"PASS {card}", flush=True)
 
 

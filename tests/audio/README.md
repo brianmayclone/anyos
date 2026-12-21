@@ -46,6 +46,58 @@ einem Übergang bis zu 10 ms verlieren.
 | USB Audio 1.0 nach erneutem Anschluss | 600 ms | 600 ms | 600 ms | 400 ms |
 | USB Audio 2.0 mit Taktwechsel | 600 ms | 600 ms | 600 ms | 400 ms |
 
+## HDA-Uhr und DMA-Position
+
+Für Offline-Aufnahmen gibt die WAV-Ausgabe den Takt vor. Der HDA-Codec
+fordert in diesem Modus Daten an, wenn die Ausgabe Platz hat. Der Gast
+programmiert weiterhin seinen regulären HDA-Controller, die Deskriptoren
+und den DMA-Ring. Die Einstellung gilt nur für die WAV-Tests. Der Kernel
+und der normale VM-Start bleiben unverändert.
+
+```sh
+python3 tests/audio/test_playback.py
+python3 tests/audio/playback.py --image build/anyos-uefi.img --card hda --trace-hda
+python3 tests/audio/playback.py --image build/anyos-uefi.img --card ich9 --trace-hda
+```
+
+Mit `--trace-hda` zeichnet QEMU zusätzlich die LPIB-Registerzugriffe und
+Codec-Überläufe auf. Die DMA-Zahl ist die beobachtete Untergrenze je
+abgeschlossenem Stream, einschließlich der Stille beim Leeren des Rings.
+Der Test vergleicht außerdem jedes Stereopaar nach den ersten 10 ms eines
+Abschnitts mit dem Paar genau 480 Frames zuvor. Die sechs Frequenzen
+wiederholen sich nach 10 ms. Der Vergleich lässt vier Quantisierungsstufen
+Rundungsabweichung zu. Die bisherige Zeittoleranz von 20 ms gilt weiterhin.
+
+### Kontrollmessung zu [#963](https://github.com/brianmayclone/anyos/issues/963)
+
+QEMU 10.2.1, KVM, vier vCPU, 2 GiB RAM, Basis `56a54035ddea` und derselbe
+private Kernel in einem frischen temporären Snapshot für jeden Lauf.
+
+| Karte und Taktgeber | Stereoabschnitte in ms | Mono in ms | LPIB in Bytes | Überläufe | Abweichende Stereopaare |
+| --- | --- | ---: | --- | ---: | ---: |
+| Intel HDA, WAV | 600 / 600 / 600 | 390 | 357376 / 87040 | 0 | 0 |
+| ICH9 Duplex, WAV | 600 / 600 / 600 | 390 | 357376 / 87808 | 0 | 0 |
+| Intel HDA, separater Codec-Timer | 540 / 540 / 500 | 390 | 356804 / 86196 | 4 | 7137 |
+
+Die letzte Zeile lässt sich mit folgender Diagnose wiederholen. Auf
+QEMU 10.2.1 kann sie mit einem Messfehler enden. Der Test meldet ihn
+weiterhin als Fehler.
+
+```sh
+python3 tests/audio/playback.py --image build/anyos-uefi.img --card hda --trace-hda --hda-clock codec
+```
+
+Beim unabhängigen Timer verwirft der
+[QEMU-Codec](https://github.com/qemu/qemu/blob/v10.2.1/hw/audio/hda-codec.c#L335-L366)
+bei vollem Puffer jeweils 8192 bereits übertragene Bytes. Das entspricht
+42,67 ms bei 48 kHz, Stereo und 16 Bit. Vier Überläufe erklären rund
+171 ms Verlust. Die Spektralanalyse zählt nur reine 10-ms-Fenster, daher
+können zusätzlich Fenster an den Sprungstellen ausfallen. Die
+[DMA-Position](https://github.com/qemu/qemu/blob/v10.2.1/hw/audio/intel-hda.c#L418-L455)
+ist zu diesem Zeitpunkt bereits vorgerückt. Die Kontrollmessung mit AC’97
+ergab 600 / 600 / 600 / 390 ms. Die Ergebnisse beziehen sich auf die
+emulierte Wiedergabe mit WAV-Ausgabe.
+
 ## USB Audio an xHCI
 
 Der UAC1-Test trennt den ersten virtuellen Lautsprecher während der Ausgabe.
@@ -131,11 +183,6 @@ Systemeinstellungen.
 | 50 | 0 | 1863 | 0 |
 | 50 | 100 | 1863 | 3726 |
 | 50 | beendet | 1863 | 0 |
-
-Die HDA-Werte der älteren Einzelmessung oben lassen sich aktuell unter
-QEMU 10.2.1 auf Basis 71cc5423e mit und ohne Mixer nicht bestätigen.
-Der getrennte Test liefert 540/540/590 ms für die drei Stereoabschnitte.
-Siehe [#963](https://github.com/brianmayclone/anyos/issues/963).
 
 ## LXE und ALSA
 
