@@ -180,12 +180,13 @@ static Owner *find_window(u32 h) {
 
 // STM_SETIMAGE returns the old handle. Only bitmaps loaded by the dialog
 // template are owned by the control, and replacing one transfers ownership.
+extern int wxe_present_icon(u32 hwnd, u32 handle);
 extern int wxe_present_bitmap(u32 hwnd, u32 bitmap);
 extern int wxe_delete_bitmap(u32 bitmap);
-u32 wxe_bitmap_message(u32 hwnd, u32 message, u32 bitmap, int from_template) {
+u32 wxe_image_message(u32 hwnd, u32 message, u32 bitmap, int from_template, int icon) {
     enter();
     Owner *o = find_window(hwnd);
-    if (!o || o->tid != me() || (o->info.style & 31) != 14) {
+    if (!o || o->tid != me() || (o->info.style & 31) != (icon ? 3 : 14)) {
         leave();
         return 0;
     }
@@ -193,14 +194,14 @@ u32 wxe_bitmap_message(u32 hwnd, u32 message, u32 bitmap, int from_template) {
     leave();
     if (message == 0x173)
         return old;
-    if (!wxe_present_bitmap(hwnd, bitmap))
+    if (!(icon ? wxe_present_icon : wxe_present_bitmap)(hwnd, bitmap))
         return 0;
     enter();
     o = find_window(hwnd);
     int ok = o && o->serial == serial;
     if (ok) {
         o->bitmap = bitmap;
-        o->resource_bitmap = from_template ? bitmap : 0;
+        o->resource_bitmap = from_template && !icon ? bitmap : 0;
     }
     leave();
     return from_template ? ok : old;

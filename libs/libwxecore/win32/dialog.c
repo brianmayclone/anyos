@@ -52,7 +52,7 @@ static u16 WxeLookupClassW(const u16 *key, Handle instance) {
 }
 #include "class_fields.h"
 extern u32 __stdcall LoadBitmapW(u32, const u16 *);
-extern u32 wxe_bitmap_message(u32, u32, u32, int);
+extern u32 wxe_image_message(u32, u32, u32, int, int);
 extern int wxe_delete_bitmap(u32);
 extern void wxe_static_icon(u32 child, u32 instance, u32 id);
 extern void bind_class_icon(u32 window, u32 icon);
@@ -329,8 +329,10 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 // A subclass can forward to the original built-in procedure without
 // redispatching through the replacement GWL_WNDPROC.
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
-    if ((msg == 0x172 || msg == 0x173) && w == 0)
-        return wxe_bitmap_message(hwnd, msg, l, 0);
+    if (msg == 0x170 || msg == 0x171)
+        return wxe_image_message(hwnd, msg + 2, w, 0, 1);
+    if ((msg == 0x172 || msg == 0x173) && w <= 1)
+        return wxe_image_message(hwnd, msg, l, 0, w);
     if (msg == 0x30 || msg == 0x31)
         return wxe_font_message(hwnd, msg, w);
     return wxe_call(0x12a, hwnd, msg, w, l);
@@ -487,7 +489,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             wxe_static_icon(child, instance, i->image_id);
         else if (i->image_id) {
             u32 bitmap = LoadBitmapW(instance, (const u16 *)i->image_id);
-            if (bitmap && !wxe_bitmap_message(child, 0x172, bitmap, 1))
+            if (bitmap && !wxe_image_message(child, 0x172, bitmap, 1, 0))
                 wxe_delete_bitmap(bitmap);
         }
         if ((i->style & 0x18010000) == 0x10010000 && !focus)

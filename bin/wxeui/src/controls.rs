@@ -75,9 +75,11 @@ impl Child {
     // view paints in insertion order, even when the parent draws last.
     fn backing_view(&mut self) -> ui::ImageView {
         let ctrl = &self.ctrl;
+        // Dialog units can map square SS_ICON placeholders to rectangular pixels.
+        let icon = self.kind == STATIC && self.button_type == 3;
         *self.face.get_or_insert_with(|| {
             let view = ui::ImageView::new(0, 0);
-            view.set_scale_mode(ui::SCALE_STRETCH);
+            view.set_scale_mode(if icon { ui::SCALE_FIT } else { ui::SCALE_STRETCH });
             ctrl.add_child(view.id());
             view
         })

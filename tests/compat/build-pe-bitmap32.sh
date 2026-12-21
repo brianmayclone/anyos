@@ -5,18 +5,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetModuleHandleA@4 CreateFileW@28 WriteFile@20 \
     CloseHandle@4 DeleteFileW@4 ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageW@16 GetDlgItem@8 LoadImageW@24 \
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageW@16 GetDlgItem@8 LoadImageW@24 DestroyIcon@4 \
     EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
 printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS GetObjectW@12 DeleteObject@4 >"$work/gdi32.def"
 for dll in kernel32 user32 gdi32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done
 cat >"$work/dialog.rc" <<'RC'
-101 DIALOG 0, 0, 140, 62
+101 DIALOG 0, 0, 174, 62
 STYLE 0x90C80000
 CAPTION "Bitmap"
 BEGIN
     CONTROL 303, 1000, "Static", 0x5000004E, 10, 6, 120, 48
+    CONTROL "", 1001, "Static", 0x50000043, 136, 6, 32, 32
 END
 303 2
 BEGIN
