@@ -586,6 +586,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                 0 => access(Target::Process, None),
                 1 => access(Target::Process, Some(a2)),
                 2 => access(Target::Thread, Some(a2)),
+                #[cfg(target_arch = "x86_64")]
+                3 => return threads::set_affinity(a3, a2),
                 _ => return 0,
             }.unwrap_or(0);
         }

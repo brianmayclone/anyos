@@ -221,16 +221,21 @@ int WIN(IsProcessorFeaturePresent, 4) IsProcessorFeaturePresent(u32 id) {
 int __stdcall GetProcessAffinityMask(uintptr_t, uintptr_t *, uintptr_t *);
 
 #ifdef _M_IX86
-static uintptr_t WxeCpuAffinity(u32 op, uintptr_t mask) { return wxe_call(0x2ef, op, mask, 0, 0); }
+static uintptr_t WxeCpuAffinity(u32 op, uintptr_t mask, uintptr_t thread) {
+    return wxe_call(0x2ef, op, mask, thread, 0);
+}
 #else
-DISPATCH_IMPORT uintptr_t WxeCpuAffinity(u32, uintptr_t);
+DISPATCH_IMPORT uintptr_t WxeCpuAffinity(u32, uintptr_t, uintptr_t);
 #endif
 static uintptr_t check_affinity(uintptr_t handle, uintptr_t current, uintptr_t mask) {
+    // A real thread handle needs kernel-side object and access checks.
+    if (current == UINTPTR_MAX - 1 && handle != current)
+        return WxeCpuAffinity(3, mask, handle);
     if (handle != current) {
         SetLastError(6);
         return 0;
     }
-    uintptr_t previous = mask ? WxeCpuAffinity(current == UINTPTR_MAX ? 1 : 2, mask) : 0;
+    uintptr_t previous = mask ? WxeCpuAffinity(current == UINTPTR_MAX ? 1 : 2, mask, 0) : 0;
     if (!previous) SetLastError(87);
     return previous;
 }

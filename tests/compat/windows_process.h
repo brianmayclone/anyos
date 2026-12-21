@@ -294,6 +294,19 @@ static void test_process(void) {
         GetProcessAffinityMask(self, NULL, &active) || GetLastError() != 87)
         ExitProcess(184);
 
+    // pthreads-win32 duplicates the current thread and probes affinity
+    // before recording its identity in TLS.
+    uintptr_t affinity_thread = 0, query_only = 0;
+    if (!DuplicateHandle(self, UINTPTR_MAX - 1, self, &affinity_thread, 0, 0, 2) ||
+        SetThreadAffinityMask(affinity_thread, 1) != active ||
+        SetThreadAffinityMask(affinity_thread, active) != 1 ||
+        SetThreadAffinityMask(affinity_thread, 0) || GetLastError() != 87 ||
+        !DuplicateHandle(self, affinity_thread, self, &query_only, 0x800, 0, 0) ||
+        SetThreadAffinityMask(query_only, 1) || GetLastError() != 5 ||
+        !CloseHandle(query_only) || !CloseHandle(affinity_thread) ||
+        SetThreadAffinityMask(affinity_thread, active) || GetLastError() != 6)
+        ExitProcess(184);
+
     int (*topology)(void *, unsigned *) = GetProcAddress(kernel, "GetLogicalProcessorInformation");
     struct { uintptr_t mask; unsigned relation, pad; uint64_t data[2]; } rows[66];
     unsigned bytes = 0;

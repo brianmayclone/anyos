@@ -34,6 +34,7 @@ pub(crate) enum Error {
 
 pub(crate) enum Target {
     Linux(u32),
+    Windows(u32),
     Thread,
     Process,
 }
@@ -46,6 +47,16 @@ pub(crate) fn access(target: Target, set: Option<u64>) -> Result<u64, Error> {
     let s = guard.as_mut().ok_or(Missing)?;
     let me = s.current_idx(get_cpu_id()).ok_or(Missing)?;
     let idx = match target {
+        Target::Windows(tid) => {
+            // The caller has checked the handle rights. Recheck that the
+            // target is still live in this address space under the run lock.
+            let i = s.find_idx(tid).ok_or(Missing)?;
+            let t = &s.threads[i];
+            if t.state == ThreadState::Terminated || t.page_directory != s.threads[me].page_directory {
+                return Err(Missing);
+            }
+            i
+        }
         Target::Linux(tid) => {
             let i = s.find_idx(tid).ok_or(Missing)?;
             let t = &s.threads[i];

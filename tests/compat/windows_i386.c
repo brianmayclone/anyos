@@ -1815,6 +1815,12 @@ static int profile_test(void) {
     if (cores != info[4] || rows[info[5]].mask != cores || rows[info[5]].relation != 1 ||
         rows[info[5]+1].mask != cores || rows[info[5]+1].relation != 3)
         return 0;
+    u32 affinity_thread = 0;
+    if (!DuplicateHandle(~0u, ~1u, ~0u, &affinity_thread, 0, 0, 2) ||
+        SetThreadAffinityMask(affinity_thread, 1) != cores ||
+        SetThreadAffinityMask(affinity_thread, cores) != 1 || !CloseHandle(affinity_thread) ||
+        SetThreadAffinityMask(affinity_thread, cores) || GetLastError() != 6)
+        return 0;
     return GetProcessAffinityMask(~0u, &p, &sys) && p && p == sys && sys == info[4] &&
            SetProcessAffinityMask(~0u, p) && !SetProcessAffinityMask(~0u, 0) && GetLastError() == 87 &&
            !SetProcessAffinityMask(0, p) && GetLastError() == 6 &&

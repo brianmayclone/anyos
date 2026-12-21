@@ -512,6 +512,21 @@ fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32
     Ok((tid, worker))
 }
 
+pub(super) fn set_affinity(handle: u64, mask: u64) -> u64 {
+    use scheduler::affinity::{access, Error, Target};
+    const SET_INFORMATION_RIGHT: u32 = 0x20;
+    let tid = match resolve(handle, SET_LIMITED | SET_INFORMATION_RIGHT) {
+        Ok((tid, _)) => tid,
+        Err(code) => return fail(code, 0),
+    };
+    match access(Target::Windows(tid), Some(mask)) {
+        Ok(previous) => previous,
+        Err(Error::Missing) => fail(6, 0),
+        Err(Error::Denied) => fail(5, 0),
+        Err(Error::Invalid) => fail(87, 0),
+    }
+}
+
 pub(super) fn resume(handle: u64) -> u64 {
     match resolve(handle, SUSPEND_RESUME) {
         Ok((tid, Some(_))) => scheduler::resume_windows_worker(tid) as u64,
