@@ -68,6 +68,9 @@ pub(crate) mod usb4_dp;
 #[path = "../../../drivers/usb4/config.rs"]
 pub(crate) mod usb4_config;
 #[cfg(target_arch = "x86_64")]
+#[path = "../../../drivers/usb4/nhi.rs"]
+pub(crate) mod usb4_nhi;
+#[cfg(target_arch = "x86_64")]
 pub mod vga_text;
 #[cfg(target_arch = "x86_64")]
 pub mod virtio;
