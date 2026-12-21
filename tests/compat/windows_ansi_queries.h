@@ -90,6 +90,14 @@ static int test_ansi_queries(void) {
         if (path[bytes - 1 + j] != "002A.tmp"[j]) return 0;
     --bytes;
     data[bytes - 1] = 0; // TEMP omits the final backslash.
+    unsigned id_len = env("PROCESSOR_IDENTIFIER", value, sizeof value);
+    if (id_len < 12 || id_len >= sizeof value || value[id_len]) return 0;
+    for (unsigned j = 0; j < 12; ++j)
+        if (value[j] != "AMD64 Family"[j]) return 0;
+    unsigned cpus = env("NUMBER_OF_PROCESSORS", value, sizeof value);
+    if (!cpus || cpus > 2 || value[0] < '1' || value[0] > '9' ||
+        env("PROCESSOR_REVISION", value, sizeof value) != 4 ||
+        !env("PROCESSOR_LEVEL", value, sizeof value)) return 0;
     if (env("WXE_ABSENT_PROBE_1324", value, sizeof value) || GetLastError() != 203 ||
         env("temp", NULL, 0) != bytes || env("TEMP", value, bytes - 1) != bytes ||
         env("Temp", value, bytes) != bytes - 1)

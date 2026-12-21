@@ -864,6 +864,28 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
         entries.push(String::from("CommonProgramFiles=C:\\Program Files\\Common Files"));
         entries.push(String::from("PROCESSOR_ARCHITECTURE=AMD64"));
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // Report the native CPU even to WoW64. PROCESSOR_ARCHITECTURE
+        // above describes the process, while this identifies the machine.
+        let signature = unsafe { core::arch::x86_64::__cpuid(1) }.eax;
+        let base = (signature >> 8) & 15;
+        let family = base + if base == 15 { (signature >> 20) & 255 } else { 0 };
+        let mut model = (signature >> 4) & 15;
+        if matches!(base, 6 | 15) {
+            model |= (signature >> 12) & 0xf0;
+        }
+        let stepping = signature & 15;
+        let vendor = core::str::from_utf8(crate::arch::x86::cpuid::vendor())
+            .unwrap_or("Unknown").trim_end_matches('\0');
+        entries.push(alloc::format!(
+            "PROCESSOR_IDENTIFIER=AMD64 Family {family} Model {model} Stepping {stepping}, {vendor}"
+        ));
+        entries.push(alloc::format!("PROCESSOR_LEVEL={family}"));
+        entries.push(alloc::format!("PROCESSOR_REVISION={model:02x}{stepping:02x}"));
+        let count = crate::arch::hal::cpu_count().clamp(1, 64);
+        entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
+    }
     entries.push(String::from("TEMP=C:\\Windows\\Temp"));
     entries.push(String::from("TMP=C:\\Windows\\Temp"));
     entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD"));
