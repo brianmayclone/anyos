@@ -14,6 +14,7 @@ WIN64 int test_toupper(int);
 WIN64 uint32_t test_RtlGetVersion(uint32_t *);
 WIN64 char *test_strcpy(char *, const char *);
 WIN64 char *test_strncpy(char *, const char *, size_t);
+WIN64 char *test_strncat(char *, const char *, size_t);
 WIN64 char *test_strcat(char *, const char *);
 WIN64 float test_ceilf(float);
 // This host probe uses one thread. Validate balanced entry and exit here.
@@ -164,6 +165,12 @@ int main(void) {
     assert(test__wtof(u"+1.25e2") == 125.0);
     assert(test__wtof(u"123E-1") == 12.3);
     assert(test__wtof(u"") == 0);
+    char bounded[8] = {'x', 0, '!', '!', '!', '!', '!', '!'};
+    assert(test_strncat(bounded, "abc", 0) == bounded && !bounded[1]);
+    assert(test_strncat(bounded, "abc", 2) == bounded);
+    assert(bounded[1] == 'a' && bounded[2] == 'b' && !bounded[3] && bounded[4] == '!');
+    assert(test_strncat(bounded, "z", 3) == bounded);
+    assert(bounded[3] == 'z' && !bounded[4] && bounded[5] == '!');
     char text[16];
     test_strcpy(text, "123456");
     assert(test_strncpy(text, "x", 5) == text);

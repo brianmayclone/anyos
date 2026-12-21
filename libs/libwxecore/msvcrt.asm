@@ -1030,6 +1030,29 @@ function strncpy
     ret
 endfunction
 
+function strncat
+    mov rax,rcx
+    test r8,r8
+    jz .done
+.find:
+    cmp byte [rcx],0
+    je .copy
+    inc rcx
+    jmp .find
+.copy:
+    mov r9b,[rdx]
+    mov [rcx],r9b
+    test r9b,r9b
+    jz .done
+    inc rcx
+    inc rdx
+    dec r8
+    jnz .copy
+    mov byte [rcx],0
+.done:
+    ret
+endfunction
+
 function strcat
     mov rax,rcx
 .find:
