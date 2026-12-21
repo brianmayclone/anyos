@@ -84,7 +84,7 @@ static int set_msr(int sys, int cpu) {
     return 0;
 }
 
-enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC };
+enum probe { MOV, CPUID, RDMSR, PIO, STRING_IO, MMIO, TSC, MSR_GP };
 
 static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
@@ -182,7 +182,25 @@ static int run_guest(int shared, enum probe op) {
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
     unsigned char *low = NULL;
-    if (op == TSC) {
+    if (op == MSR_GP) {
+        low = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(low != MAP_FAILED);
+        struct kvm_userspace_memory_region dest = {
+            .slot = 1, .memory_size = 4096, .userspace_addr = (unsigned long)low,
+        };
+        CHECK(ioctl(vm, KVM_SET_USER_MEMORY_REGION, &dest) == 0);
+        // Real-mode #GP vector points to 0000:0200.
+        low[13 * 4 + 1] = 2;
+        unsigned char handler[] = {0xb8, 42, 0, 0xf4};
+        memcpy(low + 0x200, handler, sizeof(handler));
+        struct kvm_regs initial;
+        CHECK(ioctl(cpu, KVM_GET_REGS, &initial) == 0);
+        initial.rsp = 0xff0;
+        initial.rcx = 0xdeadbeef;
+        CHECK(ioctl(cpu, KVM_SET_REGS, &initial) == 0);
+        unsigned char query[] = {0x0f, 0x32, 0xf4}; // unsupported RDMSR
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    } else if (op == TSC) {
         struct kvm_msrs *batch = calloc(1, sizeof(*batch) + sizeof(struct kvm_msr_entry));
         CHECK(batch);
         batch->nmsrs = 1;
@@ -337,6 +355,10 @@ static int run_guest(int shared, enum probe op) {
         CHECK(low[63] == 0 && low[64] == 1 && low[363] == 44 && low[364] == 0);
         CHECK(munmap(low, 4096) == 0);
         puts("LXE_KVM_STRING_IO_OK");
+    } else if (op == MSR_GP) {
+        CHECK(regs.rax == 42 && regs.rip == 0x204);
+        CHECK(munmap(low, 4096) == 0);
+        puts("LXE_KVM_MSR_GP_OK");
     } else if (op == TSC) {
         CHECK(regs.rbx >> 24 == 0x40 && regs.rdx >> 24 == 0x40 && regs.rip == 0xfffe);
         puts("LXE_KVM_TSC_OK");
@@ -366,5 +388,6 @@ int main(void) {
     CHECK(run_guest(1, STRING_IO) == 0);
     CHECK(run_guest(1, MMIO) == 0);
     CHECK(run_guest(1, TSC) == 0);
+    CHECK(run_guest(1, MSR_GP) == 0);
     puts("LXE_KVM_RUN_OK");
 }

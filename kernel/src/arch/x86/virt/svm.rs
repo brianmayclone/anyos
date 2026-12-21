@@ -24,6 +24,9 @@ pub use state::{
 
 // ── MSR addresses ────────────────────────────────────────────────────────
 
+const MSR_PATCH_LEVEL: u32 = 0x8b;
+const MSR_MCG_STATUS: u32 = 0x17a;
+const MSR_MTRR_DEFAULT: u32 = 0x2ff;
 const MSR_TSC: u32 = 0x10;
 const MSR_PAT: u32 = 0x277;
 fn valid_pat(value: u64) -> bool {
@@ -37,6 +40,7 @@ const EFER_SVME: u64 = 1 << 12;
 // These are guest VMCB fields. Never pass a user supplied index to RDMSR
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
+    MSR_PATCH_LEVEL, MSR_MCG_STATUS, MSR_MTRR_DEFAULT,
     MSR_TSC, 0x11, 0x12, 0x4b56_4d00, 0x4b56_4d01, 0x174, 0x175, 0x176, MSR_PAT, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
     0xc000_0100, 0xc000_0101, 0xc000_0102,
 ];
@@ -87,7 +91,18 @@ pub(crate) fn access_guest_msr(
         }
         return Some(now.wrapping_add(vmcb.control.tsc_offset));
     }
-    let slot = guest_msr(&mut vmcb.state, index)?;
+    // The guest CPU revision belongs to the virtual CPU model. A VMM can
+    // restore it, while guest writes cannot update host microcode.
+    let slot = match index {
+        MSR_PATCH_LEVEL => &mut vcpu.patch_level,
+        MSR_MCG_STATUS if value.is_none_or(|v| v & !7 == 0) => &mut vcpu.mcg_status,
+        // Range registers are unavailable. Preserve the reset type while
+        // disabled, and reject any attempt to activate them.
+        MSR_MTRR_DEFAULT if value.is_none_or(|v| matches!(v, 0 | 1 | 4..=6)) => {
+            &mut vcpu.mtrr_default
+        }
+        _ => guest_msr(&mut vmcb.state, index)?,
+    };
     if let Some(val) = value {
         if index == MSR_PAT && !valid_pat(val) { return None; }
         if matches!(index, 0xc000_0082 | 0xc000_0083 | 0xc000_0100..=0xc000_0102)
@@ -266,7 +281,8 @@ pub(crate) fn filter_cpuid(entry: &mut CpuidEntry) {
     // LXE exposes a guest PAT, but no virtual MTRR ranges. Do not copy
     // the outer machine's MTRR feature into either guest feature leaf.
     if matches!(entry.function, 1 | 0x8000_0001) {
-        entry.edx &= !(1 << 12);
+        // No physical machine-check banks are assigned to a guest.
+        entry.edx &= !((1 << 7) | (1 << 12) | (1 << 14));
     }
     (entry.eax, entry.ebx, entry.ecx, entry.edx) = cpuid::sanitize(
         entry.function, entry.index, entry.eax, entry.ebx, entry.ecx, entry.edx,
@@ -296,6 +312,9 @@ pub(crate) fn port_bytes(id: u32, gpa: u64, bytes: &mut [u8], write: bool) -> bo
 }
 
 struct SvmVcpu {
+    patch_level: u64,
+    mcg_status: u64,
+    mtrr_default: u64,
     system_time: u64,
     last_time_update: u64,
     kvm_apic_base: Option<u64>,
@@ -714,6 +733,9 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
 
         vm.vcpus[idx] = Some(SvmVcpu {
             cpuid: None,
+            patch_level: 0,
+            mcg_status: 0,
+            mtrr_default: 0,
             system_time: 0,
             last_time_update: 0,
             kvm_apic_base: None,
@@ -910,6 +932,11 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
             let tsc = index == MSR_TSC && kvm;
             let msr = if tsc {
                 Some(&mut vmcb.control.tsc_offset)
+            } else if kvm && index == MSR_PATCH_LEVEL && exit_info1 == 0 {
+                Some(&mut vcpu.patch_level)
+            } else if kvm && index == MSR_MCG_STATUS && (exit_info1 == 0 ||
+                (input as u32 & !7 == 0 && vcpu.guest_gprs.rdx as u32 == 0)) {
+                Some(&mut vcpu.mcg_status)
             } else if vcpu.guest_gprs.rcx as u32 == 0x1b {
                 vcpu.kvm_apic_base.as_mut()
             } else {
@@ -953,6 +980,16 @@ fn run_inner(vm_id: u32, vcpu_id: u32, kvm: bool) -> Option<VmExitInfo> {
                     reason: super::exit_reason::MSR_EMULATED,
                     hw_reason: exit_code as u32,
                     instruction_len: instr_len,
+                    ..Default::default()
+                });
+            }
+            if kvm {
+                // Unsupported guest MSRs fault at the current guest RIP.
+                // Linux probes optional CPU facilities using exception tables.
+                vmcb.control.event_inj = 13 | (3 << 8) | (1 << 11) | (1 << 31);
+                return Some(VmExitInfo {
+                    reason: super::exit_reason::MSR_EMULATED,
+                    hw_reason: exit_code as u32,
                     ..Default::default()
                 });
             }
