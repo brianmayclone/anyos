@@ -455,17 +455,29 @@ pub(super) fn linux_log_library_open(
 
 /// Preserve both the tmpfs inode and its character device number, including
 /// when stat is requested through an open or O_PATH descriptor after unlink.
-pub(super) fn character_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended: bool) -> bool {
+pub(super) fn tmpfs_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended: bool) -> bool {
     let rdev = node.rdev();
-    if rdev == 0 { return false; }
     let st = node.stat();
+    if rdev == 0 && (st.file_type != crate::fs::file::FileType::Regular || st.is_symlink) {
+        return false;
+    }
     let (dev, ino) = node.identity();
     let write = if extended { write_linux_statx } else { write_linux_stat };
-    write(ptr, dev, ino, 2, 0, st.uid as u32, st.gid as u32,
-        linux_visible_mode(2, st.mode as u32), st.times);
+    let kind = if rdev == 0 { 0 } else { 2 };
+    write(ptr, dev, ino, kind, st.size, st.uid as u32, st.gid as u32,
+        linux_visible_mode(kind, st.mode as u32), st.times);
     // Callers verify the complete stat64 or statx output buffer first.
     unsafe {
-        if extended {
+        if rdev == 0 {
+            let links = node.links();
+            if extended {
+                write_u32(ptr, 16, links);
+            } else if compat32() {
+                write_u32(ptr, 20, links);
+            } else {
+                write_u64(ptr, 16, links as u64);
+            }
+        } else if extended {
             write_u32(ptr, 128, rdev >> 8);
             write_u32(ptr, 132, rdev & 255);
         } else {
@@ -510,8 +522,8 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
             } else {
                 st.uid as u32
             };
-            if type_val == 2 && crate::fs::vfs::tmpfs::node(&path)
-                .is_some_and(|node| character_stat(&node, stat_ptr, false)) { return 0; }
+            if matches!(type_val, 0 | 2) && crate::fs::vfs::tmpfs::node(&path)
+                .is_some_and(|node| tmpfs_stat(&node, stat_ptr, false)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
             write_linux_stat(
                 stat_ptr,
@@ -541,8 +553,8 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
                 Ok((file_type, size, _position, times, mode)) => {
-                    if file_type == crate::fs::file::FileType::Device && crate::fs::vfs::tmpfs::get(global_id)
-                        .is_some_and(|file| character_stat(&file.node, stat_ptr, false)) { return 0; }
+                    if crate::fs::vfs::tmpfs::get(global_id)
+                        .is_some_and(|file| tmpfs_stat(&file.node, stat_ptr, false)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_stat(
@@ -666,8 +678,8 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
         Some(entry) => match entry.kind {
             FdKind::File { global_id } => match crate::fs::vfs::fstat_with_metadata(global_id) {
                 Ok((file_type, size, _position, times, mode)) => {
-                    if file_type == crate::fs::file::FileType::Device && crate::fs::vfs::tmpfs::get(global_id)
-                        .is_some_and(|file| character_stat(&file.node, statx_ptr, true)) { return 0; }
+                    if crate::fs::vfs::tmpfs::get(global_id)
+                        .is_some_and(|file| tmpfs_stat(&file.node, statx_ptr, true)) { return 0; }
                     let (dev, ino) = linux_fd_identity(global_id);
                     let times = linux_fd_metadata_times(global_id).unwrap_or(times);
                     write_linux_statx(
@@ -753,8 +765,8 @@ pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool)
             } else {
                 st.uid as u32
             };
-            if type_val == 2 && crate::fs::vfs::tmpfs::node(&path)
-                .is_some_and(|node| character_stat(&node, statx_ptr, true)) { return 0; }
+            if matches!(type_val, 0 | 2) && crate::fs::vfs::tmpfs::node(&path)
+                .is_some_and(|node| tmpfs_stat(&node, statx_ptr, true)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
             write_linux_statx(
                 statx_ptr,
@@ -1054,13 +1066,21 @@ fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    let new_resolved = match linux_resolve_translated_path(new_path, true, true) {
+    let new_resolved = match linux_resolve_translated_path(new_path, false, true) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
     if mounts::crosses_mount(&old_resolved, &new_resolved) || tmpfs::different_volumes(&old_resolved, &new_resolved) { return linux_err(18); }
     // A copy would break inode identity and charge the mount twice.
-    if tmpfs::volume(&old_resolved).is_some() { return linux_err(EOPNOTSUPP); }
+    if let Some((volume, _)) = tmpfs::volume(&old_resolved) {
+        return match volume.link_file(&old_resolved, &new_resolved) {
+            Ok(()) => {
+                linux_resolve_cache_invalidate_path(&new_resolved);
+                0
+            }
+            Err(e) => linux_fs_err(e),
+        };
+    }
     if crate::fs::vfs::stat(&new_resolved).is_ok() || crate::fs::vfs::lstat(&new_resolved).is_ok() {
         return linux_err(EEXIST);
     }

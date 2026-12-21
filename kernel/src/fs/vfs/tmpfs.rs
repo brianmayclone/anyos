@@ -238,6 +238,7 @@ pub(crate) struct Node {
     pub quota: Arc<Quota>,
     pub ino: u32,
     rdev: AtomicU32,
+    links: AtomicU32,
     kind: FileType,
     uid: u16,
     gid: u16,
@@ -277,6 +278,7 @@ impl Node {
             gid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_gid() },
             link: link.map(String::from),
             rdev: AtomicU32::new(0),
+            links: AtomicU32::new(1),
             data: Mutex::new(Data {
                 // Every mappable regular file owns its physical frames from
                 // the first write. MAP_SHARED aliases never need a second
@@ -305,6 +307,10 @@ impl Node {
 
     pub fn identity(&self) -> (u64, u64) {
         (self.quota.dev as u64, self.ino as u64)
+    }
+
+    pub(crate) fn links(&self) -> u32 {
+        self.links.load(Ordering::Acquire)
     }
 
     pub(crate) fn rdev(&self) -> u32 {
@@ -498,7 +504,7 @@ impl Tree {
         if self.entries.iter().any(|entry| entry.parent == ino) {
             return Err(FsError::DirectoryNotEmpty);
         }
-        self.entries.swap_remove(index);
+        self.entries.swap_remove(index).node.links.fetch_sub(1, Ordering::Release);
         Ok(())
     }
 }
@@ -876,6 +882,45 @@ impl Volume {
         Ok(())
     }
 
+    /// Publish an existing regular file under a second name atomically.
+    /// POSIX sem_open relies on link rather than rename because a competing
+    /// creator must receive EEXIST without replacing the existing object.
+    pub(crate) fn link_file(&self, old: &str, new: &str) -> Result<(), FsError> {
+        if self.readonly { return Err(FsError::ReadOnly); }
+        self.writers.fetch_add(1, Ordering::AcqRel);
+        let _writer = Writer(self.writers.clone());
+        let local = |path| match volume(path) {
+            Some((v, rel)) if core::ptr::eq(self, &*v) => Ok(rel),
+            _ => Err(FsError::Busy),
+        };
+        let (old, new) = (local(old)?, local(new)?);
+        if new == "/" { return Err(FsError::AlreadyExists); }
+        let mut tree = self.tree.lock();
+        let node = tree.walk(&old)?;
+        if node.kind != FileType::Regular || node.link.is_some() {
+            return Err(FsError::PermissionDenied);
+        }
+        let uid = scheduler::current_thread_uid();
+        if node.uid != uid && !crate::fs::permissions::may_override(
+            uid, crate::task::linux_identity::CAP_FOWNER,
+        ) {
+            return Err(FsError::PermissionDenied);
+        }
+        let (parent, name) = tree.parent(&new)?;
+        if tree.find(parent.ino, name).is_some() { return Err(FsError::AlreadyExists); }
+        // Aliases share the inode and page charges. Bound name storage too,
+        // including on small mounts where the inode quota is already full.
+        if tree.entries.len() >= self.quota.max_nodes.saturating_mul(2) {
+            return Err(FsError::NoSpace);
+        }
+        tree.entries.try_reserve(1).map_err(|_| FsError::NoSpace)?;
+        let name = String::from(name);
+        node.links.fetch_add(1, Ordering::Release);
+        tree.entries.push(Entry { parent: parent.ino, name, node });
+        parent.data.lock().modified();
+        Ok(())
+    }
+
     pub(super) fn rename(&self, old: &str, new: &str) -> Result<(), FsError> {
         if self.readonly {
             return Err(FsError::ReadOnly);
@@ -895,6 +940,9 @@ impl Volume {
             return Err(FsError::InvalidPath);
         }
         if let Some(pos) = tree.find(to.ino, new_name) {
+            if Arc::ptr_eq(&tree.entries[pos].node, &tree.entries[old_pos].node) {
+                return Ok(());
+            }
             if tree.entries[pos].node.kind != tree.entries[old_pos].node.kind {
                 return Err(if tree.entries[pos].node.kind == FileType::Directory {
                     FsError::IsADirectory

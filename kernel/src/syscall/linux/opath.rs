@@ -329,7 +329,7 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
         (entry.file.clone(), entry.times, entry.mode)
     };
     let (dev, ino) = file.identity;
-    if file.ram.as_ref().is_some_and(|pin| fs::character_stat(pin, ptr, extended)) { return 0; }
+    if file.ram.as_ref().is_some_and(|pin| fs::tmpfs_stat(pin, ptr, extended)) { return 0; }
     let live = file.ram.as_ref().map(|pin| pin.stat());
     let times = live.as_ref().map_or(times, |st| st.times);
     let stat = match &file.stat {
