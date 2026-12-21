@@ -2518,3 +2518,74 @@ fn managed_recenter_respects_dock_and_native_title_bar() {
     assert_eq!(place((1040, 77), work), (1040, 77));
     assert_eq!(place((-1200, 77), work), (-1200, 77));
 }
+
+#[test]
+fn keyboard_controls_are_shared_by_clients_but_scoped_to_the_display() {
+    let mut state = State::default();
+    let mut client = State::default();
+    client.share_atoms(&state);
+    let read = |s: &mut State| s.handle(1, &req(103, 0, 4)).unwrap().unwrap();
+    let change = |s: &mut State, mask: u32, values: &[u32]| {
+        let mut b = req(102, 0, 8 + values.len() * 4);
+        put32(&mut b, 4, mask);
+        for (i, &v) in values.iter().enumerate() {
+            put32(&mut b, 8 + i * 4, v);
+        }
+        s.handle(2, &b).unwrap()
+    };
+    let default = read(&mut state);
+    assert_eq!(default.len(), 52);
+    assert_eq!(default[1], 1);
+    assert_eq!(id(&default, 4), 5);
+    assert!(change(&mut client, 128, &[0]).is_none());
+    assert_eq!(read(&mut state)[1], 0);
+    assert_eq!(read(&mut State::default()), default);
+    assert!(!state.suppress_repeat(38));
+    state.key_event(38, true);
+    assert!(state.suppress_repeat(38));
+    state.key_event(38, false);
+    assert!(!state.suppress_repeat(38));
+    assert!(change(&mut client, 128, &[2]).is_none());
+    assert_eq!(read(&mut state), default);
+    assert!(change(&mut state, 0xc0, &[38, 0]).is_none());
+    state.key_event(38, true);
+    state.key_event(39, true);
+    assert!(state.suppress_repeat(38));
+    assert!(!state.suppress_repeat(39));
+    assert_eq!(read(&mut state)[24], 0xbf);
+    assert!(change(&mut state, 0xc0, &[38, 2]).is_none());
+    assert!(!state.suppress_repeat(38));
+    assert!(change(&mut state, 0x3f, &[15, 40, 440, 250, 32, 1]).is_none());
+    let saved = read(&mut client);
+    assert_eq!(id(&saved, 8), 1 << 31);
+    assert_eq!(&saved[12..14], &[15, 40]);
+    assert_eq!((word(&saved, 14), word(&saved, 16)), (440, 250));
+    assert_eq!(change(&mut state, 0x40, &[38]).unwrap()[1], 8);
+    assert_eq!(change(&mut state, 0x81, &[20, 3]).unwrap()[1], 2);
+    assert_eq!(change(&mut state, 0x80, &[]).unwrap()[1], 16);
+    assert_eq!(read(&mut client), saved);
+}
+
+#[test]
+fn xi_touch_selection_requires_a_complete_sequence_and_roundtrips() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 120, 100)).unwrap();
+    let mut xi = xi::Input::default();
+    let mut select = req(xi::OPCODE, 46, 20);
+    put32(&mut select, 4, 4);
+    put16(&mut select, 8, 1);
+    put16(&mut select, 12, 1);
+    put16(&mut select, 14, 1);
+    put32(&mut select, 16, 0x1c0000);
+    let send = |xi: &mut xi::Input, b: &[u8]| xi.request(7, b, &tree, (0, 0, 0), 0, 4);
+    assert!(send(&mut xi, &select).is_none());
+    for bad in [0x40000, 0xc0000, 0x180000, 0x801c0000] {
+        put32(&mut select, 16, bad);
+        assert_eq!(send(&mut xi, &select).unwrap()[1], 2);
+    }
+    let mut get = req(xi::OPCODE, 60, 8);
+    put32(&mut get, 4, 4);
+    let reply = send(&mut xi, &get).unwrap();
+    assert_eq!(word(&reply, 8), 1);
+    assert_eq!(id(&reply, 36), 0x1c0000);
+}

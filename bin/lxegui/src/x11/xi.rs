@@ -202,7 +202,12 @@ impl Input {
                         return fail(16, 0);
                     }
                     let mask = if len == 0 { 0 } else { id(b, off) };
-                    if mask & !0x3fffe != 0
+                    // Clients may subscribe to touch even on a desktop with
+                    // only a mouse. Remember the selection without inventing
+                    // a touch device or translating clicks into touches.
+                    const TOUCH: u32 = (1 << 18) | (1 << 19) | (1 << 20);
+                    if mask & !(0x3fffe | TOUCH) != 0
+                        || !matches!(mask & TOUCH, 0 | TOUCH)
                         || (len > 4 && b[off + 4..off + len].iter().any(|&v| v != 0))
                     {
                         return fail(2, mask);

@@ -727,6 +727,10 @@ impl Display {
                 } else {
                     1 << (kind - 2)
                 };
+                // Drop only repeated key-downs, before XI2 or core delivery.
+                if kind == 2 && self.state.suppress_repeat(detail) {
+                    continue;
+                }
                 if matches!(kind, 2..=6) {
                     let target = if kind < 4 { self.focus.map_or(top, |f| f.0) } else { top };
                     let seq = SEQUENCE.load(Ordering::Relaxed);
@@ -1639,7 +1643,7 @@ impl Display {
                     send(fd, &protocol::error(seq, 7, b[0], font))?;
                 }
             }
-            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101 | 104 | 112 | 119 => {
+            16..=21 | 44..=46 | 49 | 78..=85 | 88 | 91..=92 | 94..=97 | 101..=104 | 112 | 119 => {
                 if let Some(reply) = self.state.handle(SEQUENCE.load(Ordering::Relaxed), b)? {
                     send(fd, &reply)?;
                     if reply.first() == Some(&0) {

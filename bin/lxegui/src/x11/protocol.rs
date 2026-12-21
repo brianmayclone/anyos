@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Wire primitives and bounded state for one little-endian X11 connection.
+#[path = "keyboard.rs"]
+mod keyboard;
 #[path = "colors.rs"]
 mod colors;
 #[path = "tray.rs"]
@@ -780,6 +782,7 @@ pub(super) struct State {
     colormaps: BTreeMap<u32, u32>,
     installed: Option<u32>,
     keys: [u8; 32],
+    keyboard: Rc<RefCell<keyboard::Controls>>,
     properties: BTreeMap<(u32, u32), Property>,
     settings_serial: u32,
 }
@@ -789,6 +792,12 @@ impl State {
     // shared, property values stay with the owner of the target window.
     pub(super) fn share_atoms(&mut self, display: &Self) {
         self.atoms = display.atoms.clone();
+        self.keyboard = display.keyboard.clone();
+    }
+
+    pub(super) fn suppress_repeat(&self, code: u8) -> bool {
+        self.keys[usize::from(code / 8)] & (1 << (code % 8)) != 0
+            && !self.keyboard.borrow().repeats(code)
     }
 
     pub(super) fn key_event(&mut self, code: u8, down: bool) {
@@ -1515,6 +1524,7 @@ impl State {
                 }
                 Ok(Some(out))
             }
+            102 | 103 => Ok(self.keyboard.borrow_mut().request(seq, b)),
             // Bell carries a signed percentage adjustment. The virtual
             // keyboard is silent, but clients still expect X11 validation.
             104 => {
