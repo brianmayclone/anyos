@@ -11,13 +11,32 @@ pub(super) enum Encoding {
     Gen8_9,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Legacy {
+    Sandy,
+    Ivy,
+    Haswell,
+}
+
+impl Legacy {
+    pub(super) fn for_id(id: u16) -> Option<Self> {
+        match id {
+            0x0102 | 0x0106 | 0x010a | 0x0112 | 0x0116 | 0x0122 | 0x0126 => Some(Self::Sandy),
+            0x0152 | 0x0156 | 0x015a | 0x0162 | 0x0166 | 0x016a => Some(Self::Ivy),
+            // GT1/GT2 desktop and mobile, excluding eDRAM and SDV variants.
+            0x0402 | 0x0406 | 0x0412 | 0x0416 | 0x0a02 | 0x0a06 | 0x0a0e | 0x0a12 | 0x0a16
+            | 0x0a1e => Some(Self::Haswell),
+            _ => None,
+        }
+    }
+}
+
 impl Encoding {
     // Only documented integrated variants. Never infer a packet format
     // from an arbitrary prefix, especially not for Xe and discrete devices.
     pub(super) fn for_id(id: u16) -> Option<Self> {
         match id {
-            0x0102 | 0x0106 | 0x010a | 0x0112 | 0x0116 | 0x0122 | 0x0126 | 0x0152 | 0x0156
-            | 0x015a | 0x0162 | 0x0166 | 0x016a => Some(Self::Gen6_7),
+            id if Legacy::for_id(id).is_some() => Some(Self::Gen6_7),
             0x1602 | 0x1606 | 0x160b | 0x160e | 0x1612 | 0x1616 | 0x161b | 0x161e | 0x1622
             | 0x1626 | 0x162b | 0x162e | 0x1902 | 0x1906 | 0x190b | 0x190e | 0x1912 | 0x1913
             | 0x1915 | 0x1916 | 0x1917 | 0x191b | 0x191e | 0x1921 | 0x1923 | 0x1926 | 0x1927

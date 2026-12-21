@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Sandy Bridge and Ivy Bridge GT ownership. No power resets, takeover of
+//! Sandy Bridge, Ivy Bridge and Haswell GT ownership. No power resets, takeover of
 //! active rings, takeover of installed PTEs, or bus-master enable here.
 use super::{
     bcs::{self, Layout, Lease},
-    blt::{Encoding, Surface},
+    blt::{Legacy, Surface},
 };
 use crate::drivers::{framebuffer::FramebufferInfo, pci::PciDevice};
 use core::sync::atomic::{fence, Ordering};
@@ -12,6 +12,7 @@ const FW: u32 = 0xa18c;
 const ACK: u32 = 0x130090;
 const MT: u32 = 0xa188;
 const ACK_MT: u32 = 0x130040;
+const ACK_HSW: u32 = 0x130044;
 const ECOBUS: u32 = 0xa180;
 const THREAD: u32 = 0x13805c;
 const FIFO: u32 = 0x120008;
@@ -38,6 +39,7 @@ pub(super) trait Hardware: Send {
 pub(super) struct Owner<H: Hardware> {
     io: H,
     layout: Layout,
+    platform: Legacy,
     plane: u32,
     start: u32,
     length: u32,
@@ -52,14 +54,14 @@ fn pte(offset: u32) -> u32 {
 }
 
 impl<H: Hardware> Owner<H> {
-    fn ivy(&self) -> bool {
-        self.layout.device_id >= 0x0150
+    fn gen7(&self) -> bool {
+        self.platform != Legacy::Sandy
     }
     fn handshake(&self) -> (u32, u32, u32) {
-        if self.ivy() {
-            (MT, ACK_MT, 1 << 16)
-        } else {
-            (FW, ACK, 0)
+        match self.platform {
+            Legacy::Sandy => (FW, ACK, 0),
+            Legacy::Ivy => (MT, ACK_MT, 1 << 16),
+            Legacy::Haswell => (MT, ACK_HSW, 1 << 16),
         }
     }
     fn wait(&self, reg: u32, mask: u32, want: u32) -> bool {
@@ -89,7 +91,7 @@ impl<H: Hardware> Owner<H> {
         self.io.write(req, mask | 1);
         self.wait(ack, 1, 1)
             && self.wait(THREAD, 7, 0)
-            && (!self.ivy() || self.io.read(ECOBUS) & (1 << 5) != 0)
+            && (self.platform != Legacy::Ivy || self.io.read(ECOBUS) & (1 << 5) != 0)
     }
     fn awake(&self) -> bool {
         let (_, ack, _) = self.handshake();
@@ -102,14 +104,23 @@ impl<H: Hardware> Owner<H> {
         let control = self.io.read(plane);
         control & ((1 << 31) | (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10))
             == ((1 << 31) | (6 << 26))
-            && self.io.read(plane + 4) == 0
             && self.io.read(plane + 8) == self.pitch
-            && self.io.read(plane + 0x1c) == self.start
+            && if self.platform == Legacy::Haswell {
+                // Check PRI_OFFSET and the read-only live address. Reading
+                // PRI_SURF after a CS flip can undo that flip on Haswell.
+                control & (1 << 9) == 0
+                    && self.io.read(plane + 0x24) == 0
+                    && self.io.read(plane + 0x2c) == self.start
+            } else {
+                self.io.read(plane + 4) == 0 && self.io.read(plane + 0x1c) == self.start
+            }
     }
     fn global(&self) -> bool {
-        self.io.read(if self.ivy() { 0x2229c } else { 0x2520 }) & (1 << 9) == 0
+        // Haswell adds a separate VECS ring to the render and video rings.
+        self.io.read(if self.gen7() { 0x2229c } else { 0x2520 }) & (1 << 9) == 0
             && self.io.read(0x203c) & 1 == 0 // render ring inactive
             && self.io.read(0x1203c) & 1 == 0 // video ring inactive
+            && (self.platform != Legacy::Haswell || self.io.read(0x1a03c) & 1 == 0)
     }
     fn expected(&self, i: u32) -> u32 {
         // Dedicated low RAM, coherent CPU/GT LLC and present.
@@ -142,7 +153,13 @@ impl<H: Hardware> Owner<H> {
             }
             let scanout = offset >= self.start && offset - self.start < self.length;
             if entry & 1 != 0 {
-                let physical = (u64::from(entry & 0xff0) << 28) | u64::from(entry & !4095);
+                // Haswell PTE bit 11 is part of the cache policy.
+                let high = if self.platform == Legacy::Haswell {
+                    0x7f0
+                } else {
+                    0xff0
+                };
+                let physical = (u64::from(entry & high) << 28) | u64::from(entry & !4095);
                 if physical == 0 || physical.wrapping_sub(self.io.physical()) < 3 * 4096 {
                     return false;
                 }
@@ -167,7 +184,7 @@ impl<H: Hardware> Owner<H> {
             || !self.awake()
             || !self.panel()
             || !self.global()
-            || !bcs::unclaimed(self, self.ivy())
+            || !bcs::unclaimed(self, self.gen7())
         {
             return false;
         }
@@ -286,7 +303,6 @@ pub(super) fn acquire<H: Hardware>(
     if dev.vendor_id != 0x8086
         || dev.class_code != 3
         || (dev.bus, dev.device, dev.function) != (0, 2, 0)
-        || Encoding::for_id(dev.device_id) != Some(Encoding::Gen6_7)
         || fb.gop_owner != Some((0, 2, 0))
         || fb.bpp != 32
         || dev.bars[2] & 15 != 12
@@ -296,6 +312,7 @@ pub(super) fn acquire<H: Hardware>(
     {
         return None;
     }
+    let platform = Legacy::for_id(dev.device_id)?;
     let aperture = (u64::from(dev.bars[3]) << 32) | u64::from(dev.bars[2] & !15);
     Surface::linear(
         aperture,
@@ -307,6 +324,7 @@ pub(super) fn acquire<H: Hardware>(
     )?;
     let mut owner = Owner {
         io,
+        platform,
         layout: Layout {
             device_id: dev.device_id,
             aperture,
@@ -321,10 +339,10 @@ pub(super) fn acquire<H: Hardware>(
         installed: 0,
         held: false,
     };
-    if !owner.wake() || !owner.global() || !bcs::unclaimed(&owner, owner.ivy()) {
+    if !owner.wake() || !owner.global() || !bcs::unclaimed(&owner, owner.gen7()) {
         return None;
     }
-    for plane in 0..if owner.ivy() { 3 } else { 2 } {
+    for plane in 0..if owner.gen7() { 3 } else { 2 } {
         owner.plane = PLANE_A + plane * 4096;
         if owner.panel() && owner.reserve() {
             return Some(owner);

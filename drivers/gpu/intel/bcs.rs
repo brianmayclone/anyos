@@ -3,7 +3,7 @@
 //! by writing the legacy ring tail. No register or GGTT page is borrowed from
 //! firmware, another queue or the scanout.
 use super::super::firmware::Blitter;
-use super::blt::{Encoding, Engine, Queue, Surface};
+use super::blt::{Engine, Legacy, Queue, Surface};
 use crate::drivers::{framebuffer::FramebufferInfo, pci::PciDevice};
 use alloc::boxed::Box;
 
@@ -54,17 +54,17 @@ struct Ring<L: Lease> {
     length: u32,
     active: bool,
 }
-fn status_reg(ivy: bool) -> u32 {
-    if ivy {
+fn status_reg(gen7: bool) -> u32 {
+    if gen7 {
         0x4280
     } else {
         0x24080
     }
 }
 
-pub(super) fn unclaimed(lease: &impl Lease, ivy: bool) -> bool {
+pub(super) fn unclaimed(lease: &impl Lease, gen7: bool) -> bool {
     lease.read(MODE) & (IDLE | STOP) == IDLE
-        && [CTL, HEAD, TAIL, START, status_reg(ivy)]
+        && [CTL, HEAD, TAIL, START, status_reg(gen7)]
             .iter()
             .all(|&r| lease.read(r) == 0)
 }
@@ -200,7 +200,6 @@ pub(super) fn probe<L: Lease + 'static>(
         || dev.class_code != 3
         || dev.vendor_id != 0x8086
         || dev.device_id != l.device_id
-        || Encoding::for_id(l.device_id) != Some(Encoding::Gen6_7)
         || dev.bars[2] & 0xf != 0xc
         || (u64::from(dev.bars[3]) << 32 | u64::from(dev.bars[2] & !15)) != l.aperture
         || fb.bpp != 32
@@ -218,7 +217,7 @@ pub(super) fn probe<L: Lease + 'static>(
     {
         return None;
     }
-    let hws = status_reg(l.device_id >= 0x0150);
+    let hws = status_reg(Legacy::for_id(l.device_id)? != Legacy::Sandy);
     let mut ring = Ring {
         lease,
         page: l.ring,

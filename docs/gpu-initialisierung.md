@@ -66,7 +66,7 @@ deaktiviert den Test.
 ### Intel HD und Systeme mit mehreren GPUs
 
 Bei [ausgewählten Geräten](../drivers/gpu/intel/blt.rs) mit Sandy Bridge,
-Ivy Bridge, Broadwell, Skylake, Kaby Lake, Coffee Lake oder Comet Lake prüft der
+Ivy Bridge, Haswell, Broadwell, Skylake, Kaby Lake, Coffee Lake oder Comet Lake prüft der
 [native Treiber](../drivers/gpu/intel/native.rs) die Zuordnung des aktiven
 Bildschirms und die Speicherabbildung. Für den 2D-Test reserviert er eigene
 Seiten in der Grafikspeichertabelle und aktiviert den Zugriff auf die
@@ -74,7 +74,7 @@ Register über Forcewake. Der Blitter muss eine Fläche füllen und kopieren.
 Erst nach Abschluss der Befehle und dem Vergleich der zurückgelesenen
 Pixel lässt sich der Erfolg auf der jeweiligen GPU bestätigen.
 
-Gen6 und Gen7 nutzen den klassischen Befehlsring. Bei Gen8 und Gen9
+Gen6, Gen7 und Gen7.5 nutzen den klassischen Befehlsring. Bei Gen8 und Gen9
 [übergibt der Treiber](../drivers/gpu/intel/execlists.rs) einen eigenen
 Kontext mit separaten Seitentabellen an die Blitter-Engine. Der Compositor
 kann nach dem Selbsttest große einfarbige Bereiche füllen und identische

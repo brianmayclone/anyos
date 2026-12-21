@@ -61,7 +61,7 @@ and Xe need independent command and power-management checks.
 | Gen5 and earlier | Generic | Firmware | Open | Open | — |
 | Gen6 Sandy Bridge | Selected IDs | Firmware | Ring probe | Open | Register model |
 | Gen7 Ivy Bridge | Selected IDs | Firmware | Ring probe | Open | Register model |
-| Gen7.5 Haswell | Generic | Firmware | Open | Open | — |
+| Gen7.5 Haswell | Selected GT1/GT2 IDs | Firmware | Ring probe | Open | Register model |
 | Gen8 Core Broadwell | Selected IDs | Firmware | Execlists probe | Open | Register model |
 | Gen9 Core Skylake | Selected IDs | Firmware | Execlists probe | Open | Register model |
 | Gen9.5 Core Kaby, Coffee and Comet Lake | Selected IDs | Firmware | Execlists probe | Open | Register model |

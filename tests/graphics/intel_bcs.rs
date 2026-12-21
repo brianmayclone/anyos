@@ -210,6 +210,7 @@ impl Device {
                 (0x70180, 0x98000000),
                 (0x70188, FB.pitch),
                 (0x7019c, 0x200000),
+                (0x701ac, 0x200000),
             ]);
             for i in 0..(FB.pitch * FB.height).div_ceil(4096) {
                 m.registers.insert(0x200800 + i * 4, 0x10000003 + i * 4096);
@@ -228,7 +229,14 @@ impl legacy::Hardware for Device {
     fn write(&mut self, reg: u32, value: u32) {
         if !self.0 .0.lock().unwrap().sync_timeout {
             match reg {
-                0xa188 => self.set(0x130040, value & 1),
+                0xa188 => self.set(
+                    if self.0 .1 == 0x0416 {
+                        0x130044
+                    } else {
+                        0x130040
+                    },
+                    value & 1,
+                ),
                 0xa18c => self.set(0x130090, value & 1),
                 _ => {}
             }
@@ -256,7 +264,7 @@ impl legacy::Hardware for Device {
 }
 #[test]
 fn forcewake_through_scanout_reservation_and_teardown() {
-    for (device_id, ack) in [(0x0126, 0x130090), (0x0166, 0x130040)] {
+    for (device_id, ack) in [(0x0126, 0x130090), (0x0166, 0x130040), (0x0416, 0x130044)] {
         let io = Device::new(device_id);
         let dev = PciDevice { device_id, ..DEV };
         let owner = legacy::acquire(&dev, &FB, io.clone()).unwrap();
@@ -333,4 +341,46 @@ fn firmware_releases_power_but_retains_dma_on_timeout() {
         assert_eq!(io.0.read(0x200404), 0x610005);
         *g = None;
     });
+}
+
+#[test]
+fn haswell_requires_live_plane_private_wake_and_inactive_vecs() {
+    let dev = PciDevice {
+        device_id: 0x0416,
+        ..DEV
+    };
+    for (reg, value) in [
+        (0x130044, 1),
+        (0x1a03c, 1),
+        (0x70180, 0x98000200),
+        (0x701a4, 1),
+        (0x701ac, 0x400000),
+        (0x206000, 0x610805), // cache bit 11 must not hide a DMA alias
+    ] {
+        let io = Device::new(dev.device_id);
+        io.set(reg, value);
+        assert!(legacy::acquire(&dev, &FB, io.clone()).is_none());
+        assert_eq!(io.0.read(reg), value);
+        assert_eq!(io.0.read(0x200404), 0);
+        assert_eq!(io.0.read(0x101008), 0);
+    }
+    let io = Device::new(dev.device_id);
+    io.set(0xa180, 0);
+    io.set(0x7019c, 0);
+    let owner = legacy::acquire(&dev, &FB, io.clone()).unwrap();
+    assert_eq!(io.0.read(0x130044), 1);
+    assert_eq!(io.0.read(0x130040), 0);
+    drop(owner);
+    assert_eq!(io.0.read(0x130044), 0);
+    for id in [0x0d26, 0x0422, 0x0c16] {
+        assert!(legacy::acquire(
+            &PciDevice {
+                device_id: id,
+                ..DEV
+            },
+            &FB,
+            Device::new(id)
+        )
+        .is_none());
+    }
 }

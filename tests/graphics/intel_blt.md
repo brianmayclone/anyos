@@ -8,6 +8,7 @@ OpenGL, compute, media or 3D capability follows from those tests.
 | Generation | Examples | Backend | Verification |
 | --- | --- | --- | --- |
 | Gen6/7 | Sandy Bridge, Ivy Bridge | Legacy BCS ring | Host register model |
+| Gen7.5 | Haswell GT1 and GT2 | Legacy BCS ring | Host register model |
 | Gen8 Core | Broadwell HD 5500 | Logical ring through ELSP | Host register model |
 | Gen9 Core | Skylake HD 520, Kaby Lake HD 620 | Logical ring through ELSP | Host register model |
 | Gen9.5 Core | Coffee Lake and Comet Lake UHD 630 | Logical ring through ELSP | Host register model |
@@ -26,9 +27,17 @@ The blitter must be idle and unclaimed. The driver examines the first
 firmware scratch mapping is never considered free. Systems with fully
 populated tables fall back.
 
-**Sandy Bridge and Ivy Bridge** use three low-memory pages for the ring,
+**Sandy Bridge, Ivy Bridge and Haswell** use three low-memory pages for the ring,
 hardware status and scratch area. The 32-bit GGTT requires five consecutive
 zero entries including one guard on each side.
+
+Haswell uses the masked wake request with its own acknowledgement at
+`0x130044`. The [Haswell registers manual](https://cdrdv2-public.intel.com/690873/intel-gfx-prm-osrc-hsw-commandreference-registers_0.pdf)
+describes the VECS ring control, BLT mode and primary display registers.
+The driver checks the live surface instead of reading PRI_SURF after a
+possible command streamer flip. It rejects panning, asynchronous updates
+and active VECS. Cache policy bit 11 is excluded when checking Haswell
+PTEs for aliases. GT3, eDRAM and prototype devices stay on the CPU path.
 
 **Broadwell and Gen9 Core** use 64-bit GGTT entries starting at BAR0 + 8 MiB.
 Seven consecutive empty entries reserve five pages and two unmapped guards.
