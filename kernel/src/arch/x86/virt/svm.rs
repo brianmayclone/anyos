@@ -369,6 +369,13 @@ pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool 
     true
 }
 
+pub(crate) fn reserve_tss(vm_id: u32, start: u64) -> bool {
+    let mut vms = VMS.lock();
+    let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
+    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
+    vm.pinned.reserve_tss(start)
+}
+
 /// SVM flushes the ASID on every VMRUN, including on another CPU.
 /// Release potentially many frame pins after dropping the VM table lock.
 pub(crate) fn remove_guest_memory(vm_id: u32, slot: u32) -> bool {

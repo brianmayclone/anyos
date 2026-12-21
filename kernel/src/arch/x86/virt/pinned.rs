@@ -21,32 +21,53 @@ impl Drop for Region {
 }
 
 #[derive(Default)]
-pub(super) struct Slots(Vec<Region>);
+pub(super) struct Slots {
+    ram: Vec<Region>,
+    tss: Option<core::ops::Range<u64>>,
+}
 
 impl Slots {
+    /// Linux KVM API 4.36 reserves three guest pages below 4 GiB.
+    /// SVM supports real mode directly and does not populate a fake TSS.
+    pub(super) fn reserve_tss(&mut self, start: u64) -> bool {
+        let end = start.saturating_add(3 * 4096);
+        if start & 4095 != 0
+            || end > 1 << 32
+            || self.ram.iter().any(|r| r.start < end && start < r.end)
+        {
+            return false;
+        }
+        self.tss = Some(start..end);
+        true
+    }
+
     pub(super) fn remove(&mut self, root: u64, slot: u32) -> Option<Region> {
-        let i = self.0.iter().position(|r| r.slot == slot)?;
-        let region = &self.0[i];
+        let i = self.ram.iter().position(|r| r.slot == slot)?;
+        let region = &self.ram[i];
         if !super::ept::remove_guest_pages(root, region.start, &region.frames) {
             return None;
         }
-        Some(self.0.swap_remove(i))
+        Some(self.ram.swap_remove(i))
     }
 
     /// Caller holds the backend VM lock and has checked that no vCPU runs.
     pub(super) fn map(&mut self, root: u64, region: Region) -> bool {
         if self
-            .0
+            .ram
             .iter()
             .any(|r| r.slot == region.slot || r.start < region.end && region.start < r.end)
-            || self.0.try_reserve(1).is_err()
+            || self
+                .tss
+                .as_ref()
+                .is_some_and(|r| r.start < region.end && region.start < r.end)
+            || self.ram.try_reserve(1).is_err()
         {
             return false;
         }
         if !super::ept::map_shared_pages(root, region.start, &region.frames, virt_type()) {
             return false;
         }
-        self.0.push(region);
+        self.ram.push(region);
         true
     }
 }

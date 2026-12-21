@@ -161,7 +161,7 @@ fn extension(cap: u64) -> u64 {
         9 | 66 => MAX_CPUS,
         10 => 32,
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
-        21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
+        4 | 21 | 30 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 105 | 136 => 1,
         _ => 0,
     }
@@ -206,6 +206,13 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
         Object::Machine(vm) => match cmd {
             0xae03 => extension(arg),
             0x4020ae46 => set_memory(vm.id, arg),
+            0xae47 if virt::virt_type() == virt::VirtType::Svm => {
+                if virt::svm::reserve_tss(vm.id, arg) {
+                    0
+                } else {
+                    linux_err(EINVAL)
+                }
+            }
             0xae41 if arg >= MAX_CPUS => linux_err(EINVAL),
             0xae41 => {
                 let Ok(page) = shm::Object::zeroed(RUN_SIZE) else {

@@ -20,6 +20,10 @@ static int run_guest(int shared) {
     CHECK(size >= (int)sizeof(struct kvm_run));
     int vm = ioctl(sys, KVM_CREATE_VM, 0);
     CHECK(vm >= 0);
+    if (ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_SET_TSS_ADDR) > 0) {
+        CHECK(ioctl(vm, KVM_SET_TSS_ADDR, 0x30000000UL) == 0);
+        puts("LXE_KVM_TSS_OK");
+    }
     CHECK(ioctl(sys, KVM_CHECK_EXTENSION, KVM_CAP_USER_MEMORY) > 0);
     // Cross a second-stage page-table boundary for anonymous guest RAM.
     size_t bytes = shared ? 4096 : (2 << 20) + 4096;
