@@ -526,9 +526,33 @@ fn handle_ide_io_exit(
         return Ok(true);
     }
 
-    let Some(action) = instance.ide.io_action(exit) else {
+    if exit.reason != exit_reason::IO_INSTRUCTION {
         return Ok(false);
-    };
+    }
+    let bus = instance.pci.ide_bus_master();
+    let action =
+        if let Some((base, _)) = bus.filter(|(base, _)| exit.io_port.wrapping_sub(*base) < 16) {
+            instance.ide.bus_master_io(exit.io_port - base, exit)
+        } else if let Some(action) = instance.ide.io_action(exit) {
+            action
+        } else {
+            return Ok(false);
+        };
+    if instance.ide.dma_ready() {
+        // All virtual CPUs run serially and are stopped during exit handling.
+        // Never map MMIO, display storage or any bytes beyond guest RAM.
+        let ram = if matches!(bus, Some((_, true))) && instance.guest_memory_addr != 0 {
+            unsafe {
+                core::slice::from_raw_parts_mut(
+                    instance.guest_memory_addr as *mut u8,
+                    instance.guest_memory_size,
+                )
+            }
+        } else {
+            &mut []
+        };
+        instance.ide.run_dma(ram);
+    }
 
     if let Some(value) = action.read_value {
         write_io_read_value(vcpu, exit.access_size, value)?;

@@ -54,6 +54,15 @@ impl Default for PciBus {
 }
 
 impl PciBus {
+    /// Decode assigned bus-master I/O only while the IDE function is enabled.
+    /// PCI command bit 2 is independently required for guest memory access.
+    pub(super) fn ide_bus_master(&self) -> Option<(u16, bool)> {
+        let dev = self.find_device(0, 1, 1)?;
+        let base = u16::try_from(dev.bars[4].value).ok()? & !15;
+        (dev.config[4] & 1 != 0 && base != 0 && !dev.bars[4].probe)
+            .then_some((base, dev.config[4] & 4 != 0))
+    }
+
     pub(super) fn io_action(&mut self, exit: &VmExitInfo) -> Option<PciIoAction> {
         if exit.reason != exit_reason::IO_INSTRUCTION || !is_pci_config_port(exit.io_port) {
             return None;
@@ -151,11 +160,18 @@ impl PciDevice {
 
     fn piix_ide() -> Self {
         // Both channels always decode the compatibility-mode ports.
-        // Leave the bus-master bit clear. Transfers use PIO only.
         let mut dev = Self::new(0, 1, 1);
         dev.write_ro16(0, 0x8086);
         dev.write_ro16(2, 0x7010);
-        dev.write_rw16(4, 1, 1);
+        dev.write_rw16(4, 1, 5);
+        dev.write_ro8(9, 0x80);
+        dev.write_rw32(0x20, 1, 0xffff_fff0);
+        dev.bars[4] = PciBar {
+            offset: 0x20,
+            value: 1,
+            size_mask: 0xffff_fff1,
+            probe: false,
+        };
         dev.write_ro8(0x0a, 1);
         dev.write_ro8(0x0b, 1);
         dev.write_rw16(0x40, 0x8000, 0xffff);
@@ -265,7 +281,8 @@ impl PciDevice {
         }
 
         bar.probe = false;
-        bar.value = value & bar.size_mask;
+        // Preserve the read-only I/O space indicator on BAR writes.
+        bar.value = (value & bar.size_mask) | (bar.size_mask & 1);
         write_u32(&mut self.config, offset, bar.value);
         true
     }
@@ -395,6 +412,23 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1800);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), u32::MAX);
+    }
+
+    #[test]
+    fn piix_bus_master_decode_follows_bar_and_command() {
+        let mut bus = PciBus::default();
+        assert_eq!(bus.ide_bus_master(), None);
+        outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_0920);
+        outl(&mut bus, PCI_CONFIG_DATA_START, u32::MAX);
+        assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0xffff_fff1);
+        assert_eq!(bus.ide_bus_master(), None);
+        outl(&mut bus, PCI_CONFIG_DATA_START, 0xc00f);
+        assert_eq!(bus.ide_bus_master(), Some((0xc000, false)));
+        outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_0904);
+        outl(&mut bus, PCI_CONFIG_DATA_START, 5);
+        assert_eq!(bus.ide_bus_master(), Some((0xc000, true)));
+        outl(&mut bus, PCI_CONFIG_DATA_START, 4);
+        assert_eq!(bus.ide_bus_master(), None);
     }
 
     #[test]

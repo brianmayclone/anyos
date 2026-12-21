@@ -1,6 +1,8 @@
 use alloc::vec::Vec;
 #[path = "atapi.rs"]
 mod atapi;
+#[path = "dma.rs"]
+mod dma;
 #[path = "sparse.rs"]
 mod sparse;
 use atapi::Atapi;
@@ -65,7 +67,10 @@ pub(super) struct IdeController {
     status: u8,
     data: Vec<u8>,
     data_offset: usize,
-    block_sectors: u8,
+    block_sectors: u16,
+    dma_write: Option<bool>,
+    dma_modes: [u8; 2],
+    bm: [dma::BusMaster; 2],
     write_target: Option<WriteTarget>,
 }
 
@@ -102,6 +107,9 @@ impl IdeController {
             data: Vec::new(),
             data_offset: 0,
             block_sectors: 0,
+            dma_write: None,
+            dma_modes: [0; 2],
+            bm: Default::default(),
             write_target: None,
         }
     }
@@ -356,6 +364,9 @@ impl IdeController {
         self.pending_irqs().into_iter().flatten().next()
     }
     pub(super) fn ack_irq(&mut self, line: u8) {
+        if line == 14 || line == 15 {
+            self.bm[usize::from(line - 14)].latch_interrupt();
+        }
         if line == 14 {
             self.irq = false;
         } else if line == 15 {
@@ -407,6 +418,10 @@ impl IdeController {
             });
         }
 
+        // A pending DMA command owns the task file until completion or SRST.
+        if self.dma_write.is_some() && exit.io_port != PRIMARY_ALT_STATUS_CONTROL {
+            return Some(IdeIoAction { read_value: None });
+        }
         if exit.io_port == PRIMARY_DATA {
             self.write_data_port(exit.io_data as u32, exit.access_size as u32);
             return Some(IdeIoAction { read_value: None });
@@ -435,10 +450,14 @@ impl IdeController {
                 self.data.clear();
                 self.data_offset = 0;
                 self.execute_command(value);
-                self.irq = self.has_disk() && self.write_target.is_none();
+                self.irq =
+                    self.has_disk() && self.write_target.is_none() && self.dma_write.is_none();
             }
             PRIMARY_ALT_STATUS_CONTROL => {
                 if value & 4 != 0 || self.control & 4 != 0 {
+                    self.dma_write = None;
+                    self.dma_modes = [0; 2];
+                    self.bm[0] = Default::default();
                     self.sector_count = 1;
                     self.lba_low = 1;
                     self.lba_mid = 0;
@@ -632,7 +651,12 @@ impl IdeController {
         write_ide_ascii(&mut self.data, 23, 4, "1.0");
         write_ide_ascii(&mut self.data, 27, 20, "anyOS AVM ATA disk");
         write_ide_word(&mut self.data, 47, 0x8000 | u16::from(MAX_MULTIPLE));
-        write_ide_word(&mut self.data, 49, 1 << 9);
+        write_ide_word(&mut self.data, 49, (1 << 9) | (1 << 8));
+        write_ide_word(
+            &mut self.data,
+            63,
+            7 | (u16::from(self.dma_modes[device]) << 8),
+        );
         write_ide_word(&mut self.data, 53, 1);
         write_ide_word(
             &mut self.data,
@@ -663,7 +687,7 @@ impl IdeController {
             write_ide_word(&mut self.data, 82, 1 << 5);
             write_ide_word(&mut self.data, 85, u16::from(self.write_cache[device]) << 5);
         }
-        // This controller implements LBA28 PIO, not a 48-bit task file.
+        // This controller implements LBA28, not a 48-bit task file.
         write_ide_word(&mut self.data, 83, (1 << 14) | (1 << 12));
         write_ide_word(&mut self.data, 86, 1 << 12);
         write_ide_word(&mut self.data, 87, 1 << 14);
@@ -813,12 +837,18 @@ impl IdeController {
         let device = self.selected_slave() as usize;
         self.block_sectors = match command {
             0x20 | 0x30 => 1,
-            0xc4 | 0xc5 => self.multiple[device],
+            0xc4 | 0xc5 => u16::from(self.multiple[device]),
             _ => 0,
         };
         match command {
             0x20 | 0xc4 => return self.start_transfer(false),
             0x30 | 0xc5 => return self.start_transfer(true),
+            0xc8 | 0xc9 | 0xca | 0xcb => {
+                self.dma_write = Some(command & 2 != 0);
+                self.status = STATUS_DRDY | STATUS_DRQ;
+                self.error = 0;
+                return;
+            }
             0x90 | 0x91 => {}
             0xc6 => {
                 let count = self.sector_count;
@@ -836,7 +866,12 @@ impl IdeController {
             0xec => return self.identify(),
             0xef => match self.features {
                 // PIO default, PIO default without IORDY, or modes 0-4.
-                0x03 if matches!(self.sector_count, 0 | 1 | 0x08..=0x0c) => {}
+                0x03 if matches!(self.sector_count, 0 | 1 | 0x08..=0x0c) => {
+                    self.dma_modes[device] = 0
+                }
+                0x03 if matches!(self.sector_count, 0x20..=0x22) => {
+                    self.dma_modes[device] = 1 << (self.sector_count - 0x20)
+                }
                 0x02 | 0x82 if self.selected_storage().writable() => {
                     let enable = self.features == 0x02;
                     if !enable && !self.selected_storage().flush() {
