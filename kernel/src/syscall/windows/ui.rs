@@ -1721,14 +1721,22 @@ fn renderer_child(pd: u64, nr: u32, regs: &SyscallRegs) -> Option<u64> {
 
 fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs) -> Option<u64> {
     let (w, h) = (u32::try_from(regs.rdx).ok()?, u32::try_from(regs.r8).ok()?);
-    let len = surface_size(w, h)?;
-    if len > root.capacity || w * h > 1024 * 1024 ||
-        !helpers::is_user_range_writable(root.address, len as u64)
-    {
+    let bytes = child_frame_bytes(w, h, root.capacity)?;
+    let len = PIXELS + bytes;
+    let end = root.address.checked_add(len as u64)?;
+    let source_end = regs.r9.checked_add(bytes as u64)?;
+    // A resizable window already reserves room for a screen-sized drawable.
+    // Use that bound for custom children too. Copy directly into the claimed
+    // slot instead of allocating another full-screen buffer in the kernel.
+    if regs.r9 < end && source_end > root.address {
         return None;
     }
-    let pixels = helpers::copy_user_bytes(regs.r9, len - PIXELS, 4 * 1024 * 1024)?;
     for _ in 0..200 {
+        if !helpers::is_user_range_accessible(regs.r9, bytes as u64)
+            || !helpers::is_user_range_writable(root.address, len as u64)
+        {
+            return None;
+        }
         // Recheck the live mapping and the child after each sleep. The owner
         // removes the root under this lock before unmapping its shared buffer.
         let result = desktop(pd, |d| {
@@ -1750,8 +1758,8 @@ fn publish_child_frame(pd: u64, root: WindowState, hwnd: u32, regs: &SyscallRegs
                 return Some(0);
             }
             unsafe {
-                core::ptr::copy_nonoverlapping(pixels.as_ptr(),
-                    (root.address as usize + PIXELS) as *mut u8, pixels.len());
+                core::ptr::copy_nonoverlapping(regs.r9 as *const u8,
+                    (root.address as usize + PIXELS) as *mut u8, bytes);
             }
             surface.frame_child.store(hwnd, Ordering::Relaxed);
             surface.frame_size.store(w | (h << 16), Ordering::Relaxed);

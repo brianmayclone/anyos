@@ -455,8 +455,8 @@ pub fn run(args: &str) {
             let (w, h) = (size & 0xffff, size >> 16);
             // Treat the shared header as untrusted. Do not read past this
             // mapping, and keep child frames separate from the root canvas.
-            if surface_size(w, h).is_some_and(|len| len <= capacity) && w * h <= 1024 * 1024 {
-                let count = (w * h) as usize;
+            if let Some(bytes) = child_frame_bytes(w, h, capacity) {
+                let count = bytes / 4;
                 child_pixels.clear();
                 if child_pixels.try_reserve(count).is_ok() {
                     let src = (addr + PIXELS) as *const u32;

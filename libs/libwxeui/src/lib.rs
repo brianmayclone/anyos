@@ -450,6 +450,24 @@ pub fn surface_size(w: u32, h: u32) -> Option<usize> {
     Some(PIXELS + (w * h * 4) as usize)
 }
 
+/// A presented child may fill the root client after a maximize. Both
+/// endpoints use their own mapping capacity, never a guest-reported limit.
+pub fn child_frame_bytes(w: u32, h: u32, capacity: usize) -> Option<usize> {
+    let len = surface_size(w, h)?;
+    (len <= capacity).then_some(len - PIXELS)
+}
+
+#[test]
+fn child_frames_may_fill_the_mapped_display() {
+    let full = surface_size(1920, 1080).unwrap();
+    assert_eq!(child_frame_bytes(1920, 920, full), Some(1920 * 920 * 4));
+    assert_eq!(child_frame_bytes(1920, 1080, full), Some(full - PIXELS));
+    assert_eq!(child_frame_bytes(1920, 1080, full - 1), None);
+    assert_eq!(child_frame_bytes(4097, 1, full), None);
+    assert_eq!(child_frame_bytes(0, 1080, full), None);
+    assert_eq!(child_frame_bytes(u32::MAX, u32::MAX, usize::MAX), None);
+}
+
 /// Only updated by the native host of this surface. A single atomic byte
 /// keeps the held bit and the consumable press edge consistent on release.
 #[repr(transparent)]
