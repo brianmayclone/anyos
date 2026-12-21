@@ -600,11 +600,14 @@ fn high_ggtt_extension_is_bounded_and_never_relaxes_scanout_checks() {
 fn comet_lake_panel_extents_stride_and_high_gop() {
     // Exercise both the native and firmware-padded pitches. The GOP address
     // and scanout backing are above 4 GiB; BLT operands remain GPU offsets.
-    for (width, height, pitch, start, pipe) in [
-        (1920, 1080, 7680, 0, 0),
-        (1920, 1080, 8192, 0x200000, 1),
-        (3840, 2160, 15360, 0x400000, 2),
-        (3840, 2160, 16384, 0, 0),
+    for (width, height, pitch, start, pipe, layer) in [
+        (1920, 1080, 7680, 0, 0, 0),
+        (1920, 1080, 8192, 0x200000, 1, 0),
+        (3840, 2160, 15360, 0x400000, 2, 0),
+        (3840, 2160, 16384, 0, 0, 0),
+        (1920, 1080, 7680, 0, 0, 1),
+        (1920, 1080, 8192, 0x200000, 1, 1),
+        (3840, 2160, 16384, 0, 2, 1),
     ] {
         let io = Mock::new(false);
         let fb = FramebufferInfo {
@@ -616,7 +619,7 @@ fn comet_lake_panel_extents_stride_and_high_gop() {
         };
         let first = (start / PAGE) as usize;
         let end = first + (pitch * height).div_ceil(PAGE) as usize;
-        let plane = 0x70180 + 0x1000 * pipe;
+        let plane = 0x70180 + 0x1000 * pipe + layer * 0x100;
         let before = {
             let mut m = io.0.lock().unwrap();
             m.gtt.fill(0);
@@ -659,5 +662,43 @@ fn comet_lake_panel_extents_stride_and_high_gop() {
         assert!(!engine.fill(0, 0, 1, 1, 0));
         let m = io.0.lock().unwrap();
         assert_eq!(m.submissions, 5);
+    }
+}
+
+#[test]
+fn gen9_secondary_scanout_rejects_overlays_and_pending_flips() {
+    let secondary = || {
+        let io = Mock::new(false);
+        {
+            let mut m = io.0.lock().unwrap();
+            for offset in [0, 8, 0x10, 0x1c, 0x2c] {
+                let value = m.regs.remove(&(0x70180 + offset)).unwrap();
+                m.regs.insert(0x70280 + offset, value);
+            }
+            m.regs.insert(0x70180, 0);
+        }
+        io
+    };
+    for (reg, value) in [
+        (0x70180, 1 << 31),
+        (0x7028c, 1),
+        (0x70280, 0x84200000),
+        (0x70280, 0x84000400),
+        (0x702ac, 0x300000),
+    ] {
+        let io = secondary();
+        io.0.lock().unwrap().regs.insert(reg, value);
+        assert!(probe(&COMET, &FB, io.clone()).is_err());
+        assert_eq!(io.0.lock().unwrap().submissions, 0);
+    }
+    for device_id in [0x1916, 0x5916, 0x3e92, 0x9b41] {
+        let io = secondary();
+        let mut engine = probe(&PciDevice { device_id, ..DEV }, &FB, io.clone()).unwrap();
+        assert!(engine.copy(0, 0, 10, 10, 2, 2));
+        io.0.lock().unwrap().regs.insert(0x70180, 1 << 31);
+        assert!(!engine.ready());
+        io.0.lock().unwrap().regs.insert(0x70180, 0);
+        assert!(!engine.fill(0, 0, 1, 1, 0));
+        assert_eq!(io.0.lock().unwrap().submissions, 4);
     }
 }

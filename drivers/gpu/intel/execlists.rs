@@ -173,6 +173,13 @@ impl<H: LogicalIo> Logical<H> {
 
     fn panel(&self) -> bool {
         let p = self.plane;
+        // Gen9 universal plane 2 can carry the firmware image too. Do not
+        // mistake a positioned or keyed overlay for a full GOP surface.
+        // Repeat this check on every ownership check, even after probing.
+        let secondary = p & 0xfff == 0x280;
+        if secondary && (self.io.read(p - 0x100) & (1 << 31) != 0 || self.io.read(p + 0xc) != 0) {
+            return false;
+        }
         // SURF may hold a pending flip. SURFLIVE is the current fetch
         // address. Refuse asynchronous flips and non-zero panning.
         if self.io.read(p + 0x1c) != self.start
@@ -182,7 +189,7 @@ impl<H: LogicalIo> Logical<H> {
             return false;
         }
         let ctl = self.io.read(p);
-        if ctl & (1 << 9) != 0 {
+        if ctl & (1 << 9) != 0 || (secondary && ctl & (3 << 21) != 0) {
             return false;
         }
         if self.bdw {
@@ -683,8 +690,11 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     if !q.pristine() {
         return Err("engine busy or already configured");
     }
-    for pipe in 0..3 {
-        q.plane = 0x70180 + pipe * 0x1000;
+    // SKL universal plane registers are spaced 0x100 per plane, 0x1000
+    // per pipe. Prefer the original primary plane on every pipe first.
+    let gen9 = matches!(dev.device_id >> 8, 0x19 | 0x59 | 0x3e | 0x9b);
+    for candidate in 0..if gen9 { 6 } else { 3 } {
+        q.plane = 0x70180 + (candidate % 3) * 0x1000 + (candidate / 3) * 0x100;
         if q.panel() {
             let scratch_limit = q.reserve(dev.device_id >> 8 == 0x9b)?;
             if !q.enable() {
