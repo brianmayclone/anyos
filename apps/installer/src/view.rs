@@ -244,14 +244,14 @@ fn password(
     field
 }
 
+#[path = "wireless.rs"]
+mod wireless;
+
 /// The test boot can reject a card before it reaches the radio inventory.
 /// Ordinary boots get no extra controls, timers, scans or GPU queries.
 fn show_diagnostics(welcome: &ui::View) {
     use anyos_std::{format, net};
     use libgpu::adapters;
-    if !net::wifi_ax201_test_requested() {
-        return;
-    }
     let index = (0..8).find(|&i| matches!(net::wifi_intel_status(i), Some((201, _, _, _, _))));
     let color = ui::theme::colors().text_secondary;
     let line = |y| {
@@ -260,6 +260,10 @@ fn show_diagnostics(welcome: &ui::View) {
         welcome.add(&label);
         label
     };
+    let join = button("Wi-Fi…", INSET + (INNER as i32 - 200) / 2, 323, 200);
+    join.set_enabled(false);
+    join.on_click(|_| wireless::open());
+    welcome.add(&join);
     let wifi = line(370);
     let intel = (0..32)
         .map_while(adapters::get)
@@ -287,8 +291,11 @@ fn show_diagnostics(welcome: &ui::View) {
         let error = net::wifi_ax201_reason(&mut reason);
         let lang = LANGUAGE.load(core::sync::atomic::Ordering::Acquire);
         let localized = |en, de| if matches!(lang, 1 | 4) { de } else { en };
+        let client = phase == 6 && blocked != Some(true) && net::wifi_supports(net::WifiSecurity::Wpa2Personal);
+        join.set_enabled(client && !wireless::is_open());
+        join.set_text(localized("Wi-Fi…", "WLAN…"));
         let complete = format!("{}{} Beacons · {}", beacons, if beacons == 511 { "+" } else { "" },
-            localized("Receive only", "Nur Empfang"));
+            if client { localized("Client ready", "Client bereit") } else { localized("Receive only", "Nur Empfang") });
         let message = match (error, blocked, phase) {
             (Some(reason), _, _) => reason,
             (_, _, _) if status.is_none() => localized("Not detected", "Nicht erkannt"),
@@ -423,24 +430,26 @@ pub fn build() -> InstallerApp {
         overview.add(&control);
     }
     welcome.add(&overview);
-    center(
-        &mut captions,
-        welcome,
-        "Your keyboard selection applies immediately.",
-        318,
-        13,
-        tc.text_secondary,
-    );
-    center(
-        &mut captions,
-        welcome,
-        "You can change both settings after installation.",
-        341,
-        13,
-        tc.text_secondary,
-    );
-
-    show_diagnostics(welcome);
+    if anyos_std::net::wifi_ax201_test_requested() {
+        show_diagnostics(welcome);
+    } else {
+        center(
+            &mut captions,
+            welcome,
+            "Your keyboard selection applies immediately.",
+            318,
+            13,
+            tc.text_secondary,
+        );
+        center(
+            &mut captions,
+            welcome,
+            "You can change both settings after installation.",
+            341,
+            13,
+            tc.text_secondary,
+        );
+    }
     let choice = &pages[Page::Choice as usize];
     heading(&mut captions, choice, "Installation options", "An existing anyOS installation was found.");
     for (upgrade, y, glyph, title, detail) in [
