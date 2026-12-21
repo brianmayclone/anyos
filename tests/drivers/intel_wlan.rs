@@ -373,3 +373,28 @@ fn active_quz_loader_requires_idle_0074_board_even_after_staging() {
         assert!(check(&changed).is_err());
     }
 }
+
+#[test]
+fn ax201_requires_explicit_unambiguous_scan_request() {
+    for arg in [
+        "",
+        "ax201",
+        "foo=ax201=scan",
+        "ax201=scan1",
+        "ax201=off ax201=scan",
+        "ax201=scan ax201=scan",
+    ] {
+        assert!(!preflight::scan_requested(arg));
+    }
+    assert!(preflight::scan_requested("iso_disk\tax201=scan verbose"));
+    let mut pci = config(0x02f0);
+    for sku in [0x0074, 0x0070] {
+        pci[11] = (sku << 16) | 0x8086;
+        assert_eq!(
+            candidate(0x02f0, |addr| pci[addr as usize / 4])
+                .unwrap()
+                .quz_0074(),
+            sku == 0x0074
+        );
+    }
+}

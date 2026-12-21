@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "ax201.rs"]
 mod ax201;
+#[path = "scan.rs"]
+pub(super) mod scan;
 use super::{
     preflight::{Result, Sections},
     staging::{self, Block, Staged},
@@ -173,7 +175,24 @@ impl<B: Block> Context<B> {
             return Err("Intel WLAN misaligned RX control pages");
         }
         let pnvm = self.gen3.as_mut().map(|boot| boot.config_ptr());
+        let mut free = core::ptr::null_mut();
+        let mut commands = core::ptr::null_mut();
+        let mut payload = core::ptr::null_mut();
+        let mut payload_address = 0;
+        if self.quz.is_some() {
+            free = self.pins[FREE].bytes().as_mut_ptr().cast::<u64>();
+            if !free.is_aligned() {
+                return Err("AX201 unaligned free ring");
+            }
+            commands = self.pins[CMD].bytes().as_mut_ptr();
+            payload_address = self.pins[DATA + POSTED].address();
+            payload = self.pins[DATA + POSTED].bytes().as_mut_ptr();
+        }
         Ok(Receiver {
+            free,
+            commands,
+            payload,
+            payload_address,
             pnvm,
             status,
             used,
@@ -183,6 +202,10 @@ impl<B: Block> Context<B> {
 }
 
 struct Receiver {
+    free: *mut u64,
+    commands: *mut u8,
+    payload: *mut u8,
+    payload_address: u64,
     pnvm: Option<*mut u8>,
     status: *mut u8,
     used: *mut u8,
@@ -231,6 +254,12 @@ impl Receiver {
                     core::array::from_fn(|i| ptr.add(8 + i).read_volatile())
                 })?;
                 if init.info.is_some() {
+                    let prefix: [u8; 28] = core::array::from_fn(|i| ptr.add(i + 8).read_volatile());
+                    init.channels = scan::Channels::nvm(&prefix, |idx| {
+                        u32::from_le_bytes(core::array::from_fn(|j| {
+                            ptr.add(36 + 4 * idx + j).read_volatile()
+                        }))
+                    });
                     return Ok(true);
                 }
                 continue;
@@ -275,6 +304,7 @@ impl Receiver {
         // Drain the producer snapshot before submission so a response
         // already in the ring can never satisfy a newly posted command.
         if advance {
+            scan::owned(bus)?;
             context
                 .quz
                 .as_mut()
@@ -293,6 +323,10 @@ pub(super) trait Bus {
     fn write(&mut self, reg: u32, val: u32);
     fn delay(&self, us: u64);
     fn master(&mut self, on: bool) -> bool;
+    fn phase(&mut self, _value: u8) {}
+    fn serve(&mut self, _rings: &mut scan::Transport<'_>, _info: Info) -> Result<()> {
+        Ok(())
+    }
 }
 
 fn set(bus: &mut impl Bus, reg: u32, mask: u32) -> Result<()> {
@@ -361,6 +395,9 @@ pub(super) fn diagnose<B: Block>(
         set(bus, 0x240, 0xffff0000)?;
         set(bus, 0, 1 << 19)?;
         set(bus, GP, 4 | 8)?;
+        if integrated {
+            bus.delay(2);
+        }
         if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
             return Err("Intel WLAN clock timeout");
         }
@@ -370,9 +407,16 @@ pub(super) fn diagnose<B: Block>(
         set(bus, 0xa8, 0x800fffff)?;
         let base = context.address();
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        if integrated {
+            scan::owned(bus)?;
+            bus.phase(2);
+        }
         submitted = true;
         if !bus.master(true) {
             return Err("Intel WLAN bus master unavailable");
+        }
+        if integrated {
+            scan::owned(bus)?;
         }
         bus.write(MASK, 0x80000001);
         if let Some(boot) = &context.gen3 {
@@ -393,6 +437,9 @@ pub(super) fn diagnose<B: Block>(
         bus.write(0x44c, 1);
         let mut posted = false;
         for _ in 0..if integrated { 80_000 } else { 10_000 } {
+            if integrated {
+                scan::owned(bus)?;
+            }
             let irq = bus.read(INTA);
             let gp = bus.read(GP);
             if irq & 0x22000000 != 0 || gp == u32::MAX || gp & RF_ON == 0 {
@@ -400,12 +447,21 @@ pub(super) fn diagnose<B: Block>(
             }
             if !posted && irq & 1 != 0 {
                 bus.write(INTA, 1);
+                if integrated {
+                    scan::owned(bus)?;
+                }
                 bus.write(0x1c80, POSTED as u32);
                 posted = true;
             }
             // All mappings are retained until DMA shutdown below.
             if posted && unsafe { receiver.alive(&mut context, bus)? } {
-                return Ok(context.quz.as_ref().and_then(|init| init.info));
+                let info = context.quz.as_ref().and_then(|init| init.info);
+                if let Some(valid) = info {
+                    bus.phase(4);
+                    let mut rings = scan::Transport::new(&receiver, &context, bus)?;
+                    bus.serve(&mut rings, valid)?;
+                }
+                return Ok(info);
             }
             bus.delay(50);
         }
@@ -417,6 +473,19 @@ pub(super) fn diagnose<B: Block>(
             Err("Intel WLAN firmware ALIVE timeout")
         }
     })();
+    if integrated {
+        let control = bus.read(0);
+        if result == Err(scan::LOST) || control == u32::MAX || control & OWN == 0 {
+            // Do not touch shared CSRs after losing ownership. PCI master
+            // disable cannot prove all in-flight DMA has quiesced.
+            if submitted {
+                let _ = bus.master(false);
+                core::mem::forget(context);
+                return Err("AX201 lost ownership, DMA pages quarantined");
+            }
+            return result;
+        }
+    }
     bus.write(MASK, 0);
     let stopped = set(bus, RESET, 0x200).is_ok() && poll(bus, RESET, 0x100, 0x100, 500);
     let disabled = bus.master(false);

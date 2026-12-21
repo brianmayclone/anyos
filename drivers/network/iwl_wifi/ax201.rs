@@ -43,7 +43,22 @@ fn reset(bus: &mut impl Bus) -> Result<()> {
 
 // The OS must not clear a persistent firmware session on a shared CNVi.
 pub(super) fn available(bus: &mut impl Bus) -> Result<()> {
-    if read(bus, DEBUG)? & (1 << 12) != 0 {
+    set(bus, GP, 8)?;
+    bus.delay(2);
+    let status = if poll(bus, GP, RF_ON | CLOCK | SLEEP | 8, RF_ON | CLOCK | 8, 1500) {
+        read(bus, DEBUG)
+    } else {
+        Err("AX201 persistence clock timeout")
+    };
+    let gp = bus.read(GP);
+    if gp == u32::MAX {
+        return Err("AX201 inaccessible GP");
+    }
+    bus.write(GP, gp & !8);
+    if !poll(bus, GP, 8, 0, 10) {
+        return Err("AX201 cannot release GP");
+    }
+    if status? & (1 << 12) != 0 {
         return Err("AX201 firmware persistence active");
     }
     Ok(())
@@ -52,6 +67,7 @@ pub(super) fn available(bus: &mut impl Bus) -> Result<()> {
 pub(super) fn power(bus: &mut impl Bus) -> Result<()> {
     reset(bus)?;
     set(bus, GP, 4 | 8)?;
+    bus.delay(2);
     if !poll(bus, GP, RF_ON | CLOCK | SLEEP, RF_ON | CLOCK, 2500) {
         return Err("AX201 HIPM clock timeout");
     }
@@ -115,6 +131,7 @@ pub(super) fn stage(queue: &mut [u8], payload: &mut [u8], base: u64) {
 
 #[derive(Default)]
 pub(super) struct Init {
+    pub channels: super::scan::Channels,
     alive: bool,
     submitted: usize,
     completed: usize,
@@ -209,6 +226,9 @@ impl Init {
             || gp & (RF_ON | CLOCK | SLEEP) != RF_ON | CLOCK
         {
             return Err("AX201 cannot advance command queue");
+        }
+        if self.submitted == 0 {
+            bus.phase(3)
         }
         self.submitted += 1;
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);

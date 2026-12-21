@@ -852,11 +852,28 @@ pub fn wifi_detected() -> bool {
 
 /// Intel model number, packaged firmware check and hardware radio block.
 pub fn wifi_intel_diagnostic(index: u32) -> Option<(u16, bool, Option<bool>)> {
+    wifi_intel_status(index).map(|(model, verified, blocked, _, _)| (model, verified, blocked))
+}
+
+/// Intel diagnostic record including scan phase and first-sweep beacon count (saturates at 511).
+pub fn wifi_intel_status(index: u32) -> Option<(u16, bool, Option<bool>, u8, u16)> {
     let flags = syscall2(SYS_WIFI, 10, index as u64);
     if flags == 0 || flags == u32::MAX { return None; }
-    Some((flags as u16, flags & (1 << 16) != 0, match flags >> 17 {
+    Some((flags as u16, flags & (1 << 16) != 0, match (flags >> 17) & 3 {
         1 => Some(false), 2 => Some(true), _ => None,
-    }))
+    }, ((flags >> 19) & 7) as u8, ((flags >> 22) & 511) as u16))
+}
+
+/// True only if this boot explicitly requested the passive hardware test.
+pub fn wifi_ax201_test_requested() -> bool {
+    syscall1(SYS_WIFI, 13) == 1
+}
+
+/// Last AX201 startup or passive scan failure, if any.
+pub fn wifi_ax201_reason(buf: &mut [u8]) -> Option<&str> {
+    let n = syscall3(SYS_WIFI, 12, buf.as_mut_ptr() as u64, buf.len() as u64);
+    if n == 0 || n == u32::MAX { return None; }
+    core::str::from_utf8(buf.get(..n as usize)?).ok()
 }
 
 /// Realtek initialization stage and passive scan counters, when detected.

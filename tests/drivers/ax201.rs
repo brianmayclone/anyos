@@ -47,7 +47,12 @@ impl Bus for Device {
                     self.prph.insert(address, val);
                 }
             }
-            GP => val |= CLOCK,
+            0 if self.scenario == 15 && self.reset > 0 => val &= !OWN,
+            GP if self.scenario != 13 => val |= CLOCK,
+            0x448 => assert_eq!(
+                self.read(GP) & (CLOCK | 8 | RF_ON | SLEEP),
+                CLOCK | 8 | RF_ON
+            ),
             INTA => val = self.read(INTA) & !val,
             RESET if val & 0x200 != 0 => val |= 0x100,
             RESET if val & 0x80 != 0 => {
@@ -59,6 +64,9 @@ impl Bus for Device {
             0x1c80 => {
                 assert!(self.master && self.started);
                 assert_eq!(val, POSTED as u32);
+                if self.scenario == 16 {
+                    self.csr.insert(0, 0);
+                }
                 unsafe {
                     self.status
                         .write_volatile(if self.scenario == 4 { 2 } else { 1 })
@@ -145,6 +153,9 @@ fn run(sections: &Sections<'_>, scenario: usize) -> (Result<Option<Info>>, Vec<u
         10 => nvm[0] = 4,
         11 => c.pins[DATA].data[10] = 1,
         12 => c.pins[DATA + 1].data[4] = 0,
+        14 => {
+            prph.insert(0x03003440, u32::MAX);
+        }
         _ => {}
     }
     let mut dev = Device {
@@ -158,17 +169,33 @@ fn run(sections: &Sections<'_>, scenario: usize) -> (Result<Option<Info>>, Vec<u
         commands: Vec::new(),
         scenario,
     };
+    let blocks = c.blocks();
     let result = diagnose(&mut dev, c);
     assert!(!dev.master);
+    if scenario == 16 {
+        assert_eq!(result, Err("AX201 lost ownership, DMA pages quarantined"));
+        assert_eq!(dev.reset, 2);
+        assert!(dev.commands.is_empty());
+        assert_eq!(live.get(), blocks);
+        return (result, dev.commands);
+    }
     assert_eq!(live.get(), 0);
     assert_eq!(dev.read(0) & OWN, 0);
-    if scenario == 2 {
+    if scenario == 15 {
+        assert_eq!(dev.reset, 1);
+        assert_eq!(dev.read(RESET), 0);
+        assert!(dev.hipm.is_empty())
+    } else if matches!(scenario, 2 | 13 | 14) {
+        assert_eq!(dev.read(GP) & 8, 0);
+        if scenario == 13 {
+            assert_eq!(dev.read(0x448), 0)
+        }
         assert_eq!(dev.reset, 0)
     } else {
         assert_eq!(dev.hipm, [1024, 1027, 3]);
         assert_eq!(dev.reset, 3);
     }
-    assert_eq!(dev.started, !matches!(scenario, 1 | 2));
+    assert_eq!(dev.started, !matches!(scenario, 1 | 2 | 13 | 14 | 15));
     (result, dev.commands)
 }
 
@@ -201,7 +228,7 @@ fn quz_hr_dqa_boot_and_failure_paths() {
     let dir = std::path::PathBuf::from(std::env::var_os("ANYOS_WIFI_DIR").unwrap());
     let bytes = std::fs::read(dir.join(Family::Ax201.file().0)).unwrap();
     let parts = verify(Family::Ax201, &bytes).unwrap().sections.unwrap();
-    for scenario in 0..=12 {
+    for scenario in 0..=16 {
         let (result, sent) = run(&parts, scenario);
         if matches!(scenario, 0 | 9) {
             assert_eq!(
@@ -223,6 +250,256 @@ fn quz_hr_dqa_boot_and_failure_paths() {
                 assert_eq!(result, Err("AX201 INIT_COMPLETE timeout"));
                 assert_eq!(sent, [1, 2]);
             }
+        }
+    }
+}
+
+// A synthetic completion is only visible after the device publishes the
+// status pointer. Check repeated scans across both command and RX wraps.
+#[derive(Default)]
+struct Scanner {
+    write: u8,
+    closed: usize,
+    blocked: bool,
+    returned: usize,
+    lost_at: Option<usize>,
+    reads: Cell<usize>,
+}
+
+impl Bus for Scanner {
+    fn read(&self, reg: u32) -> u32 {
+        if reg == 0 {
+            self.reads.set(self.reads.get() + 1);
+            return if self.lost_at == Some(self.reads.get()) {
+                0
+            } else {
+                OWN
+            };
+        }
+        if reg == GP && !self.blocked {
+            RF_ON | CLOCK
+        } else {
+            0
+        }
+    }
+    fn write(&mut self, reg: u32, val: u32) {
+        match reg {
+            0x460 => self.write = val as u8,
+            0x1c80 => {
+                self.returned += 8;
+                assert_eq!(val as usize, (POSTED + self.returned) % 256);
+            }
+            _ => panic!(),
+        }
+    }
+    fn delay(&self, _: u64) {}
+    fn master(&mut self, _: bool) -> bool {
+        panic!()
+    }
+}
+impl Scanner {
+    fn reply(&mut self, rx: &Receiver, id: u8, group: u8, seq: u16, data: &[u8]) {
+        let buffer = self.closed % POSTED;
+        unsafe {
+            let p = rx.buffers[buffer];
+            p.cast::<u32>().write_unaligned(4 + data.len() as u32);
+            p.add(4).write(id);
+            p.add(5).write(group);
+            p.add(6).cast::<u16>().write_unaligned(seq);
+            core::ptr::copy_nonoverlapping(data.as_ptr(), p.add(8), data.len());
+            rx.used
+                .cast::<u32>()
+                .add(self.closed % 256)
+                .write_volatile(buffer as u32 + 1);
+            self.closed += 1;
+            rx.status
+                .cast::<u16>()
+                .write_volatile((self.closed % 256) as u16);
+        }
+    }
+    fn command(&self, rx: &Receiver, id: u8, len: usize) -> Vec<u8> {
+        let index = self.write.wrapping_sub(1);
+        let desc = unsafe {
+            core::slice::from_raw_parts(rx.commands.add(256 * (index as usize % 32)), 256)
+        };
+        assert_eq!(desc[0], if len > 12 { 2 } else { 1 });
+        let mut bytes = Vec::new();
+        for i in 0..desc[0] as usize {
+            let off = 2 + 10 * i;
+            let size = u16::from_le_bytes(desc[off..off + 2].try_into().unwrap()) as usize;
+            let addr = u64::from_le_bytes(desc[off + 2..off + 10].try_into().unwrap());
+            let start = (addr - rx.payload_address) as usize;
+            assert!(start + size <= 4096);
+            bytes.extend_from_slice(unsafe {
+                core::slice::from_raw_parts(rx.payload.add(start), size)
+            });
+        }
+        assert_eq!(
+            &bytes[..8],
+            &[id, 1, index, 0, len as u8, (len >> 8) as u8, 0, 0]
+        );
+        assert_eq!(bytes.len(), len + 8);
+        bytes[8..].to_vec()
+    }
+    fn ack(&mut self, rx: &Receiver, id: u8, data: &[u8]) {
+        self.reply(rx, id, 1, u16::from(self.write.wrapping_sub(1)), data);
+    }
+}
+fn scanner_context(live: &Cell<usize>, lar: bool) -> Context<Run<'_>> {
+    let parts = Sections {
+        lmac: vec![&[1; 4]],
+        umac: vec![&[2; 4]],
+        paging: vec![&[3; 4]],
+    };
+    let mut ctx = init(&parts, live);
+    let mut prefix = [0; 28];
+    prefix[8] = 3;
+    prefix[20] = lar as u8;
+    prefix[24] = 51;
+    ctx.quz.as_mut().unwrap().channels =
+        scan::Channels::nvm(&prefix, |i| if i == 5 { 0x101 } else { 0 });
+    ctx
+}
+
+#[test]
+fn api77_scan_respects_board_and_mcc_checks_completion_and_wraps() {
+    let live = Cell::new(0);
+    let mut ctx = scanner_context(&live, true);
+    let rx = ctx.receiver().unwrap();
+    let mut bus = Scanner::default();
+    let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+    rings.station(Some([2, 0, 0, 0, 0, 1]));
+    rings
+        .configure(
+            &mut bus,
+            Info {
+                channels: 51,
+                tx: 1,
+                rx: 3,
+                version: 1,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        bus.command(&rx, 12, 12),
+        [0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0]
+    );
+    bus.ack(&rx, 12, &[]);
+    rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+    for _ in 0..150 {
+        rings.begin(&mut bus).unwrap();
+        assert_eq!(&bus.command(&rx, 0xc8, 28)[..3], b"ZZ\x10");
+        let mut profile = [0u8; 20 + 51 * 4];
+        profile[16] = 51;
+        for i in [5, 14, 18] {
+            profile[20 + i * 4..24 + i * 4].copy_from_slice(&0x101u32.to_le_bytes());
+        }
+        bus.ack(&rx, 0xc8, &profile);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        let body = bus.command(&rx, 13, 1940);
+        assert_eq!(&body[8..10], &[2, 8]); // pass all + force passive
+        assert_eq!(body[45], 2);
+        assert_eq!(&body[52..56], &[6, 1, 1, 0]);
+        assert_eq!(&body[60..64], &[36, 0, 1, 0]);
+        assert_eq!(body[586], 1);
+        assert!(body[596..].iter().all(|&b| b == 0));
+        bus.ack(&rx, 13, &[]);
+        let mut payload = [0u8; 48 + 39];
+        payload[0] = 39;
+        payload[12] = 3;
+        payload[32..35].copy_from_slice(&[50, 39, 6]);
+        payload[48] = 0x80;
+        payload[52..58].fill(0xff);
+        payload[84..].copy_from_slice(&[3, 1, 6]);
+        bus.reply(&rx, 0xc1, 0, 0x8000, &payload);
+        payload[12] = 0;
+        bus.reply(&rx, 0xc1, 0, 0x8000, &payload);
+        payload[12] = 3;
+        payload[34] = 52;
+        bus.reply(&rx, 0xc1, 0, 0x8000, &payload);
+        let mut count = 0;
+        rings
+            .pump(&mut bus, |f, r, ch| {
+                assert_eq!((f.len(), r, ch), (39, -39, 6));
+                count += 1
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert!(rings.busy());
+        let mut end = [0u8; 16];
+        end[6] = 1;
+        bus.reply(&rx, 15, 0, 0x8000, &end);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        assert!(!rings.busy());
+    }
+    assert_eq!(bus.returned, bus.closed / 8 * 8);
+}
+
+#[test]
+fn reject_forbidden_channel_wrong_uid_bad_sequence_or_rfkill() {
+    for case in 0..6 {
+        let live = Cell::new(0);
+        let mut ctx = scanner_context(&live, case < 2);
+        let rx = ctx.receiver().unwrap();
+        let mut bus = Scanner::default();
+        let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+        rings.begin(&mut bus).unwrap();
+        match case {
+            0 => bus.ack(&rx, 0xc8, &[0; 19]),
+            1 => {
+                let mut empty = [0; 24];
+                empty[16] = 1;
+                bus.ack(&rx, 0xc8, &empty)
+            }
+            2 => bus.reply(&rx, 13, 1, 9, &[]),
+            3 => {
+                let mut end = [0; 16];
+                end[6] = 1;
+                end[0] = 1;
+                bus.reply(&rx, 15, 1, 0x8000, &end)
+            }
+            4 => bus.blocked = true,
+            5 => bus.reply(&rx, 15, 1, 0x8000, &[0; 16]),
+            _ => unreachable!(),
+        }
+        assert!(rings.pump(&mut bus, |_, _, _| panic!()).is_err());
+        assert_eq!(bus.write, 4)
+    }
+}
+
+#[test]
+fn loss_before_descriptor_or_doorbell_aborts_without_publication() {
+    for step in [1, 2, 3] {
+        let live = Cell::new(0);
+        let mut ctx = scanner_context(&live, false);
+        let rx = ctx.receiver().unwrap();
+        let mut bus = Scanner {
+            lost_at: Some(step),
+            ..Default::default()
+        };
+        let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+        assert_eq!(rings.begin(&mut bus), Err(scan::LOST));
+        assert_eq!(bus.write, 0);
+        if step < 3 {
+            assert_eq!(unsafe { rx.commands.add(3 * 256).read_volatile() }, 0)
+        }
+    }
+    for step in [1, 2, 10] {
+        let live = Cell::new(0);
+        let mut ctx = scanner_context(&live, false);
+        let rx = ctx.receiver().unwrap();
+        let mut bus = Scanner {
+            lost_at: Some(step),
+            ..Default::default()
+        };
+        let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+        for _ in 0..8 {
+            bus.reply(&rx, 0x77, 0, 0x8000, &[])
+        }
+        assert_eq!(rings.pump(&mut bus, |_, _, _| panic!()), Err(scan::LOST));
+        assert_eq!(bus.returned, 0);
+        if step < 3 {
+            assert_eq!(unsafe { rx.free.add(POSTED).read_volatile() }, 0)
         }
     }
 }

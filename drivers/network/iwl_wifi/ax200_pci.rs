@@ -12,12 +12,22 @@ use crate::{
     drivers::pci,
 };
 
+#[path = "quz_mac.rs"]
+mod quz_mac;
 struct Mmio {
     regs: DeviceMapping,
     radio: Radio,
     command: u16,
 }
 impl ax200::Bus for Mmio {
+    fn phase(&mut self, value: u8) {
+        super::phase(self.radio.location, value)
+    }
+    fn serve(&mut self, rings: &mut ax200::scan::Transport<'_>, info: ax200::Info) -> Result<()> {
+        let mac = quz_mac::read(|reg| Some(self.read(reg)));
+        rings.station(mac);
+        super::runtime::run(self, rings, info)
+    }
     fn read(&self, reg: u32) -> u32 {
         assert!(reg < 0x2000 && reg & 3 == 0);
         unsafe { ((self.regs.base() + u64::from(reg)) as *const u32).read_volatile() }
@@ -55,12 +65,12 @@ impl ax200::Bus for Mmio {
     }
 }
 
-pub(super) fn run(
+fn prepare(
     radio: &Radio,
     acpi: Option<&AcpiInfo>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
-) -> Result<Option<ax200::Info>> {
+) -> Result<Work> {
     use ax200::Bus;
     let (b, d, f) = radio.location;
     let config = |off| pci::pci_config_read32(b, d, f, off);
@@ -78,7 +88,7 @@ pub(super) fn run(
     }
     let regs =
         DeviceMapping::new(radio.candidate.base, 8192).ok_or("Intel WLAN register aperture")?;
-    let mut bus = Mmio {
+    let bus = Mmio {
         regs,
         radio: *radio,
         command,
@@ -104,6 +114,79 @@ pub(super) fn run(
     preflight::identify(radio.candidate, |reg| bus.read(reg))?;
     if !super::super::dma_domain::identity_dma_available(acpi) {
         return Err("Intel WLAN DMA remapping changed during staging");
+    }
+    Ok(Work { bus, context })
+}
+
+// Work holds exclusive ownership of all coherent allocations and the BAR
+// mapping. This transfer happens before the first MMIO write or DMA setup.
+struct Work {
+    bus: Mmio,
+    context: ax200::Context<Pages>,
+}
+unsafe impl Send for Work {}
+static WORK: crate::sync::spinlock::Spinlock<Option<Work>> =
+    crate::sync::spinlock::Spinlock::new(None);
+
+pub(super) fn run(
+    radio: &Radio,
+    acpi: Option<&AcpiInfo>,
+    sections: &Sections<'_>,
+    extra: Option<(&[u8], &[u8])>,
+) -> Result<Option<ax200::Info>> {
+    if radio.family == preflight::Family::Ax201 {
+        return Err("AX201 requires passive worker");
+    }
+    execute(prepare(radio, acpi, sections, extra)?)
+}
+
+pub(super) fn start_scan(
+    radio: &Radio,
+    acpi: Option<&AcpiInfo>,
+    sections: &Sections<'_>,
+) -> Result<()> {
+    if !radio.candidate.quz_0074() || crate::net::wifi::available() {
+        return Err("AX201 radio unavailable");
+    }
+    let work = prepare(radio, acpi, sections, None)?;
+    let mut slot = WORK.lock();
+    if slot.is_some() {
+        return Err("AX201 worker queued");
+    }
+    *slot = Some(work);
+    drop(slot);
+    if crate::task::scheduler::spawn_worker(worker, 50, "ax201_scan") == 0 {
+        let unused = WORK.lock().take();
+        drop(unused);
+        return Err("AX201 worker allocation failed");
+    }
+    Ok(())
+}
+
+extern "C" fn worker() {
+    let work = WORK.lock().take();
+    if let Some(work) = work {
+        if let Err(why) = execute(work) {
+            super::failure(why);
+            crate::serial_println!("Intel AX201: passive search stopped: {}", why);
+        }
+    }
+    crate::task::scheduler::exit_current(0);
+}
+
+fn execute(work: Work) -> Result<Option<ax200::Info>> {
+    use ax200::Bus;
+    let Work { mut bus, context } = work;
+    let radio = bus.radio;
+    let command = bus.command;
+    let (b, d, f) = radio.location;
+    let config = |off| pci::pci_config_read32(b, d, f, off);
+    if (radio.family == preflight::Family::Ax201 && crate::net::wifi::available())
+        || preflight::loader_candidate(radio.device, config)? != radio.candidate
+        || config(4) as u16 != command
+        || preflight::identify(radio.candidate, |reg| bus.read(reg))? != radio.family
+    {
+        return Err("Intel WLAN device changed before worker start");
     }
     // Mask INTx before the first reset, not just at bus-master enable.
     let result = if bus.master(false) {

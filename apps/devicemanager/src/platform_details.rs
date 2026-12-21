@@ -23,6 +23,48 @@ pub(super) fn product(p: &PciDeviceInfo) -> Option<&'static str> {
 }
 
 pub(super) fn add(d: &mut Device, p: &PciDeviceInfo) {
+    if (p.vendor, p.product, p.subsystem) == (0x8086, 0x02f0, Some([0x8086, 0x0074])) {
+        use anyos_std::net;
+        let mut buf = [0; 192];
+        if let Some(reason) = net::wifi_ax201_reason(&mut buf) {
+            d.add(t("Last error", "Letzter Fehler"), reason);
+        }
+        if let Some((_, checked, blocked, phase, beacons)) = (0..8)
+            .map_while(net::wifi_intel_status).find(|s| s.0 == 201)
+        {
+            d.add(t("Firmware file", "Firmwaredatei"), if checked {
+                t("Verified", "Geprüft")
+            } else {
+                t("Unverified", "Ungeprüft")
+            });
+            if let Some(blocked) = blocked {
+                d.add(t("Radio switch", "Funkschalter"), if blocked {
+                    t("Blocked", "Gesperrt")
+                } else {
+                    t("Unblocked", "Freigegeben")
+                });
+            }
+            if phase == 6 {
+                d.add(t("Initial beacons", "Erste Beacons"), format!("{}{}", beacons, if beacons == 511 { "+" } else { "" }));
+            }
+            d.add(t("AX201 test", "AX201-Test"), match phase {
+                0 => t("Off", "Aus"),
+                1 => t("Hardware checks", "Hardwareprüfung"),
+                2 => t("Firmware startup", "Firmwarestart"),
+                3 => t("Read NVM", "NVM lesen"),
+                4 => t("Scan pending", "Suche ausstehend"),
+                5 => t("Scan failed", "Suche fehlgeschlagen"),
+                6 => t("Scan only", "Nur Netzsuche"),
+                _ => t("Unknown", "Unbekannt"),
+            });
+        }
+        return;
+    }
+    if (p.vendor, p.product, p.bus, p.device, p.function) == (0x8086, 0x9b41, 0, 2, 0) {
+        if let Some(reason) = adapters::intel_fallback(&mut [0; 192]) {
+            d.add(t("2D fallback", "2D-Diagnose"), reason);
+        }
+    }
     if (p.vendor, p.product, p.class[0]) == (0x10de, 0x1d34, 3) {
         let bdf = u16::from_be_bytes([p.bus, p.device << 3 | p.function]);
         if let Some(stats) = adapters::stats(bdf).filter(|s| s.vram_total != adapters::UNKNOWN) {

@@ -1504,6 +1504,19 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         10 => crate::drivers::network::iwl_wifi::diagnostic(buf_ptr as usize),
         #[cfg(not(target_arch="x86_64"))]
         10 => 0,
+        #[cfg(all(target_arch="x86_64", not(test)))]
+        13 => crate::drivers::network::iwl_wifi::scan_boot() as u32,
+        // Static AX201 failure reason. No network identifiers or firmware contents.
+        #[cfg(all(target_arch="x86_64", not(test)))]
+        12 => {
+            let Some(reason) = crate::drivers::network::iwl_wifi::ax201_reason() else { return 0 };
+            let n = reason.len();
+            if n > buf_len as usize || !super::helpers::is_user_range_writable(buf_ptr, n as u64)
+                || !copy_to_user_bytes(buf_ptr, reason.as_bytes(), n) {
+                return u32::MAX;
+            }
+            n as u32
+        }
         // 11 — RTL8852BE stage and scan counters, UTF-8 bytes without NUL.
         #[cfg(target_arch="x86_64")]
         11 => {

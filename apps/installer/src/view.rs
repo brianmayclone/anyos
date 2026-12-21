@@ -244,6 +244,88 @@ fn password(
     field
 }
 
+/// The test boot can reject a card before it reaches the radio inventory.
+/// Ordinary boots get no extra controls, timers, scans or GPU queries.
+fn show_diagnostics(welcome: &ui::View) {
+    use anyos_std::{format, net};
+    use libgpu::adapters;
+    if !net::wifi_ax201_test_requested() {
+        return;
+    }
+    let index = (0..8).find(|&i| matches!(net::wifi_intel_status(i), Some((201, _, _, _, _))));
+    let color = ui::theme::colors().text_secondary;
+    let line = |y| {
+        let label = text("", INSET, y, INNER, 12, color);
+        label.set_text_align(ui::TEXT_ALIGN_CENTER);
+        welcome.add(&label);
+        label
+    };
+    let wifi = line(370);
+    let intel = (0..32)
+        .map_while(adapters::get)
+        .find(|gpu| (gpu.vendor, gpu.device, gpu.bdf) == (0x8086, 0x9b41, 0x10))
+        .map(|_| line(392));
+    let mut last_wifi = String::new();
+    let mut last_gpu = String::new();
+    let update_label = |label: &ui::Label, last: &mut String, message: String| {
+        if *last == message {
+            return;
+        }
+        let size = if ui::measure_text(&message, 0, 12).0 > INNER - 8 {
+            11
+        } else {
+            12
+        };
+        label.set_font_size(size);
+        label.set_text(&message);
+        *last = message;
+    };
+    let mut update = move || {
+        let status = index.and_then(net::wifi_intel_status);
+        let (_, _, blocked, phase, beacons) = status.unwrap_or_default();
+        let mut reason = [0; 192];
+        let error = net::wifi_ax201_reason(&mut reason);
+        let lang = LANGUAGE.load(core::sync::atomic::Ordering::Acquire);
+        let localized = |en, de| if matches!(lang, 1 | 4) { de } else { en };
+        let complete = format!("{}{} Beacons · {}", beacons, if beacons == 511 { "+" } else { "" },
+            localized("Receive only", "Nur Empfang"));
+        let message = match (error, blocked, phase) {
+            (Some(reason), _, _) => reason,
+            (_, _, _) if status.is_none() => localized("Not detected", "Nicht erkannt"),
+            (_, Some(true), _) => localized("Radio disabled", "Funk deaktiviert"),
+            (_, _, 0) => localized("No scan started", "Keine Suche gestartet"),
+            (_, _, 6) => &complete,
+            (_, _, 5) => localized("Passive scan failed", "Passive Suche fehlgeschlagen"),
+            (_, _, 4) => localized("Passive scan in progress", "Passive Suche läuft"),
+            (_, _, 3) => localized("Initializing", "Initialisierung"),
+            (_, _, 2) => localized("Starting firmware", "Firmware startet"),
+            _ => localized("Checking hardware", "Hardwareprüfung"),
+        };
+        update_label(
+            &wifi,
+            &mut last_wifi,
+            format!("AX201 · {} · {}", phase, message),
+        );
+        if let Some(label) = &intel {
+            let mut gpu = [0; 192];
+            let message = if let Some(why) = adapters::intel_fallback(&mut gpu) {
+                format!("Intel 9B41 · 2D fallback · {}", why)
+            } else if adapters::stats(0x10).is_some_and(|s| s.submissions != adapters::UNKNOWN) {
+                format!("Intel 9B41 · {}", localized("2D active", "2D aktiv"))
+            } else {
+                String::new()
+            };
+            update_label(label, &mut last_gpu, message);
+        }
+    };
+    update();
+    ui::set_timer(1000, move || {
+        if app().page == Page::Welcome {
+            update();
+        }
+    });
+}
+
 pub fn build() -> InstallerApp {
     let mut captions = Vec::new();
     let tc = ui::theme::colors();
@@ -358,6 +440,7 @@ pub fn build() -> InstallerApp {
         tc.text_secondary,
     );
 
+    show_diagnostics(welcome);
     let license = &pages[Page::License as usize];
     heading(
         &mut captions,

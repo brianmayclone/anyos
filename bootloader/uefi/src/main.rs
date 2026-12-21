@@ -200,7 +200,7 @@ impl Write for TextBuffer {
     }
 }
 
-const BOOT_ENTRIES: [BootEntry; 11] = [
+const BOOT_ENTRIES: [BootEntry; 12] = [
     BootEntry {
         title: "anyOS",
         params: b"",
@@ -246,6 +246,10 @@ const BOOT_ENTRIES: [BootEntry; 11] = [
     BootEntry {
         title: "anyOS (Verbose, skip I2C touchpad)",
         params: b"bootlog nopad",
+    },
+    BootEntry {
+        title: "anyOS (Intel AX201 passive scan test)",
+        params: b"bootlog ax201=scan",
     },
 ];
 
@@ -426,6 +430,7 @@ fn main() -> Status {
     // Installer media owns setup and the transport. Keep user diagnostics
     // separate from the default serial logging and installed-only lab modes.
     let diagnostic = match BOOT_ENTRIES[selected_entry].params {
+        b"bootlog ax201=scan" => " bootlog ax201=scan",
         b"bootlog nopad" => " bootlog nopad",
         b"bootlog nops2" => " bootlog nops2",
         b"nogui" => " nogui bootlog",

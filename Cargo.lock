@@ -1714,6 +1714,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libgpu",
  "libini_client",
  "libinstall",
  "libvolume",

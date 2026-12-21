@@ -5,6 +5,7 @@ mod ax200_pci;
 mod gen3;
 mod pages;
 mod preflight;
+mod runtime;
 mod staging;
 
 use crate::drivers::{
@@ -14,7 +15,17 @@ use crate::drivers::{
 use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use preflight::Family;
+
+// Count only validated frames on the first sweep. A completed command
+// alone is not evidence that the receive path has seen a beacon.
+static BOOT_BEACONS: AtomicU32 = AtomicU32::new(0);
+
+static SCAN_BOOT: AtomicBool = AtomicBool::new(false);
+pub(crate) fn scan_boot() -> bool {
+    SCAN_BOOT.load(Ordering::Acquire)
+}
 
 type Location = (u8, u8, u8);
 #[derive(Clone, Copy)]
@@ -25,9 +36,18 @@ struct Radio {
     csr: u64,
     candidate: preflight::Candidate,
     checked: bool,
+    phase: u8,
 }
 static RADIOS: Spinlock<Vec<Radio>> = Spinlock::new(Vec::new());
 static PROBED: Spinlock<Vec<Location>> = Spinlock::new(Vec::new());
+// Static diagnostic strings only. Never return firmware bytes or addresses.
+static AX201_REASON: Spinlock<Option<&'static str>> = Spinlock::new(None);
+pub(crate) fn ax201_reason() -> Option<&'static str> {
+    *AX201_REASON.lock()
+}
+fn failure(why: &'static str) {
+    *AX201_REASON.lock() = Some(why)
+}
 
 fn identify(p: &PciDevice) -> preflight::Result<Radio> {
     let config = |at| pci::pci_config_read32(p.bus, p.device, p.function, at);
@@ -53,6 +73,7 @@ fn identify(p: &PciDevice) -> preflight::Result<Radio> {
         csr: base,
         candidate: chip,
         checked: false,
+        phase: 0,
     })
 }
 
@@ -79,8 +100,15 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
+    let received = if model == 201 && radio.phase == 6 {
+        BOOT_BEACONS.load(Ordering::Acquire).min(511)
+    } else {
+        0
+    };
     model
+        | (received << 22)
         | ((radio.checked as u32) << 16)
+        | (u32::from(radio.phase) << 19)
         | match switch {
             None => 0,
             Some(false) => 1 << 17,
@@ -107,17 +135,23 @@ pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     }
     match identify(p) {
         Ok(radio) => RADIOS.lock().push(radio),
-        Err(why) => crate::serial_verbose_println!(
-            "Intel WLAN {:04x}: {}, radio inactive",
-            p.device_id,
-            why
-        ),
+        Err(why) => {
+            if p.device_id == 0x02f0 {
+                failure(why)
+            }
+            crate::serial_verbose_println!(
+                "Intel WLAN {:04x}: {}, radio inactive",
+                p.device_id,
+                why
+            );
+        }
     }
     None
 }
 
 fn check_image(
     radio: &Radio,
+    ax201: bool,
     acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
 ) -> preflight::Result<()> {
     let family = radio.family;
@@ -133,7 +167,7 @@ fn check_image(
     // Exercise the page allocator and DRAM layout only in verbose boots.
     // Resource pressure must not change the result of firmware validation.
     let ax200 = family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1");
-    let ax201 = family == Family::Ax201 && option_env!("ANYOS_AX201_DIAGNOSTIC") == Some("1");
+
     let newer = matches!(family, Family::Ax210 | Family::Ax211)
         && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
     if ax200 || ax201 || newer {
@@ -152,6 +186,13 @@ fn check_image(
         } else {
             None
         };
+        if ax201 {
+            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections) {
+                failure(why);
+                crate::serial_println!("Intel AX201: scan worker unavailable: {}", why);
+            }
+            return Ok(());
+        }
         match ax200_pci::run(radio, acpi, sections, extra) {
             Ok(Some(info))=>crate::serial_println!(
                 "Intel AX201: firmware ALIVE, INIT_COMPLETE, NVM {} channels {} chains {}/{}, diagnostic stopped",
@@ -186,16 +227,32 @@ fn check_image(
     Ok(())
 }
 
-/// Run once, after mounting the root filesystem. No lock is held for file
-/// I/O or hashing. Quarantine pages if device DMA cannot be stopped.
-pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
+fn phase(at: Location, value: u8) {
+    if let Some(r) = RADIOS.lock().iter_mut().find(|r| r.location == at) {
+        r.phase = value
+    }
+}
+/// Run once after mounting the root filesystem. No lock over I/O or hashing.
+pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>, params: &str) {
+    let requested = preflight::scan_requested(params);
+    SCAN_BOOT.store(requested, Ordering::Release);
     let snapshot = RADIOS.lock().clone();
     for (i, radio) in snapshot.iter().enumerate() {
         let family = radio.family;
         let filename = family.file().0;
-        match check_image(radio, acpi) {
+        let scan = radio.candidate.quz_0074() && requested;
+        if family == Family::Ax201 && requested {
+            phase(radio.location, 1);
+            if !scan {
+                failure("AX201 passive scan requires QuZ-HR board 0074")
+            }
+        }
+        match check_image(radio, scan, acpi) {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
+                if family == Family::Ax201 {
+                    failure(why)
+                }
                 crate::serial_println!(
                     "Intel WLAN {:?}: {} {}, radio inactive",
                     family,

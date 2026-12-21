@@ -305,3 +305,15 @@ pub(super) fn radio_blocked(mut csr: impl FnMut(u32) -> u32) -> Option<bool> {
     }
     Some(a & (1 << 27) == 0)
 }
+
+pub(super) fn scan_requested(params: &str) -> bool {
+    let mut flags = params
+        .split_ascii_whitespace()
+        .filter(|t| t.starts_with("ax201="));
+    flags.next() == Some("ax201=scan") && flags.next().is_none()
+}
+impl Candidate {
+    pub fn quz_0074(&self) -> bool {
+        self.family == Family::Ax201 && self.subsystem == 0x00748086
+    }
+}

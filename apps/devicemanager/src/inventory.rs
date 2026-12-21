@@ -151,6 +151,7 @@ fn hardware(devices: &mut Vec<Device>) {
             name,
             p.binding.into(),
         );
+        platform_details::add(&mut d, p);
         d.hardware = Some(model::Hardware::Pci {
             location: [p.bus, p.device, p.function],
             id: [p.vendor, p.product],
@@ -187,7 +188,6 @@ fn hardware(devices: &mut Vec<Device>) {
                 d.add("INTx", value);
             }
         }
-        platform_details::add(&mut d, p);
         d.add(t("Driver", "Treiber"), p.driver.clone());
         d.add(t("Device path", "Gerätepfad"), p.path.clone());
         devices.push(d);
