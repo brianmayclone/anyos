@@ -165,6 +165,18 @@ GPU name on a hardware-backed host. Without an isolated context the provider
 can choose `softpipe`. A successful pixel test alone cannot identify the
 renderer. For separate Direct3D 11 and DXGI coverage see [DirectX](directx.md).
 
+For applications such as Blender 4.5, request a real OpenGL 4.3 core
+context before running the pixel and window tests.
+
+```sh
+WXE_WGL_CORE43=1 bash tests/compat/build-pe-wgl.sh build/wxe-mesa/provider/wgl.exe
+```
+
+This variant checks the reported version and profile. Exit 34 means the
+driver could not complete the switch to a core context. Exit 35 means the
+active context did not meet the version or profile requirement. Results
+depend on the adapter and the capabilities exposed through VirGL.
+
 ### Zink on Vulkan
 
 The Zink alternative uses the Win64 Venus provider described below. Use

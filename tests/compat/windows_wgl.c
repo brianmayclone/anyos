@@ -125,6 +125,28 @@ void mainCRTStartup(void) {
         !has_extension(extensions, "GL_EXT_semaphore") ||
         !has_extension(extensions, "GL_EXT_semaphore_win32")) ExitProcess(31);
 #endif
+#ifdef TEST_CORE43
+    // Bootstrap extension lookup on the legacy context, then verify the
+    // requested profile before exercising readback and fullscreen.
+    void *(*lookup)(const char *) = GetProcAddress(driver, "wglGetProcAddress");
+    void (*query)(U, int *) = GetProcAddress(driver, "glGetIntegerv");
+    if (!lookup || !query) ExitProcess(32);
+    H (*create_attribs)(H, H, const int *) = lookup("wglCreateContextAttribsARB");
+    if (!create_attribs) ExitProcess(33);
+    const int attributes[] = {
+        0x2091, 4, 0x2092, 3, // WGL_CONTEXT_MAJOR_VERSION_ARB, MINOR_VERSION
+        0x9126, 1, 0          // WGL_CONTEXT_CORE_PROFILE_BIT_ARB
+    };
+    H core = create_attribs(dc, 0, attributes);
+    if (!core || !current(dc, core) || !release(rc)) ExitProcess(34);
+    rc = core;
+    int major = 0, minor = 0, profile = 0;
+    query(0x821b, &major);
+    query(0x821c, &minor);
+    query(0x9126, &profile);
+    if (major < 4 || (major == 4 && minor < 3) || !(profile & 1)) ExitProcess(35);
+    OutputDebugStringA(get_string(0x1f02));
+#endif
     color(0.0f, 0.5f, 1.0f, 1.0f);
     clear(0x4000);
     unsigned char rgba[4] = {0};
