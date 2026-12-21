@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**73 app and platform combinations** · 42 Linux · 25 Windows · 6 Android
+**115 app and platform combinations** · 83 Linux · 26 Windows · 6 Android
 
 Reviewed 21 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -16,6 +16,8 @@ Find the **edition** you want to run. The same application can have very differe
 
 A portable program can earn **? / ✓**. A working installer can earn **✓ / ✗**. Links lead to test procedures, results or open issues. The [Store catalog](../apps/store/catalog.tsv) describes availability separately. You may need to supply an installer, license or additional runtime.
 
+The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately.
+
 ## Linux apps
 
 **LXE · Beta** · [Set up Linux](lxe/README.md#setting-up-lxe) · [App Store](app-store.md#installing-software)
@@ -26,35 +28,76 @@ A portable program can earn **? / ✓**. A working installer can earn **✓ / �
 | [Atril 1.26.0-2+deb12u4](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Displayed a two-page PDF and navigated to the second page. The page counter and color marker matched. |
 | [Audacity](../tests/compat/audacity.py) | Linux · LXE | ✓ | ✓ | Played, cut and exported PCM WAV. [Recording](lxe/cli.md#audacity) remains unverified. The plug-in helper can fault on exit. |
 | [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. The viewport used llvmpipe. |
+| [Caja 1.26.1-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in place and preserved the extension. |
 | [ChatGPT Desktop](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Sign-in screen verified. Account access and chat untested. |
 | [Claude Desktop](lxe/vendor-desktops.md) | Linux · LXE | ✓ | ? | Welcome screen and cookie choices verified. Sign-in untested. |
 | [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
 | [DB Browser for SQLite](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Imported CSV, ran SQL, reopened a committed row and checked database integrity. |
+| [Diffuse 0.7.7-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Highlighted the first difference in two panes with python3-distutils installed. |
+| [Engrampa 1.26.0-1+deb12u2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Extracted a TAR file. The document hash matched. |
 | [Evince 43.1-2+deb12u1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Navigated to page two of a PDF and back. The rendered color markers matched both pages. |
 | [Eye of GNOME 43.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched images with the arrow keys and returned to the original. The updated launcher exited cleanly. |
+| [FeatherPad 1.3.5-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Typed, saved and reopened a new document. The shell confirmed the contents. |
 | [feh](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Viewed images and navigated with the keyboard. |
 | [File Roller 43.0-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Extracted four TAR members and checked sizes and three hashes. The Dock showed a placeholder icon. |
+| [FileZilla 3.63.0-1+deb12u3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Reopened an FTP profile with password storage disabled. No server connection was tested. |
 | [Firefox ESR](../assets/screenshots/anyos-firefox-lxe.png) | Linux · LXE | ✓ | ✓ | Loaded a local page and accepted keyboard input. Firefox reported reduced protection. |
+| [galculator 2.1.4-1.2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [Geany 1.38-1+b1](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a file from Mousepad, added a second line and saved. Both lines were verified in Mousepad and on disk. |
 | [gedit 44.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reopened UTF-8 text. The updated X11 display accepted Bell requests and the editor exited cleanly. |
+| [Geeqie 1:2.0.1-8+b1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Browsed copies in the temporary directory. Originals under `/opt` showed broken-image symbols. |
+| [GHex 43.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✗ | GTK4 startup needs [XInput2](https://github.com/brianmayclone/anyos/issues/1961). A private build saved and reopened an edited byte. |
 | [GIMP 2.10](lxe/cli.md#gimp) | Linux · LXE | ✓ | ✓ | [Opened an image](../assets/screenshots/anyos-gimp-lxe.png). Editing and export remain unverified. |
+| [GNOME 2048 3.38.2-3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Combined two tiles and scored four points. The Dock overlapped the bottom row. |
+| [GNOME Character Map 1:15.0.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Found U+20AC and displayed €. Some currency glyphs were missing. |
+| [GNOME Mines 1:40.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Revealed numbered squares and started the timer on an 8 × 8 board. |
+| [GNOME Sudoku 1:43.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Entered 7 and saw a duplicate highlighted. The Dock overlapped the lower margin. |
 | [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
+| [GPicView 0.2.5-3+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
+| [gThumb 3:3.12.2-3+b1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Clicked both thumbnails and returned to the first image. |
 | [Inkscape](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Moved a rectangle, saved SVG and verified exported PNG pixels. |
+| [KCalc 4:22.12.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6. The keypad multiply key was ignored. |
 | [Kdenlive](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Drag clips onto the timeline for [full-length H.264/AAC export](https://github.com/brianmayclone/anyos/issues/773). [Quitting after export](https://github.com/brianmayclone/anyos/issues/774) returns to the shell. |
 | [KiCad](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Saved a two-pad PCB and rotated it in 3D. |
 | [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
 | [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. |
+| [LXImage-Qt 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed two images. Menus worked but toolbar icons were missing. |
+| [LXTerminal 0.4.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
+| [MATE Calculator 1.26.0-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
+| [MATE Terminal 1.26.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed 42 and a new prompt. Terminal exited with status 255 after a successful shell exit. |
+| [Meld 3.22.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Merged a changed line and saved a file with the expected hash. |
 | [Microsoft Teams Web](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The Firefox shortcut installs. The page stayed blank or closed before sign-in. |
 | [Minecraft Launcher](lxe/minecraft.md) | Linux · LXE | ✓ | ? | Updated and reached sign-in. Gameplay remains unverified. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Linux · LXE | ? | ✓ | Edited and saved a pixel-art scene in the sample app. |
 | [Mousepad 0.5.10-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Saved a text file, then reopened it after editing in Geany. The updated launcher returned success on exit. |
+| [MuPDF 1.21.1+ds2-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF in both directions. |
+| [NEdit 1:5.7-3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Edited text, saved and verified the reopened document. |
+| [PCManFM 1.3.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in the dialog and verified the result in Caja. |
+| [Pluma 1.26.0-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved a writable copy with Save As and verified the reopened text. |
+| [PuTTY 0.78-2+deb12u2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved and reloaded a local SSH profile. Network login was not tested. |
+| [Qalculate! 4.5.1-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 after the window finished drawing. [Early input can crash the app](https://github.com/brianmayclone/anyos/issues/1952). |
+| [qiv 2.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using Space and Backspace. |
+| [qpdfview 0.5.0+ds-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated to the last PDF page and back with Ctrl+End and Ctrl+Home. |
+| [QTerminal 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` and returned to the prompt. The Dock icon was a placeholder. |
 | [Ristretto 0.12.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched images in both directions. Installing Tumbler alongside the viewer restored thumbnails and removed both prompts. |
+| [rxvt-unicode 9.30-2+b4](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` in urxvt and returned to the prompt. |
+| [Sakura 3.8.6-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
+| [SciTE 5.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved four bytes and checked the reopened text. |
 | [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The official Linux package installs. Slack exits before sign-in. |
+| [SpeedCrunch 0.12.0-6](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) | Linux · LXE | ? | ✗ | Reached the animated loading screen. The helper timed out before sign-in. |
+| [sxiv 26-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using N and P. |
+| [Thunar 4.18.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file with F2 and verified the new name in PCManFM. |
 | [Thunderbird](../assets/screenshots/anyos-thunderbird-lxe.png) | Linux · LXE | ✓ | ? | Account setup opened. Sending and receiving remain untested. |
+| [Viewnior 1.6-1+b3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
 | [Visual Studio Code 1.151.0](https://github.com/brianmayclone/anyos/issues/700) | Linux · LXE | ✓ | ✓ | Installed from Discover as a standard user, edited and reopened a Python file. [Extensions remain unverified](lxe/vendor-desktops.md). |
 | [Xarchiver 0.5.4.20-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a TAR file and extracted text via Ctrl+E. The extracted file matched the original and the host reference byte for byte. |
+| [Xfce Terminal 1.0.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
+| [Xfe 1.45-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed the only file with F2 and checked the directory from the shell. |
 | [xloadimage](../tests/compat/linux_gui.md) | Linux · LXE | ✓ | ✓ | Displayed an image through X11. |
+| [Xpdf 3.04+git20220601-1+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Changed PDF pages with Page Down and Page Up, then exited cleanly. |
+| [xterm 379-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed the output of `echo 42`. The Dock icon was a placeholder. |
+| [Zathura 0.5.2-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF with Shift+G and gg. |
 
 ### Developer and container tools
 
@@ -79,11 +122,12 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [0 A.D. 0.28.0](https://github.com/brianmayclone/anyos/issues/1186) | Windows · WXE | ✓ | ✓ | Trained a worker, switched fullscreen modes and played stereo audio. Requires a separate [graphics provider and runtime DLLs](wxe/ui.md). |
-| [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installer completed. Both the installed CLI and the GUI worker invoked with arguments created and extracted archives with identical contents. File Manager still opens dark. MSI setup failed. |
+| [7-Zip 26.06](wxe/everyday-apps.md) | Windows · WXE | ✓ | ✓ | The EXE installed. File Manager, GUI worker and CLI packed and extracted identical bytes. File Manager needed a restart to show the archive. A close-time error and MSI failure remain. |
 | [7-Zip Extra 26.06](../tests/compat/windows_archive.py) | Windows · WXE | ? | ✓ | Compressed and extracted a Unicode filename with the portable CLI. An independent reader verified every byte. |
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
+| [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
 | [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ✗ | A resource error blocks the workbook. |
 | [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ✗ | Stops during MAPI initialization. |
@@ -93,7 +137,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
-| [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ? | The category tree responds to mouse clicks. Edits were lost when returning to Session. No remote connection was tested. |
+| [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ? | The host label persisted after switching from Session to Bell and back. Remote login remains untested. |
 | [SQLite CLI 3.55.0](https://github.com/brianmayclone/anyos/issues/1948) | Windows · WXE | ? | ✓ | Stored three rows. Queries returned the expected count of 3 and sum of 92. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
