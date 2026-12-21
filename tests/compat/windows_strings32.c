@@ -61,6 +61,8 @@ API uint32_t GetVersion(void);
 API uint32_t GetWindowsDirectoryW(W *, uint32_t);
 __declspec(dllimport) int __cdecl wsprintfA(char *, const char *, ...);
 __declspec(dllimport) int __cdecl wsprintfW(W *, const W *, ...);
+API int wvsprintfA(char *, const char *, const unsigned *);
+API int wvsprintfW(W *, const W *, const unsigned *);
 API int IsWindow(unsigned);
 API unsigned CallWindowProcW(unsigned (__stdcall *)(unsigned, unsigned, unsigned, unsigned),
                              unsigned, unsigned, unsigned, unsigned);
@@ -83,6 +85,10 @@ static void legacy(void) {
         ExitProcess(12);
     if (wsprintfW(s, L"%s:%04d", L"xy", 22) != 7 || s[1] != 'y' || s[6] != '2' || s[7])
         ExitProcess(13);
+    unsigned narrow[] = {(unsigned)"xyz", 10}, wide[] = {(unsigned)L"xy", 22};
+    if (wvsprintfA(t, "%s:%04X", narrow) != 8 || t[7] != 'A' || t[8] ||
+        wvsprintfW(s, L"%s:%04d", wide) != 7 || s[1] != 'y' || s[6] != '2' || s[7])
+        ExitProcess(21);
     if (IsWindow(0) || CallWindowProcW(procedure, 1, 2, 3, 4) != 30)
         ExitProcess(14);
     FileInfo info;

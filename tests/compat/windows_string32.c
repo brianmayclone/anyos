@@ -15,6 +15,12 @@ API int DestroyWindow(U);
 API int EndDialog(U, int);
 API int SendDlgItemMessageA(U, int, U, U, U);
 
+API U GetDC(U);
+API int ReleaseDC(U, U);
+API int TranslateCharsetInfo(U, U *, U);
+API int GetTextExtentPoint32A(U, const char *, int, int *);
+API int GetTextExtentPoint32W(U, const unsigned short *, int, int *);
+
 static U initialized;
 static int __stdcall init_dialog(U hwnd, U msg, U w, U param) {
     (void)w;
@@ -53,6 +59,16 @@ void mainCRTStartup(void) {
     U dialog = CreateDialogParamA(0, (const char *)101, 0, init_dialog, 41);
     if (!dialog || initialized != 41) ExitProcess(9);
     if (SendDlgItemMessageA(dialog, 201, 0x0e, 0, 0) != 4) ExitProcess(10);
+    U info[8], bits = 1u << 17;
+    if (!TranslateCharsetInfo(0, info, 1) || info[1] != 1252 || info[6] != 1 ||
+        !TranslateCharsetInfo(1251, info, 2) || info[0] != 204 || info[6] != 4 ||
+        !TranslateCharsetInfo((U)&bits, info, 4) || info[0] != 128 || info[1] != 932 ||
+        TranslateCharsetInfo(12345, info, 2)) ExitProcess(13);
+    U dc = GetDC(dialog);
+    int a[2], w[2];
+    if (!dc || !GetTextExtentPoint32A(dc, "AéB", 3, a) ||
+        !GetTextExtentPoint32W(dc, L"Aé", 2, w) || a[0] <= 0 ||
+        a[0] != w[0] || a[1] != w[1] || !ReleaseDC(dialog, dc)) ExitProcess(14);
     if (!DestroyWindow(dialog)) ExitProcess(11);
     if (DialogBoxParamA(0, "PROMPT", 0, init_dialog, 42) != 17 || initialized != 42)
         ExitProcess(12);

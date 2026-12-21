@@ -5,6 +5,34 @@
 
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
+// CHARSETINFO contains two DWORDs followed by FONTSIGNATURE (4+2 DWORDs).
+// The source is an integer except for TCI_SRCFONTSIG, which points at fsCsb.
+int WIN(TranslateCharsetInfo, 12) TranslateCharsetInfo(u32 src, u32 *out, u32 flags) {
+    static const struct { u16 charset, page, bit; } encodings[] = {
+        {0, 1252, 0}, {238, 1250, 1}, {204, 1251, 2}, {161, 1253, 3},
+        {162, 1254, 4}, {177, 1255, 5}, {178, 1256, 6}, {186, 1257, 7},
+        {163, 1258, 8}, {222, 874, 16}, {128, 932, 17}, {134, 936, 18},
+        {129, 949, 19}, {136, 950, 20}, {130, 1361, 21}, {2, 42, 31}
+    };
+    if (!out || (flags != 1 && flags != 2 && flags != 4) || (flags == 4 && !src)) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 value = flags == 4 ? *(const u32 *)src : src;
+    for (unsigned i = 0; i < sizeof encodings / sizeof encodings[0]; ++i) {
+        u32 mask = 1u << encodings[i].bit;
+        if (flags == 4 ? !(value & mask)
+                       : value != (flags == 1 ? encodings[i].charset : encodings[i].page))
+            continue;
+        __builtin_memset(out, 0, 8 * sizeof(u32));
+        out[0] = encodings[i].charset;
+        out[1] = encodings[i].page;
+        out[6] = mask;
+        return 1;
+    }
+    return 0;
+}
+
 u32 WIN(GetSysColor, 4) GetSysColor(int index) {
     return wxe_call(0x157, (u32)index, 0, 0, 0);
 }
@@ -783,6 +811,23 @@ int WIN(GetTextExtentPoint32W, 16) GetTextExtentPoint32W(u32 dc, const u16 *s, i
     out[0] = n * m.average;
     out[1] = m.height;
     return 1;
+}
+
+int WIN(GetTextExtentPoint32A, 16) GetTextExtentPoint32A(u32 dc, const char *s, int n, int *out) {
+    if (!s || !out || n < 0 || n > 65535) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!n) return GetTextExtentPoint32W(dc, (const u16 *)s, 0, out);
+    u16 *wide = malloc(n * sizeof(u16));
+    if (!wide) {
+        SetLastError(8);
+        return 0;
+    }
+    int units = MultiByteToWideChar(0, 0, s, n, wide, n);
+    int ok = units > 0 && GetTextExtentPoint32W(dc, wide, units, out);
+    free(wide);
+    return ok;
 }
 
 int WIN(DrawTextW, 20) DrawTextW(u32 dc, const u16 *s, int n, Rect *r, u32 flags) {

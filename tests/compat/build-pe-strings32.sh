@@ -12,7 +12,7 @@ if [[ ${2:-x86} == x64 || ${2:-x86} == fixed64 ]]; then
 else
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS WideCharToMultiByte@32 GetLastError@0 SetLastError@4 lstrlenA@4 lstrlenW@4 lstrcpynA@12 lstrcpynW@12 lstrcpyA@8 lstrcpyW@8 lstrcatA@8 lstrcatW@8 GetVersion@0 GetWindowsDirectoryW@8 ExitProcess@4 >"$work/kernel32.def"
     llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
-    printf '%s\n' 'LIBRARY USER32.dll' EXPORTS wsprintfW wsprintfA CallWindowProcW@20 IsWindow@4 >"$work/user32.def"
+    printf '%s\n' 'LIBRARY USER32.dll' EXPORTS wsprintfW wsprintfA wvsprintfW@12 wvsprintfA@12 CallWindowProcW@20 IsWindow@4 >"$work/user32.def"
     printf '%s\n' 'LIBRARY SHELL32.dll' EXPORTS SHGetFileInfoW@20 >"$work/shell32.def"
     printf '%s\n' 'LIBRARY api-ms-win-crt-string-l1-1-0.dll' EXPORTS strlen wcslen strcpy strncpy \
         wcscpy strcmp wcscmp strcat wcscat _strdup >"$work/strings.def"
