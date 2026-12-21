@@ -1,6 +1,8 @@
 //! GC11 Micro Engine Scheduler frames. All input addresses here belong
 //! to the privileged owner, never to a user process or a guest. See
 //! tests/graphics/amd.md for the AMD MES v11 field layout and units.
+#[path = "scheduler.rs"]
+pub(crate) mod scheduler;
 use super::super::{
     glass_queue::{Error, Resources, COUNTERS, MQD, VA},
     interval,

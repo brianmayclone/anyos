@@ -1369,3 +1369,224 @@ fn gfx103_queue_uses_pinned_mec_and_v10_mqd() {
         assert!(r.binding().is_err()); // never admitted to Granite Ridge MMIO
     }
 }
+
+#[test]
+fn gfx11_mes_publish_wrap_retire_and_quarantine() {
+    use amd::compute::{
+        gfx11::mes::{
+            scheduler::{Mapping, Owner},
+            Context, Queue,
+        },
+        glass_queue::{Error, Resources, BYTES},
+    };
+    use std::cell::Cell;
+    use std::ptr::read_volatile;
+    #[derive(Copy, Clone, PartialEq, Debug)]
+    enum Case {
+        Ok,
+        NoAck,
+        NoFence,
+        Stale,
+        Fault,
+        HungRemove,
+        Busy,
+        Drop,
+        Alias,
+        WrongDevice,
+        DirtyRing,
+        Overflow,
+    }
+    struct Model<'a> {
+        map: Mapping,
+        case: Case,
+        last: Cell<u64>,
+        now: Cell<u64>,
+        submits: &'a Cell<u64>,
+        quarantine: &'a Cell<bool>,
+    }
+    // SAFETY: all addresses below point inside local Pages retained by this
+    // test, simulated synchronously with no physical MMIO or asynchronous DMA.
+    unsafe impl Owner for Model<'_> {
+        fn mapping(&self) -> Mapping {
+            self.map
+        }
+        fn micros(&self) -> u64 {
+            self.now.set(self.now.get() + 100000);
+            self.now.get()
+        }
+        fn dispatch_idle(&self) -> bool {
+            self.case != Case::Busy
+        }
+        fn quarantine(&mut self) {
+            assert!(!self.quarantine.replace(true))
+        }
+        fn faulted(&self) -> bool {
+            let m = self.map;
+            unsafe {
+                let bell = read_volatile(m.doorbell as *const u64);
+                if bell == self.last.get() {
+                    return false;
+                }
+                assert_eq!(bell, self.last.get() + 128);
+                assert_eq!(bell, read_volatile(m.write as *const u64));
+                let at = |i: usize| {
+                    read_volatile((m.ring as *const u32).add((self.last.get() as usize + i) & 1023))
+                };
+                let adding = self.submits.get() == 0;
+                let seq = if adding { 1001 } else { 1002 };
+                assert_eq!(at(0), if adding { 0x40021 } else { 0x40031 });
+                assert_eq!(at(64), 0x400b1);
+                assert_eq!(at(68), seq);
+                assert_eq!(at(66), m.status_vm0 as u32 + 64);
+                let ack = m.status as *mut u64;
+                let completed = (m.status + 64) as *mut u64;
+                assert_eq!(read_volatile(ack), 0);
+                assert_eq!(read_volatile(completed), 0);
+                self.submits.set(self.submits.get() + 1);
+                self.last.set(bell);
+                if self.case == Case::Fault {
+                    return true;
+                }
+                if self.case == Case::HungRemove && !adding {
+                    return false;
+                }
+                write_volatile(m.read as *mut u32, bell as u32);
+                if self.case != Case::NoAck {
+                    write_volatile(ack, 1)
+                }
+                if self.case != Case::NoFence {
+                    write_volatile(
+                        completed,
+                        u64::from(seq) - u64::from(self.case == Case::Stale),
+                    )
+                }
+            }
+            false
+        }
+    }
+
+    for (pci, gc) in [
+        (0x744c, (11, 0, 0)),
+        (0x150e, (11, 5, 0)),
+        (0x1586, (11, 5, 1)),
+    ] {
+        let adapter = native::Adapter {
+            pci_id: pci << 16 | 0x1002,
+            location: 0x80,
+        };
+        let ip = ip_table([gc, (14, 0, 0), (3, 3, 0)], true, |_| {});
+        let device = Inventory::parse(adapter, &ip).unwrap();
+        let pages = Pages::new(BYTES);
+        let ctrl = Pages::new(4 * 4096);
+        for case in [
+            Case::Ok,
+            Case::NoAck,
+            Case::NoFence,
+            Case::Stale,
+            Case::Fault,
+            Case::HungRemove,
+            Case::Busy,
+            Case::Drop,
+            Case::Alias,
+            Case::WrongDevice,
+            Case::DirtyRing,
+            Case::Overflow,
+        ] {
+            let mut map = Mapping {
+                adapter,
+                version: 0x21002048,
+                ring: ctrl.0,
+                dwords: 1024,
+                read: ctrl.0 + 4096,
+                write: ctrl.0 + 4160,
+                doorbell: ctrl.0 + 4224,
+                doorbell_dword: 130,
+                status: ctrl.0 + 8192,
+                status_vm0: 0x4_0000_3000,
+            };
+            let r = Resources {
+                adapter,
+                cpu: pages.0,
+                dma: 0x2_6000_0000,
+                bytes: BYTES,
+                mqd_vm0: 0x3_8000_0000,
+                bell_cpu: ctrl.0 + 12288,
+                bell_dword: 128,
+            };
+            let ctx = Context {
+                adapter,
+                scheduler_version: map.version,
+                pasid: 23,
+                process_vm0: 0x4_0000_0000,
+                gang_vm0: 0x4_0000_1000,
+                counters_vm0: Some(0x4_0000_2000),
+                status_vm0: map.status_vm0,
+                vm_control: 0x5b,
+            };
+            let q = Queue::prepare(
+                unsafe { std::slice::from_raw_parts_mut(pages.0 as *mut u8, BYTES) },
+                device,
+                r,
+                8,
+                ctx,
+            )
+            .unwrap();
+            let start = if case == Case::Overflow {
+                u64::MAX - 63
+            } else {
+                u64::from(u32::MAX) - 63
+            };
+            unsafe {
+                write_volatile(
+                    map.read as *mut u32,
+                    (start as u32) - u32::from(case == Case::DirtyRing),
+                );
+                write_volatile(map.write as *mut u64, start);
+                write_volatile(map.doorbell as *mut u64, start);
+                write_volatile(map.status as *mut u64, 1);
+                write_volatile((map.status + 64) as *mut u64, 1001);
+            }
+            if case == Case::WrongDevice {
+                map.adapter.location += 1
+            }
+            if case == Case::Alias {
+                map.status = pages.0
+            }
+            let quarantined = Cell::new(false);
+            let submitted = Cell::new(0);
+            let model = Model {
+                map,
+                case,
+                last: Cell::new(start),
+                now: Cell::new(0),
+                submits: &submitted,
+                quarantine: &quarantined,
+            };
+            let outcome = unsafe { q.activate(model, 1001) }.and_then(|active| {
+                assert_eq!(active.binding().unwrap().gfx, gc);
+                if case == Case::Drop {
+                    drop(active);
+                    Ok(())
+                } else {
+                    active.retire()
+                }
+            });
+            let expected = match case {
+                Case::Ok => (Ok(()), 2, false),
+                Case::NoAck | Case::Stale => (Err(Error::Readback), 1, true),
+                Case::NoFence => (Err(Error::Timeout), 1, true),
+                Case::Busy | Case::Fault => (Err(Error::Fault), 1, true),
+                Case::HungRemove => (Err(Error::Timeout), 2, true),
+                Case::Drop => (Ok(()), 1, true),
+                Case::WrongDevice => (Err(Error::Device), 0, false),
+                Case::Alias | Case::Overflow => (Err(Error::Mapping), 0, false),
+                Case::DirtyRing => (Err(Error::Readback), 0, true),
+            };
+            assert_eq!(
+                (outcome, submitted.get(), quarantined.get()),
+                expected,
+                "{case:?}"
+            );
+        }
+    }
+}
