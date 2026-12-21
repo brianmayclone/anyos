@@ -419,6 +419,8 @@ impl ScanoutState {
 // ──────────────────────────────────────────────
 
 pub struct VirtioGpu {
+    accepted_batches: u64,
+    transferred: u64,
     // VirtIO device handle
     device: VirtioDevice,
     pci_id: u32,
@@ -1146,6 +1148,9 @@ impl VirtioGpu {
             )
         };
         let resp = self.send_ctrl_cmd(bytes);
+        if resp == VIRTIO_GPU_RESP_OK_NODATA {
+            self.transferred = self.transferred.wrapping_add(w as u64 * h as u64 * 4);
+        }
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 
@@ -1420,6 +1425,9 @@ impl VirtioGpu {
             return false;
         }
         let resp = unsafe { core::ptr::read_volatile(self.resp_buf_ptr() as *const u32) };
+        if resp == VIRTIO_GPU_RESP_OK_NODATA {
+            self.accepted_batches = self.accepted_batches.wrapping_add(1);
+        }
         resp == VIRTIO_GPU_RESP_OK_NODATA
     }
 }
@@ -1520,6 +1528,7 @@ impl VirtioGpu {
             if !ok {
                 break;
             }
+            self.transferred = self.transferred.wrapping_add((end - start) as u64);
         }
         self.cmd_detach_backing(sid);
         ok
@@ -1527,6 +1536,19 @@ impl VirtioGpu {
 }
 
 impl GpuDriver for VirtioGpu {
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        let mut stats = libgpu_abi::adapter::Stats::default();
+        if self.virgl_capable { stats.submissions = self.accepted_batches; }
+        stats.transfer_bytes = self.transferred;
+        // The two command/response pages, four cursor pages, 3D staging
+        // area and each distinct scanout backing are guest allocations.
+        // Mirrored outputs own no pages. Host texture residency is unknown.
+        let pages = 6 + self.staging_pages + self.fb_pages + self.retired_frames.len()
+            + self.extra_scanouts.iter().map(|output| output.fb_pages).sum::<usize>();
+        stats.shared_buffers = pages as u64 * 4096;
+        stats
+    }
+
     fn name(&self) -> &str {
         "VirtIO GPU"
     }
@@ -3032,6 +3054,8 @@ pub fn init_and_register(pci_dev: &PciDevice) -> bool {
     }
 
     let mut gpu = VirtioGpu {
+        accepted_batches: 0,
+        transferred: 0,
         device,
         pci_id: pci_dev.vendor_id as u32 | ((pci_dev.device_id as u32) << 16),
         pci_location: u32::from_le_bytes([

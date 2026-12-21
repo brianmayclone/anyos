@@ -26,3 +26,16 @@ pub fn select(bdf: Option<u16>) -> bool {
         0,
     ) == 1
 }
+
+pub fn stats(bdf: u16) -> Option<Stats> {
+    let mut entry = Stats::default();
+    let size = core::mem::size_of::<Stats>() as u64;
+    let query = STATS | ((bdf as u32) << 16);
+    let bytes = syscall3(
+        SYS_GPU_3D_QUERY,
+        query as u64,
+        &mut entry as *mut _ as u64,
+        size,
+    );
+    (bytes == size).then_some(entry)
+}

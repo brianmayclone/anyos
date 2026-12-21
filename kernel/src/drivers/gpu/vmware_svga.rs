@@ -809,6 +809,12 @@ impl GpuDriver for VmwareSvgaGpu {
         }
     }
 
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        let mut stats = libgpu_abi::adapter::Stats::default();
+        if self.vram_size_bytes != 0 { stats.vram_total = self.vram_size_bytes as u64; }
+        stats
+    }
+
     fn vram_size(&self) -> u32 {
         self.vram_size_bytes
     }

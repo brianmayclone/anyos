@@ -4,6 +4,7 @@
 mod data;
 mod format;
 mod graph;
+mod graphics;
 mod icon_cache;
 mod model;
 mod processes;
@@ -43,6 +44,7 @@ struct AppState {
     history: ActivityHistory,
     mem: MemInfo,
     hw: HwInfo,
+    graphics: graphics::Graphics,
     net_totals: Option<NetTotals>,
     tasks: Vec<TaskEntry>,
     groups: Groups,
@@ -106,6 +108,7 @@ fn main() {
             history: ActivityHistory::new(),
             mem: MemInfo::default(),
             hw,
+            graphics: graphics::Graphics::default(),
             net_totals: None,
             tasks: Vec::new(),
             groups: Groups::default(),
@@ -127,6 +130,12 @@ fn main() {
     });
     app().detail.on_mouse_down(|x, y, button| {
         let a = app();
+        if a.selected == ResourceView::Graphics && button <= 1 {
+            let (w, _) = a.detail.get_size();
+            if a.graphics.click(w as i32, x, y) {
+                render(a);
+            }
+        }
         if a.selected == ResourceView::Overview && button <= 1 {
             let (w, h) = a.detail.get_size();
             for (rect, view) in views::overview_cards(w as i32, h as i32) {
@@ -152,12 +161,13 @@ fn main() {
         .item(14, "Storage", 0)
         .item(15, "Network", 0)
         .item(16, "System", 0)
+        .item(17, "Graphics", 0)
         .end_menu();
     let menu = ui::MenuBar::set(app().win.id(), mb.build());
     menu.on_item(|e| match e.item_id {
         1 => ui::quit(),
         2 => toggle_pause(),
-        10..=16 => select(app(), ResourceView::from_index((e.item_id - 10) as usize)),
+        10..=17 => select(app(), ResourceView::from_index((e.item_id - 10) as usize)),
         _ => {}
     });
     sample(app());
@@ -260,6 +270,7 @@ fn layout(a: &mut AppState) {
 fn sample(a: &mut AppState) {
     let now = sys::uptime_ms();
     let elapsed = a.last_ms.map_or(0, |t| now.wrapping_sub(t));
+    a.graphics.sample(elapsed);
     let before = a.cpu.total_sched_ticks;
     let freq = fetch_cpu(&mut a.cpu);
     let dt = a.cpu.total_sched_ticks.wrapping_sub(before);
@@ -337,6 +348,7 @@ fn render(a: &mut AppState) {
         ResourceView::Disk => "File I/O by process".into(),
         ResourceView::Network => "Throughput and connections".into(),
         ResourceView::System => "Hardware and display".into(),
+        ResourceView::Graphics => a.graphics.label(),
         ResourceView::Overview => format!(
             "{} processes   ·   {} running",
             a.groups.rows.len(),

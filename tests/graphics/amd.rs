@@ -124,7 +124,17 @@ macro_rules! serial_println {
 #[allow(dead_code)]
 mod amd;
 
+#[allow(dead_code)]
+#[path = "../../drivers/gpu/routing.rs"]
+mod routing;
+mod adapters {
+    pub fn id(pci: &super::PciDevice) -> u16 {
+        super::routing::bdf(pci.bus, pci.device, pci.function)
+    }
+}
+
 trait GpuDriver {
+    fn stats(&self) -> libgpu_abi::adapter::Stats;
     fn displayport_aux(&mut self, _: u32) -> Option<Box<dyn displayport::Aux>> { None }
     fn name(&self) -> &str;
     fn driver_type_name(&self) -> &str;
@@ -176,7 +186,11 @@ thread_local! {
 fn is_available() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
-fn register(driver: Box<dyn GpuDriver>) {
+fn register(driver: Box<dyn GpuDriver>, display_id: Option<u16>) {
+    if let Some((b, d, f)) = drivers::framebuffer::info().unwrap().gop_owner {
+        assert_eq!(display_id, Some(routing::bdf(b, d, f)));
+    }
+    assert!(display_id.is_some());
     assert!(!is_available());
     ACTIVE.set(Some(driver));
 }
@@ -215,6 +229,8 @@ fn high_aperture_maps_every_padded_row_and_last_partial_page() {
         assert!(d.name().contains("firmware"));
         assert!(d.live_scanout());
         assert!(!d.has_accel());
+        assert_eq!(d.stats().submissions, libgpu_abi::adapter::UNKNOWN);
+        assert_eq!(d.stats().graphics_pct, libgpu_abi::adapter::UNKNOWN);
         assert!(!d.accel_fill_rect(1, 1, 1, 1, 0));
         assert!(!d.accel_copy_rect(1, 1, 2, 2, 1, 1));
         assert_eq!(d.framebuffer_kernel_addr(), SCREEN.addr);
@@ -481,6 +497,8 @@ fn intel_preserves_the_panel_owner_and_padded_high_aperture() {
         let d = g.as_mut().unwrap();
         assert_eq!(d.driver_type_name(), "intel");
         assert!(!d.has_accel());
+        assert_eq!(d.stats().submissions, libgpu_abi::adapter::UNKNOWN);
+        assert_eq!(d.stats().graphics_pct, libgpu_abi::adapter::UNKNOWN);
         assert!(d.displayport_aux(0).is_none());
         assert!(d.live_scanout());
         assert_eq!(d.framebuffer_kernel_addr(), SCREEN.addr);

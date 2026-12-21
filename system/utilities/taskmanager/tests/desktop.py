@@ -56,8 +56,8 @@ def run(args):
 
         title = (252, 92, 475, 119)
         titles = {paused.crop(title).tobytes()}
-        for name, y in (("processes", 236), ("cpu", 315), ("memory", 395),
-                        ("storage", 467), ("network", 551), ("system", 633)):
+        for name, y in (("processes", 230), ("cpu", 298), ("memory", 366),
+                        ("storage", 434), ("network", 502), ("system", 570), ("graphics", 638)):
             mouse.drag(113, y)
             shot = frame(name)
             titles.add(shot.crop(title).tobytes())
@@ -74,7 +74,7 @@ def run(args):
                 check(filtered == frame("collapsed").crop(row), "group did not collapse")
             elif name == "cpu":
                 processor = shot.crop(title)
-        check(len(titles) == 7, "sidebar did not reach all seven pages")
+        check(len(titles) == 8, "sidebar did not reach all eight pages")
         mouse.drag(115, 156)
         mouse.drag(346, 217)
         check(frame("card").crop(title) == processor, "overview card did not navigate")
@@ -84,7 +84,7 @@ def run(args):
         swatch = (41, 126, 76, 158)
         check(ImageChops.difference(paused, compact).crop(swatch).getbbox(),
               "resize did not switch layout")
-        print("PASS 7 views, search, group toggle, ConfD restart, pause, card and compact layout")
+        print("PASS 8 views, search, group toggle, ConfD restart, pause, card and compact layout")
 
 
 if __name__ == "__main__":

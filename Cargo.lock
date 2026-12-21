@@ -3332,6 +3332,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libgpu",
  "libimage_client",
 ]
 

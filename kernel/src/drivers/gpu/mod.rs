@@ -304,6 +304,11 @@ pub trait GpuDriver: Send {
         0
     }
 
+    /// Optional per-adapter telemetry under the device mutex.
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        libgpu_abi::adapter::Stats::default()
+    }
+
     // ── Hardware Cursor ──────────────────────────────────
 
     /// Returns true if hardware cursor is supported.

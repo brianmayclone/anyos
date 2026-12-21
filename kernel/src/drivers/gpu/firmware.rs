@@ -26,6 +26,7 @@ struct FirmwareGpu {
     ports: Option<super::intel_port::Ports>,
     queue: Queue,
     blitter: Option<Box<dyn Blitter>>,
+    completed_blits: u64,
     name: &'static str,
     driver_type: &'static str,
     fb_phys: u64,
@@ -38,6 +39,7 @@ impl FirmwareGpu {
     fn blit(&mut self, submit: impl FnOnce(&mut dyn Blitter) -> bool) -> bool {
         let Some(blitter) = self.blitter.as_deref_mut() else { return false };
         let ok = submit(blitter);
+        if ok { self.completed_blits = self.completed_blits.wrapping_add(1); }
         // A rejected rectangle can still fall back for one operation.
         // On permanent loss release the queue and its power lease now.
         if !ok && !blitter.ready() {
@@ -78,6 +80,7 @@ impl FirmwareGpu {
             ports: super::intel_port::Ports::map(pci, fb.gop_owner),
             queue: Queue::new(adapter),
             blitter: None,
+            completed_blits: 0,
             fb_phys: fb.addr,
             modes: [(fb.width, fb.height)],
             pitch: fb.pitch,
@@ -133,6 +136,12 @@ impl GpuDriver for FirmwareGpu {
 
     fn live_scanout(&self) -> bool {
         true
+    }
+
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        let mut stats = libgpu_abi::adapter::Stats::default();
+        if self.has_accel() { stats.submissions = self.completed_blits; }
+        stats
     }
 
     fn has_accel(&self) -> bool {

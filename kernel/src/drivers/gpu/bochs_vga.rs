@@ -44,6 +44,7 @@ fn dispi_read(index: u16) -> u16 {
 pub struct BochsVgaGpu {
     fb_phys: u64,
     vram: u32,
+    reported_vram: bool,
     supported: alloc::vec::Vec<(u32, u32)>,
     width: u32,
     height: u32,
@@ -56,7 +57,8 @@ impl BochsVgaGpu {
     fn new(fb_phys: u64, width: u32, height: u32, pitch: u32) -> Self {
         // Try to set up double buffering via virtual height
         let virt_height = dispi_read(VBE_DISPI_INDEX_VIRT_HEIGHT) as u32;
-        let vram = match dispi_read(VBE_DISPI_INDEX_VIDEO_MEMORY_64K) {
+        let units = dispi_read(VBE_DISPI_INDEX_VIDEO_MEMORY_64K);
+        let vram = match units {
             // Older DISPI implementations lack the VRAM register.
             0 | u16::MAX => pitch.saturating_mul(virt_height.max(height)),
             units => (units as u32) << 16,
@@ -73,6 +75,7 @@ impl BochsVgaGpu {
         BochsVgaGpu {
             fb_phys,
             vram,
+            reported_vram: !matches!(units, 0 | u16::MAX),
             supported: super::virtual_modes_in(vram),
             width,
             height,
@@ -90,6 +93,20 @@ impl GpuDriver for BochsVgaGpu {
 
     fn supported_modes(&self) -> &[(u32, u32)] {
         &self.supported
+    }
+
+    fn stats(&self) -> libgpu_abi::adapter::Stats {
+        let mut stats = libgpu_abi::adapter::Stats::default();
+        if self.reported_vram {
+            stats.vram_total = self.vram as u64;
+            // DISPI exposes only the linear framebuffer to this driver.
+            let pages = 1 + self.double_buffered as u64;
+            let reserved = pages * self.pitch as u64 * self.height as u64;
+            if reserved <= stats.vram_total {
+                stats.vram_used = reserved;
+            }
+        }
+        stats
     }
 
     fn vram_size(&self) -> u32 {

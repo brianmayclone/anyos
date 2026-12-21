@@ -1672,9 +1672,17 @@ pub fn sys_gpu_venus(operation: u64, index: u64) -> u32 {
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_query(query_type: u32, dst: u64, len: u64) -> u32 {
     use crate::drivers::gpu::adapters;
-    use libgpu_abi::adapter::{AdapterInfo, QUERY, SELECT};
+    use libgpu_abi::adapter::{AdapterInfo, Stats, QUERY, SELECT, STATS};
     if query_type == SELECT {
         return (len == 0 && adapters::select(dst)) as u32;
+    }
+    if query_type & 0xffff == STATS {
+        let size = core::mem::size_of::<Stats>();
+        if len != size as u64 || !super::helpers::is_user_range_writable(dst, len) { return 0; }
+        let Some(info) = adapters::stats((query_type >> 16) as u16) else { return 0; };
+        // Stats has no padding or pointer fields.
+        let bytes = unsafe { core::slice::from_raw_parts((&info as *const Stats).cast(), size) };
+        return if copy_to_user_bytes(dst, bytes, size) { size as u32 } else { 0 };
     }
     if query_type & 0xffff == QUERY {
         let size = core::mem::size_of::<AdapterInfo>();

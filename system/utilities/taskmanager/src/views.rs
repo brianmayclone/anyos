@@ -13,6 +13,7 @@ fn symbol(view: ResourceView) -> &'static str {
         Disk => "database",
         Network => "world",
         System => "device-desktop",
+        Graphics => "cube",
     }
 }
 
@@ -80,6 +81,7 @@ pub fn sidebar(a: &AppState) {
             Disk => (speed(a.rates.io()), &hist.disk_read, 1),
             Network => (speed(a.rates.network()), &hist.net_rx, 1),
             System => (format!("{} cores", a.cpu.num_cpus), &hist.cpu_freq, 1),
+            Graphics => (a.graphics.label(), a.graphics.history(), 1),
         };
         let narrow = w < 158;
         let spark = if narrow { 0 } else { (w - 135).min(62) };
@@ -123,6 +125,10 @@ pub fn overview_cards(width: i32, height: i32) -> [(Rect, ResourceView); 4] {
 pub fn details(a: &AppState) {
     let s = Surface::begin(&a.detail, ui::theme::colors().window_bg);
     let b = Rect::new(16, 2, s.w - 32, s.h - 18);
+    if a.selected == Graphics {
+        a.graphics.draw(&s, b);
+        return;
+    }
     if b.w < 300 || b.h < 210 || (a.selected != Overview && b.h < 240) {
         if a.selected == Overview {
             let entries = [
@@ -161,7 +167,7 @@ pub fn details(a: &AppState) {
         Memory => memory(&s, a, b),
         Disk | Network => rates(&s, a, b),
         System => system(&s, a, b),
-        Processes => {}
+        Processes | Graphics => {}
     }
 }
 

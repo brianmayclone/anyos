@@ -169,3 +169,28 @@ pub fn info(index: u16) -> Option<AdapterInfo> {
     }
     Some(info)
 }
+
+pub fn stats(bdf: u16) -> Option<Stats> {
+    let devices = GPU.lock();
+    if GPU_POISONED.load(Ordering::Acquire) {
+        return None;
+    }
+    let driver = if devices.offload_id == Some(bdf) {
+        devices.offload.as_ref()?
+    } else if devices.display_id == Some(bdf) {
+        devices.display.as_ref()?
+    } else {
+        return None;
+    };
+    if !super::validate_gpu_vtable(driver.as_ref()) {
+        return None;
+    }
+    let mut stats = driver.stats();
+    // Bound drivers here are built into the kernel. A separately packaged
+    // driver must supply its own version rather than using the OS build.
+    if let Some(version) = option_env!("ANYOS_VERSION") {
+        let n = version.len().min(stats.version.len());
+        stats.version[..n].copy_from_slice(&version.as_bytes()[..n]);
+    }
+    Some(stats)
+}

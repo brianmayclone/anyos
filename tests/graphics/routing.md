@@ -39,3 +39,29 @@ This verifies offload through isolated guest-backed surfaces and synchronized
 readback to a different display. It does not test physical hybrid notebooks,
 direct scanout of foreign allocations, physical GPU removal, or live migration
 of an active context. A PCI ID or a 2D blitter alone cannot provide a 3D backend.
+
+## Activity Monitor
+
+Open Activity Monitor → Graphics with GL Demo running. Use the chevrons to
+switch the inspected GPU without changing any process's renderer. Check that
+the PCI address, role, driver, values and histories all change together. Pause
+sampling, change pages, return, then resume and resize to the minimum width.
+`system/utilities/taskmanager/tests/desktop.py` covers the desktop controls
+and eight resource pages on a single standard VGA display.
+
+The built-in driver version is the kernel build. An unbound device has no
+driver version. Driver counters use the following definitions.
+
+| Counter | Source |
+| --- | --- |
+| Display memory on Bochs | Configured front and optional back page, relative to the reported DISPI VRAM capacity |
+| VMware VRAM capacity | Device VRAM size register |
+| VirtIO shared buffers | Guest pages reserved for scanouts, retiring frames, DMA staging, cursor and command buffers |
+| VirtIO command batches | Successful 3D submission responses per second |
+| VirtIO surface transfers | Successful 2D and guest 3D surface payload bytes per second, including readback |
+| Firmware blit submissions | Completed hardware fills and copies while the blitter is active |
+
+Physical engine percentages, memory-controller load and host video-memory
+residency require device-specific measurements. The kernel reports unavailable
+fields as `u64::MAX`. A supported idle counter can independently report zero.
+Keep this distinction when adding drivers or interpreting a virtual adapter.

@@ -19,6 +19,7 @@ pub fn accent(view: ResourceView) -> u32 {
         ResourceView::Memory => (0xffbe98ff, 0xff7946cb),
         ResourceView::Disk => (0xffffb455, 0xffb55900),
         ResourceView::Network => (0xff4bd7b0, 0xff007e62),
+        ResourceView::Graphics => (0xff7ddbd2, 0xff007e75),
         ResourceView::System => (0xff7acdea, 0xff167496),
     };
     if ui::theme::is_light() {
