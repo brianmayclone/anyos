@@ -52,6 +52,10 @@ in a previously working task deserves the same attention as a new app.
   Target devices common in both older and current notebooks and desktops.
   Track a working task for each device, such as transferring a file over
   Wi-Fi or recording and replaying audio.
+- **Hybrid graphics.** First verify [native driver operations](../notebook-hardware.md#graphics-on-multi-gpu-systems)
+  on physical GPUs. Then test [switching render adapters](https://github.com/brianmayclone/anyos/issues/1959)
+  while keeping the desktop visible. Follow with [per-GPU monitoring](https://github.com/brianmayclone/anyos/issues/1960)
+  in Task Manager, including memory and video engines.
 - **USB-C docks and external displays.** Test USB hubs, Ethernet, keyboards
   and displays together. Verify DisplayPort output and USB4 tunnelling on
   compatible physical machines, including unplugging and reconnecting a dock

@@ -29,6 +29,10 @@ Visit [get-anyos.com](https://get-anyos.com/) for product videos and the install
 For individual apps, the [compatibility table](docs/app-compatibility.md) lists installation,
 tested workflows and known limitations separately.
 
+Installing on a notebook? Check [keyboard, touchpad and display support](docs/notebook-hardware.md)
+before choosing a target disk. For a full guest OS, the [AVM guide](docs/avm-control-center.md#windows-server-from-virtual-disk)
+covers Windows Server installation and startup from a virtual disk.
+
 ## Inside the system
 
 | Component | What it provides |
@@ -38,6 +42,7 @@ tested workflows and known limitations separately.
 | [System MCP](docs/mcp-registry.md) | Connects [local assistant tasks](docs/runner-tasks.md) to tools registered by apps. |
 | [LXE](docs/lxe/README.md) · Beta | A Debian environment for Linux ELF applications. |
 | [WXE](docs/wxe/README.md) · Alpha | A Windows PE loader and Win32 APIs. |
+| [AVM](docs/avm-control-center.md) | Runs a guest operating system in a window with its own virtual disk. |
 | [AXE](docs/axe/README.md) · Experimental | Desktop windows and runtime profiles for selected Android APKs. |
 
 ## Build and contribute

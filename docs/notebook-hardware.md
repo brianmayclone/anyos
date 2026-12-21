@@ -1,17 +1,19 @@
 # x86-64 notebook bring-up
 
 [Issue #19](https://github.com/brianmayclone/anyos/issues/19) tracks the baseline.
-No physical notebook has been validated in this round. A model name or PCI match
-alone is insufficient to predict whether a given installation will work.
+The ThinkPad P15s reached the graphical installer from USB. The built-in
+keyboard worked in UEFI but stopped responding in setup. The internal
+touchpad also failed. External USB input worked. The subsequent driver
+changes below still need a physical retest.
 
 | Area | Available path | Test evidence and limits |
 | --- | --- | --- |
-| Display | Intel, AMD and NVIDIA can retain the firmware's linear 32-bit GOP/VBE mode. On hybrid systems use the GOP owner or a single unambiguous display. | Fixture tests cover padded rows and a framebuffer above 4 GiB. Intel uses CPU rendering at the original resolution. No panel power, mode switching, external monitor or acceleration claims. |
+| Display | Intel, AMD and NVIDIA can retain the firmware's linear 32-bit GOP/VBE mode. On hybrid systems use the GOP owner or a single unambiguous display. | Fixture tests cover padded rows and a framebuffer above 4 GiB. Selected Intel Gen6/7 devices can attempt the [2D self-test](#graphics-on-multi-gpu-systems). Physical acceleration, mode switching and external output remain unverified. |
 | Ethernet | Existing e1000, Intel igc and Realtek RTL8168/RTL8125 families. USB CDC-ECM now follows the communications interface's Union descriptor, selects the data alternate setting and polls xHCI bulk IN asynchronously. | Synthetic composite and truncated descriptors tested. Needs physical DHCP, sustained RX/TX and reconnection tests. One primary NIC. ECM needs the first selected USB configuration, a valid MAC string and a directly connected adapter. CDC NCM has a separate NTB16 path tested with emulated DHCP and unplug on OHCI and xHCI. Remote NDIS 1.0 uses a separate transport with xHCI and OHCI guest coverage. See the [network checks](../drivers/network/README.md) for the scope of USB tests. |
 | Intel wireless | [Intel WLAN preflight](intel-wlan.md) covers AX200, AC 9260, AX210 and AX211. The driver reads the live hardware radio switch and checks the matching firmware image against its packaged digest and layout. | All four firmware packages have offline checks. Run `wifi firmware` and `wifi selftest`. Radio operation, scanning and association remain unavailable. See [#23](https://github.com/brianmayclone/anyos/issues/23). |
 | USB input | Boot keyboards and mice, six-key and selected NKRO bitmap report keyboards with optional report ID, report-protocol pointers, tablets and precision touchpads. On xHCI, compatible touchpads can switch from mouse emulation to multi-contact reporting. | Synthetic numbered keyboards with both layouts opened Terminal and detached on xHCI. A synthetic dual-mode device moved the guest cursor and detached cleanly. Host tests cover stationary clicks, drag, lift, palm filtering and two-finger scrolling. Downstream xHCI hubs, vendor protocols and physical touchpads remain unverified. |
 | Realtek wireless | RTL8852BE (10ec:b852) has a passive 2.4 GHz scan path on channels 1–13. A register model checks tuning on both receive chains. The kernel checks the [pinned image](../third_party/ORIGINS.md) before accessing the radio. | Physical reception on the LOQ is unverified. Transmission and association remain disabled. See [#1867](https://github.com/brianmayclone/anyos/issues/1867). |
-| Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. No internal touchpad has been physically tested. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
+| Internal pointing device | PS/2-compatible firmware mode if provided, including four-byte IntelliMouse and Explorer wheel decoding. | Explorer side-button bits tested. A narrow ACPI and DesignWare path for internal I²C-HID devices is described below. Internal motion and clicks remain unconfirmed. See [#22](https://github.com/brianmayclone/anyos/issues/22). |
 
 ## Checking the RTL8852BE on a notebook
 
@@ -97,20 +99,54 @@ share a report ID. The I²C transport sends the entire feature write, including
 an extended report ID when needed, as one transaction. Following a device
 reset, the worker releases held buttons and repeats the mode switch.
 
+## Installer input
+
+Before changing any disk, check the arrow keys in the UEFI menu. On the
+welcome screen, press Enter to reach the license page and Escape to go back.
+Move the pointer, click a control and check the keyboard layout. Record the
+keyboard, pointing stick, touchpad and external USB results separately.
+
+The [i8042 driver](../kernel/src/drivers/input/ps2.rs) tolerates rejection
+of optional scan-set and wheel commands. Keyboard and auxiliary interrupts
+drain the same controller queue. A bounded check every 16 timer ticks
+recovers pending bytes after a lost interrupt. In KVM, Enter advanced setup,
+the text console echoed eight digits and the virtual mouse opened the
+system menu. The [notebook keyboard issue](https://github.com/brianmayclone/anyos/issues/1858)
+remains open for physical confirmation.
+
+## Graphics on multi-GPU systems
+
+Firmware can leave a working desktop on one GPU while a second adapter is
+present. The UEFI display owner identifies the scanout device. It does not
+establish which GPU can render or encode video.
+
+| Path | Current evidence | Remaining check |
+| --- | --- | --- |
+| Intel HD, selected Sandy Bridge and Ivy Bridge IDs | The [native driver](../drivers/gpu/intel/native.rs) checks PCI ownership, the active display, DMA translation and graphics memory. It requests Forcewake and reserves GGTT pages for the blitter. The [submission tests](../tests/graphics/intel_bcs.rs) use a register model. | Verify completion and pixel readback for fills and copies on physical adapters. The Bochs VGA boot confirmed CPU fallback only. |
+| Intel Gen8/9 | [Command packets](../drivers/gpu/intel/blt.rs) have encoding tests. | Native submission is still missing. A display or packet test cannot establish 3D support. |
+| AMD and NVIDIA | The firmware display can remain active. [Device diagnostics](gpu-initialisierung.md) distinguish firmware staging, initialization and encoding. | Confirm each operation on the specific GPU and driver combination. |
+
+[Switchable graphics](https://github.com/brianmayclone/anyos/issues/1959)
+is in development. Its acceptance test selects a render adapter, presents
+on the display adapter, then checks switching and recovery under load.
+The [planned Task Manager view](https://github.com/brianmayclone/anyos/issues/1960)
+will list each GPU and driver version separately. Dedicated and shared
+memory usage, memory activity, 3D, encode and decode load need independent
+measurements. A missing counter must appear as unavailable.
+
 ## Internal touchpad bring-up
 
-The installer and installed kernel use the same HID-over-I²C worker. On
-supported Intel LPSS controllers it loads the validated DSDT, SSDTs and PSDTs into
+The installer and installed kernel use the same HID-over-I²C worker. It loads the validated DSDT, SSDTs and PSDTs into
 a uACPI namespace and evaluates the matching device's status, initialization,
 current resources and HID descriptor register. Discovery requires a validated
 namespace, including the tables that can provide device initialization or
 power methods.
-The I²C device must resolve to a supported PCI function on segment and bus
-zero. Discovery requires a unique valid device.
+Discovery requires one valid HID device on a supported Intel PCI function
+on segment and bus zero or an AMD ACPI platform controller.
 The worker can enable power resources from its D0 list in order and invoke
 the device's D0 power method. It leaves enabled resources powered for the boot.
 
-The native transport recognizes selected Sunrise Point-LP, Tiger Lake, Alder Lake and
+The native transport recognizes selected Sunrise Point-LP, Comet Lake-LP, Tiger Lake, Alder Lake and
 Raptor Lake [Intel LPSS PCI I²C functions](https://github.com/torvalds/linux/blob/master/drivers/mfd/intel-lpss-pci.c)
 with memory decoding already enabled. It requires the [DesignWare component ID](https://github.com/torvalds/linux/blob/master/drivers/i2c/busses/i2c-designware-core.h),
 a disabled idle controller with programmed standard or fast SCL counts and
@@ -134,6 +170,27 @@ marks the parent as shared, the worker samples the exclusive touchpad input
 every 4 ms while idle. It leaves the parent and sibling interrupts untouched.
 This requires a host-owned, active-low input with no inversion, routing or
 enabled interrupt on that pin. The worker stops if ownership or routing changes.
+
+### AMD notebook input
+
+The [ACPI bus driver](../drivers/input/amd_i2c.h) recognizes AMD0010,
+AMDI0010, AMDI0510 and AMDI0019 with a single aligned 4 KiB register window
+starting at 0xFEDC2000 through 0xFEDC5000. It checks the bus, address,
+speed and interrupt again after the device enters D0.
+
+- A dedicated active-low interrupt uses the I/O APIC. For AMD0030 and
+  AMDI0030, the worker can sample an exclusive active-low input at the
+  firmware GPIO window starting at 0xFED81500. It reads the pin level
+  without changing the shared interrupt controller. This is polling.
+- AMDI0019 requires the AMD Platform Security Processor to grant each
+  transfer. The [platform driver](../drivers/input/amd_platform.rs) uses
+  a mailbox on selected Cezanne systems and a doorbell on selected newer
+  systems. Missing hardware, denied access or uncertain release stops I/O.
+- [Firmware fixtures](../tests/drivers/touchpad_amd.asl) and
+  [arbitration tests](../tests/drivers/amd_pad.rs) cover resource changes,
+  reserved pins, busy responses and timeouts. They do not prove physical
+  PSP communication, motion, clicks or resume. [GPIO interrupt support](https://github.com/brianmayclone/anyos/issues/1863)
+  remains open.
 
 Other GPIO families, EmbeddedControl operation regions, LPSS
 clock/reset setup and suspend/resume require additional platform support.

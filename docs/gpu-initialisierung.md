@@ -60,6 +60,29 @@ und Überschneidungen mit RAM und Bildspeicher. Die aktive Auswahl verlangt
 genau einen Treffer. Eine doppelte oder unbekannte `gpu=`-Option
 deaktiviert den Test.
 
+### Intel HD und Systeme mit mehreren GPUs
+
+Bei ausgewählten Sandy-Bridge- und Ivy-Bridge-Geräten prüft der
+[native Treiber](../drivers/gpu/intel/native.rs) die Zuordnung des aktiven
+Bildschirms und die Speicherabbildung. Für den 2D-Test reserviert er eigene
+Seiten in der Grafikspeichertabelle und aktiviert den Zugriff auf die
+Register über Forcewake. Der Blitter muss eine Fläche füllen und kopieren.
+Erst nach Abschluss der Befehle und dem Vergleich der zurückgelesenen
+Pixel lässt sich der Erfolg auf der jeweiligen GPU bestätigen.
+
+Die Registertests liefen im Modell. In der VM blieb die Beschleunigung bei
+Bochs VGA erwartungsgemäß aus. Ein erfolgreicher Test auf echter Intel-HD-
+Hardware steht aus. Für Gen8/9 gibt es bislang die Befehlskodierung.
+Diese Tests treffen keine Aussage über 3D oder Videokodierung.
+
+Für [umschaltbare Grafik](https://github.com/brianmayclone/anyos/issues/1959)
+muss anyOS auch dann ein Bild ausgeben können, wenn eine andere GPU
+rendert als die, an der der Monitor angeschlossen ist. Erst danach folgt
+die [GPU-Ansicht im Taskmanager](https://github.com/brianmayclone/anyos/issues/1960).
+Geplant sind Treiberversion, dedizierter und gemeinsam genutzter Speicher
+sowie getrennte Messwerte für Speicherzugriffe, 3D, Kodierung und
+Dekodierung je GPU. Fehlende Werte werden als nicht verfügbar ausgewiesen.
+
 ### AMD
 
 Die [VFCT-Auswertung](../kernel/src/drivers/gpu/video/vfct.rs) prüft

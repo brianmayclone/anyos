@@ -13,7 +13,8 @@
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Run Android apps and games | [AXE preview and compatibility](axe/README.md) |
 | Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
-| Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) |
+| Check notebook hardware | [Built-in keyboard and touchpad](notebook-hardware.md#installer-input) · [Graphics and hybrid systems](notebook-hardware.md#graphics-on-multi-gpu-systems) · [GPU diagnostics in German](gpu-initialisierung.md) |
+| Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) · [Guest app tests](avm/everyday-apps.md) |
 | Run a task from Quick Search | [Local tasks and anyMail](runner-tasks.md) · [System MCP tools and app registration](mcp-registry.md) |
 | Work with local AI | [Assistant and System MCP](ai-inferenz.md) · [Inference engine](../libs/libinfer/README.md) |
 | Connect remotely | [Remote Desktop](rdp.md) |
