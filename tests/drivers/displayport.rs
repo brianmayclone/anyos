@@ -273,3 +273,47 @@ fn local_display_edid() {
     );
     assert!(edid.data[..edid.len] == data[..edid.len]);
 }
+
+#[test]
+fn live_sst_checks_only_active_lanes_and_distinguishes_sink_sync() {
+    for (lanes, status, clock, eq, sync) in [
+        (1, [7, 0, 1, 1], true, true, true),
+        (2, [0x77, 0, 1, 0], true, true, false),
+        (4, [0x77, 0x17, 1, 0], true, false, false),
+        (4, [0x77, 0x70, 1, 0], false, false, false),
+        (4, [0x77, 0x77, 0, 0], true, false, false),
+    ] {
+        let mut bus = Script::start();
+        let setup = [20, 128 | lanes, 0, 0, 0, 0, 0, 0, 1];
+        bus.dpcd(0x100, &setup);
+        bus.dpcd(0x202, &status);
+        bus.dpcd(0x100, &setup);
+        bus.0.get_mut().push_back(Step::Generation(Ok(7)));
+        let link = dp::link_status(&mut bus).unwrap();
+        assert_eq!(
+            (
+                link.lanes,
+                link.clock_recovered,
+                link.equalized,
+                link.sink_in_sync
+            ),
+            (lanes, clock, eq, sync)
+        );
+    }
+}
+
+#[test]
+fn live_sst_rejects_retrained_or_replaced_link() {
+    for generation in [7, 8] {
+        let mut bus = Script::start();
+        let mut setup = [20, 4, 0, 0, 0, 0, 0, 0, 1];
+        bus.dpcd(0x100, &setup);
+        bus.dpcd(0x202, &[0x77, 0x77, 1, 1]);
+        if generation == 7 {
+            setup[1] = 2;
+        }
+        bus.dpcd(0x100, &setup);
+        bus.0.get_mut().push_back(Step::Generation(Ok(generation)));
+        assert_eq!(dp::link_status(&mut bus), Err(Error::Changed));
+    }
+}

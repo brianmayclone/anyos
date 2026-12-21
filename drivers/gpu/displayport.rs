@@ -163,3 +163,42 @@ pub fn discover(aux: &mut dyn Aux) -> Result<Sink, Error> {
         tunnel,
     })
 }
+
+/// Live DP 1.x SST status. An EDID can be readable even when the main link
+/// is down. Keep clock recovery, equalization and sink synchronization separate.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Link {
+    pub lanes: u8,
+    pub rate_code: u8,
+    pub clock_recovered: bool,
+    pub equalized: bool,
+    pub sink_in_sync: bool,
+}
+
+pub fn link_status(aux: &mut dyn Aux) -> Result<Link, Error> {
+    let generation = aux.generation()?;
+    let mut setup = [0; 9];
+    transfer(aux, NATIVE_READ, 0x100, &mut setup)?;
+    let lanes = setup[1] & 31;
+    if !matches!(lanes, 1 | 2 | 4) || setup[8] & 3 != 1 || !matches!(setup[0], 6 | 10 | 20 | 30) {
+        return Err(Error::Invalid);
+    }
+    let mut status = [0; 4];
+    transfer(aux, NATIVE_READ, 0x202, &mut status)?;
+    let mut after = [0; 9];
+    transfer(aux, NATIVE_READ, 0x100, &mut after)?;
+    if aux.generation()? != generation || setup != after {
+        return Err(Error::Changed);
+    }
+    let mut good = 7;
+    for lane in 0..usize::from(lanes) {
+        good &= status[lane / 2] >> (4 * (lane % 2));
+    }
+    Ok(Link {
+        lanes,
+        rate_code: setup[0],
+        clock_recovered: good & 1 != 0,
+        equalized: good == 7 && status[2] & 1 != 0,
+        sink_in_sync: status[3] & 1 != 0,
+    })
+}

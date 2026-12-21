@@ -256,7 +256,13 @@ fn register_monitor_hal(monitor_id: u32) {
 fn output_edid(output: u32) -> Result<Option<crate::drivers::gpu::displayport::Edid>, crate::drivers::gpu::displayport::Error> {
     use crate::drivers::gpu::{displayport, with_gpu};
     if let Some(mut aux) = with_gpu(|g| g.displayport_aux(output)).flatten() {
+        let generation = aux.generation()?;
         let sink = displayport::discover(&mut *aux)?;
+        let link = displayport::link_status(&mut *aux);
+        if aux.generation()? != generation || matches!(link, Err(displayport::Error::Changed)) {
+            return Err(displayport::Error::Changed);
+        }
+        crate::serial_println!("[DP] output {}: SST link {:?}", output, link);
         crate::serial_println!(
             "[DP] output {}: DPCD {:#x}, receiver lanes {}, rate code {:#x}, tunnel {:?}",
             output, sink.revision, sink.lanes, sink.rate_code, sink.tunnel
