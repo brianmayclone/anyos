@@ -127,7 +127,7 @@ impl AppToolbar {
         let shortcuts = ui::Label::new("Ctrl + Shift + P");
         shortcuts.set_dock(ui::DOCK_RIGHT);
         shortcuts.set_size(98, 26);
-        shortcuts.set_margin(0, 14, 0, 3);
+        shortcuts.set_margin(0, 10, 4, 7);
         shortcuts.set_font_size(12);
         shortcuts.set_text_color(tc.text_secondary);
         shortcuts.set_text_align(ui::TEXT_ALIGN_RIGHT);
@@ -161,7 +161,8 @@ impl AppToolbar {
     }
 
     pub fn fit(&self, width: u32, workspace: bool, project: bool, running: bool) {
-        self.btn_save_all.set_visible(width >= 660);
+        self.btn_save.set_visible(workspace);
+        self.btn_save_all.set_visible(workspace && width >= 660);
         self.separator.set_visible(workspace);
         self.quick_open
             .set_visible(workspace && !project && !running && width >= 580);
@@ -178,7 +179,9 @@ impl AppToolbar {
         self.btn_debug_continue.set_visible(running);
         self.btn_debug_pause.set_visible(running);
         self.btn_debug_step.set_visible(running);
-        self.btn_split.set_visible(width >= 680);
+        self.btn_split.set_visible(workspace && width >= 680);
+        self.btn_inspector.set_visible(workspace);
+        self.btn_output.set_visible(workspace);
         self.shortcuts.set_visible(
             !workspace
                 || (!project && !running && width >= 685)

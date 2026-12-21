@@ -22,7 +22,7 @@ pub struct ActivityBar {
 
 const BAR_WIDTH: u32 = 52;
 const BTN_SIZE: u32 = 42;
-const ICON_SZ: u32 = 24;
+const ICON_SZ: u32 = 21;
 const BUTTON_COUNT: usize = 7;
 
 const ICON_NAMES: [&str; BUTTON_COUNT] = [
@@ -51,7 +51,7 @@ impl ActivityBar {
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_LEFT);
         panel.set_size(BAR_WIDTH, 600);
-        panel.set_color(tc.window_bg);
+        panel.set_color(tc.sidebar_bg);
 
         let t = anyos_std::i18n::t;
 

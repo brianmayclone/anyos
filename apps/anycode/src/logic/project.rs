@@ -136,6 +136,8 @@ pub struct NpmScript {
 // ════════════════════════════════════════════════════════════════
 
 pub struct Project {
+    pub entry_path: String,
+    pub dotnet_project: Option<String>,
     pub root: String,
     pub project_type: ProjectType,
     pub name: String,
@@ -184,9 +186,22 @@ impl BuildConfiguration {
 impl Project {
     /// Open a folder as a project — auto-detects type and parses metadata.
     pub fn open(root_path: &str) -> Self {
-        let root = discover_project_root(root_path);
-        let project_type = detect_project_type(&root);
+        let chosen = path::basename(root_path);
+        let explicit = super::workspace::manifest(chosen) && !path::is_directory(root_path);
+        let root = if explicit {
+            String::from(path::parent(root_path))
+        } else {
+            discover_project_root(root_path)
+        };
+        let entry_path = if explicit {
+            String::from(root_path)
+        } else {
+            root.clone()
+        };
+        let (project_type, dotnet_project) = classify(&root, &entry_path);
         let mut proj = Self {
+            entry_path,
+            dotnet_project,
             root: root.clone(),
             project_type,
             name: String::from(path::basename(&root)),
@@ -209,6 +224,9 @@ impl Project {
     }
 
     pub fn display_context(&self) -> String {
+        if let Some(name) = &self.dotnet_project {
+            return format!(".NET · {}", name);
+        }
         if self.project_type == ProjectType::RustFolder {
             return format!(
                 "{} | {} projects | {}",
@@ -247,7 +265,7 @@ impl Project {
 
     /// Re-scan project metadata (e.g. after file changes).
     pub fn refresh(&mut self) {
-        self.project_type = detect_project_type(&self.root);
+        (self.project_type, self.dotnet_project) = classify(&self.root, &self.entry_path);
         self.build_type = match self.project_type {
             ProjectType::Make | ProjectType::CMake => BuildType::Make,
             _ => BuildType::SingleFile,
@@ -781,6 +799,40 @@ pub fn discover_project_root(root: &str) -> String {
     String::from(root)
 }
 
+pub fn valid_entry(path: &str) -> bool {
+    path::is_directory(path)
+        || (super::workspace::manifest(path::basename(path)) && path::exists(path))
+}
+
+fn classify(root: &str, entry: &str) -> (ProjectType, Option<String>) {
+    let selected = (root != entry).then(|| path::basename(entry));
+    let name = super::workspace::select_entry(
+        selected,
+        |n| path::exists(&path::join(root, n)),
+        || dotnet_in(root),
+    );
+    let kind = match name.as_deref() {
+        Some("Cargo.toml") => ProjectType::Cargo,
+        Some("CMakeLists.txt") => ProjectType::CMake,
+        Some("package.json") => ProjectType::NodeJS,
+        Some(n) if super::workspace::dotnet(n) => return (ProjectType::Generic, name),
+        Some(_) => ProjectType::Make,
+        None => detect_project_type(root),
+    };
+    (kind, None)
+}
+
+fn dotnet_in(root: &str) -> Option<String> {
+    let mut names: Vec<_> = anyos_std::fs::read_dir(root)
+        .ok()?
+        .into_iter()
+        .filter(|e| !e.is_dir() && super::workspace::dotnet(&e.name))
+        .map(|e| e.name)
+        .collect();
+    names.sort_by_key(|n| (n.to_ascii_lowercase().ends_with(".csproj"), n.clone()));
+    names.into_iter().next()
+}
+
 fn has_project_marker(root: &str) -> bool {
     path::exists(&format!("{}/Cargo.toml", root))
         || path::exists(&format!("{}/CMakeLists.txt", root))
@@ -791,6 +843,7 @@ fn has_project_marker(root: &str) -> bool {
         || path::exists(&format!("{}/pyproject.toml", root))
         || path::exists(&format!("{}/requirements.txt", root))
         || path::exists(&format!("{}/package.json", root))
+        || dotnet_in(root).is_some()
 }
 
 fn has_nested_cargo_project(root: &str, max_depth: u32) -> bool {

@@ -11,6 +11,7 @@ pub struct BuildProcess {
     pub tid: u32,
     pub pipe_id: u32,
     pub finished: bool,
+    pub windows: bool,
 }
 
 impl BuildProcess {
@@ -30,6 +31,7 @@ impl BuildProcess {
             tid,
             pipe_id,
             finished: false,
+            windows: cmd == "/System/bin/wxe",
         })
     }
 

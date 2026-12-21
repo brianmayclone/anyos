@@ -1,0 +1,158 @@
+//! Toolchain probes are read-only and use the same locations as launch.
+use super::{
+    project::{Project, ProjectType},
+    tasks::{Task, TaskCategory},
+    workspace::*,
+};
+use crate::util::path;
+use alloc::{format, vec::Vec};
+
+fn file(p: &str) -> bool {
+    path::exists(p) && !path::is_directory(p)
+}
+
+pub fn linux(tool: &str) -> bool {
+    file("/System/bin/lxe")
+        && file(&format!("{LINUX}/usr/local/bin/lxe-user"))
+        && file(&format!("{LINUX}/usr/bin/env"))
+        && file(&format!("{LINUX}/usr/bin/{tool}"))
+}
+
+pub fn sdk() -> bool {
+    let dir = format!("{WINDOWS}/Program Files/dotnet/sdk");
+    file("/System/bin/wxe")
+        && file(&format!("{WINDOWS}{DOTNET}"))
+        && anyos_std::fs::read_dir(&dir).is_ok_and(|mut list| {
+            list.any(|e| {
+                e.is_dir()
+                    && !e.name.starts_with('.')
+                    && file(&format!("{dir}/{}/dotnet.dll", e.name))
+            })
+        })
+}
+
+pub fn managed(project: &Project) -> bool {
+    project.dotnet_project.is_some() || project.root.starts_with("/System/var/lxe/rootfs/")
+}
+
+pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> {
+    use TaskCategory::*;
+    let root = &project.root;
+    if let Some(name) = &project.dotnet_project {
+        if relative(root, WINDOWS).is_none() {
+            return Some("Open the project inside WXE drive C to build.");
+        }
+        if !sdk() {
+            return Some("Install the .NET SDK in WXE to build.");
+        }
+        for (category, label) in [(Build, "Build"), (Run, "Run")] {
+            if let Some(args) = dotnet_command(root, name, category == Run) {
+                let mut task = Task::new(
+                    &format!("{label} · WXE"),
+                    category,
+                    "/System/bin/wxe",
+                    &args,
+                    root,
+                );
+                task.display_label = format!("WXE · dotnet {label} {name}");
+                tasks.push(task);
+            }
+        }
+        return tasks
+            .is_empty()
+            .then_some("Unsupported WXE path. Try a shorter project path.");
+    }
+    if linux_command(root, "cargo", "build").is_none() {
+        return Some("LXE needs a short project path without spaces.");
+    }
+    let mut add = |category, label: &str, program: &str, arguments: &str| {
+        if let Some(args) = linux_command(root, program, arguments) {
+            let mut task = Task::new(
+                &format!("{label} · LXE"),
+                category,
+                "/System/bin/lxe",
+                &args,
+                root,
+            );
+            task.display_label = format!("LXE · {program} {arguments}");
+            tasks.push(task);
+        }
+    };
+    let missing = match project.project_type {
+        ProjectType::Cargo if linux("cargo") && linux("rustc") => {
+            add(Build, "Build", "cargo", "build");
+            add(Run, "Run", "cargo", "run");
+            add(Test, "Test", "cargo", "test");
+            add(Check, "Check", "cargo", "check");
+            None
+        }
+        ProjectType::Cargo => Some("Install cargo and rustc in LXE to build."),
+        ProjectType::CMake if linux("cmake") && linux("make") => {
+            if !file(&path::join(root, "build/CMakeCache.txt")) {
+                add(Build, "Configure", "cmake", "-S . -B build");
+            }
+            add(Build, "Build", "cmake", "--build build");
+            None
+        }
+        ProjectType::CMake => Some("Install cmake and make in LXE."),
+        ProjectType::Make if linux("make") => {
+            add(Build, "Build", "make", "");
+            if project
+                .make_targets
+                .iter()
+                .any(|target| target.name == "run")
+            {
+                add(Run, "Run", "make", "run");
+            }
+            None
+        }
+        ProjectType::Make => Some("Install make in LXE."),
+        ProjectType::NodeJS if linux("node") => {
+            if linux("npm") {
+                for (key, category) in [
+                    ("start", Run),
+                    ("dev", Run),
+                    ("build", Build),
+                    ("test", Test),
+                ] {
+                    if project.npm_scripts.iter().any(|s| s.name == key) {
+                        add(category, key, "node", &format!("/usr/bin/npm run {key}"));
+                    }
+                }
+            }
+            if file(&path::join(root, "index.js")) {
+                add(Run, "Run index.js", "node", "index.js");
+            }
+            Some("Check npm in LXE and package.json scripts.")
+        }
+        ProjectType::NodeJS => Some("Install nodejs and npm in LXE."),
+        _ => {
+            for (file_name, compiler) in [("main.cpp", "g++"), ("main.c", "gcc")] {
+                if file(&path::join(root, file_name)) && linux(compiler) {
+                    if !libc_dev() {
+                        return Some("Install libc6-dev or build-essential in LXE.");
+                    }
+                    add(
+                        Build,
+                        "Build",
+                        compiler,
+                        &format!("{file_name} -o anycode-app"),
+                    );
+                    add(Run, "Run", "env", "./anycode-app");
+                    break;
+                }
+            }
+            Some("Open an LXE project with a supported toolchain.")
+        }
+    };
+    if tasks.is_empty() {
+        missing.or(Some("Check the LXE project path."))
+    } else {
+        None
+    }
+}
+
+pub fn libc_dev() -> bool {
+    file(&format!("{LINUX}/usr/include/stdio.h"))
+        && file(&format!("{LINUX}/usr/lib/x86_64-linux-gnu/Scrt1.o"))
+}

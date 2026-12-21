@@ -1,3 +1,4 @@
+use crate::logic::subsystem;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 
@@ -42,30 +43,63 @@ pub fn build() -> ui::ScrollView {
     line.set_size(200, 1);
     line.set_margin(16, 0, 16, 0);
     body.add(&line);
-    for available in [true, false] {
-        if !tools.iter().any(|tool| tool.available == available) {
-            continue;
-        }
-        let header = ui::Label::new(if available {
-            t("Installed")
-        } else {
-            t("Not installed")
-        });
+    let mut groups = alloc::vec![
+        (
+            "anyOS",
+            tools
+                .iter()
+                .map(|tool| (tool.name, tool.description, tool.available))
+                .collect::<alloc::vec::Vec<_>>()
+        ),
+        ("Linux  ·  LXE", alloc::vec![]),
+        (
+            "Windows  ·  WXE",
+            alloc::vec![(
+                "C#  ·  .NET SDK",
+                "Install the .NET SDK in WXE, including dotnet.dll.",
+                subsystem::sdk()
+            )]
+        ),
+    ];
+    for (name, binary) in [
+        ("GCC", "gcc"),
+        ("G++", "g++"),
+        ("Make", "make"),
+        ("CMake", "cmake"),
+        ("Rust", "rustc"),
+        ("Cargo", "cargo"),
+        ("Node.js", "node"),
+        ("npm", "npm"),
+    ] {
+        groups[1].1.push((name, binary, subsystem::linux(binary)));
+    }
+    groups[1].1.insert(
+        2,
+        (
+            "C headers & runtime",
+            "Install libc6-dev or build-essential in LXE.",
+            subsystem::libc_dev(),
+        ),
+    );
+    for (source, mut entries) in groups {
+        entries.sort_by_key(|e| !e.2);
+        let header = ui::Label::new(source);
         header.set_dock(ui::DOCK_TOP);
         header.set_size(200, 24);
         header.set_margin(16, 14, 6, 6);
-        header.set_font_size(12);
+        header.set_font_size(13);
+        header.set_font(1);
         header.set_text_color(tc.text_secondary);
         body.add(&header);
-        for tool in tools.iter().filter(|tool| tool.available == available) {
+        for (name, description, available) in entries {
             let row = ui::View::new();
             row.set_dock(ui::DOCK_TOP);
-            row.set_size(240, 29);
-            row.set_tooltip(tool.description);
+            row.set_size(240, 26);
+            row.set_tooltip(description);
             body.add(&row);
             let (glyph, color) = if available {
                 ("circle-check", tc.success)
-            } else if ["crust", "ccargo", "anyrc"].contains(&tool.name) {
+            } else if ["crust", "ccargo", "anyrc"].contains(&name) {
                 ("alert-circle", tc.warning)
             } else {
                 ("circle-dashed", tc.text_secondary)
@@ -76,7 +110,7 @@ pub fn build() -> ui::ScrollView {
                 mark.set_margin(16, 6, 9, 7);
                 row.add(&mark);
             }
-            let label = ui::Label::new(tool.name);
+            let label = ui::Label::new(name);
             label.set_dock(ui::DOCK_FILL);
             label.set_margin(0, 4, 10, 5);
             label.set_font_size(13);
