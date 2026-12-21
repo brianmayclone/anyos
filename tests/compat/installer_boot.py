@@ -44,7 +44,9 @@ def boot(iso, out, firmware, raw, keys, expected):
     media = ["-cdrom", str(iso)]
     if raw:
         media = ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={iso}",
-                 "-device", "qemu-xhci", "-device", "usb-storage,drive=stick,bootindex=1"]
+                 "-device", "qemu-xhci", "-device", "usb-storage,id=bootstick,drive=stick,bootindex=1"]
+    if expected == "late":
+        media.extend(["-drive", f"if=none,id=late,format=raw,snapshot=on,file={iso}"])
     if expected in ("nops2", "absent"):
         media.extend(["-device", "usb-kbd", "-device", "usb-mouse"])
     if expected == "absent":
@@ -59,6 +61,7 @@ def boot(iso, out, firmware, raw, keys, expected):
         try:
             deadline = time.monotonic() + 50
             sent = False
+            removed = reattached = False
             while time.monotonic() < deadline:
                 if vm.poll() is not None:
                     raise RuntimeError(f"VM terminated during {out.name}")
@@ -73,6 +76,15 @@ def boot(iso, out, firmware, raw, keys, expected):
                         monitor.sendall(f"sendkey {key}\n".encode())
                         time.sleep(0.32)
                     sent = True
+                if expected == "late" and sent:
+                    # Firmware has loaded the kernel. Delay the return of the
+                    # same media until after the first native installer scan.
+                    if not removed and b"Boot params:" in data:
+                        monitor.sendall(b"device_del bootstick\n")
+                        removed = True
+                    if removed and not reattached and b"Waiting for installer USB disk" in data:
+                        monitor.sendall(b"device_add usb-storage,drive=late\n")
+                        reattached = True
                 # A successful spawn alone misses faults on the first con_write.
                 if sent and (b"spawn: '/System/bin/neofetch'" in data if expected == "text"
                              else b"installer: ui ready" in data):
@@ -84,6 +96,8 @@ def boot(iso, out, firmware, raw, keys, expected):
             data = serial.read_bytes()
             match = re.search(rb'Boot params: "([^"]+)"', data)
             assert match, serial
+            if expected == "late":
+                assert reattached and re.search(rb"Installer found after [1-9]\d* USB rescans", data), serial
             flags = match[1].split()
             assert b"setup" in flags and (b"iso_disk" if raw else b"iso_cd") in flags
             assert not raw or re.search(rb'\besp=\d+\b', match[1])
@@ -128,6 +142,7 @@ if __name__ == "__main__":
         ("optical", False, [], "default"),
         ("menu", False, ["esc", "down", "ret"], "verbose"),
         ("usb-verbose", True, ["v"], "verbose"),
+        ("usb-late", True, ["v"], "late"),
         ("usb-text", True, ["n"], "text"),
     ]:
         boot(args.iso.resolve(), args.output.resolve() / name, args.firmware.resolve(),

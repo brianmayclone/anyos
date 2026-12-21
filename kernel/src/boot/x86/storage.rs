@@ -36,6 +36,13 @@ pub(super) fn init_storage_and_userspace(
     fs::blockcache::init();
     serial_println!("  Block cache initialized (8 MiB, 16384 sectors)");
     fs::vfs::init();
+    // Discover before mounting devfs: late USB devices must not be auto-mounted
+    // as removable volumes while we are still identifying the installer.
+    let installer = raw_iso.then(|| {
+        crate::drivers::rsod::stage(&"USB installer discovery");
+        find_raw_installer(esp)
+    });
+
     // Installer boot must never initialize the destination filesystem.
     if !setup {
         let disk = fs::vfs::root_blockdev_id()
@@ -49,10 +56,11 @@ pub(super) fn init_storage_and_userspace(
     }
     fs::vfs::mount_devfs();
     drivers::storage::async_io::init();
-    if raw_iso {
+    if let Some(source) = installer {
         SETUP_MODE.store(true, Ordering::Relaxed);
         crate::drivers::rsod::stage(&"USB installer filesystem");
-        mount_raw_installer(esp);
+        fs::vfs::mount_installer_disk(&source).expect("Failed to mount raw installer filesystem");
+        serial_println!("  Raw ISO installer mounted from disk {} (device {})", source.disk_id, source.id);
     } else {
         crate::drivers::rsod::stage(&"Optical filesystem");
         maybe_mount_cdrom_root();
@@ -385,36 +393,80 @@ fn try_mount_corefs_partitions() {
 
 /// Select the raw installer by its MBR signature, ISO identifier and, when
 /// supplied by UEFI, the exact ESP offset of the booted medium.
-fn mount_raw_installer(esp: Option<u64>) {
-    use drivers::storage::blockdev;
-    let mut candidates = blockdev::list_devices().into_iter().filter(|dev| {
-        if dev.partition.is_some()
-            || dev.size_sectors == 0
-            || Some(dev.disk_id) == drivers::usb::storage::first_cdrom_disk_id()
-        {
-            return false;
+fn find_raw_installer(esp: Option<u64>) -> drivers::storage::blockdev::BlockDevice {
+    use crate::arch::x86::pit::{delay_ms, get_ticks, TICK_HZ};
+    use drivers::storage::blockdev::{self, Transport};
+
+    let start = get_ticks();
+    for attempt in 0..=50 {
+        if attempt != 0 {
+            // usb_poll is spawned only after mounting root. A newly connected
+            // xHCI port needs separate discovery and debounce passes.
+            delay_ms(200);
+            drivers::usb::poll_all_controllers();
+            drivers::usb::hub::poll_all(true);
         }
-        let mut mbr = [0u8; 512];
-        if !dev.read_sector(0, &mut mbr)
-            || &mbr[440..444] != b"ANYO"
-            || mbr[450] != 0xef
-            || &mbr[510..512] != b"\x55\xaa"
-        {
-            return false;
+        let mut source = None;
+        let mut usb_disks = 0;
+        let mut reason = "No USB disk detected";
+        for dev in blockdev::list_devices() {
+            if dev.partition.is_some() || dev.size_sectors == 0
+                || Some(dev.disk_id) == drivers::usb::storage::first_cdrom_disk_id()
+            {
+                continue;
+            }
+            let usb = dev.transport == Transport::Usb;
+            if usb {
+                usb_disks += 1;
+            } else if attempt != 0 {
+                // Don't keep probing unrelated internal disks.
+                continue;
+            }
+            let mut mbr = [0u8; 512];
+            let mut pvd = [0u8; 2048];
+            let failure = if !dev.read_sector(0, &mut mbr) {
+                "Cannot read sector 0"
+            } else if &mbr[440..444] != b"ANYO" || mbr[450] != 0xef
+                || &mbr[510..512] != b"\x55\xaa"
+            {
+                "Missing anyOS disk signature"
+            } else if esp.is_some_and(|expected| {
+                u64::from(u32::from_le_bytes(mbr[454..458].try_into().unwrap())) != expected
+            }) {
+                "EFI partition offset mismatch"
+            } else if !dev.read_sectors(64, 4, &mut pvd) {
+                "Cannot read ISO descriptor"
+            } else if &pvd[..7] != b"\x01CD001\x01"
+                || !core::str::from_utf8(&pvd[40..72]).is_ok_and(|s| s.trim() == "ANYOS_LIVE")
+            {
+                "Invalid installer ISO descriptor"
+            } else {
+                assert!(source.is_none(), "Multiple matching raw installer media");
+                source = Some(dev);
+                continue;
+            };
+            if usb {
+                reason = failure;
+                if attempt == 0 || attempt % 10 == 0 {
+                    serial_println!("  Installer USB disk {}: {}", dev.disk_id, failure);
+                }
+            }
         }
-        let esp_start = u32::from_le_bytes(mbr[454..458].try_into().unwrap()) as u64;
-        if esp.is_some_and(|expected| esp_start != expected) {
-            return false;
+        if let Some(disk) = source {
+            serial_println!("  Installer found after {} USB rescans", attempt);
+            return disk;
         }
-        let mut pvd = [0u8; 2048];
-        dev.read_sectors(64, 4, &mut pvd)
-            && &pvd[..7] == b"\x01CD001\x01"
-            && core::str::from_utf8(&pvd[40..72]).is_ok_and(|s| s.trim() == "ANYOS_LIVE")
-    });
-    let source = candidates.next().expect("Raw installer medium unavailable");
-    assert!(candidates.next().is_none(), "Multiple matching raw installer media");
-    fs::vfs::mount_installer_disk(&source).expect("Failed to mount raw installer filesystem");
-    serial_println!("  Raw ISO installer mounted from disk {} (device {})", source.disk_id, source.id);
+        if attempt == 0 {
+            serial_println!("  Waiting for installer USB disk (up to 10 seconds)");
+        }
+        if attempt == 50 || get_ticks().wrapping_sub(start) >= 10 * TICK_HZ {
+            let devices = drivers::usb::devices();
+            let storage = devices.iter().filter(|d| d.interfaces.iter().any(|i| i.class == 8)).count();
+            panic!("Installer missing: {}. USB devices={}, storage={}, disks={}. Try another USB port.",
+                reason, devices.len(), storage, usb_disks);
+        }
+    }
+    unreachable!()
 }
 
 fn maybe_mount_cdrom_root() {

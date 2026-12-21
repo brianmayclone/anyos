@@ -1425,6 +1425,22 @@ pub fn init_controller(pci: &PciDevice) -> bool {
         return false;
     }
     crate::serial_verbose_println!("  xHCI: controller running");
+    // After firmware handoff, switchable ports may still be unpowered.
+    // CCS can stay clear indefinitely in that state. Never echo PED or
+    // write-one-to-clear change bits when enabling port power.
+    if hccparams1 & (1 << 3) != 0 {
+        let mut powered = false;
+        for port in 0..n_ports {
+            let off = portsc_off(port);
+            if rd32(op_base, off) & PORTSC_PP == 0 {
+                wr32(op_base, off, PORTSC_PP);
+                powered = true;
+            }
+        }
+        if powered {
+            delay_ms(100);
+        }
+    }
     ctrl.bar = phys_base;
     ctrl.bdf = [pci.bus, pci.device, pci.function];
     ctrl.port_base = port_base as u8;
