@@ -398,8 +398,6 @@ fn geforce_pci_boot_and_register_geometry_must_agree() {
     let count = (0..=u16::MAX).filter_map(geforce::family).count();
     assert_eq!(count, 200);
     for (device, chip, reg, raw, mib) in [
-        (0x139a, 0x117, 0, 0, None),
-        (0x13c0, 0x124, 0, 0, None),
         (0x1b06, 0x132, 0x100ce0, 11 << 4 | 10, Some(11264)),
         (0x1c20, 0x136, 0x100ce0, 6 << 4 | 10, Some(6144)),
         (0x1f92, 0x167, 0x100ce0, 4 << 4 | 10, Some(4096)),
@@ -422,7 +420,7 @@ fn geforce_pci_boot_and_register_geometry_must_agree() {
             Some(raw)
         })
         .unwrap();
-        assert_eq!(size_reads, if reg == 0 { 0 } else { 2 });
+        assert_eq!(size_reads, 2);
         assert_eq!(bytes, mib.map(|m: u64| m << 20));
         assert!(!part.allows_page(0x1000));
         assert!(geforce::inspect(device, |addr| {
@@ -475,4 +473,80 @@ fn geforce_ignores_stale_boot_and_unreliable_memory_samples() {
         Some(if reg == 0 { 0x132000a1 } else { 0xbadf008a })
     });
     assert_eq!(bad_pfb.unwrap().1, None);
+}
+
+#[test]
+fn maxwell_counts_only_active_memory_controllers() {
+    for (device, chip, total) in [
+        (0x139a, 0x117, 1536u64),
+        (0x13c0, 0x124, 2560),
+        (0x17c8, 0x120, 2560),
+    ] {
+        let mut used = Vec::new();
+        let card = geforce::family(device).unwrap();
+        let (_, size) = geforce::inspect(device, |addr| {
+            assert!(card.allows_page(addr & !4095));
+            assert!(nvidia_inventory_page(&[0xe0000000; 6], addr & !4095).is_some());
+            Some(match addr {
+                0 => chip << 20 | 0xa1,
+                0x22438 => {
+                    if chip == 0x117 {
+                        2
+                    } else {
+                        4
+                    }
+                }
+                0x2243c if chip == 0x117 => 4,
+                0x22458 if chip != 0x117 => 2,
+                0x21d38 if chip != 0x117 => 1 << 2,
+                0x21c14 => 1 << 1,
+                x => {
+                    used.push(x);
+                    512
+                }
+            })
+        })
+        .unwrap();
+        used.dedup();
+        assert_eq!(size, Some(total << 20));
+        let mut expected = vec![0x11020c, 0x11220c, 0x11320c];
+        if chip != 0x117 {
+            expected.extend([0x11620c, 0x11720c]);
+        }
+        assert_eq!(used, expected);
+    }
+    for (bad, raw) in [
+        (0x22438, 0),
+        (0x22438, 7),
+        (0x22458, 3),
+        (0x11020c, 0xbadf0000),
+        (0x11020c, 0),
+        (0x21c14, 0xff),
+        (0x21d38, 0xff),
+        (0x11120c, 65536),
+    ] {
+        let (_, size) = geforce::inspect(0x1401, |reg| {
+            Some(if reg == bad {
+                raw
+            } else {
+                match reg {
+                    0 => 0x126000a1,
+                    0x22438 | 0x22458 => 2,
+                    0x21c14 | 0x21d38 => 0,
+                    _ => 512,
+                }
+            })
+        })
+        .unwrap();
+        assert!(size.is_none());
+    }
+    assert!(geforce::inspect(0x139b, |reg| Some(match reg {
+        0 => 0x117000a1,
+        0x22438 => 2,
+        0x2243c => 3,
+        _ => panic!(),
+    }))
+    .unwrap()
+    .1
+    .is_none());
 }

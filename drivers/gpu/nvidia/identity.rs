@@ -84,7 +84,49 @@ impl Chip {
     }
 
     pub fn allows_page(self, offset: usize) -> bool {
-        offset == 0 || self.size_register().map(|reg| reg & !4095) == Some(offset)
+        offset == 0
+            || match self.memory {
+                Framebuffer::Maxwell => {
+                    matches!(offset, 0x21000 | 0x22000)
+                        || (offset % 4096 == 0 && (0x110000..0x11c000).contains(&offset))
+                }
+                _ => self.size_register().map(|reg| reg & !4095) == Some(offset),
+            }
+    }
+
+    /// Maxwell stores capacity per FBPA. GM107 exposes the total
+    /// controller count. GM2xx exposes a count per memory partition
+    /// plus an independent mask for whole partitions fused off.
+    fn maxwell_bytes(self, read: &mut impl FnMut(usize) -> Option<u32>) -> Option<u64> {
+        let partitions = read(0x22438)?;
+        if !(1..=6).contains(&partitions) {
+            return None;
+        }
+        let (controllers, disabled) = if self.boot_id == 0x117 {
+            let count = read(0x2243c)?;
+            if count % partitions != 0 {
+                return None;
+            }
+            (count / partitions, 0)
+        } else {
+            (read(0x22458)?, read(0x21d38)?)
+        };
+        if !(1..=2).contains(&controllers) {
+            return None;
+        }
+        let masked = read(0x21c14)?;
+        let mut total = 0u64;
+        for index in 0..partitions * controllers {
+            if disabled & (1 << (index / controllers)) != 0 || masked & (1 << index) != 0 {
+                continue;
+            }
+            let mib = read(0x11020c + index as usize * 4096)?;
+            if !(1..=65536).contains(&mib) {
+                return None;
+            }
+            total += u64::from(mib);
+        }
+        (256..=65536).contains(&total).then_some(total << 20)
     }
 
     fn decode(self, value: u32) -> Option<u64> {
@@ -116,16 +158,18 @@ pub fn inspect(
     let chip = family(device)?;
     let mut sample = |reg| {
         let word = read(reg)?;
-        (word != 0 && word != u32::MAX && word >> 16 != 0xbadf && word == read(reg)?)
-            .then_some(word)
+        (word != u32::MAX && word >> 16 != 0xbadf && word == read(reg)?).then_some(word)
     };
     let boot = sample(0)?;
     if (boot >> 20) & 0x1ff != chip.boot_id {
         return None;
     }
-    let size = chip
-        .size_register()
-        .and_then(&mut sample)
-        .and_then(|v| chip.decode(v));
+    let size = if chip.memory == Framebuffer::Maxwell {
+        chip.maxwell_bytes(&mut sample)
+    } else {
+        chip.size_register()
+            .and_then(&mut sample)
+            .and_then(|v| chip.decode(v))
+    };
     (sample(0)? == boot).then_some((chip, size))
 }

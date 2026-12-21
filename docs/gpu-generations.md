@@ -90,7 +90,7 @@ same retail series cannot inherit the desktop firmware path.
 
 | Generation | PCI recognition, vendor 10de | Display | Accelerated 2D | Native 3D | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Maxwell, GTX 900 / 900M | GM107/200/204/206 | Firmware | Open | Open | BOOT0 model |
+| Maxwell, GTX 900 / 900M | GM107/200/204/206 | Firmware | Open | Open | Fused memory partition model |
 | Pascal, GTX 10 | GP102/104/106/107 | Firmware | Open | Open | Encoded VRAM model |
 | Turing, GTX 16 / RTX 20 | TU102/104/106/116/117 | Firmware | Open | Open | Encoded VRAM model |
 | Ampere, RTX 30 | GA102/103/104/106/107 | Firmware | Open | Open | MiB register model |
@@ -109,7 +109,12 @@ The [Pascal and Turing memory controller](https://codebrowser.dev/linux/linux/dr
 encodes a magnitude, scale and optional one-sixteenth reduction.
 [Ampere and Ada](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ga102.c.html)
 and [Blackwell](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/gb202.c.html)
-use a capacity in MiB. Maxwell capacity is pending. Unknown, unstable or
+use a capacity in MiB. Maxwell reads the active memory controllers.
+[GM107](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf108.c.html)
+exposes their total count. [GM2xx](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgm200.c.html)
+reports a count per partition. The driver excludes fused-off groups
+before [summing the remaining controllers](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/subdev/fb/ramgf100.c.html).
+Unknown, unstable or
 unreadable values stay unavailable. These are host register-model tests.
 They do not demonstrate anyOS running on a physical GeForce.
 
