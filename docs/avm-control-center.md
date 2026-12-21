@@ -117,6 +117,19 @@ uses 42 fewer while preserving its 822 × 451 guest viewport.
   virtual machine** while a guest is running. This stops the worker and
   can interrupt disk writes. Escape dismisses the menu.
 
+### Copy files into a running guest
+
+Drop up to ten regular files onto the guest display while the virtual DVD
+drive is free. AVM presents a temporary read-only disc. The disc, including
+its directory data, must fit in 128 MiB. Choose distinct disc filenames.
+Open the DVD inside the guest and copy the files to a writable folder.
+Eject the disc before sending another batch.
+
+The Alpine test read back a 1,760,016-byte document with the same SHA-256
+digest and refused a second disc while the first was mounted. This is
+one-way import. Dropping onto a guest folder does not select that folder
+as the destination.
+
 ### Media checks and concurrent access
 
 The manager checks configured media before starting a VM. If another
@@ -155,7 +168,7 @@ Ubuntu download twice and verifies cleanup after both cancellations.
 | Installer | Downloaded bytes | Observed boot stage |
 | --- | ---: | --- |
 | Ubuntu Desktop 26.04.1 LTS | 6,482,409,472 | [GNOME live session](avm/ubuntu-desktop.png) with two vCPUs and a 32 GiB sparse disk |
-| Windows Server 2022 Evaluation | 5,091,317,760 | [German Setup language selection](avm/windows-setup.png) with one vCPU and a 64 GiB sparse disk |
+| Windows Server 2022 Evaluation | 5,091,317,760 | [Desktop after ejecting the installer](#windows-server-from-virtual-disk) with one vCPU and a 64 GiB sparse disk |
 
 Both transfers used the native worker and resumed in the anyOS terminal
 after interruption. Each finished file was read back from its own exFAT
@@ -177,8 +190,25 @@ the guest kernel or failed to find the live medium. The register and
 DVD interrupt fixes have separate tests. The cause of all boot failures
 has yet to be established.
 
-A separate Windows test used the keyboard to select Standard
-Evaluation with Desktop Experience and stopped at the license screen.
+### Windows Server from virtual disk
+
+The German Windows Server 2022 Standard Evaluation with Desktop Experience
+(build 10.0.20348.587) completed setup in AVM on a nested AMD-V system.
+The test used one vCPU, 2 GiB of RAM and a 64 GiB virtual disk.
+
+1. Choose **Standard Evaluation with Desktop Experience** for a graphical
+   desktop. Select the empty virtual disk and let Windows complete its
+   automatic restarts. If prompted to boot from DVD again, let the prompt expire.
+2. Finish the Administrator setup. Open AVM's keyboard menu and send
+   **Ctrl + Alt + Del** to sign in.
+3. Shut down from Windows. In AVM, choose **Eject ISO and start from disk**.
+   Sign in again to verify that the installation persists.
+4. Use the guest keyboard menu for **Ctrl + Shift + Esc** (Task Manager)
+   or **Super + R** (Run). Both shortcuts reached Windows in the disk-only test.
+
+See the [guest app results](avm/everyday-apps.md) for individual tasks.
+These checks cover an installed Windows guest. Applications launched
+directly from Finder through WXE have [separate results](wxe/everyday-apps.md).
 
 ![Ubuntu Desktop language selection inside AVM](avm/ubuntu-setup.png)
 
@@ -187,8 +217,8 @@ instructions, wrote memory, performed port I/O and halted. The test installer
 then wrote an MBR and data to both sparse disks. Booting from disk read the
 test data back, including a location beyond 2 GiB. The direct Linux path used
 an Ubuntu x86-64 kernel with a small test initramfs and started two CPUs.
-Full desktop installations, general USB passthrough and Intel hardware
-remain unverified. Keep a backup of virtual disks before experimenting.
+A full Ubuntu desktop installation, general USB passthrough and Intel
+hardware remain unverified in this test series. Keep a backup of virtual disks before experimenting.
 
 To reproduce the boot test, run `bash tests/compat/avm/fixtures.sh STAGE /path/to/vmlinuz`
 with a new staging directory. Add that directory to the root of a disposable

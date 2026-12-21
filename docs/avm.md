@@ -69,7 +69,13 @@ Use a raw disk image or a dynamically growing AVMDISK1 image created by the
 graphical front end. Keep the two disks distinct and never share a writable
 image between running machines. The guest can repartition an entire image.
 
-The ATA controller supports single-sector PIO and READ/WRITE MULTIPLE.
+PIIX3 offers bus-master DMA for LBA28 hard disks. The guest supplies
+a physical region descriptor table for each transfer. The controller checks
+the descriptors before writing. The ATAPI DVD continues to use PIO.
+An Alpine guest reported multiword DMA mode 2. A 16 MiB file retained its
+SHA-256 digest after cache eviction and after a reboot.
+
+The ATA controller also supports single-sector PIO and READ/WRITE MULTIPLE.
 Each drive accepts a block size of up to 16 sectors. In the 128 KiB
 controller test this reduces data interrupts from 256 to 16. The test
 counts interrupts only. Guest flush requests synchronize the backing
@@ -153,14 +159,13 @@ both a message from PID 1 and confirmation that two processors started.
 
 ## Validation scope
 
-The nested AMD-V run booted an Ubuntu 7.0.0-48-generic kernel into the
-test initramfs and reached the German Microsoft Windows Server evaluation
-installer. PS/2 keyboard input navigated the Windows Server 2022 Standard
-Evaluation desktop edition to the license dialog. Some Windows boots
-produced a system thread exception before the first dialog. Four further
-runs with a higher-resolution ACPI clock reached Setup. The fixture
-proves disk writes, reset and independent disk boot. A full desktop OS installation and stable
-long-running Windows workloads need additional validation.
+Nested AMD-V tests reached a Linux initramfs, the Ubuntu live desktop
+and an installed [Windows Server 2022 desktop](avm-control-center.md#windows-server-from-virtual-disk).
+The first Windows installation stopped during restart with bug check
+0x109. A fresh installation after the PIIX3 and local APIC changes
+completed setup, shut down and booted from the disk without the ISO.
+The rerun did not isolate the cause of the earlier crash. Long-running
+workloads and Intel hosts still need validation.
 
 A single userspace scheduler rotates between hardware vCPUs. The guest can
 run multiple processors, but they share one execution thread. The foreground
