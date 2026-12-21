@@ -23,7 +23,7 @@ pub const SYS_GPU_3D_RESOURCE_CREATE_EXT: u32 = 521;
 pub fn virgl_texel_bytes(target: u32, format: u32) -> Option<u32> {
     if target == 0 { return Some(1); }
     match format {
-        1..=4 | 20 | 68 | 98..=104 | 121 | 134 => Some(4),
+        1..=4 | 17..=22 | 68 | 98..=104 | 121 | 134 => Some(4),
         5..=7 | 12 | 96 | 170 | 171 | 263 => Some(2),
         9..=11 | 95 => Some(1),
         28..=31 => Some((format - 27) * 4),
@@ -148,6 +148,11 @@ mod tests {
         assert_eq!(virgl_texel_bytes(0, 64), Some(1));
         for (format, bytes) in [(64, 1), (65, 2), (67, 4), (94, 8), (31, 16)] {
             assert_eq!(virgl_texel_bytes(2, format), Some(bytes));
+        }
+        // Z32_UNORM, Z32_FLOAT, Z24_S8/S8_Z24 and Z24X8/X8Z24.
+        for format in 17..=22 {
+            assert_eq!(virgl_texel_bytes(2, format), Some(4));
+            assert_eq!(virgl_texel_bytes(0, format), Some(1));
         }
         assert_eq!(virgl_texel_bytes(2, u32::MAX), None);
     }

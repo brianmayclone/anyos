@@ -220,6 +220,16 @@ void mainCRTStartup(void) {
     get_image(0x8517, 1, 0x1908, 0x1401, &actual);
     if (actual != 0xff0000ff) ExitProcess(38);
     drop(1, &texture);
+    // Floating point depth textures are used during viewport setup.
+    gen(1, &texture);
+    bind(0x0de1, texture); // GL_TEXTURE_2D
+    const float depths[] = {0.0f, 0.25f, 0.5f, 1.0f};
+    float result[4] = {0};
+    image(0x0de1, 0, 0x8cac, 2, 2, 0, 0x1902, 0x1406, depths); // GL_DEPTH_COMPONENT32F
+    get_image(0x0de1, 0, 0x1902, 0x1406, result);
+    for (U i = 0; i < 4; ++i)
+        if (result[i] != depths[i]) ExitProcess(50);
+    drop(1, &texture);
     // Offscreen contexts often belong to a hidden system window.
     H hidden = CreateWindowExW(0, (H)L"STATIC", L"Offscreen", 0x06cf0000,
                                0, 0, 128, 128, 0, 0, module, 0);
