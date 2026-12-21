@@ -7,6 +7,9 @@ typedef struct { P base, allocation; U initial; P size; U state, protection, kin
 #define API __declspec(dllimport) __stdcall
 API P VirtualQuery(const void *, Info *, P);
 API P CreateThread(void *, P, U (__stdcall *)(void *), void *, U, U *);
+API U ResumeThread(P);
+API void SetLastError(U);
+API U GetLastError(void);
 API U WaitForSingleObject(P, U);
 API int GetExitCodeThread(P, U *);
 API int CloseHandle(P);
@@ -34,6 +37,9 @@ static U __stdcall inspect(void *parent) {
     __asm__ volatile ("movq %%gs:16, %0; movq %%gs:8, %1" : "=r"(low), "=r"(top));
 #endif
     if (!low || low >= (P)&info || top <= (P)&info) return 1;
+    // The requested 0x30001 reservation rounds up to 64 KiB granularity.
+    // Dropping the reservation flag would instead allocate a 1 MiB stack.
+    if (parent && top - low != 0x40000) return 9;
     if (VirtualQuery(&info, &info, sizeof info) != sizeof info ||
         info.base != ((P)&info & ~(P)4095) || info.allocation != low ||
         info.size != top - info.base || info.initial != 4 ||
@@ -60,13 +66,31 @@ static U __stdcall inspect(void *parent) {
 void mainCRTStartup(void) {
     U status = inspect(0);
     if (status) ExitProcess(status);
+    const U sentinel = 0x12345678;
+    U tid = sentinel;
+    SetLastError(4242);
+    if (CreateThread(0, 0, inspect, 0, 1, &tid) ||
+        GetLastError() != 87 || tid != sentinel)
+        ExitProcess(13);
+    SetLastError(4242);
+    if (CreateThread(0, 0, 0, 0, 0, &tid) ||
+        GetLastError() != 87 || tid != sentinel)
+        ExitProcess(14);
+    // WXE currently limits the eagerly mapped worker stack to 32 MiB.
+    SetLastError(4242);
+    if (CreateThread(0, (32u << 20) + 1, inspect, 0, 0x10000, &tid) ||
+        GetLastError() != 8 || tid != sentinel)
+        ExitProcess(15);
 #ifdef _M_X64
     index = TlsAlloc();
     if (index >= 64 || direct_value() || !TlsSetValue(index, &status) ||
         direct_value() != &status || TlsGetValue(index) != &status) ExitProcess(11);
 #endif
-    P thread = CreateThread(0, 0x40000, inspect, &status, 0x10000, 0);
-    if (!thread || WaitForSingleObject(thread, 10000) || !GetExitCodeThread(thread, &status) ||
+    tid = 0;
+    P thread = CreateThread(0, 0x30001, inspect, &status, 0x10004, &tid);
+    if (!thread || !tid || WaitForSingleObject(thread, 0) != 258 || ResumeThread(thread) != 1)
+        ExitProcess(16);
+    if (WaitForSingleObject(thread, 10000) || !GetExitCodeThread(thread, &status) ||
         !CloseHandle(thread)) ExitProcess(10);
 #ifdef _M_X64
     if (!status && (direct_value() || TlsAlloc() != index || direct_value() ||
