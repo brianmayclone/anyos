@@ -196,6 +196,12 @@ pub fn detect(_: &DiskEntry, _: &[DiskEntry]) -> Option<Installed> {
     None
 }
 
+pub fn payload_bytes() -> Option<u64> {
+    let bytes = release().ok()?;
+    let plan = manifest::parse(&bytes).ok()?;
+    Some(plan.files.iter().map(|f| u64::from(f.size)).sum())
+}
+
 fn release() -> Result<Vec<u8>> {
     let len = stat(PLAN)?
         .filter(|s| s[0] == 0 && (1..=3 * 1024 * 1024).contains(&s[1]))
@@ -282,8 +288,13 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
         targets.len(),
         plan.tag
     ));
-    for (i, (file, target, boot)) in targets.iter().enumerate() {
-        progress(5 + (i * 32 / targets.len()) as u32);
+    // Give each metadata lookup a small cost, even for empty files.
+    let weight = |size: u32| u64::from(size) + 8192;
+    let check_total: u64 = targets.iter().map(|(f, _, _)| weight(f.size)).sum();
+    let mut checked = 0u64;
+    for (file, target, boot) in &targets {
+        progress(5 + (checked * 32 / check_total) as u32);
+        checked += weight(file.size);
         if !boot {
             parents(target, false, ROOT.len())?
         }
@@ -337,8 +348,11 @@ fn update(installed: &Installed, progress: fn(u32), phase: fn(&str), log: fn(&st
             return Err("Not enough free space for this update.");
         }
         phase("Staging and verifying the update");
-        for (i, c) in changes.iter().enumerate() {
-            progress(38 + (i * 52 / changes.len()) as u32);
+        let stage_total: u64 = changes.iter().map(|c| weight(c.file.size)).sum();
+        let mut staged = 0u64;
+        for c in &changes {
+            progress(38 + (staged * 52 / stage_total) as u32);
+            staged += weight(c.file.size);
             if c.boot {
                 // Both active files stay in place until the atomic rename.
                 // Keep the old backup when there is room to stage a third

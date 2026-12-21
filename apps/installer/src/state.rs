@@ -10,7 +10,6 @@ use libanyui_client as ui;
 pub const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
 pub static LANGUAGE: AtomicU32 = AtomicU32::new(0);
 
-pub static COPIED_FILES: AtomicU32 = AtomicU32::new(0);
 pub static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static WORKER_DONE: AtomicBool = AtomicBool::new(false);
 pub static WORKER_ERROR: AtomicBool = AtomicBool::new(false);
@@ -156,6 +155,7 @@ pub struct InstallerApp {
     pub disks: Vec<DiskEntry>,
     pub selected_disk: Option<usize>,
     pub page: Page,
+    pub estimate: crate::progress::Estimate,
     pub timer_id: u32,
     pub license_accepted: bool,
     pub log_text: String,

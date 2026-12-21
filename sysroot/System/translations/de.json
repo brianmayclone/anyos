@@ -1,4 +1,12 @@
 {
+  "Estimating time remaining…": "Restzeit wird geschätzt…",
+  "About {} min remaining": "Noch etwa {} Min.",
+  "About {} sec remaining": "Noch etwa {} Sek.",
+  "Installation options": "Installationsoptionen",
+  "An existing anyOS installation was found.": "Eine bestehende anyOS-Installation wurde gefunden.",
+  "Keep accounts, files and settings.": "Konten, Dateien und Einstellungen behalten.",
+  "New installation": "Neuinstallation",
+  "Choose a destination for a fresh system.": "Ziel für eine Neuinstallation auswählen.",
   "Video editing and effects. Import video, edit the timeline and render MP4 with H.264 video and AAC audio.": "Videoschnitt und Effekte. Videos importieren, auf der Zeitleiste bearbeiten und als MP4 mit H.264-Video und AAC-Ton exportieren.",
   "Circuit and PCB design. Create projects, edit and save PCB layouts, and inspect boards in 3D.": "Schaltpläne und Platinenlayout. Projekte erstellen, Platinen bearbeiten und speichern sowie in 3D prüfen.",
   "SQLite database editor. Create databases, run SQL queries and import CSV files.": "SQLite-Datenbankeditor. Datenbanken erstellen, SQL-Abfragen ausführen und CSV-Dateien importieren.",

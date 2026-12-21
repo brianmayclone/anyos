@@ -2,6 +2,7 @@
 #![no_main]
 
 mod helpers;
+mod progress;
 mod script;
 mod state;
 mod target;
@@ -67,7 +68,7 @@ impl InstallerApp {
         self.directory
             .set_text(t("Set up Active Directory or LDAP after first sign-in"));
         self.advanced.set_text(t("Advanced…"));
-        self.show_log.set_text(t("View log"));
+        self.show_log.set_text(t("Details"));
         self.prev.set_text(t("Previous"));
         self.more.set_text(t("Next"));
         self.back.set_text(t("Back"));
@@ -432,16 +433,12 @@ impl InstallerApp {
             },
             Ordering::Release,
         );
-        self.install_detail.set_text(&format!(
-            "{}  ·  {}  ·  {}",
-            d.name(),
-            d.size(),
-            t("Keep this computer on.")
-        ));
-        if d.existing.is_some() {
-            self.install_title.set_text(t("Upgrading anyOS"));
-        }
         self.show(Page::Install);
+        self.install_icon.set_visible(false);
+        self.install_detail.set_visible(false);
+        self.phase_label.set_visible(false);
+        self.install_title.set_text("0%");
+        self.status_label.set_text(t("Estimating time remaining…"));
         unsafe {
             REVIEWED_TARGET = Some(d);
             PHASE_LABEL_ID = self.phase_label.id();
@@ -469,24 +466,22 @@ impl InstallerApp {
             }
         }
         let pct = WORKER_PROGRESS.load(Ordering::Acquire);
-        let secs = sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Acquire)) / 1000;
-        self.progress_bar.set_state(pct);
-        let files = COPIED_FILES.load(Ordering::Relaxed);
-        let counts = if files > 0 {
-            format!("  ·  {} {}", files, t("files copied"))
-        } else {
-            String::new()
-        };
-        self.status_label.set_text(&format!(
-            "{}%{}  ·  {}:{:02}",
-            pct,
-            counts,
-            secs / 60,
-            secs % 60
-        ));
         if !done {
+            let elapsed = sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Acquire));
+            let pct = pct.min(99);
+            self.progress_bar.set_state(pct);
+            self.install_title.set_text(&format!("{}%", pct));
+            let text = match self.estimate.remaining(elapsed, pct) {
+                None => String::from(t("Estimating time remaining…")),
+                Some(s) if s >= 60 => t("About {} min remaining").replace("{}", &format!("{}", s.div_ceil(60))),
+                Some(s) => t("About {} sec remaining").replace("{}", &format!("{}", s)),
+            };
+            self.status_label.set_text(&text);
             return;
         }
+        self.install_icon.set_visible(true);
+        self.install_detail.set_visible(true);
+        self.install_title.set_font_size(26);
         ui::kill_timer(self.timer_id);
         let error = WORKER_ERROR.load(Ordering::Acquire);
         let tc = ui::theme::colors();
@@ -548,7 +543,7 @@ fn install_menu(id: u32) {
         id,
         ui::MenuBarBuilder::new()
             .menu("Installation")
-            .item(1, t("View log"), 0)
+            .item(1, t("Details"), 0)
             .separator()
             .item(2, t("Quit"), 0)
             .end_menu()

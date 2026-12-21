@@ -70,13 +70,14 @@ fn log_raw(line: &str) {
 }
 
 fn set_phase(text: &str) {
+    log_raw(text);
     unsafe {
         ui::marshal_set_text(PHASE_LABEL_ID, anyos_std::i18n::t(text));
     }
 }
 
 fn set_progress(pct: u32) {
-    WORKER_PROGRESS.store(pct, Ordering::Release);
+    WORKER_PROGRESS.fetch_max(pct, Ordering::Release);
 }
 
 fn fail(msg: &str) {
@@ -174,10 +175,21 @@ pub fn install_worker() {
     let total_steps = steps.len() as u32;
     log_raw(&format!("Install script: {} steps", total_steps));
 
+    // Release manifests exclude mutable files, so leave a tail for setup and sync.
+    let mut meter = CopyMeter {
+        total: crate::upgrade::payload_bytes().unwrap_or(0),
+        copied: 0,
+    };
+    let last_copy = steps.iter().rposition(|s| matches!(s.action, StepAction::Copy { .. }));
     for (i, step) in steps.iter().enumerate() {
-        let pct = ((i as u32) * 100) / total_steps;
+        let pct = match last_copy {
+            Some(last) if meter.total > 0 && i > last =>
+                92 + ((i - last - 1) * 7 / (steps.len() - last - 1)) as u32,
+            Some(_) if meter.total > 0 => (i as u32 * 2).min(8),
+            _ => ((i as u32) * 100) / total_steps,
+        };
         set_progress(pct);
-        set_phase(&step.label);
+
         set_step_prefix(&step.label);
         log_raw(&format!(
             "--- [{}/{}] {} ---",
@@ -321,13 +333,13 @@ pub fn install_worker() {
                     log(&format!("  Extracted {} entries", count));
                 } else {
                     let src = source.replace("/install/", "/").replace(".tar.gz", "");
-                    if !copy_tree(&src, target) {
+                    if !copy_tree(&src, target, &mut meter) {
                         return;
                     }
                 }
             }
             StepAction::Copy { source, target } => {
-                if !copy_tree(source, target) {
+                if !copy_tree(source, target, &mut meter) {
                     return;
                 }
             }
@@ -665,9 +677,14 @@ fn create_partition_dual(
     Ok((exfat_sectors, corefs_start, corefs_sectors))
 }
 
-fn copy_tree(source: &str, target: &str) -> bool {
+struct CopyMeter {
+    total: u64,
+    copied: u64,
+}
+
+fn copy_tree(source: &str, target: &str, meter: &mut CopyMeter) -> bool {
     fs::mkdir(target);
-    let stats = copy_recursive(source, target, 0);
+    let stats = copy_recursive(source, target, 0, meter);
     log_raw(&format!(
         "{}: {} files, {} directories, {} bytes, {} errors",
         source, stats.files, stats.dirs, stats.bytes, stats.errors
@@ -679,7 +696,7 @@ fn copy_tree(source: &str, target: &str) -> bool {
     true
 }
 
-fn copy_recursive(src: &str, dst: &str, depth: u32) -> CopyStats {
+fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> CopyStats {
     let mut stats = CopyStats::new();
     if depth > 32 {
         log(&format!(
@@ -709,15 +726,15 @@ fn copy_recursive(src: &str, dst: &str, depth: u32) -> CopyStats {
         if entry_type == 1 {
             fs::mkdir(&child_dst);
             stats.dirs += 1;
-            stats.add(copy_recursive(&child_src, &child_dst, depth + 1));
+            stats.add(copy_recursive(&child_src, &child_dst, depth + 1, meter));
         } else if entry_type == 2 {
             log(&format!("  Skipping symlink {}", child_src));
         } else {
-            match copy_file(&child_src, &child_dst) {
+            match copy_file(&child_src, &child_dst, meter) {
                 Ok(bytes) => {
                     stats.files += 1;
                     stats.bytes += bytes;
-                    COPIED_FILES.fetch_add(1, Ordering::Relaxed);
+
                 }
                 Err(()) => {
                     stats.errors += 1;
@@ -729,7 +746,7 @@ fn copy_recursive(src: &str, dst: &str, depth: u32) -> CopyStats {
     stats
 }
 
-fn copy_file(src: &str, dst: &str) -> Result<u64, ()> {
+fn copy_file(src: &str, dst: &str, meter: &mut CopyMeter) -> Result<u64, ()> {
     let src_fd = fs::open(src, 0);
     if src_fd == u32::MAX {
         return Err(());
@@ -760,6 +777,10 @@ fn copy_file(src: &str, dst: &str) -> Result<u64, ()> {
             return Err(());
         }
         total += n as u64;
+        if meter.total != 0 {
+            meter.copied += u64::from(n);
+            set_progress(8 + (meter.copied.min(meter.total) * 83 / meter.total) as u32);
+        }
     }
 
     let synced = fs::fsync(dst_fd as i32);

@@ -568,15 +568,15 @@ pub fn build() -> InstallerApp {
     let install_title = center(
         &mut captions,
         progress,
-        "Installing anyOS",
-        172,
-        26,
+        "",
+        168,
+        36,
         tc.text,
     );
     let install_detail = center(&mut captions, progress, "", 226, 14, tc.text_secondary);
     let progress_bar = ui::ProgressBar::new(0);
-    progress_bar.set_position(INSET, 279);
-    progress_bar.set_size(INNER, 12);
+    progress_bar.set_position(INSET + 32, 230);
+    progress_bar.set_size(INNER - 64, 10);
     progress.add(&progress_bar);
     let phase_label = center(
         &mut captions,
@@ -586,12 +586,12 @@ pub fn build() -> InstallerApp {
         14,
         tc.text,
     );
-    let status_label = center(&mut captions, progress, "", 337, 13, tc.text_secondary);
+    let status_label = center(&mut captions, progress, "", 260, 14, tc.text_secondary);
 
     let footer_y = WIN_H as i32 - 54;
     let back = button("Back", WIN_W as i32 - INSET - 264, footer_y, 96);
     let next = button("Continue", WIN_W as i32 - INSET - 156, footer_y, 156);
-    let show_log = button("View log", SIDE as i32 + INSET, footer_y, 100);
+    let show_log = button("Details", SIDE as i32 + INSET, footer_y, 100);
     let advanced = button("Advanced…", SIDE as i32 + INSET, footer_y, 130);
     win.add(&advanced);
     win.add(&back);
@@ -636,6 +636,7 @@ pub fn build() -> InstallerApp {
         upgrade_mode: false,
         has_upgrades: false,
         page: Page::Welcome,
+        estimate: Default::default(),
         timer_id: 0,
         license_accepted: false,
         log_text: String::new(),
