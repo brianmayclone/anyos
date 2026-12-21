@@ -78,19 +78,25 @@ resource scheduling and rendering.
 
 ## USB Bluetooth
 
-The x86-64 USB stack recognizes the E0:01:01 HCI interface. This transport
-supports one full-speed adapter on UHCI. It runs command OUT and event IN
-in two separate asynchronous queues. The controller must answer Reset
-and Read BD_ADDR before it becomes ready. Initialization never enables
-visibility, pairing or automatic discovery.
+The x86-64 USB stack recognizes a standard E0:01:01 HCI interface
+with one interrupt IN endpoint and a bulk endpoint in each direction.
+UHCI supports full-speed adapters. xHCI supports full and high speed,
+including single-transaction interrupt packets up to 1024 bytes at high
+speed. Only one adapter can be active. A working adapter must answer Reset
+and Read BD_ADDR. The USB inventory shows an initialization failure if the
+controller does not respond. Initialization does not start discovery.
 
-The Bluetooth tray, `/System/btmon`, starts with a new desktop's default
-autostart list. Existing custom lists are preserved. Run
-`devlist --bluetooth` to read the current state without transmitting
-a command. Explicit Search starts classic inquiry. Results include
-device class and name when provided, with an address fallback. The list
-denotes discovery only. EHCI and xHCI interrupt support, BLE, vendor
-firmware loading, ACL transport, pairing and audio profiles remain open.
+Run `devlist --bluetooth` to see the HCI state, USB vendor and product ID,
+host controller and endpoint descriptors. This reads cached metadata
+without starting a scan. If no HCI interface exists, unbound vendor-specific
+interfaces are listed separately to assist diagnosis. They can belong to
+unrelated hardware. Do not select a Bluetooth driver from the laptop model
+alone.
+
+Use Search in the Bluetooth menu to start Classic inquiry. A discovery
+result does not establish a connection. See the [Bluetooth subsystem](../../docs/architecture.md#bluetooth-subsystem)
+for pairing, HID and audio limitations. Vendor firmware loading and BLE
+are outside this test.
 
 ### Reproduce
 
@@ -101,15 +107,21 @@ errors, retries, incomplete events and deadlines across tick wrap.
 ```sh
 rustc --edition 2021 -O --test tests/network/bluetooth.rs -o build/bluetooth
 build/bluetooth
+rustc --edition 2021 -O --test tests/network/bluetooth_endpoints.rs -o build/bt-endpoints
+build/bt-endpoints
+python3 tests/network/bluetooth_usb.py --xhci --query
+python3 tests/network/bluetooth_usb.py --high-speed --query
 rustc --edition 2021 -O --test tests/graphics/render_alpha.rs -o build/render_alpha
 build/render_alpha
 python3 tests/network/bluetooth_usb.py --tray
 ```
 
 The Python test uses a populated x86-64 UEFI image, OVMF, KVM, a 1 GiB guest
-and QEMU with `piix3-usb-uhci` and `usb-redir`. Use `--image`, `--qemu`,
-`--ovmf` and `--logs` to override paths. Its synthetic full-speed HCI endpoint
-speaks usbredir to QEMU over a temporary Unix socket. There is no host USB
+and QEMU with `piix3-usb-uhci` or `qemu-xhci` and `usb-redir`. Use `--image`,
+`--qemu`, `--ovmf` and `--logs` to override paths. The synthetic adapter
+defaults to full speed. `--high-speed` selects xHCI and advertises a 1024-byte
+interrupt endpoint and two 512-byte bulk endpoints. The adapter speaks
+usbredir to QEMU over a temporary Unix socket. There is no host USB
 passthrough or network interface. Each guest uses a private snapshot.
 
 The first guest checks actual USB command bytes, a fragmented address reply,

@@ -51,7 +51,12 @@ ADDRESS = "06:05:04:03:02:01"
 
 
 class Adapter:
-    def __init__(self, conn, timeout, hid, audio):
+    def __init__(self, conn, timeout, hid, audio, high_speed=False):
+        self.high_speed = high_speed
+        self.config = bytearray(CONFIG)
+        if high_speed:
+            for offset, size in [(22, 1024), (29, 512), (36, 512)]:
+                struct.pack_into("<H", self.config, offset, size)
         self.restart = None
         self.audio = audio
         self.sbc = bytearray()
@@ -81,12 +86,13 @@ class Adapter:
         types = bytearray([255] * 32)
         intervals = bytearray(32)
         sizes = [0] * 32
-        for num, kind, size in [(0, 0, 64), (16, 0, 64), (2, 2, 64), (18, 2, 64), (17, 3, 8)]:
+        bulk, event = (512, 1024) if self.high_speed else (64, 8)
+        for num, kind, size in [(0, 0, 64), (16, 0, 64), (2, 2, bulk), (18, 2, bulk), (17, 3, event)]:
             types[num] = kind
             sizes[num] = size
         intervals[17] = 1
         self.send(5, types + intervals + bytes(32) + struct.pack("<32H", *sizes))
-        self.send(1, struct.pack("<BBBBHHH", 1, 0xE0, 1, 1, 0x1234, 0x5678, 0x0100))
+        self.send(1, struct.pack("<BBBBHHH", 2 if self.high_speed else 1, 0xE0, 1, 1, 0x1234, 0x5678, 0x0100))
 
     def control(self, payload, ident):
         ep, request, request_type, _, value, index, length = CONTROL.unpack_from(payload)
@@ -94,7 +100,7 @@ class Adapter:
         print("control", hex(request_type), request, hex(value), length, data[:3].hex(), flush=True)
         status, response = 0, b""
         if request_type == 0x80 and request == 6:
-            desc = {0x100: DEVICE, 0x200: CONFIG}.get(value)
+            desc = {0x100: DEVICE, 0x200: self.config}.get(value)
             if desc is None:
                 status = 4
             else:
@@ -541,7 +547,7 @@ def run(args, work, fail, restart=None):
                     control.connect(str(monitor))
                     session = pool.submit(login, proc, control, serial)
                 conn.settimeout(0.05)
-                adapter = Adapter(conn, fail, args.xhci and not args.audio, args.audio)
+                adapter = Adapter(conn, fail, args.xhci and not args.audio, args.audio, args.high_speed)
                 adapter.manage = args.bonds
                 adapter.restart = restart
                 if restart:
@@ -637,12 +643,14 @@ def main():
     parser.add_argument("--query", action="store_true", help="log in and check devlist --bluetooth")
     parser.add_argument("--tray", action="store_true", help="also click and check the Bluetooth panel")
     parser.add_argument("--logs", type=Path, default=Path("build/test-bluetooth"))
+    parser.add_argument("--high-speed", action="store_true", help="xHCI with a 1024-byte event endpoint")
     parser.add_argument("--xhci", action="store_true", help="attach to a modern xHCI controller")
     parser.add_argument("--audio", action="store_true", help="test A2DP with a half-second 48 kHz stereo /System/bt.wav")
     parser.add_argument("--bonds", action="store_true", help="reboot private overlay to verify reconnection and manual disconnect")
     args = parser.parse_args()
     if args.audio and args.bonds:
         parser.error("--bonds requires the keyboard fixture")
+    args.xhci |= args.high_speed
     args.xhci |= args.bonds
     args.tray |= args.bonds
     args.xhci |= args.audio
