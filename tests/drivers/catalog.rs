@@ -54,6 +54,7 @@ fn interfaces_have_independent_probe_candidates() {
         ((8, 1, 0x50), Class::Other),
         ((0xe0, 1, 1), Class::Bluetooth),
         ((0xe0, 1, 2), Class::Other),
+        ((0xe0, 1, 3), Class::Rndis),
         ((9, 0, 3), Class::Hub),
         ((255, 0, 0), Class::Vendor),
     ] {

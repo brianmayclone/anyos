@@ -38,10 +38,16 @@ class Peer:
         self.sockfile = sock.makefile('rb')
         self.dns = False
         self.pings = 0
+        self.leases = 0
+        self.replies = set()
 
     def send(self, data):
         data = data.ljust(60, b'\0')
         self.socket.sendall(pack('!I', len(data)) + data)
+
+    def lease(self):
+        previous = self.leases
+        self.serve(lambda: self.leases > previous)
 
     def serve(self, done, timeout=30):
         deadline = time.monotonic() + timeout
@@ -82,7 +88,7 @@ class Peer:
                 reply[236:236 + len(options)] = options
                 self.send(udp(67, 68, reply))
                 if kind == 5:
-                    return
+                    self.leases += 1
             elif dst == 53 and data[12:].startswith(b'\x03nic\x04test\0'):
                 answer = data[:2] + pack('!5H', 0x8180, 1, 1, 0, 0) + data[12:26]
                 answer += pack('!HHHIH', 0xc00c, 1, 1, 60, 4) + IP

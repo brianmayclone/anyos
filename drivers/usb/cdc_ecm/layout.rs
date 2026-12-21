@@ -21,8 +21,14 @@ pub(crate) fn serial(raw: &[u8], control: u8) -> Option<Function> {
     select_function(raw, control, 2)
 }
 
+const RNDIS: u8 = 0xff;
+
+pub(crate) fn rndis(raw: &[u8], control: u8) -> Option<Function> {
+    select_function(raw, control, RNDIS)
+}
+
 fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
-    let mut mac = if subclass == 2 { Some(0) } else { None };
+    let mut mac = if matches!(subclass, 2 | RNDIS) { Some(0) } else { None };
     let mut ncm_capabilities = None;
     let mut fallback = None;
     let mut matched = false;
@@ -52,9 +58,12 @@ fn select_function(raw: &[u8], control: u8, subclass: u8) -> Option<Function> {
                 }
                 current = d[2] == control
                     && d[3] == 0
-                    && d[5..7] == [2, subclass]
-                    && (subclass != 2 || d[7] <= 6)
-                    && (subclass != 13 || d[7] == 0);
+                    && match subclass {
+                        RNDIS => matches!(&d[5..8], [2, 2, 255] | [0xe0, 1, 3]),
+                        2 => d[5..7] == [2, 2] && d[7] <= 6,
+                        13 => d[5..8] == [2, 13, 0],
+                        _ => d[5..7] == [2, subclass],
+                    };
                 matched |= current;
             }
             0x24 if subclass == 2 && current && n >= 4 && d[2] == 2 => {

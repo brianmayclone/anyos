@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A local usbredir CDC-NCM NIC with DHCP replies. No host network access."""
+"""A local usbredir CDC-NCM or RNDIS NIC with DHCP replies. No host network access."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'compat'))
 from run import Guest, check
+import rndis_peer
 
 DEVICE = bytes([18, 1, 0, 2, 0, 0, 0, 64, 0xfe, 0xca, 13, 0, 0, 1, 0, 0, 0, 1])
 MAC = bytes.fromhex("020000000011")
@@ -41,7 +42,10 @@ def dhcp(ntb):
     sig, length, nxt, start, n, zero = unpack_from('<4s4HI', ntb, table)
     check((sig, length, nxt, zero) == (b'NCM0', 16, 0, 0), 'invalid NDP')
     check((start + 14) % 8 == 0 and start + n <= size, 'invalid payload alignment')
-    frame = ntb[start:start + n]
+    return dhcp_frame(ntb[start:start + n], seq)
+
+
+def dhcp_frame(frame, seq=None):
     if frame[12:14] != b'\x08\x00' or frame[34:38] != pack('!HH', 68, 67):
         return None
     check(frame[6:12] == MAC, 'incorrect source MAC')
@@ -62,15 +66,18 @@ def dhcp(ntb):
     ethernet = b'\xff'*6 + SERVER + b'\x08\x00' + ipv4 + udp
     # The useful response is the second datagram. The first is an unrelated EtherType.
     filler = MAC + SERVER + b'\x88\xb5' + bytes(46)
+    if seq is None:
+        return rndis_peer.packet(filler) + rndis_peer.packet(ethernet)
     header = pack('<4s4H', b'NCMH', 12, seq, 94 + len(ethernet), 12)
     ndp = pack('<4s6HI', b'NCM0', 20, 0, 34, 60, 94, len(ethernet), 0)
     return header + ndp + bytes(2) + filler + ethernet
 
 
-def emulate(listener, controller):
+def emulate(listener, controller, rndis):
     full = controller == 'pci-ohci'
     mps = 64 if full else 512
-    config = configuration(mps)
+    config = rndis_peer.configuration(mps) if rndis else configuration(mps)
+    response = None
     params = pack('<HHI4HI4H', 28, 3, 16384, 4, 0, 4, 0, 8192, 8, 0, 8, 16)
     descriptors = {0x100: DEVICE, 0x200: config,
                    0x301: bytes([26, 3]) + MAC.hex().encode('utf-16le')}
@@ -81,14 +88,14 @@ def emulate(listener, controller):
             sock.sendall(pack('<IIQ' if kind else '<III', kind, len(data), ident) + data)
 
         def endpoints(active=False):
-            send(4, pack('<I32s32s32s32s', 2, bytes([0, 1]), bytes([2, 10]),
-                         bytes([13, 0]), bytes([0, 1])))
+            send(4, pack('<I32s32s32s32s', 2, bytes([0, 1]), bytes([224 if rndis else 2, 10]),
+                         bytes([1 if rndis else 13, 0]), bytes([3, 0] if rndis else [0, 1])))
             types, intervals = bytearray([255] * 32), bytearray(32)
             packets, interfaces = [0] * 32, bytearray(32)
             types[0] = types[16] = 0
             packets[0] = packets[16] = 64
             types[19], intervals[19], packets[19] = 3, 8, 16
-            if active:
+            if active or rndis:
                 for ep in (2, 17):
                     types[ep], packets[ep], interfaces[ep] = 2, mps, 1
             send(5, types + intervals + interfaces + pack('<32H', *packets))
@@ -119,6 +126,11 @@ def emulate(listener, controller):
                 status, result = 0, b''
                 if req == 6 and value in descriptors:
                     result = descriptors[value][:size]
+                elif rndis and bm == 0x21 and req == 0 and index == 0:
+                    response = rndis_peer.command(data[10:], MAC)
+                    requests.append(data[10])
+                elif rndis and bm == 0xa1 and req == 1 and index == 0:
+                    result, response = response[:size], None
                 elif bm == 0xa1 and req == 128 and index == 0:
                     requests.append(req)
                     result = params[:size]
@@ -148,7 +160,7 @@ def emulate(listener, controller):
                     outgoing.extend(data[10:])
                     check(len(outgoing) <= 4096, 'oversized NTB')
                     if n % mps:
-                        reply = dhcp(outgoing)
+                        reply = (dhcp_frame(rndis_peer.unpack_packet(outgoing)) if rndis else dhcp(outgoing))
                         outgoing.clear()
                         if reply:
                             replies.append(reply)
@@ -161,7 +173,8 @@ def emulate(listener, controller):
                         replies.pop(0)
                         count += 1
                     send(101, pack('<BBHIH', 129, 0, len(reply), 0, 0) + reply, token)
-        check(requests == [128, 132, 138, 134, 67], f'unexpected requests {requests}')
+        expected = [2, 4, 4, 5] if rndis else [128, 132, 138, 134, 67]
+        check(requests == expected, f'unexpected requests {requests}')
         check(count >= 2, 'missing DHCP exchange')
 
 
@@ -194,11 +207,12 @@ def run(args, monitor):
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
             time.sleep(1)
             guest.key('v')
-            guest.wait(rb"Network: registered 'USB CDC-NCM Ethernet'", 20)
+            name = b'RNDIS' if args.rndis else b'CDC-NCM'
+            guest.wait(b"Network: registered 'USB " + name + b" Ethernet'", 20)
             guest.wait(rb'DHCP: ACK received', 20)
-            print('PASS CDC NCM NTB16 DHCP with two incoming datagrams per block')
+            print('PASS', name.decode(), 'DHCP with two incoming datagrams per block')
             guest.send('device_del nic')
-            guest.wait(rb'CDC-NCM: USB Ethernet removed', 10)
+            guest.wait(name + b': USB Ethernet removed', 10)
             print('PASS detach')
     finally:
         proc.terminate()
@@ -207,6 +221,7 @@ def run(args, monitor):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rndis', action='store_true')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
@@ -218,7 +233,7 @@ if __name__ == '__main__':
         listener.listen(1)
         listener.settimeout(10)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fixture = pool.submit(emulate, listener, args.controller)
+            fixture = pool.submit(emulate, listener, args.controller, args.rndis)
             try:
                 run(args, Path(tmp) / 'monitor')
             finally:

@@ -1,4 +1,4 @@
-"""Exercise PCI Ethernet DMA, DHCP and link changes on a single isolated NIC."""
+"""Exercise PCI and USB Ethernet DMA, DHCP and link changes on a single isolated NIC."""
 import argparse
 import socket
 import subprocess
@@ -26,6 +26,10 @@ def run(args, monitor):
         '-device', f'{args.model},id=nic,netdev=lan,mac=52:54:00:12:34:56',
         '-serial', f'file:{log}', '-monitor', f'unix:{monitor},server=on,wait=off',
     ]
+    if args.model == 'rndis':
+        index = cmd.index('-device', cmd.index('-netdev'))
+        cmd[index:index+2] = ['-device', 'pci-ohci,id=usb',
+                             '-device', 'usb-net,id=nic,bus=usb.0,port=1,netdev=lan,mac=52:54:00:12:34:56']
     if args.exercise:
         from ethernet_peer import Peer
         local, remote = socket.socketpair()
@@ -47,6 +51,24 @@ def run(args, monitor):
             guest.wait(rb'\[UEFI\] Framebuffer:', 30)
             time.sleep(1)
             guest.key('v')
+            if args.model == 'rndis':
+                guest.wait(rb"Network: registered 'USB RNDIS Ethernet'", 20)
+                if args.exercise:
+                    peer.lease()
+                guest.wait(rb'DHCP: ACK received', 30)
+                print('PASS RNDIS DHCP')
+                guest.send('device_del nic')
+                guest.wait(rb'RNDIS: USB Ethernet removed', 10)
+                time.sleep(2)
+                guest.send('device_add usb-net,id=replug,bus=usb.0,port=1,netdev=lan,mac=52:54:00:12:34:56')
+                guest.wait(rb'RNDIS: registered USB Ethernet', 10)
+                if args.exercise:
+                    peer.lease()
+                guest.wait(rb'DHCP: ACK received', 30)
+                print('PASS RNDIS hotplug and renewed DHCP')
+                if args.exercise:
+                    peer.exercise(guest)
+                return
             if args.model == 'ne2k_pci':
                 # Same Realtek vendor, completely different register layout.
                 guest.wait(rb'PCI .*10ec:8029 class=02:00', 45)
@@ -67,7 +89,7 @@ def run(args, monitor):
                 name = b'AMD PCnet-PCI II'
             guest.wait(b"Network: registered '" + name + b"'", 10)
             if args.exercise:
-                peer.serve(lambda: False)
+                peer.lease()
             guest.wait(rb'DHCP: ACK received', 45)
             print('PASS', args.model, 'DHCP')
             for state in ('off', 'on'):
@@ -87,7 +109,7 @@ def run(args, monitor):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', choices=['e1000', 'e1000e', 'rtl8139', 'pcnet', 'ne2k_pci'], default='e1000e')
+    parser.add_argument('--model', choices=['e1000', 'e1000e', 'rtl8139', 'pcnet', 'rndis', 'ne2k_pci'], default='e1000e')
     parser.add_argument('--exercise', action='store_true', help='run offline DNS and frame tests')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)

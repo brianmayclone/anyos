@@ -1,4 +1,4 @@
-//! USB CDC Ethernet with ECM and NCM framing.
+//! USB CDC Ethernet with ECM, NCM and Remote NDIS framing.
 //!
 //! Supports USB Ethernet adapters using Communication Device Class with
 //! subclasses 0x06 and 0x0d. Registers as a `NetworkDriver`
@@ -7,6 +7,7 @@
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 pub(super) mod layout;
 mod ncm;
+mod rndis;
 use crate::memory::{address::PhysAddr, physical, physmap};
 
 fn dma_ptr(phys: u64) -> *mut u8 {
@@ -31,15 +32,19 @@ const PACKET_TYPE_BROADCAST: u16 = 0x08;
 const MAX_RX_QUEUE: usize = 64;
 const DRIVER: &str = "USB CDC-ECM Ethernet";
 
+const RNDIS_DRIVER: &str = "USB RNDIS Ethernet";
 const NCM_DRIVER: &str = "USB CDC-NCM Ethernet";
 
 fn primary() -> bool {
-    crate::drivers::network::with_net(|driver| matches!(driver.driver_name(), DRIVER | NCM_DRIVER))
-        .unwrap_or(false)
+    crate::drivers::network::with_net(|driver| {
+        matches!(driver.driver_name(), DRIVER | NCM_DRIVER | RNDIS_DRIVER)
+    })
+    .unwrap_or(false)
 }
 
 struct CdcEcmDevice {
     ncm: Option<ncm::Transport>,
+    rndis: Option<rndis::Transport>,
     usb_addr: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -134,6 +139,54 @@ fn negotiate(dev: &UsbDevice, iface: u8, caps: u8) -> Option<ncm::Transport> {
     Some(transport)
 }
 
+fn remote_ndis(dev: &UsbDevice, iface: u8) -> Option<rndis::Transport> {
+    rndis::Transport::negotiate(|bytes| {
+        let setup = SetupPacket {
+            bm_request_type: 0x21,
+            b_request: 0,
+            w_value: 0,
+            w_index: iface.into(),
+            w_length: bytes.len() as u16,
+        };
+        match dev.controller {
+            ControllerType::Xhci => super::xhci::class_control_out(dev.address, &setup, bytes),
+            ControllerType::Ohci => super::ohci::class_control_out(
+                dev.address,
+                dev.speed,
+                dev.max_packet_size,
+                &setup,
+                bytes,
+            ),
+            _ => return None,
+        }
+        .ok()?;
+        let get = SetupPacket {
+            bm_request_type: 0xa1,
+            b_request: 1,
+            w_value: 0,
+            w_index: iface.into(),
+            w_length: 1024,
+        };
+        // Responses may be preceded by an empty response or a link indication.
+        for _ in 0..8 {
+            let reply = super::hid_control_transfer(
+                dev.address,
+                dev.controller,
+                dev.speed,
+                dev.max_packet_size,
+                &get,
+                true,
+                1024,
+            )
+            .ok()?;
+            if !reply.is_empty() && reply != [0] && !reply.starts_with(&[7, 0, 0, 0]) {
+                return Some(reply);
+            }
+        }
+        None
+    })
+}
+
 pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     crate::serial_verbose_println!(
         "  USB CDC: probing (addr={}, iface={})",
@@ -141,7 +194,12 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         iface.number
     );
 
+    let is_rndis = matches!(
+        (iface.class, iface.subclass, iface.protocol),
+        (2, 2, 255) | (0xe0, 1, 3)
+    );
     let function = match iface.subclass {
+        _ if is_rndis => layout::rndis(&dev.config_raw, iface.number),
         6 => layout::select(&dev.config_raw, iface.number),
         13 => layout::ncm(&dev.config_raw, iface.number),
         _ => None,
@@ -151,34 +209,46 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     };
     let mac_str_idx = function.mac_index;
     // 2. Read MAC address string descriptor
-    let mac = match super::get_string_descriptor(
-        dev.address,
-        dev.controller,
-        dev.speed,
-        dev.max_packet_size,
-        mac_str_idx,
-    ) {
-        Ok(s) => match parse_mac_string(&s) {
-            Some(m) => {
-                crate::serial_verbose_println!(
-                    "  USB CDC: MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-                    m[0],
-                    m[1],
-                    m[2],
-                    m[3],
-                    m[4],
-                    m[5]
-                );
-                m
-            }
-            None => {
-                crate::serial_verbose_println!("  USB CDC: bad MAC string '{}'", s);
+    let rndis = if is_rndis {
+        let Some(transport) = remote_ndis(dev, iface.number) else {
+            return false;
+        };
+        Some(transport)
+    } else {
+        None
+    };
+    let mac = if let Some(t) = &rndis {
+        t.mac
+    } else {
+        match super::get_string_descriptor(
+            dev.address,
+            dev.controller,
+            dev.speed,
+            dev.max_packet_size,
+            mac_str_idx,
+        ) {
+            Ok(s) => match parse_mac_string(&s) {
+                Some(m) => {
+                    crate::serial_verbose_println!(
+                        "  USB CDC: MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                        m[0],
+                        m[1],
+                        m[2],
+                        m[3],
+                        m[4],
+                        m[5]
+                    );
+                    m
+                }
+                None => {
+                    crate::serial_verbose_println!("  USB CDC: bad MAC string '{}'", s);
+                    return false;
+                }
+            },
+            Err(e) => {
+                crate::serial_verbose_println!("  USB CDC: failed to read MAC string: {}", e);
                 return false;
             }
-        },
-        Err(e) => {
-            crate::serial_verbose_println!("  USB CDC: failed to read MAC string: {}", e);
-            return false;
         }
     };
 
@@ -284,7 +354,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         w_index: iface.number as u16,
         w_length: 0,
     };
-    if function.ncm_capabilities.map_or(true, |caps| caps & 1 != 0) {
+    if !is_rndis && function.ncm_capabilities.map_or(true, |caps| caps & 1 != 0) {
         let result = super::hid_control_transfer(
             dev.address,
             dev.controller,
@@ -302,6 +372,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     }
 
     let ecm_dev = CdcEcmDevice {
+        rndis,
         ncm,
         usb_addr: dev.address,
         controller: dev.controller,
@@ -321,7 +392,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         rx_queue: VecDeque::new(),
     };
 
-    let name = if ecm_dev.ncm.is_some() {
+    let name = if ecm_dev.rndis.is_some() {
+        "RNDIS"
+    } else if ecm_dev.ncm.is_some() {
         "CDC-NCM"
     } else {
         "CDC-ECM"
@@ -331,7 +404,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     CDC_ECM_DEVICES.lock().push(ecm_dev);
 
     // 7. Register as NetworkDriver (if no other driver is registered)
-    if !crate::drivers::network::register_wired_if_absent(alloc::boxed::Box::new(CdcEcmNetworkDriver)) {
+    if !crate::drivers::network::register_wired_if_absent(alloc::boxed::Box::new(
+        CdcEcmNetworkDriver,
+    )) {
         crate::serial_verbose_println!("  USB CDC: NetworkDriver already registered, skipping");
     }
     true
@@ -351,7 +426,12 @@ fn ecm_transmit(data: &[u8]) -> bool {
         return false;
     }
     let tx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.tx_bounce_phys), 4096) };
-    let to_send = if let Some(ncm) = &mut dev.ncm {
+    let to_send = if let Some(t) = &dev.rndis {
+        let Some(n) = t.encode(data, dev.max_packet_out as usize, tx) else {
+            return false;
+        };
+        n
+    } else if let Some(ncm) = &mut dev.ncm {
         let Some(n) = ncm.encode(data, dev.max_packet_out as usize, tx) else {
             return false;
         };
@@ -431,7 +511,9 @@ pub fn poll_all() {
                     dev.rx_queue.push_back(frame.to_vec());
                 }
             };
-            if let Some(ncm) = &dev.ncm {
+            if dev.rndis.is_some() {
+                let _ = rndis::Transport::decode(data, queue);
+            } else if let Some(ncm) = &dev.ncm {
                 let _ = ncm.decode(data, queue);
             } else {
                 queue(data);
@@ -450,7 +532,9 @@ pub fn disconnect(port: u8, controller: ControllerType) {
         let dev = devs.remove(idx);
         physical::free_frame(PhysAddr::new(dev.rx_bounce_phys));
         physical::free_frame(PhysAddr::new(dev.tx_bounce_phys));
-        let name = if dev.ncm.is_some() {
+        let name = if dev.rndis.is_some() {
+            "RNDIS"
+        } else if dev.ncm.is_some() {
             "CDC-NCM"
         } else {
             "CDC-ECM"
@@ -467,14 +551,11 @@ struct CdcEcmNetworkDriver;
 
 impl NetworkDriver for CdcEcmNetworkDriver {
     fn name(&self) -> &str {
-        if CDC_ECM_DEVICES
-            .lock()
-            .first()
-            .is_some_and(|dev| dev.ncm.is_some())
-        {
-            NCM_DRIVER
-        } else {
-            DRIVER
+        let devs = CDC_ECM_DEVICES.lock();
+        match devs.first() {
+            Some(dev) if dev.rndis.is_some() => RNDIS_DRIVER,
+            Some(dev) if dev.ncm.is_some() => NCM_DRIVER,
+            _ => DRIVER,
         }
     }
 
@@ -488,7 +569,9 @@ impl NetworkDriver for CdcEcmNetworkDriver {
 
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         if let Some(dev) = CDC_ECM_DEVICES.lock().first_mut() {
-            if dev.mac == crate::net::config().mac.0 { out.extend(dev.rx_queue.drain(..)); }
+            if dev.mac == crate::net::config().mac.0 {
+                out.extend(dev.rx_queue.drain(..));
+            }
         }
     }
 

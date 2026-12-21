@@ -24,7 +24,7 @@ impl Class {
         match (class, subclass, protocol) {
             (1, _, _) => Self::Audio,
             (2, 2, 0..=6) => Self::Serial,
-            (2, 2, 0xff) => Self::Rndis,
+            (2, 2, 0xff) | (0xe0, 1, 3) => Self::Rndis,
             (2, 6, _) => Self::Ethernet,
             (2, 13, 0) => Self::Ncm,
             (3, _, _) => Self::Hid,

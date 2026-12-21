@@ -137,7 +137,7 @@ pub fn register_device(mut dev: UsbDevice) {
         }
         let bound = match Class::identify(iface.class, iface.subclass, iface.protocol) {
             Class::Serial => cdc_acm::probe(&dev, iface),
-            Class::Ethernet | Class::Ncm => cdc_ecm::probe(&dev, iface),
+            Class::Ethernet | Class::Ncm | Class::Rndis => cdc_ecm::probe(&dev, iface),
             Class::Hid => hid::probe(&dev, iface),
             Class::Storage | Class::Uas => storage::probe(&dev, iface),
             Class::Hub => hub::probe(&dev, iface),
@@ -154,7 +154,7 @@ pub fn register_device(mut dev: UsbDevice) {
             // A DFU runtime interface is idle until a firmware updater
             // requests the device to enter firmware download mode.
             Class::Other if dfu_runtime(&dev, iface) => continue,
-            Class::Other | Class::Rndis => false,
+            Class::Other => false,
         };
         dev.interfaces[i].binding = if bound { 1 } else { 2 };
     }

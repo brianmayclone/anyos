@@ -52,7 +52,16 @@ fn acm_advertises_optional_class_controls() {
 fn rndis_does_not_bind_serial_even_with_union() {
     let mut rndis = CONTROL.to_vec();
     rndis[7] = 255;
-    assert!(cdc::serial(&[&rndis[..], UNION, OTHER, INPUT, OUTPUT].concat(), 0).is_none());
+    for class in [[2, 2, 255], [0xe0, 1, 3]] {
+        rndis[5..8].copy_from_slice(&class);
+        let raw = [&rndis[..], UNION, OTHER, INPUT, OUTPUT].concat();
+        assert!(cdc::serial(&raw, 0).is_none());
+        assert_eq!(cdc::rndis(&raw, 0).unwrap().data, 3);
+        for end in 0..raw.len() {
+            assert!(cdc::rndis(&raw[..end], 0).is_none());
+        }
+    }
+    assert!(cdc::rndis(&[CONTROL, UNION, OTHER, INPUT, OUTPUT].concat(), 0).is_none());
 }
 
 fn ptp_descriptor() -> Vec<u8> {

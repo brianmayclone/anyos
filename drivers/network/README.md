@@ -49,3 +49,29 @@ network. A local DHCP and DNS peer checks the guest MAC, answers four
 guest echo requests, then checks 256 variable-size echo replies byte for
 byte after link recovery. This exercises repeated descriptor wrap in both
 directions. Physical throughput and real card hotplug remain untested.
+
+## USB Ethernet
+
+[Remote NDIS 1.0](../usb/cdc_ecm/rndis.rs) uses class control requests and
+bulk packet messages over the CDC Ethernet transport. It requires a Union
+descriptor, a valid current MAC, media connected at probe and a directed,
+multicast and broadcast filter. ECM or NCM remains preferred on dual-mode
+xHCI devices. Reconnecting a directly attached adapter reinitializes the
+USB function. Changing media state without unplugging, asynchronous status
+updates, physical adapters and multi-NIC use still need validation.
+
+The OHCI exercise uses the QEMU USB network device, reconnects it, waits
+for a second DHCP lease and runs the same DNS and frame checks as PCI.
+The USB redirection fixture separately covers composite class matching,
+two incoming packets per transfer and detach on both controllers.
+
+```sh
+python3 tests/drivers/pci_lan.py --model rndis --exercise --disk "$DISK" \
+    --log build/rndis.serial >build/rndis.test 2>&1
+for hc in qemu-xhci pci-ohci; do
+    python3 tests/drivers/ncm.py --rndis --controller "$hc" --disk "$DISK" \
+        --log "build/rndis-$hc.serial" >"build/rndis-$hc.test" 2>&1 || exit 1
+done
+rustc --edition 2021 --test drivers/usb/cdc_ecm/rndis.rs -o build/rndis-host
+build/rndis-host >build/rndis-host.log 2>&1
+```
