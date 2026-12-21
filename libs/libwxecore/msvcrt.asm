@@ -1327,6 +1327,12 @@ function InitializeCriticalSectionAndSpinCount
     ret
 endfunction
 
+function SetCriticalSectionSpinCount
+    mov eax,edx
+    xchg [rcx+32],rax
+    ret
+endfunction
+
 %macro enter_cs 1
 %%again:
     mov rdx,[gs:0x48]
@@ -1339,6 +1345,21 @@ endfunction
     xor eax,eax
     ret
 %else
+    ; Poll the owner without locked traffic. Cap a single wait interval
+    ; so even an excessive hint cannot starve the owning thread.
+    mov r8d,[rcx+32]
+    cmp r8d,4096
+    jbe %%poll
+    mov r8d,4096
+%%poll:
+    test r8d,r8d
+    jz %%sleep
+    pause
+    cmp qword [rcx+16],0
+    je %%again
+    dec r8d
+    jmp %%poll
+%%sleep:
     wait_lock
     jmp %%again
 %endif

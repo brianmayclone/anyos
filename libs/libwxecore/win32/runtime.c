@@ -561,6 +561,9 @@ void WIN(InitializeCriticalSection, 4) InitializeCriticalSection(CS *c) {
 int WIN(InitializeCriticalSectionAndSpinCount, 8) InitializeCriticalSectionAndSpinCount(CS *c, u32 spin) {
     return InitializeCriticalSectionEx(c, spin, 0);
 }
+u32 WIN(SetCriticalSectionSpinCount, 8) SetCriticalSectionSpinCount(CS *c, u32 spin) {
+    return __atomic_exchange_n(&c->spin, spin, __ATOMIC_RELAXED);
+}
 int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
     u32 me = GetCurrentThreadId(), expected = 0;
     if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != me &&
@@ -571,8 +574,16 @@ int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
     return 1;
 }
 void WIN(EnterCriticalSection, 4) EnterCriticalSection(CS *c) {
-    while (!TryEnterCriticalSection(c))
+    while (!TryEnterCriticalSection(c)) {
+        u32 spins = __atomic_load_n(&c->spin, __ATOMIC_RELAXED);
+        if (spins > 4096) spins = 4096;
+        while (spins--) {
+            __asm__ volatile ("pause");
+            if (!__atomic_load_n(&c->owner, __ATOMIC_RELAXED) && TryEnterCriticalSection(c))
+                return;
+        }
         Sleep(1);
+    }
 }
 void WIN(LeaveCriticalSection, 4) LeaveCriticalSection(CS *c) {
     if (__atomic_load_n(&c->owner, __ATOMIC_ACQUIRE) != GetCurrentThreadId()) {

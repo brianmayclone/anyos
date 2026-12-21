@@ -10,6 +10,13 @@ EXPORTS
  GetConsoleOutputCP@0
  Sleep@4
  GetCurrentThreadId@0
+ ExitProcess@4
+ InitializeCriticalSectionAndSpinCount@8
+ SetCriticalSectionSpinCount@8
+ EnterCriticalSection@4
+ TryEnterCriticalSection@4
+ LeaveCriticalSection@4
+ DeleteCriticalSection@4
  GetCurrentProcessId@0
  GetCurrentDirectoryW@8
  SetCurrentDirectoryW@4
@@ -468,6 +475,10 @@ llvm-dlltool -m i386 -k -d "$work/netapi.def" -l "$work/netapi.lib"
 llvm-dlltool -m i386 -k -d "$work/rpc.def" -l "$work/rpc.lib"
 llvm-dlltool -m i386 -d "$work/ucrtbase.def" -l "$work/ucrtbase.lib"
 llvm-dlltool -m i386 -k -d "$work/kernel32.def" -l "$work/kernel32.lib"
+clang --target=i686-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \
+    -c "$(dirname "$0")/windows_spin.c" -o "$work/spin.obj"
+lld-link /machine:x86 /entry:mainCRTStartup /subsystem:console /nodefaultlib \
+    /out:"$(dirname "$out")/spin32.exe" "$work/spin.obj" "$work/kernel32.lib"
 clang --target=i686-pc-windows-msvc -I"$work" -O2 -ffreestanding -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_i386.c" -o "$work/test.obj"
 llvm-rc /fo "$work/dialog.res" "$(dirname "$0")/windows_i386.rc"
