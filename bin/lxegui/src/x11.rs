@@ -1186,6 +1186,7 @@ impl Display {
         b: &[u8],
         requester: Option<&Display>,
         owner: (u32, u16),
+        peers: (&mut [Connection], &mut [Connection]),
     ) -> Result<()> {
         if option_env!("LXE_X11_TRACE").is_some() && b[0] != 16 {
             anyos_std::println!(
@@ -1221,20 +1222,31 @@ impl Display {
             2 if b.len() >= 12 => value(id(b, 8), &b[12..], 1 << 13)?,
             _ => None,
         };
-        if let Some(xid) = cmap.filter(|&xid| xid != 0 && !self.state.has_colormap(xid)) {
-            return send(
-                fd,
-                &protocol::error(SEQUENCE.load(Ordering::Relaxed), 12, b[0], xid),
-            );
-        }
+        // A renderer and the UI connection can share a TrueColor map.
+        // Look up its immutable visual without copying the resource or
+        // transferring ownership to the window's connection.
+        let visual = if let Some(xid) = cmap.filter(|&xid| xid != 0) {
+            let Some(visual) = self.state.colormap_visual(xid).or_else(|| {
+                let base = xid & !protocol::RESOURCE_MASK;
+                peers.0.iter().chain(peers.1.iter())
+                    .find(|c| c.ready && c.base == base)
+                    .and_then(|c| c.display.state.colormap_visual(xid))
+            }) else {
+                return send(
+                    fd,
+                    &protocol::error(SEQUENCE.load(Ordering::Relaxed), 12, b[0], xid),
+                );
+            };
+            Some(visual)
+        } else {
+            None
+        };
         if matches!(b[0], 1 | 2) && id(b, 4) != ROOT {
             let depth = match b[0] {
                 1 if b.len() >= 32 => self.tree.window_depth(b),
                 2 if b.len() >= 12 => self.tree.get(id(b, 4)).ok().map(|s| s.depth),
                 _ => None,
             };
-            let visual = cmap.filter(|&id| id != 0)
-                .and_then(|id| self.state.colormap_visual(id));
             let matches_parent = match depth {
                 Some(depth) => self.tree.parent_relative_matches(b, depth)?,
                 None => false,
@@ -1487,10 +1499,10 @@ impl Display {
                         return Ok(()); // A rejected change has no PropertyNotify.
                     }
                 } else if b[0] == 79 && id(b, 4) != protocol::DEFAULT_COLORMAP {
-                    for surface in self.tree.surfaces.values_mut() {
-                        if surface.colormap == id(b, 4) {
-                            surface.colormap = 0;
-                        }
+                    let xid = id(b, 4);
+                    self.tree.retire_colormaps(|map| map == xid);
+                    for peer in peers.0.iter_mut().chain(peers.1.iter_mut()) {
+                        peer.display.tree.retire_colormaps(|map| map == xid);
                     }
                 }
                 if matches!(b[0], 18 | 19) {
@@ -2067,6 +2079,7 @@ impl Connection {
                                 request,
                                 Some(&self.display),
                                 (peer.socket.0, peer.sequence),
+                                (&mut [], &mut []),
                             )?;
                         }
                     } else {
@@ -2081,7 +2094,7 @@ impl Connection {
                         )?;
                     }
                 } else {
-                    self.display.request(fd, request, None, (fd, sequence))?;
+                    self.display.request(fd, request, None, (fd, sequence), (before, after))?;
                     if request[0] == 4 {
                         events = selections.retire(1, |_, win| {
                             win & !protocol::RESOURCE_MASK == self.base
@@ -2226,6 +2239,12 @@ pub(super) fn serve(
                 // timed-out splash display. The transport owns its lifetime.
                 if index == 0 && !timeout && !(gone && client.queued == 0) {
                     return Err(message);
+                }
+                // Drop references before the resource base can be reused.
+                for peer in before.iter_mut().chain(after.iter_mut()) {
+                    peer.display.tree.retire_colormaps(|map| {
+                        map & !protocol::RESOURCE_MASK == client.base
+                    });
                 }
                 clients.remove(index);
                 if clients.is_empty() {

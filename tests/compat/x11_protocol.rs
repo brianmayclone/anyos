@@ -242,6 +242,28 @@ fn truecolor_colormaps_follow_window_attributes_and_resource_lifetime() {
 }
 
 #[test]
+fn retiring_peer_maps_clears_inherited_references_only() {
+    let mut tree = Drawables::default();
+    let owner = 0x40_0000;
+    let map: u32 = owner | 5;
+    let other: u32 = owner | 7;
+    tree.create(&window(4, 1, 5, 5)).unwrap();
+    tree.attributes(4, 1 << 13, &map.to_le_bytes()).unwrap();
+    tree.create(&window(5, 4, 3, 3)).unwrap();
+    tree.create(&window(6, 1, 2, 2)).unwrap();
+    tree.attributes(6, 1 << 13, &other.to_le_bytes()).unwrap();
+    tree.create(&window(7, 1, 1, 1)).unwrap();
+    assert_eq!(tree.get(5).unwrap().colormap, map);
+    tree.retire_colormaps(|id| id == map);
+    assert_eq!(tree.get(4).unwrap().colormap, 0);
+    assert_eq!(tree.get(5).unwrap().colormap, 0);
+    assert_eq!(tree.get(6).unwrap().colormap, other);
+    tree.retire_colormaps(|id| id & !protocol::RESOURCE_MASK == owner);
+    assert_eq!(tree.get(6).unwrap().colormap, 0);
+    assert_eq!(tree.get(7).unwrap().colormap, protocol::DEFAULT_COLORMAP);
+}
+
+#[test]
 fn named_colors_return_exact_and_truecolor_values() {
     let mut state = State::default();
     let color = |opcode: u8, name: &[u8]| {

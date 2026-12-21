@@ -645,6 +645,14 @@ impl Drawables {
         self.get_mut(xid)?.attributes(mask, data, tile)
     }
 
+    pub(super) fn retire_colormaps(&mut self, retired: impl Fn(u32) -> bool) {
+        for surface in self.surfaces.values_mut() {
+            if surface.colormap != 0 && retired(surface.colormap) {
+                surface.colormap = 0;
+            }
+        }
+    }
+
     fn colormap(&self, parent: u32, requested: u32) -> u32 {
         if requested != 0 {
             requested

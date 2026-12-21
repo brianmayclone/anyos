@@ -141,6 +141,44 @@ static int argb_window(void) {
         memcmp(xcb_get_image_data(img), pixels, sizeof pixels))
         return 14;
     free(img);
+
+    // A renderer connection can reuse an existing TrueColor colormap
+    // owned by the UI connection on the same display.
+    xcb_connection_t *helper = xcb_connect(NULL, NULL);
+    if (sync_display(helper))
+        return 15;
+    xcb_window_t other = xcb_generate_id(helper);
+    xcb_generic_error_t *e = xcb_request_check(helper,
+        xcb_create_window_checked(helper, 32, other, s->root, 50, 50, 700, 440, 0,
+            XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
+            XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_COLORMAP, attrs));
+    if (e) {
+        printf("LXE_X11_PEER_CREATE_ERROR %u\n", e->error_code);
+        return 16;
+    }
+    r = xcb_get_window_attributes_reply(helper, xcb_get_window_attributes(helper, other), NULL);
+    if (!r || r->colormap != map || r->visual != visual)
+        return 17;
+    free(r);
+    const uint32_t wrong[] = {s->default_colormap};
+    e = xcb_request_check(helper, xcb_change_window_attributes_checked(
+        helper, other, XCB_CW_COLORMAP, wrong));
+    if (!e || e->error_code != XCB_MATCH)
+        return 18;
+    free(e);
+    xcb_free_colormap(c, map);
+    if (sync_display(c))
+        return 19;
+    r = xcb_get_window_attributes_reply(helper, xcb_get_window_attributes(helper, other), NULL);
+    if (!r || r->colormap != XCB_NONE)
+        return 20;
+    free(r);
+    e = xcb_request_check(helper, xcb_change_window_attributes_checked(
+        helper, other, XCB_CW_COLORMAP, &map));
+    if (!e || e->error_code != XCB_COLORMAP)
+        return 21;
+    free(e);
+    xcb_disconnect(helper);
     xcb_disconnect(c);
     puts("LXE_X11_ARGB_OK");
     return 0;
