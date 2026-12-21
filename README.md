@@ -47,6 +47,8 @@ covers Windows Server installation and startup from a virtual disk.
 
 ## Build and contribute
 
+After updating a checkout that previously built ASL, stop active builds and preview stale outputs with `./cleanup_repository.sh --dry-run`. Run `./cleanup_repository.sh` to archive them under `build/cleanup.XXXXXXXX`, then run `cmake -S . -B build -G Ninja && ninja -C build`. VM images and local sources stay in place.
+
 Start with the [build and boot guide](docs/README.md#build-and-boot).
 See [Testing](docs/README.md#testing) for regression checks and [Contributing](docs/README.md#contributing)
 for the development workflow. Track bugs and feature requests in [GitHub Issues](https://github.com/brianmayclone/anyos/issues).

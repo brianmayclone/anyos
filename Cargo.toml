@@ -65,6 +65,16 @@ exclude = [
   "bootloader/uefi",
   # 32-bit C placeholder dirs (bin/git, bin/make, bin/ssh, bin/sshd, bin/scp)
   # were removed; Rust replacements live elsewhere (git, ccargo).
+  # Old target/ directories can survive a pull that removes these crates.
+  # Keep the bin/* and apps/* globs from treating them as workspace members.
+  "apps/aslconsole",
+  "apps/aslmanager",
+  "bin/aslctl",
+  "bin/asld",
+  "bin/aslconsoled",
+  "bin/aslfsd",
+  "bin/aslnetd",
+  "bin/aslobsd",
   # Legacy per-program build output directories; the real daemons live under system/.
   "bin/crond",
   "bin/ftpd",
