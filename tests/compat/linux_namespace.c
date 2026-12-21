@@ -3119,6 +3119,22 @@ static int container_capabilities(void) {
                .nlmsg_flags = NLM_F_REQUEST }, .msg = "abc"
     };
     CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    // libaudit asks for a kernel acknowledgment after a successful PAM
+    // update. A missing ACK would report failure even after the rename.
+    struct pollfd ackfd = {audit, POLLIN, 0};
+    CHECK(poll(&ackfd, 1, 0) == 0);
+    record.h.nlmsg_type = 1108; // AUDIT_USER_CHAUTHTOK
+    record.h.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    record.h.nlmsg_seq = 123;
+    CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == sizeof record);
+    CHECK(poll(&ackfd, 1, 0) == 1 && ackfd.revents == POLLIN);
+    struct { struct nlmsghdr h; struct nlmsgerr ack; } reply;
+    CHECK(recv(audit, &reply, sizeof reply, MSG_PEEK | MSG_DONTWAIT) == sizeof reply);
+    CHECK(reply.h.nlmsg_len == sizeof reply && reply.h.nlmsg_type == NLMSG_ERROR);
+    CHECK(reply.h.nlmsg_seq == 123 && !reply.ack.error);
+    CHECK(!memcmp(&record.h, &reply.ack.msg, sizeof record.h));
+    CHECK(recv(audit, &reply, sizeof reply, MSG_DONTWAIT) == sizeof reply);
+    CHECK(recv(audit, &reply, sizeof reply, MSG_DONTWAIT) == -1 && errno == EAGAIN);
     record.h.nlmsg_type = AUDIT_SET;
     CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EOPNOTSUPP);
 
@@ -3141,6 +3157,7 @@ static int container_capabilities(void) {
     CHECK(socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) == -1 && errno == EPERM);
     record.h.nlmsg_type = AUDIT_USER;
     CHECK(sendto(audit, &record, sizeof record, 0, (void *)&kernel, sizeof kernel) == -1 && errno == EPERM);
+    CHECK(poll(&ackfd, 1, 0) == 0);
     CHECK(chroot("/proc/self/fdinfo") == -1 && errno == EPERM);
     _exit(0);
 }

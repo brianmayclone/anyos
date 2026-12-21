@@ -211,19 +211,28 @@ fn loopback_query(buf: &[u8], index: u32) -> bool {
 pub(super) const AUDIT: u16 = 9;
 
 /// NETLINK_AUDIT user records only. Use kernel credentials for the
-/// sender and keep each record on one line. No audit control, replies
-/// or multicast subscriptions are exposed by this write-only endpoint.
-fn audit_user(kind: u16, flags: u16, data: &[u8]) -> u64 {
+/// sender and keep each record on one line. Only accepted writes may
+/// request an acknowledgement. No control commands or subscriptions.
+fn audit_user(id: u32, key: u64, kind: u16, flags: u16, buf: &[u8]) -> u64 {
+    let data = &buf[16..];
     use crate::task::{linux_identity::CAP_AUDIT_WRITE, scheduler};
     if !scheduler::linux_capable(CAP_AUDIT_WRITE) {
         return linux_err(EPERM);
     }
-    if !matches!(kind, 1005 | 1100..=1199 | 2100..=2999) || flags & !1 != 0 {
+    if !matches!(kind, 1005 | 1100..=1199 | 2100..=2999) || !matches!(flags, 0 | 1 | 5) {
         return linux_err(EOPNOTSUPP);
     }
     let text = data.strip_suffix(&[0]).unwrap_or(data);
     if text.is_empty() || text.len() > 512 || !text.iter().all(|c| (32..=126).contains(c)) {
         return linux_err(EINVAL);
+    }
+    // libaudit requests NLM_F_REQUEST | NLM_F_ACK. Claim the reply
+    // slot before logging, so an EBUSY retry cannot duplicate a record.
+    if flags == 5 {
+        let result = queue_reply(id, key, AUDIT, buf, kind, true, true);
+        if result != buf.len() as u64 {
+            return result;
+        }
     }
     crate::serial_println!("LXE audit user pid={} uid={} type={} msg={:?}",
         scheduler::linux_process_id(), scheduler::current_thread_uid(), kind,
@@ -251,8 +260,9 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     if word(0) as u64 != len {
         return linux_err(EINVAL);
     }
-    if socket_entry(id).is_some_and(|entry| entry.protocol == AUDIT) {
-        return audit_user(kind, flags, &buf[16..]);
+    let Some(entry) = socket_entry(id) else { return linux_err(EBADF); };
+    if entry.protocol == AUDIT {
+        return audit_user(id, entry.stream_key, kind, flags, &buf);
     }
     let single = flags == 1 || flags == 5; // NLM_F_REQUEST, optional NLM_F_ACK
     if single && len >= 32 {
@@ -272,11 +282,15 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     } else if flags & REQUEST_DUMP != REQUEST_DUMP || !matches!(kind, RTM_GETLINK | RTM_GETADDR) {
         return linux_err(EOPNOTSUPP);
     }
+    queue_reply(id, entry.stream_key, 0, &buf, kind, single, single && flags & 4 != 0)
+}
+
+fn queue_reply(id: u32, key: u64, protocol: u16, buf: &[u8], kind: u16, single: bool, ack: bool) -> u64 {
     let Some(index) = socket_index(id) else {
         return linux_err(EBADF);
     };
     let mut table = LINUX_SOCKETS.lock();
-    if table[index].protocol != 0 {
+    if table[index].protocol != protocol || table[index].stream_key != key {
         return linux_err(EBADF);
     }
     let LinuxSocketState::Route(mut r) = table[index].state else {
@@ -286,7 +300,7 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
         return linux_err(EBUSY);
     }
     if r.port == 0 {
-        r.port = match allocate_port(&*table, id, 0, 0) {
+        r.port = match allocate_port(&*table, id, protocol, 0) {
             Ok(port) => port,
             Err(errno) => return linux_err(errno),
         };
@@ -294,11 +308,11 @@ pub(super) fn send(id: u32, ptr: u64, len: u64, dest: u64, dest_len: u64) -> u64
     r.dumps = r.dumps.wrapping_add(1);
     r.kind = kind;
     r.single = single;
-    r.ack = (single && flags & 4 != 0).then(|| buf[..16].try_into().unwrap());
+    r.ack = ack.then(|| buf[..16].try_into().unwrap());
     r.family = buf[16];
-    r.seq = word(8);
+    r.seq = u32::from_le_bytes(buf[8..12].try_into().unwrap());
     table[index].state = LinuxSocketState::Route(r);
-    len
+    buf.len() as u64
 }
 
 // Claim a single message under the socket lock. Sampling the NIC, waiting,
@@ -307,7 +321,7 @@ fn receive_one(id: u32, key: u64, peek: bool) -> Result<(Route, Option<Change>),
     let index = socket_index(id).ok_or(EBADF)?;
     let mut sockets = LINUX_SOCKETS.lock();
     let entry = &mut sockets[index];
-    if entry.protocol != 0 || entry.stream_key != key {
+    if !matches!(entry.protocol, 0 | AUDIT) || entry.stream_key != key {
         return Err(EBADF);
     }
     let LinuxSocketState::Route(r) = &mut entry.state else {
@@ -353,9 +367,6 @@ pub(super) fn recv(
     let Some(entry) = socket_entry(id) else {
         return linux_err(EBADF);
     };
-    if entry.protocol == AUDIT {
-        return linux_err(EOPNOTSUPP);
-    }
     let LinuxSocketState::Route(route) = entry.state else {
         return linux_err(EBADF);
     };
@@ -388,6 +399,7 @@ pub(super) fn recv(
         group(change.topic())
     } else {
         match request.kind {
+            _ if entry.protocol == AUDIT && request.ack.is_some() => {}
             RTM_GETLINK => dump.links(),
             RTM_NEWLINK if request.single => {}
             RTM_GETADDR => dump.addresses(),
