@@ -74,11 +74,23 @@ fn retire(index: &mut [Slot], phys: u64) -> Option<bool> {
     Some(old == 1)
 }
 
+/// A file hint alone is not proof of ownership. Shared objects use the
+/// same counter storage, so never decrement one on a contradictory leaf.
+/// PROT_NONE leaves are still resident and keep their file reference.
+fn file_owner(pte: u64) -> bool {
+    const REQUIRED: u64 = PAGE_PRESENT | PTE_COW | PTE_FILE_COW;
+    const CONFLICT: u64 = PAGE_WRITABLE | PTE_SHARED | PTE_BORROWED | PTE_PRIVATE_DEVICE;
+    pte & (REQUIRED | CONFLICT) == REQUIRED
+        && matches!(pte & (PAGE_USER | PTE_USER_NONE), PAGE_USER | PTE_USER_NONE)
+        && pte & ADDR_MASK != 0
+}
+
 pub(super) fn release(pte: u64) -> bool {
     let phys = pte & ADDR_MASK;
     let (result, empty) = {
         let mut index = INDEX.lock();
-        (retire(&mut index, phys), index.is_empty())
+        let result = if file_owner(pte) { retire(&mut index, phys) } else { None };
+        (result, index.is_empty())
     };
     // Report the first inconsistent retirement outside the index lock.
     // Flags distinguish a real file CoW mapping from a stray software bit.
@@ -247,6 +259,15 @@ pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(retire(&mut [], a.as_u64()) == Some(false), "empty index keeps second owner");
     ctx.expect_true(retire(&mut [], a.as_u64()) == Some(true), "empty index releases last owner");
     ctx.expect_true(retire(&mut [], a.as_u64()).is_none(), "repeat retirement refused");
+    let leaf = a.as_u64() | PAGE_PRESENT | PTE_COW | PTE_FILE_COW;
+    ctx.expect_true(file_owner(leaf | PAGE_USER), "read-only user leaf owns its reference");
+    ctx.expect_true(file_owner(leaf | PTE_USER_NONE), "PROT_NONE keeps its reference");
+    for invalid in [leaf, leaf & !PTE_COW | PAGE_USER, leaf | PAGE_USER | PTE_SHARED,
+                    leaf | PAGE_USER | PAGE_WRITABLE, leaf | PAGE_USER | PTE_BORROWED,
+                    leaf | PAGE_USER | PTE_USER_NONE] {
+        ctx.expect_true(!file_owner(invalid), "contradictory leaf cannot retire a file frame");
+    }
+    let file_pte = |page: PhysAddr| page.as_u64() | PAGE_PRESENT | PAGE_USER | PTE_COW | PTE_FILE_COW;
     ctx.expect_true(publish(a.as_u64(), TAG), "first page registered");
     bytes[FRAME_SIZE - 1] = 1;
     ctx.expect_true(
@@ -259,19 +280,83 @@ pub(crate) fn test_index(ctx: &mut crate::kunit::TestContext) {
         "equal bytes acquire a reference",
     );
     ctx.expect_true(!publish(a.as_u64(), TAG), "duplicate publication preserves live refs");
-    ctx.expect_true(!release(a.as_u64()), "remaining mapping owns the frame");
+    ctx.expect_true(!release(file_pte(a)), "remaining mapping owns the frame");
     ctx.expect_true(publish(b.as_u64(), TAG), "replace the same hint");
-    ctx.expect_true(release(a.as_u64()), "replaced entry holds no pin");
+    ctx.expect_true(release(file_pte(a)), "replaced entry holds no pin");
     ctx.expect_true(
         lookup(&bytes, TAG) == Some(b),
         "release of old frame preserves replacement",
     );
-    ctx.expect_true(!release(b.as_u64()), "replacement still has one user");
-    ctx.expect_true(release(b.as_u64()), "last release retires the entry");
+    ctx.expect_true(!release(file_pte(b)), "replacement still has one user");
+    ctx.expect_true(release(file_pte(b)), "last release retires the entry");
     ctx.expect_true(
         lookup(&bytes, TAG).is_none(),
         "retired frame is not shared again",
     );
     physical::free_frame(a);
     physical::free_frame(b);
+}
+
+/// Exercise the real inactive-address-space walker, including the case
+/// where the helper outlives its parent. No address space runs on a CPU.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_reaper(ctx: &mut crate::kunit::TestContext) {
+    struct Space(PhysAddr);
+    impl Drop for Space {
+        fn drop(&mut self) {
+            destroy_user_page_directory(self.0);
+        }
+    }
+
+    fn cycle(native: bool, parent_first: bool, tag: u32) -> Option<bool> {
+        let parent = Space(if native {
+            create_user_page_directory()?
+        } else {
+            create_user_page_directory_no_low_identity()?
+        });
+        let page = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+        if !zero_frame(page) || !publish(page.as_u64(), tag) {
+            physical::free_frame(page);
+            return None;
+        }
+        let addr = VirtAddr::new(if native { 0x0600_0000 } else { 0x0040_0000 });
+        let flags = PAGE_USER | PTE_COW | PTE_FILE_COW | PTE_COW_READONLY;
+        if !map_page_in_pd(parent.0, addr, page, flags) {
+            release_user_frame(page.as_u64() | PAGE_PRESENT | flags);
+            return None;
+        }
+        let child = Space(if native {
+            clone_user_page_directory(parent.0)?
+        } else {
+            clone_user_page_directory_no_low_identity(parent.0)?
+        });
+        let refs = cow_slot(page.as_u64())?;
+        let mut ok = refs.load(Ordering::Acquire) == 2;
+        let (first, last) = if parent_first { (parent, child) } else { (child, parent) };
+        drop(first);
+        ok &= refs.load(Ordering::Acquire) == 1;
+        let zero = [0u8; FRAME_SIZE];
+        let hit = lookup(&zero, tag);
+        ok &= hit == Some(page);
+        if let Some(frame) = hit {
+            release_user_frame(frame.as_u64() | PAGE_PRESENT | flags);
+        }
+        drop(last);
+        ok &= refs.load(Ordering::Acquire) == 0;
+        ok &= lookup(&zero, tag).is_none();
+        Some(ok)
+    }
+
+    if !prepare() {
+        ctx.expect_true(false, "file index allocated before teardown tests");
+        return;
+    }
+    let before = physical::free_frame_count();
+    for i in 0..32 {
+        ctx.expect_true(
+            cycle(i & 1 == 0, i & 2 == 0, 0xfeed_0000 + i) == Some(true),
+            "teardown preserves remaining owner and evicts last file hint",
+        );
+    }
+    ctx.expect_true(physical::free_frame_count() == before, "all test address spaces reclaimed");
 }
