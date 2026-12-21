@@ -305,6 +305,10 @@ pub(super) fn revoke_blob(vm: &mut Vm, url: &str) {
 }
 
 impl JsRuntime {
+    pub(super) fn has_image_blob(&self, url: &str) -> bool {
+        self.media.borrow().blobs.contains_key(url.split('#').next().unwrap_or(url))
+    }
+
     /// Resolve within the creating document only. No fallback to a network URL.
     pub fn image_blob(&self, url: &str) -> Option<(Vec<u8>, bool)> {
         let queue = self.media.borrow();

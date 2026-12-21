@@ -3807,7 +3807,17 @@ impl JsRuntime {
                 continue;
             }
             let Some(source) = dom.image_source(id) else { continue };
-            let Some(ok) = outcome(source.url) else { continue };
+            // Revocation prevents a fresh load, even if another node still
+            // displays the decoded pixels. Do not undo that node's load.
+            let ok = if source.url.starts_with("blob:") && !self.has_image_blob(source.url) {
+                if self.image_outcomes.get(&id).is_some_and(|(url, _)| url == source.url) {
+                    continue;
+                }
+                false
+            } else {
+                let Some(ok) = outcome(source.url) else { continue };
+                ok
+            };
             let event = if ok { "load" } else { "error" };
             if listener.event == event
                 && !self.image_outcomes.get(&id).is_some_and(|(url, kind)| {
@@ -6277,6 +6287,33 @@ mod tests {
             live_iframe_count, 0,
             "moved iframe should not remain attached after current-parent removeChild"
         );
+    }
+
+    #[test]
+    fn revoked_image_url_cannot_replay_a_cached_load_on_a_new_node() {
+        let mut dom = html::parse("<body><img><img></body>");
+        let mut rt = JsRuntime::new();
+        rt.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            window.uri = URL.createObjectURL(new Blob(["pixels"]));
+            window.items = document.querySelectorAll("img");
+            for (let i=0; i<items.length; ++i) {
+                items[i].addEventListener("load", () => {});
+                items[i].addEventListener("error", () => {});
+            }
+            items[0].src = uri;
+        "#)]);
+        rt.apply_mutations(&mut dom);
+        rt.notify_images(&dom, |_| Some(true));
+        assert_eq!(rt.image_outcomes.len(), 1);
+        let first = *rt.image_outcomes.keys().next().unwrap();
+        assert_eq!(rt.image_outcomes[&first].1, "load");
+        rt.eval_with_dom("URL.revokeObjectURL(uri); items[1].src = uri", &dom);
+        rt.apply_mutations(&mut dom);
+        rt.notify_images(&dom, |_| Some(true));
+        assert_eq!(rt.image_outcomes.len(), 2);
+        for (&id, (_, event)) in &rt.image_outcomes {
+            assert_eq!(*event, if id == first { "load" } else { "error" });
+        }
     }
 
     fn image_burst_with_timers(count: usize) -> (crate::dom::Dom, JsRuntime) {
