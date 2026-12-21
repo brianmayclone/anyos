@@ -74,9 +74,16 @@ pub(super) fn identify(io: &mut impl Port) -> Result<(), Error> {
     let acquired = access & ACTIVE == 0;
     if acquired {
         io.put(ACCESS, 2);
-        wait(io, ACCESS, VALID | ACTIVE | 2, VALID | ACTIVE, false)?;
+        if let Err(e) = wait(io, ACCESS, VALID | ACTIVE | 2, VALID | ACTIVE, false) {
+            // A grant can coincide with expiry of the deadline.
+            if io.byte(ACCESS) & (VALID | ACTIVE | 2) == VALID | ACTIVE {
+                io.put(ACCESS, ACTIVE);
+            }
+            return Err(e);
+        }
     }
-    let result = if io.byte(STS) & (AVAILABLE | EXPECT) != 0 {
+    let status = io.byte(STS);
+    let result = if status & (AVAILABLE | EXPECT) != 0 || (!acquired && status & READY == 0) {
         Err(Error::Busy)
     } else {
         let result = exchange(io);
@@ -144,6 +151,9 @@ mod tests {
             status: VALID | AVAILABLE,
             writes: vec![],
         };
+        assert_eq!(identify(&mut io), Err(Error::Busy));
+        assert!(io.writes.is_empty());
+        io.status = VALID;
         assert_eq!(identify(&mut io), Err(Error::Busy));
         assert!(io.writes.is_empty());
     }
