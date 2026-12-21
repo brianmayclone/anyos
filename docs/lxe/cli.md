@@ -496,6 +496,19 @@ and the session configuration. An existing session address takes precedence.
 Console launches without a display and bases without D-Bus keep the direct
 launch path. The private bus shuts down when the application exits.
 
+The LXE tray helper presents up to eight KDE StatusNotifierItem pixmaps
+per private bus in the anyOS menu bar. It accepts object paths and owned
+service names, handles a left click via `Activate`, updates artwork on
+`NewIcon` and removes the icon when the owner leaves. Icon names without
+pixmaps, context menus and the separate freedesktop namespace remain
+unsupported. Native XEmbed clients continue to work independently.
+
+The optional helper builds on x86-64 Linux hosts with XCB headers, libxcb
+and libsystemd.so.0. Install `libxcb1` and the D-Bus packages in Debian.
+To run the tray checks in a disposable guest, build with these libraries,
+install libsystemd-dev on the build host and add `--tray-test --sni-test`
+to the usual `tests/compat/linux_gui.py` invocation.
+
 A graphical user launch with no application arguments starts in the Linux
 home directory when its initial directory is `/`. This gives file dialogs
 a writable starting point. Commands with arguments keep their initial

@@ -87,6 +87,30 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     list(APPEND C_TOOLCHAIN_DEPS "${LXE_NSS_SO}")
   endif()
 
+  # The private desktop bus uses Debian's libsystemd0 and XCB runtime.
+  # Keep the optional bridge separate from the freestanding user launcher.
+  find_path(LXE_XCB_INCLUDE_DIR NAMES xcb/xcb.h)
+  find_library(LXE_XCB_LIBRARY NAMES xcb PATH_SUFFIXES x86_64-linux-gnu)
+  find_library(LXE_BUS_LIBRARY NAMES libsystemd.so.0 PATH_SUFFIXES x86_64-linux-gnu)
+  if(LXE_XCB_INCLUDE_DIR AND LXE_XCB_LIBRARY AND LXE_BUS_LIBRARY)
+    set(LXE_TRAY_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/tray")
+    set(LXE_TRAY_ELF "${LXE_USER_DIR}/lxe-tray")
+    set(LXE_SESSION_ELF "${LXE_USER_DIR}/lxe-tray-session")
+    add_custom_command(
+      OUTPUT "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
+        "${LXE_TRAY_SRC}/watcher.c" "${LXE_XCB_LIBRARY}" "${LXE_BUS_LIBRARY}" -o "${LXE_TRAY_ELF}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s
+        "${LXE_TRAY_SRC}/session.c" -o "${LXE_SESSION_ELF}"
+      DEPENDS "${LXE_TRAY_SRC}/session.c" "${LXE_TRAY_SRC}/watcher.c" "${LXE_TRAY_SRC}/bus.h"
+      COMMENT "Building LXE StatusNotifierItem bridge"
+      VERBATIM
+    )
+    add_custom_target(lxe-tray DEPENDS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}" "${LXE_USER_ELF}")
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}")
+  endif()
+
   # Restricted offline IL dispatch requires only the Linux C runtime.
   set(LXE_GRID_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux")
   set(LXE_GRID_ELF "${LXE_USER_DIR}/lxe-grid")

@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MIT
+// One watcher per LXE desktop session. Convert the KDE StatusNotifierItem
+// pixmap and Activate method to the private X11 server's native XEmbed path.
+#include "bus.h"
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xcb/xcb.h>
+
+#define WATCHER "org.kde.StatusNotifierWatcher"
+#define PATH "/StatusNotifierWatcher"
+#define SNI "org.kde.StatusNotifierItem"
+#define PROPS "org.freedesktop.DBus.Properties"
+#define LIMIT 8
+#define EDGE 16
+
+static sd_bus *bus;
+static xcb_connection_t *x;
+static xcb_screen_t *screen;
+static xcb_atom_t opcode;
+static xcb_visualid_t visual;
+
+struct item {
+    char owner[256], name[256], path[256], id[512];
+    xcb_window_t window;
+    xcb_gcontext_t gc;
+    xcb_colormap_t map;
+    sd_bus_slot *pending;
+    int refresh;
+};
+static struct item items[LIMIT];
+
+static void remove_item(struct item *item) {
+    sd_bus_slot_unref(item->pending);
+    if (item->window) {
+        xcb_destroy_window(x, item->window);
+        xcb_free_gc(x, item->gc);
+        xcb_free_colormap(x, item->map);
+    }
+    sd_bus_emit_signal(bus, PATH, WATCHER, "StatusNotifierItemUnregistered", "s", item->id);
+    memset(item, 0, sizeof *item);
+}
+
+static int init_x(void);
+
+static void paint(struct item *item, const uint8_t *argb, int size) {
+    if (!x && init_x() < 0) _exit(1);
+    if (!item->window) {
+        item->window = xcb_generate_id(x);
+        item->map = xcb_generate_id(x);
+        item->gc = xcb_generate_id(x);
+        xcb_create_colormap(x, XCB_COLORMAP_ALLOC_NONE, item->map, screen->root, visual);
+        uint32_t attrs[] = {0, XCB_EVENT_MASK_BUTTON_RELEASE, item->map};
+        xcb_create_window(x, 32, item->window, screen->root, 0, 0, EDGE, EDGE, 0,
+            XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
+            XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK | XCB_CW_COLORMAP, attrs);
+        xcb_create_gc(x, item->gc, item->window, 0, NULL);
+        xcb_client_message_event_t request = {
+            .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = screen->root, .type = opcode,
+        };
+        request.data.data32[2] = item->window;
+        xcb_send_event(x, 0, screen->root, 0, (const char *)&request);
+    }
+    // StatusNotifierItem uses network-order ARGB. XRender expects
+    // premultiplied native-order pixels. Average all covered source pixels.
+    uint32_t pixels[EDGE * EDGE];
+    for (int j = 0; j < EDGE; ++j) {
+        for (int i = 0; i < EDGE; ++i) {
+            unsigned a = 0, r = 0, g = 0, b = 0, n = 0;
+            for (int y = j * size / EDGE; y < ((j + 1) * size + EDGE - 1) / EDGE; ++y) {
+                for (int u = i * size / EDGE; u < ((i + 1) * size + EDGE - 1) / EDGE; ++u) {
+                    const uint8_t *p = argb + 4 * (y * size + u);
+                    a += p[0]; r += p[1]*p[0]; g += p[2]*p[0]; b += p[3]*p[0]; ++n;
+                }
+            }
+            pixels[j * EDGE + i] = (a/n << 24) | (r/(255*n) << 16) | (g/(255*n) << 8) | b/(255*n);
+        }
+    }
+    xcb_put_image(x, XCB_IMAGE_FORMAT_Z_PIXMAP, item->window, item->gc,
+                  EDGE, EDGE, 0, 0, 0, 32, sizeof pixels, (const uint8_t *)pixels);
+    xcb_flush(x);
+}
+
+static void refresh(struct item *item);
+
+static int pixmap(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)error;
+    struct item *item = data;
+    item->pending = sd_bus_slot_unref(item->pending);
+    if (item->refresh) {
+        item->refresh = 0;
+        refresh(item);
+    }
+    if (sd_bus_message_enter_container(m, 'v', "a(iiay)") <= 0 ||
+        sd_bus_message_enter_container(m, 'a', "(iiay)") <= 0) return 1;
+    const void *best = NULL;
+    int size = 0;
+    for (int i = 0; i < 32 && sd_bus_message_enter_container(m, 'r', "iiay") > 0; ++i) {
+        int32_t w, h;
+        const void *pixels;
+        size_t bytes;
+        if (sd_bus_message_read(m, "ii", &w, &h) <= 0 ||
+            sd_bus_message_read_array(m, 'y', &pixels, &bytes) <= 0 ||
+            sd_bus_message_exit_container(m) < 0) break;
+        if (w != h || w < 1 || w > 512 || bytes != 4u * w * w) continue;
+        if (size < EDGE ? w > size : (w >= EDGE && w < size)) {
+            size = w;
+            best = pixels;
+        }
+    }
+    if (best) paint(item, best, size);
+    return 1;
+}
+
+static void refresh(struct item *item) {
+    if (item->pending) {
+        item->refresh = 1;
+        return;
+    }
+    sd_bus_call_method_async(bus, &item->pending, item->owner, item->path,
+                             PROPS, "Get", pixmap, item, "ss", SNI, "IconPixmap");
+}
+
+static int new_icon(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)data; (void)error;
+    const char *sender = sd_bus_message_get_sender(m);
+    const char *path = sd_bus_message_get_path(m);
+    for (int i = 0; sender && path && i < LIMIT; ++i)
+        if (!strcmp(items[i].owner, sender) && !strcmp(items[i].path, path))
+            refresh(&items[i]);
+    return 0;
+}
+
+static int changed(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)data; (void)error;
+    const char *name, *old, *next;
+    if (sd_bus_message_read(m, "sss", &name, &old, &next) <= 0 || !*old) return 0;
+    for (int i = 0; i < LIMIT; ++i) {
+        struct item *item = &items[i];
+        if (!strcmp(item->owner, old) && (!strcmp(item->name, name) || !strcmp(name, old)))
+            remove_item(item);
+    }
+    return 0;
+}
+
+static int invalid(sd_bus_message *m) {
+    return sd_bus_reply_method_errorf(m, "org.freedesktop.DBus.Error.InvalidArgs", "Invalid tray item");
+}
+
+static int watcher(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)data; (void)error;
+    if (sd_bus_message_is_method_call(m, PROPS, "Get")) {
+        const char *interface, *key;
+        if (sd_bus_message_read(m, "ss", &interface, &key) <= 0 || strcmp(interface, WATCHER))
+            return invalid(m);
+        if (!strcmp(key, "IsStatusNotifierHostRegistered"))
+            return sd_bus_reply_method_return(m, "v", "b", 1);
+        if (!strcmp(key, "ProtocolVersion"))
+            return sd_bus_reply_method_return(m, "v", "i", 0);
+        return 0;
+    }
+    if (!sd_bus_message_is_method_call(m, WATCHER, "RegisterStatusNotifierItem")) return 0;
+    const char *arg, *owner = sd_bus_message_get_sender(m);
+    if (!owner || sd_bus_message_read(m, "s", &arg) <= 0) return invalid(m);
+    const char *path = *arg == '/' ? arg : "/StatusNotifierItem";
+    const char *name = *arg == '/' ? owner : arg;
+    if (!sd_bus_object_path_is_valid(path) || !sd_bus_service_name_is_valid(name) ||
+        strlen(path) >= 256 || strlen(name) >= 256 || strlen(owner) >= 256) return invalid(m);
+    if (strcmp(owner, name)) {
+        const char *unique;
+        sd_bus_creds *creds = NULL;
+        int valid = sd_bus_get_name_creds(bus, name, SD_BUS_CREDS_UNIQUE_NAME, &creds) >= 0 &&
+                    sd_bus_creds_get_unique_name(creds, &unique) >= 0 && !strcmp(owner, unique);
+        sd_bus_creds_unref(creds);
+        if (!valid) return invalid(m);
+    }
+    struct item *slot = NULL;
+    for (int i = 0; i < LIMIT; ++i) {
+        if (!items[i].owner[0]) slot = &items[i];
+        else if (!strcmp(items[i].owner, owner) && !strcmp(items[i].path, path))
+            return sd_bus_reply_method_return(m, "");
+    }
+    if (!slot) return sd_bus_reply_method_errorf(m, "org.freedesktop.DBus.Error.LimitsExceeded", "Tray full");
+    strcpy(slot->owner, owner);
+    strcpy(slot->name, name);
+    strcpy(slot->path, path);
+    snprintf(slot->id, sizeof slot->id, "%s%s", name, path);
+    int rc = sd_bus_reply_method_return(m, "");
+    sd_bus_emit_signal(bus, PATH, WATCHER, "StatusNotifierItemRegistered", "s", slot->id);
+    refresh(slot);
+    return rc;
+}
+
+static int activated(sd_bus_message *m, void *data, sd_bus_error *error) {
+    (void)m; (void)data; (void)error;
+    return 1;
+}
+
+static int init_x(void) {
+    x = xcb_connect(NULL, NULL);
+    if (!x || xcb_connection_has_error(x)) return -1;
+    screen = xcb_setup_roots_iterator(xcb_get_setup(x)).data;
+    if (!screen) return -1;
+    xcb_depth_iterator_t dep = xcb_screen_allowed_depths_iterator(screen);
+    for (; dep.rem; xcb_depth_next(&dep)) {
+        if (dep.data->depth != 32) continue;
+        xcb_visualtype_iterator_t v = xcb_depth_visuals_iterator(dep.data);
+        if (v.rem) visual = v.data->visual_id;
+    }
+    const char atom[] = "_NET_SYSTEM_TRAY_OPCODE";
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x,
+        xcb_intern_atom(x, 0, sizeof atom - 1, atom), NULL);
+    if (!r || !visual) return -1;
+    opcode = r->atom;
+    free(r);
+    return 0;
+}
+
+int main(void) {
+    if (sd_bus_open_user(&bus) < 0 ||
+        sd_bus_add_object(bus, NULL, PATH, watcher, NULL) < 0 ||
+        sd_bus_add_match(bus, NULL, "type='signal',sender='org.freedesktop.DBus',"
+                         "interface='org.freedesktop.DBus',member='NameOwnerChanged'", changed, NULL) < 0 ||
+        sd_bus_add_match(bus, NULL, "type='signal',interface='" SNI "',member='NewIcon'", new_icon, NULL) < 0 ||
+        sd_bus_request_name(bus, WATCHER, 0) < 0) return 1;
+    signal(SIGPIPE, SIG_IGN);
+    (void)write(STDOUT_FILENO, "1", 1);
+    close(STDOUT_FILENO);
+    // Keep an idle watcher off the X11 connection list until an icon arrives.
+    while (1) {
+        int more = sd_bus_process(bus, NULL);
+        if (more < 0) break;
+        if (x) {
+            xcb_generic_event_t *event;
+            while ((event = xcb_poll_for_event(x))) {
+                if ((event->response_type & 127) == XCB_BUTTON_RELEASE) {
+                    xcb_button_release_event_t *btn = (void *)event;
+                    for (int i = 0; i < LIMIT; ++i) {
+                        struct item *item = &items[i];
+                        if (item->window && item->window == btn->event && btn->detail == 1)
+                            sd_bus_call_method_async(bus, NULL, item->owner, item->path,
+                                SNI, "Activate", activated, NULL, "ii", (int)btn->root_x, (int)btn->root_y);
+                    }
+                }
+                free(event);
+            }
+            if (xcb_connection_has_error(x)) break;
+            xcb_flush(x);
+        }
+        if (more) continue;
+        struct pollfd fds[] = {
+            {sd_bus_get_fd(bus), sd_bus_get_events(bus), 0},
+            {x ? xcb_get_file_descriptor(x) : -1, POLLIN, 0},
+        };
+        if (fds[0].fd < 0 || fds[0].events < 0 || poll(fds, 2, -1) < 0) break;
+    }
+    return 0;
+}

@@ -235,6 +235,7 @@ def stage(args, lock):
             # Only the native LXE bridge files belong in a fresh staging tree.
             allowed = {"etc/alsa/conf.d/99-anyos.conf", "usr/local/bin/lxe-grid",
                        "usr/local/bin/lxe-user", "usr/local/lib/libasound_module_pcm_anyos.so",
+                       "usr/local/bin/lxe-tray", "usr/local/bin/lxe-tray-session",
                        "usr/local/lib/anyos.json", "usr/local/lib/libanyos_vk.so",
                        "usr/lib/x86_64-linux-gnu/libnss_lxe.so.2"}
             base = original / GUEST[1:]

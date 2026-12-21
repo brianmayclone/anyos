@@ -60,6 +60,9 @@ def _build_disk(root, disk, args, prepare, shared=False):
     if getattr(args, "startup_test", False):
         subprocess.run(["cc", "-O2", HERE / "linux_x11_startup.c", "-lxcb", "-o", opt / "xstart"],
                        check=True)
+    if getattr(args, "sni_test", False):
+        subprocess.run(["cc", "-O2", HERE / "linux_sni.c", "-l:libsystemd.so.0",
+                        "-o", opt / "sni"], check=True)
     if getattr(args, "tray_test", False):
         subprocess.run(["cc", "-O2", "-static", HERE / "linux_x11_tray.c", "-lxcb", "-lXau",
                         "-lXdmcp", "-o", opt / "xtray"], check=True)
@@ -266,7 +269,7 @@ def verify_startup(guest):
     print("PASS console exits 0 and 42, Ctrl+C, XCB reconnect and initial display after 122 seconds")
 
 
-def verify_tray(guest, qmp):
+def verify_tray(guest, qmp, sni=None):
     from qmp_mouse import pointer
     path = guest.log.with_name("tray.ppm")
     green, red = bytes.fromhex("10c98b"), bytes.fromhex("ff4050")
@@ -287,18 +290,25 @@ def verify_tray(guest, qmp):
         raise TimeoutError("unexpected tray icon state")
 
     try:
-        guest.enter("lxegui /opt/xtray")
-        guest.wait(rb"LXE_TRAY_EMBEDDED", 30)
-        guest.wait(rb"notifyd: show notification", 15)
+        if sni is None:
+            guest.enter("lxegui /opt/xtray")
+            guest.wait(rb"LXE_TRAY_EMBEDDED", 30)
+            guest.wait(rb"notifyd: show notification", 15)
+            label = "tray"
+        else:
+            guest.enter("lxe gui --user /opt/sni" + (" " + sni if sni else ""))
+            guest.wait(rb"LXE_SNI_READY", 30)
+            label = "sni-service" if sni else "sni-path"
         center = locate(green)
-        guest.screenshot("tray-balloon")
+        guest.screenshot("tray-balloon" if sni is None else label + "-ready")
         with pointer(guest, qmp) as mouse:
             mouse(center, "left-down", "left-up", (800, 120))
-        guest.wait(rb"LXE_TRAY_CLICK_OK", 10)
+        guest.wait(rb"LXE_TRAY_CLICK_OK" if sni is None else rb"LXE_SNI_UPDATED", 10)
         check(locate(red) == center, "icon moved on update")
-        guest.screenshot("tray-update")
+        guest.screenshot(label + "-update")
         locate(red, removed=True)
-        print("PASS XEmbed, notification, click, tray update and cleanup")
+        guest.wait(guest.done, 10)
+        print(f"PASS {label}: click, tray update and cleanup")
     finally:
         path.unlink(missing_ok=True)
 
@@ -353,6 +363,7 @@ def main():
     cli.add_argument("--randr-test", action="store_true", help="query the LXE display through libXrandr")
     cli.add_argument("--sqlite-test", action="store_true", help="run static SQLite mapped-file test")
     cli.add_argument("--startup-test", action="store_true", help="test console exits and delayed X11 startup (122 s)")
+    cli.add_argument("--sni-test", action="store_true", help="test D-Bus tray clients by path and service")
     cli.add_argument("--tray-test", action="store_true", help="test a windowless XEmbed client")
     cli.add_argument("--bulk-test", action="store_true", help="test large X11 frames over loopback")
     cli.add_argument("--viewer", choices=["xloadimage", "feh", "both"], default="both")
@@ -392,13 +403,18 @@ def main():
             if args.session_test:
                 verify_session_install(guest)
             guest.command("lxe apt install -y " + " ".join(apps), 900)
+            if args.sni_test:
+                guest.command("lxe apt install -y dbus-daemon dbus-bin dbus-session-bus-common libxcb1", 300)
             if args.randr_test:
                 guest.command("lxe apt install -y libxrandr2", 300)
             guest.command("lxe ldconfig")
-    qmp = str(args.output / "tray.qmp") if args.tray_test else None
+    qmp = str(args.output / "tray.qmp") if args.tray_test or args.sni_test else None
     with boot(args, disk, qmp=qmp) as guest:
         if args.tray_test:
             verify_tray(guest, qmp)
+        if args.sni_test:
+            verify_tray(guest, qmp, sni="")
+            verify_tray(guest, qmp, sni="org.test.tray")
         if args.namespace_test or not args.image:
             check(b"NAMESPACE PASS" in guest.command("lxe run /opt/testns"), "namespace tests failed")
         for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK")]:
