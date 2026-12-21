@@ -35,10 +35,10 @@ bundled executable or Microsoft Management Console (MMC) host.
 | 8 | Event Viewer | Open a system event and copy its details. | Passed · MMC 10.0.20348.1 opened System event 7036. The copy action transferred both details and XML to Notepad. The event list briefly stopped responding during startup. |
 | 9 | Performance Monitor | Graph processor activity while opening another app. | Passed with warning · Performance Monitor 10.00 graphed CPU load through Paint launch. Its separate network counter was unavailable. |
 | 10 | Disk Management | Check the boot partition and the virtual disk capacity. | Passed · MMC 10.0.20348.1 showed a 64 GiB disk, 100 MiB system partition, 63.34 GiB C: and 572 MiB recovery partition. The DVD drive was empty. |
-| 11 | 7-Zip File Manager | Create and extract a ZIP and compare the files. | — |
-| 12 | Notepad++ | Edit two tabs and reopen both saved documents. | — |
-| 13 | SumatraPDF | Navigate and zoom a two-page PDF. | — |
-| 14 | WinMerge | Compare text files and transfer a changed line. | — |
+| 11 | 7-Zip File Manager | Create and extract a ZIP and compare the files. | Passed · 7-Zip 26.06 x64 installed from the EXE. Its file manager created and extracted a ZIP. All seven files matched the original SHA-256 values. |
+| 12 | Notepad++ | Edit two tabs and reopen both saved documents. | Passed · Notepad++ 8.9.9.1 portable saved two edited UTF-8 tabs. Both documents reopened with their individual edits after closing the editor. |
+| 13 | SumatraPDF | Navigate and zoom a two-page PDF. | Passed · SumatraPDF 3.5.2 portable displayed both marked pages and zoomed in on the second. |
+| 14 | WinMerge | Compare text files and transfer a changed line. | Passed · WinMerge 2.16.60.2 portable transferred the changed lines to the second file. Both saved documents then had identical SHA-256 values. |
 | 15 | KeePass | Reopen a synthetic database and verify an edited entry. | — |
 | 16 | Greenshot | Capture a selected region and verify its size. | — |
 | 17 | FreeCommander | Copy a directory between panes and compare contents. | — |
