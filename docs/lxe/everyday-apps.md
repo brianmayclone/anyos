@@ -16,7 +16,7 @@ usage on anyOS.
 
 ## Verified runs
 
-Of the 50 applications, **50 installed, 45 opened a window and 43 completed
+Of the 50 applications, **50 installed, 47 opened a window and 45 completed
 the selected task**. Each package counts once. ✓ means the named check passed, ✗ records a
 reproduced failure and ? means that check is still inconclusive. The task
 column applies only to the workflow described. A separate exit warning
@@ -48,13 +48,13 @@ does not invalidate a verified save or extraction.
 | 22 | viewnior | 144 | 1.6-1+b3 | ✓ | ✓ | ✓ | Switched blue → red → blue with 57,286 marker pixels per image. |
 | 23 | gthumb | 941 | 3:3.12.2-3+b1 | ✓ | ✗ | ✗ | Startup stalled in GStreamer plugin discovery. See #1953. |
 | 24 | mupdf | 345 | 1.21.1+ds2-1+deb12u1 | ✓ | ✓ | ✓ | Page Down and Page Up showed red → blue → red with 35,523, 35,545 and 35,523 marker pixels. |
-| 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✗ | ✗ | Retested after the SetCloseDownMode and nested drawable fixes. Xpdf now stops at X_GrabKey (opcode 33). |
+| 25 | xpdf | 637 | 3.04+git20220601-1+b2 | ✓ | ✓ | ✓ | Fixed nested windows, close-down mode and X_GrabKey. After 39f0fdf54, Page Down and Page Up showed red → blue → red with 31,532, 31,550 and 31,532 marker pixels. Toolbar and both page numbers were visible. |
 | 26 | thunar | 20,373 | 4.18.4-1 | ✓ | ✓ | ✓ | Opened /tmp/demo and used F2 to rename file.txt to one.txt. PCManFM read the new name. |
 | 27 | pcmanfm | 2,848 | 1.3.2-1 | ✓ | ✓ | ✓ | Renamed one.txt to two.txt in the rename dialog. Caja read the new name. |
 | 28 | caja | 5,637 | 1.26.1-1+deb12u1 | ✓ | ✓ | ✓ | Renamed two.txt to three.txt in place. The extension remained intact. |
 | 29 | xfe | 116 | 1.45-2 | ✓ | ✓ | ✗ | Nested X11 windows fixed in 7925f6c19. The file tree and toolbar now draw and selection works. Rename remained disabled after selection. |
 | 30 | engrampa | 5,107 | 1.26.0-1+deb12u2 | ✓ | ✓ | ✓ | Extracted the TAR to /tmp/demo with Ctrl+E. The SHA-256 of note.txt matched the input. |
-| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | TrueColor XYBitmap upload fixed in 48e8b390b. Retest progressed to a missing X_PolyArc (opcode 68). |
+| 31 | nedit | 123 | 1:5.7-3 | ✓ | ✗ | ✗ | TrueColor XYBitmap, PolyArc and GrabKey fixed in 48e8b390b and 39f0fdf54. Retest progressed to a BadMatch error for X_GrabButton. |
 | 32 | sxiv | 148 | 26-1 | ✓ | ✓ | ✓ | Opened copies in /tmp. The n and p keys switched red → blue → red with 57,344 marker pixels. |
 | 33 | qiv | 143 | 2.3.3-1 | ✓ | ✓ | ✓ | Space and Backspace switched blue → red → blue with 57,286 marker pixels. |
 | 34 | geeqie | 879 | 1:2.0.1-8+b1 | ✓ | ✓ | ✓ | Opened /tmp copies and switched red → blue → red with 57,344 marker pixels. The original files in /opt showed broken-image symbols. |
@@ -65,7 +65,7 @@ does not invalidate a verified save or extraction.
 | 39 | rxvt-unicode | 723 | 9.30-2+b4 | ✓ | ✓ | ✓ | The missing FONT property was fixed in cd3a11da7. On retest urxvt displayed 42 and a new prompt. X_GrabButton still reported BadMatch. |
 | 40 | mate-terminal | 3,475 | 1.26.0-2 | ✓ | ✓ | ✓ | PTY setup fixed in 6032516e1. Ran echo 42 and saw 42 and a fresh prompt. The shell returned 0 but MATE Terminal exited with status 255. |
 | 41 | kcalc | 6,105 | 4:22.12.3-1 | ✓ | ✓ | ✓ | Entered 7 × 6 using the main keyboard and saw 42. The keypad multiply key was ignored. |
-| 42 | meld | 1,546 | 3.22.0-2 | ✓ | ✗ | ✗ | A two-file comparison failed in multiprocessing.SemLock with EOPNOTSUPP before opening the comparison window. |
+| 42 | meld | 1,546 | 3.22.0-2 | ✓ | ✓ | ✓ | The tmpfs fix in 915973ada resolved multiprocessing.SemLock. Meld highlighted line one. Alt+Right transferred the change and the saved target matched the SHA-256 of the original. |
 | 43 | diffuse | 79 | 0.7.7-1 | ✓ | ✓ | ✓ | Fixed missing distutils.util by installing python3-distutils alongside Diffuse (b6e77c671). On retest a two-pane comparison highlighted sample against the empty file on line one. |
 | 44 | gucharmap | 609 | 1:15.0.2-1 | ✓ | ✓ | ✓ | Searched for euro sign and selected U+20AC. The copy field displayed €. Some other currency glyphs had placeholders. |
 | 45 | putty | 491 | 0.78-2+deb12u2 | ✓ | ✓ | ✓ | Saved a localhost SSH profile named demo and loaded it after reopening the application. No server connection attempted. |
@@ -142,3 +142,10 @@ including control packets, partial reads and shared descriptor state.
 The remaining problems with [VTE](https://github.com/brianmayclone/anyos/issues/1951),
 [Qalculate](https://github.com/brianmayclone/anyos/issues/1952) and
 [gThumb](https://github.com/brianmayclone/anyos/issues/1953) remain open.
+
+Meld was retested after the kernel gained regular-file hard links on
+tmpfs. The [shared-memory probe](../../tests/compat/linux_shm_link.c)
+passed both on Linux and in LXE. It checks inode identity, link counts,
+shared mappings after unlink and named POSIX semaphores. The comparison
+used a seven-byte document containing `sample` and a line feed, against
+an empty text file. The editor reported identical files after the merge.
