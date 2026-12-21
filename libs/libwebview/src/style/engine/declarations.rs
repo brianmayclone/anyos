@@ -935,15 +935,9 @@ pub fn apply_declaration(
         }
         Property::JustifyContent => {
             if let CssValue::Keyword(ref kw) = decl.value {
-                style.justify_content = match kw.as_str() {
-                    "flex-start" | "start" | "left" => JustifyContent::FlexStart,
-                    "flex-end" | "end" | "right" => JustifyContent::FlexEnd,
-                    "center" => JustifyContent::Center,
-                    "space-between" => JustifyContent::SpaceBetween,
-                    "space-around" => JustifyContent::SpaceAround,
-                    "space-evenly" => JustifyContent::SpaceEvenly,
-                    _ => style.justify_content,
-                };
+                if let Some(value) = parse_justify_content_kw(kw) {
+                    style.justify_content = value;
+                }
             }
         }
         Property::AlignItems => {

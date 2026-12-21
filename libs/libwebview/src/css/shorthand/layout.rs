@@ -90,9 +90,9 @@ fn expand_flex_shorthand(value_str: &str) -> Vec<Declaration> {
 }
 
 fn expand_gap_shorthand(value_str: &str) -> Vec<Declaration> {
-    let parts: Vec<&str> = value_str.split_whitespace().collect();
+    let parts = split_top_level_whitespace(value_str);
     let mut decls = Vec::new();
-    if parts.is_empty() {
+    if parts.is_empty() || parts.len() > 2 {
         return decls;
     }
     decls.push(Declaration {

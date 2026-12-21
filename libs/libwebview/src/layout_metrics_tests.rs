@@ -1829,3 +1829,53 @@ fn logical_sizes_follow_vertical_axes_and_physical_overrides() {
     let (_, _, w, h) = rect(&view, "item");
     assert_eq!((w, h), (20, 12));
 }
+
+#[test]
+fn implicit_grid_tracks_share_only_surplus_after_intrinsic_sizing() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-auto-flow:column;width:400px;
+        gap:calc(10px - 5px)}div{height:20px}</style>
+        <section><div style="width:160px"></div><div id="line" style="width:1px"></div>
+        <div id="action" style="width:64px"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "line"), (220, 0, 1, 20));
+    assert_eq!(rect(&view, "action"), (281, 0, 64, 20));
+}
+
+#[test]
+fn flex_gap_preserves_nested_math_in_two_value_shorthand() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:flex;--extra:11px;
+        gap:calc(6px + 1px) calc(8px + var(--extra) - 6px)}div{width:18px;height:18px}</style>
+        <section><div></div><div id="label"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "label"), (31, 0, 18, 18));
+}
+
+#[test]
+fn narrow_auto_grid_wraps_text_before_displacing_fixed_action() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:grid;grid-auto-flow:column;width:128px}
+        #action{width:24px;height:20px}</style>
+        <section><div>one two three four five six seven eight nine ten</div>
+        <div id="action"></div></section>"#,
+    );
+    assert_eq!(rect(&view, "action"), (104, 0, 24, 20));
+}
+
+#[test]
+fn explicit_grid_start_keeps_auto_tracks_at_content_width() {
+    for align in ["start", "flex-start", "left"] {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js(&format!(
+            r#"<section style="display:grid;grid-auto-flow:column;width:400px;gap:5px;justify-content:{align}">
+            <div id="a" style="width:160px"></div><div id="b" style="width:1px"></div>
+            <div id="c" style="width:64px"></div></section>"#
+        ));
+        assert_eq!(rect(&view, "b").0 - rect(&view, "a").0, 165);
+        assert_eq!(rect(&view, "c").0 - rect(&view, "a").0, 171);
+    }
+}

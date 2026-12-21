@@ -83,7 +83,7 @@ fn justify_offset_before_item(
     let count = count as i64;
     let remaining = remaining.max(0) as i64;
     match justify {
-        JustifyContent::FlexStart => 0,
+        JustifyContent::Stretch | JustifyContent::FlexStart => 0,
         JustifyContent::FlexEnd => remaining as i32,
         JustifyContent::Center => round_div_i64(remaining, 2),
         JustifyContent::SpaceBetween => {

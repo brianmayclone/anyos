@@ -259,9 +259,10 @@ pub fn layout_grid(
             total_cols,
             available_width,
             col_gap,
-            |widths| {
+            justify_content == JustifyContent::Stretch,
+            |widths, minimum| {
                 // A row-spanning logo still contributes to its single column.
-                // Measure only intrinsic tracks, once per item, before fr sizing.
+                // Measure minimums only when auto columns need to shrink.
                 for item in &items {
                     if item.span_cols != 1 || item.placed_col >= widths.len() {
                         continue;
@@ -269,6 +270,10 @@ pub fn layout_grid(
                     let col = item.placed_col;
                     let id = item.node_id;
                     let width = match col_templates.get(col).unwrap_or(auto_col) {
+                        GridTrackSize::Auto if minimum => {
+                            super::measure_min_content(dom, styles, pseudo, id, images, viewport_w)
+                        }
+                        _ if minimum => continue,
                         GridTrackSize::Auto | GridTrackSize::MaxContent =>
                             super::flex::measure_max_content(dom, styles, pseudo, id, images, viewport_w),
                         GridTrackSize::MinContent =>
@@ -403,10 +408,6 @@ pub fn layout_grid(
             available_grid_h - base_grid_h,
         );
     }
-    if justify_content == JustifyContent::FlexStart && base_grid_w < available_grid_w {
-        // Nothing to do; keep the historical behavior for the default.
-    }
-
     let col_offsets = track_offsets(&col_widths, content_x_offset, col_gap + extra_col_gap);
     let row_offsets = track_offsets(&row_heights, content_y_offset, row_gap + extra_row_gap);
     // Recompute total height from row_offsets.
@@ -1076,18 +1077,17 @@ fn row_templates_len(style: &ComputedStyle) -> usize {
 
 /// Resolve column widths in pixels from the track template + auto-column definition.
 ///
-/// Algorithm:
-/// 1. Assign fixed-px and percent tracks.
-/// 2. Distribute remaining space proportionally among `fr` tracks (incl. Minmax with fr max).
-/// 3. Fill `auto` / `MinContent` / `MaxContent` tracks with equal shares of remaining free space.
-/// 4. Apply min_px floors from Minmax tracks.
+/// Measure intrinsic contributions before distributing free space to fractional
+/// tracks. Without fractional tracks, auto columns can shrink to min-content
+/// or stretch to fill the available space under normal alignment.
 fn resolve_col_widths(
     templates: &[GridTrackSize],
     auto_track: &GridTrackSize,
     total_cols: usize,
     container_width: i32,
     col_gap: i32,
-    measure_intrinsic: impl FnOnce(&mut [i32]),
+    stretch_auto: bool,
+    measure_intrinsic: impl Fn(&mut [i32], bool),
 ) -> Vec<i32> {
     let mut widths: Vec<i32> = Vec::with_capacity(total_cols);
 
@@ -1152,12 +1152,38 @@ fn resolve_col_widths(
         }
     }
 
-    // Distribute free space to fr tracks.
-    if fr_total > 0 && (0..total_cols).any(|i| matches!(track_for(i),
+    // Size intrinsic tracks before sharing the remaining container width.
+    if (0..total_cols).any(|i| matches!(track_for(i),
         GridTrackSize::Auto | GridTrackSize::MinContent | GridTrackSize::MaxContent))
     {
-        measure_intrinsic(&mut widths);
+        measure_intrinsic(&mut widths, false);
         fixed_total = widths.iter().copied().fold(0i32, i32::saturating_add);
+    }
+    if fr_total == 0 && fixed_total > available
+        && (0..total_cols).any(|i| matches!(track_for(i), GridTrackSize::Auto))
+    {
+        // Start at min-content, then grow equally up to each max-content
+        // limit. Process the smallest growth limits first to avoid rescans.
+        let mut minimum = vec![0; total_cols];
+        measure_intrinsic(&mut minimum, true);
+        let mut growth = Vec::new();
+        for (i, width) in widths.iter_mut().enumerate() {
+            if matches!(track_for(i), GridTrackSize::Auto) && minimum[i] < *width {
+                growth.push((*width - minimum[i], i));
+                *width = minimum[i];
+            }
+        }
+        growth.sort_unstable();
+        let used = widths.iter().copied().fold(0i32, i32::saturating_add);
+        let mut remaining = (available - used).max(0);
+        let mut count = growth.len() as i32;
+        for (limit, i) in growth {
+            let share = limit.min(remaining / count);
+            widths[i] += share;
+            remaining -= share;
+            count -= 1;
+        }
+        return widths;
     }
     let free = (available - fixed_total).max(0);
     if fr_total > 0 {
@@ -1177,31 +1203,18 @@ fn resolve_col_widths(
                 _ => {}
             }
         }
-    } else {
-        // No fr tracks — distribute remaining free space equally to auto tracks.
-        let auto_count = (0..total_cols)
-            .filter(|&i| {
-                matches!(
-                    track_for(i),
-                    GridTrackSize::Auto
-                        | GridTrackSize::MinContent
-                        | GridTrackSize::MaxContent
-                        | GridTrackSize::Subgrid
-                )
-            })
-            .count() as i32;
-        if auto_count > 0 {
-            let share = free / auto_count;
-            for i in 0..total_cols {
-                if matches!(
-                    track_for(i),
-                    GridTrackSize::Auto
-                        | GridTrackSize::MinContent
-                        | GridTrackSize::MaxContent
-                        | GridTrackSize::Subgrid
-                ) {
-                    widths[i] = share;
-                }
+    } else if stretch_auto && free > 0 {
+        // Only auto tracks stretch. Share the surplus after accounting for
+        // intrinsic sizes so narrow separators cannot crowd out labels.
+        let auto = |i| matches!(track_for(i), GridTrackSize::Auto | GridTrackSize::Subgrid);
+        let mut count = (0..total_cols).filter(|&i| auto(i)).count() as i32;
+        let mut remaining = free;
+        for (i, width) in widths.iter_mut().enumerate() {
+            if auto(i) {
+                let share = remaining / count;
+                *width += share;
+                remaining -= share;
+                count -= 1;
             }
         }
     }

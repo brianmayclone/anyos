@@ -271,6 +271,7 @@ pub enum FlexWrap {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum JustifyContent {
+    Stretch,
     FlexStart,
     FlexEnd,
     Center,

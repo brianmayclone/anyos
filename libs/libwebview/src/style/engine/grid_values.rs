@@ -457,6 +457,7 @@ fn parse_justify_content_kw(kw: &str) -> Option<JustifyContent> {
         .unwrap_or(kw)
         .trim();
     match kw {
+        "normal" | "stretch" => Some(JustifyContent::Stretch),
         "flex-start" | "start" | "left" => Some(JustifyContent::FlexStart),
         "flex-end" | "end" | "right" => Some(JustifyContent::FlexEnd),
         "center" | "anchor-center" => Some(JustifyContent::Center),
