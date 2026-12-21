@@ -220,5 +220,19 @@ void mainCRTStartup(void) {
     p = VirtualAlloc(0, 0x10000, 0x2000, 4);
     if (!p || VirtualAlloc(p, 4096, 0x1000, 0x40) || !VirtualFree(p, 0, 0x8000))
         ExitProcess(38);
+    // Reserve-and-commit with PAGE_NOACCESS keeps the entire region
+    // inaccessible until individual pages are granted access.
+    p = VirtualAlloc(0, 0x60000, 0x3000, 1);
+    if (!p || !VirtualQuery(p, &info, sizeof info) || info.state != 0x1000 ||
+        info.initial != 1 || info.protection != 1 || info.size != 0x60000 ||
+        !IsBadReadPtr(p, 1) || !IsBadWritePtr(p, 1))
+        ExitProcess(39);
+    if (!VirtualProtect(p + 4096, 4096, 4, &old) || old != 1 ||
+        IsBadWritePtr(p + 4096, 1) || p[4096] || !IsBadReadPtr(p, 1) ||
+        !IsBadWritePtr(p + 8192, 1)) ExitProcess(40);
+    p[4096] = 77;
+    if (VirtualAlloc(p + 4096, 4096, 0x1000, 1) || p[4096] != 77 ||
+        !VirtualQuery(p + 8192, &info, sizeof info) || info.protection != 1 ||
+        info.size != 0x5e000 || !VirtualFree(p, 0, 0x8000)) ExitProcess(41);
     ExitProcess(0);
 }
