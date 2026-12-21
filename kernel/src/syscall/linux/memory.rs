@@ -208,6 +208,13 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     #[cfg(not(target_arch = "x86_64"))]
     let stream = false;
     let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
+    // JVM heaps replace pieces of an existing reservation with MAP_FIXED.
+    // Thread stacks and allocator arenas also reserve MiBs at a time. Let
+    // the same demand pager back both paths, except for explicit prefaults.
+    const MAP_LOCKED: u64 = 0x2000;
+    const MAP_POPULATE: u64 = 0x8000;
+    let demand_zero = private && anonymous && !compat32()
+        && (no_access || (len >= 1024 * 1024 && flags & (MAP_LOCKED | MAP_POPULATE) == 0));
     let mapped = if fixed {
         if addr == 0 {
             crate::serial_verbose_println!(
@@ -222,7 +229,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         }
         // Replacing a committed arena with PROT_NONE discards its pages.
         // Electron uses this to reset multi-GiB virtual address reservations.
-        let base = if stream || (private && anonymous && no_access && !compat32()) {
+        let base = if stream || demand_zero {
             linux_reserve_fixed(addr, len)
         } else {
             linux_map_fixed(addr, len, shared)
@@ -243,7 +250,6 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             }
         }
     } else {
-        let large_anon = anonymous && len >= 16 * 1024 * 1024;
         // Demand faults currently allocate private pages. Resident shared
         // pages let fork inherit even those the parent hasn't touched yet.
         if stream && compat32() {
@@ -256,7 +262,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             handlers::mmap_compat(len, shared)
         } else if shared {
             handlers::mmap_shared(len)
-        } else if anonymous && (no_access || large_anon) {
+        } else if demand_zero {
             handlers::sys_mmap_reserve_u64(len)
         } else {
             handlers::sys_mmap_u64(len)

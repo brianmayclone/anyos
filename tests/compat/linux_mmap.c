@@ -336,6 +336,26 @@ int main(int argc, char **argv) {
     p[0] = 46;
     CHECK(p[0] == 46 && !munmap(p, arena));
     puts("FIXED RESERVATION PASS");
+    // JVM heaps and thread stacks reserve more space than they touch.
+    // A replacement must discard the previous bytes and fault independently.
+    const size_t stack = 2 * 1024 * 1024;
+    p = mmap(NULL, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(p != MAP_FAILED);
+    CHECK(!mincore(p, 4096, &byte) && !(byte & 1));
+    p[0] = 81;
+    CHECK(!mincore(p, 4096, &byte) && (byte & 1));
+    CHECK(mmap(p, stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+               -1, 0) == p);
+    CHECK(!mincore(p, 4096, &byte) && !(byte & 1));
+    CHECK(p[0] == 0);
+    CHECK(!mincore(p + stack - 4096, 4096, &byte) && !(byte & 1));
+    CHECK(syscall(SYS_uname, p + stack - 4096) == 0 && p[stack - 4096] == 'L');
+    CHECK(!mincore(p + stack - 4096, 4096, &byte) && (byte & 1));
+    CHECK(mmap(p, stack, PROT_READ | PROT_WRITE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_POPULATE, -1, 0) == p);
+    CHECK(!mincore(p, 4096, &byte) && (byte & 1) && p[0] == 0);
+    CHECK(!munmap(p, stack));
+    puts("DEMAND ZERO PASS");
     // Private namespaces require privileges in the owning user namespace.
     // Their positive cases are exercised by linux_namespace.c.
     CHECK(syscall(SYS_clone, CLONE_NEWPID | SIGCHLD, 0, 0, 0, 0) == -1 && errno == EPERM);
