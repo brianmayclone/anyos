@@ -39,7 +39,36 @@ static int set_cpuid(int sys, int cpu) {
     return 0;
 }
 
-static int run_guest(int shared, int cpuid) {
+static int set_msr(int sys, int cpu) {
+    struct kvm_msr_list header = {0};
+    CHECK(ioctl(sys, KVM_GET_MSR_INDEX_LIST, &header) == -1 && errno == E2BIG);
+    CHECK(header.nmsrs > 0 && header.nmsrs < 4096);
+    struct kvm_msr_list *list = calloc(1, sizeof(header) + 4 * header.nmsrs);
+    CHECK(list);
+    list->nmsrs = header.nmsrs;
+    CHECK(ioctl(sys, KVM_GET_MSR_INDEX_LIST, list) == 0);
+    unsigned i;
+    for (i = 0; i < list->nmsrs; i++) {
+        if (list->indices[i] == 0x174) break;
+    }
+    CHECK(i < list->nmsrs);
+    free(list);
+    struct kvm_msrs *batch = calloc(1, sizeof(*batch) + sizeof(struct kvm_msr_entry));
+    CHECK(batch);
+    batch->nmsrs = 1;
+    batch->entries[0].index = 0x174; // guest SYSENTER_CS
+    batch->entries[0].data = 42;
+    CHECK(ioctl(cpu, KVM_SET_MSRS, batch) == 1);
+    batch->entries[0].data = 0;
+    CHECK(ioctl(cpu, KVM_GET_MSRS, batch) == 1);
+    CHECK(batch->entries[0].data == 42);
+    free(batch);
+    return 0;
+}
+
+enum probe { MOV, CPUID, RDMSR };
+
+static int run_guest(int shared, enum probe op) {
     int sys = open("/dev/kvm", O_RDWR | O_CLOEXEC);
     CHECK(sys >= 0);
     int size = ioctl(sys, KVM_GET_VCPU_MMAP_SIZE, 0);
@@ -109,7 +138,12 @@ static int run_guest(int shared, int cpuid) {
     CHECK(ioctl(cpu, KVM_GET_MP_STATE, &mp) == 0);
     CHECK(mp.mp_state == KVM_MP_STATE_RUNNABLE);
     CHECK(ioctl(cpu, KVM_SET_MP_STATE, &mp) == 0);
-    if (cpuid) {
+    if (op == RDMSR) {
+        CHECK(set_msr(sys, cpu) == 0);
+        // mov ecx,0x174; rdmsr; hlt
+        unsigned char query[] = {0x66, 0xb9, 0x74, 1, 0, 0, 0x0f, 0x32, 0xf4};
+        memcpy(ram + bytes - 16, query, sizeof(query));
+    } else if (op == CPUID) {
         CHECK(set_cpuid(sys, cpu) == 0);
         // mov eax,0x80000002; cpuid; hlt
         unsigned char query[] = {0x66, 0xb8, 2, 0, 0, 0x80, 0x0f, 0xa2, 0xf4};
@@ -139,15 +173,16 @@ static int run_guest(int shared, int cpuid) {
     }
     struct kvm_regs regs = {0};
     CHECK(ioctl(cpu, KVM_GET_REGS, &regs) == 0);
-    CHECK(regs.rax == 42 && regs.rip == (cpuid ? 0xfff9 : 0xfff4));
+    CHECK(regs.rax == 42 && regs.rip == (op == MOV ? 0xfff4 : 0xfff9));
     CHECK(munmap(run, size) == 0 && munmap(ram, bytes) == 0);
     CHECK(close(cpu) == 0 && close(vm) == 0 && close(sys) == 0);
     return 0;
 }
 
 int main(void) {
-    CHECK(run_guest(1, 0) == 0);
-    CHECK(run_guest(0, 0) == 0);
-    CHECK(run_guest(1, 1) == 0);
+    CHECK(run_guest(1, MOV) == 0);
+    CHECK(run_guest(0, MOV) == 0);
+    CHECK(run_guest(1, CPUID) == 0);
+    CHECK(run_guest(1, RDMSR) == 0);
     puts("LXE_KVM_RUN_OK");
 }

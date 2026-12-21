@@ -12,6 +12,7 @@ use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 mod cpuid;
+mod msr;
 
 pub(super) const FD: u16 = 0x360;
 const RUN_SIZE: u64 = 8192;
@@ -192,6 +193,7 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
         Object::System => match cmd {
             0xae00 => API_VERSION,
             0xae04 => RUN_SIZE,
+            0xc004ae02 if virt::virt_type() == virt::VirtType::Svm => msr::list(arg),
             0xc008ae05 if extension(7) != 0 => cpuid::get(arg, None),
             0xae01 if arg != 0 => linux_err(EINVAL),
             0xae01 => {
@@ -239,6 +241,9 @@ pub(super) fn ioctl(fd: u32, request: u64, arg: u64) -> Option<u64> {
             let ret = match cmd {
                 0x4008ae90 if extension(7) != 0 => cpuid::set(vm.id, *cpu, arg),
                 0xc008ae91 if extension(7) != 0 => cpuid::get(arg, Some((vm.id, *cpu))),
+                0xc008ae88 | 0x4008ae89 if virt::virt_type() == virt::VirtType::Svm => {
+                    msr::access(vm.id, *cpu, arg, cmd == 0x4008ae89)
+                }
                 0x8004ae98 => mp_state(vm.id, *cpu, arg, false),
                 0x4004ae99 => mp_state(vm.id, *cpu, arg, true),
                 0xae80 if arg == 0 => run(vm.id, *cpu, page),

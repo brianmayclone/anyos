@@ -27,6 +27,49 @@ const MSR_EFER: u32 = 0xC000_0080;
 const MSR_VM_HSAVE_PA: u32 = 0xC001_0117;
 const EFER_SVME: u64 = 1 << 12;
 
+// These are guest VMCB fields. Never pass a user supplied index to RDMSR
+// or WRMSR on the host. EFER is also part of the special register snapshot.
+pub(crate) const GUEST_MSRS: &[u32] = &[
+    0x174, 0x175, 0x176, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
+    0xc000_0100, 0xc000_0101, 0xc000_0102,
+];
+
+fn guest_msr(state: &mut VmcbStateSave, index: u32) -> Option<&mut u64> {
+    match index {
+        MSR_EFER => Some(&mut state.efer),
+        0xc000_0081 => Some(&mut state.star),
+        0xc000_0082 => Some(&mut state.lstar),
+        0xc000_0083 => Some(&mut state.cstar),
+        0xc000_0084 => Some(&mut state.sfmask),
+        0xc000_0100 => Some(&mut state.fs.base),
+        0xc000_0101 => Some(&mut state.gs.base),
+        0xc000_0102 => Some(&mut state.kernel_gs_base),
+        0x174 => Some(&mut state.sysenter_cs),
+        0x175 => Some(&mut state.sysenter_esp),
+        0x176 => Some(&mut state.sysenter_eip),
+        _ => None,
+    }
+}
+
+pub(crate) fn access_guest_msr(
+    vm: u32, cpu: u32, index: u32, value: Option<u64>,
+) -> Option<u64> {
+    if !GUEST_MSRS.contains(&index) { return None; }
+    let mut vms = VMS.lock();
+    let vcpu = find_vm_mut(&mut vms, vm)?.vcpus[vcpu_index(cpu)?].as_mut()?;
+    if vcpu.running { return None; }
+    let vmcb = unsafe { &mut *(super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    let slot = guest_msr(&mut vmcb.state, index)?;
+    if let Some(val) = value {
+        if matches!(index, 0xc000_0082 | 0xc000_0083 | 0xc000_0100..=0xc000_0102)
+            && ((val << 16) as i64 >> 16) as u64 != val {
+            return None;
+        }
+        *slot = val;
+    }
+    Some(*slot)
+}
+
 // ── SVM exit codes ───────────────────────────────────────────────────────
 
 pub const VMEXIT_CPUID: u64 = 0x72;
@@ -736,20 +779,8 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         // the VMCB so SWAPGS and SYSCALL see the guest's current values.
         if exit_code == VMEXIT_MSR {
             let state = &mut vmcb.state;
-            let msr = match vcpu.guest_gprs.rcx as u32 {
-                0xc000_0080 => Some(&mut state.efer),
-                0xc000_0081 => Some(&mut state.star),
-                0xc000_0082 => Some(&mut state.lstar),
-                0xc000_0083 => Some(&mut state.cstar),
-                0xc000_0084 => Some(&mut state.sfmask),
-                0xc000_0100 => Some(&mut state.fs.base),
-                0xc000_0101 => Some(&mut state.gs.base),
-                0xc000_0102 => Some(&mut state.kernel_gs_base),
-                0x174 => Some(&mut state.sysenter_cs),
-                0x175 => Some(&mut state.sysenter_esp),
-                0x176 => Some(&mut state.sysenter_eip),
-                _ => None,
-            };
+            let input = state.rax;
+            let msr = guest_msr(state, vcpu.guest_gprs.rcx as u32);
             if let Some(msr) = msr {
                 let efer = vcpu.guest_gprs.rcx as u32 == MSR_EFER;
                 if exit_info1 == 0 {
@@ -758,7 +789,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
                     state.rax = vcpu.guest_gprs.rax;
                     vcpu.guest_gprs.rdx = val >> 32;
                 } else {
-                    let val = (vcpu.guest_gprs.rdx << 32) | (state.rax as u32 as u64);
+                    let val = (vcpu.guest_gprs.rdx << 32) | (input as u32 as u64);
                     *msr = if efer {
                         avm_efer_to_svm((val & 0x901) | (*msr & 0x400))
                     } else {
