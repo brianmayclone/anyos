@@ -43,8 +43,12 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
 
     let raw = request_body_value(&input, &options);
-    if method.eq_ignore_ascii_case("GET") && !raw.is_nullish() {
-        let err = vm.make_type_error("GET request cannot have a body");
+    if !raw.is_nullish() && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
+        let err = vm.make_type_error("GET or HEAD request cannot have a body");
+        return native_promise::promise_reject(vm, &[err]);
+    }
+    if !transfer_body(&input, &options, true) {
+        let err = vm.make_type_error("Request body is locked or already used");
         return native_promise::promise_reject(vm, &[err]);
     }
     let signal = request_signal(&input, &options);
@@ -132,6 +136,34 @@ pub fn make_headers_constructor() -> JsValue {
     native_ctor_fn("Headers", native_headers_ctor)
 }
 
+fn install_body_accessors(proto: &mut JsObject) {
+    proto.properties.insert("body".into(), libjs::value::Property::accessor(
+        Some(native_fn("get body", |vm, _| vm.current_this.get_property(STREAM))), None,
+    ));
+    proto.properties.insert("bodyUsed".into(), libjs::value::Property::accessor(
+        Some(native_fn("get bodyUsed", |vm, _| {
+            JsValue::Bool(readable::disturbed(&vm.current_this.get_property(STREAM)))
+        })), None,
+    ));
+}
+
+fn transfer_body(input: &JsValue, init: &JsValue, consume: bool) -> bool {
+    if !init.get_property("body").is_nullish() {
+        return true;
+    }
+    let stream = input.get_property(STREAM);
+    if stream.is_nullish() {
+        return true;
+    }
+    if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+        return false;
+    }
+    if consume {
+        readable::consume(&stream);
+    }
+    true
+}
+
 /// Create the `Request` constructor function.
 pub fn make_request_constructor() -> JsValue {
     let ctor = native_ctor_fn("Request", native_request_ctor);
@@ -142,6 +174,8 @@ pub fn make_request_constructor() -> JsValue {
             // AbortController polyfills and feature probes check this exact own
             // property before deciding whether they need to wrap window.fetch.
             proto.set(String::from("signal"), JsValue::Null);
+            install_body_accessors(&mut proto);
+            proto.set("blob".into(), native_fn("blob", body_blob));
         }
     }
     if let JsValue::Function(func) = &ctor {
@@ -178,14 +212,7 @@ pub fn make_response_constructor() -> JsValue {
     if let JsValue::Function(f) = &ctor {
         if let Some(proto) = f.borrow().prototype.as_ref() {
             let mut proto = proto.borrow_mut();
-            proto.properties.insert("body".into(), libjs::value::Property::accessor(
-                Some(native_fn("get body", |vm, _| vm.current_this.get_property(STREAM))), None,
-            ));
-            proto.properties.insert("bodyUsed".into(), libjs::value::Property::accessor(
-                Some(native_fn("get bodyUsed", |vm, _| {
-                    JsValue::Bool(readable::disturbed(&vm.current_this.get_property(STREAM)))
-                })), None,
-            ));
+            install_body_accessors(&mut proto);
         }
     }
     ctor.set_property(
@@ -222,15 +249,18 @@ pub(super) fn snapshot_buffer(vm: &mut Vm, bytes: &[u8]) -> JsValue {
 }
 
 /// `new Request(input, init)`.
-pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let input = args.get(0).cloned().unwrap_or(JsValue::Undefined);
+pub fn native_request_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let input = args.first().cloned().unwrap_or(JsValue::Undefined);
     let init = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    make_request(vm, &input, &init, true)
+}
 
-    let reference = input_url(_vm, &input);
-    let base_url = http::resolve_request_url(_vm, &reference);
-    let init_method = request_property_string(&init, "method", "");
+fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) -> JsValue {
+    let reference = input_url(vm, input);
+    let base_url = http::resolve_request_url(vm, &reference);
+    let init_method = request_property_string(init, "method", "");
     let method = if init_method.is_empty() {
-        request_property_string(&input, "method", "GET")
+        request_property_string(input, "method", "GET")
     } else {
         init_method
     };
@@ -238,8 +268,16 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if headers_init.is_undefined() {
         headers_init = input.get_property("headers");
     }
-    let headers = native_headers_ctor(_vm, &[headers_init]);
-    let raw = request_body_value(&input, &init);
+    let headers = native_headers_ctor(vm, &[headers_init]);
+    let raw = request_body_value(input, init);
+    if !raw.is_nullish() && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
+        vm.throw_native(vm.make_type_error("GET or HEAD request cannot have a body"));
+        return JsValue::Undefined;
+    }
+    if !transfer_body(input, init, transfer) {
+        vm.throw_native(vm.make_type_error("Request body is locked or already used"));
+        return JsValue::Undefined;
+    }
     let body = if raw.is_nullish() {
         JsValue::Null
     } else {
@@ -251,16 +289,22 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         {
             append_header(&fields, "content-type".into(), mime);
         }
-        snapshot_buffer(_vm, &body.bytes)
+        snapshot_buffer(vm, &body.bytes)
     };
     let option =
-        |key, fallback| request_option(&init, key, &request_property_string(&input, key, fallback));
+        |key, fallback| request_option(init, key, &request_property_string(input, key, fallback));
 
     let mut obj = JsObject::new();
     obj.set(String::from("method"), JsValue::String(method));
     obj.set(String::from("url"), JsValue::String(base_url));
-    obj.set(String::from("__body"), body);
-    obj.set(String::from("bodyUsed"), JsValue::Bool(false));
+    let stream = if body.is_nullish() {
+        JsValue::Null
+    } else {
+        readable::response_stream(vm, &body)
+    };
+    obj.set_hidden(STREAM.into(), stream);
+    obj.set_hidden("__body".into(), body);
+
     obj.set(String::from("cache"), option("cache", "default"));
     obj.set(
         String::from("credentials"),
@@ -272,12 +316,12 @@ pub fn native_request_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set(String::from("mode"), option("mode", "cors"));
     obj.set(String::from("redirect"), option("redirect", "follow"));
     obj.set(String::from("referrer"), option("referrer", "about:client"));
-    let source = request_signal(&input, &init);
+    let source = request_signal(input, init);
     let sources = if source.is_nullish() { &[][..] } else { core::slice::from_ref(&source) };
-    let signal = super::window::abort::dependent(_vm, sources);
+    let signal = super::window::abort::dependent(vm, sources);
     obj.properties.insert("signal".into(), libjs::value::Property::readonly(signal));
     obj.set(String::from("headers"), headers);
-    set_request_instance_prototype(_vm, &mut obj);
+    set_request_instance_prototype(vm, &mut obj);
     obj.set(String::from("clone"), native_fn("clone", request_clone));
     obj.set(String::from("text"), native_fn("text", resp_text));
     obj.set(
@@ -310,7 +354,7 @@ fn request_signal(input: &JsValue, init: &JsValue) -> JsValue {
 }
 
 fn request_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    native_request_ctor(vm, &[vm.current_this.clone()])
+    make_request(vm, &vm.current_this.clone(), &JsValue::Undefined, false)
 }
 
 fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {

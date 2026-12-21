@@ -558,6 +558,41 @@ mod tests {
     }
 
     #[test]
+    fn buffered_request_streams_keep_media_bytes_and_enforce_one_use() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://example.test/";
+        runtime.set_script_transport(base, |req| {
+            assert_eq!(req.body, [0, 128, 255]);
+            Some(ScriptResponse { status: 201, ..ScriptResponse::default() })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            const bytes = new Uint8Array([9, 0, 128, 255, 7]);
+            const a = new Request('/clip', {method:'POST', body:bytes.subarray(1,4)});
+            const b = a.clone();
+            const c = new Request(b);
+            const reader = a.body.getReader();
+            window.locks = [a.body instanceof ReadableStream, a.body.locked, a.bodyUsed,
+                b.body.locked, b.bodyUsed, c.bodyUsed].join(',');
+            try { a.clone(); } catch(e) { window.lockedError = e.name; }
+            reader.releaseLock();
+            a.arrayBuffer().then(buf => window.preserved =
+                a.bodyUsed && a.body.locked && new Uint8Array(buf)[2] === 255);
+            fetch(c).then(r => window.sent = c.bodyUsed && r.status === 201);
+            fetch(c).catch(e => window.usedError = e.name);
+            window.empty = new Request('/empty').body === null;
+        "#)]);
+        let win = runtime.engine.vm().get_global("window");
+        assert_eq!(win.get_property("locks").to_js_string(), "true,true,false,true,true,false");
+        for key in ["preserved", "sent", "empty"] {
+            assert!(win.get_property(key).to_boolean(), "{key}");
+        }
+        for key in ["lockedError", "usedError"] {
+            assert_eq!(win.get_property(key).to_js_string(), "TypeError", "{key}");
+        }
+    }
+
+    #[test]
     fn response_byte_streams_preserve_locks_and_clone_isolation() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
