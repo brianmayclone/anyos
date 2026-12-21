@@ -62,7 +62,7 @@ impl App {
     }
 
     pub fn library_bar(&self) {
-        let pages = self.vms.len().div_ceil(3);
+        let pages = self.vms.len().div_ceil(crate::PAGE_SIZE);
         let mut actions = Vec::new();
         let name = t(if self.choosing {
             "Create a virtual machine"
@@ -73,9 +73,9 @@ impl App {
             actions.push(Action::new(PREV, "chevron-left", t("Previous")).enabled(self.offset > 0));
             actions.push(
                 Action::new(NEXT, "chevron-right", t("Next"))
-                    .enabled(self.offset + 3 < self.vms.len()),
+                    .enabled(self.offset + crate::PAGE_SIZE < self.vms.len()),
             );
-            format!("AVM  ·  {}  ·  {} / {}", name, self.offset / 3 + 1, pages)
+            format!("AVM  ·  {}  ·  {} / {}", name, self.offset / crate::PAGE_SIZE + 1, pages)
         } else {
             format!("AVM  ·  {}", name)
         };
@@ -167,7 +167,7 @@ impl App {
         match key.keycode {
             ui::KEY_ESCAPE if self.choosing && !self.vms.is_empty() => self.command(BACK),
             ui::KEY_PAGE_UP if !self.choosing && self.offset > 0 => self.command(PREV),
-            ui::KEY_PAGE_DOWN if !self.choosing && self.offset + 3 < self.vms.len() => {
+            ui::KEY_PAGE_DOWN if !self.choosing && self.offset + crate::PAGE_SIZE < self.vms.len() => {
                 self.command(NEXT)
             }
             0x31 if key.ctrl()

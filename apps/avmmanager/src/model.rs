@@ -21,6 +21,7 @@ pub enum Source {
     Kernel,
     Linux,
     Windows,
+    CustomIso,
 }
 
 impl Source {
@@ -29,6 +30,7 @@ impl Source {
             0 => Some(Self::Kernel),
             1 => Some(Self::Linux),
             2 => Some(Self::Windows),
+            3 => Some(Self::CustomIso),
             _ => None,
         }
     }
@@ -38,6 +40,7 @@ impl Source {
             Self::Kernel => "Linux",
             Self::Linux => "Linux ISO",
             Self::Windows => "Windows",
+            Self::CustomIso => "Custom ISO",
         }
     }
 }
@@ -58,11 +61,11 @@ pub struct Machine {
 
 impl Machine {
     /// Defaults for a new profile only. Existing ConfD records keep their settings.
-    pub fn preset(source: Source, kernel_name: &str, existing: &[Self]) -> Self {
+    pub fn preset(source: Source, local_name: &str, existing: &[Self]) -> Self {
         let base = match source {
             Source::Linux => "Ubuntu Desktop",
             Source::Windows => "Windows",
-            Source::Kernel => kernel_name,
+            Source::Kernel | Source::CustomIso => local_name,
         };
         let mut vm = Self::new();
         vm.source = source;
@@ -76,7 +79,7 @@ impl Machine {
         if vm.iso_first {
             vm.ram = 2048;
         }
-        if source == Source::Linux {
+        if matches!(source, Source::Linux | Source::CustomIso) {
             vm.cpus = 2;
         }
         vm
@@ -162,6 +165,14 @@ impl Machine {
                 return Err("Check the boot order.");
             }
         } else {
+            if self.source == Source::CustomIso {
+                if !self.medium.is_empty() && !self.medium.to_ascii_lowercase().ends_with(".iso") {
+                    return Err("Choose an installation ISO.");
+                }
+                if self.disk.is_empty() {
+                    return Err("Select a system disk first.");
+                }
+            }
             if !self.initrd.is_empty() || !self.append.is_empty() {
                 return Err("Check the installation media.");
             }

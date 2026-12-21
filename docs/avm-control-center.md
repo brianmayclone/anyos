@@ -8,7 +8,7 @@ storage and virtual devices supported by that guest.
 See the [AVM hardware and command-line guide](avm.md) for boot profiles,
 the guest device model and the display protocol.
 
-![The new machine assistant in anyOS](avm/assistant.png)
+![The new machine assistant in anyOS](avm/custom-iso.png)
 
 ## First launch
 
@@ -19,17 +19,18 @@ installation, the outer hypervisor needs to expose AMD-V or VT-x.
 Permissions can be changed in Settings under Apps. Reopen AVM after changing
 them.
 
-1. Choose **Linux** or **Windows** for installation media. Either browse for
-   a local ISO or select the download button. Ubuntu Desktop LTS is the Linux
-   download. The Windows download is the German Windows Server 2022
-   Evaluation. **Linux kernel** accepts a local x86-64 kernel image and
-   optional initrd and kernel parameters for direct boot.
+1. Choose **Custom ISO** to browse for a local x86-64 installer, including
+   another Linux distribution. This option needs no separate kernel file.
+   **Ubuntu Desktop** and **Windows** offer downloads for Ubuntu Desktop LTS
+   and the German Windows Server 2022 Evaluation. **Linux kernel** accepts
+   a local x86-64 kernel image with optional initrd and kernel parameters.
 2. On Hardware, choose RAM and the requested processor count. The profile
    carries 128, 256, 512, 1024, 2048 or 3072 MiB and 1 to 16 vCPUs. The Ubuntu
    Desktop preset starts with two vCPUs and Windows with one. Both start
    with 2048 MiB. The host needs additional memory for anyOS.
 3. Choose **New** beside System disk for an installation target. Optionally
-   attach a second disk. Select ISO first for an installer or live system.
+   attach a second disk. With **Custom ISO**, saving a selected ISO
+   without a system disk opens the disk creation assistant. Select ISO first for an installer or live system.
    Leave the ISO field empty to start from a bootable disk.
 4. Save the profile, then click its preview, name or play icon to start.
    After installation, shut down the guest, open the gear beside its name,

@@ -38,8 +38,8 @@ def open_app(guest):
 
 
 def choose_preset(click, kind):
-    # The assistant always has three rows. Use the full row hit area.
-    click(448, {"linux": 320, "windows": 410, "kernel": 500}[kind])
+    # The assistant shows four presets. Use the full row hit area.
+    click(448, {"linux": 275, "windows": 365, "kernel": 455, "iso": 545}[kind])
 
 
 def download_form(guest, click, filename):
@@ -82,12 +82,12 @@ def exercise(guest, click, args):
     guest.screenshot("choices")
     # Leaving a pressed title icon cancels the command. The rest of the
     # frame still drags, and the same icon must follow the moved window.
-    click(765, 261, -80, 60)
-    click(514, 261, 70, -45)
+    click(765, 216, -80, 60)
+    click(514, 216, 70, -45)
     guest.screenshot("moved")
     assert b"AVM TEST PASS" not in guest.log.read_bytes()
-    click(584, 216, -70, 45)
-    click(765, 261)
+    click(584, 171, -70, 45)
+    click(765, 216)
     status = guest.wait(rb"avmmanager: Test exited 0", 20)
     assert b"AVM TEST PASS" in status
     click(899, 171)
@@ -197,10 +197,13 @@ def exercise(guest, click, args):
         # A fourth entry opens the shorter last page. Verify both arrows
         # and remove the temporary entry, returning to the first page.
         click(765, 261)
-        choose_preset(click, "linux")
+        choose_preset(click, "iso")
         click(443, 339)
         write(guest, "/t.iso")
         click(783, 580)
+        click(783, 580)  # Empty system disk opens the creation assistant
+        click(772, 580)
+        guest.screenshot("custom-iso-disk")
         click(783, 580)
         guest.wait(rb"avmmanager: library saved, 4 machines", 15)
         guest.screenshot("last-page")

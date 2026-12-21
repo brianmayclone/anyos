@@ -261,6 +261,7 @@ fn choose(p: &ui::Container, y: i32, select: impl Fn(&str) + 'static) -> ui::Pla
 pub fn artwork(iv: &ui::ImageView, source: Source) {
     let Some(src) = ui::Icon::from_bytes(match source {
         Source::Linux => include_bytes!("../art/linux.png"),
+        Source::CustomIso => include_bytes!("../art/iso.png"),
         Source::Windows => include_bytes!("../art/windows.png"),
         Source::Kernel => include_bytes!("../art/kernel.png"),
     }) else {
@@ -321,7 +322,7 @@ pub const LIST_W: u32 = 554;
 
 pub fn list_height(count: usize) -> u32 {
     // All pages have the same size, including a partial last page.
-    let rows = if count == 0 { 3 } else { count.min(3) };
+    let rows = if count == 0 { crate::CHOICES.len() } else { count.min(crate::PAGE_SIZE) };
     ROW_H * rows as u32
 }
 
@@ -405,7 +406,8 @@ impl Row {
             ));
         } else {
             let (title, hint) = match source {
-                Source::Linux => ("Linux", "Ubuntu Desktop or your ISO"),
+                Source::Linux => ("Ubuntu Desktop", "Download Ubuntu Desktop…"),
+                Source::CustomIso => ("Custom ISO", "Install from a local ISO"),
                 Source::Windows => ("Windows", "Windows Server evaluation"),
                 Source::Kernel => ("Linux kernel", "Start directly from a kernel"),
             };
@@ -419,7 +421,7 @@ impl Row {
 
 pub struct Library {
     pub root: ui::View,
-    rows: [Row; 3],
+    rows: [Row; crate::CHOICES.len()],
 }
 
 impl Library {
@@ -440,7 +442,7 @@ impl Library {
         for (i, row) in self.rows.iter().enumerate() {
             if choosing {
                 row.draw(crate::CHOICES[i], None, available);
-            } else if let Some(vm) = vms.get(offset + i) {
+            } else if let Some(vm) = vms.get(offset + i).filter(|_| i < crate::PAGE_SIZE) {
                 row.draw(vm.source, Some(vm), ready);
             } else {
                 row.root.set_visible(false);

@@ -19,7 +19,13 @@ use libanyui_client::{self as ui, theme::colors, Widget};
 use model::{Machine, Source};
 use views::*;
 
-const CHOICES: [Source; 3] = [Source::Linux, Source::Windows, Source::Kernel];
+const CHOICES: [Source; 4] = [
+    Source::Linux,
+    Source::Windows,
+    Source::Kernel,
+    Source::CustomIso,
+];
+const PAGE_SIZE: usize = 3;
 
 struct App {
     win: ui::Window,
@@ -210,7 +216,7 @@ impl App {
 
     fn choose_page(&mut self, choose: bool) {
         self.choosing = choose || self.vms.is_empty();
-        let last = self.vms.len().saturating_sub(1) / 3 * 3;
+        let last = self.vms.len().saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
         self.offset = self.offset.min(last);
         self.lib.update(
             &self.vms,
@@ -223,16 +229,18 @@ impl App {
 
     fn page(&mut self, next: bool) {
         self.offset = if next {
-            self.offset + 3
+            self.offset + PAGE_SIZE
         } else {
-            self.offset.saturating_sub(3)
+            self.offset.saturating_sub(PAGE_SIZE)
         };
         self.library(false);
     }
 
     fn select(&mut self, i: usize) {
         if self.choosing {
-            let vm = Machine::preset(CHOICES[i], t("Linux kernel"), &self.vms);
+            let kind = CHOICES[i];
+            let title = if kind == Source::CustomIso { "Custom ISO" } else { "Linux kernel" };
+            let vm = Machine::preset(kind, t(title), &self.vms);
             self.edit_form(None, &vm);
         } else {
             self.launch(Task::Guest, Some(self.offset + i));
@@ -266,6 +274,8 @@ impl App {
         }));
         media.medium.set_placeholder(if direct {
             "vmlinuz"
+        } else if self.kind == Source::CustomIso {
+            t("Choose a local ISO")
         } else {
             t("Choose a local ISO or download one")
         });
@@ -277,7 +287,7 @@ impl App {
         media.append.set_text(&vm.append);
         media.append.set_visible(direct);
         media.append_label.set_visible(direct);
-        media.download.set_visible(!direct);
+        media.download.set_visible(matches!(self.kind, Source::Linux | Source::Windows));
         media.download.set_text(t(if self.kind == Source::Windows {
             "Download Windows…"
         } else {
@@ -328,6 +338,10 @@ impl App {
             return self.error("A machine already has this name.");
         }
         let attached = !value(self.media.medium).is_empty();
+        if self.kind == Source::CustomIso && attached &&
+            !value(self.media.medium).to_ascii_lowercase().ends_with(".iso") {
+            return self.error("Choose an installation ISO.");
+        }
         if !attached && self.kind == Source::Kernel {
             return self.error("Choose a Linux kernel.");
         }
@@ -383,6 +397,10 @@ impl App {
                 .unwrap_or(0),
             iso_first: self.kind != Source::Kernel && self.hw.order.get_state() == 0,
         };
+        // Open the existing disk assistant instead of creating a file silently.
+        if vm.source == Source::CustomIso && vm.disk.is_empty() && !vm.medium.is_empty() {
+            return self.disk(0);
+        }
         if let Err(e) = vm.validate() {
             return self.error(e);
         }
@@ -409,7 +427,7 @@ impl App {
             return false;
         }
         self.vms = changed;
-        self.offset = idx / 3 * 3;
+        self.offset = idx / PAGE_SIZE * PAGE_SIZE;
         anyos_std::println!("avmmanager: library saved, {} machines", self.vms.len());
         true
     }

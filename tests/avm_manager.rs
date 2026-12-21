@@ -22,6 +22,27 @@ fn ubuntu_is_the_default_linux_installer_and_accepts_local_media() {
     assert!(!direct.iso_first);
 }
 
+#[test]
+fn own_iso_has_a_distinct_persistent_installer_profile() {
+    let mut vm = Machine::preset(Source::CustomIso, "Eigene ISO", &[]);
+    assert_eq!(vm.name, "Eigene ISO");
+    assert_eq!(vm.source.label(), "Custom ISO");
+    assert_eq!((vm.cpus, vm.ram, vm.iso_first), (2, 2048, true));
+    vm.medium = "/Images/Alpine Linux.ISO".into();
+    assert!(vm.validate().is_err(), "installer needs persistent storage");
+    vm.disk = "/Machines/Alpine.avm/Disk.avmdisk".into();
+    let config = vm.boot_config().unwrap();
+    assert!(config.contains("boot=iso\niso=/Images/Alpine Linux.ISO\n"));
+    let encoded = encode(&[vm.clone()]);
+    assert!(encoded.starts_with("avm1/3:"));
+    assert_eq!(decode(&encoded), Some(vec![vm.clone()]));
+    vm.medium = "/Images/not-a-dvd.img".into();
+    assert!(vm.validate().is_err());
+    assert_eq!(Source::from_index(0), Some(Source::Kernel));
+    assert_eq!(Source::from_index(1), Some(Source::Linux));
+    assert_eq!(Source::from_index(2), Some(Source::Windows));
+}
+
 fn direct() -> Machine {
     Machine {
         name: "Küche α : + 2".into(),
@@ -72,7 +93,7 @@ fn corrupted_settings_fail_closed() {
         format!("{data}/"),
         format!("{data}:"),
         format!("{data}0"),
-        data.replace("avm1/0:", "avm1/3:"),
+        data.replace("avm1/0:", "avm1/4:"),
         data.replace(":256:", ":42:"),
         data.replace(":1:0:", ":1:3:"),
         data.replace("4b", "xx"),
@@ -109,7 +130,7 @@ fn boot_profiles_preserve_all_choices() {
 
 #[test]
 fn installer_ejection_persists_a_disk_only_cold_boot() {
-    for source in [Source::Linux, Source::Windows] {
+    for source in [Source::Linux, Source::Windows, Source::CustomIso] {
         for iso_first in [true, false] {
             let original = Machine {
                 source,
