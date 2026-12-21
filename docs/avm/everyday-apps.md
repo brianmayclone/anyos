@@ -15,18 +15,26 @@ pass a task without receiving credit for a separate installation.
 
 ## Windows Server 2022 Desktop Experience
 
+The first run used the German Standard Evaluation desktop, build
+10.0.20348.587. Setup ran in AVM `84041273f` on anyOS `56a54035ddea` with
+one virtual CPU, 2 GiB RAM and a 64 GiB system disk. After a normal Windows
+shutdown, the AVM **Eject ISO and start from disk** action booted to the
+sign-in screen. The checks below used the same disk with no installer
+mounted and the guest shortcut menu from `53a349895`. Versions refer to the
+bundled executable or Microsoft Management Console (MMC) host.
+
 | No. | Application | Task | Result |
 |---:|---|---|---|
-| 1 | Notepad | Save UTF-8 text and reopen it after reboot. | — |
-| 2 | Paint | Draw a shape, save a PNG and inspect it after reopening. | — |
-| 3 | File Explorer | Copy a folder, rename a file and verify its contents. | — |
-| 4 | Task Manager | Launch an app and verify its process disappears on exit. | — |
-| 5 | Character Map | Copy a non-ASCII character into a text editor. | — |
-| 6 | On-Screen Keyboard | Type a sentence with the virtual keyboard. | — |
-| 7 | Magnifier | Zoom in and restore the desktop without losing focus. | — |
-| 8 | Event Viewer | Open a system event and copy its details. | — |
-| 9 | Performance Monitor | Graph processor activity while opening another app. | — |
-| 10 | Disk Management | Check the boot partition and the virtual disk capacity. | — |
+| 1 | Notepad | Save UTF-8 text and reopen it after reboot. | Passed · Notepad 10.0.20348.1 reopened the saved UTF-8 document after a Windows restart. Both lines, including Öäüß, were intact. SHA-256 matched before and after the reboot. |
+| 2 | Paint | Draw a shape, save a PNG and inspect it after reopening. | Passed · Paint 10.0.20348.1 saved a 614 × 460 PNG. After clearing and reopening, the drawn region matched pixel for pixel. Relative mouse drift affected the stroke. |
+| 3 | File Explorer | Copy a folder, rename a file and verify its contents. | Passed · Explorer 10.0.20348.1 copied a test directory, renamed its UTF-8 file and opened it with both lines intact. |
+| 4 | Task Manager | Launch an app and verify its process disappears on exit. | Passed · Task Manager 10.0.20348.1 showed Notepad and removed it after Alt+F4. |
+| 5 | Character Map | Copy a non-ASCII character into a text editor. | Passed · Character Map 5.2.3668.0 copied U+00A6 (¦) into Notepad. |
+| 6 | On-Screen Keyboard | Type a sentence with the virtual keyboard. | Passed with adjustment · On-Screen Keyboard 10.0.20348.1 typed “es ist gut.” into Notepad after disabling enhanced pointer precision in Windows. |
+| 7 | Magnifier | Zoom in and restore the desktop without losing focus. | Passed · Magnifier 10.0.20348.1 enlarged the editor to 200% and returned to 100%. The editor accepted further keystrokes. |
+| 8 | Event Viewer | Open a system event and copy its details. | Passed · MMC 10.0.20348.1 opened System event 7036. The copy action transferred both details and XML to Notepad. The event list briefly stopped responding during startup. |
+| 9 | Performance Monitor | Graph processor activity while opening another app. | Passed with warning · Performance Monitor 10.00 graphed CPU load through Paint launch. Its separate network counter was unavailable. |
+| 10 | Disk Management | Check the boot partition and the virtual disk capacity. | Passed · MMC 10.0.20348.1 showed a 64 GiB disk, 100 MiB system partition, 63.34 GiB C: and 572 MiB recovery partition. The DVD drive was empty. |
 | 11 | 7-Zip File Manager | Create and extract a ZIP and compare the files. | — |
 | 12 | Notepad++ | Edit two tabs and reopen both saved documents. | — |
 | 13 | SumatraPDF | Navigate and zoom a two-page PDF. | — |
