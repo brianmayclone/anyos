@@ -436,6 +436,25 @@ fn resolve_styles_prepared_impl(
             }
         }
 
+        // A later border-width must not revive a none/hidden border. Wait until
+        // all declarations have run, since a later style can also make it visible.
+        // Leave the legacy width-only UA defaults for hr and fieldset intact.
+        if style.border_top.width > 0
+            && matches!(style.border_top.style, BorderStyleVal::None | BorderStyleVal::Hidden)
+        {
+            style.border_width = 0;
+        }
+        for side in [
+            &mut style.border_top,
+            &mut style.border_right,
+            &mut style.border_bottom,
+            &mut style.border_left,
+        ] {
+            if matches!(side.style, BorderStyleVal::None | BorderStyleVal::Hidden) {
+                side.width = 0;
+            }
+        }
+
         // HTML <dialog> elements are not rendered unless the `open` attribute is
         // present. Many sites keep modal templates in the DOM and rely on this
         // behavior; painting them breaks the page under a full-screen backdrop.
