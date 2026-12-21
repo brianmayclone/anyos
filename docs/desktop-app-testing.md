@@ -8,7 +8,7 @@ gaps in our test coverage. Office suites and large games have separate tests.
 
 ## Test scope
 
-Each team has a target of 50 distinct applications. Count each program once
+The [LXE](lxe/everyday-apps.md) and [WXE](wxe/everyday-apps.md) lists each cover 50 applications. Count each program once
 per team, even when comparing several versions or installation methods.
 The [AVM guest checks](avm/everyday-apps.md) cover 25 Windows and 25 Linux
 applications after booting from virtual disk. Report those separately from
