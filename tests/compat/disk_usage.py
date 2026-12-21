@@ -55,7 +55,7 @@ if __name__ == "__main__":
         print(f"{size / 2**30:13.2f} {count:8}  {suite}")
     if args.retention and not errors:
         from retention import audit
-        candidates, errors = audit(args.root, 48 * 3600, SUFFIXES)
+        candidates, errors = audit(args.root, 48 * 3600)
         if not errors:
             print("Dry run only. Check for external dependencies before removal.")
             for path, size in sorted(candidates.items()):

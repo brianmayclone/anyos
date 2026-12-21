@@ -88,7 +88,7 @@ def backing(disk):
         return (disk.parent / name).resolve(strict=True)
 
 
-def audit(root, min_age, suffixes):
+def audit(root, min_age):
     """Return possible candidates only for a complete scan of the given tree."""
     root = root.resolve(strict=True)
     parents, candidates, errors = set(), {}, []
@@ -104,11 +104,13 @@ def audit(root, min_age, suffixes):
             continue
         for name in names:
             disk = folder / name
-            if disk.suffix.lower() not in suffixes:
-                continue
             try:
                 info = disk.lstat()
                 if not stat.S_ISREG(info.st_mode) or info.st_dev != device:
+                    continue
+                # A child can have any extension. Even a retained or legacy
+                # overlay must protect its parent. A v2 header needs 72 bytes.
+                if info.st_size < 72 and disk.suffix.lower() != ".qcow2":
                     continue
                 parent = backing(disk)
                 if parent is None:

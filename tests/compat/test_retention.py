@@ -4,7 +4,6 @@ import subprocess
 import tempfile
 import unittest
 
-from disk_usage import SUFFIXES
 from retention import audit, record, session
 
 
@@ -26,16 +25,16 @@ class RetentionTest(unittest.TestCase):
         return disk
 
     def check_empty(self):
-        self.assertEqual(audit(self.root, 0, SUFFIXES), ({}, []))
+        self.assertEqual(audit(self.root, 0), ({}, []))
 
     def test_multiple_runs_and_nested_unclassified_backing(self):
         for _ in range(3):
             with session(self.disk, False):
                 self.check_empty()
-            self.assertEqual(audit(self.root, 0, SUFFIXES),
+            self.assertEqual(audit(self.root, 0),
                              ({self.disk: self.disk.stat().st_blocks * 512}, []))
-        self.assertEqual(audit(self.root, 48 * 3600, SUFFIXES), ({}, []))
-        child = self.create("child.qcow2", self.disk)
+        self.assertEqual(audit(self.root, 48 * 3600), ({}, []))
+        child = self.create("child.overlay", self.disk)
         self.create("grandchild.qcow2", child)
         self.check_empty()
 
@@ -68,16 +67,16 @@ class RetentionTest(unittest.TestCase):
             pass
         other = self.root / "alias.img"
         os.link(self.disk, other)
-        self.assertTrue(audit(self.root, 0, SUFFIXES)[1])
+        self.assertTrue(audit(self.root, 0)[1])
         self.disk.unlink()
         self.create("guest.img", self.base)
-        self.assertTrue(audit(self.root, 0, SUFFIXES)[1])
+        self.assertTrue(audit(self.root, 0)[1])
 
     def test_broken_chain_suppresses_all_candidates(self):
         with session(self.disk, False):
             pass
         self.create("lost.qcow2", self.disk)
         self.disk.rename(self.root / "moved.img")
-        candidates, errors = audit(self.root, 0, SUFFIXES)
+        candidates, errors = audit(self.root, 0)
         self.assertFalse(candidates)
         self.assertTrue(errors)
