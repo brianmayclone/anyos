@@ -117,6 +117,20 @@ u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class
 extern u32 wxe_window_proc(u32 h);
 static DialogProc window_proc(u32 h) { return PTR(wxe_window_proc(h)); }
 #include "button.h"
+static int rich_edit_class(u32 cls, int wide) {
+    if (cls <= 65535) return 0;
+    const char *names[] = {"richedit20a", "richedit20w", "richedit50w"};
+    for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned j = 0; ; ++j) {
+            unsigned c = wide ? ((const u16 *)cls)[j] : ((const u8 *)cls)[j];
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c != (unsigned)names[i][j]) break;
+            if (!c) return 1;
+        }
+    }
+    return 0;
+}
+
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
     u32 h =
@@ -126,7 +140,8 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
-    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0};
+    WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0};
+    binding.rich_edit = !proc && rich_edit_class(cls, wide);
     u32 icon = 0;
     if (index < 128) {
         lock();
@@ -328,7 +343,9 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 }
 // A subclass can forward to the original built-in procedure without
 // redispatching through the replacement GWL_WNDPROC.
+#include "edit_stream.h"
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
+    if (msg == 0x449 && wxe_richedit_target(hwnd)) return edit_stream_in(hwnd, w, PTR(l)); // EM_STREAMIN
     if (msg == 0x170 || msg == 0x171)
         return wxe_image_message(hwnd, msg + 2, w, 0, 1);
     if ((msg == 0x172 || msg == 0x173) && w <= 1)
@@ -470,7 +487,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!window)
         return -1;
     s->hwnd = window;
-    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0};
+    WindowInfo binding = {U(forward), instance, s->parent, 0, f->style, f->extended, U(s->proc), 0, 0};
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);

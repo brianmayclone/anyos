@@ -11,6 +11,30 @@ int API PostMessageW(U, U, U, U);
 U API GetModuleHandleW(void *);
 void API ExitProcess(U);
 
+U API SendDlgItemMessageW(U, U, U, U, U);
+U API GetDlgItemTextW(U, U, unsigned short *, U);
+static U offset;
+static U __stdcall stream(U cookie, char *buf, U size, U *count) {
+    const char data[] = "{\\rtf1 Test\\u252?}";
+    if (cookie) return cookie;
+    *count = 0;
+    while (*count < 3 && *count < size && offset + 1 < sizeof data)
+        buf[(*count)++] = data[offset++];
+    return 0;
+}
+static void check_stream(U hwnd) {
+    U source[] = {0, 0, (U)stream};
+    unsigned short s[16];
+    offset = 0;
+    SendDlgItemMessageW(hwnd, 11, 0x449, 2, (U)source);
+    if (offset) ExitProcess(21);
+    if (SendDlgItemMessageW(hwnd, 12, 0x449, 2, (U)source) != 5 || source[1]) ExitProcess(22);
+    source[0] = 123;
+    if (SendDlgItemMessageW(hwnd, 12, 0x449, 2, (U)source) || source[1] != 123) ExitProcess(23);
+    if (GetDlgItemTextW(hwnd, 12, s, 16) != 5 || s[0] != 'T' || s[4] != 252 || s[5])
+        ExitProcess(24);
+}
+
 static int refs, created, released, activations, finished, cancel, resets, veto;
 static U __stdcall callback(U hwnd, U message, U *desc) {
     (void)hwnd;
@@ -23,6 +47,7 @@ static U __stdcall callback(U hwnd, U message, U *desc) {
 static int __stdcall page(U hwnd, U message, U w, U l) {
     (void)w;
     if (message == 0x110 && ((U *)l)[7] != 123) ExitProcess(11);
+    if (message == 0x110) check_stream(hwnd);
     if (message != 0x4e) return 0;
     int event = ((int *)l)[2];
     if (event == -200) {

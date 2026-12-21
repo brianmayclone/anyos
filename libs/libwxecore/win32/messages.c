@@ -435,6 +435,13 @@ enum {
 };
 // Copy the current procedure under the queue lock, then invoke it with
 // the lock released. The kernel knows only the original class procedure.
+int wxe_richedit_target(u32 h) {
+    enter();
+    Owner *owner = find_window(h);
+    int rich = owner && owner->info.rich_edit;
+    leave();
+    return rich;
+}
 u32 wxe_window_proc(u32 h) {
     enter();
     Owner *owner = find_window(h);

@@ -4,7 +4,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY comctl32.dll' EXPORTS CreatePropertySheetPageW@4 DestroyPropertySheetPage@4 PropertySheetW@4 >"$tmp/comctl32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS SetWindowLongW@12 PostMessageW@16 GetParent@4 >"$tmp/user32.def"
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendDlgItemMessageW@20 GetDlgItemTextW@16 SetWindowLongW@12 PostMessageW@16 GetParent@4 >"$tmp/user32.def"
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 GetModuleHandleW@4 >"$tmp/kernel32.def"
 for dll in comctl32 user32 kernel32; do
     llvm-dlltool -m i386 -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
@@ -16,6 +16,7 @@ STYLE 0x80C000C8
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Page $id", 11, 6, 6, 160, 12
+    CONTROL "", 12, "RichEdit20W", 0x50000804, 6, 22, 160, 45
 END
 RC
 done
