@@ -2,6 +2,7 @@
 //! QuZ API 77 receive-only scan. Wire formats from Intel iwlwifi
 //! fw/api/{scan,nvm-reg,rx}.h and iwl-fh.h (Linux v6.8).
 use super::{
+    client::{Config, Target},
     Block, Bus, Context, Info, Receiver, Result, CLOCK, DATA, GP, INTA, PAGE, POSTED, RF_ON, SLEEP,
 };
 use core::sync::atomic::{fence, Ordering};
@@ -203,6 +204,13 @@ pub(crate) struct Transport<'a> {
     addresses: [u64; POSTED],
     cmd: u8,
     outstanding: Option<(u8, u8)>,
+    candidate: Option<Target>,
+    selected: Option<[u8; 6]>,
+    setup: Option<(Config, u8)>,
+    bound: Option<u8>,
+    queues: super::traffic::Queues,
+    chain: u32,
+    associated: bool,
     scanning: bool,
     done: bool,
 }
@@ -223,6 +231,13 @@ impl<'a> Transport<'a> {
             addresses: core::array::from_fn(|i| ctx.pins[DATA + i].address()),
             cmd: 3,
             outstanding: None,
+            candidate: None,
+            selected: None,
+            setup: None,
+            bound: None,
+            queues: Default::default(),
+            chain: 0,
+            associated: false,
             scanning: false,
             done: false,
         };
@@ -272,6 +287,20 @@ impl<'a> Transport<'a> {
         {
             return Err("AX201 unexpected scan command");
         }
+        self.submit(bus, id, 1, 0, payload)
+    }
+
+    fn submit(
+        &mut self,
+        bus: &mut impl Bus,
+        id: u8,
+        group: u8,
+        version: u8,
+        payload: &[u8],
+    ) -> Result<()> {
+        if self.outstanding.is_some() || payload.len() > SIZE {
+            return Err("AX201 command rejected before submission");
+        }
         owned(bus)?;
         let gp = bus.read(GP);
         if gp == u32::MAX || gp & (RF_ON | CLOCK | SLEEP) != RF_ON | CLOCK {
@@ -289,7 +318,7 @@ impl<'a> Transport<'a> {
             desc[12..14].copy_from_slice(&(rest as u16).to_le_bytes());
             desc[14..22].copy_from_slice(&(addr + SECOND as u64).to_le_bytes());
         }
-        let mut head = [id, 1, sequence, 0, 0, 0, 0, 0];
+        let mut head = [id, group, sequence, 0, 0, 0, 0, version];
         head[4..6].copy_from_slice(&(payload.len() as u16).to_le_bytes());
         // DQA0 has 32 256-byte slots; its sequence advances modulo 256.
         // Only one command can refer to these two payload buffers at once.
@@ -320,9 +349,15 @@ impl<'a> Transport<'a> {
         self.send(bus, CFG, &config)
     }
     pub(crate) fn begin(&mut self, bus: &mut impl Bus) -> Result<()> {
-        if self.scanning {
+        self.rescan(bus, None)
+    }
+
+    pub(crate) fn rescan(&mut self, bus: &mut impl Bus, selected: Option<[u8; 6]>) -> Result<()> {
+        if self.busy() || self.bound.is_some() {
             return Err("AX201 scan busy");
         }
+        self.selected = selected;
+        self.candidate = None;
         self.done = false;
         if self.channels.lar {
             // MCC_SOURCE_GET_CURRENT: never impose a country on firmware.
@@ -343,7 +378,7 @@ impl<'a> Transport<'a> {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.outstanding.is_some() || self.scanning
+        self.outstanding.is_some() || self.scanning || self.setup.is_some() || self.queues.busy()
     }
     pub(crate) fn pump(
         &mut self,
@@ -362,6 +397,7 @@ impl<'a> Transport<'a> {
         }
         fence(Ordering::Acquire);
         let mut start = false;
+        let mut advance = false;
         while self.next != producer {
             let id = unsafe {
                 self.receiver
@@ -388,15 +424,46 @@ impl<'a> Transport<'a> {
             }
             let seq = u16::from_le_bytes([header[6], header[7]]);
             let id_group = (header[4], header[5]);
-            if seq & 0x8000 != 0 {
+            if matches!(id_group, (0x1c, 0 | 1)) && self.bound.is_some() {
+                self.queues.complete(data)?;
+            } else if seq & 0x8000 != 0 {
                 match id_group {
                     // MCC_CHUB_UPDATE supersedes the last channel map.
                     // Keep the passive sweep but require a new GET_CURRENT
                     // before considering any station operation.
-                    (0xc9, 0 | 1) => self.channels.current_active = 0,
+                    (0xc9, 0 | 1) => {
+                        self.channels.current_active = 0;
+                        if self.setup.is_some() || self.bound.is_some() {
+                            return Err("AX201 regulatory profile changed during association");
+                        }
+                    }
+                    (0xfe, 4) => return Err("AX201 thermal shutdown"),
+                    (MPDU, 0) if self.bound.is_some() => {
+                        if data.len() >= RX_DESC + 24
+                            && word(data, 12) & 3 == 3
+                            && data[3] & 0x20 == 0
+                            && self.bound == Some(data[34])
+                        {
+                            let len = u16::from_le_bytes([data[0], data[1]]) as usize;
+                            if let Some(frame) =
+                                data.get(RX_DESC..RX_DESC + len).filter(|f| f.len() >= 24)
+                            {
+                                if self.selected.is_some_and(|p| frame[10..16] == p) {
+                                    report(frame, i8::MIN, data[34])
+                                }
+                            }
+                        }
+                    }
                     (MPDU, 0) if self.scanning => {
                         if let Some((frame, rssi, ch)) = beacon(&self.channels, data) {
                             if !self.station.is_some_and(|mac| mac == frame[10..16]) {
+                                if self
+                                    .selected
+                                    .as_ref()
+                                    .is_some_and(|peer| peer[..] == frame[10..16])
+                                {
+                                    self.candidate = Target::parse(frame, ch, word(data, 36));
+                                }
                                 report(frame, rssi, ch)
                             }
                         }
@@ -419,10 +486,37 @@ impl<'a> Transport<'a> {
                 let Some((command, index)) = self.outstanding.take() else {
                     return Err("AX201 unexpected scan reply");
                 };
-                if seq != u16::from(index) || header[4] != command || header[5] > 1 {
+                let group_ok = if self.setup.as_ref().is_some_and(|(_, step)| *step == 7) {
+                    header[5] == 4
+                } else if self.setup.as_ref().is_some_and(|(_, step)| *step == 3) {
+                    header[5] == 5
+                } else {
+                    header[5] <= 1
+                };
+                if seq != u16::from(index) || header[4] != command || !group_ok {
                     return Err("AX201 unmatched scan reply");
                 }
-                if command == MCC {
+                if let Some((_, step)) = &mut self.setup {
+                    let ok = match *step {
+                        8 | 9 => {
+                            self.queues.assign(*step == 9, data)?;
+                            true
+                        }
+                        5 => data == [0; 4],       // BINDING_CONTEXT response
+                        6 => data == [1, 0, 0, 0], // ADD_STA_SUCCESS
+                        _ => data.is_empty() || data == [0; 4],
+                    };
+                    if !ok {
+                        return Err("AX201 station context rejected");
+                    }
+                    *step += 1;
+                    advance = true;
+                } else if self.bound.is_some() && command == 0x28 {
+                    if !data.is_empty() && data != [0; 4] {
+                        return Err("AX201 association rejected");
+                    }
+                    self.associated = true;
+                } else if command == MCC {
                     self.channels.current(data)?;
                     start = true
                 } else if !data.is_empty() && data != [0; 4] {
@@ -434,9 +528,118 @@ impl<'a> Transport<'a> {
         if self.done && self.outstanding.is_none() {
             self.scanning = false
         }
-        if start {
+        if advance {
+            self.advance_station(bus)?;
+        } else if start {
             self.start(bus)?
         }
         Ok(())
+    }
+}
+
+// A directed selection always requires a fresh *passive* scan. No hidden
+// SSID probes, cross-channel BSS reuse or fallback from protected to open.
+impl Transport<'_> {
+    pub(crate) fn prepare_station(
+        &mut self,
+        bus: &mut impl Bus,
+        info: Info,
+        limits: [u8; 10],
+        peer: [u8; 6],
+        ch: u8,
+        name: &[u8],
+        security: libwifi::WifiSecurity,
+    ) -> Result<()> {
+        if self.receiver.tx.is_none()
+            || !self.active_candidate(ch)
+            || self.bound.is_some()
+            || security != libwifi::WifiSecurity::Open
+        {
+            return Err("AX201 unsupported profile or channel");
+        }
+        let target = self
+            .candidate
+            .as_ref()
+            .filter(|b| b.matches(peer, ch, name, security))
+            .ok_or("AX201 selected AP no longer matches")?;
+        let local = self.station.ok_or("AX201 missing station address")?;
+        self.chain = info.tx & info.tx.wrapping_neg();
+        self.setup = Some((Config::new(info, limits, local, target)?, 0));
+        self.advance_station(bus)
+    }
+
+    fn advance_station(&mut self, bus: &mut impl Bus) -> Result<()> {
+        let (cfg, step) = self.setup.as_ref().ok_or("AX201 no pending setup")?;
+        let (id, group, version, data): (u8, u8, u8, &[u8]) = match step {
+            0 => (0x98, 1, 0, &cfg.antenna),
+            1 => (0x9f, 1, 0, &cfg.power),
+            2 => (0x08, 1, 0, &cfg.phy),
+            3 => (0x08, 5, 2, &cfg.rlc),
+            4 => (0x28, 1, 0, &cfg.mac),
+            5 => (0x2b, 1, 0, &cfg.binding),
+            6 => (0x18, 1, 0, &cfg.station),
+            // Enable the firmware thermal cutoff before admitting traffic.
+            7 => (4, 4, 0, &[0; 20]),
+            8 | 9 => {
+                let queue = self
+                    .receiver
+                    .tx
+                    .as_ref()
+                    .ok_or("AX201 no queue memory")?
+                    .request(*step == 9);
+                return self.submit(bus, 0x1d, 1, 0, &queue);
+            }
+            10 => {
+                self.bound = Some(
+                    self.candidate
+                        .as_ref()
+                        .ok_or("AX201 missing selected AP")?
+                        .channel,
+                );
+                self.setup = None;
+                return Ok(());
+            }
+            _ => return Err("AX201 invalid station setup stage"),
+        };
+        let mut copy = [0u8; 148];
+        let n = data.len();
+        copy[..n].copy_from_slice(data);
+        self.submit(bus, id, group, version, &copy[..n])
+    }
+}
+
+impl Transport<'_> {
+    pub(crate) fn associate(&mut self, bus: &mut impl Bus, aid: u16) -> Result<()> {
+        if self.bound.is_none() || self.associated || self.busy() {
+            return Err("AX201 unexpected association");
+        }
+        let cfg = self
+            .candidate
+            .as_ref()
+            .ok_or("AX201 missing AP")?
+            .mac(self.station.ok_or("AX201 missing MAC")?, Some(aid))?;
+        self.submit(bus, 0x28, 1, 0, &cfg)
+    }
+    pub(crate) fn transmit(&mut self, bus: &mut impl Bus, mpdu: &[u8]) -> Result<()> {
+        let channel = self.bound.ok_or("AX201 unbound")?;
+        if !self.active_candidate(channel)
+            || mpdu.len() < 24
+            || !self.station.is_some_and(|mac| mpdu[10..16] == mac)
+            || !self.selected.is_some_and(|peer| {
+                mpdu[4..10] == peer && (self.associated || mpdu[16..22] == peer)
+            })
+            || (mpdu[0] == 8) != self.associated
+        {
+            return Err("AX201 station frame outside association");
+        }
+        self.queues.post(
+            bus,
+            self.receiver
+                .tx
+                .as_ref()
+                .ok_or("AX201 TX buffers missing")?,
+            self.chain,
+            mpdu,
+        )
     }
 }

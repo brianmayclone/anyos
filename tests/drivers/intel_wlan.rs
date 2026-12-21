@@ -1,5 +1,8 @@
 //! Offline PCI configuration, identity and transport preflight. No hardware I/O.
 extern crate self as libwifi;
+#[path = "../../libs/libwifi/src/security.rs"]
+mod security;
+pub use security::{Beacon, WifiSecurity};
 #[path = "../../libs/libwifi/src/iwl_firmware.rs"]
 pub mod iwl_firmware;
 #[path = "../../kernel/src/crypto/sha256.rs"]

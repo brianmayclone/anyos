@@ -258,6 +258,7 @@ fn quz_hr_dqa_boot_and_failure_paths() {
 // status pointer. Check repeated scans across both command and RX wraps.
 #[derive(Default)]
 struct Scanner {
+    txwrite: Option<u32>,
     write: u8,
     closed: usize,
     blocked: bool,
@@ -284,6 +285,7 @@ impl Bus for Scanner {
     }
     fn write(&mut self, reg: u32, val: u32) {
         match reg {
+            0x460 if val >> 16 != 0 => self.txwrite = Some(val),
             0x460 => self.write = val as u8,
             0x1c80 => {
                 self.returned += 8;
@@ -318,6 +320,9 @@ impl Scanner {
         }
     }
     fn command(&self, rx: &Receiver, id: u8, len: usize) -> Vec<u8> {
+        self.wire(rx, id, len, 1, 0)
+    }
+    fn wire(&self, rx: &Receiver, id: u8, len: usize, group: u8, version: u8) -> Vec<u8> {
         let index = self.write.wrapping_sub(1);
         let desc = unsafe {
             core::slice::from_raw_parts(rx.commands.add(256 * (index as usize % 32)), 256)
@@ -336,7 +341,7 @@ impl Scanner {
         }
         assert_eq!(
             &bytes[..8],
-            &[id, 1, index, 0, len as u8, (len >> 8) as u8, 0, 0]
+            &[id, group, index, 0, len as u8, (len >> 8) as u8, 0, version]
         );
         assert_eq!(bytes.len(), len + 8);
         bytes[8..].to_vec()
@@ -557,5 +562,236 @@ fn station_candidate_requires_both_active_profiles_and_expires_on_chub() {
         bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4]);
         rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
         assert!(!rings.active_candidate(6));
+    }
+}
+
+#[test]
+fn station_setup_binds_exact_fresh_bss_after_acknowledged_power_phy_and_mac() {
+    use libwifi::WifiSecurity;
+    for case in 0..19 {
+        let live = Cell::new(0);
+        let parts = Sections {
+            lmac: vec![&[1; 4]],
+            umac: vec![&[2; 4]],
+            paging: vec![&[3; 4]],
+        };
+        let mut ctx = Context::stage_mode(0x351, &parts, None, true, |n| {
+            let base = 0x140000000 + live.get() as u64 * 65536;
+            live.set(live.get() + 1);
+            Some(Run {
+                base,
+                live: &live,
+                data: vec![0xaa; n * 4096],
+            })
+        })
+        .unwrap();
+        let mut prefix = [0; 28];
+        prefix[8] = 3;
+        prefix[20] = 1;
+        prefix[24] = 51;
+        ctx.quz.as_mut().unwrap().channels = scan::Channels::nvm(&prefix, |_| 0x109);
+        let rx = ctx.receiver().unwrap();
+        let mut bus = Scanner::default();
+        let mut rings = scan::Transport::new(&rx, &ctx, &mut bus).unwrap();
+        let local = [2, 0, 0, 0, 0, 1];
+        let peer = [2, 0, 0, 0, 0, 2];
+        rings.station(Some(local));
+        rings.rescan(&mut bus, Some(peer)).unwrap();
+        let mut profile = [0u8; 20 + 51 * 4];
+        profile[16] = 51;
+        profile[12] = 2;
+        profile[4..6].copy_from_slice(b"ED");
+        profile[40..44].copy_from_slice(&0x109u32.to_le_bytes());
+        bus.ack(&rx, 0xc8, &profile);
+        rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+        bus.ack(&rx, 13, &[]);
+        let mut mpdu = vec![0u8; 48 + 36];
+        mpdu[12] = 3;
+        mpdu[34] = 6;
+        mpdu[36..40].copy_from_slice(&(u32::MAX - 1000).to_le_bytes());
+        mpdu[48] = 0x80;
+        mpdu[52..58].fill(255);
+        mpdu[58..64].copy_from_slice(&peer);
+        mpdu[64..70].copy_from_slice(&peer);
+        mpdu[80] = 100;
+        mpdu[82] = if case == 1 { 17 } else { 1 };
+        mpdu.extend_from_slice(&[0, 2, b'a', b'p', 1, 1, 130, 3, 1, 6, 5, 4, 1, 2, 0, 0]);
+        mpdu[0] = (mpdu.len() - 48) as u8;
+        bus.reply(&rx, 0xc1, 0, 0x8000, &mpdu);
+        let mut end = [0u8; 16];
+        end[6] = 1;
+        bus.reply(&rx, 15, 0, 0x8000, &end);
+        rings.pump(&mut bus, |_, _, _| {}).unwrap();
+        let before = bus.write;
+        let info = Info {
+            version: 1,
+            tx: 1,
+            rx: 3,
+            channels: 51,
+        };
+        let result = rings.prepare_station(
+            &mut bus,
+            info,
+            if case == 2 { [0; 10] } else { [42; 10] },
+            peer,
+            6,
+            if case == 3 { b"xx" } else { b"ap" },
+            WifiSecurity::Open,
+        );
+        if matches!(case, 1..=3) {
+            assert!(result.is_err());
+            assert_eq!(before, bus.write);
+            continue;
+        }
+        result.unwrap();
+        for (i, (cmd, n, group, version)) in [
+            (0x98, 4, 1, 0),
+            (0x9f, 44, 1, 0),
+            (8, 32, 1, 0),
+            (8, 32, 5, 2),
+            (0x28, 148, 1, 0),
+            (0x2b, 28, 1, 0),
+            (0x18, 48, 1, 0),
+            (4, 20, 4, 0),
+            (0x1d, 24, 1, 0),
+            (0x1d, 24, 1, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let bytes = bus.wire(&rx, cmd, n, group, version);
+            match i {
+                0 => assert_eq!(bytes, [1, 0, 0, 0]),
+                1 => {
+                    assert_eq!(bytes[0], 2);
+                    assert_eq!(&bytes[16..36], &[42, 0].repeat(10))
+                }
+                2 => assert_eq!(&bytes[8..13], &[6, 0, 0, 0, 1]),
+                3 => assert_eq!(&bytes[4..6], &[6, 40]),
+                4 => {
+                    assert_eq!(&bytes[16..22], &local);
+                    assert_eq!(&bytes[24..30], &peer);
+                    assert_eq!(bytes[116], 100);
+                    assert_eq!(bytes[124], 200)
+                }
+                5 => assert_eq!(&bytes[12..20], &[255; 8]),
+                6 => assert_eq!(&bytes[8..14], &peer),
+                7 => assert_eq!(bytes, [0; 20]),
+                8 | 9 => assert_eq!(bytes[1], if i == 8 { 15 } else { 0 }),
+                _ => unreachable!(),
+            }
+            let err = case <= 10 && case == i + 4 || case == 11 && i == 3 || case == 12 && i == 5;
+            let status = if case <= 10 && case == i + 4 {
+                2
+            } else {
+                u8::from(i == 6)
+            };
+            let index = bus.write;
+            let response = if i >= 8 {
+                vec![i as u8, 0, 0, 0, 255, 0, 0, 0]
+            } else {
+                vec![status, 0, 0, 0]
+            };
+            bus.reply(
+                &rx,
+                cmd,
+                if case == 11 && i == 3 { 1 } else { group },
+                u16::from(index - 1),
+                &response,
+            );
+            if case == 12 && i == 5 {
+                bus.reply(&rx, 0xc9, 0, 0x8000, &[0; 4])
+            }
+            let pumped = rings.pump(&mut bus, |_, _, _| panic!());
+            if err {
+                assert!(pumped.is_err());
+                assert_eq!(index, bus.write);
+                break;
+            }
+            pumped.unwrap();
+        }
+        if case == 0 || case >= 13 {
+            assert!(!rings.busy());
+            assert!(rings.begin(&mut bus).is_err());
+            let mut auth = [0u8; 30];
+            auth[0] = 0xb0;
+            auth[4..10].copy_from_slice(&peer);
+            auth[10..16].copy_from_slice(&local);
+            auth[16..22].copy_from_slice(&peer);
+            auth[26] = 1;
+            if case == 13 || case == 14 {
+                bus.lost_at = Some(bus.reads.get() + case - 12);
+                assert_eq!(rings.transmit(&mut bus, &auth), Err(scan::LOST));
+                assert_eq!(bus.txwrite, None);
+                continue;
+            }
+            if case == 15 {
+                bus.blocked = true;
+                assert!(rings.transmit(&mut bus, &auth).is_err());
+                assert_eq!(bus.txwrite, None);
+                continue;
+            }
+            rings.transmit(&mut bus, &auth).unwrap();
+            assert!(rings.busy());
+            assert!(rings.transmit(&mut bus, &auth).is_err());
+            assert_eq!(bus.txwrite, Some(8 << 16));
+            let mut ack = [0u8; 48];
+            ack[0] = 1;
+            ack[36] = 8;
+            ack[40] = 1;
+            if case == 16 {
+                ack[36] = 9
+            }
+            if case == 17 {
+                ack[44] = 1
+            }
+            if case == 18 {
+                ack[40] = 2
+            }
+            bus.reply(&rx, 0x1c, 0, 0x8000, &ack);
+            let result = rings.pump(&mut bus, |_, _, _| panic!());
+            if case >= 16 {
+                assert!(result.is_err());
+                continue;
+            }
+            result.unwrap();
+            rings.associate(&mut bus, 31).unwrap();
+            let mac = bus.command(&rx, 0x28, 148);
+            assert_eq!(mac[4], 2);
+            assert_eq!(mac[100], 1);
+            assert_eq!(mac[136], 31);
+            assert_eq!(
+                u32::from_le_bytes(mac[104..108].try_into().unwrap()),
+                101399
+            );
+            bus.ack(&rx, 0x28, &[]);
+            rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            assert!(rings.transmit(&mut bus, &auth).is_err());
+            let mut data = [0u8; 64];
+            data[0..2].copy_from_slice(&[8, 1]);
+            data[4..10].copy_from_slice(&peer);
+            data[10..16].copy_from_slice(&local);
+            data[16..22].fill(255);
+            data[24..32].copy_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 8, 6]);
+            for i in 0..300u32 {
+                rings.transmit(&mut bus, &data).unwrap();
+                assert_eq!(bus.txwrite, Some((9 << 16) | (i & 255)));
+                ack[36] = 9;
+                ack[44] = i as u8;
+                bus.reply(&rx, 0x1c, 1, 0x8000, &ack);
+                rings.pump(&mut bus, |_, _, _| panic!()).unwrap();
+            }
+            bus.reply(&rx, 0xfe, 4, 0x8000, &[]);
+            assert_eq!(
+                rings.pump(&mut bus, |_, _, _| panic!()),
+                Err("AX201 thermal shutdown")
+            );
+            drop(rings);
+            drop(rx);
+            let pins = &ctx.pins[DATA + POSTED + 1..];
+            assert_eq!(&pins[3].data[..2], &[16, 0]);
+            assert_eq!(&pins[4].data[128..168], &data[24..]);
+            assert_eq!(&pins[1].data[..4], &[3, 0, 20, 0]);
+        }
     }
 }

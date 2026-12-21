@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+//! QuZ TFH queues. API 77 uses SCD_QUEUE_CFG v2 and TX_CMD v9,
+//! with dword byte counts (unlike AX210). Intel Linux v6.8 iwlwifi
+//! fw/api/{tx,txq,rs}.h, queue/tx.c, mvm/{sta,tx}.c.
+use super::{scan::owned, Block, Bus, Result, CLOCK, GP, RF_ON, SLEEP};
+use core::sync::atomic::{fence, Ordering};
+
+// Two queue rings, two byte-count tables and a single staging page.
+// A second packet cannot be submitted until the first is reclaimed.
+pub(super) const PAGES: [usize; 5] = [1, 16, 1, 1, 1];
+
+struct Region {
+    address: u64,
+    ptr: *mut u8,
+}
+
+pub(super) struct Buffers {
+    ring: [Region; 2],
+    bc: [Region; 2],
+    packet: Region,
+}
+
+impl Buffers {
+    pub(super) fn from<B: Block>(blocks: &mut [B]) -> Result<Self> {
+        if blocks.len() != PAGES.len() {
+            return Err("AX201 missing TX buffers");
+        }
+        let mut region = |index: usize| -> Result<Region> {
+            let b = &mut blocks[index];
+            let address = b.address();
+            let bytes = b.bytes();
+            if bytes.len() != 4096 * PAGES[index] {
+                return Err("AX201 short TX allocation");
+            }
+            Ok(Region {
+                address,
+                ptr: bytes.as_mut_ptr(),
+            })
+        };
+        Ok(Self {
+            ring: [region(0)?, region(1)?],
+            bc: [region(2)?, region(3)?],
+            packet: region(4)?,
+        })
+    }
+
+    pub(super) fn request(&self, data: bool) -> [u8; 24] {
+        let i = usize::from(data);
+        let mut b = [0; 24];
+        b[1] = if data { 0 } else { 15 }; // non-QoS / management, STA 0
+        b[2] = 1;
+        b[4] = if data { 5 } else { 1 }; // log2(slots) - 3
+        b[8..16].copy_from_slice(&self.bc[i].address.to_le_bytes());
+        b[16..24].copy_from_slice(&self.ring[i].address.to_le_bytes());
+        b
+    }
+}
+
+fn short(b: &[u8], i: usize) -> u16 {
+    u16::from_le_bytes([b[i], b[i + 1]])
+}
+#[derive(Default)]
+pub(super) struct Queues {
+    id: [u16; 2],
+    producer: [u8; 2],
+    pending: Option<usize>,
+}
+impl Queues {
+    pub(super) fn assign(&mut self, data: bool, reply: &[u8]) -> Result<()> {
+        let i = usize::from(data);
+        if reply.len() != 8
+            || !(1..512).contains(&short(reply, 0))
+            || short(reply, 2) != 0
+            || short(reply, 4) >= 256
+            || short(reply, 6) != 0
+            || self.id[i] != 0
+            || self.id[1 - i] == short(reply, 0)
+            || data && self.id[0] == 0
+        {
+            return Err("AX201 invalid firmware TX queue");
+        }
+        self.id[i] = short(reply, 0);
+        self.producer[i] = reply[4];
+        Ok(())
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    // One non-aggregated TX response v7, followed by scheduler SSN.
+    pub(super) fn complete(&mut self, reply: &[u8]) -> Result<()> {
+        let i = self.pending.ok_or("AX201 unsolicited TX completion")?;
+        if reply.len() != 48
+            || reply[0] != 1
+            || short(reply, 36) != self.id[i]
+            || reply[44] != self.producer[i]
+        {
+            return Err("AX201 mismatched TX completion");
+        }
+        fence(Ordering::Acquire);
+        self.pending = None;
+        if reply[40] != 1 {
+            return Err("AX201 packet not acknowledged");
+        }
+        Ok(())
+    }
+
+    // Only the station owner may call this, after matching the BSSID,
+    // power/thermal policy, firmware channel and station generation.
+    pub(super) fn post(
+        &mut self,
+        bus: &mut impl Bus,
+        mem: &Buffers,
+        chain: u32,
+        frame: &[u8],
+    ) -> Result<()> {
+        if self.busy() || !(25..=1532).contains(&frame.len()) || !matches!(chain, 1 | 2) {
+            return Err("AX201 invalid TX submission");
+        }
+        let i = match (frame[0], frame[1]) {
+            (0xb0, 0) | (0, 0) => 0, // open authentication or association
+            (8, 1) => 1,             // associated non-QoS ToDS
+            _ => return Err("AX201 unsupported station frame"),
+        };
+        let queue = self.id[i];
+        if queue == 0 {
+            return Err("AX201 no TX queue");
+        }
+        let slot = if i == 0 {
+            self.producer[i] & 15
+        } else {
+            self.producer[i]
+        };
+        let mut command = [0u8; 48];
+        command[..4].copy_from_slice(&[0x1c, 0, slot, (queue & 31) as u8]);
+        command[4..6].copy_from_slice(&(frame.len() as u16).to_le_bytes());
+        command[7] = 12; // MAC header, 16-bit words
+        command[8] = if i == 0 { 7 } else { 3 }; // explicit mandatory CCK rate, no device key
+        command[20..24].copy_from_slice(&(chain << 14).to_le_bytes());
+        command[24..48].copy_from_slice(&frame[..24]);
+
+        let mut tfd = [0; 256];
+        tfd[0] = 3;
+        let base = mem.packet.address;
+        for (j, (size, addr)) in [(20, base), (28, base + 64), (frame.len() - 24, base + 128)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 2 + j * 10;
+            tfd[at..at + 2].copy_from_slice(&(size as u16).to_le_bytes());
+            tfd[at + 2..at + 10].copy_from_slice(&addr.to_le_bytes());
+        }
+        let bc = (frame.len().div_ceil(4) as u16).to_le_bytes();
+        let radio = |bus: &dyn Bus| {
+            let gp = bus.read(GP);
+            gp != u32::MAX && gp & (CLOCK | RF_ON | SLEEP) == CLOCK | RF_ON
+        };
+        if !radio(bus) {
+            return Err("AX201 radio unavailable before TX");
+        }
+        owned(bus)?;
+        // Pages belong to the same pinned boot context as the command ring.
+        // Slot mask and fixed region lengths bound every pointer below.
+        unsafe {
+            let p = mem.packet.ptr;
+            core::ptr::copy_nonoverlapping(command.as_ptr(), p, 20);
+            core::ptr::copy_nonoverlapping(command.as_ptr().add(20), p.add(64), 28);
+            core::ptr::copy_nonoverlapping(frame.as_ptr().add(24), p.add(128), frame.len() - 24);
+            core::ptr::copy_nonoverlapping(
+                bc.as_ptr(),
+                mem.bc[i].ptr.add(usize::from(slot) * 2),
+                2,
+            );
+            core::ptr::copy_nonoverlapping(
+                tfd.as_ptr(),
+                mem.ring[i].ptr.add(usize::from(slot) * 256),
+                256,
+            );
+        }
+        fence(Ordering::Release);
+        if !radio(bus) {
+            return Err("AX201 radio unavailable before TX doorbell");
+        }
+        owned(bus)?;
+        self.producer[i] = self.producer[i].wrapping_add(1);
+        self.pending = Some(i);
+        bus.write(
+            0x460,
+            (u32::from(queue) << 16) | u32::from(self.producer[i]),
+        );
+        Ok(())
+    }
+}

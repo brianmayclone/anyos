@@ -4,8 +4,12 @@
 extern crate alloc;
 #[path = "ax201.rs"]
 mod ax201;
+#[path = "client.rs"]
+pub(super) mod client;
 #[path = "scan.rs"]
 pub(super) mod scan;
+#[path = "traffic.rs"]
+mod traffic;
 use super::{
     preflight::{Result, Sections},
     staging::{self, Block, Staged},
@@ -63,9 +67,22 @@ impl<B: Block> Context<B> {
         revision: u32,
         sections: &Sections<'_>,
         extra: Option<(&[u8], &[u8])>,
+        allocate: impl FnMut(usize) -> Option<B>,
+    ) -> Result<Self> {
+        Self::stage_mode(revision, sections, extra, false, allocate)
+    }
+    pub(super) fn stage_mode(
+        revision: u32,
+        sections: &Sections<'_>,
+        extra: Option<(&[u8], &[u8])>,
+        client: bool,
         mut allocate: impl FnMut(usize) -> Option<B>,
     ) -> Result<Self> {
         let integrated = revision == 0x351 && extra.is_none();
+        if client && !integrated {
+            return Err("AX201 client requires integrated QuZ");
+        }
+        let tx_count = if client { traffic::PAGES.len() } else { 0 };
         if !integrated
             && !matches!(
                 ((revision >> 4) & 0xfff, extra.is_some()),
@@ -76,7 +93,7 @@ impl<B: Block> Context<B> {
         }
         let mut ranges = Vec::<core::ops::Range<u64>>::new();
         ranges
-            .try_reserve_exact(sections.count() + DATA + POSTED + 7)
+            .try_reserve_exact(sections.count() + DATA + POSTED + 7 + tx_count)
             .map_err(|_| "Intel WLAN map metadata")?;
         let mut pin = |pages: usize| {
             let mut item = allocate(pages)?;
@@ -94,7 +111,7 @@ impl<B: Block> Context<B> {
         };
         let image = staging::stage(sections, &mut pin)?;
         let mut pins = Vec::new();
-        pins.try_reserve_exact(DATA + POSTED + usize::from(integrated))
+        pins.try_reserve_exact(DATA + POSTED + usize::from(integrated) + tx_count)
             .map_err(|_| "Intel WLAN ring metadata")?;
         for i in 0..DATA + POSTED {
             let pages = match (i, extra.is_some()) {
@@ -139,6 +156,11 @@ impl<B: Block> Context<B> {
             let base = payload.address();
             ax201::stage(pins[CMD].bytes(), payload.bytes(), base);
             pins.push(payload);
+            if client {
+                for n in traffic::PAGES {
+                    pins.push(pin(n).ok_or("AX201 TX queue allocation")?);
+                }
+            }
             Some(ax201::Init::default())
         } else {
             None
@@ -188,7 +210,13 @@ impl<B: Block> Context<B> {
             payload_address = self.pins[DATA + POSTED].address();
             payload = self.pins[DATA + POSTED].bytes().as_mut_ptr();
         }
+        let tx = if self.quz.is_some() && self.pins.len() > DATA + POSTED + 1 {
+            Some(traffic::Buffers::from(&mut self.pins[DATA + POSTED + 1..])?)
+        } else {
+            None
+        };
         Ok(Receiver {
+            tx,
             free,
             commands,
             payload,
@@ -202,6 +230,7 @@ impl<B: Block> Context<B> {
 }
 
 struct Receiver {
+    tx: Option<traffic::Buffers>,
     free: *mut u64,
     commands: *mut u8,
     payload: *mut u8,
